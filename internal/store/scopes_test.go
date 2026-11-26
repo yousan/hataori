@@ -81,7 +81,17 @@ func TestStoredScopeDirectoryCollisionAndUnknown(t *testing.T) {
 func TestStoredScopeMigrationReservesHistoricalKeys(t *testing.T) {
 	ctx := context.Background()
 	root := newRoot(t)
-	old, err := open(ctx, filepath.Join(root, File), migrations[:len(migrations)-1])
+	before := -1
+	for i, migration := range migrations {
+		if migration.Name == "stored_scopes" {
+			before = i
+			break
+		}
+	}
+	if before < 0 {
+		t.Fatal("stored scope migration is absent")
+	}
+	old, err := open(ctx, filepath.Join(root, File), migrations[:before])
 	if err != nil {
 		t.Fatal(err)
 	}

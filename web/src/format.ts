@@ -29,8 +29,10 @@ export function mark(x: ThreadInfo): string {
 // scopeLabel is what the page calls a scope: its name from Scopes (the
 // config's, else its channel's as the chat service shows it), else its
 // key. The tree's nodes and the All threads table's groups both use it.
-export function scopeLabel(key: string, scopes: readonly ScopeInfo[] | null): string {
-  return scopes?.find((s) => s.key === key)?.name || key;
+export function scopeLabel(key: string, scopes: readonly ScopeInfo[] | null, fallback = key): string {
+  const scope = scopes?.find((s) => s.key === key);
+  const name = scope?.name || fallback;
+  return scope?.unlisted ? t("scope.unlisted", { name }) : name;
 }
 
 // scopeName is a scope's name as the tree shows it: its name from Scopes

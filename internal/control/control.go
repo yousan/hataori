@@ -411,6 +411,9 @@ type Caller struct {
 	// A browser session and a plugin never acquire sign-in permission from it.
 	DashboardGrant *DashboardGrant
 
+	// StartUnlisted permits ordinary starts in a stored, unlisted scope.
+	// Set only on the host command-line connection; never accepted on the wire.
+	StartUnlisted bool `json:"-"`
 	// AsksIn is where approval requests are shown. The daemon sets it when
 	// binding the caller; zero forbids asking.
 	AsksIn ThreadID
@@ -773,8 +776,9 @@ func (k ThreadKind) Confined() bool {
 
 // ScopeInfo is one line of Scopes. Name is empty when no name is known.
 type ScopeInfo struct {
-	Key  string `json:"key"`
-	Name string `json:"name,omitempty"`
+	Key      string `json:"key"`
+	Name     string `json:"name,omitempty"`
+	Unlisted bool   `json:"unlisted,omitempty"` // stored policy, absent from config; since 5.1
 }
 
 // ChatLayout is one chat client's layout (Layout). Since 3.21.

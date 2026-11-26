@@ -46,6 +46,7 @@ type Scope struct {
 	// Machines restricts ordinary starts; nil permits all, empty permits
 	// none. Confined threads remain local independently of this list.
 	Machines []string
+	Unlisted bool   // stored policy; ordinary starts require a host command-line caller
 	Name     string // the config's name for it; wins over its channel's name
 	Enabled  bool
 	Agent    string // the registered name of the agent of new threads; empty for Core.Agent
@@ -1502,6 +1503,12 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 		a.c.Log.Warn("start refused", "scope", r.Scope, "reason", "scope is not enabled")
 		return 0, fmt.Errorf("core: start in %q: %w", r.Scope, ErrDisabled)
 	}
+	if sc.Unlisted && kind == control.KindSupervisor {
+		return 0, a.refused("Start", r.Scope, "the scope has conversations only")
+	}
+	if sc.Unlisted && !confined && !a.caller.StartUnlisted {
+		return 0, a.refused("Start", r.Scope, "ordinary starts require a configured scope")
+	}
 	chosen := cmp.Or(r.Agent, sc.Agent, a.c.Agent)
 	if confined {
 		chosen = cmp.Or(r.Agent, a.c.Agent)
@@ -1800,12 +1807,13 @@ type ConfinedSession struct {
 	Session int64
 	Thread  control.ThreadID
 	Scope   string
+	Kind    control.ThreadKind
 }
 
 // LiveConfined returns the sessions of threads started confined whose agent
 // may be running or about to run: creating, idle, running or waiting.
 func (c *Core) LiveConfined(ctx context.Context) ([]ConfinedSession, error) {
-	rows, err := c.Store.DB.QueryContext(ctx, `SELECT s.id, t.id, t.scope FROM sessions s JOIN threads t ON t.id = s.thread_id
+	rows, err := c.Store.DB.QueryContext(ctx, `SELECT s.id, t.id, t.scope, t.kind FROM sessions s JOIN threads t ON t.id = s.thread_id
 		WHERE t.confined = 1 AND s.state IN (?, ?, ?, ?) ORDER BY s.id`,
 		string(control.Creating), string(control.Idle), string(control.Running), string(control.Waiting))
 	if err != nil {
@@ -1815,7 +1823,7 @@ func (c *Core) LiveConfined(ctx context.Context) ([]ConfinedSession, error) {
 	var out []ConfinedSession
 	for rows.Next() {
 		var s ConfinedSession
-		if err := rows.Scan(&s.Session, &s.Thread, &s.Scope); err != nil {
+		if err := rows.Scan(&s.Session, &s.Thread, &s.Scope, &s.Kind); err != nil {
 			return nil, fmt.Errorf("core: confined sessions: %w", err)
 		}
 		out = append(out, s)
