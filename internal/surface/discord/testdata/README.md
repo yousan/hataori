@@ -132,3 +132,22 @@ previews, reported MIME and reported length do not select or authorize a fetch.
 Content, path and limit tests construct their own image/text and hostile file
 bytes; they do not invent Discord payloads. CDN transport tests intercept HTTP
 requests locally, without using these expired signed addresses or credentials.
+
+## History reads (#886): remaining captures
+
+`history_test.go` reuses the existing real message and individual thread captures.
+Its collection envelopes and before/after pages are composed from those objects;
+they are not new observations of collection endpoints. Acceptance still needs
+real active and archived collection responses, a private thread, and consecutive
+before pages. Do not replace that evidence with invented payloads.
+
+For a separate test bot and test channel, prepare at least three public threads
+(two archived), an active private thread visible to the bot, and a public thread
+with at least five messages. Set `HATAORI_DISCORD_HISTORY_THREAD` to that public
+thread's id, and the token-file and test-channel environment variables described
+above. `capture.py history RAW_DIR` reads their channel/thread objects, active
+collection, up to three public archived pages, latest/before/after messages and
+one message. It creates, changes and deletes nothing. Run `scrub.py` as above
+before committing any captures, check the scrubbed private thread is present in
+the active input but absent from the driver's output, and replay the collection
+responses in the tests. No live capture was taken for this implementation.
