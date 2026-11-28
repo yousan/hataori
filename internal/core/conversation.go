@@ -69,19 +69,41 @@ func (c *Core) RetryConversation(ctx context.Context, caller control.Caller, id 
 		if in.Link, err = c.ownLink(ctx, tx, id, in.Link, caller.From); err != nil {
 			return err
 		}
-		launch, err = c.again(ctx, tx, id, scope, sid, c.now(), "conversation called again")
+		launch, waits, err = c.again(ctx, tx, id, scope, sid, c.now(), "conversation called again")
 		if err != nil {
 			return err
 		}
-		first := FirstInput{Principal: a.caller.Principal, From: caller.From, Key: key, Text: in.Text, Link: in.Link, Before: in.Before, After: in.After, Via: a.caller.Via, Dir: launch.Dir, Context: launch.Context}
-		if waits, err = c.noPlace(ctx, tx, scope); err != nil {
-			return err
-		}
+		var queuedRow int64
 		if waits {
-			if err := keep(ctx, tx, id, first, false); err != nil {
+			// again already put the failed first input ahead of its follow-ups.
+			// Replace that row in place, retaining its position and history.
+			var raw string
+			if err := tx.QueryRowContext(ctx, `SELECT id, input FROM waiting_inputs WHERE thread_id = ? ORDER BY id LIMIT 1`, int64(id)).Scan(&queuedRow, &raw); err != nil {
 				return err
 			}
-			first = FirstInput{Dir: launch.Dir, Context: launch.Context}
+			var previous FirstInput
+			if err := json.Unmarshal([]byte(raw), &previous); err != nil {
+				return err
+			}
+			launch.Context = previous.Context
+		} else if launch.NoInput {
+			// An inputless wake needed no place. This new call does, and the
+			// replacement still carries NoInput so it does not count itself.
+			if waits, err = c.noPlace(ctx, tx, scope); err != nil {
+				return err
+			}
+		}
+		first := FirstInput{AcceptedOperation: control.OpStart, Principal: a.caller.Principal, From: caller.From, Key: key, Text: in.Text, Link: in.Link, Before: in.Before, After: in.After, Via: a.caller.Via, Dir: launch.Dir, Context: launch.Context}
+		if waits {
+			if queuedRow != 0 {
+				b, _ := json.Marshal(first)
+				if _, err := tx.ExecContext(ctx, `UPDATE waiting_inputs SET input = ? WHERE id = ?`, string(b), queuedRow); err != nil {
+					return err
+				}
+			} else if err := keepRetry(ctx, tx, id, first); err != nil {
+				return err
+			}
+			first = FirstInput{AcceptedOperation: control.OpStart, Dir: launch.Dir, Context: launch.Context}
 		}
 		b, _ := json.Marshal(first)
 		state = control.Creating
@@ -96,6 +118,7 @@ func (c *Core) RetryConversation(ctx context.Context, caller control.Caller, id 
 			return err
 		}
 		launch.Principal, launch.From, launch.Key, launch.Input = a.caller.Principal, caller.From, key, in
+		launch.AcceptedOperation = control.OpStart
 		launch.NoInput = false
 		return nil
 	})

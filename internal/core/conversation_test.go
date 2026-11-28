@@ -109,6 +109,9 @@ func TestConversationRetryKeepsFailedResumeContext(t *testing.T) {
 		t.Run(fmt.Sprintf("queued=%t/inputless=%t", tc.queued, tc.inputless), func(t *testing.T) {
 			queued := tc.queued
 			k := newKinds(t)
+			sc := k.core.Scopes["s"]
+			sc.ConversationsAtOnce = 1
+			k.core.Scopes["s"] = sc
 			er := &earlierRunner{fakeRunner: k.runner}
 			k.core.Runner = er
 			id := k.start(t, control.KindConversation, "resuming")
@@ -129,9 +132,6 @@ func TestConversationRetryKeepsFailedResumeContext(t *testing.T) {
 			}
 			var blocker control.ThreadID
 			if queued {
-				sc := k.core.Scopes["s"]
-				sc.ConversationsAtOnce = 1
-				k.core.Scopes["s"] = sc
 				blocker = k.start(t, control.KindConversation, "blocker")
 				if err := k.owner.Send(ctx, blocker, "busy", control.Input{Text: "busy"}, control.Deliver); err != nil {
 					t.Fatal(err)
@@ -144,6 +144,10 @@ func TestConversationRetryKeepsFailedResumeContext(t *testing.T) {
 			if queued {
 				if len(er.launches) != before {
 					t.Fatal("retry did not wait for a place")
+				}
+				var n int
+				if err := k.core.Store.DB.QueryRow(`SELECT count(*) FROM waiting_inputs WHERE thread_id = ?`, int64(id)).Scan(&n); err != nil || n != 1 {
+					t.Fatalf("retry queue: %d inputs, error %v", n, err)
 				}
 				bs, _, err := k.core.current(ctx, k.core.Store.DB, blocker)
 				if err != nil {
@@ -159,7 +163,7 @@ func TestConversationRetryKeepsFailedResumeContext(t *testing.T) {
 				}
 			}
 			last := er.launches[len(er.launches)-1]
-			if last.Context == "" || last.Input.Text != "continue" || last.NoInput {
+			if last.Context == "" || last.Input.Text != "continue" || last.NoInput || last.AcceptedOperation != control.OpStart {
 				t.Fatalf("retry: %+v", last)
 			}
 			var raw string
@@ -170,9 +174,88 @@ func TestConversationRetryKeepsFailedResumeContext(t *testing.T) {
 			if err := json.Unmarshal([]byte(raw), &first); err != nil {
 				t.Fatal(err)
 			}
-			if first.Context != last.Context || first.Text != "continue" || first.NoInput {
+			if first.Context != last.Context || first.Text != "continue" || first.NoInput || first.AcceptedOperation != control.OpStart {
 				t.Fatalf("stored retry: %+v", first)
 			}
 		})
+	}
+}
+
+// A new call replaces the failed first input, ahead of its follow-ups but
+// behind other conversations already waiting, also after an inputless wake.
+func TestConversationCallRetryKeepsQueueOrder(t *testing.T) {
+	for _, occupied := range []bool{false, true} {
+		for _, inputless := range []bool{false, true} {
+			t.Run(fmt.Sprintf("occupied=%t/inputless=%t", occupied, inputless), func(t *testing.T) {
+				k := newTalks(t, 1)
+				r := &earlierRunner{fakeRunner: k.runner}
+				k.core.Runner = r
+				busy := k.runs(t, "busy")
+				id := k.call(t, "retry")
+				k.say(t, id, "follow-up")
+				k.ends(t, busy)
+				want(t, "initial admission", k.pass(t), "start retry")
+				sid := k.session(t, id)
+				if _, err := k.core.Store.DB.Exec(`UPDATE sessions SET first_input = json_set(first_input, '$.wake', json('true'), '$.no_input', json(?), '$.accepted_operation', ?) WHERE id = ?`, fmt.Sprint(inputless), int64(control.OpAttach), sid); err != nil {
+					t.Fatal(err)
+				}
+				k.event(t, id, agent.Event{Kind: agent.SessionEnded, Reason: agent.BlockedAtStart, Trust: []string{"settings.json"}})
+				busy = k.runs(t, "busy-again")
+				older := k.call(t, "older")
+				var row, pos int64
+				if err := k.core.Store.DB.QueryRow(`SELECT id, pos FROM waiting_inputs WHERE thread_id = ?`, int64(older)).Scan(&row, &pos); err != nil {
+					t.Fatal(err)
+				}
+				if !occupied {
+					k.ends(t, busy)
+				}
+				ctx := context.Background()
+				caller := control.Caller{Principal: "owner", Scopes: []string{"s"}, May: control.OpRead | control.OpStart}
+				retry := func() {
+					t.Helper()
+					if err := k.core.RetryConversation(ctx, caller, id, "new-call", control.Input{Text: "new call"}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				want(t, "retry waits", k.got(t, retry), "")
+				var gotRow, gotPos int64
+				if err := k.core.Store.DB.QueryRow(`SELECT id, pos FROM waiting_inputs WHERE thread_id = ?`, int64(older)).Scan(&gotRow, &gotPos); err != nil || gotRow != row || gotPos != pos {
+					t.Fatalf("older queue entry changed: row %d/%d, pos %d/%d, error %v", gotRow, row, gotPos, pos, err)
+				}
+				var firstRow int64
+				var raw string
+				if err := k.core.Store.DB.QueryRow(`SELECT id, input FROM waiting_inputs WHERE thread_id = ? ORDER BY id LIMIT 1`, int64(id)).Scan(&firstRow, &raw); err != nil {
+					t.Fatal(err)
+				}
+				var first FirstInput
+				if err := json.Unmarshal([]byte(raw), &first); err != nil {
+					t.Fatal(err)
+				}
+				if first.Key != "new-call" || first.Text != "new call" || first.Context == "" || first.NoInput || first.AcceptedOperation != control.OpStart {
+					t.Fatalf("queued retry: %+v", first)
+				}
+				want(t, "duplicate retry", k.got(t, retry), "")
+				var sameRow int64
+				if err := k.core.Store.DB.QueryRow(`SELECT min(id) FROM waiting_inputs WHERE thread_id = ?`, int64(id)).Scan(&sameRow); err != nil || sameRow != firstRow || k.waits(t) != 3 {
+					t.Fatalf("retry queue identity/count changed: row %d/%d, error %v", sameRow, firstRow, err)
+				}
+				if occupied {
+					want(t, "no spare slot", k.pass(t), "")
+					k.ends(t, busy)
+				}
+				want(t, "older waiter first", k.pass(t), "start older")
+				k.ready(t, older)
+				k.ends(t, older)
+				want(t, "new call next", k.pass(t), "start new call")
+				last := r.launches[len(r.launches)-1]
+				if last.Thread != id || last.Context != first.Context || last.NoInput || last.AcceptedOperation != control.OpStart {
+					t.Fatalf("retry launch: %+v", last)
+				}
+				k.ready(t, id)
+				k.ends(t, id)
+				want(t, "follow-up retained", k.pass(t), "deliver follow-up")
+				want(t, "no old or duplicate call", k.pass(t), "")
+			})
+		}
 	}
 }
