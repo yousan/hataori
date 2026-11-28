@@ -1,0 +1,275 @@
+package claudecode
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strconv"
+	"testing"
+
+	"github.com/yousan/hataori/internal/agent"
+	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/session"
+	"github.com/yousan/hataori/internal/store"
+)
+
+// These are scheduling regressions assembled from unchanged real captures,
+// not a claim that the composite race was captured from a live agent. The
+// held input is restored as Written, as after a daemon reconnect. SessionEnd
+// is deliberately read before the old prompt's Stop or StopFailure.
+func TestStaleCompletion1040(t *testing.T) {
+	for _, old := range []struct{ name, start, prompt, end, closed string }{
+		{"stop", "clear/hooks/01-SessionStart.json", "clear/hooks/02-UserPromptSubmit.json", "clear/hooks/03-Stop.json", "clear/hooks/04-SessionEnd.json"},
+		{"failure", "failure/hooks/01-SessionStart.json", "failure/hooks/02-UserPromptSubmit.json", "failure/hooks/03-StopFailure.json", "failure/hooks/04-SessionEnd.json"},
+	} {
+		for _, restart := range []string{"none", "before-end", "before-commit", "after-commit", "later-turn"} {
+			t.Run(old.name+"/"+restart, func(t *testing.T) {
+				h := newStale1040Machine(t)
+				h.hook("start", old.start)
+				// This accepted input owns the open caller turn. A terminal
+				// prompt gets there first, leaving the caller's paste held.
+				h.send(41, heldText, true)
+				h.hook("old", old.prompt)
+				h.send(42, "another held input", true)
+				if restart == "before-end" {
+					h.restart()
+				}
+				if restart == "before-commit" {
+					// Decode consumed the hold only in memory. Losing those
+					// actions must leave the durable inputs for the next read.
+					decodeFile(t, h.c, "closed", old.closed)
+					h.restart()
+				}
+				cleanup := h.hook("closed", old.closed)
+				var inputs []string
+				for _, e := range cleanup.Events {
+					if e.Kind == agent.TurnEnded {
+						if e.Status != agent.Failed || e.Reason != agent.NotDelivered || e.RetainInput {
+							t.Fatalf("cleanup retained or misclassified an input: %+v", e)
+						}
+						inputs = append(inputs, e.Input)
+					}
+				}
+				if len(inputs) != 2 || inputs[0] != "41" || inputs[1] != "42" {
+					t.Fatalf("cleanup inputs %q, want 41 then 42", inputs)
+				}
+				h.wantCount(`SELECT count(*) FROM pending_inputs`, 0)
+				h.wantCount(`SELECT count(*) FROM events WHERE kind='input_failed'`, 1)
+				h.wantCount(`SELECT count(*) FROM turns WHERE trigger='41' AND status='failure' AND reason='not delivered'`, 1)
+				if restart == "after-commit" {
+					h.restart()
+				}
+				// Re-reading the same recorded call does not clean up twice.
+				if a := h.hook("closed", old.closed); len(a.Events) != 0 {
+					t.Fatalf("duplicate cleanup: %+v", a.Events)
+				}
+				h.hook("new-session", "clear/hooks/05-SessionStart.json")
+				h.send(43, prompt(t, "clear/hooks/06-UserPromptSubmit.json"), false)
+				h.hook("new", "clear/hooks/06-UserPromptSubmit.json")
+				if restart == "later-turn" {
+					h.restart()
+				}
+				// The old completion must not produce a final answer or a
+				// turn end for the machine that is now running input 43.
+				stale := h.hook("late-old", old.end)
+				if len(stale.Events) != 0 {
+					t.Errorf("stale completion emitted %+v", stale.Events)
+				}
+				h.wantOpen("43")
+				h.hook("new-end", "clear/hooks/07-Stop.json")
+				h.wantCount(`SELECT count(*) FROM turns WHERE trigger='43' AND status='completion' AND reason=''`, 1)
+				h.wantCount(`SELECT count(*) FROM turns WHERE ended_at IS NULL`, 0)
+				h.wantCount(`SELECT count(*) FROM events WHERE kind='input_failed'`, 1)
+				h.wantCount(`SELECT count(*) FROM pending_inputs`, 0)
+				if by, id := h.c.starter(heldText); by == agent.ByCaller {
+					t.Fatalf("cleaned input resurrected as %q", id)
+				}
+			})
+		}
+	}
+}
+
+func TestStaleCompletion1040WithoutHold(t *testing.T) {
+	for _, scenario := range []string{"plain", "failure"} {
+		t.Run(scenario, func(t *testing.T) {
+			h := newStale1040Machine(t)
+			h.hook("start", scenario+"/hooks/01-SessionStart.json")
+			file := scenario + "/hooks/02-UserPromptSubmit.json"
+			h.send(41, prompt(t, file), false)
+			h.hook("old", file)
+			end, outcome, reason := "03-Stop.json", "completion", ""
+			if scenario == "failure" {
+				end, outcome, reason = "03-StopFailure.json", "failure", "api_error"
+			}
+			end = scenario + "/hooks/" + end
+			h.hook("old-end", end)
+			var gotOutcome, gotReason string
+			if err := h.m.Store.DB.QueryRow(`SELECT status, reason FROM turns WHERE trigger='41'`).Scan(&gotOutcome, &gotReason); err != nil || gotOutcome != outcome || gotReason != reason {
+				t.Fatalf("normal end %q/%q: %v", gotOutcome, gotReason, err)
+			}
+			h.send(43, prompt(t, "clear/hooks/06-UserPromptSubmit.json"), false)
+			h.hook("new", "clear/hooks/06-UserPromptSubmit.json")
+			if a := h.hook("late-old", end); len(a.Events) != 0 {
+				t.Errorf("stale no-hold completion: %+v", a.Events)
+			}
+			h.wantOpen("43")
+			h.hook("new-end", "clear/hooks/07-Stop.json")
+			h.wantCount(`SELECT count(*) FROM turns WHERE trigger='43' AND status='completion'`, 1)
+		})
+	}
+}
+
+type stale1040Machine struct {
+	t       *testing.T
+	root    string
+	m       *session.Machine
+	c       *codec
+	history []struct{ id, file string }
+}
+
+func newStale1040Machine(t *testing.T) *stale1040Machine {
+	t.Helper()
+	h := &stale1040Machine{t: t, root: t.TempDir(), c: newTestCodec()}
+	if err := os.Mkdir(filepath.Join(h.root, "state"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.Open(context.Background(), h.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.m = &session.Machine{Store: s}
+	t.Cleanup(func() { h.m.Store.Close() })
+	for _, q := range []string{
+		`INSERT INTO threads (id, scope, key, started_by, state, created_at, updated_at) VALUES (1, 'test', 'test', 'caller', 'idle', 0, 0)`,
+		`INSERT INTO sessions (id, thread_id, agent, state, created_at, updated_at) VALUES (1, 1, 'fake', 'idle', 0, 0)`,
+	} {
+		if _, err := s.DB.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return h
+}
+
+func (h *stale1040Machine) hook(id, file string) Actions {
+	h.t.Helper()
+	a := decodeFile(h.t, h.c, id, file)
+	h.apply(a)
+	h.history = append(h.history, struct{ id, file string }{id, file})
+	return a
+}
+
+// Use the real machine and durable pending rows. This harness models the
+// runner's event numbering and atomic acknowledgement/removal of inputs;
+// it runs no terminal, process, provider or runner I/O.
+func (h *stale1040Machine) apply(a Actions) {
+	h.t.Helper()
+	ctx := context.Background()
+	err := h.m.Store.Update(ctx, func(tx *store.Tx) error {
+		var seq uint64
+		if err := tx.QueryRowContext(ctx, `SELECT last_seq FROM sessions WHERE id=1`).Scan(&seq); err != nil {
+			return err
+		}
+		for _, e := range a.Events {
+			seq++
+			e.Seq = seq
+			if err := h.m.ApplyTx(ctx, tx, 1, session.Input{Kind: session.AgentEvent, Agent: e}); err != nil {
+				return err
+			}
+			if e.Kind == agent.TurnStarted || e.Kind == agent.InputTaken || (e.Kind == agent.TurnEnded && !e.RetainInput && (e.Reason == agent.NotDelivered || e.Reason == agent.NotTaken || e.Status == agent.Interrupted)) {
+				if _, err := tx.ExecContext(ctx, `DELETE FROM pending_inputs WHERE session_id=1 AND id=?`, e.Input); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		h.t.Fatalf("apply %+v: %v", a.Events, err)
+	}
+}
+
+func (h *stale1040Machine) send(id int64, text string, written bool) {
+	h.t.Helper()
+	ctx, key := context.Background(), strconv.FormatInt(id, 10)
+	var before string
+	if err := h.m.Store.DB.QueryRow(`SELECT state FROM sessions WHERE id=1`).Scan(&before); err != nil {
+		h.t.Fatal(err)
+	}
+	if err := h.m.Apply(ctx, 1, session.Input{Kind: session.Send, Key: key, Text: text}); err != nil {
+		h.t.Fatal(err)
+	}
+	o := &session.InputOrigin{Key: key, Text: text}
+	if before == "idle" {
+		if err := h.m.Store.DB.QueryRow(`SELECT id FROM turns WHERE ended_at IS NULL`).Scan(&o.Turn); err != nil {
+			h.t.Fatal(err)
+		}
+	}
+	b, err := json.Marshal(session.PendingInput{Input: control.Input{Text: text}, Origin: o})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	if _, err := h.m.Store.DB.Exec(`INSERT INTO pending_inputs (id, session_id, data, written, written_text) VALUES (?, 1, ?, 2, ?)`, id, string(b), text); err != nil {
+		h.t.Fatal(err)
+	}
+	a, err := h.c.Input(agent.Input{ID: key, Text: text, Written: written, WrittenText: &text})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	h.apply(a)
+}
+
+func (h *stale1040Machine) restart() {
+	h.t.Helper()
+	if err := h.m.Store.Close(); err != nil {
+		h.t.Fatal(err)
+	}
+	s, err := store.Open(context.Background(), h.root)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	h.m = &session.Machine{Store: s}
+	h.c = newTestCodec()
+	// Runner.warm replays recorded reads without committing their output,
+	// then handOverWritten restores only still-pending written inputs.
+	for _, r := range h.history {
+		decodeFile(h.t, h.c, r.id, r.file)
+	}
+	rows, err := s.DB.Query(`SELECT id, written_text FROM pending_inputs WHERE session_id=1 AND written!=0 ORDER BY id`)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, text string
+		if err := rows.Scan(&id, &text); err != nil {
+			h.t.Fatal(err)
+		}
+		a, err := h.c.Input(agent.Input{ID: id, Text: text, Written: true, WrittenText: &text})
+		if err != nil || len(a.Keys) != 0 || len(a.Events) != 0 {
+			h.t.Fatalf("restore %s: %+v, %v", id, a, err)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func (h *stale1040Machine) wantCount(q string, want int) {
+	h.t.Helper()
+	var got int
+	if err := h.m.Store.DB.QueryRow(q).Scan(&got); err != nil || got != want {
+		h.t.Fatalf("%s: got %d, want %d: %v", q, got, want, err)
+	}
+}
+
+func (h *stale1040Machine) wantOpen(key string) {
+	h.t.Helper()
+	var state, trigger string
+	if err := h.m.Store.DB.QueryRow(`SELECT s.state, t.trigger FROM sessions s JOIN turns t ON t.session_id=s.id AND t.ended_at IS NULL WHERE s.id=1`).Scan(&state, &trigger); err != nil || state != "running" || trigger != key {
+		h.t.Fatalf("open turn: state %q, trigger %q, want running/%s: %v", state, trigger, key, err)
+	}
+	if !h.c.running {
+		h.t.Fatal("codec became idle before the new prompt ended")
+	}
+}

@@ -1205,6 +1205,12 @@ func (c *codec) decodeHook(k call, p payload) Actions {
 		}
 		return c.events(started)
 	case "Stop":
+		if p.PromptID != "" && c.runningPrompt != "" && p.PromptID != c.runningPrompt {
+			// The session machine receives no prompt identity. Reject a
+			// previous prompt's completion before withdrawing questions,
+			// replacing task counts or publishing its final answer.
+			return Actions{}
+		}
 		withdrawn := c.withdrawAll()
 		c.listed(p)
 		return merge(merge(withdrawn, c.end(p.PromptID, p.LastMessage)), c.events(
@@ -1212,6 +1218,9 @@ func (c *codec) decodeHook(k call, p payload) Actions {
 			c.tasks.at(agent.Event{Kind: agent.TurnEnded, Status: agent.Completed}),
 		))
 	case "StopFailure":
+		if p.PromptID != "" && c.runningPrompt != "" && p.PromptID != c.runningPrompt {
+			return Actions{}
+		}
 		c.listed(p)
 		return merge(merge(c.withdrawAll(), c.end(p.PromptID, p.LastMessage)), c.events(
 			c.tasks.at(agent.Event{Kind: agent.TurnEnded, Status: agent.Failed, Reason: failureReason(p.Error), Text: p.LastMessage})))
