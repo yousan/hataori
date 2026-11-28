@@ -91,3 +91,18 @@ test('closing transport cancels a held request body before any connection or own
   assert.equal(canceled, 1);
   assert.equal(connections, 0);
 });
+
+test('helper EOF retains request error handling through the later pipe abort', async t => {
+  const transport = new NativeTransport('', {}, () => {
+    const pipe = Duplex.from({ readable: new PassThrough(), writable: new PassThrough() });
+    // HTTP sees EOF before either stdio half finishes. socketOnEnd rejects the
+    // request, then Duplex.from's destruction produces a second AbortError.
+    // This is the shutdown ordering of the hosted helper during replacement.
+    setImmediate(() => pipe.emit('end'));
+    return pipe;
+  });
+  t.after(() => transport.close());
+  await assert.rejects(transport.fetch(new Request(origin + '/api/events')), /socket hang up/u);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(transport.pending.size, 0);
+});

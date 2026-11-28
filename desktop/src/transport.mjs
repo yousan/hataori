@@ -58,7 +58,10 @@ export class NativeTransport {
       const abort = () => req.destroy(new Error('Private request ended'));
       request.signal.addEventListener('abort', abort, { once: true });
       const timer = setTimeout(abort, 10000); // response headers, not stream lifetime
-      req.once('error', reject);
+      // Helper EOF can first reset HTTP, then abort the unfinished stdio
+      // duplex. Retain the handler for the request lifetime: a second error
+      // must not become an uncaught main-process exception after rejection.
+      req.on('error', reject);
       req.once('close', () => {
         clearTimeout(timer);
         this.pending.delete(req);
