@@ -224,7 +224,16 @@ func TestDesktopHostedFixture(t *testing.T) {
 			}
 			emit("restarted", map[string]any{"binding": next})
 		case "finish":
-			r.posted(t, thread, "survived desktop daemon replacement")
+			// The fake tool is deliberately held for 20s. posted's ordinary
+			// 15s bound can expire before that hold ends after a fast upgrade.
+			eventually(t, "held replacement turn answer", 30*time.Second, func() bool {
+				for _, call := range r.driver.Calls(thread) {
+					if call.Op == fakesurface.OpPost && call.Message.Text == "survived desktop daemon replacement" {
+						return true
+					}
+				}
+				return false
+			})
 			eventually(t, "replacement turn completion", 30*time.Second, func() bool { return len(r.events(t, "turn_ended", thread)) == 2 })
 			if hostRun() != originalRun {
 				t.Fatal("replacement restarted the session host")
