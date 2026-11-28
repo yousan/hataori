@@ -120,11 +120,13 @@ async function run() {
   assert.equal(window.webContents.getURL(), 'hataori-desktop://instance/');
   assert.equal(await evaluate(`(()=>{try{window.hataoriNative.connect('/api/session',()=>{});return false;}catch{return true;}})()`), true);
   proof('remote-navigation-and-unexpected-capability-refused');
-  // Read one bounded SSE record using Chromium fetch, then cancel its producer.
+  // Read an id-bearing SSE record, beyond the server's initial retry prelude,
+  // using Chromium fetch, then cancel its producer.
   const first = async (path, after = '') => evaluate(`(async()=>{
-    const response=await fetch(${JSON.stringify(path)},{headers:${JSON.stringify(after ? { 'Last-Event-ID': after } : {})}});
-    if(!response.ok) throw Error('stream refused'); const reader=response.body.getReader(); let text='';
-    try { while(!text.includes('\\n\\n')) { const part=await reader.read(); if(part.done) break; text+=new TextDecoder().decode(part.value); if(text.length>1048576) throw Error('stream limit'); } return text; }
+    const response=await fetch(${JSON.stringify(path)},{headers:${JSON.stringify({ Accept: 'text/event-stream', ...(after ? { 'Last-Event-ID': after } : {}) })}});
+    if(!response.ok) throw Error('stream refused: '+${JSON.stringify(path)}+' '+response.status); const reader=response.body.getReader(); let text='';
+    const record=()=>text.split('\\n\\n').slice(0,-1).some(value=>/^id: [^\\n]+$/mu.test(value));
+    try { while(!record()) { const part=await reader.read(); if(part.done) throw Error('stream ended before record'); text+=new TextDecoder().decode(part.value); if(text.length>1048576) throw Error('stream limit'); } return text; }
     finally { await reader.cancel(); }
   })()`);
   const events = await first('/api/events'); assert.match(events, /(?:id:|event: caught_up)/u);

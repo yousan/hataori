@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yousan/hataori/internal/agent/fake"
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/desktopstate"
 	"github.com/yousan/hataori/internal/host"
@@ -44,6 +45,12 @@ func TestDesktopHostedFixture(t *testing.T) {
 	r := newChatRoot(t, func(cfg map[string]any) {
 		cfg["drivers"] = map[string]any{remoteSurface: map[string]any{"socket": "DESKTOP_FIXTURE_SOCKET"}}
 		cfg["scopes"].([]map[string]any)[0]["client"] = remoteSurface
+		// Terminal/attach acceptance needs a real scratch PTY, not the
+		// newChatRoot default fake that deliberately runs only on pipes.
+		adapters := cfg["adapters"].(map[string]any)
+		adapter := adapters[fake.Name].(fake.Config)
+		adapter.Terminal, adapter.Hataori = true, os.Args[0]
+		adapters[fake.Name] = adapter
 	})
 	// newChatRoot is a fresh fixture, not an adopted instance. Go's TempDir
 	// mode is not the product's 0700 root contract on every hosted platform.
@@ -141,7 +148,7 @@ func TestDesktopHostedFixture(t *testing.T) {
 	start()
 	ready()
 	r.connected(t)
-	r.driver.Inject(c1, fakesurface.Webhook(e2eHook), "!go repo:"+bareRepo(t)+" reply desktop fixture ready")
+	r.driver.Inject(c1, fakesurface.Webhook(e2eHook), "!go repo:"+bareRepo(t)+" screen desktop terminal ready\nreply desktop fixture ready")
 	thread := r.thread(t, 0)
 	r.posted(t, thread, "desktop fixture ready")
 	eventually(t, "initial turn completion", 10*time.Second, func() bool { return len(r.events(t, "turn_ended", thread)) == 1 })
