@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,6 +18,22 @@ import (
 	"github.com/yousan/hataori/internal/core"
 	"github.com/yousan/hataori/internal/host"
 )
+
+func TestConfinedFixtureRefusesPrivateAndUnknownThreads(t *testing.T) {
+	f := newFixture(t, options{confines: true})
+	f.core.Owners["chat"].(publicThreads)["private"] = false
+	for _, thread := range []string{"private", "unknown"} {
+		id, err := f.core.StartConfined(context.Background(), control.Caller{From: ownerFrom, Scopes: []string{"s"}, May: all},
+			control.StartRequest{Key: thread, Scope: "s", Thread: thread, Input: control.Input{Text: "reply confined"}}, control.KindConversation, core.InDir(t.TempDir()))
+		if id != 0 || !errors.Is(err, control.ErrForbidden) {
+			t.Fatalf("%s: thread %d, error %v", thread, id, err)
+		}
+	}
+	var n int
+	if err := f.st.DB.QueryRow(`SELECT count(*) FROM sessions`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("sessions: %d, error %v", n, err)
+	}
+}
 
 // specs is the fake adapter with the spec of every codec it makes
 // recorded, by session state directory.

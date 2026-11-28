@@ -96,6 +96,7 @@ func (c *Core) RetryConversation(ctx context.Context, caller control.Caller, id 
 			return err
 		}
 		launch.Principal, launch.From, launch.Key, launch.Input = a.caller.Principal, caller.From, key, in
+		launch.NoInput = false
 		return nil
 	})
 	if err != nil {
@@ -105,5 +106,5 @@ func (c *Core) RetryConversation(ctx context.Context, caller control.Caller, id 
 		c.places.tell()
 		return nil
 	}
-	return c.startAgain(ctx, launch)
+	return c.launch(ctx, launch, "")
 }
