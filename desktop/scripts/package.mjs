@@ -1,6 +1,6 @@
 // Run only on a disposable standard hosted macOS runner. Build outputs stay
 // local to that runner; this script has no publication or credential API.
-import packager from '@electron/packager';
+import { packager } from '@electron/packager';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFile, writeFile, mkdir, mkdtemp, cp } from 'node:fs/promises';
