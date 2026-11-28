@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/yousan/hataori/internal/agent"
@@ -66,6 +68,12 @@ func TestStaleCompletion1040(t *testing.T) {
 				}
 				h.hook("new-session", "clear/hooks/05-SessionStart.json")
 				h.send(43, prompt(t, "clear/hooks/06-UserPromptSubmit.json"), false)
+				// Send opens the machine's turn before the codec sees its
+				// prompt. The retired prompt must not finish that turn either.
+				if a := h.hook("late-before-prompt", old.end); len(a.Events) != 0 {
+					t.Errorf("stale completion before prompt emitted %+v", a.Events)
+				}
+				h.wantCount(`SELECT count(*) FROM turns WHERE trigger='43' AND ended_at IS NULL`, 1)
 				h.hook("new", "clear/hooks/06-UserPromptSubmit.json")
 				if restart == "later-turn" {
 					h.restart()
@@ -109,6 +117,10 @@ func TestStaleCompletion1040WithoutHold(t *testing.T) {
 				t.Fatalf("normal end %q/%q: %v", gotOutcome, gotReason, err)
 			}
 			h.send(43, prompt(t, "clear/hooks/06-UserPromptSubmit.json"), false)
+			if a := h.hook("late-before-prompt", end); len(a.Events) != 0 {
+				t.Errorf("stale no-hold completion before prompt: %+v", a.Events)
+			}
+			h.wantCount(`SELECT count(*) FROM turns WHERE trigger='43' AND ended_at IS NULL`, 1)
 			h.hook("new", "clear/hooks/06-UserPromptSubmit.json")
 			if a := h.hook("late-old", end); len(a.Events) != 0 {
 				t.Errorf("stale no-hold completion: %+v", a.Events)
@@ -116,6 +128,80 @@ func TestStaleCompletion1040WithoutHold(t *testing.T) {
 			h.wantOpen("43")
 			h.hook("new-end", "clear/hooks/07-Stop.json")
 			h.wantCount(`SELECT count(*) FROM turns WHERE trigger='43' AND status='completion'`, 1)
+		})
+	}
+}
+
+// The transcript is a second source of turn ends. Delay its real interrupt
+// line until a later prompt in that same captured conversation is running.
+func TestStaleCompletion1040Transcript(t *testing.T) {
+	h := newStale1040Machine(t)
+	base := "../2.1.331/interrupt_background/"
+	h.hook("start", base+"hooks/01-SessionStart.json")
+	h.send(41, heldText, true)
+	h.hook("old", base+"hooks/12-UserPromptSubmit.json")
+	h.hook("closed", base+"hooks/21-SessionEnd.json")
+	h.hook("ready-again", base+"hooks/01-SessionStart.json")
+	h.send(43, prompt(t, base+"hooks/17-UserPromptSubmit.json"), false)
+	h.hook("new", base+"hooks/17-UserPromptSubmit.json")
+	found := false
+	for _, line := range lines(t, base+"transcript.jsonl") {
+		if !strings.Contains(string(line), interruptedLine) {
+			continue
+		}
+		found = true
+		a := h.c.Decode(agent.File, line)
+		h.apply(a)
+		if len(a.Events) != 0 {
+			t.Errorf("stale transcript interrupt emitted %+v", a.Events)
+		}
+	}
+	if !found {
+		t.Fatal("capture has no interrupt")
+	}
+	h.wantOpen("43")
+	h.hook("new-end", base+"hooks/18-Stop.json")
+	h.wantCount(`SELECT count(*) FROM turns WHERE trigger='43' AND status='completion'`, 1)
+}
+
+// Warm replays committed reads before restoring pending inputs. After the
+// held cleanup committed, the holds are gone; an otherwise identical
+// no-hold history still has its original turn open. A new Send opens a
+// later turn only in the first history. The codec sees the same state and
+// queued input in both, but the old Stop must have different effects.
+func TestStaleCompletion1040BeforePromptAfterReplay(t *testing.T) {
+	var machines []*stale1040Machine
+	var states [][]any
+	for _, held := range []bool{true, false} {
+		h := newStale1040Machine(t)
+		h.hook("start", "clear/hooks/01-SessionStart.json")
+		text := prompt(t, "clear/hooks/02-UserPromptSubmit.json")
+		if held {
+			text = heldText
+		}
+		h.send(41, text, held)
+		h.hook("old", "clear/hooks/02-UserPromptSubmit.json")
+		h.hook("closed", "clear/hooks/04-SessionEnd.json")
+		h.restart()
+		h.send(43, prompt(t, "clear/hooks/06-UserPromptSubmit.json"), false)
+		c := h.c
+		states = append(states, []any{c.ready, c.running, c.runningPrompt, c.closed, c.session, c.current,
+			c.pasted, c.queue, c.sent, c.turns, c.tasks, c.requests, c.seen})
+		machines = append(machines, h)
+	}
+	if !reflect.DeepEqual(states[0], states[1]) {
+		t.Fatal("the two replayed codecs unexpectedly have different lifecycle/input state")
+	}
+	for i, h := range machines {
+		t.Run([]string{"held", "no-hold"}[i], func(t *testing.T) {
+			h.t = t
+			h.hook("late-old", "clear/hooks/03-Stop.json")
+			if i == 0 {
+				h.wantCount(`SELECT count(*) FROM turns WHERE trigger='43' AND ended_at IS NULL`, 1)
+			} else {
+				h.wantCount(`SELECT count(*) FROM turns WHERE trigger='41' AND status='completion'`, 1)
+				h.wantCount(`SELECT count(*) FROM turns WHERE trigger='43'`, 0)
+			}
 		})
 	}
 }
@@ -177,7 +263,7 @@ func (h *stale1040Machine) apply(a Actions) {
 				return err
 			}
 			if e.Kind == agent.TurnStarted || e.Kind == agent.InputTaken || (e.Kind == agent.TurnEnded && !e.RetainInput && (e.Reason == agent.NotDelivered || e.Reason == agent.NotTaken || e.Status == agent.Interrupted)) {
-				if _, err := tx.ExecContext(ctx, `DELETE FROM pending_inputs WHERE session_id=1 AND id=?`, e.Input); err != nil {
+				if _, err := tx.ExecContext(ctx, `DELETE FROM pending_inputs WHERE session_id=1 AND request='' AND id=?`, e.Input); err != nil {
 					return err
 				}
 			}
