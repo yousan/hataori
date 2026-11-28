@@ -63,8 +63,9 @@ async function run() {
   let buffer = '';
   child.stdout.setEncoding('utf8');
   child.stdout.on('data', chunk => {
-    childLog = (childLog + chunk).slice(-16384); buffer += chunk;
+    childLog = (childLog + chunk).slice(-16384);
     if (aborted) return;
+    buffer += chunk;
     if (buffer.length > 32768) { fail(new Error('Fixture output limit')); return; }
     let at;
     while ((at = buffer.indexOf('\n')) !== -1) {
