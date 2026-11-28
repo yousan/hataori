@@ -11,28 +11,49 @@ import { NativeTransport } from '../src/transport.mjs';
 import { createWindow } from '../src/window.mjs';
 import { guiEnvironment } from '../src/lifecycle.mjs';
 
-if (process.platform !== 'darwin' || process.env.GITHUB_ACTIONS !== 'true' || process.env.RUNNER_ENVIRONMENT !== 'github-hosted' || process.env.CI !== 'true') throw new Error('Disposable standard macOS runner required');
 const { app, protocol } = electron;
-app.enableSandbox();
-// The harness, rather than Electron's last-window default, owns exit. Closing
-// the renderer must not interrupt the private fixture's graceful child join.
-app.on('window-all-closed', () => {});
-protocol.registerSchemesAsPrivileged([{ scheme: 'hataori-desktop', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } }]);
-const scratch = await mkdtemp(join(process.env.RUNNER_TEMP, 'hataori-electron-'));
-app.setPath('userData', scratch); app.setPath('sessionData', scratch);
 let child, window, transport, childDone;
+let aborted = false, intentionalExit = false, rejectFatal;
+const fatal = new Promise((_, reject) => { rejectFatal = reject; });
+const active = () => { if (aborted) throw new Error('Hosted proof already failed'); };
+const fail = error => {
+  const reason = error instanceof Error ? error : new Error('Unhandled hosted proof failure');
+  aborted = true;
+  rejectFatal(reason);
+  for (const p of pending.values()) p.reject(reason);
+  pending.clear();
+};
+// Electron's default exception dialog cannot be used as a headless failure
+// path. All asynchronous failures must reach the bounded owned cleanup below.
+process.on('uncaughtException', fail);
+process.on('unhandledRejection', fail);
 const pending = new Map();
 let childLog = '';
+async function bounded(promise, milliseconds, message) {
+  let timer;
+  try { return await Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message)), milliseconds); })]); }
+  finally { clearTimeout(timer); }
+}
 function awaitEvent(name) {
+  active();
   let timer;
   return new Promise((resolve, reject) => {
     timer = setTimeout(() => { pending.delete(name); reject(new Error('Fixture event timed out: ' + name)); }, 60000);
     pending.set(name, { resolve(value) { clearTimeout(timer); resolve(value); }, reject(error) { clearTimeout(timer); reject(error); } });
   });
 }
-async function tell(command, expected) { const next = awaitEvent(expected); child.stdin.write(command + '\n'); return next; }
-const proof = name => console.log('PASS desktop hosted ' + name);
+async function tell(command, expected) { active(); const next = awaitEvent(expected); child.stdin.write(command + '\n'); const value = await next; active(); return value; }
+const proof = name => { active(); console.log('PASS desktop hosted ' + name); };
 async function run() {
+  if (process.platform !== 'darwin' || process.env.GITHUB_ACTIONS !== 'true' || process.env.RUNNER_ENVIRONMENT !== 'github-hosted' || process.env.CI !== 'true') throw new Error('Disposable standard macOS runner required');
+  app.enableSandbox();
+  // Only this harness creates windows. Retain the handle before loadURL can
+  // block, and destroy any late creation after failure rather than adopting it.
+  app.on('browser-window-created', (_event, created) => { if (aborted) created.destroy(); else window = created; });
+  app.on('window-all-closed', () => {});
+  protocol.registerSchemesAsPrivileged([{ scheme: 'hataori-desktop', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } }]);
+  const scratch = await mkdtemp(join(process.env.RUNNER_TEMP, 'hataori-electron-'));
+  active(); app.setPath('userData', scratch); app.setPath('sessionData', scratch);
   const ready = awaitEvent('ready');
   child = spawn(process.env.DESKTOP_FIXTURE_BINARY, ['-test.run=^TestDesktopHostedFixture$', '-test.v', '-test.parallel=1', '-test.timeout=3m'], {
     stdio: ['pipe', 'pipe', 'pipe'], shell: false,
@@ -43,33 +64,38 @@ async function run() {
   child.stdout.setEncoding('utf8');
   child.stdout.on('data', chunk => {
     childLog = (childLog + chunk).slice(-16384); buffer += chunk;
-    if (buffer.length > 32768) { for (const p of pending.values()) p.reject(new Error('Fixture output limit')); pending.clear(); return; }
+    if (aborted) return;
+    if (buffer.length > 32768) { fail(new Error('Fixture output limit')); return; }
     let at;
     while ((at = buffer.indexOf('\n')) !== -1) {
       const line = buffer.slice(0, at); buffer = buffer.slice(at + 1);
       if (!line.startsWith('DESKTOP_FIXTURE ')) continue;
       try { const event = JSON.parse(line.slice(16)); pending.get(event.event)?.resolve(event); pending.delete(event.event); }
-      catch { for (const p of pending.values()) p.reject(new Error('Invalid private fixture event')); pending.clear(); }
+      catch { fail(new Error('Invalid private fixture event')); }
     }
   });
   child.stderr.on('data', chunk => { childLog = (childLog + chunk).slice(-16384); });
   childDone = new Promise((resolve, reject) => {
-    const fail = error => { for (const p of pending.values()) p.reject(error); pending.clear(); reject(error); };
-    child.once('error', () => fail(new Error('Private fixture could not start')));
-    child.once('close', code => code === 0 ? resolve() : fail(new Error('Private fixture failed')));
+    const ended = error => { fail(error); reject(error); };
+    child.once('error', () => ended(new Error('Private fixture could not start')));
+    child.once('close', code => code === 0 && intentionalExit ? resolve() : ended(new Error('Private fixture ended unexpectedly')));
   });
   childDone.catch(() => {});
   const fixture = await ready;
+  active(); console.log('Desktop hosted phase: private fixture ready');
   assert.equal(fixture.binding.Version, 'hataori ' + process.env.DESKTOP_PROOF_VERSION);
   transport = new NativeTransport(process.env.DESKTOP_TRANSPORT_BINARY, fixture.binding);
   const original = await transport.fetch(new Request('hataori-desktop://instance/'));
   const csp = original.headers.get('content-security-policy');
   assert.ok(csp?.includes("default-src 'self'")); assert.ok(!csp.includes('unsafe-eval'));
   assert.match(await original.text(), /\/assets\/index-[\w-]+\.js/u);
+  active(); console.log('Desktop hosted phase: private page fetched');
   await app.whenReady();
+  active();
   const facade = { fetch: request => transport.fetch(request), socket: (...args) => transport.socket(...args), close: () => transport.close() };
   window = await createWindow(electron, facade, join(dirname(fileURLToPath(import.meta.url)), '../src/preload.cjs'));
-  const evaluate = code => window.webContents.executeJavaScript(code);
+  active(); console.log('Desktop hosted phase: window loaded');
+  const evaluate = async code => { active(); const value = await window.webContents.executeJavaScript(code); active(); return value; };
   const security = await evaluate(`({ origin:location.origin, require:typeof require, process:typeof process, buffer:typeof Buffer, bridge:Object.keys(window.hataoriNative) })`);
   assert.equal(security.origin, 'hataori-desktop://instance');
   for (const name of ['require', 'process', 'buffer']) assert.equal(security[name], 'undefined');
@@ -127,17 +153,29 @@ async function run() {
   assert.equal((await attach('')).ended, 'ended');
   proof('persistent-stop-survives-launcher-restart-until-explicit-start');
   transport.close(); window.destroy(); window = null;
+  intentionalExit = true;
   child.stdin.end(); await childDone;
   assert.match(childLog, /--- PASS: TestDesktopHostedFixture /u);
   assert.ok(!childLog.includes('--- SKIP:'));
   proof('fixture-graceful-cleanup-no-pid-lookup');
 }
-try { await run(); app.exit(0); }
+try { await bounded(Promise.race([run(), fatal]), 150000, 'Hosted runtime deadline exceeded'); active(); app.exit(0); }
 catch (error) {
-  transport?.close(); window?.destroy(); child?.stdin.end();
-  if (childDone) await childDone.catch(() => {});
-  console.error('Desktop hosted proof failed:', error.message);
+  aborted = true;
+  console.error('Desktop hosted proof failed:', String(error.stack || error).slice(0, 4096));
   // The fixture uses only synthetic data; emit bounded diagnostic context.
   if (childLog) console.error(childLog);
+  const reportedLog = childLog;
+  for (const p of pending.values()) p.reject(new Error('Hosted proof ended'));
+  pending.clear(); intentionalExit = true;
+  // One broken handle must not prevent the other owned cleanup attempts.
+  for (const close of [() => transport?.close(), () => window?.destroy(), () => child?.stdin.end()]) {
+    try { close(); } catch { console.error('Hosted owned-handle cleanup refused'); }
+  }
+  if (childDone) {
+    try { await bounded(childDone.catch(() => {}), 30000, 'Fixture child did not join'); }
+    catch (joinError) { console.error(joinError.message); }
+  }
+  if (childLog !== reportedLog) console.error('Fixture cleanup context:', childLog);
   app.exit(1);
 }
