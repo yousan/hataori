@@ -44,7 +44,7 @@ function awaitEvent(name) {
 }
 async function tell(command, expected) { active(); const next = awaitEvent(expected); child.stdin.write(command + '\n'); const value = await next; active(); return value; }
 const proof = name => { active(); console.log('PASS desktop hosted ' + name); };
-async function run() {
+async function initialize() {
   if (process.platform !== 'darwin' || process.env.GITHUB_ACTIONS !== 'true' || process.env.RUNNER_ENVIRONMENT !== 'github-hosted' || process.env.CI !== 'true') throw new Error('Disposable standard macOS runner required');
   app.enableSandbox();
   // Only this harness creates windows. Retain the handle before loadURL can
@@ -54,6 +54,9 @@ async function run() {
   protocol.registerSchemesAsPrivileged([{ scheme: 'hataori-desktop', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } }]);
   const scratch = await mkdtemp(join(process.env.RUNNER_TEMP, 'hataori-electron-'));
   active(); app.setPath('userData', scratch); app.setPath('sessionData', scratch);
+}
+async function run() {
+  active();
   const ready = awaitEvent('ready');
   child = spawn(process.env.DESKTOP_FIXTURE_BINARY, ['-test.run=^TestDesktopHostedFixture$', '-test.v', '-test.parallel=1', '-test.timeout=3m'], {
     stdio: ['pipe', 'pipe', 'pipe'], shell: false,
@@ -160,8 +163,7 @@ async function run() {
   assert.ok(!childLog.includes('--- SKIP:'));
   proof('fixture-graceful-cleanup-no-pid-lookup');
 }
-try { await bounded(Promise.race([run(), fatal]), 150000, 'Hosted runtime deadline exceeded'); active(); app.exit(0); }
-catch (error) {
+async function failed(error) {
   aborted = true;
   console.error('Desktop hosted proof failed:', String(error.stack || error).slice(0, 4096));
   // The fixture uses only synthetic data; emit bounded diagnostic context.
@@ -180,3 +182,16 @@ catch (error) {
   if (childLog !== reportedLog) console.error('Fixture cleanup context:', childLog);
   app.exit(1);
 }
+
+async function execute() {
+  try { await bounded(Promise.race([run(), fatal]), 150000, 'Hosted runtime deadline exceeded'); active(); app.exit(0); }
+  catch (error) { await failed(error); }
+}
+
+// Electron calls appCodeLoaded only when this entry module finishes evaluating.
+// Await pre-ready path/scheme initialization, then release module evaluation;
+// awaiting the whole proof here would deadlock its app.whenReady() call.
+try {
+  await bounded(Promise.race([initialize(), fatal]), 15000, 'Hosted initialization deadline exceeded');
+  void execute();
+} catch (error) { void failed(error); }
