@@ -94,3 +94,41 @@ A replacement supervisor thread requires explicit destination repair. Corrupt or
 unreadable data produces a blocked-record notice on the next permitted wake.
 Interruption, budget-boundary races, revocation after wake freezing and report
 crash windows require observation/follow-up; they are not claimed solved here.
+
+## Pending report recovery (#1125)
+
+This iteration follows the accepted initial slice; it does not reopen its trial.
+The existing scope-file write journal retains one settled canonical
+`notes/work.json` write per directory, with its actual writer, event boundary and
+content version. Settlement after restart retains that association too. No record
+schema, protocol or database migration is added. A byte-identical rewrite retains
+the association; changed content (including only evidence/receipt/next text)
+supersedes it and can request fresh rendering. Do not rewrite completed work just
+to acknowledge transport, or use unknown delivery to justify a new version/report;
+fresh reporting needs an explicit new request. This is a tool instruction, not a
+machine-enforced authorization for record edits. Preserve a pending report before
+replacing its work, just as unfinished work must be preserved.
+
+For a complete record, the next otherwise permitted own wake distinguishes a
+pending rendering from a final already prepared. The original writer's final
+counts only in its actual open turn and only if it is the recorded own thread.
+Recovery finals must belong to an own wake whose accepted input includes the
+exact journal/version marker. Unrelated conversation/person turns do not count.
+The model reads the current record before rendering its ordinary final answer;
+the recovered prompt grants no action, sender, reminder or budget exemption.
+
+Any associated final, including empty/quiet or policy-held output, stops further
+rendering requests. Existing ordinary outbox keys distinguish prepared without
+known enqueue, enqueued/unconfirmed, observed sent, refused/cancelled and unknown.
+These are observations, not a new delivery promise. Digest/suppressed output can
+remain prepared without a directly correlated ordinary receipt. Refused or
+unknown results never authorize a duplicate; existing transport owns retries.
+Report content/adequacy remains the model's assessment under the user policy.
+
+Legacy or externally edited records without a matching retained write, unreadable
+associations, and histories exceeding the bounded 1024-event correlation window
+remain visibly unknown and require explicit reconciliation. There is no new wake
+source: without an already accepted event/reminder, no autonomous recovery time
+is promised. Frozen-wake policy/revocation races and exactly-once transport remain
+outside this iteration. Operator deployment/trial and safety monitoring stay with
+their existing owner; this worker performs only isolated fake regressions.

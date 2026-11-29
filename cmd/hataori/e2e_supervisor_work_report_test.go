@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -16,7 +18,16 @@ import (
 // The fake exits after the assessment's durable MCP write, before rendering
 // any final answer. Only an already accepted reminder supplies the later wake.
 func TestSupervisorWorkReportInterruptedBeforeRendering(t *testing.T) {
-	wt := newWakeTest(t, budget(0, 0, 0), func(cfg map[string]any) {
+	testWorkReportInterruption(t, 0)
+}
+
+func TestSupervisorWorkReportRetainsBudgetWait(t *testing.T) {
+	testWorkReportInterruption(t, 1)
+}
+
+func testWorkReportInterruption(t *testing.T, turns int) {
+	t.Helper()
+	wt := newWakeTest(t, budget(turns, 0, 0), func(cfg map[string]any) {
 		cfg["scopes"].([]map[string]any)[0]["supervisor"].(map[string]any)["instructions"] = "wake-script"
 	})
 	stop, owner, sv := wt.start(t)
@@ -53,10 +64,39 @@ func TestSupervisorWorkReportInterruptedBeforeRendering(t *testing.T) {
 	stop()
 	wt.clock().advance(11 * time.Minute)
 	stop, owner, _ = wt.start(t)
+	if turns > 0 {
+		wt.noticed(t, sv, 1)
+		if got := wt.wakes(t, sv.ID); len(got) != 0 {
+			t.Fatalf("budget bypass: %v", got)
+		}
+		stored, err := os.ReadFile(filepath.Join(threadDir(t, wt.r.root, sv.ID), supervisor.WorkPath))
+		if err != nil || !strings.Contains(string(stored), `"state": "complete"`) {
+			t.Fatalf("budget wait lost assessment: %s %v", stored, err)
+		}
+		wt.until(t, wakeBase.Add(time.Hour+time.Minute))
+	}
 	wake := wt.wokenN(t, owner, sv.ID, 1)[0]
 	if !strings.Contains(wake, "Pending work report") || !strings.Contains(wake, `"state":"complete"`) {
 		t.Fatalf("pending report lost across restart: %s", wake)
 	}
 	conv := surface.Conversation{Channel: sv.Links[0].Channel, Thread: sv.Links[0].Thread}
 	wt.r.posted(t, conv, "recovered work report")
+	// Wait for the ordinary outbox receipt before another supported restart.
+	eventually(t, "ordinary report receipt", 10*time.Second, func() bool {
+		var n int
+		err := wt.db.QueryRow(`SELECT count(*) FROM chat_outbox WHERE state = 'sent' AND json_extract(message, '$.text') = 'recovered work report'`).Scan(&n)
+		return err == nil && n == 1
+	})
+	if turns > 0 {
+		return
+	}
+	api = connect()
+	remindIn(t, api, 10*time.Minute, "reply (quiet)")
+	stop()
+	wt.clock().advance(11 * time.Minute)
+	stop, owner, _ = wt.start(t)
+	wake = wt.wokenN(t, owner, sv.ID, 2)[1]
+	if strings.Contains(wake, "Pending work report") || !strings.Contains(wake, "delivery: sent") {
+		t.Fatalf("reported item requested another rendering: %s", wake)
+	}
 }
