@@ -562,6 +562,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			}
 		}
 	}
+	configureDashboardAccessNotices(c, fronts)
 	// The front ends end, and are waited for, before what they use is closed.
 	feCtx, feCancel := context.WithCancel(ctx)
 	var feDone sync.WaitGroup

@@ -24,7 +24,7 @@ func TestDashboardSetupIsNeverGrantedToPlugins(t *testing.T) {
 	// An injected Grant cannot turn the non-bearer operation name into a
 	// capability, even when its plugin identity resolves to the owner.
 	caller := (Grant{ID: "owner-fixture", Operations: []string{"DashboardSetup"}}).Caller()
-	if caller.May.Has(control.OpSetup) || slices.Contains(caller.Limit.Operations, "DashboardSetup") {
+	if caller.May.Has(control.OpSetup) || caller.May.Has(control.OpDashboardRequest) || slices.Contains(caller.Limit.Operations, "DashboardSetup") {
 		t.Fatal("forged plugin grant acquired owner setup")
 	}
 }

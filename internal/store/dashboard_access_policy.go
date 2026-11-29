@@ -25,9 +25,11 @@ type AccessNoticeAttempt struct {
 }
 
 type AccessNoticeDisposition struct {
-	State   string
-	RetryAt time.Time
-	Send    bool
+	Attempts    int
+	LastOutcome string
+	State       string
+	RetryAt     time.Time
+	Send        bool
 }
 
 // AccessNoticePolicy is shared by status and transactional notice admission.
@@ -37,6 +39,10 @@ func AccessNoticePolicy(now time.Time, reference, identity, owner string, attemp
 	var next time.Time
 	var own []time.Time
 	tries := 0
+	lastOutcome := ""
+	result := func(state string, send bool, at time.Time) AccessNoticeDisposition {
+		return AccessNoticeDisposition{State: state, Send: send, RetryAt: at, Attempts: tries, LastOutcome: lastOutcome}
+	}
 	advance := func(t time.Time) {
 		if t.After(next) {
 			next = t
@@ -45,11 +51,12 @@ func AccessNoticePolicy(now time.Time, reference, identity, owner string, attemp
 	for _, a := range attempts {
 		if a.Reference == reference {
 			tries++
+			lastOutcome = a.Outcome
 			switch a.Outcome {
 			case "delivered":
-				return AccessNoticeDisposition{State: "delivered"}
+				return result("delivered", false, time.Time{})
 			case "sending", "delivery_unknown":
-				return AccessNoticeDisposition{State: "delivery_unknown"}
+				return result("delivery_unknown", false, time.Time{})
 			}
 			advance(a.At.Add(time.Duration(tries) * 5 * time.Minute))
 		}
@@ -64,14 +71,14 @@ func AccessNoticePolicy(now time.Time, reference, identity, owner string, attemp
 		}
 	}
 	if tries >= AccessAttemptLimit {
-		return AccessNoticeDisposition{State: "retry_exhausted"}
+		return result("retry_exhausted", false, time.Time{})
 	}
 	if len(own) >= AccessOwnerLimit {
 		sort.Slice(own, func(i, j int) bool { return own[i].Before(own[j]) })
 		advance(own[len(own)-AccessOwnerLimit].Add(AccessOwnerWindow))
 	}
 	if next.After(now) {
-		return AccessNoticeDisposition{State: "deferred", RetryAt: next}
+		return result("deferred", false, next)
 	}
-	return AccessNoticeDisposition{State: "queued", Send: true}
+	return result("queued", true, time.Time{})
 }

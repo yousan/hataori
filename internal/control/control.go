@@ -255,7 +255,9 @@ type API interface {
 	SignInLink(ctx context.Context, way Way) (string, error)
 
 	// DashboardSetup inspects, plans, explicitly applies, resumes or cancels
-	// local dashboard setup. Every action needs OpSetup and the current owner.
+	// local dashboard setup. Owner setup needs OpSetup and the current owner.
+	// Since 4.3, request/request-status/request-resume use OpDashboardRequest
+	// and current scoped distinct identity, recording no sign-in grant.
 	// A plan or apply result never proves listener readiness. Since 4.2.
 	DashboardSetup(ctx context.Context, r DashboardSetupRequest) (DashboardSetupStatus, error)
 
@@ -422,7 +424,7 @@ type Caller struct {
 	// names it in the log line of a refusal. Since protocol 3.23.
 	Via    string
 	Scopes []string // the scopes it may see and act in; a thread of another is answered as none (ErrNotFound)
-	May    Ops      // any of OpRead, OpStart, OpSend, OpAnswer, OpStop, OpSignIn, OpHost, OpAttach, OpClose, OpRemove, OpName, OpAsk, OpHostInput, OpTakeIn, OpTrust, OpReopen, OpSetup
+	May    Ops      // any of OpRead, OpStart, OpSend, OpAnswer, OpStop, OpSignIn, OpHost, OpAttach, OpClose, OpRemove, OpName, OpAsk, OpHostInput, OpTakeIn, OpTrust, OpReopen, OpSetup, OpDashboardRequest
 	// NoText leaves text written by a person or an agent out of what the
 	// caller reads: ThreadInfo.Title, ThreadInfo.Last and ThreadInfo.Name,
 	// ThreadDetail.Recent, the text of its requests and a question's
@@ -559,6 +561,8 @@ const (
 	// OpSetup is local dashboard setup only, on an authenticated owner
 	// connection or the owner's explicitly requested chat command. Since 4.2.
 	OpSetup
+	// OpDashboardRequest records/resumes a scoped member request only; never a sign-in grant.
+	OpDashboardRequest
 )
 
 // ViaProposal is the Via of the caller as which the core makes the call of
