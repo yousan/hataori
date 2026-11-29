@@ -24,11 +24,19 @@ func dashboardSettingsOverview(t *testing.T, lang string) {
 	var mu sync.Mutex
 	var unexpected, mutations []string
 	var removed, refuseRemove, refuseTrusts, refusePasskeyList bool
+	historyRead, historyRelease := make(chan struct{}), make(chan struct{})
+	var historySeen, historyDone sync.Once
+	defer historyDone.Do(func() { close(historyRelease) })
+	var refuseThird bool
+	thirdRead, thirdRelease := make(chan struct{}), make(chan struct{})
+	var thirdSeen, thirdDone sync.Once
+	defer thirdDone.Do(func() { close(thirdRelease) })
 	refuseRemove = true
 	threads := make([]map[string]any, 6)
 	for i, state := range []string{"running", "waiting", "asleep", "closed", "failed", "idle"} {
 		threads[i] = map[string]any{"id": i + 1, "scope": "synthetic", "state": state, "links": []any{}, "repo": "https://example.test/project", "title": fmt.Sprintf("Synthetic work %d", i+1), "created": "2026-01-01T00:00:00Z", "updated": fmt.Sprintf("2026-01-%02dT00:00:00Z", i+1), "requests": []any{}, "agent": "fixture-agent", "model": "fixture-model", "last": fmt.Sprintf("Recorded synthetic output %d", i+1)}
 	}
+	threads[0]["last"] = strings.Repeat("Synthetic long output ", 20)
 	threads[1]["requests"] = []any{map[string]any{"id": "synthetic-question", "kind": 0, "text": "Synthetic decision requested", "choices": []any{}}}
 	events := []any{map[string]any{"pos": 1, "thread": 2, "kind": "text", "time": "2026-01-01T00:00:00Z", "data": map[string]any{"text": "Synthetic useful result before tools", "final": true}}}
 	for i := 2; i <= 21; i++ {
@@ -88,12 +96,30 @@ func dashboardSettingsOverview(t *testing.T, lang string) {
 				w.WriteHeader(404)
 				return
 			}
+			if n == 3 && refuseThird && r.URL.Query().Get("events") == "40" {
+				thirdSeen.Do(func() { close(thirdRead) })
+				mu.Unlock()
+				select {
+				case <-thirdRelease:
+				case <-r.Context().Done():
+				}
+				mu.Lock()
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
 			answer(threads[n-1])
 		case "/api/threadevents":
 			if r.URL.Query().Get("thread") == "4" {
 				before, _ := strconv.Atoi(r.URL.Query().Get("before"))
 				end := len(history)
 				if before > 0 {
+					historySeen.Do(func() { close(historyRead) })
+					mu.Unlock()
+					select {
+					case <-historyRelease:
+					case <-r.Context().Done():
+					}
+					mu.Lock()
 					end = before - 1
 				}
 				start := end - 100
@@ -155,7 +181,7 @@ func dashboardSettingsOverview(t *testing.T, lang string) {
 	t.Cleanup(s.Close)
 	b := newBrowser(t, "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1")
 	b.call("Page.enable", map[string]any{})
-	b.call("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": `localStorage.setItem('hataori-session','fixture-settings');localStorage.setItem('hataori.theme','light');window.__errors=[];addEventListener('error',e=>__errors.push(e.message));const report=console.error.bind(console);console.error=(...args)=>{__errors.push(args.join(' '));report(...args)};`})
+	b.call("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": `localStorage.setItem('hataori-session','fixture-settings');localStorage.setItem('hataori.theme','light');window.__thirdRefused=false;const originalFetch=window.fetch;window.fetch=async(...a)=>{const r=await originalFetch(...a);if(String(a[0]).includes('/api/thread?')&&new URL(String(a[0]),location.href).searchParams.get('thread')==='3'&&r.status===403)window.__thirdRefused=true;return r};window.__errors=[];addEventListener('error',e=>__errors.push(e.message));const report=console.error.bind(console);console.error=(...args)=>{__errors.push(args.join(' '));report(...args)};`})
 	b.call("Page.navigate", map[string]any{"url": s.URL + "/?lang=" + lang})
 	b.until("synthetic dashboard", `document.querySelector('.me-name')?.textContent==='synthetic-account' && !!document.querySelector('.row[data-thread="2"]')`)
 	nav := func(view string) {
@@ -178,6 +204,7 @@ func dashboardSettingsOverview(t *testing.T, lang string) {
 	b.until("all six historical/current rows", `document.querySelectorAll('.all-threads tr[data-thread]').length===6`)
 	b.click(`[data-overview-technical]`)
 	b.until("real optional technical values", `document.querySelector('.all-threads td[data-col=agent]').textContent.includes('fixture-model') && document.querySelectorAll('.all-threads td[data-col=branch]').length===6`)
+	b.until("technical last output remains clipped with its full tooltip", `(()=>{const td=document.querySelector('.all-threads tr[data-thread="1"] td[data-col=last]');return td.title.length>200 && td.scrollWidth>td.clientWidth && getComputedStyle(td).whiteSpace==='nowrap' && td.getBoundingClientRect().width<200})()`)
 	b.until("headings stay horizontal", `[...document.querySelectorAll('.all-threads th[data-col]')].every(e=>getComputedStyle(e).whiteSpace==='nowrap' && e.getBoundingClientRect().height<80)`)
 	b.eval(`document.querySelector('.all-threads tr[data-thread="2"] .row-open').focus();true`, nil)
 	b.key("Enter", "Enter", 13, 0, "\r")
@@ -243,15 +270,28 @@ func dashboardSettingsOverview(t *testing.T, lang string) {
 	b.until("stale usage labelled with observation time", `!!document.querySelector('[data-settings-limit=fixture-agent] [data-stale=true]')`)
 	channelScreenshot(t, b, "settings-admin-"+lang)
 	b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 390, "height": 844, "deviceScaleFactor": 1, "mobile": true})
-	b.until("narrow Settings fits", `document.documentElement.scrollWidth<=390 && document.querySelector('.settings-categories').getBoundingClientRect().width<=390`)
+	b.until("narrow Settings fits", `document.querySelector('.shell').dataset.layout==='narrow' && document.documentElement.scrollWidth<=390 && document.querySelector('.settings-categories').getBoundingClientRect().width<=390`)
 	channelScreenshot(t, b, "settings-narrow-"+lang)
 	nav("overview")
 	b.click(`[data-overview-technical]`)
 	b.until("narrow Overview has readable horizontal headings", `document.documentElement.scrollWidth<=390 && [...document.querySelectorAll('.all-threads th[data-col]')].every(e=>getComputedStyle(e).whiteSpace==='nowrap')`)
 	channelScreenshot(t, b, "settings-overview-narrow-"+lang)
+	// Narrow Work reuses the pane. A refused read for B must never display A's requests.
+	b.click(`.all-threads tr[data-thread="2"] .row-open`)
+	b.until("request belongs to narrow thread A", `!!document.querySelector('[data-work-summary="2"] [data-summary-request=synthetic-question]')`)
+	b.eval(`window.__requestPane=document.querySelector('[data-work-summary="2"]').closest('.narrow-thread');true`, nil)
+	mu.Lock()
+	refuseThird = true
+	mu.Unlock()
+	nav("overview")
 	b.eval(`document.querySelector('.all-threads tr[data-thread="3"] .row-open').focus();true`, nil)
+	b.until("historical row has keyboard focus in the settled narrow layout", `document.querySelector('.shell').dataset.layout==='narrow' && document.activeElement===document.querySelector('.all-threads tr[data-thread="3"] .row-open')`)
 	b.key("Enter", "Enter", 13, 0, "\r")
 	b.until("historical narrow row opens real Work", `document.querySelector('[data-app-panel=work]').dataset.active==='true' && !!document.querySelector('[data-work-summary="3"]')`)
+	waitSettingsFixture(t, "thread B requests", thirdRead)
+	b.until("reused pane never attributes A requests to refused B", `document.querySelector('[data-work-summary="3"]').closest('.narrow-thread')===__requestPane && !document.querySelector('[data-work-summary="3"] [data-summary-request]') && !document.querySelector('[data-work-summary="3"]').textContent.includes('Synthetic decision requested')`)
+	thirdDone.Do(func() { close(thirdRelease) })
+	b.until("refused B read leaves no A request", `__thirdRefused && !document.querySelector('[data-work-summary="3"] [data-summary-request]')`)
 	// A folded page of tools must not drain all history just to fill pixels.
 	// Expanded entries keep their scroll anchor when an older page extends the group.
 	nav("overview")
@@ -259,13 +299,16 @@ func dashboardSettingsOverview(t *testing.T, lang string) {
 	b.until("bounded folded tool history with explicit older action", `document.querySelector('[data-conversation="4"]')?.dataset.start==='no' && document.querySelectorAll('[data-conversation="4"] .conv-tool').length===100 && !!document.querySelector('[data-conversation="4"] [data-conversation-older]')`)
 	b.click(`[data-conversation="4"] .execution-group > details > summary`)
 	b.until("history group expanded", `!!document.querySelector('[data-conversation="4"] .execution-group > details[open]')`)
-	b.eval(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>{const c=document.querySelector('[data-conversation="4"]');window.__historyOffset=c.querySelector('li[data-kind=tool][data-pos="22"]').getBoundingClientRect().top-c.getBoundingClientRect().top;resolve(true)})))`, nil)
 	b.click(`[data-conversation="4"] [data-conversation-older]`)
+	waitSettingsFixture(t, "older history", historyRead)
+	// Open and focus an original inner detail while the older response is held.
+	b.eval(`document.querySelector('[data-conversation="4"] li[data-kind=tool][data-pos="22"] > details > summary').focus();true`, nil)
+	b.key("Enter", "Enter", 13, 0, "\r")
+	b.until("inner historical detail expanded and focused", `document.querySelector('[data-conversation="4"] li[data-kind=tool][data-pos="22"] > details').open && document.activeElement===document.querySelector('[data-conversation="4"] li[data-kind=tool][data-pos="22"] > details > summary')`)
+	b.eval(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>{const c=document.querySelector('[data-conversation="4"]');window.__historyInner=c.querySelector('li[data-kind=tool][data-pos="22"] > details');window.__historyGroup=__historyInner.closest('.execution-group');window.__historyFocus=document.activeElement;window.__historyOffset=__historyInner.parentElement.getBoundingClientRect().top-c.getBoundingClientRect().top;resolve(true)})))`, nil)
+	historyDone.Do(func() { close(historyRelease) })
 	b.until("complete expanded historical page", `document.querySelector('[data-conversation="4"]')?.dataset.start==='yes' && document.querySelectorAll('[data-conversation="4"] .conv-tool').length===120`)
-	var historyDebug map[string]any
-	b.eval(`(()=>{const c=document.querySelector('[data-conversation="4"]');const entry=c.querySelector('li[data-kind=tool][data-pos="22"]');return {old:__historyOffset,now:entry.getBoundingClientRect().top-c.getBoundingClientRect().top,top:c.scrollTop,height:c.clientHeight,total:c.scrollHeight,open:!!c.querySelector('.execution-group>details[open]')}})()`, &historyDebug)
-	t.Logf("history anchor: %v", historyDebug)
-	b.until("expanded history and precise semantic scroll anchor retained", `(()=>{const c=document.querySelector('[data-conversation="4"]');const entry=c.querySelector('li[data-kind=tool][data-pos="22"]');return c.dataset.start==='yes' && c.querySelectorAll('.conv-tool').length===120 && !!c.querySelector('.execution-group > details[open]') && Math.abs(entry.getBoundingClientRect().top-c.getBoundingClientRect().top-__historyOffset)<=2})()`)
+	b.until("history retains actual inner DOM, expansion, keyboard focus and semantic anchor", `(()=>{const c=document.querySelector('[data-conversation="4"]');const entry=c.querySelector('li[data-kind=tool][data-pos="22"]');return entry.querySelector(':scope > details')===__historyInner && __historyInner.open && entry.closest('.execution-group')===__historyGroup && document.activeElement===__historyFocus && !!c.querySelector('.execution-group > details[open]') && Math.abs(entry.getBoundingClientRect().top-c.getBoundingClientRect().top-__historyOffset)<=2})()`)
 	completionText := "no completion is recorded"
 	if lang == "ja" {
 		completionText = "完了の記録はありません"

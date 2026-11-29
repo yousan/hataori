@@ -1,27 +1,23 @@
 import { Children, useState, type ReactNode } from "react";
 import type { Entry } from "./conversation";
 import { t } from "./catalog";
-import { executionGroups } from "./executionGroups";
+import { identifiedExecutionGroups } from "./executionGroups";
 import "./workSummary.css";
 
-// A history page can extend the first group. Remember expanded entry positions
-// so that extending a group does not collapse details the person is reading.
+// Reconcile group identity before committing new entries, so browser-owned
+// expansion and focus survive both prepended history and appended output.
 export function ExecutionList({ entries, children }: { entries: readonly Entry[]; children: ReactNode }) {
   const lines = Children.toArray(children);
-  const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set());
-  return <ol className="conv-list">{executionGroups(entries).map(g => {
+  const [snapshot, setSnapshot] = useState(() => ({ entries, groups: identifiedExecutionGroups(entries, []) }));
+  let groups = snapshot.groups;
+  if (snapshot.entries !== entries) {
+    groups = identifiedExecutionGroups(entries, snapshot.groups);
+    setSnapshot({ entries, groups });
+  }
+  return <ol className="conv-list">{groups.map(g => {
     if (!g.tools) return lines[g.start];
-    const positions = entries.slice(g.start, g.end).map(e => e.pos);
-    const open = positions.some(pos => expanded.has(pos));
-    return <li key={g.pos} data-pos={g.pos} className="execution-group">
-      <details open={open} onToggle={e => {
-        const nextOpen = e.currentTarget.open;
-        setExpanded(have => {
-          const next = new Set(have);
-          for (const pos of positions) { if (nextOpen) next.add(pos); else next.delete(pos); }
-          return next.size === have.size && [...next].every(pos => have.has(pos)) ? have : next;
-        });
-      }}><summary>{t("work.details", { n: g.end - g.start })}</summary><ol>{lines.slice(g.start, g.end)}</ol></details>
+    return <li key={g.key} data-pos={g.pos} className="execution-group">
+      <details><summary>{t("work.details", { n: g.end - g.start })}</summary><ol>{lines.slice(g.start, g.end)}</ol></details>
     </li>;
   })}</ol>;
 }

@@ -23,3 +23,21 @@ test("only consecutive execution details fold; text, requests and turn boundarie
   assert.equal(JSON.stringify(list), before);
   assert.deepEqual(executionGroups([]), []);
 });
+
+test("tool group identity survives prepend, append and a split without duplicate keys", async () => {
+  const { identifiedExecutionGroups } = await import("../src/executionGroups.ts");
+  const tool = (pos: number) => ({ kind: "tool", pos, tool: "synthetic" }) as Entry;
+  const text = (pos: number) => ({ kind: "text", pos, text: "Recorded" }) as Entry;
+  const initial = identifiedExecutionGroups([tool(22), tool(23)], []);
+  const before = JSON.stringify(initial);
+  const prepended = identifiedExecutionGroups([text(1), tool(2), tool(22), tool(23)], initial);
+  assert.equal(prepended[1].key, initial[0].key);
+  const appended = identifiedExecutionGroups([text(1), tool(2), tool(22), tool(23), tool(24)], prepended);
+  assert.equal(appended[1].key, initial[0].key);
+  const split = identifiedExecutionGroups([tool(2), text(3), tool(22), tool(23), tool(24)], appended);
+  assert.equal(split[0].key, initial[0].key);
+  assert.notEqual(split[2].key, initial[0].key);
+  assert.equal(new Set(split.map(g => g.key)).size, split.length);
+  assert.equal(JSON.stringify(initial), before);
+  assert.deepEqual(identifiedExecutionGroups([], split), []);
+});

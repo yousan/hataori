@@ -95,7 +95,7 @@ Linux/macOS and exact actual merge-main CI, plus independent implementation and
 separate privacy reviews, remain mandatory. Draft CI is development feedback.
 Merge, operator rollout and actual-screen verification are separate stages.
 
-Final local verification: 195 pinned web checks passed, zero failures/skips;
+Initial H6c34 local verification: 195 pinned web checks passed, zero failures/skips;
 embedded build reproduced byte-for-byte. The combined EN/JA synthetic browser
 run passed in 15.455s; focused in-process authority/session/member regressions
 passed in 1.187s. Formatting, vet and diff checks passed. Nine UI removal
@@ -104,3 +104,73 @@ assertions; the earlier own-list mutant's unused-variable compile failure was
 not counted and was replaced by a compiling boundary removal that fails the
 own-person assertion. Earlier initial history tests found a changing header
 height and prompted the retained exact-position regression and fix.
+
+
+## Review and ready-head CI correction
+
+H6c34aac0 is not accepted. The two independent exact-head source reviews and
+the current automated thread were read. The implementation review found nested
+detail remounting and cross-thread request attribution; the separate privacy
+review found a native/unknown account-method label guessed as a sign-in link.
+The supervisor additionally identified stale account data after the existing
+addPasskey fallback adopts a session. All four findings are addressed here:
+
+- Reconcile execution group keys through shared recorded entry positions.
+  Uncontrolled outer and inner details retain their actual DOM and focus when
+  earlier history extends the group. The original Line component is unchanged.
+- Keep cached requests with their thread ID; a reused narrow pane cannot expose
+  another thread's requests while its own read is pending or refused.
+- Subscribe the account read to the existing proof/session observer, with
+  cleanup and latest-read ordering. Keep the mounted dialog during a successful
+  same-person method refresh. No session, authorization or ceremony code changes.
+- Map known web/local/native ways explicitly; unsupported ways say unavailable.
+  Native labels are tested with synthetic responses on Linux, not a native build.
+
+The actual failed macOS job 141486288256 of ready run 46307376473 was downloaded
+and inspected. Its FourFixes clipping and NamesAndWidths 200-character failures
+come from the new wrapping rule applying to technical columns. Wrapping now
+applies only to the compact Overview; technical output retains existing clipping
+and full tooltip. Its passkey test clicked before the new asynchronous availability
+read offered the action; that test now waits for the real supported action before
+using the original list/removal assertions. The Japanese narrow-row log shows a
+selected row but the narrow list in Work. The synthetic test now waits for React's
+actual narrow layout and verifies focus before native Enter activation. This is
+not a claim to have reproduced or accepted the macOS behavior locally: the
+replacement head still needs its own full hosted Linux/macOS run.
+
+New account interaction cases consume a link proof, or start with an expired
+proof, then exercise the unchanged own-person passkey check/adoption. Even a
+subsequent refused registration must show the adopted method, retain the same
+open dialog/page and real person-scoped channel selection, and report refusal
+without claiming a save. Only the exact deliberate synthetic ceremony routes
+may be written; every other mutation/authorization mismatch fails the fixture.
+The pending passkey-list response also proves no action is offered before the
+supported read completes. Browser credential methods are mocked; there is no
+real authenticator, account, daemon or provider.
+
+The history regression holds the older response, expands and focuses an
+original inner tool detail with the keyboard, then checks the same DOM nodes,
+open states, focused summary and <=2px semantic scroll anchor after prepend.
+A delayed then refused B read checks a reused narrow pane never displays A's
+request. Pure grouping cases cover prepend, append, split keys and immutability.
+Known and unknown method mappings include both passkey flags.
+
+Initial test-harness failures (a missing synthetic /signin fallback, comparing a
+DOM child recreated by the existing terminal probe, and a selector matching the
+outer group instead of its semantic inner entry) were corrected. They are not
+counted as product regressions or passing acceptance. The original screenshots
+above document the initial UI comparison; the repair evidence is the focused
+interaction and removal controls, not a new production-screen claim.
+
+Replacement-source local verification (serial Linux): pinned Node 24.22.1
+`npm ci --ignore-scripts`; 197 web checks pass, zero failures/skips. Pinned build
+and a second build are byte-identical. Combined settings/overview/account plus
+prior channel/navigation synthetic regressions pass in 18.062s; focused real
+in-process authority/session/member tests pass in 1.129s. Formatting is clean,
+serialized vet and diff checks pass. Six disposable compiling removal controls
+fail the intended behavioral assertions: original nested-detail key, original
+untagged request cache, missing account observer for consumed and expired proof,
+old native-method guess, and wrapping applied to technical columns. Original
+sources and generated assets are unchanged by the controls. Full ready-H and
+actual-M CI and fresh independent source reviews are still required; the failed
+old head has not been retried or accepted.

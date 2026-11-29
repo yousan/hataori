@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { t } from "./catalog";
 import { useLayout } from "./layout";
-import { linkRefused } from "./session";
+import { linkRefused, watchProof } from "./session";
 import { useDashboard, useNow } from "./live";
 import { StatusBar } from "./StatusBar";
 import { TabBar, tabID } from "./TabBar";
@@ -60,14 +60,20 @@ export function App() {
   // threads of a scope it covers are those the chat shows (show.tsx).
   const open = useMemo(() => openInChat(d.layout, d.threads ?? []), [d.layout, d.threads]);
   const hiddenThreads = hiddenCount(showing, d.threads, open);
-  // Who signed in and how, for the tree's bottom bar: read once a session
-  // is there.
+  // Read the actual account again when the existing proof/session observer
+  // announces adoption, including passkey checks within the Settings dialog.
   const [me, setMe] = useState<Me | null>(null);
   useEffect(() => {
     if (d.signedOut) { setMe(null); return; }
     let closed = false;
-    readMe().then((value) => { if (!closed) setMe(value); }, () => { if (!closed) setMe(null); });
-    return () => { closed = true; };
+    let revision = 0;
+    const read = () => {
+      const n = ++revision;
+      readMe().then((value) => { if (!closed && n === revision) setMe(value); }, () => { if (!closed && n === revision) setMe(null); });
+    };
+    const off = watchProof(read);
+    read();
+    return () => { closed = true; off(); };
   }, [d.signedOut]);
   const channels = useChannelFilter(d.signedOut ? null : me, d.layout, d.scopes, d.threads);
 

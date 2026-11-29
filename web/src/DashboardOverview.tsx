@@ -17,7 +17,7 @@ export function DashboardOverview(props: {
   const [technical, setTechnical] = useState(false);
   const { threads, show, open, attention } = props;
   const projection = useMemo(() => overviewRows((threads ?? []).filter(x => shows(show, x, open)), state, attention), [threads, show, open, state, attention]);
-  return <main className="dashboard-overview" data-overview-state={state}>
+  return <main className="dashboard-overview" data-overview-state={state} data-technical={technical}>
     <header className="overview-heading"><h1>{t("nav.overview")}</h1>
       <div role="group" aria-label={t("overview.mode")}>
         {(["active", "all"] as const).map(s => <button key={s} type="button" data-overview-show={s} aria-pressed={show === s} onClick={() => props.onShow(s)}>{t(s === "active" ? "overview.current" : "overview.history")}</button>)}

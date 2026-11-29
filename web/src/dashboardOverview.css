@@ -1,6 +1,6 @@
 .dashboard-overview .all-threads { width: 100%; table-layout: auto; }
 .dashboard-overview .all-threads th { white-space: nowrap; word-break: normal; overflow-wrap: normal; }
-.dashboard-overview .all-threads td:is([data-col="last"], [data-col="title"]) { min-width: 18ch; max-width: 52ch; white-space: normal; overflow-wrap: anywhere; }
+.dashboard-overview[data-technical="false"] .all-threads td:is([data-col="last"], [data-col="title"]) { min-width: 18ch; max-width: 52ch; white-space: normal; overflow-wrap: anywhere; }
 .dashboard-overview .all-threads td[data-col="age"] { min-width: 15ch; white-space: nowrap; }
 .dashboard-overview .all-threads td[data-col="number"] { min-width: 5ch; }
 .overview-states { display: flex; flex-wrap: wrap; gap: 4px; }
