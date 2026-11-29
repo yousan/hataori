@@ -11,7 +11,7 @@ import type { Typing } from "./TerminalView";
 import { type AttachState, Attachment, useMayAct, web } from "./attach";
 import { AllThreads } from "./AllThreads";
 import { Details } from "./Details";
-import { NarrowHost, NarrowList, NarrowThread, useNarrow } from "./Narrow";
+import { NarrowHost, NarrowThread, useNarrow } from "./Narrow";
 import { useWorkspaces } from "./workspaces";
 import { hostID, hostLabel, useHostTerminals } from "./hostTerminals";
 import { HostDetails, HostPane } from "./HostViews";
@@ -24,6 +24,8 @@ import { hiddenCount, showsHost, useShow } from "./show";
 import { openInChat } from "./chatTree";
 import { type Density, Tree } from "./Tree";
 import { type Me, me as readMe } from "./api";
+import { useChannelFilter } from "./useChannelFilter";
+import { ChannelNarrowList } from "./ChannelNarrowList";
 
 const densityKey = "hataori.density";
 
@@ -59,9 +61,12 @@ export function App() {
   // is there.
   const [me, setMe] = useState<Me | null>(null);
   useEffect(() => {
-    if (d.signedOut) return;
-    readMe().then(setMe, () => setMe(null));
+    if (d.signedOut) { setMe(null); return; }
+    let closed = false;
+    readMe().then((value) => { if (!closed) setMe(value); }, () => { if (!closed) setMe(null); });
+    return () => { closed = true; };
   }, [d.signedOut]);
+  const channels = useChannelFilter(d.signedOut ? null : me, d.layout, d.scopes, d.threads);
 
   const pickDensity = (x: Density) => {
     setDensity(x);
@@ -303,8 +308,9 @@ export function App() {
               onOpen={openNarrow}
             />
           ) : (
-            <NarrowList
+            <ChannelNarrowList
               threads={d.threads}
+              channels={channels}
               attention={d.attention}
               now={now}
               onOpen={openNarrow}
@@ -337,6 +343,7 @@ export function App() {
       <div className="body">
         {layout.tree && (
           <Tree
+            channels={channels}
             threads={d.threads}
             scopes={d.scopes}
             layout={d.layout}
