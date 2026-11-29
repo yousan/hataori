@@ -1,0 +1,69 @@
+package chat
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/url"
+	"strings"
+
+	"github.com/yousan/hataori/internal/surface"
+)
+
+func dashboardSetupHelp(f *FrontEnd) string {
+	help, again := "/dashboard action:help", "/dashboard"
+	if !f.Driver.Limits().Commands {
+		help, again = f.Trigger+" dashboard help", f.Trigger+" dashboard"
+	}
+	return "For local-only setup, ask the instance operator to add or merge \"dashboard\": {\"listen\": \"127.0.0.1:7466\"} in this instance's config/hataori.json, preserving any existing dashboard.web settings, then apply the configuration and restart the instance. " +
+		"This request changes no configuration and starts no listener. On the instance host, hataori signin --root <instance-root> checks the local listener; hataori signin --web --root <instance-root> keeps an explicitly configured web selection. " +
+		"For setup help from chat, use " + help + ". After setup, use " + again + " again to check the selected listener and request a personal link. This does not verify access from another device."
+}
+
+// Guidance contains no private host, scope or URL. Deliver it privately on
+// every surface; a rejected DM leaves only a generic command/public hint.
+func (f *FrontEnd) dashboardGuidance(ctx context.Context, c surface.Command, text string) error {
+	conv, err := f.Driver.OpenDirect(ctx, c.Author.ID)
+	if err == nil {
+		_, err = f.Driver.Post(ctx, conv, "", surface.Message{Text: text})
+	}
+	if err != nil {
+		f.Log.Warn("dashboard help: not sent", "client", f.Name, "id", c.Author.ID, "refused", errors.Is(err, surface.ErrRefused))
+		return f.answer(ctx, c, "Dashboard help could not be delivered privately. Allow direct messages and try the dashboard command again.")
+	}
+	return f.dashboardDelivered(ctx, c)
+}
+
+func (f *FrontEnd) dashboardLinkText(link string) (string, bool) {
+	u, err := url.Parse(link)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
+		return "", false
+	}
+	text := "Your personal dashboard sign-in link. It works once, and only for a short while.\n"
+	host := u.Hostname()
+	ip := net.ParseIP(host)
+	if strings.EqualFold(host, "localhost") || (ip != nil && ip.IsLoopback()) {
+		label := f.SignInHost
+		if !validDashboardHost(label) {
+			text += "The instance host name is unavailable. Open this URL on the machine running this hataori instance. "
+		} else {
+			text += "Open this URL on the instance host " + label + ", where this hataori instance is running. "
+		}
+		text += "localhost on another computer or phone refers to that device, not this instance.\n"
+	} else {
+		text += "This keeps the selected web listener. Its remote reachability is not verified by this command.\n"
+	}
+	return text + link, true
+}
+
+func validDashboardHost(host string) bool {
+	if host == "" || len(host) > 253 {
+		return false
+	}
+	for _, c := range host {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '.' || c == '_') {
+			return false
+		}
+	}
+	return true
+}

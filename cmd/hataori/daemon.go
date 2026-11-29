@@ -1051,6 +1051,7 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 				}
 				return []string{dir, runner.StateDir(root, session)}, nil
 			}}
+		configureDashboardChat(fe, cfg)
 		if cfg.LoginRelay {
 			fe.Relay = lr
 		}

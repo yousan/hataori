@@ -3,7 +3,6 @@ package chat
 import (
 	"context"
 	"errors"
-	"strings"
 
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/surface"
@@ -37,28 +36,38 @@ func (f *FrontEnd) dashboardLink(ctx context.Context, c surface.Command) error {
 		}
 		return nil
 	}
+	if action := argOf(c, "action"); action != "" {
+		return f.dashboardGuidance(ctx, c, dashboardSetupHelp(f))
+	}
 	api := f.API(control.Caller{From: f.from(c.Author), May: control.OpSignIn})
 	link, err := api.SignInLink(ctx, f.SignInWay)
 	switch {
 	case errors.Is(err, control.ErrForbidden):
 		return f.answer(ctx, c, "You may not sign in to this dashboard.")
 	case errors.Is(err, control.ErrNoDashboard):
-		return f.answer(ctx, c, "This hataori instance has no dashboard.")
+		return f.dashboardGuidance(ctx, c, "This hataori instance has no dashboard.\n\n"+dashboardSetupHelp(f))
 	case err != nil:
-		f.Log.Error("dashboard link: not made", "client", f.Name, "id", c.Author.ID, "err", err)
-		return f.answer(ctx, c, "No link: an error, which is in the log.")
+		f.Log.Error("dashboard link: not made", "client", f.Name, "id", c.Author.ID)
+		return f.dashboardGuidance(ctx, c, "No link: the selected dashboard listener is unavailable or could not create a sign-in link.\n\n"+dashboardSetupHelp(f))
+	}
+	text, ok := f.dashboardLinkText(link)
+	if !ok {
+		return f.dashboardGuidance(ctx, c, "No link: the dashboard did not return a usable listener URL.\n\n"+dashboardSetupHelp(f))
 	}
 	conv, err := f.Driver.OpenDirect(ctx, c.Author.ID)
 	if err == nil {
-		_, err = f.Driver.Post(ctx, conv, "", surface.Message{Text: "Your dashboard sign-in link. It works once, and only for a short while:\n" + link})
+		_, err = f.Driver.Post(ctx, conv, "", surface.Message{Text: text})
 	}
 	if err != nil {
-		// The service's error may repeat what was posted: the link is
-		// taken out of it before it is logged.
-		f.Log.Warn("dashboard link: not sent", "client", f.Name, "id", c.Author.ID, "err", redact(err.Error(), link))
+		// A service may echo the private link and host label in its error.
+		f.Log.Warn("dashboard link: not sent", "client", f.Name, "id", c.Author.ID, "refused", errors.Is(err, surface.ErrRefused))
 		return f.answer(ctx, c, "No link: a direct message could not be sent to you.")
 	}
 	f.Log.Info("dashboard link sent", "client", f.Name, "id", c.Author.ID)
+	return f.dashboardDelivered(ctx, c)
+}
+
+func (f *FrontEnd) dashboardDelivered(ctx context.Context, c surface.Command) error {
 	// Only a receipt is durable: no link or service response credential.
 	_, receiptErr := f.once(ctx, c.Conv.Channel, "dashboard-delivered:"+c.ID, true)
 	return errors.Join(receiptErr, f.finishDashboard(ctx, c))
@@ -69,16 +78,4 @@ func (f *FrontEnd) finishDashboard(ctx context.Context, c surface.Command) error
 		return d.FinishCommand(ctx, *c.Reply)
 	}
 	return nil
-}
-
-// redact takes link, and the token in its fragment, out of s.
-func redact(s, link string) string {
-	if link == "" {
-		return s
-	}
-	s = strings.ReplaceAll(s, link, "<link>")
-	if _, token, ok := strings.Cut(link, "#t="); ok && token != "" {
-		s = strings.ReplaceAll(s, token, "<token>")
-	}
-	return s
 }

@@ -63,6 +63,7 @@ func (f *FrontEnd) Commands() []surface.CommandSpec {
 	}, {
 		Name:        dashboardCommand,
 		Description: "Get a dashboard sign-in link in a direct message",
+		Args:        []surface.ArgSpec{{Name: "action", Description: "help for setup instructions; omit to request a link"}},
 		Private:     true,
 	}, {
 		Name:        attachCommand,
@@ -167,11 +168,16 @@ func (f *FrontEnd) textCommand(in surface.Inbound) (surface.Command, bool) {
 		return surface.Command{}, false
 	}
 	o, ok := parseTrigger(f.Trigger, in.Text)
+	var args []surface.Arg
+	if o.Prompt == dashboardCommand+" help" {
+		o.Prompt = dashboardCommand
+		args = []surface.Arg{{Name: "action", Value: "help"}}
+	}
 	if !ok || o.Machine != "" || o.Agent != "" || o.Repo != "" || o.Model != "" || o.Effort != "" || (o.Prompt != stopCommand && o.Prompt != statusCommand && o.Prompt != dashboardCommand) {
 		return surface.Command{}, false
 	}
 	ref := in.Ref
-	return surface.Command{Conv: in.Ref.Conv, Author: in.Author, ID: in.Ref.ID, Name: o.Prompt, Reply: &ref}, true
+	return surface.Command{Conv: in.Ref.Conv, Author: in.Author, ID: in.Ref.ID, Name: o.Prompt, Args: args, Reply: &ref}, true
 }
 
 // textCommandOnce handles a message that gives a command in words after the
