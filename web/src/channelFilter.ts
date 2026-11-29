@@ -1,0 +1,102 @@
+// Browser preferences for presentation only. Inputs are already permitted by
+// the server; neither these keys nor the selected set confer any authority.
+import type { ChatLayout, Me, ScopeInfo, ThreadInfo } from "./api";
+import type { ChatTree } from "./chatTree";
+
+export interface ChannelOption {
+  key: string;
+  name: string;
+  scope?: string;
+}
+
+export type ChannelPreset = "all" | "served" | "favorites" | "custom";
+export interface ChannelPreference {
+  preset: ChannelPreset;
+  selected: string[];
+  favorites: string[];
+}
+
+export function allChannels(): ChannelPreference {
+  return { preset: "all", selected: [], favorites: [] };
+}
+
+export function channelOptions(layout: readonly ChatLayout[] | null, scopes: readonly ScopeInfo[] | null, threads: readonly ThreadInfo[] | null): ChannelOption[] {
+  const options = new Map<string, ChannelOption>();
+  for (const l of layout ?? []) for (const g of l.groups) for (const c of g.channels) {
+    const key = c.scope ? `scope:${c.scope}` : `chan:${l.client}/${c.id}`;
+    if (!options.has(key)) options.set(key, { key, name: scopes?.find((s) => s.key === c.scope)?.name || c.name || c.scope || c.id, scope: c.scope });
+  }
+  for (const s of scopes ?? []) {
+    const key = `scope:${s.key}`;
+    if (!options.has(key)) options.set(key, { key, name: s.name || s.key, scope: s.key });
+  }
+  for (const x of threads ?? []) {
+    const key = `scope:${x.scope}`;
+    if (!options.has(key)) options.set(key, { key, name: x.scope, scope: x.scope });
+  }
+  return [...options.values()];
+}
+
+export function searchChannels(options: readonly ChannelOption[], query: string): ChannelOption[] {
+  const q = query.trim().toLocaleLowerCase();
+  return options.filter((c) => c.name.toLocaleLowerCase().includes(q));
+}
+
+export function reconcileChannels(p: ChannelPreference, options: readonly ChannelOption[]): ChannelPreference {
+  const known = new Set(options.map((c) => c.key));
+  return { preset: p.preset, selected: [...new Set(p.selected)].filter((k) => known.has(k)), favorites: [...new Set(p.favorites)].filter((k) => known.has(k)) };
+}
+
+export function selectedChannels(p: ChannelPreference, options: readonly ChannelOption[]): ReadonlySet<string> {
+  const selected = new Set(p.selected);
+  const favorites = new Set(p.favorites);
+  return new Set(options.filter((c) => p.preset === "all" || (p.preset === "served" ? !!c.scope : p.preset === "favorites" ? favorites.has(c.key) : selected.has(c.key))).map((c) => c.key));
+}
+
+export function toggleChannel(p: ChannelPreference, options: readonly ChannelOption[], key: string): ChannelPreference {
+  const selected = new Set(selectedChannels(p, options));
+  if (selected.has(key)) selected.delete(key);
+  else if (options.some((c) => c.key === key)) selected.add(key);
+  return { ...p, preset: "custom", selected: [...selected] };
+}
+
+export function toggleFavorite(p: ChannelPreference, key: string): ChannelPreference {
+  return { ...p, favorites: p.favorites.includes(key) ? p.favorites.filter((k) => k !== key) : [...p.favorites, key] };
+}
+
+// Keep the original scopes set: filtering it would reintroduce hidden layout
+// channels through the tree's fallback-scope nodes. Rows and archive order stay
+// untouched, as do the caller's threads, attention map and open tabs.
+export function channelTree(tree: ChatTree | null, selected: ReadonlySet<string> | undefined): ChatTree | null {
+  if (!tree || !selected) return tree;
+  return { ...tree, groups: tree.groups.map((g) => ({ ...g, channels: g.channels.filter((c) => selected.has(c.key)) })).filter((g) => g.channels.length > 0) };
+}
+
+export function channelPreferenceKey(me: Pick<Me, "person" | "way"> | null): string | null {
+  return me?.person ? `hataori.channels.v1:${encodeURIComponent(me.way)}:${encodeURIComponent(me.person)}` : null;
+}
+
+type PreferenceStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+export function readChannelPreference(storage: PreferenceStorage | null, key: string | null): ChannelPreference {
+  if (!storage || !key) return allChannels();
+  try {
+    const p: unknown = JSON.parse(storage.getItem(key) ?? "null");
+    if (p && typeof p === "object" && "preset" in p && "selected" in p && "favorites" in p &&
+        ["all", "served", "favorites", "custom"].includes(p.preset as string) &&
+        Array.isArray(p.selected) && p.selected.every((k) => typeof k === "string") &&
+        Array.isArray(p.favorites) && p.favorites.every((k) => typeof k === "string")) {
+      return { preset: p.preset as ChannelPreset, selected: p.selected, favorites: p.favorites };
+    }
+  } catch { /* Storage is optional; malformed preferences confer nothing. */ }
+  return allChannels();
+}
+
+export function writeChannelPreference(storage: PreferenceStorage | null, key: string | null, p: ChannelPreference | null): boolean {
+  if (!storage || !key) return false;
+  try {
+    if (p) storage.setItem(key, JSON.stringify({ preset: p.preset, selected: p.selected, favorites: p.favorites }));
+    else storage.removeItem(key);
+    return true;
+  } catch { return false; }
+}
