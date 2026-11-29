@@ -2958,11 +2958,11 @@ func (a *api) SignInLink(ctx context.Context, way control.Way) (string, error) {
 	default:
 		return "", fmt.Errorf("core: SignInLink: %q is not a listener: say %q or %q", way, control.WayLocal, control.WayWeb)
 	}
-	if a.c.Setup != nil && way == control.WayLocal {
+	if a.c.Setup != nil {
 		if ready, ok := a.c.SignIn.(interface {
-			NewReadyLocalLink(context.Context, string) (string, error)
+			NewReadyLink(context.Context, string, control.Way) (string, error)
 		}); ok {
-			return ready.NewReadyLocalLink(ctx, person)
+			return ready.NewReadyLink(ctx, person, way)
 		}
 	}
 	return a.c.SignIn.NewLink(ctx, person, way)

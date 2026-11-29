@@ -87,7 +87,15 @@ func RenderLocalDashboard(data []byte, plan LocalDashboardPlan) ([]byte, error) 
 		return setupAppend(data, end, len(fields), "dashboard", append(append([]byte(`{"listen":`), value...), '}')), nil
 	}
 	dashboard, closeAt, _ := setupObject(field.raw)
-	replacement := setupAppend(field.raw, closeAt, len(dashboard), "listen", value)
+	var replacement []byte
+	if existing, ok := dashboard["listen"]; ok {
+		// A web-only section can explicitly contain an empty listen value.
+		// Replace that value, preserving every other byte and key once.
+		replacement = append(bytes.Clone(field.raw[:existing.start]), value...)
+		replacement = append(replacement, field.raw[existing.end:]...)
+	} else {
+		replacement = setupAppend(field.raw, closeAt, len(dashboard), "listen", value)
+	}
 	out := append(bytes.Clone(data[:field.start]), replacement...)
 	return append(out, data[field.end:]...), nil
 }

@@ -43,14 +43,18 @@ func (l *setupObservedListener) Accept() (net.Conn, error) {
 	return conn, err
 }
 
-// NewReadyLocalLink observes the actual selected local server under the same
-// admission lock as minting. A listener that fails after a status observation
-// cannot produce a claimed-ready link in the gap before Close runs.
-func (s *Server) NewReadyLocalLink(_ context.Context, person string) (string, error) {
+// NewReadyLink observes a selected local server under the same admission
+// lock as minting, including empty/default selection. Explicit or fallback
+// web selection retains its existing behavior.
+func (s *Server) NewReadyLink(_ context.Context, person string, way control.Way) (string, error) {
 	s.requestMu.Lock()
 	defer s.requestMu.Unlock()
-	if !s.serving || s.stopping || s.local == nil {
+	l, err := s.listenerOf(way)
+	if err != nil {
+		return "", err
+	}
+	if l != nil && l == s.local && (!s.serving || s.stopping) {
 		return "", errors.New("dashboard: selected local listener is not serving")
 	}
-	return s.newLinkLocked(person, control.WayLocal)
+	return s.newLinkLocked(person, way)
 }

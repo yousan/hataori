@@ -236,3 +236,21 @@ func TestSetupSeparatePlansNeverReplaceAnApprovedPort(t *testing.T) {
 		t.Fatal("store compare/write replaced an approved port")
 	}
 }
+
+func TestSetupWebOnlyEmptyListenPreservesWebAndAllowsRepeatedApply(t *testing.T) {
+	s, data, _ := setupFixture(t)
+	*data = []byte(strings.TrimSuffix(source, "}") + `,"dashboard":{"listen":"", "web":{"listen":"127.0.0.1:9443","url":"https://dashboard.example","proxy":"127.0.0.1"}}}`)
+	p := op(t, s, "plan", control.DashboardSetupStatus{})
+	op(t, s, "apply", p)
+	effective, err := Effective(context.Background(), s.Store, *data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := instance.PlanLocalDashboard(effective, DefaultListen); err != nil {
+		t.Fatal("applied overlay has ambiguous dashboard.listen")
+	}
+	op(t, s, "apply", p)
+	if !bytes.Contains(effective, []byte(`"web":{"listen":"127.0.0.1:9443","url":"https://dashboard.example","proxy":"127.0.0.1"}`)) {
+		t.Fatal("web configuration changed")
+	}
+}

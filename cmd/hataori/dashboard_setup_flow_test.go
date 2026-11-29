@@ -51,16 +51,19 @@ type setupListener struct {
 func (l *setupListener) LocalReady(listen string) bool {
 	return l.mode == "running" && listen == l.listen
 }
-func (l *setupListener) NewReadyLocalLink(ctx context.Context, person string) (string, error) {
+func (l *setupListener) NewReadyLink(ctx context.Context, person string, way control.Way) (string, error) {
 	if l.beforeMint != nil {
 		l.beforeMint()
 	}
 	if !l.LocalReady(dashboardsetup.DefaultListen) {
 		return "", errors.New("fixture listener unavailable")
 	}
-	return l.NewLink(ctx, person, control.WayLocal)
+	return l.NewLink(ctx, person, way)
 }
 func (l *setupListener) NewLink(_ context.Context, person string, way control.Way) (string, error) {
+	if way == "" {
+		way = control.WayLocal
+	}
 	// Ordinary minting alone is deliberately insufficient evidence of
 	// serving, just as a bound real server's ordinary NewLink can succeed.
 	if person != "ada" || way != control.WayLocal {
@@ -358,5 +361,22 @@ func TestSetupFakeDaemonRechecksAccessAndListenerBeforeMint(t *testing.T) {
 				r.waitAnswer(t, "race", "You may not sign in")
 			}
 		})
+	}
+}
+
+func TestSetupFakeDaemonDefaultLinkNeedsAnObservedLocalListener(t *testing.T) {
+	r := newSetupDaemon(t)
+	r.command("plan", "owner-fixture", "plan", control.DashboardSetupStatus{})
+	p := r.latest(t)
+	r.command("apply", "owner-fixture", "apply", p)
+	r.restart(t)
+	r.command("default-unserved", "owner-fixture", "", control.DashboardSetupStatus{})
+	if r.listener.minted != 0 || strings.Contains(r.lastDM(t), "#t=") {
+		t.Fatal("ordinary default dashboard bypassed observed local readiness")
+	}
+	r.listener.mode = "running"
+	r.command("default-ready", "owner-fixture", "", control.DashboardSetupStatus{})
+	if r.listener.minted != 1 || !strings.Contains(r.lastDM(t), setupLink) {
+		t.Fatal("ordinary ready local dashboard did not deliver")
 	}
 }

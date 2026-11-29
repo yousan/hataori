@@ -41,17 +41,20 @@ func TestSetupReadinessRequiresServingTheExactLocalListener(t *testing.T) {
 	if s.LocalReady(DefaultListen) {
 		t.Fatal("bound but unserved listener was ready")
 	}
-	if _, err := s.NewReadyLocalLink(ctx, "ada"); err == nil {
+	if _, err := s.NewReadyLink(ctx, "ada", control.WayLocal); err == nil {
 		t.Fatal("bound but unserved listener minted a setup link")
 	}
 
+	if _, err := s.NewReadyLink(ctx, "ada", ""); err == nil {
+		t.Fatal("default bound local listener minted a setup link")
+	}
 	done := make(chan struct{})
 	go func() { s.Serve(ctx); close(done) }()
 	<-l.accepted
 	if !s.LocalReady(DefaultListen) || s.LocalReady("127.0.0.1:9000") {
 		t.Fatal("wrong listener/readiness observation")
 	}
-	if got, err := s.NewReadyLocalLink(ctx, "ada"); err != nil || got == "" {
+	if got, err := s.NewReadyLink(ctx, "ada", control.WayLocal); err != nil || got == "" {
 		t.Fatal("observed local server did not mint a private link")
 	}
 
@@ -60,10 +63,17 @@ func TestSetupReadinessRequiresServingTheExactLocalListener(t *testing.T) {
 	if s.LocalReady(DefaultListen) {
 		t.Fatal("stopped listener remained ready")
 	}
-	if _, err := s.NewReadyLocalLink(ctx, "ada"); err == nil {
+	if _, err := s.NewReadyLink(ctx, "ada", control.WayLocal); err == nil {
 		t.Fatal("stopped listener minted a setup link")
 	}
 
+	base, _ := url.Parse("https://dashboard.example")
+	webOnly := &Server{web: &listener{way: control.WayWeb, base: base}, links: map[[32]byte]link{}, now: time.Now, linkTTL: time.Minute}
+	for _, way := range []control.Way{"", control.WayWeb} {
+		if got, err := webOnly.NewReadyLink(ctx, "ada", way); err != nil || got == "" {
+			t.Fatal("web default/explicit selection changed")
+		}
+	}
 	nativeOnly := &Server{serving: true}
 	if nativeOnly.LocalReady(DefaultListen) {
 		t.Fatal("native-only server claimed a loopback listener")
