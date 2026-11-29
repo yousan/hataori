@@ -242,9 +242,14 @@ func dashboardNavigationBrowser(t *testing.T, lang string) {
 		b.until("opened overflow tab", fmt.Sprintf(`document.querySelector('.tab.active')?.dataset.tab==='thread:%d'`, n))
 	}
 	b.until("overflowing thread bar", `document.querySelector('.tabs').scrollWidth>document.querySelector('.tabs').clientWidth+100`)
-	b.eval(`(() => {window.__overflow=document.querySelector('.tabs');__overflow.scrollLeft=0;__overflow.dispatchEvent(new Event('scroll'));window.__manualScroll=__overflow.scrollLeft;window.__clockBefore=__clockTicks;return true})()`, nil)
-	b.until("active tab deliberately outside the bar", `document.querySelector('.tab.active').getBoundingClientRect().left>__overflow.getBoundingClientRect().right`)
-	b.eval(`new Promise(resolve=>setTimeout(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))),2200))`, nil)
+	b.eval(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))`, nil)
+	var outside bool
+	b.eval(`(() => {window.__overflow=document.querySelector('.tabs');__overflow.scrollLeft=0;__overflow.dispatchEvent(new Event('scroll'));window.__manualScroll=__overflow.scrollLeft;window.__clockBefore=__clockTicks;return document.querySelector('.tab.active').getBoundingClientRect().left>__overflow.getBoundingClientRect().right})()`, &outside)
+	if !outside {
+		t.Fatal("overflow fixture did not scroll its active tab out of view")
+	}
+	b.until("two unrelated clock renders", `__clockTicks>=__clockBefore+2`)
+	b.eval(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))`, nil)
 	var retained bool
 	b.eval(`__clockTicks>=__clockBefore+2 && __overflow.scrollLeft===__manualScroll && document.querySelector('.tab.active').dataset.tab==='thread:18'`, &retained)
 	if !retained {
