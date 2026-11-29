@@ -78,7 +78,7 @@ export function channelPreferenceKey(me: Pick<Me, "person" | "way"> | null): str
 
 type PreferenceStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
-export function readChannelPreference(storage: PreferenceStorage | null, key: string | null): ChannelPreference {
+export function readChannelPreference(storage: Pick<Storage, "getItem"> | null, key: string | null): ChannelPreference {
   if (!storage || !key) return allChannels();
   try {
     const p: unknown = JSON.parse(storage.getItem(key) ?? "null");
