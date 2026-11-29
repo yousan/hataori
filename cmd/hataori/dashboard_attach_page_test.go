@@ -46,10 +46,17 @@ func openThreadTerminal(t *testing.T, b *browser, id control.ThreadID, want stri
 	b.until("the thread's terminal", fmt.Sprintf(`[...document.querySelectorAll('.pane.active [data-terminal="%d"] .xterm-rows > div')].some(d => d.textContent.includes(%q))`, id, want))
 }
 
-// focusTerminal puts the keyboard's focus in the active pane's terminal.
+// focusTerminal waits for xterm to mount its input, then focuses it.
+// data-typing describes permission to type, not whether xterm has mounted;
+// read-only terminals also have an input that these tests must focus.
 func focusTerminal(b *browser) {
 	b.t.Helper()
-	b.eval(`document.querySelector('.pane.active .terminal-view textarea').focus(), true`, nil)
+	b.until("the mounted terminal input focused", `(() => {
+		const input = document.querySelector('.pane.active .terminal-view textarea');
+		if (!input) return false;
+		input.focus();
+		return document.activeElement === input;
+	})()`)
 }
 
 // The acceptance criteria of #608 on the loopback listener, in the browser
