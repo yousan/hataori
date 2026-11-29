@@ -7,6 +7,8 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +17,7 @@ import (
 	"time"
 
 	"github.com/disgoorg/snowflake/v2"
+	"github.com/gorilla/websocket"
 
 	"github.com/yousan/hataori/internal/chat"
 	"github.com/yousan/hataori/internal/control"
@@ -246,21 +249,38 @@ func TestCommandGatewayLogsDoNotContainCredentials(t *testing.T) {
 	lg := slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	r := newFakeREST(t)
 	r.serve(t, "GET /users/@me", "bot/rest-users-me.json")
-	g := newFakeGateway(t, payload(t, "bot/gw-01-READY.json"))
-	d := newDriver(botID(t), "fixture-bot-token", r.URL, g.URL(), lg)
-	in := payload(t, "commands/gw-02-INTERACTION_CREATE.json")
+	ready := capture(t, "bot/gw-01-READY.json")
+	frame := capture(t, "commands/gw-02-INTERACTION_CREATE.json")
+	in := frame["d"].(map[string]any)
 	r.serve(t, ackKey(in), "commands/rest-command-ack-thread.json")
+	// Replay only the captured dispatch frames through the real transport.
+	// HELLO/heartbeat lifecycle is outside this logger regression. Omitting
+	// HELLO avoids starting the dependency's unrelated heartbeat goroutine.
+	g := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		upgrader := websocket.Upgrader{}
+		conn, err := upgrader.Upgrade(w, req, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		for _, msg := range []map[string]any{ready, frame} {
+			if err := conn.WriteJSON(msg); err != nil {
+				return
+			}
+		}
+		for {
+			if _, _, err := conn.ReadMessage(); err != nil {
+				return
+			}
+		}
+	}))
+	t.Cleanup(g.Close)
+	d := newDriver(botID(t), "fixture-bot-token", r.URL, "ws"+strings.TrimPrefix(g.URL, "http"), lg)
 	s := newSink()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- d.Run(ctx, s) }()
 	t.Cleanup(func() { cancel(); <-done })
-	select {
-	case <-g.connected:
-	case <-time.After(10 * time.Second):
-		t.Fatal("no fixture gateway session")
-	}
-	g.event("INTERACTION_CREATE", in)
 	select {
 	case <-s.got:
 	case <-time.After(10 * time.Second):
