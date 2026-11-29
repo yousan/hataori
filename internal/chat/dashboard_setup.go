@@ -19,6 +19,19 @@ func textDashboardArgs(prompt string) ([]surface.Arg, bool) {
 		return nil, true
 	}
 	args := []surface.Arg{{Name: "action", Value: words[1]}}
+	if words[1] == "request" {
+		if len(words) > 4 {
+			return []surface.Arg{{Name: "action", Value: "invalid"}}, true
+		}
+		if len(words) > 2 {
+			args = append(args, surface.Arg{Name: "scope", Value: words[2]})
+		}
+		if len(words) > 3 {
+			args = append(args, surface.Arg{Name: "route", Value: words[3]})
+		}
+		return args, true
+	}
+
 	if words[1] == "plan" && len(words) == 3 {
 		return append(args, surface.Arg{Name: "listen", Value: words[2]}), true
 	}

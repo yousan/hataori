@@ -244,6 +244,37 @@ func examples(t *testing.T) map[string]any {
 	ex["request-Files-edit.json"] = request{ID: 1, Op: "Files", Args: mustJSON(control.FilesRequest{Op: control.FilesEdit, Path: "notes/plan.md", Old: "then land it", New: &out})}
 	ex["response-Files-refused.json"] = response{ID: 1, Result: mustJSON(control.FilesAnswer{
 		File: &control.ScopeFile{Path: "notes/plan.md", Size: 19, Version: exampleVersion, Text: written}, Refused: "the file has changed since that version"})}
+	// Notification-only member requests share pending/status routing, not owner permissions.
+	for _, action := range []string{"request", "request-status", "request-resume"} {
+		r := control.DashboardSetupRequest{Action: action, Scope: "scope-fixture"}
+		if action == "request" {
+			r.Key = "member-request-fixture"
+			r.Route = "local"
+		} else {
+			r.Reference = "member-intent-fixture"
+		}
+		ex["request-DashboardSetup-member-"+action+".json"] = request{ID: 1, Op: "DashboardSetup", Args: mustJSON(r)}
+	}
+	for _, notice := range []string{"queued", "deferred", "delivered", "delivery_unknown", "retry_exhausted"} {
+		out := control.DashboardSetupStatus{Reference: "member-intent-fixture", Version: exampleVersion, State: "pending", Scope: "scope-fixture", Route: "local", Notification: notice, Message: "Request only; no permission granted."}
+		if notice != "queued" {
+			out.Attempts = 1
+			out.NotificationOutcome = "not_delivered"
+		}
+		if notice == "retry_exhausted" {
+			out.Attempts = 3
+		}
+		if notice == "delivered" {
+			out.NotificationOutcome = "delivered"
+		}
+		if notice == "delivery_unknown" {
+			out.NotificationOutcome = "sending"
+		}
+		if notice == "deferred" {
+			out.RetryAt = exampleTime.Add(10 * time.Minute).Unix()
+		}
+		ex["response-DashboardSetup-member-"+notice+".json"] = response{ID: 1, Result: mustJSON(out)}
+	}
 	// Setup examples contain non-bearer intent only, never sign-in material.
 	for _, action := range []string{"help", "apply", "status", "resume", "cancel"} {
 		r := control.DashboardSetupRequest{Action: action}

@@ -14,6 +14,15 @@ type DashboardSetup interface {
 }
 
 func (a *api) DashboardSetup(ctx context.Context, r control.DashboardSetupRequest) (control.DashboardSetupStatus, error) {
+	if control.DashboardAccessAction(r.Action) {
+		if err := a.check(control.OpDashboardRequest, "DashboardSetup", ""); err != nil {
+			return control.DashboardSetupStatus{}, err
+		}
+		if a.c.Setup == nil {
+			return control.DashboardSetupStatus{}, control.ErrNotSupported
+		}
+		return a.c.Setup.Handle(ctx, a.caller, r)
+	}
 	if err := a.check(control.OpSetup, "DashboardSetup", ""); err != nil {
 		return control.DashboardSetupStatus{}, err
 	}

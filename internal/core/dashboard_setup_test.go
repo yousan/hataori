@@ -48,3 +48,33 @@ func TestDashboardSetupEveryActionUsesTheSameOwnerPermission(t *testing.T) {
 		t.Fatal("old daemon authority minted after current access changed")
 	}
 }
+
+func TestDashboardMemberRequestClassDoesNotConferSetupOrSignIn(t *testing.T) {
+	f := newFixture(t, fakeOwner{})
+	s := &fixtureSetup{}
+	f.core.Setup = s
+	for _, action := range []string{"request", "request-status", "request-resume"} {
+		caller := control.Caller{Principal: "other", May: control.OpDashboardRequest, Scopes: []string{"s"}}
+		if _, e := f.core.As(caller).DashboardSetup(context.Background(), control.DashboardSetupRequest{Action: action}); e != nil {
+			t.Fatal("shared pending operation did not route member class")
+		}
+		caller.Limit = &control.Limit{Operations: []string{"SignInLink"}}
+		if _, e := f.core.As(caller).DashboardSetup(context.Background(), control.DashboardSetupRequest{Action: action}); !errors.Is(e, control.ErrForbidden) {
+			t.Fatal("member request bypassed operation limit")
+		}
+		caller.Limit = nil
+		caller.May = control.OpSetup
+		if _, e := f.core.As(caller).DashboardSetup(context.Background(), control.DashboardSetupRequest{Action: action}); !errors.Is(e, control.ErrForbidden) {
+			t.Fatal("owner setup class became a member request grant")
+		}
+	}
+	member := control.Caller{Principal: "other", May: control.OpDashboardRequest, Scopes: []string{"s"}}
+	for _, action := range []string{"help", "plan", "apply", "status", "resume", "cancel"} {
+		if _, e := f.core.As(member).DashboardSetup(context.Background(), control.DashboardSetupRequest{Action: action}); !errors.Is(e, control.ErrForbidden) {
+			t.Fatal("member request class acquired owner setup")
+		}
+	}
+	if _, e := f.core.As(member).SignInLink(context.Background(), control.WayLocal); !errors.Is(e, control.ErrForbidden) {
+		t.Fatal("member request class acquired sign-in")
+	}
+}

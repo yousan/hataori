@@ -63,10 +63,12 @@ func (f *FrontEnd) Commands() []surface.CommandSpec {
 	}, {
 		Name:        dashboardCommand,
 		Description: "Get a dashboard sign-in link in a direct message",
-		Args: []surface.ArgSpec{{Name: "action", Description: "help, plan, apply, status, resume or cancel; omit for a link"},
-			{Name: "reference", Description: "The private setup reference"},
+		Args: []surface.ArgSpec{{Name: "action", Description: "Local setup, request, request-status or request-resume; omit for a link"},
+			{Name: "reference", Description: "Your private pending request or setup reference"},
 			{Name: "version", Description: "The exact plan version for apply or cancel"},
-			{Name: "listen", Description: "Explicit loopback address for a local plan"}},
+			{Name: "listen", Description: "Explicit loopback address for a local plan"},
+			{Name: "scope", Description: "Requested scope where you already have permission"},
+			{Name: "route", Description: "Requested local or web route; grants no access"}},
 		Private: true,
 	}, {
 		Name:        attachCommand,

@@ -37,6 +37,9 @@ func (f *FrontEnd) dashboardLink(ctx context.Context, c surface.Command) error {
 		return nil
 	}
 	if action := argOf(c, "action"); action != "" {
+		if control.DashboardAccessAction(action) {
+			return f.dashboardAccess(ctx, c, action)
+		}
 		return f.dashboardSetup(ctx, c, action)
 	}
 	return f.sendDashboardLink(ctx, c, f.SignInWay)
@@ -47,6 +50,9 @@ func (f *FrontEnd) sendDashboardLink(ctx context.Context, c surface.Command, way
 	link, err := api.SignInLink(ctx, way)
 	switch {
 	case errors.Is(err, control.ErrForbidden):
+		if c.Reply == nil {
+			return f.dashboardAccessGuidance(ctx, c, "You may not sign in to this dashboard. A named member already allowed in this scope can use this bot's dashboard command with action request to record a private pending request. This does not grant access.")
+		}
 		return f.answer(ctx, c, "You may not sign in to this dashboard.")
 	case errors.Is(err, control.ErrNoDashboard):
 		return f.dashboardGuidance(ctx, c, "This hataori instance has no dashboard.\n\n"+dashboardSetupHelp(f))
