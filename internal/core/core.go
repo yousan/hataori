@@ -341,6 +341,8 @@ type Core struct {
 	// SignIn makes dashboard sign-in links; nil when the instance has no
 	// dashboard.
 	SignIn SignIn
+	// Setup is the shared current-owner local dashboard setup operation.
+	Setup DashboardSetup
 	// HostTerms lists and reads the terminals hataori does not own. Nil
 	// when the config leaves them off: HostTerminals and HostScreen are
 	// then refused for every caller.
@@ -2943,6 +2945,11 @@ func (a *api) SignInLink(ctx context.Context, way control.Way) (string, error) {
 	if !a.c.MaySignIn(person) {
 		return "", a.refused("SignInLink", "", "the person may not sign in to the dashboard")
 	}
+	if a.c.Setup != nil {
+		if err := a.c.Setup.Authorize(ctx, a.caller); err != nil {
+			return "", err
+		}
+	}
 	if a.c.SignIn == nil {
 		return "", fmt.Errorf("core: SignInLink: %w", ErrNoDashboard)
 	}
@@ -2950,6 +2957,13 @@ func (a *api) SignInLink(ctx context.Context, way control.Way) (string, error) {
 	case "", control.WayLocal, control.WayWeb:
 	default:
 		return "", fmt.Errorf("core: SignInLink: %q is not a listener: say %q or %q", way, control.WayLocal, control.WayWeb)
+	}
+	if a.c.Setup != nil {
+		if ready, ok := a.c.SignIn.(interface {
+			NewReadyLink(context.Context, string, control.Way) (string, error)
+		}); ok {
+			return ready.NewReadyLink(ctx, person, way)
+		}
 	}
 	return a.c.SignIn.NewLink(ctx, person, way)
 }

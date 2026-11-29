@@ -19,7 +19,7 @@ Programs outside the daemon (the `hataori` command, a supervisor, a dashboard, p
 
 ## Versions
 
-The protocol version is `major.minor`, now **4.1**. Both hellos carry it.
+The protocol version is `major.minor`, now **4.2**. Both hellos carry it.
 
 - A client and a daemon whose **major** numbers differ refuse each other. The refusal names both versions, for example `protocol version mismatch: client speaks 2.0, daemon speaks 3.0`.
 - With the same major number and different minor numbers they work together.
@@ -523,6 +523,54 @@ Since 3.2 the request may name the dashboard's listener the link is for: `local`
 | `way` | string | optional | the listener: `local` or `web`; since 3.2 |
 
 Result: string
+
+### Operation `DashboardSetup`
+
+Owner-only local dashboard setup; since 4.2. Chat, slash and the authenticated
+local CLI use this same operation and permission. Help returns instructions;
+plan records an inspectable loopback-only intent without changing settings.
+Apply requires its exact reference/version and the still-current owner. It
+saves a source-version-bound local setting in instance state, projected at the
+next daemon start; it never overwrites the source config file. Any source edit
+invalidates this setting. Existing ports and web/proxy/TLS settings are retained;
+a conflicting intent refuses. No listener or restart is started by a call.
+
+Status/resume without a reference returns this requester's latest intent.
+A reference binds instance, person and originating identity; it grants no
+permission. The authenticated local owner can resume a chat intent. Cancel
+requires the exact version and ends continuation, retaining settings already
+applied. Duplicate plan keys retain their first intent even if redelivered with
+edited arguments. Pending state stores no source config, credential, signed
+link or interaction token; clients must use a non-secret idempotency key.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `action` | string | required | `help`, `plan`, `apply`, `status`, `resume` or `cancel` |
+| `key` | string | optional | required for plan; bounded non-secret request key |
+| `reference` | string | optional | required for apply/cancel; optional for status/resume |
+| `version` | string | optional | exact plan version required for apply/cancel |
+| `listen` | string | optional | plan's loopback address; default existing local address or `127.0.0.1:7466` |
+
+Result: `DashboardSetupStatus`
+
+### Type `DashboardSetupStatus`
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `reference` | string | optional | durable non-bearer intent identifier |
+| `version` | string | optional | exact source/intent version |
+| `state` | string | required | `instructions_shown`, `requested`, `restart_required`, `ready`, `conflict` or `cancelled` |
+| `listen` | string | optional | selected loopback listen address |
+| `change` | boolean | required | plan adds the local listener setting |
+| `applied` | boolean | required | intent was explicitly applied, or matching config-file fallback is present |
+| `restart_required` | boolean | required | setting is present/applied but selected running listener is not verified |
+| `ready` | boolean | required | actual selected local listener observed serving; configuration alone is insufficient |
+| `message` | string | required | private instructions or remaining operator action |
+
+This response never contains a URL. Chat resume rechecks authorization and the
+selected listener, then requests a personal short-lived single-use link through
+`SignInLink` and delivers it privately. A failed/busy/wrong listener yields no
+ready link. Local CLI users can inspect readiness and use `hataori signin`.
 
 ### Operation `Terminal`
 

@@ -63,8 +63,11 @@ func (f *FrontEnd) Commands() []surface.CommandSpec {
 	}, {
 		Name:        dashboardCommand,
 		Description: "Get a dashboard sign-in link in a direct message",
-		Args:        []surface.ArgSpec{{Name: "action", Description: "help for setup instructions; omit to request a link"}},
-		Private:     true,
+		Args: []surface.ArgSpec{{Name: "action", Description: "help, plan, apply, status, resume or cancel; omit for a link"},
+			{Name: "reference", Description: "The private setup reference"},
+			{Name: "version", Description: "The exact plan version for apply or cancel"},
+			{Name: "listen", Description: "Explicit loopback address for a local plan"}},
+		Private: true,
 	}, {
 		Name:        attachCommand,
 		Description: "Show a hataori thread here too",
@@ -169,9 +172,9 @@ func (f *FrontEnd) textCommand(in surface.Inbound) (surface.Command, bool) {
 	}
 	o, ok := parseTrigger(f.Trigger, in.Text)
 	var args []surface.Arg
-	if o.Prompt == dashboardCommand+" help" {
+	if parsed, yes := textDashboardArgs(o.Prompt); yes {
 		o.Prompt = dashboardCommand
-		args = []surface.Arg{{Name: "action", Value: "help"}}
+		args = parsed
 	}
 	if !ok || o.Machine != "" || o.Agent != "" || o.Repo != "" || o.Model != "" || o.Effort != "" || (o.Prompt != stopCommand && o.Prompt != statusCommand && o.Prompt != dashboardCommand) {
 		return surface.Command{}, false

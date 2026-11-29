@@ -473,6 +473,31 @@ The section may be empty (`{}`): the loopback listener then listens on `127.0.0.
 
 One of `tls_cert` and `proxy` is required.
 
+**Local setup without a dashboard.** The current owner can use this bot's
+`dashboard` command with action `help` or `plan` (on text surfaces,
+`<trigger> dashboard help` or `<trigger> dashboard plan`). Inspect the private
+reference, version and loopback address before explicitly using `apply` with
+that reference and version. `status` and `resume` without a reference recover
+the owner's latest intent. `cancel` requires its reference and version and ends
+continuation; it retains any setting already applied. The same owner-only
+operations are available through `hataori dashboard-setup --root DIR ACTION
+[REFERENCE] [VERSION]`; put `--listen ADDRESS` before `plan` to propose a specific
+loopback address. No dashboard or settings page is needed.
+
+Help and plan do not change settings. Apply saves a non-secret local setting
+in instance state for the exact source-file version and current owner; the
+daemon projects it at the next start without rewriting `config/hataori.json`.
+Ask the operator to restart. Any edit of the source file invalidates this
+setting, preserving unrelated configuration. Alternatively the operator can
+merge the proposed `dashboard.listen` into that file, preserving all other
+settings, restart, and resume the same reference. No operation automatically
+changes an existing port, web/proxy/public-domain setting or paid service.
+Status distinguishes requested, applied/restart-required, conflict and an
+actually observed running selected listener. Only ready resume requests a
+private personal link; failed DM delivery can be retried with a new resume
+command. References and versions are not sign-in credentials. Named non-owner
+access and remote setup remain separate features.
+
 **Signing in.** `hataori signin` on the host prints a link for the loopback listener, and `hataori signin --web` one for the web listener. A link works once, within five minutes, and only on its own listener; the session it opens works only there too, and belongs to the person the link was made for: it shows only the scopes that person may act in, every scope for the owner. Only the owner may get a link, on the host or, once the chat command exists, in chat; a session ends early when its person may no longer get one. A session lasts seven days on the loopback listener and twelve hours on the web listener, across restarts of the daemon. Sessions are signed with a key the daemon keeps in `state/dashboard-session.key`; removing that file ends every session at the next start.
 
 There is no session cookie: a browser sends a cookie to every port of its host, so another service on the same machine could receive it. The page keeps its session in its own origin's storage and sends it in a header with every request. Sessions made by an earlier version, one that used a cookie or one from before passkeys, are not recognised: sign in again. The page's own files and the sign-in routes (trading a link, and signing in with a passkey) are served without a session; every other route needs one. Only `GET` and `HEAD` are served, except on the passkey routes below, whose other requests must carry an `Origin` that is exactly the listener's address.

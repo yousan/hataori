@@ -791,6 +791,7 @@ var migrations = []Migration{
 	awayMigration,
 	deferredMigration,
 	limitObservationsMigration,
+	dashboardSetupMigration,
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {

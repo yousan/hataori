@@ -135,6 +135,7 @@ func examples(t *testing.T) map[string]any {
 		"Events":               eventsArgs{Filter: control.Filter{}, After: 41},
 		"Workspace":            workspaceArgs{ID: exampleID},
 		"SignInLink":           signInLinkArgs{Way: control.WayWeb},
+		"DashboardSetup":       control.DashboardSetupRequest{Action: "plan", Key: "request-fixture", Listen: "127.0.0.1:7466"},
 		"Terminal":             terminalArgs{ID: exampleID, Run: "5f0c9a1e7b3d4c2a8e6f1b0d9c7a5e3f", After: 1024},
 		"HostTerminals":        hostTerminalsArgs{},
 		"HostScreen":           hostScreenArgs{Pane: "%3"},
@@ -183,7 +184,8 @@ func examples(t *testing.T) map[string]any {
 		"Link":         control.LinkRef{Client: "discord", Channel: "C0999", Thread: "T0999"},
 		"Workspace": control.WorkspaceState{Branch: "fix-build", Base: "9fceb02d0ae598e95dc970b74767f19372d61af8",
 			Added: 12, Removed: 3, Uncommitted: 2, Unpushed: 1, Fetched: &exampleTime},
-		"SignInLink": "https://dashboard.example.com/signin#t=Q2hhbmdlIG1lIGV2ZXJ5IHRpbWU",
+		"SignInLink":     "https://dashboard.example.com/signin#t=Q2hhbmdlIG1lIGV2ZXJ5IHRpbWU",
+		"DashboardSetup": control.DashboardSetupStatus{Reference: "intent-fixture", Version: exampleVersion, State: "requested", Listen: "127.0.0.1:7466", Change: true, Message: "Inspect the exact plan before applying."},
 		"HostTerminals": []control.HostTerminal{
 			{Device: "/dev/pts/3", Process: "vim", Activity: &exampleTime, Tmux: &control.TmuxPane{Pane: "%3",
 				Session: "work", Window: "1", WindowName: "editor", Index: "0", Dir: "/home/alice/src", Attached: true}},
@@ -242,6 +244,29 @@ func examples(t *testing.T) map[string]any {
 	ex["request-Files-edit.json"] = request{ID: 1, Op: "Files", Args: mustJSON(control.FilesRequest{Op: control.FilesEdit, Path: "notes/plan.md", Old: "then land it", New: &out})}
 	ex["response-Files-refused.json"] = response{ID: 1, Result: mustJSON(control.FilesAnswer{
 		File: &control.ScopeFile{Path: "notes/plan.md", Size: 19, Version: exampleVersion, Text: written}, Refused: "the file has changed since that version"})}
+	// Setup examples contain non-bearer intent only, never sign-in material.
+	for _, action := range []string{"help", "apply", "status", "resume", "cancel"} {
+		r := control.DashboardSetupRequest{Action: action}
+		if action != "help" {
+			r.Reference = "intent-fixture"
+		}
+		if action == "apply" || action == "cancel" {
+			r.Version = exampleVersion
+		}
+		ex["request-DashboardSetup-"+action+".json"] = request{ID: 1, Op: "DashboardSetup", Args: mustJSON(r)}
+	}
+	for _, state := range []string{"instructions_shown", "restart_required", "ready", "conflict", "cancelled"} {
+		s := control.DashboardSetupStatus{State: state, Message: "Private setup status."}
+		if state != "instructions_shown" {
+			s.Reference = "intent-fixture"
+			s.Version = exampleVersion
+			s.Listen = "127.0.0.1:7466"
+		}
+		s.Applied = state == "restart_required" || state == "ready"
+		s.RestartRequired = state == "restart_required"
+		s.Ready = state == "ready"
+		ex["response-DashboardSetup-"+state+".json"] = response{ID: 1, Result: mustJSON(s)}
+	}
 	// A reminder set with a delay, and one cancelled.
 	ex["request-Remind-delay.json"] = request{ID: 1, Op: "Remind", Args: mustJSON(control.RemindRequest{Delay: 7200, Note: "Has thread 7 ended?"})}
 	ex["request-Remind-cancel.json"] = request{ID: 1, Op: "Remind", Args: mustJSON(control.RemindRequest{Cancel: 3})}

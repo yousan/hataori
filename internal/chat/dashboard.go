@@ -37,10 +37,14 @@ func (f *FrontEnd) dashboardLink(ctx context.Context, c surface.Command) error {
 		return nil
 	}
 	if action := argOf(c, "action"); action != "" {
-		return f.dashboardGuidance(ctx, c, dashboardSetupHelp(f))
+		return f.dashboardSetup(ctx, c, action)
 	}
+	return f.sendDashboardLink(ctx, c, f.SignInWay)
+}
+
+func (f *FrontEnd) sendDashboardLink(ctx context.Context, c surface.Command, way control.Way) error {
 	api := f.API(control.Caller{From: f.from(c.Author), May: control.OpSignIn})
-	link, err := api.SignInLink(ctx, f.SignInWay)
+	link, err := api.SignInLink(ctx, way)
 	switch {
 	case errors.Is(err, control.ErrForbidden):
 		return f.answer(ctx, c, "You may not sign in to this dashboard.")

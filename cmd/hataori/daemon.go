@@ -300,6 +300,9 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	// listens before anything else serves, so a config it refuses stops the
 	// daemon with the reason.
 	var dash *dashboard.Server
+	if err := configureLocalDashboardSetup(ctx, in.Root, cfg, st, c); err != nil {
+		return err
+	}
 	if d := cfg.Dashboard; d != nil {
 		dc := dashboard.Config{HostInput: hostInput, MayOperate: func(person string) bool {
 			return c.MaySignIn(person) && dashboardCaller(cfg.People, seen, cfg.HostTerminals, hostInput, person).May.Has(control.OpHostInput)
@@ -352,6 +355,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	// now; a take-in without window reports finds no window.
 	owner := control.OpRead | control.OpStart | control.OpSend | control.OpAnswer | control.OpStop | control.OpSignIn | control.OpAttach |
 		control.OpClose | control.OpRemove | control.OpReopen | control.OpName | control.OpTakeIn | control.OpTrust
+	owner |= control.OpSetup
 	if cfg.HostTerminals { // off unless the config turns it on; only the owner gets it
 		lister := &hostterm.Lister{Own: own}
 		if hostTermsHook != nil {
