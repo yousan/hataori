@@ -247,7 +247,10 @@ adds no retention cleanup or disk quota for the event store.
 
 Only the authorized, already linked conversations of the source thread receive
 files. They are generated from that turn/session's text-authorized events;
-no provider transcript, credential file, environment or agent-supplied path is
+reconstruction resumes at the retained turn-start event position rather than
+rereading prior turns. Restart recovery restores that position through the
+existing event-reader catch-up before reconstructing the attachment.
+No provider transcript, credential file, environment or agent-supplied path is
 opened for this feature. Hidden model messages and unknown provider envelope
 fields are excluded. Known authentication tools, cross-session content readers and sensitive operations are
 omitted; sensitive JSON members and recognizable credential strings are

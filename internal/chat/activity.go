@@ -33,7 +33,10 @@ func turnActivity(ctx context.Context, r *reader, end control.Event) (string, er
 	}
 	var b strings.Builder
 	active, nonempty, full, detailed := false, false, false, false
-	err := r.scan(ctx, end.Thread, end.Pos, func(e control.Event) {
+	err := scanActivityTurn(ctx, r, end, func(e control.Event) {
+		if e.Kind != "turn_started" && e.Kind != "tool_started" && e.Kind != "tool_ended" && e.Kind != "subagent_started" && e.Kind != "subagent_ended" {
+			return
+		}
 		var d struct {
 			Session, Turn                    int64
 			ID, Tool, Name, Parent, Activity string

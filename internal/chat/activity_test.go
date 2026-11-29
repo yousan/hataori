@@ -152,7 +152,11 @@ func TestDetailedActivityBoundsAndSessionRoute(t *testing.T) {
 		f.event(t, id, "tool_started", map[string]any{"id": fmt.Sprint(i), "tool": "shell", "activity": strings.Repeat("x", 16000)})
 	}
 	pos := endedPos(f, t, id, 2)
-	r := &reader{api: f.fe.API(control.Caller{Principal: "owner", Scopes: []string{channel}, May: control.OpRead})}
+	var start uint64
+	if err := f.fe.Outbox.Store.DB.QueryRow(`SELECT max(pos) FROM events WHERE thread_id=? AND kind='turn_started'`, id).Scan(&start); err != nil {
+		t.Fatal(err)
+	}
+	r := &reader{api: f.fe.API(control.Caller{Principal: "owner", Scopes: []string{channel}, May: control.OpRead}), quiet: map[control.ThreadID]*quiet{id: {turn: start}}}
 	// Same thread/turn but wrong session never receives the existing activity.
 	for _, session := range []int{1, 999} {
 		data := fmt.Sprintf(`{"session":%d,"turn":2,"outcome":"completion"}`, session)
@@ -303,15 +307,15 @@ func TestDetailedActivityDoesNotPublishLifecycleNamesAlone(t *testing.T) {
 }
 
 func TestDetailedActivityMarksDetailsAfterBoundedLegacyPrefix(t *testing.T) {
-	events := []control.Event{{Pos: 1, Kind: "turn_started", Data: []byte(`{"session":1,"turn":2}`)}}
+	events := []control.Event{{Thread: 1, Pos: 1, Kind: "turn_started", Data: []byte(`{"session":1,"turn":2}`)}}
 	for i := 0; i < 6000; i++ {
-		events = append(events, control.Event{Pos: uint64(i + 2), Kind: "tool_started", Data: []byte(`{"session":1,"id":"legacy","tool":"shell"}`)})
+		events = append(events, control.Event{Thread: 1, Pos: uint64(i + 2), Kind: "tool_started", Data: []byte(`{"session":1,"id":"legacy","tool":"shell"}`)})
 	}
-	events = append(events, control.Event{Pos: 6002, Kind: "tool_ended", Data: []byte(`{"session":1,"id":"current","tool":"shell","activity":"actual later result"}`)})
+	events = append(events, control.Event{Thread: 1, Pos: 6002, Kind: "tool_ended", Data: []byte(`{"session":1,"id":"current","tool":"shell","activity":"actual later result"}`)})
 	events = append(events, control.Event{Kind: control.CaughtUp})
 	done := make(chan struct{})
 	close(done)
-	r := &reader{api: &heldEvents{send: events, release: done, cancelled: make(chan struct{})}}
+	r := &reader{api: &heldEvents{send: events, release: done, cancelled: make(chan struct{})}, quiet: map[control.ThreadID]*quiet{1: {turn: 1}}}
 	got, err := turnActivity(context.Background(), r, control.Event{Thread: 1, Pos: 6003, Data: []byte(`{"session":1,"turn":2,"outcome":"completion"}`)})
 	if err != nil {
 		t.Fatal(err)
