@@ -106,7 +106,7 @@ export function App() {
   const host = (id: string) => hosts?.find((h) => hostID(h) === id);
   const currentHost = hostOf(active(tabs));
   const openHost = (device: string) => { setAppView("work"); setTabs((s) => view(s, hostTab(device))); };
-  const workspaces = useWorkspaces(d.threads, panes(tabs, split).includes(allTab) || layout.details, current);
+  const workspaces = useWorkspaces(d.threads, appView === "overview" || panes(tabs, split).includes(allTab) || layout.details, current);
 
   // Operating host tmux panes: the server says whether this person may;
   // each host pane's tab has its own operation, off when the tab opens and

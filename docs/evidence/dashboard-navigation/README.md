@@ -47,13 +47,16 @@ switches in this same fixture, not a comparison with a deployed version.
   and value, tree/conversation/table scroll, open/selected tabs, per-thread
   views, split count, unchanged tab-bar height and person-scoped channel
   preferences before and after switches. It exercises real theme/density/pane
-  preference callbacks, inactive-view focus/paint, and narrow layouts.
+  preference callbacks, inactive-view focus/paint, and narrow layouts. With
+  Details hidden and only thread panes open, advancing the existing minute
+  callbacks proves Overview refreshes all workspace branch values.
 - The recording API rejects every mutation and unexpected query/endpoint.
   Navigation and browser appearance choices send none. Existing scoped-core
   authority, scoped-session/scope-removal and embedded-page/same-origin tests
   also pass; these remain unchanged-boundary evidence, not claims of newly
   implemented authorization.
-- Three disposable negative builds fail their intended assertions: unmounting
+- Four disposable negative builds fail their intended assertions: excluding
+  Overview from the existing workspace refresh condition stops its updates; unmounting
   inactive Work loses the retained draft/scroll; removing the descendant hiding
   rule paints a close icon through Settings; disconnecting the theme handler
   fails the actual browser-preference assertion. Original sources/assets stay
@@ -91,7 +94,9 @@ Baseline main is `a9fef3cf423f848077b3cc513d7055105447e7d6`.
 New implementation is in ApplicationFrame, DashboardSettings and an isolated
 stylesheet. Existing integration is App imports/view state/row routing/frame
 wrapping/table relocation, TabBar's empty-role line and EN/JA navigation keys
-beside the existing shell text. Six exact owner-source patch dry-runs, including
+beside the existing shell text. A fresh filename sweep of all 36 open PRs found shared source only with the
+four owners listed above, and no shared test hunks. Six exact owner-source
+patch dry-runs, including
 the full reserved Narrow patch and the TabBar patch, pass without applying any
 patch or importing a donor. Generated assets are rebuilt from this baseline and
 this child's source. Existing claims and review/CI contracts remain intact.

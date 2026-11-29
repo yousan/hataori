@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // This records an isolated synthetic browser's requests. It starts no daemon,
@@ -23,6 +24,7 @@ func TestDashboardApplicationNavigation(t *testing.T) {
 func dashboardNavigationBrowser(t *testing.T, lang string) {
 	var mu sync.Mutex
 	var unexpected []string
+	var workspaceReads, workspaceRevision int
 	threads := make([]map[string]any, 40)
 	items := make([]any, len(threads))
 	for i := range threads {
@@ -99,7 +101,12 @@ func dashboardNavigationBrowser(t *testing.T, lang string) {
 		case "/api/hostterminals":
 			w.WriteHeader(http.StatusForbidden)
 		case "/api/workspace":
-			answer(map[string]any{"branch": "synthetic-work", "base": "main", "added": 0, "removed": 0, "uncommitted": 0, "unpushed": 0})
+			workspaceReads++
+			branch := "synthetic-work"
+			if workspaceRevision > 0 {
+				branch = "synthetic-updated"
+			}
+			answer(map[string]any{"branch": branch, "base": "main", "added": 0, "removed": 0, "uncommitted": 0, "unpushed": 0})
 		case "/api/events", "/api/terminal":
 			if r.Method == "HEAD" {
 				if r.URL.Query().Get("thread") != "1" {
@@ -121,7 +128,10 @@ func dashboardNavigationBrowser(t *testing.T, lang string) {
 	t.Cleanup(s.Close)
 	b := newBrowser(t, "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1")
 	b.call("Page.enable", map[string]any{})
-	b.call("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": `localStorage.setItem('hataori-session','fixture-navigation');localStorage.setItem('hataori.show','all');window.__errors=[];addEventListener('error',e=>__errors.push(e.message));`})
+	b.call("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": `localStorage.setItem('hataori-session','fixture-navigation');localStorage.setItem('hataori.show','all');window.__errors=[];addEventListener('error',e=>__errors.push(e.message));
+      window.__minuteCallbacks=new Map();const startInterval=window.setInterval.bind(window),endInterval=window.clearInterval.bind(window);
+      window.setInterval=(f,ms,...args)=>{const id=startInterval(f,ms,...args);if(ms===60000&&typeof f==='function')__minuteCallbacks.set(id,()=>f(...args));return id};
+      window.clearInterval=id=>{__minuteCallbacks.delete(id);endInterval(id)};`})
 	b.call("Page.navigate", map[string]any{"url": s.URL + "/?lang=" + lang})
 	b.until("Work and permitted synthetic channels", `document.querySelector('[data-app-panel=work][data-active=true]') && document.querySelector('.me-name')?.textContent==='synthetic-person' && document.querySelector('[data-tree-item="scope:synthetic"]')`)
 	// Use actual keyboard activation for application navigation; inert views
@@ -180,6 +190,8 @@ func dashboardNavigationBrowser(t *testing.T, lang string) {
 	b.key("Enter", "Enter", 13, 0, "\r")
 	b.until("Overview row opens Work without losing other tabs", `document.querySelector('[data-app-panel=work]').dataset.active==='true' && document.querySelector('.pane.active').dataset.tab==='thread:3' && document.querySelector('.tab[data-tab="thread:1"]') && document.querySelector('.tab[data-tab="thread:2"]')`)
 	navigate("settings")
+	b.click(`[data-setting=details]`)
+	b.until("Details preference hidden", `JSON.parse(localStorage.getItem('hataori.layout')).details===false`)
 	b.click(`[data-setting=tree]`)
 	b.until("existing pane preference changed", `JSON.parse(localStorage.getItem('hataori.layout')).tree===false && !document.querySelector('.tree')`)
 	navigate("work")
@@ -187,6 +199,25 @@ func dashboardNavigationBrowser(t *testing.T, lang string) {
 	navigate("settings")
 	b.click(`[data-setting=tree]`)
 	b.until("pane preference restored", `JSON.parse(localStorage.getItem('hataori.layout')).tree===true && !!document.querySelector('.tree')`)
+	navigate("work")
+	// Advance registered minute callbacks, not wall-clock time. Overview
+	// must keep the existing workspace reader refreshing even when Work has
+	// only thread panes and its Details panel is hidden.
+	mu.Lock()
+	beforeRefresh := workspaceReads
+	workspaceRevision++
+	mu.Unlock()
+	navigate("overview")
+	b.eval(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>{__minuteCallbacks.forEach(f=>f());resolve(true)})))`, nil)
+	eventually(t, "Overview workspace refresh with Details hidden", 10*time.Second, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return workspaceReads >= beforeRefresh+len(threads)
+	})
+	b.until("Overview displays refreshed workspace values", `[...document.querySelectorAll('.all-threads td[data-col=branch]')].length===40 && [...document.querySelectorAll('.all-threads td[data-col=branch]')].every(e=>e.textContent==='synthetic-updated')`)
+	navigate("settings")
+	b.click(`[data-setting=details]`)
+	b.until("Details preference restored", `JSON.parse(localStorage.getItem('hataori.layout')).details===true`)
 	navigate("work")
 	// Narrow layouts retain the same navigation and a selected thread, not a
 	// second app or taller thread bar. Opening an Overview row uses Work.

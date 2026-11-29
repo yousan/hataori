@@ -241,18 +241,18 @@ func TestDashboardAllThreadsTable(t *testing.T) {
 		b.click(fmt.Sprintf(`.all-threads tr[data-thread="%d"]`, n))
 	}
 	clickRow(nSparse)
-	b.until("the sparse thread's tab, opened and active", fmt.Sprintf(`%s === 'thread:%d' && %s === 'all,thread:%d'`, activeTab, nSparse, openTabs, nSparse))
+	b.until("the sparse thread's tab, opened and active", fmt.Sprintf(`%s === 'thread:%d' && %s === 'thread:%d'`, activeTab, nSparse, openTabs, nSparse))
 	clickRow(nFull)
-	b.until("the full thread's tab, opened and active", fmt.Sprintf(`%s === 'thread:%d' && %s === 'all,thread:%d,thread:%d'`, activeTab, nFull, openTabs, nSparse, nFull))
+	b.until("the full thread's tab, opened and active", fmt.Sprintf(`%s === 'thread:%d' && %s === 'thread:%d,thread:%d'`, activeTab, nFull, openTabs, nSparse, nFull))
 	clickRow(nSparse)
-	b.until("the sparse thread's tab selected, not opened again", fmt.Sprintf(`%s === 'thread:%d' && %s === 'all,thread:%d,thread:%d'`, activeTab, nSparse, openTabs, nSparse, nFull))
+	b.until("the sparse thread's tab selected, not opened again", fmt.Sprintf(`%s === 'thread:%d' && %s === 'thread:%d,thread:%d'`, activeTab, nSparse, openTabs, nSparse, nFull))
 	// From the keyboard: the row's open button, focused, takes Enter.
 	b.click(`[data-app-view=overview]`)
 	b.until("the table", `!!document.querySelector('.all-threads')`)
 	b.eval(fmt.Sprintf(`document.querySelector('.all-threads tr[data-thread="%d"] .row-open').focus(), true`, nFull), nil)
 	b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "text": "\r"})
 	b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13})
-	b.until("the full thread's tab selected from the keyboard", fmt.Sprintf(`%s === 'thread:%d' && %s === 'all,thread:%d,thread:%d'`, activeTab, nFull, openTabs, nSparse, nFull))
+	b.until("the full thread's tab selected from the keyboard", fmt.Sprintf(`%s === 'thread:%d' && %s === 'thread:%d,thread:%d'`, activeTab, nFull, openTabs, nSparse, nFull))
 	b.click(`[data-app-view=overview]`)
 	b.until("the table", `!!document.querySelector('.all-threads')`)
 
