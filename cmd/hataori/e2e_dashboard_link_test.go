@@ -96,14 +96,22 @@ func TestTheOwnersDashboardCommandSendsOneDirectMessageThatSignsIn(t *testing.T)
 	}
 }
 
-func TestDashboardCommandOfAGuestOrSomeoneElseSendsNothing(t *testing.T) {
+func TestDashboardCommandOfAGuestOrSomeoneElseAnswersOnlyItsRequester(t *testing.T) {
 	r := linkRoot(t, true)
 	logged := startDaemonLog(t, r.root)
 	r.connected(t)
 	for _, who := range []string{"x-9", "g-1"} {
 		before := strings.Count(logged(), "id="+who)
-		r.driver.InjectCommand(c1, fakesurface.Person(who), "dashboard")
+		c := r.driver.InjectCommand(c1, fakesurface.Person(who), "dashboard")
 		eventually(t, "the refusal in the log", 5*time.Second, func() bool { return strings.Count(logged(), "id="+who) > before })
+		eventually(t, "the private denial", 5*time.Second, func() bool {
+			for _, call := range r.driver.Calls(c1) {
+				if call.Op == fakesurface.OpPost && call.Message.ReplyTo != nil && *call.Message.ReplyTo == *c.Reply && call.Message.Text == "You may not sign in to this dashboard." {
+					return true
+				}
+			}
+			return false
+		})
 		time.Sleep(300 * time.Millisecond)
 		if n := strings.Count(logged(), "id="+who) - before; n != 1 {
 			t.Fatalf("%s: %d log lines with the id, want 1:\n%s", who, n, logged())
@@ -112,7 +120,16 @@ func TestDashboardCommandOfAGuestOrSomeoneElseSendsNothing(t *testing.T) {
 			t.Fatalf("%s got direct messages %+v", who, p)
 		}
 	}
-	nothingIn(t, r.driver, c1)
+	answers := 0
+	for _, call := range r.driver.Calls(c1) {
+		if call.Op != fakesurface.OpPost || call.Message.ReplyTo == nil || call.Message.Text != "You may not sign in to this dashboard." {
+			t.Fatal("unexpected dashboard denial delivery")
+		}
+		answers++
+	}
+	if answers != 2 {
+		t.Fatalf("denials=%d, want two", answers)
+	}
 	if p := directPosts(r.driver, e2eOwner); len(p) != 0 {
 		t.Fatalf("the owner got %+v", p)
 	}
