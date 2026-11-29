@@ -79,7 +79,7 @@ func TestDashboardFailuresAnswerTheRequester(t *testing.T) {
 	for _, tc := range []struct{ name, who, want string }{
 		{"denied", outsider, "You may not sign in"},
 		{"missing", owner, "has no dashboard"},
-		{"creation", owner, "No link: an error"},
+		{"creation", owner, "selected dashboard listener"},
 		{"dm", owner, "direct message could not be sent"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -93,6 +93,14 @@ func TestDashboardFailuresAnswerTheRequester(t *testing.T) {
 			}
 			c := f.command(chanConv, fake.Person(tc.who), "failure", dashboardCommand)
 			f.fe.Command(c)
+			if tc.name == "missing" || tc.name == "creation" {
+				direct, _ := f.driver.OpenDirect(context.Background(), tc.who)
+				p := postsIn(f.driver, direct)
+				if len(p) != 1 || !strings.Contains(p[0], tc.want) || !strings.Contains(p[0], "config/hataori.json") || len(postsIn(f.driver, chanConv)) != 0 {
+					t.Fatal("missing setup did not yield one private, actionable result")
+				}
+				return
+			}
 			f.settled(t, chanConv)
 			n := 0
 			for _, call := range f.driver.Calls(chanConv) {

@@ -87,6 +87,9 @@ type FrontEnd struct {
 	// is for: control.WayWeb when the instance has a web listener, since a
 	// loopback link is of no use on a phone; empty otherwise.
 	SignInWay control.Way
+	// SignInHost is the actual host running this instance, for private
+	// loopback-link guidance. Empty means unknown; never infer it from a URL.
+	SignInHost string
 
 	loginOnce sync.Once
 	login     *logins

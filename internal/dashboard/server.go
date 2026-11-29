@@ -615,6 +615,11 @@ func (s *Server) CloseAndWait() error {
 // once, within the link lifetime, and opens a session of person on that
 // listener. The token is kept only as its hash, and is not logged.
 func (s *Server) NewLink(_ context.Context, person string, way control.Way) (string, error) {
+	s.requestMu.Lock()
+	defer s.requestMu.Unlock()
+	if s.stopping {
+		return "", errors.New("dashboard: browser sign-in listener is stopping")
+	}
 	if person == "" {
 		return "", errors.New("dashboard: a sign-in link needs a person")
 	}
