@@ -490,7 +490,12 @@ func (r *Resident) end(m workerproto.Message) *workerproto.Refusal {
 	}
 	c.Deadline(time.Now().Add(45 * time.Second))
 	if _, err := c.End(100*time.Millisecond, 100*time.Millisecond); err != nil {
-		return r.uncertain(rec)
+		// The verified host may have exited between owned and End. A lost
+		// connection alone proves nothing; require the existing owned exit
+		// evidence before completing through the normal effect checkpoint.
+		if !r.ended(run) {
+			return r.uncertain(rec)
+		}
 	}
 	deadline := time.Now().Add(40 * time.Second)
 	for !r.ended(run) {
