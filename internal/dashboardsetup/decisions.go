@@ -71,8 +71,8 @@ func (s *Service) handleDecision(ctx context.Context, caller control.Caller, r c
 func (s *Service) VerifyGrant(ctx context.Context, g control.DashboardGrant, way control.Way) error {
 	s.grantMu.Lock()
 	defer s.grantMu.Unlock()
-	if p, invalid := s.invalidGrants[g]; invalid {
-		s.persistInvalidGrant(ctx, p)
+	if _, invalid := s.invalidGrants[g]; invalid {
+		s.persistInvalidGrant(ctx, g)
 		return control.ErrForbidden
 	}
 	p, e := s.Store.AccessRequest(ctx, g.Reference)
@@ -84,7 +84,7 @@ func (s *Service) VerifyGrant(ctx context.Context, g control.DashboardGrant, way
 		return control.ErrForbidden
 	}
 	if p.AuthorityVersion != grantAuthorityVersion(cfg, g) || p.Owner != cfg.People.Owner() || p.DecisionBy != cfg.People.Owner() || !accessAuthorized(cfg, grantCaller(g), g.Scope) {
-		s.persistInvalidGrant(ctx, p)
+		s.persistInvalidGrant(ctx, g)
 		return control.ErrForbidden
 	}
 	if string(way) != p.Route {
@@ -97,23 +97,26 @@ func (s *Service) VerifyGrant(ctx context.Context, g control.DashboardGrant, way
 // not cancel an observed revocation. Storage failures quarantine the approval
 // in this process and retry before reuse, including after source restoration.
 // No background retry runs, and no failed write is called durable.
-func (s *Service) persistInvalidGrant(ctx context.Context, p store.AccessRequest) {
-	g := grantOf(p)
+func (s *Service) persistInvalidGrant(ctx context.Context, g control.DashboardGrant) {
 	if s.invalidGrants == nil {
-		s.invalidGrants = make(map[control.DashboardGrant]store.AccessRequest)
+		s.invalidGrants = make(map[control.DashboardGrant]struct{})
 	}
-	s.invalidGrants[g] = p
+	s.invalidGrants[g] = struct{}{}
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
+	// The descriptor was validated before observing its removal. The store
+	// compares this exact instance/reference/version without a cancellable
+	// reload that could lose the already observed invalidity.
+	p := store.AccessRequest{Instance: g.Instance, Reference: g.Reference, Version: g.Version}
 	if s.Store.InvalidateAccessGrant(writeCtx, p) == nil {
 		delete(s.invalidGrants, g)
 	}
 }
 
-func (s *Service) invalidateGrant(ctx context.Context, p store.AccessRequest) {
+func (s *Service) invalidateGrant(ctx context.Context, g control.DashboardGrant) {
 	s.grantMu.Lock()
 	defer s.grantMu.Unlock()
-	s.persistInvalidGrant(ctx, p)
+	s.persistInvalidGrant(ctx, g)
 }
 
 func (s *Service) AuthorizeMemberLink(ctx context.Context, caller control.Caller, way control.Way) (control.DashboardGrant, error) {
@@ -132,9 +135,7 @@ func (s *Service) AuthorizeMemberLink(ctx context.Context, caller control.Caller
 		return control.DashboardGrant{}, control.ErrForbidden
 	}
 	if !accessAuthorized(cfg, grantCaller(g), g.Scope) {
-		if p, e := s.Store.AccessRequest(ctx, g.Reference); e == nil && grantOf(p) == g {
-			s.invalidateGrant(ctx, p)
-		}
+		s.invalidateGrant(ctx, g)
 		return control.DashboardGrant{}, control.ErrForbidden
 	}
 	if !accessAuthorized(cfg, control.Caller{Principal: caller.Principal, From: caller.From, Scopes: caller.Scopes, May: control.OpDashboardRequest}, g.Scope) {

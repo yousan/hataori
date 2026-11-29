@@ -39,7 +39,7 @@ func (s *Store) DecideAccess(ctx context.Context, expected AccessRequest, action
 // scope/identity/owner/source authorization after the transaction commits.
 func (s *Store) InvalidateAccessGrant(ctx context.Context, p AccessRequest) error {
 	return s.Update(ctx, func(tx *Tx) error {
-		_, e := tx.ExecContext(ctx, `UPDATE dashboard_access_requests SET decision='revoked' WHERE reference=? AND instance=(SELECT id FROM dashboard_setup_instance) AND version=? AND decision='approved'`, p.Reference, p.Version)
+		_, e := tx.ExecContext(ctx, `UPDATE dashboard_access_requests SET decision='revoked' WHERE reference=? AND instance=? AND instance=(SELECT id FROM dashboard_setup_instance) AND version=? AND decision='approved'`, p.Reference, p.Instance, p.Version)
 		return e
 	})
 }

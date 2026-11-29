@@ -127,7 +127,7 @@ func (s *Service) handleAccess(ctx context.Context, caller control.Caller, r con
 	}
 	if !accessAuthorized(cfg, caller, p.Scope) {
 		if p.Decision == "approved" {
-			s.invalidateGrant(ctx, p)
+			s.invalidateGrant(ctx, grantOf(p))
 		}
 		return control.DashboardSetupStatus{}, control.ErrForbidden
 	}

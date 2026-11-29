@@ -189,6 +189,39 @@ func TestMemberGrantInvalidationSurvivesCanceledUseAndRetriesFailedWrites(t *tes
 		}
 	}
 }
+
+func TestMemberGrantMintSecondObservationPersistsRemovalDespiteCancellation(t *testing.T) {
+	s, data, _ := setupFixture(t)
+	p := decisionAccess(t, s, "request", "first", control.DashboardSetupStatus{})
+	decide(t, s, "approve", p)
+	p = decisionAccess(t, s, "request-status", "", p)
+	g := *p.Grant
+	caller := member
+	caller.DashboardGrant = &g
+	before, read := bytes.Clone(*data), s.Read
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	reads := 0
+	s.Read = func() ([]byte, error) {
+		reads++
+		if reads == 2 {
+			*data = bytes.Replace(*data, []byte(`"people":["grace"]`), []byte(`"people":[]`), 1)
+			cancel()
+		}
+		return read()
+	}
+	if _, e := s.AuthorizeMemberLink(ctx, caller, control.WayLocal); !errors.Is(e, control.ErrForbidden) {
+		t.Fatal("mint accepted authorization removed by its second observation")
+	}
+	s.Read, *data = read, before
+	if e := s.VerifyGrant(context.Background(), g, control.WayLocal); !errors.Is(e, control.ErrForbidden) {
+		t.Fatal("restoration revived a canceled mint's observed removal")
+	}
+	row, e := s.Store.AccessRequest(context.Background(), p.Reference)
+	if e != nil || row.Decision != "revoked" {
+		t.Fatal("canceled mint did not persist observed revocation")
+	}
+}
 func TestMemberGrantDescriptorAndMintCallerAreNotBearerPermissions(t *testing.T) {
 	s, _, _ := setupFixture(t)
 	p := decisionAccess(t, s, "request", "first", control.DashboardSetupStatus{})
