@@ -12,7 +12,7 @@ import (
 )
 
 func TestCaptureTools(t *testing.T) {
-	cmd := exec.Command("python3", "-m", "unittest", "discover", "-s", "testdata", "-p", "test_capture.py")
+	cmd := exec.Command("python3", "-m", "unittest", "discover", "-s", "testdata", "-p", "test_*.py")
 	cmd.Env = append(os.Environ(), "PYTHONDONTWRITEBYTECODE=1")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("capture tool checks: %v\n%s", err, out)

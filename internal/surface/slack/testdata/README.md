@@ -197,3 +197,88 @@ or show that no error appeared elsewhere. That design fact stays **unverified**.
   flow succeeded, but that is not evidence that the library was exercised.
 - A `disconnect` envelope did not occur; the recorder will keep it if received.
 - Independent final review and final PR/main CI gates. This work remains draft.
+
+## Dedicated UI-deadline preparation (not run live)
+
+`ui_deadline.py` replaces the previously proposed but nonexistent entrypoint.
+Its source is prepared and tested **offline only**. It does not rerun `person()`.
+The existing 303 recordings, including the 66-record/14-step person run, are
+unchanged. Inspect the exact implementation/authority reviews and coordinate with
+the operator before any live use. This preparation authorizes no live capture,
+browser action, provider call or promotion of the draft.
+
+From the repository root, after operator coordination:
+
+```sh
+umask 077
+ui_dir=$(mktemp -d /tmp/slack-test.ui-deadline.XXXXXXXX) || exit 1
+python3 internal/surface/slack/testdata/ui_deadline.py \
+  --env-file PRIVATE_TEST_ENV --out "$ui_dir/wire" \
+  --one-button --one-click --wait-click 60 --observe 12 \
+  --ack-delay 5 --hard-timeout 90 >"$ui_dir/collector.log" 2>&1 &
+ui_pid=$!
+```
+
+The flags above exist; `--help` reads no configuration and opens no connection.
+The live path authenticates the designated bot/team, checks the Socket Mode
+hello's app ID and makes at most **one** `chat.postMessage` in the designated test
+channel. It never opens a DM, reads history/members, invokes webhooks, deletes or
+updates a post, retries an HTTP call, or creates a channel/app. It reads only the
+designated bot/app credential contents, retaining the existing config-file checks
+and save-time credential masking. Its output directory must be new and outside
+the checkout; umask 077 keeps files private.
+
+Wait for `READY` in the private log. Use `ui-binding` to select the sole new
+message/button, not an old button with the same label. A fresh action nonce and
+the returned message timestamp bind the trial. An interactive payload must also
+match the team, app, operator, channel, container/message timestamp and block.
+The first valid delivery fixes the envelope ID and action timestamp; only repeats
+of that same click are accepted. Wrong action/envelope, another click, ambiguous
+binding, missing click, disconnect or hard timeout fails closed. Off-target
+message events are discarded without saving or acknowledging their data/IDs;
+only the exact new bot-message event can receive an immediate event ACK.
+
+Wait at most 60 seconds for a click. Each interactive delivery is ACKed five
+seconds after application receipt using a monotonic clock, with a recorded ACK
+clock sample. Scheduling more than 250 ms late fails rather than claiming a
+five-second result. Observe for 12 seconds from first receipt; an ACK still due
+outside that window makes the run inconclusive/failed. No redelivery is also a
+valid wire observation. The process reserves one second for local socket shutdown
+inside its 90-second total bound; no receiver thread, reconnect, persistent timer
+or separate reminder/registry process is created. Exit 0 means only
+`wire_window_complete_ui_pending`; exit 1/124 is failed/incomplete, never deadline
+proof. Keep partial evidence private and do not retry automatically.
+
+For interruption, in the **same shell**, signal only this job's own PID and wait:
+
+```sh
+if jobs -pr | rg -qx "$ui_pid"; then kill -INT "$ui_pid"; fi
+wait "$ui_pid"
+```
+
+The operator controls/stops their own browser automation. Start observing **before
+the real click** and cover the new button and page-wide toast/alert regions until
+the full wire window/ACKs finish. Record button state, notice appearance/removal,
+and explicitly `no notification observed` only when that region was actually
+observed; otherwise say `not captured`. Do not read other conversations/sidebar
+contents or capture unrelated notifications. Do not infer a deadline from a tool
+request timestamp, an automation call's duration or button re-enablement alone.
+
+The UI baseline must be the real DOM click event (`event.timeStamp`,
+`performance.now()` and UTC at the listener), not the tool request. Record sample
+interval start/end, actual maximum observation gap and timestamp uncertainty.
+Wire records include application-receipt monotonic time, UTC/monotonic clock
+samples, read span, envelope/action IDs and per-delivery ACK correspondence.
+`ui_deadline.py --clock-only` makes a bracketed UTC/monotonic sample without
+configuration or network. The operator may bracket such a probe with browser
+clock samples to measure the mapping interval/error before and after observation.
+Its read span is **not** UTC accuracy or browser/host clock-offset accuracy:
+those bounds remain null/unknown until the operator measures them. Preserve the
+measured mapping intervals, drift and combined error bound, or explicitly mark
+correlation inconclusive. No tool-request time is substituted for the click.
+
+Raw wire/UI artifacts remain private. A later authorized handoff must consistently
+scrub every real ID, name, workspace domain, URL and credential across wire, clock
+and UI evidence and rerun the existing leak checks. No new raw handoff is made by
+this source preparation. SDK, 429, metadata recovery, other-bot/public-channel
+evidence, full UI conclusions and final review/CI/merge gates remain separate.
