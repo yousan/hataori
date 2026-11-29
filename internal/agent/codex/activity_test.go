@@ -47,6 +47,11 @@ func TestCapturedDetailedToolActivity(t *testing.T) {
 						got.WriteString(e.Activity)
 					}
 				}
+				for _, cached := range c.(*codec).tools {
+					if cached.Activity != "" {
+						t.Fatal("tool activity retained in lifecycle cache")
+					}
+				}
 			}
 			if !strings.Contains(got.String(), tc.want) {
 				t.Fatalf("missing actual captured detail %q: %s", tc.want, got.String())

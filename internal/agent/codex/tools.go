@@ -8,7 +8,7 @@ import (
 
 // toolState tracks tool and subagent lifecycles in start order.
 type toolState struct {
-	tools     map[string]agent.Event
+	tools     map[string]agent.Event // lifecycle metadata only; activity is never cached
 	toolOrder []string
 	subagents map[string]agent.Event
 	subOrder  []string
@@ -95,17 +95,18 @@ func (c *codec) toolItem(a *agent.Actions, p params, method string, line []byte)
 			if p.ThreadID != c.session {
 				parent = p.ThreadID
 			}
-			e := agent.Event{Kind: agent.ToolStarted, ID: it.ID, Tool: name, Parent: parent, Activity: visibleActivity(line, name)}
+			e := agent.Event{Kind: agent.ToolStarted, ID: it.ID, Tool: name, Parent: parent}
 			c.tools[it.ID] = e
 			c.toolOrder = append(c.toolOrder, it.ID)
+			e.Activity = visibleActivity(line, name)
 			c.emit(a, e)
 		}
 	} else {
 		// A completion without a seen start does not create a tool event.
 		if e, ok := c.tools[it.ID]; ok && e.Kind == agent.ToolStarted {
 			e.Kind = agent.ToolEnded
-			e.Activity = visibleActivity(line, name)
 			c.tools[it.ID] = e
+			e.Activity = visibleActivity(line, name)
 			c.emit(a, e)
 		}
 		if it.Type == "collabAgentToolCall" && it.Tool == "spawnAgent" {
@@ -123,8 +124,8 @@ func (c *codec) endTools(a *agent.Actions) {
 		e := c.tools[id]
 		if e.Kind == agent.ToolStarted {
 			e.Kind = agent.ToolEnded
-			e.Activity = "[no tool completion reported before turn ended]"
 			c.tools[id] = e
+			e.Activity = "[no tool completion reported before turn ended]"
 			c.emit(a, e)
 		}
 	}

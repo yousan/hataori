@@ -301,3 +301,22 @@ func TestDetailedActivityDoesNotPublishLifecycleNamesAlone(t *testing.T) {
 		t.Fatal("names alone produced a purported detailed log")
 	}
 }
+
+func TestDetailedActivityMarksDetailsAfterBoundedLegacyPrefix(t *testing.T) {
+	events := []control.Event{{Pos: 1, Kind: "turn_started", Data: []byte(`{"session":1,"turn":2}`)}}
+	for i := 0; i < 6000; i++ {
+		events = append(events, control.Event{Pos: uint64(i + 2), Kind: "tool_started", Data: []byte(`{"session":1,"id":"legacy","tool":"shell"}`)})
+	}
+	events = append(events, control.Event{Pos: 6002, Kind: "tool_ended", Data: []byte(`{"session":1,"id":"current","tool":"shell","activity":"actual later result"}`)})
+	events = append(events, control.Event{Kind: control.CaughtUp})
+	done := make(chan struct{})
+	close(done)
+	r := &reader{api: &heldEvents{send: events, release: done, cancelled: make(chan struct{})}}
+	got, err := turnActivity(context.Background(), r, control.Event{Thread: 1, Pos: 6003, Data: []byte(`{"session":1,"turn":2,"outcome":"completion"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got == "" || len(got) > maxTurnActivity || !strings.HasSuffix(got, activity.Marker) {
+		t.Fatal("later available activity was silently omitted instead of marking the bounded prefix")
+	}
+}

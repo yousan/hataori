@@ -52,10 +52,11 @@ func turnActivity(ctx context.Context, r *reader, end control.Event) (string, er
 			active = false
 			return
 		}
-		if full {
+		if e.Kind != "tool_started" && e.Kind != "tool_ended" && e.Kind != "subagent_started" && e.Kind != "subagent_ended" {
 			return
 		}
-		if e.Kind != "tool_started" && e.Kind != "tool_ended" && e.Kind != "subagent_started" && e.Kind != "subagent_ended" {
+		detailed = detailed || d.Activity != ""
+		if full {
 			return
 		}
 		if !nonempty {
@@ -67,7 +68,6 @@ func turnActivity(ctx context.Context, r *reader, end control.Event) (string, er
 		}
 		fmt.Fprintf(&b, "event %d | %s | id=%s | tool=%s | parent=%s\n", e.Pos, e.Kind, activity.Text(d.ID), activity.Text(d.Tool), activity.Text(d.Parent))
 		if d.Activity != "" {
-			detailed = true
 			b.WriteString(activity.Text(d.Activity))
 			b.WriteByte('\n')
 		}
