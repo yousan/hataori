@@ -1464,6 +1464,12 @@ func saveRead(ctx context.Context, tx *store.Tx, session int64, b batch) error {
 		}
 	}
 	reads := b.reads
+	if b.attributionBefore != nil {
+		reads = append([]readRange{attributionRead(*b.attributionBefore)}, reads...)
+	}
+	if b.attributionAfter != nil {
+		reads = append(reads, attributionRead(*b.attributionAfter))
+	}
 	if len(reads) == 0 {
 		return nil
 	}
@@ -1535,6 +1541,12 @@ func (r *Runner) storedReads(lv *live) (map[string]int64, []readRange, error) {
 			return starts, nil, err
 		}
 		rd.source.Name = rd.path
+		if a, err := readAttribution(rd); err != nil {
+			return starts, nil, err
+		} else if a != nil {
+			out = append(out, rd)
+			continue
+		}
 		limit, ok := lv.offset, rd.path == ""
 		if rd.path == "@screen" {
 			limit, ok = int64(lv.seenTo), true
@@ -1677,14 +1689,16 @@ func (r *Runner) loop(lv *live) {
 
 // batch is what one read of the logs produced.
 type batch struct {
-	deferredFailure *deferredFailure // receipt failure and input cleanup commit atomically
-	events          []agent.Event
-	actions         []agent.Actions
-	offset          int64
-	files           map[string]int64
-	reads           []readRange // what was given to the codec, in order
-	err             error
-	screenOffset    uint64
+	attributionBefore *agent.TurnAttribution
+	attributionAfter  *agent.TurnAttribution
+	deferredFailure   *deferredFailure // receipt failure and input cleanup commit atomically
+	events            []agent.Event
+	actions           []agent.Actions
+	offset            int64
+	files             map[string]int64
+	reads             []readRange // what was given to the codec, in order
+	err               error
+	screenOffset      uint64
 }
 
 // readRange is complete lines of the host's log (path "") or of a followed
@@ -1987,6 +2001,10 @@ func (r *Runner) watchScreen(lv *live, b *batch) {
 
 // decode runs one line through the codec and keeps what it gave.
 func (r *Runner) decode(lv *live, b *batch, src agent.Source, l []byte) {
+	if err := r.prepareAttribution(lv, b); err != nil {
+		b.err = err
+		return
+	}
 	a := lv.codec.Decode(src, l)
 	if a.StopScreen {
 		lv.screen = false
@@ -2025,10 +2043,18 @@ func (r *Runner) commit(lv *live, b batch) (*firstInput, error) {
 		slept bool
 	)
 	seq := lv.seq
+	codecAttribution, attributable := lv.codec.(agent.TurnAttributor)
+	var attribution agent.TurnAttribution
 	err := r.Store.Update(context.Background(), func(tx *store.Tx) error {
 		ctx := context.Background()
 		seq = lv.seq
 		first, rep, slept = nil, nil, false
+		if attributable {
+			attribution = codecAttribution.TurnAttribution()
+			if err := commitAttributionAnswer(ctx, tx, lv.id, b.attributionBefore, &attribution); err != nil {
+				return err
+			}
+		}
 		if f := b.deferredFailure; f != nil {
 			input, bound, err := r.Deferred.CodecSlot(ctx, tx, lv.id, f.codecID)
 			if err != nil {
@@ -2054,6 +2080,12 @@ func (r *Runner) commit(lv *live, b batch) (*firstInput, error) {
 			return err
 		}
 		for _, e := range applied {
+			if attributable && e.Kind == agent.RequestWithdrawn && e.NativeTurn == "" && attribution.Waiting {
+				e.NativeTurn = attribution.Native
+			}
+			if attributable && e.Kind == agent.TurnEnded && e.Input == "" && e.NativeTurn != "" && e.Turn == 0 {
+				e.Turn = attribution.Turns[e.NativeTurn]
+			}
 			seq++
 			e.Seq = seq
 			if err := r.Machine.ApplyTx(ctx, tx, lv.id, session.Input{Kind: session.AgentEvent, Agent: e}); err != nil {
@@ -2063,6 +2095,20 @@ func (r *Runner) commit(lv *live, b batch) (*firstInput, error) {
 				r.Log.Warn("event refused by the state machine", "session", lv.id, "err", err)
 				if _, err := tx.ExecContext(ctx, `UPDATE sessions SET last_seq = ? WHERE id = ?`, seq, lv.id); err != nil {
 					return err
+				}
+				continue
+			}
+			if attributable {
+				turn, err := openAttributionTurn(ctx, tx, lv.id)
+				if err != nil {
+					return err
+				}
+				attribution.Current = turn
+				if err := tx.QueryRowContext(ctx, `SELECT state='waiting' FROM sessions WHERE id=?`, lv.id).Scan(&attribution.Waiting); err != nil {
+					return err
+				}
+				if e.Kind == agent.TurnStarted || e.Kind == agent.RequestWithdrawn {
+					bindAttribution(&attribution, e.NativeTurn, turn)
 				}
 			}
 		}
@@ -2077,6 +2123,10 @@ func (r *Runner) commit(lv *live, b batch) (*firstInput, error) {
 			}
 		}
 		rb := b
+		if attributable && (b.attributionBefore != nil || len(b.events) != 0) {
+			attribution = compactAttribution(attribution)
+			rb.attributionAfter = &attribution
+		}
 		if !lv.drain.IsZero() {
 			rb.files = nil // the rows of the conversation that ended are gone
 		}
@@ -2102,6 +2152,9 @@ func (r *Runner) commit(lv *live, b batch) (*firstInput, error) {
 		return tx.QueryRowContext(ctx, `SELECT last_seq FROM sessions WHERE id=?`, lv.id).Scan(&seq)
 	})
 	if err == nil {
+		if attributable {
+			codecAttribution.RestoreTurnAttribution(attribution)
+		}
 		lv.seq = seq
 		if !lv.catchingUp {
 			lv.resend = false

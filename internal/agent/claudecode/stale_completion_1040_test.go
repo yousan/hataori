@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -167,11 +166,10 @@ func TestStaleCompletion1040Transcript(t *testing.T) {
 // Warm replays committed reads before restoring pending inputs. After the
 // held cleanup committed, the holds are gone; an otherwise identical
 // no-hold history still has its original turn open. A new Send opens a
-// later turn only in the first history. The codec sees the same state and
-// queued input in both, but the old Stop must have different effects.
+// later turn only in the first history. Durable attribution must preserve
+// the difference without restoring historical inputs or paste state.
 func TestStaleCompletion1040BeforePromptAfterReplay(t *testing.T) {
 	var machines []*stale1040Machine
-	var states [][]any
 	for _, held := range []bool{true, false} {
 		h := newStale1040Machine(t)
 		h.hook("start", "clear/hooks/01-SessionStart.json")
@@ -184,13 +182,10 @@ func TestStaleCompletion1040BeforePromptAfterReplay(t *testing.T) {
 		h.hook("closed", "clear/hooks/04-SessionEnd.json")
 		h.restart()
 		h.send(43, prompt(t, "clear/hooks/06-UserPromptSubmit.json"), false)
-		c := h.c
-		states = append(states, []any{c.ready, c.running, c.runningPrompt, c.closed, c.session, c.current,
-			c.pasted, c.queue, c.sent, c.turns, c.tasks, c.requests, c.seen})
 		machines = append(machines, h)
 	}
-	if !reflect.DeepEqual(states[0], states[1]) {
-		t.Fatal("the two replayed codecs unexpectedly have different lifecycle/input state")
+	if machines[0].c.TurnAttribution().Current == machines[1].c.TurnAttribution().Current {
+		t.Fatal("the two histories lost their distinct durable turn identities")
 	}
 	for i, h := range machines {
 		t.Run([]string{"held", "no-hold"}[i], func(t *testing.T) {
@@ -211,7 +206,12 @@ type stale1040Machine struct {
 	root    string
 	m       *session.Machine
 	c       *codec
-	history []struct{ id, file string }
+	history []stale1040Read
+}
+
+type stale1040Read struct {
+	id, file      string
+	before, after agent.TurnAttribution
 }
 
 func newStale1040Machine(t *testing.T) *stale1040Machine {
@@ -239,9 +239,19 @@ func newStale1040Machine(t *testing.T) *stale1040Machine {
 
 func (h *stale1040Machine) hook(id, file string) Actions {
 	h.t.Helper()
+	before := h.syncAttribution()
 	a := decodeFile(h.t, h.c, id, file)
 	h.apply(a)
-	h.history = append(h.history, struct{ id, file string }{id, file})
+	h.history = append(h.history, stale1040Read{id: id, file: file, before: before, after: h.c.TurnAttribution()})
+	return a
+}
+
+func (h *stale1040Machine) syncAttribution() agent.TurnAttribution {
+	a := h.c.TurnAttribution()
+	if err := h.m.Store.DB.QueryRow(`SELECT coalesce((SELECT id FROM turns WHERE ended_at IS NULL),0),state='waiting' FROM sessions WHERE id=1`).Scan(&a.Current, &a.Waiting); err != nil {
+		h.t.Fatal(err)
+	}
+	h.c.RestoreTurnAttribution(a)
 	return a
 }
 
@@ -251,16 +261,30 @@ func (h *stale1040Machine) hook(id, file string) Actions {
 func (h *stale1040Machine) apply(a Actions) {
 	h.t.Helper()
 	ctx := context.Background()
+	attribution := h.c.TurnAttribution()
 	err := h.m.Store.Update(ctx, func(tx *store.Tx) error {
 		var seq uint64
 		if err := tx.QueryRowContext(ctx, `SELECT last_seq FROM sessions WHERE id=1`).Scan(&seq); err != nil {
 			return err
 		}
 		for _, e := range a.Events {
+			if e.Kind == agent.TurnEnded && e.Input == "" && e.NativeTurn != "" && e.Turn == 0 {
+				e.Turn = attribution.Turns[e.NativeTurn]
+			}
 			seq++
 			e.Seq = seq
 			if err := h.m.ApplyTx(ctx, tx, 1, session.Input{Kind: session.AgentEvent, Agent: e}); err != nil {
 				return err
+			}
+			if err := tx.QueryRowContext(ctx, `SELECT coalesce((SELECT id FROM turns WHERE ended_at IS NULL),0),state='waiting' FROM sessions WHERE id=1`).Scan(&attribution.Current, &attribution.Waiting); err != nil {
+				return err
+			}
+			if e.NativeTurn != "" && (e.Kind == agent.TurnStarted || e.Kind == agent.RequestWithdrawn) && attribution.Current != 0 {
+				if attribution.Turns == nil {
+					attribution.Turns = map[string]int64{}
+				}
+				attribution.Native = e.NativeTurn
+				attribution.Turns[e.NativeTurn] = attribution.Current
 			}
 			if e.Kind == agent.TurnStarted || e.Kind == agent.InputTaken || (e.Kind == agent.TurnEnded && !e.RetainInput && (e.Reason == agent.NotDelivered || e.Reason == agent.NotTaken || e.Status == agent.Interrupted)) {
 				if _, err := tx.ExecContext(ctx, `DELETE FROM pending_inputs WHERE session_id=1 AND request='' AND id=?`, e.Input); err != nil {
@@ -273,6 +297,7 @@ func (h *stale1040Machine) apply(a Actions) {
 	if err != nil {
 		h.t.Fatalf("apply %+v: %v", a.Events, err)
 	}
+	h.c.RestoreTurnAttribution(attribution)
 }
 
 func (h *stale1040Machine) send(id int64, text string, written bool) {
@@ -298,6 +323,7 @@ func (h *stale1040Machine) send(id int64, text string, written bool) {
 	if _, err := h.m.Store.DB.Exec(`INSERT INTO pending_inputs (id, session_id, data, written, written_text) VALUES (?, 1, ?, 2, ?)`, id, string(b), text); err != nil {
 		h.t.Fatal(err)
 	}
+	h.syncAttribution()
 	a, err := h.c.Input(agent.Input{ID: key, Text: text, Written: written, WrittenText: &text})
 	if err != nil {
 		h.t.Fatal(err)
@@ -319,7 +345,9 @@ func (h *stale1040Machine) restart() {
 	// Runner.warm replays recorded reads without committing their output,
 	// then handOverWritten restores only still-pending written inputs.
 	for _, r := range h.history {
+		h.c.RestoreTurnAttribution(r.before)
 		decodeFile(h.t, h.c, r.id, r.file)
+		h.c.RestoreTurnAttribution(r.after)
 	}
 	rows, err := s.DB.Query(`SELECT id, written_text FROM pending_inputs WHERE session_id=1 AND written!=0 ORDER BY id`)
 	if err != nil {
