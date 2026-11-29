@@ -151,8 +151,9 @@ func TestDashboardTerminalTakesKeys(t *testing.T) {
 	focusTerminal(b)
 	b.call("Input.insertText", map[string]any{"text": "q"})
 	eventually(t, "a third attachment", 10*time.Second, func() bool { return strings.Count(logged(), `msg="dashboard: terminal attached"`) == 3 })
-	// Showing another tab ends it.
-	b.click(`.tab[data-tab="all"] .tab-main`)
+	// Keyboard focus leaving the terminal for Overview ends loopback typing.
+	b.eval(`document.querySelector('[data-app-view=overview]').focus(), true`, nil)
+	b.click(`[data-app-view=overview]`)
 	eventually(t, "the end when another tab was shown", 10*time.Second, func() bool { return strings.Count(logged(), `msg="dashboard: terminal detached"`) == 3 })
 	// Keys typed, and the terminal left before the attachment opened: they
 	// are sent all the same, then it ends.

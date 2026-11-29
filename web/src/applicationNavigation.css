@@ -3,11 +3,13 @@
 .application-nav [aria-pressed="true"], .settings-categories [aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
 .application-nav [data-app-view="settings"] { margin-left: auto; }
 .application-nav button:focus-visible, .dashboard-settings :is(button, select, input):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.application-stage { flex: 1; min-height: 0; display: grid; position: relative; }
+.application-stage { flex: 1; min-height: 0; min-width: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); position: relative; }
 .application-view { grid-area: 1 / 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; visibility: hidden; pointer-events: none; }
+.application-view[data-active="false"] * { visibility: hidden !important; }
 .application-view[data-active="true"] { visibility: visible; pointer-events: auto; }
 .dashboard-overview { flex: 1; min-height: 0; overflow: auto; padding: 12px; }
 .dashboard-overview h1 { font-size: 16px; margin: 0 0 8px; }
+.overview-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 8px; }
 .dashboard-settings { flex: 1; min-height: 0; display: flex; overflow: auto; }
 .settings-categories { flex: 0 0 210px; padding: 16px 12px; border-right: 1px solid var(--line); background: var(--bar); }
 .settings-categories h1 { margin: 0 0 12px; font-size: 16px; }
