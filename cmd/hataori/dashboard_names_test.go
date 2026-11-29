@@ -215,6 +215,7 @@ func TestDashboardNamesAndWidths(t *testing.T) {
 		b.t = t
 		b.until("Overview navigation", `!!document.querySelector('[data-app-view=overview]')`)
 		b.click(`[data-app-view=overview]`)
+		b.click(`[data-overview-technical]`)
 		b.until("the full thread's row with every column", fmt.Sprintf(`(() => {
 			const tb = document.querySelector('.dashboard-overview .all-threads');
 			return !!tb && tb.dataset.columns === 'state number title agent age context tokens branch changes unpushed last' &&

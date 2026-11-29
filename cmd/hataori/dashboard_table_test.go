@@ -182,6 +182,7 @@ func TestDashboardAllThreadsTable(t *testing.T) {
 	b.showAll() // one thread is asleep
 	b.until("Overview navigation", `!!document.querySelector('[data-app-view=overview]')`)
 	b.click(`[data-app-view=overview]`)
+	b.click(`[data-overview-technical]`)
 	b.until("the table with both threads", `document.querySelectorAll('.all-threads tr[data-thread]').length === 2`)
 	nFull, nSparse := int64(info(full).ID), int64(info(sparse).ID)
 	shown := func(n int64) map[string]string {
