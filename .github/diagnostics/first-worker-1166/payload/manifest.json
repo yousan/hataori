@@ -1,0 +1,64 @@
+{
+  "ciAcceptance": false,
+  "files": {
+    "README.md": {
+      "sha256": "5f8d58f497c2e3237f2f9fb7f1f26e5265cb5f1e8e8c273740c42fd83be53381",
+      "size": 2826
+    },
+    "capture.py": {
+      "sha256": "cd0af2a46f681376739fb4f0833cff377ab156f2018fa302bde80436aa7cb310",
+      "size": 16209
+    },
+    "overlays/internal/worker/workspace_ops.go": {
+      "sha256": "40ef8ed683dbcfa2fcb881fd254db86f0cfe1f7fa6f50164bc136583fe339ecb",
+      "size": 17188
+    },
+    "overlays/internal/workspace/registered.go": {
+      "sha256": "7bc54dface918aa2ad9d02a8de3d89b07628889d06237c0fd1099cad0d287dd3",
+      "size": 10550
+    },
+    "overlays/internal/workspace/workspace.go": {
+      "sha256": "d1744c621f9616f16ddb1f3c9e6865bd14e2816f259dd6cea4036104b5f66e16",
+      "size": 19411
+    }
+  },
+  "inputs": {
+    "internal/worker/workspace_ops.go": {
+      "gitBlob": "70ef15abb4f8a2f20f92b88dd8dccbf377166a30",
+      "sha256": "21a4104457902c1d295c56278dca01938333a6398739d44dec440c2502c32d98",
+      "size": 16429
+    },
+    "internal/workspace/registered.go": {
+      "gitBlob": "fb816e74a624e25e9565380d15797c22ed901317",
+      "sha256": "9d1857819931b04a5ceefd99c663e32e86a7a9b7000bcb28cfbd3441c3772315",
+      "size": 9826
+    },
+    "internal/workspace/workspace.go": {
+      "gitBlob": "c2dcfba7a3223d2494b7cf7e8468d733ad97e908",
+      "sha256": "ec8578edf15fea42ab0a4885f046dca2d3ee4c1ad570f57c06f8eb425f3978ac",
+      "size": 15721
+    }
+  },
+  "invocations": 1,
+  "issue": 1166,
+  "limits": {
+    "artifactRetentionDays": 1,
+    "lineBytes": 8192,
+    "markers": 8,
+    "observationKeys": 64,
+    "payloadFileBytes": 131072,
+    "sanitizedLogBytes": 32768,
+    "streamObservationBytes": 16777216,
+    "summaryBytes": 16384
+  },
+  "schema": 1,
+  "status": "UNEXECUTED_SOURCE_DRAFT",
+  "target": "8a81b7b26108aa8b538497383ebbe13c3170b5a1",
+  "testBinaryTimeoutSeconds": 150,
+  "tests": [
+    "TestFirstWorkerExpiredHeldAnswer",
+    "TestFirstWorkerRemovalPreservesSoleCopy"
+  ],
+  "toolchain": "go1.27.4",
+  "tree": "288bda14f91e8e9a0bacf143a027f65a180f8679"
+}
