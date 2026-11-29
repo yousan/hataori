@@ -156,3 +156,15 @@ func TestDashboardGuidanceDoesNotGrantARecognizedNonOwner(t *testing.T) {
 		t.Fatal("non-owner received an owner link")
 	}
 }
+
+func TestDashboardHelpDoesNotInventAnUnprefixedSlashCommand(t *testing.T) {
+	f := newFront(t, workspaces{}, func(fe *FrontEnd) {
+		fe.Driver.(*fake.Driver).SetLimits(surface.Limits{Commands: true})
+	})
+	f.command(chanConv, fake.Person(owner), "slash-help", dashboardCommand, surface.Arg{Name: "action", Value: "help"})
+	direct, _ := f.driver.OpenDirect(context.Background(), owner)
+	p := postsIn(f.driver, direct)
+	if len(p) != 1 || strings.Contains(p[0], "/dashboard") || !strings.Contains(p[0], "this bot's dashboard command with action set to help") {
+		t.Fatal("help invented a slash name instead of preserving the invoking bot's routing")
+	}
+}

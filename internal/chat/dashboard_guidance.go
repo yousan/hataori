@@ -11,7 +11,9 @@ import (
 )
 
 func dashboardSetupHelp(f *FrontEnd) string {
-	help, again := "/dashboard action:help", "/dashboard"
+	// Surfaces may add their own configured prefix to the displayed name.
+	// Refer to this bot rather than inventing an unqualified slash command.
+	help, again := "this bot's dashboard command with action set to help", "this bot's dashboard command"
 	if !f.Driver.Limits().Commands {
 		help, again = f.Trigger+" dashboard help", f.Trigger+" dashboard"
 	}
