@@ -347,6 +347,8 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		c.SignIn = dash
 	}
 
+	configureDashboardMembers(c, dash)
+
 	// The socket's connections are the owner's, and only they may make a
 	// dashboard sign-in link, attach a terminal on the host, and close,
 	// remove and reopen threads.
@@ -355,7 +357,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	// now; a take-in without window reports finds no window.
 	owner := control.OpRead | control.OpStart | control.OpSend | control.OpAnswer | control.OpStop | control.OpSignIn | control.OpAttach |
 		control.OpClose | control.OpRemove | control.OpReopen | control.OpName | control.OpTakeIn | control.OpTrust
-	owner |= control.OpSetup
+	owner |= control.OpSetup | control.OpDashboardDecision
 	if cfg.HostTerminals { // off unless the config turns it on; only the owner gets it
 		lister := &hostterm.Lister{Own: own}
 		if hostTermsHook != nil {

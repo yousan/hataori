@@ -78,3 +78,22 @@ func TestDashboardMemberRequestClassDoesNotConferSetupOrSignIn(t *testing.T) {
 		t.Fatal("member request class acquired sign-in")
 	}
 }
+
+func TestDashboardDecisionsRequireOwnerAndTheirOwnOperationClass(t *testing.T) {
+	f := newFixture(t, fakeOwner{})
+	s := &fixtureSetup{}
+	f.core.Setup = s
+	for _, action := range []string{"request-review", "approve", "deny", "revoke"} {
+		for _, actor := range []control.Caller{{Principal: "other", May: control.OpDashboardDecision}, {Principal: "owner", May: control.OpSetup}, {Principal: "owner", May: control.OpDashboardRequest}, {Principal: "owner", May: control.OpDashboardDecision, Limit: &control.Limit{Operations: []string{"SignInLink"}}}} {
+			if _, e := f.core.As(actor).DashboardSetup(context.Background(), control.DashboardSetupRequest{Action: action}); !errors.Is(e, control.ErrForbidden) {
+				t.Fatal("decision bypassed owner/class/operation limit")
+			}
+		}
+		if _, e := f.core.As(control.Caller{Principal: "owner", May: control.OpDashboardDecision}).DashboardSetup(context.Background(), control.DashboardSetupRequest{Action: action}); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if s.calls != 4 {
+		t.Fatal("denied decision reached service")
+	}
+}

@@ -502,17 +502,20 @@ access and remote setup remain separate features.
 scope can use this bot's dashboard command with action `request`, optionally
 naming a permitted scope and local/web route. Text syntax is
 `<trigger> dashboard request [scope] [local|web]`. This records a distinct
-surface identity, scope and intent/version only; sign-in remains owner-only.
+surface identity, scope and intent/version only; sign-in defaults to owner-only.
 `request-status` and `request-resume` return private authenticated status; a
 reference grants no permission. Without a reference they recover the latest
 request in this command's scope. Editing a command preserves its first intent;
-a new request with changed intent supersedes the old version. Decision and
-revocation controls are a separate feature and are not offered here.
+a new request with changed intent supersedes the old version. The current owner privately inspects an exact request with `request-review`,
+then uses `approve`, `deny` or `revoke` with its reference/version. The local
+`dashboard-setup` CLI and the signed-in owner's Dashboard access settings invoke
+the same operation. Denied/revoked versions cannot be reactivated by replay.
 
 The owner is contacted on the request's configured chat client, at the first
 configured owner identity there. The private notice contains only requester,
 distinct identity, requested scope/route and reference/version. It has no link
-or approval controls. Notification attempts are limited to one per identity
+and names the private decision actions. Notification alone grants nothing.
+Notification attempts are limited to one per identity
 per ten minutes, one per owner per thirty seconds, and twenty per owner/hour.
 Each version permits at most three attempts with at least five minutes times
 the attempt count between known-failure retries. These durable windows survive
@@ -525,7 +528,22 @@ removing an earlier request. Owner/requester DM failures retain private pending
 status; rejected requester DMs expose only a generic safe hint. No credential,
 signed link, interaction token or raw service error is stored in request state.
 
-**Signing in.** `hataori signin` on the host prints a link for the loopback listener, and `hataori signin --web` one for the web listener. A link works once, within five minutes, and only on its own listener; the session it opens works only there too, and belongs to the person the link was made for: it shows only the scopes that person may act in, every scope for the owner. Only the owner may get a link, on the host or, once the chat command exists, in chat; a session ends early when its person may no longer get one. A session lasts seven days on the loopback listener and twelve hours on the web listener, across restarts of the daemon. Sessions are signed with a key the daemon keeps in `state/dashboard-session.key`; removing that file ends every session at the next start.
+An approved member uses `request-resume` for their own short-lived, single-use,
+listener-bound link. Approval adds no membership, ownership or host/native/control
+capability; the browser sees only the approved scope even if the named person
+belongs to others. Status sends no link. The service revalidates exact identity,
+grant and scope at mint, exchange and each authenticated request. Existing
+streams check again before forwarding data. Committed revocation or observed
+removal of scope/identity/owner invalidates pending links and current sessions
+across restart. A canceled read cannot cancel the bounded invalidation write.
+If storage fails, the running service denies that grant and retries its write
+before any reuse, even if configuration is restored. Failed persistence is not
+reported as a confirmed durable revocation.
+Member sessions cannot register a passkey or use owner terminal input. Missing or
+unserved listeners keep the approved request resumable, without a new application.
+Changing listener settings or unrelated scopes does not change access approval.
+
+**Signing in.** `hataori signin` on the host prints a link for the loopback listener, and `hataori signin --web` one for the web listener. A link works once, within five minutes, and only on its own listener; the session it opens works only there too, and belongs to the person the link was made for: it shows only the scopes that person may act in, every scope for the owner. By default only the owner may get a link; an explicitly approved member resumes their exact request in chat for their own scoped link; a session ends early when its person may no longer get one. A session lasts seven days on the loopback listener and twelve hours on the web listener, across restarts of the daemon. Sessions are signed with a key the daemon keeps in `state/dashboard-session.key`; removing that file ends every session at the next start.
 
 There is no session cookie: a browser sends a cookie to every port of its host, so another service on the same machine could receive it. The page keeps its session in its own origin's storage and sends it in a header with every request. Sessions made by an earlier version, one that used a cookie or one from before passkeys, are not recognised: sign in again. The page's own files and the sign-in routes (trading a link, and signing in with a passkey) are served without a session; every other route needs one. Only `GET` and `HEAD` are served, except on the passkey routes below, whose other requests must carry an `Origin` that is exactly the listener's address.
 

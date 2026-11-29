@@ -5,6 +5,7 @@ import type { Live } from "./live";
 import { Passkeys } from "./Passkeys";
 import { Trusts } from "./Trusts";
 import { clock, left, type OpState } from "./operate";
+import { DashboardAccess } from "./DashboardAccess";
 
 interface Props {
   selected: ThreadInfo | undefined;
@@ -110,6 +111,7 @@ export function StatusBar({ selected: x, live, limits, clients, now, signedIn, o
         )}
         {signedIn && <Trusts />}
         {signedIn && <Passkeys />}
+        {signedIn && <DashboardAccess />}
       </div>
     </footer>
   );

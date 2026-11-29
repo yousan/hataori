@@ -447,10 +447,9 @@ type SignIn interface {
 	NewLink(ctx context.Context, person string, way control.Way) (string, error)
 }
 
-// MaySignIn reports whether person may get a dashboard sign-in link, and
-// so whether a dashboard session of theirs is honoured. It is the one rule
-// of who may sign in to the dashboard, for links asked for on the control
-// socket and in chat alike: today the owner only (design, section 10).
+// MaySignIn reports access to the default owner link/session path. Explicit
+// scoped member approval is revalidated separately and never widens this
+// owner predicate (design, section 10).
 func (c *Core) MaySignIn(person string) bool {
 	return person != "" && person == c.People.Owner()
 }
@@ -2943,7 +2942,7 @@ func (a *api) SignInLink(ctx context.Context, way control.Way) (string, error) {
 	}
 	person := string(a.caller.Principal)
 	if !a.c.MaySignIn(person) {
-		return "", a.refused("SignInLink", "", "the person may not sign in to the dashboard")
+		return a.memberSignInLink(ctx, way)
 	}
 	if a.c.Setup != nil {
 		if err := a.c.Setup.Authorize(ctx, a.caller); err != nil {

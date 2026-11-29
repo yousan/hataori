@@ -20,11 +20,14 @@ func (f *FrontEnd) dashboardAccess(ctx context.Context, c surface.Command, actio
 		return f.dashboardAccessGuidance(ctx, c, "Only a named person already allowed in the requested scope may inspect their own pending request. A reference grants no permission. No dashboard access was granted.")
 	}
 	if e != nil {
-		return f.dashboardAccessGuidance(ctx, c, "Dashboard request status is unavailable. No access was granted. Use this bot's request-status action to recover your latest authenticated request; do not forward another person's link.")
+		return f.dashboardAccessGuidance(ctx, c, "Dashboard request status could not be confirmed. Use this bot's request-status action to recover your latest authenticated request; do not forward another person's link.")
+	}
+	if action == "request-resume" && s.Granted && s.Ready && s.Grant != nil {
+		return f.sendDashboardLinkWithGrant(ctx, c, control.Way(s.Route), s.Grant)
 	}
 	text := s.Message
 	if s.Reference != "" {
-		text = fmt.Sprintf("Dashboard access request %s\nScope: %q\nRoute: %s\nVersion: %s\nState: %s\nOwner notification: %s\nLast delivery outcome: %s\nAttempts: %d\n%s", s.Reference, s.Scope, s.Route, s.Version, s.State, s.Notification, s.NotificationOutcome, s.Attempts, s.Message)
+		text = fmt.Sprintf("Dashboard access request %s\nScope: %q\nRoute: %s\nVersion: %s\nState: %s\nApproval: %t\nSelected listener observed ready: %t\nOwner notification: %s\nLast delivery outcome: %s\nAttempts: %d\n%s", s.Reference, s.Scope, s.Route, s.Version, s.State, s.Granted, s.Ready, s.Notification, s.NotificationOutcome, s.Attempts, s.Message)
 	}
 	if s.RetryAt != 0 {
 		text += fmt.Sprintf("\nretry_at: %d (Unix seconds)", s.RetryAt)
@@ -48,7 +51,14 @@ func (f *FrontEnd) dashboardAccessGuidance(ctx context.Context, c surface.Comman
 		return f.dashboardDelivered(ctx, c)
 	}
 	f.Log.Warn("dashboard request: private status not sent", "client", f.Name, "refused", errors.Is(e, surface.ErrRefused))
-	hint := "Dashboard request status could not be delivered privately. Allow direct messages and use this bot's dashboard request-status command. No access was granted."
+	return f.dashboardAccessFailureHint(ctx, c)
+}
+func (f *FrontEnd) dashboardAccessFailureHint(ctx context.Context, c surface.Command) error {
+	recovery := "request-status or request-resume"
+	if control.DashboardDecisionAction(argOf(c, "action")) {
+		recovery = "request-review with the exact reference/version you retained privately"
+	}
+	hint := "Dashboard response could not be delivered privately. This delivery failure does not confirm the current access decision. Allow direct messages and use this bot's dashboard " + recovery + " command to check the current private state."
 	if c.Reply != nil {
 		return f.answer(ctx, c, hint)
 	}

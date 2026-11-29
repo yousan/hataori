@@ -258,6 +258,8 @@ type API interface {
 	// local dashboard setup. Owner setup needs OpSetup and the current owner.
 	// Since 4.3, request/request-status/request-resume use OpDashboardRequest
 	// and current scoped distinct identity, recording no sign-in grant.
+	// Since 4.4 owner request-review/approve/deny/revoke use OpDashboardDecision.
+	// Approved member minting still requires OpSignIn and a current exact grant.
 	// A plan or apply result never proves listener readiness. Since 4.2.
 	DashboardSetup(ctx context.Context, r DashboardSetupRequest) (DashboardSetupStatus, error)
 
@@ -405,6 +407,10 @@ type API interface {
 // Start, Send, Answer, Stop, Close and Remove are refused unless the
 // Principal is the owner or one of the people of the thread's scope.
 type Caller struct {
+	// DashboardGrant binds a member link request to one approved non-bearer intent.
+	// A browser session and a plugin never acquire sign-in permission from it.
+	DashboardGrant *DashboardGrant
+
 	// AsksIn is where approval requests are shown. The daemon sets it when
 	// binding the caller; zero forbids asking.
 	AsksIn ThreadID
@@ -424,7 +430,7 @@ type Caller struct {
 	// names it in the log line of a refusal. Since protocol 3.23.
 	Via    string
 	Scopes []string // the scopes it may see and act in; a thread of another is answered as none (ErrNotFound)
-	May    Ops      // any of OpRead, OpStart, OpSend, OpAnswer, OpStop, OpSignIn, OpHost, OpAttach, OpClose, OpRemove, OpName, OpAsk, OpHostInput, OpTakeIn, OpTrust, OpReopen, OpSetup, OpDashboardRequest
+	May    Ops      // any of OpRead, OpStart, OpSend, OpAnswer, OpStop, OpSignIn, OpHost, OpAttach, OpClose, OpRemove, OpName, OpAsk, OpHostInput, OpTakeIn, OpTrust, OpReopen, OpSetup, OpDashboardRequest, OpDashboardDecision
 	// NoText leaves text written by a person or an agent out of what the
 	// caller reads: ThreadInfo.Title, ThreadInfo.Last and ThreadInfo.Name,
 	// ThreadDetail.Recent, the text of its requests and a question's
@@ -563,6 +569,8 @@ const (
 	OpSetup
 	// OpDashboardRequest records/resumes a scoped member request only; never a sign-in grant.
 	OpDashboardRequest
+	// OpDashboardDecision reviews and decides exact member intents; current owner only.
+	OpDashboardDecision
 )
 
 // ViaProposal is the Via of the caller as which the core makes the call of

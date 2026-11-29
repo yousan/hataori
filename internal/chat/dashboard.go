@@ -37,6 +37,9 @@ func (f *FrontEnd) dashboardLink(ctx context.Context, c surface.Command) error {
 		return nil
 	}
 	if action := argOf(c, "action"); action != "" {
+		if control.DashboardDecisionAction(action) {
+			return f.dashboardDecision(ctx, c, action)
+		}
 		if control.DashboardAccessAction(action) {
 			return f.dashboardAccess(ctx, c, action)
 		}
@@ -46,8 +49,14 @@ func (f *FrontEnd) dashboardLink(ctx context.Context, c surface.Command) error {
 }
 
 func (f *FrontEnd) sendDashboardLink(ctx context.Context, c surface.Command, way control.Way) error {
-	api := f.API(control.Caller{From: f.from(c.Author), May: control.OpSignIn})
+	return f.sendDashboardLinkWithGrant(ctx, c, way, nil)
+}
+func (f *FrontEnd) sendDashboardLinkWithGrant(ctx context.Context, c surface.Command, way control.Way, g *control.DashboardGrant) error {
+	api := f.API(control.Caller{From: f.from(c.Author), May: control.OpSignIn, Scopes: f.scopesIn(c.Conv.Channel), DashboardGrant: g})
 	link, err := api.SignInLink(ctx, way)
+	if g != nil && err != nil {
+		return f.dashboardAccessGuidance(ctx, c, "No personal link was issued: current approval or the selected running listener is unavailable. Your request is retained; use request-status, then explicitly resume after the owner/operator checks it.")
+	}
 	switch {
 	case errors.Is(err, control.ErrForbidden):
 		if c.Reply == nil {
@@ -71,6 +80,9 @@ func (f *FrontEnd) sendDashboardLink(ctx context.Context, c surface.Command, way
 	if err != nil {
 		// A service may echo the private link and host label in its error.
 		f.Log.Warn("dashboard link: not sent", "client", f.Name, "id", c.Author.ID, "refused", errors.Is(err, surface.ErrRefused))
+		if g != nil {
+			return f.dashboardAccessFailureHint(ctx, c)
+		}
 		return f.answer(ctx, c, "No link: a direct message could not be sent to you.")
 	}
 	f.Log.Info("dashboard link sent", "client", f.Name, "id", c.Author.ID)

@@ -244,6 +244,24 @@ func examples(t *testing.T) map[string]any {
 	ex["request-Files-edit.json"] = request{ID: 1, Op: "Files", Args: mustJSON(control.FilesRequest{Op: control.FilesEdit, Path: "notes/plan.md", Old: "then land it", New: &out})}
 	ex["response-Files-refused.json"] = response{ID: 1, Result: mustJSON(control.FilesAnswer{
 		File: &control.ScopeFile{Path: "notes/plan.md", Size: 19, Version: exampleVersion, Text: written}, Refused: "the file has changed since that version"})}
+	// Exact private owner decisions and a non-bearer scoped approval; since 4.4.
+	for _, action := range []string{"request-review", "approve", "deny", "revoke"} {
+		r := control.DashboardSetupRequest{Action: action, Reference: "member-intent-fixture", Scope: "scope-fixture"}
+		if action != "request-review" {
+			r.Version = exampleVersion
+		}
+		ex["request-DashboardSetup-decision-"+action+".json"] = request{ID: 1, Op: "DashboardSetup", Args: mustJSON(r)}
+	}
+	g := control.DashboardGrant{Instance: "instance-fixture", Reference: "member-intent-fixture", Version: exampleVersion, Requester: "member", Identity: "chat:member-fixture", Scope: "scope-fixture", Route: "local"}
+	for _, state := range []string{"approved", "denied", "revoked"} {
+		out := control.DashboardSetupStatus{Reference: g.Reference, Version: g.Version, State: state, Requester: g.Requester, Identity: g.Identity, Scope: g.Scope, Route: g.Route, Message: "Exact owner decision; listener readiness is separate."}
+		if state == "approved" {
+			out.Granted = true
+			out.Grant = &g
+			out.Ready = true
+		}
+		ex["response-DashboardSetup-decision-"+state+".json"] = response{ID: 1, Result: mustJSON(out)}
+	}
 	// Notification-only member requests share pending/status routing, not owner permissions.
 	for _, action := range []string{"request", "request-status", "request-resume"} {
 		r := control.DashboardSetupRequest{Action: action, Scope: "scope-fixture"}

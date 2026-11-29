@@ -37,7 +37,7 @@ func configureDashboardAccessNotices(c *core.Core, fronts []*chat.FrontEnd) {
 				return "not_delivered"
 			}
 		}
-		text := fmt.Sprintf("Pending dashboard access request\nRequester: %q\nDistinct surface identity: %q\nRequested scope: %q\nRoute: %s\nRequest: %s\nVersion: %s\nNotification only. No sign-in permission or decision controls were created.", n.Requester, n.Identity, n.Scope, n.Route, n.Reference, n.Version)
+		text := fmt.Sprintf("Pending dashboard access request\nRequester: %q\nDistinct surface identity: %q\nRequested scope: %q\nRoute: %s\nRequest: %s\nVersion: %s\nNotification only; no permission was granted. Review this exact reference/version privately with request-review, then approve or deny; use revoke to withdraw approval.", n.Requester, n.Identity, n.Scope, n.Route, n.Reference, n.Version)
 		if len(text) > 1800 {
 			return "not_delivered"
 		}
