@@ -72,6 +72,12 @@ export function channelTree(tree: ChatTree | null, selected: ReadonlySet<string>
   return { ...tree, groups: tree.groups.map((g) => ({ ...g, channels: g.channels.filter((c) => selected.has(c.key)) })).filter((g) => g.channels.length > 0) };
 }
 
+// Match the current list's attention fallback even when request details could
+// not be read. The original list continues to classify all admitted rows.
+export function channelList(threads: ThreadInfo[] | null, selected: ReadonlySet<string>, attention: ReadonlyMap<number, unknown>): ThreadInfo[] | null {
+  return threads?.filter((x) => selected.has(`scope:${x.scope}`) || attention.has(x.id) || x.state === "waiting" || x.state === "failed") ?? null;
+}
+
 // A digest is a preference namespace, never an authentication proof. Do not
 // leave readable person names in storage keys. If browser hashing is unavailable,
 // the caller keeps choices in memory rather than using a shared fallback key.

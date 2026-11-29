@@ -30,6 +30,8 @@
 .channel-filter-options button { flex: 0 0 auto; min-width: 28px; }
 .channel-filter-note { font-size: 11px; color: var(--muted); margin: 4px 0 0; }
 .channel-filter :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.channel-narrow-list > .channel-filter summary { padding: 8px 10px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.channel-narrow-list[data-channel-empty="yes"] > .narrow-list > .none { display: none; }
 @media (max-width: 720px) {
   .channel-filter { padding: 8px 12px; }
   .channel-filter-options li { min-height: 36px; }

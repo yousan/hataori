@@ -10,8 +10,6 @@ import { type OpenInChat, type Show, ShowChoice, shows } from "./show";
 import { ThreadPane, type View } from "./ThreadPane";
 import { HostSections, Row } from "./Tree";
 import type { Workspace } from "./workspaces";
-import { ChannelSelector } from "./ChannelSelector";
-import type { ChannelFilterControl } from "./useChannelFilter";
 
 // narrowQuery is when the page becomes a list: a phone held upright, or a
 // window as narrow.
@@ -30,7 +28,6 @@ export function useNarrow(): boolean {
 }
 
 interface ListProps {
-  channels?: ChannelFilterControl;
   threads: ThreadInfo[] | null;
   attention: ReadonlyMap<number, Attention>;
   now: number;
@@ -49,14 +46,13 @@ interface ListProps {
 // on is read), then those running, then the rest folded. The rows are the
 // tree's. The choice between the active threads and all of them is the
 // wide page's, kept in the same place.
-export function NarrowList({ threads, attention, now, onOpen, hosts, onOpenHost, show, open, onShow, hidden, hiddenHosts, channels }: ListProps) {
+export function NarrowList({ threads, attention, now, onOpen, hosts, onOpenHost, show, open, onShow, hidden, hiddenHosts }: ListProps) {
   const every = threads ?? [];
   const all = every.filter((x) => shows(show, x, open));
   const needs = (x: ThreadInfo) => x.state === "waiting" || x.state === "failed";
   const waiting = all.filter(needs);
-  const inChannel = (x: ThreadInfo) => !channels || channels.selected.has(`scope:${x.scope}`);
-  const running = all.filter((x) => x.state === "running" && inChannel(x));
-  const rest = all.filter((x) => !needs(x) && x.state !== "running" && inChannel(x));
+  const running = all.filter((x) => x.state === "running");
+  const rest = all.filter((x) => !needs(x) && x.state !== "running");
   const rows = (list: ThreadInfo[], why: boolean, label: string) => (
     <ul role="listbox" aria-label={label}>
       {list.map((x) => (
@@ -66,7 +62,6 @@ export function NarrowList({ threads, attention, now, onOpen, hosts, onOpenHost,
   );
   return (
     <nav className="narrow-list tree density-dense" aria-label={t("narrow.label")}>
-      {channels && <ChannelSelector control={channels} />}
       <div className="narrow-show">
         <ShowChoice show={show} onShow={onShow} hidden={hidden} terminals={hiddenHosts} />
       </div>

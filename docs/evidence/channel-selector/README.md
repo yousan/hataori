@@ -35,11 +35,12 @@ represented. “Before” means all channels shown with the selector collapsed;
   dashboard/scoped-core authorization in-process. Presentation parameters do not
   expose another scope or enable member send/stop/attachment/operation requests.
   Existing scoped-session and scope-removal regressions also pass.
-- Four negative controls run in disposable source copies/builds: removing channel
+- Five negative controls run in disposable source copies/builds: removing channel
   projection fails the archive/order projection test; sharing the preference
   key between identities fails the identity-isolation/reset test; restoring a
   readable person-name key fails the persisted-name assertion; removing the
-  late `readMe` response guard fails the wide-screen signout regression. The
+  late `readMe` response guard fails the wide-screen signout regression; removing
+  narrow input projection fails the attention/order/filter regression. The
   last case restores wide mode before observing the identity bar and waits for
   rendering after the delayed response. Original sources/assets are untouched
   while the mutated page is built and served from a disposable directory. The real
@@ -58,7 +59,8 @@ Baseline main: `8a81b7b26108aa8b538497383ebbe13c3170b5a1`.
 
 - #1108, `f28fe9fa396d582356d3754a797081e769ad84d9`, retains #968's machine
   status in `Tree.Row`/`Node` and state counts, `App.typingFor`/`switchFor`,
-  attachment-loss effects and `Details` time integration. This child changes
+  attachment-loss effects, `NarrowList` machine/state classification and
+  `Details` time integration. `Narrow.tsx` is byte-identical to main. This child changes
   none of those expressions or functions.
 - #1133, `fcfd034bebfdab7127d9ec585249655fa8bc60d6`, retains #1072's desktop
   setup keys, `main.tsx` bootstrap, attachment/operation/native transport and all
@@ -66,11 +68,12 @@ Baseline main: `8a81b7b26108aa8b538497383ebbe13c3170b5a1`.
 - #1013, `287e555c7f09b4975a893fe66f9f974ab38cfcd8`, retains #892's served
   channel label expression in `Tree.channel`; it is unchanged here.
 
-New implementation is in `channelFilter`, `useChannelFilter`, `ChannelSelector`
-and an isolated stylesheet. Existing integration is limited to `App`'s
+New implementation is in `channelFilter`, `useChannelFilter`, `ChannelSelector`,
+`ChannelNarrowList` and an isolated stylesheet. Existing integration is limited to `App`'s
 server-confirmed identity result and presentation props, `Tree` props/model
-projection/fallback filtering/selector/empty condition, `NarrowList` props and
-non-attention rows, and EN/JA catalog keys beside the tree keys. The existing
+projection/fallback filtering/selector/empty condition, and EN/JA catalog keys
+beside the tree keys. The new narrow wrapper projects list input and retains
+attention access without changing the existing list's predicates/rendering. The existing
 global stylesheet, loader, subscriptions, action/authority/transport modules and
 backend production code are untouched. Assets are rebuilt from main plus this
 child's source, with no donor branch imported. Existing claims and review/CI

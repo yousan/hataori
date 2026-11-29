@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { allChannels, channelOptions, channelPreferenceKey, channelTree, readChannelPreference, reconcileChannels, searchChannels, selectedChannels, toggleChannel, toggleFavorite, writeChannelPreference } from "../src/channelFilter.ts";
+import { allChannels, channelList, channelOptions, channelPreferenceKey, channelTree, readChannelPreference, reconcileChannels, searchChannels, selectedChannels, toggleChannel, toggleFavorite, writeChannelPreference } from "../src/channelFilter.ts";
 import type { ChatLayout, ThreadInfo } from "../src/api.ts";
 import { chatTree } from "../src/chatTree.ts";
 
@@ -86,4 +86,13 @@ test("unavailable browser hashing refuses a persistent namespace", async (t) => 
   t.mock.method(crypto.subtle, "digest", async () => { throw new Error("fixture hashing unavailable"); });
   assert.equal(await channelPreferenceKey({ person: "fixture-a", way: "web" }), null);
   assert.equal(writeChannelPreference(null, await channelPreferenceKey({ person: "fixture-b", way: "web" }), allChannels()), false);
+});
+
+test("narrow projection retains attention, order and source data without changing state classification", () => {
+  const before = JSON.stringify(threads);
+  assert.deepEqual(channelList(threads, new Set(), new Map())?.map((x) => x.id), [3]);
+  assert.deepEqual(channelList(threads, new Set(["scope:build"]), new Map())?.map((x) => x.id), [1, 2, 3]);
+  assert.deepEqual(channelList(threads, new Set(), new Map([[1, {}]]))?.map((x) => x.id), [1, 3]);
+  assert.equal(channelList(null, new Set(), new Map()), null);
+  assert.equal(JSON.stringify(threads), before);
 });

@@ -11,7 +11,7 @@ import type { Typing } from "./TerminalView";
 import { type AttachState, Attachment, useMayAct, web } from "./attach";
 import { AllThreads } from "./AllThreads";
 import { Details } from "./Details";
-import { NarrowHost, NarrowList, NarrowThread, useNarrow } from "./Narrow";
+import { NarrowHost, NarrowThread, useNarrow } from "./Narrow";
 import { useWorkspaces } from "./workspaces";
 import { hostID, hostLabel, useHostTerminals } from "./hostTerminals";
 import { HostDetails, HostPane } from "./HostViews";
@@ -25,6 +25,7 @@ import { openInChat } from "./chatTree";
 import { type Density, Tree } from "./Tree";
 import { type Me, me as readMe } from "./api";
 import { useChannelFilter } from "./useChannelFilter";
+import { ChannelNarrowList } from "./ChannelNarrowList";
 
 const densityKey = "hataori.density";
 
@@ -307,7 +308,7 @@ export function App() {
               onOpen={openNarrow}
             />
           ) : (
-            <NarrowList
+            <ChannelNarrowList
               threads={d.threads}
               channels={channels}
               attention={d.attention}

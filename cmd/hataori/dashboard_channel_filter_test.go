@@ -253,7 +253,7 @@ func channelSelectorBrowser(t *testing.T, lang string) {
 	b.until("first person's favorites preserved", `document.querySelector('[data-preset="favorites"]')?.getAttribute('aria-pressed') === 'true'`)
 	// Narrow mode uses the same choices and always retains needs-attention access.
 	b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 390, "height": 844, "deviceScaleFactor": 1, "mobile": false})
-	b.until("narrow selector", `!!document.querySelector('.narrow-list .channel-filter')`)
+	b.until("narrow selector", `!!document.querySelector('.channel-narrow-list .channel-filter')`)
 	b.click(`.channel-filter summary`)
 	b.until("narrow running choice", `!!document.querySelector('[data-section="running"] .row[data-thread="1"]')`)
 	b.click(`[data-channel-option="scope:build"] input`)
