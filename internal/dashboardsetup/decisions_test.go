@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/yousan/hataori/internal/control"
@@ -124,6 +125,36 @@ func TestMemberGrantRemovalCannotReviveAfterConfigurationIsRestored(t *testing.T
 				t.Fatal("restoring config revived revoked session")
 			}
 		})
+	}
+}
+
+func TestMemberGrantOutOfScopeStatusAndResumePreserveApproval(t *testing.T) {
+	for _, action := range []string{"request-status", "request-resume"} {
+		for _, scopes := range [][]string{nil, {"other-conversation"}} {
+			t.Run(action+"/"+strings.Join(scopes, ","), func(t *testing.T) {
+				s, _, _ := setupFixture(t)
+				p := decisionAccess(t, s, "request", "first", control.DashboardSetupStatus{})
+				decide(t, s, "approve", p)
+				p = decisionAccess(t, s, "request-status", "", p)
+				g := *p.Grant
+				outside := member
+				outside.Scopes = scopes
+				out, e := s.Handle(context.Background(), outside, control.DashboardSetupRequest{Action: action, Reference: p.Reference, Scope: p.Scope})
+				if !errors.Is(e, control.ErrForbidden) || out.Reference != "" || out.Grant != nil {
+					t.Fatal("out-of-scope invocation disclosed or used the grant")
+				}
+				row, e := s.Store.AccessRequest(context.Background(), p.Reference)
+				if e != nil || row.Decision != "approved" {
+					t.Fatal("out-of-scope invocation revoked unchanged configured authorization")
+				}
+				if e := s.VerifyGrant(context.Background(), g, control.WayLocal); e != nil {
+					t.Fatal("out-of-scope invocation quarantined a valid grant")
+				}
+				if got := decisionAccess(t, s, "request-resume", "", p); !got.Granted || got.Grant == nil || *got.Grant != g {
+					t.Fatal("original authorized conversation could not resume its grant")
+				}
+			})
+		}
 	}
 }
 

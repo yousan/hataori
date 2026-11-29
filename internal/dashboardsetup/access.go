@@ -126,7 +126,9 @@ func (s *Service) handleAccess(ctx context.Context, caller control.Caller, r con
 		return control.DashboardSetupStatus{}, control.ErrForbidden
 	}
 	if !accessAuthorized(cfg, caller, p.Scope) {
-		if p.Decision == "approved" {
+		// A different conversation can restrict this invocation without
+		// changing the stored identity's configured authorization.
+		if p.Decision == "approved" && !accessAuthorized(cfg, grantCaller(grantOf(p)), p.Scope) {
 			s.invalidateGrant(ctx, grantOf(p))
 		}
 		return control.DashboardSetupStatus{}, control.ErrForbidden

@@ -206,6 +206,27 @@ func TestMemberBrowserRevocationCoversPendingLinkAndCurrentSession(t *testing.T)
 		t.Fatal("restart revived a revoked session")
 	}
 }
+func TestMemberBrowserOutOfScopeStatusAndResumePreserveSessionAndPendingLink(t *testing.T) {
+	for _, action := range []string{"request-status", "request-resume"} {
+		t.Run(action, func(t *testing.T) {
+			f := newMemberBrowserFixture(t)
+			f.decide(t, "approve")
+			token := f.exchange(t, f.mint(t))
+			pending := f.mint(t)
+			outside := f.c.As(control.Caller{From: "chat:member-fixture", Scopes: []string{"scope-other-private"}, May: control.OpDashboardRequest})
+			out, e := outside.DashboardSetup(context.Background(), control.DashboardSetupRequest{Action: action, Reference: f.p.Reference})
+			if !errors.Is(e, control.ErrForbidden) || out.Reference != "" || out.Grant != nil {
+				t.Fatal("another conversation used or disclosed the requested scope")
+			}
+			w := f.request(ScopesPath, "GET", "Bearer", token, "", f.s.local)
+			if w.Code != 200 || !strings.Contains(w.Body.String(), "scope-one") || strings.Contains(w.Body.String(), "scope-other-private") {
+				t.Fatal("refused out-of-scope command invalidated or widened the existing session")
+			}
+			f.exchange(t, pending)
+		})
+	}
+}
+
 func TestMemberBrowserScopeRemovalAtExchangeAndAfterAuthentication(t *testing.T) {
 	for _, stage := range []string{"exchange", "session"} {
 		t.Run(stage, func(t *testing.T) {
