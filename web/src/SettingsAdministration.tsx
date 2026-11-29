@@ -1,3 +1,5 @@
+import { trusts } from "./api";
+import { SettingsAction } from "./SettingsAction";
 import type { AgentLimits, ClientState, Me, ScopeInfo, ThreadInfo } from "./api";
 import { t } from "./catalog";
 import { when, windowName } from "./format";
@@ -33,7 +35,7 @@ export function SettingsAdministration(props: {
     </>}
     {category === "permissions" && <>
       <p>{t("settings.permissionsNote")}</p>
-      {!signedOut && me && <Trusts key={me.person} />}
+      {!signedOut && me && <SettingsAction key={me.person} check={trusts}><Trusts /></SettingsAction>}
     </>}
     <p className="muted">{t("settings.noEditor")}</p>
   </fieldset>;

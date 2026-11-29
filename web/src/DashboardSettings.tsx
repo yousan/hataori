@@ -31,9 +31,9 @@ export function DashboardSettings(props: {
     <nav className="settings-categories" aria-label={t("nav.settingsCategories")}>
       <h1>{t("nav.settings")}</h1>
       <h2>{t("settings.personalGroup")}</h2>
-      {personal.map(c => <button key={c} type="button" data-settings-category={c} aria-pressed={category === c} onClick={() => setCategory(c)}>{t(c === "personal" ? "nav.personal" : c === "layout" ? "nav.layout" : "settings.account")}</button>)}
+      {personal.map(c => <button key={c} type="button" data-settings-category={c} aria-pressed={category === c} onClick={() => { setCategory(c); setResult(null); }}>{t(c === "personal" ? "nav.personal" : c === "layout" ? "nav.layout" : "settings.account")}</button>)}
       <h2>{t("settings.adminGroup")}</h2>
-      {administration.map(c => <button key={c} type="button" data-settings-category={c} aria-pressed={category === c} onClick={() => setCategory(c)}>{t(`settings.${c}`)}</button>)}
+      {administration.map(c => <button key={c} type="button" data-settings-category={c} aria-pressed={category === c} onClick={() => { setCategory(c); setResult(null); }}>{t(`settings.${c}`)}</button>)}
     </nav>
     <div className="settings-form">
       {category === "personal" ? <fieldset>

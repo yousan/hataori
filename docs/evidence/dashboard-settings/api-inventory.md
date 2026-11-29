@@ -21,7 +21,8 @@ UI owner. They require their own concrete authority contracts and reviews.
 No existing server operation, authentication, scope, model, budget, host or
 transport source changes in #1170.
 
-Settings mounts the existing passkey and trust dialogs once, under account
+Settings checks availability through the existing session-scoped list reads
+before offering the existing passkey and trust dialogs once, under account
 and administrator categories respectively. It does not duplicate the
 onboarding decision UI or infer an administrator role from a browser flag.
 Server refusal remains the authority for each supported operation.

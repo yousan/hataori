@@ -8,3 +8,7 @@
 .execution-group > details > summary { cursor: pointer; }
 .execution-group ol { list-style: none; margin: 4px 0; padding-inline-start: 12px; }
 .execution-group .conv-tool { color: var(--fg); }
+.conv-top [data-conversation-older] { font: inherit; color: var(--accent); background: transparent; border: 1px solid var(--line); border-radius: 4px; padding: 3px 8px; cursor: pointer; }
+/* Loading and start labels occupy the same space as the history action. */
+.conversation .conv-top { min-height: 32px; display: flex; align-items: center; }
+.shell.narrow .conversation .conv-top { min-height: 44px; }
