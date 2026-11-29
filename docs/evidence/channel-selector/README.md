@@ -35,10 +35,14 @@ represented. “Before” means all channels shown with the selector collapsed;
   dashboard/scoped-core authorization in-process. Presentation parameters do not
   expose another scope or enable member send/stop/attachment/operation requests.
   Existing scoped-session and scope-removal regressions also pass.
-- Three negative controls run in disposable source copies: removing channel
+- Four negative controls run in disposable source copies/builds: removing channel
   projection fails the archive/order projection test; sharing the preference
   key between identities fails the identity-isolation/reset test; restoring a
-  readable person-name key fails the persisted-name assertion. The real
+  readable person-name key fails the persisted-name assertion; removing the
+  late `readMe` response guard fails the wide-screen signout regression. The
+  last case restores wide mode before observing the identity bar and waits for
+  rendering after the delayed response. Original sources/assets are untouched
+  while the mutated page is built and served from a disposable directory. The real
   source stays unchanged and its checks pass.
 
 Only focused serial Linux tests run locally. Full applicable ready final-head

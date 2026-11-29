@@ -35,7 +35,11 @@ func channelSelectorBrowser(t *testing.T, lang string) {
 	}
 	threads := []map[string]any{thread(1, "build", "running"), thread(2, "build", "asleep"), thread(3, "design", "waiting")}
 	threads[2]["requests"] = []any{map[string]any{"id": "fixture-question", "kind": 0, "text": "Synthetic review question"}}
-	files := http.FileServer(http.Dir("../../internal/dashboard/page"))
+	pageDir := os.Getenv("HATAORI_CHANNEL_PAGE")
+	if pageDir == "" {
+		pageDir = "../../internal/dashboard/page"
+	}
+	files := http.FileServer(http.Dir(pageDir))
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.URL.Path, "/api/") {
 			files.ServeHTTP(w, r)
@@ -313,6 +317,8 @@ func channelSelectorBrowser(t *testing.T, lang string) {
 	b.click(`.channel-filter-heading button`)
 	b.until("storage failure reset works", `document.querySelector('[data-preset="all"]')?.getAttribute('aria-pressed') === 'true'`)
 	// A late /api/me response must not restore a signed-out person's namespace.
+	b.call("Emulation.clearDeviceMetricsOverride", map[string]any{})
+	b.until("wide identity bar before the race", `document.querySelector('.shell')?.dataset.layout === 'wide' && !!document.querySelector('.me-name')`)
 	b.call("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": `const originalFetch = window.fetch; window.__identityReplies = 0; window.fetch = (...args) => originalFetch(...args).then(r => { if (args[0] === '/api/me') window.__identityReplies++; return r; });`})
 	mu.Lock()
 	refuseReads = true
@@ -325,6 +331,7 @@ func channelSelectorBrowser(t *testing.T, lang string) {
 	identityGate = nil
 	mu.Unlock()
 	b.until("late identity response completed", `window.__identityReplies > 0`)
+	b.eval(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))`, nil)
 	var lateIdentity bool
 	b.eval(`!!document.querySelector('.me-name') || !document.querySelector('.signed-out')`, &lateIdentity)
 	if lateIdentity {
