@@ -174,3 +174,34 @@ old native-method guess, and wrapping applied to technical columns. Original
 sources and generated assets are unchanged by the controls. Full ready-H and
 actual-M CI and fresh independent source reviews are still required; the failed
 old head has not been retried or accepted.
+
+### Linux technical-header correction
+
+Full ready-H run 46311476115 attempt 1 on dc7e9828 finished FAILED: macOS job
+141499305383 succeeded, but Linux job 141499305397 failed the unchanged
+NamesAndWidths/text_columns contract. The English agent header's nowrap rule
+forced a 131px column showing 17 characters, beyond the existing 12–16 bound.
+This is a concrete layout regression, not a startup transient or retry request.
+
+The synthetic fixture now uses the same invented title/model/branch/output and
+all technical values at a 1600px viewport. Its actual glyph/ellipsis measurement
+reproduces 17 characters in 131.484375px before the fix. Allowing only the English
+agent heading to wrap at words yields 12 characters in 106.875px; title width
+grows from 615.046875px to 639.65625px and still shows 60 characters. Japanese
+headings retain nowrap and horizontal text. The original hosted 12–16 and
+30-character minimum assertions are unchanged. Removing only this language-
+scoped rule makes the synthetic glyph regression fail again; no CSS-property
+assertion or changed acceptance bound substitutes for readable content.
+
+Only this PR's isolated Overview stylesheet and synthetic fixture change in
+this correction, plus generated assets and evidence. The successful dc7e9828
+macOS job is not accepted for the replacement head: fresh independent source
+reviews and full hosted Linux/macOS plus exact actual-main CI remain required.
+
+After the header correction: pinned npm ci/check (197 pass, zero failures/skips),
+reproducible two-build embedded assets, combined serial synthetic regressions
+17.972s and real in-process authority regressions 1.083s all pass. Formatting,
+serialized vet and diff checks pass. The isolated header-rule removal fails the
+actual glyph assertion again; original sources/build remain unchanged. Earlier
+six repair and four server-guard removal receipts remain historical evidence
+for their unchanged source, not new hosted-CI acceptance.

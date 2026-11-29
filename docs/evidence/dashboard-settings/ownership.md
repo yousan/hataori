@@ -59,3 +59,11 @@ repairs; the expanded history test deliberately checks their original details.
 Technical-mode CSS is corrected only in this PR's dashboardOverview.css, leaving
 the existing shared table stylesheet unchanged. Exact unambiguous owner-deleted
 expressions were compared against this diff again and none was edited.
+
+The subsequent Linux width repair adds one rule for the English agent heading
+in this PR's isolated dashboardOverview.css. Japanese heading rules and shared
+styles.css remain intact; original NamesAndWidths bounds are unchanged. Its
+focused synthetic fixture reuses the existing invented values to reproduce the
+actual 17-character/131px failure, then checks real glyphs/ellipsis after the
+fix. Current main and all 35 other PR heads were freshly checked and unchanged;
+no other owner expression or reserved hunk is consumed.

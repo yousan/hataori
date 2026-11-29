@@ -36,7 +36,12 @@ func dashboardSettingsOverview(t *testing.T, lang string) {
 	for i, state := range []string{"running", "waiting", "asleep", "closed", "failed", "idle"} {
 		threads[i] = map[string]any{"id": i + 1, "scope": "synthetic", "state": state, "links": []any{}, "repo": "https://example.test/project", "title": fmt.Sprintf("Synthetic work %d", i+1), "created": "2026-01-01T00:00:00Z", "updated": fmt.Sprintf("2026-01-%02dT00:00:00Z", i+1), "requests": []any{}, "agent": "fixture-agent", "model": "fixture-model", "last": fmt.Sprintf("Recorded synthetic output %d", i+1)}
 	}
-	threads[0]["last"] = strings.Repeat("Synthetic long output ", 20)
+	threads[0]["last"] = strings.Repeat("the last line of the agent goes on ", 8)
+	threads[0]["title"] = namesTitle
+	threads[0]["agent"] = "fake"
+	threads[0]["model"] = namesModel
+	threads[0]["context"] = map[string]any{"used": 45000, "size": 200000}
+	threads[0]["tokens"] = map[string]any{"turn": 5000, "today": 40000}
 	threads[1]["requests"] = []any{map[string]any{"id": "synthetic-question", "kind": 0, "text": "Synthetic decision requested", "choices": []any{}}}
 	events := []any{map[string]any{"pos": 1, "thread": 2, "kind": "text", "time": "2026-01-01T00:00:00Z", "data": map[string]any{"text": "Synthetic useful result before tools", "final": true}}}
 	for i := 2; i <= 21; i++ {
@@ -163,7 +168,11 @@ func dashboardSettingsOverview(t *testing.T, lang string) {
 		case "/api/hostterminals":
 			w.WriteHeader(http.StatusForbidden)
 		case "/api/workspace":
-			answer(map[string]any{"branch": "synthetic-branch", "base": "main", "added": 1, "removed": 0, "uncommitted": 1, "unpushed": 0})
+			branch := "synthetic-branch"
+			if r.URL.Query().Get("thread") == "1" {
+				branch = namesBranch
+			}
+			answer(map[string]any{"branch": branch, "base": "main", "added": 1, "removed": 0, "uncommitted": 1, "unpushed": 0})
 		case "/api/terminal":
 			w.WriteHeader(http.StatusNotFound)
 		case "/api/events":
@@ -181,6 +190,7 @@ func dashboardSettingsOverview(t *testing.T, lang string) {
 	t.Cleanup(s.Close)
 	b := newBrowser(t, "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1")
 	b.call("Page.enable", map[string]any{})
+	b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1600, "height": 900, "deviceScaleFactor": 1, "mobile": false})
 	b.call("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": `localStorage.setItem('hataori-session','fixture-settings');localStorage.setItem('hataori.theme','light');window.__thirdRefused=false;const originalFetch=window.fetch;window.fetch=async(...a)=>{const r=await originalFetch(...a);if(String(a[0]).includes('/api/thread?')&&new URL(String(a[0]),location.href).searchParams.get('thread')==='3'&&r.status===403)window.__thirdRefused=true;return r};window.__errors=[];addEventListener('error',e=>__errors.push(e.message));const report=console.error.bind(console);console.error=(...args)=>{__errors.push(args.join(' '));report(...args)};`})
 	b.call("Page.navigate", map[string]any{"url": s.URL + "/?lang=" + lang})
 	b.until("synthetic dashboard", `document.querySelector('.me-name')?.textContent==='synthetic-account' && !!document.querySelector('.row[data-thread="2"]')`)
@@ -205,7 +215,29 @@ func dashboardSettingsOverview(t *testing.T, lang string) {
 	b.click(`[data-overview-technical]`)
 	b.until("real optional technical values", `document.querySelector('.all-threads td[data-col=agent]').textContent.includes('fixture-model') && document.querySelectorAll('.all-threads td[data-col=branch]').length===6`)
 	b.until("technical last output remains clipped with its full tooltip", `(()=>{const td=document.querySelector('.all-threads tr[data-thread="1"] td[data-col=last]');return td.title.length>200 && td.scrollWidth>td.clientWidth && getComputedStyle(td).whiteSpace==='nowrap' && td.getBoundingClientRect().width<200})()`)
-	b.until("headings stay horizontal", `[...document.querySelectorAll('.all-threads th[data-col]')].every(e=>getComputedStyle(e).whiteSpace==='nowrap' && e.getBoundingClientRect().height<80)`)
+	if lang == "en" {
+		// Match the existing hosted width contract with synthetic API data only.
+		// Measure actual glyphs before the painted ellipsis, not a CSS property.
+		var widths map[string]struct {
+			Fits  int
+			Width float64
+			Text  string
+		}
+		b.eval(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>{const row=document.querySelector('.all-threads tr[data-thread="1"]');const out={};for(const col of ['title','agent','branch','last']){const td=row.querySelector('[data-col='+col+']');const text=td.firstChild;const range=document.createRange();const right=td.getBoundingClientRect().right-parseFloat(getComputedStyle(td).paddingRight);const count=edge=>{let n=0;for(let i=1;i<=text.length;i++){range.setStart(text,0);range.setEnd(text,i);if(range.getBoundingClientRect().right>edge+0.5)break;n=i}return n};let fits=count(right);if(fits<text.length){const span=document.createElement('span');span.textContent='…';td.append(span);const ellipsis=span.getBoundingClientRect().width;span.remove();fits=count(right-ellipsis)}out[col]={fits,width:td.getBoundingClientRect().width,text:td.textContent}}resolve(out)})))`, &widths)
+		t.Logf("technical column glyphs at 1600px: %+v", widths)
+		if widths["title"].Text != namesShort || widths["agent"].Text != "fake · "+namesModel || widths["branch"].Text != namesBranch {
+			t.Fatalf("width fixture is incomplete: %+v", widths)
+		}
+		for _, col := range []string{"agent", "branch", "last"} {
+			if v := widths[col]; v.Fits < 12 || v.Fits > 16 || v.Width > widths["title"].Width {
+				t.Fatalf("technical %s must keep about 12 characters and leave the title room: %+v", col, widths)
+			}
+		}
+		if widths["title"].Fits < 30 {
+			t.Fatalf("technical title must keep 30 readable characters: %+v", widths)
+		}
+	}
+	b.until("headings stay horizontal", `[...document.querySelectorAll('.all-threads th[data-col]')].every(e=>(document.documentElement.lang!=='ja' || getComputedStyle(e).whiteSpace==='nowrap') && getComputedStyle(e).wordBreak==='normal' && e.getBoundingClientRect().height<80)`)
 	b.eval(`document.querySelector('.all-threads tr[data-thread="2"] .row-open').focus();true`, nil)
 	b.key("Enter", "Enter", 13, 0, "\r")
 	b.until("row opens Work with recorded summary and visible useful output", `document.querySelector('[data-app-panel=work]').dataset.active==='true' && document.querySelector('[data-work-summary="2"]')?.textContent.includes('Recorded synthetic output 2') && document.querySelector('[data-summary-request=synthetic-question]')?.textContent.includes('Synthetic decision requested') && document.querySelectorAll('[data-conversation="2"] .conv-agent').length===2 && document.querySelector('.execution-group > details:not([open])')`)
