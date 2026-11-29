@@ -22,7 +22,9 @@ switches in this same fixture, not a comparison with a deployed version.
 - Work / Overview / gear Settings are application navigation, separate from
   thread tabs. The compact tab bar contains opened threads/host panes, not an
   Overview tab. The existing internal empty-slot sentinel remains a Work
-  chooser; it no longer renders a table or names a nonexistent tab.
+  chooser; it no longer renders a table or names a nonexistent tab. The
+  filtered open-tab list is memoized against tabs.open so clock renders do not
+  reset TabBar's existing manual-scroll/active-reveal effect.
 - ApplicationFrame keeps each view mounted at its normal size. Inactive views
   are invisible and inert, including descendants whose existing styles
   explicitly set visibility. Switching views does not recreate a draft,
@@ -49,17 +51,21 @@ switches in this same fixture, not a comparison with a deployed version.
   preferences before and after switches. It exercises real theme/density/pane
   preference callbacks, inactive-view focus/paint, and narrow layouts. With
   Details hidden and only thread panes open, advancing the existing minute
-  callbacks proves Overview refreshes all workspace branch values.
+  callbacks proves Overview refreshes all workspace branch values. With 18
+  open synthetic threads, a deliberate overflow scroll survives multiple real
+  one-second clock ticks; explicit selection and native Home/End still reveal
+  their active tabs. This regression fails on the reviewed old head 6a4da57b.
 - The recording API rejects every mutation and unexpected query/endpoint.
   Navigation and browser appearance choices send none. Existing scoped-core
   authority, scoped-session/scope-removal and embedded-page/same-origin tests
   also pass; these remain unchanged-boundary evidence, not claims of newly
   implemented authorization.
-- Four disposable negative builds fail their intended assertions: excluding
+- Five disposable negative builds fail their intended assertions: excluding
   Overview from the existing workspace refresh condition stops its updates; unmounting
   inactive Work loses the retained draft/scroll; removing the descendant hiding
   rule paints a close icon through Settings; disconnecting the theme handler
-  fails the actual browser-preference assertion. Original sources/assets stay
+  fails the actual browser-preference assertion; restoring the inline filtered
+  tabs prop loses manual overflow scroll on unrelated clock renders. Original sources/assets stay
   unchanged and normal tests pass.
 - Existing hosted browser tests are updated for the intentional removal of the
   pinned All threads tab. Table content/width, keyboard thread tabs, live state,
@@ -74,7 +80,10 @@ screenshots do not establish rollout or real-screen verification.
 
 ## Exact hunk ownership
 
-Baseline main is `a9fef3cf423f848077b3cc513d7055105447e7d6`.
+Initial baseline main was `a9fef3cf423f848077b3cc513d7055105447e7d6`.
+The replacement candidate incorporates current main
+`0a0ea48f4aade3dee7330cc295cafca86161bae1` (#1172 diagnostic only), so
+its diff against main still contains only this child's changes.
 
 - #1108 `f28fe9fa396d582356d3754a797081e769ad84d9` retains machine Row/Node,
   status/counts, App typingFor/switchFor/readiness/attachment loss and Details
@@ -87,8 +96,8 @@ Baseline main is `a9fef3cf423f848077b3cc513d7055105447e7d6`.
   Tree label expression; #1054 `58930a738a9ce66beb47189ed25ecff5d5af4423`
   retains workspace-filter notes and its AllThreads/Details changes.
 - Onboarding #1141/#1148/#1149 remains with its existing owner. Its current
-  #1151 documentation and #1172 hosted clone diagnostic have no shared UI source
-  hunk here. This child changes no sign-in, passkey, access/permission or session
+  #1151 documentation and merged #1172 hosted clone diagnostic have no shared
+  UI source hunk here. This child changes no sign-in, passkey, access/permission or session
   implementation.
 
 New implementation is in ApplicationFrame, DashboardSettings and an isolated

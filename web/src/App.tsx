@@ -48,6 +48,8 @@ export function App() {
   const [filter, setFilter] = useState("");
   const [density, setDensity] = useState<Density>(savedDensity);
   const [tabs, setTabs] = useState<Tabs>(initialTabs);
+  // Clock renders must not reset TabBar's deliberate overflow scroll.
+  const openTabs = useMemo(() => tabs.open.filter((k) => k !== allTab), [tabs.open]);
   // views is what each open thread's tab shows: the view it opened on, then
   // the person's choice, kept while the tab is open.
   const [views, setViews] = useState<ReadonlyMap<TabKey, View>>(new Map());
@@ -396,7 +398,7 @@ export function App() {
         )}
         <div className="center">
           <TabBar
-            open={tabs.open.filter((k) => k !== allTab)}
+            open={openTabs}
             active={active(tabs)}
             thread={thread}
             host={host}

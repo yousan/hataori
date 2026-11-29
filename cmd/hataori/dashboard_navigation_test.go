@@ -129,8 +129,8 @@ func dashboardNavigationBrowser(t *testing.T, lang string) {
 	b := newBrowser(t, "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1")
 	b.call("Page.enable", map[string]any{})
 	b.call("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": `localStorage.setItem('hataori-session','fixture-navigation');localStorage.setItem('hataori.show','all');window.__errors=[];addEventListener('error',e=>__errors.push(e.message));
-      window.__minuteCallbacks=new Map();const startInterval=window.setInterval.bind(window),endInterval=window.clearInterval.bind(window);
-      window.setInterval=(f,ms,...args)=>{const id=startInterval(f,ms,...args);if(ms===60000&&typeof f==='function')__minuteCallbacks.set(id,()=>f(...args));return id};
+      window.__clockTicks=0;window.__minuteCallbacks=new Map();const startInterval=window.setInterval.bind(window),endInterval=window.clearInterval.bind(window);
+      window.setInterval=(f,ms,...args)=>{const callback=ms===1000&&typeof f==='function'?()=>{__clockTicks++;f(...args)}:f;const id=startInterval(callback,ms,...args);if(ms===60000&&typeof f==='function')__minuteCallbacks.set(id,()=>f(...args));return id};
       window.clearInterval=id=>{__minuteCallbacks.delete(id);endInterval(id)};`})
 	b.call("Page.navigate", map[string]any{"url": s.URL + "/?lang=" + lang})
 	b.until("Work and permitted synthetic channels", `document.querySelector('[data-app-panel=work][data-active=true]') && document.querySelector('.me-name')?.textContent==='synthetic-person' && document.querySelector('[data-tree-item="scope:synthetic"]')`)
@@ -232,6 +232,32 @@ func dashboardNavigationBrowser(t *testing.T, lang string) {
 	channelScreenshot(t, b, "navigation-narrow-"+lang)
 	navigate("work")
 	b.until("narrow Work remains mounted", `document.querySelector('[data-input-box="2"] textarea')===__narrowDraft`)
+	// Overflow scrolling is a person's choice, not a request to reselect the
+	// active tab on every unrelated App clock render. Exercise real clock
+	// ticks, then explicit selection and keyboard changes that must reveal it.
+	b.call("Emulation.clearDeviceMetricsOverride", map[string]any{})
+	b.until("wide Work for overflow scrolling", `!!document.querySelector('.shell:not(.narrow) .tabbar')`)
+	for n := 4; n <= 18; n++ {
+		b.click(fmt.Sprintf(`.tree .row[data-thread="%d"]`, n))
+		b.until("opened overflow tab", fmt.Sprintf(`document.querySelector('.tab.active')?.dataset.tab==='thread:%d'`, n))
+	}
+	b.until("overflowing thread bar", `document.querySelector('.tabs').scrollWidth>document.querySelector('.tabs').clientWidth+100`)
+	b.eval(`(() => {window.__overflow=document.querySelector('.tabs');__overflow.scrollLeft=0;__overflow.dispatchEvent(new Event('scroll'));window.__manualScroll=__overflow.scrollLeft;window.__clockBefore=__clockTicks;return true})()`, nil)
+	b.until("active tab deliberately outside the bar", `document.querySelector('.tab.active').getBoundingClientRect().left>__overflow.getBoundingClientRect().right`)
+	b.eval(`new Promise(resolve=>setTimeout(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))),2200))`, nil)
+	var retained bool
+	b.eval(`__clockTicks>=__clockBefore+2 && __overflow.scrollLeft===__manualScroll && document.querySelector('.tab.active').dataset.tab==='thread:18'`, &retained)
+	if !retained {
+		t.Fatal("manual overflow scroll lost across unrelated clock renders")
+	}
+	b.click(`.tab[data-tab="thread:17"] .tab-main`)
+	visibleTab := `(() => {const tab=document.querySelector('.tab.active'),bar=document.querySelector('.tabs');const r=tab.getBoundingClientRect(),b=bar.getBoundingClientRect();return r.left>=b.left-1&&r.right<=b.right+1})()`
+	b.until("explicit active change reveals its tab", `document.querySelector('.tab.active').dataset.tab==='thread:17' && `+visibleTab)
+	b.eval(`document.querySelector('.tab.active .tab-main').focus();true`, nil)
+	b.key("Home", "Home", 36, 0, "")
+	b.until("keyboard first tab remains visible", `document.querySelector('.tab.active').dataset.tab==='thread:2' && `+visibleTab)
+	b.key("End", "End", 35, 0, "")
+	b.until("keyboard last tab remains visible", `document.querySelector('.tab.active').dataset.tab==='thread:18' && `+visibleTab)
 	var errs []string
 	b.eval(`__errors`, &errs)
 	if len(errs) > 0 {
