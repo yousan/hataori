@@ -233,7 +233,8 @@ Normal replies, questions,
 results, lamps and Stop keep their existing behavior.
 
 Files are attached only at completed, failed or stopped outcomes when tool or
-subagent activity exists. A blocked question does not trigger a file. Live file
+activity with available details exists. Lifecycle names alone do not produce
+a purported detailed log. A blocked question does not trigger a file. Live file
 refresh is deferred; completed-turn files do not provide live updates. Each
 entry is bounded to 16 KiB and the file content to 256 KiB per turn. Service
 limits split it into at most eight numbered `progress-NN-of-NN.txt` files and

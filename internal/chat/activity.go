@@ -32,7 +32,7 @@ func turnActivity(ctx context.Context, r *reader, end control.Event) (string, er
 		return "", nil
 	}
 	var b strings.Builder
-	active, nonempty, full := false, false, false
+	active, nonempty, full, detailed := false, false, false, false
 	err := r.scan(ctx, end.Thread, end.Pos, func(e control.Event) {
 		var d struct {
 			Session, Turn                    int64
@@ -67,6 +67,7 @@ func turnActivity(ctx context.Context, r *reader, end control.Event) (string, er
 		}
 		fmt.Fprintf(&b, "event %d | %s | id=%s | tool=%s | parent=%s\n", e.Pos, e.Kind, activity.Text(d.ID), activity.Text(d.Tool), activity.Text(d.Parent))
 		if d.Activity != "" {
+			detailed = true
 			b.WriteString(activity.Text(d.Activity))
 			b.WriteByte('\n')
 		}
@@ -75,6 +76,9 @@ func turnActivity(ctx context.Context, r *reader, end control.Event) (string, er
 	})
 	if err != nil {
 		return "", err
+	}
+	if !detailed {
+		return "", nil
 	}
 	if full {
 		b.WriteString(activity.Marker)

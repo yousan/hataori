@@ -286,3 +286,18 @@ func TestDetailedActivityCannotBypassConfinedPublicationPolicy(t *testing.T) {
 		}
 	}
 }
+
+func TestDetailedActivityDoesNotPublishLifecycleNamesAlone(t *testing.T) {
+	f := newFront(t, workspaces{}) // no outgoing directory is needed for no details
+	id, _ := f.started(t)
+	f.showing(t)
+	turn(f, t, id, 1, "")
+	f.event(t, id, "tool_started", map[string]any{"id": "legacy", "tool": "shell"})
+	f.event(t, id, "tool_ended", map[string]any{"id": "legacy", "tool": "shell"})
+	ended(f, t, id, 1, "completion", "")
+	f.event(t, id, "text", map[string]any{"text": "no-details-marker", "final": false})
+	f.postedUntil(t, id, "no-details-marker")
+	if len(progressFiles(f, id)) != 0 || posts(f.driver, f.conv(id), "Detailed activity could not be attached.") != 0 {
+		t.Fatal("names alone produced a purported detailed log")
+	}
+}
