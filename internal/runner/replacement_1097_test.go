@@ -158,3 +158,44 @@ func replacementFile1097(root *os.Root, name string, limit int64) ([]byte, error
 	}
 	return b, err
 }
+
+func preserveReplacementWorkspace1097(t *testing.T, workerRoot, dir string) func() {
+	t.Helper()
+	rel, err := filepath.Rel(workerRoot, dir)
+	if err != nil || filepath.Dir(rel) != "workspaces" {
+		t.Fatalf("replacement workspace is outside disposable worker: %v", err)
+	}
+	root, err := os.OpenRoot(workerRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { root.Close() })
+	before, err := root.Lstat(rel)
+	if err != nil || !before.IsDir() {
+		t.Fatalf("disposable workspace is not a directory: %v", err)
+	}
+	name := filepath.Join(rel, "replacement-1097-untracked-work")
+	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const contents = "replacement must retain the only copy of this work\n"
+	_, err = io.WriteString(f, contents)
+	closeErr := f.Close()
+	if err != nil || closeErr != nil {
+		t.Fatalf("write workspace preservation proof: %v %v", err, closeErr)
+	}
+	check := func() {
+		t.Helper()
+		after, err := root.Lstat(rel)
+		if err != nil || !os.SameFile(before, after) {
+			t.Errorf("replacement changed workspace identity: %v", err)
+		}
+		b, err := root.ReadFile(name)
+		if err != nil || string(b) != contents {
+			t.Errorf("replacement lost untracked workspace data: %q %v", b, err)
+		}
+	}
+	t.Cleanup(check) // LIFO: prove preservation before closing root or fixture cleanup.
+	return check
+}

@@ -420,6 +420,7 @@ func TestRemoteRunnerCannotResumeTransfersWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkWorkspace := preserveReplacementWorkspace1097(t, f.run.Remotes["build"].Root, info.Dir)
 	if slept, err := f.run.Sleep(context.Background(), thread); err != nil || !slept {
 		t.Fatal(err)
 	}
@@ -437,6 +438,7 @@ func TestRemoteRunnerCannotResumeTransfersWorkspace(t *testing.T) {
 	if next != 2 || path != info.Dir {
 		t.Fatalf("replacement %d path %q != %q", next, path, info.Dir)
 	}
+	checkWorkspace()
 }
 
 // transformReply changes an actual isolated worker frame, retaining its
