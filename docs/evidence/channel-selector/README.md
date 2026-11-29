@@ -20,22 +20,25 @@ represented. “Before” means all channels shown with the selector collapsed;
 - Model checks exercise name search, multi-select, all/served/favorites presets,
   explicit empty choices, group/archive order, immutable caller data, preserved
   fallback coverage, person/listener isolation, malformed storage, reset and
-  reconciliation of stale keys.
+  reconciliation of stale keys. The namespace is an opaque SHA-256 digest of
+  the existing person/listener context, not a readable person name or an
+  authentication proof. Unavailable browser hashing keeps preferences in memory.
 - Serial `TestDashboardChannelSelector` browser scenarios in English and
   Japanese use the committed page. They exercise keyboard checkbox changes,
   channel/thread search independently, selected/open tab preservation, existing
   input from a hidden channel's tab, favorite restoration, another person's
   defaults/reset, unknown identity, storage refusal, revoked channels and empty
-  narrow views. Requests are recorded: the selector sends no preference queries
+  narrow views, and a late identity response after signout. Requests are recorded: the selector sends no preference queries
   or mutations. The single mutation is the explicitly exercised existing Send
   action, retaining its original thread/key/text payload.
 - `TestChannelPresentationCannotChangeMemberAuthority` exercises actual
   dashboard/scoped-core authorization in-process. Presentation parameters do not
   expose another scope or enable member send/stop/attachment/operation requests.
   Existing scoped-session and scope-removal regressions also pass.
-- Two negative controls run in disposable source copies: removing channel
+- Three negative controls run in disposable source copies: removing channel
   projection fails the archive/order projection test; sharing the preference
-  key between identities fails the identity-isolation/reset test. The real
+  key between identities fails the identity-isolation/reset test; restoring a
+  readable person-name key fails the persisted-name assertion. The real
   source stays unchanged and its checks pass.
 
 Only focused serial Linux tests run locally. Full applicable ready final-head

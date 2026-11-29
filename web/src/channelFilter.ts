@@ -72,8 +72,16 @@ export function channelTree(tree: ChatTree | null, selected: ReadonlySet<string>
   return { ...tree, groups: tree.groups.map((g) => ({ ...g, channels: g.channels.filter((c) => selected.has(c.key)) })).filter((g) => g.channels.length > 0) };
 }
 
-export function channelPreferenceKey(me: Pick<Me, "person" | "way"> | null): string | null {
-  return me?.person ? `hataori.channels.v1:${encodeURIComponent(me.way)}:${encodeURIComponent(me.person)}` : null;
+// A digest is a preference namespace, never an authentication proof. Do not
+// leave readable person names in storage keys. If browser hashing is unavailable,
+// the caller keeps choices in memory rather than using a shared fallback key.
+export async function channelPreferenceKey(me: Pick<Me, "person" | "way"> | null): Promise<string | null> {
+  if (!me?.person) return null;
+  try {
+    const bytes = new TextEncoder().encode(JSON.stringify([me.way, me.person]));
+    const digest = await crypto.subtle.digest("SHA-256", bytes);
+    return `hataori.channels.v1:${Array.from(new Uint8Array(digest), (n) => n.toString(16).padStart(2, "0")).join("")}`;
+  } catch { return null; }
 }
 
 type PreferenceStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;

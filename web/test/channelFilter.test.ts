@@ -54,17 +54,20 @@ test("projection keeps group/archive order and does not mutate caller state or f
   assert.equal(JSON.stringify({ layout, threads, original: { ...original, scopes: [...original.scopes] } }), before);
 });
 
-test("preferences are person/listener scoped, reconcile stale keys, and reset only that person", () => {
+test("preferences are person/listener scoped, reconcile stale keys, and reset only that person", async () => {
   const data = new Map<string, string>();
   const storage = { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => { data.set(k, v); }, removeItem: (k: string) => { data.delete(k); } };
-  const a = channelPreferenceKey({ person: "fixture-a", way: "web" })!;
-  const b = channelPreferenceKey({ person: "fixture-b", way: "web" })!;
+  const a = (await channelPreferenceKey({ person: "fixture-a", way: "web" }))!;
+  const b = (await channelPreferenceKey({ person: "fixture-b", way: "web" }))!;
   assert.notEqual(a, b);
-  assert.notEqual(a, channelPreferenceKey({ person: "fixture-a", way: "local" }));
-  assert.equal(channelPreferenceKey(null), null);
-  assert.equal(channelPreferenceKey({ person: "", way: "web" }), null);
+  assert.notEqual(a, await channelPreferenceKey({ person: "fixture-a", way: "local" }));
+  assert.equal(a, await channelPreferenceKey({ person: "fixture-a", way: "web" }));
+  assert.equal(await channelPreferenceKey(null), null);
+  assert.equal(await channelPreferenceKey({ person: "", way: "web" }), null);
+  assert.ok(!a.includes("fixture-a") && !b.includes("fixture-b"));
   const p = { preset: "custom" as const, selected: ["scope:build", "scope:revoked"], favorites: ["scope:revoked", "scope:build", "scope:build"] };
   assert.equal(writeChannelPreference(storage, a, p), true);
+  assert.ok(!JSON.stringify([...data]).includes("fixture-a"));
   assert.deepEqual(readChannelPreference(storage, b), allChannels());
   assert.deepEqual(reconcileChannels(readChannelPreference(storage, a), options), { preset: "custom", selected: ["scope:build"], favorites: ["scope:build"] });
   assert.equal(writeChannelPreference(storage, b, { ...allChannels(), preset: "served" }), true);
@@ -77,4 +80,10 @@ test("preferences are person/listener scoped, reconcile stale keys, and reset on
   const denied = { getItem() { throw Error(); }, setItem() { throw Error(); }, removeItem() { throw Error(); } };
   assert.deepEqual(readChannelPreference(denied, a), allChannels());
   assert.equal(writeChannelPreference(denied, a, p), false);
+});
+
+test("unavailable browser hashing refuses a persistent namespace", async (t) => {
+  t.mock.method(crypto.subtle, "digest", async () => { throw new Error("fixture hashing unavailable"); });
+  assert.equal(await channelPreferenceKey({ person: "fixture-a", way: "web" }), null);
+  assert.equal(writeChannelPreference(null, await channelPreferenceKey({ person: "fixture-b", way: "web" }), allChannels()), false);
 });

@@ -28,6 +28,8 @@ func channelSelectorBrowser(t *testing.T, lang string) {
 	var writes, unexpected []string
 	var sends []map[string]any
 	var revoked, empty, noIdentity bool
+	var refuseReads bool
+	var identityGate chan struct{}
 	thread := func(id int, scope, state string) map[string]any {
 		return map[string]any{"id": id, "scope": scope, "state": state, "links": []any{}, "repo": "https://example.test/project", "title": fmt.Sprintf("Synthetic task %d", id), "created": "2026-01-01T00:00:00Z", "updated": "2026-01-01T00:00:00Z", "requests": []any{}, "events": []any{}}
 	}
@@ -78,8 +80,20 @@ func channelSelectorBrowser(t *testing.T, lang string) {
 				w.WriteHeader(http.StatusForbidden)
 				return
 			}
+			if gate := identityGate; gate != nil {
+				mu.Unlock()
+				select {
+				case <-gate:
+				case <-r.Context().Done():
+				}
+				mu.Lock()
+			}
 			answer(map[string]any{"person": person, "way": "web", "passkey": false})
 		case "/api/threads":
+			if refuseReads {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
 			if empty {
 				answer([]any{})
 				return
@@ -217,7 +231,7 @@ func channelSelectorBrowser(t *testing.T, lang string) {
 	b.click(`.channel-filter summary`)
 	b.until("restored favorite preset", `document.querySelector('[data-preset="favorites"]')?.getAttribute('aria-pressed') === 'true' && document.querySelector('[data-channel-option="scope:build"] button')?.getAttribute('aria-pressed') === 'true'`)
 	var safe bool
-	b.eval(`Object.keys(localStorage).filter(k=>k.startsWith('hataori.channels.')).every(k=>!localStorage[k].includes('fixture-session') && !localStorage[k].includes('#Builds'))`, &safe)
+	b.eval(`Object.keys(localStorage).filter(k=>k.startsWith('hataori.channels.')).every(k=>!JSON.stringify([k,localStorage[k]]).match(/fixture-session|fixture-a|fixture-b|#Builds|#設計/))`, &safe)
 	if !safe {
 		t.Fatal("channel preferences stored credentials or channel names")
 	}
@@ -248,7 +262,7 @@ func channelSelectorBrowser(t *testing.T, lang string) {
 	channelScreenshot(t, b, "narrow-"+lang)
 	b.click(`.channel-filter-heading button`)
 	b.until("reset shows all", `document.querySelector('.channel-filter summary').textContent.includes('3')`)
-	b.eval(`Object.keys(localStorage).some(k=>k.startsWith('hataori.channels.') && k.endsWith('fixture-a'))`, &safe)
+	b.eval(`Object.keys(localStorage).some(k=>k.startsWith('hataori.channels.'))`, &safe)
 	if safe {
 		t.Fatal("reset did not remove this person's preference")
 	}
@@ -298,6 +312,24 @@ func channelSelectorBrowser(t *testing.T, lang string) {
 	b.until("storage failure leaves usable in-memory choice", `document.querySelector('[data-preset="favorites"]')?.getAttribute('aria-pressed') === 'true' && !!document.querySelector('.channel-filter > [role="status"]')`)
 	b.click(`.channel-filter-heading button`)
 	b.until("storage failure reset works", `document.querySelector('[data-preset="all"]')?.getAttribute('aria-pressed') === 'true'`)
+	// A late /api/me response must not restore a signed-out person's namespace.
+	b.call("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": `const originalFetch = window.fetch; window.__identityReplies = 0; window.fetch = (...args) => originalFetch(...args).then(r => { if (args[0] === '/api/me') window.__identityReplies++; return r; });`})
+	mu.Lock()
+	refuseReads = true
+	identityGate = make(chan struct{})
+	mu.Unlock()
+	b.call("Page.navigate", map[string]any{"url": s.URL + "/?lang=" + lang})
+	b.until("signed out before identity returns", `!!document.querySelector('.signed-out')`)
+	mu.Lock()
+	close(identityGate)
+	identityGate = nil
+	mu.Unlock()
+	b.until("late identity response completed", `window.__identityReplies > 0`)
+	var lateIdentity bool
+	b.eval(`!!document.querySelector('.me-name') || !document.querySelector('.signed-out')`, &lateIdentity)
+	if lateIdentity {
+		t.Fatal("late identity response restored a signed-out identity")
+	}
 	mu.Lock()
 	defer mu.Unlock()
 	if len(unexpected) != 0 {
