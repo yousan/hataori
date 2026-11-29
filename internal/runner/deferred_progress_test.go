@@ -56,7 +56,7 @@ func newDeferredProgress(t *testing.T, scenario string, policy agent.Policy) *de
 	c.Deferred = &core.DeferredInputs{Core: c, Policy: func(string, control.ThreadID) (control.Caller, []string, error) { return caller, []string{"repo"}, nil }, Transport: r.DeferredTransport}
 	r.Deferred, r.RevalidatePending, r.RevalidateInitial = c.Deferred, c.RevalidatePending, c.RevalidateInitial
 	for _, sql := range []string{
-		`UPDATE threads SET state='idle',repo='repo' WHERE id=1`,
+		`UPDATE threads SET state='idle',repo='repo',workspace='fixture-worker' WHERE id=1`,
 		`UPDATE sessions SET state='idle' WHERE id=1`,
 		`INSERT INTO workspaces(id,thread_id,path,remote,state) VALUES(1,1,'fixture-worker','repo','ready')`,
 		`INSERT INTO threads(id,scope,key,started_by,state,confined,kind,created_at,updated_at) VALUES(2,'s','sv','owner','running',1,'supervisor',0,0)`,
