@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { Children, cloneElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import type { ScopeInfo, ThreadInfo } from "./api";
 import { type Key, lang, t } from "./catalog";
 import { age, displayTitle, fullTitle, scopeLabel, stateName } from "./format";
@@ -19,6 +19,7 @@ interface Props {
   show: Show; // the active threads or all of them
   open: OpenInChat | null; // what the chats' layout says is open in the chat
   onShow: (s: Show) => void;
+  compact?: boolean; // Overview hides technical columns unless requested.
   scopes: ScopeInfo[] | null; // their names, for the groups' headers; null until read
 }
 
@@ -72,12 +73,12 @@ function hasValue(c: Column, x: ThreadInfo, w: Workspace | undefined): boolean {
   return true; // state, number, age: every thread has them
 }
 
-function Row(props: { x: ThreadInfo; w: Workspace | undefined; now: number; selected: boolean; onOpen: (n: number) => void; shown: ReadonlySet<Column> }) {
-  const { x, w, now, selected, onOpen, shown } = props;
+function Row(props: { x: ThreadInfo; w: Workspace | undefined; now: number; selected: boolean; onOpen: (n: number) => void; shown: ReadonlySet<Column>; order: readonly Column[] }) {
+  const { x, w, now, selected, onOpen, shown, order } = props;
   const ws = readable(w);
   const pct = contextPct(x);
   const cell = (c: Column, td: ReactNode) => (shown.has(c) ? td : null);
-  return (
+  const row = (
     <tr
       className={selected ? "selected" : undefined}
       data-thread={x.id}
@@ -156,12 +157,14 @@ function Row(props: { x: ThreadInfo; w: Workspace | undefined; now: number; sele
       )}
     </tr>
   );
+  const cells = Children.toArray(row.props.children).filter(isValidElement) as ReactElement<{ "data-col": Column }>[];
+  return cloneElement(row, undefined, order.map(col => { const cell = cells.find(cell => cell.props["data-col"] === col); return cell ? cloneElement(cell, { key: col }) : null; }));
 }
 
 // AllThreads is the "All threads" tab: one row per thread shown, grouped
 // by scope. Every cell is a value from the control API, or a dash where it
 // leaves the value out; nothing is guessed. A row opens its thread's tab.
-export function AllThreads({ threads, workspaces, now, selected, onOpen, show, open, onShow, scopes }: Props) {
+export function AllThreads({ threads, workspaces, now, selected, onOpen, show, open, onShow, scopes, compact = false }: Props) {
   const every = threads ?? [];
   const list = every.filter((x) => shows(show, x, open));
   // Every thread hidden by the choice: say so, with the way to show them,
@@ -186,8 +189,10 @@ export function AllThreads({ threads, workspaces, now, selected, onOpen, show, o
     groups.set(x.scope, l);
   }
   // A column with no value for any thread shown is left out.
-  const shown = new Set<Column>(columns.map((c) => c.col).filter((c) => list.some((x) => hasValue(c, x, workspaces.get(x.id)))));
-  const heads = columns.filter((c) => shown.has(c.col));
+  const preferred: Column[] = ["state", "number", "title", "last", "age"];
+  const available = compact ? preferred.map(col => columns.find(c => c.col === col)!) : columns;
+  const shown = new Set<Column>(available.map((c) => c.col).filter((c) => list.some((x) => hasValue(c, x, workspaces.get(x.id)))));
+  const heads = available.filter((c) => shown.has(c.col));
   return (
     <table className="all-threads" aria-label={t("table.label")} data-columns={heads.map((c) => c.col).join(" ")}>
       <thead>
@@ -207,7 +212,7 @@ export function AllThreads({ threads, workspaces, now, selected, onOpen, show, o
             </th>
           </tr>
           {l.map((x) => (
-            <Row key={x.id} x={x} w={workspaces.get(x.id)} now={now} selected={selected === x.id} onOpen={onOpen} shown={shown} />
+            <Row key={x.id} x={x} w={workspaces.get(x.id)} now={now} selected={selected === x.id} onOpen={onOpen} shown={shown} order={heads.map(c => c.col)} />
           ))}
         </tbody>
       ))}

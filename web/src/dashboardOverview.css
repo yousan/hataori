@@ -1,0 +1,12 @@
+.dashboard-overview .all-threads { width: 100%; table-layout: auto; }
+.dashboard-overview .all-threads th { white-space: nowrap; word-break: normal; overflow-wrap: normal; }
+.dashboard-overview .all-threads td:is([data-col="last"], [data-col="title"]) { min-width: 18ch; max-width: 52ch; white-space: normal; overflow-wrap: anywhere; }
+.dashboard-overview .all-threads td[data-col="age"] { min-width: 15ch; white-space: nowrap; }
+.dashboard-overview .all-threads td[data-col="number"] { min-width: 5ch; }
+.overview-states { display: flex; flex-wrap: wrap; gap: 4px; }
+.dashboard-overview :is(button, label) { font: inherit; }
+.dashboard-overview button { color: var(--fg); background: var(--bar); border: 1px solid var(--line); border-radius: 4px; padding: 5px 8px; cursor: pointer; }
+.dashboard-overview [aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.dashboard-overview button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.overview-heading [role="group"] { display: flex; gap: 4px; }
+.overview-heading label { display: flex; gap: 4px; align-items: center; }

@@ -119,6 +119,7 @@ func TestDashboardFourFixes(t *testing.T) {
 		}
 	}
 	b.click(`[data-app-view=overview]`)
+	b.click(`[data-overview-technical]`)
 	b.until("Overview's empty state", fmt.Sprintf(`(() => {
 		const e = document.querySelector('.dashboard-overview .table-empty');
 		return !!e && !document.querySelector('.dashboard-overview .all-threads') && e.querySelector('p').textContent === 'No active threads. %d hidden.' &&

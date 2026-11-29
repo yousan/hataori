@@ -1,0 +1,10 @@
+.settings-categories h2 { font-size: 11px; text-transform: uppercase; color: var(--muted); margin: 16px 0 8px; }
+.settings-form h2 { font-size: 13px; margin-top: 20px; }
+.settings-form p { line-height: 1.6; overflow-wrap: anywhere; }
+.settings-form dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; }
+.settings-form dd { margin: 0; overflow-wrap: anywhere; }
+.settings-form ul { padding-inline-start: 20px; }
+.settings-language a { display: inline-block; color: var(--accent); margin-inline-end: 16px; padding-block: 4px; }
+.settings-language [aria-current="true"] { font-weight: bold; }
+.settings-form [data-preference-result] { max-width: 560px; }
+@media (max-width: 720px) { .settings-categories h2 { display: block; margin: 10px 0 4px; } }

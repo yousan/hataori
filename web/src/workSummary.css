@@ -1,0 +1,10 @@
+.work-summary { flex: none; border-bottom: 1px solid var(--line); padding: 6px 10px; font-size: 12px; max-height: min(28vh, 200px); overflow: auto; }
+.work-summary p { margin: 3px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.work-summary .muted { font-size: 11px; }
+.work-last summary { cursor: pointer; }
+.work-last summary span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
+.work-last[open] summary span { display: none; }
+.execution-group { list-style: none; color: var(--muted); border-block: 1px solid var(--line); padding: 5px 0; }
+.execution-group > details > summary { cursor: pointer; }
+.execution-group ol { list-style: none; margin: 4px 0; padding-inline-start: 12px; }
+.execution-group .conv-tool { color: var(--fg); }

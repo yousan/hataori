@@ -214,6 +214,7 @@ func dashboardNavigationBrowser(t *testing.T, lang string) {
 		defer mu.Unlock()
 		return workspaceReads >= beforeRefresh+len(threads)
 	})
+	b.click(`[data-overview-technical]`)
 	b.until("Overview displays refreshed workspace values", `[...document.querySelectorAll('.all-threads td[data-col=branch]')].length===40 && [...document.querySelectorAll('.all-threads td[data-col=branch]')].every(e=>e.textContent==='synthetic-updated')`)
 	navigate("settings")
 	b.click(`[data-setting=details]`)

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type Event, sameThread, type ThreadInfo, threadEvents } from "./api";
 import { t } from "./catalog";
 import { chosenLine } from "./chosen";
+import { ExecutionList } from "./ExecutionList";
 import { conversationKinds, type Entry, entries, merge } from "./conversation";
 
 // page is how many events one read asks for: the control API's most.
@@ -265,11 +266,11 @@ export function Conversation(props: { x: ThreadInfo; subscribe: (f: (e: Event) =
         {start ? t("conv.start") : loading ? t("conv.loading") : null}
       </p>
       {start && list.length === 0 && <p className="conv-empty">{t("conv.empty")}</p>}
-      <ol className="conv-list">
+      <ExecutionList entries={list}>
         {list.map((e) => (
           <Line key={e.pos} e={e} />
         ))}
-      </ol>
+      </ExecutionList>
     </div>
   );
 }
