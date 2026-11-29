@@ -55,6 +55,8 @@ type Config struct {
 	// command for the owner (section 4.7); "login_relay": false switches it
 	// off, and the alert stays.
 	LoginRelay bool
+	// ProgressLogs publishes detailed per-turn tool activity; default true.
+	ProgressLogs bool
 	// HostTerminals is whether the owner may list and read the terminals on
 	// the host that hataori does not own (section 7.2); "host_terminals",
 	// off when absent.
@@ -110,6 +112,9 @@ type AgentDefaults struct{ Model, Effort string }
 
 // Scope is the config of one scope.
 type Scope struct {
+	// ProgressLogs inherits the global value unless explicitly overridden.
+	ProgressLogs bool
+
 	Key     string   // opaque; for chat, a channel
 	Name    string   // what the dashboard calls it; empty for its channel's name, else its key
 	Client  string   // name of the client that owns the scope
@@ -408,6 +413,7 @@ type fileWeb struct {
 
 // The config as written in the file.
 type fileConfig struct {
+	ProgressLogs     *bool                      `json:"progress_logs"`
 	MachineAwayGrace string                     `json:"machine_away_grace"`
 	Owner            string                     `json:"owner"`
 	Agent            string                     `json:"agent"`
@@ -446,6 +452,8 @@ const (
 )
 
 type fileScope struct {
+	ProgressLogs *bool `json:"progress_logs"`
+
 	Key        string          `json:"key"`
 	Name       string          `json:"name"`
 	Client     string          `json:"client"`
@@ -486,6 +494,7 @@ func ParseConfig(data []byte) (*Config, error) {
 
 	c := &Config{
 		LoginRelay:    f.LoginRelay == nil || *f.LoginRelay,
+		ProgressLogs:  f.ProgressLogs == nil || *f.ProgressLogs,
 		HostTerminals: f.HostTerms,
 		HostInput:     f.HostInput,
 		HostInputIdle: 5 * time.Minute,
@@ -635,6 +644,10 @@ func ParseConfig(data []byte) (*Config, error) {
 			ArchiveWhenAsleep: s.ArchiveWhenAsleep,
 			Model:             strings.TrimSpace(s.Model),
 			Effort:            strings.TrimSpace(s.Effort),
+		}
+		sc.ProgressLogs = c.ProgressLogs
+		if s.ProgressLogs != nil {
+			sc.ProgressLogs = *s.ProgressLogs
 		}
 		if sc.Machines, err = machineReferences(s.Machines, c.Machines, key+".machines"); err != nil {
 			return nil, err
