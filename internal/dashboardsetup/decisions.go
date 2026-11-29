@@ -4,10 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/yousan/hataori/internal/instance"
-	"github.com/yousan/hataori/internal/people"
+	"time"
 
 	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/instance"
+	"github.com/yousan/hataori/internal/people"
 	"github.com/yousan/hataori/internal/store"
 )
 
@@ -49,12 +50,13 @@ func (s *Service) handleDecision(ctx context.Context, caller control.Caller, r c
 	if r.Version == "" || r.Version != p.Version {
 		return control.DashboardSetupStatus{}, store.ErrAccessDecision
 	}
-	if r.Action == "approve" && (p.Owner != cfg.People.Owner() || !accessAuthorized(cfg, grantCaller(grantOf(p)), p.Scope)) {
-		return control.DashboardSetupStatus{}, control.ErrForbidden
-	}
-	if r.Action == "approve" && p.Decision == "approved" && p.AuthorityVersion != grantAuthorityVersion(cfg, grantOf(p)) {
-		s.Store.InvalidateAccessGrant(ctx, p)
-		return control.DashboardSetupStatus{}, control.ErrForbidden
+	if r.Action == "approve" {
+		if p.Decision == "approved" && s.VerifyGrant(ctx, grantOf(p), control.Way(p.Route)) != nil {
+			return control.DashboardSetupStatus{}, control.ErrForbidden
+		}
+		if p.Owner != cfg.People.Owner() || !accessAuthorized(cfg, grantCaller(grantOf(p)), p.Scope) {
+			return control.DashboardSetupStatus{}, control.ErrForbidden
+		}
 	}
 	p, e = s.Store.DecideAccess(ctx, p, r.Action, cfg.People.Owner(), grantAuthorityVersion(cfg, grantOf(p)))
 	if e != nil {
@@ -67,6 +69,12 @@ func (s *Service) handleDecision(ctx context.Context, caller control.Caller, r c
 // Caller identity is checked separately at mint; a signed session binds this
 // immutable descriptor, whose reference alone has no authority.
 func (s *Service) VerifyGrant(ctx context.Context, g control.DashboardGrant, way control.Way) error {
+	s.grantMu.Lock()
+	defer s.grantMu.Unlock()
+	if p, invalid := s.invalidGrants[g]; invalid {
+		s.persistInvalidGrant(ctx, p)
+		return control.ErrForbidden
+	}
 	p, e := s.Store.AccessRequest(ctx, g.Reference)
 	if e != nil || grantOf(p) != g || p.State != "pending" || p.Decision != "approved" {
 		return control.ErrForbidden
@@ -76,9 +84,7 @@ func (s *Service) VerifyGrant(ctx context.Context, g control.DashboardGrant, way
 		return control.ErrForbidden
 	}
 	if p.AuthorityVersion != grantAuthorityVersion(cfg, g) || p.Owner != cfg.People.Owner() || p.DecisionBy != cfg.People.Owner() || !accessAuthorized(cfg, grantCaller(g), g.Scope) {
-		// Persist observed invalidity before returning. A failed write still
-		// denies this use; no credential or raw config enters the record.
-		s.Store.InvalidateAccessGrant(ctx, p)
+		s.persistInvalidGrant(ctx, p)
 		return control.ErrForbidden
 	}
 	if string(way) != p.Route {
@@ -86,17 +92,53 @@ func (s *Service) VerifyGrant(ctx context.Context, g control.DashboardGrant, way
 	}
 	return nil
 }
+
+// persistInvalidGrant holds grantMu. Cancellation of the requesting read must
+// not cancel an observed revocation. Storage failures quarantine the approval
+// in this process and retry before reuse, including after source restoration.
+// No background retry runs, and no failed write is called durable.
+func (s *Service) persistInvalidGrant(ctx context.Context, p store.AccessRequest) {
+	g := grantOf(p)
+	if s.invalidGrants == nil {
+		s.invalidGrants = make(map[control.DashboardGrant]store.AccessRequest)
+	}
+	s.invalidGrants[g] = p
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	if s.Store.InvalidateAccessGrant(writeCtx, p) == nil {
+		delete(s.invalidGrants, g)
+	}
+}
+
+func (s *Service) invalidateGrant(ctx context.Context, p store.AccessRequest) {
+	s.grantMu.Lock()
+	defer s.grantMu.Unlock()
+	s.persistInvalidGrant(ctx, p)
+}
+
 func (s *Service) AuthorizeMemberLink(ctx context.Context, caller control.Caller, way control.Way) (control.DashboardGrant, error) {
 	if caller.DashboardGrant == nil {
 		return control.DashboardGrant{}, control.ErrForbidden
 	}
 	g := *caller.DashboardGrant
-	_, cfg, e := s.accessSource()
-	if e != nil || caller.From != g.Identity || string(caller.Principal) != g.Requester || !accessAuthorized(cfg, control.Caller{Principal: caller.Principal, From: caller.From, Scopes: caller.Scopes, May: control.OpDashboardRequest}, g.Scope) {
+	if caller.From != g.Identity || string(caller.Principal) != g.Requester {
 		return control.DashboardGrant{}, control.ErrForbidden
 	}
 	if e := s.VerifyGrant(ctx, g, way); e != nil {
 		return control.DashboardGrant{}, e
+	}
+	_, cfg, e := s.accessSource()
+	if e != nil {
+		return control.DashboardGrant{}, control.ErrForbidden
+	}
+	if !accessAuthorized(cfg, grantCaller(g), g.Scope) {
+		if p, e := s.Store.AccessRequest(ctx, g.Reference); e == nil && grantOf(p) == g {
+			s.invalidateGrant(ctx, p)
+		}
+		return control.DashboardGrant{}, control.ErrForbidden
+	}
+	if !accessAuthorized(cfg, control.Caller{Principal: caller.Principal, From: caller.From, Scopes: caller.Scopes, May: control.OpDashboardRequest}, g.Scope) {
+		return control.DashboardGrant{}, control.ErrForbidden
 	}
 	return g, nil
 }

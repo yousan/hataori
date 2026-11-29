@@ -611,8 +611,13 @@ Since 4.4, `request-review`, `approve`, `deny` and `revoke` require the separate
 instance/requester/identity/scope/route/version. Deny and revoke are terminal for
 that version; repeated exact decisions are idempotent. Approval adds no scope,
 identity link or owner operation. Listener configuration is separate from this
-scope's authorization fingerprint. Observed removal of the scope, identity or
-owner permanently invalidates an approval; restoring a file cannot revive it.
+scope's authorization fingerprint. Every use fails closed when the current
+scope, identity or owner is no longer authorized. Observed removal is committed
+as terminal revocation with a bounded write independent of read cancellation.
+If storage refuses that write, the running service quarantines the grant and
+retries before any reuse, including after configuration restoration. A failed
+write is not a confirmed durable revocation; only committed state survives
+restart.
 
 An approved requester resumes with their distinct identity. `SignInLink` checks
 the current grant and selected serving browser listener, and the exchange checks

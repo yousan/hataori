@@ -29,6 +29,10 @@ type Service struct {
 	Notify     func(context.Context, AccessNotice) string
 	GrantReady func(control.Way) bool
 	mu         sync.Mutex
+	grantMu    sync.Mutex
+	// Failed invalidations remain denied until their durable write succeeds.
+	// These are non-bearer descriptors, never links or session credentials.
+	invalidGrants map[control.DashboardGrant]store.AccessRequest
 }
 
 func authorize(data []byte, caller control.Caller) error {

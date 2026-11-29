@@ -533,8 +533,12 @@ listener-bound link. Approval adds no membership, ownership or host/native/contr
 capability; the browser sees only the approved scope even if the named person
 belongs to others. Status sends no link. The service revalidates exact identity,
 grant and scope at mint, exchange and each authenticated request. Existing
-streams check again before forwarding data. Revocation or observed removal of
-scope/identity/owner invalidates pending links and current sessions across restart.
+streams check again before forwarding data. Committed revocation or observed
+removal of scope/identity/owner invalidates pending links and current sessions
+across restart. A canceled read cannot cancel the bounded invalidation write.
+If storage fails, the running service denies that grant and retries its write
+before any reuse, even if configuration is restored. Failed persistence is not
+reported as a confirmed durable revocation.
 Member sessions cannot register a passkey or use owner terminal input. Missing or
 unserved listeners keep the approved request resumable, without a new application.
 Changing listener settings or unrelated scopes does not change access approval.

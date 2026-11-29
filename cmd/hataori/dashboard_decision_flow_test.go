@@ -13,6 +13,7 @@ import (
 	"github.com/yousan/hataori/internal/core"
 	"github.com/yousan/hataori/internal/dashboard"
 	"github.com/yousan/hataori/internal/dashboardsetup"
+	"github.com/yousan/hataori/internal/surface"
 )
 
 const memberFlowLink = "http://127.0.0.1:7466/signin#t=fixture-personal-member"
@@ -138,6 +139,34 @@ func TestMemberDecisionAuthorizedCLIAndBrowserBindingShareTheService(t *testing.
 	}
 	if _, ok := d.MemberFor(context.Background(), *p.Grant, control.WayLocal); ok {
 		t.Fatal("cached browser grant survived settings revocation")
+	}
+}
+
+func TestMemberDecisionFailedApprovalDMKeepsDurableGrantAndTruthfulRecovery(t *testing.T) {
+	r := newSetupDaemon(t)
+	r.command("request", "guest-fixture", "request", control.DashboardSetupStatus{})
+	p := memberStatus(t, r, "")
+	r.driver.refuse = true
+	r.command("failed-approval-result", "owner-fixture", "approve", p)
+	r.waitAnswer(t, "failed-approval-result", "could not be delivered privately")
+	if !memberStatus(t, r, "").Granted {
+		t.Fatal("failed result DM lost the already committed approval")
+	}
+	for _, call := range r.driver.Calls(surface.Conversation{Channel: "scope-fixture"}) {
+		if call.Message.ReplyTo == nil || call.Message.ReplyTo.ID != "failed-approval-result" {
+			continue
+		}
+		text := call.Message.Text
+		if !strings.Contains(text, "request-review") || strings.Contains(text, "No access was granted") || strings.Contains(text, "request-status") || strings.Contains(text, p.Reference) || strings.Contains(text, p.Version) || strings.Contains(text, "grace") {
+			t.Fatal("failed owner DM reported a false decision or exposed private recovery metadata")
+		}
+	}
+	r.restart(t)
+	if !memberStatus(t, r, "").Granted {
+		t.Fatal("restart lost an approval whose result DM failed")
+	}
+	if strings.Contains(r.logs.String(), p.Reference) || strings.Contains(r.logs.String(), p.Version) {
+		t.Fatal("failed DM leaked private decision metadata into logs")
 	}
 }
 

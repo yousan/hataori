@@ -126,6 +126,69 @@ func TestMemberGrantRemovalCannotReviveAfterConfigurationIsRestored(t *testing.T
 		})
 	}
 }
+
+func TestMemberGrantInvalidationSurvivesCanceledUseAndRetriesFailedWrites(t *testing.T) {
+	for _, path := range []string{"verify", "resume", "mint", "approve"} {
+		for _, failure := range []string{"canceled", "store"} {
+			if failure == "canceled" && path != "verify" {
+				continue // cancellation after the grant was read, at the source observation
+			}
+			t.Run(path+"/"+failure, func(t *testing.T) {
+				s, data, _ := setupFixture(t)
+				before := bytes.Clone(*data)
+				p := decisionAccess(t, s, "request", "first", control.DashboardSetupStatus{})
+				decide(t, s, "approve", p)
+				p = decisionAccess(t, s, "request-status", "", p)
+				g := *p.Grant
+				*data = bytes.Replace(*data, []byte(`"people":["grace"]`), []byte(`"people":[]`), 1)
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				read := s.Read
+				if failure == "canceled" {
+					s.Read = func() ([]byte, error) { cancel(); return read() }
+				} else if _, e := s.Store.DB.Exec(`CREATE TRIGGER refuse_revocation BEFORE UPDATE OF decision ON dashboard_access_requests WHEN NEW.decision='revoked' BEGIN SELECT RAISE(ABORT, 'fixture refusal'); END`); e != nil {
+					t.Fatal(e)
+				}
+				var e error
+				switch path {
+				case "verify":
+					e = s.VerifyGrant(ctx, g, control.WayLocal)
+				case "resume":
+					_, e = s.Handle(ctx, member, control.DashboardSetupRequest{Action: "request-resume", Reference: p.Reference})
+				case "mint":
+					caller := member
+					caller.DashboardGrant = &g
+					_, e = s.AuthorizeMemberLink(ctx, caller, control.WayLocal)
+				case "approve":
+					_, e = s.Handle(ctx, decisionOwner, control.DashboardSetupRequest{Action: "approve", Reference: p.Reference, Version: p.Version})
+				}
+				if e == nil {
+					t.Fatal("removed authorization accepted")
+				}
+				s.Read, *data = read, before
+				if e := s.VerifyGrant(context.Background(), g, control.WayLocal); !errors.Is(e, control.ErrForbidden) {
+					t.Fatal("restoration revived approval after failed invalidation")
+				}
+				if failure == "store" {
+					if _, e := s.Store.DB.Exec(`DROP TRIGGER refuse_revocation`); e != nil {
+						t.Fatal(e)
+					}
+					if e := s.VerifyGrant(context.Background(), g, control.WayLocal); !errors.Is(e, control.ErrForbidden) {
+						t.Fatal("persistence recovery revived quarantined approval")
+					}
+				}
+				row, e := s.Store.AccessRequest(context.Background(), p.Reference)
+				if e != nil || row.Decision != "revoked" {
+					t.Fatal("observed invalidation was not committed after recovery")
+				}
+				fresh := &Service{Store: s.Store, Read: read}
+				if e := fresh.VerifyGrant(context.Background(), g, control.WayLocal); !errors.Is(e, control.ErrForbidden) {
+					t.Fatal("restart revived committed invalidation")
+				}
+			})
+		}
+	}
+}
 func TestMemberGrantDescriptorAndMintCallerAreNotBearerPermissions(t *testing.T) {
 	s, _, _ := setupFixture(t)
 	p := decisionAccess(t, s, "request", "first", control.DashboardSetupStatus{})
