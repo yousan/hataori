@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -106,7 +107,7 @@ func decodeInteraction(t *testing.T, in map[string]any) wireInteraction {
 }
 
 func TestFinishCommandGoneExpiredAndRetry(t *testing.T) {
-	for _, state := range []string{"gone", "expired", "restart", "retry"} {
+	for _, state := range []string{"gone", "expired", "restart", "retry", "transient"} {
 		t.Run(state, func(t *testing.T) {
 			r := newFakeREST(t)
 			d := testDriver(t, botID(t), r, nil)
@@ -125,6 +126,9 @@ func TestFinishCommandGoneExpiredAndRetry(t *testing.T) {
 				d.answers[commandID].at = time.Now().Add(-answerWithin - time.Second)
 			case "restart":
 				d = testDriver(t, botID(t), r, nil)
+			case "transient":
+				r.serveJSON(t, key, 503, map[string]any{"code": 0, "message": "fixture transient failure"})
+				r.serve(t, key, "bot/rest-delete.json")
 			case "retry":
 				// Mutated failure body deliberately repeats a secret-bearing route.
 				r.serveJSON(t, key, 403, map[string]any{"code": 50013, "message": key})
@@ -142,7 +146,7 @@ func TestFinishCommandGoneExpiredAndRetry(t *testing.T) {
 			if state == "expired" || state == "restart" {
 				want = 0
 			}
-			if state == "retry" {
+			if state == "retry" || state == "transient" {
 				want = 2
 			}
 			if r.called(key) != want {
@@ -179,5 +183,90 @@ func TestDuplicateCommandKeepsOriginalResponseLifetime(t *testing.T) {
 	}
 	if strings.Contains(logged.String(), in["token"].(string)) || strings.Contains(logged.String(), "/interactions/") {
 		t.Fatal("acknowledgement failure logged an interaction credential")
+	}
+}
+
+type commandLogBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (b *commandLogBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.b.Write(p)
+}
+
+func (b *commandLogBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.b.String()
+}
+
+func TestCommandLibraryLogsDoNotContainCredentials(t *testing.T) {
+	for _, state := range []string{"limited", "malformed"} {
+		t.Run(state, func(t *testing.T) {
+			var logged commandLogBuffer
+			lg := slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			previous := slog.Default()
+			slog.SetDefault(lg)
+			t.Cleanup(func() { slog.SetDefault(previous) })
+			r := newFakeREST(t)
+			d := newDriver(botID(t), "fixture-bot-token", r.URL, "ws://127.0.0.1:1", lg)
+			d.identity.passed.Store(true)
+			in, c := command(t, d, r, "commands/gw-02-INTERACTION_CREATE.json", "commands/rest-command-ack-thread.json")
+			key := "DELETE " + answerKey(in)
+			if state == "limited" {
+				// Replay the actual route-limit headers and response, on the
+				// composed interaction DELETE route; the library retries it.
+				r.serve(t, key, "second/rest-rate-limited.json")
+				r.serve(t, key, "bot/rest-delete.json")
+			} else {
+				// Mutated captured error shape exercises dependency decode logs.
+				r.serveJSON(t, key, 403, map[string]any{"code": "invalid-integer", "message": key})
+			}
+			err := d.FinishCommand(context.Background(), *c.Reply)
+			if state == "limited" && (err != nil || r.called(key) != 2) {
+				t.Fatal("rate-limited cleanup did not retry to success")
+			}
+			if state == "malformed" && err == nil {
+				t.Fatal("malformed failure was accepted")
+			}
+			lg.Warn("fixture completion outcome", "err", err)
+			logs := logged.String()
+			if strings.Contains(logs, in["token"].(string)) || strings.Contains(logs, "/webhooks/") || strings.Contains(logs, "/interactions/") {
+				t.Fatal("dependency diagnostics exposed an interaction credential")
+			}
+		})
+	}
+}
+
+func TestCommandGatewayLogsDoNotContainCredentials(t *testing.T) {
+	var logged commandLogBuffer
+	lg := slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	r := newFakeREST(t)
+	r.serve(t, "GET /users/@me", "bot/rest-users-me.json")
+	g := newFakeGateway(t, payload(t, "bot/gw-01-READY.json"))
+	d := newDriver(botID(t), "fixture-bot-token", r.URL, g.URL(), lg)
+	in := payload(t, "commands/gw-02-INTERACTION_CREATE.json")
+	r.serve(t, ackKey(in), "commands/rest-command-ack-thread.json")
+	s := newSink()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- d.Run(ctx, s) }()
+	t.Cleanup(func() { cancel(); <-done })
+	select {
+	case <-g.connected:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no fixture gateway session")
+	}
+	g.event("INTERACTION_CREATE", in)
+	select {
+	case <-s.got:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no fixture command")
+	}
+	if strings.Contains(logged.String(), in["token"].(string)) || strings.Contains(logged.String(), "fixture-bot-token") {
+		t.Fatal("gateway diagnostics exposed a credential")
 	}
 }

@@ -48,14 +48,34 @@ func (d *Driver) FinishCommand(ctx context.Context, ref surface.MessageRef) erro
 		a.token = ""
 		return nil
 	}
-	err = interactionError(op, d.client.Do(rest.DeleteInteractionResponse.Compile(nil, a.app, a.token), nil, nil, rest.WithCtx(ctx)))
-	var e *Error
-	if err != nil && !(errors.As(err, &e) && (e.Code == codeUnknownMessage || e.Code == codeInvalidWebhookToken)) {
-		return err
+	// Retry only DELETE, while the original handle is still valid. A single
+	// transient failure must not need another gateway delivery to settle.
+	deadline := time.Now().Add(10 * time.Second)
+	if expiry := a.at.Add(answerWithin); expiry.Before(deadline) {
+		deadline = expiry
 	}
-	a.finished = true
-	a.token = ""
-	return nil
+	ctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	for attempt := 0; attempt < 3; attempt++ {
+		err = interactionError(op, d.client.Do(rest.DeleteInteractionResponse.Compile(nil, a.app, a.token), nil, nil, rest.WithCtx(ctx)))
+		var e *Error
+		if err == nil || (errors.As(err, &e) && (e.Code == codeUnknownMessage || e.Code == codeInvalidWebhookToken)) {
+			a.finished = true
+			a.token = ""
+			return nil
+		}
+		if !errors.As(err, &e) || !e.Temporary() || attempt == 2 || ctx.Err() != nil {
+			return err
+		}
+		timer := time.NewTimer(time.Duration(attempt+1) * 100 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return interactionError(op, ctx.Err())
+		case <-timer.C:
+		}
+	}
+	return err
 }
 
 // Interaction failures can carry a token in the route, transport error or
