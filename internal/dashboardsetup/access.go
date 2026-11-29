@@ -24,7 +24,7 @@ type AccessNotice struct {
 // scope and owner at the private sender boundary, including after opening a DM.
 func (s *Service) AuthorizeAccessNotice(ctx context.Context, n AccessNotice) error {
 	p, e := s.Store.AccessRequest(ctx, n.Reference)
-	if e != nil || p.State != "pending" || p.Version != n.Version || p.Requester != n.Requester || p.Identity != n.Identity || p.Scope != n.Scope || p.Route != n.Route || p.Owner != n.Owner {
+	if e != nil || p.State != "pending" || p.Decision != "pending" || p.Version != n.Version || p.Requester != n.Requester || p.Identity != n.Identity || p.Scope != n.Scope || p.Route != n.Route || p.Owner != n.Owner {
 		return control.ErrForbidden
 	}
 	data, cfg, e := s.accessSource()
@@ -105,7 +105,9 @@ func (s *Service) handleAccess(ctx context.Context, caller control.Caller, r con
 		if route != "local" && route != "web" {
 			return control.DashboardSetupStatus{}, errors.New("dashboard access: route must be local or web")
 		}
-		p, e = s.Store.PutAccessRequest(ctx, store.AccessRequest{Requester: string(caller.Principal), Identity: caller.From, Scope: r.Scope, Route: route, Owner: cfg.People.Owner(), SourceVersion: accessFingerprint(data), Key: accessFingerprint([]byte("dashboard-access-request\x00" + r.Key))})
+		candidate := store.AccessRequest{Requester: string(caller.Principal), Identity: caller.From, Scope: r.Scope, Route: route, Owner: cfg.People.Owner(), SourceVersion: accessFingerprint(data), Key: accessFingerprint([]byte("dashboard-access-request\x00" + r.Key))}
+		candidate.AuthorityVersion = grantAuthorityVersion(cfg, grantOf(candidate))
+		p, e = s.Store.PutAccessRequest(ctx, candidate)
 		if errors.Is(e, store.ErrAccessQueueFull) {
 			return control.DashboardSetupStatus{State: "not_recorded", Scope: r.Scope, Route: route, Notification: "queue_full", Message: "Pending request capacity is full. This request was not recorded; retry later. Access has not been granted."}, nil
 		}
@@ -120,13 +122,40 @@ func (s *Service) handleAccess(ctx context.Context, caller control.Caller, r con
 	if e != nil {
 		return control.DashboardSetupStatus{}, errors.New("dashboard access: pending state unavailable")
 	}
-	if p.Requester != string(caller.Principal) || p.Identity != caller.From || !accessAuthorized(cfg, caller, p.Scope) || (r.Scope != "" && r.Scope != p.Scope) {
+	if p.Requester != string(caller.Principal) || p.Identity != caller.From || (r.Scope != "" && r.Scope != p.Scope) {
 		return control.DashboardSetupStatus{}, control.ErrForbidden
 	}
-	out := control.DashboardSetupStatus{Reference: p.Reference, Version: p.Version, State: p.State, Scope: p.Scope, Route: p.Route, Message: "Request recorded only. Dashboard sign-in remains owner-only; decision controls are not available in this release. Use request-status or request-resume with this bot. Edited commands keep their first intent; send a new request to change it."}
+	if !accessAuthorized(cfg, caller, p.Scope) {
+		if p.Decision == "approved" {
+			s.Store.InvalidateAccessGrant(ctx, p)
+		}
+		return control.DashboardSetupStatus{}, control.ErrForbidden
+	}
+	out := control.DashboardSetupStatus{Reference: p.Reference, Version: p.Version, State: p.State, Scope: p.Scope, Route: p.Route, Message: "Request recorded only. Dashboard sign-in requires the current owner's explicit decision; notification alone grants nothing. Use request-status or request-resume with this bot. Edited commands keep their first intent; send a new request to change it."}
 	if p.State != "pending" {
 		out.Notification = "superseded"
 		out.Message = "This request version was superseded by a changed intent. No permission was granted."
+		return out, nil
+	}
+	if p.Decision != "pending" {
+		out = decisionStatus(p)
+		out.Granted = false
+		out.Message = "This request is " + p.Decision + ". It cannot send another owner notice or reuse a denied/revoked approval."
+		if p.Decision == "approved" {
+			g := grantOf(p)
+			way := control.Way(p.Route)
+			if s.VerifyGrant(ctx, g, way) != nil {
+				out.State = "authorization_changed"
+				out.Message = "Current authorization changed. This approval is no longer usable; no link was issued."
+			} else {
+				out.Granted, out.Grant = true, &g
+				out.Ready = s.GrantReady != nil && s.GrantReady(way)
+				out.Message = "Approved for this distinct identity and scope only. Resume explicitly for a newly revalidated personal link."
+				if !out.Ready {
+					out.Message += " The selected listener is not observed serving. Ask the operator to check it, then resume this same request."
+				}
+			}
+		}
 		return out, nil
 	}
 	now := s.accessNow()

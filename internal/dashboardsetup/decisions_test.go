@@ -1,0 +1,174 @@
+package dashboardsetup
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/store"
+)
+
+var decisionOwner = control.Caller{Principal: "ada", From: "chat:owner-fixture", May: control.OpDashboardDecision}
+
+func decisionAccess(t *testing.T, s *Service, action, key string, p control.DashboardSetupStatus) control.DashboardSetupStatus {
+	t.Helper()
+	out, e := s.Handle(context.Background(), member, control.DashboardSetupRequest{Action: action, Key: key, Reference: p.Reference, Scope: "scope-fixture", Route: p.Route})
+	if e != nil {
+		t.Fatal(e)
+	}
+	return out
+}
+func decide(t *testing.T, s *Service, action string, p control.DashboardSetupStatus) control.DashboardSetupStatus {
+	t.Helper()
+	out, e := s.Handle(context.Background(), decisionOwner, control.DashboardSetupRequest{Action: action, Reference: p.Reference, Version: p.Version, Scope: p.Scope})
+	if e != nil {
+		t.Fatal(e)
+	}
+	return out
+}
+func TestMemberDecisionPersistsExactApprovalAndTerminalRevocation(t *testing.T) {
+	s, data, root := setupFixture(t)
+	before := bytes.Clone(*data)
+	p := decisionAccess(t, s, "request", "first", control.DashboardSetupStatus{})
+	a := decide(t, s, "approve", p)
+	if !a.Granted || a.Ready || a.Applied {
+		t.Fatal("approval became readiness or setup")
+	}
+	decide(t, s, "approve", p)
+	if e := s.Store.Close(); e != nil {
+		t.Fatal(e)
+	}
+	st, e := store.Open(context.Background(), root)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer st.Close()
+	s.Store = st
+	p = decisionAccess(t, s, "request-status", "", p)
+	if !p.Granted || p.Grant == nil || p.Ready {
+		t.Fatal("restart lost exact grant or invented readiness")
+	}
+	g := *p.Grant
+	if e := s.VerifyGrant(context.Background(), g, control.WayLocal); e != nil {
+		t.Fatal(e)
+	}
+	if e := s.VerifyGrant(context.Background(), g, control.WayWeb); !errors.Is(e, control.ErrForbidden) {
+		t.Fatal("grant crossed listener route")
+	}
+	s.GrantReady = func(way control.Way) bool { return way == control.WayLocal }
+	if got := decisionAccess(t, s, "request-resume", "", p); !got.Ready || !got.Granted {
+		t.Fatal("approved requester could not resume existing intent")
+	}
+	decide(t, s, "revoke", p)
+	decide(t, s, "revoke", p)
+	if e := s.VerifyGrant(context.Background(), g, control.WayLocal); !errors.Is(e, control.ErrForbidden) {
+		t.Fatal("revoked approval still validates")
+	}
+	if _, e := s.Handle(context.Background(), decisionOwner, control.DashboardSetupRequest{Action: "approve", Reference: p.Reference, Version: p.Version}); e == nil {
+		t.Fatal("replayed approval reactivated revoked grant")
+	}
+	if got := decisionAccess(t, s, "request-resume", "", p); got.Granted || got.Ready || got.State != "revoked" {
+		t.Fatal("revoked status retained capability")
+	}
+	if !bytes.Equal(before, *data) {
+		t.Fatal("decision changed membership or owner config")
+	}
+}
+func TestMemberDecisionRequiresCurrentOwnerClassIdentityScopeAndVersion(t *testing.T) {
+	s, data, _ := setupFixture(t)
+	p := decisionAccess(t, s, "request", "first", control.DashboardSetupStatus{})
+	for _, action := range []string{"request-review", "approve", "deny", "revoke"} {
+		for _, actor := range []control.Caller{member, {Principal: "ada", From: member.From, May: control.OpDashboardDecision}, {Principal: "ada", From: "chat:spoof-fixture", May: control.OpDashboardDecision}, {Principal: "ada", From: decisionOwner.From, May: control.OpSetup}} {
+			if _, e := s.Handle(context.Background(), actor, control.DashboardSetupRequest{Action: action, Reference: p.Reference, Version: p.Version}); !errors.Is(e, control.ErrForbidden) {
+				t.Fatal("decision bypassed owner/identity/class")
+			}
+		}
+		if _, e := s.Handle(context.Background(), decisionOwner, control.DashboardSetupRequest{Action: action, Reference: p.Reference, Version: p.Version, Scope: "other-scope"}); !errors.Is(e, control.ErrForbidden) {
+			t.Fatal("cross-scope decision accepted")
+		}
+	}
+	for _, r := range []control.DashboardSetupRequest{{Action: "approve", Reference: p.Reference, Version: "old-version"}, {Action: "approve", Reference: "other-instance-ref", Version: p.Version}} {
+		if _, e := s.Handle(context.Background(), decisionOwner, r); e == nil {
+			t.Fatal("stale/cross-instance action accepted")
+		}
+	}
+	*data = bytes.Replace(*data, []byte(`"owner":"ada"`), []byte(`"owner":"grace"`), 1)
+	if _, e := s.Handle(context.Background(), decisionOwner, control.DashboardSetupRequest{Action: "approve", Reference: p.Reference, Version: p.Version}); !errors.Is(e, control.ErrForbidden) {
+		t.Fatal("former owner still approves")
+	}
+}
+func TestMemberGrantRemovalCannotReviveAfterConfigurationIsRestored(t *testing.T) {
+	for _, edit := range []string{"scope", "identity", "owner"} {
+		t.Run(edit, func(t *testing.T) {
+			s, data, _ := setupFixture(t)
+			before := bytes.Clone(*data)
+			p := decisionAccess(t, s, "request", "first", control.DashboardSetupStatus{})
+			decide(t, s, "approve", p)
+			p = decisionAccess(t, s, "request-status", "", p)
+			g := *p.Grant
+			switch edit {
+			case "scope":
+				*data = bytes.Replace(*data, []byte(`"people":["grace"]`), []byte(`"people":[]`), 1)
+			case "identity":
+				*data = bytes.Replace(*data, []byte("chat:guest-fixture"), []byte("chat:other-fixture"), 1)
+			case "owner":
+				*data = bytes.Replace(*data, []byte(`"owner":"ada"`), []byte(`"owner":"grace"`), 1)
+			}
+			if e := s.VerifyGrant(context.Background(), g, control.WayLocal); !errors.Is(e, control.ErrForbidden) {
+				t.Fatal("removed authorization still valid")
+			}
+			*data = before
+			if e := s.VerifyGrant(context.Background(), g, control.WayLocal); !errors.Is(e, control.ErrForbidden) {
+				t.Fatal("restoring config revived revoked session")
+			}
+		})
+	}
+}
+func TestMemberGrantDescriptorAndMintCallerAreNotBearerPermissions(t *testing.T) {
+	s, _, _ := setupFixture(t)
+	p := decisionAccess(t, s, "request", "first", control.DashboardSetupStatus{})
+	decide(t, s, "approve", p)
+	p = decisionAccess(t, s, "request-status", "", p)
+	g := *p.Grant
+	for _, mutate := range []func(*control.DashboardGrant){func(g *control.DashboardGrant) { g.Instance = "other" }, func(g *control.DashboardGrant) { g.Identity = "chat:other" }, func(g *control.DashboardGrant) { g.Scope = "other" }, func(g *control.DashboardGrant) { g.Version = "old" }, func(g *control.DashboardGrant) { g.Requester = "ada" }} {
+		bad := g
+		mutate(&bad)
+		if e := s.VerifyGrant(context.Background(), bad, control.WayLocal); !errors.Is(e, control.ErrForbidden) {
+			t.Fatal("forged grant descriptor accepted")
+		}
+	}
+	caller := member
+	caller.DashboardGrant = &g
+	if _, e := s.AuthorizeMemberLink(context.Background(), caller, control.WayLocal); e != nil {
+		t.Fatal(e)
+	}
+	caller.From = "chat:other-fixture"
+	if _, e := s.AuthorizeMemberLink(context.Background(), caller, control.WayLocal); !errors.Is(e, control.ErrForbidden) {
+		t.Fatal("grant reference let wrong caller mint")
+	}
+	decide(t, s, "deny", decisionAccess(t, s, "request", "new-denied", control.DashboardSetupStatus{Route: "web"}))
+	if _, e := s.AuthorizeMemberLink(context.Background(), member, control.WayLocal); !errors.Is(e, control.ErrForbidden) {
+		t.Fatal("missing grant let caller mint")
+	}
+}
+
+func TestMemberDecisionSurvivesListenerAndUnrelatedConfigurationChanges(t *testing.T) {
+	s, data, _ := setupFixture(t)
+	p := decisionAccess(t, s, "request", "first", control.DashboardSetupStatus{})
+	// Listener configuration after the application is a separate owner step.
+	*data = bytes.Replace(*data, []byte(`"trigger":"!go"`), []byte(`"dashboard":{"listen":"127.0.0.1:7466"},"trigger":"!go"`), 1)
+	decide(t, s, "approve", p)
+	p = decisionAccess(t, s, "request-status", "", p)
+	if !p.Granted || p.Grant == nil {
+		t.Fatal("listener setup required a fresh application")
+	}
+	*data = append(*data, '\n')
+	if got := decisionAccess(t, s, "request", "duplicate-after-listener-edit", control.DashboardSetupStatus{}); !got.Granted || got.Reference != p.Reference {
+		t.Fatal("same approved intent was silently replaced after unrelated config edit")
+	}
+	if e := s.VerifyGrant(context.Background(), *p.Grant, control.WayLocal); e != nil {
+		t.Fatal("unrelated edit revoked a scoped decision")
+	}
+}

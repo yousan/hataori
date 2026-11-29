@@ -1,7 +1,7 @@
 package control
 
-// DashboardAccessAction identifies notification-only actions on the shared
-// pending/status operation. They never inherit owner setup or sign-in rights.
+// DashboardAccessAction identifies a requester's shared pending/status actions.
+// Owner decisions and personal sign-in retain separate permission checks.
 func DashboardAccessAction(action string) bool {
 	switch action {
 	case "request", "request-status", "request-resume":

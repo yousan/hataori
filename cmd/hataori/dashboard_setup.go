@@ -67,7 +67,7 @@ func dashboardSetupCLI(ctx context.Context, args []string, out, errs io.Writer, 
 	}
 	a := f.Args()
 	if *root == "" || len(a) < 1 || len(a) > 3 {
-		fmt.Fprintln(errs, "usage: hataori dashboard-setup --root DIR [--listen ADDRESS] help|plan|status|resume|apply|cancel [REFERENCE] [VERSION]")
+		fmt.Fprintln(errs, "usage: hataori dashboard-setup --root DIR [--listen ADDRESS] help|plan|status|resume|apply|cancel|request-review|approve|deny|revoke [REFERENCE] [VERSION]")
 		return exitUsage
 	}
 	r := control.DashboardSetupRequest{Action: a[0], Listen: *listen}

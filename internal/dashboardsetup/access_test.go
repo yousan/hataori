@@ -158,7 +158,7 @@ func TestMemberRequestQueueStatusAndPureStatusDoNotNotify(t *testing.T) {
 		t.Fatal("status sent a notification")
 	}
 	// Fixture-only capacity fill: one authorized active intent is retained.
-	_, e := s.Store.DB.Exec(`WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<255) INSERT INTO dashboard_access_requests SELECT 'fixture-'||x,(SELECT id FROM dashboard_setup_instance),'other','other:'||x,'other','local','ada','source','version','pending' FROM n`)
+	_, e := s.Store.DB.Exec(`WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<255) INSERT INTO dashboard_access_requests (reference,instance,requester,identity,scope,route,owner,source_version,version,state) SELECT 'fixture-'||x,(SELECT id FROM dashboard_setup_instance),'other','other:'||x,'other','local','ada','source','version','pending' FROM n`)
 	if e != nil {
 		t.Fatal(e)
 	}

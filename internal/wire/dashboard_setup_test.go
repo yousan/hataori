@@ -30,3 +30,13 @@ func TestDashboardMemberRequestNeverSendsTo42(t *testing.T) {
 		}
 	}
 }
+
+func TestDashboardDecisionsNeverSendTo43(t *testing.T) {
+	var written bytes.Buffer
+	c := &Client{daemon: "4.3", peer: newPeer(&written, nil)}
+	for _, action := range []string{"request-review", "approve", "deny", "revoke"} {
+		if _, e := c.DashboardSetup(context.Background(), control.DashboardSetupRequest{Action: action}); e == nil || !strings.Contains(e.Error(), "4.4") || written.Len() != 0 {
+			t.Fatal("decision sent to a notification-only daemon")
+		}
+	}
+}

@@ -22,12 +22,13 @@ const DefaultListen = "127.0.0.1:7466"
 // Service never opens a listener or restarts an instance. Read must reread this
 // instance's private source config; Ready observes the actual selected server.
 type Service struct {
-	Store  *store.Store
-	Read   func() ([]byte, error)
-	Ready  func(listen string) bool
-	Now    func() time.Time
-	Notify func(context.Context, AccessNotice) string
-	mu     sync.Mutex
+	Store      *store.Store
+	Read       func() ([]byte, error)
+	Ready      func(listen string) bool
+	Now        func() time.Time
+	Notify     func(context.Context, AccessNotice) string
+	GrantReady func(control.Way) bool
+	mu         sync.Mutex
 }
 
 func authorize(data []byte, caller control.Caller) error {
@@ -81,6 +82,9 @@ func Effective(ctx context.Context, st *store.Store, data []byte) ([]byte, error
 }
 
 func (s *Service) Handle(ctx context.Context, caller control.Caller, r control.DashboardSetupRequest) (control.DashboardSetupStatus, error) {
+	if control.DashboardDecisionAction(r.Action) {
+		return s.handleDecision(ctx, caller, r)
+	}
 	if control.DashboardAccessAction(r.Action) {
 		return s.handleAccess(ctx, caller, r)
 	}

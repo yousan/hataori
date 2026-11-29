@@ -2943,7 +2943,7 @@ func (a *api) SignInLink(ctx context.Context, way control.Way) (string, error) {
 	}
 	person := string(a.caller.Principal)
 	if !a.c.MaySignIn(person) {
-		return "", a.refused("SignInLink", "", "the person may not sign in to the dashboard")
+		return a.memberSignInLink(ctx, way)
 	}
 	if a.c.Setup != nil {
 		if err := a.c.Setup.Authorize(ctx, a.caller); err != nil {

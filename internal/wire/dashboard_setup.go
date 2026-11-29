@@ -12,6 +12,9 @@ func (c *Client) DashboardSetup(ctx context.Context, r control.DashboardSetupReq
 	if control.DashboardAccessAction(r.Action) {
 		since = "4.3"
 	}
+	if control.DashboardDecisionAction(r.Action) {
+		since = "4.4"
+	}
 	err := c.callSince(ctx, since, "dashboard setup or pending access request", "DashboardSetup", r, &out)
 	return out, err
 }

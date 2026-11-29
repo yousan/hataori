@@ -21,12 +21,14 @@ var dashboardAccessMigration = Migration{Name: "pending member dashboard request
 type AccessRequest struct {
 	Reference, Instance, Requester, Identity, Scope, Route, Owner, SourceVersion, Version, State string
 	Key                                                                                          string
+	Decision, DecisionBy, AuthorityVersion                                                       string
 }
 
-const accessColumns = `reference,instance,requester,identity,scope,route,owner,source_version,version,state`
+const accessBaseColumns = `reference,instance,requester,identity,scope,route,owner,source_version,version,state`
+const accessColumns = accessBaseColumns + `,decision,decision_by,authority_version`
 
 func scanAccess(row interface{ Scan(...any) error }) (p AccessRequest, err error) {
-	err = row.Scan(&p.Reference, &p.Instance, &p.Requester, &p.Identity, &p.Scope, &p.Route, &p.Owner, &p.SourceVersion, &p.Version, &p.State)
+	err = row.Scan(&p.Reference, &p.Instance, &p.Requester, &p.Identity, &p.Scope, &p.Route, &p.Owner, &p.SourceVersion, &p.Version, &p.State, &p.Decision, &p.DecisionBy, &p.AuthorityVersion)
 	return
 }
 
@@ -40,24 +42,24 @@ func (s *Store) PutAccessRequest(ctx context.Context, p AccessRequest) (out Acce
 		if !errors.Is(e, sql.ErrNoRows) {
 			return e
 		}
-		old, e := scanAccess(tx.QueryRowContext(ctx, `SELECT `+accessColumns+` FROM dashboard_access_requests WHERE instance=(SELECT id FROM dashboard_setup_instance) AND identity=? AND scope=? AND state='pending' ORDER BY rowid DESC LIMIT 1`, p.Identity, p.Scope))
+		old, e := scanAccess(tx.QueryRowContext(ctx, `SELECT `+accessColumns+` FROM dashboard_access_requests WHERE instance=(SELECT id FROM dashboard_setup_instance) AND identity=? AND scope=? AND state='pending' AND decision IN ('pending','approved') ORDER BY rowid DESC LIMIT 1`, p.Identity, p.Scope))
 		if e != nil && !errors.Is(e, sql.ErrNoRows) {
 			return e
 		}
-		if e == nil && old.Requester == p.Requester && old.Route == p.Route && old.Owner == p.Owner && old.SourceVersion == p.SourceVersion {
+		if e == nil && old.Requester == p.Requester && old.Route == p.Route && old.Owner == p.Owner && (old.SourceVersion == p.SourceVersion || (old.Decision == "approved" && old.AuthorityVersion == p.AuthorityVersion)) {
 			out = old
 		} else {
-			if _, e = tx.ExecContext(ctx, `UPDATE dashboard_access_requests SET state='superseded' WHERE instance=(SELECT id FROM dashboard_setup_instance) AND identity=? AND scope=? AND state='pending'`, p.Identity, p.Scope); e != nil {
+			if _, e = tx.ExecContext(ctx, `UPDATE dashboard_access_requests SET state='superseded' WHERE instance=(SELECT id FROM dashboard_setup_instance) AND identity=? AND scope=? AND state='pending' AND decision IN ('pending','approved')`, p.Identity, p.Scope); e != nil {
 				return e
 			}
 			var identity, total int
-			if e = tx.QueryRowContext(ctx, `SELECT count(*),coalesce(sum(identity=?),0) FROM dashboard_access_requests WHERE instance=(SELECT id FROM dashboard_setup_instance) AND state='pending'`, p.Identity).Scan(&total, &identity); e != nil {
+			if e = tx.QueryRowContext(ctx, `SELECT count(*),coalesce(sum(identity=?),0) FROM dashboard_access_requests WHERE instance=(SELECT id FROM dashboard_setup_instance) AND state='pending' AND decision IN ('pending','approved')`, p.Identity).Scan(&total, &identity); e != nil {
 				return e
 			}
 			if identity >= AccessQueuePerIdentity || total >= AccessQueueGlobal {
 				return ErrAccessQueueFull
 			}
-			out, e = scanAccess(tx.QueryRowContext(ctx, `INSERT INTO dashboard_access_requests (`+accessColumns+`) SELECT lower(hex(randomblob(16))),id,?,?,?,?,?,?,lower(hex(randomblob(16))),'pending' FROM dashboard_setup_instance RETURNING `+accessColumns, p.Requester, p.Identity, p.Scope, p.Route, p.Owner, p.SourceVersion))
+			out, e = scanAccess(tx.QueryRowContext(ctx, `INSERT INTO dashboard_access_requests (`+accessBaseColumns+`) SELECT lower(hex(randomblob(16))),id,?,?,?,?,?,?,lower(hex(randomblob(16))),'pending' FROM dashboard_setup_instance RETURNING `+accessColumns, p.Requester, p.Identity, p.Scope, p.Route, p.Owner, p.SourceVersion))
 			if e != nil {
 				return e
 			}
@@ -109,11 +111,11 @@ func (s *Store) AccessNoticeStatus(ctx context.Context, p AccessRequest, now tim
 // than replaying a notice whose delivery cannot be disproved.
 func (s *Store) ReserveAccessNotice(ctx context.Context, p AccessRequest, now time.Time) (d AccessNoticeDisposition, attempt AccessNoticeAttempt, err error) {
 	err = s.Update(ctx, func(tx *Tx) error {
-		var state, version string
-		if e := tx.QueryRowContext(ctx, `SELECT state,version FROM dashboard_access_requests WHERE instance=(SELECT id FROM dashboard_setup_instance) AND reference=?`, p.Reference).Scan(&state, &version); e != nil {
+		var state, version, decision string
+		if e := tx.QueryRowContext(ctx, `SELECT state,version,decision FROM dashboard_access_requests WHERE instance=(SELECT id FROM dashboard_setup_instance) AND reference=?`, p.Reference).Scan(&state, &version, &decision); e != nil {
 			return e
 		}
-		if state != "pending" || version != p.Version {
+		if state != "pending" || decision != "pending" || version != p.Version {
 			return errors.New("dashboard access: intent superseded")
 		}
 		a, e := accessAttempts(ctx, tx, p, now)
