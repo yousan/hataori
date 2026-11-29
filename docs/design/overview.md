@@ -3469,6 +3469,8 @@ type Event struct {
 	// request id and its questions (RequestInfo: ID, Approval, Text,
 	// Choices, and Multi when several choices may be chosen at once, since
 	// #257), the subagent a tool runs in (Parent),
+	// bounded, scrubbed visible tool arguments/results (optional Activity;
+	// protocol 4.1 tool_started/tool_ended activity, erased without text rights),
 	// the files handed over with their caption (File, More, Caption),
 	// the end status and reason, the background tasks still running (with the
 	// ids of the subagents among them, #802),

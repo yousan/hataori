@@ -8,7 +8,7 @@ import (
 
 // toolState tracks tool and subagent lifecycles in start order.
 type toolState struct {
-	tools     map[string]agent.Event
+	tools     map[string]agent.Event // lifecycle metadata only; activity is never cached
 	toolOrder []string
 	subagents map[string]agent.Event
 	subOrder  []string
@@ -43,7 +43,7 @@ func (c *codec) endSubagent(a *agent.Actions, id string) {
 }
 
 // toolItem handles tool and subagent activity items.
-func (c *codec) toolItem(a *agent.Actions, p params, method string) bool {
+func (c *codec) toolItem(a *agent.Actions, p params, method string, line []byte) bool {
 	it := p.Item
 	if it.Type == "subAgentActivity" {
 		if !c.started && p.ThreadID == c.session {
@@ -98,6 +98,7 @@ func (c *codec) toolItem(a *agent.Actions, p params, method string) bool {
 			e := agent.Event{Kind: agent.ToolStarted, ID: it.ID, Tool: name, Parent: parent}
 			c.tools[it.ID] = e
 			c.toolOrder = append(c.toolOrder, it.ID)
+			e.Activity = visibleActivity(line, name)
 			c.emit(a, e)
 		}
 	} else {
@@ -105,6 +106,7 @@ func (c *codec) toolItem(a *agent.Actions, p params, method string) bool {
 		if e, ok := c.tools[it.ID]; ok && e.Kind == agent.ToolStarted {
 			e.Kind = agent.ToolEnded
 			c.tools[it.ID] = e
+			e.Activity = visibleActivity(line, name)
 			c.emit(a, e)
 		}
 		if it.Type == "collabAgentToolCall" && it.Tool == "spawnAgent" {
@@ -123,6 +125,7 @@ func (c *codec) endTools(a *agent.Actions) {
 		if e.Kind == agent.ToolStarted {
 			e.Kind = agent.ToolEnded
 			c.tools[id] = e
+			e.Activity = "[no tool completion reported before turn ended]"
 			c.emit(a, e)
 		}
 	}

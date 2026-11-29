@@ -81,6 +81,7 @@ A complete example for one Discord channel and Claude Code, with the owner, one 
 | `model` | string | empty | The model of a thread of the default agent (`agent`) whose order, scope and adapter section name none. Empty leaves it to the agent's own default. |
 | `effort` | string | empty | The effort of a thread of the default agent (`agent`) whose order, scope and adapter section name none. Empty leaves it to the agent's own default. |
 | `context_bytes` | integer | `8192` | When the agent no longer has a thread's conversation and a new session replaces it, the thread's earlier inputs and final answers are given to the new session, cut to this many bytes. Must be greater than 0. |
+| `progress_logs` | boolean | `true` | Publish detailed tool activity as `progress.txt` on completed, failed and stopped turns. A scope may override this value; see [Detailed activity files](#detailed-activity-files). |
 | `login_relay` | boolean | `true` | When turns fail because the agent is logged out, the owner gets one direct message about it. With `true`, hataori also runs the agent's login command, sends the owner the sign-in link, and passes the code the owner replies with back to it, or, for a login that takes no code back (Codex), shows the code to enter on the page. `false` keeps the alert and switches the relay off. |
 | `machines` | array | implicit `local` | Machine configuration, identity and deterministic admission (below). |
 | `scopes` | array | empty | The channels hataori serves, one object each (below). A channel that is not listed, or not enabled, starts nothing. When a scope is taken out, its threads stay: the owner still reads, stops, closes and removes them, with the `hataori` command and in the dashboard, and nothing starts in them until the scope is back. |
@@ -203,6 +204,7 @@ installation, configured repository grants and an existing agent login.
 | `key` | string | required | The scope's id. For Discord, the channel id. Each key may be listed once. |
 | `client` | string | required | The driver that owns the scope: `"discord"`. It must also be configured under `drivers`. |
 | `name` | string | empty | What the dashboard calls the scope. Without it, the dashboard shows the channel's name as the chat service shows it (for Discord, `#name`, looked up each time the driver connects), else the key. |
+| `progress_logs` | boolean | inherited | Override the top-level `progress_logs` for threads belonging to this source scope, including their authorized links in other channels. |
 | `enabled` | boolean | `false` | Whether orders in this scope start threads. |
 | `agent` | string | the default agent | The agent of new threads started here whose order names none: a name under `adapters`. Refused at start when it names an adapter `adapters` does not configure. |
 | `model` | string | empty | The model of threads started here that run the scope's agent and whose order names none. |
@@ -213,6 +215,51 @@ installation, configured repository grants and an existing agent login.
 | `posters` | array of strings | empty | The old form only: ids, on this scope's client, of who may post here besides the owner. For Discord, user ids, or the id of a webhook for posts made through that webhook. Refused in a config with `people`. |
 | `supervisor` | object | absent | The scope's supervisor (below). Without it the scope has none, and nothing changes. |
 | `archive_when_asleep` | boolean | `false` | Whether the chat thread of each of this scope's threads is archived when the thread goes asleep or is closed, so that a long-running instance's chat client and the dashboard's tree, which mirrors it, show the threads that are awake. It applies on a chat service that can archive threads (Discord); on one that cannot, the threads stay open. Archiving never locks the chat thread and deletes nothing. A new message in it un-archives it, as the chat service does for any message, and resumes the thread as before, also when it was written while hataori was down. A thread woken from the dashboard or by `hataori attach` has its chat thread un-archived first. Only a chat thread that hataori opened for the thread is archived: one that was there before, as when `/attach` was used in it, is left as it is, also when the thread is closed or removed. Of the chat threads linked before hataori recorded who opened them, the thread's first one counts as opened by hataori and no other does; one that it had archived and that does not count stays archived until something is written in it or the thread is reopened. A reopen un-archives all of a thread's chat threads. An archive that fails is logged once, and nothing else changes. Only threads that go asleep or close after the option is on are archived. |
+
+### Detailed activity files
+
+Ordinary Codex and Claude Code coding-worker turns publish available user-visible tool arguments, commands,
+results/errors and lifecycle identifiers in an ordered UTF-8 `progress.txt`.
+Publication defaults to on. Set top-level `"progress_logs": false` to suppress
+it globally; `scopes[].progress_logs` explicitly overrides the global value in
+either direction. Only JSON booleans are accepted; `null`, strings and numbers
+are refused. Configuration is read at daemon start. This controls publication
+of subsequently processed outcomes, not collection of text-protected tool
+events or withdrawal of already queued/sent messages. Confined supervisor, conversation and lookup
+threads publish no automatic activity files or failure notices: their existing
+quiet/needed/digest reporting gates take precedence, even with an explicit
+`progress_logs: true`. Supporting detailed confined reports is deferred.
+Normal replies, questions,
+results, lamps and Stop keep their existing behavior.
+
+Files are attached only at completed, failed or stopped outcomes when tool or
+activity with available details exists. Lifecycle names alone do not produce
+a purported detailed log. A blocked question does not trigger a file. Live file
+refresh is deferred; completed-turn files do not provide live updates. Each
+entry is bounded to 16 KiB and the file content to 256 KiB per turn. Service
+limits split it into at most eight numbered `progress-NN-of-NN.txt` files and
+at most eight messages, with explicit truncation markers. An impossibly small
+file limit or local write failure produces a short notice. Attachment sends
+use the existing outbox keys and delivery/retry/refusal rules, as bounded
+optional decorations, without failing the coding turn. Retained files remain
+in the daemon's chat file storage like other outgoing copies; this setting
+adds no retention cleanup or disk quota for the event store.
+
+Only the authorized, already linked conversations of the source thread receive
+files. They are generated from that turn/session's text-authorized events;
+reconstruction resumes at the retained turn-start event position rather than
+rereading prior turns. Restart recovery restores that position through the
+existing event-reader catch-up before reconstructing the attachment.
+No provider transcript, credential file, environment or agent-supplied path is
+opened for this feature. Hidden model messages and unknown provider envelope
+fields are excluded. Known authentication tools, cross-session content readers and sensitive operations are
+omitted; sensitive JSON members and recognizable credential strings are
+redacted. These filters are conservative and may suppress legitimate details.
+Arbitrary tool output can still contain sensitive content that a pattern
+cannot recognize; use the opt-out for conversations where publishing visible
+tool output is inappropriate. A disposable Discord delivery check remains an
+operator acceptance step; fake/capture replay tests do not establish live
+service acceptance.
 
 ### `scopes[].supervisor`
 

@@ -350,7 +350,7 @@ func (c *codec) Decode(src agent.Source, line []byte) agent.Actions {
 		if _, ok := c.subagents[p.ThreadID]; ok {
 			switch m.Method {
 			case "item/started", "item/completed":
-				c.toolItem(&a, p, m.Method)
+				c.toolItem(&a, p, m.Method, line)
 			case "turn/completed":
 				c.endSubagent(&a, p.ThreadID)
 			}
@@ -548,7 +548,7 @@ func normalize(s string) string { return strings.TrimSpace(strings.ReplaceAll(s,
 
 // item handles a started or completed item.
 func (c *codec) item(a *agent.Actions, p params, method string, line []byte) {
-	if c.toolItem(a, p, method) {
+	if c.toolItem(a, p, method, line) {
 		return
 	}
 	switch p.Item.Type {
