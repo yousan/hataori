@@ -239,9 +239,10 @@ message events are discarded without saving or acknowledging their data/IDs;
 only the exact new bot-message event can receive an immediate event ACK.
 
 Wait at most 60 seconds for a click. Each interactive delivery is ACKed five
-seconds after application receipt using a monotonic clock, with a recorded ACK
-clock sample. Scheduling more than 250 ms late fails rather than claiming a
-five-second result. Observe for 12 seconds from first receipt; an ACK still due
+seconds after application receipt using a monotonic clock, with recorded send
+start/end clock samples and an upper bound on scheduling lateness. Each send
+checks fresh time; starting or finishing more than 250 ms late fails rather than
+claiming a five-second result. Observe for 12 seconds from first receipt; an ACK still due
 outside that window makes the run inconclusive/failed. No redelivery is also a
 valid wire observation. The process reserves one second for local socket shutdown
 inside its 90-second total bound; no receiver thread, reconnect, persistent timer

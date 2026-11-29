@@ -120,6 +120,27 @@ class DeadlineTests(unittest.TestCase):
         self.run_trial(trial)
         self.assertEqual(len(wire.acks), 1)
 
+    def test_slow_ack_send_cannot_claim_five_second_timing(self):
+        clock, wire, trial = self.trial([(0.2, click())])
+        send = wire.send_ack
+        def slow_send(eid):
+            send(eid)
+            clock.seconds += 0.3
+        wire.send_ack = slow_send
+        with self.assertRaisesRegex(ui.TrialFailure, "ack_schedule_late"): self.run_trial(trial)
+        self.assertFalse(any(n == "ui-complete" for n, _ in wire.records))
+
+    def test_slow_recording_does_not_allow_a_second_late_ack(self):
+        clock, wire, trial = self.trial([(0.2, click()), (0.2, click())])
+        save = wire.save
+        def slow_save(name, record):
+            save(name, record)
+            if name == "ui-ack": clock.seconds += 0.4
+        wire.save = slow_save
+        with self.assertRaisesRegex(ui.TrialFailure, "ack_schedule_late"): self.run_trial(trial)
+        self.assertEqual(len(wire.acks), 1)
+        self.assertFalse(any(n == "ui-complete" for n, _ in wire.records))
+
     def test_wrong_action_message_channel_actor_app_and_envelope_fail_closed(self):
         for field in ("action", "message", "container", "channel", "actor", "app", "envelope", "block"):
             with self.subTest(field=field):
@@ -232,6 +253,17 @@ class DeadlineTests(unittest.TestCase):
             wire.api("post", "chat.postMessage", channel=wire.channel)
             with self.assertRaises(ui.TrialFailure): wire.api("post-again", "chat.postMessage", channel=wire.channel)
             self.assertEqual(api.call_count, 1)
+
+    def test_base_api_diagnostics_cannot_print_payload_or_credentials(self):
+        wire = ui.Wire.__new__(ui.Wire)
+        wire.channel, wire.posted = "C0000000005", False
+        def noisy_api(*args, **kwargs):
+            print("test-only-unmasked-diagnostic")
+            return 200, body("00002-auth.json")
+        output = io.StringIO()
+        with mock.patch.object(capture.Recorder, "api", side_effect=noisy_api), mock.patch("sys.stdout", output):
+            wire.api("auth", "auth.test")
+        self.assertEqual(output.getvalue(), "")
 
     def test_flags_and_clock_only_are_offline(self):
         for flags in (["--one-button", "--one-click"], ["--wait-click", "61"], ["--observe", "13"], ["--ack-delay", "3"]):

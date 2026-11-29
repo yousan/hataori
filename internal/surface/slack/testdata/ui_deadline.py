@@ -7,8 +7,10 @@ before running. Private recordings are not UI evidence or deadline proof.
 """
 
 import argparse
+import contextlib
 from decimal import Decimal, InvalidOperation
 import heapq
+import io
 import json
 import os
 import signal
@@ -188,13 +190,22 @@ class Trial:
             while self.pending and self.pending[0][0] <= now:
                 for_due.append(heapq.heappop(self.pending))
             for due, delivery, eid in for_due:
-                if now-due > 0.25:
+                send_start = self.now()
+                if send_start-due > 0.25:
                     raise TrialFailure("ack_schedule_late")
+                before_send = self.stamp()
                 self.wire.send_ack(eid)
+                send_end = self.now()
                 self.acks += 1
                 self.wire.save("ui-ack", {"source": "socket-send", "envelope_id": eid,
                                "delivery": delivery, "clock": self.stamp(),
-                               "since_first_seconds": self.now()-self.first})
+                               "send_start_clock": before_send,
+                               "send_started_monotonic_seconds": send_start,
+                               "send_finished_monotonic_seconds": send_end,
+                               "since_first_seconds": send_end-self.first,
+                               "schedule_lateness_upper_seconds": send_end-due})
+                if send_end-due > 0.25:
+                    raise TrialFailure("ack_schedule_late")
             deadline = min(self.finish_by, ready+self.wait_click if self.first is None else self.first+12)
             if self.pending:
                 deadline = min(deadline, self.pending[0][0])
@@ -229,7 +240,10 @@ class Wire(capture.Recorder):
             if self.posted or body.get("channel") != self.channel or "thread_ts" in body:
                 raise TrialFailure("second_or_off_scope_post")
             self.posted = True  # A lost HTTP response must never cause a repeat.
-        return super().api(label, method, **body)
+        # Base save() masks credentials. Suppress its unmasked HTTP diagnostics
+        # too; this synchronous helper emits only fixed status/reason messages.
+        with contextlib.redirect_stdout(io.StringIO()):
+            return super().api(label, method, **body)
 
     def connect(self):
         if capture.websocket is None:
