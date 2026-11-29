@@ -19,7 +19,7 @@ Programs outside the daemon (the `hataori` command, a supervisor, a dashboard, p
 
 ## Versions
 
-The protocol version is `major.minor`, now **4.0**. Both hellos carry it.
+The protocol version is `major.minor`, now **4.1**. Both hellos carry it.
 
 - A client and a daemon whose **major** numbers differ refuse each other. The refusal names both versions, for example `protocol version mismatch: client speaks 2.0, daemon speaks 3.0`.
 - With the same major number and different minor numbers they work together.
@@ -1727,6 +1727,7 @@ Since 3.23. A `Stop` interrupted the thread's running turn. It is written in the
 | `session` | integer | required | the session |
 | `id` | string | required | pairs it with its `tool_ended` |
 | `tool` | string | required | the tool's name |
+| `activity` | string | optional | bounded, scrubbed user-visible arguments/results selected by the adapter; text, omitted without text-read permission; since 4.1 |
 | `parent` | string | optional | the `id` of the subagent the tool runs in; absent for the agent's own tools; since 1.2 |
 
 ### Event `tool_ended`
@@ -1736,6 +1737,9 @@ Since 3.23. A `Stop` interrupted the thread's running turn. It is written in the
 | `session` | integer | required | the session |
 | `id` | string | required | as in `tool_started` |
 | `tool` | string | required | the tool's name |
+| `activity` | string | optional | bounded, scrubbed user-visible arguments/results selected by the adapter; text, omitted without text-read permission; since 4.1 |
+
+Activity is at most 16 KiB per event, with an explicit truncation marker. It is not a raw provider message, terminal screen, transcript or hidden reasoning. Known authentication tools, cross-session content readers, credential/environment/private-transcript operations and sensitive named fields are suppressed; pattern redaction is best effort and cannot guarantee arbitrary tool output contains no sensitive content. Missing activity is compatible with older adapters/events. Both events retain their existing lifecycle and identifiers.
 
 ### Event `subagent_started`
 

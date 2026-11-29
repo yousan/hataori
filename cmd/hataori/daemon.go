@@ -1039,11 +1039,16 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 				}
 			}
 		}
+		progressLogs := map[string]bool{}
+		for _, s := range cfg.Scopes {
+			progressLogs[s.Key] = s.ProgressLogs
+		}
 		fe := &chat.FrontEnd{Name: name, Driver: d, API: c.As, Trigger: cfg.Trigger, People: cfg.People,
 			Scopes: scopes, ShowIn: showIn, ArchiveWhenAsleep: archive, Supervisors: posts, Supervisor: c.SupervisorThread, Log: lg.With("client", name), Instance: filepath.Base(root),
-			Drivers: func(client string) surface.Driver { return drivers[client] },
-			Outbox:  &chat.Outbox{Store: st, Client: name, Driver: d, Log: lg.With("client", name)},
-			FileDir: filepath.Join(root, "state", "chat", name, "files"),
+			Drivers:      func(client string) surface.Driver { return drivers[client] },
+			Outbox:       &chat.Outbox{Store: st, Client: name, Driver: d, Log: lg.With("client", name)},
+			ProgressLogs: progressLogs,
+			FileDir:      filepath.Join(root, "state", "chat", name, "files"),
 			FileRoots: func(ctx context.Context, id control.ThreadID, session int64) ([]string, error) {
 				dir, err := c.WorkspaceDir(ctx, id) // as stored with the thread
 				if err != nil {

@@ -13,8 +13,10 @@ const MaxEntry = 16 * 1024
 const Marker = "\n[activity truncated]\n"
 
 var bearer = regexp.MustCompile(`(?i)bearer\s+[^\s"',;}]+`)
-var credentials = regexp.MustCompile(`(?i)(bearer\s+|(?:password|passwd|api[_-]?key|access[_-]?token|refresh[_-]?token|authorization|client[_-]?secret|[a-z_]*token)\s*[=:]\s*["']?)[^\s"',;}]+`)
+var credentials = regexp.MustCompile(`(?i)(bearer\s+|(?:password|passwd|api[_-]?key|access[_-]?token|refresh[_-]?token|authorization|client[_-]?secret|[a-z_]*token|[a-z_]*secret[a-z_]*|aws_access_key_id)["']?\s*[=:]\s*["']?)[^\s"',;}]+`)
 var token = regexp.MustCompile(`(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{12,})`)
+var privateKey = regexp.MustCompile(`(?s)-----BEGIN (?:[A-Z ]*PRIVATE KEY)-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)`)
+var jwt = regexp.MustCompile(`eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]+`)
 var userinfo = regexp.MustCompile(`(https?://)[^/@\s]+:[^/@\s]+@`)
 
 // Text is best-effort content redaction, not a guarantee that arbitrary
@@ -24,6 +26,8 @@ func Text(s string) string {
 	s = bearer.ReplaceAllString(s, "Bearer [redacted]")
 	s = credentials.ReplaceAllString(s, "${1}[redacted]")
 	s = token.ReplaceAllString(s, "[redacted]")
+	s = privateKey.ReplaceAllString(s, "[private key redacted]")
+	s = jwt.ReplaceAllString(s, "[redacted]")
 	s = userinfo.ReplaceAllString(s, "${1}[redacted]@")
 	return Limit(s, MaxEntry)
 }
@@ -53,11 +57,11 @@ func private(k string) bool {
 	return k == "env" || k == "_meta"
 }
 
-// ToolAllowed omits authentication tools entirely rather than publishing
-// their inputs or login responses. Ordinary tools still require scrubbing.
+// ToolAllowed omits authentication and cross-session content readers rather
+// than publishing their inputs/results. Ordinary tools still need scrubbing.
 func ToolAllowed(name string) bool {
 	name = strings.ToLower(name)
-	for _, word := range []string{"login", "signin", "sign_in", "oauth", "auth", "credential", "secret", "token", "password"} {
+	for _, word := range []string{"read_thread", "thread_events", "read_chat", "list_threads", "login", "signin", "sign_in", "oauth", "auth", "credential", "secret", "token", "password"} {
 		if strings.Contains(name, word) {
 			return false
 		}
@@ -97,4 +101,37 @@ func JSON(raw json.RawMessage) string {
 	}
 	b, _ := json.MarshalIndent(scrub(v), "", "  ")
 	return Text(string(b))
+}
+
+var sensitiveOperation = regexp.MustCompile(`(?i)(\b(auth|login|signin|printenv|keychain)\b|(^|[ /])env([ ;|]|$)|\.env\b|\.ssh[/\\]|auth\.json|credentials[./\\]|credential[s]?\.json|/sessions/|/\.[^ /]+/projects/)`)
+
+// SafeArguments refuses known credential, environment and private transcript
+// operations. This is conservative and cannot recognize every secret-reading
+// program; it complements field and content scrubbing, not sandbox authority.
+func SafeArguments(raw json.RawMessage) bool {
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return len(raw) == 0 || string(raw) == "null"
+	}
+	var safe func(any) bool
+	safe = func(v any) bool {
+		switch x := v.(type) {
+		case string:
+			return !sensitiveOperation.MatchString(x)
+		case map[string]any:
+			for k, v := range x {
+				if private(k) || !safe(v) {
+					return false
+				}
+			}
+		case []any:
+			for _, v := range x {
+				if !safe(v) {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	return safe(v)
 }

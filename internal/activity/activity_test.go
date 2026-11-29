@@ -36,3 +36,29 @@ func TestActivityBound(t *testing.T) {
 		t.Fatalf("unbounded/invalid output: %d", len(got))
 	}
 }
+
+func TestSensitiveOperationsAreOmitted(t *testing.T) {
+	for _, s := range []string{`{"command":"gh auth token"}`, `{"file_path":"/home/user/.env"}`, `{"command":"printenv"}`, `{"command":"cat /home/user/.codex/auth.json"}`, `{"env":{"ACCESS_TOKEN":"private"}}`, `{"path":"/home/user/.claude/projects/a/session.jsonl"}`} {
+		if SafeArguments(json.RawMessage(s)) {
+			t.Fatalf("sensitive operation accepted: %s", s)
+		}
+	}
+	if !SafeArguments(json.RawMessage(`{"command":"go test ./internal/activity"}`)) {
+		t.Fatal("ordinary command refused")
+	}
+}
+
+func TestRecognizableCredentialContent(t *testing.T) {
+	for _, s := range []string{`{"apiKey":"example-sensitive-value"}`, `AWS_SECRET_ACCESS_KEY=example-sensitive-value`, `-----BEGIN PRIVATE KEY-----
+example-sensitive-value
+-----END PRIVATE KEY-----`} {
+		if strings.Contains(Text(s), "example-sensitive-value") {
+			t.Fatalf("credential leaked: %s", Text(s))
+		}
+	}
+	for _, name := range []string{"hataori/read_thread", "mcp__hataori__read_chat", "hataori/list_threads"} {
+		if ToolAllowed(name) {
+			t.Fatal("cross-session content reader exported")
+		}
+	}
+}
