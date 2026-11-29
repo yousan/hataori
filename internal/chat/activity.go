@@ -92,6 +92,13 @@ func (f *FrontEnd) activityRows(ctx context.Context, r *reader, e control.Event,
 	if enabled, ok := f.ProgressLogs[e.Scope]; ok && !enabled {
 		return nil
 	}
+	// Confined conversations have quiet/needed/digest publication gates.
+	// This worker-only slice must not bypass them with automatic files or
+	// even a file-failure notice. A lookup failure also fails closed.
+	sv, err := f.svThread(ctx, r, e.Thread)
+	if err != nil || sv.sv {
+		return nil
+	}
 	notice := func() []Row {
 		return []Row{{Event: e.Pos, Part: activityPart, Conv: conv, Decoration: true, Message: surface.Message{Text: "Detailed activity could not be attached.", Quiet: true}}}
 	}

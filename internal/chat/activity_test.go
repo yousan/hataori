@@ -243,3 +243,46 @@ func TestDetailedActivityUsesOnlyCurrentLinkedConversationsAndServiceLimits(t *t
 		t.Fatal("activity reached unlinked conversation")
 	}
 }
+
+func TestDetailedActivityCannotBypassConfinedPublicationPolicy(t *testing.T) {
+	for _, kind := range []control.ThreadKind{control.KindSupervisor, control.KindConversation, control.KindLookup} {
+		for _, outcome := range []string{"completion", "failure"} {
+			t.Run(string(kind)+"/"+outcome, func(t *testing.T) {
+				dir := filepath.Join(t.TempDir(), "no-artifacts")
+				f := newFront(t, workspaces{}, func(fe *FrontEnd) {
+					fe.FileDir = dir
+					fe.ProgressLogs = map[string]bool{channel: true}
+					fe.Supervisors = map[string]Posts{channel: {Report: "digest"}}
+				})
+				id, _ := f.started(t)
+				f.setKind(t, id, kind)
+				turn(f, t, id, 1, wakeKeyPrefix+"test")
+				f.event(t, id, "tool_started", map[string]any{"id": "sensitive-quiet-tool", "tool": "shell", "activity": "visible tool content of suppressed turn"})
+				f.event(t, id, "text", map[string]any{"text": quietAnswer, "final": true})
+				ended(f, t, id, 1, outcome, "api_error")
+				stop := f.showing(t)
+				// Wait on the durable cursor instead of adding a visible marker to a
+				// deliberately quiet supervisor turn.
+				var end uint64
+				f.fe.Outbox.Store.DB.QueryRow(`SELECT max(pos) FROM events WHERE kind='turn_ended'`).Scan(&end)
+				waitFor(t, "confined terminal event processed", func() bool {
+					var pos uint64
+					f.fe.Outbox.Store.DB.QueryRow(`SELECT pos FROM chat_cursors WHERE client=?`, f.fe.Name).Scan(&pos)
+					return pos >= end
+				})
+				stop()
+				if len(progressFiles(f, id)) != 0 {
+					t.Fatal("bypassed confined reporting gate")
+				}
+				var n int
+				f.fe.Outbox.Store.DB.QueryRow(`SELECT count(*) FROM chat_outbox WHERE part>=? AND part<?`, activityPart, activityPart+maxActivityFiles).Scan(&n)
+				if n != 0 {
+					t.Fatal("confined attachment or failure notice enqueued")
+				}
+				if _, err := os.Stat(dir); !os.IsNotExist(err) {
+					t.Fatal("read/wrote automatic artifacts for confined turn")
+				}
+			})
+		}
+	}
+}

@@ -218,14 +218,18 @@ installation, configured repository grants and an existing agent login.
 
 ### Detailed activity files
 
-Codex and Claude Code publish available user-visible tool arguments, commands,
+Ordinary Codex and Claude Code coding-worker turns publish available user-visible tool arguments, commands,
 results/errors and lifecycle identifiers in an ordered UTF-8 `progress.txt`.
 Publication defaults to on. Set top-level `"progress_logs": false` to suppress
 it globally; `scopes[].progress_logs` explicitly overrides the global value in
 either direction. Only JSON booleans are accepted; `null`, strings and numbers
 are refused. Configuration is read at daemon start. This controls publication
 of subsequently processed outcomes, not collection of text-protected tool
-events or withdrawal of already queued/sent messages. Normal replies, questions,
+events or withdrawal of already queued/sent messages. Confined supervisor, conversation and lookup
+threads publish no automatic activity files or failure notices: their existing
+quiet/needed/digest reporting gates take precedence, even with an explicit
+`progress_logs: true`. Supporting detailed confined reports is deferred.
+Normal replies, questions,
 results, lamps and Stop keep their existing behavior.
 
 Files are attached only at completed, failed or stopped outcomes when tool or
