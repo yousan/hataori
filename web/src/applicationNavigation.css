@@ -1,0 +1,28 @@
+.application-nav { display: flex; flex: none; gap: 4px; padding: 3px 8px; background: var(--bar); border-bottom: 1px solid var(--line); }
+.application-nav button, .settings-categories button { font: inherit; color: var(--fg); background: transparent; border: 1px solid transparent; border-radius: 4px; padding: 3px 10px; cursor: pointer; }
+.application-nav [aria-pressed="true"], .settings-categories [aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+.application-nav [data-app-view="settings"] { margin-left: auto; }
+.application-nav button:focus-visible, .dashboard-settings :is(button, select, input):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.application-stage { flex: 1; min-height: 0; display: grid; position: relative; }
+.application-view { grid-area: 1 / 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; visibility: hidden; pointer-events: none; }
+.application-view[data-active="true"] { visibility: visible; pointer-events: auto; }
+.dashboard-overview { flex: 1; min-height: 0; overflow: auto; padding: 12px; }
+.dashboard-overview h1 { font-size: 16px; margin: 0 0 8px; }
+.dashboard-settings { flex: 1; min-height: 0; display: flex; overflow: auto; }
+.settings-categories { flex: 0 0 210px; padding: 16px 12px; border-right: 1px solid var(--line); background: var(--bar); }
+.settings-categories h1 { margin: 0 0 12px; font-size: 16px; }
+.settings-categories button { display: block; width: 100%; text-align: start; margin-bottom: 6px; }
+.settings-form { padding: 20px; min-width: 0; flex: 1; }
+.settings-form fieldset { max-width: 560px; border: 1px solid var(--line); border-radius: 4px; padding: 16px; }
+.settings-form label { display: flex; align-items: center; gap: 12px; margin: 12px 0; }
+.settings-form select { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 4px; }
+.settings-form .passkeys-open { margin: 0 8px 8px 0; }
+@media (max-width: 720px) {
+  .application-nav button { min-height: 36px; }
+  .dashboard-settings { flex-direction: column; }
+  .settings-categories { flex: none; border-right: 0; border-bottom: 1px solid var(--line); padding: 8px; }
+  .settings-categories h1 { margin-bottom: 6px; }
+  .settings-categories button { display: inline-block; width: auto; margin: 0 4px 0 0; min-height: 36px; }
+  .settings-form { padding: 12px; }
+  .dashboard-overview { padding: 8px; }
+}
