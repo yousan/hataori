@@ -202,6 +202,7 @@ type Server struct {
 	requestMu      sync.Mutex
 	requests       sync.WaitGroup
 	stopping       bool
+	serving        bool
 	requestContext context.Context
 	cancelRequests context.CancelFunc
 
@@ -232,6 +233,7 @@ type Server struct {
 
 // listener is one way of reaching the dashboard.
 type listener struct {
+	listen string // exact configured local address, for setup observations
 	way    control.Way
 	ln     net.Listener
 	base   *url.URL // where its links point, canonical: scheme and host, no default port
@@ -396,7 +398,7 @@ func listenLocal(c Local, bind func(network, address string) (net.Listener, erro
 		_, port, _ := net.SplitHostPort(ln.Addr().String())
 		base = canonical(&url.URL{Scheme: "http", Host: net.JoinHostPort(host, port)})
 	}
-	return &listener{way: control.WayLocal, ln: ln, base: base, ttl: ttl}, nil
+	return &listener{way: control.WayLocal, ln: ln, base: base, ttl: ttl, listen: listen}, nil
 }
 
 // listenWeb checks and opens the web listener: today's rules for a
@@ -559,7 +561,11 @@ func (s *Server) Serve(ctx context.Context) error {
 	errs := make(chan error, len(ls))
 	for _, l := range ls {
 		go func() {
-			err := l.srv.Serve(l.ln)
+			ln := l.ln
+			if l == s.local {
+				ln = &setupObservedListener{Listener: ln, server: s}
+			}
+			err := l.srv.Serve(ln)
 			if errors.Is(err, http.ErrServerClosed) {
 				err = nil
 			}
@@ -617,6 +623,10 @@ func (s *Server) CloseAndWait() error {
 func (s *Server) NewLink(_ context.Context, person string, way control.Way) (string, error) {
 	s.requestMu.Lock()
 	defer s.requestMu.Unlock()
+	return s.newLinkLocked(person, way)
+}
+
+func (s *Server) newLinkLocked(person string, way control.Way) (string, error) {
 	if s.stopping {
 		return "", errors.New("dashboard: browser sign-in listener is stopping")
 	}
