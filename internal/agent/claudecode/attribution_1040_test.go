@@ -2,10 +2,41 @@ package claudecode
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/yousan/hataori/internal/agent"
 )
+
+// Standalone parsing and pre-contract warm replay do not yet have durable
+// attribution. A skipped start hook must not suppress a real failed end,
+// its background count, or the identities learned from captured starts.
+func TestAttribution1040SparseHookReplayKeepsFailedEnd(t *testing.T) {
+	c := newTestCodec()
+	events := background331(t, c, failedTurn, 11, 12)
+	var started []string
+	var failures []agent.Event
+	for _, e := range events {
+		if e.Kind == agent.SubagentStarted {
+			started = append(started, e.ID)
+		}
+		if e.Kind == agent.TurnEnded && e.Status == agent.Failed {
+			failures = append(failures, e)
+		}
+	}
+	if len(started) != 1 || started[0] == "" {
+		t.Fatalf("captured subagent starts: %v", started)
+	}
+	if len(failures) != 1 {
+		t.Fatalf("failed ends: %+v; all ends: %s", failures, ends(events))
+	}
+	if e := failures[0]; e.Background != 2 || e.Reason != agent.APIError || !slices.Equal(e.Subagents, started) {
+		t.Fatalf("failed end lost captured tasks: %+v, subagent starts: %v", e, started)
+	}
+	if got, want := ends(events), "end(failed,bg=2) end(completed,bg=1) end(completed,bg=0)"; got != want {
+		t.Fatalf("ends %s, want %s", got, want)
+	}
+}
 
 func TestAttribution1040PendingTranscript(t *testing.T) {
 	for _, scenario := range []string{"plain", "interrupt", "question"} {

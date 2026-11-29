@@ -28,6 +28,11 @@ func (c *codec) RestoreTurnAttribution(a agent.TurnAttribution) {
 }
 
 func (c *codec) stalePrompt(prompt string) bool {
+	if !c.attributed {
+		// Standalone parsing and pre-contract warm replay may lack start
+		// hooks. The last observed start alone cannot establish staleness.
+		return false
+	}
 	if turn, known := c.attribution.Turns[prompt]; known && prompt == c.attribution.Native {
 		if turn == 0 || (c.attribution.Waiting && c.attribution.Current == 0) {
 			return false // newly observed start, or the exact waiting segment
@@ -35,9 +40,6 @@ func (c *codec) stalePrompt(prompt string) bool {
 	}
 	if prompt != "" && c.runningPrompt != "" && prompt != c.runningPrompt {
 		return true
-	}
-	if !c.attributed {
-		return false // standalone codecs and pre-contract replay
 	}
 	if prompt == "" {
 		prompt = c.attribution.Native
