@@ -31,6 +31,8 @@ func canonicalAuthorityTempDir(t *testing.T) string {
 
 func TestExternalAuthorityLoaderAndClosedCLI(t *testing.T) {
 	f := fixture(t)
+	// The real loader checks wall time, unlike the adapter fixture's fixed clock.
+	f.root.ExpiresAt = time.Now().Add(time.Hour)
 	dir := canonicalAuthorityTempDir(t)
 	if err := os.Chmod(dir, 0700); err != nil {
 		t.Fatal(err)
@@ -51,7 +53,7 @@ func TestExternalAuthorityLoaderAndClosedCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.Close()
-	for _, scenario := range []string{"changed-binary", "public-token", "writable-key", "hardlinked-key", "symlink", "state-symlink", "state-hardlink", "candidate-checkout", "signature"} {
+	for _, scenario := range []string{"changed-binary", "public-token", "writable-key", "hardlinked-key", "symlink", "state-symlink", "state-hardlink", "candidate-checkout", "signature", "expired"} {
 		t.Run(scenario, func(t *testing.T) {
 			switch scenario {
 			case "changed-binary":
@@ -93,6 +95,19 @@ func TestExternalAuthorityLoaderAndClosedCLI(t *testing.T) {
 			case "signature":
 				os.WriteFile(filepath.Join(dir, "root.sig"), []byte("candidate"), 0600)
 				defer os.WriteFile(filepath.Join(dir, "root.sig"), files["root.sig"], 0600)
+			case "expired":
+				expired := f.root
+				expired.ExpiresAt = time.Now().Add(-time.Hour)
+				raw, err := json.Marshal(expired)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for name, data := range map[string][]byte{"root.json": raw, "root.sig": []byte(base64.StdEncoding.EncodeToString(ed25519.Sign(private, raw)))} {
+					if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
+						t.Fatal(err)
+					}
+					defer os.WriteFile(filepath.Join(dir, name), files[name], 0600)
+				}
 			}
 			rejected, loadErr := LoadCoordinator(dir, binary)
 			if rejected != nil {
@@ -100,6 +115,9 @@ func TestExternalAuthorityLoaderAndClosedCLI(t *testing.T) {
 			}
 			if loadErr == nil {
 				t.Fatal("unsafe authority passed the loader itself", scenario)
+			}
+			if scenario == "expired" && loadErr.Error() != "authority expired" {
+				t.Fatal("expired fixture did not reach the expiry guard", loadErr)
 			}
 			var out bytes.Buffer
 			if status := RunCLI(context.Background(), []string{"status", dir}, &out, binary); status == 0 {
