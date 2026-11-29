@@ -409,6 +409,7 @@ func TestRemoteRunnerFreshConversationAndSafeStart(t *testing.T) {
 }
 func TestRemoteRunnerCannotResumeTransfersWorkspace(t *testing.T) {
 	f, _ := remoteFixture(t, false)
+	retainReplacementEvidence1097(t, f)
 	seedRemote(t, f, 1, "reply original")
 	waitFor(t, "original turn", 8*time.Second, f.has("turn_ended", 1))
 	remote, err := f.run.remoteSession(context.Background(), 1)
