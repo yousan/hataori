@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
@@ -20,6 +21,60 @@ type blockedPlacementWorkspace struct {
 	Workspaces
 	entered chan control.ThreadID
 	release chan struct{}
+}
+
+func TestRecoveryUsesCurrentAcceptedWakeAfterWaiting(t *testing.T) {
+	f := newFixture(t, fakeOwner{})
+	_, sid := f.asleep(t, "current-wake")
+	ctx, cancel := context.WithCancel(context.Background())
+	old, _ := json.Marshal(FirstInput{AcceptedOperation: control.OpSend, Principal: "owner", Key: "old", Text: "old", Wake: true})
+	if _, err := f.core.Store.DB.Exec(`UPDATE sessions SET state='creating',launch=1,first_input=? WHERE id=?`, string(old), sid); err != nil {
+		t.Fatal(err)
+	}
+	launchKey := fmt.Sprintf("launch:%d", sid)
+	releaseLaunch := sync.OnceFunc(f.core.locks.lock(launchKey))
+	var work sync.WaitGroup
+	t.Cleanup(func() { releaseLaunch(); cancel(); work.Wait() })
+	before := f.runner.Calls()
+	done := make(chan error, 1)
+	work.Add(1)
+	go func() { defer work.Done(); done <- f.core.Recover(ctx) }()
+	deadline := time.After(5 * time.Second)
+	tick := time.NewTicker(time.Millisecond)
+	defer tick.Stop()
+	for {
+		f.core.locks.mu.Lock()
+		launch := f.core.locks.held[launchKey]
+		waiting := launch.users == 2
+		f.core.locks.mu.Unlock()
+		if waiting {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("recovery never reached the held operation")
+		case <-tick.C:
+		}
+	}
+	// Model acceptance of a newer wake after the earlier effect finished but
+	// before it released the launch lock. Recovery must reconstruct this
+	// current intent after waiting, rather than replay its old snapshot.
+	current, _ := json.Marshal(FirstInput{AcceptedOperation: control.OpSend, Principal: "owner", Key: "current", Text: "current", Wake: true})
+	if _, err := f.core.Store.DB.Exec(`UPDATE sessions SET first_input=? WHERE id=?`, string(current), sid); err != nil {
+		t.Fatal(err)
+	}
+	releaseLaunch()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("recovery did not finish")
+	}
+	if got := f.runner.Calls(); got != before+"; resume current" {
+		t.Fatal("recovery replayed an older accepted intent", got)
+	}
 }
 
 type blockedRecoveryWakeRunner struct {
