@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os/exec"
 
 	"github.com/yousan/hataori/internal/agent/codex"
@@ -80,13 +81,16 @@ func desktopConfigureDefaults(ctx context.Context, root string, cfg *instance.Co
 	}
 	owned, err := desktopsetup.IsLocalRoot(root)
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("native dashboard: desktop root: %w", err)
 	}
 	if !owned {
 		owned, err = desktopstate.RecognizesRoot(root)
 	}
-	if err != nil || !owned {
-		return false, err
+	if err != nil {
+		return false, fmt.Errorf("native dashboard: desktop root: %w", err)
+	}
+	if !owned {
+		return false, nil
 	}
 	if err := desktopLoadDiscord(ctx, root, cfg); err != nil {
 		return false, err

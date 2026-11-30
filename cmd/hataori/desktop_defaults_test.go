@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -19,6 +20,31 @@ import (
 	"github.com/yousan/hataori/internal/version"
 	"github.com/yousan/hataori/internal/wire"
 )
+
+func TestDesktopDefaultsUnsafeRootKeepsNativeContext(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Chmod(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &instance.Config{Owner: "retained"}
+	before := *cfg
+	ctx := context.WithValue(context.Background(), nativeDashboardKey{}, true)
+	local, err := desktopConfigureDefaults(ctx, root, cfg)
+	if local || err == nil || !strings.Contains(err.Error(), "native dashboard") {
+		t.Fatalf("unsafe native root: local=%v err=%v", local, err)
+	}
+	if !reflect.DeepEqual(cfg, &before) {
+		t.Fatal("refused root changed the configuration")
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil || len(entries) != 0 {
+		t.Fatal("refused root created state", entries, err)
+	}
+	info, err := os.Stat(root)
+	if err != nil || info.Mode().Perm() != 0o755 {
+		t.Fatal("refused root changed its permissions", err)
+	}
+}
 
 func TestDesktopPrepareReopensRunningRootAndPreservesStoppedIntentAndConfiguration(t *testing.T) {
 	ctx, root, s := localTaskFixture(t)
