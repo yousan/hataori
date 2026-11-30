@@ -16,6 +16,15 @@ const writes = new Set([
 ]);
 export const duplex = new Set(['/api/operate', '/api/attach']);
 
+export function discordAction(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Refused connection request');
+  const fields = { begin: ['token', 'channel'], status: [], cancel: ['nonce'], confirm: ['nonce'] };
+  const keys = Object.hasOwn(fields, value.action) ? fields[value.action] : null;
+  if (!keys || Object.keys(value).some(key => key !== 'action' && !keys.includes(key)) || keys.some(key => typeof value[key] !== 'string') || Buffer.byteLength(JSON.stringify(value)) > 8192) throw new Error('Refused connection fields');
+  if (value.action === 'begin' && (!value.token || Buffer.byteLength(value.token) > 4096 || /[\r\n\x00]/u.test(value.token) || !/^[1-9][0-9]{0,19}$/u.test(value.channel)) || value.nonce !== undefined && !(value.action === 'cancel' && value.nonce === '') && !/^[0-9a-f]{32}$/u.test(value.nonce)) throw new Error('Refused connection value');
+  return value;
+}
+
 export function desktopAction(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || typeof value.action !== 'string') throw new Error('Refused desktop action');
   const actions = { load: [], new: [], 'choose-folder': [], start: ['key'], save: ['key', 'text', 'folder', 'repository'] };

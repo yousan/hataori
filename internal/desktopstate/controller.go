@@ -52,7 +52,7 @@ func (c *Controller) Tick(ctx context.Context) error {
 		}
 	}
 	if c.child != nil {
-		if !c.ending && (d.Intent == Stopped || d.Version != c.active.Version || d.Binary != c.active.Binary) {
+		if !c.ending && (d.Intent == Stopped || d.Version != c.active.Version || d.Binary != c.active.Binary || d.Revision != c.active.Revision) {
 			c.ending = true
 			return c.child.Stop()
 		}

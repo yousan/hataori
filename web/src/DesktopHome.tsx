@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { App } from "./App";
+import { DesktopDiscord } from "./DesktopDiscord";
 import { t } from "./catalog";
 import { desktopRequest, loadDesktopDraft, openDesktopThread, desktopText, DesktopDraftWriter, type DesktopDraft } from "./desktop-home";
 
@@ -100,7 +101,7 @@ export function DesktopHome() {
         {failed && <p role="alert">{t("desktop.setup.unavailable")}</p>}
         {settings && <section>
           <button type="button" onClick={() => setDiscord(!discord)}>{t("desktop.setup.connectDiscord")}</button>
-          {discord && <p>{t("desktop.setup.discordInstructions")}</p>}
+          {discord && <DesktopDiscord close={() => setDiscord(false)} />}
         </section>}
       </main>
     </div>

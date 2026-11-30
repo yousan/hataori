@@ -25,6 +25,10 @@ ipcRenderer.on('hataori:native:event', (_event, id, sequence, data) => {
 });
 
 contextBridge.exposeInMainWorld('hataoriNative', {
+  discord(request) {
+    if (!request || typeof request !== 'object' || JSON.stringify(request).length > 8192) throw new Error('Refused connection request');
+    return ipcRenderer.invoke('hataori:discord:request', request);
+  },
   desktop(request) {
     if (!request || typeof request !== 'object' || JSON.stringify(request).length > 65536) throw new Error('Refused desktop request');
     return ipcRenderer.invoke('hataori:desktop:request', request);

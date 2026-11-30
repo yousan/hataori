@@ -3,6 +3,7 @@ import { mkdir, realpath } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { NativeTransport } from './transport.mjs';
+import { DiscordConnection } from './discord.mjs';
 import { createWindow } from './window.mjs';
 import { verifyManifest } from './manifest.mjs';
 import { protectDraftWindow, quitAfterSaving, reloadAfterSaving, checkDraftTransition } from './quit.mjs';
@@ -13,7 +14,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'hataori-desktop', privileges: {
   standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true,
 } }]);
 app.enableSandbox();
-let window, tray, transport, binding, resources, binary, helper, root;
+let window, tray, transport, binding, resources, binary, helper, root, discord;
 let quitting = false, quitApproved = false, managed = false, busy = false;
 let reloading = false, quitAfterReload = false;
 const operations = new Set();
@@ -55,6 +56,11 @@ async function registerLogin() {
 // Stable facade across setup/daemon replacement. Reload drops old streams;
 // no uncertain mutation or terminal input crosses a reconnect.
 const facade = {
+  discord(request, context) {
+    if (quitting || reloading || !discord) throw new Error('Connection unavailable during window transition');
+    return discord.request(request, context);
+  },
+  cancelDiscord() { if (discord) void owned(discord.cancel()).catch(() => {}); },
   fetch(request) { if (!transport || (quitting || reloading) && !['GET', 'HEAD'].includes(request.method)) throw new Error('Private instance unavailable'); return transport.fetch(request); },
   socket(path, receive) { if (!transport || quitting || reloading) throw new Error('Private instance unavailable'); return transport.socket(path, receive); },
   async desktop(request) {
@@ -82,7 +88,7 @@ async function display(next, setupMode = false) {
     const target = window;
     reloading = true;
     try {
-      await reloadAfterSaving({ flush: () => target.flushDraft(), join: joinOwned,
+      await reloadAfterSaving({ flush: async () => { await discord?.cancel(); await target.flushDraft(); }, join: joinOwned,
         check: () => { if (window !== target) throw new Error('Window changed'); target.checkDraftFlushed(); },
         reload: async () => { replace(); await target.loadURL('hataori-desktop://instance/'); },
         refuse: () => target.cancelDraftQuit(),
@@ -175,6 +181,16 @@ async function open() {
   root = join(app.getPath('userData'), 'instances', 'default');
   let state = await desktop('prepare', '--resources', resources);
   managed = true; root = await realpath(root);
+  discord = new DiscordConnection({ binary, root, own: owned,
+    info: () => desktop('discord-info'),
+    consent: async account => {
+      const choice = await dialog.showMessageBox(window, { type: 'question', title: 'hataori',
+        message: `Allow ${account.name} (${account.id}) to manage hataori?`,
+        detail: 'This account proved the one-time challenge through Discord. It will be associated with the existing local owner, who retains management access. Existing owner identities are never replaced.',
+        buttons: ['Cancel', 'Allow this account'], defaultId: 0, cancelId: 0 });
+      return choice.response === 1;
+    },
+  });
   menu();
   if (state.version !== app.getVersion()) { await update(); state = await desktop('status'); }
     if (state.intent === 'stopped') {
@@ -199,6 +215,7 @@ else {
     if (reloading) { quitAfterReload = true; return; }
     if (quitting) return;
     quitting = true;
+    facade.cancelDiscord();
     const target = window;
     void quitAfterSaving({
       flush: async () => { if (target) await target.flushDraft(); },

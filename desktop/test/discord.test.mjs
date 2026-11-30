@@ -1,0 +1,86 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+import { DiscordConnection } from '../src/discord.mjs';
+import { discordAction, origin } from '../src/policy.mjs';
+import { installIPC } from '../src/ipc.mjs';
+
+const nonce = 'a'.repeat(32), account = { id: '1000000000000000001', name: 'verified capture account' };
+function fixture(consent = async () => true) {
+  let valid = true, child, input = '', starts = 0;
+  const frame = {}, context = { frame, valid: () => valid };
+  const connection = new DiscordConnection({ binary: '/fixture/hataori', root: '/fixture/root', info: async () => ({ status: 'idle' }), consent,
+    spawnChild(binary, args, options) {
+      starts++; assert.equal(binary, '/fixture/hataori'); assert.deepEqual(args, ['desktop', 'discord', '--root', '/fixture/root']);
+      assert.equal(JSON.stringify(options.env).includes('inert-fixture-token'), false); assert.equal(options.shell, false);
+      child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough() });
+      child.stdin.on('data', data => { input += data; });
+      child.stdin.on('finish', () => queueMicrotask(() => child.emit('close', 0)));
+      return child;
+    },
+  });
+  const event = value => child.stdout.write(JSON.stringify(value) + '\n');
+  const begin = async () => {
+    const request = connection.request({ action: 'begin', token: 'inert-fixture-token', channel: '1000000000000000005' }, context);
+    await Promise.resolve();
+    event({ event: 'challenge', nonce, challenge: '!hataori-connect ' + nonce, bot: '1000000000000000007', expires: Date.now() + 290000 });
+    return request;
+  };
+  return { connection, context, begin, event, get child() { return child; }, get input() { return input; }, get starts() { return starts; }, invalidate() { valid = false; } };
+}
+
+test('verified account requires native consent; token is stdin-only and saved outcome is joined', async () => {
+  let shown;
+  const f = fixture(async value => { shown = value; return true; });
+  assert.equal((await f.begin()).status, 'pending');
+  assert.match(f.input, /inert-fixture-token/u);
+  await assert.rejects(f.connection.request({ action: 'confirm', nonce }, f.context), /Unverified/u);
+  f.event({ event: 'verified', nonce, account });
+  const confirm = f.connection.request({ action: 'confirm', nonce }, f.context);
+  await Promise.resolve(); assert.deepEqual(shown, account);
+  assert.match(f.input, /"action":"confirm"/u); assert.match(f.input, /"account":"1000000000000000001"/u);
+  let joined = false; confirm.then(() => { joined = true; });
+  f.event({ event: 'saved', nonce, account });
+  assert.equal(joined, false); f.child.emit('close', 0);
+  assert.equal((await confirm).status, 'saved');
+  await assert.rejects(f.connection.request({ action: 'confirm', nonce }, f.context));
+});
+
+test('cancellation before/after proof, native refusal, expiry and wrong frame grant nothing', async () => {
+  for (const mode of ['before', 'after', 'native', 'expired', 'frame']) {
+    const f = fixture(async () => false); await f.begin();
+    if (mode !== 'before') f.event({ event: 'verified', nonce, account });
+    if (mode === 'expired') f.connection.now = () => Date.now() + 400000;
+    if (mode === 'frame') f.invalidate();
+    if (mode === 'native') assert.equal((await f.connection.request({ action: 'confirm', nonce }, f.context)).status, 'idle');
+    else {
+      if (mode === 'expired' || mode === 'frame') await assert.rejects(f.connection.request({ action: 'confirm', nonce }, f.context));
+      await f.connection.cancel();
+    }
+    assert.doesNotMatch(f.input, /"action":"confirm"/u);
+  }
+});
+
+test('navigation while native consent is open refuses the account association', async () => {
+  let answer;
+  const f = fixture(() => new Promise(resolve => { answer = resolve; }));
+  await f.begin(); f.event({ event: 'verified', nonce, account });
+  const confirm = f.connection.request({ action: 'confirm', nonce }, f.context);
+  f.invalidate(); await f.connection.cancel(); answer(true);
+  await assert.rejects(confirm); assert.doesNotMatch(f.input, /"action":"confirm"/u);
+});
+
+test('connection IPC is exact-frame, fixed-field and cancels on navigation without generic credential authority', async () => {
+  const handlers = new Map(), contents = Object.assign(new EventEmitter(), { mainFrame: { url: origin + '/' } });
+  let cancelled = 0, context;
+  const dispose = installIPC({ handle: (name, fn) => handlers.set(name, fn), removeHandler: name => handlers.delete(name) }, contents, {
+    discord: async (_value, valueContext) => { context = valueContext; return { status: 'idle' }; }, cancelDiscord: () => { cancelled++; },
+  });
+  const invoke = (request, frame = contents.mainFrame) => handlers.get('hataori:discord:request')({ sender: contents, senderFrame: frame }, request);
+  assert.throws(() => invoke({ action: 'status' }, { url: origin + '/' }));
+  for (const request of [{ action: 'confirm', nonce, account: account.id }, { action: 'begin', token: 'fixture', channel: '/path' }, { action: 'status', root: '/other' }]) assert.throws(() => discordAction(request));
+  await invoke({ action: 'status' }); assert.equal(context.valid(), true);
+  contents.emit('did-start-navigation', {}, origin + '/', false, true);
+  assert.equal(context.valid(), false); assert.equal(cancelled, 1); dispose();
+});

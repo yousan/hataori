@@ -86,42 +86,49 @@ required. Opu alone performs the authorized mounted-DMG/copy/fresh GUI launch
 and screenshot before a replacement private candidate is returned for trial.
 No public tag/Release or production/user-session operation is authorized.
 
-## Explicit Discord connection: remaining implementation
+## Explicit Discord connection
 
-The local-task path does not implement Discord connection by writing arbitrary
-owner IDs. The current contextual explanation is not connection acceptance.
-The minimum separate steps in this issue are:
+Only Settings → Connect Discord mounts the credential component. It explains
+Discord application/bot installation, Message Content Intent and channel
+permissions. A bot token and text-channel ID are collected only there, sent
+through a dedicated exact-frame IPC and a new helper's stdin. The token is
+never an argv/environment value, event field, draft or public manifest.
 
-1. Add a desktop-only integration component, entered only from Settings. Explain
-   the adapter's actual Discord application/bot setup, required gateway intents
-   and installation permissions. Collect its bot credential only in that action;
-   keep it out of argv, events, logs, draft records and public manifests.
-2. Add a desktop integration helper that verifies the bot using the supported
-   adapter, then issues a short-lived one-time challenge. Only an authenticated
-   Discord gateway event from a non-bot human account proving that challenge can
-   produce a candidate human identity. Entering a user ID, bot identity or first
-   arrival alone proves nothing. Cancellation expires the pending challenge and
-   writes no principal association.
-3. Display that verified account in the native component and ask: "Allow this
-   account to manage hataori?" Bind confirmation to the exact challenge/account,
-   current native frame and unchanged existing owner. Associate the verified ID
-   with the existing local owner; never replace a configured owner. Refuse a
-   collision or existing association that cannot be reconciled safely.
-4. Persist only the confirmed integration in new private desktop-owned metadata;
-   retain the base configuration and prior credentials. Add a disjoint daemon
-   load hunk before driver construction to merge the confirmed integration with
-   its exact recorded owner/configuration binding. A changed binding is a refusal,
-   not an owner migration. A joined daemon refresh must retain hosts, drafts,
-   workspaces, Stop intent and optional login settings.
-5. Test successful verification/confirmation, cancellation before and after
-   verification, expired/replayed proof, bot/unverified arrivals, pre-existing
-   owner, wrong frame and relaunch using isolated fake adapter captures. Real
-   connection remains unaccepted until explicitly exercised; local use never
-   depends on any of these steps.
+`internal/surface/discord/desktop_verify.go` checks the actual bot REST identity,
+reuses the driver's identity guard, validates an accessible server text channel,
+and authenticates the bot again through gateway READY. A random five-minute
+challenge accepts only an exact MESSAGE_CREATE from a non-bot, non-system,
+non-webhook human in that channel and guild. No typed human ID, bot identity,
+first arrival, edited message or unrelated message constitutes proof. The
+verification gateway closes and joins before returning the candidate account.
 
-These additions need only new desktop integration files/components, the
-desktop action whitelist/main-process handoff, new `desktop.setup.*` strings and
-the described daemon load hunk. They do not need changes to the shared App,
-AllThreads, Details, existing catalog entries, worker or CSS hunks. The existing
-Discord driver/authentication hunks must be checked for exact overlap before
-editing; a bounded handoff is needed only if reuse requires changing such a hunk.
+The native main process displays the immutable verified username and ID and
+asks whether it may manage hataori. The renderer cannot supply an account or
+the consent result. Confirmation is bound to the same challenge, deadline,
+exact frame, unchanged base configuration and existing owner. Navigation,
+cancellation, expiry and replay refuse the association. An existing owner ID
+on that service, or an ID already assigned to another person, cannot be
+replaced. Cancelling before or after verification writes no connection/token.
+Once native consent accepts a commit, its exact helper outcome is joined;
+an uncertain save is not silently retried.
+
+`desktopstate.CommitIntegration` exclusively creates a new private token file
+and atomically inserts the confirmed record into the separate desktop database.
+No base configuration, prior credential, owner name, draft, task, login setting
+or Start/Stop selection is overwritten. Interrupted unreferenced token files
+are retained. Relaunch rechecks the exact configuration and token bindings.
+The daemon's desktop-only default hook overlays only the confirmed driver,
+channel and verified association with the existing local owner.
+
+A separate selection revision asks the existing launcher to refresh a running
+daemon only after its old lifetime pipe closes and joins. A persisted Stop
+wins a racing refresh and remains stopped. Detached hosts/workspaces are
+retained. The UI reports **saved**, not an invented connected state; gateway,
+permission or daemon failures remain failures. No integration code runs merely
+because a task succeeds, time passes or the app opens without Discord.
+
+Focused isolated cases cover real captured bot/human/webhook payloads through
+a fake REST/gateway; success, cancellation before/after proof, expiry, replay,
+wrong frame/account, existing owner, changed configuration and retained local
+work. These are not live-account or real-Mac acceptance. Final-source reviews,
+applicable full CI and Opu-owned installation/GUI acceptance remain gates.

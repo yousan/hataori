@@ -6,6 +6,17 @@
 // values in braces, such as {n}; t fills them in.
 
 const en = {
+  "desktop.setup.discordSetup": "Create your own bot at discord.com/developers/applications. Enable Message Content Intent, install it in your server with the bot and applications.commands scopes, and enter its bot token only here. This does not use your personal Discord token.",
+  "desktop.setup.discordPermissions": "Choose a server text channel where the bot can View Channel, Read Message History, Create Public Threads, Send Messages in Threads, Attach Files and Add Reactions. Send the one-time message below yourself in that channel within five minutes. Bot and webhook messages do not prove your account.",
+  "desktop.setup.discordToken": "Bot token",
+  "desktop.setup.discordChannel": "Server text channel ID",
+  "desktop.setup.discordVerify": "Verify bot and open challenge",
+  "desktop.setup.discordChallenge": "Send this exact one-time message in the chosen channel:",
+  "desktop.setup.discordAccount": "Verified account: {name} ({id})",
+  "desktop.setup.discordConfirm": "Review management permission…",
+  "desktop.setup.discordSaved": "Connection saved for the existing owner. A running daemon reloads it after joining its old lifetime; persistent Stop remains stopped until explicit Start. This does not change your login settings or local work.",
+  "desktop.setup.discordFailed": "Verification or saving was refused. No unverified account gains authority. Cancel and start a new attempt; existing owner, connection, drafts and tasks are retained.",
+  "desktop.setup.discordCancel": "Cancel / return to local work",
   "desktop.setup.prompt": "What would you like help with?",
   "desktop.setup.request": "Your request",
   "desktop.setup.folder": "Choose a working folder",
@@ -511,6 +522,17 @@ export type Key = keyof typeof en;
 export type Catalog = { readonly [K in Key]: string };
 
 const ja: Catalog = {
+  "desktop.setup.discordSetup": "discord.com/developers/applicationsで自分のbotを作成し、Message Content Intentを有効にします。botとapplications.commandsのscopeでサーバーへ追加し、bot tokenはここだけに入力してください。個人アカウントのtokenは使いません。",
+  "desktop.setup.discordPermissions": "botにチャンネル閲覧、メッセージ履歴閲覧、公開スレッド作成、スレッド内送信、ファイル添付、リアクション追加を許可したサーバーのテキストチャンネルを選びます。5分以内に下の一度限りのメッセージを自分で投稿してください。botやwebhookの投稿では本人確認できません。",
+  "desktop.setup.discordToken": "Bot token",
+  "desktop.setup.discordChannel": "サーバーのテキストチャンネルID",
+  "desktop.setup.discordVerify": "Botを検証して本人確認を開始",
+  "desktop.setup.discordChallenge": "選んだチャンネルにこのメッセージをそのまま投稿してください：",
+  "desktop.setup.discordAccount": "検証済みアカウント：{name}（{id}）",
+  "desktop.setup.discordConfirm": "管理権限の確認へ…",
+  "desktop.setup.discordSaved": "既存の所有者に接続を保存しました。起動中のdaemonは旧処理の終了を待って接続を読み込みます。停止状態は明示的なStartまで保持し、ログイン設定やローカル作業は変更しません。",
+  "desktop.setup.discordFailed": "検証または保存を拒否しました。未検証のアカウントに権限は付与しません。取消後にやり直せます。既存の所有者、接続、下書き、作業は保持します。",
+  "desktop.setup.discordCancel": "取消／ローカル作業へ戻る",
   "desktop.setup.prompt": "何を手伝いましょうか？",
   "desktop.setup.request": "依頼内容",
   "desktop.setup.folder": "作業フォルダを選ぶ",

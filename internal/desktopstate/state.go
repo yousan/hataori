@@ -31,9 +31,10 @@ type State struct {
 // daemon never changes Stopped to Running. Paths are immutable versioned files;
 // referenced old files are retained, including on uninstall.
 type Selection struct {
-	Intent  string `json:"intent"`
-	Version string `json:"version"`
-	Binary  string `json:"binary"`
+	Intent   string `json:"intent"`
+	Version  string `json:"version"`
+	Binary   string `json:"binary"`
+	Revision string `json:"revision,omitempty"` // confirmed integration refresh, never Start intent
 }
 
 const (
@@ -219,6 +220,9 @@ func (s *State) Read(ctx context.Context) (Selection, error) {
 	err := s.db.QueryRowContext(ctx, `SELECT intent,version,binary FROM desired WHERE id=1`).Scan(&d.Intent, &d.Version, &d.Binary)
 	if err == nil {
 		err = validSelection(d)
+	}
+	if err == nil {
+		d.Revision, err = s.integrationRevision(ctx)
 	}
 	return d, err
 }

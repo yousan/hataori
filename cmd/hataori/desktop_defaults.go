@@ -88,6 +88,9 @@ func desktopConfigureDefaults(ctx context.Context, root string, cfg *instance.Co
 	if err != nil || !owned {
 		return false, err
 	}
+	if err := desktopLoadDiscord(ctx, root, cfg); err != nil {
+		return false, err
+	}
 	if len(cfg.Adapters) == 0 {
 		found := desktopAgents(exec.LookPath)
 		cfg.Adapters = map[string][]byte{}

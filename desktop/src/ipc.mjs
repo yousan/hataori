@@ -1,4 +1,4 @@
-import { desktopAction, duplex, maxMessage, senderOK } from './policy.mjs';
+import { desktopAction, discordAction, duplex, maxMessage, senderOK } from './policy.mjs';
 
 // A single window/instance owns these handlers. No channel accepts a root,
 // binary, URL, identity or socket pathname from the renderer.
@@ -29,6 +29,12 @@ export function installIPC(ipc, contents, transport) {
       if (generation !== started || !senderOK(event, contents)) throw new Error('Desktop frame changed');
       return result;
     } finally { desktopBusy = false; }
+  });
+  handle('hataori:discord:request', async (event, value) => {
+    discordAction(value);
+    if (typeof transport.discord !== 'function') throw new Error('Connection unavailable');
+    const started = generation;
+    return transport.discord(value, { frame: event.senderFrame, valid: () => generation === started && senderOK(event, contents) });
   });
   handle('hataori:native:open', (event, id, path) => {
     if (!Number.isSafeInteger(id) || id < 1 || streams.has(id) || streams.size >= 16 || !duplex.has(path)) throw new Error('Refused stream');
@@ -72,6 +78,7 @@ export function installIPC(ipc, contents, transport) {
   });
   const drop = () => {
     generation++;
+    transport.cancelDiscord?.();
     for (const stream of streams.values()) stream.socket?.close();
     streams.clear();
   };

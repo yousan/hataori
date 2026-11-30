@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/yousan/hataori/internal/desktopstate"
+	"github.com/yousan/hataori/internal/surface/discord"
 	"github.com/yousan/hataori/internal/version"
 )
 
@@ -27,7 +28,7 @@ func desktopMain(ctx context.Context, args []string, input io.ReadCloser, output
 		return 0
 	}
 	switch args[0] {
-	case "child", "launcher", "register", "select", "start", "stop", "status", "setup", "prepare", "tasks", "stage", "login-install", "login-info":
+	case "child", "launcher", "register", "select", "start", "stop", "status", "setup", "prepare", "tasks", "discord", "discord-info", "stage", "login-install", "login-info":
 	default:
 		return exitUsage
 	}
@@ -63,6 +64,10 @@ func desktopMain(ctx context.Context, args []string, input io.ReadCloser, output
 		err = desktopChild(ctx, *root, input, func(ctx context.Context, root string) int {
 			return command(ctx, "run", []string{"--root", root, "--native"}, output, stderr)
 		})
+	} else if args[0] == "discord" {
+		err = desktopDiscordMain(ctx, *root, input, output, discord.VerifyDesktop)
+	} else if args[0] == "discord-info" {
+		err = desktopDiscordInfo(ctx, *root, output)
 	} else if args[0] == "tasks" {
 		err = desktopTaskMain(ctx, *root, input, output)
 	} else if args[0] == "prepare" {
