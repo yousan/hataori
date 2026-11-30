@@ -1,8 +1,36 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DesktopDraftWriter, type DesktopDraft, type DesktopRequest } from "../src/desktop-home.ts";
+import { DesktopDraftWriter, openDesktopThread, desktopText, type DesktopDraft, type DesktopRequest } from "../src/desktop-home.ts";
 
 const draft: DesktopDraft = { key: "a".repeat(32), text: "first", folder: "", repository: "" };
+
+test("Japanese, emoji and escaped drafts stay within UTF-8 and JSON persistence limits", () => {
+  for (const input of ["日".repeat(12000), "🌱".repeat(10000), "\u0001".repeat(32768), "ordinary request"]) {
+    const text = desktopText(input);
+    assert.ok(new TextEncoder().encode(text).length <= 32768);
+    assert.equal(text.includes("\ufffd"), false);
+    assert.ok(new TextEncoder().encode(JSON.stringify({ action: "save", ...draft, text, repository: "\u0001".repeat(2048) })).length < 65536);
+  }
+  assert.equal(desktopText("日".repeat(12000)), "日".repeat(10922));
+  assert.equal(desktopText("ordinary request"), "ordinary request");
+});
+
+test("second accepted task notifies an already-mounted history consumer", t => {
+  const before = new Map<string, PropertyDescriptor | undefined>();
+  const selected: number[] = [];
+  const history = { state: { unrelated: true, hataoriThread: 0, hataoriHost: "previous-host" }, replaceState(state: typeof history.state) { this.state = state; } };
+  class HistoryEvent { type: string; state: typeof history.state; constructor(type: string, init: { state: typeof history.state }) { this.type = type; this.state = init.state; } }
+  for (const [key, value] of Object.entries({ history, PopStateEvent: HistoryEvent, window: { dispatchEvent(event: HistoryEvent) { assert.equal(event.type, "popstate"); selected.push(event.state.hataoriThread); } } })) {
+    before.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+  }
+  t.after(() => { for (const [key, old] of before) { if (old) Object.defineProperty(globalThis, key, old); else Reflect.deleteProperty(globalThis, key); } });
+  openDesktopThread(1); openDesktopThread(2);
+  assert.deepEqual(selected, [1, 2]); assert.equal(history.state.unrelated, true);
+  assert.equal("hataoriHost" in history.state, false);
+  openDesktopThread(undefined); assert.equal(selected.length, 2);
+  assert.throws(() => openDesktopThread(-1));
+});
 
 test("draft writer keeps latest edits, finishes before explicit execution and never replays failed input", async () => {
   const calls: DesktopRequest[] = [];

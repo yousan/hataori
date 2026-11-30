@@ -20,6 +20,7 @@ import (
 	"github.com/yousan/hataori/internal/runner"
 	"github.com/yousan/hataori/internal/session"
 	"github.com/yousan/hataori/internal/store"
+	"github.com/yousan/hataori/internal/wire"
 )
 
 func localTaskFixture(t *testing.T) (context.Context, string, *desktopstate.State) {
@@ -49,6 +50,36 @@ type localTaskAPI struct {
 	calls []control.StartRequest
 	fail  error
 	id    control.ThreadID
+}
+
+func TestDesktopAgentRefusalAcrossRealWirePreservesDraftWithoutInventedErrorCode(t *testing.T) {
+	ctx, root, _ := localTaskFixture(t)
+	api := &localTaskAPI{fail: control.ErrUnknownAgent}
+	server, err := wire.Listen(root, api, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	serveCtx, cancel := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- server.Serve(serveCtx) }()
+	defer func() { cancel(); server.Close(); <-done }()
+	client, err := wire.Dial(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if _, err := client.Start(ctx, control.StartRequest{}); err == nil || errors.Is(err, control.ErrUnknownAgent) {
+		t.Fatal("fixture must exercise generic wire error", err)
+	}
+	d, _, _ := taskCall(t, ctx, root, desktopTaskRequest{Action: "load"}, true, nil, nil)
+	d, _, err = taskCall(t, ctx, root, desktopTaskRequest{Action: "save", Key: d.Key, Text: "Keep this draft for explicit retry"}, true, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, status, err := taskCall(t, ctx, root, desktopTaskRequest{Action: "start", Key: d.Key}, true, client, nil)
+	if err != nil || status != "execution_unavailable" || got.Text != d.Text || got.Thread != 0 {
+		t.Fatal(got, status, err)
+	}
 }
 
 func (a *localTaskAPI) Start(_ context.Context, r control.StartRequest) (control.ThreadID, error) {
@@ -185,6 +216,16 @@ type desktopFixtureRunner struct {
 	launches []core.Launch
 }
 
+type desktopFixtureAdopter struct {
+	core.Workspaces
+	calls int
+}
+
+func (a *desktopFixtureAdopter) Adopt(_ context.Context, _ control.ThreadID, p core.Placement) (string, bool, error) {
+	a.calls++
+	return p.Dir, true, nil
+}
+
 func (r *desktopFixtureRunner) Start(_ context.Context, l core.Launch) error {
 	r.launches = append(r.launches, l)
 	return nil
@@ -247,5 +288,22 @@ func TestDesktopURLFreeRequestUsesOrdinaryCoreAndVerifiedFolder(t *testing.T) {
 	}
 	if _, err := (desktopRemover{state: s}).Remove(ctx, p.Path); err == nil {
 		t.Fatal("local files reached generic remover")
+	}
+	// A stored task opened through the optional repository action must use
+	// ordinary Git recovery, not a nonexistent local-directory receipt.
+	delegate := &desktopFixtureAdopter{}
+	w := desktopWorkspaces{Workspaces: delegate, state: s, store: st}
+	if _, err := st.DB.ExecContext(ctx, `UPDATE threads SET repo='https://example.invalid/project.git' WHERE id=?`, int64(got.Thread)); err != nil {
+		t.Fatal(err)
+	}
+	proof := core.Placement{Dir: "inert git placement", Dev: 1, Inode: 2}
+	if dir, ok, err := w.Adopt(ctx, got.Thread, proof); err != nil || !ok || dir != proof.Dir || delegate.calls != 1 {
+		t.Fatal(dir, ok, err, delegate.calls)
+	}
+	if _, err := st.DB.ExecContext(ctx, `UPDATE threads SET repo='' WHERE id=?`, int64(got.Thread)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := w.Adopt(ctx, got.Thread, proof); err == nil || delegate.calls != 1 {
+		t.Fatal("invalid local proof fell through to Git", err)
 	}
 }

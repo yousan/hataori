@@ -160,9 +160,8 @@ func desktopTaskRequestMain(ctx context.Context, root string, in io.Reader, out 
 		result["status"] = "started"
 		if startErr != nil {
 			result["status"] = "execution_unavailable"
-			if errors.Is(startErr, control.ErrUnknownAgent) {
-				result["status"] = "refresh_agent"
-			}
+		} else if id == 0 {
+			result["status"] = "execution_unavailable"
 		}
 	default:
 		return errors.New("desktop: unsupported local action")

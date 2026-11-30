@@ -21,7 +21,7 @@ export function desktopAction(value) {
   const actions = { load: [], new: [], 'choose-folder': [], start: ['key'], save: ['key', 'text', 'folder', 'repository'] };
   const keys = Object.hasOwn(actions, value.action) ? actions[value.action] : null;
   if (!keys || Object.keys(value).some(key => key !== 'action' && !keys.includes(key)) || keys.some(key => typeof value[key] !== 'string')) throw new Error('Refused desktop fields');
-  if (Buffer.byteLength(JSON.stringify(value)) > 65536 || value.text?.length > 32768 || value.key && !/^[0-9a-f]{32}$/u.test(value.key) || value.folder && !/^[0-9a-f]{32}$/u.test(value.folder)) throw new Error('Refused desktop value');
+  if (Buffer.byteLength(JSON.stringify(value)) > 65536 || value.text !== undefined && (Buffer.byteLength(value.text) > 32768 || value.text.includes('\0')) || value.key && !/^[0-9a-f]{32}$/u.test(value.key) || value.folder && !/^[0-9a-f]{32}$/u.test(value.folder)) throw new Error('Refused desktop value');
   return value;
 }
 

@@ -9,7 +9,7 @@ export interface DesktopReply {
   draft?: DesktopDraft;
   folder?: string;
   cancelled?: boolean;
-  status?: "started" | "needs_agent" | "execution_unavailable" | "refresh_agent";
+  status?: "started" | "needs_agent" | "execution_unavailable";
 }
 
 // StrictMode may mount twice while the first IPC is pending. Share only this
@@ -18,6 +18,32 @@ let initialDraft: Promise<DesktopReply> | undefined;
 export function loadDesktopDraft(): Promise<DesktopReply> {
   initialDraft ??= desktopRequest({ action: "load" }).catch(error => { initialDraft = undefined; throw error; });
   return initialDraft;
+}
+
+// App also stays mounted when the composer is visible. Use its existing
+// history notification so a second accepted task selects that new thread.
+export function openDesktopThread(thread: number | undefined) {
+  if (thread === undefined) return;
+  if (!Number.isSafeInteger(thread) || thread < 1) throw new Error("Invalid desktop task");
+  const state = { ...history.state, hataoriThread: thread };
+  delete state.hataoriHost;
+  history.replaceState(state, "");
+  window.dispatchEvent(new PopStateEvent("popstate", { state: history.state }));
+}
+
+// Keep every accepted edit within both the Go UTF-8 limit and the bounded JSON
+// envelope (including escaped controls), without splitting a Unicode scalar.
+export function desktopText(input: string): string {
+  const encoder = new TextEncoder();
+  let bytes = 0, wire = 0, units = 0;
+  for (const scalar of input) {
+    if (scalar === "\0") break;
+    const b = encoder.encode(scalar).length;
+    const w = encoder.encode(JSON.stringify(scalar)).length - 2;
+    if (bytes + b > 32768 || wire + w > 48000) break;
+    bytes += b; wire += w; units += scalar.length;
+  }
+  return input.slice(0, units);
 }
 export type DesktopRequest = { action: "load" | "new" | "choose-folder" } |
   { action: "start"; key: string } |

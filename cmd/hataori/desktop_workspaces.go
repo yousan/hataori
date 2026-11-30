@@ -32,10 +32,16 @@ type desktopWorkspaces struct {
 }
 
 func (w desktopWorkspaces) local(ctx context.Context, id control.ThreadID) (desktopstate.LocalWorkspace, bool, error) {
-	var scope, key string
-	err := w.store.DB.QueryRowContext(ctx, `SELECT t.scope,l.thread FROM threads t JOIN links l ON l.thread_id=t.id WHERE t.id=? AND l.client=? AND l.channel=?`, int64(id), desktopLocalClient, desktopLocalScope).Scan(&scope, &key)
-	if err != nil || scope != desktopLocalScope {
-		return desktopstate.LocalWorkspace{}, false, err
+	var scope, key, repo string
+	err := w.store.DB.QueryRowContext(ctx, `SELECT scope,repo FROM threads WHERE id=?`, int64(id)).Scan(&scope, &repo)
+	if err != nil {
+		return desktopstate.LocalWorkspace{}, true, err
+	}
+	if scope != desktopLocalScope || repo != "" {
+		return desktopstate.LocalWorkspace{}, false, nil
+	}
+	if err := w.store.DB.QueryRowContext(ctx, `SELECT thread FROM links WHERE thread_id=? AND client=? AND channel=?`, int64(id), desktopLocalClient, desktopLocalScope).Scan(&key); err != nil {
+		return desktopstate.LocalWorkspace{}, true, err
 	}
 	var p desktopstate.LocalWorkspace
 	err = w.state.LocalRecord(ctx, "workspace:"+key, &p)

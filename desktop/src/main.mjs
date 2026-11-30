@@ -49,9 +49,10 @@ const facade = {
     if (request.action === 'choose-folder') {
       const target = window;
       if (!target || target.isDestroyed() || quitting) throw new Error('Desktop window unavailable');
+      const page = target.webContents.getURL(), frame = target.webContents.mainFrame;
       const picked = await dialog.showOpenDialog(target, { properties: ['openDirectory'] });
       if (picked.canceled || picked.filePaths.length !== 1) return { cancelled: true };
-      if (window !== target || target.isDestroyed() || quitting || target.webContents.getURL() !== 'hataori-desktop://instance/') throw new Error('Desktop window changed');
+      if (window !== target || target.isDestroyed() || quitting || target.webContents.mainFrame !== frame || target.webContents.getURL() !== page) throw new Error('Desktop window changed');
       return desktopRequest(binary, root, { action: 'choose', path: picked.filePaths[0] });
     }
     return desktopRequest(binary, root, request);
@@ -91,7 +92,7 @@ async function stage() { return desktop('stage', '--resources', resources); }
 async function start() {
   if (!managed) throw new Error('External instance is not app managed');
   const next = await startLocal({ persistStart: () => desktop('start'),
-    launch: async () => { const selected = await desktop('status'); await launchLocal(selected.binary, root); }, ready: waitForDaemon });
+    launch: () => launchLocal(binary, root), ready: waitForDaemon });
   await display(next); notify('Daemon started.');
 }
 async function stop() {
@@ -152,7 +153,9 @@ async function open() {
       await dialog.showMessageBox({ title: 'hataori', message: 'Daemon remains stopped. Use Start daemon in the menu bar when ready.', buttons: ['OK'] });
       return;
     }
-  await launchLocal(state.binary, root);
+  // The launcher comes only from this verified app. A persisted selection is
+  // data until its private manifest/hash/compatibility check inside launcher.
+  await launchLocal(binary, root);
   await display(await waitForDaemon());
 }
 
