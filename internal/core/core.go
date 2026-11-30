@@ -1533,8 +1533,10 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 		}
 	}
 	var observations map[string]placement.Observation
+	var unlockPlacement func()
 	if !confined && a.c.Placement != nil {
-		defer a.c.locks.lock("machine-placement")()
+		unlockPlacement = sync.OnceFunc(a.c.locks.lock("machine-placement"))
+		defer unlockPlacement()
 		observations = a.c.placementObservations(ctx, chosen)
 		if r.Machine != "" {
 			if err := a.c.Store.Update(ctx, func(tx *store.Tx) error {
@@ -1736,6 +1738,11 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 		}
 		return keep(ctx, tx, id, kept, a.caller.NoAnswer)
 	})
+	// The machine choice and capacity reservation are durable together. No
+	// other scope needs to wait for this session's workspace or agent I/O.
+	if unlockPlacement != nil {
+		unlockPlacement()
+	}
 	if errors.Is(err, errDup) { // a concurrent call with the same key won
 		id, _, err := a.c.started(ctx, inboxKey)
 		if err != nil {
@@ -1892,15 +1899,14 @@ func (c *Core) sameKind(ctx context.Context, id control.ThreadID, kind control.T
 // given by Workspaces.Confined. A failure is recorded as the session's end.
 func (c *Core) launch(ctx context.Context, l Launch, repo string) error {
 	defer c.locks.lock(fmt.Sprintf("launch:%d", l.Session))()
-	if c.Placement != nil {
-		var launch int
-		var state string
-		if err := c.Store.DB.QueryRowContext(ctx, `SELECT launch,state FROM sessions WHERE id=?`, l.Session).Scan(&launch, &state); err != nil {
-			return err
-		}
-		if launch == 0 || state != "creating" {
-			return nil
-		}
+	// Recovery can overlap the original start, including implicit-local mode.
+	var launch int
+	var state string
+	if err := c.Store.DB.QueryRowContext(ctx, `SELECT launch,state FROM sessions WHERE id=?`, l.Session).Scan(&launch, &state); err != nil {
+		return err
+	}
+	if launch == 0 || state != "creating" {
+		return nil
 	}
 	var err error
 	if err := c.AdmitSession(ctx, l.Session); err != nil {
@@ -1989,15 +1995,13 @@ func (c *Core) launch(ctx context.Context, l Launch, repo string) error {
 // session's end.
 func (c *Core) resume(ctx context.Context, sid int64, f FirstInput) error {
 	defer c.locks.lock(fmt.Sprintf("launch:%d", sid))()
-	if c.Placement != nil {
-		var launch int
-		var state string
-		if err := c.Store.DB.QueryRowContext(ctx, `SELECT launch,state FROM sessions WHERE id=?`, sid).Scan(&launch, &state); err != nil {
-			return err
-		}
-		if launch == 0 || state != "creating" {
-			return nil
-		}
+	var launch int
+	var state string
+	if err := c.Store.DB.QueryRowContext(ctx, `SELECT launch,state FROM sessions WHERE id=?`, sid).Scan(&launch, &state); err != nil {
+		return err
+	}
+	if launch == 0 || state != "creating" {
+		return nil
 	}
 	if err := c.AdmitSession(ctx, sid); err != nil {
 		return c.waitForMachine(ctx, sid, err)
