@@ -37,9 +37,12 @@ export function desktopText(input: string): string {
   const encoder = new TextEncoder();
   let bytes = 0, wire = 0, units = 0;
   for (const scalar of input) {
-    if (scalar === "\0") break;
+    const point = scalar.codePointAt(0)!;
+    if (point === 0 || point >= 0xd800 && point <= 0xdfff) break;
     const b = encoder.encode(scalar).length;
-    const w = encoder.encode(JSON.stringify(scalar)).length - 2;
+    // Go's default json.Marshal additionally escapes HTML and JS separators.
+    // This must fit the persisted record, as well as the IPC request body.
+    const w = /[<>&\u2028\u2029]/u.test(scalar) ? 6 : encoder.encode(JSON.stringify(scalar)).length - 2;
     if (bytes + b > 32768 || wire + w > 48000) break;
     bytes += b; wire += w; units += scalar.length;
   }

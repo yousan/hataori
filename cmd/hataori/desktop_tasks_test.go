@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/yousan/hataori/internal/agent"
@@ -148,6 +149,31 @@ func TestDesktopLocalDraftWithoutAgentPersistsAndUsesNoRepositoryOrDiscord(t *te
 	// A second click navigates to the accepted task; it never replays input.
 	if _, _, err := taskCall(t, ctx, root, desktopTaskRequest{Action: "start", Key: d.Key}, true, api, nil); err != nil || len(api.calls) != 1 {
 		t.Fatal(err, api.calls)
+	}
+}
+
+func TestDesktopMultibyteAndMarkupDraftsSurviveActualRecordEncodingAndReopen(t *testing.T) {
+	ctx, root, _ := localTaskFixture(t)
+	// These are the composer's scalar/Go-JSON budgets, not a fake agent output.
+	for _, text := range []string{strings.Repeat("日", 10922), strings.Repeat("🌱", 8192), strings.Repeat("<", 8000), strings.Repeat(">&\u2028\u2029", 2000)} {
+		d, _, err := taskCall(t, ctx, root, desktopTaskRequest{Action: "new"}, false, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, _, err = taskCall(t, ctx, root, desktopTaskRequest{Action: "save", Key: d.Key, Text: text, Repository: strings.Repeat("&", 2048)}, false, nil, nil)
+		if err != nil {
+			t.Fatal("accepted composer input did not persist", err)
+		}
+		reopened, err := desktopstate.Open(ctx, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var saved desktopDraft
+		err = reopened.LocalRecord(ctx, "draft", &saved)
+		reopened.Close()
+		if err != nil || saved != d || saved.Text != text {
+			t.Fatal("draft changed on reopen", err)
+		}
 	}
 }
 

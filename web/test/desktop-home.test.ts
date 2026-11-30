@@ -5,13 +5,14 @@ import { DesktopDraftWriter, openDesktopThread, desktopText, type DesktopDraft, 
 const draft: DesktopDraft = { key: "a".repeat(32), text: "first", folder: "", repository: "" };
 
 test("Japanese, emoji and escaped drafts stay within UTF-8 and JSON persistence limits", () => {
-  for (const input of ["日".repeat(12000), "🌱".repeat(10000), "\u0001".repeat(32768), "ordinary request"]) {
+  for (const input of ["日".repeat(12000), "🌱".repeat(10000), "\u0001".repeat(32768), "<".repeat(12000), ">&\u2028\u2029".repeat(4000), "ordinary request"]) {
     const text = desktopText(input);
     assert.ok(new TextEncoder().encode(text).length <= 32768);
     assert.equal(text.includes("\ufffd"), false);
     assert.ok(new TextEncoder().encode(JSON.stringify({ action: "save", ...draft, text, repository: "\u0001".repeat(2048) })).length < 65536);
   }
   assert.equal(desktopText("日".repeat(12000)), "日".repeat(10922));
+  assert.equal(desktopText("<".repeat(12000)), "<".repeat(8000));
   assert.equal(desktopText("ordinary request"), "ordinary request");
 });
 
