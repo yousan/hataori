@@ -2846,11 +2846,16 @@ func (i inside) all() bool { return i.dir || i.names >= i.links }
 // openFile is a file that lsof reports, with the fields as it prints them.
 type openFile struct{ pid, thread, fd, kind, dev, ino, name string }
 
-// vanished is a Linux descriptor that closed while lsof read its link.
-// It permits a new proof, never accepting the incomplete one.
+// vanished recognizes a missing Linux procfs lookup.
+// It requests a new complete process proof, not a process-exit finding.
 func (f openFile) vanished() bool {
 	if runtime.GOOS != "linux" {
 		return false
+	}
+	if pid, err := strconv.ParseUint(f.pid, 10, 64); err == nil && pid > 0 &&
+		strconv.FormatUint(pid, 10) == f.pid && f.thread == "" &&
+		f.name == "/proc/"+f.pid+"/exe (readlink: No such file or directory)" {
+		return true
 	}
 	if _, err := strconv.ParseUint(f.fd, 10, 64); err != nil {
 		return false
