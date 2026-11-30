@@ -16,6 +16,15 @@ const writes = new Set([
 ]);
 export const duplex = new Set(['/api/operate', '/api/attach']);
 
+export function desktopAction(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || typeof value.action !== 'string') throw new Error('Refused desktop action');
+  const actions = { load: [], new: [], 'choose-folder': [], start: ['key'], save: ['key', 'text', 'folder', 'repository'] };
+  const keys = Object.hasOwn(actions, value.action) ? actions[value.action] : null;
+  if (!keys || Object.keys(value).some(key => key !== 'action' && !keys.includes(key)) || keys.some(key => typeof value[key] !== 'string')) throw new Error('Refused desktop fields');
+  if (Buffer.byteLength(JSON.stringify(value)) > 65536 || value.text?.length > 32768 || value.key && !/^[0-9a-f]{32}$/u.test(value.key) || value.folder && !/^[0-9a-f]{32}$/u.test(value.folder)) throw new Error('Refused desktop value');
+  return value;
+}
+
 export function route(raw, method = 'GET', socket = false, setup = false) {
   if (typeof raw !== 'string' || raw.length > 8192 || /[\\\x00-\x20\x7f]/u.test(raw)) throw new Error('Refused route');
   // Validate before URL normalization can erase dot segments or credentials.

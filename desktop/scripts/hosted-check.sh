@@ -30,7 +30,7 @@ npm ci --ignore-scripts --prefix desktop
 node desktop/node_modules/electron/install.js
 npm test --prefix desktop
 node desktop/node_modules/electron/cli.js desktop/test/runtime-main.mjs | tee "$RUNNER_TEMP/desktop-runtime.log"
-for name in existing-page-csp-and-sandbox remote-navigation-and-unexpected-capability-refused fetch-event-and-terminal-streams private-duplex-first-message-and-close daemon-only-held-fake-turn-host-and-offset-reconnect cross-version-staged-production-launcher-upgrade persistent-stop-survives-launcher-restart-until-explicit-start fixture-graceful-cleanup-no-pid-lookup; do
+for name in existing-page-csp-and-sandbox local-first-composer-url-free-real-core remote-navigation-and-unexpected-capability-refused fetch-event-and-terminal-streams private-duplex-first-message-and-close daemon-only-held-fake-turn-host-and-offset-reconnect cross-version-staged-production-launcher-upgrade persistent-stop-survives-launcher-restart-until-explicit-start fixture-graceful-cleanup-no-pid-lookup; do
   grep -q "^PASS desktop hosted $name$" "$RUNNER_TEMP/desktop-runtime.log"
   printf 'PASS %s %s %s\n' "$DESKTOP_HEAD" "$RUNNER_OS" "$name" >> "$GITHUB_STEP_SUMMARY"
 done

@@ -96,17 +96,51 @@ async function run() {
   active(); console.log('Desktop hosted phase: private page fetched');
   await app.whenReady();
   active();
-  const facade = { fetch: request => transport.fetch(request), socket: (...args) => transport.socket(...args), close: () => transport.close() };
+  const facade = { fetch: request => transport.fetch(request), socket: (...args) => transport.socket(...args), close: () => transport.close(),
+    desktop: async request => (await tell('desktop ' + Buffer.from(JSON.stringify(request)).toString('base64'), 'desktop')).reply };
   window = await createWindow(electron, facade, join(dirname(fileURLToPath(import.meta.url)), '../src/preload.cjs'));
   active(); console.log('Desktop hosted phase: window loaded');
   const evaluate = async code => { active(); const value = await window.webContents.executeJavaScript(code); active(); return value; };
   const security = await evaluate(`({ origin:location.origin, require:typeof require, process:typeof process, buffer:typeof Buffer, bridge:Object.keys(window.hataoriNative) })`);
   assert.equal(security.origin, 'hataori-desktop://instance');
   for (const name of ['require', 'process', 'buffer']) assert.equal(security[name], 'undefined');
-  assert.deepEqual(security.bridge, ['connect']);
+  assert.deepEqual(security.bridge, ['desktop', 'connect']);
   const prefs = window.webContents.getLastWebPreferences();
   assert.equal(prefs.nodeIntegration, false); assert.equal(prefs.contextIsolation, true); assert.equal(prefs.sandbox, true); assert.equal(prefs.webSecurity, true);
   proof('existing-page-csp-and-sandbox');
+  // This is the actual compiled page and real local request helper/core. Only
+  // the agent is the explicitly configured scratch fake; no provider/login.
+  for (let n = 0; n < 100; n++) {
+    if (await evaluate(`!!document.querySelector('textarea:not([readonly])')`)) break;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  assert.equal(await evaluate(`document.querySelector('h1')?.textContent`), 'What would you like help with?');
+  assert.equal(await evaluate(`!!document.querySelector('input[type="password"], select')`), false);
+  await evaluate(`{
+    const input=document.querySelector('textarea');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'reply local desktop request finished');
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+  }`);
+  // Let React commit the edit; submit flushes its saved draft before Start.
+  await new Promise(resolve => setTimeout(resolve, 100));
+  await evaluate(`document.querySelector('form').requestSubmit()`);
+  let accepted;
+  for (let n = 0; n < 150; n++) {
+    try { accepted = await evaluate(`window.hataoriNative.desktop({action:'load'})`); } catch { /* one bounded request is still in flight */ }
+    if (accepted?.draft?.thread) break;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  assert.ok(accepted?.draft?.thread, 'URL-free request accepted');
+  assert.equal(accepted.draft.repository, ''); assert.equal(accepted.draft.folder, '');
+  let localTask;
+  for (let n = 0; n < 150; n++) {
+    localTask = await evaluate(`fetch('/api/thread?events=30&thread='+${accepted.draft.thread}).then(r=>r.json())`);
+    if (localTask.events?.some(event => event.kind === 'turn_ended')) break;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  assert.equal(localTask.id, accepted.draft.thread);
+  assert.ok(localTask.events?.some(event => event.kind === 'turn_ended'), 'real fake-agent turn finishes');
+  proof('local-first-composer-url-free-real-core');
   const owner = await evaluate(`fetch('/api/me').then(async r=>({status:r.status,body:await r.json()}))`);
   assert.equal(owner.status, 200); assert.equal(owner.body.way, 'native');
   const threads = await evaluate(`fetch('/api/threads').then(r=>r.json())`);

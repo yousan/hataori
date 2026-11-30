@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtemp, mkdir, writeFile, symlink, readlink, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, symlink, readlink, readFile, readdir, cp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stageDmgSource } from '../scripts/dmg-source.mjs';
 
-test('DMG root contains the app bundle with portable framework links', async t => {
+test('DMG has exactly the app and Applications shortcut; drag-copy preserves framework links', async t => {
   const scratch = await mkdtemp(join(tmpdir(), 'hataori-dmg-test-'));
   t.after(() => rm(scratch, { recursive: true, force: true }));
   const app = join(scratch, 'hataori.app');
@@ -15,6 +15,8 @@ test('DMG root contains the app bundle with portable framework links', async t =
   await symlink('A', join(versions, 'Current'));
   await symlink('Versions/Current/Fixture', join(versions, '../Fixture'));
   const staged = await stageDmgSource(app, scratch);
+  assert.deepEqual((await readdir(staged.directory)).sort(), ['Applications', 'hataori.app']);
+  assert.equal(await readlink(join(staged.directory, 'Applications')), '/Applications');
   assert.equal(staged.app, join(staged.directory, 'hataori.app'));
   const copied = join(staged.app, 'Contents/Frameworks/Fixture.framework');
   assert.equal(await readlink(join(copied, 'Versions/Current')), 'A');
@@ -22,4 +24,8 @@ test('DMG root contains the app bundle with portable framework links', async t =
   // The mounted app must still work after the source build tree disappears.
   await rm(app, { recursive: true });
   assert.equal(await readFile(join(copied, 'Fixture'), 'utf8'), 'inert framework');
+  const installed = join(scratch, 'installed', 'hataori.app');
+  await cp(staged.app, installed, { recursive: true, verbatimSymlinks: true });
+  await rm(staged.directory, { recursive: true });
+  assert.equal(await readFile(join(installed, 'Contents/Frameworks/Fixture.framework/Fixture'), 'utf8'), 'inert framework');
 });

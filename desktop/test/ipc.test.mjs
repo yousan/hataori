@@ -4,6 +4,25 @@ import { EventEmitter } from 'node:events';
 import { installIPC } from '../src/ipc.mjs';
 import { origin } from '../src/policy.mjs';
 
+test('desktop requests are exact-frame capabilities without paths, identity or replay across navigation', async () => {
+  const handlers = new Map();
+  const contents = Object.assign(new EventEmitter(), { mainFrame: { url: origin + '/' }, isDestroyed: () => false });
+  const event = { sender: contents, senderFrame: contents.mainFrame };
+  let calls = 0, finish;
+  const dispose = installIPC({ handle: (key, fn) => handlers.set(key, fn), removeHandler: key => handlers.delete(key) }, contents, {
+    desktop: async () => { calls++; return new Promise(resolve => { finish = resolve; }); },
+  });
+  const invoke = (value, sender = event) => handlers.get('hataori:desktop:request')(sender, value);
+  assert.throws(() => invoke({ action: 'load' }, { sender: contents, senderFrame: { url: origin + '/' } }));
+  for (const value of [{ action: 'choose', path: '/private' }, { action: 'load', root: '/other' }, { action: 'constructor' }, { action: 'save', key: 'a'.repeat(32), text: 'draft', folder: '/path', repository: '' }]) await assert.rejects(invoke(value));
+  assert.equal(calls, 0);
+  const active = invoke({ action: 'load' });
+  await assert.rejects(invoke({ action: 'new' }));
+  contents.emit('did-start-navigation', {}, origin + '/', false, true);
+  finish({ draft: {} }); await assert.rejects(active, /frame changed/u);
+  assert.equal(calls, 1); dispose();
+});
+
 test('IPC rejects foreign frames, unexpected routes, unknown streams and unbounded queues', async () => {
   const handlers = new Map(), events = [];
   const ipc = { handle: (name, f) => handlers.set(name, f), removeHandler: name => handlers.delete(name) };

@@ -5,14 +5,14 @@ import { fileURLToPath } from 'node:url';
 import { NativeTransport } from './transport.mjs';
 import { createWindow } from './window.mjs';
 import { verifyManifest } from './manifest.mjs';
-import { command, checkedBinding, checkedRegistration, startSetup, startManaged, enableLogin, disableLogin } from './lifecycle.mjs';
+import { command, checkedBinding, checkedRegistration, startLocal, launchLocal, desktopRequest, enableLogin, disableLogin } from './lifecycle.mjs';
 
 const { app, protocol, dialog, Menu, Tray, nativeImage, Notification } = electron;
 protocol.registerSchemesAsPrivileged([{ scheme: 'hataori-desktop', privileges: {
   standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true,
 } }]);
 app.enableSandbox();
-let window, tray, transport, setup, binding, resources, binary, helper, root;
+let window, tray, transport, binding, resources, binary, helper, root;
 let quitting = false, managed = false, busy = false;
 const show = () => { window?.show(); window?.focus(); };
 const unavailable = () => dialog.showErrorBox('hataori', 'The selected private instance is unavailable or incompatible. Existing configuration, logins, data and session hosts were retained.');
@@ -43,9 +43,19 @@ async function registerLogin() {
 // Stable facade across setup/daemon replacement. Reload drops old streams;
 // no uncertain mutation or terminal input crosses a reconnect.
 const facade = {
-  get setup() { return transport?.setup === true; },
   fetch(request) { if (!transport) throw new Error('Private instance stopped'); return transport.fetch(request); },
   socket(path, receive) { if (!transport) throw new Error('Private instance stopped'); return transport.socket(path, receive); },
+  async desktop(request) {
+    if (request.action === 'choose-folder') {
+      const target = window;
+      if (!target || target.isDestroyed() || quitting) throw new Error('Desktop window unavailable');
+      const picked = await dialog.showOpenDialog(target, { properties: ['openDirectory'] });
+      if (picked.canceled || picked.filePaths.length !== 1) return { cancelled: true };
+      if (window !== target || target.isDestroyed() || quitting || target.webContents.getURL() !== 'hataori-desktop://instance/') throw new Error('Desktop window changed');
+      return desktopRequest(binary, root, { action: 'choose', path: picked.filePaths[0] });
+    }
+    return desktopRequest(binary, root, request);
+  },
   close() { transport?.close(); },
 };
 async function display(next, setupMode = false) {
@@ -80,8 +90,8 @@ async function waitForDaemon() {
 async function stage() { return desktop('stage', '--resources', resources); }
 async function start() {
   if (!managed) throw new Error('External instance is not app managed');
-  const next = await startManaged({ registration, register: registerLogin,
-    persistStart: () => desktop('start'), enable: reg => enableLogin(reg, process.getuid()), ready: waitForDaemon });
+  const next = await startLocal({ persistStart: () => desktop('start'),
+    launch: async () => { const selected = await desktop('status'); await launchLocal(selected.binary, root); }, ready: waitForDaemon });
   await display(next); notify('Daemon started.');
 }
 async function stop() {
@@ -114,7 +124,7 @@ async function uninstall() {
 }
 function action(fn) {
   return async () => {
-    if (busy || setup || quitting) return;
+    if (busy || quitting) return;
     busy = true; menu();
     try { await fn(); } catch { unavailable(); }
     finally { busy = false; menu(); }
@@ -123,57 +133,27 @@ function action(fn) {
 function menu() {
   tray?.setContextMenu(Menu.buildFromTemplate([
     { label: 'Show hataori', click: show, enabled: !!window },
-    { label: 'Start daemon', enabled: managed && !busy && !setup, click: action(start) },
-    { label: 'Stop daemon', enabled: managed && !busy && !setup, click: action(stop) },
-    { label: 'Register login launcher…', enabled: managed && !busy && !setup, click: action(registerLogin) },
-    { label: 'Use installed app’s daemon version…', enabled: managed && !busy && !setup, click: action(update) },
-    { label: 'Disable login launcher…', enabled: managed && !busy && !setup, click: action(uninstall) },
+    { label: 'Start daemon', enabled: managed && !busy, click: action(start) },
+    { label: 'Stop daemon', enabled: managed && !busy, click: action(stop) },
+    { label: 'Register login launcher…', enabled: managed && !busy, click: action(registerLogin) },
+    { label: 'Use installed app’s daemon version…', enabled: managed && !busy, click: action(update) },
+    { label: 'Disable login launcher…', enabled: managed && !busy, click: action(uninstall) },
     { type: 'separator' },
     { label: 'Quit window (keep daemon running)', click: () => app.quit() },
   ]));
 }
-async function firstRun() {
-  setup = startSetup(binary, root, app.getVersion()); menu();
-  const session = setup;
-  try {
-    await display(await session.ready, true);
-    await session.done; // restricted listener/handlers/root lease joined
-    transport?.close(); transport = null;
-    if (quitting) return;
-    const selected = await stage();
-    await desktop('register', '--version', selected.version, '--binary', selected.binary);
-    const directory = await loginDirectory();
-    const reg = checkedRegistration(await desktop('login-install', '--login-directory', directory), root, directory);
-    managed = true;
-    // The restricted page's initially unchecked checkbox authorized this root.
-    await desktop('start'); await enableLogin(reg, process.getuid());
-    await display(await waitForDaemon()); notify('Private instance configured and started.');
-  } finally { await session.close(); setup = null; menu(); }
-}
 async function open() {
-  const choice = await dialog.showMessageBox({ title: 'hataori', message: 'Choose a private instance',
-    buttons: ['Cancel', 'Create default instance', 'Open existing instance'], defaultId: 2, cancelId: 0 });
-  if (!choice.response) { app.quit(); return; }
-  if (choice.response === 1) root = join(app.getPath('home'), 'Library', 'Application Support', 'hataori', 'instances', 'default');
-  else {
-    const picked = await dialog.showOpenDialog({ title: 'Select a hataori instance', properties: ['openDirectory'] });
-    if (picked.canceled || picked.filePaths.length !== 1) { app.quit(); return; }
-    root = picked.filePaths[0];
-  }
-  let state;
-  try { state = await desktop('status'); managed = true; root = await realpath(root); } catch { /* no implicit adoption */ }
+  root = join(app.getPath('userData'), 'instances', 'default');
+  let state = await desktop('prepare', '--resources', resources);
+  managed = true; root = await realpath(root);
   menu();
-  if (managed) {
-    if (state.version !== app.getVersion()) await update();
-    const current = await desktop('status');
-    if (current.intent === 'stopped') {
+  if (state.version !== app.getVersion()) { await update(); state = await desktop('status'); }
+    if (state.intent === 'stopped') {
       await dialog.showMessageBox({ title: 'hataori', message: 'Daemon remains stopped. Use Start daemon in the menu bar when ready.', buttons: ['OK'] });
       return;
     }
-    await display(await waitForDaemon()); return;
-  }
-  try { await display(await inspect()); return; } catch { /* setup must still acquire the root lock */ }
-  await firstRun();
+  await launchLocal(state.binary, root);
+  await display(await waitForDaemon());
 }
 
 // Coordination only shows this window; argv/extra data never select authority.
@@ -184,10 +164,6 @@ else {
   app.on('before-quit', event => {
     if (quitting) return;
     quitting = true; transport?.close();
-    if (setup) {
-      event.preventDefault();
-      setup.close().then(() => app.quit()).catch(() => { unavailable(); quitting = false; });
-    }
   });
   app.whenReady().then(async () => {
     if (process.platform !== 'darwin' || !app.isPackaged) throw new Error('A packaged macOS build is required');

@@ -2,7 +2,35 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
-import { checkedBinding, checkedRegistration, guiEnvironment, startSetup, startManaged, enableLogin, disableLogin } from '../src/lifecycle.mjs';
+import { checkedBinding, checkedRegistration, guiEnvironment, startSetup, startManaged, startLocal, desktopRequest, enableLogin, disableLogin } from '../src/lifecycle.mjs';
+
+test('local Start is independent of login registration and sends private drafts only through stdin', async () => {
+  const calls = [];
+  assert.equal(await startLocal({ persistStart: async () => calls.push('intent'), launch: async () => calls.push('launch'), ready: async () => 'ready' }), 'ready');
+  assert.deepEqual(calls, ['intent', 'launch']);
+  const input = new PassThrough(); let received = '';
+  input.on('data', chunk => { received += chunk; });
+  const request = { action: 'save', key: 'a'.repeat(32), text: 'private draft', folder: '', repository: '' };
+  const run = (binary, args, options) => {
+    assert.equal(binary, '/fixture/hataori');
+    assert.deepEqual(args, ['desktop', 'tasks', '--root', '/fixture/root']);
+    assert.equal(JSON.stringify(args).includes(request.text), false);
+    assert.equal(JSON.stringify(options.env).includes(request.text), false);
+    assert.equal(options.shell, false);
+    return Object.assign(Promise.resolve({ stdout: '{"draft":{}}' }), { child: { stdin: input } });
+  };
+  await desktopRequest('/fixture/hataori', '/fixture/root', request, run);
+  assert.deepEqual(JSON.parse(received), request);
+});
+
+test('early stdin refusal rejects only after the request child joins', async () => {
+  const input = new PassThrough(); let joined = false, finish;
+  const pending = Object.assign(new Promise(resolve => { finish = () => { joined = true; resolve({ stdout: '{}' }); }; }), { child: { stdin: input } });
+  const request = desktopRequest('/fixture/hataori', '/fixture/root', { action: 'load' }, () => pending);
+  input.emit('error', new Error('EPIPE fixture'));
+  assert.equal(joined, false); finish();
+  await assert.rejects(request, /request unavailable/u); assert.equal(joined, true);
+});
 
 test('setup lifetime is private, bounded and joined before ordinary startup', async () => {
   let args, options;

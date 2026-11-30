@@ -1,10 +1,11 @@
-import { duplex, maxMessage, senderOK } from './policy.mjs';
+import { desktopAction, duplex, maxMessage, senderOK } from './policy.mjs';
 
 // A single window/instance owns these handlers. No channel accepts a root,
 // binary, URL, identity or socket pathname from the renderer.
 export function installIPC(ipc, contents, transport) {
   const streams = new Map();
   let generation = 0;
+  let desktopBusy = false;
   const names = [];
   const guard = event => {
     if (!senderOK(event, contents)) throw new Error('Refused IPC sender');
@@ -18,6 +19,17 @@ export function installIPC(ipc, contents, transport) {
     if (!stream || stream.frame !== event.senderFrame) throw new Error('Unknown stream');
     return stream;
   };
+  handle('hataori:desktop:request', async (event, value) => {
+    if (desktopBusy || typeof transport.desktop !== 'function') throw new Error('Desktop action unavailable');
+    desktopAction(value);
+    const started = generation;
+    desktopBusy = true;
+    try {
+      const result = await transport.desktop(value);
+      if (generation !== started || !senderOK(event, contents)) throw new Error('Desktop frame changed');
+      return result;
+    } finally { desktopBusy = false; }
+  });
   handle('hataori:native:open', (event, id, path) => {
     if (!Number.isSafeInteger(id) || id < 1 || streams.has(id) || streams.size >= 16 || !duplex.has(path)) throw new Error('Refused stream');
     const stream = { frame: event.senderFrame, generation, socket: null, sequence: 0, unacked: new Map(), bytes: 0, writing: false };

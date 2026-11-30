@@ -27,7 +27,7 @@ func desktopMain(ctx context.Context, args []string, input io.ReadCloser, output
 		return 0
 	}
 	switch args[0] {
-	case "child", "launcher", "register", "select", "start", "stop", "status", "setup", "stage", "login-install", "login-info":
+	case "child", "launcher", "register", "select", "start", "stop", "status", "setup", "prepare", "tasks", "stage", "login-install", "login-info":
 	default:
 		return exitUsage
 	}
@@ -44,7 +44,8 @@ func desktopMain(ctx context.Context, args []string, input io.ReadCloser, output
 	if args[0] != "register" && args[0] != "select" && (*binary != "" || *selected != "") {
 		return exitUsage
 	}
-	if args[0] != "stage" && *resources != "" || args[0] == "stage" && *resources == "" {
+	needsResources := args[0] == "stage" || args[0] == "prepare"
+	if !needsResources && *resources != "" || needsResources && *resources == "" {
 		return exitUsage
 	}
 	if args[0] != "login-install" && *loginDir != "" || args[0] == "login-install" && *loginDir == "" {
@@ -62,6 +63,14 @@ func desktopMain(ctx context.Context, args []string, input io.ReadCloser, output
 		err = desktopChild(ctx, *root, input, func(ctx context.Context, root string) int {
 			return command(ctx, "run", []string{"--root", root, "--native"}, output, stderr)
 		})
+	} else if args[0] == "tasks" {
+		err = desktopTaskMain(ctx, *root, input, output)
+	} else if args[0] == "prepare" {
+		var selected desktopstate.Selection
+		selected, err = desktopPrepare(ctx, *root, *resources)
+		if err == nil {
+			err = json.NewEncoder(output).Encode(selected)
+		}
 	} else if args[0] == "setup" {
 		err = desktopSetupMain(ctx, *root, input, output)
 	} else {

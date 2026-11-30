@@ -12,6 +12,7 @@ interface NativeConnection {
   close(): void;
 }
 interface NativeBridge {
+  desktop?(request: unknown): Promise<unknown>;
   connect(path: string, receive: (event: NativeEvent) => void): NativeConnection;
 }
 declare global {

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -126,17 +127,22 @@ func TestDesktopHostedFixture(t *testing.T) {
 			t.Fatal("owned daemon did not join")
 		}
 	}
-	var id control.ThreadID
+	var id, localID control.ThreadID
 	t.Cleanup(func() {
 		// Normal control operations end only this fixture's own fake session.
 		// A failure cannot license a PID/tree kill; the disposable VM bounds it.
 		if cancelLauncher != nil && id != 0 {
 			if c, err := wire.Dial(r.root); err == nil {
 				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-				c.Stop(ctx, id, 0)
-				for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-					if c.CloseThread(ctx, id) == nil {
-						break
+				for _, owned := range []control.ThreadID{localID, id} {
+					if owned == 0 {
+						continue
+					}
+					c.Stop(ctx, owned, 0)
+					for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+						if c.CloseThread(ctx, owned) == nil {
+							break
+						}
 					}
 				}
 				cancel()
@@ -184,8 +190,41 @@ func TestDesktopHostedFixture(t *testing.T) {
 	turnStarted := false
 	var heldUntil time.Time
 	scanner := bufio.NewScanner(os.Stdin)
-	scanner.Buffer(make([]byte, 1024), 1024)
+	scanner.Buffer(make([]byte, 1024), 96<<10)
 	for scanner.Scan() {
+		if raw, ok := strings.CutPrefix(scanner.Text(), "desktop "); ok {
+			data, err := base64.StdEncoding.DecodeString(raw)
+			if err != nil || len(data) > 64<<10 {
+				t.Fatal("invalid isolated desktop request")
+			}
+			var out bytes.Buffer
+			err = desktopTaskRequestMain(context.Background(), r.root, bytes.NewReader(data), &out,
+				func(root string) (control.API, func(), error) {
+					c, err := wire.Dial(root)
+					return c, func() {
+						if c != nil {
+							c.Close()
+						}
+					}, err
+				},
+				func() bool { return true }) // this fixture explicitly configures the fake agent
+			if err != nil {
+				t.Fatal("isolated desktop request refused", err)
+			}
+			var reply map[string]any
+			if err := json.Unmarshal(out.Bytes(), &reply); err != nil {
+				t.Fatal(err)
+			}
+			var draft desktopDraft
+			if err := state.LocalRecord(context.Background(), "draft", &draft); err != nil {
+				t.Fatal(err)
+			}
+			if draft.Thread != 0 {
+				localID = draft.Thread
+			}
+			emit("desktop", map[string]any{"reply": reply})
+			continue
+		}
 		switch scanner.Text() {
 		case "turn":
 			if turnStarted {

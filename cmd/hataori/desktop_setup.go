@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -25,19 +27,40 @@ import (
 )
 
 func desktopAgents(look func(string) (string, error)) []desktopsetup.Agent {
+	home, _ := os.UserHomeDir()
+	return desktopGUIAgents(look, runtime.GOOS, home)
+}
+
+func desktopGUIAgents(look func(string) (string, error), platform, home string) []desktopsetup.Agent {
 	found := []desktopsetup.Agent{}
 	for _, candidate := range []struct{ name, command string }{{codex.Name, "codex"}, {claudecode.Name, "claude"}} {
 		// Detection never invokes an agent or reads its login/Keychain.
-		command, err := look(candidate.command)
-		if err != nil || !filepath.IsAbs(command) {
-			continue
+		commands := []string{candidate.command}
+		if platform == "darwin" {
+			if candidate.name == codex.Name {
+				commands = append(commands, "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex")
+				if filepath.IsAbs(home) {
+					commands = append(commands, filepath.Join(home, "Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex"))
+				}
+			}
+			commands = append(commands, "/opt/homebrew/bin/"+candidate.command, "/usr/local/bin/"+candidate.command)
+			if filepath.IsAbs(home) {
+				commands = append(commands, filepath.Join(home, ".local/bin", candidate.command))
+			}
 		}
-		file, err := nativehttp.OpenInstalledExecutable(command)
-		if err != nil {
-			continue
+		for _, name := range commands {
+			command, err := look(name)
+			if err != nil || !filepath.IsAbs(command) {
+				continue
+			}
+			file, err := nativehttp.OpenInstalledExecutable(command)
+			if err != nil {
+				continue
+			}
+			found = append(found, desktopsetup.Agent{Name: candidate.name, Command: file.Name()})
+			file.Close()
+			break
 		}
-		found = append(found, desktopsetup.Agent{Name: candidate.name, Command: file.Name()})
-		file.Close()
 	}
 	return found
 }
@@ -71,8 +94,8 @@ func desktopValidateConfig(data []byte) error {
 	if err != nil {
 		return err
 	}
-	if len(cfg.Adapters) == 0 {
-		return errors.New("no agent configured")
+	if len(cfg.Adapters) == 0 && (len(cfg.Scopes) != 0 || len(cfg.Drivers) != 0 || len(cfg.Forges) != 0) {
+		return errors.New("agent required for an externally configured instance")
 	}
 	for name, settings := range cfg.Adapters {
 		factory, ok := agent.Lookup(name)

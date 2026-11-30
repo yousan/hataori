@@ -20,6 +20,39 @@ export async function command(binary, args, run = execute) {
   return stdout ? JSON.parse(stdout) : null;
 }
 
+// Prompts travel through the new child's stdin, never argv/environment/logs.
+export async function desktopRequest(binary, root, value, run = execute) {
+  const input = JSON.stringify(value);
+  if (Buffer.byteLength(input) > 64 * 1024) throw new Error('Desktop request too large');
+  const pending = run(binary, ['desktop', 'tasks', '--root', root], { timeout: 30000, maxBuffer: 65536, env: guiEnvironment(), windowsHide: true, shell: false });
+  // Consume early stdin refusal (EPIPE) as this request's failure. execFile's
+  // promise still joins the child; never return while it can mutate the draft.
+  let writeError;
+  const refused = error => { writeError = error; };
+  pending.child.stdin.on('error', refused);
+  try {
+    pending.child.stdin.end(input);
+    const { stdout } = await pending;
+    if (writeError) throw new Error('Desktop input refused');
+    return JSON.parse(stdout);
+  } catch {
+    // execFile errors can include the private root and captured stderr.
+    throw new Error('Desktop request unavailable');
+  } finally { pending.child.stdin.removeListener('error', refused); }
+}
+
+// The private launcher is independent of login registration. It owns the
+// daemon's lifetime pipe and root lease; closing the window leaves it running.
+export async function launchLocal(binary, root, spawnChild = spawn) {
+  const child = spawnChild(binary, ['desktop', 'launcher', '--root', root], { stdio: 'ignore', detached: true, env: guiEnvironment(), shell: false });
+  await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
+  child.unref();
+}
+
+export async function startLocal({ persistStart, launch, ready }) {
+  await persistStart(); await launch(); return ready();
+}
+
 // Start is the only path that can clear persistent Stop. Missing registration
 // goes through a fresh explicit-consent UI; a failed/cancelled recovery cannot
 // start a daemon. A failed bootstrap can be retried through the same action.

@@ -1,4 +1,4 @@
-import { cp, mkdtemp } from 'node:fs/promises';
+import { cp, mkdtemp, symlink } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 
 // hdiutil consumes a directory containing the app bundle, not the bundle's
@@ -8,5 +8,6 @@ export async function stageDmgSource(app, output) {
   const directory = await mkdtemp(join(output, 'dmg-source-'));
   const copiedApp = join(directory, basename(app));
   await cp(app, copiedApp, { recursive: true, verbatimSymlinks: true });
+  await symlink('/Applications', join(directory, 'Applications'));
   return { directory, app: copiedApp };
 }

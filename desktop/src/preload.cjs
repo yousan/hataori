@@ -15,6 +15,10 @@ ipcRenderer.on('hataori:native:event', (_event, id, sequence, data) => {
 });
 
 contextBridge.exposeInMainWorld('hataoriNative', {
+  desktop(request) {
+    if (!request || typeof request !== 'object' || JSON.stringify(request).length > 65536) throw new Error('Refused desktop request');
+    return ipcRenderer.invoke('hataori:desktop:request', request);
+  },
   connect(path, receive) {
     if (!['/api/attach', '/api/operate'].includes(path) || typeof receive !== 'function' || connections.size >= 16) throw new Error('Refused native operation');
     const id = ++next;

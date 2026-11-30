@@ -77,6 +77,10 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		return err
 	}
 
+	desktopLocal, err := desktopConfigureDefaults(ctx, abs, cfg)
+	if err != nil {
+		return err
+	}
 	adapters := map[string]agent.Adapter{}
 	for name, settings := range cfg.Adapters {
 		f, ok := agent.Lookup(name)
@@ -89,7 +93,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		}
 		adapters[name] = ad
 	}
-	if len(adapters) == 0 {
+	if len(adapters) == 0 && !desktopLocal {
 		return fmt.Errorf("config: key %q: name at least one agent adapter", "adapters")
 	}
 	agentName := cfg.Agent
@@ -184,7 +188,13 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	r := &runner.Runner{Store: st, Machine: m, Adapters: adapters,
 		Host: host.Command{Path: exe, Args: []string{"host"}}, Root: abs, Log: lg, IdlePeriod: cfg.Idle,
 		ContextBytes: cfg.ContextBytes, Cols: uint16(cfg.TerminalCols), Rows: uint16(cfg.TerminalRows)}
-	defer r.Close()
+	var closeLocal func()
+	defer func() {
+		r.Close()
+		if closeLocal != nil {
+			closeLocal()
+		}
+	}()
 	connections, err := startMachineConnections(ctx, abs, cfg, st, r)
 	if err != nil {
 		return err
@@ -257,6 +267,12 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	}
 	if err := configurePlacement(ctx, abs, cfg, c, r, grants, adapters); err != nil {
 		return err
+	}
+	if desktopLocal {
+		closeLocal, err = configureDesktopLocalTasks(ctx, abs, c, r)
+		if err != nil {
+			return err
+		}
 	}
 	// Also for threads a supervisor started that the config no longer names.
 	c.SupervisorOf = supervisor.StartedBy

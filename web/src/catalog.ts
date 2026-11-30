@@ -6,6 +6,21 @@
 // values in braces, such as {n}; t fills them in.
 
 const en = {
+  "desktop.setup.prompt": "What would you like help with?",
+  "desktop.setup.request": "Your request",
+  "desktop.setup.folder": "Choose a working folder",
+  "desktop.setup.folderSelected": "Working folder selected",
+  "desktop.setup.openRepository": "Open a remote repository (optional)",
+  "desktop.setup.run": "Send request",
+  "desktop.setup.newRequest": "New request",
+  "desktop.setup.activity": "Work and history",
+  "desktop.setup.home": "Back to requests",
+  "desktop.setup.installAgent": "Install a supported agent. Then choose Stop daemon and Start daemon in the menu bar to detect it. Your draft is kept. Existing agent logins are used without copying credentials.",
+  "desktop.setup.executionUnavailable": "Execution could not start. Your request is kept. Check the task details and the agent's sign-in before explicitly trying again.",
+  "desktop.setup.refreshAgent": "An agent was installed after this daemon started. Choose Stop daemon in the menu bar, then Start daemon after it stops. Your request is kept; login launch remains optional.",
+  "desktop.setup.unavailable": "The private instance could not save or run this request. The text remains here; existing files were preserved.",
+  "desktop.setup.connectDiscord": "Connect Discord",
+  "desktop.setup.discordInstructions": "Discord is optional. Connection requires an actual Discord application and bot with the necessary permissions, followed by verification of your human account and explicit confirmation of its management authority. Local work does not require this connection.",
   "desktop.setup.title": "Set up hataori",
   "desktop.setup.explanation": "Configuration stays in this private instance. Use your existing agent login; the app adds no sign-in. This creates a watch-only supervisor for the chosen repository.",
   "desktop.setup.existing": "Existing configuration and agent logins will be kept. Confirm that this app should manage startup for the selected root.",
@@ -496,6 +511,21 @@ export type Key = keyof typeof en;
 export type Catalog = { readonly [K in Key]: string };
 
 const ja: Catalog = {
+  "desktop.setup.prompt": "何を手伝いましょうか？",
+  "desktop.setup.request": "依頼内容",
+  "desktop.setup.folder": "作業フォルダを選ぶ",
+  "desktop.setup.folderSelected": "作業フォルダを選択しました",
+  "desktop.setup.openRepository": "外部リポジトリを開く（任意）",
+  "desktop.setup.run": "依頼する",
+  "desktop.setup.newRequest": "新しい依頼",
+  "desktop.setup.activity": "作業と履歴",
+  "desktop.setup.home": "依頼画面に戻る",
+  "desktop.setup.installAgent": "対応エージェントをインストールしてからアプリを開き直すと、この依頼を実行できます。下書きは保持します。既存のログインを使い、資格情報はコピーしません。",
+  "desktop.setup.executionUnavailable": "実行を開始できませんでした。依頼は保持しています。作業の詳細とエージェントのログインを確認してから、明示的に再試行してください。",
+  "desktop.setup.refreshAgent": "起動後にエージェントが見つかりました。メニューバーで「Stop daemon」を選び、停止後に「Start daemon」を選んでください。依頼は保持され、ログイン時の起動設定も不要です。",
+  "desktop.setup.unavailable": "非公開インスタンスで保存または実行できませんでした。入力はここに残し、既存ファイルは保持しています。",
+  "desktop.setup.connectDiscord": "Discordと連携",
+  "desktop.setup.discordInstructions": "Discord連携は任意です。必要な権限を持つ実際のDiscordアプリケーションとbotを設定し、本人アカウントを検証して管理権限を明示確認する手順が必要です。ローカル作業に連携は不要です。",
   "desktop.setup.title": "hataori の初期設定",
   "desktop.setup.explanation": "設定はこの非公開インスタンス内に保存されます。既存のエージェントログインを使い、アプリ独自のサインインは追加しません。指定リポジトリの監視専用スーパーバイザーを作成します。",
   "desktop.setup.existing": "既存の設定とエージェントのログインは保持します。このアプリで選択したルートの起動を管理することを確認してください。",
