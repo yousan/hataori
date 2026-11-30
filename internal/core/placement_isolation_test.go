@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,6 +20,93 @@ type blockedPlacementWorkspace struct {
 	Workspaces
 	entered chan control.ThreadID
 	release chan struct{}
+}
+
+type blockedRecoveryWakeRunner struct {
+	*placementRunner
+	mu       sync.Mutex
+	attempts atomic.Int32
+	entered  chan struct{}
+	release  chan struct{}
+}
+
+func (r *blockedRecoveryWakeRunner) Wake(ctx context.Context, sid int64, principal control.Principal) error {
+	r.attempts.Add(1)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.attempts.Load() == 1 {
+		close(r.entered)
+		select {
+		case <-r.release:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	if err := r.fakeRunner.Wake(ctx, sid, principal); err != nil {
+		return err
+	}
+	_, err := r.store.DB.ExecContext(ctx, `UPDATE sessions SET launch=0 WHERE id=?`, sid)
+	return err
+}
+
+func TestRecoveryDoesNotRepeatConcurrentAttachmentWake(t *testing.T) {
+	f, _, runner, _ := placementFixture(t)
+	f.core.Placement = nil
+	id, sid := f.asleep(t, "attach-recovery")
+	if _, err := f.core.Store.DB.Exec(`UPDATE sessions SET agent_session_id='conversation' WHERE id=?`, sid); err != nil {
+		t.Fatal(err)
+	}
+	r := &blockedRecoveryWakeRunner{placementRunner: runner, entered: make(chan struct{}), release: make(chan struct{})}
+	f.core.Runner = r
+	before := r.Calls()
+	ctx, cancel := context.WithCancel(context.Background())
+	var work sync.WaitGroup
+	release := sync.OnceFunc(func() { close(r.release) })
+	t.Cleanup(func() { release(); cancel(); work.Wait() })
+	attached, recovered := make(chan error, 1), make(chan error, 1)
+	owner := f.core.As(control.Caller{Principal: "owner", Scopes: []string{"s"}, May: all | control.OpAttach})
+	work.Add(1)
+	go func() { defer work.Done(); _, err := owner.AttachTerminal(ctx, id); attached <- err }()
+	select {
+	case <-r.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("attachment did not reach wake barrier")
+	}
+	work.Add(1)
+	go func() { defer work.Done(); recovered <- f.core.Recover(ctx) }()
+	deadline := time.After(5 * time.Second)
+	tick := time.NewTicker(time.Millisecond)
+	defer tick.Stop()
+	for {
+		f.core.locks.mu.Lock()
+		lock := f.core.locks.held[fmt.Sprintf("launch:%d", sid)]
+		waiting := lock != nil && lock.users == 2
+		f.core.locks.mu.Unlock()
+		// Before the fix, recovery reaches the runner directly. Afterwards
+		// it must wait at the core's lock until the first wake commits.
+		if waiting || r.attempts.Load() == 2 {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("recovery never reached the concurrent wake")
+		case <-tick.C:
+		}
+	}
+	release()
+	for _, done := range []chan error{attached, recovered} {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("wake did not finish")
+		}
+	}
+	if r.Calls() != before+fmt.Sprintf("; wake %d", sid) || r.attempts.Load() != 1 {
+		t.Fatal("recovery repeated a completed no-input wake", r.Calls(), r.attempts.Load())
+	}
 }
 
 func TestRecoveryDoesNotRepeatConcurrentLocalStart(t *testing.T) {

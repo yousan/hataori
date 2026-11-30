@@ -2025,6 +2025,21 @@ func (c *Core) resume(ctx context.Context, sid int64, f FirstInput) error {
 	return nil
 }
 
+// wake serializes no-input attachment wakes with recovery and the other
+// launch paths. A completed wake must not resume its newly running agent.
+func (c *Core) wake(ctx context.Context, sid int64, principal control.Principal) error {
+	defer c.locks.lock(fmt.Sprintf("launch:%d", sid))()
+	var launch int
+	var state string
+	if err := c.Store.DB.QueryRowContext(ctx, `SELECT launch,state FROM sessions WHERE id=?`, sid).Scan(&launch, &state); err != nil {
+		return err
+	}
+	if launch == 0 || state != "creating" {
+		return nil
+	}
+	return c.Runner.Wake(ctx, sid, principal)
+}
+
 // Recover hands the runner what the core committed and a daemon that died
 // did not hand over: the agent of a started or woken session that was
 // never launched; in a scope that left the config, that start fails. Input
@@ -2078,7 +2093,7 @@ func (c *Core) Recover(ctx context.Context) error {
 		}
 		in := x.f.Input()
 		if x.f.Wake && x.f.NoInput {
-			if err = c.Runner.Wake(ctx, x.l.Session, x.f.Principal); err != nil {
+			if err = c.wake(ctx, x.l.Session, x.f.Principal); err != nil {
 				if c.Placement != nil {
 					if err := c.waitForMachine(ctx, x.l.Session, err); err != nil {
 						return err
@@ -3215,7 +3230,7 @@ func (a *api) attachmentSession(ctx context.Context, id control.ThreadID, name s
 		return 0, err
 	}
 	if wake {
-		if err := a.c.Runner.Wake(ctx, sid, a.caller.Principal); err != nil {
+		if err := a.c.wake(ctx, sid, a.caller.Principal); err != nil {
 			if a.c.Placement != nil && (remote || errors.Is(err, ErrPlacementWait) || a.c.uncertainLocalLaunch(ctx, sid)) {
 				if saveErr := a.c.waitForMachine(ctx, sid, err); saveErr != nil {
 					return 0, saveErr
