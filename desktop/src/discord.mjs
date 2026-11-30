@@ -15,7 +15,7 @@ export class DiscordConnection {
   async request(value, context) {
     if (!context.valid()) throw new Error('Discord frame unavailable');
     if (value.action === 'begin') {
-      if (this.attempt || this.beginning) throw new Error('Connection attempt already exists');
+      if (this.attempt || this.beginning || this.closing) throw new Error('Connection attempt already exists');
       const epoch = this.epoch;
       const reserved = {}; this.beginning = reserved;
       try {
@@ -63,7 +63,7 @@ export class DiscordConnection {
         });
         this.own(attempt.done).catch(() => {});
         child.stdin.write(JSON.stringify({ action: 'begin', token: value.token, channel: value.channel }) + '\n');
-        try { await ready; } catch { await this.cancel(); throw new Error('Discord verification unavailable'); }
+        try { await ready; } catch { await this.cancel(attempt); throw new Error('Discord verification unavailable'); }
         return this.snapshot(attempt, context);
       } finally { if (this.beginning === reserved) this.beginning = undefined; }
     }
@@ -86,9 +86,9 @@ export class DiscordConnection {
     const account = attempt.account;
     attempt.status = 'consenting';
     let accepted;
-    try { accepted = await this.consent(account); } catch { await this.cancel(); throw new Error('Native consent unavailable'); }
-    if (this.attempt !== attempt || !context.valid() || !attempt.valid() || this.now() >= attempt.expires || attempt.account !== account || attempt.status !== 'consenting') { await this.cancel(); throw new Error('Consent frame changed or expired'); }
-    if (!accepted) { await this.cancel(); return { status: 'idle' }; }
+    try { accepted = await this.consent(account); } catch { await this.cancel(attempt); throw new Error('Native consent unavailable'); }
+    if (this.attempt !== attempt || !context.valid() || !attempt.valid() || this.now() >= attempt.expires || attempt.account !== account || attempt.status !== 'consenting') { await this.cancel(attempt); throw new Error('Consent frame changed or expired'); }
+    if (!accepted) { await this.cancel(attempt); return { status: 'idle' }; }
     attempt.status = 'confirming';
     childWrite(attempt, { action: 'confirm', challenge: attempt.nonce, account: account.id });
     await attempt.done;
@@ -99,15 +99,23 @@ export class DiscordConnection {
     if (this.now() >= attempt.expires && attempt.status !== 'saved') return { status: 'refused' };
     return { status: attempt.status, nonce: attempt.nonce, challenge: attempt.challenge, expires: attempt.expires, account: attempt.account };
   }
-  async cancel() {
+  async cancel(attempt = this.attempt) {
+    if (attempt && this.attempt !== attempt) return; // stale cleanup cannot affect a replacement
     this.epoch++;
     this.beginning = undefined;
-    const attempt = this.attempt;
-    if (!attempt || attempt.status === 'saved') { this.attempt = undefined; return; }
-    // Once native consent is accepted, join its known commit outcome first.
-    if (attempt.status === 'confirming') { await attempt.done; this.attempt = undefined; return; }
-    this.attempt = undefined; attempt.status = 'cancelled'; attempt.child.stdin.end();
-    await attempt.done.catch(() => {});
+    if (!attempt) return;
+    if (attempt.cancelDone) return attempt.cancelDone;
+    const closing = (async () => {
+      // Once native consent is accepted, join its known commit outcome first.
+      if (!['confirming', 'saved'].includes(attempt.status)) { attempt.status = 'cancelled'; attempt.child.stdin.end(); }
+      await attempt.done.catch(() => {});
+    })();
+    attempt.cancelDone = closing; this.closing = closing;
+    try { await closing; }
+    finally {
+      if (this.attempt === attempt) this.attempt = undefined;
+      if (this.closing === closing) this.closing = undefined;
+    }
   }
 }
 function childWrite(attempt, value) { attempt.child.stdin.write(JSON.stringify(value) + '\n'); }

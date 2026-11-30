@@ -21,10 +21,11 @@ function fixture(consent = async () => true) {
     },
   });
   const event = value => child.stdout.write(JSON.stringify(value) + '\n');
-  const spawned = async () => { for (let n = 0; n < 8 && !child; n++) await Promise.resolve(); assert.ok(child); };
+  const spawned = async (expected = 1) => { for (let n = 0; n < 12 && starts < expected; n++) await Promise.resolve(); assert.equal(starts, expected); assert.ok(child); };
   const begin = async () => {
+    const expected = starts + 1;
     const request = connection.request({ action: 'begin', token: 'inert-fixture-token', channel: '1000000000000000005' }, context);
-    await spawned();
+    await spawned(expected);
     event({ event: 'challenge', nonce, challenge: '!hataori-connect ' + nonce, bot: '1000000000000000007', expires: Date.now() + 290000 });
     return request;
   };
@@ -113,6 +114,32 @@ test('one info read and reserved begin bound concurrency while cancellation bypa
   assert.equal(reads, 1); assert.equal(f.starts, 0);
   assert.equal((await f.connection.request({ action: 'cancel', nonce: '' }, f.context)).status, 'idle');
   release({ status: 'idle' }); await rejected; assert.equal(f.starts, 0);
+});
+
+test('cancel retains reservation until old close joins and old ready cleanup cannot cancel a replacement', async () => {
+  const f = fixture();
+  const opening = f.connection.request({ action: 'begin', token: 'fixture', channel: '1000000000000000005' }, f.context);
+  const refused = assert.rejects(opening);
+  await f.spawned(); const old = f.child; old.stdin.removeAllListeners('finish');
+  const closing = f.connection.cancel();
+  await assert.rejects(f.connection.request({ action: 'begin', token: 'fixture', channel: '1000000000000000005' }, f.context));
+  assert.equal(f.starts, 1); old.emit('close', 0); await closing;
+  const replacement = f.begin(); await refused;
+  assert.equal((await replacement).status, 'pending'); assert.equal(f.child.stdin.writableEnded, false);
+  await f.connection.cancel();
+});
+
+test('old native consent return cannot cancel a newer attempt', async () => {
+  let answer;
+  const f = fixture(() => new Promise(resolve => { answer = resolve; }));
+  await f.begin(); f.event({ event: 'verified', nonce, account });
+  const oldConfirm = f.connection.request({ action: 'confirm', nonce }, f.context);
+  const refused = assert.rejects(oldConfirm);
+  await f.connection.cancel();
+  await f.begin(); const replacement = f.connection.attempt;
+  answer(true); await refused;
+  assert.equal(f.connection.attempt, replacement); assert.equal(f.child.stdin.writableEnded, false);
+  await f.connection.cancel();
 });
 
 test('connection IPC is exact-frame, fixed-field and cancels on navigation without generic credential authority', async () => {
