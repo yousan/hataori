@@ -72,6 +72,9 @@ type FrontEnd struct {
 	// FileDir is where the front end keeps the copies of the files it
 	// posts, taken when it checks them. Without it no file is posted.
 	FileDir string
+	// ProgressLogs overrides detailed activity publication by source scope.
+	// A missing scope is enabled. It does not change ordinary replies.
+	ProgressLogs map[string]bool
 
 	// Drivers returns the driver of a client, this front end's or another's,
 	// for reading the text of a message given there; nil for one there is
@@ -87,6 +90,9 @@ type FrontEnd struct {
 	// is for: control.WayWeb when the instance has a web listener, since a
 	// loopback link is of no use on a phone; empty otherwise.
 	SignInWay control.Way
+	// SignInHost is the actual host running this instance, for private
+	// loopback-link guidance. Empty means unknown; never infer it from a URL.
+	SignInHost string
 
 	loginOnce sync.Once
 	login     *logins

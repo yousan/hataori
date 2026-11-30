@@ -11,6 +11,8 @@
 //	hataori close [--root DIR] NUMBER           end the thread's agent and close it; the workspace stays
 //	hataori remove [--root DIR] NUMBER          move a closed thread's workspace into trash, if nothing would be lost
 //	hataori reopen [--root DIR] NUMBER          take a closed or removed thread back to asleep; its next message wakes it
+//	hataori dashboard-setup --root DIR ACTION [REFERENCE] [VERSION]
+//	                                            inspect/apply/resume owner-only local setup
 //	hataori signin [--root DIR] [--web]         a single-use dashboard sign-in link, for the
 //	                                            loopback listener or, with --web, the web listener
 //	hataori connect [[user@]host] [--root DIR] [--hataori PATH] [--port N]
@@ -121,6 +123,8 @@ func runCtx(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stdout, version.Line())
 			return 0
 		}
+	case "dashboard-setup":
+		return dashboardSetupMain(ctx, args[1:], stdout, stderr)
 	case "worker":
 		return workerMain(ctx, args[1:], stdout, stderr)
 	case "login-guard":

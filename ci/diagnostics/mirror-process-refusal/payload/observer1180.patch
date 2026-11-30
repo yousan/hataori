@@ -1,0 +1,564 @@
+diff --git a/internal/workspace/mirrorrefs_test.go b/internal/workspace/mirrorrefs_test.go
+--- a/internal/workspace/mirrorrefs_test.go
++++ b/internal/workspace/mirrorrefs_test.go
+@@ -870,7 +870,8 @@
+ 			t.Fatal(err)
+ 		}
+ 		if err := x.r.Check(context.Background(), dir); err != nil {
+-			t.Fatal(err)
++			observeProcessRefusal(t.Logf, err)
++			t.Fatal("workspace: removal proof refused (observer1180; original error retained in memory)")
+ 		}
+ 	}
+ }
+diff --git a/internal/workspace/refusal_observer_test.go b/internal/workspace/refusal_observer_test.go
+new file mode 100644
+--- /dev/null
++++ b/internal/workspace/refusal_observer_test.go
+@@ -0,0 +1,273 @@
++package workspace
++
++import (
++	"errors"
++	"fmt"
++	"io"
++	"io/fs"
++	"os"
++	"path/filepath"
++	"runtime"
++	"strconv"
++	"strings"
++	"syscall"
++)
++
++const observerReadLimit = 4096
++
++type observerProcessSource struct {
++	read                  func(pid, leaf string) ([]byte, string)
++	exe                   func(pid string) (string, string)
++	self                  string
++	realUID, effectiveUID uint64
++}
++
++// observeProcessRefusal adds evidence only. Its caller retains the original
++// Check error and failing result; no incomplete observation permits removal.
++func observeProcessRefusal(logf func(string, ...any), err error) {
++	if err == nil || runtime.GOOS != "linux" {
++		return
++	}
++	source := observerProcessSource{
++		read: observerReadProc, exe: observerReadExe,
++		self: strconv.Itoa(os.Getpid()), realUID: uint64(os.Getuid()), effectiveUID: uint64(os.Geteuid()),
++	}
++	logf("%s", processRefusalObservation(err, source))
++}
++
++// Only the exact permission-refusal shape selects a process. Identifiers are
++// used in memory; the result contains exclusively fixed vocabulary.
++func observerRefusedPID(err error) string {
++	if err == nil {
++		return ""
++	}
++	s := err.Error()
++	if len(s) > 512 {
++		return ""
++	}
++	s, ok := strings.CutPrefix(s, "workspace: removal refused: cannot tell whether a process uses the directory: lsof cannot inspect what process ")
++	if !ok {
++		return ""
++	}
++	pid, rest, ok := strings.Cut(s, " uses /proc/")
++	if !ok || !observerDecimal(pid, false) {
++		return ""
++	}
++	pathPID, rest, ok := strings.Cut(rest, "/fd/")
++	if !ok || pathPID != pid {
++		return ""
++	}
++	fd, tail, ok := strings.Cut(rest, " (readlink: Permission denied)")
++	if !ok || tail != "" || !observerDecimal(fd, true) {
++		return ""
++	}
++	return pid
++}
++
++func observerDecimal(s string, zero bool) bool {
++	if len(s) == 0 || len(s) > 10 || len(s) > 1 && s[0] == '0' {
++		return false
++	}
++	for _, c := range s {
++		if c < '0' || c > '9' {
++			return false
++		}
++	}
++	n, err := strconv.ParseUint(s, 10, 31)
++	return err == nil && (zero || n != 0)
++}
++
++type observerProcessSample struct {
++	stat, status, exe, state, parent, realUID, effectiveUID, executable string
++	start                                                               uint64
++	startKnown                                                          bool
++}
++
++func observerUnknownSample() observerProcessSample {
++	return observerProcessSample{stat: "unknown", status: "unknown", exe: "unknown", state: "unknown", parent: "unknown", realUID: "unknown", effectiveUID: "unknown", executable: "unknown"}
++}
++
++func processRefusalObservation(err error, source observerProcessSource) string {
++	pid := observerRefusedPID(err)
++	if pid == "" {
++		return "observer1180 match=unknown samples=none"
++	}
++	var samples [2]observerProcessSample
++	for i := range samples {
++		samples[i] = observerSample(pid, source)
++	}
++	same := "unknown"
++	if samples[0].startKnown && samples[1].startKnown {
++		same = observerBool(samples[0].start == samples[1].start)
++	}
++	var out strings.Builder
++	out.WriteString("observer1180 match=permission-denied snapshots=non-atomic")
++	for i, s := range samples {
++		fmt.Fprintf(&out, " sample%d.stat=%s sample%d.status=%s sample%d.exe=%s sample%d.state=%s sample%d.parent=%s sample%d.real-uid=%s sample%d.effective-uid=%s sample%d.executable=%s", i+1, s.stat, i+1, s.status, i+1, s.exe, i+1, s.state, i+1, s.parent, i+1, s.realUID, i+1, s.effectiveUID, i+1, s.executable)
++	}
++	fmt.Fprintf(&out, " same-start=%s", same)
++	if out.Len() > 1024 {
++		return "observer1180 match=unknown samples=none"
++	}
++	return out.String()
++}
++
++func observerSample(pid string, source observerProcessSource) observerProcessSample {
++	s := observerUnknownSample()
++	if source.read == nil || source.exe == nil {
++		return s
++	}
++	data, result := source.read(pid, "stat")
++	s.stat = observerReadResult(result)
++	if s.stat == "ok" {
++		state, parent, start, ok := observerParseStat(data, pid, source.self)
++		if ok {
++			s.state, s.parent, s.start, s.startKnown = state, parent, start, true
++		} else {
++			s.stat = "unknown"
++		}
++	}
++	data, result = source.read(pid, "status")
++	s.status = observerReadResult(result)
++	if s.status == "ok" {
++		real, effective, ok := observerParseUIDs(data, pid)
++		if ok {
++			s.realUID, s.effectiveUID = observerBool(real == source.realUID), observerBool(effective == source.effectiveUID)
++		} else {
++			s.status = "unknown"
++		}
++	}
++	name, result := source.exe(pid)
++	s.exe = observerReadResult(result)
++	if s.exe == "ok" {
++		if name == "" || len(name) > observerReadLimit || strings.ContainsRune(name, 0) || !filepath.IsAbs(name) {
++			s.exe = "unknown"
++		} else {
++			s.executable = "other"
++			switch filepath.Base(name) {
++			case "git", "lsof", "tini", "go":
++				s.executable = filepath.Base(name)
++			case "workspace.test":
++				s.executable = "workspace-test"
++			}
++		}
++	}
++	return s
++}
++
++func observerParseStat(data []byte, pid, self string) (string, string, uint64, bool) {
++	if len(data) > observerReadLimit || strings.ContainsRune(string(data), 0) || !strings.HasPrefix(string(data), pid+" (") {
++		return "", "", 0, false
++	}
++	end := strings.LastIndex(string(data), ") ")
++	if end < 0 {
++		return "", "", 0, false
++	}
++	fields := strings.Fields(string(data[end+2:]))
++	if len(fields) < 20 || !observerDecimal(fields[1], true) {
++		return "", "", 0, false
++	}
++	state := map[string]string{"R": "running", "S": "sleeping", "D": "disk-sleep", "Z": "zombie", "T": "stopped", "t": "tracing", "X": "dead", "x": "dead", "K": "wakekill", "W": "waking", "P": "parked", "I": "idle"}[fields[0]]
++	start, err := strconv.ParseUint(fields[19], 10, 64)
++	if state == "" || err != nil || start == 0 {
++		return "", "", 0, false
++	}
++	parent := "other"
++	if fields[1] == self {
++		parent = "self"
++	} else if fields[1] == "1" {
++		parent = "init"
++	}
++	return state, parent, start, true
++}
++
++func observerParseUIDs(data []byte, pid string) (uint64, uint64, bool) {
++	if len(data) > observerReadLimit || strings.ContainsRune(string(data), 0) {
++		return 0, 0, false
++	}
++	var pidSeen, uidSeen bool
++	var real, effective uint64
++	for _, line := range strings.Split(string(data), "\n") {
++		key, value, _ := strings.Cut(line, ":")
++		fields := strings.Fields(value)
++		switch key {
++		case "Pid":
++			if pidSeen || len(fields) != 1 || fields[0] != pid {
++				return 0, 0, false
++			}
++			pidSeen = true
++		case "Uid":
++			if uidSeen || len(fields) != 4 {
++				return 0, 0, false
++			}
++			var ids [4]uint64
++			for i, field := range fields {
++				var err error
++				ids[i], err = strconv.ParseUint(field, 10, 32)
++				if err != nil {
++					return 0, 0, false
++				}
++			}
++			real, effective, uidSeen = ids[0], ids[1], true
++		}
++	}
++	return real, effective, pidSeen && uidSeen
++}
++
++func observerBool(b bool) string {
++	if b {
++		return "yes"
++	}
++	return "no"
++}
++
++func observerReadResult(s string) string {
++	switch s {
++	case "ok", "gone", "denied":
++		return s
++	default:
++		return "unknown"
++	}
++}
++
++func observerReadError(err error) string {
++	switch {
++	case errors.Is(err, fs.ErrNotExist):
++		return "gone"
++	case errors.Is(err, fs.ErrPermission):
++		return "denied"
++	default:
++		return "unknown"
++	}
++}
++
++func observerReadProc(pid, leaf string) ([]byte, string) {
++	if !observerDecimal(pid, false) || leaf != "stat" && leaf != "status" {
++		return nil, "unknown"
++	}
++	f, err := os.OpenFile("/proc/"+pid+"/"+leaf, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
++	if err != nil {
++		return nil, observerReadError(err)
++	}
++	defer f.Close()
++	data, err := io.ReadAll(io.LimitReader(f, observerReadLimit+1))
++	if err != nil || len(data) > observerReadLimit {
++		return nil, "unknown"
++	}
++	return data, "ok"
++}
++
++func observerReadExe(pid string) (string, string) {
++	if !observerDecimal(pid, false) {
++		return "", "unknown"
++	}
++	var name [observerReadLimit + 1]byte
++	n, err := syscall.Readlink("/proc/"+pid+"/exe", name[:])
++	if err != nil {
++		return "", observerReadError(err)
++	}
++	if n > observerReadLimit {
++		return "", "unknown"
++	}
++	return string(name[:n]), "ok"
++}
+diff --git a/internal/workspace/refusal_observer_synthetic_test.go b/internal/workspace/refusal_observer_synthetic_test.go
+new file mode 100644
+--- /dev/null
++++ b/internal/workspace/refusal_observer_synthetic_test.go
+@@ -0,0 +1,268 @@
++package workspace
++
++import (
++	"errors"
++	"fmt"
++	"go/ast"
++	"go/parser"
++	"go/token"
++	"io/fs"
++	"os"
++	"regexp"
++	"slices"
++	"strconv"
++	"strings"
++	"testing"
++)
++
++// All process data here is synthetic. No test calls the real proc readers or
++// passes a matching refusal to the operating-system observation entry point.
++func observerSyntheticRefusal(pid string) error {
++	return errors.New("workspace: removal refused: cannot tell whether a process uses the directory: lsof cannot inspect what process " + pid + " uses /proc/" + pid + "/fd/2 (readlink: Permission denied)")
++}
++
++func observerSyntheticStat(pid, comm, state, parent, start string) []byte {
++	fields := []string{state, parent}
++	for len(fields) < 19 {
++		fields = append(fields, "0")
++	}
++	fields = append(fields, start)
++	return []byte(pid + " (" + comm + ") " + strings.Join(fields, " ") + "\n")
++}
++
++func observerSyntheticStatus(pid string) []byte {
++	return []byte("Name:\tSYNTHETIC_PRIVATE_NAME\nPid:\t" + pid + "\nUid:\t1234 5678 5678 5678\n")
++}
++
++func observerSyntheticSource(t *testing.T, calls *[]string) observerProcessSource {
++	t.Helper()
++	return observerProcessSource{
++		self: "23", realUID: 1234, effectiveUID: 5678,
++		read: func(pid, leaf string) ([]byte, string) {
++			if pid != "424242" {
++				t.Fatal("unexpected process selected")
++			}
++			*calls = append(*calls, leaf)
++			switch leaf {
++			case "stat":
++				return observerSyntheticStat(pid, "SYNTHETIC_PRIVATE_COMM ) (", "S", "23", "987654321"), "ok"
++			case "status":
++				return observerSyntheticStatus(pid), "ok"
++			default:
++				t.Fatal("unapproved process file requested")
++				return nil, "unknown"
++			}
++		},
++		exe: func(pid string) (string, string) {
++			if pid != "424242" {
++				t.Fatal("unexpected process selected")
++			}
++			*calls = append(*calls, "exe")
++			return "/synthetic-private-root/git", "ok"
++		},
++	}
++}
++
++func TestRefusalObserverSyntheticPrivacyAndBound(t *testing.T) {
++	var calls []string
++	source := observerSyntheticSource(t, &calls)
++	err := observerSyntheticRefusal("424242")
++	before := err.Error()
++	out := processRefusalObservation(err, source)
++	if err.Error() != before {
++		t.Fatal("the original refusal changed")
++	}
++	if want := []string{"stat", "status", "exe", "stat", "status", "exe"}; !slices.Equal(calls, want) {
++		t.Fatalf("sample count/order changed: %v", calls)
++	}
++	for _, raw := range []string{"424242", "987654321", "1234", "5678", "SYNTHETIC_PRIVATE", "/synthetic-private", "/proc/", "Permission denied", "readlink"} {
++		if strings.Contains(out, raw) {
++			t.Fatal("raw process data escaped the observer")
++		}
++	}
++	observerAssertSchema(t, out)
++	for _, field := range []string{"sample1.state=sleeping", "sample1.parent=self", "sample1.real-uid=yes", "sample1.effective-uid=yes", "sample1.executable=git", "same-start=yes"} {
++		if !strings.Contains(out, field) {
++			t.Fatalf("missing classification %s", field)
++		}
++	}
++}
++
++func observerAssertSchema(t *testing.T, out string) {
++	t.Helper()
++	if len(out) > 1024 || strings.ContainsAny(out, "\r\n") {
++		t.Fatal("unbounded observer output")
++	}
++	pattern := `^observer1180 match=permission-denied snapshots=non-atomic`
++	for i := 1; i <= 2; i++ {
++		p := " sample" + strconv.Itoa(i)
++		pattern += p + `\.stat=(ok|gone|denied|unknown)` + p + `\.status=(ok|gone|denied|unknown)` + p + `\.exe=(ok|gone|denied|unknown)`
++		pattern += p + `\.state=(running|sleeping|disk-sleep|zombie|stopped|tracing|dead|wakekill|waking|parked|idle|unknown)`
++		pattern += p + `\.parent=(self|init|other|unknown)` + p + `\.real-uid=(yes|no|unknown)` + p + `\.effective-uid=(yes|no|unknown)`
++		pattern += p + `\.executable=(git|lsof|tini|go|workspace-test|other|unknown)`
++	}
++	if !regexp.MustCompile(pattern + ` same-start=(yes|no|unknown)$`).MatchString(out) {
++		t.Fatal("observer output is outside the fixed enum schema")
++	}
++}
++
++func TestRefusalObserverSyntheticRefusalSelection(t *testing.T) {
++	valid := observerSyntheticRefusal("424242").Error()
++	for _, s := range []string{
++		"", "unrelated failure", strings.Replace(valid, "424242/fd", "424243/fd", 1),
++		strings.ReplaceAll(valid, "424242", "0"), strings.ReplaceAll(valid, "424242", "0424242"),
++		strings.ReplaceAll(valid, "424242", "2147483648"), strings.ReplaceAll(valid, "424242", "../private"),
++		strings.Replace(valid, "/fd/2", "/fd/-1", 1), strings.Replace(valid, "/fd/2", "/fd/2/other", 1),
++		strings.Replace(valid, "Permission denied", "No such file or directory", 1),
++		strings.Replace(valid, "process 424242 uses", "process 424242, thread 5, uses", 1),
++		valid + "\nPRIVATE_SUFFIX", valid + strings.Repeat("x", 513),
++	} {
++		calls := 0
++		source := observerProcessSource{read: func(string, string) ([]byte, string) { calls++; return nil, "unknown" }, exe: func(string) (string, string) { calls++; return "", "unknown" }}
++		if out := processRefusalObservation(errors.New(s), source); out != "observer1180 match=unknown samples=none" || calls != 0 {
++			t.Fatal("malformed or unrelated refusal accessed process data or leaked detail")
++		}
++	}
++	if observerRefusedPID(nil) != "" {
++		t.Fatal("success selected a process")
++	}
++	observeProcessRefusal(func(string, ...any) { t.Fatal("success logged observation") }, nil)
++}
++
++func TestRefusalObserverSyntheticUnknownsAndLifecycle(t *testing.T) {
++	for _, result := range []string{"gone", "denied", "unknown", "PRIVATE_UNTRUSTED_RESULT"} {
++		source := observerProcessSource{read: func(string, string) ([]byte, string) { return []byte("PRIVATE"), result }, exe: func(string) (string, string) { return "/PRIVATE", result }}
++		out := processRefusalObservation(observerSyntheticRefusal("424242"), source)
++		observerAssertSchema(t, out)
++		if strings.Contains(out, "PRIVATE") || !strings.Contains(out, "same-start=unknown") || !strings.Contains(out, "sample1.state=unknown") {
++			t.Fatal("failed observation retained raw data or claimed a complete identity")
++		}
++	}
++	var calls []string
++	source := observerSyntheticSource(t, &calls)
++	read := source.read
++	statCount := 0
++	source.read = func(pid, leaf string) ([]byte, string) {
++		if leaf == "stat" {
++			statCount++
++			if statCount == 2 {
++				calls = append(calls, leaf)
++				return observerSyntheticStat(pid, "PRIVATE", "Z", "1", "987654322"), "ok"
++			}
++		}
++		return read(pid, leaf)
++	}
++	out := processRefusalObservation(observerSyntheticRefusal("424242"), source)
++	observerAssertSchema(t, out)
++	for _, field := range []string{"sample2.state=zombie", "sample2.parent=init", "same-start=no"} {
++		if !strings.Contains(out, field) {
++			t.Fatalf("missing lifecycle classification %s", field)
++		}
++	}
++}
++
++func TestRefusalObserverSyntheticParsers(t *testing.T) {
++	valid := observerSyntheticStat("424242", "PRIVATE ) (", "R", "23", "987654321")
++	for _, data := range [][]byte{nil, []byte("bad"), []byte(strings.Repeat("x", observerReadLimit+1)), []byte(strings.Replace(string(valid), "424242 (", "424243 (", 1)), []byte(strings.Replace(string(valid), ") R ", ") ? ", 1)), []byte(strings.Replace(string(valid), "987654321", "bad", 1)), append(valid, 0)} {
++		if _, _, _, ok := observerParseStat(data, "424242", "23"); ok {
++			t.Fatal("invalid stat accepted")
++		}
++	}
++	status := observerSyntheticStatus("424242")
++	for _, data := range [][]byte{nil, []byte("Uid: 1 2 3 4\n"), []byte(strings.Replace(string(status), "424242", "424243", 1)), append(append([]byte{}, status...), []byte("Pid: 424242\n")...), []byte(strings.Replace(string(status), "1234", "4294967296", 1)), []byte(strings.Replace(string(status), "1234 5678 5678 5678", "1 2", 1)), []byte(strings.Repeat("x", observerReadLimit+1)), append(status, 0)} {
++		if _, _, ok := observerParseUIDs(data, "424242"); ok {
++			t.Fatal("invalid status accepted")
++		}
++	}
++	for _, name := range []string{"git", "lsof", "tini", "go", "workspace.test", "PRIVATE_EXE", "", strings.Repeat("x", observerReadLimit+1)} {
++		var calls []string
++		source := observerSyntheticSource(t, &calls)
++		source.exe = func(string) (string, string) { return "/synthetic-private/" + name, "ok" }
++		out := processRefusalObservation(observerSyntheticRefusal("424242"), source)
++		observerAssertSchema(t, out)
++		if strings.Contains(out, "PRIVATE") || strings.Contains(out, "synthetic-private") {
++			t.Fatal("executable path/name leaked")
++		}
++	}
++	for _, tc := range []struct {
++		err  error
++		want string
++	}{{fs.ErrNotExist, "gone"}, {fs.ErrPermission, "denied"}, {errors.New("PRIVATE_ERROR"), "unknown"}} {
++		if got := observerReadError(fmt.Errorf("PRIVATE_WRAP: %w", tc.err)); got != tc.want {
++			t.Fatal("error category changed")
++		}
++	}
++}
++
++func TestRefusalObserverSyntheticFailurePreservation(t *testing.T) {
++	data, err := os.ReadFile("mirrorrefs_test.go") // Test-owned source fixture, never procfs.
++	if err != nil {
++		t.Fatal("missing source fixture")
++	}
++	f, err := parser.ParseFile(token.NewFileSet(), "fixture.go", data, 0)
++	if err != nil {
++		t.Fatal("invalid source fixture")
++	}
++	checks := 0
++	for _, decl := range f.Decls {
++		fn, ok := decl.(*ast.FuncDecl)
++		if !ok || fn.Name.Name != "TestMirrorDefaultBranchBecomesDirectory" {
++			continue
++		}
++		ast.Inspect(fn, func(n ast.Node) bool {
++			guard, ok := n.(*ast.IfStmt)
++			if !ok {
++				return true
++			}
++			assign, ok := guard.Init.(*ast.AssignStmt)
++			if !ok || len(assign.Rhs) != 1 {
++				return true
++			}
++			call, ok := assign.Rhs[0].(*ast.CallExpr)
++			if !ok {
++				return true
++			}
++			selector, ok := call.Fun.(*ast.SelectorExpr)
++			if !ok || selector.Sel.Name != "Check" {
++				return true
++			}
++			checks++
++			cond, ok := guard.Cond.(*ast.BinaryExpr)
++			if !ok || cond.Op != token.NEQ || observerIdent(cond.X) != "err" || observerIdent(cond.Y) != "nil" || guard.Else != nil || len(guard.Body.List) != 2 {
++				t.Fatal("Check refusal guard changed")
++			}
++			observe, ok := guard.Body.List[0].(*ast.ExprStmt)
++			if !ok {
++				t.Fatal("observation can change control flow")
++			}
++			observeCall, ok := observe.X.(*ast.CallExpr)
++			if !ok || observerIdent(observeCall.Fun) != "observeProcessRefusal" || len(observeCall.Args) != 2 || observerIdent(observeCall.Args[1]) != "err" {
++				t.Fatal("original error is not passed to the observer")
++			}
++			fatal, ok := guard.Body.List[1].(*ast.ExprStmt)
++			if !ok {
++				t.Fatal("Check refusal no longer fails")
++			}
++			fatalCall, ok := fatal.X.(*ast.CallExpr)
++			if !ok || len(fatalCall.Args) != 1 {
++				t.Fatal("Check refusal no longer fails")
++			}
++			fatalSelector, ok := fatalCall.Fun.(*ast.SelectorExpr)
++			arg, literal := fatalCall.Args[0].(*ast.BasicLit)
++			if !ok || observerIdent(fatalSelector.X) != "t" || fatalSelector.Sel.Name != "Fatal" || !literal || arg.Kind != token.STRING || arg.Value != `"workspace: removal proof refused (observer1180; original error retained in memory)"` {
++				t.Fatal("refusal must fail without printing raw error details")
++			}
++			return true
++		})
++	}
++	if checks != 1 {
++		t.Fatal("expected exactly one real Check in the target fixture")
++	}
++}
++
++func observerIdent(expr ast.Expr) string {
++	if id, ok := expr.(*ast.Ident); ok {
++		return id.Name
++	}
++	return ""
++}

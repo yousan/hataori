@@ -37,8 +37,8 @@ func (b *browser) click(selector string) {
 	}
 }
 
-// The tab bar and the panes, driven by the real server: "All threads"
-// cannot be closed; a tab's badge says "question" or "failed" while its
+// The tab bar and the panes, driven by the real server: Overview is an
+// application view outside the thread tabs; a tab's badge says "question" or "failed" while its
 // thread is in that state and goes when it is not; split shows the active
 // tab and those viewed before it; hiding the tree and the details gives
 // the main area their width, and the choice survives a reload.
@@ -99,18 +99,18 @@ func TestDashboardTabsAndPanes(t *testing.T) {
 	b.call("Page.navigate", map[string]any{"url": link})
 	b.until("the four threads", `document.querySelectorAll('[data-section=threads] .row').length === 4`)
 
-	// 1. "All threads" is pinned first, has no close button, and stays
-	// when every other tab is closed.
+	// 1. Only opened threads appear in the compact thread tab bar.
+	// Overview is a separate application view, never a thread tab.
 	open, active := b.tabsOf()
-	if len(open) != 1 || open[0] != "all" || active != "all" {
+	if len(open) != 0 || active != "" {
 		t.Fatalf("tabs at the start: %v, active %q", open, active)
 	}
 	for _, n := range []int64{nQ, nF, nI, nR} {
 		b.click(row(n))
 	}
-	b.until("four thread tabs after All threads", fmt.Sprintf(
-		`JSON.stringify([...document.querySelectorAll('.tabbar .tab')].map(x => x.dataset.tab)) === %q`, js([]string{"all", tab(nQ), tab(nF), tab(nI), tab(nR)})))
-	b.until("All threads without a close button", `!document.querySelector('.tab[data-tab=all] .tab-close') && document.querySelectorAll('.tab .tab-close').length === 4`)
+	b.until("four thread tabs", fmt.Sprintf(
+		`JSON.stringify([...document.querySelectorAll('.tabbar .tab')].map(x => x.dataset.tab)) === %q`, js([]string{tab(nQ), tab(nF), tab(nI), tab(nR)})))
+	b.until("Overview outside the thread tabs", `!!document.querySelector('[data-app-view=overview]') && !document.querySelector('.tab[data-tab=all]') && document.querySelectorAll('.tab .tab-close').length === 4`)
 
 	// 2. Badges: "question" on the asking thread, "failed" on the failed
 	// one, none on the others; the question's goes once it is answered.
@@ -156,8 +156,7 @@ func TestDashboardTabsAndPanes(t *testing.T) {
 	b.until("back to one pane", panesAre(tab(nR)))
 
 	// From the keyboard: the arrows move along the tabs and view them, and
-	// the active tab has the focus; Delete closes a thread's tab, not All
-	// threads.
+	// the active tab has the focus; Delete closes a thread's tab.
 	key := func(k string) {
 		t.Helper()
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": k, "code": k})
@@ -170,22 +169,23 @@ func TestDashboardTabsAndPanes(t *testing.T) {
 	key("ArrowLeft")
 	b.until("the tab to the left, viewed and focused", focused(tab(nI)))
 	key("Home")
-	b.until("All threads, viewed and focused", focused("all"))
-	key("Delete")
-	b.until("All threads still there after Delete", focused("all"))
+	b.until("first thread, viewed and focused", focused(tab(nQ)))
+	key("ArrowRight")
+	b.until("next thread, viewed and focused", focused(tab(nF)))
+	key("Home")
+	b.until("first thread again", focused(tab(nQ)))
 	key("End")
 	b.until("the last tab, viewed and focused", focused(tab(nR)))
 
 	// Closing the active tab makes the one viewed before it active; closing
-	// every thread's tab leaves All threads, active.
+	// every thread's tab leaves the Work chooser and application navigation.
 	key("Delete")
-	b.until("the tab viewed before, active and focused", panesAre("all")+" && "+focused("all"))
+	b.until("the tab viewed before, active and focused", panesAre(tab(nQ))+" && "+focused(tab(nQ)))
 	for _, n := range []int64{nQ, nF, nI} {
 		b.click(fmt.Sprintf(`.tab[data-tab="%s"] .tab-close`, tab(n)))
 	}
-	b.until("All threads alone and active", `JSON.stringify([...document.querySelectorAll('.tabbar .tab')].map(x => x.dataset.tab)) === '["all"]'`+
-		` && document.querySelector('.tab[data-tab=all] .tab-main').getAttribute('aria-selected') === 'true'`)
-	if open, active = b.tabsOf(); len(open) != 1 || active != "all" {
+	b.until("no thread tabs after closing them", `document.querySelectorAll('.tabbar .tab').length === 0 && !!document.querySelector('[data-app-view=overview]')`)
+	if open, active = b.tabsOf(); len(open) != 0 || active != "" {
 		t.Fatalf("tabs after closing the others: %v, active %q", open, active)
 	}
 

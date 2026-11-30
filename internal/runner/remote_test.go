@@ -409,6 +409,7 @@ func TestRemoteRunnerFreshConversationAndSafeStart(t *testing.T) {
 }
 func TestRemoteRunnerCannotResumeTransfersWorkspace(t *testing.T) {
 	f, _ := remoteFixture(t, false)
+	retainReplacementEvidence1097(t, f)
 	seedRemote(t, f, 1, "reply original")
 	waitFor(t, "original turn", 8*time.Second, f.has("turn_ended", 1))
 	remote, err := f.run.remoteSession(context.Background(), 1)
@@ -419,6 +420,7 @@ func TestRemoteRunnerCannotResumeTransfersWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkWorkspace := preserveReplacementWorkspace1097(t, f.run.Remotes["build"].Root, info.Dir)
 	if slept, err := f.run.Sleep(context.Background(), thread); err != nil || !slept {
 		t.Fatal(err)
 	}
@@ -436,6 +438,7 @@ func TestRemoteRunnerCannotResumeTransfersWorkspace(t *testing.T) {
 	if next != 2 || path != info.Dir {
 		t.Fatalf("replacement %d path %q != %q", next, path, info.Dir)
 	}
+	checkWorkspace()
 }
 
 // transformReply changes an actual isolated worker frame, retaining its

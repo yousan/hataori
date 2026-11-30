@@ -170,6 +170,7 @@ func (f *FrontEnd) show(ctx context.Context) error {
 			if err := r.catchUp(ctx, e.Thread, e.Pos); err != nil {
 				return err
 			}
+			rows = append(rows, f.activityRows(ctx, r, e, convs[0])...)
 			rows = everyLink(append(append(r.track(e), rows...), r.subagents(e)...), convs)
 			rows = append(rows, f.mirrorRows(e, convs)...)
 			ar, err := f.archiveRows(ctx, e, convs)

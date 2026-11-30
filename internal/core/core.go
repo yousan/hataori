@@ -341,6 +341,8 @@ type Core struct {
 	// SignIn makes dashboard sign-in links; nil when the instance has no
 	// dashboard.
 	SignIn SignIn
+	// Setup is the shared current-owner local dashboard setup operation.
+	Setup DashboardSetup
 	// HostTerms lists and reads the terminals hataori does not own. Nil
 	// when the config leaves them off: HostTerminals and HostScreen are
 	// then refused for every caller.
@@ -445,10 +447,9 @@ type SignIn interface {
 	NewLink(ctx context.Context, person string, way control.Way) (string, error)
 }
 
-// MaySignIn reports whether person may get a dashboard sign-in link, and
-// so whether a dashboard session of theirs is honoured. It is the one rule
-// of who may sign in to the dashboard, for links asked for on the control
-// socket and in chat alike: today the owner only (design, section 10).
+// MaySignIn reports access to the default owner link/session path. Explicit
+// scoped member approval is revalidated separately and never widens this
+// owner predicate (design, section 10).
 func (c *Core) MaySignIn(person string) bool {
 	return person != "" && person == c.People.Owner()
 }
@@ -2941,7 +2942,12 @@ func (a *api) SignInLink(ctx context.Context, way control.Way) (string, error) {
 	}
 	person := string(a.caller.Principal)
 	if !a.c.MaySignIn(person) {
-		return "", a.refused("SignInLink", "", "the person may not sign in to the dashboard")
+		return a.memberSignInLink(ctx, way)
+	}
+	if a.c.Setup != nil {
+		if err := a.c.Setup.Authorize(ctx, a.caller); err != nil {
+			return "", err
+		}
 	}
 	if a.c.SignIn == nil {
 		return "", fmt.Errorf("core: SignInLink: %w", ErrNoDashboard)
@@ -2950,6 +2956,13 @@ func (a *api) SignInLink(ctx context.Context, way control.Way) (string, error) {
 	case "", control.WayLocal, control.WayWeb:
 	default:
 		return "", fmt.Errorf("core: SignInLink: %q is not a listener: say %q or %q", way, control.WayLocal, control.WayWeb)
+	}
+	if a.c.Setup != nil {
+		if ready, ok := a.c.SignIn.(interface {
+			NewReadyLink(context.Context, string, control.Way) (string, error)
+		}); ok {
+			return ready.NewReadyLink(ctx, person, way)
+		}
 	}
 	return a.c.SignIn.NewLink(ctx, person, way)
 }
