@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { EventEmitter } from 'node:events';
-import { installQuitIPC, quitAfterSaving, protectDraftWindow, reloadAfterSaving } from '../src/quit.mjs';
+import { installQuitIPC, quitAfterSaving, protectDraftWindow, reloadAfterSaving, checkDraftTransition } from '../src/quit.mjs';
 import { origin } from '../src/policy.mjs';
 import { DesktopDraftWriter } from '../../web/src/desktop-home.ts';
 
@@ -108,5 +108,22 @@ test('Start/update reload saves latest edit and joins before replacing transport
     if (fails) { await assert.rejects(reloading); assert.equal(replaced, false); assert.equal(cancelled, true); }
     else { await reloading; assert.equal(replaced, true); assert.equal(cancelled, false); }
     f.gate.dispose();
+  }
+});
+
+test('replacement document can load its draft before loadURL completes while mutations remain frozen', async () => {
+  for (const early of [true, false]) {
+    let reloading = true, read = false;
+    const load = () => { checkDraftTransition('load', false, reloading); read = true; };
+    const reload = async () => {
+      if (early) load();
+      for (const action of ['new', 'start', 'choose-folder']) assert.throws(() => checkDraftTransition(action, false, reloading));
+      checkDraftTransition('save', false, reloading);
+    };
+    await reloadAfterSaving({ flush: async () => {}, join: async () => {}, check: () => {}, reload, refuse: () => assert.fail('bootstrap refused') });
+    reloading = false;
+    if (!early) load();
+    assert.equal(read, true);
+    assert.throws(() => checkDraftTransition('load', true, false));
   }
 });

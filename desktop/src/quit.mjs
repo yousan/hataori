@@ -1,5 +1,11 @@
 import { senderOK } from './policy.mjs';
 
+export function checkDraftTransition(action, quitting, reloading) {
+  // A replacement document may mount before loadURL resolves. Its bounded
+  // initial read must work while mutations in either document stay frozen.
+  if (quitting && action !== 'save' || reloading && !['save', 'load'].includes(action)) throw new Error('Window transition is saving the draft');
+}
+
 export async function quitAfterSaving({ flush, join, check, close, quit, refuse }) {
   try { await flush(); await join(); check(); close(); quit(); return true; }
   catch { refuse(); return false; }

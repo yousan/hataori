@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { NativeTransport } from './transport.mjs';
 import { createWindow } from './window.mjs';
 import { verifyManifest } from './manifest.mjs';
-import { protectDraftWindow, quitAfterSaving, reloadAfterSaving } from './quit.mjs';
+import { protectDraftWindow, quitAfterSaving, reloadAfterSaving, checkDraftTransition } from './quit.mjs';
 import { command, checkedBinding, checkedRegistration, startLocal, launchLocal, desktopRequest, enableLogin, disableLogin } from './lifecycle.mjs';
 
 const { app, protocol, dialog, Menu, Tray, nativeImage, Notification } = electron;
@@ -58,7 +58,7 @@ const facade = {
   fetch(request) { if (!transport || (quitting || reloading) && !['GET', 'HEAD'].includes(request.method)) throw new Error('Private instance unavailable'); return transport.fetch(request); },
   socket(path, receive) { if (!transport || quitting || reloading) throw new Error('Private instance unavailable'); return transport.socket(path, receive); },
   async desktop(request) {
-    if ((quitting || reloading) && request.action !== 'save') throw new Error('Window transition is saving the draft');
+    checkDraftTransition(request.action, quitting, reloading);
     if (request.action === 'choose-folder') {
       const target = window;
       if (!target || target.isDestroyed() || quitting || reloading) throw new Error('Desktop window unavailable');
