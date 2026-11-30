@@ -104,7 +104,7 @@ async function run() {
   const security = await evaluate(`({ origin:location.origin, require:typeof require, process:typeof process, buffer:typeof Buffer, bridge:Object.keys(window.hataoriNative) })`);
   assert.equal(security.origin, 'hataori-desktop://instance');
   for (const name of ['require', 'process', 'buffer']) assert.equal(security[name], 'undefined');
-  assert.deepEqual(security.bridge, ['desktop', 'connect']);
+  assert.deepEqual(security.bridge, ['desktop', 'onQuit', 'connect']);
   const prefs = window.webContents.getLastWebPreferences();
   assert.equal(prefs.nodeIntegration, false); assert.equal(prefs.contextIsolation, true); assert.equal(prefs.sandbox, true); assert.equal(prefs.webSecurity, true);
   proof('existing-page-csp-and-sandbox');

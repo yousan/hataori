@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { NativeTransport } from './transport.mjs';
 import { createWindow } from './window.mjs';
 import { verifyManifest } from './manifest.mjs';
+import { quitAfterSaving } from './quit.mjs';
 import { command, checkedBinding, checkedRegistration, startLocal, launchLocal, desktopRequest, enableLogin, disableLogin } from './lifecycle.mjs';
 
 const { app, protocol, dialog, Menu, Tray, nativeImage, Notification } = electron;
@@ -13,14 +14,19 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'hataori-desktop', privileges: {
 } }]);
 app.enableSandbox();
 let window, tray, transport, binding, resources, binary, helper, root;
-let quitting = false, managed = false, busy = false;
+let quitting = false, quitApproved = false, managed = false, busy = false;
+const operations = new Set();
+async function owned(promise) { operations.add(promise); try { return await promise; } finally { operations.delete(promise); } }
 const show = () => { window?.show(); window?.focus(); };
 const unavailable = () => dialog.showErrorBox('hataori', 'The selected private instance is unavailable or incompatible. Existing configuration, logins, data and session hosts were retained.');
 const notify = body => {
   // Fixed main-process messages only; never terminal/event text or login URLs.
   if (Notification.isSupported()) new Notification({ title: 'hataori', body }).show();
 };
-const desktop = (operation, ...args) => command(binary, ['desktop', operation, '--root', root, ...args]);
+const desktop = (operation, ...args) => {
+  if (quitting) return Promise.reject(new Error('Quit is saving the draft'));
+  return owned(command(binary, ['desktop', operation, '--root', root, ...args]));
+};
 const loginDirectory = async () => {
   const directory = join(app.getPath('home'), 'Library', 'LaunchAgents');
   await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -36,16 +42,17 @@ async function registerLogin() {
   if (consent.response !== 1) throw new Error('Registration cancelled');
   const directory = await loginDirectory();
   const reg = checkedRegistration(await desktop('login-install', '--login-directory', directory), root, directory);
-  await enableLogin(reg, process.getuid());
+  await owned(enableLogin(reg, process.getuid()));
   return reg;
 }
 
 // Stable facade across setup/daemon replacement. Reload drops old streams;
 // no uncertain mutation or terminal input crosses a reconnect.
 const facade = {
-  fetch(request) { if (!transport) throw new Error('Private instance stopped'); return transport.fetch(request); },
-  socket(path, receive) { if (!transport) throw new Error('Private instance stopped'); return transport.socket(path, receive); },
+  fetch(request) { if (!transport || quitting && !['GET', 'HEAD'].includes(request.method)) throw new Error('Private instance unavailable'); return transport.fetch(request); },
+  socket(path, receive) { if (!transport || quitting) throw new Error('Private instance unavailable'); return transport.socket(path, receive); },
   async desktop(request) {
+    if (quitting && request.action !== 'save') throw new Error('Quit is saving the draft');
     if (request.action === 'choose-folder') {
       const target = window;
       if (!target || target.isDestroyed() || quitting) throw new Error('Desktop window unavailable');
@@ -53,9 +60,9 @@ const facade = {
       const picked = await dialog.showOpenDialog(target, { properties: ['openDirectory'] });
       if (picked.canceled || picked.filePaths.length !== 1) return { cancelled: true };
       if (window !== target || target.isDestroyed() || quitting || target.webContents.mainFrame !== frame || target.webContents.getURL() !== page) throw new Error('Desktop window changed');
-      return desktopRequest(binary, root, { action: 'choose', path: picked.filePaths[0] });
+      return owned(desktopRequest(binary, root, { action: 'choose', path: picked.filePaths[0] }));
     }
-    return desktopRequest(binary, root, request);
+    return owned(desktopRequest(binary, root, request));
   },
   close() { transport?.close(); },
 };
@@ -121,7 +128,7 @@ async function uninstall() {
     message: 'Disable this instance’s login launcher?', detail: 'Only this app’s exact registration is disabled. All instance data, workspaces, logins, detached hosts and referenced binaries remain. You can then remove the app manually.',
     buttons: ['Cancel', 'Disable launcher'], defaultId: 0, cancelId: 0 });
   if (choice.response !== 1) return;
-  const reg = await registration(); await stop(); await disableLogin(reg, process.getuid()); app.quit();
+  const reg = await registration(); await stop(); await owned(disableLogin(reg, process.getuid())); app.quit();
 }
 function action(fn) {
   return async () => {
@@ -155,6 +162,7 @@ async function open() {
     }
   // The launcher comes only from this verified app. A persisted selection is
   // data until its private manifest/hash/compatibility check inside launcher.
+  if (quitting) return;
   await launchLocal(binary, root);
   await display(await waitForDaemon());
 }
@@ -165,8 +173,23 @@ else if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', show); app.on('activate', show);
   app.on('before-quit', event => {
+    if (quitApproved) return;
+    event.preventDefault();
     if (quitting) return;
-    quitting = true; transport?.close();
+    quitting = true;
+    const target = window;
+    void quitAfterSaving({
+      flush: async () => { if (target) await target.flushDraft(); },
+      join: async () => { let refused = false; while (operations.size) { const result = await Promise.allSettled([...operations]); refused ||= result.some(r => r.status === 'rejected'); } if (refused) throw new Error('Owned operation refused'); },
+      check: () => { if (target) { if (window !== target) throw new Error('Window changed'); target.checkDraftFlushed(); } },
+      close: () => transport?.close(),
+      quit: () => { quitApproved = true; app.quit(); },
+      refuse: () => {
+        quitting = false; target?.cancelDraftQuit();
+        dialog.showErrorBox('hataori', 'The latest request could not be saved. The window and draft were kept. Try Quit again after saving finishes.');
+        show(); menu();
+      },
+    });
   });
   app.whenReady().then(async () => {
     if (process.platform !== 'darwin' || !app.isPackaged) throw new Error('A packaged macOS build is required');

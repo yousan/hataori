@@ -1,0 +1,35 @@
+import { senderOK } from './policy.mjs';
+
+export async function quitAfterSaving({ flush, join, check, close, quit, refuse }) {
+  try { await flush(); await join(); check(); close(); quit(); return true; }
+  catch { refuse(); return false; }
+}
+
+// A save-only acknowledgement from this exact frame permits window teardown.
+// It grants no route, identity, filesystem or execution capability.
+export function installQuitIPC(ipc, contents, timeout = 10000) {
+  let generation = 0, pending, accepted;
+  const reject = () => { if (pending) { clearTimeout(pending.timer); pending.reject(new Error('Draft flush unavailable')); pending = undefined; } };
+  const changed = () => { generation++; accepted = undefined; reject(); };
+  const navigated = (_event, _url, inPlace, mainFrame) => { if (mainFrame && !inPlace) changed(); };
+  contents.on('render-process-gone', changed); contents.on('did-start-navigation', navigated);
+  ipc.handle('hataori:desktop:flushed', (event, nonce, ok) => {
+    if (!senderOK(event, contents) || !pending || nonce !== pending.nonce || typeof ok !== 'boolean' || pending.generation !== generation || pending.frame !== contents.mainFrame) throw new Error('Refused draft acknowledgement');
+    if (!ok) { reject(); return; }
+    const saved = pending; pending = undefined; clearTimeout(saved.timer);
+    accepted = { generation, frame: saved.frame }; saved.resolve();
+  });
+  return {
+    flush() {
+      if (pending || accepted || contents.isDestroyed() || !senderOK({ sender: contents, senderFrame: contents.mainFrame }, contents)) return Promise.reject(new Error('Draft frame unavailable'));
+      return new Promise((resolve, fail) => {
+        const nonce = crypto.randomUUID();
+        pending = { nonce, frame: contents.mainFrame, generation, resolve, reject: fail, timer: setTimeout(reject, timeout) };
+        try { contents.send('hataori:desktop:flush', nonce); } catch { reject(); }
+      });
+    },
+    check() { if (!accepted || accepted.generation !== generation || accepted.frame !== contents.mainFrame || contents.isDestroyed() || !senderOK({ sender: contents, senderFrame: accepted.frame }, contents)) throw new Error('Draft frame changed'); },
+    cancel() { accepted = undefined; reject(); if (!contents.isDestroyed()) contents.send('hataori:desktop:quit-cancelled'); },
+    dispose() { changed(); ipc.removeHandler('hataori:desktop:flushed'); contents.removeListener('render-process-gone', changed); contents.removeListener('did-start-navigation', navigated); },
+  };
+}

@@ -1,0 +1,66 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { EventEmitter } from 'node:events';
+import { installQuitIPC, quitAfterSaving } from '../src/quit.mjs';
+import { origin } from '../src/policy.mjs';
+import { DesktopDraftWriter } from '../../web/src/desktop-home.ts';
+
+function fixture(timeout = 1000) {
+  const handlers = new Map(), sent = [];
+  const contents = Object.assign(new EventEmitter(), { mainFrame: { url: origin + '/' }, isDestroyed: () => false,
+    send: (...value) => sent.push(value) });
+  const ipc = { handle: (key, fn) => handlers.set(key, fn), removeHandler: key => handlers.delete(key) };
+  const gate = installQuitIPC(ipc, contents, timeout);
+  const event = { sender: contents, senderFrame: contents.mainFrame };
+  return { gate, contents, sent, event, ack: (...args) => handlers.get('hataori:desktop:flushed')(...args) };
+}
+
+test('Quit flush saves latest not-yet-enqueued edit after held save, joins helper and then closes', async () => {
+  const f = fixture();
+  let release, stored, calls = 0;
+  const held = new Promise(resolve => { release = resolve; });
+  const writer = new DesktopDraftWriter(async request => { if (++calls === 1) await held; stored = request.text; return {}; });
+  const draft = { key: 'a'.repeat(32), text: 'A', folder: '', repository: '' };
+  const first = writer.save(draft);
+  writer.save({ ...draft, text: 'B' });
+  // C is the synchronous UI ref, newer than its pending React autosave.
+  const latest = { ...draft, text: 'C' };
+  let closed = false, quit = false, joined = false;
+  const ending = quitAfterSaving({ flush: () => f.gate.flush(), join: async () => { joined = true; }, check: f.gate.check,
+    close: () => { assert.equal(stored, 'C'); assert.equal(joined, true); closed = true; }, quit: () => { quit = true; }, refuse: () => assert.fail('flush refused') });
+  const nonce = f.sent[0][1];
+  assert.throws(() => f.ack({ sender: f.contents, senderFrame: { url: origin + '/' } }, nonce, true));
+  assert.throws(() => f.ack(f.event, 'wrong', true));
+  const flushed = writer.save(latest).then(() => f.ack(f.event, nonce, true));
+  assert.equal(closed, false); release(); await first; await flushed;
+  assert.equal(await ending, true); assert.equal(quit, true); assert.equal(stored, 'C');
+  assert.throws(() => f.ack(f.event, nonce, true)); f.gate.dispose();
+});
+
+test('failed, timed-out or changed-frame flush keeps the window and draft, without execution replay', async () => {
+  for (const failure of ['save', 'timeout', 'navigation']) {
+    const f = fixture(10); let closed = false, quit = false, refused = false;
+    const text = 'unsaved request retained in renderer';
+    const ending = quitAfterSaving({ flush: f.gate.flush, join: async () => {}, check: f.gate.check,
+      close: () => { closed = true; }, quit: () => { quit = true; }, refuse: () => { refused = true; f.gate.cancel(); } });
+    const nonce = f.sent[0][1];
+    if (failure === 'save') f.ack(f.event, nonce, false);
+    if (failure === 'navigation') f.contents.emit('did-start-navigation', {}, origin + '/', false, true);
+    assert.equal(await ending, false); assert.equal(refused, true); assert.equal(closed, false); assert.equal(quit, false);
+    assert.equal(text, 'unsaved request retained in renderer');
+    assert.equal(f.sent.some(value => value[0] === 'hataori:desktop:quit-cancelled'), true);
+    f.gate.dispose();
+  }
+});
+
+test('navigation or owned-helper failure after acknowledgement still refuses teardown', async () => {
+  for (const failure of ['navigation', 'helper']) {
+    const f = fixture(); let closed = false, quit = false, refused = false;
+    const ending = quitAfterSaving({ flush: f.gate.flush,
+      join: async () => { if (failure === 'helper') throw new Error('joined helper refused'); f.contents.emit('did-start-navigation', {}, origin + '/', false, true); },
+      check: f.gate.check, close: () => { closed = true; }, quit: () => { quit = true; }, refuse: () => { refused = true; f.gate.cancel(); } });
+    f.ack(f.event, f.sent[0][1], true);
+    assert.equal(await ending, false); assert.equal(refused, true); assert.equal(closed, false); assert.equal(quit, false);
+    f.gate.dispose();
+  }
+});

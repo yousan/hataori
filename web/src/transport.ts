@@ -13,6 +13,7 @@ interface NativeConnection {
 }
 interface NativeBridge {
   desktop?(request: unknown): Promise<unknown>;
+  onQuit?(handler: (phase: "flush" | "cancel") => Promise<void>): () => void;
   connect(path: string, receive: (event: NativeEvent) => void): NativeConnection;
 }
 declare global {

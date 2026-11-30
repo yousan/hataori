@@ -3,6 +3,16 @@
 const { contextBridge, ipcRenderer } = require('electron');
 const connections = new Map();
 let next = 0;
+let quitHandler, activeQuit;
+ipcRenderer.on('hataori:desktop:flush', async (_event, nonce) => {
+  if (typeof nonce !== 'string' || !/^[0-9a-f-]{36}$/u.test(nonce)) return;
+  activeQuit = nonce;
+  let ok = false;
+  try { if (quitHandler) { await quitHandler('flush'); ok = true; } } catch { /* keep the renderer and draft */ }
+  try { await ipcRenderer.invoke('hataori:desktop:flushed', nonce, ok); } catch { ok = false; }
+  if (!ok && activeQuit === nonce) { activeQuit = undefined; quitHandler?.('cancel'); }
+});
+ipcRenderer.on('hataori:desktop:quit-cancelled', () => { activeQuit = undefined; quitHandler?.('cancel'); });
 
 ipcRenderer.on('hataori:native:event', (_event, id, sequence, data) => {
   const receive = connections.get(id);
@@ -18,6 +28,11 @@ contextBridge.exposeInMainWorld('hataoriNative', {
   desktop(request) {
     if (!request || typeof request !== 'object' || JSON.stringify(request).length > 65536) throw new Error('Refused desktop request');
     return ipcRenderer.invoke('hataori:desktop:request', request);
+  },
+  onQuit(handler) {
+    if (typeof handler !== 'function' || quitHandler) throw new Error('Refused quit handler');
+    quitHandler = handler;
+    return () => { if (quitHandler === handler) quitHandler = undefined; };
   },
   connect(path, receive) {
     if (!['/api/attach', '/api/operate'].includes(path) || typeof receive !== 'function' || connections.size >= 16) throw new Error('Refused native operation');

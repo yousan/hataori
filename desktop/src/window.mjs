@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { origin, scheme, preferences, route } from './policy.mjs';
 import { installIPC } from './ipc.mjs';
+import { installQuitIPC } from './quit.mjs';
 
 // One non-persistent Chromium session per selected instance. All content comes
 // from its checked daemon connection, with the daemon's CSP unchanged.
@@ -20,6 +21,8 @@ export async function createWindow(electron, transport, preload) {
     webPreferences: { ...preferences, session: privateSession, preload: path.resolve(preload) } });
   const contents = window.webContents;
   const dispose = installIPC(ipcMain, contents, transport);
+  const quit = installQuitIPC(ipcMain, contents);
+  window.flushDraft = quit.flush; window.checkDraftFlushed = quit.check; window.cancelDraftQuit = quit.cancel;
   const navigation = (event, target) => {
     try {
       const url = new URL(target);
@@ -34,7 +37,7 @@ export async function createWindow(electron, transport, preload) {
   contents.on('will-attach-webview', event => event.preventDefault());
   contents.setWindowOpenHandler(() => ({ action: 'deny' }));
   contents.on('render-process-gone', () => transport.close());
-  window.on('closed', dispose);
+  window.on('closed', () => { quit.dispose(); dispose(); });
   await window.loadURL(origin + '/');
   return window;
 }

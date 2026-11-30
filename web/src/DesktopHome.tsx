@@ -15,10 +15,21 @@ export function DesktopHome() {
   const [discord, setDiscord] = useState(false);
   const [activity, setActivity] = useState(false);
   const [hasActivity, setHasActivity] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const closingRef = useRef(false);
+  const latest = useRef<DesktopDraft | null>(null);
+  const changeDraft = (value: DesktopDraft) => { latest.current = value; setDraft(value); };
   const writer = useRef(new DesktopDraftWriter(desktopRequest));
+  useEffect(() => window.hataoriNative?.onQuit?.(async phase => {
+    if (phase === "cancel") { closingRef.current = false; setClosing(false); return; }
+    closingRef.current = true; setClosing(true);
+    const current = latest.current;
+    if (!current) return; // the unloaded composer has accepted no edits
+    if (!current.thread) await writer.current.save(current);
+  }), []);
   useEffect(() => {
     let closed = false;
-    loadDesktopDraft().then(r => { if (!closed && r.draft) setDraft(r.draft); }, () => { if (!closed) setFailed(true); });
+    loadDesktopDraft().then(r => { if (!closed && r.draft) changeDraft(r.draft); }, () => { if (!closed) setFailed(true); });
     return () => { closed = true; };
   }, []);
   useEffect(() => {
@@ -32,12 +43,12 @@ export function DesktopHome() {
   };
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!draft || busy) return;
+    if (!draft || busy || closingRef.current) return;
     setBusy(true); setFailed(false); setNeedsAgent(false); setExecutionUnavailable(false);
     try {
       if (!draft.thread) await writer.current.save(draft);
       const r = await desktopRequest({ action: "start", key: draft.key });
-      if (r.draft) setDraft(r.draft);
+      if (r.draft) changeDraft(r.draft);
       setNeedsAgent(r.status === "needs_agent");
       setExecutionUnavailable(r.status === "execution_unavailable");
       if (r.status === "started") openThread(r.draft?.thread);
@@ -45,20 +56,20 @@ export function DesktopHome() {
     finally { setBusy(false); }
   };
   const choose = async () => {
-    if (!draft || busy) return;
+    if (!draft || busy || closingRef.current) return;
     setBusy(true);
-    try { await writer.current.save(draft); const r = await desktopRequest({ action: "choose-folder" }); if (r.folder) { const next = { ...draft, folder: r.folder, repository: "" }; await writer.current.save(next); setDraft(next); } }
+    try { await writer.current.save(draft); const r = await desktopRequest({ action: "choose-folder" }); if (r.folder) { const next = { ...draft, folder: r.folder, repository: "" }; await writer.current.save(next); changeDraft(next); } }
     catch { setFailed(true); }
     finally { setBusy(false); }
   };
   const fresh = async () => {
-    if (busy) return;
+    if (busy || closingRef.current) return;
     setBusy(true);
-    try { if (draft && !draft.thread) await writer.current.save(draft); const r = await desktopRequest({ action: "new" }); if (r.draft) setDraft(r.draft); setNeedsAgent(false); setExecutionUnavailable(false); setLimited(false); }
+    try { if (draft && !draft.thread) await writer.current.save(draft); const r = await desktopRequest({ action: "new" }); if (r.draft) changeDraft(r.draft); setNeedsAgent(false); setExecutionUnavailable(false); setLimited(false); }
     catch { setFailed(true); }
     finally { setBusy(false); }
   };
-  return <>
+  return <div inert={closing}>
     <div style={{ display: activity ? "none" : "contents" }}>
       <main>
         <nav>
@@ -67,12 +78,12 @@ export function DesktopHome() {
         </nav>
         <h1>{t("desktop.setup.prompt")}</h1>
         <form onSubmit={submit}>
-          <p><label>{t("desktop.setup.request")}<textarea maxLength={32768} value={draft?.text ?? ""} readOnly={!draft || busy || !!draft.thread} onChange={e => { if (draft) { const text = desktopText(e.target.value); setLimited(text !== e.target.value); setDraft({ ...draft, text }); } }} /></label></p>
+          <p><label>{t("desktop.setup.request")}<textarea maxLength={32768} value={draft?.text ?? ""} readOnly={!draft || busy || !!draft.thread} onChange={e => { if (draft && !closingRef.current) { const text = desktopText(e.target.value); setLimited(text !== e.target.value); changeDraft({ ...draft, text }); } }} /></label></p>
           {limited && <p role="alert">{t("desktop.setup.textLimit")}</p>}
           <button type="button" onClick={choose} disabled={!draft || busy || !!draft.thread}>{t("desktop.setup.folder")}</button>
           {draft?.folder && <p>{t("desktop.setup.folderSelected")}</p>}
           <button type="button" disabled={busy || !!draft?.thread} onClick={() => setRepository(!repository)}>{t("desktop.setup.openRepository")}</button>
-          {repository && <p><label>{t("desktop.setup.repository")}<input maxLength={2048} readOnly={!draft || busy || !!draft.thread} value={draft?.repository ?? ""} onChange={e => draft && setDraft({ ...draft, repository: e.target.value, folder: "" })} /></label></p>}
+          {repository && <p><label>{t("desktop.setup.repository")}<input maxLength={2048} readOnly={!draft || busy || !!draft.thread} value={draft?.repository ?? ""} onChange={e => draft && !closingRef.current && changeDraft({ ...draft, repository: e.target.value, folder: "" })} /></label></p>}
           <button disabled={!draft || busy || !draft.text.trim()}>{t(busy ? "desktop.setup.working" : "desktop.setup.run")}</button>
           {draft?.thread && <button type="button" onClick={fresh} disabled={busy}>{t("desktop.setup.newRequest")}</button>}
         </form>
@@ -89,5 +100,5 @@ export function DesktopHome() {
       <button type="button" onClick={() => setActivity(false)}>{t("desktop.setup.home")}</button>
       {hasActivity && <App />}
     </div>
-  </>;
+  </div>;
 }
