@@ -219,6 +219,7 @@ func (d *browserDiagnostics) snapshot() string {
 	resp, err := client.Get(d.endpoint)
 	if err != nil {
 		out.WriteString("owned endpoint=unreachable\n")
+		fmt.Fprintf(&out, "owned endpoint error=%s\n", browserEndpointErrorCategory(err))
 		return out.String()
 	}
 	defer resp.Body.Close()
