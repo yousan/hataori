@@ -34,7 +34,10 @@ export function installIPC(ipc, contents, transport) {
     discordAction(value);
     if (typeof transport.discord !== 'function') throw new Error('Connection unavailable');
     const started = generation;
-    return transport.discord(value, { frame: event.senderFrame, valid: () => generation === started && senderOK(event, contents) });
+    const valid = () => generation === started && senderOK(event, contents);
+    const result = await transport.discord(value, { frame: event.senderFrame, valid });
+    if (!valid()) throw new Error('Connection frame changed');
+    return result;
   });
   handle('hataori:native:open', (event, id, path) => {
     if (!Number.isSafeInteger(id) || id < 1 || streams.has(id) || streams.size >= 16 || !duplex.has(path)) throw new Error('Refused stream');

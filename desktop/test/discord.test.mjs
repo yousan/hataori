@@ -71,6 +71,36 @@ test('navigation while native consent is open refuses the account association', 
   await assert.rejects(confirm); assert.doesNotMatch(f.input, /"action":"confirm"/u);
 });
 
+test('changed frame refuses consent even before navigation cleanup reaches the helper', async () => {
+  let answer;
+  const f = fixture(() => new Promise(resolve => { answer = resolve; }));
+  await f.begin(); f.event({ event: 'verified', nonce, account });
+  const confirm = f.connection.request({ action: 'confirm', nonce }, f.context);
+  f.invalidate(); answer(true);
+  await assert.rejects(confirm); assert.doesNotMatch(f.input, /"action":"confirm"/u);
+});
+
+test('early stdin failure joins its owned helper before returning refusal', async () => {
+  const f = fixture();
+  const begin = f.connection.request({ action: 'begin', token: 'inert-fixture-token', channel: '1000000000000000005' }, f.context);
+  await Promise.resolve(); f.child.stdin.removeAllListeners('finish');
+  let settled = false; begin.catch(() => { settled = true; });
+  f.child.stdin.emit('error', new Error('fixture EPIPE'));
+  await Promise.resolve(); await Promise.resolve(); assert.equal(settled, false);
+  f.child.emit('close', 1); await assert.rejects(begin); assert.equal(settled, true);
+});
+
+test('owning frame cancels after challenge even while its begin reply is held before React receives the nonce', async () => {
+  const f = fixture(); let release, delivered = false;
+  const held = new Promise(resolve => { release = resolve; });
+  const begin = f.begin().then(async result => { await held; delivered = true; return result; });
+  while (f.connection.attempt?.status !== 'pending') await Promise.resolve();
+  const cancelled = await f.connection.request({ action: 'cancel', nonce: '' }, f.context);
+  assert.equal(delivered, false); assert.equal(cancelled.status, 'idle'); assert.equal(f.connection.attempt, undefined);
+  assert.doesNotMatch(f.input, /"action":"confirm"/u);
+  release(); await begin;
+});
+
 test('connection IPC is exact-frame, fixed-field and cancels on navigation without generic credential authority', async () => {
   const handlers = new Map(), contents = Object.assign(new EventEmitter(), { mainFrame: { url: origin + '/' } });
   let cancelled = 0, context;

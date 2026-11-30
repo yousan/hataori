@@ -64,7 +64,9 @@ export class DiscordConnection {
     if (!attempt) return this.info();
     if (attempt.frame !== context.frame || !attempt.valid() || !context.valid()) throw new Error('Discord frame changed');
     if (value.action === 'status') return this.snapshot(attempt, context);
-    if (value.action === 'cancel' && attempt.status === 'opening' && value.nonce === '') { await this.cancel(); return { status: 'idle' }; }
+    // An exact owning frame may cancel before its begin reply reaches React,
+    // even if the helper already emitted a challenge. This grants nothing.
+    if (value.action === 'cancel' && value.nonce === '') { await this.cancel(); return { status: 'idle' }; }
     if (value.nonce !== attempt.nonce) throw new Error('Discord challenge changed');
     if (value.action === 'cancel') { await this.cancel(); return { status: 'idle' }; }
     if (value.action !== 'confirm' || attempt.status !== 'verified' || this.now() >= attempt.expires) throw new Error('Unverified or expired consent');
