@@ -24,10 +24,20 @@ type blockedPlacementWorkspace struct {
 }
 
 func TestRecoveryUsesCurrentAcceptedWakeAfterWaiting(t *testing.T) {
+	acceptedWakeAfterWaiting(t, false)
+}
+
+func TestWaitingCallerDoesNotReplayOlderAcceptedWake(t *testing.T) {
+	acceptedWakeAfterWaiting(t, true)
+}
+
+func acceptedWakeAfterWaiting(t *testing.T, direct bool) {
+	t.Helper()
 	f := newFixture(t, fakeOwner{})
 	_, sid := f.asleep(t, "current-wake")
 	ctx, cancel := context.WithCancel(context.Background())
-	old, _ := json.Marshal(FirstInput{AcceptedOperation: control.OpSend, Principal: "owner", Key: "old", Text: "old", Wake: true})
+	oldInput := FirstInput{AcceptedOperation: control.OpSend, Principal: "owner", Key: "old", Text: "old", Wake: true}
+	old, _ := json.Marshal(oldInput)
 	if _, err := f.core.Store.DB.Exec(`UPDATE sessions SET state='creating',launch=1,first_input=? WHERE id=?`, string(old), sid); err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +48,14 @@ func TestRecoveryUsesCurrentAcceptedWakeAfterWaiting(t *testing.T) {
 	before := f.runner.Calls()
 	done := make(chan error, 1)
 	work.Add(1)
-	go func() { defer work.Done(); done <- f.core.Recover(ctx) }()
+	go func() {
+		defer work.Done()
+		if direct {
+			done <- f.core.resume(ctx, sid, oldInput)
+		} else {
+			done <- f.core.Recover(ctx)
+		}
+	}()
 	deadline := time.After(5 * time.Second)
 	tick := time.NewTicker(time.Millisecond)
 	defer tick.Stop()
@@ -59,7 +76,8 @@ func TestRecoveryUsesCurrentAcceptedWakeAfterWaiting(t *testing.T) {
 	// Model acceptance of a newer wake after the earlier effect finished but
 	// before it released the launch lock. Recovery must reconstruct this
 	// current intent after waiting, rather than replay its old snapshot.
-	current, _ := json.Marshal(FirstInput{AcceptedOperation: control.OpSend, Principal: "owner", Key: "current", Text: "current", Wake: true})
+	currentInput := FirstInput{AcceptedOperation: control.OpSend, Principal: "owner", Key: "current", Text: "current", Wake: true}
+	current, _ := json.Marshal(currentInput)
 	if _, err := f.core.Store.DB.Exec(`UPDATE sessions SET first_input=? WHERE id=?`, string(current), sid); err != nil {
 		t.Fatal(err)
 	}
@@ -72,8 +90,17 @@ func TestRecoveryUsesCurrentAcceptedWakeAfterWaiting(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("recovery did not finish")
 	}
-	if got := f.runner.Calls(); got != before+"; resume current" {
+	want := before + "; resume current"
+	if direct {
+		want = before
+	}
+	if got := f.runner.Calls(); got != want {
 		t.Fatal("recovery replayed an older accepted intent", got)
+	}
+	if direct {
+		if err := f.core.resume(ctx, sid, currentInput); err != nil || f.runner.Calls() != before+"; resume current" {
+			t.Fatal("newer wake was not left for its own handoff", err, f.runner.Calls())
+		}
 	}
 }
 

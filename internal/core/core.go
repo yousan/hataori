@@ -1899,6 +1899,14 @@ func (c *Core) sameKind(ctx context.Context, id control.ThreadID, kind control.T
 // given by Workspaces.Confined. A failure is recorded as the session's end.
 func (c *Core) launch(ctx context.Context, l Launch, repo string) error {
 	defer c.locks.lock(fmt.Sprintf("launch:%d", l.Session))()
+	f, pending, err := c.pendingFirstInput(ctx, l.Session)
+	if err != nil || !pending || f.Wake || f.Key != l.Key {
+		return err
+	}
+	// Another handoff may have recorded workspace progress while we waited.
+	l.AcceptedOperation = f.AcceptedOperation
+	l.Dir, l.Principal, l.From, l.Key, l.Input, l.Context = f.Dir, f.Principal, f.From, f.Key, f.Input(), f.Context
+	l.placed, l.NoInput = f.Placed, f.NoInput
 	return c.launchLocked(ctx, l, repo)
 }
 
@@ -1999,7 +2007,11 @@ func (c *Core) launchLocked(ctx context.Context, l Launch, repo string) error {
 // session's end.
 func (c *Core) resume(ctx context.Context, sid int64, f FirstInput) error {
 	defer c.locks.lock(fmt.Sprintf("launch:%d", sid))()
-	return c.resumeLocked(ctx, sid, f)
+	current, pending, err := c.pendingFirstInput(ctx, sid)
+	if err != nil || !pending || !current.Wake || current.NoInput || current.Key != f.Key || current.Principal != f.Principal {
+		return err
+	}
+	return c.resumeLocked(ctx, sid, current)
 }
 
 func (c *Core) resumeLocked(ctx context.Context, sid int64, f FirstInput) error {
@@ -2037,7 +2049,27 @@ func (c *Core) resumeLocked(ctx context.Context, sid int64, f FirstInput) error 
 // launch paths. A completed wake must not resume its newly running agent.
 func (c *Core) wake(ctx context.Context, sid int64, principal control.Principal) error {
 	defer c.locks.lock(fmt.Sprintf("launch:%d", sid))()
-	return c.wakeLocked(ctx, sid, principal)
+	f, pending, err := c.pendingFirstInput(ctx, sid)
+	if err != nil || !pending || !f.Wake || !f.NoInput || f.Principal != principal {
+		return err
+	}
+	return c.wakeLocked(ctx, sid, f.Principal)
+}
+
+// pendingFirstInput is read with the session launch lock held. Direct callers
+// must not replay their metadata over a newer accepted intent after waiting.
+func (c *Core) pendingFirstInput(ctx context.Context, sid int64) (FirstInput, bool, error) {
+	var raw string
+	err := c.Store.DB.QueryRowContext(ctx, `SELECT first_input FROM sessions WHERE id=? AND state='creating' AND launch IN (1,2)`, sid).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return FirstInput{}, false, nil
+	}
+	if err != nil {
+		return FirstInput{}, false, err
+	}
+	var f FirstInput
+	err = json.Unmarshal([]byte(raw), &f)
+	return f, err == nil, err
 }
 
 func (c *Core) wakeLocked(ctx context.Context, sid int64, principal control.Principal) error {
