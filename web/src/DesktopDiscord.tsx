@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { t } from "./catalog";
-import { discordRequest, type DiscordState } from "./desktop-discord";
+import { discordRequest, DiscordViewRead, type DiscordState } from "./desktop-discord";
 
 // Mounted only by an explicit Settings action. No discovery or local request
 // triggers this component, network connection, prompt or credential collection.
@@ -11,10 +11,11 @@ export function DesktopDiscord({ close }: { close: () => void }) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const latest = useRef(state);
+  const initial = useRef(new DiscordViewRead());
   const change = (next: DiscordState) => { latest.current = next; setState(next); };
   useEffect(() => {
     let disposed = false;
-    discordRequest({ action: "status" }).then(next => { if (!disposed) change(next); }, () => { if (!disposed) setFailed(true); });
+    initial.current.load(() => discordRequest({ action: "status" }), next => { if (!disposed) change(next); }).catch(() => { if (!disposed) setFailed(true); });
     return () => { disposed = true; void discordRequest({ action: "cancel", nonce: latest.current.nonce ?? "" }).catch(() => {}); };
   }, []);
   useEffect(() => {
@@ -27,12 +28,14 @@ export function DesktopDiscord({ close }: { close: () => void }) {
   }, [state.status]);
   const begin = async (event: FormEvent) => {
     event.preventDefault(); if (busy) return;
+    initial.current.invalidate();
     setBusy(true); setFailed(false);
     try { change(await discordRequest({ action: "begin", token, channel })); }
     catch { setFailed(true); }
     finally { setToken(""); setBusy(false); }
   };
   const cancel = async () => {
+    initial.current.invalidate();
     setBusy(true);
     try { await discordRequest({ action: "cancel", nonce: latest.current.nonce ?? "" }); close(); }
     catch { setFailed(true); }

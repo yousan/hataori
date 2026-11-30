@@ -42,6 +42,10 @@ func TestDesktopDiscordConfirmationCancellationExpiryReplayAndOwner(t *testing.T
 			defer send.Close()
 			defer receive.Close()
 			deadline, cancel := context.WithTimeout(ctx, 3*time.Second)
+			if action == "expired" {
+				cancel()
+				deadline, cancel = context.WithTimeout(ctx, 500*time.Millisecond)
+			}
 			defer cancel()
 			allowProof := make(chan struct{})
 			joined := make(chan struct{})
@@ -94,7 +98,7 @@ func TestDesktopDiscordConfirmationCancellationExpiryReplayAndOwner(t *testing.T
 					case "cancel-after":
 						send.Close()
 					case "expired":
-						cancel()
+						<-deadline.Done()
 					case "wrong-account":
 						encoder.Encode(desktopDiscordInput{Action: "confirm", Challenge: nonce, Account: "1000000000000000003"})
 					default:
