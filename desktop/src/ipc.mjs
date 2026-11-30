@@ -6,6 +6,7 @@ export function installIPC(ipc, contents, transport) {
   const streams = new Map();
   let generation = 0;
   let desktopBusy = false;
+  let discordReadBusy = false;
   const names = [];
   const guard = event => {
     if (!senderOK(event, contents)) throw new Error('Refused IPC sender');
@@ -32,12 +33,16 @@ export function installIPC(ipc, contents, transport) {
   });
   handle('hataori:discord:request', async (event, value) => {
     discordAction(value);
+    if (value.action === 'status' && discordReadBusy) throw new Error('Connection read already pending');
     if (typeof transport.discord !== 'function') throw new Error('Connection unavailable');
     const started = generation;
     const valid = () => generation === started && senderOK(event, contents);
-    const result = await transport.discord(value, { frame: event.senderFrame, valid });
-    if (!valid()) throw new Error('Connection frame changed');
-    return result;
+    if (value.action === 'status') discordReadBusy = true;
+    try {
+      const result = await transport.discord(value, { frame: event.senderFrame, valid });
+      if (!valid()) throw new Error('Connection frame changed');
+      return result;
+    } finally { if (value.action === 'status') discordReadBusy = false; }
   });
   handle('hataori:native:open', (event, id, path) => {
     if (!Number.isSafeInteger(id) || id < 1 || streams.has(id) || streams.size >= 16 || !duplex.has(path)) throw new Error('Refused stream');

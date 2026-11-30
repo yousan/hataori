@@ -21,13 +21,14 @@ function fixture(consent = async () => true) {
     },
   });
   const event = value => child.stdout.write(JSON.stringify(value) + '\n');
+  const spawned = async () => { for (let n = 0; n < 8 && !child; n++) await Promise.resolve(); assert.ok(child); };
   const begin = async () => {
     const request = connection.request({ action: 'begin', token: 'inert-fixture-token', channel: '1000000000000000005' }, context);
-    await Promise.resolve();
+    await spawned();
     event({ event: 'challenge', nonce, challenge: '!hataori-connect ' + nonce, bot: '1000000000000000007', expires: Date.now() + 290000 });
     return request;
   };
-  return { connection, context, begin, event, get child() { return child; }, get input() { return input; }, get starts() { return starts; }, invalidate() { valid = false; } };
+  return { connection, context, begin, spawned, event, get child() { return child; }, get input() { return input; }, get starts() { return starts; }, invalidate() { valid = false; } };
 }
 
 test('verified account requires native consent; token is stdin-only and saved outcome is joined', async () => {
@@ -83,7 +84,7 @@ test('changed frame refuses consent even before navigation cleanup reaches the h
 test('early stdin failure joins its owned helper before returning refusal', async () => {
   const f = fixture();
   const begin = f.connection.request({ action: 'begin', token: 'inert-fixture-token', channel: '1000000000000000005' }, f.context);
-  await Promise.resolve(); f.child.stdin.removeAllListeners('finish');
+  await f.spawned(); f.child.stdin.removeAllListeners('finish');
   let settled = false; begin.catch(() => { settled = true; });
   f.child.stdin.emit('error', new Error('fixture EPIPE'));
   await Promise.resolve(); await Promise.resolve(); assert.equal(settled, false);
@@ -99,6 +100,19 @@ test('owning frame cancels after challenge even while its begin reply is held be
   assert.equal(delivered, false); assert.equal(cancelled.status, 'idle'); assert.equal(f.connection.attempt, undefined);
   assert.doesNotMatch(f.input, /"action":"confirm"/u);
   release(); await begin;
+});
+
+test('one info read and reserved begin bound concurrency while cancellation bypasses the held read', async () => {
+  const f = fixture(); let release, reads = 0;
+  f.connection.info = () => { reads++; return new Promise(resolve => { release = resolve; }); };
+  const first = f.connection.request({ action: 'begin', token: 'fixture', channel: '1000000000000000005' }, f.context);
+  const rejected = assert.rejects(first);
+  await Promise.resolve();
+  for (let n = 0; n < 10; n++) assert.equal((await f.connection.request({ action: 'status' }, f.context)).status, 'opening');
+  await assert.rejects(f.connection.request({ action: 'begin', token: 'fixture', channel: '1000000000000000005' }, f.context));
+  assert.equal(reads, 1); assert.equal(f.starts, 0);
+  assert.equal((await f.connection.request({ action: 'cancel', nonce: '' }, f.context)).status, 'idle');
+  release({ status: 'idle' }); await rejected; assert.equal(f.starts, 0);
 });
 
 test('connection IPC is exact-frame, fixed-field and cancels on navigation without generic credential authority', async () => {
