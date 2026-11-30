@@ -18,14 +18,19 @@ export function DesktopHome() {
   const [closing, setClosing] = useState(false);
   const closingRef = useRef(false);
   const latest = useRef<DesktopDraft | null>(null);
+  const active = useRef<Promise<void> | undefined>(undefined);
+  const beginAction = () => {
+    let finish = () => {};
+    const done = new Promise<void>(resolve => { finish = resolve; });
+    active.current = done;
+    return () => { finish(); if (active.current === done) active.current = undefined; };
+  };
   const changeDraft = (value: DesktopDraft) => { latest.current = value; setDraft(value); };
   const writer = useRef(new DesktopDraftWriter(desktopRequest));
   useEffect(() => window.hataoriNative?.onQuit?.(async phase => {
     if (phase === "cancel") { closingRef.current = false; setClosing(false); return; }
     closingRef.current = true; setClosing(true);
-    const current = latest.current;
-    if (!current) return; // the unloaded composer has accepted no edits
-    if (!current.thread) await writer.current.save(current);
+    await writer.current.flush(() => latest.current, active.current);
   }), []);
   useEffect(() => {
     let closed = false;
@@ -33,7 +38,7 @@ export function DesktopHome() {
     return () => { closed = true; };
   }, []);
   useEffect(() => {
-    if (!draft || draft.thread || busy) return;
+    if (!draft || draft.thread || busy || closingRef.current) return;
     writer.current.save(draft).catch(() => setFailed(true));
   }, [draft, busy]);
   const openThread = (thread?: number) => {
@@ -43,7 +48,8 @@ export function DesktopHome() {
   };
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!draft || busy || closingRef.current) return;
+    if (!draft || busy || active.current || closingRef.current) return;
+    const finish = beginAction();
     setBusy(true); setFailed(false); setNeedsAgent(false); setExecutionUnavailable(false);
     try {
       if (!draft.thread) await writer.current.save(draft);
@@ -53,21 +59,23 @@ export function DesktopHome() {
       setExecutionUnavailable(r.status === "execution_unavailable");
       if (r.status === "started") openThread(r.draft?.thread);
     } catch { setFailed(true); }
-    finally { setBusy(false); }
+    finally { setBusy(false); finish(); }
   };
   const choose = async () => {
-    if (!draft || busy || closingRef.current) return;
+    if (!draft || busy || active.current || closingRef.current) return;
+    const finish = beginAction();
     setBusy(true);
-    try { await writer.current.save(draft); const r = await desktopRequest({ action: "choose-folder" }); if (r.folder) { const next = { ...draft, folder: r.folder, repository: "" }; await writer.current.save(next); changeDraft(next); } }
+    try { await writer.current.save(draft); const r = await desktopRequest({ action: "choose-folder" }); if (r.folder) { const next = { ...draft, folder: r.folder, repository: "" }; changeDraft(next); await writer.current.save(next); } }
     catch { setFailed(true); }
-    finally { setBusy(false); }
+    finally { setBusy(false); finish(); }
   };
   const fresh = async () => {
-    if (busy || closingRef.current) return;
+    if (busy || active.current || closingRef.current) return;
+    const finish = beginAction();
     setBusy(true);
     try { if (draft && !draft.thread) await writer.current.save(draft); const r = await desktopRequest({ action: "new" }); if (r.draft) changeDraft(r.draft); setNeedsAgent(false); setExecutionUnavailable(false); setLimited(false); }
     catch { setFailed(true); }
-    finally { setBusy(false); }
+    finally { setBusy(false); finish(); }
   };
   return <div inert={closing}>
     <div style={{ display: activity ? "none" : "contents" }}>

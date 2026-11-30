@@ -5,6 +5,14 @@ export async function quitAfterSaving({ flush, join, check, close, quit, refuse 
   catch { refuse(); return false; }
 }
 
+export function protectDraftWindow(window, approved, flushing) {
+  window.on('close', event => {
+    if (approved()) return;
+    event.preventDefault();
+    if (!flushing()) window.hide();
+  });
+}
+
 // A save-only acknowledgement from this exact frame permits window teardown.
 // It grants no route, identity, filesystem or execution capability.
 export function installQuitIPC(ipc, contents, timeout = 10000) {

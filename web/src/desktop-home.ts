@@ -78,6 +78,11 @@ export class DesktopDraftWriter {
     this.running = this.write().finally(() => { this.running = undefined; });
     return this.running;
   }
+  async flush(latest: () => DesktopDraft | null, action?: Promise<void>): Promise<void> {
+    await action; // an accepted folder/result must reach the synchronous ref first
+    const draft = latest();
+    if (draft && !draft.thread) await this.save(draft);
+  }
   private async write() {
     try {
       while (this.pending) {

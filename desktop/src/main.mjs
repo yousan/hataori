@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { NativeTransport } from './transport.mjs';
 import { createWindow } from './window.mjs';
 import { verifyManifest } from './manifest.mjs';
-import { quitAfterSaving } from './quit.mjs';
+import { protectDraftWindow, quitAfterSaving } from './quit.mjs';
 import { command, checkedBinding, checkedRegistration, startLocal, launchLocal, desktopRequest, enableLogin, disableLogin } from './lifecycle.mjs';
 
 const { app, protocol, dialog, Menu, Tray, nativeImage, Notification } = electron;
@@ -73,7 +73,7 @@ async function display(next, setupMode = false) {
   if (window) await window.loadURL('hataori-desktop://instance/');
   else {
     window = await createWindow(electron, facade, join(dirname(fileURLToPath(import.meta.url)), 'preload.cjs'));
-    window.on('close', event => { if (!quitting) { event.preventDefault(); window.hide(); } });
+    protectDraftWindow(window, () => quitApproved, () => quitting);
   }
   show();
 }
@@ -185,7 +185,7 @@ else {
       close: () => transport?.close(),
       quit: () => { quitApproved = true; app.quit(); },
       refuse: () => {
-        quitting = false; target?.cancelDraftQuit();
+        quitting = false; quitApproved = false; target?.cancelDraftQuit();
         dialog.showErrorBox('hataori', 'The latest request could not be saved. The window and draft were kept. Try Quit again after saving finishes.');
         show(); menu();
       },

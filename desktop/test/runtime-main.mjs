@@ -124,13 +124,17 @@ async function run() {
   // Let React commit the edit; submit flushes its saved draft before Start.
   await new Promise(resolve => setTimeout(resolve, 100));
   await evaluate(`document.querySelector('form').requestSubmit()`);
-  let accepted;
+  let selected;
   for (let n = 0; n < 150; n++) {
-    try { accepted = await evaluate(`window.hataoriNative.desktop({action:'load'})`); } catch { /* one bounded request is still in flight */ }
-    if (accepted?.draft?.thread) break;
+    selected = await evaluate(`fetch('/api/threads').then(r=>r.json()).then(xs=>xs.find(x=>x.scope==='desktop.local'))`);
+    const rendered = await evaluate(`Array.from(document.querySelectorAll('form button')).some(button=>button.textContent==='New request')`);
+    if (selected?.id && rendered) break;
     await new Promise(resolve => setTimeout(resolve, 50));
   }
+  // No metadata read competes with the composer's serial Save/Start IPC.
+  const accepted = await evaluate(`window.hataoriNative.desktop({action:'load'})`);
   assert.ok(accepted?.draft?.thread, 'URL-free request accepted');
+  assert.equal(accepted.draft.thread, selected?.id);
   assert.equal(accepted.draft.repository, ''); assert.equal(accepted.draft.folder, '');
   let localTask;
   for (let n = 0; n < 150; n++) {

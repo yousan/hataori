@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { EventEmitter } from 'node:events';
-import { installQuitIPC, quitAfterSaving } from '../src/quit.mjs';
+import { installQuitIPC, quitAfterSaving, protectDraftWindow } from '../src/quit.mjs';
 import { origin } from '../src/policy.mjs';
 import { DesktopDraftWriter } from '../../web/src/desktop-home.ts';
 
@@ -26,14 +26,20 @@ test('Quit flush saves latest not-yet-enqueued edit after held save, joins helpe
   // C is the synchronous UI ref, newer than its pending React autosave.
   const latest = { ...draft, text: 'C' };
   let closed = false, quit = false, joined = false;
+  let flushing = true, hidden = false, destroyed = false;
+  const window = Object.assign(new EventEmitter(), { hide() { hidden = true; } });
+  protectDraftWindow(window, () => quit, () => flushing);
   const ending = quitAfterSaving({ flush: () => f.gate.flush(), join: async () => { joined = true; }, check: f.gate.check,
     close: () => { assert.equal(stored, 'C'); assert.equal(joined, true); closed = true; }, quit: () => { quit = true; }, refuse: () => assert.fail('flush refused') });
   const nonce = f.sent[0][1];
   assert.throws(() => f.ack({ sender: f.contents, senderFrame: { url: origin + '/' } }, nonce, true));
   assert.throws(() => f.ack(f.event, 'wrong', true));
   const flushed = writer.save(latest).then(() => f.ack(f.event, nonce, true));
+  const closeWindow = () => { let prevented = false; window.emit('close', { preventDefault() { prevented = true; } }); if (!prevented) destroyed = true; };
+  closeWindow(); assert.equal(destroyed, false); assert.equal(hidden, false);
   assert.equal(closed, false); release(); await first; await flushed;
   assert.equal(await ending, true); assert.equal(quit, true); assert.equal(stored, 'C');
+  flushing = false; closeWindow(); assert.equal(destroyed, true);
   assert.throws(() => f.ack(f.event, nonce, true)); f.gate.dispose();
 });
 
@@ -62,5 +68,22 @@ test('navigation or owned-helper failure after acknowledgement still refuses tea
     f.ack(f.event, f.sent[0][1], true);
     assert.equal(await ending, false); assert.equal(refused, true); assert.equal(closed, false); assert.equal(quit, false);
     f.gate.dispose();
+  }
+});
+
+test('Quit waits for accepted folder B and never flushes the earlier folder A', async () => {
+  for (const fails of [false, true]) {
+    let release, stored, attempts = 0;
+    const held = new Promise(resolve => { release = resolve; });
+    const writer = new DesktopDraftWriter(async request => { attempts++; await held; if (fails) throw new Error('save refused'); stored = request.folder; return {}; });
+    let latest = { key: 'a'.repeat(32), text: 'request', folder: 'a'.repeat(32), repository: '' };
+    const action = (async () => {
+      latest = { ...latest, folder: 'b'.repeat(32) }; // accept synchronously
+      try { await writer.save(latest); } catch { /* UI keeps B and reports failure */ }
+    })();
+    const flushing = writer.flush(() => latest, action);
+    assert.equal(stored, undefined); release();
+    if (fails) await assert.rejects(flushing); else { await flushing; assert.equal(stored, 'b'.repeat(32)); }
+    assert.equal(latest.folder, 'b'.repeat(32)); assert.equal(attempts, 2);
   }
 });
