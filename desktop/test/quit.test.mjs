@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { EventEmitter } from 'node:events';
-import { installQuitIPC, quitAfterSaving, protectDraftWindow } from '../src/quit.mjs';
+import { installQuitIPC, quitAfterSaving, protectDraftWindow, reloadAfterSaving } from '../src/quit.mjs';
 import { origin } from '../src/policy.mjs';
 import { DesktopDraftWriter } from '../../web/src/desktop-home.ts';
 
@@ -85,5 +85,28 @@ test('Quit waits for accepted folder B and never flushes the earlier folder A', 
     assert.equal(stored, undefined); release();
     if (fails) await assert.rejects(flushing); else { await flushing; assert.equal(stored, 'b'.repeat(32)); }
     assert.equal(latest.folder, 'b'.repeat(32)); assert.equal(attempts, 2);
+  }
+});
+
+test('Start/update reload saves latest edit and joins before replacing transport; refusal keeps the old frame', async () => {
+  for (const fails of [false, true]) {
+    const f = fixture();
+    let release, stored, joined = false, replaced = false, cancelled = false;
+    const held = new Promise(resolve => { release = resolve; });
+    const writer = new DesktopDraftWriter(async request => { await held; if (fails) throw new Error('save refused'); stored = request.text; return {}; });
+    const draft = { key: 'a'.repeat(32), text: 'A', folder: '', repository: '' };
+    const first = writer.save(draft); first.catch(() => {});
+    const latest = { ...draft, text: 'B' };
+    const reloading = reloadAfterSaving({ flush: f.gate.flush, join: async () => { joined = true; }, check: f.gate.check,
+      reload: async () => { assert.equal(stored, 'B'); assert.equal(joined, true); replaced = true; },
+      refuse: () => { cancelled = true; f.gate.cancel(); } });
+    // The old transport/frame must remain available while the real save is held.
+    assert.equal(replaced, false);
+    const nonce = f.sent[0][1];
+    const ack = writer.flush(() => latest).then(() => f.ack(f.event, nonce, true), () => f.ack(f.event, nonce, false));
+    release(); await ack;
+    if (fails) { await assert.rejects(reloading); assert.equal(replaced, false); assert.equal(cancelled, true); }
+    else { await reloading; assert.equal(replaced, true); assert.equal(cancelled, false); }
+    f.gate.dispose();
   }
 });

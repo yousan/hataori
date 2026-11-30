@@ -5,6 +5,11 @@ export async function quitAfterSaving({ flush, join, check, close, quit, refuse 
   catch { refuse(); return false; }
 }
 
+export async function reloadAfterSaving({ flush, join, check, reload, refuse }) {
+  try { await flush(); await join(); check(); await reload(); }
+  catch (error) { refuse(); throw error; }
+}
+
 export function protectDraftWindow(window, approved, flushing) {
   window.on('close', event => {
     if (approved()) return;

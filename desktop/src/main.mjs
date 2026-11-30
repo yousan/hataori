@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { NativeTransport } from './transport.mjs';
 import { createWindow } from './window.mjs';
 import { verifyManifest } from './manifest.mjs';
-import { protectDraftWindow, quitAfterSaving } from './quit.mjs';
+import { protectDraftWindow, quitAfterSaving, reloadAfterSaving } from './quit.mjs';
 import { command, checkedBinding, checkedRegistration, startLocal, launchLocal, desktopRequest, enableLogin, disableLogin } from './lifecycle.mjs';
 
 const { app, protocol, dialog, Menu, Tray, nativeImage, Notification } = electron;
@@ -15,8 +15,14 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'hataori-desktop', privileges: {
 app.enableSandbox();
 let window, tray, transport, binding, resources, binary, helper, root;
 let quitting = false, quitApproved = false, managed = false, busy = false;
+let reloading = false, quitAfterReload = false;
 const operations = new Set();
 async function owned(promise) { operations.add(promise); try { return await promise; } finally { operations.delete(promise); } }
+async function joinOwned() {
+  let refused = false;
+  while (operations.size) { const result = await Promise.allSettled([...operations]); refused ||= result.some(r => r.status === 'rejected'); }
+  if (refused) throw new Error('Owned operation refused');
+}
 const show = () => { window?.show(); window?.focus(); };
 const unavailable = () => dialog.showErrorBox('hataori', 'The selected private instance is unavailable or incompatible. Existing configuration, logins, data and session hosts were retained.');
 const notify = body => {
@@ -49,17 +55,17 @@ async function registerLogin() {
 // Stable facade across setup/daemon replacement. Reload drops old streams;
 // no uncertain mutation or terminal input crosses a reconnect.
 const facade = {
-  fetch(request) { if (!transport || quitting && !['GET', 'HEAD'].includes(request.method)) throw new Error('Private instance unavailable'); return transport.fetch(request); },
-  socket(path, receive) { if (!transport || quitting) throw new Error('Private instance unavailable'); return transport.socket(path, receive); },
+  fetch(request) { if (!transport || (quitting || reloading) && !['GET', 'HEAD'].includes(request.method)) throw new Error('Private instance unavailable'); return transport.fetch(request); },
+  socket(path, receive) { if (!transport || quitting || reloading) throw new Error('Private instance unavailable'); return transport.socket(path, receive); },
   async desktop(request) {
-    if (quitting && request.action !== 'save') throw new Error('Quit is saving the draft');
+    if ((quitting || reloading) && request.action !== 'save') throw new Error('Window transition is saving the draft');
     if (request.action === 'choose-folder') {
       const target = window;
-      if (!target || target.isDestroyed() || quitting) throw new Error('Desktop window unavailable');
+      if (!target || target.isDestroyed() || quitting || reloading) throw new Error('Desktop window unavailable');
       const page = target.webContents.getURL(), frame = target.webContents.mainFrame;
       const picked = await dialog.showOpenDialog(target, { properties: ['openDirectory'] });
       if (picked.canceled || picked.filePaths.length !== 1) return { cancelled: true };
-      if (window !== target || target.isDestroyed() || quitting || target.webContents.mainFrame !== frame || target.webContents.getURL() !== page) throw new Error('Desktop window changed');
+      if (window !== target || target.isDestroyed() || quitting || reloading || target.webContents.mainFrame !== frame || target.webContents.getURL() !== page) throw new Error('Desktop window changed');
       return owned(desktopRequest(binary, root, { action: 'choose', path: picked.filePaths[0] }));
     }
     return owned(desktopRequest(binary, root, request));
@@ -67,13 +73,28 @@ const facade = {
   close() { transport?.close(); },
 };
 async function display(next, setupMode = false) {
-  transport?.close();
-  binding = checkedBinding(next, app.getVersion()); root = binding.Root;
-  transport = new NativeTransport(helper, binding, undefined, setupMode);
-  if (window) await window.loadURL('hataori-desktop://instance/');
-  else {
+  const checked = checkedBinding(next, app.getVersion());
+  const replace = () => {
+    transport?.close(); binding = checked; root = binding.Root;
+    transport = new NativeTransport(helper, binding, undefined, setupMode);
+  };
+  if (window) {
+    const target = window;
+    reloading = true;
+    try {
+      await reloadAfterSaving({ flush: () => target.flushDraft(), join: joinOwned,
+        check: () => { if (window !== target) throw new Error('Window changed'); target.checkDraftFlushed(); },
+        reload: async () => { replace(); await target.loadURL('hataori-desktop://instance/'); },
+        refuse: () => target.cancelDraftQuit(),
+      });
+    } finally {
+      reloading = false;
+      if (quitAfterReload) { quitAfterReload = false; app.quit(); }
+    }
+  } else {
+    replace();
     window = await createWindow(electron, facade, join(dirname(fileURLToPath(import.meta.url)), 'preload.cjs'));
-    protectDraftWindow(window, () => quitApproved, () => quitting);
+    protectDraftWindow(window, () => quitApproved, () => quitting || reloading);
   }
   show();
 }
@@ -119,7 +140,7 @@ async function update() {
   if (choice.response !== 1) return;
   const next = await stage();
   await desktop('select', '--version', next.version, '--binary', next.binary);
-  if (current.intent === 'running') { transport?.close(); await display(await waitForDaemon()); }
+  if (current.intent === 'running') await display(await waitForDaemon());
   notify('Installed daemon version selected. Persistent Start/Stop was retained.');
 }
 async function uninstall() {
@@ -175,12 +196,13 @@ else {
   app.on('before-quit', event => {
     if (quitApproved) return;
     event.preventDefault();
+    if (reloading) { quitAfterReload = true; return; }
     if (quitting) return;
     quitting = true;
     const target = window;
     void quitAfterSaving({
       flush: async () => { if (target) await target.flushDraft(); },
-      join: async () => { let refused = false; while (operations.size) { const result = await Promise.allSettled([...operations]); refused ||= result.some(r => r.status === 'rejected'); } if (refused) throw new Error('Owned operation refused'); },
+      join: joinOwned,
       check: () => { if (target) { if (window !== target) throw new Error('Window changed'); target.checkDraftFlushed(); } },
       close: () => transport?.close(),
       quit: () => { quitApproved = true; app.quit(); },
