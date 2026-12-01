@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { App } from "./App";
 import { DesktopDiscord } from "./DesktopDiscord";
+import { DesktopBrand } from "./DesktopBrand";
 import { t } from "./catalog";
 import { desktopRequest, loadDesktopDraft, openDesktopThread, desktopText, DesktopDraftWriter, type DesktopDraft } from "./desktop-home";
+import desktopStyles from "./desktop.css?inline";
 
 export function DesktopHome() {
   const [draft, setDraft] = useState<DesktopDraft | null>(null);
@@ -78,35 +80,44 @@ export function DesktopHome() {
     catch { setFailed(true); }
     finally { setBusy(false); finish(); }
   };
-  return <div inert={closing}>
+  return <div className="desktop-shell" inert={closing}>
+    <style>{desktopStyles}</style>
+    <header className="desktop-header">
+      <DesktopBrand />
+      <nav>
+        {activity
+          ? <button type="button" onClick={() => setActivity(false)}>{t("desktop.setup.home")}</button>
+          : <>
+            <button type="button" onClick={() => openThread(draft?.thread)}>{t("desktop.setup.activity")}</button>
+            <button type="button" onClick={() => setSettings(!settings)}>{t("nav.settings")}</button>
+          </>}
+      </nav>
+    </header>
     <div style={{ display: activity ? "none" : "contents" }}>
-      <main>
-        <nav>
-          <button type="button" onClick={() => openThread(draft?.thread)}>{t("desktop.setup.activity")}</button>
-          <button type="button" onClick={() => setSettings(!settings)}>{t("nav.settings")}</button>
-        </nav>
+      <main className="desktop-home"><div className="desktop-composer">
         <h1>{t("desktop.setup.prompt")}</h1>
         <form onSubmit={submit}>
-          <p><label>{t("desktop.setup.request")}<textarea maxLength={32768} value={draft?.text ?? ""} readOnly={!draft || busy || !!draft.thread} onChange={e => { if (draft && !closingRef.current) { const text = desktopText(e.target.value); setLimited(text !== e.target.value); changeDraft({ ...draft, text }); } }} /></label></p>
+          <label className="desktop-request-label">{t("desktop.setup.request")}<textarea maxLength={32768} value={draft?.text ?? ""} readOnly={!draft || busy || !!draft.thread} onChange={e => { if (draft && !closingRef.current) { const text = desktopText(e.target.value); setLimited(text !== e.target.value); changeDraft({ ...draft, text }); } }} /></label>
           {limited && <p role="alert">{t("desktop.setup.textLimit")}</p>}
-          <button type="button" onClick={choose} disabled={!draft || busy || !!draft.thread}>{t("desktop.setup.folder")}</button>
+          <div className="desktop-request-actions">
+            <button className="desktop-secondary" type="button" onClick={choose} disabled={!draft || busy || !!draft.thread}>{t("desktop.setup.folder")}</button>
+            <button className="desktop-send" disabled={!draft || busy || !draft.text.trim()}>{t(busy ? "desktop.setup.working" : "desktop.setup.run")}</button>
+            {draft?.thread && <button className="desktop-secondary" type="button" onClick={fresh} disabled={busy}>{t("desktop.setup.newRequest")}</button>}
+          </div>
           {draft?.folder && <p>{t("desktop.setup.folderSelected")}</p>}
-          <button type="button" disabled={busy || !!draft?.thread} onClick={() => setRepository(!repository)}>{t("desktop.setup.openRepository")}</button>
+          <div className="desktop-optional"><button type="button" disabled={busy || !!draft?.thread} onClick={() => setRepository(!repository)}>{t("desktop.setup.openRepository")}</button></div>
           {repository && <p><label>{t("desktop.setup.repository")}<input maxLength={2048} readOnly={!draft || busy || !!draft.thread} value={draft?.repository ?? ""} onChange={e => draft && !closingRef.current && changeDraft({ ...draft, repository: e.target.value, folder: "" })} /></label></p>}
-          <button disabled={!draft || busy || !draft.text.trim()}>{t(busy ? "desktop.setup.working" : "desktop.setup.run")}</button>
-          {draft?.thread && <button type="button" onClick={fresh} disabled={busy}>{t("desktop.setup.newRequest")}</button>}
         </form>
         {needsAgent && <p role="alert">{t("desktop.setup.installAgent")}</p>}
         {executionUnavailable && <p role="alert">{t("desktop.setup.executionUnavailable")}</p>}
         {failed && <p role="alert">{t("desktop.setup.unavailable")}</p>}
-        {settings && <section>
+        {settings && <section className="desktop-settings">
           <button type="button" onClick={() => setDiscord(!discord)}>{t("desktop.setup.connectDiscord")}</button>
           {discord && <DesktopDiscord close={() => setDiscord(false)} />}
         </section>}
-      </main>
+      </div></main>
     </div>
-    <div style={{ display: activity ? "contents" : "none" }}>
-      <button type="button" onClick={() => setActivity(false)}>{t("desktop.setup.home")}</button>
+    <div className="desktop-activity" style={{ display: activity ? "block" : "none" }}>
       {hasActivity && <App />}
     </div>
   </div>;

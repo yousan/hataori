@@ -47,6 +47,7 @@ delete stagedPackage.devDependencies;
 delete stagedPackage.scripts;
 await writeFile(path.join(staged, 'package.json'), JSON.stringify(stagedPackage, null, 2) + '\n', { flag: 'wx' });
 const output = await packager({ dir: staged, name: 'hataori', platform: 'darwin', arch,
+  icon: path.join(desktop, 'brand', 'hataori.icns'),
   out: path.join(desktop, 'out'), appVersion: version, buildVersion: tag ? version : '0.0.0',
   electronVersion: pkg.devDependencies.electron, appBundleId: 'io.hataori.desktop',
   asar: true, prune: false, osxSign: false, osxNotarize: false,

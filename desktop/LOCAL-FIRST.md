@@ -86,6 +86,28 @@ required. Opu alone performs the authorized mounted-DMG/copy/fresh GUI launch
 and screenshot before a replacement private candidate is returned for trial.
 No public tag/Release or production/user-session operation is authorized.
 
+## Native presentation
+
+The approved visual direction uses one yellow-orange woven knot on indigo for
+the app icon and native window. `web/src/desktop-brand.ts` owns its geometry and
+palette; the dependency-free icon exporter derives the committed ICNS sizes
+from that same source. Packaging supplies that icon without changing the app
+identifier, signing, distribution or native permissions.
+
+The first request remains the primary action. Folder selection and remote
+repository entry stay optional; Settings alone opens Discord integration.
+Native styles are scoped below `desktop-shell` and mounted only with the native
+home. Their inline style element is already allowed by the unchanged page CSP;
+they do not replace shared dashboard styles or the generated stylesheet entry.
+The shared machine/filter/attachment behavior remains with its owner.
+
+Recorded output is prominent but keeps its timestamp and historical warning.
+Only actual conversation events show a turn ending; idle state, a loaded app,
+installed agents or a previous message never fabricate progress or completion.
+The composer and activity view stay mounted while navigation switches views,
+retaining drafts, tabs and attached lifetimes. This presentation does not prove
+the first real Mac task or installation acceptance.
+
 ## Explicit Discord connection
 
 Only Settings → Connect Discord mounts the credential component. It explains
