@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/yousan/hataori/internal/activity"
 	"github.com/yousan/hataori/internal/agent"
 	"github.com/yousan/hataori/internal/chat"
 	"github.com/yousan/hataori/internal/control"
@@ -51,7 +52,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	defer end(nil)
 	defer func() {
 		// What ctx ended made fail meanwhile is not the reason.
-		var f frontEndError
+		var f daemonServiceError
 		if errors.As(context.Cause(ctx), &f) {
 			err = f.error
 		}
@@ -300,6 +301,9 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	// listens before anything else serves, so a config it refuses stops the
 	// daemon with the reason.
 	var dash *dashboard.Server
+	if err := configureLocalDashboardSetup(ctx, in.Root, cfg, st, c); err != nil {
+		return err
+	}
 	if d := cfg.Dashboard; d != nil {
 		dc := dashboard.Config{HostInput: hostInput, MayOperate: func(person string) bool {
 			return c.MaySignIn(person) && dashboardCaller(cfg.People, seen, cfg.HostTerminals, hostInput, person).May.Has(control.OpHostInput)
@@ -344,6 +348,8 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		c.SignIn = dash
 	}
 
+	configureDashboardMembers(c, dash)
+
 	// The socket's connections are the owner's, and only they may make a
 	// dashboard sign-in link, attach a terminal on the host, and close,
 	// remove and reopen threads.
@@ -352,6 +358,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	// now; a take-in without window reports finds no window.
 	owner := control.OpRead | control.OpStart | control.OpSend | control.OpAnswer | control.OpStop | control.OpSignIn | control.OpAttach |
 		control.OpClose | control.OpRemove | control.OpReopen | control.OpName | control.OpTakeIn | control.OpTrust
+	owner |= control.OpSetup | control.OpDashboardDecision
 	if cfg.HostTerminals { // off unless the config turns it on; only the owner gets it
 		lister := &hostterm.Lister{Own: own}
 		if hostTermsHook != nil {
@@ -520,15 +527,22 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	if err := r.Reconnect(ctx); err != nil {
 		return err
 	}
-	if err := c.Recover(ctx); err != nil {
-		return err
-	}
-	if c.Placement != nil {
-		placeCtx, placeCancel := context.WithCancel(ctx)
-		placeDone := make(chan struct{})
-		defer func() { placeCancel(); <-placeDone }()
-		go func() { defer close(placeDone); c.RunPlacements(placeCtx) }()
-	}
+	// Reconnect established existing hosts and their authority above. New
+	// workspace preparation must not delay the socket or chat frontends.
+	// Cancel and join recovery before closing the runner or store.
+	recoverCtx, recoverCancel := context.WithCancel(ctx)
+	recoverDone := make(chan struct{})
+	defer func() { recoverCancel(); <-recoverDone }()
+	go func() {
+		defer close(recoverDone)
+		if err := c.Recover(recoverCtx); err != nil {
+			if recoverCtx.Err() == nil {
+				end(daemonServiceError{err})
+			}
+			return
+		}
+		c.RunPlacements(recoverCtx)
+	}()
 	// The login relay (section 4.7). It starts flows only once a client of
 	// the owner takes its updates: the chat front end sets Notify.
 	lr := &relay.Relay{Store: st, Adapters: adapters, People: cfg.People, Off: !cfg.LoginRelay, Log: lg, Guard: []string{exe, "login-guard"}}
@@ -558,6 +572,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			}
 		}
 	}
+	configureDashboardAccessNotices(c, fronts)
 	// The front ends end, and are waited for, before what they use is closed.
 	feCtx, feCancel := context.WithCancel(ctx)
 	var feDone sync.WaitGroup
@@ -567,7 +582,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		go func() {
 			defer feDone.Done()
 			if err := fe.Run(feCtx); err != nil && feCtx.Err() == nil {
-				end(frontEndError{err}) // it returns only for what will not pass
+				end(daemonServiceError{err}) // it returns only for what will not pass
 			}
 		}()
 	}
@@ -715,8 +730,8 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	return err
 }
 
-// frontEndError is the error of a chat front end that ended the daemon.
-type frontEndError struct{ error }
+// daemonServiceError is a background service error that ended the daemon.
+type daemonServiceError struct{ error }
 
 // removalPass runs the automatic removal pass until ctx ends: at the start
 // and then every quarter of age, at least every second and at most every
@@ -1039,11 +1054,19 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 				}
 			}
 		}
+		progressLogs := map[string]bool{}
+		progressModes := map[string]activity.Mode{}
+		for _, s := range cfg.Scopes {
+			progressLogs[s.Key] = s.ProgressLogs
+			progressModes[s.Key] = s.ProgressLogMode
+		}
 		fe := &chat.FrontEnd{Name: name, Driver: d, API: c.As, Trigger: cfg.Trigger, People: cfg.People,
 			Scopes: scopes, ShowIn: showIn, ArchiveWhenAsleep: archive, Supervisors: posts, Supervisor: c.SupervisorThread, Log: lg.With("client", name), Instance: filepath.Base(root),
-			Drivers: func(client string) surface.Driver { return drivers[client] },
-			Outbox:  &chat.Outbox{Store: st, Client: name, Driver: d, Log: lg.With("client", name)},
-			FileDir: filepath.Join(root, "state", "chat", name, "files"),
+			Drivers:          func(client string) surface.Driver { return drivers[client] },
+			Outbox:           &chat.Outbox{Store: st, Client: name, Driver: d, Log: lg.With("client", name)},
+			ProgressLogs:     progressLogs,
+			ProgressLogModes: progressModes,
+			FileDir:          filepath.Join(root, "state", "chat", name, "files"),
 			FileRoots: func(ctx context.Context, id control.ThreadID, session int64) ([]string, error) {
 				dir, err := c.WorkspaceDir(ctx, id) // as stored with the thread
 				if err != nil {
@@ -1051,6 +1074,7 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 				}
 				return []string{dir, runner.StateDir(root, session)}, nil
 			}}
+		configureDashboardChat(fe, cfg)
 		if cfg.LoginRelay {
 			fe.Relay = lr
 		}

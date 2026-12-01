@@ -2,9 +2,8 @@ import type { AgentLimits, ClientState, ThreadInfo } from "./api";
 import { t } from "./catalog";
 import { contextUse, stateName, when, windowName } from "./format";
 import type { Live } from "./live";
-import { Passkeys } from "./Passkeys";
-import { Trusts } from "./Trusts";
 import { clock, left, type OpState } from "./operate";
+import { DashboardAccess } from "./DashboardAccess";
 
 interface Props {
   selected: ThreadInfo | undefined;
@@ -65,8 +64,8 @@ function Clients({ clients }: { clients: ClientState[] }) {
 // StatusBar shows the selected thread on the left; on the right, each
 // chat client that is not connected, each agent's remaining usage, the live mark with the position of the last
 // event read, "read-only" or the pane being operated with the time left
-// before its idle end, and, signed in, the files trusted from chat and the
-// person's passkeys.
+// before its idle end, and the existing access decisions when permitted.
+// Account and trusted-file dialogs live in Settings.
 export function StatusBar({ selected: x, live, limits, clients, now, signedIn, operating, attached }: Props) {
   let mark: string;
   if (live.connected) {
@@ -108,8 +107,7 @@ export function StatusBar({ selected: x, live, limits, clients, now, signedIn, o
         ) : (
           <span className="mark">{t("app.readOnly")}</span>
         )}
-        {signedIn && <Trusts />}
-        {signedIn && <Passkeys />}
+        {signedIn && <DashboardAccess />}
       </div>
     </footer>
   );

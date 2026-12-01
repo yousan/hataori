@@ -20,8 +20,9 @@ import (
 // reader is what the front end remembers about threads while it reads
 // events. It is rebuilt from the threads' events when it is missing.
 type reader struct {
-	api   control.API
-	first map[control.ThreadID]uint64 // position of each thread's first event
+	activity map[control.ThreadID]*activityStream
+	api      control.API
+	first    map[control.ThreadID]uint64 // position of each thread's first event
 	// session is each thread's first session, with first.
 	session map[control.ThreadID]int64
 	turn    map[control.ThreadID]string               // key of the call that started the open turn
@@ -108,6 +109,7 @@ func (f *FrontEnd) show(ctx context.Context) error {
 			if err := r.catchUp(ctx, t.ID, after+1); err != nil {
 				return err
 			}
+			f.restoreActivity(ctx, r, t.ID, t.Scope, after)
 		}
 	}
 	evs, err := r.api.Events(ctx, control.Filter{}, after)
@@ -131,7 +133,7 @@ func (f *FrontEnd) show(ctx context.Context) error {
 			if !caughtUp {
 				continue
 			}
-			if rows := f.tick(ctx, r, f.now()); len(rows) > 0 {
+			if rows := append(f.tick(ctx, r, f.now()), f.streamTick(ctx, r, f.now())...); len(rows) > 0 {
 				if err := f.Outbox.Write(ctx, rows...); err != nil {
 					return err
 				}
@@ -170,6 +172,8 @@ func (f *FrontEnd) show(ctx context.Context) error {
 			if err := r.catchUp(ctx, e.Thread, e.Pos); err != nil {
 				return err
 			}
+			rows = append(rows, f.streamEvent(ctx, r, e, convs[0])...)
+			rows = append(rows, f.activityRows(ctx, r, e, convs[0])...)
 			rows = everyLink(append(append(r.track(e), rows...), r.subagents(e)...), convs)
 			rows = append(rows, f.mirrorRows(e, convs)...)
 			ar, err := f.archiveRows(ctx, e, convs)

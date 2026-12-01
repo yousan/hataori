@@ -254,6 +254,15 @@ type API interface {
 	// instance has one and the web listener otherwise. Since 3.2.
 	SignInLink(ctx context.Context, way Way) (string, error)
 
+	// DashboardSetup inspects, plans, explicitly applies, resumes or cancels
+	// local dashboard setup. Owner setup needs OpSetup and the current owner.
+	// Since 4.3, request/request-status/request-resume use OpDashboardRequest
+	// and current scoped distinct identity, recording no sign-in grant.
+	// Since 4.4 owner request-review/approve/deny/revoke use OpDashboardDecision.
+	// Approved member minting still requires OpSignIn and a current exact grant.
+	// A plan or apply result never proves listener readiness. Since 4.2.
+	DashboardSetup(ctx context.Context, r DashboardSetupRequest) (DashboardSetupStatus, error)
+
 	// Terminal streams the terminal output of the thread's current session,
 	// until ctx ends. The first chunk continues after position after of run,
 	// or, when after is 0, belongs to another run of the session host or is
@@ -398,6 +407,10 @@ type API interface {
 // Start, Send, Answer, Stop, Close and Remove are refused unless the
 // Principal is the owner or one of the people of the thread's scope.
 type Caller struct {
+	// DashboardGrant binds a member link request to one approved non-bearer intent.
+	// A browser session and a plugin never acquire sign-in permission from it.
+	DashboardGrant *DashboardGrant
+
 	// AsksIn is where approval requests are shown. The daemon sets it when
 	// binding the caller; zero forbids asking.
 	AsksIn ThreadID
@@ -417,7 +430,7 @@ type Caller struct {
 	// names it in the log line of a refusal. Since protocol 3.23.
 	Via    string
 	Scopes []string // the scopes it may see and act in; a thread of another is answered as none (ErrNotFound)
-	May    Ops      // any of OpRead, OpStart, OpSend, OpAnswer, OpStop, OpSignIn, OpHost, OpAttach, OpClose, OpRemove, OpName, OpAsk, OpHostInput, OpTakeIn, OpTrust, OpReopen
+	May    Ops      // any of OpRead, OpStart, OpSend, OpAnswer, OpStop, OpSignIn, OpHost, OpAttach, OpClose, OpRemove, OpName, OpAsk, OpHostInput, OpTakeIn, OpTrust, OpReopen, OpSetup, OpDashboardRequest, OpDashboardDecision
 	// NoText leaves text written by a person or an agent out of what the
 	// caller reads: ThreadInfo.Title, ThreadInfo.Last and ThreadInfo.Name,
 	// ThreadDetail.Recent, the text of its requests and a question's
@@ -509,7 +522,7 @@ type Limit struct {
 type Principal string
 
 // Ops is a set of operations a Caller may use.
-type Ops uint16
+type Ops uint32
 
 // The operations of the API, as members of Ops.
 const (
@@ -551,6 +564,13 @@ const (
 	// control socket has it, and a chat front end gives it to the caller
 	// it makes for a press of a Reopen button. Since 3.31.
 	OpReopen
+	// OpSetup is local dashboard setup only, on an authenticated owner
+	// connection or the owner's explicitly requested chat command. Since 4.2.
+	OpSetup
+	// OpDashboardRequest records/resumes a scoped member request only; never a sign-in grant.
+	OpDashboardRequest
+	// OpDashboardDecision reviews and decides exact member intents; current owner only.
+	OpDashboardDecision
 )
 
 // ViaProposal is the Via of the caller as which the core makes the call of

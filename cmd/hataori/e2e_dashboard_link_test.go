@@ -21,6 +21,9 @@ import (
 // linkRoot is a chat root with a dashboard on loopback, an owner ada, and
 // grace, allowed in c1 but not to get a link.
 func linkRoot(t *testing.T, dashboard bool) *chatRoot {
+	previous := dashboardHostName
+	dashboardHostName = func() (string, error) { return "fixture-instance", nil }
+	t.Cleanup(func() { dashboardHostName = previous })
 	return newChatRoot(t, func(cfg map[string]any) {
 		cfg["owner"] = "ada"
 		cfg["people"] = []map[string]any{
@@ -91,19 +94,31 @@ func TestTheOwnersDashboardCommandSendsOneDirectMessageThatSignsIn(t *testing.T)
 		startDaemon(t, r.root)
 		r.connected(t)
 		link := askLink(t, r, words)
+		p := directPosts(r.driver, e2eOwner)
+		if !strings.Contains(p[0].Message.Text, "instance host fixture-instance") || !strings.Contains(p[0].Message.Text, "another computer or phone") || !strings.HasPrefix(link, "http://127.0.0.1:") {
+			t.Fatal("local link did not identify the selected instance host and device boundary")
+		}
 		openLink(t, link)
 		nothingIn(t, r.driver, c1)
 	}
 }
 
-func TestDashboardCommandOfAGuestOrSomeoneElseSendsNothing(t *testing.T) {
+func TestDashboardCommandOfAGuestOrSomeoneElseAnswersOnlyItsRequester(t *testing.T) {
 	r := linkRoot(t, true)
 	logged := startDaemonLog(t, r.root)
 	r.connected(t)
 	for _, who := range []string{"x-9", "g-1"} {
 		before := strings.Count(logged(), "id="+who)
-		r.driver.InjectCommand(c1, fakesurface.Person(who), "dashboard")
+		c := r.driver.InjectCommand(c1, fakesurface.Person(who), "dashboard")
 		eventually(t, "the refusal in the log", 5*time.Second, func() bool { return strings.Count(logged(), "id="+who) > before })
+		eventually(t, "the private denial", 5*time.Second, func() bool {
+			for _, call := range r.driver.Calls(c1) {
+				if call.Op == fakesurface.OpPost && call.Message.ReplyTo != nil && *call.Message.ReplyTo == *c.Reply && call.Message.Text == "You may not sign in to this dashboard." {
+					return true
+				}
+			}
+			return false
+		})
 		time.Sleep(300 * time.Millisecond)
 		if n := strings.Count(logged(), "id="+who) - before; n != 1 {
 			t.Fatalf("%s: %d log lines with the id, want 1:\n%s", who, n, logged())
@@ -112,7 +127,16 @@ func TestDashboardCommandOfAGuestOrSomeoneElseSendsNothing(t *testing.T) {
 			t.Fatalf("%s got direct messages %+v", who, p)
 		}
 	}
-	nothingIn(t, r.driver, c1)
+	answers := 0
+	for _, call := range r.driver.Calls(c1) {
+		if call.Op != fakesurface.OpPost || call.Message.ReplyTo == nil || call.Message.Text != "You may not sign in to this dashboard." {
+			t.Fatal("unexpected dashboard denial delivery")
+		}
+		answers++
+	}
+	if answers != 2 {
+		t.Fatalf("denials=%d, want two", answers)
+	}
 	if p := directPosts(r.driver, e2eOwner); len(p) != 0 {
 		t.Fatalf("the owner got %+v", p)
 	}
@@ -153,23 +177,20 @@ func TestTheLinksTokenIsInNoFileAndNoLog(t *testing.T) {
 	}
 }
 
-func TestDashboardCommandWithoutADashboardAnswersOneLine(t *testing.T) {
+func TestDashboardCommandWithoutADashboardSendsPrivateSetupHelp(t *testing.T) {
 	r := linkRoot(t, false)
 	startDaemon(t, r.root)
 	r.connected(t)
-	c := r.driver.InjectCommand(c1, fakesurface.Person(e2eOwner), "dashboard")
-	answer := r.posted(t, c1, "This hataori instance has no dashboard.")
-	if answer.Message.ReplyTo == nil || *answer.Message.ReplyTo != *c.Reply {
-		t.Fatalf("answer %+v, want the command's", answer.Message)
-	}
-	time.Sleep(300 * time.Millisecond)
-	posts := 0
-	for _, x := range r.driver.Calls(c1) {
-		if x.Op == fakesurface.OpPost {
-			posts++
+	r.driver.InjectCommand(c1, fakesurface.Person(e2eOwner), "dashboard")
+	eventually(t, "private setup help", 5*time.Second, func() bool { return len(directPosts(r.driver, e2eOwner)) == 1 })
+	p := directPosts(r.driver, e2eOwner)
+	for _, want := range []string{"has no dashboard", "config/hataori.json", "!go dashboard help", "hataori signin"} {
+		if !strings.Contains(p[0].Message.Text, want) {
+			t.Errorf("missing guidance %q", want)
 		}
 	}
-	if p := directPosts(r.driver, e2eOwner); posts != 1 || len(p) != 0 {
-		t.Fatalf("%d posts in the channel and direct messages %+v; want the one line only", posts, p)
+	if linkRE.MatchString(p[0].Message.Text) {
+		t.Fatal("missing dashboard advertised a URL")
 	}
+	nothingIn(t, r.driver, c1)
 }
