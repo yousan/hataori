@@ -317,6 +317,27 @@ func TestApprovalCannotBeRefusedAfterItsReasonWasAccepted(t *testing.T) {
 	}
 }
 
+func TestApprovalRefusalIgnoresAnUnrelatedSendReceipt(t *testing.T) {
+	ctx := context.Background()
+	f, _, _, _, req := approvalFixture(t)
+	other, sid := f.running(t, "unrelated")
+	f.agentEvent(t, sid, 2, agent.Event{Kind: agent.TurnEnded, Status: agent.Completed})
+	asker := f.core.As(control.Caller{From: "supervisor:s", Scopes: []string{"s"}, May: control.OpSend, OrdinaryOnly: true})
+	if err := asker.Send(ctx, other, "approval:"+string(req), control.Input{Text: "unrelated input"}, control.Refuse); err != nil {
+		t.Fatal(err)
+	}
+	before := f.runner.Calls()
+	if err := f.owner.Answer(ctx, req, control.Answer{Choices: []string{"refuse"}}); err != nil {
+		t.Fatalf("an unrelated send blocked the owner's refusal: %v", err)
+	}
+	if got := approvalState(t, f, req); got != "refused" {
+		t.Fatalf("approval state: %q", got)
+	}
+	if got := f.runner.Calls(); got != before {
+		t.Fatalf("the refusal called the runner: %q", got)
+	}
+}
+
 // #902: the window refuses the interrupt, but the approved reason was
 // taken and handed over. A later refusal must not contradict that input.
 func TestApprovalCannotBeRefusedAfterItsInterruptWasNotTaken(t *testing.T) {
