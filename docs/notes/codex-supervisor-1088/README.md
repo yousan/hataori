@@ -1,5 +1,9 @@
 # Confined Codex supervisor (#1088)
 
+This records the original Luna proof. The focused [Astra follow-up
+(#1198)](../codex-supervisor-1198/README.md) adds a separately captured model
+catalog, effort validation and an explicit V2 native-tool restriction.
+
 Current proof: Linux, codex-cli 0.163.0, model `gpt-6-luna`, effort `low`.
 Other CLI versions, models and operating systems are refused. This is explicit
 selection, not provider failover. Ordinary workers keep their own adapter,
