@@ -157,6 +157,13 @@ func (a *api) answerApproval(ctx context.Context, req control.RequestID, ans con
 		return err
 	}
 	allow := ans.Allow || (len(ans.Choices) == 1 && ans.Choices[0] == "approve")
+	var legacy bool
+	if err := a.c.Store.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM inbox WHERE key = ?)`, store.LegacyApprovalInputPrefix+string(req)).Scan(&legacy); err != nil {
+		return err
+	}
+	if !legacy {
+		guard.approval = req
+	}
 	outcome := "refused"
 	var notInterrupted error
 	if allow {
@@ -219,10 +226,13 @@ func (a *api) answerApproval(ctx context.Context, req control.RequestID, ans con
 			// A failed approval may already have accepted its reason. It
 			// remains available to recheck, but cannot be refused afterward.
 			var accepted bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM inbox WHERE key = ?)`, "send:"+scope+"\x00approval:"+string(req)).Scan(&accepted); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM inbox WHERE key IN (?, ?))`, store.ApprovalInputPrefix+string(req), store.LegacyApprovalInputPrefix+string(req)).Scan(&accepted); err != nil {
 				return err
 			}
 			if accepted {
+				if legacy {
+					return fmt.Errorf("core: answer %q: its reason may already have been accepted before upgrade; approve again to decide it: %w", req, ErrNotOpen)
+				}
 				return fmt.Errorf("core: answer %q: its reason was already accepted; approve again to decide it: %w", req, ErrNotOpen)
 			}
 		}

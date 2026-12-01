@@ -13,6 +13,7 @@ import (
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/people"
 	"github.com/yousan/hataori/internal/session"
+	"github.com/yousan/hataori/internal/store"
 )
 
 func TestApprovalInterruptOnce(t *testing.T) {
@@ -318,23 +319,62 @@ func TestApprovalCannotBeRefusedAfterItsReasonWasAccepted(t *testing.T) {
 }
 
 func TestApprovalRefusalIgnoresAnUnrelatedSendReceipt(t *testing.T) {
+	for _, sameTarget := range []bool{false, true} {
+		t.Run(fmt.Sprintf("sameTarget=%v", sameTarget), func(t *testing.T) {
+			ctx := context.Background()
+			f, target, _, _, req := approvalFixture(t)
+			if !sameTarget {
+				other, sid := f.running(t, "unrelated")
+				f.agentEvent(t, sid, 2, agent.Event{Kind: agent.TurnEnded, Status: agent.Completed})
+				target = other
+			}
+			asker := f.core.As(control.Caller{From: "supervisor:s", Scopes: []string{"s"}, May: control.OpSend, OrdinaryOnly: true})
+			if err := asker.Send(ctx, target, "approval:"+string(req), control.Input{Text: "unrelated input"}, control.Deliver); err != nil {
+				t.Fatal(err)
+			}
+			before := f.runner.Calls()
+			if err := f.owner.Answer(ctx, req, control.Answer{Choices: []string{"refuse"}}); err != nil {
+				t.Fatalf("an unrelated send blocked the owner's refusal: %v", err)
+			}
+			if got := approvalState(t, f, req); got != "refused" {
+				t.Fatalf("approval state: %q", got)
+			}
+			if got := f.runner.Calls(); got != before {
+				t.Fatalf("the refusal called the runner: %q", got)
+			}
+		})
+	}
+}
+
+func TestApprovalLegacyReceiptRequiresExplicitReapproval(t *testing.T) {
 	ctx := context.Background()
-	f, _, _, _, req := approvalFixture(t)
-	other, sid := f.running(t, "unrelated")
-	f.agentEvent(t, sid, 2, agent.Event{Kind: agent.TurnEnded, Status: agent.Completed})
-	asker := f.core.As(control.Caller{From: "supervisor:s", Scopes: []string{"s"}, May: control.OpSend, OrdinaryOnly: true})
-	if err := asker.Send(ctx, other, "approval:"+string(req), control.Input{Text: "unrelated input"}, control.Refuse); err != nil {
+	f, _, sid, _, req := approvalFixture(t)
+	if err := f.core.Store.Update(ctx, func(tx *store.Tx) error {
+		_, err := tx.Accept(ctx, "send:s\x00approval:"+string(req), []byte(`{"thread":2,"session":2,"text":"supervisor\nurgent"}`))
+		if err != nil {
+			return err
+		}
+		_, err = tx.Accept(ctx, store.LegacyApprovalInputPrefix+string(req), nil)
+		return err
+	}); err != nil {
 		t.Fatal(err)
 	}
-	before := f.runner.Calls()
-	if err := f.owner.Answer(ctx, req, control.Answer{Choices: []string{"refuse"}}); err != nil {
-		t.Fatalf("an unrelated send blocked the owner's refusal: %v", err)
+	if err := f.owner.Answer(ctx, req, control.Answer{}); !errors.Is(err, ErrNotOpen) || !strings.Contains(err.Error(), "may already have been accepted before upgrade") {
+		t.Fatalf("legacy refusal: %v", err)
 	}
-	if got := approvalState(t, f, req); got != "refused" {
-		t.Fatalf("approval state: %q", got)
+	if got := approvalState(t, f, req); got != "open" {
+		t.Fatalf("legacy state: %q", got)
+	}
+	f.agentEvent(t, sid, 2, agent.Event{Kind: agent.TurnEnded, Status: agent.Completed})
+	before := f.runner.Calls()
+	if err := f.owner.Answer(ctx, req, control.Answer{Allow: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := approvalState(t, f, req); got != "ended" {
+		t.Fatalf("reapproved legacy state: %q", got)
 	}
 	if got := f.runner.Calls(); got != before {
-		t.Fatalf("the refusal called the runner: %q", got)
+		t.Fatalf("legacy reapproval repeated the input: %q", got)
 	}
 }
 
