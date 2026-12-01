@@ -305,6 +305,7 @@ A supervisor is one more thread of the scope, started by the daemon (design, sec
 | `effort` | string | `"high"` | Its effort. Without the key it is `high`, whatever effort the scope, the adapter section or the top-level key gives other threads. A change takes effect as *When a change takes effect* below says. |
 | `instructions` | string | empty | The config's instructions: given at each start of its session, a resume included, at the end of the config's layer of its instructions (below, *Its instructions*). A change takes effect as *When a change takes effect* below says. |
 | `quiet` | duration | `"30s"` | The quiet period: after the first turn end that wakes the supervisor, how long the waker waits, folding what comes until then into one message. |
+| `notice_prefix` | string | `""` (off) | Literal, case-sensitive prefix after leading whitespace for a person's notice in the supervisor's own chat thread. For example, `"NOTICE: "` includes its trailing space. Notice delivery is being implemented in #1060; the preparation currently parses this key but does not change chat handling. |
 | `output_max` | integer | `1024` | The most bytes of each thread's output in a wake message, keeping the end. |
 | `threads_max` | integer | `20` | The most threads a wake message shows; the others are counted in one line. |
 | `turns_per_hour` | integer | `12` | Its budget: the most turns its thread runs in a clock hour before it is no longer woken, but for a thread it started for a person (below, *Its budget*). `0` turns the limit off. |
