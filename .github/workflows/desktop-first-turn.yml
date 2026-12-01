@@ -84,9 +84,10 @@ jobs:
           cd "$proof/source"
           for phase in baseline fixed; do
             tree="$(python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); print(m["baseline_tree" if sys.argv[2]=="baseline" else "tree"])' "$proof/composition.json" "$phase")"
-            args=()
-            if [ "$phase" = baseline ]; then args=(-overlay "$proof/baseline-overlay.json"); fi
-            go test -p 1 -tags desktopfirstturn -trimpath -ldflags "-X github.com/yousan/hataori/internal/version.Version=0.0.0-dev.$tree" "${args[@]}" -c -o "$proof/$phase.test" ./cmd/hataori
+            # macOS Bash 3.2 with nounset rejects an empty array expansion.
+            args=(test -p 1 -tags desktopfirstturn -trimpath -ldflags "-X github.com/yousan/hataori/internal/version.Version=0.0.0-dev.$tree" -c -o "$proof/$phase.test")
+            if [ "$phase" = baseline ]; then args+=(-overlay "$proof/baseline-overlay.json"); fi
+            go "${args[@]}" ./cmd/hataori
             go build -p 1 -trimpath -ldflags "-X github.com/yousan/hataori/internal/version.Version=0.0.0-dev.$tree" -o "$proof/$phase.transport" ./cmd/hataori-desktop-transport
           done
           npm ci --ignore-scripts --prefix desktop
