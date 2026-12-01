@@ -51,7 +51,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	defer end(nil)
 	defer func() {
 		// What ctx ended made fail meanwhile is not the reason.
-		var f frontEndError
+		var f daemonServiceError
 		if errors.As(context.Cause(ctx), &f) {
 			err = f.error
 		}
@@ -526,15 +526,22 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	if err := r.Reconnect(ctx); err != nil {
 		return err
 	}
-	if err := c.Recover(ctx); err != nil {
-		return err
-	}
-	if c.Placement != nil {
-		placeCtx, placeCancel := context.WithCancel(ctx)
-		placeDone := make(chan struct{})
-		defer func() { placeCancel(); <-placeDone }()
-		go func() { defer close(placeDone); c.RunPlacements(placeCtx) }()
-	}
+	// Reconnect established existing hosts and their authority above. New
+	// workspace preparation must not delay the socket or chat frontends.
+	// Cancel and join recovery before closing the runner or store.
+	recoverCtx, recoverCancel := context.WithCancel(ctx)
+	recoverDone := make(chan struct{})
+	defer func() { recoverCancel(); <-recoverDone }()
+	go func() {
+		defer close(recoverDone)
+		if err := c.Recover(recoverCtx); err != nil {
+			if recoverCtx.Err() == nil {
+				end(daemonServiceError{err})
+			}
+			return
+		}
+		c.RunPlacements(recoverCtx)
+	}()
 	// The login relay (section 4.7). It starts flows only once a client of
 	// the owner takes its updates: the chat front end sets Notify.
 	lr := &relay.Relay{Store: st, Adapters: adapters, People: cfg.People, Off: !cfg.LoginRelay, Log: lg, Guard: []string{exe, "login-guard"}}
@@ -574,7 +581,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		go func() {
 			defer feDone.Done()
 			if err := fe.Run(feCtx); err != nil && feCtx.Err() == nil {
-				end(frontEndError{err}) // it returns only for what will not pass
+				end(daemonServiceError{err}) // it returns only for what will not pass
 			}
 		}()
 	}
@@ -722,8 +729,8 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	return err
 }
 
-// frontEndError is the error of a chat front end that ended the daemon.
-type frontEndError struct{ error }
+// daemonServiceError is a background service error that ended the daemon.
+type daemonServiceError struct{ error }
 
 // removalPass runs the automatic removal pass until ctx ends: at the start
 // and then every quarter of age, at least every second and at most every
