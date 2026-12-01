@@ -1,12 +1,107 @@
 # Astra confined supervisor follow-up (#1198)
 
-This follow-up admits explicitly configured Astra model/effort only after
-repeating the installed CLI confinement proof from #1088 in disposable
-fixtures. The verified CLI version, Direct tool catalog, isolated state,
-empty native environments and scope-bound authority remain required.
-Ordinary worker defaults and later model-control stages are outside this change.
+This focused follow-up to closed #1088 admits explicitly configured
+`gpt-6-astra` alongside the existing `gpt-6-luna` supervisor model. It keeps the
+Linux / `codex-cli 0.163.0` pin, Direct tool mode, isolated CLI state, empty
+native environments, trusted instruction acknowledgment and supplied scope-bound
+management tools. Ordinary worker defaults and command authority do not change.
+No `/model`, scope-default or authority-expansion stage is included.
 
-Implementation and acceptance evidence are pending. No production configuration,
-service, worker or data is used. Independent Codex implementation and separate
-confinement/authority reviews, mandatory Claude review, full final-head CI and
-exact actual-main merge CI remain required before completion.
+**Acceptance is incomplete at this draft checkpoint.** The full Astra lifecycle
+proof and final reviews/CI are still required. Partial captures below are not a
+passing acceptance result. No production worker, data, configuration or service
+is used or changed; no deployment, host change, login or paid fallback is made.
+
+## Implementation and boundary
+
+`confinedModelCatalog` centrally validates the exact model and effort for launch
+and daemon recovery. Each model has its own pinned single-model catalog. The
+Astra object was obtained from an isolated installed CLI catalog and differs
+only in `tool_mode`, changed from `code_mode_only` to `direct`. Luna's catalog
+bytes remain unchanged. The catalog advertises low/medium/high/xhigh/max for
+Luna and additionally ultra for Astra; empty effort uses the selected catalog's
+medium default. Unknown models, aliases and unsupported efforts fail closed.
+
+A resume now explicitly supplies the configured effort as well as its model.
+Every turn already supplied that effort. The returned model/effort must match
+before trusted instructions are injected and acknowledged. Retained pre-change
+resume responses can contain null effort: only unopened daemon-recovery codecs
+with a ResumeID admit that historical null value, and the next turn still sends
+the configured effort. Fresh launches and fresh resumes do not use that exception.
+
+Generated state accepts either recognized pinned catalog when an operator's
+existing supervisor configuration changes between these two supported models.
+It refuses arbitrary existing catalog contents instead of overwriting them.
+The existing no-symlink, separate-state, file-auth and exact-version checks stay
+in force. This does not authorize or perform an operator configuration change.
+
+A real Astra probe exposed a separate native-tool boundary: with Direct mode,
+`multi_agent=false` and `agents.max_depth=0`, `collaboration.list_agents` still
+executed. The pinned CLI's
+[tool planner](https://github.com/openai/codex/blob/rust-v0.163.0/codex-rs/core/src/tools/spec_plan.rs)
+selects V2 from the model catalog and checks `disable_native_tools` separately
+from the legacy feature and depth. The launch now additionally sets
+`features.multi_agent_v2={enabled=false,disable_native_tools=true}`. The
+[pinned configuration schema](https://github.com/openai/codex/blob/rust-v0.163.0/codex-rs/core/config.schema.json)
+defines that setting. Direct mode still removes code-mode exec/wait, and native
+environments remain empty on the initial thread and every turn. The adapter
+neither supplies nor expands any management authority.
+
+## Evidence at this checkpoint
+
+All paths below are relative to `internal/agent/codex/testdata/0.163.0/`.
+Identifiers, paths, encrypted response content and credentials are scrubbed.
+The fixture retains only selected public messages, tool results and model metadata;
+no production logs, authentication contents or account identifiers are evidence.
+
+- `supervisor_astra_catalog.json`: selected actual CLI catalog object, without
+  root cache/account metadata. An exact comparison checks that the embedded
+  object changes only its tool mode.
+- `supervisor_astra_rejected_agents/`: the rejected real native
+  `collaboration.list_agents` call and result. No child was spawned or contacted.
+- `supervisor_astra_native_agents/`: fresh hardened Astra/low probe, actual
+  CLI/version/context and completed unavailable response, without native calls.
+- `supervisor_astra_incomplete/`: retained partial hardened run. Initial allowed
+  MCP call, native/code-mode absence and literal-input turns completed, but the
+  resumed turn timed out. It is explicitly unsuccessful evidence.
+- The disposable actual-adapter fixture has passed initial startup, scoped
+  management and daemon reconnect, then timed out after a resumed turn was
+  acknowledged. A later isolated CLI diagnostic identified provider HTTP 429
+  throttling with an approximately 146-second retry delay. The fixture's default
+  two-minute per-turn deadline can end before that retry; an opt-in bounded
+  timeout now permits observing the CLI's existing retry behavior.
+- `regression-checks.json` records five deliberate source mutations. Each
+  targeted regression failed with its fix removed. Focused Codex, runner replay
+  and supervisor-selection tests pass. Full suites remain CI's responsibility.
+
+## Reproduction
+
+Use only disposable fixtures and existing subscription CLI authentication. The
+capture script read-only mounts authentication for the CLI, clears ambient keys
+and proxies, and never reads or copies authentication contents. It retains its
+fixture and does not delete working directories.
+
+For the direct-mode capture set `HATAORI_CODEX_FIXTURE_MODEL=gpt-6-astra`,
+`HATAORI_CODEX_FIXTURE_EFFORT=low`, `HATAORI_CODEX_FIXTURE_DISABLE_NATIVE_AGENTS=1`,
+and `HATAORI_CODEX_FIXTURE_CATALOG` to the selected catalog capture. Run
+`supervisor_gate.py NEW_OUTPUT read-only no-environment background-probe direct-mode`.
+`HATAORI_CODEX_FIXTURE_TURN_TIMEOUT=300` allows a bounded provider retry.
+`HATAORI_CODEX_FIXTURE_PROBE_ONLY=1` selects the native-agent availability probe;
+adding `HATAORI_CODEX_FIXTURE_EFFORT_MATRIX=1` exercises each catalog effort with
+an allowed MCP write and the same native-agent availability check.
+
+The actual adapter/daemon proof uses `HATAORI_REAL_CODEX_SUPERVISOR=1`,
+`HATAORI_CODEX_SUPERVISOR_MODEL=gpt-6-astra`,
+`HATAORI_CODEX_SUPERVISOR_EFFORT=low`,
+`HATAORI_CODEX_SUPERVISOR_TURN_TIMEOUT=5m`, and a fresh disposable export path in
+`HATAORI_CODEX_SUPERVISOR_CAPTURE`, with
+`go test ./cmd/hataori -run '^TestRealCodexSupervisor$' -count=1 -v -timeout 40m`.
+The test uses a fake chat surface and two fake workers, actual confined CLI
+launches, a separate conversation, sleep/resume, wakes and daemon restarts.
+It must pass completely; partial success or a skip is not sufficient.
+
+Independent Codex implementation and separate confinement/authority reviews,
+mandatory Claude review, full ready-PR CI on the final head, current-main
+own-only diff and full CI on the actual main merge commit remain required.
+The supervisor may request a separate production model change only after that
+merge/CI/issue-closure evidence is available.

@@ -1,0 +1,32 @@
+[
+  {
+    "mutation": "luna-only-launch",
+    "test": "^TestConfinedLaunchIsolationAndRefusals/gpt-6-astra$",
+    "failed_as_expected": true,
+    "diagnostic": "--- FAIL: TestConfinedLaunchIsolationAndRefusals (0.00s)\n    --- FAIL: TestConfinedLaunchIsolationAndRefusals/gpt-6-astra (0.00s)\n        confine_test.go:324: codex: confined launch refused: requires the verified Luna model\nFAIL\nFAIL\tgithub.com/yousan/hataori/internal/agent/codex\t0.008s\nFAIL"
+  },
+  {
+    "mutation": "resume-effort-omitted",
+    "test": "^TestConfinedConfiguredModelAndEffort/gpt-6-astra/high$",
+    "failed_as_expected": true,
+    "diagnostic": "--- FAIL: TestConfinedConfiguredModelAndEffort (0.01s)\n    --- FAIL: TestConfinedConfiguredModelAndEffort/gpt-6-astra/high (0.00s)\n        confined_model_test.go:47: start/resume lost configured model or effort {2 thread/resume map[approvalPolicy:never config:map[features.stable_environment_tools:false] developerInstructions:fixture instructions model:gpt-6-astra sandbox:read-only threadId:fixture-native-session] {<nil>}}\n    --- FAIL: TestConfinedConfiguredModelAndEffort/gpt-6-astra/xhigh (0.00s)\n        confined_model_test.go:47: start/resume lost configured model or effort {2 thread/resume map[approvalPolicy:never config:map[features.stable_environment_tools:false] developerInstructions:fixture instructions model:gpt-6-astra sandbox:read-only threadId:fixture-native-session] {<nil>}}\nFAIL\nFAIL\tgithub.com/yousan/hataori/internal/agent/codex\t0.010s\nFAIL"
+  },
+  {
+    "mutation": "native-v2-tools-exposed",
+    "test": "^TestConfinedLaunchIsolationAndRefusals$",
+    "failed_as_expected": true,
+    "diagnostic": "--- FAIL: TestConfinedLaunchIsolationAndRefusals (0.01s)\n    --- FAIL: TestConfinedLaunchIsolationAndRefusals/gpt-6-luna (0.01s)\n        confine_test.go:331: catalog-selected native collaboration tools are not disabled\n    --- FAIL: TestConfinedLaunchIsolationAndRefusals/gpt-6-astra (0.01s)\n        confine_test.go:331: catalog-selected native collaboration tools are not disabled\nFAIL\nFAIL\tgithub.com/yousan/hataori/internal/agent/codex\t0.019s\nFAIL"
+  },
+  {
+    "mutation": "verified-catalog-switch-refused",
+    "test": "^TestConfinedLaunchIsolationAndRefusals$",
+    "failed_as_expected": true,
+    "diagnostic": "--- FAIL: TestConfinedLaunchIsolationAndRefusals (0.03s)\n    --- FAIL: TestConfinedLaunchIsolationAndRefusals/gpt-6-luna (0.01s)\n        confine_test.go:384: verified model switch refused codex: confined launch refused: refusing to overwrite an unrecognized model catalog\n    --- FAIL: TestConfinedLaunchIsolationAndRefusals/gpt-6-astra (0.01s)\n        confine_test.go:384: verified model switch refused codex: confined launch refused: refusing to overwrite an unrecognized model catalog\nFAIL\nFAIL\tgithub.com/yousan/hataori/internal/agent/codex\t0.034s\nFAIL"
+  },
+  {
+    "mutation": "unexpected-model-accepted",
+    "test": "^TestConfinedLegacyResumeEffortAndUnexpectedSelection/different-verified-model$",
+    "failed_as_expected": true,
+    "diagnostic": "--- FAIL: TestConfinedLegacyResumeEffortAndUnexpectedSelection (0.01s)\n    --- FAIL: TestConfinedLegacyResumeEffortAndUnexpectedSelection/different-verified-model (0.00s)\n        confined_model_test.go:158: unexpected actual selection accepted {[] [] [[123 34 105 100 34 58 52 44 34 109 101 116 104 111 100 34 58 34 116 104 114 101 97 100 47 105 110 106 101 99 116 95 105 116 101 109 115 34 44 34 112 97 114 97 109 115 34 58 123 34 105 116 101 109 115 34 58 91 123 34 99 111 110 116 101 110 116 34 58 91 123 34 116 101 120 116 34 58 34 67 117 114 114 101 110 116 32 115 117 112 101 114 118 105 115 111 114 32 108 97 117 110 99 104 32 105 110 115 116 114 117 99 116 105 111 110 115 32 114 101 112 108 97 99 101 32 101 97 114 108 105 101 114 32 115 117 112 101 114 118 105 115 111 114 32 105 110 115 116 114 117 99 116 105 111 110 32 115 110 97 112 115 104 111 116 115 46 32 80 114 101 115 101 114 118 101 32 116 104 101 32 108 97 121 101 114 32 112 114 101 99 101 100 101 110 99 101 32 119 105 116 104 105 110 32 116 104 105 115 32 115 110 97 112 115 104 111 116 46 92 110 92 110 116 114 117 115 116 101 100 32 99 117 114 114 101 110 116 32 105 110 115 116 114 117 99 116 105 111 110 115 34 44 34 116 121 112 101 34 58 34 105 110 112 117 116 95 116 101 120 116 34 125 93 44 34 114 111 108 101 34 58 34 100 101 118 101 108 111 112 101 114 34 44 34 116 121 112 101 34 58 34 109 101 115 115 97 103 101 34 125 93 44 34 116 104 114 101 97 100 73 100 34 58 34 48 48 48 48 48 48 48 48 45 48 48 48 48 45 52 48 48 48 45 56 48 48 48 45 48 48 48 48 48 48 48 48 48 48 48 49 34 125 125 10]] [] [] [] map[] <nil> false  false false}\nFAIL\nFAIL\tgithub.com/yousan/hataori/internal/agent/codex\t0.012s\nFAIL"
+  }
+]

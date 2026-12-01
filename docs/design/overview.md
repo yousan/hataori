@@ -3256,6 +3256,13 @@ type Message struct {
 
 ### Agent adapter
 
+Confined Codex model selection (#1198) is admitted centrally by the adapter's
+verified model/effort catalogs. Initial and resumed launches honor the configured
+selection; ordinary worker defaults and core authority checks are unchanged.
+The pinned Direct catalog and explicit V2 native-tool restriction are required
+together: disabling the older multi-agent flag alone does not remove V2 tools.
+See [Astra confinement evidence](../notes/codex-supervisor-1198/README.md).
+
 ```go
 // Package agent: a coding agent.
 
