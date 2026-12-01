@@ -350,6 +350,9 @@ func (r *Runner) Start(ctx context.Context, l core.Launch) (result error) {
 			if err != nil {
 				return err
 			}
+			if context == "" {
+				return nil
+			}
 			first.Context += context
 			fb, _ := json.Marshal(first)
 			_, err = tx.ExecContext(ctx, `UPDATE sessions SET first_input = ? WHERE id = ?`, string(fb), l.Session)

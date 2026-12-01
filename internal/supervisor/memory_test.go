@@ -200,3 +200,46 @@ func TestMemoryComparisonLimitPreservesFingerprints(t *testing.T) {
 		t.Fatalf("refused comparison advanced fingerprints: %d %q", count, told)
 	}
 }
+
+func TestGivenUserFilesMatchTurnFingerprints(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		text     string
+		launched bool
+	}{
+		{"ordinary launch", "instructions\n", true},
+		{"non-UTF8 instructions", string([]byte{0xff, 0xfe}), true},
+		{"retry before spec", "instructions\n", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var log bytes.Buffer
+			s, _ := layerSessions(t, &log)
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "SOUL.md"), []byte(test.text), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.Core.Store.DB.Exec(`INSERT INTO threads(id,scope,key,started_by,state,kind,workspace,created_at,updated_at) VALUES(2,'c1','conversation','p','idle','conversation',?,0,0)`, dir); err != nil {
+				t.Fatal(err)
+			}
+			sessionOf(t, s.Core, 2, 2)
+			ctx := context.Background()
+			if err := s.given(ctx, 2, dir, ReadUserFiles(dir)); err != nil {
+				t.Fatal(err)
+			}
+			if test.launched {
+				if _, err := s.Core.Store.DB.Exec(`UPDATE sessions SET spec='{}' WHERE id=2`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := s.Core.Store.Update(ctx, func(tx *store.Tx) error {
+				got, err := s.TurnContext(ctx, tx, 2)
+				if err == nil && got != "" {
+					t.Fatalf("unchanged given file was named: %q", got)
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

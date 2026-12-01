@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -9,6 +10,8 @@ import (
 	"time"
 
 	"github.com/yousan/hataori/internal/agent"
+	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/core"
 	"github.com/yousan/hataori/internal/store"
 )
 
@@ -161,5 +164,35 @@ func TestDroppedInputPreservesNewTurnContext(t *testing.T) {
 	}
 	if owed != "AB" {
 		t.Fatalf("owed %q, want AB", owed)
+	}
+}
+
+type refusesContextLaunch struct{ agent.Adapter }
+
+func (a refusesContextLaunch) Launch(agent.Spec) (agent.Launch, error) {
+	return agent.Launch{}, errors.New("fixture launch refusal")
+}
+
+func TestEmptyTurnContextKeepsFailedLaunchInput(t *testing.T) {
+	f := newFixture(t, options{wrap: func(a agent.Adapter) agent.Adapter { return refusesContextLaunch{a} }})
+	for _, q := range []string{
+		`INSERT INTO threads(id,scope,key,started_by,state,created_at,updated_at) VALUES(1,'s','fixture','owner','creating',0,0)`,
+		`INSERT INTO sessions(id,thread_id,agent,state,created_at,updated_at,first_input) VALUES(1,1,'fake','creating',0,0,'{"dir":"core-retained"}')`,
+	} {
+		if _, err := f.st.DB.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.run.TurnContext = func(context.Context, *store.Tx, int64) (string, error) { return "", nil }
+	err := f.run.Start(context.Background(), core.Launch{Session: 1, Thread: 1, Agent: "fake", Dir: t.TempDir(), Principal: "owner", Input: control.Input{Text: "not retained by core"}})
+	if err == nil || !strings.Contains(err.Error(), "fixture launch refusal") {
+		t.Fatalf("launch: %v", err)
+	}
+	var raw string
+	if err := f.st.DB.QueryRow(`SELECT first_input FROM sessions WHERE id=1`).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	if raw != `{"dir":"core-retained"}` {
+		t.Fatalf("empty hook replaced core's retained input: %s", raw)
 	}
 }

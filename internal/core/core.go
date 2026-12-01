@@ -2743,7 +2743,7 @@ func (c *Core) wakeTx(ctx context.Context, tx *store.Tx, id control.ThreadID, si
 		}
 		in.Context = earlier + in.Context
 	}
-	if c.TurnContext != nil {
+	if c.TurnContext != nil && !fresh {
 		context, err := c.TurnContext(ctx, tx, sid)
 		if err != nil {
 			return in, err

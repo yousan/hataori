@@ -92,7 +92,13 @@ func fingerprint(f *ScopeFiles, at *os.Root, name string, limit int) string {
 		return ""
 	}
 	if st.Size() <= int64(limit) {
-		if got, err := f.look(at, name, name); err == nil && got != nil && got.Version != "" {
+		if limit == UserFileMax {
+			// Match the raw bytes supplied in the instruction layer, even
+			// when the text-only file API would refuse to return them.
+			if text, given, _ := readUserFile(at, name); given {
+				return versionOf(text)
+			}
+		} else if got, err := f.look(at, name, name); err == nil && got != nil && got.Version != "" {
 			return got.Version
 		}
 	}
@@ -184,6 +190,7 @@ func (s *Sessions) TurnContext(ctx context.Context, tx *store.Tx, sid int64) (st
 	if !launched {
 		for _, name := range UserFiles {
 			delete(now, name)
+			delete(told, name)
 		}
 	}
 	changes := memoryChanges(sid, told, now)
