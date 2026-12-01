@@ -2868,7 +2868,9 @@ type LinkChecker interface {
 // runs before_agent_run after authorization, before durable admission. It
 // cannot answer approvals/proposals; buttons and wire Answer keep their
 // existing behavior. Held replies retain request identity on recovery; their
-// gate has already run. In-process only, with existing OpAnswer authority.
+// gate has already run; a durable typed-reply flag rechecks ordinary-question
+// status on dispatch. Both immediate and held admission check that status in
+// their transaction. In-process only, with existing OpAnswer authority.
 type QuestionInputAnswerer interface {
  AnswerInput(context.Context, RequestID, Input) error
 }

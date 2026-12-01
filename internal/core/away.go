@@ -26,10 +26,11 @@ var ErrActionHeld = control.ErrActionHeld
 var ErrMachineUnchecked = errors.New("the owning machine is unavailable or catching up")
 
 type heldAction struct {
-	Caller control.Caller `json:"caller"`
-	Input  control.Input  `json:"input,omitempty"`
-	Answer control.Answer `json:"answer,omitempty"`
-	Busy   control.Busy   `json:"busy,omitempty"`
+	Caller        control.Caller `json:"caller"`
+	Input         control.Input  `json:"input,omitempty"`
+	Answer        control.Answer `json:"answer,omitempty"`
+	Busy          control.Busy   `json:"busy,omitempty"`
+	QuestionInput bool           `json:"question_input,omitempty"` // typed reply: its input gate already ran
 }
 
 // RevalidateInitial runs inside the read commit before unwritten initial
@@ -316,6 +317,11 @@ func (a *api) hold(ctx context.Context, id control.ThreadID, kind, key, request 
 				return err
 			}
 		}
+		if body.QuestionInput {
+			if err := ordinaryQuestionTx(ctx, tx, control.RequestID(request), sid); err != nil {
+				return err
+			}
+		}
 		body.Caller = a.caller
 		body.Caller.May = 0
 		body.Caller.Scopes = nil
@@ -346,6 +352,20 @@ func (a *api) hold(ctx context.Context, id control.ThreadID, kind, key, request 
 		return nil
 	})
 	return held, err
+}
+
+// ordinaryQuestionTx checks typed replies at the same commit that accepts
+// their answer or absence receipt. A reused request handle cannot turn a typed
+// answer into an agent permission decision.
+func ordinaryQuestionTx(ctx context.Context, tx *store.Tx, req control.RequestID, sid int64) error {
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM requests WHERE handle=? AND session_id=? AND state='open' AND approval=0`, string(req), sid).Scan(&n); err != nil {
+		return err
+	}
+	if n != 1 {
+		return fmt.Errorf("core: typed reply no longer names an ordinary question: %w", ErrNotOpen)
+	}
+	return nil
 }
 
 // DispatchHeld follows durable per-thread order. It re-enters the same API,
@@ -449,7 +469,7 @@ func (c *Core) DispatchHeld(ctx context.Context) error {
 				}
 				cause = a.send(ctx, id, v.key, body.Input, busy, &sendGuard{held: true, proposal: true, session: v.sid, run: v.run, question: v.request})
 			case "answer":
-				cause = a.Answer(ctx, control.RequestID(v.request), body.Answer)
+				cause = a.answer(ctx, control.RequestID(v.request), body.Answer, body.QuestionInput)
 			case "stop":
 				cause = a.Stop(ctx, id, v.turn)
 			default:
