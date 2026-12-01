@@ -162,3 +162,41 @@ func TestConversationMemoryAfterUpgrade(t *testing.T) {
 		})
 	}
 }
+
+// A bounded comparison must refuse atomically rather than acknowledge a
+// partial tree and mistake the unscanned files for deletions.
+func TestMemoryComparisonLimitPreservesFingerprints(t *testing.T) {
+	var log bytes.Buffer
+	s, _ := layerSessions(t, &log)
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "notes"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for i := range listMax + 1 {
+		if err := os.WriteFile(filepath.Join(dir, "notes", fmt.Sprintf("note-%04d.md", i)), []byte("note\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.Core.Store.DB.Exec(`INSERT INTO threads(id,scope,key,started_by,state,kind,workspace,created_at,updated_at) VALUES(2,'c1','conversation','p','idle','conversation',?,0,0)`, dir); err != nil {
+		t.Fatal(err)
+	}
+	sessionOf(t, s.Core, 2, 2)
+	if _, err := s.Core.Store.DB.Exec(`INSERT INTO supervisor_session_files(session_id,name,told) VALUES(2,'notes/note-0000.md','previous')`); err != nil {
+		t.Fatal(err)
+	}
+	err := s.Core.Store.Update(context.Background(), func(tx *store.Tx) error {
+		_, err := s.TurnContext(context.Background(), tx, 2)
+		return err
+	})
+	if err == nil || !strings.Contains(err.Error(), "too many notes to compare") {
+		t.Fatalf("comparison error: %v", err)
+	}
+	var count int
+	var told string
+	if err := s.Core.Store.DB.QueryRow(`SELECT count(*),min(told) FROM supervisor_session_files WHERE session_id=2`).Scan(&count, &told); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 || told != "previous" {
+		t.Fatalf("refused comparison advanced fingerprints: %d %q", count, told)
+	}
+}
