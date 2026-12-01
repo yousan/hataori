@@ -96,7 +96,7 @@ func (f *FrontEnd) activityRows(ctx context.Context, r *reader, e control.Event,
 	if e.Kind != "turn_ended" {
 		return nil
 	}
-	if enabled, ok := f.ProgressLogs[e.Scope]; ok && !enabled {
+	if f.progressMode(e.Scope) == activity.Off {
 		return nil
 	}
 	// Confined conversations have quiet/needed/digest publication gates.

@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/yousan/hataori/internal/activity"
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/people"
 	"github.com/yousan/hataori/internal/session"
@@ -75,6 +76,8 @@ type FrontEnd struct {
 	// ProgressLogs overrides detailed activity publication by source scope.
 	// A missing scope is enabled. It does not change ordinary replies.
 	ProgressLogs map[string]bool
+	// ProgressLogModes overrides legacy booleans by source scope. Read at startup.
+	ProgressLogModes map[string]activity.Mode
 
 	// Drivers returns the driver of a client, this front end's or another's,
 	// for reading the text of a message given there; nil for one there is
