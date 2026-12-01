@@ -48,7 +48,7 @@ type Config struct {
 	// agent no longer has (section 4.5). "context_bytes"; 8192 when absent.
 	ContextBytes int
 	Scopes       []Scope
-	// Repositories sets the environment of launches in each repository's
+	// Repositories sets the environment of local launches in each repository's
 	// workspaces. Addresses are matched exactly as in an order.
 	Repositories []Repository
 	// Machines includes the implicit local machine. These are configuration

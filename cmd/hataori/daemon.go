@@ -93,6 +93,9 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	if len(adapters) == 0 {
 		return fmt.Errorf("config: key %q: name at least one agent adapter", "adapters")
 	}
+	if err := checkRepositoryEnvironment(cfg, adapters); err != nil {
+		return err
+	}
 	agentName := cfg.Agent
 	// The scopes that name a supervisor (design, section 7.1). It runs on the
 	// explicitly selected adapter, or the instance default.

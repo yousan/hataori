@@ -4,7 +4,23 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/yousan/hataori/internal/agent"
 )
+
+func checkRepositoryVariables(ad agent.Adapter, env map[string]string) error {
+	var names []string
+	for name := range env {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if err := agent.CheckRepositoryVariable(ad, name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // repositoryEnv replaces all occurrences of configured names, without
 // changing the adapter's slice or putting values in the stored agent spec.

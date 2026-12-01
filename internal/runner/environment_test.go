@@ -3,6 +3,8 @@ package runner
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -68,45 +70,38 @@ func TestRepositoryEnvironmentReachesBothAdapters(t *testing.T) {
 			f.run.RepositoryEnv = map[string]map[string]string{cfg.Repositories[0].URL: cfg.Repositories[0].Env}
 			f.start("reply A")
 			waitFor(t, "A's first turn", 15*time.Second, f.has("turn_ended", 1))
+			// A symlinked root reproduces macOS's /var to /private/var alias
+			// on every platform; the fake records its physical working directory.
+			rootAlias := filepath.Join(t.TempDir(), "root-alias")
+			if err := os.Symlink(f.root, rootAlias); err != nil {
+				t.Fatal(err)
+			}
 			check := func(want map[string]string, count int) {
 				t.Helper()
-				files, err := filepath.Glob(filepath.Join(record, "start-*.json"))
-				if err != nil || len(files) != count {
-					t.Fatalf("recorded starts: %d, %v; want %d", len(files), err, count)
+				env, starts, err := recordedRepositoryEnvironment(record, filepath.Join(rootAlias, "work", "1"))
+				if err != nil || starts != count {
+					t.Fatalf("recorded starts: %d, %v; want %d and A's environment", starts, err, count)
 				}
-				for _, path := range files {
-					b, err := os.ReadFile(path)
-					if err != nil {
-						t.Fatal(err)
-					}
-					var got struct {
-						Env []string
-						Dir string
-					}
-					if err := json.Unmarshal(b, &got); err != nil {
-						t.Fatal(err)
-					}
-					if got.Dir != filepath.Join(f.root, "work", "1") {
-						continue
-					}
-					for name, value := range want {
-						var values []string
-						for _, kv := range got.Env {
-							k, v, _ := strings.Cut(kv, "=")
-							if k == name {
-								values = append(values, v)
-							}
-						}
-						if !slices.Equal(values, []string{value}) {
-							t.Fatalf("%s values %q; want exactly %q", name, values, value)
+				for name, value := range want {
+					var values []string
+					for _, kv := range env {
+						k, v, _ := strings.Cut(kv, "=")
+						if k == name {
+							values = append(values, v)
 						}
 					}
+					if !slices.Equal(values, []string{value}) {
+						t.Fatalf("%s values %q; want exactly %q", name, values, value)
+					}
 				}
+			}
+			if _, _, err := recordedRepositoryEnvironment(record, t.TempDir()); err == nil {
+				t.Fatal("an unmatched working directory must fail the record lookup")
 			}
 			want := map[string]string{"GOFLAGS": "-trimpath", "LANG": "repo-lang", "EMPTY": ""}
 			check(want, 1)
 			t.Logf("fake session using %s launch environment: GOFLAGS=-trimpath LANG=repo-lang EMPTY=", newAdapter.name)
-			// Loading a changed config does not relaunch a running session.
+			// A new daemon config does not relaunch a running session.
 			f.run.RepositoryEnv = map[string]map[string]string{"file:///unused": {"GOFLAGS": "new-value"}}
 			if err := owner(f.core).Send(context.Background(), thread, "again", control.Input{Text: "reply still A"}, control.Refuse); err != nil {
 				t.Fatal(err)
@@ -132,29 +127,12 @@ func TestRepositoryEnvironmentReachesBothAdapters(t *testing.T) {
 				t.Fatal(err)
 			}
 			waitFor(t, "B's turn", 15*time.Second, f.has("turn_ended", 4))
-			files, _ = filepath.Glob(filepath.Join(record, "start-*.json"))
-			found := false
-			for _, path := range files {
-				b, err := os.ReadFile(path)
-				if err != nil {
-					t.Fatal(err)
-				}
-				var got struct {
-					Env []string
-					Dir string
-				}
-				if err := json.Unmarshal(b, &got); err != nil {
-					t.Fatal(err)
-				}
-				if got.Dir == filepath.Join(f.root, "work", "2") {
-					found = true
-					if !slices.Contains(got.Env, "GOFLAGS=daemon-value") || !slices.Contains(got.Env, "LANG=daemon-lang") || slices.Contains(got.Env, "EMPTY=") {
-						t.Errorf("B received repository overrides")
-					}
-				}
+			env, starts, err := recordedRepositoryEnvironment(record, filepath.Join(rootAlias, "work", "2"))
+			if err != nil || starts != 2 {
+				t.Fatalf("recorded starts: %d, %v; want 2 and B's environment", starts, err)
 			}
-			if !found {
-				t.Fatal("B's environment was not recorded")
+			if !slices.Contains(env, "GOFLAGS=daemon-value") || !slices.Contains(env, "LANG=daemon-lang") || slices.Contains(env, "EMPTY=") {
+				t.Error("B received repository overrides")
 			}
 			var stored string
 			if err := f.st.DB.QueryRow(`SELECT spec FROM sessions WHERE id = 1`).Scan(&stored); err != nil {
@@ -167,9 +145,58 @@ func TestRepositoryEnvironmentReachesBothAdapters(t *testing.T) {
 	}
 }
 
+// recordedRepositoryEnvironment requires an actual matching startup record.
+// SameFile compares directory identity even across symlinked temporary roots.
+func recordedRepositoryEnvironment(record, dir string) ([]string, int, error) {
+	files, err := filepath.Glob(filepath.Join(record, "start-*.json"))
+	if err != nil {
+		return nil, 0, err
+	}
+	want, err := os.Stat(dir)
+	if err != nil {
+		return nil, len(files), err
+	}
+	var env []string
+	found := false
+	for _, path := range files {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return nil, len(files), err
+		}
+		var got struct {
+			Env []string
+			Dir string
+		}
+		if err := json.Unmarshal(b, &got); err != nil {
+			return nil, len(files), err
+		}
+		actual, err := os.Stat(got.Dir)
+		if err != nil {
+			return nil, len(files), err
+		}
+		if !os.SameFile(want, actual) {
+			continue
+		}
+		if found {
+			return nil, len(files), fmt.Errorf("multiple startup records for expected directory")
+		}
+		env, found = got.Env, true
+	}
+	if !found {
+		return nil, len(files), errors.New("no startup record for expected directory")
+	}
+	return env, len(files), nil
+}
+
 func TestRepositoryEnvironmentSkipsSupervisor(t *testing.T) {
 	f := newFixture(t, options{confines: true})
-	f.run.RepositoryEnv = map[string]map[string]string{"": {"SHOULD_NOT_REACH_SUPERVISOR": "yes"}}
+	f.run.RepositoryEnv = map[string]map[string]string{"": {"SHOULD_NOT_REACH_SUPERVISOR": "yes"}, "file:///unused": {"SHOULD_NOT_REACH_SUPERVISOR": "yes"}}
+	// StartConfined refuses repositories: a supervisor with a clone cannot
+	// exist through the core API. The confined guard is defense in depth.
+	if _, err := f.core.StartConfined(context.Background(), control.Caller{From: ownerFrom, Scopes: []string{"s"}, May: all},
+		control.StartRequest{Key: "with-repo", Scope: "s", Thread: "with-repo", Repo: "file:///unused", Input: control.Input{Text: "reply confined"}}, control.KindSupervisor, core.InDir(t.TempDir())); err == nil {
+		t.Fatal("confined session accepted a repository")
+	}
 	if _, err := f.core.StartConfined(context.Background(), control.Caller{From: ownerFrom, Scopes: []string{"s"}, May: all},
 		control.StartRequest{Key: "supervisor", Scope: "s", Thread: "supervisor", Input: control.Input{Text: "reply confined"}}, control.KindSupervisor, core.InDir(t.TempDir())); err != nil {
 		t.Fatal(err)
