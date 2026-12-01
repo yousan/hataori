@@ -9,8 +9,35 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yousan/hataori/internal/holder"
 	"github.com/yousan/hataori/internal/host"
 )
+
+func TestLiveHostPIDFileTimesDoNotProveExit(t *testing.T) {
+	f := newFixture(t, options{})
+	f.start("reply first")
+	waitFor(t, "the first turn", 15*time.Second, f.has("turn_ended", 1))
+	dir := StateDir(f.root, 1)
+	path := filepath.Join(dir, host.HostPIDFile)
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chtimes(path, info.ModTime(), info.ModTime())
+	for _, when := range []time.Time{time.Unix(1, 0), time.Now().Add(time.Hour)} {
+		if err := os.Chtimes(path, when, when); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.run.alive(dir); got.State != holder.Running {
+			t.Fatalf("live host after PID-file time change: %+v", got)
+		}
+	}
+	send(t, owner(f.core), thread, "m2", "reply second")
+	waitFor(t, "another turn on the same host", 15*time.Second, f.has("turn_ended", 2))
+	if ready := readyLines(t, f.root, 1); len(ready) != 1 {
+		t.Fatalf("the live host was replaced: %v", ready)
+	}
+}
 
 // A turn-limit exit ends only the host, not the daemon or the conversation.
 // The next input to the same thread must resume it, even if stale records

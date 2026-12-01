@@ -230,24 +230,7 @@ func pidFile(dir string) bool {
 // or a PID reused since the host wrote it. Inspection errors are not proof
 // of an end. This does not take the host's lock or signal any process.
 func lost(dir string) bool {
-	f, err := os.Open(filepath.Join(dir, host.HostPIDFile))
-	if err != nil {
-		return false // not started yet, or never: the start check handles it
-	}
-	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		return false
-	}
-	b, err := io.ReadAll(io.LimitReader(f, 64))
-	if err != nil {
-		return false
-	}
-	pid, err := strconv.Atoi(string(bytes.TrimSpace(b)))
-	if err != nil || pid <= 1 {
-		return false
-	}
-	return processEnded(pid, st.ModTime())
+	return host.ProcessEnded(dir)
 }
 
 // WaitReleased waits, up to d, until a host whose agent ended has let go of

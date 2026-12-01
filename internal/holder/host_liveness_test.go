@@ -15,7 +15,7 @@ import (
 )
 
 func TestHostLivenessRejectsZombieAndReusedPID(t *testing.T) {
-	for _, state := range []string{"live", "zombie", "reused"} {
+	for _, state := range []string{"zombie", "reused"} {
 		for _, status := range []bool{false, true} {
 			name := state + "/without-status"
 			if status {
@@ -46,14 +46,8 @@ func TestHostLivenessRejectsZombieAndReusedPID(t *testing.T) {
 				if err := os.WriteFile(path, []byte(strconv.Itoa(pid)), 0o600); err != nil {
 					t.Fatal(err)
 				}
-				if state == "reused" {
-					// The PID file predates this still-live process. No
-					// process is signalled or adopted from that file.
-					old := time.Unix(1, 0)
-					if err := os.Chtimes(path, old, old); err != nil {
-						t.Fatal(err)
-					}
-				}
+				// In the reused case this legacy PID record now names the
+				// test process, whose argv does not name this host directory.
 				// A stale socket path must not keep a dead host alive,
 				// even when the host recorded its command's end.
 				if err := os.WriteFile(filepath.Join(dir, host.SocketFile), nil, 0o600); err != nil {
@@ -64,12 +58,9 @@ func TestHostLivenessRejectsZombieAndReusedPID(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				want := Running
-				if state != "live" {
-					want = Gone
-					if status {
-						want = Exited
-					}
+				want := Gone
+				if status {
+					want = Exited
 				}
 				h := &Host{}
 				got, err := h.Alive(context.Background(), h.Window(dir))

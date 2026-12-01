@@ -35,6 +35,9 @@ import (
 
 // Spec says what the host runs.
 type Spec struct {
+	// Process is the host's kernel birth identity, recorded by Run. Start
+	// clears it: callers cannot carry an earlier host's identity forward.
+	Process string `json:"host_process,omitempty"`
 	// Identity is an opaque caller-reserved run identity. It is returned by
 	// Identity on the live socket, so a reconnect never adopts a replacement
 	// process just because a recorded PID or directory still exists.
@@ -144,6 +147,7 @@ func Start(c Command, stateDir string, spec Spec) (int, error) {
 	if err := os.MkdirAll(stateDir, 0o700); err != nil {
 		return 0, fmt.Errorf("host: %w", err)
 	}
+	spec.Process = ""
 	b, err := json.Marshal(spec)
 	if err != nil {
 		return 0, err
