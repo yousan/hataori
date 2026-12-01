@@ -22,6 +22,7 @@ import (
 
 	"github.com/yousan/hataori/internal/activity"
 	"github.com/yousan/hataori/internal/agent"
+	"github.com/yousan/hataori/internal/attachments"
 	"github.com/yousan/hataori/internal/chat"
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/core"
@@ -524,6 +525,46 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	if err := sv.Restore(ctx); err != nil {
 		return err
 	}
+	// Resolve recovered attachments only after every driver is initialized.
+	// The driver map is immutable before reconnect/recovery can read it.
+	// The login relay (section 4.7). It starts flows only once a client of
+	// the owner takes its updates: the chat front end sets Notify.
+	lr := &relay.Relay{Store: st, Adapters: adapters, People: cfg.People, Off: !cfg.LoginRelay, Log: lg, Guard: []string{exe, "login-guard"}}
+	var fronts []*chat.FrontEnd
+	if len(cfg.Drivers) > 0 {
+		confDir, err := in.Root.OpenRoot("config")
+		if err != nil {
+			return fmt.Errorf("config: %w", err)
+		}
+		defer confDir.Close()
+		if fronts, err = frontEnds(abs, confDir, cfg, st, c, lr, lg); err != nil {
+			return err
+		}
+		// The outbox runs message_sending through the plugins' dispatcher
+		// (#352), and writes post_sent when a plugin may read it.
+		postSent := slices.ContainsFunc(grants, func(g plugin.Grant) bool { return slices.Contains(g.Events, "post_sent") })
+		for _, fe := range fronts {
+			fe.CheckCall = func(scope, from string) error {
+				return c.CheckConversationCall(control.Caller{From: from, Scopes: []string{scope}, May: control.OpStart}, scope)
+			}
+			fe.Retry = func(ctx context.Context, scope string, id control.ThreadID, key, from string, in control.Input) error {
+				return c.RetryConversation(ctx, control.Caller{From: from, Scopes: []string{scope}, May: control.OpRead | control.OpStart}, id, key, in)
+			}
+			fe.Converse = func(ctx context.Context, scope, thread, key, from, text string) (control.ThreadID, error) {
+				return sv.Converse(ctx, supervisor.Call{Scope: scope, Thread: thread, Key: key, From: from, Text: text})
+			}
+			tells[fe.Name] = fe.Notice
+			if handles(grants, chat.PointMessageSending) {
+				fe.Outbox.Hooks = hooks
+			}
+			fe.Outbox.PostSent = postSent
+			for _, s := range cfg.Scopes {
+				if s.Client == fe.Name {
+					fe.Outbox.Scopes = append(fe.Outbox.Scopes, s.Key)
+				}
+			}
+		}
+	}
 	if err := r.Reconnect(ctx); err != nil {
 		return err
 	}
@@ -543,35 +584,6 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		}
 		c.RunPlacements(recoverCtx)
 	}()
-	// The login relay (section 4.7). It starts flows only once a client of
-	// the owner takes its updates: the chat front end sets Notify.
-	lr := &relay.Relay{Store: st, Adapters: adapters, People: cfg.People, Off: !cfg.LoginRelay, Log: lg, Guard: []string{exe, "login-guard"}}
-	var fronts []*chat.FrontEnd
-	if len(cfg.Drivers) > 0 {
-		confDir, err := in.Root.OpenRoot("config")
-		if err != nil {
-			return fmt.Errorf("config: %w", err)
-		}
-		defer confDir.Close()
-		if fronts, err = frontEnds(abs, confDir, cfg, st, c, lr, lg); err != nil {
-			return err
-		}
-		// The outbox runs message_sending through the plugins' dispatcher
-		// (#352), and writes post_sent when a plugin may read it.
-		postSent := slices.ContainsFunc(grants, func(g plugin.Grant) bool { return slices.Contains(g.Events, "post_sent") })
-		for _, fe := range fronts {
-			tells[fe.Name] = fe.Notice
-			if handles(grants, chat.PointMessageSending) {
-				fe.Outbox.Hooks = hooks
-			}
-			fe.Outbox.PostSent = postSent
-			for _, s := range cfg.Scopes {
-				if s.Client == fe.Name {
-					fe.Outbox.Scopes = append(fe.Outbox.Scopes, s.Key)
-				}
-			}
-		}
-	}
 	configureDashboardAccessNotices(c, fronts)
 	// The front ends end, and are waited for, before what they use is closed.
 	feCtx, feCancel := context.WithCancel(ctx)
@@ -1026,7 +1038,7 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 			if s.Client != name {
 				continue
 			}
-			scopes[s.Key] = chat.Scope{Enabled: s.Enabled}
+			scopes[s.Key] = chat.Scope{Enabled: s.Enabled, Conversations: s.Supervisor != nil && s.Supervisor.Conversations}
 		}
 		// What a supervisor's thread posts, for the scopes of every
 		// client, as archive below.
@@ -1095,6 +1107,7 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 			}
 		}
 	}
+	c.Attachments = &attachments.Manager{Root: root, Store: st, Driver: func(client string) surface.Driver { return drivers[client] }}
 	return fronts, nil
 }
 

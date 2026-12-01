@@ -663,7 +663,11 @@ type StartRequest struct {
 
 // Input is what a client gives an agent.
 type Input struct {
-	Text string `json:"text"`
+	// Attachments and Files are daemon-only input metadata. Durable first and
+	// pending inputs store them explicitly; neither is accepted on the socket.
+	Attachments []IncomingFile `json:"-"`
+	Files       []InputFile    `json:"-"`
+	Text        string         `json:"text"`
 	// Link is the conversation the input came through, a link of the
 	// thread; absent for input from outside chat. The core keeps it only
 	// when it is one of the thread's links, and the input event names it,
@@ -690,7 +694,7 @@ func (in Input) ForAgent() string {
 			parts = append(parts, p)
 		}
 	}
-	return strings.Join(parts, "\n")
+	return strings.Join(parts, "\n") + FileLines(in.Files)
 }
 
 // Busy says what Send does when a turn is running.
@@ -1050,6 +1054,14 @@ type Event struct {
 // link with the thread, in the same transaction.
 type ScopeOwner interface {
 	NewThread(ctx context.Context, scope, key, title string) (LinkRef, error)
+}
+
+// LinkChecker is a client's check before a confined thread is linked to an
+// existing chat thread. The core refuses when the client cannot check. A
+// conversation the client opens itself needs no check. This is in-process
+// only; it adds no operation to the control socket.
+type LinkChecker interface {
+	CheckLink(ctx context.Context, l LinkRef, kind ThreadKind) error
 }
 
 // Connection is implemented by a ScopeOwner that connects to a chat

@@ -2070,6 +2070,26 @@ to typed resident operations; opaque worker handles are never main paths.
 
 ### Control API
 
+Worker input attachments (#890) use daemon-only `control.Input.Attachments`
+(service-listed name and URL) and `control.Input.Files` (the resolved name and
+path or skipped reason). Neither is accepted over the control socket. Durable
+first inputs keep references until resolution; durable pending inputs and
+answers keep results until the adapter confirms delivery. The `input` and
+`answer` events add optional text field `files` in protocol 4.5; signed URLs
+and filesystem directories are never file metadata in event data. Public paths
+are generated copy names; the agent alone receives the full local path.
+A session changed during fetching refuses acceptance so
+its input can be retried against the new session. Confined attachments remain
+refused until #891. Remote workers receive named skips without a fetch until
+worker transfer is supported. Held input retains its private attachment metadata.
+
+```go
+// IncomingFile is supplied only by the daemon's chat front end.
+type IncomingFile struct { Name, URL string }
+// InputFile is an event result: Path or Reason is set, never a source URL.
+type InputFile struct { Name, Path, Reason string }
+```
+
 ```go
 // Package control: everything a client can ask of the core.
 
@@ -2856,6 +2876,13 @@ type ScopeOwner interface {
 	NewThread(ctx context.Context, scope, key, title string) (LinkRef, error)
 }
 
+// LinkChecker is a client's check before a confined thread is linked to an
+// existing chat thread. Unknown privacy is refused; a conversation opened
+// by the client is exempt. In-process only: no new socket request (#872).
+type LinkChecker interface {
+	CheckLink(ctx context.Context, l LinkRef, kind ThreadKind) error
+}
+
 // Connection is implemented by a ScopeOwner that connects to a chat
 // service. A chat front end is not connected from its start until its
 // driver says it is, while the driver reconnects by itself, and while it
@@ -3040,6 +3067,13 @@ type Driver interface {
 // finds it.
 type Factory func(config *os.Root, settings []byte) (Driver, error)
 
+// ThreadPrivacy asks the service whether an existing thread is private;
+// a missing implementation, an error or an unknown type counts as private
+// for a confined link (#872). The parent must match conv.Channel.
+type ThreadPrivacy interface {
+	PrivateThread(ctx context.Context, conv Conversation) (bool, error)
+}
+
 // Namer is implemented by a Driver that can tell the name the service shows
 // people for a conversation, such as "#general" for a Discord channel; ""
 // for none. The chat front end asks it for each scope's channel after each
@@ -3177,6 +3211,11 @@ type Inbound struct {
 	// conversation, one that forwards another and one that was edited are no
 	// call. A driver that cannot tell reports none.
 	Call bool
+	// RejectedCall says an automated author addressed this account with a
+	// mention or reply. It is evidence for a refusal log only, never input.
+	// Unlike Call, it may recognize the account's literal mention when the
+	// service omits webhook mention metadata. Quotes and code do not count.
+	RejectedCall bool
 	// OthersOnly says that the message mentions an account or replies to a
 	// post, and neither is the driver's own or may be: a mention of a group
 	// that may hold the account, such as a role or everyone, and a reply to a
@@ -3194,6 +3233,15 @@ type Inbound struct {
 
 // Span is the part of a text from byte Start to before byte End.
 type Span struct{ Start, End int }
+
+// AttachmentReader opens service-listed files on the service's own HTTPS
+// attachment hosts, without redirects. The daemon bounds bytes and time after
+// the core authorizes input; bots and webhooks never request their files.
+type AttachmentReader interface {
+ OpenAttachment(ctx context.Context, address string) (io.ReadCloser, error)
+}
+// File uses Path for outgoing local files, URL for incoming service files.
+type File struct { Name, Path, URL string }
 
 type Message struct {
 	Text    string

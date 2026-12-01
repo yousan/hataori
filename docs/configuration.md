@@ -767,6 +767,34 @@ Flags may come before or after `NUMBER`. Exit codes: 0 success, 1 error (for exa
 
 Three more commands are internal, run by hataori itself, and not for people: `hataori host <state-dir>` runs one agent session, `hataori hook [--wait] [--timeout DURATION]` is the command Claude Code's hooks call, and `hataori mcp --scope SCOPE --root DIR` is a supervisor's MCP server, which its agent starts with its token in `HATAORI_TOKEN`.
 
+## Conversations with the supervisor
+
+In an enabled, listed channel with a supervisor and `conversations` enabled,
+a person who may act can call the bot to start a conversation. A call in the
+channel opens a chat thread on that message; a call in an existing chat thread
+answers there. Each chat thread has its own conversation and session.
+
+A channel or an existing chat thread needs a call for each input. A chat thread
+hataori opened for a conversation needs none. A message addressed only to
+somebody else is left alone, except in the supervisor's own thread, which keeps
+its existing listening rule. An order in the same message takes precedence;
+a call in a worker's linked thread goes to that worker.
+
+Private chat threads do not accept conversations or links to confined threads.
+A caller allowed to act gets one explanation; other authors get no reply.
+A driver that cannot determine whether an existing thread is private is treated
+as private. Messages ignored because they have no required call are not saved,
+logged or passed to plugins. Calls currently carry only their own text, without
+files, earlier messages or the message replied to.
+
+A call after a conversation fails to start retries it under the same thread
+number. The new call becomes the replacement session's first input; a failed
+resume also keeps the earlier discussion. This works through secondary links
+and when the retry waits for a conversation slot. A plain message in a failed
+conversation gets the existing failure explanation only where hataori opened
+the chat thread. In an existing chat thread whose conversation is closed,
+only a call gets the closed-thread reply.
+
 ## Orders
 
 An order is a message in an enabled channel (not in a thread):
@@ -815,6 +843,44 @@ A thread can be shown in more than one chat conversation, on one chat service or
 - The channel must be the scope's own or listed in the scope's `show_in`. The person must be the owner or one of the scope's `people`, as for posting into the thread.
 - Attaching a thread where it is shown already changes nothing. A chat thread that shows one hataori thread is not linked to another.
 - A refused attach links nothing, opens nothing and writes one log line.
+
+### Files attached to worker input
+
+Ordinary worker threads receive files attached to input from people who may act.
+The daemon keeps the copies in `state/sessions/<id>/attachments/`, outside the
+checkout. Limits are 8 MB per file, 10 files and 20 MB per message, and 100 MB
+per session. PNG, JPEG, GIF, WebP, PDF and UTF-8 text are accepted by content;
+archives are not opened. Skipped files are named with a reason in the input.
+Only service attachment hosts are fetched, over HTTPS without redirects;
+message links, embeds and previews are never fetched. At the session limit,
+only unchanged copies already given to the agent may be removed.
+
+Copies are created under generated flat names with exclusive creation, never
+through links. The daemon records each copy's hash and filesystem identity;
+accepting or writing an input does not make its files eligible for pruning.
+Only the adapter's delivery confirmation does. Before pruning, an eligible
+entry is isolated and verified again. A copy changed or replaced meanwhile is
+preserved, with an exclusive link back when its original name is still free;
+uncertain entries remain in `state/sessions/<id>/.attachment-gc-<random>/`.
+These preserved directories are not revisited or counted toward the automatic
+100 MB attachment-copy limit. A person must inspect and remove them manually;
+the daemon never treats them as disposable merely because a retry succeeded.
+An already open descriptor can still write to a delivered copy after its final
+pruning check; unlinking its isolated name does not close that descriptor.
+Untracked or partially saved files are counted but never removed automatically.
+Recorded copies whose input never reached the agent, including a refused retry
+after session replacement, also remain unprunable and count toward the limit.
+They require manual inspection rather than guessing that delivery occurred.
+If enough space cannot be reclaimed safely, subsequent files are skipped and
+the input still reaches the agent with the reasons. There are no new config
+keys. A replacement session of the same thread may receive the existing copy;
+its delivery confirmation marks that original copy, without changing ownership.
+Public input/answer events carry only the generated copy name; the agent's input
+carries its full local path. Remote workers receive a named skip without a fetch:
+daemon-local copies are not worker transfers. Confined sessions, earlier messages
+and quoted-message files are left for #891.
+Attachment annotations are free text. Answer an exact-choice question separately
+from attached files so its choice label is not combined with those annotations.
 
 
 ## Worker resident configuration

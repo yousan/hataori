@@ -8,6 +8,7 @@ package surface
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"time"
 
@@ -83,6 +84,13 @@ type Driver interface {
 // nil, it costs the service nothing.
 type Identified interface {
 	CheckIdentity(ctx context.Context) error
+}
+
+// ThreadPrivacy is implemented by a Driver that can determine whether an
+// existing thread is private. An error means it cannot tell; a caller must
+// treat that as private. The parent channel must match conv.Channel.
+type ThreadPrivacy interface {
+	PrivateThread(ctx context.Context, conv Conversation) (bool, error)
 }
 
 // Namer is implemented by a Driver that can tell the name the service shows
@@ -271,6 +279,11 @@ type Inbound struct {
 	// conversation, one that forwards another and one that was edited are no
 	// call. A driver that cannot tell reports none.
 	Call bool
+	// RejectedCall says an automated author addressed this account with a
+	// mention or reply. It is evidence for a refusal log only, never input.
+	// Unlike Call, it may recognize the account's literal mention when the
+	// service omits webhook mention metadata. Quotes and code do not count.
+	RejectedCall bool
 	// OthersOnly says that the message mentions an account or replies to a
 	// post, and neither is the driver's own or may be: a mention of a group
 	// that may hold the account, such as a role or everyone, and a reply to a
@@ -330,10 +343,18 @@ type Message struct {
 	Quiet   bool        // no notification
 }
 
-// File is a file in a message, stored on local disk.
+// AttachmentReader is an optional driver capability. It opens only a service's
+// own HTTPS attachment address, sends credentials only where required by that
+// service, and never follows redirects. The caller bounds reads and time.
+type AttachmentReader interface {
+	OpenAttachment(context.Context, string) (io.ReadCloser, error)
+}
+
+// File is a local outgoing file or a service-listed incoming attachment.
 type File struct {
 	Name string // the name shown in chat
-	Path string // where the content is
+	Path string // outgoing content on disk
+	URL  string // incoming attachment address; never an embed or proxy address
 }
 
 // Choice is one option of a message.
