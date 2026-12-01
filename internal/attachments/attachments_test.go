@@ -303,3 +303,105 @@ func TestIncompleteUnrecordedCopyDoesNotLoseRecoveredPicture(t *testing.T) {
 		t.Fatal("uncertain file was changed")
 	}
 }
+
+func TestNonFileEntriesDoNotPreventLaterAttachments(t *testing.T) {
+	m, s := fixture(t)
+	s.files["text"] = []byte("hello")
+	r, err := m.directory(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if err := r.Mkdir("unpacked", 0700); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "person")
+	if err := os.WriteFile(outside, []byte("work"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Symlink(outside, "link"); err != nil {
+		t.Fatal(err)
+	}
+	out := resolve(t, m, "later", control.IncomingFile{Name: "x.txt", URL: "text"})
+	if len(out) != 1 || out[0].Path == "" || out[0].Reason != "" {
+		t.Fatalf("non-file entries prevented copy: %+v", out)
+	}
+	if n, err := used(r); err != nil || n != 5 {
+		t.Fatalf("regular copy accounting = %d, %v", n, err)
+	}
+	if b, err := os.ReadFile(outside); err != nil || string(b) != "work" {
+		t.Fatalf("followed or changed link target: %q, %v", b, err)
+	}
+}
+
+func TestPruneUnlinksOnlyIsolatedName(t *testing.T) {
+	m, s := fixture(t)
+	m.sessionLimit = 4
+	s.files["text"] = []byte("1234")
+	old := resolve(t, m, "old", control.IncomingFile{Name: "x", URL: "text"})
+	if err := m.Store.Update(context.Background(), func(tx *store.Tx) error {
+		return GivenTx(context.Background(), tx, 1, old)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	m.beforeRemove = func() {
+		// A person creates a new file at the old name after the final check.
+		// Pruning must unlink the isolated name, never this replacement.
+		if err := os.WriteFile(old[0].Path, []byte("work"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := resolve(t, m, "new", control.IncomingFile{Name: "x", URL: "text"})
+	if out[0].Path != "" || !strings.Contains(out[0].Reason, "session storage limit") {
+		t.Fatalf("replacement was not counted and preserved: %+v", out)
+	}
+	if b, err := os.ReadFile(old[0].Path); err != nil || string(b) != "work" {
+		t.Fatalf("pruning lost the replacement at the old name: %q, %v", b, err)
+	}
+}
+
+func TestReplacementReceiptIsBoundToOlderSessionOfSameThread(t *testing.T) {
+	m, s := fixture(t)
+	s.files["text"] = []byte("1234")
+	files := resolve(t, m, "old", control.IncomingFile{Name: "x", URL: "text"})
+	for _, q := range []string{
+		`INSERT INTO sessions(id,thread_id,agent,state,created_at,updated_at) VALUES(2,1,'fake','idle',0,0)`,
+		`INSERT INTO threads(id,scope,key,started_by,state,created_at,updated_at) VALUES(2,'s','other','owner','idle',0,0)`,
+		`INSERT INTO sessions(id,thread_id,agent,state,created_at,updated_at) VALUES(3,2,'fake','idle',0,0)`,
+	} {
+		if _, err := m.Store.DB.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	receipt := func(sid int64) int {
+		t.Helper()
+		if err := m.Store.Update(context.Background(), func(tx *store.Tx) error {
+			return GivenTx(context.Background(), tx, sid, files)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var given int
+		if err := m.Store.DB.QueryRow(`SELECT given FROM input_attachments WHERE session_id=1`).Scan(&given); err != nil {
+			t.Fatal(err)
+		}
+		return given
+	}
+	if receipt(3) != 0 || receipt(0) != 0 {
+		t.Fatal("another thread or missing session confirmed a copy")
+	}
+	if receipt(2) != 1 {
+		t.Fatal("replacement lost the inherited copy's delivery receipt")
+	}
+	if _, err := m.Store.DB.Exec(`UPDATE input_attachments SET given=0,session_id=2`); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Store.Update(context.Background(), func(tx *store.Tx) error {
+		return GivenTx(context.Background(), tx, 1, files)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var given int
+	if err := m.Store.DB.QueryRow(`SELECT given FROM input_attachments WHERE session_id=2`).Scan(&given); err != nil || given != 0 {
+		t.Fatalf("older session confirmed a newer copy: %d, %v", given, err)
+	}
+}

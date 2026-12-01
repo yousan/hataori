@@ -2,10 +2,14 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/yousan/hataori/internal/agent"
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/session"
 )
@@ -14,6 +18,114 @@ type fileResolver func(context.Context, int64, string, string, []control.Incomin
 
 func (f fileResolver) Resolve(ctx context.Context, sid int64, client, key string, files []control.IncomingFile) ([]control.InputFile, error) {
 	return f(ctx, sid, client, key, files)
+}
+
+func TestAttachmentEventsKeepPathsPrivate(t *testing.T) {
+	for _, answer := range []bool{false, true} {
+		t.Run(map[bool]string{false: "input", true: "answer"}[answer], func(t *testing.T) {
+			f := newFixture(t, fakeOwner{key: "t1"})
+			id, sid := f.running(t, "files")
+			path := filepath.Join(f.root, "state", "sessions", "1", "attachments", "generated-picture.png")
+			f.core.Attachments = fileResolver(func(context.Context, int64, string, string, []control.IncomingFile) ([]control.InputFile, error) {
+				return []control.InputFile{{Name: "picture.png", Path: path}}, nil
+			})
+			kind := "input"
+			if answer {
+				kind = "answer"
+				f.agentEvent(t, sid, 2, agent.Event{Kind: agent.Request, Request: &agent.RequestInfo{ID: "q", Text: "which picture?"}})
+			}
+			if err := f.owner.Send(context.Background(), id, "picture", control.Input{Text: "examine", Attachments: []control.IncomingFile{{Name: "picture.png", URL: "service-file"}}}, control.Deliver); err != nil {
+				t.Fatal(err)
+			}
+			var data string
+			if err := f.core.Store.DB.QueryRow(`SELECT data FROM events WHERE kind=? ORDER BY pos DESC LIMIT 1`, kind).Scan(&data); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(data, f.root) || !strings.Contains(data, `"path":"generated-picture.png"`) {
+				t.Fatalf("event lost name or exposed instance path: %s", data)
+			}
+			if err := f.core.Store.DB.QueryRow(`SELECT data FROM pending_inputs WHERE session_id=? ORDER BY id DESC LIMIT 1`, sid).Scan(&data); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(data, path) {
+				t.Fatalf("private delivery lost absolute path: %s", data)
+			}
+		})
+	}
+}
+
+func TestRemoteAttachmentsSkipBeforeFetchIncludingHeldRestart(t *testing.T) {
+	for _, held := range []bool{false, true} {
+		t.Run(map[bool]string{false: "ready", true: "held restart"}[held], func(t *testing.T) {
+			f, id, sid, _ := awayFixture(t)
+			ctx := context.Background()
+			f.core.Attachments = fileResolver(func(context.Context, int64, string, string, []control.IncomingFile) ([]control.InputFile, error) {
+				t.Fatal("remote attachment was fetched onto the daemon")
+				return nil, nil
+			})
+			if !held {
+				awayReady(t, f, sid)
+			}
+			if err := f.owner.Send(ctx, id, "picture", control.Input{Text: "examine", Attachments: []control.IncomingFile{{Name: "picture.png", URL: "service-file"}}}, control.Deliver); err != nil {
+				t.Fatal(err)
+			}
+			if held {
+				restartAwayCore(t, f)
+				awayReady(t, f, sid)
+				if err := f.core.DispatchHeld(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var data string
+			if err := f.core.Store.DB.QueryRow(`SELECT data FROM events WHERE kind='input' ORDER BY pos DESC LIMIT 1`).Scan(&data); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(data, "attachments for remote workers are not enabled") || !strings.Contains(data, "picture.png") || strings.Contains(data, `"path"`) || strings.Contains(data, "service-file") {
+				t.Fatalf("remote input lost safe skip metadata: %s", data)
+			}
+			if got := f.runner.Calls(); !strings.Contains(got, "attachments for remote workers are not enabled") {
+				t.Fatalf("remote agent was not told of skipped file: %s", got)
+			}
+		})
+	}
+}
+
+type attachmentRetryRunner struct {
+	Runner
+	launch Launch
+}
+
+func (r *attachmentRetryRunner) Start(_ context.Context, l Launch) error {
+	r.launch = l
+	return nil
+}
+
+func TestAttachmentTrustRetryKeepsLaunchMetadata(t *testing.T) {
+	f := newFixture(t, fakeOwner{key: "t1"})
+	id, sid := f.blocked(t, "t1", ".mcp.json")
+	var raw string
+	if err := f.core.Store.DB.QueryRow(`SELECT first_input FROM sessions WHERE id=?`, sid).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var first FirstInput
+	if err := json.Unmarshal([]byte(raw), &first); err != nil {
+		t.Fatal(err)
+	}
+	first.Attachments = []control.IncomingFile{{Name: "later.txt", URL: "service-file"}}
+	first.Files = []control.InputFile{{Name: "picture.png", Path: filepath.Join(f.root, "saved-picture")}}
+	b, _ := json.Marshal(first)
+	if _, err := f.core.Store.DB.Exec(`UPDATE sessions SET first_input=? WHERE id=?`, string(b), sid); err != nil {
+		t.Fatal(err)
+	}
+	r := &attachmentRetryRunner{Runner: f.runner}
+	f.core.Runner = r
+	owner := f.core.As(control.Caller{Principal: "owner", Scopes: []string{"s"}, May: all | control.OpTrust})
+	if err := owner.Trust(context.Background(), id, sid, []string{".mcp.json"}); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(r.launch.Input.Files, first.Files) || !reflect.DeepEqual(r.launch.Input.Attachments, first.Attachments) {
+		t.Fatalf("retry launch lost attachment metadata: %+v", r.launch.Input)
+	}
 }
 func TestAttachmentFetchCannotCrossSessionReplacement(t *testing.T) {
 	f := newFixture(t, fakeOwner{key: "t1"})

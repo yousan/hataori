@@ -1,0 +1,27 @@
+{
+  "appliedFiles": {
+    "internal/workspace/mirrorrefs_test.go": "e1979078276bc4df15070e42d69ca40805b7088858f3dc1c4af7600868f1012b",
+    "internal/workspace/refusal_observer_synthetic_test.go": "fed68af28641ccd599646d1900917e70d4f37981961c5a1522cf2b87b3f534d7",
+    "internal/workspace/refusal_observer_test.go": "d5dab709854f99909c4531f76a217450080ad8cd6a2535b990c3bf032ebbb360"
+  },
+  "files": {
+    "capture.py": {
+      "sha256": "40158819f73f18333d6d99c67895d2a21a7d5c4862367bec2c7aebe09b69850b",
+      "size": 2007
+    },
+    "observer1180.patch": {
+      "sha256": "999f644822c8a8300cea3829f8f03849a98070553fcafe555509a81be5333f63",
+      "size": 20134
+    },
+    "summary.py": {
+      "sha256": "20cb8bac59d344d0e510c4850fe7c5db365470fc496e836d34b5297f6264e805",
+      "size": 6171
+    }
+  },
+  "goPlatform": "linux/amd64",
+  "goVersion": "go1.27.4",
+  "observerManifestSHA256": "34be6ad7124fa4a81fcee203bd9e11cf07f02d93c1800a47beb7b18d668fb9fb",
+  "schema": 1,
+  "target": "8f014546d940bcd466162021c8fff614b4922523",
+  "tree": "93c3c21ee9aa9a2539360806ce8b8f3893676460"
+}

@@ -134,7 +134,8 @@ func newDriver(botID snowflake.ID, token, restURL, gatewayURL string, log *slog.
 	if log == nil {
 		log = slog.Default()
 	}
-	client, who := newClient(botID, token, rest.WithURL(restURL), rest.WithLogger(log))
+	client, who := newClient(botID, token, rest.WithURL(restURL), rest.WithLogger(libraryLog),
+		rest.WithRateLimiterConfigOpts(rest.WithRateLimiterLogger(libraryLog)))
 	return &Driver{
 		botID:      botID,
 		token:      token,
@@ -219,7 +220,7 @@ func (d *Driver) Run(ctx context.Context, sink surface.Sink) error {
 		gateway.WithCompression(gateway.CompressionNone),
 		gateway.WithEnableRawEvents(true),
 		gateway.WithAutoReconnect(false),
-		gateway.WithLogger(d.log),
+		gateway.WithLogger(libraryLog),
 		gateway.WithBrowser("hataori"),
 		gateway.WithDevice("hataori"),
 		gateway.WithCloseHandler(func(_ gateway.Gateway, err error, reconnect bool) {

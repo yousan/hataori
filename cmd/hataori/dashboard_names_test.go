@@ -213,8 +213,11 @@ func TestDashboardNamesAndWidths(t *testing.T) {
 
 	t.Run("text columns", func(t *testing.T) {
 		b.t = t
+		b.until("Overview navigation", `!!document.querySelector('[data-app-view=overview]')`)
+		b.click(`[data-app-view=overview]`)
+		b.click(`[data-overview-technical]`)
 		b.until("the full thread's row with every column", fmt.Sprintf(`(() => {
-			const tb = document.querySelector('.pane.active .all-threads');
+			const tb = document.querySelector('.dashboard-overview .all-threads');
 			return !!tb && tb.dataset.columns === 'state number title agent age context tokens branch changes unpushed last' &&
 				!!tb.querySelector('tr[data-thread="%d"] td[data-col=title]') && !!document.querySelector('.tree');
 		})()`, rig.full))
@@ -234,7 +237,7 @@ func TestDashboardNamesAndWidths(t *testing.T) {
 		measure := func() {
 			t.Helper()
 			b.eval(fmt.Sprintf(`(() => {
-				const p = document.querySelector('.pane.active');
+				const p = document.querySelector('.dashboard-overview');
 				const row = p.querySelector('.all-threads tr[data-thread="%d"]');
 				const cells = {};
 				for (const c of ['title', 'agent', 'branch', 'last']) {
@@ -265,7 +268,7 @@ func TestDashboardNamesAndWidths(t *testing.T) {
 					cells[c] = {text: td.textContent, fits, width: td.getBoundingClientRect().width};
 				}
 				const cols = [...row.children].map(c => c.dataset.col + ' ' + Math.round(c.getBoundingClientRect().width)).join(', ');
-				return {window: innerWidth, pane: p.clientWidth, scroll: p.scrollWidth, details: !!document.querySelector('.details'), cells, cols};
+				return {window: innerWidth, pane: p.clientWidth, scroll: p.scrollWidth, details: !!document.querySelector('.application-view[data-active=true] .details'), cells, cols};
 			})()`, rig.full), &w)
 			if w.Window != 1600 || w.Cells["title"].Text != namesShort {
 				t.Fatalf("the window is %v px and the title %q: the check would test another layout", w.Window, w.Cells["title"].Text)
@@ -324,14 +327,18 @@ func TestDashboardNamesAndWidths(t *testing.T) {
 		// front again takes it away, and Details stays on.
 		openThread(t, b, rig.full)
 		b.until("the panel beside the thread", detailsOn+fmt.Sprintf(` && !!document.querySelector('.details [data-details="%d"]')`, rig.full))
-		b.click(`.tabbar .tab[data-tab=all] .tab-main`)
-		b.until("no panel beside the All threads tab again", detailsOn+` && !!document.querySelector('.pane.active .all-threads') && !document.querySelector('.details')`)
+		b.click(`[data-app-view=overview]`)
+		b.until("no panel beside the All threads tab again", detailsOn+` && !!document.querySelector('.dashboard-overview .all-threads') && !document.querySelector('.application-view[data-active=true] .details')`)
 		fits("Details on, the All threads tab in front again")
 		// Details off: the same.
+		b.click(`[data-app-view=work]`)
 		b.click(`.tools [data-tool=details]`)
-		b.until("Details off", `document.querySelector('.tools [data-tool=details]')?.getAttribute('aria-pressed') === 'false' && !document.querySelector('.details')`)
+		b.click(`[data-app-view=overview]`)
+		b.until("Details off", `document.querySelector('.tools [data-tool=details]')?.getAttribute('aria-pressed') === 'false' && !document.querySelector('.application-view[data-active=true] .details')`)
 		fits("Details off")
+		b.click(`[data-app-view=work]`)
 		b.click(`.tools [data-tool=details]`)
+		b.click(`[data-app-view=overview]`)
 		b.until("Details on again", detailsOn)
 	})
 

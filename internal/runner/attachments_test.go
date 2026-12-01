@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -92,7 +93,17 @@ func TestAttachmentFirstInputSurvivesRecovery(t *testing.T) {
 			if len(input.Files) != 1 || input.Files[0].Path == "" {
 				t.Fatalf("no recovered picture: %s", data)
 			}
-			b, err := os.ReadFile(input.Files[0].Path)
+			if strings.Contains(data, f.root) || filepath.Base(input.Files[0].Path) != input.Files[0].Path {
+				t.Fatalf("public input exposes instance filesystem: %s", data)
+			}
+			var path string
+			if err := st.DB.QueryRow(`SELECT path FROM input_attachments WHERE session_id=1 AND ordinal=0`).Scan(&path); err != nil {
+				t.Fatal(err)
+			}
+			if filepath.Base(path) != input.Files[0].Path {
+				t.Fatal("public generated name differs from saved copy")
+			}
+			b, err := os.ReadFile(path)
 			if err != nil || !bytes.Equal(b, pic.Bytes()) {
 				t.Fatal("recovered file differs")
 			}
@@ -100,11 +111,11 @@ func TestAttachmentFirstInputSurvivesRecovery(t *testing.T) {
 				t.Fatalf("attachment fetched %d times", d.calls)
 			}
 			var given int
-			if err = st.DB.QueryRow(`SELECT given FROM input_attachments WHERE path=?`, input.Files[0].Path).Scan(&given); err != nil || given != 1 {
+			if err = st.DB.QueryRow(`SELECT given FROM input_attachments WHERE path=?`, path).Scan(&given); err != nil || given != 1 {
 				t.Fatalf("delivery receipt: %d %v", given, err)
 			}
 			// The codec gets the path, beyond its presence in the input event.
-			if got := rec.of(f.root, 1); len(got) != 1 || !strings.Contains(got[0], input.Files[0].Path) {
+			if got := rec.of(f.root, 1); len(got) != 1 || !strings.Contains(got[0], path) {
 				t.Fatalf("codec input lacks picture path: %q", got)
 			}
 
@@ -139,6 +150,23 @@ func TestAttachmentReceiptOnlyAfterConfirmedInputOrAnswer(t *testing.T) {
 	if receipt() != 0 {
 		t.Fatal("acceptance counted as delivery")
 	}
+	for _, retain := range []bool{true, false} {
+		if err := f.st.Update(ctx, func(tx *store.Tx) error {
+			return clearReported(ctx, tx, 1, []agent.Event{{Kind: agent.TurnEnded, Input: "42", Reason: agent.NotDelivered, RetainInput: retain}})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if receipt() != 0 {
+			t.Fatal("failed handoff counted as delivery")
+		}
+		var n int
+		if err := f.st.DB.QueryRow(`SELECT count(*) FROM pending_inputs WHERE id=42`).Scan(&n); err != nil || (n == 1) != retain {
+			t.Fatalf("retained failure lost its pending row: %d %v", n, err)
+		}
+	}
+	if _, err := f.st.DB.Exec(`INSERT INTO pending_inputs(id,session_id,data) VALUES(42,1,?)`, string(data)); err != nil {
+		t.Fatal(err)
+	}
 	if err := f.st.Update(ctx, func(tx *store.Tx) error {
 		return clearReported(ctx, tx, 1, []agent.Event{{Kind: agent.InputTaken, Input: "42"}})
 	}); err != nil {
@@ -157,5 +185,62 @@ func TestAttachmentReceiptOnlyAfterConfirmedInputOrAnswer(t *testing.T) {
 	}
 	if receipt() != 1 {
 		t.Fatal("successful answer lost its receipt")
+	}
+}
+
+func TestAttachmentReplacementKeepsCopyAndConfirmsOnlyDelivery(t *testing.T) {
+	f := newFixture(t, options{})
+	ctx := context.Background()
+	files := []control.InputFile{{Name: "x", Path: "original-copy"}}
+	first := firstInput{Principal: "owner", Key: "first", Text: "examine", Files: files, AcceptedOperation: control.OpSend}
+	b, _ := json.Marshal(first)
+	for _, q := range []string{
+		`INSERT INTO threads(id,scope,key,started_by,state,created_at,updated_at) VALUES(1,'s','k','owner','failed',0,0)`,
+		`INSERT INTO sessions(id,thread_id,agent,state,first_input,created_at,updated_at) VALUES(1,1,'fake','failed',?,0,0)`,
+		`INSERT INTO input_attachments(session_id,message,ordinal,name,path) VALUES(1,'one',0,'x','original-copy')`,
+	} {
+		var args []any
+		if strings.Contains(q, "VALUES(1,1,'fake'") {
+			args = []any{string(b)}
+		}
+		if _, err := f.st.DB.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var replacement int64
+	if err := f.st.Update(ctx, func(tx *store.Tx) error {
+		l, err := f.run.replaceTx(ctx, tx, &live{id: 1})
+		if err != nil {
+			return err
+		}
+		if l == nil || len(l.first.Files) != 1 || l.first.Files[0].Path != files[0].Path || l.first.AcceptedOperation != control.OpSend {
+			t.Fatalf("replacement lost copy or provenance: %+v", l)
+		}
+		replacement = l.l.Session
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// A real first handoff marks Sent before confirmation. Model that durable
+	// boundary without starting a process; delivery must remain unconfirmed.
+	first.Sent = true
+	b, _ = json.Marshal(first)
+	if _, err := f.st.DB.Exec(`UPDATE sessions SET state='running',first_input=? WHERE id=?`, string(b), replacement); err != nil {
+		t.Fatal(err)
+	}
+	var next *firstInput
+	for _, ev := range []agent.Event{
+		{Kind: agent.TurnEnded, Input: firstInputID, Reason: agent.NotDelivered, RetainInput: true},
+		{Kind: agent.InputTaken, Input: firstInputID},
+	} {
+		if err := f.st.Update(ctx, func(tx *store.Tx) error {
+			return f.run.firstInputStep(ctx, tx, &live{id: replacement}, batch{events: []agent.Event{ev}}, &next)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var given int
+		if err := f.st.DB.QueryRow(`SELECT given FROM input_attachments WHERE session_id=1`).Scan(&given); err != nil || (given == 1) != (ev.Kind == agent.InputTaken) {
+			t.Fatalf("replacement delivery receipt=%d after %v: %v", given, ev.Kind, err)
+		}
 	}
 }

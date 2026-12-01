@@ -2,8 +2,10 @@ package core
 
 import (
 	"context"
+
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/people"
+	"github.com/yousan/hataori/internal/store"
 )
 
 func (c *Core) resolveAttachments(ctx context.Context, sid int64, from, key string, in control.Input) (control.Input, error) {
@@ -11,12 +13,21 @@ func (c *Core) resolveAttachments(ctx context.Context, sid int64, from, key stri
 		return in, nil
 	}
 	var confined bool
-	if err := c.Store.DB.QueryRowContext(ctx, `SELECT t.confined FROM threads t JOIN sessions s ON s.thread_id=t.id WHERE s.id=?`, sid).Scan(&confined); err != nil {
+	var machine string
+	if err := c.Store.DB.QueryRowContext(ctx, `SELECT t.confined,coalesce(t.machine,'') FROM threads t JOIN sessions s ON s.thread_id=t.id WHERE s.id=?`, sid).Scan(&confined, &machine); err != nil {
 		return in, err
 	}
+	var reason string
 	if confined {
+		reason = "attachments for confined sessions are not enabled"
+	} else if machine != store.LocalMachine {
+		// The copy lives on the daemon's machine. Never give a remote agent
+		// that path without a separately verified worker transfer.
+		reason = "attachments for remote workers are not enabled"
+	}
+	if reason != "" {
 		for _, f := range in.Attachments {
-			in.Files = append(in.Files, control.InputFile{Name: f.Name, Reason: "attachments for confined sessions are not enabled"})
+			in.Files = append(in.Files, control.InputFile{Name: f.Name, Reason: reason})
 		}
 		in.Attachments = nil
 		return in, nil

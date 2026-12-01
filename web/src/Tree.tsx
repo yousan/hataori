@@ -7,10 +7,14 @@ import { age, contextUse, displayTitle, fullTitle, matches, scopeLabel, stateNam
 import type { Attention } from "./live";
 import { type OpenInChat, type Show, shows } from "./show";
 import { archivedNode, hostNode, scopeNode, useFolds } from "./folds";
+import { ChannelSelector } from "./ChannelSelector";
+import { channelTree } from "./channelFilter";
+import type { ChannelFilterControl } from "./useChannelFilter";
 
 export type Density = "dense" | "normal";
 
 interface Props {
+  channels?: ChannelFilterControl;
   threads: ThreadInfo[] | null;
   scopes: ScopeInfo[] | null; // the scopes the caller may see, with their names; null until read
   // layout is the chats' channels and open threads (#599): with one, the
@@ -369,6 +373,7 @@ export function Tree(props: Props) {
   const visible = all.filter((x) => shows(show, x, openInChat));
   const shown = visible.filter((x) => matches(x, filter));
   const waiting = shown.filter((x) => attention.has(x.id));
+  const channelShown = shown.filter((x) => !props.channels || props.channels.selected.has(`scope:${x.scope}`));
 
   // One node per scope the caller may see, also one with no thread; while
   // filtering, only those with a thread the filter finds.
@@ -380,12 +385,13 @@ export function Tree(props: Props) {
   // With the chats' layout, its groups, channels and threads first, in
   // the chat's order; the scopes whose channel it does not lay out after
   // them, as before.
-  const chat = chatTree(layout, all, (x) => shows(show, x, openInChat), filter, (x) => matches(x, filter));
+  const chat = channelTree(chatTree(layout, all, (x) => shows(show, x, openInChat), filter, (x) => matches(x, filter)), props.channels?.selected);
   // With the chat's layout, the tree shows its channels, threads or not:
   // the messages say only that the filter found nothing in it.
   const hasLayout = (layout ?? []).some((l) => l.groups.length > 0);
   const laidOut = (chat?.groups.length ?? 0) > 0;
   const nodes = [...lists]
+    .filter(([scope]) => !props.channels || props.channels.selected.has(`scope:${scope}`))
     .filter(([scope]) => !chat?.scopes.has(scope))
     .filter(([, list]) => !filtering || list.length > 0)
     .map(([scope, list]) => ({ scope, label: label(scope), list: [...list].sort(newestFirst) }))
@@ -492,6 +498,7 @@ export function Tree(props: Props) {
           ))}
         </div>
       )}
+      {props.channels && <ChannelSelector control={props.channels} />}
       <div className="tree-top">
         <input
           className="filter"
@@ -535,7 +542,7 @@ export function Tree(props: Props) {
           <div data-section="threads" role="none">
             {!hasLayout && all.length === 0 && threads !== null && <p className="none">{t("tree.none")}</p>}
             {!hasLayout && all.length > 0 && visible.length === 0 && <p className="none">{t("tree.noActive", { n: hidden })}</p>}
-            {(hasLayout ? filtering && !laidOut && shown.length === 0 : visible.length > 0 && shown.length === 0) && (
+            {(!props.channels || props.channels.selected.size > 0) && (hasLayout ? filtering && !laidOut && channelShown.length === 0 : visible.length > 0 && channelShown.length === 0) && (
               <p className="none">{hidden > 0 ? t("tree.noMatchHidden", { n: hidden }) : t("tree.noMatch")}</p>
             )}
             <ul role="none">

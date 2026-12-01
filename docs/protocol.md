@@ -19,10 +19,12 @@ Programs outside the daemon (the `hataori` command, a supervisor, a dashboard, p
 
 ## Versions
 
-The protocol version is `major.minor`, now **3.43**. Both hellos carry it.
+The protocol version is `major.minor`, now **4.5**. Both hellos carry it.
 
 - A client and a daemon whose **major** numbers differ refuse each other. The refusal names both versions, for example `protocol version mismatch: client speaks 2.0, daemon speaks 3.0`.
 - With the same major number and different minor numbers they work together.
+
+**A 3.x client and a 4.0 daemon.** 4.0 changes `Limits` from complete-report replacement to per-window merging. Omitted windows retain their value and age. `AgentLimits.at` is the oldest retained observation, and `every` is the shortest retained refresh interval. These meanings differ from 3.x, so the two refuse each other even though the JSON fields have the same shape. See `Limits`, `AgentLimits` and [the observation contract](design/limit-observations.md).
 
 **A 2.x client and a 3.0 daemon.** 3.0 names a thread by its number. Every operation that took a thread (`Thread`, `Send`, `Stop`, `Workspace`, `Terminal`, `AttachTerminal`, `CloseThread`, `RemoveThread`) takes the number as `id`, `Start` returns it, and every event carries it as `thread`, with the thread's `scope` beside it. The chat thread a thread is shown in is a link (`LinkRef`): `ThreadInfo` lists them in `links`, and `Filter.link` finds the thread linked to one conversation. `ThreadInfo.number` is gone, since `id` is the number; `login_restored` lists numbers in `threads`; `Start.thread` names the first link's conversation in the scope's own channel. The two refuse each other as below. Events written before 3.0 are read back with their thread's number and scope.
 
@@ -92,6 +94,7 @@ Events are stored, and a reader reads them from a position, possibly long after 
 | `forbidden` | error code | - | the caller may not make this call in this scope |
 | `disabled` | error code | - | the scope is not enabled, or it is no longer in the config: nothing starts in it, and its threads are only read, stopped, closed and removed |
 | `busy` | error code | - | a turn is running and the call said to refuse; for `OperateHost`, the pane is being operated already (since 3.11) |
+| `action_held` | error code | - | the named stop is held while its machine is unavailable; nothing has been stopped; since 3.47 |
 | `not_found` | error code | - | no such thread or request; also a thread, a request or a conversation's thread of a scope that is not the caller's, which is answered as one that does not exist, with the same message |
 | `closed` | error code | - | the thread is closed or removed: nothing was sent, and a message does not wake it; since 2.3 |
 | `removal_refused` | error code | - | the workspace may hold work that exists nowhere else, so it was not removed; the message says why; since 2.3 |
@@ -188,6 +191,7 @@ Since 3.34 a supervisor may ask for a thread that only reads, with `research`: t
 
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
+| `machine` | string | optional | exact configured machine key; ineligible selection refuses without fallback; since 3.46 |
 | `key` | string | required | makes the call safe to repeat |
 | `scope` | string | required | the scope; for chat, a channel |
 | `thread` | string | required | the conversation of the first link, in the scope's own channel, of the scope's owner; empty to let the scope's owner open one; since 3.0 it names a link, before it the thread's key |
@@ -202,7 +206,34 @@ Result: integer
 
 The new thread's number; since 3.0, before it a `{scope, key}` object.
 
+Since 3.46, a client naming `machine` checks protocol 3.46 before sending;
+an older daemon could otherwise ignore it. Automatic placement without room
+accepts one durable pending thread and its original link/input. Repeated keys
+return that thread; oldest accepted starts are reconsidered first. `Close`
+cancels an unplaced start without creating a workspace. Placement dispatch
+rechecks current scope, person and configuration. A chosen machine is fixed
+for wake, replacement, removal and reopen; no fallback relocates it. Supervisor
+proposals retain `machine` and recheck placement when approved.
+
+Since 3.47 worker availability overlays the underlying thread state. Any
+availability other than `ready` blocks placement and dispatch immediately.
+Transport failure records `away` after `machine_away_grace` (default 30 seconds),
+retaining the first failure time/reason; identity/version refusal is immediate.
+`checking` and `catching_up` also mean unavailable. A thread's `state` remains
+its last known underlying state; readers must display availability and
+`last_known_state`/`last_known_at`, never describe an away turn as running now.
+Retained output and original receipts/waiting hooks reconcile before readiness.
+Unknown inventory neither ends a turn nor releases its reservation.
+
 ### Operation `Send`
+
+Since 3.47, accepted worker input and request-specific answers wait durably
+while unavailable, once for their original key and in per-thread order. One
+`machine_action` pending notice is emitted per thread/absence. Current person,
+scope and configured authority are checked before dispatch. A queued answer
+names its original request and cannot answer a later question. Repeated held
+keys never become fresh input after recovery. Main start/delivery/idle/background
+and cleanup clocks exclude disconnection/catch-up; worker hook expiry continues.
 
 Gives input to a thread. A thread with an open question takes it as the answer; an asleep thread is woken with it. A closed or removed thread takes nothing and is not woken: `closed`, since 2.3.
 
@@ -236,6 +267,73 @@ Answers an open question, approval or proposal. An approval asked with `AskInter
 
 Result: none
 
+### Operation `DeferredSend`
+
+Since 3.48. An explicitly opted-in deferred management instruction, separate
+from `Send`. The caller's grants are daemon-bound; no request widens them.
+`queue` requires a stable `key`, `target` thread and `text`. Before any queue
+or proposal exists, the daemon requires a supported existing ordinary worker
+and a live capable owned pipe host. Remote, old or relay hosts, held/taken-in
+windows and undeclared adapters refuse with `not_supported`. Current support
+is Codex and the fake pipe fixture adapter; Claude Code is not declared.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `action` | string | required | `queue`, `find`, `inspect` or `cancel` |
+| `number` | integer | optional | receipt number for inspect/cancel |
+| `target` | integer | optional | existing ordinary thread for queue/find |
+| `key` | string | optional | stable retry key, at most 128 bytes, for queue/find |
+| `text` | string | optional | frozen instruction, at most 16 KiB, for queue/find |
+
+Result: `DeferredSend`
+
+A retry with the same issuer/key/target/text returns its existing receipt
+before the hourly send limit. Changed target/text is refused. `find` creates
+nothing and returns `absent` when missing. The daemon reserves one send budget
+at queue/proposal creation; later dispatch/approval is not another charge.
+Cancellation, refusal and failure do not refund it. The dispatcher makes no
+model call and does not depend on a supervisor wake or its daily token gate.
+Under `watch`, queue is forbidden; under `propose`, a human must approve the
+exact queue; under `act`, it queues directly. A later move to act does not
+approve a proposal. A move to propose requires human approval before handoff.
+
+Queueing is restricted to a live running/idle worker with an established
+conversation. The queue binds its session, conversation, workspace, scope,
+repository and machine. At an eligible idle boundary it uses the normal input
+acceptance, or resumes only the same sleeping conversation. It never answers
+a question, interrupts, creates a replacement worker or switches provider.
+Current sender/approver authority, repository and autonomy are rechecked, and
+an open or newly observed question (even if already resolved) invalidates it.
+One outstanding instruction per worker is supported; receipts are retained.
+
+`cancel` succeeds before the frozen host handoff; at/after `handoff` it returns
+the unchanged state and a too-late reason. After freezing, only the original
+run/key/bytes are reconciled, using the surviving receiver's bounded,
+non-evicting dedupe receipts. A missing original run, partial write or ambiguous
+failure cannot authorize a new run or blind raw retry. A receiver proving the
+key absent requires another current-authority/question check before its first
+attempt. Host write evidence is distinct from the adapter's exact input ACK.
+
+### Type `DeferredSend`
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `number` | integer | required | durable receipt number; zero for absent |
+| `state` | string | required | `absent`, `proposed`, `queued`, `accepted`, `handoff`, `delivered`, `cancelled`, `refused` or `failed` |
+| `target` | integer | required | original target thread; zero for absent |
+| `session` | integer | required | original target session; zero for absent |
+| `text` | string | optional | instruction; withheld without text permission |
+| `reason` | string | optional | refusal/failure/cancellation or too-late explanation |
+| `proposal` | integer | optional | human proposal number |
+| `created` | time | required | original acceptance time, zero for absent |
+| `updated` | time | required | latest durable transition time, zero for absent |
+
+Only `delivered` confirms the bound agent input acknowledgement. It does not
+prove obedience or task completion. `accepted` means normal input persistence;
+`handoff` means the frozen write may have begun. Terminal receipts and retry
+keys are retained for inspection. Only the original issuer (or the owner) may
+inspect/cancel; the caller still needs current scope/read access.
+
 ### Operation `AskInterrupt`
 
 Since 3.10. Asks a person in the scope to approve interrupting the running turn. The request is shown in the thread the daemon bound the caller to, the supervisor's own thread or a conversation of its. The caller must have been given asking: a supervisor's connection has it; the owner's connection without such a thread is `forbidden`. Nothing is interrupted until approval. Once approved, the daemon takes the reason as the target's input, as `Send` with busy 2 would, as the asker, only if the turn that ran when asked still runs. The interrupt names that turn, and the daemon checks it in the same step as the interrupt. So when the turn ends after the approval took the reason and before the interrupt, nothing is interrupted, the turn after it neither, and the outcome is `ended`; the reason, taken while the turn ran, reaches the agent as any message sent into a turn that ended first does. When an answer that approves fails after it took the reason (its interrupt failed, or recording the outcome did), the approval stays open; approved again, it is decided again: the reason is not taken or given again, the turn that ran when asked is interrupted only if it still runs, checked in the same step, and otherwise the outcome is `ended`. A repeated key returns the same request; an empty key makes no repeat check. An open request for the same running turn, asked in the same thread, is returned instead of a second one; one asked in another thread is that thread's. The caller's own approval thread cannot be the target (`forbidden`). A thread without a running turn is `refused`; send instead.
@@ -249,6 +347,14 @@ Since 3.10. Asks a person in the scope to approve interrupting the running turn.
 Result: string
 
 ### Operation `Stop`
+
+Since 3.47 a stop accepted while unavailable records its original session,
+host run and turn and returns error code `action_held`: the stop is pending,
+and has stopped nothing. A repeated stop for that principal/run/turn creates
+no second action. Catch-up refuses a stop whose original turn ended. Uncertain
+stop dispatch is reported and never blindly repeated. Close, reopen, removal
+and terminal attachment refuse while their owning machine is unchecked.
+
 
 Interrupts the thread's running turn. Nothing happens when no turn runs.
 
@@ -418,6 +524,127 @@ Since 3.2 the request may name the dashboard's listener the link is for: `local`
 
 Result: string
 
+### Operation `DashboardSetup`
+
+Owner-only local dashboard setup since 4.2 uses `OpSetup`. Chat, slash and the authenticated
+local CLI use this same operation and permission. Help returns instructions;
+plan records an inspectable loopback-only intent without changing settings.
+Apply requires its exact reference/version and the still-current owner. It
+saves a source-version-bound local setting in instance state, projected at the
+next daemon start; it never overwrites the source config file. Any source edit
+invalidates this setting. Existing ports and web/proxy/TLS settings are retained;
+a conflicting intent refuses. No listener or restart is started by a call.
+
+Status/resume without a reference returns this requester's latest intent.
+A reference binds instance, person and originating identity; it grants no
+permission. The authenticated local owner can resume a chat intent. Cancel
+requires the exact version and ends continuation, retaining settings already
+applied. Duplicate plan keys retain their first intent even if redelivered with
+edited arguments. Pending state stores no source config, credential, signed
+link or interaction token; clients must use a non-secret idempotency key.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `action` | string | required | owner: `help`, `plan`, `apply`, `status`, `resume`, `cancel`; member: `request`, `request-status`, `request-resume` since 4.3; owner decision: `request-review`, `approve`, `deny`, `revoke` since 4.4 |
+| `key` | string | optional | required for plan/request; bounded non-secret request key |
+| `reference` | string | optional | required for apply/cancel; optional for status/resume |
+| `version` | string | optional | exact intent version required for apply/cancel and owner approve/deny/revoke |
+| `listen` | string | optional | plan's loopback address; default existing local address or `127.0.0.1:7466` |
+| `scope` | string | optional | member's authorized scope; required for request; since 4.3 |
+| `route` | string | optional | member's local or web intent, default local; never a URL or permission; since 4.3 |
+
+Result: `DashboardSetupStatus`
+
+### Type `DashboardSetupStatus`
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `reference` | string | optional | durable non-bearer intent identifier |
+| `version` | string | optional | exact source/intent version |
+| `state` | string | required | `instructions_shown`, `requested`, `restart_required`, `ready`, `conflict` or `cancelled`; member: `pending`, `superseded`, `authorization_changed`, `not_recorded` since 4.3 |
+| `listen` | string | optional | selected loopback listen address |
+| `change` | boolean | required | plan adds the local listener setting |
+| `applied` | boolean | required | intent was explicitly applied, or matching config-file fallback is present |
+| `restart_required` | boolean | required | setting is present/applied but selected running listener is not verified |
+| `ready` | boolean | required | selected listener actually observed serving; configuration/approval alone is insufficient |
+| `message` | string | required | private instructions or remaining operator action |
+| `scope` | string | optional | this member's requested scope only; since 4.3 |
+| `route` | string | optional | this member's local/web intent; since 4.3 |
+| `notification` | string | optional | queued/deferred/delivered/delivery_unknown/retry_exhausted/queue_full/superseded; since 4.3 |
+| `notification_outcome` | string | optional | last sending/delivered/not_delivered/owner_unreachable/delivery_unknown result; never raw errors; since 4.3 |
+| `attempts` | integer | optional | durable attempted notice count; since 4.3 |
+| `retry_at` | integer | optional | earliest retry as Unix seconds; resume is explicit; since 4.3 |
+| `requester` | string | optional | this request's named person; since 4.4 |
+| `identity` | string | optional | this request's distinct surface identity; since 4.4 |
+| `grant` | `DashboardGrant` | optional | approved non-bearer descriptor; every use revalidates current authority; since 4.4 |
+| `granted` | boolean | optional | current explicit approval, separate from readiness; since 4.4 |
+
+This response never contains a URL. Chat resume rechecks authorization and the
+selected listener, then requests a personal short-lived single-use link through
+`SignInLink` and delivers it privately. A failed/busy/wrong listener yields no
+ready link. Local CLI users can inspect readiness and use `hataori signin`.
+
+Since 4.3, `request`, `request-status` and `request-resume` reuse this
+pending/status operation with a separate `OpDashboardRequest` class. They
+require a listed non-owner's distinct surface identity and current permission
+in the requested enabled scope on that client, including the bound caller's
+scope. They cannot set up a listener or grant sign-in: `change`, `applied`,
+`restart_required` remain false. Since 4.4 an explicitly approved member may
+report selected-listener readiness. Status sends nothing; request/resume
+can attempt an owner-private notice. Another identity cannot inspect a request
+by presenting its reference. Request keys retain their first intent; a new key
+with changed route or authorization creates a new version and supersedes the
+old one. Same-intent requests share the pending version. Notification never grants access or forwards an owner's sign-in link.
+
+Rate windows count attempts: one per distinct identity per ten minutes, one
+per owner per thirty seconds and twenty per owner/hour. At most three attempts
+per version are made, with at least five minutes times attempt count between
+retries. Known non-delivery can retry through authenticated resume. Ambiguous
+post/crash outcomes remain unconfirmed and are never automatically reposted.
+Capacity is eight active scopes per identity and 256 active requests per
+instance; overflow explicitly says not_recorded/queue_full and preserves
+existing intents. Pending records contain no source config, signed link,
+credential, interaction token or response handle.
+
+Since 4.4, `request-review`, `approve`, `deny` and `revoke` require the separate
+`OpDashboardDecision` class and the still-current owner. Decisions bind the exact
+instance/requester/identity/scope/route/version. Deny and revoke are terminal for
+that version; repeated exact decisions are idempotent. Approval adds no scope,
+identity link or owner operation. Listener configuration is separate from this
+scope's authorization fingerprint. Every use fails closed when the current
+scope, identity or owner is no longer authorized. Observed removal is committed
+as terminal revocation with a bounded write independent of read cancellation.
+If storage refuses that write, the running service quarantines the grant and
+retries before any reuse, including after configuration restoration. A failed
+write is not a confirmed durable revocation; only committed state survives
+restart.
+
+An approved requester resumes with their distinct identity. `SignInLink` checks
+the current grant and selected serving browser listener, and the exchange checks
+both again. Member sessions are signed in a separate format, scoped to that
+one grant and listener, and revalidated on every authenticated request and
+before each streamed event/chunk. They acquire no passkey proof, native, host,
+control, terminal input or owner decision authority. Expired/used links need a
+new explicit authenticated resume; cleanup retries never mint or resend.
+Owner chat/slash, authenticated local CLI and reachable browser settings invoke
+the same decision operation. The settings POST retains the existing Origin,
+Host and proxy checks and is refused on the native transport.
+
+### Type `DashboardGrant`
+
+Non-secret descriptor of one approved request; since 4.4. Possession grants
+no authority. Links map to it in server memory; sessions bind it with their signature.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `instance` | string | required | durable instance identifier |
+| `reference` | string | required | exact request identifier |
+| `version` | string | required | exact immutable request version |
+| `requester` | string | required | named non-owner |
+| `identity` | string | required | distinct surface identity |
+| `scope` | string | required | one approved existing scope |
+| `route` | string | required | selected local or web listener |
+
 ### Operation `Terminal`
 
 The terminal output of the thread's current session, then new output as the session writes it; since 1.9. It turns the connection into a stream, as `Events` does, and takes no input.
@@ -523,9 +750,28 @@ The result names the socket of the thread's session host. The terminal connects 
 
 Result: `Attachment`
 
+### Operation `AttachWorker`
+
+Since 3.44. Readies an owner terminal on a worker with the same scope, owner,
+state and wake checks as `AttachTerminal`. The existing operation refuses a
+worker thread before changing it; its `Attachment.socket` always remains a
+local Unix address. A client checks support for 3.44 before sending this new
+operation. It never falls back to local attachment or local execution.
+
+The owner opens an independent, binding-checked SSH connection to the resident.
+A main restart does not end that connection. A dropped attachment ends visibly;
+no raw key is stored or replayed. The descriptor is configuration and one owned
+run, not a credential or a worker-controlled socket pathname.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `id` | integer | required | the thread's number |
+
+Result: `WorkerAttachment`
+
 ### Operation `Limits`
 
-Since 1.13. The remaining usage of each agent, as its sessions last reported it: one entry per agent that has reported, by its registered name. An agent that has not, because nothing it gives says so, has no entry. A later report replaces an earlier one, whichever of the agent's sessions made it; it changes no thread and writes no event. The usage is the agent's account's, so it needs the `Threads` permission and no scope. It takes no arguments.
+Since 1.13. The remaining usage of each agent, as its sessions last reported it: one entry per agent that has reported, by its registered name. An agent that has not, because nothing it gives says so, has no entry. Since 4.0, windows merge independently across the agent's sessions within one daemon-bound machine/agent/configuration-directory key; omission, including an empty report, removes nothing. Later observation evidence wins within a reset period, including genuine decreases; a known later reset wins over an older period. Cached repetitions cannot renew another window's age. The returned local configuration-directory view is selected by latest report receipt, independently of the retained windows' age. It changes no thread and writes no event. See [the provenance and merge rules](design/limit-observations.md). The usage is the agent's account's, so it needs the `Threads` permission and no scope. It takes no arguments.
 
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
@@ -761,10 +1007,26 @@ One file the owner let through with `Trust`; since 3.28.
 | `by` | string | required | the person who trusted it |
 | `at` | time | required | when |
 
+### Type `MachineAvailability`
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `state` | string | required | machine availability; `ready`, or since 3.47 `checking`, `away`, `catching_up`; older daemons may report `unavailable` |
+| `at` | time | required | observation time; since 3.47 the first failure time while unavailable |
+| `reason` | string | optional | why unavailable |
+
+| `last_known_state` | string | optional | underlying session state while unavailable, never a claim it is currently running; since 3.47 |
+| `last_known_at` | time | optional | when that underlying state was observed; since 3.47 |
+
 ### Type `ThreadInfo`
 
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
+| `machine` | string | optional | the configured machine key, or absent for an older daemon; not an SSH address; since 3.44 |
+| `placement_pending` | boolean | optional | unplaced or waiting for admission on its fixed machine; since 3.46 |
+| `placement_reason` | string | optional | why placement waits; since 3.46 |
+| `availability` | `MachineAvailability` | optional | configured machine status: required `state`, `at` time, optional `reason`; no worker address or root; since 3.46 |
+| `io_paused` | string | optional | why retained output cannot currently be read or rebuilt; offsets and resulting events do not advance; since 3.44 |
 | `id` | integer | required | the thread's number, unique in the instance; since 3.0, before it a `{scope, key}` object beside `number` |
 | `scope` | string | required | the scope it belongs to; since 3.0 |
 | `links` | [`ThreadLink`] | required | where it is shown, the first link first; empty for a thread from before 3.0 whose scope is no longer in the config; since 3.0 |
@@ -793,6 +1055,11 @@ The fields of `ThreadInfo`, and:
 
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
+| `placement_pending` | boolean | optional | as in ThreadInfo; since 3.46 |
+| `placement_reason` | string | optional | as in ThreadInfo; since 3.46 |
+| `availability` | `MachineAvailability` | optional | as in ThreadInfo; since 3.46 |
+| `machine` | string | optional | the configured machine key, or absent for an older daemon; not an SSH address; since 3.44 |
+| `io_paused` | string | optional | why retained output cannot currently be read or rebuilt; offsets and resulting events do not advance; since 3.44 |
 | `id` | integer | required | as in `ThreadInfo` |
 | `scope` | string | required | as in `ThreadInfo` |
 | `links` | [`ThreadLink`] | required | as in `ThreadInfo` |
@@ -929,6 +1196,21 @@ Since 2.1. The result of `AttachTerminal`.
 | `number` | integer | required | the thread's number |
 | `socket` | string | required | the path of the Unix socket of the thread's session host; not text |
 
+### Type `WorkerAttachment`
+
+Since 3.44. Owner-only result of `AttachWorker`; all identities are read from
+the main's configured binding and durable target records.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `number` | integer | required | the thread's number |
+| `destination` | string | required | the operator-configured SSH alias |
+| `root` | string | required | the configured worker root, never a path to open on main |
+| `main` | string | required | the registered main installation |
+| `installation` | string | required | the pinned worker installation |
+| `thread` | integer | required | the target's thread |
+| `session` | string | required | the target's opaque session identity |
+| `run` | string | required | the target's host run |
 ### Type `TerminalChunk`
 
 Since 1.9.
@@ -1037,14 +1319,14 @@ Since 3.16. One hook point of a plugin's grant.
 
 ### Type `AgentLimits`
 
-Since 1.13. A report older than `every` seconds is not current: a reader shows it with its time, since the agent's sessions would have reported again by then if one ran.
+Since 1.13. Since 4.0, this is a merged set of observations, not one complete report. A set older than `every` seconds is not current: a reader shows it with its time. Its conservative age must not make any retained window appear fresh.
 
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
 | `agent` | string | required | the agent's registered name |
-| `at` | time | required | when the report was made |
-| `every` | integer | required | seconds: how often the agent's sessions report while one runs |
-| `windows` | [`LimitWindow`] | required | as the agent reports them, in its order; may be empty |
+| `at` | time | required | oldest retained window observation; latest accepted report receipt time when no window has ever been observed; since 4.0 |
+| `every` | integer | required | seconds: shortest retained expected refresh interval; latest accepted report interval for a never-populated set; since 4.0 |
+| `windows` | [`LimitWindow`] | required | retained observations in first-observed name order, new names appended; omission does not delete; may be empty; since 4.0 |
 
 ### Type `ClientState`
 
@@ -1339,6 +1621,48 @@ One entry of the event log. `hataori events` prints each event as this object, o
 
 The `data` of each event kind. Integers are the instance's own numbers for threads, sessions, turns and login outages.
 
+### Event `machine_availability`
+
+Since 3.47. A scoped observation of a configured machine, emitted on its
+thread's existing event stream. Required: `machine` string, `state` string,
+`since` integer (first failure Unix milliseconds, zero after recovery), and
+`reason` string. This is availability, not a session state transition.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `machine` | string | required | configured machine key |
+| `state` | string | required | observed availability state |
+| `since` | integer | required | first failure Unix milliseconds, zero after recovery |
+| `reason` | string | required | availability reason |
+
+### Event `machine_action`
+
+Since 3.47. Required fields: `action` string (`held`, `send`, `answer`, `stop`
+or `pending input` / `initial input`), `state` string (`pending`, `dispatched`, `refused`), and
+`reason` string. A pending notice is emitted once per thread/absence. A refusal
+is visible and never means a queued action reached another run/turn/request.
+A dispatched input is accepted for the normal receipt-based delivery path; it
+does not claim arbitrary command exactly-once execution.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `action` | string | required | action being held, dispatched or refused |
+| `state` | string | required | pending, dispatched or refused |
+| `reason` | string | required | bounded explanation of the action's outcome |
+
+### Event `placement`
+
+Since 3.46, reports accepted automatic waiting, fixed-machine selection or
+cancellation. Required fields: `machine` (empty while unplaced/canceled),
+`pending` (boolean), `reason` (empty after selection). It belongs to the thread
+and follows its existing scope and conversation filters.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `machine` | string | required | chosen key, empty while unplaced or canceled |
+| `pending` | boolean | required | whether placement is waiting |
+| `reason` | string | required | waiting/cancellation reason, empty after selection |
+
 ### Event `thread_created`
 
 | Field | Type | Presence | Meaning |
@@ -1390,7 +1714,8 @@ Exactly one per turn.
 | `principal` | string | optional | as in `turn_started` |
 | `from` | string | optional | as in `turn_started`; since 1.6 |
 | `outcome` | string | required | `completion`, `blocked` (on a question) or `failure` |
-| `reason` | string | optional | for a failure: `limit`, `login`, `api_error`, `crashed`, `interrupted`, `not delivered`, `the window took no input`, ... |
+| `reason` | string | optional | for a failure: `limit`, `login`, `api_error`, `crashed`, `interrupted`, `not delivered`, `the window took no input`, ...; since 3.45, `unavailable` means the provider rejected access, distinct from quota exhaustion or an expired login |
+| `detail` | string | optional | the agent's explanation of a failed turn, when supplied; text, omitted for a reader that may not read it; since 3.45 |
 | `background` | integer | required | background tasks still running; a reader that wants "really finished" waits for 0. After a failure it is the last count the agent gave, with the starts and ends learned since, an estimate until a turn completes |
 | `subagents` | array | optional | the ids of the subagents among the `background` tasks, as in their `subagent_started`; absent for none, or when the agent does not tell. A reader that follows the subagents takes an open one that is not named here as ended with the turn, except where `outcome` is `blocked`: that end says nothing of them; since 3.37 |
 
@@ -1446,7 +1771,7 @@ Since 3.35. The chat service, or its driver, refused a row of the chat front end
 | `after` | string | optional | the same, after it; since 3.18 |
 | `via` | string | optional | the way of the daemon's own it came through when it came through no link: `dashboard` for input given in the dashboard; `terminal` for the prompt of a turn typed at the agent's terminal, when the agent reports it, written right after that turn's `turn_started` with the owner as `principal` and no `from` or `link` (since 3.24); `proposal` for the supervisor's input that a person approved as its proposal, with the supervisor as `principal` and `from` (since 3.26); absent for input through a link, from the control socket and from the supervisor's own sends; since 3.23 |
 
-| `files` | array | optional | attachment results, in service order: each has `name` and either `path` (the saved copy) or `reason` (skipped); no source URL; text, omitted for a reader without text access; since 3.43 |
+| `files` | array | optional | attachment results, in service order: each has `name` and either `path` (only the generated copy name, no filesystem directory) or `reason` (skipped); no source URL; text, omitted for a reader without text access; since 4.5 |
 
 ### Event `input_failed`
 
@@ -1463,6 +1788,18 @@ Since 3.42. An accepted input did not reach the agent. It ends no running turn: 
 | `from` | string | optional | the caller's source, as in `input` |
 | `link` | object | optional | the link it came through, as in `input` |
 | `via` | string | optional | the way it came through, as in `input` |
+
+### Event `input_waiting`
+
+Since 3.43. A terminal handoff has waited longer than the input timeout.
+The input remains pending and its turn stays open. The adapter reports this
+once per waiting input, rather than once per retry. No input text is included.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `session` | integer | required | the session |
+| `input` | string | required | the input's id within the session |
+| `reason` | string | required | why it waits, for a person |
 
 ### Event `input_waits`
 
@@ -1486,7 +1823,7 @@ Since 3.39. Input of a conversation with the supervisor waits for others (`Send`
 | `request` | string | optional | the request it answers, as in `request`; since 3.9 |
 | `via` | string | optional | as in `input`; since 3.23 |
 
-| `files` | array | optional | attachment results, in service order: each has `name` and either `path` (the saved copy) or `reason` (skipped); no source URL; text, omitted for a reader without text access; since 3.43 |
+| `files` | array | optional | attachment results, in service order: each has `name` and either `path` (only the generated copy name, no filesystem directory) or `reason` (skipped); no source URL; text, omitted for a reader without text access; since 4.5 |
 
 ### Event `stop`
 
@@ -1515,6 +1852,7 @@ Since 3.23. A `Stop` interrupted the thread's running turn. It is written in the
 | `session` | integer | required | the session |
 | `id` | string | required | pairs it with its `tool_ended` |
 | `tool` | string | required | the tool's name |
+| `activity` | string | optional | bounded, scrubbed user-visible arguments/results selected by the adapter; text, omitted without text-read permission; since 4.1 |
 | `parent` | string | optional | the `id` of the subagent the tool runs in; absent for the agent's own tools; since 1.2 |
 
 ### Event `tool_ended`
@@ -1524,6 +1862,9 @@ Since 3.23. A `Stop` interrupted the thread's running turn. It is written in the
 | `session` | integer | required | the session |
 | `id` | string | required | as in `tool_started` |
 | `tool` | string | required | the tool's name |
+| `activity` | string | optional | bounded, scrubbed user-visible arguments/results selected by the adapter; text, omitted without text-read permission; since 4.1 |
+
+Activity is at most 16 KiB per event, with an explicit truncation marker. It is not a raw provider message, terminal screen, transcript or hidden reasoning. Known authentication tools, cross-session content readers, credential/environment/private-transcript operations and sensitive named fields are suppressed; pattern redaction is best effort and cannot guarantee arbitrary tool output contains no sensitive content. Missing activity is compatible with older adapters/events. Both events retain their existing lifecycle and identifiers.
 
 ### Event `subagent_started`
 
@@ -1573,10 +1914,14 @@ The decision in the asker's thread, since 3.10.
 
 A supervisor's `Start` or `Send`, stored as a proposal in its own thread instead of being made, since 3.26.
 
+Optional `machine` retains an explicit start selection since 3.46.
+
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
+| `deferred` | integer | optional | deferred receipt number; since 3.48; approval queues rather than confirms delivery |
 | `request` | string | required | what `Answer` names |
 | `number` | integer | required | the proposal's number, as `proposed` gave it |
+| `machine` | string | optional | requested machine for a start; since 3.46 |
 | `action` | string | required | `send` or `start` |
 | `target` | integer | optional | for `send`, the thread |
 | `question` | string | optional | for `send` to a thread waiting on a question, the request it answers, as in `request` |
@@ -1595,6 +1940,7 @@ A person's decision of a proposal, in the thread it was shown in, and what came 
 
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
+| `deferred` | integer | optional | deferred receipt number; since 3.48; approval queues rather than confirms delivery |
 | `request` | string | required | what `Answer` names |
 | `number` | integer | required | the proposal's number |
 | `action` | string | required | `send` or `start` |

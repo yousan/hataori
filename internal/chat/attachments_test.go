@@ -97,7 +97,14 @@ func TestAuthorizedWorkerAttachments(t *testing.T) {
 	if len(e.Files) != 1 || e.Files[0].Path == "" || strings.Contains(event, "cdn.example") {
 		t.Fatalf("event: %s", event)
 	}
-	b, err := os.ReadFile(e.Files[0].Path)
+	var path string
+	if err := f.core.Store.DB.QueryRow(`SELECT path FROM input_attachments WHERE session_id=? AND message='picture-only'`, sid).Scan(&path); err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Base(path) != e.Files[0].Path || strings.Contains(event, filepath.Dir(path)) {
+		t.Fatalf("public event exposes instance path or loses generated name: %s", event)
+	}
+	b, err := os.ReadFile(path)
 	if err != nil || !bytes.Equal(b, imageData.Bytes()) {
 		t.Fatal("picture not copied")
 	}
@@ -122,5 +129,22 @@ func TestAuthorizedWorkerAttachments(t *testing.T) {
 	}
 	if d.calls != n {
 		t.Fatal("confined attachment fetched")
+	}
+}
+
+func TestUnlinkedThreadWorkerOrderKeepsAttachments(t *testing.T) {
+	f := conversationsFront(t)
+	d := &attachmentDriver{Driver: f.driver, data: []byte("worker input")}
+	f.fe.Driver = d
+	f.core.Attachments = &attachments.Manager{Root: t.TempDir(), Store: f.core.Store, Driver: func(string) surface.Driver { return d }}
+	conv := surface.Conversation{Channel: channel, Thread: "existing"}
+	in := callMessage(conv, "order-with-file", fake.Person(owner), "!go repo:https://example.com/r.git examine")
+	in.Files = []surface.File{{Name: "input.txt", URL: "https://cdn.example.invalid/input"}}
+	if err := f.fe.handle(in); err != nil {
+		t.Fatal(err)
+	}
+	got := f.runner.all()
+	if len(got) != 1 || got[0].Confined || len(got[0].Input.Files) != 1 || got[0].Input.Files[0].Path == "" || d.calls != 1 {
+		t.Fatalf("worker order lost its files: %+v; fetches=%d", got, d.calls)
 	}
 }

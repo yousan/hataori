@@ -42,6 +42,7 @@ type Manager struct {
 	// sessionLimit is overridden only by storage-pruning tests.
 	sessionLimit int64
 	beforePrune  func() // tests: a file changes after the eligibility check
+	beforeRemove func() // tests: the original name is replaced after isolation
 }
 
 func (m *Manager) Resolve(ctx context.Context, sid int64, client, message string, files []control.IncomingFile) ([]control.InputFile, error) {
@@ -103,7 +104,10 @@ func (m *Manager) Resolve(ctx context.Context, sid int64, client, message string
 		if result.Reason == "" {
 			size = int64(len(data))
 			if err := m.makeRoom(ctx, root, sid, size); err != nil {
-				result.Reason = "session storage limit (100 MB), no safe copy to remove"
+				result.Reason = "attachment storage cannot be measured or prepared"
+				if errors.Is(err, errNoRoom) {
+					result.Reason = "session storage limit (100 MB), no safe copy to remove"
+				}
 			} else {
 				name := filename(message, i, f.Name)
 				// O_EXCL refuses symlinks, hard links and existing names alike.
@@ -316,8 +320,6 @@ func used(r *os.Root) (int64, error) {
 		}
 		if st.Mode().IsRegular() {
 			total += st.Size()
-		} else {
-			return 0, fmt.Errorf("unknown attachment storage entry")
 		}
 	}
 	return total, nil
@@ -379,15 +381,21 @@ func (m *Manager) makeRoom(ctx context.Context, r *os.Root, sid int64, size int6
 			return nil
 		}
 	}
-	return fmt.Errorf("no safe attachment copy to remove")
+	return errNoRoom
 }
+
+var errNoRoom = errors.New("no safe attachment copy to remove")
 
 // GivenTx records only files whose input the adapter confirmed as delivered.
 // Merely accepting an input, writing it, or failing delivery is not enough.
+// A replacement may confirm an inherited copy from an older session of its
+// own thread. Ownership and the original copy path stay with that session.
 func GivenTx(ctx context.Context, tx *store.Tx, sid int64, files []control.InputFile) error {
 	for _, f := range files {
 		if f.Path != "" {
-			if _, err := tx.ExecContext(ctx, `UPDATE input_attachments SET given=1 WHERE session_id=? AND path=?`, sid, f.Path); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE input_attachments SET given=1 WHERE path=? AND session_id IN (
+				SELECT source.id FROM sessions source JOIN sessions target ON source.thread_id=target.thread_id
+				WHERE target.id=? AND source.id<=target.id)`, f.Path, sid); err != nil {
 				return err
 			}
 		}
@@ -441,6 +449,9 @@ func (m *Manager) prune(ctx context.Context, r *os.Root, sid int64, name string)
 		// an open descriptor may still be writing the preserved file.
 		parent.Link(dir+"/"+name, "attachments/"+name)
 		return fmt.Errorf("changed attachment preserved in %s", dir)
+	}
+	if m.beforeRemove != nil {
+		m.beforeRemove()
 	}
 	if err = isolated.Remove(name); err != nil {
 		return err

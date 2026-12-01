@@ -180,13 +180,15 @@ func sameCommands(a, b []wireCommand) bool {
 // mu serializes the answers to it, so that two answers cannot both replace
 // the deferred response.
 type answer struct {
-	mu      sync.Mutex
-	app     snowflake.ID
-	token   string
-	private bool
-	at      time.Time
-	posted  map[string]*progress // by key
-	started bool                 // the deferred response has been replaced
+	mu       sync.Mutex
+	app      snowflake.ID
+	conv     surface.Conversation
+	token    string
+	private  bool
+	at       time.Time
+	posted   map[string]*progress // by key
+	started  bool                 // the deferred response has been replaced
+	finished bool                 // the response was dismissed; token is cleared
 }
 
 // progress is how far the answer posted with one key got, so that a retry
@@ -219,7 +221,7 @@ func (d *Driver) command(ctx context.Context, in wireInteraction, sink surface.S
 	cancel()
 	acked := err == nil
 	if !acked {
-		d.log.Warn("discord: a command was not acknowledged in time", "command", in.Data.Name, "err", err)
+		d.log.Warn("discord: a command was not acknowledged in time", "command", in.Data.Name, "err", interactionError("acknowledge a command", err))
 	}
 	u := in.user()
 	if u == nil {
@@ -242,7 +244,12 @@ func (d *Driver) command(ctx context.Context, in wireInteraction, sink surface.S
 		}
 		c.Args = append(c.Args, surface.Arg{Name: o.Name, Value: v})
 	}
-	if acked {
+	// A repeated dispatch must keep the original response's progress and
+	// lifetime, including when its second acknowledgement is refused.
+	d.mu.Lock()
+	previous := d.answers[in.ID] != nil
+	d.mu.Unlock()
+	if acked || previous {
 		app := in.ApplicationID
 		if app == 0 {
 			app = d.botID
@@ -254,7 +261,9 @@ func (d *Driver) command(ctx context.Context, in wireInteraction, sink surface.S
 				delete(d.answers, id)
 			}
 		}
-		d.answers[in.ID] = &answer{app: app, token: in.Token, private: private, at: now, posted: map[string]*progress{}}
+		if d.answers[in.ID] == nil && acked {
+			d.answers[in.ID] = &answer{app: app, conv: conv, token: in.Token, private: private, at: now, posted: map[string]*progress{}}
+		}
 		d.mu.Unlock()
 		c.Reply = &surface.MessageRef{Conv: conv, ID: commandReplyPrefix + in.ID.String()}
 	}
@@ -296,6 +305,9 @@ func (d *Driver) postAnswer(ctx context.Context, conv surface.Conversation, key 
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.finished {
+		return surface.MessageRef{}, refusal(answerOp, "the command response was dismissed")
+	}
 	p := &progress{}
 	if key != "" {
 		if a.posted[key] == nil {
@@ -339,7 +351,7 @@ func (d *Driver) postAnswer(ctx context.Context, conv surface.Conversation, key 
 			err = d.client.Do(rest.CreateFollowupMessage.Compile(nil, a.app, a.token), body, &out, rest.WithCtx(ctx))
 		}
 		if err != nil {
-			return p.first, wrap(answerOp, err)
+			return p.first, interactionError(answerOp, err)
 		}
 		a.started = true
 		if i == 0 {
