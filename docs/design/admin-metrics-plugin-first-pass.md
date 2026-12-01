@@ -35,34 +35,34 @@ The repeated two-card rows show layout capacity, not a metric count requirement.
 Bracketed text is design annotation, not proposed production copy.
 
 ```text
-+-----------------------------------------------------------------------+
++------------------------------------------------------------------------+
 | < Back to previous view                 Resource trends                |
-| Preliminary design: generic placeholders only                         |
-|                                                                       |
+| Preliminary design: generic placeholders only                          |
+|                                                                        |
 | [Room for time-range control: choices and defaults undecided]          |
 | [Room for explanatory context: content depends on later evidence]      |
-|                                                                       |
+|                                                                        |
 | Sessions [provisional subject area]                                    |
-| +--------------------------------+ +--------------------------------+ |
-| | Generic trend placeholder      | | Generic trend placeholder      | |
-| | [empty chart frame]            | | [empty chart frame]            | |
-| | [explanation space]  [Expand]  | | [explanation space]  [Expand]  | |
-| +--------------------------------+ +--------------------------------+ |
-|                                                                       |
+| +--------------------------------+ +--------------------------------+  |
+| | Generic trend placeholder      | | Generic trend placeholder      |  |
+| | [empty chart frame]            | | [empty chart frame]            |  |
+| | [explanation space]  [Expand]  | | [explanation space]  [Expand]  |  |
+| +--------------------------------+ +--------------------------------+  |
+|                                                                        |
 | Quota / token usage [provisional subject area]                         |
-| +--------------------------------+ +--------------------------------+ |
-| | Generic trend placeholder      | | Generic trend placeholder      | |
-| | [empty chart frame]            | | [empty chart frame]            | |
-| | [explanation space]  [Expand]  | | [explanation space]  [Expand]  | |
-| +--------------------------------+ +--------------------------------+ |
-|                                                                       |
+| +--------------------------------+ +--------------------------------+  |
+| | Generic trend placeholder      | | Generic trend placeholder      |  |
+| | [empty chart frame]            | | [empty chart frame]            |  |
+| | [explanation space]  [Expand]  | | [explanation space]  [Expand]  |  |
+| +--------------------------------+ +--------------------------------+  |
+|                                                                        |
 | Host CPU / memory [provisional subject area]                           |
-| +--------------------------------+ +--------------------------------+ |
-| | Generic trend placeholder      | | Generic trend placeholder      | |
-| | [empty chart frame]            | | [empty chart frame]            | |
-| | [explanation space]  [Expand]  | | [explanation space]  [Expand]  | |
-| +--------------------------------+ +--------------------------------+ |
-+-----------------------------------------------------------------------+
+| +--------------------------------+ +--------------------------------+  |
+| | Generic trend placeholder      | | Generic trend placeholder      |  |
+| | [empty chart frame]            | | [empty chart frame]            |  |
+| | [explanation space]  [Expand]  | | [explanation space]  [Expand]  |  |
+| +--------------------------------+ +--------------------------------+  |
++------------------------------------------------------------------------+
 ```
 
 Use a compact heading and one shared control area above the groups. Keep group
@@ -78,25 +78,26 @@ units, time ticks, legend entries, headline value or comparison badge. Which of
 those elements is meaningful is a question for the inventory and revised design.
 
 Expansion replaces the grid inside the plugin view with one wider card and a
-**Back to trends** control. It is not a link to a session, account, host terminal
+**Back to trends** control, moving focus to the expanded view's heading.
+It is not a link to a session, account, host terminal
 or management action. Returning restores the grid's scroll position and focus
 to the originating Expand control. Expansion does not imply a more detailed
 data source or additional permission.
 
 ```text
-+-----------------------------------------------------------------------+
-| < Back to trends                     Generic trend placeholder        |
++------------------------------------------------------------------------+
+| < Back to trends                     Generic trend placeholder         |
 | [Time-range-control space, consistent with the grid if supported]      |
-|                                                                       |
-| +-------------------------------------------------------------------+ |
-| |                                                                   | |
-| |                 Empty expanded chart frame                        | |
-| |                 Generic placeholder only                          | |
-| |                                                                   | |
-| +-------------------------------------------------------------------+ |
+|                                                                        |
+| +-------------------------------------------------------------------+  |
+| |                                                                   |  |
+| |                 Empty expanded chart frame                        |  |
+| |                 Generic placeholder only                          |  |
+| |                                                                   |  |
+| +-------------------------------------------------------------------+  |
 | [Room for a readable equivalent of chart information]                  |
-| [Room for explanation / limitations established by later evidence]    |
-+-----------------------------------------------------------------------+
+| [Room for explanation / limitations established by later evidence]     |
++------------------------------------------------------------------------+
 ```
 
 The expansion is a reading interaction. This design includes no export,
@@ -114,8 +115,9 @@ sharing, configuration editor, permission editor or resource-management control.
 
 The neutral explanation is only a presentation slot. It does not assert that
 the plugin can detect a reason or disclose it. The first design's own visible
-state is always **Generic placeholder — inventory pending**, never "loading"
-or "live". A missing value must not be depicted as zero or healthy.
+state is always a generic placeholder with inventory pending, never "loading"
+or "live"; the wireframes' wording is illustrative. A missing value must not be
+depicted as zero or healthy.
 
 No refresh control, live badge, last-updated claim or retention-range preset is
 drawn. The later stages must establish any such behavior before it appears in
@@ -137,7 +139,7 @@ exists for that interval or that different charts can be compared.
 | | [empty chart frame]           | |
 | | [explanation]        [Expand] | |
 | +-------------------------------+ |
-| [Next generic card, then groups] |
+| [Next generic card, then groups]  |
 +-----------------------------------+
 ```
 
@@ -147,7 +149,8 @@ page scrolling. Long eventual labels must have room to wrap, including when
 localized. Avoid a fixed-height card that clips explanations or translated text.
 
 Use heading hierarchy and visible keyboard focus. Tab reaches explicit controls
-in reading order; Enter/Space activates Expand and Back. Do not require hover,
+in reading order; controls use their native keyboard activation behavior.
+Do not require hover,
 color recognition or pointer-only chart gestures to understand the view. Reserve
 room for a readable equivalent if real charts are later supported. Light and
 dark presentations should keep text and boundaries legible without assigning
@@ -189,4 +192,4 @@ own-only diff against current main, ordinary merge, green actual-merge-main
 checks and issue closure. Documentation exemptions in
 [the CI policy](ci-policy.md) do not count as executed runtime tests.
 The sequence tracker remains open and phase 2 waits; this assignment does not
-authorize deployment, release/tag or production/config access.
+authorize deployment, release/tag, production/config access or paid fallback.
