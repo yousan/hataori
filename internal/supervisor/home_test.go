@@ -245,15 +245,23 @@ func TestConversationReaderStopsAfterClosureAndRestartsOnReopen(t *testing.T) {
 	if err := Begin(ctx, c, "c1"); err != nil {
 		t.Fatal(err)
 	}
+	var marker uint64
+	if err := c.Store.Update(ctx, func(tx *store.Tx) error {
+		var err error
+		marker, err = tx.Append(ctx, control.Event{Thread: older, Kind: "state", Data: []byte(`{"session":0,"from":"creating","to":"idle","reason":"fixture"}`)})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	done := make(chan struct{})
 	go func() { w.Run(ctx); close(done) }()
 	// Wait for the live subscription to catch up before closing it.
 	for {
 		var n int
-		if err := c.Store.DB.QueryRow(`SELECT count(*) FROM supervisor_conversation_wakes WHERE thread=1`).Scan(&n); err != nil {
+		if err := c.Store.DB.QueryRow(`SELECT coalesce((SELECT pos FROM supervisor_conversation_wakes WHERE thread=1),0)`).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
-		if n == 1 {
+		if uint64(n) >= marker {
 			break
 		}
 		select {
@@ -266,7 +274,7 @@ func TestConversationReaderStopsAfterClosureAndRestartsOnReopen(t *testing.T) {
 		if _, err := tx.ExecContext(ctx, `UPDATE threads SET state='closed' WHERE id=1`); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO events(scope,thread,thread_id,time,kind,data) VALUES('c1','',1,0,'state','{"from":"idle","to":"closed","reason":"closed"}')`)
+		_, err := tx.Append(ctx, control.Event{Thread: older, Kind: "state", Data: []byte(`{"session":0,"from":"idle","to":"closed","reason":"closed"}`)})
 		return err
 	}); err != nil {
 		t.Fatal(err)
