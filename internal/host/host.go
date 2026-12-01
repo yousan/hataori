@@ -131,20 +131,6 @@ func Run(stateDir string) (err error) {
 	if err := json.Unmarshal(b, &h.spec); err != nil {
 		return fmt.Errorf("host: %s: %w", SpecFile, err)
 	}
-	// Record this process's kernel identity before its PID becomes visible.
-	// Neither wall-clock adjustments nor PID reuse can change that identity.
-	identity, _, err := processInfo(os.Getpid())
-	if err != nil {
-		hl.printf("process identity unavailable: %v", err)
-	}
-	h.spec.Process = identity
-	b, err = json.Marshal(h.spec)
-	if err != nil {
-		return err
-	}
-	if err := writeFile(filepath.Join(stateDir, SpecFile), string(b)); err != nil {
-		return err
-	}
 	if h.spec.LogLimit <= 0 {
 		h.spec.LogLimit = DefaultLogLimit
 	}

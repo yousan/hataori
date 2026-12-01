@@ -2,18 +2,21 @@ package host
 
 import (
 	"bytes"
-	"encoding/hex"
+	"context"
 	"errors"
+	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 )
 
 // ProcessEnded reports whether the recorded host process ended, including
-// an unreaped zombie or a reused PID. Unknown inspection is not proof of
-// an end. It takes no lock and sends no signal to the process.
+// an unreaped zombie or a PID now belonging to an unrelated process. Unknown
+// inspection retains possible liveness. It takes no lock and sends no signal.
 func ProcessEnded(dir string) bool {
 	b, err := os.ReadFile(filepath.Join(dir, HostPIDFile))
 	if err != nil {
@@ -23,69 +26,70 @@ func ProcessEnded(dir string) bool {
 	if err != nil || pid <= 1 {
 		return false
 	}
-	identity, ended, err := processInfo(pid)
-	if ended || errors.Is(err, syscall.ESRCH) {
+	if errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
 		return true
 	}
-	if err != nil {
+	// An accepting Unix socket may belong to a live host of this directory.
+	// Send no request. This also avoids spawning ps on ordinary live polls.
+	if c, err := net.DialTimeout("unix", SocketPath(dir), 100*time.Millisecond); err == nil {
+		c.Close()
 		return false
 	}
-	spec, _, err := ReadSpec(dir)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	b, err = exec.CommandContext(ctx, "ps", "-ww", "-p", strconv.Itoa(pid), "-o", "pid=", "-o", "stat=", "-o", "args=").Output()
 	if err != nil {
-		return false
+		return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
 	}
-	if spec.Process != "" {
-		return validProcessIdentity(spec.Process) && identity != "" && identity != spec.Process
-	}
-	// Legacy hosts recorded only their PID. Start always appends dir as
-	// the last argument. A different argv proves this is not that host;
-	// matching or unreadable argv is only possible liveness, not ownership.
-	args, err := processArgs(pid)
-	return err == nil && len(args) > 0 && args[len(args)-1] != "" && args[len(args)-1] != dir
+	return processEnded(b, pid, dir)
 }
 
-func validProcessIdentity(identity string) bool {
-	f := strings.Split(identity, ":")
-	if len(f) != 3 && len(f) != 4 || len(f[0]) != 36 {
+// processEnded reads one complete, headerless ps row. Start appends the
+// state directory as the host's final argument; a different command cannot
+// be that host. Matching arguments establish only possible liveness, never
+// ownership or permission to signal. No timestamp is an identity proof.
+func processEnded(b []byte, pid int, dir string) bool {
+	if !bytes.HasSuffix(b, []byte("\n")) {
 		return false
 	}
-	boot, err := hex.DecodeString(strings.ReplaceAll(f[0], "-", ""))
-	if err != nil || len(boot) != 16 {
+	line := strings.TrimSuffix(string(b), "\n")
+	if strings.ContainsAny(line, "\r\n") {
 		return false
 	}
-	pid, err := strconv.Atoi(f[1])
-	if err != nil || pid <= 1 {
-		return false
-	}
-	for _, value := range f[2:] {
-		if _, err := strconv.ParseUint(value, 10, 64); err != nil {
-			return false
-		}
-	}
-	return true
-}
-
-// processArgsLimit bounds kernel argv inspection. A read reaching the limit
-// is unknown: a prefix must never be mistaken for the complete arguments.
-const processArgsLimit = 2 << 20
-
-// splitArgs reads exactly argc NUL-terminated arguments, excluding any
-// environment following them. argc < 0 reads the complete Linux cmdline.
-func splitArgs(b []byte, argc int) ([]string, error) {
-	var args []string
-	for len(b) > 0 && argc != 0 {
-		i := bytes.IndexByte(b, 0)
+	field := func() string {
+		line = strings.TrimLeft(line, " \t")
+		i := strings.IndexAny(line, " \t")
 		if i < 0 {
-			return nil, errors.New("host: incomplete process arguments")
+			f := line
+			line = ""
+			return f
 		}
-		args = append(args, string(b[:i]))
-		b = b[i+1:]
-		if argc > 0 {
-			argc--
-		}
+		f := line[:i]
+		line = line[i:]
+		return f
 	}
-	if argc > 0 || len(args) == 0 {
-		return nil, errors.New("host: incomplete process arguments")
+	got, err := strconv.Atoi(field())
+	if err != nil || got != pid {
+		return false
 	}
-	return args, nil
+	stat := field()
+	if stat == "" || !strings.ContainsRune("RSDTtWZXIUE", rune(stat[0])) {
+		return false
+	}
+	if stat[0] == 'Z' || stat[0] == 'X' {
+		return true
+	}
+	args := strings.TrimLeft(line, " \t")
+	if args == "" {
+		return false
+	}
+	// ps may quote or escape unusual path bytes differently across OSes.
+	// Such a rendering cannot prove a mismatch. Normal absolute state paths
+	// contain only these bytes, and -ww disables display-width truncation.
+	if dir == "" || strings.IndexFunc(dir, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/._-", r))
+	}) >= 0 {
+		return false
+	}
+	return args != dir && !strings.HasSuffix(args, " "+dir)
 }
