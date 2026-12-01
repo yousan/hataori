@@ -154,7 +154,7 @@ func examples(t *testing.T) map[string]any {
 	}
 	results := map[string]any{
 		"DeferredSend": control.DeferredSend{Number: 9, State: "proposed", Target: exampleID, Session: 3, Text: "Run focused checks after the turn.", Reason: "awaiting a person", Proposal: 3, Created: exampleTime, Updated: exampleTime},
-		"Threads":      []control.ThreadInfo{exampleInfo, exampleConfined},
+		"Threads":      []control.ThreadInfo{exampleInfo, exampleConfined, {ID: 9, Kind: control.KindConversation, State: control.Waiting, Restricted: true, Links: []control.ThreadLink{}}},
 		"Thread": control.ThreadDetail{ThreadInfo: exampleInfo, Recent: "Reading the code.\n\nRunning the tests...",
 			Cancelled: []control.CancelledPost{{Time: exampleTime, Link: exampleLink, Event: 41, Part: 0, Plugin: "secret-scan",
 				Failed: true, Edit: true, Reason: "The post holds a secret."}},

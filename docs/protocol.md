@@ -1071,6 +1071,7 @@ The fields of `ThreadInfo`, and:
 
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
+| `restricted` | boolean | optional | inherited from ThreadInfo; since 5.0; callers with a restricted summary are refused detail reads, rather than given a restricted ThreadDetail |
 | `placement_pending` | boolean | optional | as in ThreadInfo; since 3.46 |
 | `placement_reason` | string | optional | as in ThreadInfo; since 3.46 |
 | `availability` | `MachineAvailability` | optional | as in ThreadInfo; since 3.46 |
