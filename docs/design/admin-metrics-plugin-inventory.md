@@ -201,8 +201,8 @@ evidence document. Resolving them is not authorized by phase 2.
 This child changes only this inventory. Acceptance requires independent Codex
 review, separate privacy/authority review, the governing Claude review for a
 Codex-authored plugin PR ([#338](https://github.com/yousan/hataori/issues/338),
-"How the work is organised"), applicable final-head checks, own-only diff against current main, ordinary
-merge, separate green actual-main checks under the docs-only policy and issue
+"How the work is organised"), applicable green final-head checks, own-only diff
+against current main, ordinary merge, separate green actual-main checks under the docs-only policy and issue
 closure. Skipped runtime checks are not executed runtime evidence.
 
 The same owning worker remains responsible for the #1204 sequence. Keep the tracker open and
