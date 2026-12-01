@@ -215,6 +215,17 @@ func (a *api) answerApproval(ctx context.Context, req control.RequestID, ans con
 	// to an answer given again, which can only look at the turn (#523).
 	ctx = context.WithoutCancel(ctx)
 	err = a.c.Store.Update(ctx, func(tx *store.Tx) error {
+		if !allow {
+			// A failed approval may already have accepted its reason. It
+			// remains available to recheck, but cannot be refused afterward.
+			var accepted bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM inbox WHERE key = ?)`, "send:"+scope+"\x00approval:"+string(req)).Scan(&accepted); err != nil {
+				return err
+			}
+			if accepted {
+				return fmt.Errorf("core: answer %q: its reason was already accepted; approve again to decide it: %w", req, ErrNotOpen)
+			}
+		}
 		res, err := tx.ExecContext(ctx, `UPDATE approvals SET state = ?, closed_at = ? WHERE handle = ? AND state = 'open'`, outcome, time.Now().UnixMilli(), req)
 		if err != nil {
 			return err
