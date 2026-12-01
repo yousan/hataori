@@ -28,7 +28,6 @@ func TestApprovalInputMigrationFreezesOnlyExistingMatchingReceipts(t *testing.T)
 		 ('no-receipt',1,'interrupt',2,20,30,'urgent','urgent','sv','supervisor:s','open',1),
 		 ('closed',1,'interrupt',2,20,30,'urgent','urgent','sv','supervisor:s','refused',1)`,
 		`INSERT INTO inbox(key,data,accepted_at) VALUES
-		 ('send:s'||char(0)||'approval:accepted','{"thread":2,"session":20,"text":"supervisor\nurgent"}',1),
 		 ('send:s'||char(0)||'approval:other-target','{"thread":3,"session":20,"text":"unrelated"}',1),
 		 ('send:s'||char(0)||'approval:other-session','{"thread":2,"session":21,"text":"unrelated"}',1),
 		 ('send:s'||char(0)||'approval:closed','{"thread":2,"session":20,"text":"urgent"}',1)`,
@@ -37,6 +36,16 @@ func TestApprovalInputMigrationFreezesOnlyExistingMatchingReceipts(t *testing.T)
 		if _, err := st.DB.Exec(q); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := st.Update(ctx, func(tx *Tx) error {
+		_, err := tx.Accept(ctx, "send:s\x00approval:accepted", []byte(`{"thread":2,"session":20,"text":"supervisor\nurgent"}`))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var storage string
+	if err := st.DB.QueryRow(`SELECT typeof(data) FROM inbox WHERE key = ?`, "send:s\x00approval:accepted").Scan(&storage); err != nil || storage != "blob" {
+		t.Fatalf("legacy acceptance storage: %q, %v", storage, err)
 	}
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
