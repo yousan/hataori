@@ -19,7 +19,7 @@ import (
 func TestNewReadsOverHTTP1TLS(t *testing.T) {
 	fixtures := newFake(t)
 	negotiated := make(chan string, 32)
-	offered := make(chan []string, 2)
+	offered := make(chan []string, 32)
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		negotiated <- r.TLS.NegotiatedProtocol
 		if r.Method != http.MethodGet || r.Host != "api.github.com" || r.Header.Get("Authorization") != "Bearer letters_123" {
@@ -93,7 +93,11 @@ func TestNewReadsOverHTTP1TLS(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := f.(*client)
-	configure(c.guard.inner.(*http.Transport))
+	transport := c.guard.inner.(*http.Transport)
+	if transport.TLSClientConfig.InsecureSkipVerify {
+		t.Fatal("factory disabled TLS certificate verification")
+	}
+	configure(transport)
 	pull, err := c.Pull(context.Background(), forge.Repo{Owner: "cli", Name: "cli"}, 14910)
 	var protos []string
 	select {
@@ -106,6 +110,12 @@ func TestNewReadsOverHTTP1TLS(t *testing.T) {
 	}
 	if !slices.Equal(protos, []string{"http/1.1"}) {
 		t.Fatalf("offered ALPN %v, want only http/1.1", protos)
+	}
+	close(offered)
+	for protos := range offered {
+		if !slices.Equal(protos, []string{"http/1.1"}) {
+			t.Errorf("offered ALPN %v, want only http/1.1", protos)
+		}
 	}
 	if pull.Number != 14910 || pull.Title != "chore: regenerate triage workflows with gh-aw v1.0.1" || len(pull.Reviews.Items) != 3 || len(pull.Checks.Items.Items) != 10 {
 		t.Fatalf("unexpected captured pull data: %+v", pull)
