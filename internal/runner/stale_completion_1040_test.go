@@ -225,6 +225,67 @@ func TestTurnAttribution1040QuestionContinuation(t *testing.T) {
 	}
 }
 
+func TestTurnAttribution1040LegacyQuestionContinuation(t *testing.T) {
+	for _, mode := range []string{"answer", "event-only-answer", "interrupt"} {
+		t.Run(mode, func(t *testing.T) {
+			x := newAttribution1040(t)
+			x.hooks1040("question/hooks/01-SessionStart.json", "question/hooks/02-UserPromptSubmit.json", "question/hooks/03-PreToolUse.json")
+			x.commit1040()
+			if _, err := x.r.Store.DB.Exec(`DELETE FROM session_reads WHERE start=-1 AND end=-1`); err != nil {
+				t.Fatal(err)
+			}
+			x.reopen1040()
+			if mode == "interrupt" {
+				prefix := transcriptUpTo(t, "interrupt/transcript.jsonl", interruptMark)
+				var item map[string]any
+				if err := json.Unmarshal(prefix[len(prefix)-1], &item); err != nil {
+					t.Fatal(err)
+				}
+				var hook struct {
+					Prompt  string `json:"prompt_id"`
+					Session string `json:"session_id"`
+				}
+				b, _ := capture1040(t, "question/hooks/02-UserPromptSubmit.json")
+				if err := json.Unmarshal(b, &hook); err != nil {
+					t.Fatal(err)
+				}
+				// Existing real interrupt with only lifecycle IDs relocated.
+				item["promptId"], item["sessionId"] = hook.Prompt, hook.Session
+				b, _ = json.Marshal(item)
+				x.appendTo(filepath.Join(x.lv.dir, "transcript.jsonl"), b)
+			} else {
+				var request string
+				if err := x.r.Store.DB.QueryRow(`SELECT request FROM requests WHERE state='open'`).Scan(&request); err != nil {
+					t.Fatal(err)
+				}
+				if err := x.r.Machine.Apply(context.Background(), 1, session.Input{Kind: session.Answer, Request: request, Key: "answer", Text: "red"}); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := x.lv.codec.Answer(agent.Answer{Request: request, Text: "red"}); err != nil {
+					t.Fatal(err)
+				}
+				if mode == "event-only-answer" {
+					x.send1040(42, "joining input", true, false)
+					if _, err := x.r.commit(x.lv, batch{events: []agent.Event{{Kind: agent.TurnEnded, Input: "42", Status: agent.Failed, Reason: agent.NotDelivered}}, offset: x.lv.offset, files: x.lv.files}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				x.hooks1040("question/hooks/04-PostToolUse.json", "question/hooks/05-Stop.json")
+			}
+			x.commit1040()
+			x.count1040(`SELECT count(*) FROM turns WHERE ended_at IS NULL`, 0)
+			x.count1040(`SELECT count(*) FROM requests WHERE state='open'`, 0)
+			if mode == "interrupt" {
+				x.count1040(`SELECT count(*) FROM turns WHERE reason='interrupted'`, 1)
+			} else {
+				x.count1040(`SELECT count(*) FROM turns WHERE status='completion'`, 1)
+			}
+			x.reopen1040()
+			x.count1040(`SELECT count(*) FROM turns WHERE ended_at IS NULL`, 0)
+		})
+	}
+}
+
 func TestTurnAttribution1040LegacyReplay(t *testing.T) {
 	x := newAttribution1040(t)
 	x.hooks1040("clear/hooks/01-SessionStart.json")

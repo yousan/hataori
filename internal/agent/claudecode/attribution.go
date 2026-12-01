@@ -40,6 +40,12 @@ func (c *codec) stalePrompt(prompt string) bool {
 	if c.spec.TakenIn && c.attribution.Current == 0 && !c.attribution.Waiting && c.attribution.Native == "" && len(c.attribution.Turns) == 0 {
 		return false
 	}
+	// A restored question is an explicit continuation boundary even if
+	// its older machine binding is unavailable. Withdrawal establishes a
+	// fresh segment before its end; an Answer is bound by the runner.
+	if prompt != "" && prompt == c.attribution.Native && c.attribution.Waiting && c.attribution.Current == 0 {
+		return false
+	}
 	if turn, known := c.attribution.Turns[prompt]; known && prompt == c.attribution.Native {
 		if turn == 0 || (c.attribution.Waiting && c.attribution.Current == 0) {
 			return false // newly observed start, or the exact waiting segment

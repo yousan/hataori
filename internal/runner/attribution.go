@@ -65,6 +65,7 @@ func (r *Runner) prepareAttribution(lv *live, b *batch) error {
 		return nil
 	}
 	a := c.TurnAttribution()
+	wasWaiting := a.Waiting
 	// No provisional start may survive a batch boundary. Old journals lack
 	// a durable binding; unknown replayed prompts must fail closed.
 	for key, bound := range a.Turns {
@@ -76,7 +77,7 @@ func (r *Runner) prepareAttribution(lv *live, b *batch) error {
 	if err := r.Store.DB.QueryRow(`SELECT coalesce((SELECT id FROM turns WHERE session_id=? AND ended_at IS NULL),0),state='waiting' FROM sessions WHERE id=?`, lv.id, lv.id).Scan(&turn, &a.Waiting); err != nil {
 		return err
 	}
-	if turn != 0 && turn != a.Current && a.Native != "" && a.Turns[a.Native] != 0 {
+	if turn != 0 && turn != a.Current && a.Native != "" && (wasWaiting || a.Turns[a.Native] != 0) {
 		// A durable Answer explicitly continues the waiting native prompt.
 		// Ordinary Send, including an input that joins, never rebinds it.
 		continuation, err := attributionAnswer(context.Background(), r.Store.DB, lv.id, turn)
@@ -110,7 +111,7 @@ func commitAttributionAnswer(ctx context.Context, tx *store.Tx, id int64, before
 	if before == nil {
 		before = a
 	}
-	if !before.Waiting || before.Native == "" || before.Turns[before.Native] == 0 {
+	if !before.Waiting || before.Native == "" {
 		return nil
 	}
 	turn, err := openAttributionTurn(ctx, tx, id)

@@ -23,6 +23,10 @@ interrupt effects.
 A question blocks its current machine turn without ending the native prompt.
 An existing durable Answer, or an applied RequestWithdrawn, explicitly continues
 that prompt into the new machine turn. A new Send never supplies this proof.
+This also applies to a question restored from a pre-contract journal: its
+waiting native identity and the new durable Answer establish a fresh binding
+without recovering the older machine outcome. Withdrawal or interrupt of that
+exact waiting prompt likewise establishes its actual successor segment.
 
 ## Ordered journal
 
