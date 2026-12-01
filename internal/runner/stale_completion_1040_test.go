@@ -308,3 +308,82 @@ func TestTurnAttribution1040JournalValidation(t *testing.T) {
 		t.Fatal("malformed metadata accepted")
 	}
 }
+
+// The scheduling and input failure are synthetic; parsed hooks remain the
+// unchanged question capture. Answer delivery removes the codec's request,
+// so Stop cannot rely on RequestWithdrawn to bind the successor turn.
+func TestTurnAttribution1040EventOnlyAnswerContinuation(t *testing.T) {
+	for _, replay := range []bool{false, true} {
+		t.Run(strconv.FormatBool(replay), func(t *testing.T) {
+			x := newAttribution1040(t)
+			x.hooks1040("question/hooks/01-SessionStart.json")
+			x.commit1040()
+			x.send1040(41, "unreported text still in the editor", true, true)
+			x.hooks1040("question/hooks/02-UserPromptSubmit.json", "question/hooks/03-PreToolUse.json")
+			x.commit1040()
+			var request string
+			if err := x.r.Store.DB.QueryRow(`SELECT request FROM requests WHERE state='open'`).Scan(&request); err != nil {
+				t.Fatal(err)
+			}
+			if err := x.r.Machine.Apply(context.Background(), 1, session.Input{Kind: session.Answer, Request: request, Key: "answer", Text: "red"}); err != nil {
+				t.Fatal(err)
+			}
+			answer, err := x.lv.codec.Answer(agent.Answer{Request: request, Text: "red"})
+			if err != nil || len(answer.Reply) != 1 || len(answer.Events) != 0 {
+				t.Fatalf("answer: %+v, %v", answer, err)
+			}
+			// No host hook is contacted. Only the in-memory codec records
+			// its answer, followed by another accepted, joining input.
+			x.send1040(42, "follow-up before another read", false, false)
+			if _, err := x.r.Store.DB.Exec(`UPDATE pending_inputs SET written=0 WHERE id=42`); err != nil {
+				t.Fatal(err)
+			}
+			failed, err := x.r.codecInput(x.lv, agent.Input{ID: "42", Text: "follow-up before another read"})
+			if err != nil || len(failed.Events) != 1 || len(failed.Keys) != 0 || failed.Events[0].Kind != agent.TurnEnded || failed.Events[0].Input != "42" || failed.Events[0].Reason != agent.NotDelivered {
+				t.Fatalf("held-box input failure: %+v, %v", failed, err)
+			}
+			b := batch{events: failed.Events, offset: x.lv.offset, files: x.lv.files}
+			if _, err := x.r.commit(x.lv, b); err != nil {
+				t.Fatal(err)
+			}
+			x.count1040(`SELECT count(*) FROM turns WHERE trigger='answer' AND ended_at IS NULL`, 1)
+			x.count1040(`SELECT count(*) FROM pending_inputs WHERE id=42`, 0)
+			x.count1040(`SELECT count(*) FROM pending_inputs WHERE id=41`, 1)
+			if replay {
+				x.reopen1040()
+			}
+			x.hooks1040("question/hooks/05-Stop.json")
+			completion := x.commit1040()
+			if len(completion.events) == 0 {
+				t.Fatal("event-only commit made the answered prompt's completion stale")
+			}
+			x.count1040(`SELECT count(*) FROM turns WHERE trigger='answer' AND status='completion'`, 1)
+			x.count1040(`SELECT count(*) FROM turns WHERE ended_at IS NULL`, 0)
+			x.count1040(`SELECT count(*) FROM pending_inputs WHERE id=41`, 1)
+		})
+	}
+}
+
+// Negative control: an event-only input failure must not attach a retired
+// native prompt to a new caller turn. Only a durable Answer proves continuation.
+func TestTurnAttribution1040EventOnlySendDoesNotContinue(t *testing.T) {
+	x := newAttribution1040(t)
+	x.hooks1040("clear/hooks/01-SessionStart.json")
+	x.commit1040()
+	x.send1040(41, "held original input", true, true)
+	x.hooks1040("clear/hooks/02-UserPromptSubmit.json", "clear/hooks/04-SessionEnd.json")
+	x.commit1040()
+	x.send1040(43, "new caller turn", false, false)
+	x.send1040(44, "joined input that could not be delivered", false, false)
+	b := batch{offset: x.lv.offset, files: x.lv.files, events: []agent.Event{{Kind: agent.TurnEnded, Status: agent.Failed, Reason: agent.NotDelivered, Input: "44"}}}
+	if _, err := x.r.commit(x.lv, b); err != nil {
+		t.Fatal(err)
+	}
+	x.reopen1040()
+	x.hooks1040("clear/hooks/03-Stop.json")
+	if b := x.commit1040(); len(b.events) != 0 {
+		t.Fatalf("ordinary Send rebound a retired native prompt: %+v", b.events)
+	}
+	x.count1040(`SELECT count(*) FROM turns WHERE trigger='43' AND ended_at IS NULL`, 1)
+	x.count1040(`SELECT count(*) FROM pending_inputs WHERE id=44`, 0)
+}

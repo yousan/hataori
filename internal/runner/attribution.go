@@ -103,11 +103,14 @@ func attributionAnswer(ctx context.Context, q attributionQuery, id, turn int64) 
 	return answer, err
 }
 
-// A core Answer can commit after read but before this batch's transaction.
-// Preserve the same continuation as an Answer observed before read. This
-// changes correlation only; pending answer delivery/refusal stays independent.
+// A core Answer can commit before an event-only batch or after a read.
+// Preserve its continuation before Current advances, using either the read's
+// context or the codec's still-waiting metadata. Delivery remains independent.
 func commitAttributionAnswer(ctx context.Context, tx *store.Tx, id int64, before *agent.TurnAttribution, a *agent.TurnAttribution) error {
-	if before == nil || !before.Waiting || before.Native == "" || before.Turns[before.Native] == 0 {
+	if before == nil {
+		before = a
+	}
+	if !before.Waiting || before.Native == "" || before.Turns[before.Native] == 0 {
 		return nil
 	}
 	turn, err := openAttributionTurn(ctx, tx, id)
