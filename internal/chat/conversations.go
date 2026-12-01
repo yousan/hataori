@@ -100,7 +100,7 @@ func (f *FrontEnd) call(in surface.Inbound) error {
 		}
 		o, _ = parseTrigger(f.Trigger, text)
 		ref := in.Ref
-		_, err = f.start(f.context(), request{author: in.Author, conv: conv, thread: conv.Thread, key: in.Ref.ID, reply: &ref}, f.newWords(o), n)
+		_, err = f.start(f.context(), request{author: in.Author, conv: conv, thread: conv.Thread, key: in.Ref.ID, reply: &ref, files: attachmentsOf(in)}, f.newWords(o), n)
 		return err
 	}
 	if conv.Thread != "" {
