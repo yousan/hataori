@@ -75,13 +75,22 @@ no production logs, authentication contents or account identifiers are evidence.
   model contexts and initial/fresh-resume selection replies. Both actual
   handshakes return Astra/low. A positive replay test requires the trusted
   injection gate and configured next-turn effort. The overall run still failed.
+- `supervisor_astra_reminder_incomplete/`: a later bounded actual-adapter run
+  completed launch, management, daemon reconnect, process resume with refreshed
+  instructions, two fake workers with completion/question wakes and authorized
+  next stages, and the separate conversation. Its reminder wake hit provider
+  429, and the old fixed seven-minute reminder check expired before the CLI
+  retry. It is a failed run. The fixture now applies its configured turn
+  allowance after the fixed five-minute reminder delay, preserving the original
+  seven-minute default and every delivery/no-duplication assertion. It also
+  reuses one read-only fixture database handle during long polling waits.
 - The disposable actual-adapter fixture has passed initial startup, scoped
   management and daemon reconnect, then timed out after a resumed turn was
   acknowledged. A later isolated CLI diagnostic identified provider HTTP 429
   throttling with an approximately 146-second retry delay. The fixture's default
   two-minute per-turn deadline can end before that retry; an opt-in bounded
   timeout now permits observing the CLI's existing retry behavior.
-- `regression-checks.json` records five deliberate source mutations. Each
+- `regression-checks.json` records six deliberate source mutations. Each
   targeted regression failed with its fix removed. Focused Codex, runner replay
   and supervisor-selection tests pass. Full suites remain CI's responsibility.
 
@@ -96,17 +105,20 @@ For the direct-mode capture set `HATAORI_CODEX_FIXTURE_MODEL=gpt-6-astra`,
 `HATAORI_CODEX_FIXTURE_EFFORT=low`, `HATAORI_CODEX_FIXTURE_DISABLE_NATIVE_AGENTS=1`,
 and `HATAORI_CODEX_FIXTURE_CATALOG` to the selected catalog capture. Run
 `supervisor_gate.py NEW_OUTPUT read-only no-environment background-probe direct-mode`.
-`HATAORI_CODEX_FIXTURE_TURN_TIMEOUT=300` allows a bounded provider retry.
+`HATAORI_CODEX_FIXTURE_TURN_TIMEOUT=900` allows a bounded provider retry.
 `HATAORI_CODEX_FIXTURE_PROBE_ONLY=1` selects the native-agent availability probe;
 adding `HATAORI_CODEX_FIXTURE_EFFORT_MATRIX=1` exercises each catalog effort with
 an allowed MCP write and the same native-agent availability check.
+`HATAORI_CODEX_FIXTURE_MATRIX_EFFORTS` can select an explicit comma-separated
+subset for bounded follow-up after a recorded throttling failure. Each effort
+must produce its actual fixture note; a model-authored success claim is insufficient.
 
 The actual adapter/daemon proof uses `HATAORI_REAL_CODEX_SUPERVISOR=1`,
 `HATAORI_CODEX_SUPERVISOR_MODEL=gpt-6-astra`,
 `HATAORI_CODEX_SUPERVISOR_EFFORT=low`,
-`HATAORI_CODEX_SUPERVISOR_TURN_TIMEOUT=5m`, and a fresh disposable export path in
+`HATAORI_CODEX_SUPERVISOR_TURN_TIMEOUT=10m`, and a fresh disposable export path in
 `HATAORI_CODEX_SUPERVISOR_CAPTURE`, with
-`go test ./cmd/hataori -run '^TestRealCodexSupervisor$' -count=1 -v -timeout 40m`.
+`go test ./cmd/hataori -run '^TestRealCodexSupervisor$' -count=1 -v -timeout 60m`.
 The test uses a fake chat surface and two fake workers, actual confined CLI
 launches, a separate conversation, sleep/resume, wakes and daemon restarts.
 It must pass completely; partial success or a skip is not sufficient.

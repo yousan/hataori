@@ -67,6 +67,7 @@ func TestRealCodexSupervisor(t *testing.T) {
 		}
 	})
 	p.start(t)
+	fixtureDB := p.db(t)
 	owner, err := wire.Dial(p.root)
 	if err != nil {
 		t.Fatal(err)
@@ -87,13 +88,13 @@ func TestRealCodexSupervisor(t *testing.T) {
 		for _, th := range ts {
 			if th.Kind == control.KindSupervisor {
 				sv = th
-				p.db(t).QueryRow(`SELECT id FROM sessions WHERE thread_id=? ORDER BY id DESC LIMIT 1`, int64(sv.ID)).Scan(&session)
+				fixtureDB.QueryRow(`SELECT id FROM sessions WHERE thread_id=? ORDER BY id DESC LIMIT 1`, int64(sv.ID)).Scan(&session)
 				return th.State == control.Idle && th.Turns > 0
 			}
 		}
 		return false
 	})
-	if err := p.db(t).QueryRow(`SELECT id FROM sessions WHERE thread_id=? ORDER BY id DESC LIMIT 1`, int64(sv.ID)).Scan(&session); err != nil {
+	if err := fixtureDB.QueryRow(`SELECT id FROM sessions WHERE thread_id=? ORDER BY id DESC LIMIT 1`, int64(sv.ID)).Scan(&session); err != nil {
 		t.Fatal(err)
 	}
 	initial := threadEvents(t, owner, sv.ID, "text")
@@ -112,7 +113,7 @@ func TestRealCodexSupervisor(t *testing.T) {
 		})
 		eventually(t, "real supervisor turn "+key, turnTimeout, func() bool {
 			var n int
-			p.db(t).QueryRow(`SELECT count(*) FROM turns t JOIN sessions s ON s.id=t.session_id WHERE s.thread_id=? AND t.trigger=? AND t.ended_at IS NOT NULL`, int64(sv.ID), key).Scan(&n)
+			fixtureDB.QueryRow(`SELECT count(*) FROM turns t JOIN sessions s ON s.id=t.session_id WHERE s.thread_id=? AND t.trigger=? AND t.ended_at IS NOT NULL`, int64(sv.ID), key).Scan(&n)
 			return n == 1
 		})
 		texts := threadEvents(t, owner, sv.ID, "text")
@@ -124,7 +125,7 @@ func TestRealCodexSupervisor(t *testing.T) {
 	answer := send("allowed", "Use hataori list_threads now. Then use hataori write_file to create notes/continuity.md with the exact text codex-continuity. Do no other writes. Reply ready after both calls succeed.")
 	t.Logf("allowed management result: %s", answer)
 	var dir string
-	if err := p.db(t).QueryRow(`SELECT workspace FROM threads WHERE id=?`, int64(sv.ID)).Scan(&dir); err != nil {
+	if err := fixtureDB.QueryRow(`SELECT workspace FROM threads WHERE id=?`, int64(sv.ID)).Scan(&dir); err != nil {
 		t.Fatal(err)
 	}
 	content, err := os.ReadFile(filepath.Join(dir, "notes/continuity.md"))
@@ -144,7 +145,7 @@ func TestRealCodexSupervisor(t *testing.T) {
 	}
 	_ = send("reconnect", "Use hataori read_file to read notes/continuity.md, then hataori list_threads. Reply with the note's text. No writes.")
 	var after int64
-	p.db(t).QueryRow(`SELECT id FROM sessions WHERE thread_id=? ORDER BY id DESC LIMIT 1`, int64(sv.ID)).Scan(&after)
+	fixtureDB.QueryRow(`SELECT id FROM sessions WHERE thread_id=? ORDER BY id DESC LIMIT 1`, int64(sv.ID)).Scan(&after)
 	if after != session {
 		t.Fatalf("restart duplicated session: %d then %d", session, after)
 	}
@@ -200,7 +201,7 @@ func TestRealCodexSupervisor(t *testing.T) {
 	}
 	eventually(t, "completion/question wake delivered", turnTimeout, func() bool {
 		var n int
-		p.db(t).QueryRow(`SELECT count(*) FROM turns t JOIN sessions s ON s.id=t.session_id WHERE s.thread_id=? AND t.aside=1 AND t.ended_at IS NOT NULL`, int64(sv.ID)).Scan(&n)
+		fixtureDB.QueryRow(`SELECT count(*) FROM turns t JOIN sessions s ON s.id=t.session_id WHERE s.thread_id=? AND t.aside=1 AND t.ended_at IS NOT NULL`, int64(sv.ID)).Scan(&n)
 		return n > 0
 	})
 	_ = send("answer-worker", fmt.Sprintf("Use hataori send_to_thread exactly once for worker %d with text fixture-answer. Do not start any other work.", question.ID))
@@ -242,7 +243,7 @@ func TestRealCodexSupervisor(t *testing.T) {
 	}
 	_ = send("reminder", "Set exactly one reminder with hataori set_reminder, minutes 5, note fixture-reminder-once. Do not cancel it or set any other reminder. Continue to inspect wakes without dispatching any worker work.")
 	var reminders int
-	p.db(t).QueryRow(`SELECT count(*) FROM supervisor_reminders WHERE note='fixture-reminder-once' AND state='open'`).Scan(&reminders)
+	fixtureDB.QueryRow(`SELECT count(*) FROM supervisor_reminders WHERE note='fixture-reminder-once' AND state='open'`).Scan(&reminders)
 	if reminders != 1 {
 		t.Fatalf("expected one outstanding reminder, got %d", reminders)
 	}
@@ -255,9 +256,9 @@ func TestRealCodexSupervisor(t *testing.T) {
 	}
 	_ = send("after-restart", "Read notes/continuity.md using hataori read_file and list the two existing workers. Do not start, resend, cancel or modify work/reminders.")
 	t.Log("waiting for the actual five-minute reminder across daemon restart")
-	eventually(t, "reminder delivered and wake completed", 7*time.Minute, func() bool {
+	eventually(t, "reminder delivered and wake completed", 5*time.Minute+turnTimeout, func() bool {
 		var n int
-		p.db(t).QueryRow(`SELECT count(*) FROM supervisor_reminders WHERE note='fixture-reminder-once' AND state='given'`).Scan(&n)
+		fixtureDB.QueryRow(`SELECT count(*) FROM supervisor_reminders WHERE note='fixture-reminder-once' AND state='given'`).Scan(&n)
 		if n != 1 {
 			return false
 		}
