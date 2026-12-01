@@ -292,7 +292,7 @@ func (f *FrontEnd) streamRows(ctx context.Context, s *activityStream, conv surfa
 	}
 	var rows []Row
 	for i := 0; i < len(files); i += per {
-		rows = append(rows, Row{Event: s.through, Part: streamActivityPart + len(rows), Conv: conv, Decoration: true, activity: &cp, Message: surface.Message{Files: files[i:min(i+per, len(files))], Quiet: true}})
+		rows = append(rows, Row{Event: s.through, From: s.from, Part: streamActivityPart + len(rows), Conv: conv, Decoration: true, activity: &cp, Message: surface.Message{Files: files[i:min(i+per, len(files))], Quiet: true}})
 	}
 	s.activityCheckpoint = cp
 	s.pending, s.from, s.through = "", 0, 0
