@@ -253,6 +253,70 @@ func approvalState(t *testing.T, f *fixture, req control.RequestID) string {
 	return state
 }
 
+// #902: any failure after accepting the reason must prevent an opposite
+// answer. The queued input survives a refusal, and approving again decides
+// only the original turn without accepting or delivering the reason twice.
+func TestApprovalCannotBeRefusedAfterItsReasonWasAccepted(t *testing.T) {
+	for _, ended := range []bool{false, true} {
+		t.Run(fmt.Sprintf("ended=%v", ended), func(t *testing.T) {
+			ctx := context.Background()
+			f, _, sid, _, req := approvalFixture(t)
+			interruptErr := errors.New("the session is not reconnected yet")
+			f.runner.interruptErr = interruptErr
+			if err := f.owner.Answer(ctx, req, control.Answer{Allow: true}); !errors.Is(err, interruptErr) {
+				t.Fatalf("the first approval: %v", err)
+			}
+			var pendingID int64
+			var pending string
+			if err := f.core.Store.DB.QueryRow(`SELECT id, data FROM pending_inputs WHERE session_id = ? AND json_extract(data, '$.origin.key') = ? AND written = 0`, sid, "approval:"+string(req)).Scan(&pendingID, &pending); err != nil {
+				t.Fatal(err)
+			}
+			var input session.PendingInput
+			if err := json.Unmarshal([]byte(pending), &input); err != nil || input.Text != "supervisor\nurgent" {
+				t.Fatalf("the accepted reason: %s, %v", pending, err)
+			}
+			before := f.runner.Calls()
+			if err := f.owner.Answer(ctx, req, control.Answer{Choices: []string{"refuse"}}); !errors.Is(err, ErrNotOpen) {
+				t.Errorf("refusal of an accepted reason: %v", err)
+			}
+			if state := approvalState(t, f, req); state != "open" {
+				t.Errorf("the refused retry changed the decision to %q", state)
+			}
+			var answered int
+			if err := f.core.Store.DB.QueryRow(`SELECT count(*) FROM events WHERE kind = 'approval_answered'`).Scan(&answered); err != nil || answered != 0 {
+				t.Fatalf("answered events after the refusal: %d, %v", answered, err)
+			}
+			var kept string
+			if err := f.core.Store.DB.QueryRow(`SELECT data FROM pending_inputs WHERE id = ? AND written = 0`, pendingID).Scan(&kept); err != nil || kept != pending {
+				t.Fatalf("the queued reason changed: %s, %v", kept, err)
+			}
+			if got := f.runner.Calls(); got != before {
+				t.Fatalf("the refusal called the runner: %q", got)
+			}
+			if ended {
+				f.agentEvent(t, sid, 2, agent.Event{Kind: agent.TurnEnded, Status: agent.Completed})
+			}
+			if err := f.owner.Answer(ctx, req, control.Answer{Allow: true}); err != nil {
+				t.Fatal(err)
+			}
+			want := "interrupted"
+			if ended {
+				want = "ended"
+			}
+			if got := approvalState(t, f, req); got != want {
+				t.Fatalf("reapproved state: %q, want %q", got, want)
+			}
+			var n int
+			if err := f.core.Store.DB.QueryRow(`SELECT count(*) FROM pending_inputs WHERE session_id = ? AND json_extract(data, '$.origin.key') = ?`, sid, "approval:"+string(req)).Scan(&n); err != nil || n != 1 {
+				t.Fatalf("copies of the reason: %d, %v", n, err)
+			}
+			if calls := f.runner.Calls(); strings.Contains(calls, "deliver supervisor\nurgent") {
+				t.Fatalf("a retry delivered the reason again: %q", calls)
+			}
+		})
+	}
+}
+
 // #902: the window refuses the interrupt, but the approved reason was
 // taken and handed over. A later refusal must not contradict that input.
 func TestApprovalCannotBeRefusedAfterItsInterruptWasNotTaken(t *testing.T) {
