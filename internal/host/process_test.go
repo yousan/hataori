@@ -35,10 +35,19 @@ func TestUnknownProcessInspectionDoesNotProveExit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range [][]byte{nil, b[:len(b)-1], append(bytes.Clone(b), b...), bytes.Replace(b, []byte("Ss"), []byte("?"), 1)} {
-		if processEnded(bad, 12345, "/state/session") {
-			t.Fatalf("unknown process row proves an end: %q", bad)
-		}
+	for name, bad := range map[string][]byte{
+		"empty":               nil,
+		"truncated":           b[:len(b)-1],
+		"multiple":            append(bytes.Clone(b), b...),
+		"unknown-state":       bytes.Replace(b, []byte("Ss"), []byte("?"), 1),
+		"unavailable-bracket": bytes.Replace(b, []byte("python3 -"), []byte("[hataori]"), 1),
+		"unavailable-parens":  bytes.Replace(b, []byte("python3 -"), []byte("(hataori)"), 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if processEnded(bad, 12345, "/state/session") {
+				t.Fatalf("unknown process row proves an end: %q", bad)
+			}
+		})
 	}
 	if processEnded(b, 12345, "/state/session with spaces") {
 		t.Fatal("ambiguous path rendering proves an end")

@@ -83,6 +83,12 @@ func processEnded(b []byte, pid int, dir string) bool {
 	if args == "" {
 		return false
 	}
+	// ps substitutes a bracketed/parenthesized executable name when argv
+	// is unavailable. Display width does not make that an argv inspection.
+	if strings.HasPrefix(args, "[") && strings.HasSuffix(args, "]") ||
+		strings.HasPrefix(args, "(") && strings.HasSuffix(args, ")") {
+		return false
+	}
 	// ps may quote or escape unusual path bytes differently across OSes.
 	// Such a rendering cannot prove a mismatch. Normal absolute state paths
 	// contain only these bytes, and -ww disables display-width truncation.
