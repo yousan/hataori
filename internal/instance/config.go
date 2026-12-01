@@ -152,6 +152,7 @@ type Supervisor struct {
 	Model        string // "model": the selected agent's model order when empty
 	Effort       string // "effort": supervisor.DefaultEffort when empty
 	Instructions string // "instructions": the config's instructions, last in the config's layer of the supervisor's (#656)
+	NoticePrefix string // "notice_prefix": literal, case-sensitive; empty disables notices
 	// Quiet is how long the supervisor's waker waits after the first event
 	// that wakes it, folding the events until then into one message.
 	// "quiet"; 30 seconds when absent.
@@ -317,6 +318,7 @@ type fileSupervisor struct {
 	Model          string   `json:"model"`
 	Effort         string   `json:"effort"`
 	Instructions   string   `json:"instructions"`
+	NoticePrefix   string   `json:"notice_prefix"`
 	Quiet          string   `json:"quiet"`
 	OutputMax      *int     `json:"output_max"`
 	ThreadsMax     *int     `json:"threads_max"`
@@ -684,7 +686,8 @@ func ParseConfig(data []byte) (*Config, error) {
 		if sv := s.Supervisor; sv != nil {
 			sc.Supervisor = &Supervisor{Agent: strings.TrimSpace(sv.Agent), Model: strings.TrimSpace(sv.Model),
 				Effort: strings.TrimSpace(sv.Effort), Instructions: strings.TrimSpace(sv.Instructions),
-				Quiet: DefaultQuiet, OutputMax: DefaultOutputMax, ThreadsMax: DefaultThreadsMax,
+				NoticePrefix: sv.NoticePrefix,
+				Quiet:        DefaultQuiet, OutputMax: DefaultOutputMax, ThreadsMax: DefaultThreadsMax,
 				TurnsPerHour: DefaultTurnsPerHour, SendsPerHour: DefaultSendsPerHour, TokensPerDay: DefaultTokensPerDay,
 				LoopCycles: DefaultLoopCycles, RemindersMax: DefaultRemindersMax, Conversations: true,
 				ConversationsAtOnce: DefaultConversationsAtOnce, Autonomy: AutonomyPropose}

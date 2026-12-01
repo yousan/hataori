@@ -794,6 +794,7 @@ var migrations = []Migration{
 	dashboardSetupMigration,
 	dashboardAccessMigration,
 	dashboardDecisionMigration,
+	supervisorNoticesMigration,
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {
