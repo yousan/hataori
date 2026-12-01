@@ -146,7 +146,11 @@ func (f *FrontEnd) activityRows(ctx context.Context, r *reader, e control.Event,
 	}
 	var rows []Row
 	for i := 0; i < len(files); i += per {
-		rows = append(rows, Row{Event: e.Pos, Part: activityPart + len(rows), Conv: conv, Decoration: true, Message: surface.Message{Files: files[i:min(i+per, len(files))], Quiet: true}})
+		label := ""
+		if f.progressMode(e.Scope) == activity.Streaming {
+			label = "Final consolidated activity (bounded full turn)."
+		}
+		rows = append(rows, Row{Event: e.Pos, Part: activityPart + len(rows), Conv: conv, Decoration: true, activity: &activityCheckpoint{Start: r.quiet[e.Thread].turn, Thread: e.Thread}, Message: surface.Message{Text: label, Files: files[i:min(i+per, len(files))], Quiet: true}})
 	}
 	return rows
 }
