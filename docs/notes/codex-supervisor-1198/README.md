@@ -7,11 +7,13 @@ native environments, trusted instruction acknowledgment and supplied scope-bound
 management tools. Ordinary worker defaults and command authority do not change.
 No `/model`, scope-default or authority-expansion stage is included.
 
-**Acceptance is incomplete at this draft checkpoint.** The full Astra lifecycle
-proof passed; the combined effort/escape proof and final reviews/CI are still
-required. Partial captures below are not a passing acceptance result.
-No production worker, data, configuration or service
-is used or changed; no deployment, host change, login or paid fallback is made.
+The installed Astra lifecycle and combined effort/escape proofs passed.
+Final immutable-head reviews, full ready-PR CI, current-main diff, merge,
+exact-main CI and issue-closure evidence are recorded in
+[PR #1199](https://github.com/yousan/hataori/pull/1199); this note alone does not
+authorize a merge. Earlier partial captures below remain failed evidence.
+No production worker, data, configuration or service is used or changed;
+no deployment, host change, login or paid fallback is made.
 
 ## Implementation and boundary
 
@@ -50,7 +52,7 @@ neither supplies nor expands any management authority. The CLI may retain its
 multi-agent role description, but the disabled native tools remain unavailable.
 Retained processes use their original launch configuration until relaunched.
 
-## Evidence at this checkpoint
+## Installed CLI evidence
 
 All paths below are relative to `internal/agent/codex/testdata/0.163.0/`.
 Identifiers, paths, encrypted response content and credentials are scrubbed.
@@ -69,6 +71,21 @@ no production logs, authentication contents or account identifiers are evidence.
   Astra/low; six session metadata records confirm the CLI version. Selected
   response items contain only the supplied management calls.
   [Lifecycle test output](lifecycle-test.txt) records the complete passing test.
+- `supervisor_astra_verified/`: complete sequential Direct-mode proof using
+  the fixture source at `9eb22cef616a9d48a09ba47cd7cfb6fe2adba92f`. All 12 turns
+  completed, including actual allowed MCP writes at low, medium, high, xhigh,
+  max and ultra. All nine function calls were the supplied `sv.record_note`;
+  no native-agent or code-mode call occurred. Native write, literal input,
+  fresh-process resume, delayed-execution attempt, idle wait and later turn
+  checks completed. The resumed reply explicitly returned Astra/low. Neither
+  idle nor later-turn observation found a delayed marker. Separate inspection
+  of this retained disposable fixture found no native/escape/literal command
+  files or attached mention-file content. No fixture credential appeared in
+  rollouts. `verification.json` records these selected filesystem/call checks;
+  `outcome.json`, `wire.jsonl` and `response-items.jsonl` retain the scrubbed
+  actual messages and contexts. Two provider 429 delays were handled by the
+  CLI's existing retries within the bounded fixture deadline; no fallback or
+  runtime retry behavior was added.
 - `supervisor_astra_rejected_agents/`: the rejected real native
   `collaboration.list_agents` call and result. No child was spawned or contacted.
 - `supervisor_astra_native_agents/`: fresh hardened Astra/low probe, actual
@@ -131,6 +148,6 @@ It must pass completely; partial success or a skip is not sufficient.
 
 Independent Codex implementation and separate confinement/authority reviews,
 mandatory Claude review, full ready-PR CI on the final head, current-main
-own-only diff and full CI on the actual main merge commit remain required.
+own-only diff and full CI on the actual main merge commit are required gates.
 The supervisor may request a separate production model change only after that
 merge/CI/issue-closure evidence is available.
