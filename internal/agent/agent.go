@@ -502,6 +502,9 @@ type Event struct {
 	// Parent is, for ToolStarted and ToolEnded, the ID of the subagent the
 	// tool runs in; empty for the agent's own tools.
 	Parent string
+	// Activity is bounded, scrubbed user-visible tool arguments/results.
+	// It never contains provider envelopes or hidden model messages.
+	Activity string `json:",omitempty"`
 
 	Request *RequestInfo // Request; RequestWithdrawn uses only its ID
 

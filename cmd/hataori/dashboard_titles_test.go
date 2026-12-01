@@ -107,7 +107,7 @@ func TestDashboardThreadTitles(t *testing.T) {
 	})()`, "Do widgets#12 (fix the login)", issue))
 
 	// 3. The chat thread's own name, from the surface, and its rename.
-	b.click(`.tabbar .tab[data-tab=all] .tab-main`)
+	b.click(`[data-app-view=overview]`)
 	d, err := c.Thread(ctx, ids[3], 0, 0)
 	if err != nil || len(d.Links) == 0 || d.Links[0].Thread == "" {
 		t.Fatalf("the thread's link: %+v, %v", d.Links, err)

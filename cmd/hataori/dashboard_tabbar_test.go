@@ -113,8 +113,8 @@ func TestDashboardTabBarNarrowWindow(t *testing.T) {
 		}
 		b.click(`.tools .show [data-choice=active]`)
 		open, _ := b.tabsOf()
-		if len(open) != 2+len(ids) {
-			t.Fatalf("%s: the tabs %v, want %d", lang, open, 2+len(ids))
+		if len(open) != 1+len(ids) {
+			t.Fatalf("%s: the tabs %v, want %d", lang, open, 1+len(ids))
 		}
 		b.eval(`document.querySelector('.tabbar .tab.active .tab-main').focus(), true`, nil)
 		for _, k := range open {

@@ -174,7 +174,12 @@ type Server struct {
 	// when the person may no longer sign in; their session then answers as
 	// none.
 	For func(person string) (api control.API, ok bool)
-	Log *slog.Logger
+	// MemberFor revalidates one scoped approval for each member request.
+	// Nil retains owner-only browser sign-in. It never applies to Native.
+	MemberFor      func(context.Context, control.DashboardGrant, control.Way) (control.API, bool)
+	MayDecide      func(context.Context, string) bool
+	MemberDecision func(context.Context, string, control.DashboardSetupRequest) (control.DashboardSetupStatus, error)
+	Log            *slog.Logger
 
 	local, web, native *listener
 	linkTTL            time.Duration
@@ -202,6 +207,8 @@ type Server struct {
 	requestMu      sync.Mutex
 	requests       sync.WaitGroup
 	stopping       bool
+	webServing     bool
+	serving        bool
 	requestContext context.Context
 	cancelRequests context.CancelFunc
 
@@ -232,6 +239,7 @@ type Server struct {
 
 // listener is one way of reaching the dashboard.
 type listener struct {
+	listen string // exact configured local address, for setup observations
 	way    control.Way
 	ln     net.Listener
 	base   *url.URL // where its links point, canonical: scheme and host, no default port
@@ -244,6 +252,7 @@ type listener struct {
 // link is a sign-in link not used yet: whose session it opens, on which
 // listener, and when it expires.
 type link struct {
+	member *control.DashboardGrant
 	person string
 	way    control.Way
 	exp    time.Time
@@ -336,6 +345,7 @@ func Listen(cfg Config, api func(person string) (control.API, bool), log *slog.L
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET "+SessionPath, s.signIn)
 	s.mux.HandleFunc("GET "+NativeIdentityPath, s.nativeIdentity)
+	s.memberRoutes()
 	s.passkeyRoutes()
 	s.operateRoutes()
 	s.actRoutes()
@@ -396,7 +406,7 @@ func listenLocal(c Local, bind func(network, address string) (net.Listener, erro
 		_, port, _ := net.SplitHostPort(ln.Addr().String())
 		base = canonical(&url.URL{Scheme: "http", Host: net.JoinHostPort(host, port)})
 	}
-	return &listener{way: control.WayLocal, ln: ln, base: base, ttl: ttl}, nil
+	return &listener{way: control.WayLocal, ln: ln, base: base, ttl: ttl, listen: listen}, nil
 }
 
 // listenWeb checks and opens the web listener: today's rules for a
@@ -559,7 +569,13 @@ func (s *Server) Serve(ctx context.Context) error {
 	errs := make(chan error, len(ls))
 	for _, l := range ls {
 		go func() {
-			err := l.srv.Serve(l.ln)
+			ln := l.ln
+			if l == s.local {
+				ln = &setupObservedListener{Listener: ln, server: s}
+			} else if l == s.web {
+				ln = &memberObservedWebListener{Listener: ln, server: s}
+			}
+			err := l.srv.Serve(ln)
 			if errors.Is(err, http.ErrServerClosed) {
 				err = nil
 			}
@@ -615,6 +631,15 @@ func (s *Server) CloseAndWait() error {
 // once, within the link lifetime, and opens a session of person on that
 // listener. The token is kept only as its hash, and is not logged.
 func (s *Server) NewLink(_ context.Context, person string, way control.Way) (string, error) {
+	s.requestMu.Lock()
+	defer s.requestMu.Unlock()
+	return s.newLinkLocked(person, way)
+}
+
+func (s *Server) newLinkLocked(person string, way control.Way) (string, error) {
+	if s.stopping {
+		return "", errors.New("dashboard: browser sign-in listener is stopping")
+	}
 	if person == "" {
 		return "", errors.New("dashboard: a sign-in link needs a person")
 	}
@@ -658,13 +683,13 @@ func sweep(m map[[32]byte]link, now time.Time) {
 // take removes token from m and returns the person of its session; ok is
 // false when it was not there, had expired, or belongs to another listener
 // than way. A link presented on the wrong listener is used up too.
-func (s *Server) take(m map[[32]byte]link, token string, way control.Way) (person string, ok bool) {
+func (s *Server) take(m map[[32]byte]link, token string, way control.Way) (value link, ok bool) {
 	sum := sha256.Sum256([]byte(token))
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	l, ok := m[sum]
 	delete(m, sum)
-	return l.person, ok && l.way == way && s.now().Before(l.exp)
+	return l, ok && l.way == way && s.now().Before(l.exp)
 }
 
 // A session is a token the server signed: its expiry, a random nonce,
@@ -711,6 +736,7 @@ func (s *Server) sign(way control.Way, payload []byte) []byte {
 // claims is what a session says: when it expires, when a passkey was
 // checked for it (zero for none), and whose it is.
 type claims struct {
+	member       bool
 	exp, checked time.Time
 	person       string
 }
@@ -936,6 +962,9 @@ func (s *Server) sessionFrom(r *http.Request, l *listener) (session, bool) {
 	if !ok {
 		return session{}, false
 	}
+	if strings.HasPrefix(token, memberSessionPrefix) {
+		return s.memberSessionFrom(r, l, token)
+	}
 	c, ok := s.valid(token, l)
 	if !ok {
 		return session{}, false
@@ -965,11 +994,16 @@ func (s *Server) signIn(w http.ResponseWriter, r *http.Request) {
 	}
 	l := listenerOfRequest(r)
 	link, _ := authorization(r, "Link")
-	person, ok := s.take(s.links, link, l.way)
+	value, ok := s.take(s.links, link, l.way)
 	if !ok {
 		http.Error(w, "this sign-in link was used or has expired: ask for a new one", http.StatusUnauthorized)
 		return
 	}
+	if value.member != nil {
+		s.memberExchange(w, r, l, *value.member)
+		return
+	}
+	person := value.person
 	token, err := s.newSession(s.now().Add(l.ttl), person, l.way, time.Time{})
 	if err != nil {
 		http.Error(w, "cannot make a session", http.StatusInternalServerError)

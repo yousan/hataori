@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yousan/hataori/internal/activity"
 	"github.com/yousan/hataori/internal/agent"
 	"github.com/yousan/hataori/internal/control"
 )
@@ -488,6 +489,9 @@ func agentOut(e agent.Event) Out {
 		d["text"], d["final"] = e.Text, e.Final
 	case agent.ToolStarted, agent.ToolEnded:
 		d["id"], d["tool"] = e.ID, e.Tool
+		if e.Activity != "" {
+			d["activity"] = activity.Text(e.Activity)
+		}
 		if e.Kind == agent.ToolStarted && e.Parent != "" {
 			d["parent"] = e.Parent
 		}

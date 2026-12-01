@@ -28,6 +28,8 @@ type Row struct {
 	Part    int    // which of the event's messages this is
 	Conv    surface.Conversation
 	Message surface.Message
+	// activity is an internal delivery checkpoint, never sent to the surface.
+	activity *activityCheckpoint
 	// Decoration marks a message that may be lost: it is dropped after
 	// MaxFailures failed posts and never holds back the rows behind it. Any
 	// other post that fails holds them back until it is posted, or is given
@@ -150,7 +152,8 @@ type message struct {
 	Status   int     `json:"status,omitempty"`
 	// Lit names the message a lamp is on, the same for every lamp on it:
 	// "row:<event>.<part>" or "msg:<channel>/<thread>/<id>".
-	Lit string `json:"lit,omitempty"`
+	Lit      string              `json:"lit,omitempty"`
+	Activity *activityCheckpoint `json:"activity,omitempty"`
 }
 
 type ref struct {
@@ -162,7 +165,7 @@ type ref struct {
 func encode(r Row) ([]byte, error) {
 	m := r.Message
 	s := message{Text: m.Text, Files: m.Files, Choices: m.Choices, Multi: m.Multi, Notify: m.Notify, Quiet: m.Quiet,
-		ReplyRow: r.ReplyToRow, Op: r.Op, Target: r.Target}
+		ReplyRow: r.ReplyToRow, Op: r.Op, Target: r.Target, Activity: r.activity}
 	if r := m.ReplyTo; r != nil {
 		s.ReplyTo = &ref{Channel: r.Conv.Channel, Thread: r.Conv.Thread, ID: r.ID}
 	}
@@ -492,12 +495,15 @@ func (o *Outbox) send(ctx context.Context, conv surface.Conversation, r pending)
 	if meta.Op == Archive || meta.Op == Unarchive {
 		return o.archive(ctx, conv, r, meta.Op)
 	}
+	if o.activityPredecessor(ctx, conv, r, meta) {
+		return failedPost
+	}
 	text, out, ok := o.hooked(ctx, conv, r, m.Text, len(m.Files) > 0, false)
 	if !ok {
 		return out
 	}
 	m.Text = text
-	ref, err := o.Driver.Post(ctx, conv, k, m)
+	ref, err := o.postActivity(ctx, conv, k, m, r.part)
 	if err == nil {
 		return o.sent(ctx, r, ref, m.Text)
 	}

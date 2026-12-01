@@ -81,6 +81,8 @@ A complete example for one Discord channel and Claude Code, with the owner, one 
 | `model` | string | empty | The model of a thread of the default agent (`agent`) whose order, scope and adapter section name none. Empty leaves it to the agent's own default. |
 | `effort` | string | empty | The effort of a thread of the default agent (`agent`) whose order, scope and adapter section name none. Empty leaves it to the agent's own default. |
 | `context_bytes` | integer | `8192` | When the agent no longer has a thread's conversation and a new session replaces it, the thread's earlier inputs and final answers are given to the new session, cut to this many bytes. Must be greater than 0. |
+| `progress_log_mode` | string | `"final-only"` | Publish detailed activity in `streaming`, `final-only`, or `off` mode; see [Detailed activity files](#detailed-activity-files). |
+| `progress_logs` | boolean | omitted | Legacy setting: `true` means `final-only`, `false` means `off`. Cannot be combined with `progress_log_mode` at the same level. |
 | `login_relay` | boolean | `true` | When turns fail because the agent is logged out, the owner gets one direct message about it. With `true`, hataori also runs the agent's login command, sends the owner the sign-in link, and passes the code the owner replies with back to it, or, for a login that takes no code back (Codex), shows the code to enter on the page. `false` keeps the alert and switches the relay off. |
 | `machines` | array | implicit `local` | Machine configuration, identity and deterministic admission (below). |
 | `scopes` | array | empty | The channels hataori serves, one object each (below). A channel that is not listed, or not enabled, starts nothing. When a scope is taken out, its threads stay: the owner still reads, stops, closes and removes them, with the `hataori` command and in the dashboard, and nothing starts in them until the scope is back. |
@@ -203,6 +205,8 @@ installation, configured repository grants and an existing agent login.
 | `key` | string | required | The scope's id. For Discord, the channel id. Each key may be listed once. |
 | `client` | string | required | The driver that owns the scope: `"discord"`. It must also be configured under `drivers`. |
 | `name` | string | empty | What the dashboard calls the scope. Without it, the dashboard shows the channel's name as the chat service shows it (for Discord, `#name`, looked up each time the driver connects), else the key. |
+| `progress_log_mode` | string | inherited | Override detailed activity publication for this source scope and its authorized links. |
+| `progress_logs` | boolean | inherited | Legacy scope override: `true` selects `final-only`, `false` selects `off`. Cannot be combined with the mode at the same level. |
 | `enabled` | boolean | `false` | Whether orders in this scope start threads. |
 | `agent` | string | the default agent | The agent of new threads started here whose order names none: a name under `adapters`. Refused at start when it names an adapter `adapters` does not configure. |
 | `model` | string | empty | The model of threads started here that run the scope's agent and whose order names none. |
@@ -213,6 +217,82 @@ installation, configured repository grants and an existing agent login.
 | `posters` | array of strings | empty | The old form only: ids, on this scope's client, of who may post here besides the owner. For Discord, user ids, or the id of a webhook for posts made through that webhook. Refused in a config with `people`. |
 | `supervisor` | object | absent | The scope's supervisor (below). Without it the scope has none, and nothing changes. |
 | `archive_when_asleep` | boolean | `false` | Whether the chat thread of each of this scope's threads is archived when the thread goes asleep or is closed, so that a long-running instance's chat client and the dashboard's tree, which mirrors it, show the threads that are awake. It applies on a chat service that can archive threads (Discord); on one that cannot, the threads stay open. Archiving never locks the chat thread and deletes nothing. A new message in it un-archives it, as the chat service does for any message, and resumes the thread as before, also when it was written while hataori was down. A thread woken from the dashboard or by `hataori attach` has its chat thread un-archived first. Only a chat thread that hataori opened for the thread is archived: one that was there before, as when `/attach` was used in it, is left as it is, also when the thread is closed or removed. Of the chat threads linked before hataori recorded who opened them, the thread's first one counts as opened by hataori and no other does; one that it had archived and that does not count stays archived until something is written in it or the thread is reopened. A reopen un-archives all of a thread's chat threads. An archive that fails is logged once, and nothing else changes. Only threads that go asleep or close after the option is on are archived. |
+
+### Detailed activity files
+
+Ordinary Codex and Claude Code coding-worker turns publish available user-visible tool arguments, commands,
+results/errors and lifecycle identifiers in an ordered UTF-8 `progress.txt`.
+Publication defaults to `final-only`. Set `"progress_log_mode": "streaming"`
+for incremental files, or `"progress_log_mode": "off"` for none. The global
+policy is inherited by each scope; either `scopes[].progress_log_mode` or its
+legacy boolean overrides that policy. Existing `progress_logs: true` selects
+`final-only`; `false` selects `off`. Setting both keys at the same level is
+rejected, even if equivalent. Unknown modes, wrong types and `null` are refused.
+
+Configuration is read once at daemon start, without hot reload. The selected
+policy applies to subsequently processed events, including an open turn on
+restart: streaming resumes its authorized unpublished suffix and preserves
+accepted chunk identities. Changing modes never withdraws already queued or
+sent files, or removes text-protected events. Unlinking stops new publication;
+existing outbox link/revocation rules still govern queued delivery. A blocked
+question ends this publication window without a terminal activity attachment.
+A subsequent turn starts its own sequence. Instance shutdown cancels the one
+shared timer and subscriptions; durable outbox rows and turn positions recover
+on restart. No user files are removed.
+
+Confined supervisor, conversation and lookup threads publish no automatic
+activity files or failure notices. Their existing quiet/needed/digest gates
+take precedence in every mode, including explicit streaming. Supporting
+detailed confined reports is deferred.
+Normal replies, questions,
+results, lamps and Stop keep their existing behavior.
+
+In `final-only`, files are attached only at completed, failed or stopped
+outcomes with available detail. In `streaming`, new detail is batched at most
+once per 60 seconds per linked turn, with no empty batches or per-tool messages.
+Each incremental filename identifies its turn, update sequence and event range.
+Completion, failure and stop flush any new tail (without waiting 60 seconds),
+then publish the clearly labeled final consolidated `progress.txt`. Incremental
+files contain only new visible detail; the final copy covers the bounded full
+turn. Lifecycle names alone do not produce a purported detailed log. Off
+suppresses both incremental and final files, preserving ordinary chat.
+
+Each entry is bounded to 16 KiB. Incremental file bytes total at most 256 KiB
+per turn, separately from the existing full-turn 256 KiB final copy. Each batch
+or final copy respects service byte/file limits and splits into at most eight
+UTF-8 files and eight messages, with explicit truncation markers. Only one
+incremental batch can remain outstanding per open turn; terminal processing
+may add one tail batch and one consolidated copy. The accumulator retains only
+bounded unpublished detail. Ticks consume it without reading the transcript;
+restart recovery seeks from the accepted outbox checkpoint, or the current
+turn start if none exists. Earlier turns are never reconstructed for streaming.
+
+Attachments use immutable retained files and existing outbox delivery keys,
+retry/refusal and link checks. A chunk checkpoint is accepted atomically with
+its outbox rows, not with a successful network upload. Later activity files
+wait for earlier files to settle; failed optional uploads allow ordinary replies
+past them. Each activity upload attempt has a ten-second context deadline,
+and the existing bounded decoration retry policy applies. Uploads do not run
+in the coding machine. An impossibly small service limit or local failure
+cannot fail the coding turn; the existing final-file failure notice remains.
+Retained copies stay in daemon chat storage like other outgoing files; this
+setting adds no event-store retention cleanup or disk quota.
+
+Only the authorized, already linked conversations of the source thread receive
+files. They are generated from that turn/session's text-authorized events;
+reconstruction resumes at the retained turn-start event position rather than
+rereading prior turns. Restart recovery restores that position through the
+existing event-reader catch-up before reconstructing the attachment.
+No provider transcript, credential file, environment or agent-supplied path is
+opened for this feature. Hidden model messages and unknown provider envelope
+fields are excluded. Known authentication tools, cross-session content readers and sensitive operations are
+omitted; sensitive JSON members and recognizable credential strings are
+redacted. These filters are conservative and may suppress legitimate details.
+Arbitrary tool output can still contain sensitive content that a pattern
+cannot recognize; use the opt-out for conversations where publishing visible
+tool output is inappropriate. A disposable Discord delivery check remains an
+operator acceptance step; fake/capture replay tests do not establish live
+service acceptance.
 
 ### `scopes[].supervisor`
 
@@ -426,7 +506,77 @@ The section may be empty (`{}`): the loopback listener then listens on `127.0.0.
 
 One of `tls_cert` and `proxy` is required.
 
-**Signing in.** `hataori signin` on the host prints a link for the loopback listener, and `hataori signin --web` one for the web listener. A link works once, within five minutes, and only on its own listener; the session it opens works only there too, and belongs to the person the link was made for: it shows only the scopes that person may act in, every scope for the owner. Only the owner may get a link, on the host or, once the chat command exists, in chat; a session ends early when its person may no longer get one. A session lasts seven days on the loopback listener and twelve hours on the web listener, across restarts of the daemon. Sessions are signed with a key the daemon keeps in `state/dashboard-session.key`; removing that file ends every session at the next start.
+**Local setup without a dashboard.** The current owner can use this bot's
+`dashboard` command with action `help` or `plan` (on text surfaces,
+`<trigger> dashboard help` or `<trigger> dashboard plan`). Inspect the private
+reference, version and loopback address before explicitly using `apply` with
+that reference and version. `status` and `resume` without a reference recover
+the owner's latest intent. `cancel` requires its reference and version and ends
+continuation; it retains any setting already applied. The same owner-only
+operations are available through `hataori dashboard-setup --root DIR ACTION
+[REFERENCE] [VERSION]`; put `--listen ADDRESS` before `plan` to propose a specific
+loopback address. No dashboard or settings page is needed.
+
+Help and plan do not change settings. Apply saves a non-secret local setting
+in instance state for the exact source-file version and current owner; the
+daemon projects it at the next start without rewriting `config/hataori.json`.
+Ask the operator to restart. Any edit of the source file invalidates this
+setting, preserving unrelated configuration. Alternatively the operator can
+merge the proposed `dashboard.listen` into that file, preserving all other
+settings, restart, and resume the same reference. No operation automatically
+changes an existing port, web/proxy/public-domain setting or paid service.
+Status distinguishes requested, applied/restart-required, conflict and an
+actually observed running selected listener. Only ready resume requests a
+private personal link; failed DM delivery can be retried with a new resume
+command. References and versions are not sign-in credentials. Named non-owner
+access and remote setup remain separate features.
+
+**Member access requests.** A named non-owner already allowed in an enabled
+scope can use this bot's dashboard command with action `request`, optionally
+naming a permitted scope and local/web route. Text syntax is
+`<trigger> dashboard request [scope] [local|web]`. This records a distinct
+surface identity, scope and intent/version only; sign-in defaults to owner-only.
+`request-status` and `request-resume` return private authenticated status; a
+reference grants no permission. Without a reference they recover the latest
+request in this command's scope. Editing a command preserves its first intent;
+a new request with changed intent supersedes the old version. The current owner privately inspects an exact request with `request-review`,
+then uses `approve`, `deny` or `revoke` with its reference/version. The local
+`dashboard-setup` CLI and the signed-in owner's Dashboard access settings invoke
+the same operation. Denied/revoked versions cannot be reactivated by replay.
+
+The owner is contacted on the request's configured chat client, at the first
+configured owner identity there. The private notice contains only requester,
+distinct identity, requested scope/route and reference/version. It has no link
+and names the private decision actions. Notification alone grants nothing.
+Notification attempts are limited to one per identity
+per ten minutes, one per owner per thirty seconds, and twenty per owner/hour.
+Each version permits at most three attempts with at least five minutes times
+the attempt count between known-failure retries. These durable windows survive
+restart. Status sends nothing; explicit resume retries after `retry_at`.
+Unknown delivery, including a crash after admission, is retained as unconfirmed
+and never automatically duplicated. An operator must check ambiguous delivery.
+Eight active scopes per identity and 256 requests per instance bound capacity;
+overflow explicitly reports that the request was not recorded, without
+removing an earlier request. Owner/requester DM failures retain private pending
+status; rejected requester DMs expose only a generic safe hint. No credential,
+signed link, interaction token or raw service error is stored in request state.
+
+An approved member uses `request-resume` for their own short-lived, single-use,
+listener-bound link. Approval adds no membership, ownership or host/native/control
+capability; the browser sees only the approved scope even if the named person
+belongs to others. Status sends no link. The service revalidates exact identity,
+grant and scope at mint, exchange and each authenticated request. Existing
+streams check again before forwarding data. Committed revocation or observed
+removal of scope/identity/owner invalidates pending links and current sessions
+across restart. A canceled read cannot cancel the bounded invalidation write.
+If storage fails, the running service denies that grant and retries its write
+before any reuse, even if configuration is restored. Failed persistence is not
+reported as a confirmed durable revocation.
+Member sessions cannot register a passkey or use owner terminal input. Missing or
+unserved listeners keep the approved request resumable, without a new application.
+Changing listener settings or unrelated scopes does not change access approval.
+
+**Signing in.** `hataori signin` on the host prints a link for the loopback listener, and `hataori signin --web` one for the web listener. A link works once, within five minutes, and only on its own listener; the session it opens works only there too, and belongs to the person the link was made for: it shows only the scopes that person may act in, every scope for the owner. By default only the owner may get a link; an explicitly approved member resumes their exact request in chat for their own scoped link; a session ends early when its person may no longer get one. A session lasts seven days on the loopback listener and twelve hours on the web listener, across restarts of the daemon. Sessions are signed with a key the daemon keeps in `state/dashboard-session.key`; removing that file ends every session at the next start.
 
 There is no session cookie: a browser sends a cookie to every port of its host, so another service on the same machine could receive it. The page keeps its session in its own origin's storage and sends it in a header with every request. Sessions made by an earlier version, one that used a cookie or one from before passkeys, are not recognised: sign in again. The page's own files and the sign-in routes (trading a link, and signing in with a passkey) are served without a session; every other route needs one. Only `GET` and `HEAD` are served, except on the passkey routes below, whose other requests must carry an `Origin` that is exactly the listener's address.
 
@@ -616,6 +766,34 @@ Flags may come before or after `NUMBER`. Exit codes: 0 success, 1 error (for exa
 `threads`, `thread`, `events`, `stop`, `close`, `remove` and `signin` talk to the running daemon over its control socket, and only the OS user that runs the daemon may use them. The format of what they print is in [protocol.md](protocol.md).
 
 Three more commands are internal, run by hataori itself, and not for people: `hataori host <state-dir>` runs one agent session, `hataori hook [--wait] [--timeout DURATION]` is the command Claude Code's hooks call, and `hataori mcp --scope SCOPE --root DIR` is a supervisor's MCP server, which its agent starts with its token in `HATAORI_TOKEN`.
+
+## Conversations with the supervisor
+
+In an enabled, listed channel with a supervisor and `conversations` enabled,
+a person who may act can call the bot to start a conversation. A call in the
+channel opens a chat thread on that message; a call in an existing chat thread
+answers there. Each chat thread has its own conversation and session.
+
+A channel or an existing chat thread needs a call for each input. A chat thread
+hataori opened for a conversation needs none. A message addressed only to
+somebody else is left alone, except in the supervisor's own thread, which keeps
+its existing listening rule. An order in the same message takes precedence;
+a call in a worker's linked thread goes to that worker.
+
+Private chat threads do not accept conversations or links to confined threads.
+A caller allowed to act gets one explanation; other authors get no reply.
+A driver that cannot determine whether an existing thread is private is treated
+as private. Messages ignored because they have no required call are not saved,
+logged or passed to plugins. Calls currently carry only their own text, without
+files, earlier messages or the message replied to.
+
+A call after a conversation fails to start retries it under the same thread
+number. The new call becomes the replacement session's first input; a failed
+resume also keeps the earlier discussion. This works through secondary links
+and when the retry waits for a conversation slot. A plain message in a failed
+conversation gets the existing failure explanation only where hataori opened
+the chat thread. In an existing chat thread whose conversation is closed,
+only a call gets the closed-thread reply.
 
 ## Orders
 

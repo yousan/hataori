@@ -1914,7 +1914,7 @@ func (r *Runner) read(lv *live) batch {
 		for i := 0; i < len(b.files)+1; i++ { // a followed file may name another
 			found := false
 			for p, off := range b.files {
-				ls, end, proof, err := r.readLines(lv, p, off)
+				ls, end, proof, err := r.readFollowedLines(lv, p, off)
 				if err != nil {
 					b.err = err
 					return

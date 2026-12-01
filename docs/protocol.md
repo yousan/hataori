@@ -19,7 +19,7 @@ Programs outside the daemon (the `hataori` command, a supervisor, a dashboard, p
 
 ## Versions
 
-The protocol version is `major.minor`, now **4.0**. Both hellos carry it.
+The protocol version is `major.minor`, now **4.4**. Both hellos carry it.
 
 - A client and a daemon whose **major** numbers differ refuse each other. The refusal names both versions, for example `protocol version mismatch: client speaks 2.0, daemon speaks 3.0`.
 - With the same major number and different minor numbers they work together.
@@ -523,6 +523,127 @@ Since 3.2 the request may name the dashboard's listener the link is for: `local`
 | `way` | string | optional | the listener: `local` or `web`; since 3.2 |
 
 Result: string
+
+### Operation `DashboardSetup`
+
+Owner-only local dashboard setup since 4.2 uses `OpSetup`. Chat, slash and the authenticated
+local CLI use this same operation and permission. Help returns instructions;
+plan records an inspectable loopback-only intent without changing settings.
+Apply requires its exact reference/version and the still-current owner. It
+saves a source-version-bound local setting in instance state, projected at the
+next daemon start; it never overwrites the source config file. Any source edit
+invalidates this setting. Existing ports and web/proxy/TLS settings are retained;
+a conflicting intent refuses. No listener or restart is started by a call.
+
+Status/resume without a reference returns this requester's latest intent.
+A reference binds instance, person and originating identity; it grants no
+permission. The authenticated local owner can resume a chat intent. Cancel
+requires the exact version and ends continuation, retaining settings already
+applied. Duplicate plan keys retain their first intent even if redelivered with
+edited arguments. Pending state stores no source config, credential, signed
+link or interaction token; clients must use a non-secret idempotency key.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `action` | string | required | owner: `help`, `plan`, `apply`, `status`, `resume`, `cancel`; member: `request`, `request-status`, `request-resume` since 4.3; owner decision: `request-review`, `approve`, `deny`, `revoke` since 4.4 |
+| `key` | string | optional | required for plan/request; bounded non-secret request key |
+| `reference` | string | optional | required for apply/cancel; optional for status/resume |
+| `version` | string | optional | exact intent version required for apply/cancel and owner approve/deny/revoke |
+| `listen` | string | optional | plan's loopback address; default existing local address or `127.0.0.1:7466` |
+| `scope` | string | optional | member's authorized scope; required for request; since 4.3 |
+| `route` | string | optional | member's local or web intent, default local; never a URL or permission; since 4.3 |
+
+Result: `DashboardSetupStatus`
+
+### Type `DashboardSetupStatus`
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `reference` | string | optional | durable non-bearer intent identifier |
+| `version` | string | optional | exact source/intent version |
+| `state` | string | required | `instructions_shown`, `requested`, `restart_required`, `ready`, `conflict` or `cancelled`; member: `pending`, `superseded`, `authorization_changed`, `not_recorded` since 4.3 |
+| `listen` | string | optional | selected loopback listen address |
+| `change` | boolean | required | plan adds the local listener setting |
+| `applied` | boolean | required | intent was explicitly applied, or matching config-file fallback is present |
+| `restart_required` | boolean | required | setting is present/applied but selected running listener is not verified |
+| `ready` | boolean | required | selected listener actually observed serving; configuration/approval alone is insufficient |
+| `message` | string | required | private instructions or remaining operator action |
+| `scope` | string | optional | this member's requested scope only; since 4.3 |
+| `route` | string | optional | this member's local/web intent; since 4.3 |
+| `notification` | string | optional | queued/deferred/delivered/delivery_unknown/retry_exhausted/queue_full/superseded; since 4.3 |
+| `notification_outcome` | string | optional | last sending/delivered/not_delivered/owner_unreachable/delivery_unknown result; never raw errors; since 4.3 |
+| `attempts` | integer | optional | durable attempted notice count; since 4.3 |
+| `retry_at` | integer | optional | earliest retry as Unix seconds; resume is explicit; since 4.3 |
+| `requester` | string | optional | this request's named person; since 4.4 |
+| `identity` | string | optional | this request's distinct surface identity; since 4.4 |
+| `grant` | `DashboardGrant` | optional | approved non-bearer descriptor; every use revalidates current authority; since 4.4 |
+| `granted` | boolean | optional | current explicit approval, separate from readiness; since 4.4 |
+
+This response never contains a URL. Chat resume rechecks authorization and the
+selected listener, then requests a personal short-lived single-use link through
+`SignInLink` and delivers it privately. A failed/busy/wrong listener yields no
+ready link. Local CLI users can inspect readiness and use `hataori signin`.
+
+Since 4.3, `request`, `request-status` and `request-resume` reuse this
+pending/status operation with a separate `OpDashboardRequest` class. They
+require a listed non-owner's distinct surface identity and current permission
+in the requested enabled scope on that client, including the bound caller's
+scope. They cannot set up a listener or grant sign-in: `change`, `applied`,
+`restart_required` remain false. Since 4.4 an explicitly approved member may
+report selected-listener readiness. Status sends nothing; request/resume
+can attempt an owner-private notice. Another identity cannot inspect a request
+by presenting its reference. Request keys retain their first intent; a new key
+with changed route or authorization creates a new version and supersedes the
+old one. Same-intent requests share the pending version. Notification never grants access or forwards an owner's sign-in link.
+
+Rate windows count attempts: one per distinct identity per ten minutes, one
+per owner per thirty seconds and twenty per owner/hour. At most three attempts
+per version are made, with at least five minutes times attempt count between
+retries. Known non-delivery can retry through authenticated resume. Ambiguous
+post/crash outcomes remain unconfirmed and are never automatically reposted.
+Capacity is eight active scopes per identity and 256 active requests per
+instance; overflow explicitly says not_recorded/queue_full and preserves
+existing intents. Pending records contain no source config, signed link,
+credential, interaction token or response handle.
+
+Since 4.4, `request-review`, `approve`, `deny` and `revoke` require the separate
+`OpDashboardDecision` class and the still-current owner. Decisions bind the exact
+instance/requester/identity/scope/route/version. Deny and revoke are terminal for
+that version; repeated exact decisions are idempotent. Approval adds no scope,
+identity link or owner operation. Listener configuration is separate from this
+scope's authorization fingerprint. Every use fails closed when the current
+scope, identity or owner is no longer authorized. Observed removal is committed
+as terminal revocation with a bounded write independent of read cancellation.
+If storage refuses that write, the running service quarantines the grant and
+retries before any reuse, including after configuration restoration. A failed
+write is not a confirmed durable revocation; only committed state survives
+restart.
+
+An approved requester resumes with their distinct identity. `SignInLink` checks
+the current grant and selected serving browser listener, and the exchange checks
+both again. Member sessions are signed in a separate format, scoped to that
+one grant and listener, and revalidated on every authenticated request and
+before each streamed event/chunk. They acquire no passkey proof, native, host,
+control, terminal input or owner decision authority. Expired/used links need a
+new explicit authenticated resume; cleanup retries never mint or resend.
+Owner chat/slash, authenticated local CLI and reachable browser settings invoke
+the same decision operation. The settings POST retains the existing Origin,
+Host and proxy checks and is refused on the native transport.
+
+### Type `DashboardGrant`
+
+Non-secret descriptor of one approved request; since 4.4. Possession grants
+no authority. Links map to it in server memory; sessions bind it with their signature.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `instance` | string | required | durable instance identifier |
+| `reference` | string | required | exact request identifier |
+| `version` | string | required | exact immutable request version |
+| `requester` | string | required | named non-owner |
+| `identity` | string | required | distinct surface identity |
+| `scope` | string | required | one approved existing scope |
+| `route` | string | required | selected local or web listener |
 
 ### Operation `Terminal`
 
@@ -1727,6 +1848,7 @@ Since 3.23. A `Stop` interrupted the thread's running turn. It is written in the
 | `session` | integer | required | the session |
 | `id` | string | required | pairs it with its `tool_ended` |
 | `tool` | string | required | the tool's name |
+| `activity` | string | optional | bounded, scrubbed user-visible arguments/results selected by the adapter; text, omitted without text-read permission; since 4.1 |
 | `parent` | string | optional | the `id` of the subagent the tool runs in; absent for the agent's own tools; since 1.2 |
 
 ### Event `tool_ended`
@@ -1736,6 +1858,9 @@ Since 3.23. A `Stop` interrupted the thread's running turn. It is written in the
 | `session` | integer | required | the session |
 | `id` | string | required | as in `tool_started` |
 | `tool` | string | required | the tool's name |
+| `activity` | string | optional | bounded, scrubbed user-visible arguments/results selected by the adapter; text, omitted without text-read permission; since 4.1 |
+
+Activity is at most 16 KiB per event, with an explicit truncation marker. It is not a raw provider message, terminal screen, transcript or hidden reasoning. Known authentication tools, cross-session content readers, credential/environment/private-transcript operations and sensitive named fields are suppressed; pattern redaction is best effort and cannot guarantee arbitrary tool output contains no sensitive content. Missing activity is compatible with older adapters/events. Both events retain their existing lifecycle and identifiers.
 
 ### Event `subagent_started`
 

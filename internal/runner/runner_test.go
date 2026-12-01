@@ -138,6 +138,21 @@ func (w workDir) Confined(_ context.Context, th control.ThreadID, dir string) (s
 	return dir, os.MkdirAll(dir, 0o700)
 }
 
+// publicThreads is the fixture's client. Only the existing threads named
+// here are known to be public; an unlisted thread has unknown privacy.
+type publicThreads map[string]bool
+
+func (publicThreads) NewThread(context.Context, string, string, string) (control.LinkRef, error) {
+	return control.LinkRef{}, errors.New("the runner fixture does not open chat threads")
+}
+
+func (p publicThreads) CheckLink(_ context.Context, l control.LinkRef, _ control.ThreadKind) error {
+	if l.Client != "chat" || l.Channel != "s" || !p[l.Thread] {
+		return control.ErrForbidden
+	}
+	return nil
+}
+
 type options struct {
 	terminal      bool
 	instructions  string
@@ -183,6 +198,7 @@ func build(root string, o options, log io.Writer) (*store.Store, *core.Core, *Ru
 		r.Confine = func(context.Context, ConfinedLaunch) (Confined, error) { return Confined{}, nil }
 	}
 	c := &core.Core{Store: st, Machine: m, People: people.New([]people.Person{{Name: "owner", IDs: []string{ownerFrom}}}, "owner", nil), Scopes: map[string]core.Scope{"s": {Enabled: true, Owner: "chat"}},
+		Owners:     map[string]control.ScopeOwner{"chat": publicThreads{"t": true, "t2": true, "t-k2": true, "t-k3": true}},
 		Workspaces: workDir{root: filepath.Join(root, "work"), die: o.dieWhenPlaced}, Runner: r, Agent: "fake", Log: lg}
 	return st, c, r, nil
 }

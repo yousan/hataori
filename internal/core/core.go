@@ -341,6 +341,8 @@ type Core struct {
 	// SignIn makes dashboard sign-in links; nil when the instance has no
 	// dashboard.
 	SignIn SignIn
+	// Setup is the shared current-owner local dashboard setup operation.
+	Setup DashboardSetup
 	// HostTerms lists and reads the terminals hataori does not own. Nil
 	// when the config leaves them off: HostTerminals and HostScreen are
 	// then refused for every caller.
@@ -445,10 +447,9 @@ type SignIn interface {
 	NewLink(ctx context.Context, person string, way control.Way) (string, error)
 }
 
-// MaySignIn reports whether person may get a dashboard sign-in link, and
-// so whether a dashboard session of theirs is honoured. It is the one rule
-// of who may sign in to the dashboard, for links asked for on the control
-// socket and in chat alike: today the owner only (design, section 10).
+// MaySignIn reports access to the default owner link/session path. Explicit
+// scoped member approval is revalidated separately and never widens this
+// owner predicate (design, section 10).
 func (c *Core) MaySignIn(person string) bool {
 	return person != "" && person == c.People.Owner()
 }
@@ -1407,6 +1408,18 @@ func (a *api) Start(ctx context.Context, r control.StartRequest) (control.Thread
 // key names is not the one asked for.
 var ErrKindKey = errors.New("the key started a thread of another kind")
 
+// CheckConversationCall authorizes a chat call before its client reads the
+// service or records the message. It applies no start-only configuration
+// gates: an existing conversation continues when new starts are disabled.
+// StartConfined checks those settings when starting.
+func (c *Core) CheckConversationCall(caller control.Caller, scope string) error {
+	a := c.As(caller).(*api)
+	if err := a.act(control.OpStart, "Start", scope); err != nil {
+		return err
+	}
+	return nil
+}
+
 // StartConfined is Start, as caller, for a thread of kind, one of the
 // confined ones, whose sessions all run confined (design, section 7.1):
 // with no shell, file tools only in its own directory and only the MCP
@@ -1532,8 +1545,10 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 		}
 	}
 	var observations map[string]placement.Observation
+	var unlockPlacement func()
 	if !confined && a.c.Placement != nil {
-		defer a.c.locks.lock("machine-placement")()
+		unlockPlacement = sync.OnceFunc(a.c.locks.lock("machine-placement"))
+		defer unlockPlacement()
 		observations = a.c.placementObservations(ctx, chosen)
 		if r.Machine != "" {
 			if err := a.c.Store.Update(ctx, func(tx *store.Tx) error {
@@ -1559,6 +1574,11 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 		if other != 0 {
 			a.c.Log.Warn("start refused", "scope", r.Scope, "reason", "another supervisor's own thread of the scope is open", "open", int64(other))
 			return 0, fmt.Errorf("core: start in %q: thread %d, a supervisor's own thread of the scope, is open: %w", r.Scope, other, session.ErrRefused)
+		}
+	}
+	if confined && r.Thread != "" {
+		if err := a.c.checkConfinedLink(ctx, control.LinkRef{Client: sc.Owner, Channel: r.Scope, Thread: r.Thread}, kind); err != nil {
+			return 0, err
 		}
 	}
 	// Before anything is made: a stopped input opens no chat thread and
@@ -1735,6 +1755,11 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 		}
 		return keep(ctx, tx, id, kept, a.caller.NoAnswer)
 	})
+	// The machine choice and capacity reservation are durable together. No
+	// other scope needs to wait for this session's workspace or agent I/O.
+	if unlockPlacement != nil {
+		unlockPlacement()
+	}
 	if errors.Is(err, errDup) { // a concurrent call with the same key won
 		id, _, err := a.c.started(ctx, inboxKey)
 		if err != nil {
@@ -1891,15 +1916,26 @@ func (c *Core) sameKind(ctx context.Context, id control.ThreadID, kind control.T
 // given by Workspaces.Confined. A failure is recorded as the session's end.
 func (c *Core) launch(ctx context.Context, l Launch, repo string) error {
 	defer c.locks.lock(fmt.Sprintf("launch:%d", l.Session))()
-	if c.Placement != nil {
-		var launch int
-		var state string
-		if err := c.Store.DB.QueryRowContext(ctx, `SELECT launch,state FROM sessions WHERE id=?`, l.Session).Scan(&launch, &state); err != nil {
-			return err
-		}
-		if launch == 0 || state != "creating" {
-			return nil
-		}
+	f, pending, err := c.pendingFirstInput(ctx, l.Session)
+	if err != nil || !pending || f.Wake || f.Key != l.Key {
+		return err
+	}
+	// Another handoff may have recorded workspace progress while we waited.
+	l.AcceptedOperation = f.AcceptedOperation
+	l.Dir, l.Principal, l.From, l.Key, l.Input, l.Context = f.Dir, f.Principal, f.From, f.Key, f.Input(), f.Context
+	l.placed, l.NoInput = f.Placed, f.NoInput
+	return c.launchLocked(ctx, l, repo)
+}
+
+func (c *Core) launchLocked(ctx context.Context, l Launch, repo string) error {
+	// Recovery can overlap the original start, including implicit-local mode.
+	var launch int
+	var state string
+	if err := c.Store.DB.QueryRowContext(ctx, `SELECT launch,state FROM sessions WHERE id=?`, l.Session).Scan(&launch, &state); err != nil {
+		return err
+	}
+	if launch == 0 || state != "creating" {
+		return nil
 	}
 	var err error
 	if err := c.AdmitSession(ctx, l.Session); err != nil {
@@ -1988,15 +2024,21 @@ func (c *Core) launch(ctx context.Context, l Launch, repo string) error {
 // session's end.
 func (c *Core) resume(ctx context.Context, sid int64, f FirstInput) error {
 	defer c.locks.lock(fmt.Sprintf("launch:%d", sid))()
-	if c.Placement != nil {
-		var launch int
-		var state string
-		if err := c.Store.DB.QueryRowContext(ctx, `SELECT launch,state FROM sessions WHERE id=?`, sid).Scan(&launch, &state); err != nil {
-			return err
-		}
-		if launch == 0 || state != "creating" {
-			return nil
-		}
+	current, pending, err := c.pendingFirstInput(ctx, sid)
+	if err != nil || !pending || !current.Wake || current.NoInput || current.Key != f.Key || current.Principal != f.Principal {
+		return err
+	}
+	return c.resumeLocked(ctx, sid, current)
+}
+
+func (c *Core) resumeLocked(ctx context.Context, sid int64, f FirstInput) error {
+	var launch int
+	var state string
+	if err := c.Store.DB.QueryRowContext(ctx, `SELECT launch,state FROM sessions WHERE id=?`, sid).Scan(&launch, &state); err != nil {
+		return err
+	}
+	if launch == 0 || state != "creating" {
+		return nil
 	}
 	if err := c.AdmitSession(ctx, sid); err != nil {
 		return c.waitForMachine(ctx, sid, err)
@@ -2020,81 +2062,140 @@ func (c *Core) resume(ctx context.Context, sid int64, f FirstInput) error {
 	return nil
 }
 
+// wake serializes no-input attachment wakes with recovery and the other
+// launch paths. A completed wake must not resume its newly running agent.
+func (c *Core) wake(ctx context.Context, sid int64, principal control.Principal) error {
+	defer c.locks.lock(fmt.Sprintf("launch:%d", sid))()
+	f, pending, err := c.pendingFirstInput(ctx, sid)
+	if err != nil || !pending || !f.Wake || !f.NoInput || f.Principal != principal {
+		return err
+	}
+	return c.wakeLocked(ctx, sid, f.Principal)
+}
+
+// pendingFirstInput is read with the session launch lock held. Direct callers
+// must not replay their metadata over a newer accepted intent after waiting.
+func (c *Core) pendingFirstInput(ctx context.Context, sid int64) (FirstInput, bool, error) {
+	var raw string
+	err := c.Store.DB.QueryRowContext(ctx, `SELECT first_input FROM sessions WHERE id=? AND state='creating' AND launch IN (1,2)`, sid).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return FirstInput{}, false, nil
+	}
+	if err != nil {
+		return FirstInput{}, false, err
+	}
+	var f FirstInput
+	err = json.Unmarshal([]byte(raw), &f)
+	return f, err == nil, err
+}
+
+func (c *Core) wakeLocked(ctx context.Context, sid int64, principal control.Principal) error {
+	var launch int
+	var state string
+	if err := c.Store.DB.QueryRowContext(ctx, `SELECT launch,state FROM sessions WHERE id=?`, sid).Scan(&launch, &state); err != nil {
+		return err
+	}
+	if launch == 0 || state != "creating" {
+		return nil
+	}
+	return c.Runner.Wake(ctx, sid, principal)
+}
+
 // Recover hands the runner what the core committed and a daemon that died
 // did not hand over: the agent of a started or woken session that was
 // never launched; in a scope that left the config, that start fails. Input
 // and answers for running agents are handed over by the runner when it
 // reconnects. Call it after the runner has reconnected.
 func (c *Core) Recover(ctx context.Context) error {
-	rows, err := c.Store.DB.QueryContext(ctx, `SELECT s.id, s.agent, s.model, s.effort, s.first_input, t.id, t.repo, t.confined, t.scope
+	rows, err := c.Store.DB.QueryContext(ctx, `SELECT s.id, t.id
 		FROM sessions s JOIN threads t ON t.id = s.thread_id WHERE s.state = ? AND s.launch IN (1, 2) AND NOT EXISTS(SELECT 1 FROM pending_placements p WHERE p.thread_id=t.id) ORDER BY s.id`, string(control.Creating))
 	if err != nil {
 		return fmt.Errorf("core: recover: %w", err)
 	}
 	type todo struct {
-		l     Launch
-		repo  string
-		scope string
-		f     FirstInput
+		session int64
+		thread  control.ThreadID
 	}
 	var found []todo
 	for rows.Next() {
 		var x todo
-		var fi string
-		if err := rows.Scan(&x.l.Session, &x.l.Agent, &x.l.Model, &x.l.Effort, &fi, &x.l.Thread, &x.repo, &x.l.Confined, &x.scope); err != nil {
+		if err := rows.Scan(&x.session, &x.thread); err != nil {
 			rows.Close()
 			return fmt.Errorf("core: recover: %w", err)
 		}
-		if err := json.Unmarshal([]byte(fi), &x.f); err != nil {
-			c.Log.Error("first input unreadable", "session", x.l.Session, "err", err)
-			continue
-		}
 		found = append(found, x)
 	}
+	err = rows.Err()
 	rows.Close()
+	if err != nil {
+		return fmt.Errorf("core: recover: %w", err)
+	}
 	for _, x := range found {
-		if c.Placement != nil && !x.l.Confined {
-			allowed, err := c.RevalidatePlacementLaunch(ctx, x.l.Session)
-			if err != nil {
-				return err
-			}
-			if !allowed {
-				continue
-			}
+		if err := c.recoverSession(ctx, x.session, x.thread); err != nil {
+			return err
 		}
-		if sc, ok := c.Scopes[x.scope]; !ok || !sc.Enabled {
-			// Nothing starts in a scope that left the config: its start
-			// failed, as the thread's reader sees.
-			c.Log.Warn("a start is not made after a restart", "session", x.l.Session, "scope", x.scope, "reason", "the scope is not in the config")
-			if err := c.Machine.Apply(ctx, x.l.Session, session.Input{Kind: session.Exit, Reason: "start: the scope is not in the config"}); err != nil {
-				c.Log.Error("recording a failed start", "session", x.l.Session, "err", err)
-			}
-			continue
-		}
-		in := x.f.Input()
-		if x.f.Wake && x.f.NoInput {
-			if err = c.Runner.Wake(ctx, x.l.Session, x.f.Principal); err != nil {
-				if c.Placement != nil {
-					if err := c.waitForMachine(ctx, x.l.Session, err); err != nil {
-						return err
-					}
-					continue
-				}
-				if ferr := c.Machine.Apply(ctx, x.l.Session, session.Input{Kind: session.Exit, Reason: "resume: " + err.Error()}); ferr != nil {
-					c.Log.Error("recording a failed resume", "session", x.l.Session, "err", ferr)
-				}
-			}
-		} else if x.f.Wake {
-			err = c.resume(ctx, x.l.Session, x.f)
-		} else {
-			x.l.AcceptedOperation = x.f.AcceptedOperation
-			x.l.Dir, x.l.Principal, x.l.From, x.l.Key, x.l.Input, x.l.Context = x.f.Dir, x.f.Principal, x.f.From, x.f.Key, in, x.f.Context
-			x.l.placed, x.l.NoInput = x.f.Placed, x.f.NoInput
-			err = c.launch(ctx, x.l, x.repo)
-		}
+	}
+	return nil
+}
+
+func (c *Core) recoverSession(ctx context.Context, sid int64, thread control.ThreadID) error {
+	// A newer Send or Attach may have been accepted while recovery waited.
+	// Reconstruct the current intent only after serializing with every runner
+	// handoff, and keep that session lock through revalidation and execution.
+	defer c.locks.lock(fmt.Sprintf("launch:%d", sid))()
+	l := Launch{Session: sid, Thread: thread}
+	var repo, scope, raw string
+	err := c.Store.DB.QueryRowContext(ctx, `SELECT s.agent,s.model,s.effort,s.first_input,t.repo,t.confined,t.scope FROM sessions s JOIN threads t ON t.id=s.thread_id
+		WHERE s.id=? AND s.state='creating' AND s.launch IN (1,2) AND NOT EXISTS(SELECT 1 FROM pending_placements p WHERE p.thread_id=t.id)`, sid).
+		Scan(&l.Agent, &l.Model, &l.Effort, &raw, &repo, &l.Confined, &scope)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("core: recover: %w", err)
+	}
+	var f FirstInput
+	if err := json.Unmarshal([]byte(raw), &f); err != nil {
+		c.Log.Error("first input unreadable", "session", sid, "err", err)
+		return nil
+	}
+	if c.Placement != nil && !l.Confined {
+		allowed, err := c.RevalidatePlacementLaunch(ctx, sid)
 		if err != nil {
-			c.Log.Error("recovering a session", "session", x.l.Session, "err", err)
+			return err
 		}
+		if !allowed {
+			return nil
+		}
+	}
+	if sc, ok := c.Scopes[scope]; !ok || !sc.Enabled {
+		// Nothing starts in a scope that left the config: its start
+		// failed, as the thread's reader sees.
+		c.Log.Warn("a start is not made after a restart", "session", sid, "scope", scope, "reason", "the scope is not in the config")
+		if err := c.Machine.Apply(ctx, sid, session.Input{Kind: session.Exit, Reason: "start: the scope is not in the config"}); err != nil {
+			c.Log.Error("recording a failed start", "session", sid, "err", err)
+		}
+		return nil
+	}
+	if f.Wake && f.NoInput {
+		if err = c.wakeLocked(ctx, sid, f.Principal); err != nil {
+			if c.Placement != nil {
+				return c.waitForMachine(ctx, sid, err)
+			}
+			if ferr := c.Machine.Apply(ctx, sid, session.Input{Kind: session.Exit, Reason: "resume: " + err.Error()}); ferr != nil {
+				c.Log.Error("recording a failed resume", "session", sid, "err", ferr)
+			}
+		}
+	} else if f.Wake {
+		err = c.resumeLocked(ctx, sid, f)
+	} else {
+		l.AcceptedOperation = f.AcceptedOperation
+		l.Dir, l.Principal, l.From, l.Key, l.Input, l.Context = f.Dir, f.Principal, f.From, f.Key, f.Input(), f.Context
+		l.placed, l.NoInput = f.Placed, f.NoInput
+		err = c.launchLocked(ctx, l, repo)
+	}
+	if err != nil {
+		c.Log.Error("recovering a session", "session", sid, "err", err)
 	}
 	return nil
 }
@@ -2941,7 +3042,12 @@ func (a *api) SignInLink(ctx context.Context, way control.Way) (string, error) {
 	}
 	person := string(a.caller.Principal)
 	if !a.c.MaySignIn(person) {
-		return "", a.refused("SignInLink", "", "the person may not sign in to the dashboard")
+		return a.memberSignInLink(ctx, way)
+	}
+	if a.c.Setup != nil {
+		if err := a.c.Setup.Authorize(ctx, a.caller); err != nil {
+			return "", err
+		}
 	}
 	if a.c.SignIn == nil {
 		return "", fmt.Errorf("core: SignInLink: %w", ErrNoDashboard)
@@ -2950,6 +3056,13 @@ func (a *api) SignInLink(ctx context.Context, way control.Way) (string, error) {
 	case "", control.WayLocal, control.WayWeb:
 	default:
 		return "", fmt.Errorf("core: SignInLink: %q is not a listener: say %q or %q", way, control.WayLocal, control.WayWeb)
+	}
+	if a.c.Setup != nil {
+		if ready, ok := a.c.SignIn.(interface {
+			NewReadyLink(context.Context, string, control.Way) (string, error)
+		}); ok {
+			return ready.NewReadyLink(ctx, person, way)
+		}
 	}
 	return a.c.SignIn.NewLink(ctx, person, way)
 }
@@ -3198,7 +3311,7 @@ func (a *api) attachmentSession(ctx context.Context, id control.ThreadID, name s
 		return 0, err
 	}
 	if wake {
-		if err := a.c.Runner.Wake(ctx, sid, a.caller.Principal); err != nil {
+		if err := a.c.wake(ctx, sid, a.caller.Principal); err != nil {
 			if a.c.Placement != nil && (remote || errors.Is(err, ErrPlacementWait) || a.c.uncertainLocalLaunch(ctx, sid)) {
 				if saveErr := a.c.waitForMachine(ctx, sid, err); saveErr != nil {
 					return 0, saveErr

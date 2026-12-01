@@ -63,7 +63,13 @@ func (f *FrontEnd) Commands() []surface.CommandSpec {
 	}, {
 		Name:        dashboardCommand,
 		Description: "Get a dashboard sign-in link in a direct message",
-		Private:     true,
+		Args: []surface.ArgSpec{{Name: "action", Description: "Setup/member request or owner request-review/approve/deny/revoke; omit for a link"},
+			{Name: "reference", Description: "Your private pending request or setup reference"},
+			{Name: "version", Description: "The exact plan version for apply or cancel"},
+			{Name: "listen", Description: "Explicit loopback address for a local plan"},
+			{Name: "scope", Description: "Requested scope where you already have permission"},
+			{Name: "route", Description: "Requested local or web route; grants no access"}},
+		Private: true,
 	}, {
 		Name:        attachCommand,
 		Description: "Show a hataori thread here too",
@@ -167,11 +173,16 @@ func (f *FrontEnd) textCommand(in surface.Inbound) (surface.Command, bool) {
 		return surface.Command{}, false
 	}
 	o, ok := parseTrigger(f.Trigger, in.Text)
+	var args []surface.Arg
+	if parsed, yes := textDashboardArgs(o.Prompt); yes {
+		o.Prompt = dashboardCommand
+		args = parsed
+	}
 	if !ok || o.Machine != "" || o.Agent != "" || o.Repo != "" || o.Model != "" || o.Effort != "" || (o.Prompt != stopCommand && o.Prompt != statusCommand && o.Prompt != dashboardCommand) {
 		return surface.Command{}, false
 	}
 	ref := in.Ref
-	return surface.Command{Conv: in.Ref.Conv, Author: in.Author, ID: in.Ref.ID, Name: o.Prompt, Reply: &ref}, true
+	return surface.Command{Conv: in.Ref.Conv, Author: in.Author, ID: in.Ref.ID, Name: o.Prompt, Args: args, Reply: &ref}, true
 }
 
 // textCommandOnce handles a message that gives a command in words after the
