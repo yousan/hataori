@@ -22,6 +22,7 @@ import (
 
 	"github.com/yousan/hataori/internal/activity"
 	"github.com/yousan/hataori/internal/agent"
+	"github.com/yousan/hataori/internal/attachments"
 	"github.com/yousan/hataori/internal/chat"
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/core"
@@ -524,25 +525,8 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	if err := sv.Restore(ctx); err != nil {
 		return err
 	}
-	if err := r.Reconnect(ctx); err != nil {
-		return err
-	}
-	// Reconnect established existing hosts and their authority above. New
-	// workspace preparation must not delay the socket or chat frontends.
-	// Cancel and join recovery before closing the runner or store.
-	recoverCtx, recoverCancel := context.WithCancel(ctx)
-	recoverDone := make(chan struct{})
-	defer func() { recoverCancel(); <-recoverDone }()
-	go func() {
-		defer close(recoverDone)
-		if err := c.Recover(recoverCtx); err != nil {
-			if recoverCtx.Err() == nil {
-				end(daemonServiceError{err})
-			}
-			return
-		}
-		c.RunPlacements(recoverCtx)
-	}()
+	// Resolve recovered attachments only after every driver is initialized.
+	// The driver map is immutable before reconnect/recovery can read it.
 	// The login relay (section 4.7). It starts flows only once a client of
 	// the owner takes its updates: the chat front end sets Notify.
 	lr := &relay.Relay{Store: st, Adapters: adapters, People: cfg.People, Off: !cfg.LoginRelay, Log: lg, Guard: []string{exe, "login-guard"}}
@@ -581,6 +565,25 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			}
 		}
 	}
+	if err := r.Reconnect(ctx); err != nil {
+		return err
+	}
+	// Reconnect established existing hosts and their authority above. New
+	// workspace preparation must not delay the socket or chat frontends.
+	// Cancel and join recovery before closing the runner or store.
+	recoverCtx, recoverCancel := context.WithCancel(ctx)
+	recoverDone := make(chan struct{})
+	defer func() { recoverCancel(); <-recoverDone }()
+	go func() {
+		defer close(recoverDone)
+		if err := c.Recover(recoverCtx); err != nil {
+			if recoverCtx.Err() == nil {
+				end(daemonServiceError{err})
+			}
+			return
+		}
+		c.RunPlacements(recoverCtx)
+	}()
 	configureDashboardAccessNotices(c, fronts)
 	// The front ends end, and are waited for, before what they use is closed.
 	feCtx, feCancel := context.WithCancel(ctx)
@@ -1105,6 +1108,7 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 			}
 		}
 	}
+	c.Attachments = &attachments.Manager{Root: root, Store: st, Driver: func(client string) surface.Driver { return drivers[client] }}
 	return fronts, nil
 }
 

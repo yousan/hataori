@@ -32,6 +32,9 @@ type heldAction struct {
 	Busy             control.Busy   `json:"busy,omitempty"`
 	QuestionPosition int64          `json:"question_position,omitempty"` // opening event of the typed question
 	QuestionInput    bool           `json:"question_input,omitempty"`    // typed reply: its input gate already ran
+	// Private durable metadata: control.Input deliberately omits both on wire.
+	Attachments []control.IncomingFile `json:"attachments,omitempty"`
+	Files       []control.InputFile    `json:"files,omitempty"`
 }
 
 // RevalidateInitial runs inside the read commit before unwritten initial
@@ -326,6 +329,13 @@ func (a *api) hold(ctx context.Context, id control.ThreadID, kind, key, request 
 		body.Caller = a.caller
 		body.Caller.May = 0
 		body.Caller.Scopes = nil
+		body.Files = body.Input.Files
+		body.Attachments = append([]control.IncomingFile(nil), body.Input.Attachments...)
+		for i := range body.Attachments {
+			// Held actions belong to remote workers, which get named skips.
+			// Their retained receipt needs the name, never a signed URL.
+			body.Attachments[i].URL = ""
+		}
 		data, err := json.Marshal(body)
 		if err != nil {
 			return err
@@ -413,6 +423,7 @@ func (c *Core) DispatchHeld(ctx context.Context) error {
 		if err = json.Unmarshal([]byte(v.data), &body); err != nil {
 			return err
 		}
+		body.Input.Attachments, body.Input.Files = body.Attachments, body.Files
 		var scope, repo, run string
 		var sid int64
 		if err = c.Store.DB.QueryRowContext(ctx, `SELECT t.scope,t.repo,s.id,x.run FROM threads t JOIN sessions s ON s.id=(SELECT max(v.id) FROM sessions v WHERE v.thread_id=t.id) JOIN session_machine_runs x ON x.session_id=s.id WHERE t.id=?`, v.thread).Scan(&scope, &repo, &sid, &run); err != nil {
