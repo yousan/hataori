@@ -366,3 +366,26 @@ func TestQuestionReplySenderKeepsHeldReceiptAcrossRetryAndRecovery(t *testing.T)
 		})
 	}
 }
+
+// Sender attribution also identifies a message already given as input. An
+// edit of that same accepted reply must never execute a text command.
+func TestQuestionReplySenderKeepsSourceMessageIdentityOnEdit(t *testing.T) {
+	f, _, _, q, _ := questionSenderFixture(t)
+	in := senderReply(f, q, owner, "accepted answer")
+	if err := f.fe.handle(in); err != nil {
+		t.Fatal(err)
+	}
+	in.Text = "!go stop"
+	if err := f.fe.handle(in); err != nil {
+		t.Fatal(err)
+	}
+	f.runner.mu.Lock()
+	stops := f.runner.stops
+	f.runner.mu.Unlock()
+	if stops != 0 {
+		t.Fatalf("an edited accepted reply ran a stop command: stops=%d", stops)
+	}
+	if got := strings.Join(f.runner.handed(), ";"); got != "deliver prime;answer q1 accepted answer" {
+		t.Fatalf("edited reply changed accepted input: %s", got)
+	}
+}

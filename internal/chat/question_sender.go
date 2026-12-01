@@ -57,6 +57,12 @@ func (f *FrontEnd) answerQuestionInput(ctx context.Context, answerer control.Que
 	// An abandoned pre-admission reservation may be replaced on the next attempt.
 	reserved := false
 	err := f.Outbox.Store.Update(ctx, func(tx *store.Tx) error {
+		// Preserve the source-message identity used by textCommandOnce: a reply
+		// already given as input cannot become a command when redelivered edited.
+		// This matches Send's pre-admission rememberSender record, including refusals.
+		if _, err := tx.ExecContext(ctx, `INSERT INTO chat_senders(client,key,lamp,channel,thread,message,ping) VALUES(?,?,'message',?,?,?,?) ON CONFLICT DO NOTHING`, f.Name, in.Ref.ID, in.Ref.Conv.Channel, in.Ref.Conv.Thread, in.Ref.ID, pingOf(in.Author)); err != nil {
+			return err
+		}
 		var accepted bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM turns WHERE trigger=?)
  OR EXISTS(SELECT 1 FROM machine_held_actions WHERE thread_id=? AND kind='answer' AND key=?)`, key, int64(thread), receipt).Scan(&accepted); err != nil {
