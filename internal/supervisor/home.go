@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/store"
@@ -168,7 +169,8 @@ func (r *waking) checkpoint(ctx context.Context) error {
 		return nil
 	}
 	if r.read > r.pos && r.flush == nil {
-		r.flush = r.w.clock().After(holdStep)
+		// Cursor persistence is maintenance wall time, independent of turn/gate clocks.
+		r.flush = time.NewTimer(holdStep)
 	}
 	if r.w.target == 0 || !r.retiring {
 		return nil
@@ -191,6 +193,10 @@ func (r *waking) checkpoint(ctx context.Context) error {
 		return err
 	}); err != nil {
 		return err
+	}
+	if r.flush != nil {
+		r.flush.Stop()
+		r.flush = nil
 	}
 	return errReaderRetired
 }

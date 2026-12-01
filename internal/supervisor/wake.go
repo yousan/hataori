@@ -371,7 +371,7 @@ type waking struct {
 	bg       <-chan time.Time          // a step towards the first waiting thread's BackgroundWait
 	caught   bool                      // the stored events were read: waits are timed from now on
 	retiring bool                      // check closure after its pending work drains
-	flush    <-chan time.Time          // bounded idle cursor checkpoints, not one write per event
+	flush    *time.Timer               // bounded idle cursor checkpoints, not one write per event
 	// due is whether a reminder is due and no stored wake carries it;
 	// remindAt is a step towards the next one (remind).
 	due      bool
@@ -435,8 +435,17 @@ func (w *Waker) run(ctx context.Context) error {
 			return err
 		}
 	}
+	defer func() {
+		if r.flush != nil {
+			r.flush.Stop()
+		}
+	}()
 	for {
 		var err error
+		var flush <-chan time.Time
+		if r.flush != nil {
+			flush = r.flush.C
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -448,7 +457,7 @@ func (w *Waker) run(ctx context.Context) error {
 				return errors.New("supervisor: the events ended")
 			}
 			err = r.event(ctx, e)
-		case <-r.flush:
+		case <-flush:
 			r.flush = nil
 			if r.caught && r.empty() && r.sending == nil && len(r.waiting) == 0 && r.read > r.pos {
 				err = r.advance(ctx, r.read)

@@ -508,14 +508,6 @@ func TestRunningTurnOutputFollowsAcceptedHomeAtItsCompletion(t *testing.T) {
 	}
 }
 
-type checkpointClock struct {
-	at
-	tick  chan time.Time
-	calls int
-}
-
-func (c *checkpointClock) After(time.Duration) <-chan time.Time { c.calls++; return c.tick }
-
 func TestIdleHomeCursorWaitsForBatchedCheckpoint(t *testing.T) {
 	ctx := context.Background()
 	c := remindStore(t)
@@ -523,12 +515,17 @@ func TestIdleHomeCursorWaitsForBatchedCheckpoint(t *testing.T) {
 	if err := Begin(ctx, c, "c1"); err != nil {
 		t.Fatal(err)
 	}
-	clock := &checkpointClock{tick: make(chan time.Time, 1)}
-	r := newWaking(&Waker{Core: c, Scope: "c1", target: older, Clock: clock})
+	r := newWaking(&Waker{Core: c, Scope: "c1", target: older})
 	if err := r.load(ctx); err != nil {
 		t.Fatal(err)
 	}
 	r.caught = true
+	var timer *time.Timer
+	t.Cleanup(func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	})
 	for pos := uint64(1); pos <= 20; pos++ {
 		if err := r.event(ctx, control.Event{Pos: pos, Thread: worker, Kind: "text"}); err != nil {
 			t.Fatal(err)
@@ -536,17 +533,22 @@ func TestIdleHomeCursorWaitsForBatchedCheckpoint(t *testing.T) {
 		if err := r.checkpoint(ctx); err != nil {
 			t.Fatal(err)
 		}
+		if timer == nil {
+			timer = r.flush
+		} else if timer != r.flush {
+			t.Fatal("idle event replaced the checkpoint timer")
+		}
 	}
 	var stored uint64
 	if err := c.Store.DB.QueryRow(`SELECT pos FROM supervisor_conversation_wakes WHERE thread=1`).Scan(&stored); err != nil {
 		t.Fatal(err)
 	}
-	if stored != 0 || r.flush == nil || clock.calls != 1 {
+	if stored != 0 || r.flush == nil {
 		t.Fatalf("idle events were not batched: stored=%d timer=%v", stored, r.flush != nil)
 	}
 	// Draining the batch durably saves the last event, without needing another.
-	clock.tick <- time.Time{}
-	<-r.flush
+	r.flush.Reset(0)
+	<-r.flush.C
 	if err := r.advance(ctx, r.read); err != nil {
 		t.Fatal(err)
 	}
