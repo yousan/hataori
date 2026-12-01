@@ -163,7 +163,8 @@ func memoryChanges(sid int64, told, now map[string]string) []Change {
 func (s *Sessions) TurnContext(ctx context.Context, tx *store.Tx, sid int64) (string, error) {
 	var kind control.ThreadKind
 	var dir string
-	if err := tx.QueryRowContext(ctx, `SELECT t.kind, t.workspace FROM threads t JOIN sessions s ON s.thread_id = t.id WHERE s.id = ?`, sid).Scan(&kind, &dir); err != nil {
+	var launched bool
+	if err := tx.QueryRowContext(ctx, `SELECT t.kind, t.workspace, s.spec != '' FROM threads t JOIN sessions s ON s.thread_id = t.id WHERE s.id = ?`, sid).Scan(&kind, &dir, &launched); err != nil {
 		return "", err
 	}
 	if kind != control.KindConversation {
@@ -178,8 +179,9 @@ func (s *Sessions) TurnContext(ctx context.Context, tx *store.Tx, sid int64) (st
 		return "", err
 	}
 	// At a session's first launch its user files are supplied as instructions;
-	// only notes need the separate context. Subsequent launches preserve notes.
-	if len(told) == 0 {
+	// only notes need the separate context. An empty fingerprint record can
+	// also belong to a live conversation upgraded from before this table.
+	if !launched {
 		for _, name := range UserFiles {
 			delete(now, name)
 		}

@@ -1132,7 +1132,8 @@ func (s *ScopeFiles) ownFile(parent *os.Root, tmp fs.FileInfo, w placing, placed
 // finish records what became of the write id, which clear cleared, and takes
 // back the directories of one that was not made. One of the user's files
 // that was written stays recorded until the line that names it was posted
-// (Ended); every other write is forgotten.
+// (Ended). One latest WorkPath write retains its report association; other
+// writes are forgotten.
 func (s *ScopeFiles) finish(ctx context.Context, root *os.Root, id int64, w placing, made bool) error {
 	if !made {
 		s.unmake(root, w)
@@ -1142,6 +1143,9 @@ func (s *ScopeFiles) finish(ctx context.Context, root *os.Root, id int64, w plac
 		query, args = `UPDATE supervisor_writes SET done = 1, name = ? WHERE id = ?`, []any{w.name, id}
 	}
 	err := s.Store.Update(ctx, func(tx *store.Tx) error {
+		if made && w.path == WorkPath {
+			return retainWorkWrite(ctx, tx, id)
+		}
 		_, err := tx.ExecContext(ctx, query, args...)
 		return err
 	})
@@ -1233,7 +1237,7 @@ func (s *ScopeFiles) Ended(ctx context.Context, scope string, thread control.Thr
 // Untold are the turns of scope's supervisor threads that ended (Ended) and
 // whose files were not said to be named (Named).
 func (s *ScopeFiles) Untold(ctx context.Context, scope string) ([]FilesTurn, error) {
-	rows, err := s.Store.DB.QueryContext(ctx, `SELECT DISTINCT thread, told, name FROM supervisor_writes WHERE scope = ? AND done = 1 AND told > 0 ORDER BY told, thread`, scope)
+	rows, err := s.Store.DB.QueryContext(ctx, `SELECT DISTINCT thread, told, name FROM supervisor_writes WHERE scope = ? AND done = 1 AND told > 0 AND name <> '' ORDER BY told, thread`, scope)
 	if err != nil {
 		return nil, fmt.Errorf("supervisor: the user's files that a turn wrote: %w", err)
 	}

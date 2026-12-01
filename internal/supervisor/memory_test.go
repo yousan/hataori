@@ -3,11 +3,14 @@ package supervisor
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/yousan/hataori/internal/store"
 )
 
 func TestMemoryFingerprintsAndCaps(t *testing.T) {
@@ -100,5 +103,62 @@ func TestMemoryFingerprintsAndCaps(t *testing.T) {
 	}
 	if len(memoryChanges(1, told, many)) != 5 {
 		t.Fatal("capped changes were lost")
+	}
+}
+
+// Upgraded live conversations have no per-session fingerprints until this
+// migration. An empty record must not make every later input look like the
+// first launch, whose instructions have yet to supply the user files.
+func TestConversationMemoryAfterUpgrade(t *testing.T) {
+	for _, launched := range []bool{false, true} {
+		t.Run(fmt.Sprint(launched), func(t *testing.T) {
+			var log bytes.Buffer
+			s, _ := layerSessions(t, &log)
+			dir := t.TempDir()
+			ctx := context.Background()
+			if _, err := s.Core.Store.DB.Exec(`INSERT INTO threads(id,scope,key,started_by,state,kind,workspace,created_at,updated_at) VALUES(2,'c1','conversation','p','idle','conversation',?,0,0)`, dir); err != nil {
+				t.Fatal(err)
+			}
+			sessionOf(t, s.Core, 2, 2)
+			if launched {
+				if _, err := s.Core.Store.DB.Exec(`UPDATE sessions SET spec='{}',agent_session_id='existing-conversation' WHERE id=2`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, name := range []string{"SOUL.md", "AGENTS.md"} {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte("updated instructions\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			context := func() string {
+				t.Helper()
+				var text string
+				if err := s.Core.Store.Update(ctx, func(tx *store.Tx) error {
+					var err error
+					text, err = s.TurnContext(ctx, tx, 2)
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				return text
+			}
+			first := context()
+			for _, name := range []string{"SOUL.md", "AGENTS.md"} {
+				if strings.Contains(first, name) != launched {
+					t.Fatalf("launched=%v, context %q", launched, first)
+				}
+			}
+			if got := context(); got != "" {
+				t.Fatalf("repeated unchanged context: %q", got)
+			}
+			if launched {
+				if err := os.WriteFile(filepath.Join(dir, "SOUL.md"), []byte("another edit\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if got := context(); !strings.Contains(got, "SOUL.md") || strings.Contains(got, "AGENTS.md") {
+					t.Fatalf("later edit context: %q", got)
+				}
+			}
+		})
 	}
 }

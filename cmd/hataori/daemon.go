@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/yousan/hataori/internal/activity"
 	"github.com/yousan/hataori/internal/agent"
 	"github.com/yousan/hataori/internal/chat"
 	"github.com/yousan/hataori/internal/control"
@@ -51,7 +52,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	defer end(nil)
 	defer func() {
 		// What ctx ended made fail meanwhile is not the reason.
-		var f frontEndError
+		var f daemonServiceError
 		if errors.As(context.Cause(ctx), &f) {
 			err = f.error
 		}
@@ -94,15 +95,17 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	}
 	agentName := cfg.Agent
 	// The scopes that name a supervisor (design, section 7.1). It runs on the
-	// default adapter.
+	// explicitly selected adapter, or the instance default.
 	supervisors := map[string]supervisor.Scope{}
 	for i, s := range cfg.Scopes {
 		sv := s.Supervisor
 		if sv == nil {
 			continue
 		}
-		if sv.Agent != "" && sv.Agent != agentName {
-			return fmt.Errorf("config: key %q: %q is not the default agent adapter %q", fmt.Sprintf("scopes[%d].supervisor.agent", i), sv.Agent, agentName)
+		if sv.Agent != "" {
+			if _, ok := adapters[sv.Agent]; !ok {
+				return fmt.Errorf("config: key %q: no configured agent adapter %q", fmt.Sprintf("scopes[%d].supervisor.agent", i), sv.Agent)
+			}
 		}
 		// Each entry must be an address a thread's workspace can be cloned
 		// from, as an order's repo: must.
@@ -113,7 +116,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			}
 			repos = append(repos, supervisor.Repo{Address: r.Address, Forge: r.Forge})
 		}
-		supervisors[s.Key] = supervisor.Scope{Model: sv.Model, Effort: sv.Effort, Instructions: sv.Instructions, Repos: repos,
+		supervisors[s.Key] = supervisor.Scope{Agent: sv.Agent, Model: sv.Model, Effort: sv.Effort, Instructions: sv.Instructions, Repos: repos,
 			Autonomy: sv.Autonomy, Trusted: sv.TrustedAuthors,
 			Limits:       supervisor.Limits{Turns: sv.TurnsPerHour, Sends: sv.SendsPerHour, Tokens: sv.TokensPerDay},
 			RemindersMax: sv.RemindersMax, Report: sv.Report, ReportEvery: sv.ReportEvery, Mention: sv.Mention, QuietHours: sv.QuietHours,
@@ -152,6 +155,13 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		return err
 	}
 	defer st.Close()
+	bindings := make([]store.MachineBinding, 0, len(cfg.Machines))
+	for _, machine := range cfg.Machines {
+		bindings = append(bindings, store.MachineBinding{Key: machine.Key, SSH: machine.SSH, Root: machine.Root})
+	}
+	if err := st.SyncMachines(ctx, bindings); err != nil {
+		return err
+	}
 	lg := slog.New(slog.NewTextHandler(logOut, nil))
 	// Before anything reads a thread: existing threads get their first
 	// link, once (design, section 6.2).
@@ -176,6 +186,13 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		Host: host.Command{Path: exe, Args: []string{"host"}}, Root: abs, Log: lg, IdlePeriod: cfg.Idle,
 		ContextBytes: cfg.ContextBytes, Cols: uint16(cfg.TerminalCols), Rows: uint16(cfg.TerminalRows)}
 	defer r.Close()
+	connections, err := startMachineConnections(ctx, abs, cfg, st, r)
+	if err != nil {
+		return err
+	}
+	if connections != nil {
+		defer connections.Close()
+	}
 	// The tmux windows hataori starts, with the "holder" key, are in tmux
 	// sessions named after the instance, so that two never meet; and those
 	// of windows people started are held with the same program.
@@ -213,7 +230,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	scopes := map[string]core.Scope{}
 	var keys []string
 	for _, s := range cfg.Scopes {
-		cs := core.Scope{Name: s.Name, Enabled: s.Enabled, Owner: s.Client, Agent: s.Agent, Model: s.Model, Effort: s.Effort, ShowIn: s.ShowIn}
+		cs := core.Scope{Name: s.Name, Enabled: s.Enabled, Owner: s.Client, Agent: s.Agent, Model: s.Model, Effort: s.Effort, ShowIn: s.ShowIn, Machines: s.Machines}
 		if s.Supervisor != nil {
 			cs.ConversationsAtOnce = s.Supervisor.ConversationsAtOnce
 		}
@@ -233,6 +250,15 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	c = &core.Core{Agents: agents, Store: st, Machine: m, Scopes: scopes, Owners: map[string]control.ScopeOwner{}, People: cfg.People,
 		Workspaces: maker, Remover: remover, Restorer: remover,
 		Runner: r, Agent: agentName, Model: cfg.Model, Effort: cfg.Effort, Log: lg}
+	c.CanOmitProjectSettings = func(name string) bool { return agent.CanOmitProjectSettings(adapters[name]) }
+	for _, machine := range cfg.Machines {
+		if machine.Key == instance.LocalMachine {
+			c.LocalAgents = machine.Agents
+		}
+	}
+	if err := configurePlacement(ctx, abs, cfg, c, r, grants, adapters); err != nil {
+		return err
+	}
 	// Also for threads a supervisor started that the config no longer names.
 	c.SupervisorOf = supervisor.StartedBy
 	for _, s := range cfg.Scopes {
@@ -275,6 +301,9 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	// listens before anything else serves, so a config it refuses stops the
 	// daemon with the reason.
 	var dash *dashboard.Server
+	if err := configureLocalDashboardSetup(ctx, in.Root, cfg, st, c); err != nil {
+		return err
+	}
 	if d := cfg.Dashboard; d != nil {
 		dc := dashboard.Config{HostInput: hostInput, MayOperate: func(person string) bool {
 			return c.MaySignIn(person) && dashboardCaller(cfg.People, seen, cfg.HostTerminals, hostInput, person).May.Has(control.OpHostInput)
@@ -319,6 +348,8 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		c.SignIn = dash
 	}
 
+	configureDashboardMembers(c, dash)
+
 	// The socket's connections are the owner's, and only they may make a
 	// dashboard sign-in link, attach a terminal on the host, and close,
 	// remove and reopen threads.
@@ -327,6 +358,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	// now; a take-in without window reports finds no window.
 	owner := control.OpRead | control.OpStart | control.OpSend | control.OpAnswer | control.OpStop | control.OpSignIn | control.OpAttach |
 		control.OpClose | control.OpRemove | control.OpReopen | control.OpName | control.OpTakeIn | control.OpTrust
+	owner |= control.OpSetup | control.OpDashboardDecision
 	if cfg.HostTerminals { // off unless the config turns it on; only the owner gets it
 		lister := &hostterm.Lister{Own: own}
 		if hostTermsHook != nil {
@@ -372,6 +404,20 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			defer c.StopHostInput(15 * time.Second) // each end logged and its buffer deleted before the daemon exits
 		}
 	}
+	// Validate/bind native transport before background workers start. HTTP
+	// acceptance starts later, with the other dashboard serving goroutines.
+	var native *nativeDashboard
+	if enabled, _ := ctx.Value(nativeDashboardKey{}).(bool); enabled {
+		identity, err := st.MainIdentity(ctx)
+		if err != nil {
+			return err
+		}
+		native, err = listenNativeDashboard(abs, identity, cfg, c, seen, hostInput, lg)
+		if err != nil {
+			return err
+		}
+		defer native.close()
+	}
 	srv, err := wire.Listen(abs, c.As(control.Caller{Principal: control.Principal(cfg.Owner), Scopes: seen, May: owner}), lg)
 	if err != nil {
 		return err
@@ -415,6 +461,10 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	c.ApprovedStart = sv.CheckStart
 	c.TurnContext = sv.TurnContext
 	r.TurnContext = sv.TurnContext
+	c.Deferred = &core.DeferredInputs{Core: c, Policy: sv.DeferredPolicy, Transport: r.DeferredTransport}
+	r.Deferred = c.Deferred
+	r.RevalidatePending = c.RevalidatePending
+	r.RevalidateInitial = c.RevalidateInitial
 	// A test's token: of the scope's autonomy, or, for a scope that names no
 	// supervisor, one that acts, as every token did before autonomy (#650).
 	issueSupervisor := func(scope string) (string, error) {
@@ -479,9 +529,22 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	if err := r.Reconnect(ctx); err != nil {
 		return err
 	}
-	if err := c.Recover(ctx); err != nil {
-		return err
-	}
+	// Reconnect established existing hosts and their authority above. New
+	// workspace preparation must not delay the socket or chat frontends.
+	// Cancel and join recovery before closing the runner or store.
+	recoverCtx, recoverCancel := context.WithCancel(ctx)
+	recoverDone := make(chan struct{})
+	defer func() { recoverCancel(); <-recoverDone }()
+	go func() {
+		defer close(recoverDone)
+		if err := c.Recover(recoverCtx); err != nil {
+			if recoverCtx.Err() == nil {
+				end(daemonServiceError{err})
+			}
+			return
+		}
+		c.RunPlacements(recoverCtx)
+	}()
 	// The login relay (section 4.7). It starts flows only once a client of
 	// the owner takes its updates: the chat front end sets Notify.
 	lr := &relay.Relay{Store: st, Adapters: adapters, People: cfg.People, Off: !cfg.LoginRelay, Log: lg, Guard: []string{exe, "login-guard"}}
@@ -511,6 +574,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			}
 		}
 	}
+	configureDashboardAccessNotices(c, fronts)
 	// The front ends end, and are waited for, before what they use is closed.
 	feCtx, feCancel := context.WithCancel(ctx)
 	var feDone sync.WaitGroup
@@ -520,7 +584,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		go func() {
 			defer feDone.Done()
 			if err := fe.Run(feCtx); err != nil && feCtx.Err() == nil {
-				end(frontEndError{err}) // it returns only for what will not pass
+				end(daemonServiceError{err}) // it returns only for what will not pass
 			}
 		}()
 	}
@@ -568,6 +632,14 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		}
 	}
 	{
+		// Delivery recovery is independent of model wakes, and also runs when
+		// the last configured supervisor was removed, to refuse old grants.
+		deferredCtx, deferredCancel := context.WithCancel(ctx)
+		deferredDone := make(chan struct{})
+		defer func() { deferredCancel(); <-deferredDone }()
+		go func() { defer close(deferredDone); c.Deferred.Run(deferredCtx) }()
+	}
+	{
 		// What waits for a conversation's place. It ends, and is waited for,
 		// before the store is closed.
 		giveCtx, giveCancel := context.WithCancel(ctx)
@@ -597,6 +669,9 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			defer close(purgeDone)
 			purgePass(purgeCtx, remover, lg)
 		}()
+	}
+	if native != nil {
+		native.serve(ctx)
 	}
 	if dash != nil {
 		go func() {
@@ -657,8 +732,8 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	return err
 }
 
-// frontEndError is the error of a chat front end that ended the daemon.
-type frontEndError struct{ error }
+// daemonServiceError is a background service error that ended the daemon.
+type daemonServiceError struct{ error }
 
 // removalPass runs the automatic removal pass until ctx ends: at the start
 // and then every quarter of age, at least every second and at most every
@@ -981,11 +1056,19 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 				}
 			}
 		}
+		progressLogs := map[string]bool{}
+		progressModes := map[string]activity.Mode{}
+		for _, s := range cfg.Scopes {
+			progressLogs[s.Key] = s.ProgressLogs
+			progressModes[s.Key] = s.ProgressLogMode
+		}
 		fe := &chat.FrontEnd{Name: name, Driver: d, API: c.As, Trigger: cfg.Trigger, People: cfg.People,
 			Scopes: scopes, ShowIn: showIn, ArchiveWhenAsleep: archive, Supervisors: posts, Supervisor: c.SupervisorThread, Log: lg.With("client", name), Instance: filepath.Base(root),
-			Drivers: func(client string) surface.Driver { return drivers[client] },
-			Outbox:  &chat.Outbox{Store: st, Client: name, Driver: d, Log: lg.With("client", name)},
-			FileDir: filepath.Join(root, "state", "chat", name, "files"),
+			Drivers:          func(client string) surface.Driver { return drivers[client] },
+			Outbox:           &chat.Outbox{Store: st, Client: name, Driver: d, Log: lg.With("client", name)},
+			ProgressLogs:     progressLogs,
+			ProgressLogModes: progressModes,
+			FileDir:          filepath.Join(root, "state", "chat", name, "files"),
 			FileRoots: func(ctx context.Context, id control.ThreadID, session int64) ([]string, error) {
 				dir, err := c.WorkspaceDir(ctx, id) // as stored with the thread
 				if err != nil {
@@ -993,6 +1076,7 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 				}
 				return []string{dir, runner.StateDir(root, session)}, nil
 			}}
+		configureDashboardChat(fe, cfg)
 		if cfg.LoginRelay {
 			fe.Relay = lr
 		}

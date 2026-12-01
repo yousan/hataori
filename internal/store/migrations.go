@@ -785,6 +785,15 @@ var migrations = []Migration{
 	{Name: "pending_inputs.written_text", Up: execAll(
 		`ALTER TABLE pending_inputs ADD COLUMN written_text TEXT`,
 	)},
+	machineMigration,
+	sessionIOMigration,
+	placementMigration,
+	awayMigration,
+	deferredMigration,
+	limitObservationsMigration,
+	dashboardSetupMigration,
+	dashboardAccessMigration,
+	dashboardDecisionMigration,
 	{Name: "supervisor_session_files", Up: execAll(
 		`CREATE TABLE supervisor_session_files (
    session_id INTEGER NOT NULL REFERENCES sessions(id),
