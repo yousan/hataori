@@ -1,0 +1,48 @@
+name: Approval 902 finalization
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  migration-and-goldens:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: named migration boundary rejects an implicit approval
+        run: |
+          set -eu
+          cp internal/store/dashboard_decisions.go "$RUNNER_TEMP/dashboard_decisions.go"
+          trap 'cp "$RUNNER_TEMP/dashboard_decisions.go" internal/store/dashboard_decisions.go' EXIT
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('internal/store/dashboard_decisions.go')
+          s = p.read_text()
+          assert "DEFAULT 'pending'" in s
+          p.write_text(s.replace("DEFAULT 'pending'", "DEFAULT 'approved'"))
+          PY
+          if go test -count=1 -run '^TestAccessDecisionMigrationPreservesLegacyRequestsWithoutGranting$' -v ./internal/store > "$RUNNER_TEMP/boundary.log" 2>&1; then
+            cat "$RUNNER_TEMP/boundary.log"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/boundary.log"
+          grep -F 'upgrade lost original intent or silently approved it' "$RUNNER_TEMP/boundary.log"
+      - name: current approval and migration checks
+        run: |
+          go test -count=1 -run '^TestApproval' -v ./internal/core
+          go test -count=1 ./internal/store
+      - name: generate fresh protocol 4.6 goldens
+        run: |
+          go test ./internal/wire -run '^TestGolden$' -update
+          git diff --exit-code -- internal/wire/testdata/protocol/4.5
+      - uses: actions/upload-artifact@v4
+        with:
+          name: approval-902-protocol-4.6
+          path: |
+            internal/wire/testdata/protocol/4.6
+            internal/wire/testdata/protocol/SUMS
