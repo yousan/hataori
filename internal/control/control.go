@@ -472,7 +472,7 @@ type Caller struct {
 	// Send, whether it runs or is a proposal, its AskInterrupt of one, and
 	// its Answer of a request shown in one. So a supervisor's connection
 	// gives no conversation input, interrupts none and answers none. Reads
-	// are as without it. The daemon sets it for a supervisor's caller, and
+	// retain the private-conversation restrictions. The daemon sets it for a supervisor's caller, and
 	// the call an approved proposal or interrupt request makes has it.
 	OrdinaryOnly bool
 	// Research lets the caller's Start ask for a thread that only reads,
@@ -810,6 +810,10 @@ type LayoutThread struct {
 
 // ThreadInfo is one line of Threads.
 type ThreadInfo struct {
+	// Restricted means this caller gets only ID, Kind and State. Its session
+	// cannot read a private conversation belonging to another thread.
+	Restricted bool `json:"restricted,omitempty"` // since protocol 4.5
+
 	PlacementPending bool                 `json:"placement_pending,omitempty"`
 	PlacementReason  string               `json:"placement_reason,omitempty"`
 	Availability     *MachineAvailability `json:"availability,omitempty"`
@@ -1058,6 +1062,18 @@ type ScopeOwner interface {
 // only; it adds no operation to the control socket.
 type LinkChecker interface {
 	CheckLink(ctx context.Context, l LinkRef, kind ThreadKind) error
+}
+
+// ScopedLinkChecker extends LinkChecker with the source scope's policy,
+// including a link displayed in a different channel or client. In-process only.
+type ScopedLinkChecker interface {
+	CheckScopedLink(context.Context, LinkRef, ThreadKind, string) error
+}
+
+// LinkPrivacy classifies a link for session reads and link publication. An
+// error or absent capability is treated as private. In-process only.
+type LinkPrivacy interface {
+	PrivateLink(context.Context, LinkRef) (bool, error)
 }
 
 // Connection is implemented by a ScopeOwner that connects to a chat

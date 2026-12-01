@@ -763,7 +763,19 @@ func (a *api) checkThread(ctx context.Context, op control.Ops, name string, id c
 	if err != nil {
 		return "", err
 	}
-	return scope, a.check(op, name, scope)
+	if err := a.check(op, name, scope); err != nil {
+		return "", err
+	}
+	if op&control.OpRead != 0 {
+		hidden, err := a.privateFromSession(ctx, id)
+		if err != nil {
+			return "", err
+		}
+		if hidden {
+			return "", a.refused(name, scope, "another session's private conversation")
+		}
+	}
+	return scope, nil
 }
 
 // threadScope is the scope of thread id for operation name. A caller not
@@ -896,6 +908,14 @@ func (a *api) Threads(ctx context.Context, f control.Filter) ([]control.ThreadIn
 	rows.Close() // the store has one connection: summary needs it
 	sids := make([]int64, len(out))
 	for i := range out {
+		hidden, err := a.privateFromSession(ctx, out[i].ID)
+		if err != nil {
+			return nil, err
+		}
+		if hidden {
+			out[i] = control.ThreadInfo{ID: out[i].ID, Kind: out[i].Kind, State: out[i].State, Restricted: true}
+			continue
+		}
 		if err := a.c.starter(ctx, &out[i]); err != nil {
 			return nil, err
 		}
@@ -1577,7 +1597,7 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 		}
 	}
 	if confined && r.Thread != "" {
-		if err := a.c.checkConfinedLink(ctx, control.LinkRef{Client: sc.Owner, Channel: r.Scope, Thread: r.Thread}, kind); err != nil {
+		if err := a.c.checkConfinedLink(ctx, control.LinkRef{Client: sc.Owner, Channel: r.Scope, Thread: r.Thread}, kind, r.Scope); err != nil {
 			return 0, err
 		}
 	}
@@ -3022,6 +3042,12 @@ func (a *api) Events(ctx context.Context, f control.Filter, after uint64) (<-cha
 		for e := range in {
 			if e.Kind != control.CaughtUp && !a.mayRead(e) {
 				continue
+			}
+			if e.Thread != 0 {
+				hidden, err := a.privateFromSession(ctx, e.Thread)
+				if err != nil || hidden {
+					continue
+				}
 			}
 			e = a.readable(e)
 			select {

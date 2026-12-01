@@ -38,6 +38,9 @@ type FrontEnd struct {
 	Outbox  *Outbox
 	API     func(control.Caller) control.API // the core, as one caller
 	Trigger string                           // the word that starts a thread
+
+	// AnswerPolicies is keyed by source scope, also for cross-client show_in.
+	AnswerPolicies map[string]AnswerPolicy
 	// People is the instance's people config. The front end uses it only
 	// to find the owner: whether a direct message is the owner's, the
 	// owner's id on this service to send the login alert to, and whose
@@ -751,11 +754,14 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 			return nil
 		}
 		opened := f.openedHere(t, conv)
-		// An opened failed conversation retains #708 for a plain message.
-		if in.OthersOnly {
+		if !opened && !in.Call && (t.State == control.Failed || t.State == control.Closed || t.State == control.Removed) {
 			return nil
 		}
-		if !in.Call && !opened {
+		reply, err := f.repliesToQuestion(ctx, in, t.ID)
+		if err != nil {
+			return err
+		}
+		if !f.answerPolicy(t.Scope).accepts(in, false, opened, reply) {
 			return nil
 		}
 		if f.CheckCall != nil {
@@ -763,7 +769,7 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 				return nil
 			}
 		}
-		if err := f.CheckLink(ctx, control.LinkRef{Client: f.Name, Channel: conv.Channel, Thread: conv.Thread}, t.Kind); err != nil {
+		if err := f.CheckScopedLink(ctx, control.LinkRef{Client: f.Name, Channel: conv.Channel, Thread: conv.Thread}, t.Kind, t.Scope); err != nil {
 			if errors.Is(err, control.ErrForbidden) {
 				return f.privateCall(in, t.Scope)
 			}
@@ -773,6 +779,16 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 			return f.retryCall(in, t)
 		}
 		in.Text = stripOwnMentions(in)
+	}
+
+	if t.Kind == control.KindSupervisor {
+		reply, err := f.repliesToQuestion(ctx, in, t.ID)
+		if err != nil {
+			return err
+		}
+		if !f.answerPolicy(t.Scope).accepts(in, true, true, reply) {
+			return nil
+		}
 	}
 
 	id := t.ID

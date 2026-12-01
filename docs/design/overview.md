@@ -2728,6 +2728,7 @@ type HookResult struct {
 // Fields of ThreadInfo, and so of ThreadDetail, besides its id, number,
 // repository, state, who started it and when (section 7.2).
 type ThreadInfo struct {
+	Restricted bool // private conversation viewed by another session: only number, kind and state; next protocol minor
 	// ...
 	Title      string // the first line of the first prompt; text, so optional since protocol 2.0
 	Name       string // the chat thread's own name, of the first link (SetName), following a rename; text; since protocol 3.7
@@ -2861,6 +2862,17 @@ type ScopeOwner interface {
 // by the client is exempt. In-process only: no new socket request (#872).
 type LinkChecker interface {
 	CheckLink(ctx context.Context, l LinkRef, kind ThreadKind) error
+}
+
+// ScopedLinkChecker extends the privacy admission check with the source
+// scope's settings, including through a cross-channel show_in link.
+// LinkPrivacy reports privacy independently of permission; unknown is private.
+// Both are daemon/client interfaces only, not socket operations.
+type ScopedLinkChecker interface {
+ CheckScopedLink(context.Context, LinkRef, ThreadKind, string) error
+}
+type LinkPrivacy interface {
+ PrivateLink(context.Context, LinkRef) (bool, error)
 }
 
 // Connection is implemented by a ScopeOwner that connects to a chat
