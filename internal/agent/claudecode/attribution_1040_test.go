@@ -1,6 +1,7 @@
 package claudecode
 
 import (
+	"encoding/json"
 	"reflect"
 	"slices"
 	"strings"
@@ -8,6 +9,108 @@ import (
 
 	"github.com/yousan/hataori/internal/agent"
 )
+
+func TestAttribution1040TakenInWithoutStart(t *testing.T) {
+	for _, scenario := range []string{"plain", "failure"} {
+		for _, context := range []string{"idle", "later-turn", "retired"} {
+			t.Run(scenario+"/"+context, func(t *testing.T) {
+				c := (&Adapter{}).NewCodec(agent.Spec{Approvals: agent.AllowAll, TakenIn: true}).(*codec)
+				c.Open()
+				a := agent.TurnAttribution{}
+				if context == "later-turn" {
+					a.Current = 91
+				} else if context == "retired" {
+					a.Native = "a previously observed native prompt"
+				}
+				c.RestoreTurnAttribution(a)
+				for _, line := range lines(t, scenario+"/transcript.jsonl") {
+					c.Decode(agent.File, line)
+				}
+				end := "03-Stop.json"
+				if scenario == "failure" {
+					end = "03-StopFailure.json"
+				}
+				got := decodeFile(t, c, "end", scenario+"/hooks/"+end)
+				if context != "idle" {
+					if len(got.Events) != 0 {
+						t.Fatalf("unknown completion crossed ownership boundary: %+v", got.Events)
+					}
+					return
+				}
+				var text, ends int
+				for _, e := range got.Events {
+					if e.Kind == agent.Text || e.Kind == agent.TurnEnded && e.Text != "" {
+						text++
+					}
+					if e.Kind == agent.TurnEnded {
+						ends++
+						if e.NativeTurn == "" || e.Turn != 0 {
+							t.Fatalf("unobserved start guessed machine ownership: %+v", e)
+						}
+					}
+				}
+				if text == 0 || ends != 1 {
+					t.Fatalf("taken-in idle output was lost: %+v", got.Events)
+				}
+			})
+		}
+	}
+}
+
+func TestAttribution1040RejectedTranscriptState(t *testing.T) {
+	t.Run("interrupt abandons question", func(t *testing.T) {
+		c := newTestCodec()
+		decodeFile(t, c, "start", "question/hooks/01-SessionStart.json")
+		decodeFile(t, c, "prompt", "question/hooks/02-UserPromptSubmit.json")
+		c.RestoreTurnAttribution(agent.TurnAttribution{Current: 91})
+		found := false
+		for _, line := range lines(t, "interrupt/transcript.jsonl") {
+			if !strings.Contains(string(line), interruptedLine) {
+				continue
+			}
+			// Reuse the real interrupt, relocating only its lifecycle IDs for
+			// this synthetic transcript-before-question scheduling case.
+			var item map[string]any
+			if err := json.Unmarshal(line, &item); err != nil {
+				t.Fatal(err)
+			}
+			item["promptId"] = c.runningPrompt
+			item["sessionId"] = c.session
+			b, _ := json.Marshal(item)
+			if a := c.Decode(agent.File, b); len(a.Events) != 0 {
+				t.Fatalf("unknown interrupt emitted turn effects: %+v", a.Events)
+			}
+			found = true
+			break
+		}
+		if !found {
+			t.Fatal("capture has no interrupt")
+		}
+		a := decodeFile(t, c, "question", "question/hooks/03-PreToolUse.json")
+		if len(a.Events) != 0 || len(c.requests) != 0 {
+			t.Fatalf("abandoned question was accepted: %+v", a.Events)
+		}
+	})
+	t.Run("held text cannot leak", func(t *testing.T) {
+		c := newTestCodec()
+		decodeFile(t, c, "start", "plain/hooks/01-SessionStart.json")
+		decodeFile(t, c, "prompt", "plain/hooks/02-UserPromptSubmit.json")
+		for _, line := range lines(t, "plain/transcript.jsonl") {
+			c.Decode(agent.File, line)
+		}
+		if c.turns[c.runningPrompt].held == "" {
+			t.Fatal("capture did not retain final text")
+		}
+		c.RestoreTurnAttribution(agent.TurnAttribution{Current: 91})
+		decodeFile(t, c, "end", "plain/hooks/03-Stop.json")
+		a := decodeFile(t, c, "new", "clear/hooks/06-UserPromptSubmit.json")
+		for _, e := range a.Events {
+			if e.Kind == agent.Text {
+				t.Fatalf("rejected prompt leaked held text: %+v", e)
+			}
+		}
+	})
+}
 
 func TestAttribution1040RejectedCompletionNativeLifecycle(t *testing.T) {
 	for _, source := range []string{"stop", "failure", "interrupt"} {

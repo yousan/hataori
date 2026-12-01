@@ -306,6 +306,45 @@ func TestTurnAttribution1040LegacyInFlightDelivery(t *testing.T) {
 	}
 }
 
+func TestTurnAttribution1040TakenInCompletion(t *testing.T) {
+	for _, timing := range []string{"idle", "before-read", "before-commit"} {
+		t.Run(timing, func(t *testing.T) {
+			x := newAttribution1040(t)
+			x.lv.codec = (&claudecode.Adapter{}).NewCodec(agent.Spec{Approvals: agent.AllowAll, TakenIn: true})
+			if _, err := x.r.commit(x.lv, batch{events: x.lv.codec.Open().Events}); err != nil {
+				t.Fatal(err)
+			}
+			if timing == "before-read" {
+				x.send1040(43, "later input", false, false)
+			}
+			x.hooks1040("plain/hooks/03-Stop.json")
+			b := x.r.read(x.lv)
+			if b.err != nil {
+				t.Fatal(b.err)
+			}
+			if timing == "before-commit" {
+				x.send1040(43, "later input", false, false)
+			}
+			if _, err := x.r.commit(x.lv, b); err != nil {
+				t.Fatal(err)
+			}
+			var final bool
+			for _, e := range b.events {
+				final = final || e.Kind == agent.Text && e.Final
+			}
+			if final != (timing != "before-read") {
+				t.Fatalf("taken-in output boundary: final=%v events=%+v", final, b.events)
+			}
+			x.count1040(`SELECT count(*) FROM turns WHERE ended_at IS NOT NULL`, 0)
+			if timing == "idle" {
+				x.count1040(`SELECT count(*) FROM turns`, 0)
+			} else {
+				x.count1040(`SELECT count(*) FROM turns WHERE trigger='43' AND ended_at IS NULL`, 1)
+			}
+		})
+	}
+}
+
 func TestTurnAttribution1040MultipleStartsInBatch(t *testing.T) {
 	x := newAttribution1040(t)
 	x.hooks1040("plain/hooks/01-SessionStart.json", "plain/hooks/02-UserPromptSubmit.json", "plain/hooks/03-Stop.json",

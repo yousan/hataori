@@ -1138,6 +1138,7 @@ func (c *codec) item(it textItem) Actions {
 func (c *codec) applyText(t *turnText, it textItem) Actions {
 	if c.staleText(t) {
 		if it.interrupt {
+			t.interrupted = true
 			for prompt, candidate := range c.turns {
 				if candidate == t {
 					return c.rejectCompletion(prompt)

@@ -34,6 +34,12 @@ func (c *codec) stalePrompt(prompt string) bool {
 		// hooks. The last observed start alone cannot establish staleness.
 		return false
 	}
+	// Taking in a running window can miss its start hook. Preserve its
+	// output only while there is no caller turn or previously observed
+	// native lifecycle; its unresolved completion still fails at Machine.
+	if c.spec.TakenIn && c.attribution.Current == 0 && !c.attribution.Waiting && c.attribution.Native == "" && len(c.attribution.Turns) == 0 {
+		return false
+	}
 	if turn, known := c.attribution.Turns[prompt]; known && prompt == c.attribution.Native {
 		if turn == 0 || (c.attribution.Waiting && c.attribution.Current == 0) {
 			return false // newly observed start, or the exact waiting segment
@@ -75,6 +81,9 @@ func (c *codec) staleText(t *turnText) bool {
 // effects or changing attribution. Existing delivery gates still decide
 // whether a queued input can be written.
 func (c *codec) rejectCompletion(prompt string) Actions {
+	if t := c.turns[prompt]; t != nil {
+		t.held, t.pending, t.ended = "", nil, true
+	}
 	if !c.running || prompt == "" || prompt != c.runningPrompt {
 		return Actions{}
 	}

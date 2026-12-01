@@ -59,3 +59,11 @@ publishes no completion, text, task replacement or question withdrawal, but
 allows the existing delivery gates to consider queued input again. An end for
 a different native prompt does not settle the current lifecycle. Replaying
 the same journal preserves this distinction without restoring delivery effects.
+
+An initially taken-in window can miss the start of its running prompt. While
+there is no open machine turn and no previously observed native lifecycle,
+its output is preserved; its unresolved end still cannot complete a machine
+turn. Once either boundary is established, the ordinary stale guard applies.
+Rejected ends discard that prompt's held text. A rejected transcript interrupt
+also records abandonment, preventing an earlier question hook read afterward
+from reopening an interrupted request.
