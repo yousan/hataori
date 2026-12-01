@@ -741,7 +741,7 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 	if !ok {
 		return f.call(in)
 	}
-	var replied control.RequestID
+	var replied questionReply
 	if t.Kind == control.KindConversation {
 		if in.Author.Kind != surface.Person {
 			return f.refuseCall(in, "the author is not a person")
@@ -763,7 +763,7 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 			return err
 		}
 		replied = reply
-		if !f.answerPolicy(t.Scope).accepts(in, false, opened, reply != "") {
+		if !f.answerPolicy(t.Scope).accepts(in, false, opened, reply.request != "") {
 			return nil
 		}
 		if f.CheckCall != nil {
@@ -777,7 +777,7 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 			}
 			return err
 		}
-		if in.Call && t.State == control.Failed {
+		if in.Call && replied.request == "" && t.State == control.Failed {
 			return f.retryCall(in, t)
 		}
 		in.Text = stripOwnMentions(in)
@@ -789,7 +789,7 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 			return err
 		}
 		replied = reply
-		if !f.answerPolicy(t.Scope).accepts(in, true, true, reply != "") {
+		if !f.answerPolicy(t.Scope).accepts(in, true, true, reply.request != "") {
 			return nil
 		}
 	}
@@ -805,8 +805,8 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 	// A reply names one question, including adapter-synthesized calls. Never
 	// reinterpret it as input to a replacement question or turn after a
 	// concurrent answer/withdrawal.
-	if replied != "" {
-		if err := f.rememberSender(ctx, "answer:"+string(replied), sender{lamp: "message", msg: in.Ref, ping: pingOf(in.Author)}); err != nil {
+	if replied.request != "" {
+		if err := f.rememberSender(ctx, "answer:"+string(replied.request)+":question:"+fmt.Sprint(replied.position), sender{lamp: "message", msg: in.Ref, ping: pingOf(in.Author)}); err != nil {
 			return err
 		}
 		l := control.LinkRef{Client: f.Name, Channel: conv.Channel, Thread: conv.Thread}
@@ -814,7 +814,7 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 		if !ok {
 			return fmt.Errorf("chat: question input gate unavailable: %w", control.ErrForbidden)
 		}
-		err := answerer.AnswerInput(ctx, replied, control.Input{Text: in.Text, Link: &l})
+		err := answerer.AnswerInput(ctx, replied.request, replied.position, control.Input{Text: in.Text, Link: &l})
 		if errors.Is(err, control.ErrStopped) {
 			return f.refusedNotice(ctx, in, "Not sent to the agent: "+StoppedLine(err))
 		}

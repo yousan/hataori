@@ -1053,9 +1053,10 @@ type Event struct {
 // QuestionInputAnswerer is the daemon's typed-reply route. It binds input to
 // one question and runs before_agent_run after authorization, before durable
 // admission. It cannot answer an approval or proposal. It uses OpAnswer and the
-// same caller scope/person checks as Answer. This is not a socket operation.
+// same caller scope/person checks as Answer. The position names the durable
+// request-opening event, not just the reusable request handle. Not a socket operation.
 type QuestionInputAnswerer interface {
-	AnswerInput(context.Context, RequestID, Input) error
+	AnswerInput(context.Context, RequestID, int64, Input) error
 }
 
 // ScopeOwner is the client that gives a scope its threads. The core asks

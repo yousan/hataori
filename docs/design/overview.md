@@ -2870,9 +2870,11 @@ type LinkChecker interface {
 // existing behavior. Held replies retain request identity on recovery; their
 // gate has already run; a durable typed-reply flag rechecks ordinary-question
 // status on dispatch. Both immediate and held admission check that status in
-// their transaction. In-process only, with existing OpAnswer authority.
+// their transaction. The request-opening event position binds one occurrence
+// of a reusable handle, including held keys and answer acceptance keys.
+// In-process only, with existing OpAnswer authority.
 type QuestionInputAnswerer interface {
- AnswerInput(context.Context, RequestID, Input) error
+ AnswerInput(context.Context, RequestID, int64, Input) error
 }
 
 // ErrNotOpen identifies an already-ended question for the daemon's reply

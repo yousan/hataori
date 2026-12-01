@@ -2889,16 +2889,16 @@ func (a *api) sendHooks(ctx context.Context, id control.ThreadID, scope, key str
 }
 
 func (a *api) Answer(ctx context.Context, req control.RequestID, ans control.Answer) error {
-	return a.answer(ctx, req, ans, false)
+	return a.answer(ctx, req, ans, false, 0)
 }
 
 // AnswerInput retains Send's input gate while naming the original question.
 // Buttons and wire Answer keep their existing Answer behavior.
-func (a *api) AnswerInput(ctx context.Context, req control.RequestID, in control.Input) error {
-	return a.answer(ctx, req, control.Answer{Text: in.Text, Link: in.Link}, true)
+func (a *api) AnswerInput(ctx context.Context, req control.RequestID, position int64, in control.Input) error {
+	return a.answer(ctx, req, control.Answer{Text: in.Text, Link: in.Link}, true, position)
 }
 
-func (a *api) answer(ctx context.Context, req control.RequestID, ans control.Answer, input bool) error {
+func (a *api) answer(ctx context.Context, req control.RequestID, ans control.Answer, input bool, position int64) error {
 	if input {
 		defer a.c.locks.lock("question-input:" + string(req))()
 	}
@@ -2917,11 +2917,12 @@ func (a *api) answer(ctx context.Context, req control.RequestID, ans control.Ans
 		agentReq string
 		state    string
 		approval bool
+		opening  int64
 	)
 	err := a.c.Store.DB.QueryRowContext(ctx, `
-		SELECT t.scope, t.id, r.session_id, r.request, r.state, r.approval FROM requests r
+		SELECT t.scope, t.id, r.session_id, r.request, r.state, r.approval, CASE WHEN ? THEN coalesce((SELECT max(e.pos) FROM events e WHERE e.thread_id=t.id AND e.kind='request' AND json_extract(e.data,'$.request')=r.handle),0) ELSE 0 END FROM requests r
 		JOIN sessions s ON s.id = r.session_id JOIN threads t ON t.id = s.thread_id
-		WHERE r.handle = ?`, string(req)).Scan(&scope, &thread, &sid, &agentReq, &state, &approval)
+		WHERE r.handle = ?`, input, string(req)).Scan(&scope, &thread, &sid, &agentReq, &state, &approval, &opening)
 	if errors.Is(err, sql.ErrNoRows) {
 		if input {
 			return noRequestErr(req)
@@ -2945,38 +2946,42 @@ func (a *api) answer(ctx context.Context, req control.RequestID, ans control.Ans
 	if state != session.RequestOpen {
 		return fmt.Errorf("core: answer %q: the request is %s: %w", req, state, ErrNotOpen)
 	}
-	if input && approval {
+	if input && (approval || position <= 0 || opening != position) {
 		return fmt.Errorf("core: typed reply needs an ordinary question: %w", ErrNotOpen)
+	}
+	answerKey := string(req)
+	if input {
+		answerKey += ":question:" + fmt.Sprint(position)
 	}
 	if input {
 		// A durable receipt means this reply was admitted already, even while
 		// unavailable. Return its existing outcome without running the gate again.
 		if a.c.Away != nil && !a.heldReplay {
 			var n int
-			if err := a.c.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM machine_held_actions WHERE thread_id=? AND kind='answer' AND key=?`, int64(thread), string(req)).Scan(&n); err != nil {
+			if err := a.c.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM machine_held_actions WHERE thread_id=? AND kind='answer' AND key=?`, int64(thread), answerKey).Scan(&n); err != nil {
 				return err
 			}
 			if n != 0 {
-				_, err := a.hold(ctx, thread, "answer", string(req), string(req), heldAction{Answer: ans, QuestionInput: input})
+				_, err := a.hold(ctx, thread, "answer", answerKey, string(req), heldAction{Answer: ans, QuestionInput: input, QuestionPosition: position})
 				return err
 			}
 		}
-		// A held answer has already passed this gate. Recovery replays Answer,
-		// retaining its request identity without running accepted input hooks again.
+		// A held answer has already passed this gate. Recovery retains its
+		// opening position and skips the accepted input hook.
 		if !a.heldReplay {
 			if _, err := a.runInputHooks(ctx, "AnswerInput", thread, scope, control.Input{Text: ans.Text, Link: ans.Link}, PointBeforeAgentRun); err != nil {
 				return err
 			}
 		}
 	}
-	if held, err := a.hold(ctx, thread, "answer", string(req), string(req), heldAction{Answer: ans, QuestionInput: input}); err != nil || held {
+	if held, err := a.hold(ctx, thread, "answer", answerKey, string(req), heldAction{Answer: ans, QuestionInput: input, QuestionPosition: position}); err != nil || held {
 		return err
 	}
 	// The machine refuses it, atomically, if it was closed since.
 	var pending int64
 	err = a.c.Store.Update(ctx, func(tx *store.Tx) error {
 		if input {
-			if err := ordinaryQuestionTx(ctx, tx, req, sid); err != nil {
+			if err := ordinaryQuestionTx(ctx, tx, req, sid, position); err != nil {
 				return err
 			}
 		}
@@ -2985,7 +2990,7 @@ func (a *api) answer(ctx context.Context, req control.RequestID, ans control.Ans
 			return err
 		}
 		if err := a.c.Machine.ApplyTx(ctx, tx, sid, session.Input{Kind: session.Answer, Principal: a.caller.Principal, From: a.caller.From,
-			Key: "answer:" + string(req), Text: ans.Text, Request: agentReq, Link: ans.Link, Via: a.caller.Via}); err != nil {
+			Key: "answer:" + answerKey, Text: ans.Text, Request: agentReq, Link: ans.Link, Via: a.caller.Via}); err != nil {
 			return err
 		}
 		pending, err = pend(ctx, tx, sid, agentReq, ans, "")
