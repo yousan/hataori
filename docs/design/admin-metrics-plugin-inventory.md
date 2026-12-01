@@ -250,7 +250,7 @@ action is authorized by this inventory.
 [event-filter]: https://github.com/yousan/hataori/blob/d6ed0dc141e10aabaec5cf25e4e709b1d1022e70/internal/core/core.go#L3008-L3080
 [events-schema]: https://github.com/yousan/hataori/blob/d6ed0dc141e10aabaec5cf25e4e709b1d1022e70/internal/control/events.go
 [plugin-doc]: https://github.com/yousan/hataori/blob/d6ed0dc141e10aabaec5cf25e4e709b1d1022e70/docs/plugins.md#what-a-plugins-connection-may-do
-[limits-test]: https://github.com/yousan/hataori/blob/d6ed0dc141e10aabaec5cf25e4e709b1d1022e70/internal/core/limits_test.go#L62-L71
+[limits-test]: https://github.com/yousan/hataori/blob/d6ed0dc141e10aabaec5cf25e4e709b1d1022e70/internal/core/limits_test.go#L55-L65
 [errors]: https://github.com/yousan/hataori/blob/d6ed0dc141e10aabaec5cf25e4e709b1d1022e70/docs/protocol.md#error-codes
 [scope-filter]: https://github.com/yousan/hataori/blob/d6ed0dc141e10aabaec5cf25e4e709b1d1022e70/internal/core/core.go#L708-L750
 [routes]: https://github.com/yousan/hataori/blob/d6ed0dc141e10aabaec5cf25e4e709b1d1022e70/internal/dashboard/api.go#L16-L125
