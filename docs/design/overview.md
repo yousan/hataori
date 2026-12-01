@@ -2872,6 +2872,9 @@ type LinkChecker interface {
 // status on dispatch. Both immediate and held admission check that status in
 // their transaction. The request-opening event position binds one occurrence
 // of a reusable handle, including held keys and answer acceptance keys.
+// Pending typed answers retain that position; the runner checks it under
+// its codec lock before immediate/recovered handoff. A replaced question
+// retires only that answer and records refusal, preserving continuing turns.
 // In-process only, with existing OpAnswer authority.
 type QuestionInputAnswerer interface {
  AnswerInput(context.Context, RequestID, int64, Input) error

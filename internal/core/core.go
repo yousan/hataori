@@ -2993,7 +2993,14 @@ func (a *api) answer(ctx context.Context, req control.RequestID, ans control.Ans
 			Key: "answer:" + answerKey, Text: ans.Text, Request: agentReq, Link: ans.Link, Via: a.caller.Via}); err != nil {
 			return err
 		}
-		pending, err = pend(ctx, tx, sid, agentReq, ans, "")
+		var value any = ans
+		if input {
+			value = struct {
+				control.Answer
+				QuestionPosition int64 `json:"question_position"`
+			}{ans, position}
+		}
+		pending, err = pend(ctx, tx, sid, agentReq, value, "")
 		if err == nil {
 			err = a.c.keepPendingAuthority(ctx, tx, pending, a.caller, control.OpAnswer)
 			if err == nil {
