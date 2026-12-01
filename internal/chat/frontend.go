@@ -802,14 +802,22 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 	// delivered, an open question gets it as the answer. Whether the author
 	// may give input at all, the core decides too, and it refuses input to a
 	// closed thread, which a message does not wake, and to a failed one.
-	// A mention-free reply names one question. Never reinterpret it as input
-	// to a replacement question or turn after a concurrent answer/withdrawal.
-	if replied != "" && !in.Call {
+	// A reply names one question, including adapter-synthesized calls. Never
+	// reinterpret it as input to a replacement question or turn after a
+	// concurrent answer/withdrawal.
+	if replied != "" {
 		if err := f.rememberSender(ctx, "answer:"+string(replied), sender{lamp: "message", msg: in.Ref, ping: pingOf(in.Author)}); err != nil {
 			return err
 		}
 		l := control.LinkRef{Client: f.Name, Channel: conv.Channel, Thread: conv.Thread}
-		err := api.Answer(ctx, replied, control.Answer{Text: in.Text, Link: &l})
+		answerer, ok := api.(control.QuestionInputAnswerer)
+		if !ok {
+			return fmt.Errorf("chat: question input gate unavailable: %w", control.ErrForbidden)
+		}
+		err := answerer.AnswerInput(ctx, replied, control.Input{Text: in.Text, Link: &l})
+		if errors.Is(err, control.ErrStopped) {
+			return f.refusedNotice(ctx, in, "Not sent to the agent: "+StoppedLine(err))
+		}
 		if errors.Is(err, control.ErrNotOpen) || errors.Is(err, control.ErrForbidden) || errors.Is(err, session.ErrRefused) {
 			return nil
 		}

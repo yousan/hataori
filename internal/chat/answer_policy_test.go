@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/yousan/hataori/internal/agent"
 	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/core"
 	"github.com/yousan/hataori/internal/session"
 	"github.com/yousan/hataori/internal/surface"
 	"github.com/yousan/hataori/internal/surface/fake"
@@ -341,53 +343,125 @@ func (d *questionRaceDriver) PrivateThread(ctx context.Context, conv surface.Con
 }
 
 func TestQuestionReplyCannotAnswerReplacementOrBecomeOrdinaryInput(t *testing.T) {
-	for _, replace := range []bool{false, true} {
-		t.Run(fmt.Sprint(replace), func(t *testing.T) {
+	for _, call := range []bool{false, true} {
+		for _, replace := range []bool{false, true} {
+			t.Run(fmt.Sprintf("call=%t/replace=%t", call, replace), func(t *testing.T) {
+				f := conversationsFront(t)
+				conv := surface.Conversation{Channel: channel, Thread: "existing"}
+				if err := f.fe.handle(callMessage(conv, "start", fake.Person(owner), "hello")); err != nil {
+					t.Fatal(err)
+				}
+				launch := f.runner.all()[0]
+				apply := func(e agent.Event) {
+					t.Helper()
+					if err := f.core.Machine.Apply(t.Context(), launch.Session, session.Input{Kind: session.AgentEvent, Agent: e}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				apply(agent.Event{Seq: 1, Kind: agent.SessionReady, SessionID: "chat"})
+				if err := f.fe.handle(callMessage(conv, "prime", fake.Person(owner), "prime")); err != nil {
+					t.Fatal(err)
+				}
+				apply(agent.Event{Seq: 2, Kind: agent.Request, Request: &agent.RequestInfo{ID: "q1", Text: "question A?"}})
+				driver := &questionRaceDriver{Driver: f.driver}
+				f.fe.Driver = driver
+				f.showing(t)
+				var question surface.MessageRef
+				waitFor(t, "question A post", func() bool {
+					for _, c := range f.driver.Calls(conv) {
+						if c.Op == fake.OpPost && strings.Contains(c.Message.Text, "question A?") {
+							question = c.Ref
+							return true
+						}
+					}
+					return false
+				})
+				driver.change = func() {
+					apply(agent.Event{Seq: 3, Kind: agent.RequestWithdrawn, Request: &agent.RequestInfo{ID: "q1"}})
+					if replace {
+						apply(agent.Event{Seq: 4, Kind: agent.Request, Request: &agent.RequestInfo{ID: "q2", Text: "question B?"}})
+					}
+				}
+				if err := f.fe.handle(surface.Inbound{Ref: surface.MessageRef{Conv: conv, ID: "reply-A"}, Call: call, ReplyTo: &question, Author: fake.Person(owner), Text: "answer only A"}); err != nil {
+					t.Fatal(err)
+				}
+				if got := strings.Join(f.runner.handed(), ";"); got != "deliver prime" {
+					t.Fatalf("stale question reply became input: %s", got)
+				}
+				var answered int
+				if err := f.core.Store.DB.QueryRow(`SELECT count(*) FROM requests WHERE state='answered'`).Scan(&answered); err != nil || answered != 0 {
+					t.Fatalf("answered=%d, %v", answered, err)
+				}
+			})
+		}
+	}
+}
+
+// Typed replies must retain the input gate that Send applied before request binding.
+type questionInputGate struct {
+	calls   []control.HookCall
+	blocked bool
+}
+
+func (g *questionInputGate) Run(_ context.Context, c control.HookCall) control.HookResult {
+	g.calls = append(g.calls, c)
+	return control.HookResult{Text: c.Text, Stopped: g.blocked, By: "policy"}
+}
+func TestQuestionReplyRunsInputGateBeforeAcceptance(t *testing.T) {
+	for _, call := range []bool{false, true} {
+		t.Run(fmt.Sprint(call), func(t *testing.T) {
 			f := conversationsFront(t)
 			conv := surface.Conversation{Channel: channel, Thread: "existing"}
 			if err := f.fe.handle(callMessage(conv, "start", fake.Person(owner), "hello")); err != nil {
 				t.Fatal(err)
 			}
-			launch := f.runner.all()[0]
-			apply := func(e agent.Event) {
-				t.Helper()
-				if err := f.core.Machine.Apply(t.Context(), launch.Session, session.Input{Kind: session.AgentEvent, Agent: e}); err != nil {
-					t.Fatal(err)
-				}
+			l := f.runner.all()[0]
+			if err := f.core.Machine.Apply(t.Context(), l.Session, session.Input{Kind: session.AgentEvent, Agent: agent.Event{Seq: 1, Kind: agent.SessionReady, SessionID: "chat"}}); err != nil {
+				t.Fatal(err)
 			}
-			apply(agent.Event{Seq: 1, Kind: agent.SessionReady, SessionID: "chat"})
 			if err := f.fe.handle(callMessage(conv, "prime", fake.Person(owner), "prime")); err != nil {
 				t.Fatal(err)
 			}
-			apply(agent.Event{Seq: 2, Kind: agent.Request, Request: &agent.RequestInfo{ID: "q1", Text: "question A?"}})
-			driver := &questionRaceDriver{Driver: f.driver}
-			f.fe.Driver = driver
+			if err := f.core.Machine.Apply(t.Context(), l.Session, session.Input{Kind: session.AgentEvent, Agent: agent.Event{Seq: 2, Kind: agent.Request, Request: &agent.RequestInfo{ID: "q1", Text: "question?"}}}); err != nil {
+				t.Fatal(err)
+			}
 			f.showing(t)
 			var question surface.MessageRef
-			waitFor(t, "question A post", func() bool {
+			waitFor(t, "question post", func() bool {
 				for _, c := range f.driver.Calls(conv) {
-					if c.Op == fake.OpPost && strings.Contains(c.Message.Text, "question A?") {
+					if c.Op == fake.OpPost && strings.Contains(c.Message.Text, "question?") {
 						question = c.Ref
 						return true
 					}
 				}
 				return false
 			})
-			driver.change = func() {
-				apply(agent.Event{Seq: 3, Kind: agent.RequestWithdrawn, Request: &agent.RequestInfo{ID: "q1"}})
-				if replace {
-					apply(agent.Event{Seq: 4, Kind: agent.Request, Request: &agent.RequestInfo{ID: "q2", Text: "question B?"}})
-				}
-			}
-			if err := f.fe.handle(surface.Inbound{Ref: surface.MessageRef{Conv: conv, ID: "reply-A"}, ReplyTo: &question, Author: fake.Person(owner), Text: "answer only A"}); err != nil {
+			gate := &questionInputGate{blocked: true}
+			f.core.Hooks = gate
+			in := surface.Inbound{Ref: surface.MessageRef{Conv: conv, ID: "reply"}, Call: call, ReplyTo: &question, Author: fake.Person(owner), Text: "answer"}
+			err := f.fe.handle(in)
+			if err != nil && !errors.Is(err, control.ErrStopped) {
 				t.Fatal(err)
 			}
-			if got := strings.Join(f.runner.handed(), ";"); got != "deliver prime" {
-				t.Fatalf("stale question reply became input: %s", got)
+			var state string
+			if err := f.core.Store.DB.QueryRow(`SELECT state FROM requests WHERE request='q1'`).Scan(&state); err != nil {
+				t.Fatal(err)
 			}
-			var answered int
-			if err := f.core.Store.DB.QueryRow(`SELECT count(*) FROM requests WHERE state='answered'`).Scan(&answered); err != nil || answered != 0 {
-				t.Fatalf("answered=%d, %v", answered, err)
+			if state != "open" || strings.Join(f.runner.handed(), ";") != "deliver prime" {
+				t.Fatalf("blocked reply accepted: state=%s inputs=%v", state, f.runner.handed())
+			}
+			if len(gate.calls) != 1 || gate.calls[0].Point != core.PointBeforeAgentRun || gate.calls[0].Text != "answer" {
+				t.Fatalf("gate calls: %+v", gate.calls)
+			}
+			gate.blocked = false
+			if err := f.fe.handle(in); err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Join(f.runner.handed(), ";"); got != "deliver prime;answer q1 answer" {
+				t.Fatalf("inputs: %s", got)
+			}
+			if len(gate.calls) != 2 || gate.calls[1].Point != core.PointBeforeAgentRun {
+				t.Fatalf("gate calls: %+v", gate.calls)
 			}
 		})
 	}

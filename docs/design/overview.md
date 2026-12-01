@@ -2864,6 +2864,15 @@ type LinkChecker interface {
 	CheckLink(ctx context.Context, l LinkRef, kind ThreadKind) error
 }
 
+// QuestionInputAnswerer binds a typed chat reply to one open question and
+// runs before_agent_run after authorization, before durable admission. It
+// cannot answer approvals/proposals; buttons and wire Answer keep their
+// existing behavior. Held replies retain request identity on recovery; their
+// gate has already run. In-process only, with existing OpAnswer authority.
+type QuestionInputAnswerer interface {
+ AnswerInput(context.Context, RequestID, Input) error
+}
+
 // ErrNotOpen identifies an already-ended question for the daemon's reply
 // route; core.ErrNotOpen aliases it, with no new wire error code.
 var ErrNotOpen error

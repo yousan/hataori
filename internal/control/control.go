@@ -1050,6 +1050,14 @@ type Event struct {
 	Data   json.RawMessage `json:"data,omitempty"` // the fields of Kind; see EventKinds
 }
 
+// QuestionInputAnswerer is the daemon's typed-reply route. It binds input to
+// one question and runs before_agent_run after authorization, before durable
+// admission. It cannot answer an approval or proposal. It uses OpAnswer and the
+// same caller scope/person checks as Answer. This is not a socket operation.
+type QuestionInputAnswerer interface {
+	AnswerInput(context.Context, RequestID, Input) error
+}
+
 // ScopeOwner is the client that gives a scope its threads. The core asks
 // the owner for a new thread's first link, after the Start is allowed; key
 // is the Start's key. A chat front end opens a chat thread, from the

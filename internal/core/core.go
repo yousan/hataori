@@ -2889,6 +2889,19 @@ func (a *api) sendHooks(ctx context.Context, id control.ThreadID, scope, key str
 }
 
 func (a *api) Answer(ctx context.Context, req control.RequestID, ans control.Answer) error {
+	return a.answer(ctx, req, ans, false)
+}
+
+// AnswerInput retains Send's input gate while naming the original question.
+// Buttons and wire Answer keep their existing Answer behavior.
+func (a *api) AnswerInput(ctx context.Context, req control.RequestID, in control.Input) error {
+	return a.answer(ctx, req, control.Answer{Text: in.Text, Link: in.Link}, true)
+}
+
+func (a *api) answer(ctx context.Context, req control.RequestID, ans control.Answer, input bool) error {
+	if input {
+		defer a.c.locks.lock("question-input:" + string(req))()
+	}
 	if a.caller.Limit != nil && !slices.Contains(a.caller.Limit.Operations, "Answer") {
 		// The request's scope is read for the log line only: the caller is
 		// refused alike whether the request exists or not.
@@ -2909,6 +2922,9 @@ func (a *api) Answer(ctx context.Context, req control.RequestID, ans control.Ans
 		JOIN sessions s ON s.id = r.session_id JOIN threads t ON t.id = s.thread_id
 		WHERE r.handle = ?`, string(req)).Scan(&scope, &thread, &sid, &agentReq, &state)
 	if errors.Is(err, sql.ErrNoRows) {
+		if input {
+			return noRequestErr(req)
+		}
 		return a.answerApproval(ctx, req, ans)
 	}
 	if err != nil {
@@ -2927,6 +2943,25 @@ func (a *api) Answer(ctx context.Context, req control.RequestID, ans control.Ans
 	}
 	if state != session.RequestOpen {
 		return fmt.Errorf("core: answer %q: the request is %s: %w", req, state, ErrNotOpen)
+	}
+	if input {
+		// A durable receipt means this reply was admitted already, even while
+		// unavailable. Return its existing outcome without running the gate again.
+		if a.c.Away != nil && !a.heldReplay {
+			var n int
+			if err := a.c.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM machine_held_actions WHERE thread_id=? AND kind='answer' AND key=?`, int64(thread), string(req)).Scan(&n); err != nil {
+				return err
+			}
+			if n != 0 {
+				_, err := a.hold(ctx, thread, "answer", string(req), string(req), heldAction{Answer: ans})
+				return err
+			}
+		}
+		// A held answer has already passed this gate. Recovery replays Answer,
+		// retaining its request identity without running accepted input hooks again.
+		if _, err := a.runInputHooks(ctx, "AnswerInput", thread, scope, control.Input{Text: ans.Text, Link: ans.Link}, PointBeforeAgentRun); err != nil {
+			return err
+		}
 	}
 	if held, err := a.hold(ctx, thread, "answer", string(req), string(req), heldAction{Answer: ans}); err != nil || held {
 		return err
