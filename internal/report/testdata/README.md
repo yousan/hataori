@@ -20,5 +20,8 @@ Reproduce the latter captures from the repository root:
 go run internal/report/testdata/capture.go > internal/report/testdata/missing-repository.txt
 ```
 
+The helper leaves its newly created disposable directory for inspection; it
+does not recursively remove any directory.
+
 The synthetic adversarial strings in `scrub_test.go` supplement these real
 captures; they are not presented as captured agent or service output.

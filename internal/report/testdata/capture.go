@@ -20,7 +20,8 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
-	defer os.RemoveAll(root)
+	// Leave this disposable capture directory for inspection. The capture
+	// helper does not implement workspace removal or recursive cleanup.
 	m := workspace.Maker{Root: root, Environ: func() []string {
 		return []string{"PATH=" + os.Getenv("PATH"), "HOME=" + root, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"}
 	}}
