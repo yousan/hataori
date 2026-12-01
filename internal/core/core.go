@@ -31,7 +31,7 @@ var (
 	ErrDisabled  = errors.New("scope is not enabled")
 	ErrBusy      = errors.New("a turn is running")
 	ErrNotFound  = errors.New("not found")
-	ErrNotOpen   = errors.New("the request is not open") // answered, withdrawn, or its agent ended
+	ErrNotOpen   = control.ErrNotOpen // answered, withdrawn, or its agent ended
 	// ErrNoTerminal: the thread's agent runs without a terminal, so there
 	// is nothing to attach to.
 	ErrNoTerminal = errors.New("the agent has no terminal to attach to")
@@ -913,7 +913,7 @@ func (a *api) Threads(ctx context.Context, f control.Filter) ([]control.ThreadIn
 			return nil, err
 		}
 		if hidden {
-			out[i] = control.ThreadInfo{ID: out[i].ID, Kind: out[i].Kind, State: out[i].State, Restricted: true}
+			out[i] = control.ThreadInfo{ID: out[i].ID, Kind: out[i].Kind, State: out[i].State, Restricted: true, Links: []control.ThreadLink{}}
 			continue
 		}
 		if err := a.c.starter(ctx, &out[i]); err != nil {
@@ -2318,12 +2318,20 @@ func (a *api) Terminal(ctx context.Context, id control.ThreadID, run string, aft
 				if !ok {
 					return
 				}
+				hidden, err := a.privateFromSession(ctx, id)
+				if err != nil || hidden {
+					return
+				}
 				select {
 				case out <- ch:
 				case <-ctx.Done():
 					return
 				}
 			case <-tick.C:
+				hidden, err := a.privateFromSession(ctx, id)
+				if err != nil || hidden {
+					return
+				}
 				now, _, err := a.c.current(ctx, a.c.Store.DB, id)
 				if err != nil || now == sid {
 					continue
@@ -2332,6 +2340,10 @@ func (a *api) Terminal(ctx context.Context, id control.ThreadID, run string, aft
 				for range in {
 				}
 				if ctx.Err() != nil {
+					return
+				}
+				hidden, err = a.privateFromSession(ctx, id)
+				if err != nil || hidden {
 					return
 				}
 				sctx, stop = context.WithCancel(ctx)

@@ -2,6 +2,8 @@ package chat
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/surface"
@@ -39,20 +41,23 @@ func (p AnswerPolicy) accepts(in surface.Inbound, own, opened, questionReply boo
 	return in.Call || questionReply || !need
 }
 
-// repliesToQuestion trusts only our durable sent-message identity, the same
+// repliedQuestion trusts only our durable sent-message identity, the same
 // conversation and the currently open ordinary question. A reply to another
 // bot post, an old question or an approval does not bypass mention policy.
-func (f *FrontEnd) repliesToQuestion(ctx context.Context, in surface.Inbound, id control.ThreadID) (bool, error) {
+func (f *FrontEnd) repliedQuestion(ctx context.Context, in surface.Inbound, id control.ThreadID) (control.RequestID, error) {
 	if in.ReplyTo == nil || in.ReplyTo.Conv != in.Ref.Conv {
-		return false, nil
+		return "", nil
 	}
-	var found bool
-	err := f.Outbox.Store.DB.QueryRowContext(ctx, `SELECT count(*)>0 FROM chat_outbox o
+	var found control.RequestID
+	err := f.Outbox.Store.DB.QueryRowContext(ctx, `SELECT r.handle FROM chat_outbox o
  JOIN events e ON e.pos=o.event JOIN requests r ON r.handle=json_extract(e.data,'$.request')
  JOIN sessions s ON s.id=r.session_id JOIN threads t ON t.id=s.thread_id
  WHERE o.client=? AND o.channel=? AND o.thread=? AND o.ref=? AND o.state='sent'
  AND e.kind='request' AND e.thread_id=? AND t.state='waiting' AND s.id=(SELECT max(id) FROM sessions WHERE thread_id=t.id)
- AND r.state='open' AND r.approval=0`, f.Name, in.Ref.Conv.Channel, in.Ref.Conv.Thread, in.ReplyTo.ID, int64(id)).Scan(&found)
+ AND r.state='open' AND r.approval=0 LIMIT 1`, f.Name, in.Ref.Conv.Channel, in.Ref.Conv.Thread, in.ReplyTo.ID, int64(id)).Scan(&found)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
 	return found, err
 }
 

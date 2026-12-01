@@ -39,6 +39,13 @@ func (a *api) Link(ctx context.Context, id control.ThreadID, l control.LinkRef) 
 	if err := a.act(control.OpSend, "Link", scope); err != nil {
 		return control.LinkRef{}, err
 	}
+	hidden, err := a.privateFromSession(ctx, id)
+	if err != nil {
+		return control.LinkRef{}, err
+	}
+	if hidden {
+		return control.LinkRef{}, a.refused("Link", scope, "another session's private conversation")
+	}
 	// One link at a time per channel: two attaches of one thread there
 	// open one conversation.
 	defer a.c.locks.lock("link:" + l.Client + "\x00" + l.Channel)()

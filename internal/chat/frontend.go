@@ -733,7 +733,7 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 	if len(scopes) == 0 {
 		return nil
 	}
-	api := f.API(control.Caller{From: f.from(in.Author), Scopes: scopes, May: control.OpRead | control.OpSend})
+	api := f.API(control.Caller{From: f.from(in.Author), Scopes: scopes, May: control.OpRead | control.OpSend | control.OpAnswer})
 	t, ok, err := f.threadIn(ctx, api, conv)
 	if err != nil {
 		return err // not known yet whether it is one of ours: try again
@@ -741,6 +741,7 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 	if !ok {
 		return f.call(in)
 	}
+	var replied control.RequestID
 	if t.Kind == control.KindConversation {
 		if in.Author.Kind != surface.Person {
 			return f.refuseCall(in, "the author is not a person")
@@ -757,11 +758,12 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 		if !opened && !in.Call && (t.State == control.Failed || t.State == control.Closed || t.State == control.Removed) {
 			return nil
 		}
-		reply, err := f.repliesToQuestion(ctx, in, t.ID)
+		reply, err := f.repliedQuestion(ctx, in, t.ID)
 		if err != nil {
 			return err
 		}
-		if !f.answerPolicy(t.Scope).accepts(in, false, opened, reply) {
+		replied = reply
+		if !f.answerPolicy(t.Scope).accepts(in, false, opened, reply != "") {
 			return nil
 		}
 		if f.CheckCall != nil {
@@ -782,11 +784,12 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 	}
 
 	if t.Kind == control.KindSupervisor {
-		reply, err := f.repliesToQuestion(ctx, in, t.ID)
+		reply, err := f.repliedQuestion(ctx, in, t.ID)
 		if err != nil {
 			return err
 		}
-		if !f.answerPolicy(t.Scope).accepts(in, true, true, reply) {
+		replied = reply
+		if !f.answerPolicy(t.Scope).accepts(in, true, true, reply != "") {
 			return nil
 		}
 	}
@@ -799,6 +802,19 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 	// delivered, an open question gets it as the answer. Whether the author
 	// may give input at all, the core decides too, and it refuses input to a
 	// closed thread, which a message does not wake, and to a failed one.
+	// A mention-free reply names one question. Never reinterpret it as input
+	// to a replacement question or turn after a concurrent answer/withdrawal.
+	if replied != "" && !in.Call {
+		if err := f.rememberSender(ctx, "answer:"+string(replied), sender{lamp: "message", msg: in.Ref, ping: pingOf(in.Author)}); err != nil {
+			return err
+		}
+		l := control.LinkRef{Client: f.Name, Channel: conv.Channel, Thread: conv.Thread}
+		err := api.Answer(ctx, replied, control.Answer{Text: in.Text, Link: &l})
+		if errors.Is(err, control.ErrNotOpen) || errors.Is(err, control.ErrForbidden) || errors.Is(err, session.ErrRefused) {
+			return nil
+		}
+		return err
+	}
 	if err := f.rememberSender(ctx, in.Ref.ID, sender{lamp: "message", msg: in.Ref, ping: pingOf(in.Author)}); err != nil {
 		return err
 	}

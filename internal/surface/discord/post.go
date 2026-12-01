@@ -624,7 +624,7 @@ func (d *Driver) PrivateThread(ctx context.Context, conv surface.Conversation) (
 		return true, wrap("look up thread privacy", err)
 	}
 	if c.ID != ch || c.ParentID.String() != conv.Channel || !isThread(c.Type) {
-		return true, nil
+		return true, fmt.Errorf("discord: cannot establish this thread's privacy or parent")
 	}
 	return c.Type == 12, nil
 }

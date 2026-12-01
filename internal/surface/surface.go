@@ -86,8 +86,9 @@ type Identified interface {
 }
 
 // ThreadPrivacy is implemented by a Driver that can determine whether an
-// existing thread is private. An error means it cannot tell; a caller must
-// treat that as private. The parent channel must match conv.Channel.
+// existing thread is private. Nil error verifies the ID, parent and thread
+// type; true then means verified private, not unknown. Unknown/mismatched
+// metadata must return an error, which callers refuse even with private opt-in.
 type ThreadPrivacy interface {
 	PrivateThread(ctx context.Context, conv Conversation) (bool, error)
 }

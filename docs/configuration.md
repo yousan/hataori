@@ -803,7 +803,8 @@ private threads in unlisted channels.
 notes, posts, workers and the scope's dashboard. It is no more private than
 that scope. Other sessions get only its number, kind and state in
 `list_threads`; `read_thread`, detailed/event/terminal reads and event streams
-do not disclose its title or text to them. The conversation's own session and
+do not disclose its title or text to them. Their chat layout omits it, and they
+cannot add another publication link for it. The conversation's own session and
 the scope's authorized people retain their reads. Waiting-input notices link
 a private conversation only inside that same chat thread; elsewhere they
 name its number. Unknown privacy is treated the same way for these reads.

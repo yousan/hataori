@@ -16,6 +16,9 @@ import (
 
 // Errors a client may act on; the core wraps them with details.
 var (
+	// ErrNotOpen is an Answer whose question was already answered, withdrawn
+	// or closed. It identifies the existing daemon error; no new wire code.
+	ErrNotOpen = errors.New("the request is not open")
 	// ErrForbidden: the caller may not make the call, such as a guest's
 	// input (design, section 5.1).
 	ErrForbidden = errors.New("not allowed")
@@ -812,7 +815,7 @@ type LayoutThread struct {
 type ThreadInfo struct {
 	// Restricted means this caller gets only ID, Kind and State. Its session
 	// cannot read a private conversation belonging to another thread.
-	Restricted bool `json:"restricted,omitempty"` // since protocol 4.5
+	Restricted bool `json:"restricted,omitempty"` // protocol allocation pending
 
 	PlacementPending bool                 `json:"placement_pending,omitempty"`
 	PlacementReason  string               `json:"placement_reason,omitempty"`

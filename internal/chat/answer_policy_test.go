@@ -142,7 +142,7 @@ func TestPrivateConversationListsOnlyIdentityToOtherSessions(t *testing.T) {
 	if err != nil || len(ts) != 1 {
 		t.Fatalf("list %+v, %v", ts, err)
 	}
-	if !reflect.DeepEqual(ts[0], control.ThreadInfo{ID: id, Kind: control.KindConversation, State: control.Creating, Restricted: true}) {
+	if !reflect.DeepEqual(ts[0], control.ThreadInfo{ID: id, Kind: control.KindConversation, State: control.Creating, Restricted: true, Links: []control.ThreadLink{}}) {
 		t.Fatalf("leaked summary: %+v", ts[0])
 	}
 	if _, err := other.Thread(t.Context(), id, 100, 100); err == nil {
@@ -321,6 +321,73 @@ func TestPrivateShowInUsesSourceScopePolicy(t *testing.T) {
 			_, err := api.Link(t.Context(), id, control.LinkRef{Client: "chat", Channel: conv.Channel, Thread: conv.Thread})
 			if (err == nil) != sourceAllows {
 				t.Fatalf("source=%t: %v", sourceAllows, err)
+			}
+		})
+	}
+}
+
+type questionRaceDriver struct {
+	surface.Driver
+	change func()
+}
+
+func (d *questionRaceDriver) PrivateThread(ctx context.Context, conv surface.Conversation) (bool, error) {
+	if d.change != nil {
+		change := d.change
+		d.change = nil
+		change()
+	}
+	return d.Driver.(surface.ThreadPrivacy).PrivateThread(ctx, conv)
+}
+
+func TestQuestionReplyCannotAnswerReplacementOrBecomeOrdinaryInput(t *testing.T) {
+	for _, replace := range []bool{false, true} {
+		t.Run(fmt.Sprint(replace), func(t *testing.T) {
+			f := conversationsFront(t)
+			conv := surface.Conversation{Channel: channel, Thread: "existing"}
+			if err := f.fe.handle(callMessage(conv, "start", fake.Person(owner), "hello")); err != nil {
+				t.Fatal(err)
+			}
+			launch := f.runner.all()[0]
+			apply := func(e agent.Event) {
+				t.Helper()
+				if err := f.core.Machine.Apply(t.Context(), launch.Session, session.Input{Kind: session.AgentEvent, Agent: e}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			apply(agent.Event{Seq: 1, Kind: agent.SessionReady, SessionID: "chat"})
+			if err := f.fe.handle(callMessage(conv, "prime", fake.Person(owner), "prime")); err != nil {
+				t.Fatal(err)
+			}
+			apply(agent.Event{Seq: 2, Kind: agent.Request, Request: &agent.RequestInfo{ID: "q1", Text: "question A?"}})
+			driver := &questionRaceDriver{Driver: f.driver}
+			f.fe.Driver = driver
+			f.showing(t)
+			var question surface.MessageRef
+			waitFor(t, "question A post", func() bool {
+				for _, c := range f.driver.Calls(conv) {
+					if c.Op == fake.OpPost && strings.Contains(c.Message.Text, "question A?") {
+						question = c.Ref
+						return true
+					}
+				}
+				return false
+			})
+			driver.change = func() {
+				apply(agent.Event{Seq: 3, Kind: agent.RequestWithdrawn, Request: &agent.RequestInfo{ID: "q1"}})
+				if replace {
+					apply(agent.Event{Seq: 4, Kind: agent.Request, Request: &agent.RequestInfo{ID: "q2", Text: "question B?"}})
+				}
+			}
+			if err := f.fe.handle(surface.Inbound{Ref: surface.MessageRef{Conv: conv, ID: "reply-A"}, ReplyTo: &question, Author: fake.Person(owner), Text: "answer only A"}); err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Join(f.runner.handed(), ";"); got != "deliver prime" {
+				t.Fatalf("stale question reply became input: %s", got)
+			}
+			var answered int
+			if err := f.core.Store.DB.QueryRow(`SELECT count(*) FROM requests WHERE state='answered'`).Scan(&answered); err != nil || answered != 0 {
+				t.Fatalf("answered=%d, %v", answered, err)
 			}
 		})
 	}
