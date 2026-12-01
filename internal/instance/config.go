@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yousan/hataori/internal/activity"
 	"github.com/yousan/hataori/internal/people"
 	"github.com/yousan/hataori/internal/registry"
 )
@@ -50,10 +51,17 @@ type Config struct {
 	// Repositories sets the environment of launches in each repository's
 	// workspaces. Addresses are matched exactly as in an order.
 	Repositories []Repository
+	// Machines includes the implicit local machine. These are configuration
+	// and identity records; worker execution and placement are separate.
+	Machines         []Machine
+	MachineAwayGrace time.Duration
 	// LoginRelay is whether a login outage starts the agent's login
 	// command for the owner (section 4.7); "login_relay": false switches it
 	// off, and the alert stays.
 	LoginRelay bool
+	// ProgressLogs publishes detailed per-turn tool activity; default true.
+	ProgressLogs    bool
+	ProgressLogMode activity.Mode
 	// HostTerminals is whether the owner may list and read the terminals on
 	// the host that hataori does not own (section 7.2); "host_terminals",
 	// off when absent.
@@ -115,6 +123,10 @@ type Repository struct {
 
 // Scope is the config of one scope.
 type Scope struct {
+	// ProgressLogs inherits the global value unless explicitly overridden.
+	ProgressLogs    bool
+	ProgressLogMode activity.Mode
+
 	Key     string   // opaque; for chat, a channel
 	Name    string   // what the dashboard calls it; empty for its channel's name, else its key
 	Client  string   // name of the client that owns the scope
@@ -123,6 +135,9 @@ type Scope struct {
 	Model   string   // default model; empty for the agent's own default
 	Effort  string   // default effort; empty for the agent's own default
 	People  []string // names of the people who may act here besides the owner
+	// Machines restricts ordinary starts. Nil permits all configured machines;
+	// a non-nil empty list permits none. Confined threads stay local.
+	Machines []string
 	// ShowIn lists the channels, besides the scope's own, where its threads
 	// may be shown, each as "<client>:<channel>" (design, section 5.2).
 	ShowIn []string
@@ -143,7 +158,7 @@ type Scope struct {
 // Supervisor is the "supervisor" section of a scope.
 type Supervisor struct {
 	Agent        string // "agent": the adapter that runs it; the instance's when empty
-	Model        string // "model": what the default agent's model order gives a thread of the scope when empty
+	Model        string // "model": the selected agent's model order when empty
 	Effort       string // "effort": supervisor.DefaultEffort when empty
 	Instructions string // "instructions": the config's instructions, last in the config's layer of the supervisor's (#656)
 	// Quiet is how long the supervisor's waker waits after the first event
@@ -410,27 +425,31 @@ type fileWeb struct {
 
 // The config as written in the file.
 type fileConfig struct {
-	Owner      string                     `json:"owner"`
-	Agent      string                     `json:"agent"`
-	People     *[]filePerson              `json:"people"`
-	Trigger    string                     `json:"trigger"`
-	Idle       string                     `json:"idle"`
-	Model      string                     `json:"model"`
-	Effort     string                     `json:"effort"`
-	Context    *int                       `json:"context_bytes"`
-	LoginRelay *bool                      `json:"login_relay"`
-	HostTerms  bool                       `json:"host_terminals"`
-	HostInput  bool                       `json:"host_input"`
-	InputIdle  string                     `json:"host_input_idle"`
-	Holder     string                     `json:"holder"`
-	TermSize   *fileTerminalSize          `json:"terminal_size"`
-	Scopes     []fileScope                `json:"scopes"`
-	Dashboard  *fileDashboard             `json:"dashboard"`
-	Cleanup    *fileCleanup               `json:"cleanup"`
-	Forges     map[string]json.RawMessage `json:"forges"`
-	Drivers    map[string]json.RawMessage `json:"drivers"`
-	Adapters   map[string]json.RawMessage `json:"adapters"`
-	Plugins    []json.RawMessage          `json:"plugins"`
+	ProgressLogs     *bool                      `json:"progress_logs"`
+	ProgressLogMode  *string                    `json:"progress_log_mode"`
+	MachineAwayGrace string                     `json:"machine_away_grace"`
+	Owner            string                     `json:"owner"`
+	Agent            string                     `json:"agent"`
+	People           *[]filePerson              `json:"people"`
+	Trigger          string                     `json:"trigger"`
+	Idle             string                     `json:"idle"`
+	Model            string                     `json:"model"`
+	Effort           string                     `json:"effort"`
+	Context          *int                       `json:"context_bytes"`
+	LoginRelay       *bool                      `json:"login_relay"`
+	HostTerms        bool                       `json:"host_terminals"`
+	HostInput        bool                       `json:"host_input"`
+	InputIdle        string                     `json:"host_input_idle"`
+	Holder           string                     `json:"holder"`
+	TermSize         *fileTerminalSize          `json:"terminal_size"`
+	Scopes           []fileScope                `json:"scopes"`
+	Machines         []fileMachine              `json:"machines"`
+	Dashboard        *fileDashboard             `json:"dashboard"`
+	Cleanup          *fileCleanup               `json:"cleanup"`
+	Forges           map[string]json.RawMessage `json:"forges"`
+	Drivers          map[string]json.RawMessage `json:"drivers"`
+	Adapters         map[string]json.RawMessage `json:"adapters"`
+	Plugins          []json.RawMessage          `json:"plugins"`
 
 	Repositories []Repository `json:"repositories"`
 }
@@ -448,6 +467,9 @@ const (
 )
 
 type fileScope struct {
+	ProgressLogs    *bool   `json:"progress_logs"`
+	ProgressLogMode *string `json:"progress_log_mode"`
+
 	Key        string          `json:"key"`
 	Name       string          `json:"name"`
 	Client     string          `json:"client"`
@@ -460,6 +482,7 @@ type fileScope struct {
 	Supervisor *fileSupervisor `json:"supervisor"`
 	ShowIn     []string        `json:"show_in"`
 	TrustFiles []string        `json:"trust_files"`
+	Machines   []string        `json:"machines"`
 	// ArchiveWhenAsleep is "archive_when_asleep".
 	ArchiveWhenAsleep bool `json:"archive_when_asleep"`
 }
@@ -485,20 +508,26 @@ func ParseConfig(data []byte) (*Config, error) {
 		return nil, errors.New("config: unexpected data after the top-level object")
 	}
 
+	mode, err := activity.ResolveMode(f.ProgressLogMode, f.ProgressLogs, activity.FinalOnly)
+	if err != nil {
+		return nil, fmt.Errorf("config: %w", err)
+	}
 	c := &Config{
-		LoginRelay:    f.LoginRelay == nil || *f.LoginRelay,
-		HostTerminals: f.HostTerms,
-		HostInput:     f.HostInput,
-		HostInputIdle: 5 * time.Minute,
-		Owner:         strings.TrimSpace(f.Owner),
-		Agent:         strings.TrimSpace(f.Agent),
-		Trigger:       strings.TrimSpace(f.Trigger),
-		Model:         strings.TrimSpace(f.Model),
-		Effort:        strings.TrimSpace(f.Effort),
-		Forges:        raw(f.Forges),
-		Drivers:       raw(f.Drivers),
-		Adapters:      raw(f.Adapters),
-		Plugins:       f.Plugins,
+		LoginRelay:      f.LoginRelay == nil || *f.LoginRelay,
+		ProgressLogs:    mode != activity.Off,
+		ProgressLogMode: mode,
+		HostTerminals:   f.HostTerms,
+		HostInput:       f.HostInput,
+		HostInputIdle:   5 * time.Minute,
+		Owner:           strings.TrimSpace(f.Owner),
+		Agent:           strings.TrimSpace(f.Agent),
+		Trigger:         strings.TrimSpace(f.Trigger),
+		Model:           strings.TrimSpace(f.Model),
+		Effort:          strings.TrimSpace(f.Effort),
+		Forges:          raw(f.Forges),
+		Drivers:         raw(f.Drivers),
+		Adapters:        raw(f.Adapters),
+		Plugins:         f.Plugins,
 	}
 	if c.Agent == "" && len(c.Adapters) == 1 {
 		for name := range c.Adapters {
@@ -556,6 +585,14 @@ func ParseConfig(data []byte) (*Config, error) {
 		return nil, fmt.Errorf("config: key %q: %q is not a positive duration such as \"30m\"", "idle", idle)
 	}
 	c.Idle = d
+	c.MachineAwayGrace = 30 * time.Second
+	if f.MachineAwayGrace != "" {
+		v, err := time.ParseDuration(f.MachineAwayGrace)
+		if err != nil || v <= 0 || v > time.Hour {
+			return nil, fmt.Errorf("config: machine_away_grace must be a positive duration no greater than 1h")
+		}
+		c.MachineAwayGrace = v
+	}
 	if c.HostInput && !c.HostTerminals {
 		return nil, fmt.Errorf("config: key %q is true, which needs key %q to be true as well", "host_input", "host_terminals")
 	}
@@ -614,6 +651,9 @@ func ParseConfig(data []byte) (*Config, error) {
 	if c.Repositories, err = repositories(f.Repositories); err != nil {
 		return nil, err
 	}
+	if c.Machines, err = machineConfig(f.Machines, c.Adapters); err != nil {
+		return nil, err
+	}
 
 	seen := map[string]bool{}
 	for i, s := range f.Scopes {
@@ -628,6 +668,14 @@ func ParseConfig(data []byte) (*Config, error) {
 			ArchiveWhenAsleep: s.ArchiveWhenAsleep,
 			Model:             strings.TrimSpace(s.Model),
 			Effort:            strings.TrimSpace(s.Effort),
+		}
+		sc.ProgressLogMode, err = activity.ResolveMode(s.ProgressLogMode, s.ProgressLogs, c.ProgressLogMode)
+		if err != nil {
+			return nil, fmt.Errorf("config: %s: %w", key, err)
+		}
+		sc.ProgressLogs = sc.ProgressLogMode != activity.Off
+		if sc.Machines, err = machineReferences(s.Machines, c.Machines, key+".machines"); err != nil {
+			return nil, err
 		}
 		if sc.Agent != "" {
 			if _, ok := c.Adapters[sc.Agent]; !ok {

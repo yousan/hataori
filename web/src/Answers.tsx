@@ -58,7 +58,7 @@ async function multiOf(id: number, request: string, evs: Event[]): Promise<boole
 // in a waiting thread; the approvals a supervisor asks for wait in the
 // supervisor's own thread, whatever its state.
 export function useOpenRequests(x: ThreadInfo, subscribe: (f: (e: Event) => void) => () => void, opens: number): OpenRequest[] {
-  const [reqs, setReqs] = useState<OpenRequest[]>([]);
+  const [reqs, setReqs] = useState<{ id: number; requests: OpenRequest[] } | null>(null);
   const id = x.id;
   const seq = useRef(0);
   useEffect(() => {
@@ -74,7 +74,7 @@ export function useOpenRequests(x: ThreadInfo, subscribe: (f: (e: Event) => void
             const multi = r.kind === 1 ? false : await multiOf(id, r.id, d.events ?? []);
             out.push({ id: r.id, approval: r.kind === 1, text: r.text, choices: r.choices ?? [], multi });
           }
-          if (current()) setReqs(out);
+          if (current()) setReqs({ id, requests: out });
         })
         .catch(() => {
           if (current()) timer = setTimeout(read, retryDelay);
@@ -92,7 +92,9 @@ export function useOpenRequests(x: ThreadInfo, subscribe: (f: (e: Event) => void
       off();
     };
   }, [id, subscribe, opens, x.state]);
-  return reqs;
+  // A narrow pane can be reused for another thread before its read completes.
+  // Never attribute the previous thread's cached requests to the new one.
+  return reqs?.id === id ? reqs.requests : [];
 }
 
 // Answers is an open request's way to answer from the tab: a question's

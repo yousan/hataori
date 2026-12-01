@@ -17,6 +17,7 @@ package github
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -135,6 +136,11 @@ func New(config *os.Root, settings []byte) (forge.Forge, error) {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Protocols = new(http.Protocols)
 	transport.Protocols.SetHTTP1(true)
+	if transport.TLSClientConfig == nil {
+		transport.TLSClientConfig = new(tls.Config)
+	}
+	// Clone can retain h2 in ALPN even though this reader only speaks HTTP/1.
+	transport.TLSClientConfig.NextProtos = []string{"http/1.1"}
 	return newClient(token, transport), nil
 }
 

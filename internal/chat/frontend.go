@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/yousan/hataori/internal/activity"
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/people"
 	"github.com/yousan/hataori/internal/session"
@@ -72,6 +73,11 @@ type FrontEnd struct {
 	// FileDir is where the front end keeps the copies of the files it
 	// posts, taken when it checks them. Without it no file is posted.
 	FileDir string
+	// ProgressLogs overrides detailed activity publication by source scope.
+	// A missing scope is enabled. It does not change ordinary replies.
+	ProgressLogs map[string]bool
+	// ProgressLogModes overrides legacy booleans by source scope. Read at startup.
+	ProgressLogModes map[string]activity.Mode
 
 	// Drivers returns the driver of a client, this front end's or another's,
 	// for reading the text of a message given there; nil for one there is
@@ -87,6 +93,9 @@ type FrontEnd struct {
 	// is for: control.WayWeb when the instance has a web listener, since a
 	// loopback link is of no use on a phone; empty otherwise.
 	SignInWay control.Way
+	// SignInHost is the actual host running this instance, for private
+	// loopback-link guidance. Empty means unknown; never infer it from a URL.
+	SignInHost string
 
 	loginOnce sync.Once
 	login     *logins
@@ -401,7 +410,7 @@ func (f *FrontEnd) start(ctx context.Context, r request, o order, n int64) (cont
 	}
 	// No thread is named: once the core allows the Start, it asks this
 	// front end for one (NewThread), which opens it from the trigger.
-	id, startErr := api.Start(ctx, control.StartRequest{Key: r.key, Scope: channel, Repo: o.Repo,
+	id, startErr := api.Start(ctx, control.StartRequest{Machine: o.Machine, Key: r.key, Scope: channel, Repo: o.Repo,
 		Agent: o.Agent, Model: o.Model, Effort: o.Effort, Input: control.Input{Text: o.Prompt}})
 	switch {
 	case errors.Is(startErr, control.ErrForbidden), errors.Is(startErr, control.ErrUnknownAgent):
@@ -410,6 +419,10 @@ func (f *FrontEnd) start(ctx context.Context, r request, o order, n int64) (cont
 		return 0, f.refuseEffort(ctx, r, o, n)
 	case errors.Is(startErr, control.ErrStopped):
 		return 0, f.refuseStopped(ctx, r, n, startErr)
+	}
+	if id == 0 && o.Machine != "" && startErr != nil {
+		err := f.Outbox.Write(ctx, Row{Event: 0, Part: int(n), Conv: r.conv, Message: surface.Message{Text: "Nothing was started: " + startErr.Error(), ReplyTo: r.reply}})
+		return 0, err
 	}
 	if id == 0 {
 		f.Log.Error("trigger: start failed", "scope", channel, "message", r.key, "err", startErr)
