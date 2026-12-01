@@ -48,7 +48,14 @@ read journal; there is no SQL schema or public protocol change.
 
 Pre-contract journals contain no historical native-to-machine binding. A replayed
 start without a binding is unknown, not a provisional new start in the next live
-batch. Its completion is conservatively ignored; the implementation does not
+batch. Its machine completion is conservatively ignored; the implementation does not
 guess from text, timestamps, editor holds or the latest open turn. A new native
 start establishes a fresh verified segment. This safety fallback cannot recover
 every pre-contract in-flight completion; it does not claim otherwise.
+
+An end for the exact native prompt still running in the codec settles that
+native lifecycle even when its machine binding is unknown or obsolete. It
+publishes no completion, text, task replacement or question withdrawal, but
+allows the existing delivery gates to consider queued input again. An end for
+a different native prompt does not settle the current lifecycle. Replaying
+the same journal preserves this distinction without restoring delivery effects.

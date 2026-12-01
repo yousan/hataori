@@ -786,7 +786,7 @@ func (c *codec) decode(src agent.Source, line []byte) Actions {
 		return c.events(agent.Event{Kind: agent.Unknown, Text: string(line)})
 	}
 	if (p.Event == "Stop" || p.Event == "StopFailure") && c.stalePrompt(p.PromptID) {
-		return Actions{}
+		return c.rejectCompletion(p.PromptID)
 	}
 	if p.Event == "UserPromptSubmit" {
 		// Establish only the new lifecycle metadata before releasing text
@@ -1137,6 +1137,13 @@ func (c *codec) item(it textItem) Actions {
 // final answer arrives with Stop and is posted once, as final.
 func (c *codec) applyText(t *turnText, it textItem) Actions {
 	if c.staleText(t) {
+		if it.interrupt {
+			for prompt, candidate := range c.turns {
+				if candidate == t {
+					return c.rejectCompletion(prompt)
+				}
+			}
+		}
 		return Actions{}
 	}
 	if it.interrupt {
@@ -1236,10 +1243,9 @@ func (c *codec) decodeHook(k call, p payload) Actions {
 		return c.events(started)
 	case "Stop":
 		if c.stalePrompt(p.PromptID) {
-			// The session machine receives no prompt identity. Reject a
-			// previous prompt's completion before withdrawing questions,
+			// Reject an unowned completion before withdrawing questions,
 			// replacing task counts or publishing its final answer.
-			return Actions{}
+			return c.rejectCompletion(p.PromptID)
 		}
 		withdrawn := c.withdrawAll()
 		c.listed(p)
@@ -1249,7 +1255,7 @@ func (c *codec) decodeHook(k call, p payload) Actions {
 		))
 	case "StopFailure":
 		if c.stalePrompt(p.PromptID) {
-			return Actions{}
+			return c.rejectCompletion(p.PromptID)
 		}
 		c.listed(p)
 		return merge(merge(c.withdrawAll(), c.end(p.PromptID, p.LastMessage)), c.events(

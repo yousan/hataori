@@ -2,6 +2,7 @@ package claudecode
 
 import (
 	"maps"
+	"time"
 
 	"github.com/yousan/hataori/internal/agent"
 )
@@ -67,4 +68,19 @@ func (c *codec) staleText(t *turnText) bool {
 		}
 	}
 	return c.attributed
+}
+
+// A native end can be certain even when its machine ownership is unknown.
+// Settle only the exact running native lifecycle, without publishing turn
+// effects or changing attribution. Existing delivery gates still decide
+// whether a queued input can be written.
+func (c *codec) rejectCompletion(prompt string) Actions {
+	if !c.running || prompt == "" || prompt != c.runningPrompt {
+		return Actions{}
+	}
+	c.running = false
+	if c.sent != nil {
+		c.sent.at, c.sent.since, c.sent.pressed, c.sent.owed = time.Time{}, time.Time{}, false, false
+	}
+	return c.flush()
 }

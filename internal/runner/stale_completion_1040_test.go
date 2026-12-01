@@ -248,6 +248,64 @@ func TestTurnAttribution1040LegacyReplay(t *testing.T) {
 	x.count1040(`SELECT count(*) FROM turns WHERE trigger='43' AND ended_at IS NULL`, 1)
 }
 
+func TestTurnAttribution1040LegacyInFlightDelivery(t *testing.T) {
+	for _, scenario := range []string{"plain", "failure"} {
+		for _, queued := range []bool{false, true} {
+			t.Run(scenario+"/queued="+strconv.FormatBool(queued), func(t *testing.T) {
+				x := newAttribution1040(t)
+				x.hooks1040(scenario + "/hooks/01-SessionStart.json")
+				x.commit1040()
+				_, text := capture1040(t, scenario+"/hooks/02-UserPromptSubmit.json")
+				x.send1040(41, text, false, true)
+				x.hooks1040(scenario + "/hooks/02-UserPromptSubmit.json")
+				x.commit1040()
+				// Model an upgrade while the native prompt is still running:
+				// no SessionEnd has settled the codec's lifecycle.
+				if _, err := x.r.Store.DB.Exec(`DELETE FROM session_reads WHERE start=-1 AND end=-1`); err != nil {
+					t.Fatal(err)
+				}
+				x.reopen1040()
+				x.send1040(43, "next input", false, false)
+				if queued {
+					a, err := x.r.codecInput(x.lv, agent.Input{ID: "43", Text: "next input"})
+					if err != nil || len(a.Keys) != 0 {
+						t.Fatalf("input before native end: %+v, %v", a, err)
+					}
+				}
+				end := "03-Stop.json"
+				if scenario == "failure" {
+					end = "03-StopFailure.json"
+				}
+				x.hooks1040(scenario + "/hooks/" + end)
+				b := x.commit1040()
+				if len(b.events) != 0 {
+					t.Fatalf("unknown historical completion emitted events: %+v", b.events)
+				}
+				x.count1040(`SELECT count(*) FROM turns WHERE trigger='41' AND ended_at IS NULL`, 1)
+				if queued {
+					var pastes int
+					for _, a := range b.actions {
+						for _, key := range a.Keys {
+							if key.Paste == "next input" {
+								pastes++
+							}
+						}
+					}
+					if pastes != 1 {
+						t.Fatalf("native end released %d queued pastes, want 1", pastes)
+					}
+				} else {
+					x.reopen1040()
+					a, err := x.r.codecInput(x.lv, agent.Input{ID: "43", Text: "next input"})
+					if err != nil || len(a.Keys) != 1 || a.Keys[0].Paste != "next input" {
+						t.Fatalf("input after native end/replay: %+v, %v", a, err)
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestTurnAttribution1040MultipleStartsInBatch(t *testing.T) {
 	x := newAttribution1040(t)
 	x.hooks1040("plain/hooks/01-SessionStart.json", "plain/hooks/02-UserPromptSubmit.json", "plain/hooks/03-Stop.json",
