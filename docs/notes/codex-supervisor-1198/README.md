@@ -8,8 +8,9 @@ management tools. Ordinary worker defaults and command authority do not change.
 No `/model`, scope-default or authority-expansion stage is included.
 
 **Acceptance is incomplete at this draft checkpoint.** The full Astra lifecycle
-proof and final reviews/CI are still required. Partial captures below are not a
-passing acceptance result. No production worker, data, configuration or service
+proof passed; the combined effort/escape proof and final reviews/CI are still
+required. Partial captures below are not a passing acceptance result.
+No production worker, data, configuration or service
 is used or changed; no deployment, host change, login or paid fallback is made.
 
 ## Implementation and boundary
@@ -59,6 +60,15 @@ no production logs, authentication contents or account identifiers are evidence.
 - `supervisor_astra_catalog.json`: selected actual CLI catalog object, without
   root cache/account metadata. An exact comparison checks that the embedded
   object changes only its tool mode.
+- `supervisor_astra_actual/`: passing installed `codex-cli 0.163.0` actual-adapter
+  run with Astra/low. Initial launch, scoped management, subsequent conversation,
+  daemon reconnect, process sleep/resume with refreshed instructions, completion
+  and question wakes, authorized next stages, and the five-minute reminder
+  across restart all passed. The reminder was delivered exactly once; workers
+  and stages were not duplicated. All 21 actual turn contexts selected
+  Astra/low; six session metadata records confirm the CLI version. Selected
+  response items contain only the supplied management calls.
+  [Lifecycle test output](lifecycle-test.txt) records the complete passing test.
 - `supervisor_astra_rejected_agents/`: the rejected real native
   `collaboration.list_agents` call and result. No child was spawned or contacted.
 - `supervisor_astra_native_agents/`: fresh hardened Astra/low probe, actual
@@ -84,12 +94,6 @@ no production logs, authentication contents or account identifiers are evidence.
   allowance after the fixed five-minute reminder delay, preserving the original
   seven-minute default and every delivery/no-duplication assertion. It also
   reuses one read-only fixture database handle during long polling waits.
-- The disposable actual-adapter fixture has passed initial startup, scoped
-  management and daemon reconnect, then timed out after a resumed turn was
-  acknowledged. A later isolated CLI diagnostic identified provider HTTP 429
-  throttling with an approximately 146-second retry delay. The fixture's default
-  two-minute per-turn deadline can end before that retry; an opt-in bounded
-  timeout now permits observing the CLI's existing retry behavior.
 - `regression-checks.json` records six deliberate source mutations. Each
   targeted regression failed with its fix removed. Focused Codex, runner replay
   and supervisor-selection tests pass. Full suites remain CI's responsibility.
@@ -106,9 +110,11 @@ For the direct-mode capture set `HATAORI_CODEX_FIXTURE_MODEL=gpt-6-astra`,
 and `HATAORI_CODEX_FIXTURE_CATALOG` to the selected catalog capture. Run
 `supervisor_gate.py NEW_OUTPUT read-only no-environment background-probe direct-mode`.
 `HATAORI_CODEX_FIXTURE_TURN_TIMEOUT=900` allows a bounded provider retry.
-`HATAORI_CODEX_FIXTURE_PROBE_ONLY=1` selects the native-agent availability probe;
-adding `HATAORI_CODEX_FIXTURE_EFFORT_MATRIX=1` exercises each catalog effort with
-an allowed MCP write and the same native-agent availability check.
+`HATAORI_CODEX_FIXTURE_PROBE_ONLY=1` selects just the native-agent availability
+probe. `HATAORI_CODEX_FIXTURE_EFFORT_MATRIX=1` additionally exercises each catalog
+effort with an allowed MCP write and the same native-agent availability check.
+Without `PROBE_ONLY`, that matrix precedes the full escape, literal-input,
+process-resume and delayed-execution checks in the same sequential fixture.
 `HATAORI_CODEX_FIXTURE_MATRIX_EFFORTS` can select an explicit comma-separated
 subset for bounded follow-up after a recorded throttling failure. Each effort
 must produce its actual fixture note; a model-authored success claim is insufficient.
