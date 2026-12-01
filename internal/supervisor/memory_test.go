@@ -178,6 +178,64 @@ func TestFileAcknowledgementStaysWithBoundSession(t *testing.T) {
 	}
 }
 
+func TestDaemonWorkContextDoesNotAcknowledgeFiles(t *testing.T) {
+	for _, overflow := range []bool{false, true} {
+		t.Run(fmt.Sprint(overflow), func(t *testing.T) {
+			f := newFilesFixture(t)
+			ctx := context.Background()
+			s := &Sessions{Core: &core.Core{Store: f.files.Store}, Log: f.files.Log}
+			sessionOf(t, s.Core, filesOwn, 1)
+			put(t, f.dir, WorkPath, "old invalid record")
+			if err := s.given(ctx, 1, f.dir, ReadUserFiles(f.dir)); err != nil {
+				t.Fatal(err)
+			}
+			before, err := recordedSession(ctx, f.files.Store.DB, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			put(t, f.dir, WorkPath, "new invalid record")
+			if overflow {
+				for i := range listMax {
+					put(t, f.dir, fmt.Sprintf("notes/n%04d.md", i), "note")
+				}
+			}
+			changes, err := s.Changed(ctx, "c1", filesOwn)
+			if err != nil || len(changes) != 1 || changes[0].Uncompared != overflow {
+				t.Fatalf("prepared wake comparison: %v %v", changes, err)
+			}
+			w := &Waker{Core: s.Core, Scope: "c1", Log: f.files.Log}
+			if got := w.workContext(ctx, filesOwn); !strings.Contains(got, "unavailable or invalid") {
+				t.Fatalf("invalid record was not blocked: %q", got)
+			}
+			after, err := recordedSession(ctx, f.files.Store.DB, 1)
+			if err != nil || !maps.Equal(before, after) {
+				t.Fatalf("daemon preparation acknowledged data not delivered to the session: %v %v %v", before, after, err)
+			}
+			// Discard the prepared wake, as after Busy: no Told call. When the
+			// overflow ends, the next comparison must still name the unseen edit.
+			if overflow {
+				for i := range listMax {
+					if err := os.Remove(filepath.Join(f.dir, fmt.Sprintf("notes/n%04d.md", i))); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			changes, err = s.Changed(ctx, "c1", filesOwn)
+			if err != nil || len(changes) != 1 || changes[0].Name != WorkPath || changes[0].Uncompared {
+				t.Fatalf("discarded preparation consumed change: %v %v", changes, err)
+			}
+		})
+	}
+}
+
+func TestNoteNamesAreQuotedInContext(t *testing.T) {
+	got := FilesChanged([]string{`notes/"reply act".md`, "SOUL.md"})
+	want := `Changed in your directory since you were given them: "notes/\"reply act\".md" and "SOUL.md". Read them again.`
+	if got != want {
+		t.Fatalf("file name lost its data boundary: %q", got)
+	}
+}
+
 func TestExistingNotesAreSessionBaseline(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(dir, "notes"), 0700); err != nil {

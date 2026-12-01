@@ -115,9 +115,10 @@ func (s *ScopeFiles) do(ctx context.Context, scope string, thread control.Thread
 	if len(bound) != 0 {
 		sid = bound[0]
 	}
-	if sid == 0 {
-		// Trusted in-process callers without a token capture identity before
-		// any file IO. Never resolve a replacement at acknowledgement time.
+	if sid == 0 && len(bound) != 0 {
+		// File API callers without a token capture identity before file IO.
+		// A direct daemon do call has no recipient and acknowledges nothing.
+		// Never resolve a replacement at acknowledgement time.
 		var err error
 		sid, err = sessionID(ctx, s.Store.DB, thread)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {

@@ -460,7 +460,11 @@ func FilesNoticeOf(thread control.ThreadID, names []string) string {
 func FilesChanged(names []string) string {
 	for _, name := range names {
 		if strings.HasPrefix(name, "notes/") {
-			return "Changed in your directory since you were given them: " + list(names) + ". Read them again."
+			quoted := make([]string, len(names))
+			for i, name := range names {
+				quoted[i] = strconv.Quote(name)
+			}
+			return "Changed in your directory since you were given them: " + list(quoted) + ". Read them again."
 		}
 	}
 	return "Changed in your directory since you were given them: " + list(names) + ". Read them again: they are the user's layer of your instructions."
