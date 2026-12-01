@@ -264,17 +264,47 @@ func Compose(sv Scope, forges map[string]forge.Forge, files []UserFile) string {
 	return strings.Join(parts, "\n\n") + "\n"
 }
 
-// given records only the user files actually supplied by this launch.
+// given records the user files supplied by this launch and a first baseline
+// for existing notes. A comparison failure never advances a notes baseline.
 func (s *Sessions) given(ctx context.Context, sid int64, dir string, files []UserFile) error {
-	root, _ := os.OpenRoot(dir)
-	if root != nil {
-		defer root.Close()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return fault("opening the given files' directory", err)
+	}
+	defer root.Close()
+	known, err := recordedSession(ctx, s.Core.Store.DB, sid)
+	if err != nil {
+		return err
+	}
+	var now map[string]string
+	if _, baselined := known[notesBaseline]; !baselined {
+		// An incomplete snapshot leaves notes unbaselined; it must not block
+		// instruction delivery or invent deletions. A later scan tries again.
+		if snapshot, err := memoryAt(ctx, &ScopeFiles{}, root); err == nil {
+			now = snapshot
+		}
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
 	return s.Core.Store.Update(ctx, func(tx *store.Tx) error {
+		if now != nil {
+			told, err := recordedSession(ctx, tx, sid)
+			if err != nil {
+				return err
+			}
+			if err := baselineNotes(ctx, tx, sid, told, now); err != nil {
+				return err
+			}
+		}
 		for _, f := range files {
 			hash := f.Hash()
-			if !f.Given && root != nil {
-				if st, err := root.Lstat(f.Name); err == nil && st.Mode().IsRegular() {
+			if !f.Given {
+				st, err := root.Lstat(f.Name)
+				if err != nil && !errors.Is(err, fs.ErrNotExist) {
+					return fault("looking at a given file", err)
+				}
+				if err == nil && st.Mode().IsRegular() {
 					hash = fmt.Sprintf("stat:%d:%d", st.Size(), st.ModTime().UnixNano())
 				}
 			}
@@ -305,6 +335,8 @@ type Change struct {
 	Was     string `json:"was"`
 	Now     string `json:"now"`
 	Session int64  `json:"session,omitempty"`
+	// Uncompared is a diagnostic, never an acknowledgement or a file name.
+	Uncompared bool `json:"uncompared,omitempty"`
 }
 
 func (s *Sessions) Changed(ctx context.Context, scope string, thread control.ThreadID) ([]Change, error) {
@@ -318,13 +350,24 @@ func (s *Sessions) Changed(ctx context.Context, scope string, thread control.Thr
 	}
 	now, err := s.memory(ctx, dir)
 	if err != nil {
-		return nil, err
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return []Change{{Session: sid, Uncompared: true}}, nil
 	}
-	told, err := recordedSession(ctx, s.Core.Store.DB, sid)
-	if err != nil {
-		return nil, err
-	}
-	return memoryChanges(sid, told, now), nil
+	var changes []Change
+	err = s.Core.Store.Update(ctx, func(tx *store.Tx) error {
+		told, err := recordedSession(ctx, tx, sid)
+		if err != nil {
+			return err
+		}
+		if err := baselineNotes(ctx, tx, sid, told, now); err != nil {
+			return err
+		}
+		changes = memoryChanges(sid, told, now)
+		return nil
+	})
+	return changes, err
 }
 
 // Told advances the fingerprints named by an accepted wake, unless a
@@ -332,6 +375,9 @@ func (s *Sessions) Changed(ctx context.Context, scope string, thread control.Thr
 func (s *Sessions) Told(ctx context.Context, scope string, changes []Change) error {
 	return s.Core.Store.Update(ctx, func(tx *store.Tx) error {
 		for _, c := range changes {
+			if c.Uncompared {
+				continue
+			}
 			if c.Session == 0 {
 				// A wake persisted by an older daemon belongs to the own thread.
 				if err := tx.QueryRowContext(ctx, `SELECT s.id FROM sessions s JOIN threads t ON t.id = s.thread_id

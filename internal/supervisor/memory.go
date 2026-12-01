@@ -2,13 +2,17 @@ package supervisor
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/store"
@@ -17,6 +21,13 @@ import (
 // Keep each notice small; files beyond it stay untold for the next turn.
 const memoryNoticeMax = 32
 const memoryNoticeBytes = 4096
+
+// A directory name cannot be a file-call acknowledgement. This private row
+// distinguishes a complete empty baseline from a comparison not yet made.
+const notesBaseline = "notes/"
+const memorySkipped = "File changes were not compared: notes/ exceeds 2,000 files or the directory could not be inspected. File records are unchanged."
+
+var errMemoryLimit = errors.New("too many notes to compare")
 
 // memory reads only regular, addressable files, through no symbolic link.
 // Large or unreadable files are compared by size and modification time.
@@ -27,17 +38,33 @@ func (s *Sessions) memory(ctx context.Context, dir string) (map[string]string, e
 		return nil, err
 	}
 	defer root.Close()
+	return memoryAt(ctx, f, root)
+}
+
+func memoryAt(ctx context.Context, f *ScopeFiles, root *os.Root) (map[string]string, error) {
 	now := map[string]string{}
+	buffer := make([]byte, 32<<10)
 	for _, name := range UserFiles {
-		now[name] = fingerprint(f, root, name, UserFileMax)
+		hash, err := fingerprint(root, name, UserFileMax, buffer)
+		if err != nil {
+			return nil, err
+		}
+		now[name] = hash
 	}
-	notes, err := f.enter(root, "notes")
+	st, err := root.Lstat("notes")
 	if errors.Is(err, fs.ErrNotExist) {
 		return now, nil
 	}
 	if err != nil {
+		return nil, fault("looking at notes", err)
+	}
+	if !st.IsDir() { // a link or a non-directory is deliberately not followed
 		return now, nil
-	} // a link or inaccessible directory is never followed
+	}
+	notes, err := f.enter(root, "notes")
+	if err != nil {
+		return nil, err
+	}
 	defer notes.Close()
 	count := 0
 	var walk func(*os.Root, string, int) error
@@ -59,7 +86,7 @@ func (s *Sessions) memory(ctx context.Context, dir string) (map[string]string, e
 				}
 				sub, err := f.enter(at, e.Name())
 				if err != nil {
-					continue
+					return err // not a complete snapshot; retain every old record
 				}
 				err = walk(sub, prefix+e.Name()+"/", depth+1)
 				sub.Close()
@@ -69,14 +96,24 @@ func (s *Sessions) memory(ctx context.Context, dir string) (map[string]string, e
 				continue
 			}
 			st, err := at.Lstat(e.Name())
-			if err != nil || !st.Mode().IsRegular() {
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return fault("looking at a note", err)
+			}
+			if !st.Mode().IsRegular() {
 				continue
 			}
 			count++
 			if count > listMax {
-				return refusal("too many notes to compare")
+				return errMemoryLimit
 			}
-			now[prefix+e.Name()] = fingerprint(f, at, e.Name(), FileMax)
+			hash, err := fingerprint(at, e.Name(), FileMax, buffer)
+			if err != nil {
+				return err
+			}
+			now[prefix+e.Name()] = hash
 		}
 		return nil
 	}
@@ -86,23 +123,83 @@ func (s *Sessions) memory(ctx context.Context, dir string) (map[string]string, e
 	return now, nil
 }
 
-func fingerprint(f *ScopeFiles, at *os.Root, name string, limit int) string {
+func fingerprint(at *os.Root, name string, limit int, buffer []byte) (string, error) {
 	st, err := at.Lstat(name)
-	if err != nil || !st.Mode().IsRegular() {
-		return ""
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
 	}
+	if err != nil {
+		return "", fault("looking at a file fingerprint", err)
+	}
+	if !st.Mode().IsRegular() {
+		return "", nil
+	}
+	stamp := fmt.Sprintf("stat:%d:%d", st.Size(), st.ModTime().UnixNano())
 	if st.Size() <= int64(limit) {
-		if limit == UserFileMax {
-			// Match the raw bytes supplied in the instruction layer, even
-			// when the text-only file API would refuse to return them.
-			if text, given, _ := readUserFile(at, name); given {
-				return versionOf(text)
+		fh, err := at.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+		if err != nil {
+			if errors.Is(err, fs.ErrPermission) {
+				return stamp, nil
 			}
-		} else if got, err := f.look(at, name, name); err == nil && got != nil && got.Version != "" {
-			return got.Version
+			return "", fault("opening a file fingerprint", err)
+		}
+		defer fh.Close()
+		opened, err := fh.Stat()
+		if err != nil || !os.SameFile(st, opened) || !opened.Mode().IsRegular() {
+			return "", refusal("the fingerprint file was replaced while it was read")
+		}
+		// Hash raw bytes, matching instruction-layer hashes, without allocating
+		// the text and file-API response for every note in the tree.
+		hash := sha256.New()
+		n, err := io.CopyBuffer(hash, io.LimitReader(fh, int64(limit)+1), buffer)
+		if err != nil {
+			return "", fault("reading a file fingerprint", err)
+		}
+		if err == nil && n <= int64(limit) {
+			return hex.EncodeToString(hash.Sum(nil)), nil
 		}
 	}
-	return fmt.Sprintf("stat:%d:%d", st.Size(), st.ModTime().UnixNano())
+	return stamp, nil
+}
+
+// Baseline only unknown notes. An earlier file read/write remains an actual
+// acknowledgement, and an empty tree is still a complete baseline. Upgraded
+// sessions cannot reconstruct note history, so start tracking notes now.
+func baselineNotes(ctx context.Context, tx *store.Tx, sid int64, told, now map[string]string) error {
+	if _, ok := told[notesBaseline]; ok {
+		return nil
+	}
+	for name, hash := range now {
+		if !strings.HasPrefix(name, "notes/") {
+			continue
+		}
+		if _, known := told[name]; known {
+			continue
+		}
+		if err := remember(ctx, tx, sid, name, hash); err != nil {
+			return err
+		}
+		told[name] = hash
+	}
+	if err := remember(ctx, tx, sid, notesBaseline, "baseline"); err != nil {
+		return err
+	}
+	told[notesBaseline] = "baseline"
+	return nil
+}
+
+func fileChangesText(changes []Change) string {
+	var names []string
+	for _, c := range changes {
+		if c.Uncompared {
+			return memorySkipped
+		}
+		names = append(names, c.Name)
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	return FilesChanged(names)
 }
 
 func recordedSession(ctx context.Context, q interface {
@@ -152,6 +249,9 @@ func memoryChanges(sid int64, told, now map[string]string) []Change {
 	var changes []Change
 	bytes := 0
 	for _, name := range names {
+		if name == notesBaseline {
+			continue
+		}
 		if told[name] == now[name] {
 			continue
 		}
@@ -178,15 +278,21 @@ func (s *Sessions) TurnContext(ctx context.Context, tx *store.Tx, sid int64) (st
 	}
 	now, err := s.memory(ctx, dir)
 	if err != nil {
-		return "", err
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		return memorySkipped + "\n\n", nil
 	}
 	told, err := recordedSession(ctx, tx, sid)
 	if err != nil {
 		return "", err
 	}
+	if err := baselineNotes(ctx, tx, sid, told, now); err != nil {
+		return "", err
+	}
 	// At a session's first launch its user files are supplied as instructions;
-	// only notes need the separate context. An empty fingerprint record can
-	// also belong to a live conversation upgraded from before this table.
+	// its notes already have a baseline. An upgraded live conversation still
+	// needs a notice for its current user files, absent historical records.
 	if !launched {
 		for _, name := range UserFiles {
 			delete(now, name)

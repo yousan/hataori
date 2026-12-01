@@ -1965,7 +1965,7 @@ All numbers are `yousan/c-lord` issues.
 
 ## Appendix D: interfaces in Go
 
-#876 changes daemon context only: the core and runner's `TurnContext` hooks supply per-session file-change context for initial, resumed and live inputs. It is stored with the existing durable input handoff and omitted from `input` events. `control.API`, wire messages and the protocol version are unchanged.
+#876 changes daemon context only: the core and runner's `TurnContext` hooks supply per-session file-change context for initial, resumed and live inputs. It is stored with the existing durable input handoff and omitted from `input` events. `control.API`, wire messages and the protocol version are unchanged. A private `notes/` baseline row distinguishes an empty initial tree from unknown history; new and replacement sessions baseline existing notes without naming them as changes. Private persisted wake `Change.Uncompared` metadata carries a fixed diagnostic when a complete scan is unavailable, and `Told` never acknowledges it. Inputs and wakes continue and a successful scan resumes comparison from the retained record. These are internal store/wake details, not control or event fields.
 
 Declared in `internal/control`, `internal/surface` and `internal/agent`; the packages hold the types this appendix leaves out. Names will move during phase 1; the split between the three packages should not. A pull request that changes one of the packages changes this appendix with it.
 

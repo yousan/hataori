@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/store"
 )
 
@@ -106,6 +108,241 @@ func TestMemoryFingerprintsAndCaps(t *testing.T) {
 	}
 }
 
+func TestExistingNotesAreSessionBaseline(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "notes"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for i := range memoryNoticeMax + 8 {
+		if err := os.WriteFile(filepath.Join(dir, "notes", fmt.Sprintf("n%02d.md", i)), []byte("existing\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := context.Background()
+	for _, kind := range []string{"conversation", "supervisor"} {
+		t.Run(kind, func(t *testing.T) {
+			var log bytes.Buffer
+			s, _ := layerSessions(t, &log)
+			if _, err := s.Core.Store.DB.Exec(`INSERT INTO threads(id,scope,key,started_by,state,kind,workspace,created_at,updated_at) VALUES(2,'c1',?,'p','idle',?,?,0,0)`, kind, kind, dir); err != nil {
+				t.Fatal(err)
+			}
+			for sid := int64(2); sid <= 3; sid++ { // initial, then replacement
+				sessionOf(t, s.Core, 2, sid)
+				if err := s.given(ctx, sid, dir, ReadUserFiles(dir)); err != nil {
+					t.Fatal(err)
+				}
+				for range 2 {
+					if kind == "supervisor" {
+						changes, err := s.Changed(ctx, "c1", 2)
+						if err != nil || len(changes) != 0 {
+							t.Fatalf("session %d unchanged wake: %v %v", sid, changes, err)
+						}
+					} else if err := s.Core.Store.Update(ctx, func(tx *store.Tx) error {
+						text, err := s.TurnContext(ctx, tx, sid)
+						if err == nil && text != "" {
+							t.Errorf("session %d unchanged input: %q", sid, text)
+						}
+						return err
+					}); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			// The replacement baseline must still detect a later edit once.
+			p := filepath.Join(dir, "notes", "n00.md")
+			if err := os.WriteFile(p, []byte(kind), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if kind == "supervisor" {
+				changes, err := s.Changed(ctx, "c1", 2)
+				if err != nil || len(changes) != 1 || changes[0].Name != "notes/n00.md" {
+					t.Fatalf("later wake: %v %v", changes, err)
+				}
+				if err := s.Told(ctx, "c1", changes); err != nil {
+					t.Fatal(err)
+				}
+				changes, err = s.Changed(ctx, "c1", 2)
+				if err != nil || len(changes) != 0 {
+					t.Fatalf("repeat wake: %v %v", changes, err)
+				}
+			} else {
+				for i := range 2 {
+					if err := s.Core.Store.Update(ctx, func(tx *store.Tx) error {
+						text, err := s.TurnContext(ctx, tx, 3)
+						if err == nil && strings.Contains(text, "notes/n00.md") != (i == 0) {
+							t.Errorf("later input %d: %q", i, text)
+						}
+						return err
+					}); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestMemoryOverflowAllowsTurnsAndRecovers(t *testing.T) {
+	var log bytes.Buffer
+	s, _ := layerSessions(t, &log)
+	dir := t.TempDir()
+	ctx := context.Background()
+	if err := os.Mkdir(filepath.Join(dir, "notes"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "notes", "plan.md"), []byte("before"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for i, kind := range []string{"conversation", "supervisor"} {
+		id := int64(i + 1)
+		if _, err := s.Core.Store.DB.Exec(`INSERT INTO threads(id,scope,key,started_by,state,kind,workspace,created_at,updated_at) VALUES(?,'c1',?,'p','idle',?,?,0,0)`, id, kind, kind, dir); err != nil {
+			t.Fatal(err)
+		}
+		sessionOf(t, s.Core, control.ThreadID(id), id)
+		if err := s.given(ctx, id, dir, ReadUserFiles(dir)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range listMax {
+		if err := os.WriteFile(filepath.Join(dir, "notes", fmt.Sprintf("n%04d.md", i)), []byte("note"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "notes", "plan.md"), []byte("during overflow"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := recordedSession(ctx, s.Core.Store.DB, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Core.Store.Update(ctx, func(tx *store.Tx) error {
+		text, err := s.TurnContext(ctx, tx, 1)
+		if err == nil && !strings.Contains(text, "not compared") {
+			t.Errorf("overflow input: %q", text)
+		}
+		return err
+	}); err != nil {
+		t.Fatalf("overflow blocked input: %v", err)
+	}
+	after, err := recordedSession(ctx, s.Core.Store.DB, 1)
+	if err != nil || !maps.Equal(before, after) {
+		t.Fatalf("overflow advanced input record: %v %v %v", before, after, err)
+	}
+	wakeBefore, err := recordedSession(ctx, s.Core.Store.DB, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes, err := s.Changed(ctx, "c1", 2)
+	if err != nil {
+		t.Fatalf("overflow blocked wake: %v", err)
+	}
+	if err := s.Told(ctx, "c1", changes); err != nil {
+		t.Fatal(err)
+	}
+	wakeAfter, err := recordedSession(ctx, s.Core.Store.DB, 2)
+	if err != nil || !maps.Equal(wakeBefore, wakeAfter) {
+		t.Fatalf("overflow advanced wake record: %v %v %v", wakeBefore, wakeAfter, err)
+	}
+	// An external reduction automatically resumes comparison, without resetting
+	// either session's baseline or forgetting edits made during overflow.
+	for i := range listMax {
+		if err := os.Remove(filepath.Join(dir, "notes", fmt.Sprintf("n%04d.md", i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 2 {
+		if err := s.Core.Store.Update(ctx, func(tx *store.Tx) error {
+			text, err := s.TurnContext(ctx, tx, 1)
+			if err == nil && strings.Contains(text, "notes/plan.md") != (i == 0) {
+				t.Errorf("recovered input %d: %q", i, text)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		changes, err := s.Changed(ctx, "c1", 2)
+		if err != nil || len(changes) != 1-i {
+			t.Fatalf("recovered wake %d: %v %v", i, changes, err)
+		}
+		if i == 0 && changes[0].Name != "notes/plan.md" {
+			t.Fatalf("lost overflow edit: %v", changes)
+		}
+		if err := s.Told(ctx, "c1", changes); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestMemoryTransientDirectoryFailureKeepsRecords(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("requires unprivileged directory access checks")
+	}
+	for _, blocked := range []string{"notes", "notes/sub"} {
+		t.Run(blocked, func(t *testing.T) {
+			var log bytes.Buffer
+			s, _ := layerSessions(t, &log)
+			ctx := context.Background()
+			dir := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(dir, "notes/sub"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "notes/sub/plan.md"), []byte("unchanged"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.Core.Store.DB.Exec(`INSERT INTO threads(id,scope,key,started_by,state,kind,workspace,created_at,updated_at) VALUES(2,'c1','conversation','p','idle','conversation',?,0,0)`, dir); err != nil {
+				t.Fatal(err)
+			}
+			sessionOf(t, s.Core, 2, 2)
+			if err := s.given(ctx, 2, dir, ReadUserFiles(dir)); err != nil {
+				t.Fatal(err)
+			}
+			before, err := recordedSession(ctx, s.Core.Store.DB, 2)
+			if err != nil {
+				t.Fatal(err)
+			}
+			at := filepath.Join(dir, blocked)
+			if err := os.Chmod(at, 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { os.Chmod(at, 0700) })
+			for range 2 {
+				if err := s.Core.Store.Update(ctx, func(tx *store.Tx) error {
+					text, err := s.TurnContext(ctx, tx, 2)
+					if err == nil && text != memorySkipped+"\n\n" {
+						t.Errorf("unavailable input: %q", text)
+					}
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				changes, err := s.Changed(ctx, "c1", 2)
+				if err != nil || fileChangesText(changes) != memorySkipped {
+					t.Fatalf("unavailable wake: %v %v", changes, err)
+				}
+				if err := s.Told(ctx, "c1", changes); err != nil {
+					t.Fatal(err)
+				}
+			}
+			after, err := recordedSession(ctx, s.Core.Store.DB, 2)
+			if err != nil || !maps.Equal(before, after) {
+				t.Fatalf("inspection error changed records: %v %v %v", before, after, err)
+			}
+			if err := os.Chmod(at, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Core.Store.Update(ctx, func(tx *store.Tx) error {
+				text, err := s.TurnContext(ctx, tx, 2)
+				if err == nil && text != "" {
+					t.Errorf("false deletion/reappearance after access returned: %q", text)
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 // Upgraded live conversations have no per-session fingerprints until this
 // migration. An empty record must not make every later input look like the
 // first launch, whose instructions have yet to supply the user files.
@@ -163,7 +400,7 @@ func TestConversationMemoryAfterUpgrade(t *testing.T) {
 	}
 }
 
-// A bounded comparison must refuse atomically rather than acknowledge a
+// A bounded comparison must skip atomically rather than acknowledge a
 // partial tree and mistake the unscanned files for deletions.
 func TestMemoryComparisonLimitPreservesFingerprints(t *testing.T) {
 	var log bytes.Buffer
@@ -185,10 +422,13 @@ func TestMemoryComparisonLimitPreservesFingerprints(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := s.Core.Store.Update(context.Background(), func(tx *store.Tx) error {
-		_, err := s.TurnContext(context.Background(), tx, 2)
+		text, err := s.TurnContext(context.Background(), tx, 2)
+		if err == nil && text != memorySkipped+"\n\n" {
+			t.Errorf("overflow context: %q", text)
+		}
 		return err
 	})
-	if err == nil || !strings.Contains(err.Error(), "too many notes to compare") {
+	if err != nil {
 		t.Fatalf("comparison error: %v", err)
 	}
 	var count int
