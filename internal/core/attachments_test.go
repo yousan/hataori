@@ -70,6 +70,13 @@ func TestRemoteAttachmentsSkipBeforeFetchIncludingHeldRestart(t *testing.T) {
 				t.Fatal(err)
 			}
 			if held {
+				var raw string
+				if err := f.core.Store.DB.QueryRow(`SELECT data FROM machine_held_actions WHERE key='picture'`).Scan(&raw); err != nil {
+					t.Fatal(err)
+				}
+				if strings.Contains(raw, "service-file") || !strings.Contains(raw, "picture.png") {
+					t.Fatalf("held receipt retained URL or lost name: %s", raw)
+				}
 				restartAwayCore(t, f)
 				awayReady(t, f, sid)
 				if err := f.core.DispatchHeld(ctx); err != nil {

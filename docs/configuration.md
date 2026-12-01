@@ -865,7 +865,12 @@ uncertain entries remain in `state/sessions/<id>/.attachment-gc-<random>/`.
 These preserved directories are not revisited or counted toward the automatic
 100 MB attachment-copy limit. A person must inspect and remove them manually;
 the daemon never treats them as disposable merely because a retry succeeded.
+An already open descriptor can still write to a delivered copy after its final
+pruning check; unlinking its isolated name does not close that descriptor.
 Untracked or partially saved files are counted but never removed automatically.
+Recorded copies whose input never reached the agent, including a refused retry
+after session replacement, also remain unprunable and count toward the limit.
+They require manual inspection rather than guessing that delivery occurred.
 If enough space cannot be reclaimed safely, subsequent files are skipped and
 the input still reaches the agent with the reasons. There are no new config
 keys. A replacement session of the same thread may receive the existing copy;
@@ -874,6 +879,8 @@ Public input/answer events carry only the generated copy name; the agent's input
 carries its full local path. Remote workers receive a named skip without a fetch:
 daemon-local copies are not worker transfers. Confined sessions, earlier messages
 and quoted-message files are left for #891.
+Attachment annotations are free text. Answer an exact-choice question separately
+from attached files so its choice label is not combined with those annotations.
 
 
 ## Worker resident configuration

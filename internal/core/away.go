@@ -322,7 +322,13 @@ func (a *api) hold(ctx context.Context, id control.ThreadID, kind, key, request 
 		body.Caller = a.caller
 		body.Caller.May = 0
 		body.Caller.Scopes = nil
-		body.Attachments, body.Files = body.Input.Attachments, body.Input.Files
+		body.Files = body.Input.Files
+		body.Attachments = append([]control.IncomingFile(nil), body.Input.Attachments...)
+		for i := range body.Attachments {
+			// Held actions belong to remote workers, which get named skips.
+			// Their retained receipt needs the name, never a signed URL.
+			body.Attachments[i].URL = ""
+		}
 		data, err := json.Marshal(body)
 		if err != nil {
 			return err

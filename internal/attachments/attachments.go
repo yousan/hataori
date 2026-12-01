@@ -46,6 +46,9 @@ type Manager struct {
 }
 
 func (m *Manager) Resolve(ctx context.Context, sid int64, client, message string, files []control.IncomingFile) ([]control.InputFile, error) {
+	if message == "" {
+		return skipped(files, "attachment message identity is missing"), nil
+	}
 	v, _ := m.locks.LoadOrStore(sid, &sync.Mutex{})
 	mu := v.(*sync.Mutex)
 	mu.Lock()

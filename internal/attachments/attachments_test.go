@@ -334,6 +334,21 @@ func TestNonFileEntriesDoNotPreventLaterAttachments(t *testing.T) {
 	}
 }
 
+func TestKeylessAttachmentsNeverFetchOrReuseCopies(t *testing.T) {
+	m, s := fixture(t)
+	s.files["text"] = []byte("hello")
+	for _, name := range []string{"first.txt", "second.txt"} {
+		out := resolve(t, m, "", control.IncomingFile{Name: name, URL: "text"})
+		if len(out) != 1 || out[0].Name != name || out[0].Path != "" || !strings.Contains(out[0].Reason, "identity is missing") {
+			t.Fatalf("keyless input reused another message: %+v", out)
+		}
+	}
+	var rows int
+	if err := m.Store.DB.QueryRow(`SELECT count(*) FROM input_attachments`).Scan(&rows); err != nil || rows != 0 || len(s.calls) != 0 {
+		t.Fatalf("keyless input fetched or recorded copies: rows=%d calls=%d %v", rows, len(s.calls), err)
+	}
+}
+
 func TestPruneUnlinksOnlyIsolatedName(t *testing.T) {
 	m, s := fixture(t)
 	m.sessionLimit = 4
