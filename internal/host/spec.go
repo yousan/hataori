@@ -167,7 +167,7 @@ func Start(c Command, stateDir string, spec Spec) (int, error) {
 	// Detaching the host lets it outlive us, but while we live it is
 	// still our child. Reap it even if it exits by itself or never becomes
 	// ready. Waiting here would keep Start from returning for a live host.
-	cmd.Process.Release()
+	go func() { _ = cmd.Wait() }()
 	return pid, WaitReady(stateDir)
 }
 

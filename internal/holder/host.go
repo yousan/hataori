@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"syscall"
 	"time"
 
 	"github.com/yousan/hataori/internal/agent"
@@ -196,9 +195,10 @@ func (h *Host) Stop(ctx context.Context, w Window, interrupt, terminate time.Dur
 }
 
 // Alive reads the state directory: Exited once the host recorded the end and
-// its socket is gone, Gone when its process no longer exists and recorded
-// none (as after a reboot), Unknown before a host recorded its process id,
-// and Running otherwise. It never takes the host's lock, which could make a
+// its socket is gone or its process ended, Gone when its process ended and
+// recorded none (as after a reboot), Unknown before a host recorded its
+// process id, and Running otherwise. A zombie or reused PID is not a live
+// host. It never takes the host's lock, which could make a
 // host that is starting give up.
 func (h *Host) Alive(ctx context.Context, w Window) (Liveness, error) {
 	dir := w.Ref
@@ -206,10 +206,11 @@ func (h *Host) Alive(ctx context.Context, w Window) (Liveness, error) {
 	if st, ok, _ := host.ReadStatus(dir); ok {
 		l.Status = &st
 	}
+	ended := lost(dir)
 	switch {
-	case host.Gone(dir):
+	case host.Gone(dir) || ended && l.Status != nil:
 		l.State = Exited
-	case lost(dir):
+	case ended:
 		l.State = Gone
 	case !pidFile(dir):
 		l.State = Unknown
@@ -225,21 +226,28 @@ func pidFile(dir string) bool {
 	return err == nil
 }
 
-// lost reports whether the host of dir is gone without recording an end:
-// its process no longer exists, as after a host reboot.
+// lost reports whether the host process ended, including an unreaped child
+// or a PID reused since the host wrote it. Inspection errors are not proof
+// of an end. This does not take the host's lock or signal any process.
 func lost(dir string) bool {
-	if _, ok, _ := host.ReadStatus(dir); ok {
-		return false
-	}
-	b, err := os.ReadFile(filepath.Join(dir, host.HostPIDFile))
+	f, err := os.Open(filepath.Join(dir, host.HostPIDFile))
 	if err != nil {
 		return false // not started yet, or never: the start check handles it
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	b, err := io.ReadAll(io.LimitReader(f, 64))
+	if err != nil {
+		return false
 	}
 	pid, err := strconv.Atoi(string(bytes.TrimSpace(b)))
 	if err != nil || pid <= 1 {
 		return false
 	}
-	return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
+	return processEnded(pid, st.ModTime())
 }
 
 // WaitReleased waits, up to d, until a host whose agent ended has let go of
