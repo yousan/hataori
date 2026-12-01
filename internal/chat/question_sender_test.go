@@ -13,6 +13,7 @@ import (
 	"github.com/yousan/hataori/internal/agent"
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/core"
+	"github.com/yousan/hataori/internal/people"
 	"github.com/yousan/hataori/internal/session"
 	"github.com/yousan/hataori/internal/store"
 	"github.com/yousan/hataori/internal/surface"
@@ -208,126 +209,160 @@ func (g questionSenderHook) Run(_ context.Context, c control.HookCall) control.H
 // held receipt contract using a separate ordinary remote session and the real
 // core admission/replay API; no host, process or connection is started.
 func TestQuestionReplySenderKeepsHeldReceiptAcrossRetryAndRecovery(t *testing.T) {
-	f := newFront(t, workspaces{})
-	st := f.core.Store
-	if err := st.SyncMachines(t.Context(), []store.MachineBinding{{Key: "remote", SSH: "fixture", Root: "/fixture"}}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.DB.Exec(`INSERT INTO threads(id,scope,key,started_by,state,kind,machine,created_at,updated_at) VALUES(1,?,'sender','owner','idle','ordinary','remote',0,0)`, channel); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.DB.Exec(`INSERT INTO sessions(id,thread_id,agent,state,agent_session_id,first_input,created_at,updated_at) VALUES(1,1,'agent','idle','fixture','',0,0)`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.DB.Exec(`INSERT INTO session_machine_runs(session_id,machine,run,workspace,agent_config,phase) VALUES(1,'remote','fixture','handle','default','running')`); err != nil {
-		t.Fatal(err)
-	}
-	conv := surface.Conversation{Channel: channel, Thread: "held"}
-	if _, err := st.DB.Exec(`INSERT INTO links(thread_id,client,channel,thread,made_by,created_at,opened) VALUES(1,'chat',?,?,'owner',0,0)`, channel, conv.Thread); err != nil {
-		t.Fatal(err)
-	}
-	for _, in := range []session.Input{
-		{Kind: session.Send, Key: "prime", Principal: "owner"},
-		{Kind: session.AgentEvent, Agent: agent.Event{Seq: 1, Kind: agent.Request, Request: &agent.RequestInfo{ID: "q1", Text: "held question?"}}},
-	} {
-		if err := f.core.Machine.Apply(t.Context(), 1, in); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := st.ObserveConnection(t.Context(), "remote", false, "", "transport", false, time.Millisecond, time.Now().Add(-time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	var ready atomic.Bool
-	f.core.Away = &core.MachineAway{
-		Status: func(context.Context, string) (control.MachineAvailability, error) {
-			state := "unavailable"
-			if ready.Load() {
-				state = "ready"
+	for _, otherClient := range []bool{false, true} {
+		t.Run(fmt.Sprintf("other-client=%t", otherClient), func(t *testing.T) {
+			f := newFront(t, workspaces{})
+			f.core.People = people.New([]people.Person{
+				{Name: "owner", IDs: []string{"chat:" + owner, "other:" + owner}},
+				{Name: "hook", IDs: []string{"chat:" + hook, "other:" + hook}},
+			}, "owner", map[string][]string{channel: {"hook"}})
+			st := f.core.Store
+			if err := st.SyncMachines(t.Context(), []store.MachineBinding{{Key: "remote", SSH: "fixture", Root: "/fixture"}}); err != nil {
+				t.Fatal(err)
 			}
-			return control.MachineAvailability{State: state}, nil
-		},
-		Caller: func(_ context.Context, old control.Caller, scope, _ string) (control.Caller, error) {
-			return control.Caller{Principal: old.Principal, From: old.From, Scopes: []string{scope}, May: control.OpAnswer}, nil
-		},
-	}
-	var pos int64
-	if err := st.DB.QueryRow(`SELECT max(pos) FROM events WHERE kind='request'`).Scan(&pos); err != nil {
-		t.Fatal(err)
-	}
-	q := questionReply{request: session.RequestHandle(1, "q1"), position: pos}
-	key := fmt.Sprintf("answer:%s:question:%d", q.request, pos)
-	ref := surface.MessageRef{Conv: conv, ID: "question"}
-	a, b := senderReply(f, ref, owner, "A"), senderReply(f, ref, hook, "B")
-	var calls atomic.Int32
-	entered, release := make(chan struct{}), make(chan struct{})
-	defer func() {
-		select {
-		case <-release:
-		default:
+			if _, err := st.DB.Exec(`INSERT INTO threads(id,scope,key,started_by,state,kind,machine,created_at,updated_at) VALUES(1,?,'sender','owner','idle','ordinary','remote',0,0)`, channel); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := st.DB.Exec(`INSERT INTO sessions(id,thread_id,agent,state,agent_session_id,first_input,created_at,updated_at) VALUES(1,1,'agent','idle','fixture','',0,0)`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := st.DB.Exec(`INSERT INTO session_machine_runs(session_id,machine,run,workspace,agent_config,phase) VALUES(1,'remote','fixture','handle','default','running')`); err != nil {
+				t.Fatal(err)
+			}
+			conv := surface.Conversation{Channel: channel, Thread: "held"}
+			if _, err := st.DB.Exec(`INSERT INTO links(thread_id,client,channel,thread,made_by,created_at,opened) VALUES(1,'chat',?,?,'owner',0,0)`, channel, conv.Thread); err != nil {
+				t.Fatal(err)
+			}
+			for _, in := range []session.Input{
+				{Kind: session.Send, Key: "prime", Principal: "owner"},
+				{Kind: session.AgentEvent, Agent: agent.Event{Seq: 1, Kind: agent.Request, Request: &agent.RequestInfo{ID: "q1", Text: "held question?"}}},
+			} {
+				if err := f.core.Machine.Apply(t.Context(), 1, in); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := st.ObserveConnection(t.Context(), "remote", false, "", "transport", false, time.Millisecond, time.Now().Add(-time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			var ready atomic.Bool
+			f.core.Away = &core.MachineAway{
+				Status: func(context.Context, string) (control.MachineAvailability, error) {
+					state := "unavailable"
+					if ready.Load() {
+						state = "ready"
+					}
+					return control.MachineAvailability{State: state}, nil
+				},
+				Caller: func(_ context.Context, old control.Caller, scope, _ string) (control.Caller, error) {
+					return control.Caller{Principal: old.Principal, From: old.From, Scopes: []string{scope}, May: control.OpAnswer}, nil
+				},
+			}
+			var pos int64
+			if err := st.DB.QueryRow(`SELECT max(pos) FROM events WHERE kind='request'`).Scan(&pos); err != nil {
+				t.Fatal(err)
+			}
+			q := questionReply{request: session.RequestHandle(1, "q1"), position: pos}
+			key := fmt.Sprintf("answer:%s:question:%d", q.request, pos)
+			ref := surface.MessageRef{Conv: conv, ID: "question"}
+			a, b := senderReply(f, ref, owner, "A"), senderReply(f, ref, hook, "B")
+			var calls atomic.Int32
+			entered, release := make(chan struct{}), make(chan struct{})
+			defer func() {
+				select {
+				case <-release:
+				default:
+					close(release)
+				}
+			}()
+			f.core.Hooks = questionSenderHook(func(control.HookCall) control.HookResult {
+				switch calls.Add(1) {
+				case 1:
+					return control.HookResult{Stopped: true, By: "policy"}
+				case 2:
+					close(entered)
+					<-release
+				}
+				return control.HookResult{}
+			})
+			answer := func(fe *FrontEnd, in surface.Inbound) error {
+				api := f.core.As(control.Caller{From: fe.Name + ":" + in.Author.ID, Scopes: []string{channel}, May: control.OpAnswer})
+				return fe.answerQuestionInput(t.Context(), api.(control.QuestionInputAnswerer), 1, q, in)
+			}
+			if err := answer(f.fe, a); !errors.Is(err, control.ErrStopped) {
+				t.Fatalf("hook refusal: %v", err)
+			}
+			if _, ok, err := f.fe.senderOf(t.Context(), key); err != nil || ok {
+				t.Fatalf("refused reservation remains: exists=%t err=%v", ok, err)
+			}
+			fresh := &FrontEnd{Name: f.fe.Name, Outbox: f.fe.Outbox}
+			if otherClient {
+				fresh.Name = "other"
+				// A supervisor guest can reach core authorization after read-only lookup.
+				// Its abandoned pre-admission sender must not survive another client's
+				// later accepted answer.
+				guest := senderReply(f, ref, "guest", "unauthorized")
+				if err := answer(fresh, guest); !errors.Is(err, control.ErrForbidden) {
+					t.Fatalf("guest answer: %v", err)
+				}
+			}
+			done := make(chan error, 2)
+			go func() { done <- answer(f.fe, b) }()
+			<-entered
+			started := make(chan struct{})
+			go func() { close(started); done <- answer(fresh, a) }()
+			<-started
+			select {
+			case err := <-done:
+				t.Fatalf("parallel retry returned before accepted hook: %v", err)
+			case <-time.After(50 * time.Millisecond):
+			}
 			close(release)
-		}
-	}()
-	f.core.Hooks = questionSenderHook(func(control.HookCall) control.HookResult {
-		switch calls.Add(1) {
-		case 1:
-			return control.HookResult{Stopped: true, By: "policy"}
-		case 2:
-			close(entered)
-			<-release
-		}
-		return control.HookResult{}
-	})
-	answer := func(fe *FrontEnd, in surface.Inbound) error {
-		api := f.core.As(control.Caller{From: "chat:" + in.Author.ID, Scopes: []string{channel}, May: control.OpAnswer})
-		return fe.answerQuestionInput(t.Context(), api.(control.QuestionInputAnswerer), 1, q, in)
-	}
-	if err := answer(f.fe, a); !errors.Is(err, control.ErrStopped) {
-		t.Fatalf("hook refusal: %v", err)
-	}
-	if _, ok, err := f.fe.senderOf(t.Context(), key); err != nil || ok {
-		t.Fatalf("refused reservation remains: exists=%t err=%v", ok, err)
-	}
-	fresh := &FrontEnd{Name: f.fe.Name, Outbox: f.fe.Outbox}
-	done := make(chan error, 2)
-	go func() { done <- answer(f.fe, b) }()
-	<-entered
-	started := make(chan struct{})
-	go func() { close(started); done <- answer(fresh, a) }()
-	<-started
-	select {
-	case err := <-done:
-		t.Fatalf("parallel retry returned before accepted hook: %v", err)
-	case <-time.After(50 * time.Millisecond):
-	}
-	close(release)
-	for i := 0; i < 2; i++ {
-		if err := <-done; err != nil {
-			t.Fatal(err)
-		}
-	}
-	assertQuestionSender(t, f, key, b)
-	for _, in := range []surface.Inbound{b, a, senderReply(f, ref, owner, "C")} {
-		if err := answer(fresh, in); err != nil {
-			t.Fatal(err)
-		}
-		assertQuestionSender(t, f, key, b)
-	}
-	var receipts int
-	if err := st.DB.QueryRow(`SELECT count(*) FROM machine_held_actions`).Scan(&receipts); err != nil || receipts != 1 {
-		t.Fatalf("receipts=%d err=%v", receipts, err)
-	}
-	ready.Store(true)
-	for i := 0; i < 2; i++ {
-		if err := f.core.DispatchHeld(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if calls.Load() != 2 || strings.Join(f.runner.handed(), ";") != "answer q1 B" {
-		t.Fatalf("gates=%d delivered=%v", calls.Load(), f.runner.handed())
-	}
-	assertQuestionSender(t, f, key, b)
-	var from string
-	if err := st.DB.QueryRow(`SELECT from_id FROM turns WHERE trigger=?`, key).Scan(&from); err != nil || from != "chat:"+hook {
-		t.Fatalf("accepted turn from=%s err=%v", from, err)
+			for i := 0; i < 2; i++ {
+				if err := <-done; err != nil {
+					t.Fatal(err)
+				}
+			}
+			assertQuestionSender(t, f, key, b)
+			if otherClient {
+				if _, ok, err := fresh.senderOf(t.Context(), key); err != nil || ok {
+					t.Fatalf("rejected other-client sender remains: exists=%t err=%v", ok, err)
+				}
+			}
+			for _, in := range []surface.Inbound{b, a, senderReply(f, ref, owner, "C")} {
+				if err := answer(fresh, in); err != nil {
+					t.Fatal(err)
+				}
+				assertQuestionSender(t, f, key, b)
+				if otherClient {
+					if _, ok, err := fresh.senderOf(t.Context(), key); err != nil || ok {
+						t.Fatalf("rejected other-client sender remains: exists=%t err=%v", ok, err)
+					}
+				}
+			}
+			var receipts int
+			if err := st.DB.QueryRow(`SELECT count(*) FROM machine_held_actions`).Scan(&receipts); err != nil || receipts != 1 {
+				t.Fatalf("receipts=%d err=%v", receipts, err)
+			}
+			ready.Store(true)
+			for i := 0; i < 2; i++ {
+				if err := f.core.DispatchHeld(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if calls.Load() != 2 || strings.Join(f.runner.handed(), ";") != "answer q1 B" {
+				t.Fatalf("gates=%d delivered=%v", calls.Load(), f.runner.handed())
+			}
+			assertQuestionSender(t, f, key, b)
+			if otherClient {
+				if _, ok, err := fresh.senderOf(t.Context(), key); err != nil || ok {
+					t.Fatalf("rejected other-client sender remains: exists=%t err=%v", ok, err)
+				}
+			}
+			var from string
+			if err := st.DB.QueryRow(`SELECT from_id FROM turns WHERE trigger=?`, key).Scan(&from); err != nil || from != "chat:"+hook {
+				t.Fatalf("accepted turn from=%s err=%v", from, err)
+			}
+
+		})
 	}
 }
