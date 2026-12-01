@@ -315,17 +315,20 @@ func (s *Sessions) TurnContext(ctx context.Context, tx *store.Tx, sid int64) (st
 
 // acknowledge remembers exactly the content given by a file call. The
 // caller holds the scope's write lock when acknowledging a successful write.
-func (s *ScopeFiles) acknowledge(ctx context.Context, thread control.ThreadID, path, version string) error {
+func (s *ScopeFiles) acknowledge(ctx context.Context, thread control.ThreadID, sid int64, path, version string) error {
+	if sid == 0 {
+		return nil
+	}
 	if !slices.Contains(UserFiles, path) && !strings.HasPrefix(path, "notes/") {
 		return nil
 	}
 	return s.Store.Update(ctx, func(tx *store.Tx) error {
-		sid, err := sessionID(ctx, tx, thread)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
+		var exists bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sessions WHERE id=? AND thread_id=?)`, sid, int64(thread)).Scan(&exists); err != nil {
 			return err
+		}
+		if !exists {
+			return nil
 		}
 		return remember(ctx, tx, sid, path, version)
 	})
@@ -334,7 +337,7 @@ func (s *ScopeFiles) acknowledge(ctx context.Context, thread control.ThreadID, p
 // acknowledgeFile records the response, rather than scanning after another
 // session could have overwritten it. Metadata fallback is captured under
 // the same directory lock as the file call.
-func (s *ScopeFiles) acknowledgeFile(ctx context.Context, thread control.ThreadID, root *os.Root, path, version string, size int64) error {
+func (s *ScopeFiles) acknowledgeFile(ctx context.Context, thread control.ThreadID, sid int64, root *os.Root, path, version string, size int64) error {
 	name := path
 	limit := FileMax
 	if user := userFile(root, path); user != "" {
@@ -347,5 +350,5 @@ func (s *ScopeFiles) acknowledgeFile(ctx context.Context, thread control.ThreadI
 		}
 		version = fmt.Sprintf("stat:%d:%d", st.Size(), st.ModTime().UnixNano())
 	}
-	return s.acknowledge(ctx, thread, name, version)
+	return s.acknowledge(ctx, thread, sid, name, version)
 }

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/core"
 	"github.com/yousan/hataori/internal/store"
 )
 
@@ -105,6 +106,75 @@ func TestMemoryFingerprintsAndCaps(t *testing.T) {
 	}
 	if len(memoryChanges(1, told, many)) != 5 {
 		t.Fatal("capped changes were lost")
+	}
+}
+
+// Revoking the old token does not stop a file call already in flight. Its
+// response must acknowledge that caller, never the replacement's baseline.
+func TestFileAcknowledgementStaysWithBoundSession(t *testing.T) {
+	for _, op := range []string{control.FilesRead, control.FilesWrite} {
+		t.Run(op, func(t *testing.T) {
+			f := newFilesFixture(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			tokens := &recordingTokens{}
+			s := &Sessions{Core: &core.Core{Store: f.files.Store}, Files: f.files, Tokens: tokens, Log: f.files.Log, Scopes: map[string]Scope{"c1": {Autonomy: Propose}}}
+			put(t, f.dir, "notes/plan.md", "before")
+			sessionOf(t, s.Core, filesConv, 10)
+			if err := s.given(ctx, 10, f.dir, ReadUserFiles(f.dir)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.bind(ctx, 10, filesConv, "c1", t.TempDir(), true); err != nil {
+				t.Fatal(err)
+			}
+			oldAPI := tokens.bound[0]
+			hook := "opening"
+			if op == control.FilesWrite {
+				hook = "written"
+			}
+			replaced := false
+			f.files.Hook = func(step string) {
+				if step != hook || replaced {
+					return
+				}
+				replaced = true
+				sessionOf(t, s.Core, filesConv, 11)
+				if err := s.given(context.Background(), 11, f.dir, ReadUserFiles(f.dir)); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.bind(context.Background(), 11, filesConv, "c1", t.TempDir(), true); err != nil {
+					t.Fatal(err)
+				}
+				if op == control.FilesRead {
+					put(t, f.dir, "notes/plan.md", "after!")
+				} else {
+					cancel()
+				} // accepted writes must finish despite cancellation
+			}
+			text := "after!"
+			r := control.FilesRequest{Op: op, Path: "notes/plan.md"}
+			if op == control.FilesWrite {
+				r.Text = &text
+				r.Version = versionOf("before")
+			}
+			ans, err := oldAPI.Files(ctx, r)
+			if err != nil || ans.Refused != "" || !replaced {
+				t.Fatalf("old call did not complete across replacement: %+v %v", ans, err)
+			}
+			old, err := recordedSession(context.Background(), s.Core.Store.DB, 10)
+			if err != nil || old["notes/plan.md"] != versionOf(text) {
+				t.Fatalf("calling session acknowledgement: %v %v", old, err)
+			}
+			if err := s.Core.Store.Update(context.Background(), func(tx *store.Tx) error {
+				got, err := s.TurnContext(context.Background(), tx, 11)
+				if err == nil && !strings.Contains(got, "notes/plan.md") {
+					t.Errorf("replacement never received old response, but change was hidden: %q", got)
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 

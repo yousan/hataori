@@ -67,14 +67,19 @@ type ScopeFiles struct {
 // API returns api with Files answered for thread, a supervisor's of scope:
 // in their directory, whatever a request says.
 func (s *ScopeFiles) API(api control.API, scope string, thread control.ThreadID) control.API {
-	return &filing{API: api, files: s, scope: scope, thread: thread}
+	return s.api(api, scope, thread, 0)
+}
+
+func (s *ScopeFiles) api(api control.API, scope string, thread control.ThreadID, session int64) control.API {
+	return &filing{API: api, files: s, scope: scope, thread: thread, session: session}
 }
 
 type filing struct {
 	control.API
-	files  *ScopeFiles
-	scope  string
-	thread control.ThreadID
+	files   *ScopeFiles
+	scope   string
+	thread  control.ThreadID
+	session int64 // pinned by the daemon's token binding, never supplied by a client
 }
 
 // A refusal is why a call is refused. It quotes neither the path nor
@@ -90,7 +95,7 @@ const errClosed = refusal("the thread of this session is closed")
 
 // Files is part of control.API.
 func (f *filing) Files(ctx context.Context, r control.FilesRequest) (control.FilesAnswer, error) {
-	ans, err := f.files.do(ctx, f.scope, f.thread, r)
+	ans, err := f.files.do(ctx, f.scope, f.thread, r, f.session)
 	op := r.Op
 	if !slices.Contains([]string{control.FilesList, control.FilesRead, control.FilesWrite, control.FilesEdit}, op) {
 		op = "unknown"
@@ -105,7 +110,20 @@ func (f *filing) Files(ctx context.Context, r control.FilesRequest) (control.Fil
 	return ans, nil
 }
 
-func (s *ScopeFiles) do(ctx context.Context, scope string, thread control.ThreadID, r control.FilesRequest) (control.FilesAnswer, error) {
+func (s *ScopeFiles) do(ctx context.Context, scope string, thread control.ThreadID, r control.FilesRequest, bound ...int64) (control.FilesAnswer, error) {
+	var sid int64
+	if len(bound) != 0 {
+		sid = bound[0]
+	}
+	if sid == 0 {
+		// Trusted in-process callers without a token capture identity before
+		// any file IO. Never resolve a replacement at acknowledgement time.
+		var err error
+		sid, err = sessionID(ctx, s.Store.DB, thread)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return control.FilesAnswer{}, err
+		}
+	}
 	dir, err := s.dir(ctx, scope, thread)
 	if err != nil {
 		return control.FilesAnswer{}, err
@@ -120,7 +138,7 @@ func (s *ScopeFiles) do(ctx context.Context, scope string, thread control.Thread
 	case control.FilesList:
 		return s.list(ctx, dir)
 	case control.FilesRead:
-		return s.read(ctx, thread, dir, parts)
+		return s.read(ctx, thread, sid, dir, parts)
 	case control.FilesWrite:
 		if r.Text == nil {
 			return control.FilesAnswer{}, refusal("a write without a text")
@@ -132,7 +150,7 @@ func (s *ScopeFiles) do(ctx context.Context, scope string, thread control.Thread
 	default:
 		return control.FilesAnswer{}, refusal("no such operation on files")
 	}
-	return s.write(ctx, scope, thread, dir, parts, r)
+	return s.write(ctx, scope, thread, sid, dir, parts, r)
 }
 
 // dir is the directory of scope's supervisor threads, for thread, which
@@ -491,7 +509,7 @@ func entries(at *os.Root) ([]fs.DirEntry, error) {
 }
 
 // read gives the file at parts in dir.
-func (s *ScopeFiles) read(ctx context.Context, thread control.ThreadID, dir string, parts []string) (control.FilesAnswer, error) {
+func (s *ScopeFiles) read(ctx context.Context, thread control.ThreadID, sid int64, dir string, parts []string) (control.FilesAnswer, error) {
 	root, err := s.open(dir)
 	if err != nil {
 		return control.FilesAnswer{}, err
@@ -522,11 +540,11 @@ func (s *ScopeFiles) read(ctx context.Context, thread control.ThreadID, dir stri
 			version = f.stamp
 		}
 	}
-	return control.FilesAnswer{File: f.with()}, s.acknowledge(ctx, thread, name, version)
+	return control.FilesAnswer{File: f.with()}, s.acknowledge(ctx, thread, sid, name, version)
 }
 
 // write makes r's write or edit of the file at parts in dir.
-func (s *ScopeFiles) write(ctx context.Context, scope string, thread control.ThreadID, dir string, parts []string, r control.FilesRequest) (control.FilesAnswer, error) {
+func (s *ScopeFiles) write(ctx context.Context, scope string, thread control.ThreadID, sid int64, dir string, parts []string, r control.FilesRequest) (control.FilesAnswer, error) {
 	if strings.EqualFold(parts[0], DocsDir) {
 		return control.FilesAnswer{}, refusal("no write in docs/")
 	}
@@ -554,7 +572,7 @@ func (s *ScopeFiles) write(ctx context.Context, scope string, thread control.Thr
 		return control.FilesAnswer{File: cur.with(), Refused: why}, nil
 	}
 	if cur != nil && cur.Text == next {
-		return control.FilesAnswer{File: cur.without()}, s.acknowledgeFile(ctx, thread, root, r.Path, cur.Version, cur.Size)
+		return control.FilesAnswer{File: cur.without()}, s.acknowledgeFile(ctx, thread, sid, root, r.Path, cur.Version, cur.Size)
 	}
 	if err := s.allowed(ctx, root, parts, cur, next); err != nil {
 		return control.FilesAnswer{}, err
@@ -599,7 +617,7 @@ func (s *ScopeFiles) write(ctx context.Context, scope string, thread control.Thr
 		return control.FilesAnswer{}, err
 	}
 	s.Log.Info("a supervisor's file is written", "scope", scope, "thread", int64(thread), "path", path, "bytes", len(next), "new", cur == nil)
-	return control.FilesAnswer{File: &control.ScopeFile{Path: path, Size: int64(len(next)), Version: w.version}}, s.acknowledgeFile(ctx, thread, root, path, w.version, int64(len(next)))
+	return control.FilesAnswer{File: &control.ScopeFile{Path: path, Size: int64(len(next)), Version: w.version}}, s.acknowledgeFile(ctx, thread, sid, root, path, w.version, int64(len(next)))
 }
 
 // same reports whether a and b are two names of one thing in root.

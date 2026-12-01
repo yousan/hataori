@@ -237,7 +237,7 @@ func (s *Sessions) CopyDocs(ctx context.Context, scope string, thread control.Th
 // thread's newest session, which Unconfine revokes once the session is
 // closed, is the only one of the thread that is bound.
 func (s *Sessions) bind(ctx context.Context, session int64, thread control.ThreadID, scope, stateDir string, issue bool) (string, error) {
-	api := s.API(scope, thread)
+	api := s.apiOf(scope, thread, s.Scopes[scope].Autonomy, session)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// Read with the lock held: a session closed after this is unbound by
@@ -313,6 +313,10 @@ func (s *Sessions) API(scope string, thread control.ThreadID) control.API {
 
 // APIOf is API with autonomy instead of the scope's.
 func (s *Sessions) APIOf(scope string, thread control.ThreadID, autonomy string) control.API {
+	return s.apiOf(scope, thread, autonomy, 0)
+}
+
+func (s *Sessions) apiOf(scope string, thread control.ThreadID, autonomy string, session int64) control.API {
 	api := s.Core.As(Caller(scope, thread, autonomy))
 	if m := s.Reminders[scope]; m != nil {
 		api = m.API(api)
@@ -327,7 +331,7 @@ func (s *Sessions) APIOf(scope string, thread control.ThreadID, autonomy string)
 		api = &watching{API: api, scope: scope, log: s.Log}
 	}
 	if s.Files != nil {
-		api = s.Files.API(api, scope, thread)
+		api = s.Files.api(api, scope, thread, session)
 	}
 	return api
 }
