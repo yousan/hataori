@@ -277,8 +277,9 @@ type Waker struct {
 	// the thread's conversation.
 	Sleep func(ctx context.Context, thread control.ThreadID) (bool, error)
 
-	target control.ThreadID // zero: the own thread; otherwise this conversation
-	read   atomic.Uint64
+	target  control.ThreadID // zero: the own thread; otherwise this conversation
+	read    atomic.Uint64
+	retired bool // set when Run drains a closed conversation reader
 }
 
 // Read returns the position of the last event the waker read.
@@ -311,6 +312,10 @@ func (w *Waker) Run(ctx context.Context) {
 	}
 	for ctx.Err() == nil {
 		err := w.run(ctx)
+		if errors.Is(err, errReaderRetired) {
+			w.retired = true
+			return
+		}
 		var h errHook
 		if errors.As(err, &h) {
 			w.Log.Warn("supervisor waker stopped by its hook", "scope", w.Scope, "err", h.error)
@@ -464,6 +469,9 @@ func (w *Waker) run(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		if err := r.checkpoint(ctx); err != nil {
+			return err
+		}
 	}
 }
 
@@ -484,7 +492,7 @@ func (r *waking) event(ctx context.Context, e control.Event) error {
 			}
 		}
 		// Nothing waits: the events read so far need not be read again.
-		if r.empty() && r.sending == nil && r.read > r.pos {
+		if r.empty() && r.sending == nil && len(r.waiting) == 0 && r.read > r.pos {
 			return r.advance(ctx, r.read)
 		}
 		return nil
@@ -773,10 +781,11 @@ func (r *waking) loadWaiting(ctx context.Context) error {
 	db := r.w.Core.Store.DB
 	rows, err := db.QueryContext(ctx, `SELECT e.pos, e.thread_id, e.time, e.data FROM events e JOIN threads t ON t.id = e.thread_id
 		WHERE t.scope = ? AND t.kind = ? AND t.state != ? AND e.kind = 'turn_ended' AND e.pos <= ?
-		AND e.pos > (SELECT since FROM supervisor_wakes WHERE scope = ?)
+		AND e.pos > max((SELECT since FROM supervisor_wakes WHERE scope = ?),
+			coalesce((SELECT since FROM supervisor_conversation_wakes WHERE scope = ? AND thread = ?), 0))
 		AND e.pos = (SELECT max(pos) FROM events WHERE thread_id = e.thread_id AND kind = 'turn_ended')
 		AND NOT EXISTS (SELECT 1 FROM events s WHERE s.thread_id = e.thread_id AND s.kind = 'turn_started' AND s.pos > e.pos)`,
-		r.w.Scope, string(control.KindOrdinary), string(control.Closed), int64(r.pos), r.w.Scope)
+		r.w.Scope, string(control.KindOrdinary), string(control.Closed), int64(r.pos), r.w.Scope, r.w.Scope, int64(r.w.target))
 	if err != nil {
 		return fmt.Errorf("supervisor: threads waiting on background tasks: %w", err)
 	}
@@ -974,9 +983,12 @@ func (r *waking) attempt(ctx context.Context) error {
 			}
 		}
 		if r.w.target != 0 {
-			if delivered, _, err := r.accepted(ctx); err != nil {
+			if delivered, waiting, err := r.accepted(ctx); err != nil {
 				return err
 			} else if !delivered {
+				if !waiting {
+					return r.attempt(ctx)
+				} // the accepted input was dropped; fall back now
 				r.held = true
 				return nil
 			}
@@ -1208,12 +1220,19 @@ func (r *waking) prepare(ctx context.Context) (*wake, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
+	ends := make(map[control.ThreadID]uint64, len(threads))
+	for _, t := range threads {
+		ends[t.Thread] = t.Event.Pos
+		if t.Event.Pos == 0 && t.Failure != nil {
+			ends[t.Thread] = t.Failure.Pos
+		}
+	}
 	text, err := DigestOf(threads, decided, func(id control.ThreadID) (control.ThreadDetail, error) {
 		d, err := r.api.Thread(ctx, id, 0, 0)
 		if err != nil {
 			return d, err
 		}
-		d.Recent, err = r.output(ctx, id, given[id], r.read, r.w.OutputMax+utf8.UTFMax)
+		d.Recent, err = r.output(ctx, id, given[id], r.read, r.w.OutputMax+utf8.UTFMax, ends[id])
 		return d, err
 	}, func(id control.ThreadID) bool {
 		_, ok := given[id]
@@ -1489,14 +1508,17 @@ const outputSep = "\n\n"
 
 // output returns thread id's text output after position from and up to
 // to, its text events oldest first with outputSep between them, cut to its
-// last max bytes at the start of a character.
-func (r *waking) output(ctx context.Context, id control.ThreadID, from, to uint64, max int) (string, error) {
+// last max bytes at the start of a character. A completion that falls back
+// after its home closed carries the output from before closure too; text
+// beyond that completion keeps its own event-position attribution.
+func (r *waking) output(ctx context.Context, id control.ThreadID, from, to uint64, max int, ended uint64) (string, error) {
 	rows, err := r.w.Core.Store.DB.QueryContext(ctx, `SELECT json_extract(data, '$.text') FROM events
 		WHERE thread_id = ? AND kind = 'text' AND pos > ? AND pos <= ?
-		AND coalesce((SELECT CASE WHEN origin.kind = 'conversation' THEN h.home ELSE 0 END
+		AND coalesce((SELECT CASE WHEN origin.kind = 'conversation' AND coalesce((SELECT json_extract(s.data, '$.to')
+				FROM events s WHERE s.thread_id = origin.id AND s.kind = 'state' AND s.pos < max(events.pos, ?) ORDER BY s.pos DESC LIMIT 1), '') NOT IN ('closed', 'removed', 'failed') THEN h.home ELSE 0 END
 			FROM thread_homes h JOIN threads origin ON origin.id = h.home
 			WHERE h.thread = events.thread_id AND h.after < events.pos ORDER BY h.after DESC LIMIT 1), 0) = ?
-		ORDER BY pos DESC`, int64(id), int64(from), int64(to), int64(r.w.target))
+		ORDER BY pos DESC`, int64(id), int64(from), int64(to), int64(ended), int64(r.w.target))
 	if err != nil {
 		return "", fmt.Errorf("supervisor: a thread's output: %w", err)
 	}
@@ -1679,7 +1701,9 @@ func (r *waking) load(ctx context.Context) error {
 	if r.w.target != 0 {
 		if err := r.w.Core.Store.Update(ctx, func(tx *store.Tx) error {
 			_, err := tx.ExecContext(ctx, `INSERT INTO supervisor_conversation_wakes (scope, thread, pos, since)
-				SELECT scope, ?, since, since FROM supervisor_wakes WHERE scope = ? ON CONFLICT DO NOTHING`, int64(r.w.target), scope)
+				SELECT scope, ?, max(since, coalesce((SELECT min(pos) FROM events WHERE thread_id = ? AND kind = 'thread_created'), 0)),
+				max(since, coalesce((SELECT min(pos) FROM events WHERE thread_id = ? AND kind = 'thread_created'), 0))
+				FROM supervisor_wakes WHERE scope = ? ON CONFLICT DO NOTHING`, int64(r.w.target), int64(r.w.target), int64(r.w.target), scope)
 			return err
 		}); err != nil {
 			return err
@@ -1699,6 +1723,11 @@ func (r *waking) load(ctx context.Context) error {
 	r.pos = uint64(pos)
 	if to.Valid {
 		r.sending = &wake{to: uint64(to.Int64), key: key.String, text: text.String}
+		if _, destination, ok := ParseWakeKey(key.String); ok && r.w.target != 0 && destination != 0 && destination != r.w.target {
+			// A persisted retarget to own must survive a crash even if the home
+			// reopens before the send. Its old accepted home key stays consumed.
+			r.sending.fallback = true
+		}
 		if files.Valid && r.w.Files != nil {
 			if err := json.Unmarshal([]byte(files.String), &r.sending.files); err != nil {
 				return fmt.Errorf("supervisor: the wake being sent: %w", err)
@@ -1740,7 +1769,7 @@ func (r *waking) store(ctx context.Context, also ...func(*store.Tx) error) error
 		query := `UPDATE supervisor_wakes SET pos = ?, send_to = ?, send_key = ?, send_text = ?, send_files = ? WHERE scope = ?`
 		args := []any{int64(r.pos), to, key, text, files, r.w.Scope}
 		if r.w.target != 0 {
-			query = `UPDATE supervisor_conversation_wakes SET pos = ?, send_to = ?, send_key = ?, send_text = ?, send_files = ? WHERE scope = ? AND thread = ?`
+			query = `UPDATE supervisor_conversation_wakes SET retired = 0, pos = ?, send_to = ?, send_key = ?, send_text = ?, send_files = ? WHERE scope = ? AND thread = ?`
 			args = append(args, int64(r.w.target))
 		}
 		_, err := tx.ExecContext(ctx, query, args...)
@@ -1752,11 +1781,17 @@ func (r *waking) store(ctx context.Context, also ...func(*store.Tx) error) error
 				return err
 			}
 		}
-		// A cleared mark is needed only while its turn end may be read again.
-		if _, err := tx.ExecContext(ctx, `DELETE FROM supervisor_asked WHERE scope = ? AND woken <= (SELECT min(pos) FROM (SELECT pos FROM supervisor_wakes WHERE scope = ? UNION ALL SELECT pos FROM supervisor_conversation_wakes WHERE scope = ?))`, r.w.Scope, r.w.Scope, r.w.Scope); err != nil {
+		// A cleared mark is needed only while its owning reader can replay it.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM supervisor_asked WHERE scope = ? AND woken <= CASE WHEN woken_home = 0
+			THEN (SELECT pos FROM supervisor_wakes WHERE scope = supervisor_asked.scope)
+			ELSE (SELECT pos FROM supervisor_conversation_wakes WHERE scope = supervisor_asked.scope AND thread = woken_home) END`, r.w.Scope); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `DELETE FROM supervisor_given WHERE scope = ? AND upto <= (SELECT min(pos) FROM (SELECT pos FROM supervisor_wakes WHERE scope = ? UNION ALL SELECT pos FROM supervisor_conversation_wakes WHERE scope = ?))`, r.w.Scope, r.w.Scope, r.w.Scope)
+		if _, err := tx.ExecContext(ctx, `DELETE FROM supervisor_given WHERE scope = ? AND upto <= (SELECT pos FROM supervisor_wakes WHERE scope = ?)`, r.w.Scope, r.w.Scope); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `DELETE FROM supervisor_conversation_given WHERE scope = ? AND upto <=
+			(SELECT pos FROM supervisor_conversation_wakes WHERE scope = supervisor_conversation_given.scope AND thread = home)`, r.w.Scope)
 		return err
 	})
 	if err != nil {

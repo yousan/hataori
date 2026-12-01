@@ -10,11 +10,11 @@ import (
 	"sync"
 
 	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/store"
 )
 
-// homes starts an independent reader for each conversation. A reader keeps
-// owning its pending events when its conversation closes, and delivers those
-// to the own thread. This avoids a race between a shared cursor and closure.
+// homes runs readers for live conversations and drains the pending work of
+// closed ones. A drained reader is retired until the conversation reopens.
 func (w *Waker) homes(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
@@ -23,9 +23,14 @@ func (w *Waker) homes(ctx context.Context) error {
 		return err
 	}
 	seen := map[control.ThreadID]bool{}
-	start := func(id control.ThreadID) {
+	done := make(chan *Waker)
+	start := func(id control.ThreadID) error {
 		if seen[id] {
-			return
+			return nil
+		}
+		needed, err := w.needsReader(ctx, id)
+		if err != nil || !needed {
+			return err
 		}
 		seen[id] = true
 		child := &Waker{Core: w.Core, Scope: w.Scope, Owner: w.Owner, Quiet: w.Quiet,
@@ -33,7 +38,15 @@ func (w *Waker) homes(ctx context.Context) error {
 			Log: w.Log, Budget: w.Budget, Tell: w.Tell, Before: w.Before,
 			Hook: w.Hook, Sleep: w.Sleep, target: id}
 		wg.Add(1)
-		go func() { defer wg.Done(); child.Run(ctx) }()
+		go func() {
+			defer wg.Done()
+			child.Run(ctx)
+			select {
+			case done <- child:
+			case <-ctx.Done():
+			}
+		}()
+		return nil
 	}
 	var after uint64
 	if err := w.Core.Store.DB.QueryRowContext(ctx, `SELECT coalesce(max(pos), 0) FROM events`).Scan(&after); err != nil {
@@ -58,36 +71,136 @@ func (w *Waker) homes(ctx context.Context) error {
 		return err
 	}
 	for _, id := range ids {
-		start(id)
+		if err := start(id); err != nil {
+			return err
+		}
 	}
 	api := w.Core.As(control.Caller{Principal: w.Owner, Scopes: []string{w.Scope}, May: control.OpRead})
 	events, err := api.Events(ctx, control.Filter{Scope: w.Scope}, after)
 	if err != nil {
 		return err
 	}
-	for e := range events {
-		if e.Kind != "thread_created" {
-			continue
+	defer func() {
+		cancel()
+		for range events {
 		}
-		kind, err := w.Core.Kind(ctx, e.Thread)
-		if err != nil {
-			return err
-		}
-		if kind == control.KindConversation {
-			start(e.Thread)
+	}()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case child := <-done:
+			if child.retired {
+				delete(seen, child.target)
+				// A reopen may have arrived before the retired reader stopped.
+				if err := start(child.target); err != nil {
+					return err
+				}
+			}
+		case e, ok := <-events:
+			if !ok {
+				return ctx.Err()
+			}
+			if e.Kind != "thread_created" && !(e.Kind == "state" && reopened(e)) {
+				continue
+			}
+			kind, err := w.Core.Kind(ctx, e.Thread)
+			if err != nil {
+				return err
+			}
+			if kind == control.KindConversation {
+				if err := start(e.Thread); err != nil {
+					return err
+				}
+			}
 		}
 	}
-	return ctx.Err()
 }
 
-// homeOf is the immutable reader that owns a worker event. Its delivery
-// target may fall back later, without handing the event to another reader.
+// needsReader avoids subscribing closed conversations with no outstanding work.
+// Retired cursors remain durable, so reopening does not replay their old wakes.
+func (w *Waker) needsReader(ctx context.Context, id control.ThreadID) (bool, error) {
+	var state control.State
+	var retired sql.NullBool
+	var pending bool
+	var pos uint64
+	err := w.Core.Store.DB.QueryRowContext(ctx, `SELECT t.state, r.retired, r.send_to IS NOT NULL, coalesce(r.pos, 0)
+		FROM threads t LEFT JOIN supervisor_conversation_wakes r ON r.scope = t.scope AND r.thread = t.id
+		WHERE t.id = ? AND t.scope = ? AND t.kind = 'conversation'`, int64(id), w.Scope).Scan(&state, &retired, &pending, &pos)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !terminalHome(state) {
+		return true, nil
+	}
+	if retired.Valid && (!retired.Bool || pending) {
+		return true, nil
+	}
+	// No unfinished cursor: check for work since retirement, including a
+	// reopen/completion/close interval the manager has not read yet. Only
+	// events written while the home was live can belong to it.
+	// The child applies the remaining folding/background rules while draining.
+	err = w.Core.Store.DB.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM events e WHERE e.scope = ? AND (e.kind = 'turn_ended' OR
+		(e.kind = 'state' AND json_extract(e.data, '$.from') = 'creating' AND json_extract(e.data, '$.to') = 'failed'))
+		AND e.pos > (SELECT max(?, since, coalesce((SELECT min(pos) FROM events WHERE thread_id = ? AND kind = 'thread_created'), 0)) FROM supervisor_wakes WHERE scope = ?)
+		AND coalesce((SELECT CASE WHEN t.kind = 'conversation' AND coalesce((SELECT json_extract(s.data, '$.to')
+			FROM events s WHERE s.thread_id = t.id AND s.kind = 'state' AND s.pos < e.pos ORDER BY s.pos DESC LIMIT 1), '') NOT IN ('closed', 'removed', 'failed') THEN h.home ELSE 0 END
+			FROM thread_homes h JOIN threads t ON t.id = h.home WHERE h.thread = e.thread_id AND h.after < e.pos ORDER BY h.after DESC LIMIT 1), 0) = ?)`,
+		w.Scope, int64(pos), int64(id), w.Scope, int64(id)).Scan(&pending)
+	return pending, err
+}
+
+func terminalHome(state control.State) bool {
+	return state == control.Closed || state == control.Removed || state == control.Failed
+}
+
+var errReaderRetired = errors.New("supervisor: conversation reader retired")
+
+// checkpoint advances idle cursors, and retires closed readers only after their
+// log and pending sends (including background waits) have been drained.
+func (r *waking) checkpoint(ctx context.Context) error {
+	if !r.caught || !r.empty() || r.sending != nil || len(r.waiting) != 0 {
+		return nil
+	}
+	if r.read > r.pos {
+		if err := r.advance(ctx, r.read); err != nil {
+			return err
+		}
+	}
+	if r.w.target == 0 {
+		return nil
+	}
+	var state control.State
+	var changed uint64
+	err := r.w.Core.Store.DB.QueryRowContext(ctx, `SELECT state, coalesce((SELECT max(pos) FROM events WHERE thread_id = t.id AND kind IN ('state', 'thread_created')), 0) FROM threads t WHERE id = ?`, int64(r.w.target)).Scan(&state, &changed)
+	if err != nil {
+		return err
+	}
+	if !terminalHome(state) || r.read < changed {
+		return nil
+	}
+	if err := r.store(ctx, func(tx *store.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE supervisor_conversation_wakes SET retired = 1 WHERE scope = ? AND thread = ?`, r.w.Scope, int64(r.w.target))
+		return err
+	}); err != nil {
+		return err
+	}
+	return errReaderRetired
+}
+
+// homeOf resolves the reader at the event position. Closing a home hands new
+// events to the own reader; the closed reader still drains its earlier events.
 func (w *Waker) homeOf(ctx context.Context, e control.Event) (control.ThreadID, error) {
 	var home control.ThreadID
-	err := w.Core.Store.DB.QueryRowContext(ctx, `SELECT CASE WHEN t.kind = ? THEN h.home ELSE 0 END
+	err := w.Core.Store.DB.QueryRowContext(ctx, `SELECT CASE WHEN t.kind = ? AND coalesce((SELECT json_extract(s.data, '$.to')
+			FROM events s WHERE s.thread_id = t.id AND s.kind = 'state' AND s.pos < ? ORDER BY s.pos DESC LIMIT 1), '') NOT IN ('closed', 'removed', 'failed') THEN h.home ELSE 0 END
 		FROM thread_homes h JOIN threads t ON t.id = h.home
 		WHERE h.thread = ? AND h.after < ?
-		ORDER BY h.after DESC LIMIT 1`, string(control.KindConversation), int64(e.Thread), int64(e.Pos)).Scan(&home)
+		ORDER BY h.after DESC LIMIT 1`, string(control.KindConversation), int64(e.Pos), int64(e.Thread), int64(e.Pos)).Scan(&home)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
 	}

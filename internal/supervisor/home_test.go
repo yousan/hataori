@@ -2,10 +2,13 @@ package supervisor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/people"
 	"github.com/yousan/hataori/internal/store"
 )
 
@@ -152,5 +155,308 @@ func TestAcceptedHomeWakeTracksInputLifetime(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestConversationReaderStartsAtCreation(t *testing.T) {
+	ctx := context.Background()
+	c := remindStore(t)
+	beside(t, c, control.Idle, control.Idle, control.Idle)
+	if err := Begin(ctx, c, "c1"); err != nil {
+		t.Fatal(err)
+	}
+	exec(t, c, `UPDATE supervisor_wakes SET since = 3, pos = 30`,
+		`INSERT INTO events(pos,scope,thread,thread_id,time,kind,data) VALUES (20,'c1','',1,0,'thread_created','{}')`)
+	r := newWaking(&Waker{Core: c, Scope: "c1", target: older})
+	if err := r.load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if r.pos != 20 {
+		t.Fatalf("new reader starts at %d, want creation position 20", r.pos)
+	}
+	var since uint64
+	if err := c.Store.DB.QueryRow(`SELECT since FROM supervisor_conversation_wakes WHERE thread = 1`).Scan(&since); err != nil || since != 20 {
+		t.Fatalf("since=%d, %v", since, err)
+	}
+	// A pre-existing conversation still cannot read before the scope began.
+	exec(t, c, `INSERT INTO events(pos,scope,thread,thread_id,time,kind,data) VALUES (1,'c1','',8,0,'thread_created','{}')`)
+	r = newWaking(&Waker{Core: c, Scope: "c1", target: newer})
+	if err := r.load(ctx); err != nil || r.pos != 3 {
+		t.Fatalf("pre-existing conversation starts at %d, %v; want scope position 3", r.pos, err)
+	}
+}
+
+func TestWorkerHomeUsesClosureAndReopenPositions(t *testing.T) {
+	ctx := context.Background()
+	c := remindStore(t)
+	beside(t, c, control.Idle, control.Asleep, control.Idle)
+	exec(t, c, `INSERT INTO thread_homes(thread,after,home) VALUES(2,10,1)`,
+		`INSERT INTO events(pos,scope,thread,thread_id,time,kind,data) VALUES
+		(30,'c1','',1,0,'state','{"from":"idle","to":"closed","reason":"closed"}'),
+		(50,'c1','',1,0,'state','{"from":"closed","to":"asleep","reason":"reopen"}'),
+		(20,'c1','',2,0,'text','{"text":"before"}'),
+		(40,'c1','',2,0,'text','{"text":"closed"}'),
+		(60,'c1','',2,0,'text','{"text":"reopened"}')`)
+	for _, tc := range []struct {
+		pos  uint64
+		home control.ThreadID
+	}{{25, older}, {45, 0}, {65, older}} {
+		got, err := (&Waker{Core: c}).homeOf(ctx, turnEnd(tc.pos, worker))
+		if err != nil || got != tc.home {
+			t.Fatalf("position %d: home %d, %v; want %d", tc.pos, got, err, tc.home)
+		}
+	}
+	for _, tc := range []struct {
+		home control.ThreadID
+		want string
+	}{{older, "before\n\nreopened"}, {0, "closed"}} {
+		r := newWaking(&Waker{Core: c, target: tc.home})
+		got, err := r.output(ctx, worker, 0, 100, 100, 0)
+		if err != nil || got != tc.want {
+			t.Fatalf("home %d output=%q, %v; want %q", tc.home, got, err, tc.want)
+		}
+	}
+}
+
+func TestClosedConversationReadersDoNotStart(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	c := remindStore(t)
+	c.People = people.New(nil, "owner", nil)
+	beside(t, c, control.Idle, control.Closed, control.Removed)
+	w := &Waker{Core: c, Scope: "c1", Owner: "owner", Log: c.Log}
+	// An already closed conversation with no owned work gets no cursor or subscription.
+	if err := w.homes(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+	var n int
+	if err := c.Store.DB.QueryRow(`SELECT count(*) FROM supervisor_conversation_wakes`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("started %d closed readers, %v", n, err)
+	}
+}
+
+func TestConversationReaderStopsAfterClosureAndRestartsOnReopen(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c := remindStore(t)
+	c.People = people.New(nil, "owner", nil)
+	beside(t, c, control.Idle, control.Idle, "")
+	w := &Waker{Core: c, Scope: "c1", Owner: "owner", Log: c.Log, target: older}
+	if err := Begin(ctx, c, "c1"); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { w.Run(ctx); close(done) }()
+	// Wait for the live subscription to catch up before closing it.
+	for {
+		var n int
+		if err := c.Store.DB.QueryRow(`SELECT count(*) FROM supervisor_conversation_wakes WHERE thread=1`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n == 1 {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("reader did not start")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	if err := c.Store.Update(ctx, func(tx *store.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE threads SET state='closed' WHERE id=1`); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO events(scope,thread,thread_id,time,kind,data) VALUES('c1','',1,0,'state','{"from":"idle","to":"closed","reason":"closed"}')`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal("closed reader did not stop and join its subscription")
+	}
+	manager := &Waker{Core: c, Scope: "c1"}
+	if needed, err := manager.needsReader(ctx, older); err != nil || needed {
+		t.Fatalf("drained reader restarted: %v, %v", needed, err)
+	}
+	exec(t, c, `UPDATE threads SET state='asleep' WHERE id=1`)
+	if needed, err := manager.needsReader(ctx, older); err != nil || !needed {
+		t.Fatalf("reopened reader not restarted: %v, %v", needed, err)
+	}
+}
+
+func TestClosedReaderDrainsPendingWorkBeforeRetiring(t *testing.T) {
+	ctx := context.Background()
+	c := remindStore(t)
+	beside(t, c, control.Idle, control.Closed, "")
+	if err := Begin(ctx, c, "c1"); err != nil {
+		t.Fatal(err)
+	}
+	exec(t, c, `INSERT INTO events(pos,scope,thread,thread_id,time,kind,data) VALUES(30,'c1','',1,0,'state','{"to":"closed"}')`)
+	w := &Waker{Core: c, Scope: "c1", target: older}
+	r := newWaking(w)
+	if err := r.load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.read, r.caught = 30, true
+	for _, pending := range []string{"folded", "sending", "background"} {
+		switch pending {
+		case "folded":
+			r.ended[worker] = turnEnd(20, worker)
+		case "sending":
+			r.sending = &wake{to: 20, key: "pending", text: "pending"}
+		case "background":
+			r.waiting[worker] = turnEnd(20, worker)
+		}
+		if err := r.checkpoint(ctx); err != nil {
+			t.Fatalf("retired with %s work: %v", pending, err)
+		}
+		if needed, err := w.needsReader(ctx, older); err != nil || !needed {
+			t.Fatalf("lost %s reader: %v, %v", pending, needed, err)
+		}
+		r.ended = map[control.ThreadID]control.Event{}
+		r.sending = nil
+		r.waiting = map[control.ThreadID]control.Event{}
+	}
+	if err := r.checkpoint(ctx); !errors.Is(err, errReaderRetired) {
+		t.Fatalf("drained reader: %v", err)
+	}
+}
+
+func TestConversationGivenPrunesOnlyAtItsOwnCursor(t *testing.T) {
+	ctx := context.Background()
+	c := remindStore(t)
+	beside(t, c, control.Idle, control.Idle, control.Idle)
+	if err := Begin(ctx, c, "c1"); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []control.ThreadID{older, newer} {
+		r := newWaking(&Waker{Core: c, Scope: "c1", target: id})
+		if err := r.load(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(t, c, `INSERT INTO supervisor_conversation_given(scope,home,thread,upto) VALUES('c1',1,2,20),('c1',8,2,20)`)
+	r := newWaking(&Waker{Core: c, Scope: "c1", target: older})
+	if err := r.advance(ctx, 20); err != nil {
+		t.Fatal(err)
+	}
+	var home int
+	if err := c.Store.DB.QueryRow(`SELECT home FROM supervisor_conversation_given`).Scan(&home); err != nil || home != newer {
+		t.Fatalf("remaining home=%d, %v; want blocked home's marker", home, err)
+	}
+}
+
+func TestRetiredReaderCatchesReopenCompletionCloseBeforeManager(t *testing.T) {
+	ctx := context.Background()
+	c := remindStore(t)
+	beside(t, c, control.Idle, control.Closed, "")
+	if err := Begin(ctx, c, "c1"); err != nil {
+		t.Fatal(err)
+	}
+	exec(t, c, `INSERT INTO supervisor_conversation_wakes(scope,thread,pos,since,retired) VALUES('c1',1,30,10,1)`,
+		`INSERT INTO thread_homes(thread,after,home) VALUES(2,10,1)`,
+		`INSERT INTO events(pos,scope,thread,thread_id,time,kind,data) VALUES
+		(20,'c1','',1,0,'state','{"to":"closed"}'),
+		(50,'c1','',1,0,'state','{"to":"asleep","reason":"reopen"}'),
+		(60,'c1','',2,0,'turn_ended','{"outcome":"completion","background":0}'),
+		(70,'c1','',1,0,'state','{"to":"closed"}')`)
+	w := &Waker{Core: c, Scope: "c1", target: older}
+	if needed, err := w.needsReader(ctx, older); err != nil || !needed {
+		t.Fatalf("reopen interval work was lost: needed=%v, %v", needed, err)
+	}
+	r := newWaking(w)
+	if err := r.load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.event(ctx, turnEnd(60, worker)); err != nil {
+		t.Fatal(err)
+	}
+	if r.ended[worker].Pos != 60 {
+		t.Fatal("recovered reader did not fold preclosure end")
+	}
+}
+
+func TestCompletionAfterClosureIncludesEarlierOutput(t *testing.T) {
+	ctx := context.Background()
+	c := remindStore(t)
+	beside(t, c, control.Idle, control.Closed, "")
+	exec(t, c, `INSERT INTO thread_homes(thread,after,home) VALUES(2,10,1)`,
+		`INSERT INTO events(pos,scope,thread,thread_id,time,kind,data) VALUES
+		(20,'c1','',2,0,'text','{"text":"the worker result before closure"}'),
+		(30,'c1','',1,0,'state','{"to":"closed"}')`)
+	r := newWaking(&Waker{Core: c, Scope: "c1"})
+	got, err := r.output(ctx, worker, 0, 50, 100, 40)
+	if err != nil || got != "the worker result before closure" {
+		t.Fatalf("fallback output=%q, %v", got, err)
+	}
+}
+
+func TestStoredFallbackStaysWithOwnAfterHomeReopens(t *testing.T) {
+	ctx := context.Background()
+	c := remindStore(t)
+	beside(t, c, control.Idle, control.Idle, "")
+	if err := Begin(ctx, c, "c1"); err != nil {
+		t.Fatal(err)
+	}
+	r := newWaking(&Waker{Core: c, Scope: "c1", target: older})
+	if err := r.load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.sending = &wake{to: 20, key: fmt.Sprintf("%s~%d", WakeKey(own, 20), older), text: "pending fallback", fallback: true}
+	if err := r.store(ctx); err != nil {
+		t.Fatal(err)
+	}
+	fresh := newWaking(r.w)
+	if err := fresh.load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if id, _, err := fresh.destination(ctx); err != nil || id != own {
+		t.Fatalf("reopened home stole stored fallback: %d, %v", id, err)
+	}
+}
+
+type wakeSendAPI struct {
+	control.API
+	send func(context.Context, control.ThreadID, string) error
+}
+
+func (a wakeSendAPI) Send(ctx context.Context, id control.ThreadID, key string, _ control.Input, _ control.Busy) error {
+	return a.send(ctx, id, key)
+}
+
+func TestDroppedAcceptedWakeFallsBackWithoutAnotherEvent(t *testing.T) {
+	ctx := context.Background()
+	c := remindStore(t)
+	beside(t, c, control.Idle, control.Idle, "")
+	if err := Begin(ctx, c, "c1"); err != nil {
+		t.Fatal(err)
+	}
+	r := newWaking(&Waker{Core: c, Scope: "c1", target: older, Log: c.Log})
+	if err := r.load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.sending = &wake{to: 20, key: fmt.Sprintf("%s~%d", WakeKey(older, 20), older), text: "pending wake"}
+	var destinations []control.ThreadID
+	r.api = wakeSendAPI{send: func(ctx context.Context, id control.ThreadID, key string) error {
+		destinations = append(destinations, id)
+		return c.Store.Update(ctx, func(tx *store.Tx) error {
+			if _, err := tx.Accept(ctx, "send:c1\x00"+key, []byte(fmt.Sprintf(`{"thread":%d}`, id))); err != nil {
+				return err
+			}
+			// The queued input is dropped before accepted() takes its snapshot.
+			if id == older {
+				_, err := tx.ExecContext(ctx, `UPDATE threads SET state='closed' WHERE id=1`)
+				return err
+			}
+			return nil
+		})
+	}}
+	if err := r.attempt(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(destinations) != fmt.Sprint([]control.ThreadID{older, own}) || r.sending != nil {
+		t.Fatalf("wake held without fallback: destinations=%v, pending=%v", destinations, r.sending)
 	}
 }
