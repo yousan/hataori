@@ -61,7 +61,8 @@ gates have been satisfied. It does not describe an accessible screen today.
 | Reported quota [separate audience/authority gate]                       |
 | {Registered agent label}                                               |
 | {Reported window label}   Used: {reported percent}%                     |
-| [Optional reported window length/reset; qualified age explanation]     |
+| Conservative observation time: {time with timezone}                    |
+| [Older-observation label when required; optional window length/reset]  |
 | Account observation; may include activity outside Hataori.              |
 | History and account attribution are not available in this view.         |
 |                                                                       |
@@ -120,12 +121,17 @@ button, polling interval, live badge, collection schedule or retention choice
 is specified. Missing windows are not filled with zero or inferred from names.
 
 The adjacent explanation must say these are local-machine observations, not an
-all-machine/account total; window reports can persist after omission. If `at`
-is shown, label it "Conservative observation time" with its oldest-retained-
-window meaning and the never-populated fallback explained. It is neither a
-provider-fetch time nor proof every window was observed then. If that distinction
-cannot be conveyed or established, omit the timestamp. Do not show `every` as
-an update promise. No trend, history navigation or remaining-budget calculation
+all-machine/account total; window reports can persist after omission. Whenever
+quota values are shown, display `at` with an explicit timezone and the label
+"Conservative observation time". Explain its oldest-retained-window meaning and
+the never-populated fallback. It is neither a provider-fetch time nor proof
+every window was observed then. A set older than `every` seconds must also say
+"Older observation; not current"; being within that interval does not earn a
+fresh/live badge. This follows the existing [AgentLimits contract][limits-contract],
+not a new polling rule. If the timestamp, age treatment or safe disclosure
+cannot be established, withhold the affected quota values and use neutral
+unavailable text instead of timeless percentages. Do not show `every` as an
+update promise. No trend, history navigation or remaining-budget calculation
 is introduced. [Quota selection and age evidence][quota], [time limits][time].
 
 ### Host CPU and memory
@@ -146,6 +152,7 @@ amendment; this space does not pre-approve a collector. [Resource evidence][reso
 +----------------------------------------------+
 | < Back to observations                       |
 | Thread {same permitted identifier}            |
+| Recorded state: {same qualified state}        |
 | Reported usage                               |
 | Tokens in last reported turn: {value}         |
 | Highest total of the last turn that reported. |
@@ -238,7 +245,7 @@ not acceptance of this bounded revised design. [Inventory prerequisite record][r
 
 Done requires independent Codex deliverable review, separate privacy/authority
 review and the governing Claude review for a Codex-authored PR under #338,
-all on the final head; applicable green ready-head checks; an own-only diff
+all on the final head; applicable green final-head checks on the ready PR; an own-only diff
 against current main; ordinary merge; separate green actual-main checks under
 the [docs policy](ci-policy.md); and child closure. Allowlisted runtime skips are
 not executed runtime validation. Keep #1204 open and stop after Phase 3.
@@ -257,3 +264,4 @@ runtime/API change or paid fallback is authorized.
 [time]: https://github.com/yousan/hataori/blob/ccfddc2d8f168b3549f5cf0cfc21d8c18d86ea5d/docs/design/admin-metrics-plugin-inventory.md#3-what-time-range-freshness-and-chart-relationships-are-supported
 [authority]: https://github.com/yousan/hataori/blob/ccfddc2d8f168b3549f5cf0cfc21d8c18d86ea5d/docs/design/admin-metrics-plugin-inventory.md#4-what-authority-and-privacy-decisions-remain
 [runtime]: https://github.com/yousan/hataori/blob/ccfddc2d8f168b3549f5cf0cfc21d8c18d86ea5d/docs/design/admin-metrics-plugin-inventory.md#5-what-runtimeapi-prerequisite-is-actually-present-or-missing
+[limits-contract]: https://github.com/yousan/hataori/blob/ccfddc2d8f168b3549f5cf0cfc21d8c18d86ea5d/docs/protocol.md#type-agentlimits
