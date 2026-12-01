@@ -90,8 +90,14 @@ func TestConversationExistingNotesUnchangedGolden(t *testing.T) {
 		for _, start := range starts(t, record) {
 			for _, input := range start.Inputs {
 				if strings.HasSuffix(input, text) {
-					goldenOwn(t, "memory-unchanged.txt", input)
 					count++
+					name := "memory-unchanged.txt"
+					if count == 3 {
+						// Main's lost-session chat summary remains part of the
+						// replacement input; file-change context must add nothing.
+						name = "memory-replacement-unchanged.txt"
+					}
+					goldenOwn(t, name, input)
 				}
 			}
 		}
