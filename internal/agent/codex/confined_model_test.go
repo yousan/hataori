@@ -5,10 +5,59 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/yousan/hataori/internal/agent"
 )
+
+func TestConfinedAstraCapturedStartAndFreshResume(t *testing.T) {
+	data, err := os.ReadFile("testdata/0.163.0/supervisor_astra_actual_incomplete/handshake-responses.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	responses := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(responses) != 2 {
+		t.Fatal("missing actual initial and fresh-process resume responses")
+	}
+	state := t.TempDir()
+	os.Mkdir(filepath.Join(state, confinedHome), 0700)
+	os.WriteFile(filepath.Join(state, confinedInstructions), []byte(confinedInstructionsHeader+"trusted current instructions"), 0600)
+	a, _ := New(nil)
+	for index, line := range responses {
+		var response struct {
+			Result result `json:"result"`
+		}
+		if err := json.Unmarshal([]byte(line), &response); err != nil || response.Result.Thread == nil {
+			t.Fatal("invalid captured handshake", err)
+		}
+		spec := agent.Spec{Model: "gpt-6-astra", Effort: "low", StateDir: state, Confine: &agent.Confinement{}}
+		if index == 1 {
+			spec.ResumeID = response.Result.Thread.ID
+		}
+		codec := a.NewCodec(spec)
+		opened := codec.Open()
+		request := parse(t, opened.Write[2])
+		if index == 1 && request.Method != "thread/resume" {
+			t.Fatal("not a fresh process resume")
+		}
+		if request.Params["model"] != spec.Model || request.Params["config"].(map[string]any)["model_reasoning_effort"] != spec.Effort {
+			t.Fatal("fresh start/resume omitted configured model or effort", request)
+		}
+		codec.Input(agent.Input{ID: "next", Text: "fixture"})
+		actions := codec.Decode(agent.Output, []byte(line))
+		if len(actions.Events) != 0 || len(actions.Write) != 1 || parse(t, actions.Write[0]).Method != "thread/inject_items" {
+			t.Fatal("actual selection did not wait for trusted instructions", actions)
+		}
+		ready := codec.Decode(agent.Output, instructionAck(t, parse(t, actions.Write[0]).ID))
+		if len(ready.Events) != 1 || ready.Events[0].Kind != agent.SessionReady || ready.Events[0].Model != spec.Model || ready.Events[0].Effort != spec.Effort {
+			t.Fatal("actual selection was not honored", ready)
+		}
+		if len(ready.Write) != 1 || parse(t, ready.Write[0]).Params["effort"] != spec.Effort {
+			t.Fatal("following turn lost configured effort", ready)
+		}
+	}
+}
 
 func TestConfinedConfiguredModelAndEffort(t *testing.T) {
 	for _, model := range []string{confinedModel, "gpt-6-astra"} {

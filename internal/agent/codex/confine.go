@@ -31,7 +31,7 @@ var confinedCatalog []byte
 var confinedAstraCatalog []byte
 
 // confinedModelCatalog is the single admission check for launch and recovery.
-// Catalogs are isolated per model so existing Luna state stays byte-identical.
+// Catalogs are isolated per model so the existing Luna catalog stays byte-identical.
 func confinedModelCatalog(model, effort string) ([]byte, error) {
 	var data []byte
 	switch model {

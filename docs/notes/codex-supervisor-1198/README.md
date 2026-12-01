@@ -45,7 +45,9 @@ from the legacy feature and depth. The launch now additionally sets
 [pinned configuration schema](https://github.com/openai/codex/blob/rust-v0.163.0/codex-rs/core/config.schema.json)
 defines that setting. Direct mode still removes code-mode exec/wait, and native
 environments remain empty on the initial thread and every turn. The adapter
-neither supplies nor expands any management authority.
+neither supplies nor expands any management authority. The CLI may retain its
+multi-agent role description, but the disabled native tools remain unavailable.
+Retained processes use their original launch configuration until relaunched.
 
 ## Evidence at this checkpoint
 
@@ -63,7 +65,16 @@ no production logs, authentication contents or account identifiers are evidence.
   CLI/version/context and completed unavailable response, without native calls.
 - `supervisor_astra_incomplete/`: retained partial hardened run. Initial allowed
   MCP call, native/code-mode absence and literal-input turns completed, but the
-  resumed turn timed out. It is explicitly unsuccessful evidence.
+  resumed turn timed out. That earlier script did not send effort on resume.
+  It is explicitly unsuccessful evidence.
+- `supervisor_astra_efforts_incomplete/`: completed actual low/medium/high/xhigh
+  contexts and unavailable native-agent responses, followed by max timeout;
+  structured provider 429/retry-delay evidence is retained. No allowed MCP call
+  occurred in this narrow availability run. It is not complete effort proof.
+- `supervisor_astra_actual_incomplete/`: selected actual-adapter messages,
+  model contexts and initial/fresh-resume selection replies. Both actual
+  handshakes return Astra/low. A positive replay test requires the trusted
+  injection gate and configured next-turn effort. The overall run still failed.
 - The disposable actual-adapter fixture has passed initial startup, scoped
   management and daemon reconnect, then timed out after a resumed turn was
   acknowledged. A later isolated CLI diagnostic identified provider HTTP 429
