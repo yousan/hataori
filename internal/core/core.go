@@ -2468,6 +2468,7 @@ func (a *api) Send(ctx context.Context, id control.ThreadID, key string, in cont
 // earlier answer that took the input and recorded no outcome: nothing is
 // taken or interrupted then, and the caller decides again (#523).
 type sendGuard struct {
+	approval                     control.RequestID // only the approval answer can mint its private receipt
 	deferred                     int64
 	session, turn                int64
 	interrupted, ended, repeated bool
@@ -2479,6 +2480,13 @@ type sendGuard struct {
 	held     bool // durable absence replay: bind the original session/run atomically
 	run      string
 	question string
+}
+
+func sendInboxKey(scope, key string, guard *sendGuard) string {
+	if guard != nil && guard.approval != "" {
+		return store.ApprovalInputPrefix + string(guard.approval)
+	}
+	return "send:" + scope + "\x00" + key
 }
 
 var errGuardEnded = errors.New("the requested turn ended")
@@ -2568,7 +2576,7 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 		}
 		if key != "" {
 			data, _ := json.Marshal(map[string]any{"thread": id, "session": sid, "text": in.Text})
-			ok, err := tx.Accept(ctx, "send:"+scope+"\x00"+key, data)
+			ok, err := tx.Accept(ctx, sendInboxKey(scope, key, guard), data)
 			if err == nil && !ok && guard != nil {
 				guard.repeated = true
 			}
@@ -2886,7 +2894,7 @@ func (a *api) sendHooks(ctx context.Context, id control.ThreadID, scope, key str
 	}
 	if key != "" {
 		var n int
-		if err := a.c.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM inbox WHERE key = ?`, "send:"+scope+"\x00"+key).Scan(&n); err != nil {
+		if err := a.c.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM inbox WHERE key = ?`, sendInboxKey(scope, key, guard)).Scan(&n); err != nil {
 			return in, false, fmt.Errorf("core: send key: %w", err)
 		}
 		if n > 0 {

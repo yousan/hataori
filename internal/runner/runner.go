@@ -153,6 +153,7 @@ type live struct {
 	client           *host.Client // to the session host: the relay of hook calls, and the first sign that it answers
 	started          time.Time
 	ready            bool  // the session left creating; no start check any more
+	startCommitError bool  // the last read transaction failed before startup completed
 	resend           bool  // after a reconnect: send a first input that was not confirmed
 	pending          bool  // after a reconnect: hand over pending input once the logs are read
 	held             bool  // lv.mu is held from follow until the loop's first step has handed over the pending input
@@ -1754,6 +1755,9 @@ func (r *Runner) stepLocked(lv *live) (following bool) {
 	if lv.asleep {
 		return !r.polled(lv.dir).Ended()
 	}
+	// Read, replay and transaction failures must not bypass the existing
+	// startup deadline. The check still refuses unchecked/catching-up runs.
+	defer r.checkStart(lv)
 	if lv.warmPending {
 		lv.codec = lv.adapter.NewCodec(lv.spec)
 		lv.replayReplies = r.warm(lv)
@@ -1802,6 +1806,7 @@ func (r *Runner) stepLocked(lv *live) (following bool) {
 	}
 	first, err := r.commit(lv, b)
 	if err != nil {
+		lv.startCommitError = true
 		// The codec has read lines whose results were not stored: build it
 		// again from what was, so the lines are read once more by a codec
 		// that has not seen them.
@@ -1817,6 +1822,7 @@ func (r *Runner) stepLocked(lv *live) (following bool) {
 		r.Store.DB.QueryRow(`SELECT coalesce(max(id), 0) FROM pending_inputs WHERE session_id = ?`, lv.id).Scan(&lv.upTo)
 		return true
 	}
+	lv.startCommitError = false
 	lv.offset = b.offset
 	lv.seenTo = b.screenOffset
 	r.pauseIO(lv, nil)
@@ -1899,7 +1905,6 @@ func (r *Runner) stepLocked(lv *live) (following bool) {
 	if lv.failed && lv.client == nil && !lv.remote {
 		return false // never had a host: nothing more will come
 	}
-	r.checkStart(lv)
 	r.checkStale(lv, len(b.events) > 0)
 	if !lv.drain.IsZero() && !lv.asleep {
 		// Its agent was put to sleep and is still read: stop it now, or
@@ -2932,13 +2937,21 @@ func (r *Runner) checkStart(lv *live) {
 		lv.ready = true
 		return
 	}
-	var tail []byte
-	if _, ok := heldOf(lv.dir); ok {
-		tail = heldTail(lv.dir, 4000)
-	} else if lv.client != nil {
-		tail, _ = r.own().Tail(context.Background(), r.window(lv.dir), 4000)
+	var detail string
+	if lv.readErr != nil || lv.startCommitError {
+		// Raw storage/transport errors may contain private paths or data.
+		// The dashboard needs a reason, not those internal diagnostics.
+		detail = "The daemon could not read or accept the session startup reports before the startup deadline. Recorded output and the original request were retained."
+	} else {
+		var tail []byte
+		if _, ok := heldOf(lv.dir); ok {
+			tail = heldTail(lv.dir, 4000)
+		} else if lv.client != nil {
+			tail, _ = r.own().Tail(context.Background(), r.window(lv.dir), 4000)
+		}
+		detail = string(tail)
 	}
-	if err := r.Machine.Apply(context.Background(), lv.id, session.Input{Kind: session.StartTimeout, Detail: string(tail)}); err != nil {
+	if err := r.Machine.Apply(context.Background(), lv.id, session.Input{Kind: session.StartTimeout, Detail: detail}); err != nil {
 		r.Log.Error("start timeout", "session", lv.id, "err", err)
 		return
 	}

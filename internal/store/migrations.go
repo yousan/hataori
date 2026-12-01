@@ -810,6 +810,7 @@ var migrations = []Migration{
    UNIQUE(session_id, message, ordinal)
   )`,
 	)},
+	approvalInputMigration,
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {
