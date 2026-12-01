@@ -81,7 +81,8 @@ A complete example for one Discord channel and Claude Code, with the owner, one 
 | `model` | string | empty | The model of a thread of the default agent (`agent`) whose order, scope and adapter section name none. Empty leaves it to the agent's own default. |
 | `effort` | string | empty | The effort of a thread of the default agent (`agent`) whose order, scope and adapter section name none. Empty leaves it to the agent's own default. |
 | `context_bytes` | integer | `8192` | When the agent no longer has a thread's conversation and a new session replaces it, the thread's earlier inputs and final answers are given to the new session, cut to this many bytes. Must be greater than 0. |
-| `progress_logs` | boolean | `true` | Publish detailed tool activity as `progress.txt` on completed, failed and stopped turns. A scope may override this value; see [Detailed activity files](#detailed-activity-files). |
+| `progress_log_mode` | string | `"final-only"` | Publish detailed activity in `streaming`, `final-only`, or `off` mode; see [Detailed activity files](#detailed-activity-files). |
+| `progress_logs` | boolean | omitted | Legacy setting: `true` means `final-only`, `false` means `off`. Cannot be combined with `progress_log_mode` at the same level. |
 | `login_relay` | boolean | `true` | When turns fail because the agent is logged out, the owner gets one direct message about it. With `true`, hataori also runs the agent's login command, sends the owner the sign-in link, and passes the code the owner replies with back to it, or, for a login that takes no code back (Codex), shows the code to enter on the page. `false` keeps the alert and switches the relay off. |
 | `machines` | array | implicit `local` | Machine configuration, identity and deterministic admission (below). |
 | `scopes` | array | empty | The channels hataori serves, one object each (below). A channel that is not listed, or not enabled, starts nothing. When a scope is taken out, its threads stay: the owner still reads, stops, closes and removes them, with the `hataori` command and in the dashboard, and nothing starts in them until the scope is back. |
@@ -204,7 +205,8 @@ installation, configured repository grants and an existing agent login.
 | `key` | string | required | The scope's id. For Discord, the channel id. Each key may be listed once. |
 | `client` | string | required | The driver that owns the scope: `"discord"`. It must also be configured under `drivers`. |
 | `name` | string | empty | What the dashboard calls the scope. Without it, the dashboard shows the channel's name as the chat service shows it (for Discord, `#name`, looked up each time the driver connects), else the key. |
-| `progress_logs` | boolean | inherited | Override the top-level `progress_logs` for threads belonging to this source scope, including their authorized links in other channels. |
+| `progress_log_mode` | string | inherited | Override detailed activity publication for this source scope and its authorized links. |
+| `progress_logs` | boolean | inherited | Legacy scope override: `true` selects `final-only`, `false` selects `off`. Cannot be combined with the mode at the same level. |
 | `enabled` | boolean | `false` | Whether orders in this scope start threads. |
 | `agent` | string | the default agent | The agent of new threads started here whose order names none: a name under `adapters`. Refused at start when it names an adapter `adapters` does not configure. |
 | `model` | string | empty | The model of threads started here that run the scope's agent and whose order names none. |
@@ -220,30 +222,61 @@ installation, configured repository grants and an existing agent login.
 
 Ordinary Codex and Claude Code coding-worker turns publish available user-visible tool arguments, commands,
 results/errors and lifecycle identifiers in an ordered UTF-8 `progress.txt`.
-Publication defaults to on. Set top-level `"progress_logs": false` to suppress
-it globally; `scopes[].progress_logs` explicitly overrides the global value in
-either direction. Only JSON booleans are accepted; `null`, strings and numbers
-are refused. Configuration is read at daemon start. This controls publication
-of subsequently processed outcomes, not collection of text-protected tool
-events or withdrawal of already queued/sent messages. Confined supervisor, conversation and lookup
-threads publish no automatic activity files or failure notices: their existing
-quiet/needed/digest reporting gates take precedence, even with an explicit
-`progress_logs: true`. Supporting detailed confined reports is deferred.
+Publication defaults to `final-only`. Set `"progress_log_mode": "streaming"`
+for incremental files, or `"progress_log_mode": "off"` for none. The global
+policy is inherited by each scope; either `scopes[].progress_log_mode` or its
+legacy boolean overrides that policy. Existing `progress_logs: true` selects
+`final-only`; `false` selects `off`. Setting both keys at the same level is
+rejected, even if equivalent. Unknown modes, wrong types and `null` are refused.
+
+Configuration is read once at daemon start, without hot reload. The selected
+policy applies to subsequently processed events, including an open turn on
+restart: streaming resumes its authorized unpublished suffix and preserves
+accepted chunk identities. Changing modes never withdraws already queued or
+sent files, or removes text-protected events. Unlinking stops new publication;
+existing outbox link/revocation rules still govern queued delivery. A blocked
+question ends this publication window without a terminal activity attachment.
+A subsequent turn starts its own sequence. Instance shutdown cancels the one
+shared timer and subscriptions; durable outbox rows and turn positions recover
+on restart. No user files are removed.
+
+Confined supervisor, conversation and lookup threads publish no automatic
+activity files or failure notices. Their existing quiet/needed/digest gates
+take precedence in every mode, including explicit streaming. Supporting
+detailed confined reports is deferred.
 Normal replies, questions,
 results, lamps and Stop keep their existing behavior.
 
-Files are attached only at completed, failed or stopped outcomes when tool or
-activity with available details exists. Lifecycle names alone do not produce
-a purported detailed log. A blocked question does not trigger a file. Live file
-refresh is deferred; completed-turn files do not provide live updates. Each
-entry is bounded to 16 KiB and the file content to 256 KiB per turn. Service
-limits split it into at most eight numbered `progress-NN-of-NN.txt` files and
-at most eight messages, with explicit truncation markers. An impossibly small
-file limit or local write failure produces a short notice. Attachment sends
-use the existing outbox keys and delivery/retry/refusal rules, as bounded
-optional decorations, without failing the coding turn. Retained files remain
-in the daemon's chat file storage like other outgoing copies; this setting
-adds no retention cleanup or disk quota for the event store.
+In `final-only`, files are attached only at completed, failed or stopped
+outcomes with available detail. In `streaming`, new detail is batched at most
+once per 60 seconds per linked turn, with no empty batches or per-tool messages.
+Each incremental filename identifies its turn, update sequence and event range.
+Completion, failure and stop flush any new tail (without waiting 60 seconds),
+then publish the clearly labeled final consolidated `progress.txt`. Incremental
+files contain only new visible detail; the final copy covers the bounded full
+turn. Lifecycle names alone do not produce a purported detailed log. Off
+suppresses both incremental and final files, preserving ordinary chat.
+
+Each entry is bounded to 16 KiB. Incremental file bytes total at most 256 KiB
+per turn, separately from the existing full-turn 256 KiB final copy. Each batch
+or final copy respects service byte/file limits and splits into at most eight
+UTF-8 files and eight messages, with explicit truncation markers. Only one
+incremental batch can remain outstanding per open turn; terminal processing
+may add one tail batch and one consolidated copy. The accumulator retains only
+bounded unpublished detail. Ticks consume it without reading the transcript;
+restart recovery seeks from the accepted outbox checkpoint, or the current
+turn start if none exists. Earlier turns are never reconstructed for streaming.
+
+Attachments use immutable retained files and existing outbox delivery keys,
+retry/refusal and link checks. A chunk checkpoint is accepted atomically with
+its outbox rows, not with a successful network upload. Later activity files
+wait for earlier files to settle; failed optional uploads allow ordinary replies
+past them. Each activity upload attempt has a ten-second context deadline,
+and the existing bounded decoration retry policy applies. Uploads do not run
+in the coding machine. An impossibly small service limit or local failure
+cannot fail the coding turn; the existing final-file failure notice remains.
+Retained copies stay in daemon chat storage like other outgoing files; this
+setting adds no event-store retention cleanup or disk quota.
 
 Only the authorized, already linked conversations of the source thread receive
 files. They are generated from that turn/session's text-authorized events;
