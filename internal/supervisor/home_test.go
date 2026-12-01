@@ -299,7 +299,7 @@ func TestClosedReaderDrainsPendingWorkBeforeRetiring(t *testing.T) {
 	if err := r.load(ctx); err != nil {
 		t.Fatal(err)
 	}
-	r.read, r.caught = 30, true
+	r.read, r.caught, r.retiring = 30, true, true
 	for _, pending := range []string{"folded", "sending", "background"} {
 		switch pending {
 		case "folded":
@@ -385,7 +385,8 @@ func TestCompletionAfterClosureIncludesEarlierOutput(t *testing.T) {
 	exec(t, c, `INSERT INTO thread_homes(thread,after,home) VALUES(2,10,1)`,
 		`INSERT INTO events(pos,scope,thread,thread_id,time,kind,data) VALUES
 		(20,'c1','',2,0,'text','{"text":"the worker result before closure"}'),
-		(30,'c1','',1,0,'state','{"to":"closed"}')`)
+		(30,'c1','',1,0,'state','{"to":"closed"}'),
+		(40,'c1','',2,0,'turn_ended','{"outcome":"completion"}')`)
 	r := newWaking(&Waker{Core: c, Scope: "c1"})
 	got, err := r.output(ctx, worker, 0, 50, 100, 40)
 	if err != nil || got != "the worker result before closure" {
@@ -458,5 +459,98 @@ func TestDroppedAcceptedWakeFallsBackWithoutAnotherEvent(t *testing.T) {
 	}
 	if fmt.Sprint(destinations) != fmt.Sprint([]control.ThreadID{older, own}) || r.sending != nil {
 		t.Fatalf("wake held without fallback: destinations=%v, pending=%v", destinations, r.sending)
+	}
+}
+
+func TestOutputKeepsEarlierCompletedTurnsWithTheirReader(t *testing.T) {
+	ctx := context.Background()
+	c := remindStore(t)
+	beside(t, c, control.Idle, control.Closed, "")
+	exec(t, c, `INSERT INTO thread_homes(thread,after,home) VALUES(2,10,1),(2,40,5)`,
+		`INSERT INTO events(pos,scope,thread,thread_id,time,kind,data) VALUES
+ (20,'c1','',2,0,'text','{"text":"earlier home result"}'),
+ (25,'c1','',2,0,'turn_ended','{"outcome":"completion"}'),
+ (30,'c1','',1,0,'state','{"to":"closed"}'),
+ (45,'c1','',2,0,'text','{"text":"own result"}'),
+ (50,'c1','',2,0,'turn_ended','{"outcome":"completion"}')`)
+	for _, tc := range []struct {
+		home control.ThreadID
+		want string
+	}{{older, "earlier home result"}, {0, "own result"}} {
+		r := newWaking(&Waker{Core: c, Scope: "c1", target: tc.home})
+		got, err := r.output(ctx, worker, 0, 50, 100, 50)
+		if err != nil || got != tc.want {
+			t.Fatalf("reader %d output=%q, %v; want %q", tc.home, got, err, tc.want)
+		}
+	}
+}
+
+func TestRunningTurnOutputFollowsAcceptedHomeAtItsCompletion(t *testing.T) {
+	ctx := context.Background()
+	c := remindStore(t)
+	beside(t, c, control.Idle, control.Idle, "")
+	// An approved interrupt moves a worker's home before ending its running
+	// turn. Output from that turn follows its end; later in-flight text does not.
+	exec(t, c, `INSERT INTO thread_homes(thread,after,home) VALUES(2,10,1),(2,30,5),(2,42,1)`,
+		`INSERT INTO events(pos,scope,thread,thread_id,time,kind,data) VALUES
+ (20,'c1','',2,0,'text','{"text":"before interrupt"}'),
+ (40,'c1','',2,0,'turn_ended','{"outcome":"interrupted"}'),
+ (45,'c1','',2,0,'text','{"text":"later in flight"}')`)
+	for _, tc := range []struct {
+		home control.ThreadID
+		want string
+	}{{0, "before interrupt"}, {older, "later in flight"}} {
+		r := newWaking(&Waker{Core: c, Scope: "c1", target: tc.home})
+		got, err := r.output(ctx, worker, 0, 45, 100, 40)
+		if err != nil || got != tc.want {
+			t.Fatalf("reader %d output=%q, %v; want %q", tc.home, got, err, tc.want)
+		}
+	}
+}
+
+type checkpointClock struct {
+	at
+	tick  chan time.Time
+	calls int
+}
+
+func (c *checkpointClock) After(time.Duration) <-chan time.Time { c.calls++; return c.tick }
+
+func TestIdleHomeCursorWaitsForBatchedCheckpoint(t *testing.T) {
+	ctx := context.Background()
+	c := remindStore(t)
+	beside(t, c, control.Idle, control.Idle, "")
+	if err := Begin(ctx, c, "c1"); err != nil {
+		t.Fatal(err)
+	}
+	clock := &checkpointClock{tick: make(chan time.Time, 1)}
+	r := newWaking(&Waker{Core: c, Scope: "c1", target: older, Clock: clock})
+	if err := r.load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.caught = true
+	for pos := uint64(1); pos <= 20; pos++ {
+		if err := r.event(ctx, control.Event{Pos: pos, Thread: worker, Kind: "text"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.checkpoint(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var stored uint64
+	if err := c.Store.DB.QueryRow(`SELECT pos FROM supervisor_conversation_wakes WHERE thread=1`).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored != 0 || r.flush == nil || clock.calls != 1 {
+		t.Fatalf("idle events were not batched: stored=%d timer=%v", stored, r.flush != nil)
+	}
+	// Draining the batch durably saves the last event, without needing another.
+	clock.tick <- time.Time{}
+	<-r.flush
+	if err := r.advance(ctx, r.read); err != nil {
+		t.Fatal(err)
+	}
+	if r.pos != 20 {
+		t.Fatalf("batch position=%d", r.pos)
 	}
 }

@@ -160,18 +160,17 @@ func terminalHome(state control.State) bool {
 
 var errReaderRetired = errors.New("supervisor: conversation reader retired")
 
-// checkpoint advances idle cursors, and retires closed readers only after their
+// checkpoint batches idle cursor writes on a timer and checks retirement on
+// catch-up or a target lifecycle change. Closed readers stop only after their
 // log and pending sends (including background waits) have been drained.
 func (r *waking) checkpoint(ctx context.Context) error {
 	if !r.caught || !r.empty() || r.sending != nil || len(r.waiting) != 0 {
 		return nil
 	}
-	if r.read > r.pos {
-		if err := r.advance(ctx, r.read); err != nil {
-			return err
-		}
+	if r.read > r.pos && r.flush == nil {
+		r.flush = r.w.clock().After(holdStep)
 	}
-	if r.w.target == 0 {
+	if r.w.target == 0 || !r.retiring {
 		return nil
 	}
 	var state control.State
@@ -180,10 +179,14 @@ func (r *waking) checkpoint(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if !terminalHome(state) || r.read < changed {
+	if !terminalHome(state) {
+		r.retiring = false
 		return nil
 	}
-	if err := r.store(ctx, func(tx *store.Tx) error {
+	if r.read < changed {
+		return nil
+	}
+	if err := r.advance(ctx, r.read, func(tx *store.Tx) error {
 		_, err := tx.ExecContext(ctx, `UPDATE supervisor_conversation_wakes SET retired = 1 WHERE scope = ? AND thread = ?`, r.w.Scope, int64(r.w.target))
 		return err
 	}); err != nil {

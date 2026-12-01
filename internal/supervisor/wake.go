@@ -365,11 +365,13 @@ type waking struct {
 	// end, until a wake offered it. Both are read again from the event log
 	// at each run (loadWaiting), so a restart neither loses nor repeats
 	// the wake.
-	waiting map[control.ThreadID]control.Event
-	stale   map[control.ThreadID]control.Event
-	asks    map[control.ThreadID]bool // the threads with a turn end that are marked (#677)
-	bg      <-chan time.Time          // a step towards the first waiting thread's BackgroundWait
-	caught  bool                      // the stored events were read: waits are timed from now on
+	waiting  map[control.ThreadID]control.Event
+	stale    map[control.ThreadID]control.Event
+	asks     map[control.ThreadID]bool // the threads with a turn end that are marked (#677)
+	bg       <-chan time.Time          // a step towards the first waiting thread's BackgroundWait
+	caught   bool                      // the stored events were read: waits are timed from now on
+	retiring bool                      // check closure after its pending work drains
+	flush    <-chan time.Time          // bounded idle cursor checkpoints, not one write per event
 	// due is whether a reminder is due and no stored wake carries it;
 	// remindAt is a step towards the next one (remind).
 	due      bool
@@ -397,6 +399,7 @@ func (w *Waker) run(ctx context.Context) error {
 		return err
 	}
 	r.read = r.pos
+	r.retiring = w.target != 0
 	w.read.Store(r.read)
 	sv, _, err := r.destination(ctx)
 	if err != nil {
@@ -445,6 +448,11 @@ func (w *Waker) run(ctx context.Context) error {
 				return errors.New("supervisor: the events ended")
 			}
 			err = r.event(ctx, e)
+		case <-r.flush:
+			r.flush = nil
+			if r.caught && r.empty() && r.sending == nil && len(r.waiting) == 0 && r.read > r.pos {
+				err = r.advance(ctx, r.read)
+			}
 		case <-r.quiet:
 			r.quiet = nil
 			err = r.attempt(ctx)
@@ -477,6 +485,12 @@ func (w *Waker) run(ctx context.Context) error {
 
 // event folds one event of the scope.
 func (r *waking) event(ctx context.Context, e control.Event) error {
+	if r.w.target != 0 && e.Thread == r.w.target && e.Kind == "state" {
+		var d struct{ To control.State }
+		if json.Unmarshal(e.Data, &d) == nil {
+			r.retiring = terminalHome(d.To)
+		}
+	}
 	if e.Pos > r.read {
 		r.read = e.Pos
 		r.w.read.Store(e.Pos)
@@ -1509,16 +1523,21 @@ const outputSep = "\n\n"
 // output returns thread id's text output after position from and up to
 // to, its text events oldest first with outputSep between them, cut to its
 // last max bytes at the start of a character. A completion that falls back
-// after its home closed carries the output from before closure too; text
-// beyond that completion keeps its own event-position attribution.
+// after its home closed carries the output from before closure too. Each
+// text belongs to its next completion's reader, so an accepted interrupt
+// can move a running turn's output without moving earlier completed turns.
+// Text beyond the folded completion keeps its own event-position attribution.
 func (r *waking) output(ctx context.Context, id control.ThreadID, from, to uint64, max int, ended uint64) (string, error) {
-	rows, err := r.w.Core.Store.DB.QueryContext(ctx, `SELECT json_extract(data, '$.text') FROM events
-		WHERE thread_id = ? AND kind = 'text' AND pos > ? AND pos <= ?
-		AND coalesce((SELECT CASE WHEN origin.kind = 'conversation' AND coalesce((SELECT json_extract(s.data, '$.to')
-				FROM events s WHERE s.thread_id = origin.id AND s.kind = 'state' AND s.pos < max(events.pos, ?) ORDER BY s.pos DESC LIMIT 1), '') NOT IN ('closed', 'removed', 'failed') THEN h.home ELSE 0 END
+	rows, err := r.w.Core.Store.DB.QueryContext(ctx, `WITH output AS (
+		SELECT e.*, coalesce((SELECT min(done.pos) FROM events done
+			WHERE done.thread_id = e.thread_id AND done.kind = 'turn_ended' AND done.pos > e.pos AND done.pos <= ?), e.pos) AS anchor
+		FROM events e WHERE e.thread_id = ? AND e.kind = 'text' AND e.pos > ? AND e.pos <= ?)
+		SELECT json_extract(data, '$.text') FROM output
+		WHERE coalesce((SELECT CASE WHEN origin.kind = 'conversation' AND coalesce((SELECT json_extract(s.data, '$.to')
+				FROM events s WHERE s.thread_id = origin.id AND s.kind = 'state' AND s.pos < output.anchor ORDER BY s.pos DESC LIMIT 1), '') NOT IN ('closed', 'removed', 'failed') THEN h.home ELSE 0 END
 			FROM thread_homes h JOIN threads origin ON origin.id = h.home
-			WHERE h.thread = events.thread_id AND h.after < events.pos ORDER BY h.after DESC LIMIT 1), 0) = ?
-		ORDER BY pos DESC`, int64(id), int64(from), int64(to), int64(ended), int64(r.w.target))
+			WHERE h.thread = output.thread_id AND h.after < output.anchor ORDER BY h.after DESC LIMIT 1), 0) = ?
+		ORDER BY pos DESC`, int64(ended), int64(id), int64(from), int64(to), int64(r.w.target))
 	if err != nil {
 		return "", fmt.Errorf("supervisor: a thread's output: %w", err)
 	}
