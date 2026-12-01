@@ -44,7 +44,7 @@ func (c *typedAnswerCodec) Answer(a agent.Answer) (agent.Actions, error) {
 // This fixture owns only a temporary store and fake codec; it starts no process.
 func TestTypedQuestionOccurrenceIsCheckedBeforeCodecDispatch(t *testing.T) {
 	for _, replay := range []bool{false, true} {
-		for _, replacement := range []string{"none", "same handle", "other handle"} {
+		for _, replacement := range []string{"none", "same handle", "other handle", "withdrawn"} {
 			t.Run(fmt.Sprintf("replay=%t/%s", replay, replacement), func(t *testing.T) {
 				st, c, r, err := build(t.TempDir(), options{}, &syncBuffer{})
 				if err != nil {
@@ -88,10 +88,13 @@ func TestTypedQuestionOccurrenceIsCheckedBeforeCodecDispatch(t *testing.T) {
 				replace := func() {
 					if replacement != "none" {
 						next := "q1"
-						if replacement == "other handle" {
+						if replacement == "other handle" || replacement == "withdrawn" {
 							next = "q2"
 						}
 						apply(3, agent.Event{Kind: agent.Request, Request: &agent.RequestInfo{ID: next, Text: "B?"}})
+						if replacement == "withdrawn" {
+							apply(4, agent.Event{Kind: agent.RequestWithdrawn, Request: &agent.RequestInfo{ID: "q1"}})
+						}
 					}
 				}
 				if replay {
@@ -108,11 +111,14 @@ func TestTypedQuestionOccurrenceIsCheckedBeforeCodecDispatch(t *testing.T) {
 					}
 				}
 				want := 0
-				if replacement == "none" {
+				if replacement == "none" || replacement == "other handle" {
 					want = 1
 				}
 				if len(codec.answers) != want {
-					t.Fatalf("stale answer reached codec: %+v", codec.answers)
+					t.Fatalf("codec received %d answers, want %d: %+v", len(codec.answers), want, codec.answers)
+				}
+				if want == 1 && (codec.answers[0].Request != "q1" || codec.answers[0].Text != "only A") {
+					t.Fatalf("wrong question answered: %+v", codec.answers)
 				}
 				var remaining int
 				if err := st.DB.QueryRow(`SELECT count(*) FROM pending_inputs WHERE id=?`, paused.pending).Scan(&remaining); err != nil || remaining != 0 {
@@ -120,8 +126,18 @@ func TestTypedQuestionOccurrenceIsCheckedBeforeCodecDispatch(t *testing.T) {
 				}
 				if replacement != "none" {
 					var state string
-					if err := st.DB.QueryRow(`SELECT state FROM threads WHERE id=?`, int64(id)).Scan(&state); err != nil || state != "waiting" {
+					wantState := "waiting"
+					if replacement == "withdrawn" {
+						wantState = "running"
+					}
+					if err := st.DB.QueryRow(`SELECT state FROM threads WHERE id=?`, int64(id)).Scan(&state); err != nil || state != wantState {
 						t.Fatalf("replacement question state=%s err=%v", state, err)
+					}
+				}
+				if replacement == "other handle" || replacement == "withdrawn" {
+					var state string
+					if err := st.DB.QueryRow(`SELECT state FROM requests WHERE session_id=? AND request='q2'`, sid).Scan(&state); err != nil || state != "open" {
+						t.Fatalf("unrelated question changed: state=%s err=%v", state, err)
 					}
 				}
 			})

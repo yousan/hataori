@@ -807,15 +807,11 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 	// reinterpret it as input to a replacement question or turn after a
 	// concurrent answer/withdrawal.
 	if replied.request != "" {
-		if err := f.rememberSender(ctx, "answer:"+string(replied.request)+":question:"+fmt.Sprint(replied.position), sender{lamp: "message", msg: in.Ref, ping: pingOf(in.Author)}); err != nil {
-			return err
-		}
-		l := control.LinkRef{Client: f.Name, Channel: conv.Channel, Thread: conv.Thread}
 		answerer, ok := api.(control.QuestionInputAnswerer)
 		if !ok {
 			return fmt.Errorf("chat: question input gate unavailable: %w", control.ErrForbidden)
 		}
-		err := answerer.AnswerInput(ctx, replied.request, replied.position, control.Input{Text: in.Text, Link: &l})
+		err := f.answerQuestionInput(ctx, answerer, t.ID, replied, in)
 		if errors.Is(err, control.ErrStopped) {
 			return f.refusedNotice(ctx, in, "Not sent to the agent: "+StoppedLine(err))
 		}

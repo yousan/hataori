@@ -38,15 +38,17 @@ func (r *Runner) typedQuestionCurrent(ctx context.Context, sid, pending int64) (
 			current = true
 			return nil
 		}
+		// Other request handles may coexist. Only a later opening or withdrawal
+		// of this handle invalidates its accepted typed answer.
 		var matches int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM requests r WHERE r.session_id=? AND r.request=? AND r.state='answered' AND r.approval=0 AND ?>0 AND ?=(SELECT max(e.pos) FROM events e WHERE e.thread_id=? AND e.kind='request' AND json_extract(e.data,'$.session')=?)`, sid, request, metadata.QuestionPosition, metadata.QuestionPosition, int64(thread), sid).Scan(&matches); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM requests r WHERE r.session_id=? AND r.request=? AND r.state='answered' AND r.approval=0 AND ?>0 AND ?=(SELECT max(e.pos) FROM events e WHERE e.thread_id=? AND e.kind IN ('request','request_withdrawn') AND json_extract(e.data,'$.session')=? AND json_extract(e.data,'$.request')=r.handle)`, sid, request, metadata.QuestionPosition, metadata.QuestionPosition, int64(thread), sid).Scan(&matches); err != nil {
 			return err
 		}
 		if matches == 1 {
 			current = true
 			return nil
 		}
-		reason := "the typed reply's original question was replaced before delivery; no replacement question was answered"
+		reason := "the typed reply's original question was replaced or withdrawn before delivery; no replacement question was answered"
 		if held != 0 {
 			if _, err := tx.ExecContext(ctx, `UPDATE machine_held_actions SET state='refused',reason=? WHERE id=?`, reason, held); err != nil {
 				return err
