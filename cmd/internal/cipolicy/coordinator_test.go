@@ -128,6 +128,13 @@ func TestExternalAuthorityLoaderAndClosedCLI(t *testing.T) {
 			}
 		})
 	}
+	// Every refusal must restore the signed, wall-time-valid fixture. In
+	// particular, the expired-root case must not leak into later loader calls.
+	reloaded, err := LoadCoordinator(dir, binary)
+	if err != nil {
+		t.Fatalf("valid authority after refusal cases: %v", err)
+	}
+	reloaded.Close()
 	var out bytes.Buffer
 	if RunCLI(context.Background(), []string{"rerun", dir}, &out, binary) == 0 {
 		t.Fatal("unknown command accepted")
