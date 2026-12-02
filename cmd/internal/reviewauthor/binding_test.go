@@ -120,3 +120,17 @@ func TestDecodeCapturedNonemptyLabels(t *testing.T) {
 		t.Fatal("could not decode captured label-bearing API response")
 	}
 }
+
+func TestNoncanonicalAuthorLabelCannotBecomeEitherVerifiedRoute(t *testing.T) {
+	for _, agent := range []string{"codex", "claude-code"} {
+		p := capturedPull(t)
+		p.Labels = append(p.Labels, struct {
+			Name string `json:"name"`
+		}{"Agent:Claude-Code"})
+		s := Source{Repository: "https://github.com/" + p.Base.Repo.FullName, Agent: agent}
+		c := Checkout{p.Base.Repo.FullName, p.Head.Ref, p.Head.SHA}
+		if _, err := Bind(s, c, p, p.Base.Repo.FullName, p.Number, p.Head.SHA); err != ErrBinding {
+			t.Fatal("accepted a noncanonical label as verified author routing")
+		}
+	}
+}

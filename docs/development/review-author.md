@@ -89,6 +89,8 @@ are preserved. The add operation may create that fixed name if GitHub permits
 it; otherwise it refuses. No general label-administration endpoint is exposed.
 Operators should provision the fixed label under their existing repository
 administration process and verify actual server behavior during adoption.
+Use exactly the lowercase `agent:claude-code` spelling. An attached case variant
+is refused for either route, since downstream routing uses the canonical name.
 
 ### Reconciliation and refusal
 

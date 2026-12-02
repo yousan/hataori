@@ -1,1 +1,1 @@
-{"base":{"ref":"trunk","repo":{"full_name":"cli/cli","private":false}},"draft":false,"head":{"ref":"fix/gh-skill-pagination-flags","repo":{"full_name":"sjawhar/github-cli","private":false},"sha":"63f25ccfdcaa48d7a58940ea07f8243b6c98f5a6"},"labels":[{"name":"external"},{"name":"ready-for-review"}],"number":15207,"state":"closed"}
+{"draft":false,"labels":[{"name":"external"},{"name":"ready-for-review"}],"number":15207,"state":"closed"}

@@ -81,6 +81,11 @@ func Bind(s Source, c Checkout, p Pull, repository string, number int, head stri
 	if err != nil || r.String() != repository || number <= 0 || !fullSHA.MatchString(head) {
 		return Receipt{}, ErrBinding
 	}
+	for _, label := range p.Labels {
+		if strings.EqualFold(label.Name, ClaudeLabel) && label.Name != ClaudeLabel {
+			return Receipt{}, ErrBinding
+		}
+	}
 	stored, err := Repository(s.Repository)
 	if err != nil || !strings.EqualFold(stored, repository) || !strings.EqualFold(c.Repository, repository) ||
 		p.Head.Repo.Private == nil || *p.Head.Repo.Private || p.Base.Repo.Private == nil || *p.Base.Repo.Private ||
