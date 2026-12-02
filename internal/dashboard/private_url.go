@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/yousan/hataori/internal/control"
 )
@@ -123,5 +124,5 @@ func privateURLDestination(destination, bound string) bool {
 	if err != nil || port != boundPort || !isLoopback(ip) {
 		return false
 	}
-	return host == "localhost" || net.ParseIP(host).Equal(net.ParseIP(ip))
+	return strings.EqualFold(host, "localhost") || net.ParseIP(host).Equal(net.ParseIP(ip))
 }

@@ -113,6 +113,7 @@ func TestPrivateURLLocalRoutes(t *testing.T) {
 		{"computer needs forward", "computer", "http://localhost:7466", "", "", false},
 		{"computer forward", "computer", "http://localhost:9000", "127.0.0.1:7466", "", true},
 		{"computer IPv6 client", "computer", "http://[::1]:9000", "localhost:7466", "", true},
+		{"computer uppercase target", "computer", "http://localhost:9000", "LOCALHOST:7466", "", true},
 		{"wrong forward port", "computer", "http://localhost:9000", "127.0.0.1:7467", "", false},
 		{"wrong forward IP", "computer", "http://localhost:9000", "[::1]:7466", "", false},
 		{"nonloopback forward", "computer", "http://localhost:9000", "192.0.2.1:7466", "", false},
