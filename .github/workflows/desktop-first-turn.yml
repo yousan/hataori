@@ -1,0 +1,121 @@
+name: Desktop first local turn
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+    paths:
+      - .github/workflows/desktop-first-turn.yml
+      - scripts/desktop-first-turn-proof.py
+      - cmd/**
+      - internal/**
+      - desktop/**
+      - web/**
+      - go.mod
+      - go.sum
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/desktop-first-turn.yml
+      - scripts/desktop-first-turn-proof.py
+      - cmd/**
+      - internal/**
+      - desktop/**
+      - web/**
+      - go.mod
+      - go.sum
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  first-local-turn:
+    if: >-
+      github.repository == 'yousan/hataori' &&
+      (github.event_name == 'push' ||
+        (github.event.pull_request.number == 1195 && !github.event.pull_request.draft &&
+         github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      PROOF_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+      GOMAXPROCS: '2'
+      CGO_ENABLED: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 9bd7db3289e213ebe300c7774ca8b0758739f42d
+          path: desktop-companion
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: candidate/go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: desktop-companion/desktop/.nvmrc
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - name: Compose reviewed exact sources without importing a branch
+        run: |
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          python3 candidate/scripts/desktop-first-turn-proof.py "$PWD/candidate" "$PWD/desktop-companion" "$RUNNER_TEMP/first-local-proof" "$PROOF_HEAD"
+          python3 - "$RUNNER_TEMP/first-local-proof/composition.json" <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json,sys
+          m=json.load(open(sys.argv[1]))
+          for key in ['candidate','main_prerequisite','desktop_companion','tree','baseline_tree','archive_sha256','negative_patch_sha256']:
+              print(key+': '+m[key])
+          PY
+      - name: Compile only the fresh-default proof and its native helper
+        run: |
+          set -euo pipefail
+          proof="$RUNNER_TEMP/first-local-proof"
+          cd "$proof/source"
+          for phase in baseline fixed; do
+            tree="$(python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); print(m["baseline_tree" if sys.argv[2]=="baseline" else "tree"])' "$proof/composition.json" "$phase")"
+            # macOS Bash 3.2 with nounset rejects an empty array expansion.
+            args=(test -p 1 -tags desktopfirstturn -trimpath -ldflags "-X github.com/yousan/hataori/internal/version.Version=0.0.0-dev.$tree" -c -o "$proof/$phase.test")
+            if [ "$phase" = baseline ]; then args+=(-overlay "$proof/baseline-overlay.json"); fi
+            go "${args[@]}" ./cmd/hataori
+            go build -p 1 -trimpath -ldflags "-X github.com/yousan/hataori/internal/version.Version=0.0.0-dev.$tree" -o "$proof/$phase.transport" ./cmd/hataori-desktop-transport
+          done
+          npm ci --ignore-scripts --prefix desktop
+          node desktop/node_modules/electron/install.js
+          cp cmd/hataori/testdata/desktop-first-turn.mjs desktop/first-turn-1194.mjs
+      - name: Prove the refused-ready regression and the actual first-screen turn
+        run: |
+          set -euo pipefail
+          proof="$RUNNER_TEMP/first-local-proof"
+          node_bin="$(command -v node)"
+          for entry in baseline:blocked fixed:ready fixed:blocked; do
+            phase="${entry%:*}"; mode="${entry#*:}"
+            scratch="$proof/$phase-$mode"
+            mkdir "$scratch" "$scratch/home" "$scratch/tmp"
+            status=0
+            /usr/bin/env -i HOME="$scratch/home" TMPDIR="$scratch/tmp" RUNNER_TEMP="$scratch" PATH=/usr/bin:/bin:/usr/sbin:/sbin LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted FIRST_LOCAL_MODE="$mode" FIRST_LOCAL_BINARY="$proof/$phase.test" FIRST_LOCAL_TRANSPORT="$proof/$phase.transport" \
+              "$node_bin" "$proof/source/desktop/node_modules/electron/cli.js" "$proof/source/desktop/first-turn-1194.mjs" > "$scratch/result.log" 2>&1 || status=$?
+            cat "$scratch/result.log"
+            grep -qx 'PASS first-local-1194 owned-cleanup-joined; named-Go-test-PASS; no-skip' "$scratch/result.log"
+            if [ "$phase" = baseline ]; then
+              test "$status" -eq 1
+              grep -qx 'EXPECTED_UNTAKEABLE_READY_STILL_CREATING' "$scratch/result.log"
+              printf 'PASS negative control: original startup early-return remains creating\n' >> "$GITHUB_STEP_SUMMARY"
+            else
+              test "$status" -eq 0
+              grep -q '^PASS first-local-1194 ' "$scratch/result.log"
+              grep -q '^EVENTS first-local-1194 ' "$scratch/result.log"
+              printf 'PASS %s fixed:%s\n' "$PROOF_HEAD" "$mode" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+          # No artifact upload, package, signing, OS registration or provider.

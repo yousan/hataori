@@ -49,6 +49,7 @@ var (
 	// ErrNotInterrupted: the agent's window did not take the interrupt of a
 	// Stop or a Send, such as while a person has scrolled back in it.
 	ErrNotInterrupted = errors.New("the agent's window did not take the interrupt; the turn goes on")
+	ErrActionHeld     = errors.New("the action is waiting for machine reconciliation; nothing has been stopped")
 )
 
 // ReopenRefused is why a ReopenThread was refused: a sentence for a
@@ -155,6 +156,9 @@ type API interface {
 	// is running. For a caller with Propose it gives nothing and returns a
 	// *Proposed (Caller.Propose).
 	Send(ctx context.Context, id ThreadID, key string, in Input, busy Busy) error
+	// DeferredSend explicitly queues, inspects or cancels a durable management
+	// instruction. It never changes Send's immediate/busy behavior.
+	DeferredSend(context.Context, DeferredSendRequest) (DeferredSend, error)
 	// Answer answers an open question, approval or proposal.
 	Answer(ctx context.Context, req RequestID, a Answer) error
 	// AskInterrupt asks a person to approve interrupting the running turn of
@@ -249,6 +253,15 @@ type API interface {
 	// 7.2): WayLocal, WayWeb, or empty for the loopback listener when the
 	// instance has one and the web listener otherwise. Since 3.2.
 	SignInLink(ctx context.Context, way Way) (string, error)
+
+	// DashboardSetup inspects, plans, explicitly applies, resumes or cancels
+	// local dashboard setup. Owner setup needs OpSetup and the current owner.
+	// Since 4.3, request/request-status/request-resume use OpDashboardRequest
+	// and current scoped distinct identity, recording no sign-in grant.
+	// Since 4.4 owner request-review/approve/deny/revoke use OpDashboardDecision.
+	// Approved member minting still requires OpSignIn and a current exact grant.
+	// A plan or apply result never proves listener readiness. Since 4.2.
+	DashboardSetup(ctx context.Context, r DashboardSetupRequest) (DashboardSetupStatus, error)
 
 	// Terminal streams the terminal output of the thread's current session,
 	// until ctx ends. The first chunk continues after position after of run,
@@ -394,6 +407,10 @@ type API interface {
 // Start, Send, Answer, Stop, Close and Remove are refused unless the
 // Principal is the owner or one of the people of the thread's scope.
 type Caller struct {
+	// DashboardGrant binds a member link request to one approved non-bearer intent.
+	// A browser session and a plugin never acquire sign-in permission from it.
+	DashboardGrant *DashboardGrant
+
 	// AsksIn is where approval requests are shown. The daemon sets it when
 	// binding the caller; zero forbids asking.
 	AsksIn ThreadID
@@ -413,7 +430,7 @@ type Caller struct {
 	// names it in the log line of a refusal. Since protocol 3.23.
 	Via    string
 	Scopes []string // the scopes it may see and act in; a thread of another is answered as none (ErrNotFound)
-	May    Ops      // any of OpRead, OpStart, OpSend, OpAnswer, OpStop, OpSignIn, OpHost, OpAttach, OpClose, OpRemove, OpName, OpAsk, OpHostInput, OpTakeIn, OpTrust, OpReopen
+	May    Ops      // any of OpRead, OpStart, OpSend, OpAnswer, OpStop, OpSignIn, OpHost, OpAttach, OpClose, OpRemove, OpName, OpAsk, OpHostInput, OpTakeIn, OpTrust, OpReopen, OpSetup, OpDashboardRequest, OpDashboardDecision
 	// NoText leaves text written by a person or an agent out of what the
 	// caller reads: ThreadInfo.Title, ThreadInfo.Last and ThreadInfo.Name,
 	// ThreadDetail.Recent, the text of its requests and a question's
@@ -428,6 +445,9 @@ type Caller struct {
 	// interrupts it. A Send with Deliver or Interrupt to a running thread is
 	// refused with ErrBusy and logged.
 	RefuseBusy bool
+	// DeferInput is granted only by the daemon's management caller factory.
+	// Saved caller data never restores this grant.
+	DeferInput bool
 	// NoAnswer makes the caller's Send refused with ErrBusy, like one with
 	// Refuse to a running thread, when the thread waits on a question,
 	// instead of being its answer. The state is read in the transaction
@@ -502,7 +522,7 @@ type Limit struct {
 type Principal string
 
 // Ops is a set of operations a Caller may use.
-type Ops uint16
+type Ops uint32
 
 // The operations of the API, as members of Ops.
 const (
@@ -544,6 +564,13 @@ const (
 	// control socket has it, and a chat front end gives it to the caller
 	// it makes for a press of a Reopen button. Since 3.31.
 	OpReopen
+	// OpSetup is local dashboard setup only, on an authenticated owner
+	// connection or the owner's explicitly requested chat command. Since 4.2.
+	OpSetup
+	// OpDashboardRequest records/resumes a scoped member request only; never a sign-in grant.
+	OpDashboardRequest
+	// OpDashboardDecision reviews and decides exact member intents; current owner only.
+	OpDashboardDecision
 )
 
 // ViaProposal is the Via of the caller as which the core makes the call of
@@ -612,6 +639,8 @@ type TakeInRequest struct {
 
 // StartRequest is the argument of API.Start.
 type StartRequest struct {
+	Machine string `json:"machine,omitempty"` // explicit eligible machine; no fallback
+
 	Key   string `json:"key"`   // safe to repeat: the same key starts nothing twice
 	Scope string `json:"scope"` // opaque; for chat, a channel
 	// Thread makes the first link itself: the conversation Thread in the
@@ -634,7 +663,11 @@ type StartRequest struct {
 
 // Input is what a client gives an agent.
 type Input struct {
-	Text string `json:"text"`
+	// Attachments and Files are daemon-only input metadata. Durable first and
+	// pending inputs store them explicitly; neither is accepted on the socket.
+	Attachments []IncomingFile `json:"-"`
+	Files       []InputFile    `json:"-"`
+	Text        string         `json:"text"`
 	// Link is the conversation the input came through, a link of the
 	// thread; absent for input from outside chat. The core keeps it only
 	// when it is one of the thread's links, and the input event names it,
@@ -661,7 +694,7 @@ func (in Input) ForAgent() string {
 			parts = append(parts, p)
 		}
 	}
-	return strings.Join(parts, "\n")
+	return strings.Join(parts, "\n") + FileLines(in.Files)
 }
 
 // Busy says what Send does when a turn is running.
@@ -781,10 +814,15 @@ type LayoutThread struct {
 
 // ThreadInfo is one line of Threads.
 type ThreadInfo struct {
-	ID    ThreadID     `json:"id"`              // the thread's number; since 3.0, it replaces number
-	Scope string       `json:"scope"`           // the scope the thread belongs to; since 3.0
-	Links []ThreadLink `json:"links"`           // where it is shown, the first link first; since 3.0
-	Title string       `json:"title,omitempty"` // text: absent for a caller that may not read text, since 2.0
+	PlacementPending bool                 `json:"placement_pending,omitempty"`
+	PlacementReason  string               `json:"placement_reason,omitempty"`
+	Availability     *MachineAvailability `json:"availability,omitempty"`
+	Machine          string               `json:"machine,omitempty"`   // configured key, never an SSH address
+	IOPaused         string               `json:"io_paused,omitempty"` // retained output cannot be read/rebuilt
+	ID               ThreadID             `json:"id"`                  // the thread's number; since 3.0, it replaces number
+	Scope            string               `json:"scope"`               // the scope the thread belongs to; since 3.0
+	Links            []ThreadLink         `json:"links"`               // where it is shown, the first link first; since 3.0
+	Title            string               `json:"title,omitempty"`     // text: absent for a caller that may not read text, since 2.0
 	// Name is the chat thread's own name as the chat service shows it, of
 	// the thread's first link (SetName), which follows a rename; text,
 	// absent for a caller that may not read text, and when none is known.
@@ -818,6 +856,15 @@ type ThreadInfo struct {
 	// Kind is what the thread is to its scope; empty from a daemon of
 	// before 3.38.
 	Kind ThreadKind `json:"kind,omitempty"`
+}
+
+// MachineAvailability is an observation, never a session state or authority.
+type MachineAvailability struct {
+	LastKnownState State      `json:"last_known_state,omitempty"`
+	LastKnownAt    *time.Time `json:"last_known_at,omitempty"`
+	State          string     `json:"state"`
+	At             time.Time  `json:"at"`
+	Reason         string     `json:"reason,omitempty"`
 }
 
 // Attachment is the result of AttachTerminal.
@@ -1008,9 +1055,19 @@ type Event struct {
 // the owner for a new thread's first link, after the Start is allowed; key
 // is the Start's key. A chat front end opens a chat thread, from the
 // trigger message when key is one, and returns where. The core stores the
-// link with the thread, in the same transaction.
+// link with the thread, in the same transaction. The boolean reports
+// whether the client made the conversation, including a recovered earlier
+// open. Unknown ownership is false; earlier messages are then not input.
 type ScopeOwner interface {
-	NewThread(ctx context.Context, scope, key, title string) (LinkRef, error)
+	NewThread(ctx context.Context, scope, key, title string) (LinkRef, bool, error)
+}
+
+// LinkChecker is a client's check before a confined thread is linked to an
+// existing chat thread. The core refuses when the client cannot check. A
+// conversation the client opens itself needs no check. This is in-process
+// only; it adds no operation to the control socket.
+type LinkChecker interface {
+	CheckLink(ctx context.Context, l LinkRef, kind ThreadKind) error
 }
 
 // Connection is implemented by a ScopeOwner that connects to a chat
@@ -1171,15 +1228,15 @@ func ValidHostKey(name string) bool {
 	return true
 }
 
-// AgentLimits is an agent's remaining usage, as one of its sessions last
-// reported it. At is when that report was made. Every is how often the
-// agent's sessions report it while one runs: a report older than Every is
-// not current, so a reader shows it with its time.
+// AgentLimits keeps independent window observations across sessions of one
+// account. At is the oldest kept observation; Every is the shortest kept
+// refresh interval, so their combined age is conservative. Missing windows
+// retain their last observation and age. See docs/design/limit-observations.md.
 type AgentLimits struct {
 	Agent   string        `json:"agent"`   // the agent's registered name
-	At      time.Time     `json:"at"`      // when it was reported
+	At      time.Time     `json:"at"`      // oldest kept observation
 	Every   int64         `json:"every"`   // seconds
-	Windows []LimitWindow `json:"windows"` // as the agent reports them, in its order
+	Windows []LimitWindow `json:"windows"` // first-observed order; omission is not deletion
 }
 
 // LimitWindow is one usage window of an agent.

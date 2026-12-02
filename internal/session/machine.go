@@ -80,7 +80,7 @@ func (m *Machine) ApplyTx(ctx context.Context, tx *store.Tx, sessionID int64, in
 		return nil // seen before
 	}
 	if in.Kind == AgentEvent && in.Agent.Kind == agent.Limits {
-		return recordLimits(ctx, tx, sessionID, agentName, in.Agent)
+		return m.recordLimits(ctx, tx, sessionID, agentName, in.Agent)
 	}
 
 	snap := Snapshot{State: control.State(state), Aside: aside.Valid}
@@ -90,6 +90,7 @@ func (m *Machine) ApplyTx(ctx context.Context, tx *store.Tx, sessionID int64, in
 		sessionID).Scan(&turnID, &t.By, &t.Principal, &t.From)
 	switch {
 	case err == nil:
+		t.ID = turnID
 		snap.Turn = &t
 	case !errors.Is(err, sql.ErrNoRows):
 		return fmt.Errorf("session: load turn: %w", err)
@@ -140,6 +141,16 @@ func (m *Machine) ApplyTx(ctx context.Context, tx *store.Tx, sessionID int64, in
 	}
 	at := clock()
 	now := at.UnixMilli()
+	if in.Kind == Exit || in.Kind == Close || (in.Kind == AgentEvent && in.Agent.Kind == agent.SessionEnded) {
+		if _, err := tx.ExecContext(ctx, `UPDATE deferred_sends SET state='failed',reason='the original worker ended before input acknowledgement; no new receiver was used',updated_at=? WHERE session=? AND state IN ('accepted','handoff')`, now, sessionID); err != nil {
+			return err
+		}
+	}
+	if in.Kind == AgentEvent {
+		if err := acknowledgeDeferred(ctx, tx, sessionID, in.Agent, now); err != nil {
+			return err
+		}
+	}
 
 	if !inputFailure {
 		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET state = ?, updated_at = ? WHERE id = ?`,
@@ -281,39 +292,6 @@ func recordUsage(ctx context.Context, tx *store.Tx, thread, turn int64, u agent.
 		tokens_today = CASE WHEN tokens_day = ? THEN tokens_today + ? ELSE ? END, tokens_day = ? WHERE id = ?`,
 		highest, day, added, added, day, thread); err != nil {
 		return fmt.Errorf("session: usage: %w", err)
-	}
-	return nil
-}
-
-// recordLimits keeps an agent's remaining usage, unless a report made
-// later, by another of its sessions, is kept already. It belongs to no turn
-// and changes no state, so it writes no event.
-func recordLimits(ctx context.Context, tx *store.Tx, sessionID int64, agentName string, e agent.Event) error {
-	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET last_seq = ? WHERE id = ?`, e.Seq, sessionID); err != nil {
-		return err
-	}
-	if e.Limits == nil {
-		return nil
-	}
-	l := *e.Limits
-	ws := []control.LimitWindow{}
-	for _, w := range l.Windows {
-		cw := control.LimitWindow{Name: w.Name, Minutes: w.Minutes, Used: w.Used}
-		if !w.Resets.IsZero() {
-			r := w.Resets
-			cw.Resets = &r
-		}
-		ws = append(ws, cw)
-	}
-	b, err := json.Marshal(ws)
-	if err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO agent_limits (agent, at, every, windows) VALUES (?, ?, ?, ?)
-		ON CONFLICT (agent) DO UPDATE SET at = excluded.at, every = excluded.every, windows = excluded.windows
-		WHERE excluded.at >= agent_limits.at`,
-		agentName, l.At.UnixMilli(), l.Every.Milliseconds(), string(b)); err != nil {
-		return fmt.Errorf("session: limits: %w", err)
 	}
 	return nil
 }
