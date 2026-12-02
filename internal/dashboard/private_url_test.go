@@ -253,7 +253,7 @@ func TestPrivateURLWebPolicy(t *testing.T) {
 }
 
 func TestPrivateURLWebLoopbackRemainsOnInstance(t *testing.T) {
-	for _, host := range []string{"localhost", "LOCALHOST.", "app.localhost", "127.0.0.1", "127.0.0.2", "[::1]", "127.1", "2130706433", "0177.0.0.1", "0x7f000001", "0.0.0.0", "[::]"} {
+	for _, host := range []string{"localhost", "LOCALHOST.", "app.localhost", "127.0.0.1", "127.0.0.2", "[::1]", "127.1", "2130706433", "0177.0.0.1", "0x7f000001", "0.0.0.0", "[::]", "１２７.０.０.１", "ｌｏｃａｌｈｏｓｔ", "app。localhost"} {
 		t.Run(host, func(t *testing.T) {
 			raw := "https://" + host + ":7466"
 			s, serve := privateURLFixture(t, nil, &Web{Listen: "127.0.0.1:0", URL: raw, TLS: &tls.Certificate{}})

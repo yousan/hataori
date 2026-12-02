@@ -134,6 +134,14 @@ func privateURLDestination(destination, bound string) bool {
 // a second URL parser or resolving them. This only narrows helper acceptance;
 // the listener's Host/Origin policy is untouched.
 func privateURLRemoteHost(host string) bool {
+	// A browser's IDNA conversion can turn Unicode spellings into localhost
+	// or a numeric IP. Require the already-ASCII form rather than guessing
+	// that conversion (or accepting a Host different from the served policy).
+	for _, r := range host {
+		if r > 127 {
+			return false
+		}
+	}
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
 	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
 		return false
