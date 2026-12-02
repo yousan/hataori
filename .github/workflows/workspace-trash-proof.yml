@@ -100,19 +100,19 @@ jobs:
               ('purge-inode', registered,
                replace_function(source, '(r Remover) PurgeRegistered(',
                                 ' || dev != p.Dev || ino != p.Inode', ''),
-               'TestTrashCollisionCasePurgeIdentity', 'case alias purge:'),
+               'TestTrashCollisionCasePurgeIdentity', 'negative control outcome: case alias purge accepted'),
               ('purge-unicode-name', registered,
                replace_function(source, '(r Remover) PurgeRegistered(',
                                 ' || !opaqueName(filepath.Base(entry))', ''),
-               'TestTrashCollisionUnicodePurgeLocation', 'Unicode alias purge:'),
+               'TestTrashCollisionUnicodePurgeLocation', 'negative control outcome: Unicode alias purge accepted'),
               ('removal-unicode-name', registered,
                replace_function(source, '(r Remover) RemoveRegistered(',
                                 ' || !opaqueName(filepath.Base(entry))', ''),
-               'TestTrashCollisionUnicodeRemovalLocation', 'Unicode alias removal:'),
+               'TestTrashCollisionUnicodeRemovalLocation', 'negative control outcome: Unicode alias reached exclusive rename'),
               ('exclusive-rename', rename,
                originals[rename].decode().replace('"golang.org/x/sys/unix"', '"os"').replace(
                    'unix.RenamexNp(from, to, unix.RENAME_EXCL)', 'os.Rename(from, to)'),
-               'TestTrashCollisionCaseRemovalNoReplace/empty', 'case alias removal:'),
+               'TestTrashCollisionCaseRemovalNoReplace/empty', 'negative control outcome: case alias removal accepted'),
           ]
           # Removing the inode comparison leaves dev unused; retain the read
           # without testing it so this control fails at runtime, not compilation.

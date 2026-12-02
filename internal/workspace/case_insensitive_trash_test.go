@@ -121,6 +121,9 @@ func TestTrashCollisionCasePurgeIdentity(t *testing.T) {
 			p := trashCollisionPlacement(t, x.clone)
 			before := treeSnapshot(t, x.tmp)
 			err := x.r.PurgeRegistered(filepath.Join(x.root, TrashDir, pair[1]), p)
+			if err == nil {
+				t.Log("negative control outcome: case alias purge accepted")
+			}
 			if err == nil || err.Error() != "workspace: registered purge identity changed" {
 				t.Errorf("case alias purge: %v; want registered purge identity refusal", err)
 			}
@@ -141,6 +144,9 @@ func TestTrashCollisionUnicodePurgeLocation(t *testing.T) {
 			p.Dir = x.clone
 			before := treeSnapshot(t, x.tmp)
 			err := x.r.PurgeRegistered(filepath.Join(x.root, TrashDir, pair[1]), p)
+			if err == nil {
+				t.Log("negative control outcome: Unicode alias purge accepted")
+			}
 			if err == nil || err.Error() != "workspace: invalid registered purge location" {
 				t.Errorf("Unicode alias purge: %v; want registered purge location refusal", err)
 			}
@@ -157,6 +163,9 @@ func TestTrashCollisionUnicodeRemovalLocation(t *testing.T) {
 			p := trashCollisionPlacement(t, x.clone)
 			before := treeSnapshot(t, x.tmp)
 			err := x.r.RemoveRegistered(context.Background(), x.clone, filepath.Join(x.root, TrashDir, pair[1]), p)
+			if errors.Is(err, fs.ErrExist) {
+				t.Log("negative control outcome: Unicode alias reached exclusive rename")
+			}
 			if err == nil || err.Error() != "workspace: invalid registered removal identity/location" {
 				t.Errorf("Unicode alias removal: %v; want registered removal location refusal", err)
 			}
@@ -187,6 +196,9 @@ func TestTrashCollisionCaseRemovalNoReplace(t *testing.T) {
 			}
 			before := treeSnapshot(t, x.tmp)
 			err := x.r.RemoveRegistered(context.Background(), x.clone, filepath.Join(x.root, TrashDir, "worker-case"), p)
+			if err == nil {
+				t.Log("negative control outcome: case alias removal accepted")
+			}
 			if !errors.Is(err, fs.ErrExist) {
 				t.Errorf("case alias removal: %v; want exclusive rename refusal", err)
 			}
