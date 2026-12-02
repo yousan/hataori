@@ -14,6 +14,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,10 +24,11 @@ import (
 
 // This is the ONLY test that invokes the real Linux collector. The authorized
 // route is the existing ubuntu-latest full-suite job, which preserves CI=true
-// through sudo/unshare. Local commands must unset CI; never set it to bypass
+// through sudo/unshare. Sudo command/UID must also match this route.
+// Local commands must unset CI; never set it to bypass
 // this guard. Linux build tags exclude Mac even when its job sets CI=true.
 func TestBuiltinLinuxInstanceCadenceCI(t *testing.T) {
-	if os.Getenv("CI") != "true" {
+	if !acceptanceRoute(os.Getenv("CI"), os.Getenv("SUDO_COMMAND"), os.Getenv("SUDO_UID"), os.Getuid()) {
 		t.Skip("real collector acceptance requires the authorized ephemeral Linux CI job")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 330*time.Second)
@@ -33,6 +36,7 @@ func TestBuiltinLinuxInstanceCadenceCI(t *testing.T) {
 	dir := t.TempDir()
 	executable := filepath.Join(dir, "admin-metrics")
 	build := exec.CommandContext(ctx, "go", "build", "-o", executable, "./cmd/admin-metrics")
+	build.Env = append(os.Environ(), "GOPROXY=off", "GOSUMDB=off", "GOVCS=*:off", "GOFLAGS=-mod=readonly", "GOTOOLCHAIN=local")
 	build.Stdout, build.Stderr = io.Discard, io.Discard
 	if build.Run() != nil {
 		t.Fatal("acceptance plugin build failed")
@@ -65,7 +69,9 @@ func TestBuiltinLinuxInstanceCadenceCI(t *testing.T) {
 	chat.submit(&acceptanceAgent{running: false})
 	observations := make(chan time.Time, 8)
 	peerDone := make(chan error, 1)
+	peerExited := make(chan struct{})
 	go func() {
+		defer close(peerExited)
 		conn, err := listener.Accept()
 		if err != nil {
 			peerDone <- errors.New("fixture accept failed")
@@ -76,6 +82,7 @@ func TestBuiltinLinuxInstanceCadenceCI(t *testing.T) {
 		defer stop()
 		peerDone <- acceptancePeer(conn, token, &chat, observations)
 	}()
+	defer func() { cancel(); listener.Close(); <-peerExited }()
 	process := exec.CommandContext(ctx, executable)
 	// Do not inherit any real connection, credential, agent or provider settings.
 	process.Env = []string{"HATAORI_SOCKET=" + socket, "HATAORI_TOKEN=" + token,
@@ -85,7 +92,8 @@ func TestBuiltinLinuxInstanceCadenceCI(t *testing.T) {
 		t.Fatal("acceptance plugin start failed")
 	}
 	processDone := make(chan error, 1)
-	go func() { processDone <- process.Wait() }()
+	processExited := make(chan struct{})
+	go func() { processDone <- process.Wait(); close(processExited) }()
 	defer func() { cancel(); <-processDone }()
 	var previousRequest, previousStored time.Time
 	var previousAt int64
@@ -95,6 +103,8 @@ func TestBuiltinLinuxInstanceCadenceCI(t *testing.T) {
 		case requestAt = <-observations:
 		case <-peerDone:
 			t.Fatal("authenticated synthetic control peer failed")
+		case <-processExited:
+			t.Fatal("acceptance plugin exited before completing observations")
 		case <-ctx.Done():
 			t.Fatal("four consecutive real observations did not arrive within the time bound")
 		}
@@ -135,6 +145,28 @@ func TestBuiltinLinuxInstanceCadenceCI(t *testing.T) {
 	// is printed or uploaded. Passing this assertion set is the cadence evidence;
 	// the public 30-minute data artifact remains the separate synthetic fixture.
 	t.Log("real Linux acceptance: four observations, three measured cadence intervals, nine metrics; passed")
+}
+
+func acceptanceRoute(ci, command, sudoUID string, uid int) bool {
+	return ci == "true" && sudoUID == strconv.Itoa(uid) && strings.Contains(command, "unshare --pid --fork --mount-proc")
+}
+
+func TestAcceptanceRouteRequiresIsolatedCI(t *testing.T) {
+	for _, tc := range []struct {
+		ci, command, sudoUID string
+		uid                  int
+		want                 bool
+	}{
+		{"true", "unshare --pid --fork --mount-proc setpriv", "1001", 1001, true},
+		{"true", "", "", 1001, false},
+		{"true", "unshare --pid --fork --mount-proc setpriv", "0", 1001, false},
+		{"true", "go test", "1001", 1001, false},
+		{"", "unshare --pid --fork --mount-proc setpriv", "1001", 1001, false},
+	} {
+		if acceptanceRoute(tc.ci, tc.command, tc.sudoUID, tc.uid) != tc.want {
+			t.Fatal("incorrect acceptance route decision")
+		}
+	}
 }
 
 func acceptanceCadence(d time.Duration) bool { return d >= 55*time.Second && d <= 65*time.Second }

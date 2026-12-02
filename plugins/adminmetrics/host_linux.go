@@ -8,7 +8,8 @@ import (
 	"os"
 )
 
-// PlatformHost is invoked only by the opt-in executable, never by tests.
+// PlatformHost is invoked by the opt-in executable, including the isolated
+// hosted-Linux acceptance process. Ordinary unit tests inject OS boundaries.
 // dataDir selects a filesystem; no contents in that directory are read.
 func PlatformHost(dataDir string) HostReader {
 	read := func(path string) ([]byte, bool) {

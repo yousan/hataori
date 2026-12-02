@@ -6,7 +6,7 @@ plugin-local host collection and history; it does not expand the usage/quota
 sections or grant access to production resources.
 
 This subtree owns the selectable resource source and builtin collector. Runtime,
-dashboard mounting and the public view contract belong to #1239/SAME179. The
+dashboard mounting and the public view contract belong to #1239. The
 [payload agreement](https://github.com/yousan/hataori/issues/1239#issuecomment-7337991738)
 and [exact-grid clarification](https://github.com/yousan/hataori/issues/1239#issuecomment-7338092470)
 are coordination evidence, not a merged runtime API. No new listener, private
@@ -16,7 +16,7 @@ the ordered successor #1240; SNMP and quota expansion are excluded.
 Unit tests and the public dump use synthetic fixtures and fake clocks. The
 separate [Linux acceptance harness](ACCEPTANCE.md) uses real kernel reads and
 elapsed time only on the existing authorized ephemeral Linux CI runner. Never
-run that harness or collector on this development/production host or on Mac.
+run that harness or collector on production or developer hosts, or on Mac.
 
 ## Executable and settings
 

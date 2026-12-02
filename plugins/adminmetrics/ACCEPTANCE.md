@@ -16,10 +16,12 @@ through sudo and runs `go test -p 1 -timeout 30m ./...`. Ordinary ready-PR
 synchronize and main-push events select this route. No workflow, runner, capacity,
 installation, host configuration, dispatch or retry change is made by this PR.
 The harness is entirely within `plugins/adminmetrics/**`; runtime/dashboard API
-work stays with #1239/SAME179.
+work stays with #1239.
 
-`TestBuiltinLinuxInstanceCadenceCI` is Linux build-tagged and requires `CI=true`,
-which this existing route supplies. It therefore skips in ordinary local tests
+`TestBuiltinLinuxInstanceCadenceCI` is Linux build-tagged. It requires `CI=true`,
+a `SUDO_COMMAND` containing the existing `unshare --pid --fork --mount-proc`
+invocation, and `SUDO_UID` equal to the current process UID after `setpriv`.
+These values are supplied by this existing route, without workflow edits. It therefore skips in ordinary local tests
 and is absent on Mac. The environment flag is a routing guard, not an isolation or
 authority credential. Never set it manually to run the real collector locally.
 Existing authorization is limited to the ephemeral Linux job described above;
@@ -41,7 +43,9 @@ env -u CI go test -race ./plugins/adminmetrics/...
 ## What actually executes
 
 The test builds and starts the actual plugin executable with an explicit minimal
-environment. It uses `RealClock`, the production Linux source and real kernel
+environment. The build uses the already-cached dependencies/toolchain with
+GOPROXY/GOSUMDB off, GOVCS disabled, readonly modules and the local toolchain;
+a missing build input fails instead of fetching it. It uses `RealClock`, the production Linux source and real kernel
 `/proc/stat`, `/proc/meminfo`, `/proc/loadavg` reads. Filesystem statistics apply
 only to the test's temporary data directory on the ephemeral runner. There is no
 production daemon connection, production state, real chat service, coding agent,
@@ -49,8 +53,9 @@ provider, real credential, DNS request or HTTP endpoint.
 
 An isolated Unix control fixture authenticates a random synthetic token before
 sending `plugin_started` and answering the granted `Threads` operation. Its fake
-chat submits turns to two running fake agents and one completed fake agent. This
-makes the expected running count exactly two. The fixture is the only listener;
+chat/agent model contains two static running states and one completed state; it
+does not execute actual agent turns. The peer implements only this synthetic
+exchange, not the daemon's `wire.Peer`. The expected running count is exactly two. The fixture is the only listener;
 the plugin itself still only dials. This is an isolated acceptance fixture, not a
 new runtime listener or a test of the future dashboard-view API.
 
@@ -87,9 +92,14 @@ fallback after the environment gate.
   output. The published data artifact stays `testdata/synthetic-30m.json`.
 
 The existing non-verbose full-suite job reports package success and elapsed time;
-its log may suppress successful per-test messages. Evidence consists of the exact
-reviewed head, the unchanged hosted Linux route/guard, successful execution of the
-assertions above and that run's package/job result. A local skipped result,
+its log may suppress successful per-test messages. Required evidence is the
+successful Linux job plus an uncached `plugins/adminmetrics` package result with
+elapsed time at least 180 seconds. A short skipped package or `(cached)` result
+cannot discharge acceptance. The Mac package is a baseline for the fast tests.
+Tie the run to the exact reviewed head H. If the PR checks out GitHub's synthetic
+merge C, verify C's tree equals H's tree after reconciling current main, and record
+both SHAs. Separately require fresh uncached execution on the actual merge M.
+Record the unchanged hosted Linux route/guard with these results. A local skipped result,
 compile-only check, Mac result, synthetic dump or earlier head cannot discharge
 this criterion. Reviewers must separately inspect the final ready-head and actual
 main-merge run, including failure/skip status. Mandatory real-Claude review must
