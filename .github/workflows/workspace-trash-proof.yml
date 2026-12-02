@@ -109,9 +109,12 @@ jobs:
                replace_function(source, '(r Remover) RemoveRegistered(',
                                 ' || !opaqueName(filepath.Base(entry))', ''),
                'TestTrashCollisionUnicodeRemovalLocation', 'negative control outcome: Unicode alias reached exclusive rename'),
+              # Plain rename(2) replaces an empty directory. os.Rename is not
+              # used: it refuses to replace a directory itself (EEXIST) before
+              # the syscall, so the control would keep failing without the guard.
               ('exclusive-rename', rename,
-               originals[rename].decode().replace('"golang.org/x/sys/unix"', '"os"').replace(
-                   'unix.RenamexNp(from, to, unix.RENAME_EXCL)', 'os.Rename(from, to)'),
+               originals[rename].decode().replace(
+                   'unix.RenamexNp(from, to, unix.RENAME_EXCL)', 'unix.Rename(from, to)'),
                'TestTrashCollisionCaseRemovalNoReplace/empty', 'negative control outcome: case alias removal accepted'),
           ]
           # Removing the inode comparison leaves dev unused; retain the read
