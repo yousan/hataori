@@ -19,6 +19,11 @@ var summarySyntax = []struct {
 }{
 	// Escaped or encoded forms hide a path or URL from the plain rules.
 	{regexp.MustCompile(`\S*(?:%[0-9A-Fa-f]{2}|\\u[0-9A-Fa-f]{4}|\\x[0-9A-Fa-f]{2})\S*`), "<encoded>"},
+	// The path rule starts at the first slash, which leaves the directory name
+	// before it (src/main.go became src<path>). Take that word with it.
+	{regexp.MustCompile(`[^\s<>"']+<path>`), "<path>"},
+	// 15 or more digits split by spaces, commas or dashes, such as a card number.
+	{regexp.MustCompile(`\b[0-9](?:[ ,-]?[0-9]){14,}\b`), "<id>"},
 	// KEY=value, such as an environment assignment with a short secret.
 	{regexp.MustCompile(`\b[A-Za-z_][A-Za-z0-9_]*=\S+`), "<assignment>"},
 }

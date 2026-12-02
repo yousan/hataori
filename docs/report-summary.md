@@ -21,9 +21,16 @@ printable characters and turns backticks into apostrophes, so the text cannot
 close the code block it is shown in. The summary is at most 600 characters,
 with an explicit marker when the agent exceeds that bound.
 
+The scrubber is deliberately broad where it can be: any word with a slash,
+any dotted word (`e.g.`, `file.txt`, `v1.2.3`) and any run of two colons
+between hex digits (`12:30:45`) is replaced, which can make ordinary prose
+harder to read.
+
 The risk that remains is in the words. A person's name, a password written as
-a word, a repository name or a host name without a dot has no syntax to
-recognize and passes through. The prompt asks the agent to leave such things
+a word, a short secret under 24 characters, a repository name or a host name
+without a dot has no syntax to recognize and passes through. So do look-alike
+forms of the removed syntax, such as full-width characters, `example[.]com`
+or HTML-escaped text. The prompt asks the agent to leave such things
 out, but that is a request, not a guarantee. The owner reads the text in the
 draft before opening or submitting anything, and removes what should not be
 public. The failure reason itself keeps the stricter scrubber.

@@ -100,6 +100,8 @@ func TestScrubSummaryRemovesSyntaxKeepsWords(t *testing.T) {
 		{"Thread 123456789012345678 was resumed.", "Thread <id> was resumed."},
 		{"Token fixture_secret_abcdefghijklmnopqrstuvwxyz was rejected.", "Token <token> was rejected."},
 		{"Lookup of build.internal.example failed.", "Lookup of <host> failed."},
+		{"Edited src/main.go and foo/bar/baz.go.", "Edited <path> and <path>"},
+		{"Card 4111 1111 1111 1111 and 1,234,567,890,123,456 appeared.", "Card <id> and <id> appeared."},
 		{"Set API_KEY=shortsecret first.", "Set <assignment> first."},
 		{"Opened %2Fhome%2Falice and \\u002fhome\\u002falice.", "Opened <encoded> and <encoded>"},
 		{"\x1b[31mred\x1b[0m\n\n  two\tlines​", "[31mred[0m two lines"},
