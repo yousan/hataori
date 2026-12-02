@@ -1,67 +1,85 @@
 # Rejected steer recovery (#1366)
 
-This is an implementation checkpoint, not a completed fix. It is separate
-from the response-order fix in #1325 / #1341.
+A rejected steer remains written until its fallback is actually submitted.
+The runner now persists the exact per-input command atomically with that
+marker. A new codec receives all pending command identities before retained
+output replay, retains their response outcomes without cache eviction, and
+restores the complete arrival-ordered set before resolving any sibling.
+Positive rejection permits a later fallback; an accepted request is
+acknowledged without resubmission. Missing evidence never permits a retry.
 
-## Durable correlation
+## Durable boundary
 
-The runner can persist exact command bytes per input atomically with the
-written marker. Reconnect returns them as `agent.Input.Command`, alongside
-the original ID, text, and write timestamp. Core treats those bytes as
-opaque evidence. They do not authorize repeating an uncertain write.
+`Actions.InputCommands` is opt-in and opaque to core. The initial input and
+pending rows carry the same contract. Old rows without commands retain their
+existing written-input behavior; deferred IdleOnly input keeps its separate
+receipt contract. A definitely unsent write clears its evidence. Each new
+write replaces evidence atomically with the marker. In particular, a fallback
+turn/start clears the old rejected turn/steer correlation before host I/O.
+A changed command starts a new delivery budget; recording the same attempt
+again preserves its original timestamp. A fallback cannot inherit the
+rejected steer's expired budget on another reconnect.
 
-`Actions.InputCommands` is opt-in. Older rows and adapters without command
-evidence retain their existing written-input behavior. A definitely unsent
-write clears its command evidence. A subsequent write replaces the evidence
-in the same transaction as its marker, preventing correlation against a
-previous attempt. The initial input uses the same contract.
+Preparation does not submit requests or create caller events during warm
+replay. Restoration validates the unchanged complete set, original input
+identity/text, thread, request identity and consistent outcome. It restores
+all siblings before applying accepted/refused transitions, and never writes.
+Normal runner scheduling submits the eligible fallback after native completion.
+An exact recorded steer cannot be acknowledged by an equal-text notification.
 
-The focused runner tests close and reopen the database, restore the inputs,
-check exact binary command preservation and original ID/text, and inject a
-late transaction failure to prove rollback across all inputs. Reverting the
-ordinary action's persistence hook makes the reconnect test fail. These tests
-do not decode provider output and do not establish the complete issue's
-restart or exactly-once criteria.
+A restored ACK commits before normal I/O resumes. Storage or restoration
+failure retains the pending rows, sets the existing I/O pause/rebuild fence,
+and reconstructs from retained output on recovery. Malformed stored evidence
+prevents even a partial written-input handoff. This changes a durable recovery
+boundary and requires a separate authority/data-integrity review.
 
-## Remaining codec integration
+## Composition
 
-1. Record each emitted steer's command against its input ID. Replace that
-   evidence when its fallback turn is written.
-2. Load all written input correlations before retained response decoding,
-   or retain exact response evidence for all those identified requests.
-   A bounded general response cache must not silently evict a pending
-   input's only rejection evidence.
-3. Reconstruct the complete pending steer set before resolving replies.
-   Preserve accepted siblings and original arrival positions. Restoration
-   must not flush a partially reconstructed set or write during warm replay.
-4. Use #1341's retained-refusal ordering to release the rejected inputs
-   after outstanding siblings resolve. Preserve the original input identity
-   and text; retire or replace old request correlation before another
-   restart can replay a stale rejection against an already submitted fallback.
-5. Propagate restoration/commit failures so no input acknowledgement or
-   retry can pass an uncommitted durable boundary. Missing or ambiguous
-   response evidence is never permission to resend.
+The implementation includes #1341's actual merge
+`2284f13c353fa5266fa3318048765fb9d6c8c21e`, under its owner's
+[original reservation](https://github.com/yousan/hataori/issues/1366#issuecomment-7345166191)
+and [explicit release](https://github.com/yousan/hataori/issues/1366#issuecomment-7346894241).
+Its original ordering tests remain unchanged. Retained refusals still wait for
+outstanding siblings and move in arrival order ahead of later queued input.
+#1325's actual-main validation remains that owner's separate responsibility.
 
-The exact reserved hunks and release are recorded by the #1341 owner in
-[the original handoff](https://github.com/yousan/hataori/issues/1366#issuecomment-7345166191).
-The `pendingInput.refused` semantics, `inputSteerFailed`, the accepted-reply
-reconciliation hook, and `requeueRefusedSteers` remain with that owner until
-#1341 merges and its actual merge SHA is identified. No donor has been
-imported. Compose against that merged baseline before integrating those hunks.
+## Evidence and capture limit
 
-## Completion evidence still required
+- `TestRejectedSteerDurableReconnect` uses the real pending-input schema,
+  closes/reopens the database, and reconstructs a fresh codec. It exercises
+  the decoded `inputSteerFailed` transition, proves one fallback with the
+  original ID and exact text, then closes/reopens again after the fallback
+  write and verifies no second submission. It does not decode a fabricated
+  provider response or claim a full daemon/process restart.
+- `TestWrittenSteerRecoveryKeepsSiblingOrder` adds 16 durable cases: both
+  response orders, both-rejected/mixed/both-accepted siblings, one or both
+  replies retained before restart, and later queued C. Existing #1341 tests
+  retain the wider native-completion and ordinary-C permutations.
+- `TestAcceptedSteerDurableReconnect` exercises the real runner's read,
+  commit, warm replay and written handoff with the genuine steer capture.
+  It covers unread/decoded/committed ACKs, retained ACK reconstruction, and
+  injected ACK commit failure, with two reconnects and no duplicate input.
+- Runner persistence tests independently close/reopen the database, preserve
+  opaque binary commands and original ID/text, prove transaction rollback,
+  clear superseded evidence, and reject corrupt metadata before handoff.
+- Exact-evidence state tests reject changed text/request/thread, conflicting
+  replies, incomplete sets and duplicate identities. Unknown replies and
+  equal text cannot authorize resubmission or acknowledgement.
 
-The full regression must use the real pending-input store, retained output,
-and reconnect path. Cover a rejection before restart, an accepted-steer
-control, a second restart after fallback submission, and mixed siblings in
-both response orders with later queued input. Decode only captured provider
-responses, and show the rejected-steer regression fails with the fix reverted.
-Retain #1341's original ordering and accepted-sibling tests unchanged.
+No captured rejected `turn/steer` response exists in the repository or the
+original issue evidence. Rejection coverage therefore uses decoded state
+transitions, not captured-wire proof. The existing generic error decoding is
+unchanged; the recovery dispatch consumes that decoded refusal. Accepted
+response decoding uses `testdata/0.163.0/steer/wire.jsonl`, relocating only the
+request ID. No rejection payload was invented and no provider was contacted.
 
-Independent other-vendor final-head review, retained independent Codex
-coverage, a separate authority/data-integrity review of the durable replay
-boundary, and every explicit Claude gate remain required. Then obtain full
-applicable ready-head CI, current-main own-diff and composition evidence,
-an ordinary authorized review-gated merge after the owner's release, actual
-main CI on the merge SHA, and issue closure. Draft checks are development
-feedback only.
+A source overlay replacing restoration with the old written/waiting behavior
+makes `TestRejectedSteerDurableReconnect` fail with no fallback submission.
+The restored implementation passes. Reverting the runner persistence hook
+also makes its database-reopen regression fail with missing correlation.
+
+Final-head other-vendor review, retained independent Codex coverage, explicit
+Claude gates, separate authority/data-integrity review, full applicable ready
+CI, current-main own-diff/composition checks, ordinary authorized merge,
+actual-main CI and issue closure remain required. Draft feedback is not full
+validation.

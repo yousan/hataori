@@ -197,6 +197,15 @@ func (r *Runner) warmIO(lv *live) ([]agent.HookReply, error) {
 		}
 		data[i] = b
 	}
+	if recovery, ok := lv.codec.(agent.WrittenInputRecovery); ok {
+		ins, err := r.writtenInputs(lv)
+		if err != nil {
+			return nil, err
+		}
+		if err := recovery.PrepareWrittenInputs(ins); err != nil {
+			return nil, err
+		}
+	}
 	var replies []agent.HookReply
 	for _, rd := range plan {
 		if rd.path == "@screen" {

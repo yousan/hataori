@@ -109,3 +109,73 @@ func TestWrittenCommandAndMarkerCommitAtomically(t *testing.T) {
 		t.Fatalf("partial initial intent: count=%d err=%v", n, err)
 	}
 }
+
+func TestWrittenCommandCorruptionPreventsPartialHandoff(t *testing.T) {
+	r, lv, _ := writtenCommandFixture(t)
+	if err := r.markWritten(lv, []string{firstInputID, "10", "11"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Store.DB.Exec(`UPDATE pending_inputs SET written_command='invalid JSON' WHERE id=11`); err != nil {
+		t.Fatal(err)
+	}
+	c := &handed{got: map[string]agent.Input{}}
+	lv.codec = c
+	r.handOverWritten(lv)
+	if len(c.got) != 0 || lv.readErr == nil || !lv.warmPending {
+		t.Fatalf("invalid evidence permitted partial restoration: inputs=%v error=%v warm=%v", c.got, lv.readErr, lv.warmPending)
+	}
+}
+
+func TestWrittenCommandFallbackGetsNewDeliveryBudget(t *testing.T) {
+	r, lv, _ := writtenCommandFixture(t)
+	a := agent.Actions{Inputs: []string{firstInputID, "10"}, InputCommands: map[string][][]byte{
+		firstInputID: {[]byte("first steer")}, "10": {[]byte("later steer")},
+	}}
+	if err := r.markWrittenActions(lv, a); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`UPDATE sessions SET first_input=json_set(first_input,'$.written_at',1000) WHERE id=1`,
+		`UPDATE pending_inputs SET written_at=1000 WHERE id=10`,
+	} {
+		if _, err := r.Store.DB.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func() map[string]int64 {
+		t.Helper()
+		ins, err := r.writtenInputs(lv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]int64{}
+		for _, in := range ins {
+			out[in.ID] = in.WrittenAt.UnixMilli()
+		}
+		return out
+	}
+	if err := r.markWrittenActions(lv, a); err != nil {
+		t.Fatal(err)
+	}
+	for id, at := range read() {
+		if at != 1000 {
+			t.Fatalf("same attempt reset %s's budget: %d", id, at)
+		}
+	}
+	a.InputCommands = nil // the rejected steer is replaced by a fallback turn
+	if err := r.markWrittenActions(lv, a); err != nil {
+		t.Fatal(err)
+	}
+	fallback := read()
+	for id, at := range fallback {
+		if at <= 1000 {
+			t.Fatalf("fallback inherited %s's expired steer budget", id)
+		}
+	}
+	if err := r.markWrittenActions(lv, a); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(); !reflect.DeepEqual(got, fallback) {
+		t.Fatalf("same fallback reset its budget: %v -> %v", fallback, got)
+	}
+}
