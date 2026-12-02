@@ -93,6 +93,31 @@ legacy effort edit must invalidate model CAS too. The current #1175 DTO and
 binding were inspected on its published PR; no donor source was imported.
 `InitializeModelDefaults` must not be wired until this composition is complete.
 
+### Provisional #1175 reconciliation
+
+SAME213's [comment 7338887283](https://github.com/yousan/hataori/issues/1175#issuecomment-7338887283),
+based on #1235 at `2977db99cd79ecda6240eff0abba8dd4158310b2`, agrees with the
+published Read/Write and ordinaryPreferenceSelection signatures. This releases
+the **contract for independent consumer work**, not any adapter source,
+invalidation clearance, caller hunk or activation:
+
+| Seam | Owner and status |
+| --- | --- |
+| ModelEffortStore shape; ModelControlService; shared authority/pair validation; ordinaryPreferenceSelection helper | SAME221 owns these existing #1230 modules. The provisional mapping is usable for composition tests. |
+| Adapter over readWorkerEffort; extracted transactional effort CAS | SAME213 will supply it. Read uses only q; Write uses only tx, rejects empty/stale field version, advances revision on clear/same-value edits, and neither authorizes nor validates the pair nor commits. No second effort schema. |
+| Legacy effort setter | SAME213 retains its hunk and existing dashboard/Origin/proof restrictions, adding shared authority and full-pair validation before activation. An effort-only edit must invalidate the combined version. |
+| Ordinary Start and initial proposal insertions | SAME213 retains caller hunks. Preserve authorization/validation and accepted-key order; exclude confined work and approved-proposal replay. Freeze the initial proposal pair in its transaction; approval does not resolve defaults again. |
+| Effort source/owner-return invalidation | Still held. Observation must be committed separately before the value transaction; a failed combined save cannot erase observed history. Neither signatures nor synthetic tests clear this requirement. |
+
+The synthetic consumer tests in model_effort_composition_test.go verify that
+clear/same-value effort changes invalidate combined CAS even when requested and
+resolved values return to their original state, and that the ordinary helper
+reads the caller's uncommitted pair and rolls back with it. They do not test
+the unreleased real adapter, legacy authorization route, Start insertion, UI
+or durable effort source history. The service stays inactive. The remaining
+handoff is concrete adapter/caller code plus separately committed generation
+observation semantics, not another request for signatures or full UI release.
+
 Chat registers one target dispatcher. Only explicit `target:scope` has a
 handler; malformed text commands and future targets never become agent input.
 Readback goes to the authenticated person's DM. HTTP uses the existing signed

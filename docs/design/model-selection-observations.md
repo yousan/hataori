@@ -94,6 +94,56 @@ worker version/golden rules. A typed observation and authoritative provenance
 are needed, not a screenshot or another target's version. No new operator
 observation or capture is requested or performed here.
 
+## Snapshot source owners and minimal proposed handoffs
+
+This map distinguishes source provenance, an active reserved hunk and an
+unassigned new seam. A commit author or shared filename is not a release.
+The bounded source/forge check below makes no claim of exclusive ownership of
+any whole file and reserves no protocol version.
+
+| Required hunk | Established owner/provenance | Minimal proposal; status |
+| --- | --- | --- |
+| Local Observe in cmd/hataori/placement.go; eligibility in core/placement.go; remote cached Observe in cmd/hataori/machines.go | Merged machine-core #963 / PR #1090, commit 5222b39e; the remote availability guard is #964 / PR #1098. The #963 claim identifies the reserved machine-core session. No current producer assignment/release is established for the new selection snapshot. | Machine-core producer supplies a read-only immutable target inventory accessor, including implicit local, complete eligible coverage and binding/observation generations. Preserve resource/reconciliation callbacks; do not invoke them from preference transactions. SAME221 consumes only the accessor. This producer is proposed, not implemented/claimed. |
+| Resident.probe/health in internal/worker/resident.go | Merged machine-worker #959 / PR #1082, commit 039fd170; agent/config metadata also comes from #962 / PR #1085. Active #966 / PR #1109 edits Options.LoginGuard/LoginTimeout and Resident.loginAttempts, not probe/health. | A narrowly assigned resident producer retains the already-authorized observation's CLI version/platform and effective policy identity under the exact registered config/boot. A distinct generation changes on invalidation. No authorization to run Probe, expose ConfigDir or edit login lifecycle follows from this proposal. |
+| workerproto AgentHealth/Health/Start; negotiated capability, version and goldens | Original worker protocol #957 / PR #1078. Active machine-login #966 / PR #1109 owns its login capability/negotiation and 1.3 -> 1.4 version/golden append. #967 / PR #1110 is next in that integration chain and explicitly awaits a release for compatibility/protocol integration. | Coordinate one additive selection-observation capability and Start expected-generation/refusal contract with that owner. Keep 1.0-1.3 immutable, preserve #966's future 1.4 corpus, and choose the version only after the actual integration base is known. Old peers remain unknown. No release has been supplied for this new capability. |
+| Remote Start generation binding in runner/machines.go and worker/operations.go | Existing machine-core/worker implementation. SAME205 / #1242 / PR #1246 owns only actRemote and machineEffectFor error classification; #985 / PR #1049 separately owns launchRemote repository-environment additions. | Carry and compare the selected target's generation immediately before the effect, without editing those error/env hunks. Resident admission owns refusal on mismatch. New selection-generation integration has no assigned/released owner yet. |
+| ModelControlService.Evidence consumer, pair/CAS validation and readback | SAME221 / #1230, PR #1236 | Already owned. Consume the released snapshot as data, require complete compatible coverage and freshness, and keep unknown paths inactive. Neither #1175 nor #1232 is asked to implement remote observation. |
+
+The exact active coordination records are
+[#966's login-only protocol handoff](https://github.com/yousan/hataori/issues/966#issuecomment-7235047754),
+[#967's held integration boundary](https://github.com/yousan/hataori/issues/967#issuecomment-7234406290),
+and [SAME205's limited #1242 claim](https://github.com/yousan/hataori/issues/1242#issuecomment-7337989248).
+The #1109 patches confirm that its resident change does not edit probe/health
+and its protocol additions describe ephemeral login, not selection support.
+#1110 currently contains standalone installer files, not this observation
+producer. An installed worker binary/platform is also not the selected agent
+CLI's version/platform. These are narrow coordination points, not a dependency
+on completing all login/installer work before independent snapshot tests.
+
+The smallest unresolved producer handoff is therefore a named implementation
+owner plus an exact read-only inventory signature and invalidation/expiry
+semantics. A single-target local producer may be developed independently of
+the remote wire extension if it proves complete local-only eligibility and
+returns unknown otherwise. No current source assigns that new seam, so this
+document proposes it for supervisor dispatch rather than inventing an owner
+or claiming a blanket release. Runtime collection stays outside this task.
+
+The proposed internal producer seam is
+`ReadSelectionCandidates(scope, selected string, now time.Time) CandidateSnapshot`.
+`CandidateSnapshot` contains Complete, CoverageRevision and Candidates. Each
+candidate supplies TargetKey, AgentConfigKey, BindingGeneration,
+ObservationGeneration (including local epoch or remote connection/boot),
+CLIVersion, Platform, LaunchPolicyRevision, AdapterEvidenceRevision and
+ExpiresAt. These are proposed names, not implemented/exported DTOs or wire
+fields. The accessor only copies previously observed trusted data; no probe,
+reconciliation or transaction is started. Missing, incomplete or expired data
+cannot produce a supported ModelSelectionEvidence. A target-generation token
+from this snapshot also needs the existing dispatch/admission owner to compare
+it just before the selected launch effect. The minimal first handoff is that
+producer signature plus ownership/lifetime/invalidation rules and synthetic
+coverage/expiry tests, not credentials, a machine-wide file release or a new
+permission decision.
+
 ## Dispatch-ready boundaries
 
 | Issue / owner | Independent slice | Exact insertion or dependency |

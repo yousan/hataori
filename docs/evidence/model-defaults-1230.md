@@ -55,6 +55,19 @@ changes. The tests do not claim an actual target observation. Source/capture
 coverage and the missing producer are documented in
 [model-selection-observations.md](../design/model-selection-observations.md).
 
+The subsequent provisional #1175 handoff agrees with the existing interface
+but supplies no adapter/caller source or invalidation clearance. New synthetic
+consumer tests cover legacy effort-version participation in combined CAS
+(including clear and same-value edits), transaction-local pair resolution and
+caller-owned rollback. They do not replace tests of the eventual real bridge,
+legacy authority checks, Start ordering or durable source-generation history.
+No production activation or shared-owner hunk changed.
+Two compiling negative controls separately removed effort-version participation
+from the combined token and the ordinary helper's stored-effort overlay. Each
+new test failed at its intended assertion; both source files were restored
+byte-for-byte. Only the new focused tests are rerun for this continuation;
+prior full/checkpoint results are not promoted to new-head full CI evidence.
+
 One intermediate combined check collided with the web build replacing its
 embedded output directory and reported missing embed files. This was a check
 ordering error, not passing evidence. The build and Go checks are serialized
