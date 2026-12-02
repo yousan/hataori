@@ -19,7 +19,7 @@ Programs outside the daemon (the `hataori` command, a supervisor, a dashboard, p
 
 ## Versions
 
-The protocol version is `major.minor`, now **4.6**. Both hellos carry it.
+The protocol version is `major.minor`, now **4.7**. Both hellos carry it.
 
 - A client and a daemon whose **major** numbers differ refuse each other. The refusal names both versions, for example `protocol version mismatch: client speaks 2.0, daemon speaks 3.0`.
 - With the same major number and different minor numbers they work together.
@@ -844,7 +844,7 @@ Result: `FilesAnswer`
 
 ### Operation `PluginViews`
 
-Owner-only dashboard view discovery. Requires `OpRead`, the current nonempty
+Since 4.7. Owner-only dashboard view discovery. Requires `OpRead`, the current nonempty
 owner principal and a text-capable caller. The core's central check rechecks
 each exact plugin/view against the effective enabled config grant; refusals
 are logged. Only manifest-declared `audience: "owner"` views explicitly listed
@@ -855,7 +855,7 @@ Result: [`PluginView`]
 
 ### Operation `PluginView`
 
-Read structured data for one exact granted view, checked by the same central
+Since 4.7. Read structured data for one exact granted view, checked by the same central
 function before and after the request. A changed owner or revoked grant
 discards an in-flight answer with `forbidden`. No worker, scope, conversation,
 model, budget or existing operation grant changes. The deadline is at most
@@ -877,7 +877,7 @@ Since 3.16. The daemon sends these to a plugin, on a connection made with the pl
 
 ### Request `plugin_view`
 
-Owner-authorized view data request on the plugin's existing oldest non-stream
+Since 4.7. Owner-authorized view data request on the plugin's existing oldest non-stream
 token-bound connection. It carries no principal, input, conversation, terminal
 output or credentials. No new listener or executable page is introduced.
 The plugin returns data; the dashboard renders escaped labels and its own
@@ -951,7 +951,7 @@ Result: none
 
 ### Type `PluginView`
 
-At most 8 declared views per plugin. Plugin/view IDs use the existing registry
+Since 4.7. At most 8 declared views per plugin. Plugin/view IDs use the existing registry
 identifier rules. The plugin ID comes from the effective grant, not its view.
 
 | Field | Type | Presence | Meaning |
@@ -964,7 +964,7 @@ identifier rules. The plugin ID comes from the effective grant, not its view.
 
 ### Type `PluginViewTitle`
 
-Both titles are nonempty plain text, at most 256 UTF-8 bytes, without control
+Since 4.7. Both titles are nonempty plain text, at most 256 UTF-8 bytes, without control
 characters. The dashboard chooses the current catalog language.
 
 | Field | Type | Presence | Meaning |
@@ -974,6 +974,8 @@ characters. The dashboard chooses the current catalog language.
 
 ### Type `PluginViewMetric`
 
+Since 4.7.
+
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
 | `id` | string | required | metric identifier |
@@ -981,7 +983,7 @@ characters. The dashboard chooses the current catalog language.
 
 ### Type `PluginViewQuery`
 
-UTC Unix seconds, inclusive endpoints; `0 <= from <= to`, range at most 7 days,
+Since 4.7. UTC Unix seconds, inclusive endpoints; `0 <= from <= to`, range at most 7 days,
 positive integral step, at most 1024 grid points. Larger ranges require an
 explicit larger step (7 days at 600 seconds fits); storage capacity is separate.
 An empty metric requests the plugin's default. Otherwise metric IDs match
@@ -998,7 +1000,7 @@ bytes without controls. No query language, path or URL is interpreted.
 
 ### Type `PluginViewData`
 
-At most 8 unique hosts and 8192 points total. Response metric must match a
+Since 4.7. At most 8 unique hosts and 8192 points total. Response metric must match a
 nonempty requested metric; every returned host must match an explicit filter.
 Unit is at most 32 UTF-8 bytes without controls. Reasons are fixed safe codes
 `[a-z0-9_]*`, at most 64 bytes, never raw upstream errors, paths, URLs or secrets.
@@ -1017,6 +1019,8 @@ stale data even if a refresh never answers.
 
 ### Type `PluginViewSeries`
 
+Since 4.7.
+
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
 | `host` | string | required | nonempty safe host label |
@@ -1024,7 +1028,7 @@ stale data even if a refresh never answers.
 
 ### Type `PluginViewPoint`
 
-Only observations exactly at requested grid timestamps qualify. An unaligned,
+Since 4.7. Only observations exactly at requested grid timestamps qualify. An unaligned,
 missed or unsupported sample stays a null gap, never zero-filled, interpolated
 or silently bucketed. Absent timestamps also break chart paths. A real zero
 is a finite numeric `ok` value. The JSON value is required and nullable.
