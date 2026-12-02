@@ -233,6 +233,35 @@ func TestTriggerThreadsKeptOnUpgrade(t *testing.T) {
 	}
 }
 
+// An old cached thread has no creator evidence. Upgrading must preserve it
+// without granting archive/history ownership to the client.
+func TestTriggerCreatorUnknownOnUpgrade(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "db")
+	step := slices.IndexFunc(migrations, func(m Migration) bool { return m.Name == "chat_triggers.opened" })
+	if step < 0 {
+		t.Fatal("no step chat_triggers.opened")
+	}
+	s, err := open(ctx, path, migrations[:step])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec(`INSERT INTO chat_triggers (client, channel, message, text, received_at, thread) VALUES ('chat', 'c1', 'm1', 'work', 1, 'existing')`); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	s, err = open(ctx, path, migrations)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var thread string
+	var opened bool
+	if err := s.DB.QueryRow(`SELECT thread, opened FROM chat_triggers WHERE message = 'm1'`).Scan(&thread, &opened); err != nil || thread != "existing" || opened {
+		t.Fatalf("upgraded trigger: thread %q, opened %v, error %v", thread, opened, err)
+	}
+}
+
 // A database from before session_reads opens, keeps its sessions and
 // offsets, its followed files start at 0 as they were read then, and it
 // takes ranges after the step.
