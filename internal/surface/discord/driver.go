@@ -389,6 +389,7 @@ func isThread(t int) bool { return t == 10 || t == 11 || t == 12 }
 
 // wireChannel is the part of a channel the driver reads.
 type wireChannel struct {
+	OwnerID  snowflake.ID `json:"owner_id"`
 	ID       snowflake.ID `json:"id"`
 	Type     int          `json:"type"`
 	ParentID snowflake.ID `json:"parent_id"`

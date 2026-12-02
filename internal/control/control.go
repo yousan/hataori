@@ -1054,9 +1054,11 @@ type Event struct {
 // the owner for a new thread's first link, after the Start is allowed; key
 // is the Start's key. A chat front end opens a chat thread, from the
 // trigger message when key is one, and returns where. The core stores the
-// link with the thread, in the same transaction.
+// link with the thread, in the same transaction. The boolean reports
+// whether the client made the conversation, including a recovered earlier
+// open. Unknown ownership is false; earlier messages are then not input.
 type ScopeOwner interface {
-	NewThread(ctx context.Context, scope, key, title string) (LinkRef, error)
+	NewThread(ctx context.Context, scope, key, title string) (LinkRef, bool, error)
 }
 
 // LinkChecker is a client's check before a confined thread is linked to an

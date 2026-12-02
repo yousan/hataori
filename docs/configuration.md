@@ -221,6 +221,15 @@ installation, configured repository grants and an existing agent login.
 | `supervisor` | object | absent | The scope's supervisor (below). Without it the scope has none, and nothing changes. |
 | `archive_when_asleep` | boolean | `false` | Whether the chat thread of each of this scope's threads is archived when the thread goes asleep or is closed, so that a long-running instance's chat client and the dashboard's tree, which mirrors it, show the threads that are awake. It applies on a chat service that can archive threads (Discord); on one that cannot, the threads stay open. Archiving never locks the chat thread and deletes nothing. A new message in it un-archives it, as the chat service does for any message, and resumes the thread as before, also when it was written while hataori was down. A thread woken from the dashboard or by `hataori attach` has its chat thread un-archived first. Only a chat thread that hataori opened for the thread is archived: one that was there before, as when `/attach` was used in it, is left as it is, also when the thread is closed or removed. Of the chat threads linked before hataori recorded who opened them, the thread's first one counts as opened by hataori and no other does; one that it had archived and that does not count stays archived until something is written in it or the thread is reopened. A reopen un-archives all of a thread's chat threads. An archive that fails is logged once, and nothing else changes. Only threads that go asleep or close after the option is on are archived. |
 
+A trigger whose message already has a chat thread uses that thread. When the
+service identifies the configured client as its creator, including recovery of
+a lost thread-open reply, it counts as opened by hataori. Otherwise it is left
+unarchived by lifecycle changes, and messages written before the link was made
+are not agent input. Drivers that cannot determine the creator report unknown
+ownership and receive the same conservative behavior. Cached trigger results
+retain this decision across restarts; old cached results without creator
+evidence default to unknown. This adds no configuration key.
+
 ### Detailed activity files
 
 Ordinary Codex and Claude Code coding-worker turns publish available user-visible tool arguments, commands,

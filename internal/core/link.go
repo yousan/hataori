@@ -47,6 +47,7 @@ func (a *api) Link(ctx context.Context, id control.ThreadID, l control.LinkRef) 
 	// now was written with no link, and is no input (since). Its client did
 	// not open it for this link (opened).
 	there := l.Thread != ""
+	clientOpened := false
 	if there {
 		var other int64
 		err := db.QueryRowContext(ctx, `SELECT thread_id FROM links WHERE client = ? AND channel = ? AND thread = ?`,
@@ -94,7 +95,7 @@ func (a *api) Link(ctx context.Context, id control.ThreadID, l control.LinkRef) 
 		if title == "" {
 			title = fmt.Sprintf("#%d", id)
 		}
-		opened, err := owner.NewThread(ctx, l.Channel, "", title)
+		opened, made, err := owner.NewThread(ctx, l.Channel, "", title)
 		if err != nil {
 			return control.LinkRef{}, fmt.Errorf("core: link thread %d: %s: %w", id, l.Client, err)
 		}
@@ -102,15 +103,26 @@ func (a *api) Link(ctx context.Context, id control.ThreadID, l control.LinkRef) 
 			return control.LinkRef{}, fmt.Errorf("core: link thread %d: %s opened a conversation elsewhere: %s %s %s",
 				id, l.Client, opened.Client, opened.Channel, opened.Thread)
 		}
-		l = opened
+		l, clientOpened = opened, made
+		if !clientOpened {
+			kind, err := a.c.Kind(ctx, id)
+			if err != nil {
+				return control.LinkRef{}, err
+			}
+			if kind.Confined() {
+				if err := a.c.checkConfinedLink(ctx, l, kind); err != nil {
+					return control.LinkRef{}, err
+				}
+			}
+		}
 	}
 	now := time.Now().UnixMilli()
 	since := now
-	if !there {
+	if clientOpened {
 		since = 0
 	}
 	if _, err := db.ExecContext(ctx, `INSERT INTO links (thread_id, client, channel, thread, made_by, created_at, since, opened) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		int64(id), l.Client, l.Channel, l.Thread, string(a.caller.Principal), now, since, !there); err != nil {
+		int64(id), l.Client, l.Channel, l.Thread, string(a.caller.Principal), now, since, clientOpened); err != nil {
 		return control.LinkRef{}, fmt.Errorf("core: link thread %d: %w", id, err)
 	}
 	a.c.Log.Info("thread linked", "thread", int64(id), "client", l.Client, "channel", l.Channel, "conversation", l.Thread,
