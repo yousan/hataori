@@ -98,6 +98,12 @@ func TestConversationLimitAuthorityVersionAndScheduling(t *testing.T) {
 	if _, err := a.SetConversationLimit(ctx, "s", same.Version, 2, 2); !errors.Is(err, control.ErrLimitConflict) {
 		t.Fatal("old binding accepted", err)
 	}
+	sc.ConversationsAtOnce = 1
+	k.core.Scopes["s"] = sc
+	returned, err := a.ConversationLimit(ctx, "s")
+	if err != nil || returned.Limit != 1 || returned.Version == same.Version {
+		t.Fatal("returning source revived an override", returned, err)
+	}
 	sc.ConversationsAtOnce = 0
 	k.core.Scopes["s"] = sc
 	if _, err := a.ConversationLimit(ctx, "s"); !errors.Is(err, control.ErrLimitInvalid) {
@@ -106,5 +112,46 @@ func TestConversationLimitAuthorityVersionAndScheduling(t *testing.T) {
 	k.core.People = people.New(nil, "new-owner", nil)
 	if _, err := a.ConversationLimit(ctx, "s"); !errors.Is(err, control.ErrForbidden) {
 		t.Fatal("old owner read", err)
+	}
+}
+
+func TestConversationLimitRecoveryRetiresUnobservedChangedSource(t *testing.T) {
+	for _, change := range []string{"cap", "owner", "removed"} {
+		t.Run(change, func(t *testing.T) {
+			ctx := context.Background()
+			f := newFixture(t, fakeOwner{})
+			sc := f.core.Scopes["s"]
+			sc.ConversationsAtOnce = 1
+			f.core.Scopes["s"] = sc
+			a := f.core.As(control.Caller{Principal: "owner", Scopes: []string{"s"}, May: control.OpRead | control.OpTrust, Via: "dashboard"}).(control.ConversationLimits)
+			initial, err := a.ConversationLimit(ctx, "s")
+			if err != nil {
+				t.Fatal(err)
+			}
+			saved, err := a.SetConversationLimit(ctx, "s", initial.Version, 2, 2)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch change {
+			case "cap":
+				changed := sc
+				changed.ConversationsAtOnce = 3
+				f.core.Scopes["s"] = changed
+			case "owner":
+				f.core.People = people.New(nil, "new-owner", nil)
+			case "removed":
+				delete(f.core.Scopes, "s")
+			}
+			// No dashboard read or waiting input observes the intermediate source.
+			if err := f.core.Recover(ctx); err != nil {
+				t.Fatal(err)
+			}
+			f.core.Scopes["s"] = sc
+			f.core.People = people.New(nil, "owner", nil)
+			actual, err := a.ConversationLimit(ctx, "s")
+			if err != nil || actual.Limit != 1 || actual.Version == saved.Version {
+				t.Fatal("recovery revived old override", actual, err)
+			}
+		})
 	}
 }

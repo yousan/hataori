@@ -17,6 +17,11 @@ Authenticated Host/Origin and recent web-action checks remain required.
 
 A durable row holds cap, configuration binding and monotonically advancing
 revision. Owner, configured client or configured cap changes invalidate it.
+A mismatched binding is permanently retired with a revision advance on a
+successful current-value read, and all saved bindings are checked before recovery, even
+without dashboard reads or queued input. Returning source values cannot revive it.
+Runtime configuration is immutable; failed saves roll back their transaction.
+This metadata retirement never applies a new cap or notifies workers.
 Compare, save, revision advance (including same-value saves) and exact read-back
 are one immediate SQLite transaction. Invalid/unconfirmed input is 400, stale
 version 409, denied access 403, unsupported API 501; storage errors are 500 without

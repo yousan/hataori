@@ -21,6 +21,8 @@ func TestDashboardConversationLimitSettings(t *testing.T) {
 			var mu sync.Mutex
 			value := control.ConversationLimit{Scope: "garden", Configured: 1, Limit: 1, Version: "v1"}
 			writes := 0
+			needProof := false
+			proofChecks := 0
 			refuse, mismatch, readFailure := false, false, false
 			page := os.Getenv("HATAORI_CONVERSATION_LIMIT_PAGE")
 			if page == "" {
@@ -42,6 +44,10 @@ func TestDashboardConversationLimitSettings(t *testing.T) {
 				switch r.URL.Path {
 				case "/api/settings/conversation-limit":
 					if r.Method == "POST" {
+						if needProof {
+							w.WriteHeader(428)
+							return
+						}
 						writes++
 						var in struct {
 							control.ConversationLimit
@@ -63,6 +69,10 @@ func TestDashboardConversationLimitSettings(t *testing.T) {
 						actual.Version = "intervening-synthetic-version"
 					}
 					answer(actual)
+				case "/api/act/check":
+					proofChecks++
+					needProof = false
+					answer(map[string]string{"needs": "none"})
 				case "/api/me":
 					answer(map[string]any{"person": "synthetic-owner", "way": "local", "passkey": false})
 				case "/api/scopes":
@@ -100,6 +110,7 @@ func TestDashboardConversationLimitSettings(t *testing.T) {
 			channelScreenshot(t, b, "conversation-limit-before-"+lang)
 			b.eval(`(()=>{let e=document.querySelector('[data-conversation-limit=input]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'2');e.dispatchEvent(new Event('input',{bubbles:true}));return true})()`, nil)
 			mu.Lock()
+			needProof = true
 			if writes != 0 {
 				t.Error("opening/reading/selecting changed cap")
 			}
@@ -109,7 +120,7 @@ func TestDashboardConversationLimitSettings(t *testing.T) {
 			b.click(`[data-conversation-limit=save]`)
 			b.until("committed cap read back", `document.querySelector('[data-conversation-limit-result=saved]')?.textContent.includes('2')`)
 			mu.Lock()
-			if writes != 1 || value.Limit != 2 {
+			if writes != 1 || value.Limit != 2 || proofChecks != 1 {
 				t.Error("save did not reach fixture")
 			}
 			refuse = true

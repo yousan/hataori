@@ -2121,6 +2121,9 @@ func (c *Core) wakeLocked(ctx context.Context, sid int64, principal control.Prin
 // and answers for running agents are handed over by the runner when it
 // reconnects. Call it after the runner has reconnected.
 func (c *Core) Recover(ctx context.Context) error {
+	if err := c.retireConversationLimits(ctx); err != nil {
+		return fmt.Errorf("core: retire conversation limits: %w", err)
+	}
 	rows, err := c.Store.DB.QueryContext(ctx, `SELECT s.id, t.id
 		FROM sessions s JOIN threads t ON t.id = s.thread_id WHERE s.state = ? AND s.launch IN (1, 2) AND NOT EXISTS(SELECT 1 FROM pending_placements p WHERE p.thread_id=t.id) ORDER BY s.id`, string(control.Creating))
 	if err != nil {

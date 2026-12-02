@@ -39,9 +39,7 @@ func (a *api) allowConversationLimit(scope, op string, write bool) error {
 	return nil
 }
 
-func (c *Core) readConversationLimit(ctx context.Context, q interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}, scope string) (control.ConversationLimit, int64, error) {
+func (c *Core) readConversationLimit(ctx context.Context, q *store.Tx, scope string) (control.ConversationLimit, int64, error) {
 	sc := c.Scopes[scope]
 	out := control.ConversationLimit{Scope: scope, Configured: sc.ConversationsAtOnce, Limit: sc.ConversationsAtOnce}
 	binding := limitSum([]any{scope, sc.Owner, c.People.Owner(), sc.ConversationsAtOnce})
@@ -54,6 +52,13 @@ func (c *Core) readConversationLimit(ctx context.Context, q interface {
 	}
 	if kept == binding {
 		out.Limit = cap
+	} else if kept != "" {
+		// Retire an observed mismatch permanently, even if source values later
+		// return. Preserve the row/revision so an old writer cannot revive it.
+		if _, err := q.ExecContext(ctx, `UPDATE dashboard_conversation_limits SET binding='',revision=revision+1 WHERE scope=?`, scope); err != nil {
+			return out, 0, err
+		}
+		revision++
 	}
 	out.Version = limitSum([]any{binding, revision, out.Limit})
 	return out, revision, nil
@@ -73,8 +78,44 @@ func (a *api) ConversationLimit(ctx context.Context, scope string) (control.Conv
 	if err := a.allowConversationLimit(scope, "ConversationLimit", false); err != nil {
 		return control.ConversationLimit{}, err
 	}
-	out, _, err := a.c.readConversationLimit(ctx, a.c.Store.DB, scope)
+	var out control.ConversationLimit
+	err := a.c.Store.Update(ctx, func(tx *store.Tx) error {
+		var err error
+		out, _, err = a.c.readConversationLimit(ctx, tx, scope)
+		return err
+	})
 	return out, err
+}
+
+// Retire removed scopes and changed sources before recovery can launch work,
+// including scopes with no waiting input or dashboard reader this lifetime.
+func (c *Core) retireConversationLimits(ctx context.Context) error {
+	return c.Store.Update(ctx, func(tx *store.Tx) error {
+		rows, err := tx.QueryContext(ctx, `SELECT scope FROM dashboard_conversation_limits WHERE binding != ''`)
+		if err != nil {
+			return err
+		}
+		var scopes []string
+		for rows.Next() {
+			var scope string
+			if err := rows.Scan(&scope); err != nil {
+				rows.Close()
+				return err
+			}
+			scopes = append(scopes, scope)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return err
+		}
+		for _, scope := range scopes {
+			if _, _, err := c.readConversationLimit(ctx, tx, scope); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func (a *api) SetConversationLimit(ctx context.Context, scope, version string, cap, confirmed int) (control.ConversationLimit, error) {
