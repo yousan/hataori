@@ -41,7 +41,7 @@ func threadType(t int) surface.ThreadType {
 
 func readLimit(n int) error {
 	if n < 1 || n > 100 {
-		return fmt.Errorf("discord: read limit must be between 1 and 100")
+		return refusal("read history", "limit must be between 1 and 100")
 	}
 	return nil
 }
@@ -49,7 +49,7 @@ func readLimit(n int) error {
 func messageID(s string) (snowflake.ID, error) {
 	id, err := snowflake.Parse(s)
 	if err != nil || id == 0 {
-		return 0, fmt.Errorf("discord: %q is not a message id", s)
+		return 0, refusal("read history", "%q is not a message id", s)
 	}
 	return id, nil
 }
@@ -86,10 +86,10 @@ func (d *Driver) historyChannel(ctx context.Context, conv surface.Conversation) 
 		return c, fmt.Errorf("%w: discord: private or unsupported conversation type %d", surface.ErrRefused, c.Type)
 	}
 	if conv.Thread != "" && (!isThread(c.Type) || c.ParentID.String() != conv.Channel) {
-		return c, fmt.Errorf("discord: the thread is not in the requested channel")
+		return c, refusal("read history", "the thread is not in the requested channel")
 	}
 	if conv.Thread == "" && isThread(c.Type) {
-		return c, fmt.Errorf("discord: a thread needs its parent channel")
+		return c, refusal("read history", "a thread needs its parent channel")
 	}
 	return c, nil
 }
@@ -106,11 +106,11 @@ func (d *Driver) ListThreads(ctx context.Context, channel string, q surface.Thre
 	if q.Before != "" {
 		if q.Archived {
 			if _, err := time.Parse(time.RFC3339Nano, q.Before); err != nil {
-				return out, fmt.Errorf("discord: invalid archive cursor: %w", err)
+				return out, refusal("list chat threads", "invalid archive cursor: %v", err)
 			}
 		} else {
 			var err error
-			before, err = messageID(q.Before)
+			before, err = parseID("thread cursor", q.Before)
 			if err != nil {
 				return out, err
 			}
@@ -121,7 +121,7 @@ func (d *Driver) ListThreads(ctx context.Context, channel string, q surface.Thre
 		return out, err
 	}
 	if c.GuildID == 0 || isThread(c.Type) {
-		return out, fmt.Errorf("discord: conversation is not a server channel")
+		return out, refusal("list chat threads", "conversation is not a server channel")
 	}
 	var page struct {
 		Threads []historyChannel `json:"threads"`
@@ -138,6 +138,9 @@ func (d *Driver) ListThreads(ctx context.Context, channel string, q surface.Thre
 	}
 	if err != nil {
 		return out, historyError("list chat threads", err)
+	}
+	if q.Archived && len(page.Threads) > q.Limit {
+		return out, fmt.Errorf("discord: archive page exceeds the requested limit")
 	}
 	if !q.Archived {
 		slices.SortFunc(page.Threads, func(a, b historyChannel) int { return cmp(b.ID, a.ID) })
@@ -233,7 +236,7 @@ func (d *Driver) ReadMessages(ctx context.Context, conv surface.Conversation, q 
 		return out, err
 	}
 	if q.Before != "" && q.After != "" {
-		return out, fmt.Errorf("discord: before and after are mutually exclusive")
+		return out, refusal("read history", "before and after are mutually exclusive")
 	}
 	query := discord.QueryValues{"limit": q.Limit}
 	for key, value := range map[string]string{"before": q.Before, "after": q.After} {

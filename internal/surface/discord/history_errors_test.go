@@ -3,6 +3,7 @@ package discord
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/yousan/hataori/internal/surface"
@@ -130,5 +131,95 @@ func TestHistoryDeletedCursorProbeFallsBackOnce(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestHistoryLocalInputRefusals(t *testing.T) {
+	for _, name := range []string{"list-limit", "read-limit", "active-cursor", "archive-cursor", "message-cursor", "single-id", "both-cursors"} {
+		t.Run(name, func(t *testing.T) {
+			r := newFakeREST(t)
+			d := testDriver(t, 1, r, nil)
+			conv := surface.Conversation{Channel: "1000000000000000001"}
+			var err error
+			switch name {
+			case "list-limit":
+				_, err = d.ListThreads(context.Background(), conv.Channel, surface.ThreadQuery{})
+			case "read-limit":
+				_, err = d.ReadMessages(context.Background(), conv, surface.MessageQuery{})
+			case "active-cursor":
+				_, err = d.ListThreads(context.Background(), conv.Channel, surface.ThreadQuery{Limit: 2, Before: "invalid"})
+			case "archive-cursor":
+				_, err = d.ListThreads(context.Background(), conv.Channel, surface.ThreadQuery{Archived: true, Limit: 2, Before: "invalid"})
+			case "message-cursor":
+				_, err = d.ReadMessages(context.Background(), conv, surface.MessageQuery{Limit: 2, Before: "invalid"})
+			case "single-id":
+				_, err = d.ReadMessage(context.Background(), surface.MessageRef{Conv: conv, ID: "invalid"})
+			case "both-cursors":
+				_, err = d.ReadMessages(context.Background(), conv, surface.MessageQuery{Limit: 2, Before: "1000000000000000002", After: "1000000000000000003"})
+			}
+			if !errors.Is(err, surface.ErrRefused) || r.called("") != 0 {
+				t.Fatalf("invalid input must refuse without a request: err=%v requests=%d", err, r.called(""))
+			}
+		})
+	}
+}
+
+func TestHistoryParentBindingRefusesBeforeReading(t *testing.T) {
+	for _, shape := range []string{"wrong-parent", "thread-as-channel", "channel-as-thread"} {
+		for _, single := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/single=%v", shape, single), func(t *testing.T) {
+				thread := payload(t, "unbroken/rest-thread-for-pages.json")
+				conv := surface.Conversation{Channel: "1000000000000000999", Thread: id(thread["id"])}
+				if shape == "thread-as-channel" {
+					conv = surface.Conversation{Channel: conv.Thread}
+				} else if shape == "channel-as-thread" {
+					thread = payload(t, "third/rest-get-channel.json")
+					conv.Thread = id(thread["id"])
+				}
+				r := newFakeREST(t)
+				d := testDriver(t, 1, r, nil)
+				r.serveJSON(t, "GET /channels/"+id(thread["id"]), 200, thread)
+				var err error
+				if single {
+					_, err = d.ReadMessage(context.Background(), surface.MessageRef{Conv: conv, ID: "1000000000000000043"})
+				} else {
+					_, err = d.ReadMessages(context.Background(), conv, surface.MessageQuery{Limit: 2})
+				}
+				if !errors.Is(err, surface.ErrRefused) || r.called("") != 1 {
+					t.Fatalf("parent binding refusal must precede message GET: err=%v requests=%d", err, r.called(""))
+				}
+			})
+		}
+	}
+}
+
+func TestHistoryArchiveOverflowRefusesPartialPage(t *testing.T) {
+	for _, more := range []bool{false, true} {
+		t.Run(fmt.Sprintf("more=%v", more), func(t *testing.T) {
+			channel := payload(t, "third/rest-get-channel.json")
+			archived := payload(t, "second/rest-set-thread-archived.json")
+			r := newFakeREST(t)
+			d := testDriver(t, 1, r, nil)
+			r.serveJSON(t, "GET /channels/"+id(channel["id"]), 200, channel)
+			// Deliberately oversized composed envelope tests the defensive
+			// boundary. It is not an observation of a real archive response.
+			key := "GET /channels/" + id(channel["id"]) + "/threads/archived/public"
+			r.serveJSON(t, key, 200, map[string]any{"threads": []any{archived, archived}, "has_more": more})
+			page, err := d.ListThreads(context.Background(), id(channel["id"]), surface.ThreadQuery{Archived: true, Limit: 1})
+			if err == nil || len(page.Threads) != 0 || page.Next != "" {
+				t.Fatalf("archive overflow returned a lossy or invalid continuation: %+v err=%v", page, err)
+			}
+		})
+	}
+}
+
+func TestHistoryListingDirectConversationIsRefused(t *testing.T) {
+	channel := payload(t, "third/rest-get-direct-channel.json")
+	r := newFakeREST(t)
+	d := testDriver(t, 1, r, nil)
+	r.serve(t, "GET /channels/"+id(channel["id"]), "third/rest-get-direct-channel.json")
+	_, err := d.ListThreads(context.Background(), id(channel["id"]), surface.ThreadQuery{Limit: 2})
+	if !errors.Is(err, surface.ErrRefused) || r.called("") != 1 {
+		t.Fatalf("direct conversation must refuse before a collection GET: err=%v requests=%d", err, r.called(""))
 	}
 }

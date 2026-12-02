@@ -1017,7 +1017,7 @@ implements neither.
 
 Thread listing reads one channel's public active or public archived threads per
 query. Private threads never appear in those lists. Cursors for active threads
-are message ids; archived cursors are archive timestamps. Treat both as opaque
+are thread ids; archived cursors are archive timestamps. Treat both as opaque
 and reuse them only for the same channel and query kind. History reads accept
 before, after, or the last 1–100 messages, return them chronologically, and keep
 pagination moving past omitted system notices. Public thread type is reported
