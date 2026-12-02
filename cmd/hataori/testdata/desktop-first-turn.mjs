@@ -95,6 +95,7 @@ async function run() {
   assert.equal(prefs.nodeIntegration, false); assert.equal(prefs.sandbox, true); assert.equal(prefs.contextIsolation, true);
   assert.deepEqual(await evaluate(`({node:typeof require,process:typeof process,origin:location.origin})`), { node: 'undefined', process: 'undefined', origin: 'hataori-desktop://instance' });
   for (let i = 0; i < 200 && !(await evaluate(`!!document.querySelector('textarea:not([readonly])')`)); i++) await delay(50);
+  assert.equal(await evaluate(`!!document.querySelector('textarea:not([readonly])')`), true, 'first screen must show an editable request box');
   assert.equal(await evaluate(`document.querySelector('h1')?.textContent`), 'What would you like help with?');
   assert.equal(await evaluate(`!!document.querySelector('input,select,[data-work-summary]')`), false);
   const text = mode === 'ready' ? 'reply first local request completed' : 'reply retained local request';
@@ -127,6 +128,7 @@ async function run() {
     transport = new NativeTransport(process.env.FIRST_LOCAL_TRANSPORT, restarted.binding);
     await open();
     for (let i = 0; i < 200 && !(await evaluate(`document.querySelector('textarea')?.value===${JSON.stringify(text)} && document.querySelector('textarea').readOnly`)); i++) await delay(50);
+    assert.equal(await evaluate(`document.querySelector('textarea')?.value===${JSON.stringify(text)} && document.querySelector('textarea').readOnly`), true, 'reopened screen must show the retained request read-only');
     const reopened = await evaluate(`window.hataoriNative.desktop({action:'load'})`);
     assert.deepEqual(reopened.draft, draft);
     const after = await tell('verify', 'verified');
