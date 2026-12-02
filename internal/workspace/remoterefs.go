@@ -16,6 +16,8 @@ const remoteRefDepthLimit = 128
 // remoteReferences checks the storage that retains advertised remote tips.
 // Independent objects alone are insufficient: a ref that disappears with a
 // workspace can leave those objects unreachable and eligible for collection.
+// Both files-backend refs/packed-refs and reftable storage must be independent;
+// the latter includes tables.list and every table file below reftable/.
 // gitReads includes common directories; walk checks every intermediate link,
 // including a path through a root that ultimately leads back outside it.
 func (c *checker) remoteReferences(reads []string) (Reason, error) {
@@ -29,7 +31,7 @@ func (c *checker) remoteReferences(reads []string) (Reason, error) {
 		if !fi.IsDir() {
 			continue // A bundle or gitfile has no refs directory of its own.
 		}
-		for _, name := range []string{"refs", "packed-refs"} {
+		for _, name := range []string{"refs", "packed-refs", "reftable"} {
 			p := filepath.Join(r, name)
 			// Only a genuinely absent entry is optional. A dangling symlink,
 			// unreadable entry or disappearing child cannot establish proof.
@@ -38,7 +40,7 @@ func (c *checker) remoteReferences(reads []string) (Reason, error) {
 			} else if err != nil {
 				return "", err
 			}
-			if reason, err := c.remoteReferencePath(p, name == "refs", 0, &budget, seen); err != nil || reason != "" {
+			if reason, err := c.remoteReferencePath(p, name != "packed-refs", 0, &budget, seen); err != nil || reason != "" {
 				return reason, err
 			}
 		}
