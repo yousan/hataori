@@ -1524,10 +1524,14 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 	}
 	model, effort := a.c.ModelOf(r.Scope, chosen, r.Model, r.Effort)
 	if a.caller.Propose && !confined {
+		preferred, err := a.workerEffortForStart(ctx, r, chosen, confined, effort)
+		if err != nil {
+			return 0, err
+		}
 		// Nothing starts: a person decides (Caller.Propose).
 		p := r
 		p.Input = given
-		return 0, a.proposeStart(ctx, p, chosen, model, effort)
+		return 0, a.proposeStart(ctx, p, chosen, model, preferred)
 	}
 	// The key is per scope, so a caller cannot reach another scope's thread
 	// by reusing its key. Starts with one key run one at a time, so the
@@ -1540,6 +1544,13 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 		}
 		return id, a.c.sameKind(ctx, id, kind)
 	}
+	// An accepted key returns above even if an optional preference store is
+	// unavailable. Only a genuinely new start resolves the current default.
+	preferred, preferenceErr := a.workerEffortForStart(ctx, r, chosen, confined, effort)
+	if preferenceErr != nil {
+		return 0, preferenceErr
+	}
+	effort = preferred
 	if a.c.Placement == nil && r.Machine != "" && r.Machine != store.LocalMachine {
 		return 0, fmt.Errorf("core: machine is not configured: %w", session.ErrRefused)
 	}
