@@ -32,8 +32,8 @@ Historical event replay does not count or send an offered failure again.
 
 Remote messaging is not an atomic database transaction. Before posting, the
 front end records its intent durably. A successful response saves the message
-reference, and subsequent delivery edits that message. An explicit refusal
-can retry. An ambiguous result or a crash between POST and receipt cannot
+reference, and subsequent delivery edits that message. A permanent refusal stops delivery for that group. Temporary open/edit
+failures back off durably from five seconds to one hour. An ambiguous result or a crash between POST and receipt cannot
 safely retry after a service's nonce retention expires, so it is retained
 without reposting; the offline draft remains available. Failed edits never
 block later unrelated offers and never cause replacement DMs.

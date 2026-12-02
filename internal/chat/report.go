@@ -139,6 +139,7 @@ func (n reportNotice) message() surface.Message {
 type reportOffer struct {
 	id        int64
 	count     int
+	retries   int
 	attempted bool
 	recipient string
 	notice    reportNotice
@@ -171,7 +172,7 @@ func (f *FrontEnd) flushReportOffers(ctx context.Context) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	rows, err := f.Outbox.Store.DB.QueryContext(ctx, `SELECT id,count,attempted,recipient,message,dm_channel,dm_thread,dm_ref FROM report_offers WHERE client=? AND owner=? AND shown<count AND (attempted=0 OR dm_ref<>'') ORDER BY id`, f.Name, f.People.Owner())
+	rows, err := f.Outbox.Store.DB.QueryContext(ctx, `SELECT id,count,attempted,recipient,message,dm_channel,dm_thread,dm_ref,retries FROM report_offers WHERE client=? AND owner=? AND stopped=0 AND retry_at<=? AND shown<count AND (attempted=0 OR dm_ref<>'') ORDER BY id`, f.Name, f.People.Owner(), f.now().UnixMilli())
 	if err != nil {
 		return err
 	}
@@ -179,7 +180,7 @@ func (f *FrontEnd) flushReportOffers(ctx context.Context) error {
 	for rows.Next() {
 		var o reportOffer
 		var b string
-		if err = rows.Scan(&o.id, &o.count, &o.attempted, &o.recipient, &b, &o.ref.Conv.Channel, &o.ref.Conv.Thread, &o.ref.ID); err != nil {
+		if err = rows.Scan(&o.id, &o.count, &o.attempted, &o.recipient, &b, &o.ref.Conv.Channel, &o.ref.Conv.Thread, &o.ref.ID, &o.retries); err != nil {
 			break
 		}
 		if err = json.Unmarshal([]byte(b), &o.notice); err != nil {
@@ -199,7 +200,7 @@ func (f *FrontEnd) flushReportOffers(ctx context.Context) error {
 	var failures []error
 	for _, o := range offers {
 		if err := f.deliverReportOffer(ctx, o); err != nil {
-			failures = append(failures, err)
+			failures = append(failures, f.reportDeliveryFailed(ctx, o, err))
 		}
 	}
 	return errors.Join(failures...)
@@ -227,12 +228,6 @@ func (f *FrontEnd) deliverReportOffer(ctx context.Context, o reportOffer) error 
 		}
 		o.ref, err = f.Driver.Post(ctx, conv, "report."+strconv.FormatInt(o.id, 10), m)
 		if err != nil {
-			if errors.Is(err, surface.ErrRefused) {
-				save, done := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-				defer done()
-				_, saveErr := f.Outbox.Store.DB.ExecContext(save, `UPDATE report_offers SET attempted=0 WHERE id=?`, o.id)
-				return errors.Join(err, saveErr)
-			}
 			return err
 		}
 	} else {
@@ -244,6 +239,17 @@ func (f *FrontEnd) deliverReportOffer(ctx context.Context, o reportOffer) error 
 	// Finish the receipt even when cancellation follows successful delivery.
 	save, done := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer done()
-	_, err = f.Outbox.Store.DB.ExecContext(save, `UPDATE report_offers SET shown=?,dm_channel=?,dm_thread=?,dm_ref=? WHERE id=?`, o.count, o.ref.Conv.Channel, o.ref.Conv.Thread, o.ref.ID, o.id)
+	_, err = f.Outbox.Store.DB.ExecContext(save, `UPDATE report_offers SET shown=?,dm_channel=?,dm_thread=?,dm_ref=?,retries=0,retry_at=0 WHERE id=?`, o.count, o.ref.Conv.Channel, o.ref.Conv.Thread, o.ref.ID, o.id)
 	return err
+}
+
+// Permanent refusals are never polled again. Retryable opens/edits back off
+// durably; an uncertain POST remains attempted and cannot be reposted.
+func (f *FrontEnd) reportDeliveryFailed(ctx context.Context, o reportOffer, cause error) error {
+	save, done := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer done()
+	stopped := errors.Is(cause, surface.ErrRefused) || errors.Is(cause, surface.ErrGone) || errors.Is(cause, surface.ErrOtherIdentity)
+	delay := min(time.Hour, 5*time.Second*time.Duration(1<<min(o.retries, 10)))
+	_, err := f.Outbox.Store.DB.ExecContext(save, `UPDATE report_offers SET stopped=?,retry_at=?,retries=retries+1 WHERE id=?`, stopped, f.now().Add(delay).UnixMilli(), o.id)
+	return errors.Join(cause, err)
 }

@@ -230,7 +230,7 @@ func TestReportOfferFailedEditDoesNotBlockLaterGroups(t *testing.T) {
 	}
 }
 
-func TestReportOfferDefiniteRefusalCanRetry(t *testing.T) {
+func TestReportOfferDefiniteRefusalIsNotRetried(t *testing.T) {
 	f := reportFront(t)
 	e := reportFailure(t, f, "first", "crashed")
 	if err := f.fe.reportEvent(context.Background(), e); err != nil {
@@ -244,8 +244,8 @@ func TestReportOfferDefiniteRefusalCanRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	posts, _ := f.dmPosts()
-	if len(posts) != 1 {
-		t.Fatalf("posts=%d", len(posts))
+	if len(posts) != 0 {
+		t.Fatalf("refused offer was retried: posts=%d", len(posts))
 	}
 }
 
@@ -280,5 +280,46 @@ func TestReportOfferLatestDoesNotRegressAcrossReaders(t *testing.T) {
 	posts, m := f.dmPosts()
 	if len(posts) != 1 || !strings.Contains(m.Text, "2 failures") || !strings.Contains(m.Text, fmt.Sprintf("Latest thread: #%d ", newer.Thread)) {
 		t.Fatalf("latest regressed: %s", m.Text)
+	}
+}
+
+func TestReportOfferRetryBackoffAndPermanentEdit(t *testing.T) {
+	for _, permanent := range []bool{false, true} {
+		t.Run(fmt.Sprint(permanent), func(t *testing.T) {
+			f := reportFront(t)
+			now := time.Now()
+			f.fe.Now = func() time.Time { return now }
+			offer(t, f, reportFailure(t, f, "first", "crashed"))
+			second := reportFailure(t, f, "second", "crashed")
+			if err := f.fe.reportEvent(context.Background(), second); err != nil {
+				t.Fatal(err)
+			}
+			var cause error
+			if permanent {
+				cause = surface.ErrRefused
+			}
+			f.driver.Fail(fake.OpEdit, 1, cause)
+			if err := f.fe.flushReportOffers(context.Background()); err == nil {
+				t.Fatal("expected failure")
+			}
+			before := len(f.driver.Calls(f.dm()))
+			if err := f.fe.flushReportOffers(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if len(f.driver.Calls(f.dm())) != before {
+				t.Fatal("retried without backoff")
+			}
+			now = now.Add(2 * time.Hour)
+			if err := f.fe.flushReportOffers(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			after := len(f.driver.Calls(f.dm()))
+			if permanent && after != before {
+				t.Fatal("retried permanent refusal")
+			}
+			if !permanent && after != before+1 {
+				t.Fatal("did not retry temporary edit")
+			}
+		})
 	}
 }
