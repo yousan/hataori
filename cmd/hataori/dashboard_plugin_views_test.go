@@ -105,6 +105,7 @@ func TestDashboardPluginViews(t *testing.T) {
 	}
 	client := connect()
 	var signedOut, nonOwner atomic.Bool
+	var memberDiscoveryRefusals atomic.Int64
 	var mutations atomic.Int64
 	files := http.FileServer(http.Dir("../../internal/dashboard/page"))
 	s := httptest.NewServer(http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
@@ -138,6 +139,9 @@ func TestDashboardPluginViews(t *testing.T) {
 		switch r.URL.Path {
 		case "/api/pluginviews":
 			v, e := api.PluginViews(r.Context())
+			if nonOwner.Load() && errors.Is(e, control.ErrForbidden) {
+				memberDiscoveryRefusals.Add(1)
+			}
 			answer(v, e)
 		case "/api/pluginview":
 			q := r.URL.Query()
@@ -245,7 +249,14 @@ func TestDashboardPluginViews(t *testing.T) {
 	slow.Store(false)
 	nonOwner.Store(true)
 	b.until("non-owner has no view or data", `!document.querySelector('[data-plugin-tab]') && !document.querySelector('.plugin-chart')`)
+	// Observe more than two discovery intervals after refusal. At most one old
+	// request and one revision-triggered recheck may reach the central guard.
+	b.eval(`new Promise(resolve=>setTimeout(()=>resolve(true),11000))`, nil)
+	if n := memberDiscoveryRefusals.Load(); n < 1 || n > 2 {
+		t.Fatalf("member discovery must stop after refusal, got %d refused reads", n)
+	}
 	nonOwner.Store(false)
+	b.call("Page.navigate", map[string]any{"url": s.URL + "/?lang=ja"})
 	b.until("owner metadata restored", `!!document.querySelector('[data-plugin-tab]')`)
 	b.click(`[data-plugin-tab]`)
 	b.until("owner data restored", `document.querySelector('.plugin-dashboard')?.dataset.pluginState==='ready'`)

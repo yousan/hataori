@@ -2,7 +2,47 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { PluginViewLease } from "../src/pluginViewLease.ts";
 import { pluginSegments } from "../src/pluginViewSeries.ts";
-import type { PluginPoint } from "../src/pluginViews.ts";
+import { pollPluginViews } from "../src/pluginViewDiscovery.ts";
+import type { PluginPoint, PluginView } from "../src/pluginViews.ts";
+
+test("refused discovery stops until a fresh session poller and discards its old data", async (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  let reads = 0, visible: PluginView[] | null = null;
+  const lease = new PluginViewLease<PluginView[]>((value) => { visible = value; });
+  const refused = new Error("synthetic refusal");
+  const stop = pollPluginViews(lease, async () => { reads++; throw refused; }, (error) => error === refused);
+  await new Promise<void>((resolve) => queueMicrotask(resolve));
+  assert.equal(reads, 1);
+  assert.equal(visible, null);
+  context.mock.timers.tick(60_000);
+  await new Promise<void>((resolve) => queueMicrotask(resolve));
+  assert.equal(reads, 1, "a refused member must not repeatedly reach core refusal logging");
+  stop();
+  const restored = pollPluginViews(lease, async () => { reads++; return []; }, () => false);
+  await new Promise<void>((resolve) => queueMicrotask(resolve));
+  assert.equal(reads, 2, "a new session/revision rechecks current authority");
+  assert.deepEqual(visible, []);
+  restored();
+});
+
+test("temporary discovery failure retries and cleanup aborts a pending read", async (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  let reads = 0, signal: AbortSignal | undefined;
+  const lease = new PluginViewLease<PluginView[]>(() => {});
+  const stop = pollPluginViews(lease, async (s) => {
+    reads++;
+    if (reads === 1) throw new Error();
+    signal = s;
+    return await new Promise<PluginView[]>(() => {});
+  }, () => false);
+  await new Promise<void>((resolve) => queueMicrotask(resolve));
+  context.mock.timers.tick(5000);
+  assert.equal(reads, 2, "temporary failure must not be mistaken for authority refusal");
+  stop();
+  assert.equal(signal?.aborted, true);
+  context.mock.timers.tick(60_000);
+  assert.equal(reads, 2);
+});
 
 test("view lease clears within 15 seconds even while a refresh never answers", async (context) => {
   context.mock.timers.enable({ apis: ["setTimeout"] });

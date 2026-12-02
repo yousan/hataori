@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { lang, t } from "./catalog";
 import { watchProof } from "./session";
 import { PluginViewLease } from "./pluginViewLease";
+import { pollPluginViews } from "./pluginViewDiscovery";
 import { pluginData, pluginViews, PluginRefused, type PluginData, type PluginQuery, type PluginView } from "./pluginViews";
 import { pluginSegments } from "./pluginViewSeries";
 import "./pluginDashboard.css";
@@ -16,11 +17,8 @@ export function usePluginViews(signedOut: boolean) {
     const lease = new PluginViewLease<PluginView[]>((value) => setViews(value ?? []));
     activeLease.current = lease;
     setViews([]);
-    if (signedOut) return;
-    const poll = () => { void lease.load(pluginViews, () => true); };
-    poll();
-    const timer = setInterval(poll, 5000);
-    return () => { clearInterval(timer); lease.clear(); if (activeLease.current === lease) activeLease.current = null; };
+    const stop = signedOut ? () => lease.clear() : pollPluginViews(lease, pluginViews, (error) => error instanceof PluginRefused);
+    return () => { stop(); if (activeLease.current === lease) activeLease.current = null; };
   }, [signedOut, revision]);
   return { views: signedOut ? [] : views, revision, clear: () => { setViews([]); setRevision((n) => n + 1); } };
 }

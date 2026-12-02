@@ -3,7 +3,8 @@
 Implementation contract for #1239 under #338; coordinated with #1238/#1240.
 The implementation includes manifest/grants, central core checks, existing
 control-connection requests, read-only dashboard routes and isolated renderer.
-Final version/goldens, reviews and CI are not yet accepted by this checkpoint.
+Protocol 4.7 includes the runtime messages and new golden snapshots. Independent
+reviews and final-head/actual-main CI remain required before completion.
 #1204 Phase 4 requires actual runtime/API merge and CI evidence.
 
 ## Agreed source-independent time series
@@ -73,15 +74,17 @@ browser storage and runs no plugin-supplied script or markup. Existing dashboard
 CSP, listener, session and permission operations remain unchanged.
 The two new read paths pass existing native/member route admission and then
 reach central core authorization: native owners work; authenticated members
-are centrally refused and logged. Route admission does not grant view access.
+are centrally refused and logged. Discovery stops polling after an authority
+refusal until a fresh session/revision, avoiding repeated refusal warnings.
+Temporary failures retain retries. Route admission does not grant view access.
 
 ## Integration ownership
 
 Only optional plugin tabs immediately after Overview and their panels belong
 to this issue. SAME213's Settings/topbar appearance, SAME219's Work/sidebar and
 SAME220's Overview row/layout hunks stay with those owners. Generated assets
-are rebuilt from this branch only. Current protocol-version reservation is
-being coordinated separately; no held 5.0/5.1 work or historical golden is
-overwritten. Independent Codex implementation, separate authority/privacy,
+are rebuilt from this branch only. The released allocation is 4.7 before the
+held 5.0/5.1 work; no historical golden is overwritten. Its landing requires
+actual main to remain at 4.6. Independent Codex implementation, separate authority/privacy,
 real Claude review mandated by #338, full final-head CI and separate actual-main
 CI are required before completion. No deployment or host/plugin experiments.

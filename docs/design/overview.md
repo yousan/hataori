@@ -1990,8 +1990,8 @@ grant names exact view IDs explicitly; it grants no existing operation or text
 access. The daemon supplies the `control.PluginDashboard` interface; core
 authorization owns discovery and data access. The request/response fields,
 bounds, gap semantics and integration stage are documented in
-[the plugin dashboard contract](plugin-dashboard-views.md). #1239 adds its
-runtime operations and protocol/goldens with this boundary before ready.
+[the plugin dashboard contract](plugin-dashboard-views.md). Protocol 4.7 adds
+the runtime operations and golden snapshots with this boundary.
 
 ### Durable deferred management input
 
