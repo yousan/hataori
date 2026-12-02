@@ -391,3 +391,32 @@ func TestChannelNameLostJournalRowDoesNotReuseGeneration(t *testing.T) {
 		t.Fatal("recreated journal reused version", actual, err)
 	}
 }
+
+func TestChannelNameFailedOldCoreCannotRetryOverNewCore(t *testing.T) {
+	f := newFixture(t, fakeOwner{})
+	saveChannelName(t, f.core)
+	changed := maps.Clone(f.core.Scopes)
+	sc := changed["s"]
+	sc.Name = "Older failed intermediate source"
+	changed["s"] = sc
+	b := channelNameRestart(f, changed, "owner")
+	if _, err := f.core.Store.DB.Exec(`ALTER TABLE dashboard_channel_name_sources RENAME TO unavailable_label_fixture`); err != nil {
+		t.Fatal(err)
+	}
+	b.ObserveChannelNames(t.Context())
+	if _, err := f.core.Store.DB.Exec(`ALTER TABLE unavailable_label_fixture RENAME TO dashboard_channel_name_sources`); err != nil {
+		t.Fatal(err)
+	}
+	newer := channelNameOwner(channelNameRestart(f, f.core.Scopes, "owner"), "owner")
+	before, err := newer.ChannelName(t.Context(), "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := channelNameOwner(b, "owner").ChannelName(t.Context(), "s"); err == nil {
+		t.Fatal("older failed Core reacquired authority through retry")
+	}
+	after, err := newer.ChannelName(t.Context(), "s")
+	if err != nil || after != before {
+		t.Fatal("older failed retry overwrote the newer observation", after, err)
+	}
+}

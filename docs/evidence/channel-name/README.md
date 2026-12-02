@@ -97,3 +97,24 @@ write transactions without an aggregate deadline. A real second-connection lock
 made the new HTTP regression fail after three seconds before the fix. The
 projection now has one one-second budget and keeps every remaining configured
 fallback; the regression also checks ordinary storage after releasing its lock.
+Warnings are bounded to one per projection request. Malformed-input HTTP tests
+require exact 400 responses, and another person's scope-list read explicitly
+checks that it never receives the owner's override.
+
+The real Claude review confirmed the unrecorded-start counterexample and noted
+that transient lock contention can produce it too. Its suggested automatic retry
+cannot be adopted without a startup fence: a new regression proves a failed
+older Core must not re-acquire observation authority after a newer Core starts.
+Resetting the failure latch in a compiling overlay makes that assertion fail.
+The current behavior passes; it preserves fencing but does not solve the missing
+history, which remains the design hold.
+
+Conditional source questions were checked: Scope has no separate physical
+channel identity beyond its key/client; ShowIn names aliases, not a new owning
+channel. Daemon configuration is assembled before the observer and remains
+immutable; test source/owner mutations are serial fixtures. Directory.Owner is
+nil-safe; daemon Store construction succeeds before Core/observation. The
+existing screenshot helper is present at the authored base. Adding this route
+to actPaths subjects its POST to changeRoute's existing required-Origin check;
+it creates no exemption. These inspections do not replace full CI or resolve the
+known durable-start contract.

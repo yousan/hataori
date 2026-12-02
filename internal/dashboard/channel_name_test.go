@@ -107,7 +107,7 @@ func TestChannelNameHTTPReadWriteRefusalAndRequestChecks(t *testing.T) {
 	}
 	for _, input := range []string{`{}`, body(initial.Version) + `{}`, `{"scope":"scope-one","unknown":true}`, `{"scope":"scope-one","name":" x"}`} {
 		w = f.request(ChannelNamePath, "POST", "Bearer", token, input, f.s.local)
-		if w.Code != 400 && w.Code != 403 && w.Code != 409 {
+		if w.Code != http.StatusBadRequest {
 			t.Fatalf("invalid: %d", w.Code)
 		}
 	}
@@ -139,6 +139,10 @@ func TestChannelNameHTTPReadWriteRefusalAndRequestChecks(t *testing.T) {
 	other, _ := f.s.newSession(f.now.Add(time.Hour), "grace", control.WayLocal, time.Time{})
 	if w = f.request(path, "GET", "Bearer", other, "", f.s.local); w.Code != 403 {
 		t.Fatalf("other person read: %d", w.Code)
+	}
+	w = f.request(ScopesPath, "GET", "Bearer", other, "", f.s.local)
+	if w.Code != 200 || strings.Contains(w.Body.String(), saved.Name) {
+		t.Fatalf("other person's scope list exposed owner override: %d %s", w.Code, w.Body)
 	}
 	if w = f.request(ChannelNamePath, "POST", "Bearer", other, body(saved.Version), f.s.local); w.Code != 403 {
 		t.Fatalf("other person wrote: %d", w.Code)

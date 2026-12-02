@@ -313,6 +313,7 @@ func (s *Server) scopes(w http.ResponseWriter, r *http.Request) {
 		// multiply the wait by the number of otherwise visible channels.
 		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
 		defer cancel()
+		warned := false
 		for i := range ss {
 			if ctx.Err() != nil {
 				break
@@ -324,7 +325,10 @@ func (s *Server) scopes(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				// An optional label must never hide the existing channel list.
 				// Keep the configured/chat fallback without storage details.
-				s.Log.Warn("dashboard channel label unavailable")
+				if !warned && s.Log != nil {
+					s.Log.Warn("dashboard channel label unavailable")
+					warned = true
+				}
 				continue
 			}
 			if setting.Name != "" {

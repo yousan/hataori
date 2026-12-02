@@ -37,6 +37,7 @@ registers another boot or silently re-acquires a newer generation.
 | Old Core A or B after another startup | Cached boot differs from W.currentBoot | Refuse; never re-observe into authority |
 | Value table unavailable | W/J remain independent; explicit value operation fails | Preserve ordinary recovery and scope fallback |
 | J unavailable | W still records the startup; editor unavailable | Preserve ordinary recovery; next healthy observation detects gap |
+| W unavailable, J usable | No valid current boot was acquired | Do not stamp J.lastBoot or preserve a label as if history were proved; remain unavailable |
 
 This protocol covers an unrecorded J observation only when W reliably records
 the intervening startup. It is a design, not implemented or accepted runtime
@@ -56,6 +57,12 @@ At the final A, current configuration and every durable input are identical.
 Healthy persistence requires returning L in history 1. Source-return protection
 requires refusing L/V in history 2. Random boot IDs cannot distinguish the two
 histories. A bounded timeout and lifetime-only disablement leave the same gap.
+Retrying an initially failed, unregistered Core later is not an ordering proof:
+a newer Core may already have activated the source. Without a durable startup
+fence, the old retry can overwrite the newer observation. A retry policy cannot
+replace W or the accepted old-Core refusal contract. Bounded attempts can also
+fail under transient lock contention, so the counterexample does not require
+permanent table damage.
 
 The existing source supplies no guaranteed per-start record: instance opening
 locks an existing file without writing a boot identity; a schema-current store
