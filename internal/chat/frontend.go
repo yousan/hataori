@@ -332,7 +332,7 @@ func (f *FrontEnd) handle(in surface.Inbound) error {
 		return nil // stored by a concurrent delivery of another text
 	}
 	ref := in.Ref
-	_, err = f.start(ctx, request{author: in.Author, conv: in.Ref.Conv, key: in.Ref.ID, reply: &ref, files: attachmentsOf(in)}, f.newWords(o), n)
+	_, err = f.start(ctx, request{author: in.Author, conv: in.Ref.Conv, key: in.Ref.ID, at: in.Time, reply: &ref, files: attachmentsOf(in)}, f.newWords(o), n)
 	return err
 }
 
@@ -342,6 +342,7 @@ type request struct {
 	conv   surface.Conversation // where it was asked; its channel is the scope
 	thread string               // an unlinked chat thread an order-call reuses; otherwise open one
 	key    string               // the Start's key, under which chat_triggers keeps it
+	at     time.Time            // the trigger message's service time; zero for a command
 	reply  *surface.MessageRef  // what an answer replies to
 	files  []control.IncomingFile
 }
@@ -432,7 +433,7 @@ func (f *FrontEnd) start(ctx context.Context, r request, o order, n int64) (cont
 	// In the channel, the core asks this front end to open a chat thread
 	// on the trigger. An existing unlinked chat thread is linked in place.
 	id, startErr := api.Start(ctx, control.StartRequest{Machine: o.Machine, Key: r.key, Scope: channel, Thread: r.thread, Repo: o.Repo,
-		Agent: o.Agent, Model: o.Model, Effort: o.Effort, Input: control.Input{Text: o.Prompt, Attachments: r.files}})
+		Agent: o.Agent, Model: o.Model, Effort: o.Effort, Input: control.Input{Text: o.Prompt, Attachments: r.files}, Since: r.at})
 	switch {
 	case errors.Is(startErr, control.ErrForbidden), errors.Is(startErr, control.ErrUnknownAgent):
 		return 0, nil // the core logged it; nothing is shown to the author
