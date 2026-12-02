@@ -44,8 +44,8 @@ const (
 	statusLineLast = "claude-statusline-last.json"
 )
 
-// userLineTimeout bounds the user's status line command, and everything it
-// started: on the deadline its process group is killed.
+// userLineTimeout bounds the user's status line command. Its process group
+// is killed when the command finishes or reaches this deadline.
 var userLineTimeout = 10 * time.Second
 
 // statusLine is the statusLine setting.
@@ -133,8 +133,9 @@ Claude Code's status line in a hataori session. Reads the status line's
 input on stdin, hands its rate_limits to the session host named by
 $` + host.HookEnvVar + ` when they change (FILE keeps what was handed on
 last). Unchanged cached values do not renew the report's age. Runs COMMAND
-with sh and the same input, and prints what it printed. Exit status 0, or
-64 for bad arguments.
+with sh and the same input, and prints what it printed. Descendants remaining
+in its process group are killed when COMMAND ends or times out. Exit status
+0, or 64 for bad arguments.
 `
 
 // StatusLineMain is `hataori statusline`. Nothing it fails to do stops
@@ -158,8 +159,8 @@ func StatusLineMain(args []string, stdin io.Reader, stdout, stderr io.Writer, ge
 	return 0
 }
 
-// userLine runs the user's status line command with input and returns
-// what it printed.
+// userLine runs the user's status line command with input, cleans up its
+// process group on completion or timeout, and returns what it printed.
 func userLine(command string, input []byte) []byte {
 	if command == "" {
 		return nil

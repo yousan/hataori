@@ -58,7 +58,7 @@ func TestStatusLineDescendantsTerminated(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pidFile := filepath.Join(t.TempDir(), "child.pid")
-			command := "sleep 30" + tc.redirect + " & printf '%s\\n' \"$!\" > " + shellQuote(pidFile) + "; printf 'partial\\n'; " + tc.tail
+			command := "sleep 30" + tc.redirect + " & printf '%s %s\\n' \"$$\" \"$!\" > " + shellQuote(pidFile) + "; printf 'partial\\n'; " + tc.tail
 			start := time.Now()
 			out := userLine(command, []byte("input"))
 			returned := time.Since(start)
@@ -66,13 +66,27 @@ func TestStatusLineDescendantsTerminated(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+			pids := strings.Fields(string(data))
+			if len(pids) != 2 {
+				t.Fatalf("invalid shell/child PIDs: %q", data)
+			}
+			shellPID, err := strconv.Atoi(pids[0])
+			if err != nil || shellPID <= 0 {
+				t.Fatalf("invalid shell PID %q: %v", data, err)
+			}
+			pid, err := strconv.Atoi(pids[1])
 			if err != nil || pid <= 0 {
 				t.Fatalf("invalid child PID %q: %v", data, err)
 			}
 			var status syscall.WaitStatus
 			reaped := false
 			defer func() {
+				// The outer shell may die before reaping the inner shell. It
+				// is then ours too; otherwise ECHILD means it was already reaped.
+				if got, err := syscall.Wait4(shellPID, &status, syscall.WNOHANG, nil); got == 0 && err == nil {
+					syscall.Kill(shellPID, syscall.SIGKILL)
+					syscall.Wait4(shellPID, &status, 0, nil)
+				}
 				if reaped {
 					return
 				}
@@ -83,9 +97,9 @@ func TestStatusLineDescendantsTerminated(t *testing.T) {
 					syscall.Wait4(pid, &status, 0, nil)
 				}
 			}()
-			// Give a killed child time to become waitable, but require it gone
-			// by the timeout boundary even when userLine returned much earlier.
-			deadline := start.Add(userLineTimeout + 500*time.Millisecond)
+			// Cleanup must happen when userLine returns, including early exits;
+			// allow only a short grace for a killed child to become waitable.
+			deadline := time.Now().Add(500 * time.Millisecond)
 			for {
 				got, err := syscall.Wait4(pid, &status, syscall.WNOHANG, nil)
 				// The killed inner shell may not have exited yet, so adoption
@@ -111,6 +125,9 @@ func TestStatusLineDescendantsTerminated(t *testing.T) {
 			}
 			if returned > userLineTimeout+500*time.Millisecond {
 				t.Fatalf("userLine returned after %v", returned)
+			}
+			if tc.tail == "" && returned >= userLineTimeout/2 {
+				t.Fatalf("completed command waited for timeout: returned after %v", returned)
 			}
 			if got, err := syscall.Wait4(unrelated.Process.Pid, &status, syscall.WNOHANG, nil); got != 0 || err != nil {
 				if got == unrelated.Process.Pid || err == syscall.ECHILD {
