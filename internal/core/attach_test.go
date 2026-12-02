@@ -103,7 +103,7 @@ func TestAttachTerminalWakesWithoutInput(t *testing.T) {
 	if err := f.core.Store.DB.QueryRow(`SELECT first_input, attach_requested_at FROM sessions WHERE id = ?`, sid).Scan(&fi, &attachRequested); err != nil {
 		t.Fatal(err)
 	}
-	if fi != `{"principal":"owner","key":"","text":"","wake":true,"no_input":true}` {
+	if fi != `{"accepted_operation":128,"principal":"owner","key":"","text":"","wake":true,"no_input":true}` {
 		t.Fatalf("first input %s", fi)
 	}
 	if attachRequested <= 0 {

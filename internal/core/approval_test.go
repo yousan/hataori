@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/people"
 	"github.com/yousan/hataori/internal/session"
+	"github.com/yousan/hataori/internal/store"
 )
 
 func TestApprovalInterruptOnce(t *testing.T) {
@@ -250,6 +252,226 @@ func approvalState(t *testing.T, f *fixture, req control.RequestID) string {
 		t.Fatal(err)
 	}
 	return state
+}
+
+// #902: any failure after accepting the reason must prevent an opposite
+// answer. The queued input survives a refusal, and approving again decides
+// only the original turn without accepting or delivering the reason twice.
+func TestApprovalCannotBeRefusedAfterItsReasonWasAccepted(t *testing.T) {
+	for _, ended := range []bool{false, true} {
+		t.Run(fmt.Sprintf("ended=%v", ended), func(t *testing.T) {
+			ctx := context.Background()
+			f, _, sid, _, req := approvalFixture(t)
+			interruptErr := errors.New("the session is not reconnected yet")
+			f.runner.interruptErr = interruptErr
+			if err := f.owner.Answer(ctx, req, control.Answer{Allow: true}); !errors.Is(err, interruptErr) {
+				t.Fatalf("the first approval: %v", err)
+			}
+			var pendingID int64
+			var pending string
+			if err := f.core.Store.DB.QueryRow(`SELECT id, data FROM pending_inputs WHERE session_id = ? AND json_extract(data, '$.origin.key') = ? AND written = 0`, sid, "approval:"+string(req)).Scan(&pendingID, &pending); err != nil {
+				t.Fatal(err)
+			}
+			var input session.PendingInput
+			if err := json.Unmarshal([]byte(pending), &input); err != nil || input.Text != "supervisor\nurgent" {
+				t.Fatalf("the accepted reason: %s, %v", pending, err)
+			}
+			before := f.runner.Calls()
+			if err := f.owner.Answer(ctx, req, control.Answer{Choices: []string{"refuse"}}); !errors.Is(err, ErrNotOpen) {
+				t.Errorf("refusal of an accepted reason: %v", err)
+			}
+			if state := approvalState(t, f, req); state != "open" {
+				t.Errorf("the refused retry changed the decision to %q", state)
+			}
+			var answered int
+			if err := f.core.Store.DB.QueryRow(`SELECT count(*) FROM events WHERE kind = 'approval_answered'`).Scan(&answered); err != nil || answered != 0 {
+				t.Fatalf("answered events after the refusal: %d, %v", answered, err)
+			}
+			var kept string
+			if err := f.core.Store.DB.QueryRow(`SELECT data FROM pending_inputs WHERE id = ? AND written = 0`, pendingID).Scan(&kept); err != nil || kept != pending {
+				t.Fatalf("the queued reason changed: %s, %v", kept, err)
+			}
+			if got := f.runner.Calls(); got != before {
+				t.Fatalf("the refusal called the runner: %q", got)
+			}
+			if ended {
+				f.agentEvent(t, sid, 2, agent.Event{Kind: agent.TurnEnded, Status: agent.Completed})
+			}
+			if err := f.owner.Answer(ctx, req, control.Answer{Allow: true}); err != nil {
+				t.Fatal(err)
+			}
+			want := "interrupted"
+			if ended {
+				want = "ended"
+			}
+			if got := approvalState(t, f, req); got != want {
+				t.Fatalf("reapproved state: %q, want %q", got, want)
+			}
+			var n int
+			if err := f.core.Store.DB.QueryRow(`SELECT count(*) FROM pending_inputs WHERE session_id = ? AND json_extract(data, '$.origin.key') = ?`, sid, "approval:"+string(req)).Scan(&n); err != nil || n != 1 {
+				t.Fatalf("copies of the reason: %d, %v", n, err)
+			}
+			if calls := f.runner.Calls(); strings.Contains(calls, "deliver supervisor\nurgent") {
+				t.Fatalf("a retry delivered the reason again: %q", calls)
+			}
+		})
+	}
+}
+
+func TestApprovalRefusalIgnoresAnUnrelatedSendReceipt(t *testing.T) {
+	for _, sameTarget := range []bool{false, true} {
+		t.Run(fmt.Sprintf("sameTarget=%v", sameTarget), func(t *testing.T) {
+			ctx := context.Background()
+			f, target, _, _, req := approvalFixture(t)
+			if !sameTarget {
+				other, sid := f.running(t, "unrelated")
+				f.agentEvent(t, sid, 2, agent.Event{Kind: agent.TurnEnded, Status: agent.Completed})
+				target = other
+			}
+			asker := f.core.As(control.Caller{From: "supervisor:s", Scopes: []string{"s"}, May: control.OpSend, OrdinaryOnly: true})
+			if err := asker.Send(ctx, target, "approval:"+string(req), control.Input{Text: "unrelated input"}, control.Deliver); err != nil {
+				t.Fatal(err)
+			}
+			before := f.runner.Calls()
+			if err := f.owner.Answer(ctx, req, control.Answer{Choices: []string{"refuse"}}); err != nil {
+				t.Fatalf("an unrelated send blocked the owner's refusal: %v", err)
+			}
+			if got := approvalState(t, f, req); got != "refused" {
+				t.Fatalf("approval state: %q", got)
+			}
+			if got := f.runner.Calls(); got != before {
+				t.Fatalf("the refusal called the runner: %q", got)
+			}
+		})
+	}
+}
+
+func TestApprovalLegacyReceiptRequiresExplicitReapproval(t *testing.T) {
+	ctx := context.Background()
+	f, _, sid, _, req := approvalFixture(t)
+	if err := f.core.Store.Update(ctx, func(tx *store.Tx) error {
+		_, err := tx.Accept(ctx, "send:s\x00approval:"+string(req), []byte(`{"thread":2,"session":2,"text":"supervisor\nurgent"}`))
+		if err != nil {
+			return err
+		}
+		_, err = tx.Accept(ctx, store.LegacyApprovalInputPrefix+string(req), nil)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.owner.Answer(ctx, req, control.Answer{}); !errors.Is(err, ErrNotOpen) || !strings.Contains(err.Error(), "may already have been accepted before upgrade") {
+		t.Fatalf("legacy refusal: %v", err)
+	}
+	if got := approvalState(t, f, req); got != "open" {
+		t.Fatalf("legacy state: %q", got)
+	}
+	f.agentEvent(t, sid, 2, agent.Event{Kind: agent.TurnEnded, Status: agent.Completed})
+	before := f.runner.Calls()
+	if err := f.owner.Answer(ctx, req, control.Answer{Allow: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := approvalState(t, f, req); got != "ended" {
+		t.Fatalf("reapproved legacy state: %q", got)
+	}
+	if got := f.runner.Calls(); got != before {
+		t.Fatalf("legacy reapproval repeated the input: %q", got)
+	}
+}
+
+// #902: the window refuses the interrupt, but the approved reason was
+// taken and handed over. A later refusal must not contradict that input.
+func TestApprovalCannotBeRefusedAfterItsInterruptWasNotTaken(t *testing.T) {
+	ctx := context.Background()
+	f, _, sid, _, req := approvalFixture(t)
+	f.runner.interruptErr = fmt.Errorf("the fake's window: %w", control.ErrNotInterrupted)
+	before := f.runner.Calls()
+	if err := f.owner.Answer(ctx, req, control.Answer{Allow: true}); !errors.Is(err, control.ErrNotInterrupted) {
+		t.Fatalf("the approval: %v", err)
+	}
+	if got := strings.TrimPrefix(f.runner.Calls(), before+"; "); got != "deliver supervisor\nurgent" {
+		t.Fatalf("runner calls after the approval: %q", got)
+	}
+	if err := f.owner.Answer(ctx, req, control.Answer{Choices: []string{"refuse"}}); !errors.Is(err, ErrNotOpen) {
+		t.Errorf("a refusal after the reason was given: %v", err)
+	}
+	if got := approvalState(t, f, req); got != "not_interrupted" {
+		t.Errorf("approval state: %q", got)
+	}
+	var data []byte
+	if err := f.core.Store.DB.QueryRow(`SELECT data FROM events WHERE kind = 'approval_answered'`).Scan(&data); err != nil {
+		t.Fatal(err)
+	}
+	var answer struct {
+		Allow   bool   `json:"allow"`
+		Outcome string `json:"outcome"`
+	}
+	if err := json.Unmarshal(data, &answer); err != nil {
+		t.Fatal(err)
+	}
+	if !answer.Allow || answer.Outcome != "not_interrupted" {
+		t.Errorf("approval_answered contradicts the accepted reason: %s", data)
+	}
+	f.agentEvent(t, sid, 2, agent.Event{Kind: agent.TurnEnded, Status: agent.Completed})
+	if calls := f.runner.Calls(); strings.Contains(calls, "interrupt") || strings.Count(calls, "deliver supervisor\nurgent") != 1 {
+		t.Fatalf("runner calls after the turn ended: %q", calls)
+	}
+}
+
+func TestApprovalRecordsRejectedInterruptDespiteDeliveryErrorOrCancellation(t *testing.T) {
+	for _, cancelCall := range []bool{false, true} {
+		t.Run(fmt.Sprintf("cancel=%v", cancelCall), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			f, _, _, _, req := approvalFixture(t)
+			f.runner.interruptErr = control.ErrNotInterrupted
+			deliveryErr := errors.New("the reason could not be handed over")
+			f.runner.deliverErr = deliveryErr
+			if cancelCall {
+				f.runner.beforeInterrupt = cancel
+			}
+			err := f.owner.Answer(ctx, req, control.Answer{Allow: true})
+			if !errors.Is(err, control.ErrNotInterrupted) || !errors.Is(err, deliveryErr) {
+				t.Fatalf("the approval lost an error: %v", err)
+			}
+			if got := approvalState(t, f, req); got != "not_interrupted" {
+				t.Fatalf("approval state: %q", got)
+			}
+			if err := f.owner.Answer(context.Background(), req, control.Answer{}); !errors.Is(err, ErrNotOpen) {
+				t.Fatalf("a refusal after the input was taken: %v", err)
+			}
+		})
+	}
+}
+
+func TestApprovalAnsweredAgainWhenWindowDoesNotTakeInterrupt(t *testing.T) {
+	for _, failOutcome := range []bool{false, true} {
+		t.Run(fmt.Sprintf("outcome=%v", failOutcome), func(t *testing.T) {
+			ctx := context.Background()
+			f, _, _, _, req := approvalFixture(t)
+			if failOutcome {
+				failOutcomeOnce(f)
+			} else {
+				f.runner.interruptErr = errors.New("the session is not reconnected yet")
+			}
+			if err := f.owner.Answer(ctx, req, control.Answer{Allow: true}); err == nil {
+				t.Fatal("the first answer: no error")
+			}
+			before := f.runner.Calls()
+			f.runner.interruptErr = fmt.Errorf("the fake's window: %w", control.ErrNotInterrupted)
+			if err := f.owner.Answer(ctx, req, control.Answer{Allow: true}); !errors.Is(err, control.ErrNotInterrupted) {
+				t.Fatalf("the repeated approval: %v", err)
+			}
+			if got := approvalState(t, f, req); got != "not_interrupted" {
+				t.Fatalf("approval state: %q", got)
+			}
+			if err := f.owner.Answer(ctx, req, control.Answer{}); !errors.Is(err, ErrNotOpen) {
+				t.Fatalf("a refusal after the repeated approval: %v", err)
+			}
+			if got := f.runner.Calls(); got != before {
+				t.Fatalf("the repeated answer called the runner again: %q", got)
+			}
+		})
+	}
 }
 
 // #523: the first answer's interrupt fails (the session is not reconnected

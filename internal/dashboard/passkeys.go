@@ -97,6 +97,9 @@ var bodyTimeout = 10 * time.Second
 // changeRoute reports whether method and path name a route that takes a
 // request other than GET or HEAD.
 func changeRoute(method, path string) bool {
+	if method == http.MethodPost && path == DashboardAccessPath {
+		return true
+	}
 	switch method {
 	case http.MethodPost:
 		switch path {

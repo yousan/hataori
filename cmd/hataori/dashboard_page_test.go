@@ -28,11 +28,13 @@ import (
 // browser is a headless Chrome driven over the DevTools protocol: the
 // dashboard's page as a person's browser runs it, against a real daemon.
 type browser struct {
-	t       browserTest
-	conn    *websocket.Conn
-	id      int
-	timeout time.Duration // how long until waits
-	poll    time.Duration // how long until waits between two tries
+	t              browserTest
+	conn           *websocket.Conn
+	id             int
+	timeout        time.Duration // how long until waits
+	poll           time.Duration // how long until waits between two tries
+	commandTimeout time.Duration // zero keeps the normal 30-second command deadline
+	diagnostics    *browserDiagnostics
 	// events are the DevTools events read so far, in order, such as the
 	// page's requests once Network.enable is called.
 	events []cdpEvent
@@ -166,7 +168,9 @@ func newBrowser(t *testing.T, flags ...string) *browser {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { conn.Close() })
-	return &browser{t: t, conn: conn, timeout: 20 * time.Second, poll: 50 * time.Millisecond}
+	return &browser{t: t, conn: conn, timeout: 20 * time.Second, poll: 50 * time.Millisecond,
+		diagnostics: &browserDiagnostics{process: cmd.Process, output: out,
+			endpoint: "http://127.0.0.1:" + port + "/json/list", target: targets[i].WebSocketDebuggerURL}}
 }
 
 // tail is the end of the file at path: its last 4 KiB.
@@ -199,10 +203,15 @@ func (b *browser) call(method string, params any) json.RawMessage {
 func (b *browser) send(method string, params any) (json.RawMessage, string) {
 	b.t.Helper()
 	b.id++
-	b.conn.SetWriteDeadline(time.Now().Add(30 * time.Second))
-	b.conn.SetReadDeadline(time.Now().Add(30 * time.Second))
+	started := time.Now()
+	commandTimeout := b.commandTimeout
+	if commandTimeout == 0 {
+		commandTimeout = 30 * time.Second
+	}
+	b.conn.SetWriteDeadline(started.Add(commandTimeout))
+	b.conn.SetReadDeadline(started.Add(commandTimeout))
 	if err := b.conn.WriteJSON(map[string]any{"id": b.id, "method": method, "params": params}); err != nil {
-		b.t.Fatal(err)
+		b.transportFailure("write", method, params, started, err)
 	}
 	for {
 		var m struct {
@@ -213,7 +222,7 @@ func (b *browser) send(method string, params any) (json.RawMessage, string) {
 			Error  *struct{ Message string }
 		}
 		if err := b.conn.ReadJSON(&m); err != nil {
-			b.t.Fatalf("%s: %v", method, err)
+			b.transportFailure("read", method, params, started, err)
 		}
 		if m.ID == 0 && m.Method != "" {
 			b.events = append(b.events, cdpEvent{m.Method, m.Params})

@@ -273,7 +273,7 @@ func TestDashboardNarrowRebuiltOutput(t *testing.T) {
 	n := int64(stateOf(c, ids[0]).ID)
 	b.click(`.narrow-list [data-section=rest] summary`)
 	b.click(fmt.Sprintf(`.narrow-list .row[data-thread="%d"]`, n))
-	b.until("the conversation", fmt.Sprintf(`document.querySelectorAll('[data-narrow-thread="%d"] .narrow-pane [data-conversation] .conv-list > li').length >= 5 && !document.querySelector('.narrow-pane .xterm')`, n))
+	b.until("the conversation", fmt.Sprintf(`document.querySelectorAll('[data-narrow-thread="%d"] .narrow-pane [data-conversation] .conv-list li[data-kind]').length >= 5 && !document.querySelector('.narrow-pane .xterm')`, n))
 	b.noSideScroll("the conversation")
 	b.click(`.narrow-back`)
 	b.until("the list again", `!!document.querySelector('.narrow-list') && !document.querySelector('.narrow-thread')`)

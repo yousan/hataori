@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -18,6 +19,103 @@ const testToken = "tok-0123456789abcdef0123456789abcdef"
 type links struct {
 	mu sync.Mutex
 	n  int
+}
+
+type finishingDriver struct {
+	*fake.Driver
+	finishes []surface.MessageRef
+	err      error
+}
+
+func (d *finishingDriver) FinishCommand(_ context.Context, ref surface.MessageRef) error {
+	d.finishes = append(d.finishes, ref)
+	return d.err
+}
+
+func TestDashboardDeliveryFinishesWithoutResending(t *testing.T) {
+	for _, conv := range []surface.Conversation{chanConv, {Channel: channel, Thread: "thread"}} {
+		t.Run(conv.Thread, func(t *testing.T) {
+			var d *finishingDriver
+			f := newFront(t, workspaces{}, func(fe *FrontEnd) {
+				d = &finishingDriver{Driver: fe.Driver.(*fake.Driver), err: errors.New("cleanup failed")}
+				fe.Driver = d
+			})
+			l := &links{}
+			f.core.SignIn = l
+			c := f.command(conv, fake.Person(owner), "finish", dashboardCommand)
+			if len(d.finishes) != 1 || d.finishes[0] != *c.Reply {
+				t.Fatal("delivery did not dismiss the command response")
+			}
+			d.err = nil
+			old := f.fe
+			f.fe = &FrontEnd{Name: old.Name, Driver: old.Driver, People: old.People, Log: old.Log,
+				Outbox: old.Outbox, Scopes: old.Scopes, API: old.API}
+			f.fe.Command(c) // cleanup alone retries after front-end restart
+			f.fe.Command(c)
+			if l.made() != 1 || len(d.finishes) != 3 {
+				t.Fatalf("links=%d cleanup calls=%d", l.made(), len(d.finishes))
+			}
+			direct, err := f.driver.OpenDirect(context.Background(), owner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := postsIn(f.driver, direct); len(got) != 1 {
+				t.Fatalf("direct posts=%d, want one", len(got))
+			}
+			if got := postsIn(f.driver, conv); len(got) != 0 {
+				t.Fatalf("unexpected channel posts: %d", len(got))
+			}
+		})
+	}
+}
+
+type failedLinks struct{}
+
+func (failedLinks) NewLink(context.Context, string, control.Way) (string, error) {
+	return "", errors.New("fixture link creation failure")
+}
+
+func TestDashboardFailuresAnswerTheRequester(t *testing.T) {
+	for _, tc := range []struct{ name, who, want string }{
+		{"denied", outsider, "You may not sign in"},
+		{"missing", owner, "has no dashboard"},
+		{"creation", owner, "selected dashboard listener"},
+		{"dm", owner, "direct message could not be sent"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFront(t, workspaces{})
+			switch tc.name {
+			case "creation":
+				f.core.SignIn = failedLinks{}
+			case "dm":
+				f.core.SignIn = &links{}
+				f.fe.Driver = echoing{f.driver}
+			}
+			c := f.command(chanConv, fake.Person(tc.who), "failure", dashboardCommand)
+			f.fe.Command(c)
+			if tc.name == "missing" || tc.name == "creation" {
+				direct, _ := f.driver.OpenDirect(context.Background(), tc.who)
+				p := postsIn(f.driver, direct)
+				if len(p) != 1 || !strings.Contains(p[0], tc.want) || !strings.Contains(p[0], "config/hataori.json") || len(postsIn(f.driver, chanConv)) != 0 {
+					t.Fatal("missing setup did not yield one private, actionable result")
+				}
+				return
+			}
+			f.settled(t, chanConv)
+			n := 0
+			for _, call := range f.driver.Calls(chanConv) {
+				if call.Op == fake.OpPost && call.Message.ReplyTo != nil {
+					n++
+					if *call.Message.ReplyTo != *c.Reply || !strings.Contains(call.Message.Text, tc.want) || strings.Contains(call.Message.Text, testToken) {
+						t.Fatal("failure did not answer only the original requester safely")
+					}
+				}
+			}
+			if n != 1 {
+				t.Fatalf("answers=%d, want one", n)
+			}
+		})
+	}
 }
 
 func (l *links) NewLink(context.Context, string, control.Way) (string, error) {

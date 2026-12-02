@@ -191,7 +191,7 @@ func (f *FrontEnd) press(s surface.Selection, rest string) {
 	case errors.Is(err, control.ErrForbidden):
 		// The core logged it.
 	case err != nil:
-		ignored("the answer was not taken", err)
+		ignored("answer returned an error", err)
 	}
 }
 
