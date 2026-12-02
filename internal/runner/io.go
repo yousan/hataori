@@ -160,6 +160,11 @@ func (r *Runner) warmIO(lv *live) ([]agent.HookReply, error) {
 	}
 	first := map[string]int64{}
 	for _, rd := range reads {
+		if a, err := readAttribution(rd); err != nil {
+			return nil, err
+		} else if a != nil {
+			continue
+		}
 		if _, ok := first[rd.path]; !ok {
 			first[rd.path] = rd.start
 		}
@@ -185,6 +190,11 @@ func (r *Runner) warmIO(lv *live) ([]agent.HookReply, error) {
 	plan = append(plan, reads...)
 	data := make([][]byte, len(plan))
 	for i, rd := range plan {
+		if a, err := readAttribution(rd); err != nil {
+			return nil, err
+		} else if a != nil {
+			continue
+		}
 		b, s, err := r.readBytes(lv, rd.path, rd.start, rd.end)
 		if err != nil {
 			return nil, err
@@ -205,6 +215,14 @@ func (r *Runner) warmIO(lv *live) ([]agent.HookReply, error) {
 		}
 	}
 	for i, rd := range plan {
+		if a, err := readAttribution(rd); err != nil {
+			return nil, err
+		} else if a != nil {
+			if c, ok := lv.codec.(agent.TurnAttributor); ok {
+				c.RestoreTurnAttribution(*a)
+			}
+			continue
+		}
 		if rd.path == "@screen" {
 			replies = append(replies, lv.codec.Decode(agent.Screen, data[i]).Reply...)
 			continue
