@@ -246,6 +246,9 @@ func (r *Runner) background(ctx context.Context, tx *store.Tx, id int64) (n int,
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, false, nil
 	}
+	if err == nil {
+		n, err = remainingBackground(ctx, tx, id, n)
+	}
 	if err == nil && outcome == session.Failure && r.activeAge(ctx, tx, id, time.UnixMilli(updated)) >= r.backgroundWait() {
 		n = 0
 	}

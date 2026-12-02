@@ -165,3 +165,72 @@ func TestBackgroundChildrenEvidencePrepared1407(t *testing.T) {
 		})
 	}
 }
+
+// This calls the production query/reduction/timeout path, using only a private
+// store and actual machine commits. No host, sleep, close, or input writer runs.
+func TestBackgroundChildrenIntegrated1407(t *testing.T) {
+	ctx := context.Background()
+	st, _, m := childStore1407(t)
+	m.Now = nil
+	r := &Runner{Store: st}
+	check := func(want int, stopped bool) {
+		t.Helper()
+		err := st.Update(ctx, func(tx *store.Tx) error {
+			got, stop, err := r.background(ctx, tx, 1)
+			if err == nil && (got != want || stop != stopped) {
+				t.Errorf("background %d/%v, want %d/%v", got, stop, want, stopped)
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(0, false) // Original no-row contract.
+	if err := m.Apply(ctx, 1, session.Input{Kind: session.Send, Key: "root"}); err != nil {
+		t.Fatal(err)
+	}
+	seq := uint64(0)
+	emit := func(e agent.Event) {
+		t.Helper()
+		seq++
+		e.Seq = seq
+		if err := m.Apply(ctx, 1, session.Input{Kind: session.AgentEvent, Agent: e}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	emit(agent.Event{Kind: agent.SubagentStarted, ID: "a"})
+	emit(agent.Event{Kind: agent.SubagentStarted, ID: "b"})
+	emit(agent.Event{Kind: agent.TurnEnded, Status: agent.Failed, Reason: agent.APIError, Background: 2, Subagents: []string{"a", "b"}})
+	check(2, false)
+	emit(agent.Event{Kind: agent.SubagentEnded, ID: "a"})
+	check(1, false)
+	check(1, false)
+	emit(agent.Event{Kind: agent.SubagentEnded, ID: "a"})
+	check(1, false)
+	emit(agent.Event{Kind: agent.SubagentEnded, ID: "b"})
+	check(0, false)
+	emit(agent.Event{Kind: agent.SubagentStarted, ID: "b"})
+	check(1, false)
+	if _, err := st.DB.Exec(`UPDATE turns SET reason='interrupted',stopped_by='owner' WHERE session_id=1`); err != nil {
+		t.Fatal(err)
+	}
+	check(1, true)
+	if _, err := st.DB.Exec(`UPDATE sessions SET updated_at=0 WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
+	check(0, true) // Existing failure timeout remains the final override.
+	// A failed original Scan must retain its error, never invoke reconciliation.
+	if _, err := st.DB.Exec(`UPDATE turns SET background='invalid' WHERE session_id=1`); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Update(ctx, func(tx *store.Tx) error {
+		_, _, err := r.background(ctx, tx, 1)
+		if err == nil {
+			t.Error("query failure was swallowed")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -190,3 +190,56 @@ func TestBackgroundReplayAndConcurrentRead1407(t *testing.T) {
 		t.Fatal("child still running")
 	}
 }
+
+// Reactivation has no matching runtime capture. Exercise decoded transitions
+// after genuine initial child events, without writing a synthetic wire fixture.
+func TestChildReactivation1407(t *testing.T) {
+	for _, missedStart := range []bool{false, true} {
+		t.Run(map[bool]string{false: "observed-first-start", true: "missed-first-start"}[missedStart], func(t *testing.T) {
+			c, child, activityEnd, childEnd, _ := backgroundFixture1407(t)
+			if missedStart {
+				delete(c.childTurns, child)
+			}
+			c.Decode(agent.Output, childEnd)
+			var a agent.Actions
+			c.startChildTurn(&a, child, "next-benign-child-turn")
+			if len(a.Events) != 1 || a.Events[0].Kind != agent.SubagentStarted {
+				t.Fatal(a)
+			}
+			a = agent.Actions{}
+			c.startChildTurn(&a, child, "next-benign-child-turn")
+			if len(a.Events) != 0 {
+				t.Fatal("duplicate start", a)
+			}
+			start, _ := childCommand1407(t, child)
+			c.Decode(agent.Output, start)
+			for _, line := range [][]byte{activityEnd, childEnd} {
+				a := c.Decode(agent.Output, line)
+				if len(a.Events) != 0 || len(a.Write) != 0 {
+					t.Fatal("stale completion released new child", a)
+				}
+			}
+			a = agent.Actions{}
+			c.turnCompleted(&a, params{Turn: wireTurn{ID: c.turnID, Status: "failed"}})
+			for _, e := range a.Events {
+				if e.Kind == agent.SubagentEnded || e.Kind == agent.ToolEnded && e.Parent == child {
+					t.Fatal("reactivated child ended", e)
+				}
+				if e.Kind == agent.TurnEnded && (e.Background != 1 || !reflect.DeepEqual(e.Subagents, []string{child}) || e.Status != agent.Failed) {
+					t.Fatal(e)
+				}
+			}
+			a = agent.Actions{}
+			c.completeChildTurn(&a, child, "next-benign-child-turn")
+			if len(a.Events) != 2 || a.Events[0].Kind != agent.ToolEnded || a.Events[1].Kind != agent.SubagentEnded || len(a.Write) != 0 {
+				t.Fatal(a)
+			}
+			a = agent.Actions{}
+			c.startChildTurn(&a, child, "next-benign-child-turn")
+			c.completeChildTurn(&a, child, "next-benign-child-turn")
+			if len(a.Events) != 0 || len(c.backgroundSubagents()) != 0 {
+				t.Fatal("duplicate lifecycle", a)
+			}
+		})
+	}
+}

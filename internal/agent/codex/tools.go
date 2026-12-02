@@ -8,10 +8,52 @@ import (
 
 // toolState tracks tool and subagent lifecycles in start order.
 type toolState struct {
-	tools     map[string]agent.Event // lifecycle metadata only; activity is never cached
-	toolOrder []string
-	subagents map[string]agent.Event
-	subOrder  []string
+	tools      map[string]agent.Event // lifecycle metadata only; activity is never cached
+	toolOrder  []string
+	subagents  map[string]agent.Event
+	subOrder   []string
+	childTurns map[string]*childTurns
+}
+
+// childTurns distinguishes a child's later turns from duplicate terminal
+// notifications. Parent activity notifications carry no child turn identity.
+type childTurns struct {
+	current    string
+	seen       map[string]bool
+	nativeOnly bool
+}
+
+func (c *codec) startChildTurn(a *agent.Actions, id, turn string) {
+	if turn == "" {
+		return
+	}
+	if c.childTurns == nil {
+		c.childTurns = make(map[string]*childTurns)
+	}
+	state := c.childTurns[id]
+	if state == nil {
+		state = &childTurns{seen: make(map[string]bool)}
+		c.childTurns[id] = state
+	}
+	if state.seen[turn] {
+		return
+	}
+	state.seen[turn] = true
+	state.current = turn
+	state.nativeOnly = state.nativeOnly || len(state.seen) > 1
+	if e := c.subagents[id]; e.Kind == agent.SubagentEnded {
+		state.nativeOnly = true
+		e.Kind = agent.SubagentStarted
+		c.subagents[id] = e
+		c.emit(a, e)
+	}
+}
+
+func (c *codec) completeChildTurn(a *agent.Actions, id, turn string) {
+	if state := c.childTurns[id]; state != nil && state.current != turn {
+		return
+	}
+	c.endSubagent(a, id)
 }
 
 // startSubagent reports a subagent once.
@@ -70,7 +112,12 @@ func (c *codec) toolItem(a *agent.Actions, p params, method string, line []byte)
 		if it.Kind == "started" {
 			c.startSubagent(a, it.AgentThreadID, name)
 		} else if it.Kind == "completed" {
-			c.endSubagent(a, it.AgentThreadID)
+			// After reactivation, only the native child's turn/completed
+			// identifies which turn ended. A late parent activity may belong
+			// to an older turn; it cannot end the new work.
+			if state := c.childTurns[it.AgentThreadID]; state == nil || !state.nativeOnly {
+				c.endSubagent(a, it.AgentThreadID)
+			}
 		}
 		return true
 	}

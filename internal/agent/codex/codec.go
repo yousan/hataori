@@ -351,10 +351,12 @@ func (c *codec) Decode(src agent.Source, line []byte) agent.Actions {
 	if p.ThreadID != "" && c.session != "" && p.ThreadID != c.session {
 		if _, ok := c.subagents[p.ThreadID]; ok {
 			switch m.Method {
+			case "turn/started":
+				c.startChildTurn(&a, p.ThreadID, p.Turn.ID)
 			case "item/started", "item/completed":
 				c.toolItem(&a, p, m.Method, line)
 			case "turn/completed":
-				c.endSubagent(&a, p.ThreadID)
+				c.completeChildTurn(&a, p.ThreadID, p.Turn.ID)
 			}
 		}
 		return a
