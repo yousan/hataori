@@ -12,6 +12,8 @@ const deliveryEventType = "hataori_outbox"
 
 // deliveryMetadata is an outbound envelope, not a service response decoder.
 // The caller supplies an opaque outbox key, never message content or a secret.
+// This encoder preserves that supplied identity; it does not sanitize arbitrary
+// user data into a key or establish which keys the service preserves/accepts.
 type deliveryMetadata struct {
 	EventType    string            `json:"event_type"`
 	EventPayload map[string]string `json:"event_payload"`
@@ -26,6 +28,8 @@ func encodeDeliveryMetadata(key string) ([]byte, error) {
 
 // deliveryMetadataKey checks an already normalized envelope. Only our exact
 // envelope is an identity; extra payload fields and foreign events are refused.
+// A future decoder must independently reject ambiguous raw fields; unmarshalling
+// arbitrary service JSON into this outbound struct is not that validation.
 func deliveryMetadataKey(m deliveryMetadata) (string, bool) {
 	key, ok := m.EventPayload["key"]
 	return key, m.EventType == deliveryEventType && len(m.EventPayload) == 1 && ok && validDeliveryKey(key)
@@ -71,6 +75,10 @@ type deliveryState struct {
 // serialize access, execute each issued ticket at most once, and finish/abandon
 // that operation before reporting its result. No new operation is issued while
 // a ticket is outstanding. Planning a post never records success.
+// To abandon a finished operation, report an empty history/result for its ticket.
+// A false result is a refusal, not a retry instruction; the caller diagnoses
+// invalid/ambiguous inputs instead of blindly looping. Accepted references are
+// retained for this planner's lifetime; integration owns its lifetime policy.
 //
 // Each previously unseen conversation/key requires its own reconciliation.
 // This conservative helper does not implement a conversation-wide history
@@ -115,7 +123,10 @@ type deliveryCandidate struct {
 
 // Complete means an authoritative search for this exact conversation/key, not
 // merely one page with no match. Unknown, partial, failed or inaccessible reads
-// must leave it false. No service payload is accepted here.
+// must leave it false. The evidence must cover any earlier writes for this
+// identity, including an uncertain post: a lagging read cannot prove no-match.
+// Integration must establish service key preservation and search consistency
+// before asserting completeness. No service payload is accepted here.
 type deliveryHistory struct {
 	Conv       surface.Conversation
 	Key        string
@@ -130,7 +141,7 @@ func (p *deliveryPlanner) reconciled(ticket *deliveryTicket, history deliveryHis
 		return false
 	}
 	id := ticket.identity
-	p.states[id] = deliveryState{}
+	delete(p.states, id)
 	if history.Conv != id.conv || history.Key != id.key || !history.Complete {
 		return false
 	}
@@ -166,7 +177,7 @@ func (p *deliveryPlanner) posted(ticket *deliveryTicket, result deliveryResult) 
 		return false
 	}
 	id := ticket.identity
-	p.states[id] = deliveryState{}
+	delete(p.states, id)
 	if !result.Accepted || result.Key != id.key || result.Ref.Conv != id.conv || result.Ref.ID == "" {
 		return false
 	}

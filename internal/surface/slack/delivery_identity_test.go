@@ -243,3 +243,24 @@ func TestDeliveryInvalidIdentity(t *testing.T) {
 		t.Fatal("invalid identity created state")
 	}
 }
+
+func TestDeliveryAbandonedAttemptAndAuthoritativeNoMatch(t *testing.T) {
+	conv := surface.Conversation{Channel: "channel"}
+	var p deliveryPlanner
+	read := deliveryTestPlan(t, &p, conv, "key", deliveryReconcile)
+	if p.reconciled(read.ticket, deliveryHistory{}) || len(p.states) != 0 {
+		t.Fatal("abandoned read must leave no evidence or retained entry")
+	}
+	post := deliveryTestPost(t, &p, conv, "key")
+	if p.posted(post.ticket, deliveryResult{}) || len(p.states) != 0 {
+		t.Fatal("abandoned post must leave no evidence or retained entry")
+	}
+	// This is explicitly authoritative normalized input covering the earlier
+	// attempt, not a claim that any particular service read offers consistency.
+	// A new complete no-match can permit a fresh attempt after uncertainty.
+	fresh := deliveryTestPost(t, &p, conv, "key")
+	if fresh.ticket == post.ticket {
+		t.Fatal("uncertain post reused its spent ticket")
+	}
+	deliveryTestPlan(t, &p, conv, "key", deliveryWait)
+}
