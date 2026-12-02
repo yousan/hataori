@@ -55,7 +55,9 @@ warmup gap; CPU also warms again after a missed interval or a restart. The plugi
 stops when its control connection fails and the existing runtime owns restart.
 A missing lifecycle grant immediately makes only thread counts unavailable.
 Thread reads have a separate one-second budget within the sampling budget;
-timed-out replies are discarded by ID without closing the control connection.
+admission and writes honor that context, and timed-out replies are discarded by
+ID without closing the control connection. A failed/partial frame write closes
+the failed transport because its framing can no longer be trusted.
 A daemon `plugin_stopping` request exits cleanly. Host probes are synchronous:
 a kernel-blocked filesystem `statfs` cannot be cancelled by a Go context and may
 stall collection/pruning until it returns or the process is stopped. Once it

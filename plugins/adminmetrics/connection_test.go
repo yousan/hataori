@@ -236,3 +236,53 @@ func TestMissingLifecycleGrantDoesNotBlockHostSample(t *testing.T) {
 	requireValue(t, sample.Values[1], 5000000*1024)
 	requireGap(t, sample.Values[8], Unavailable, AccessUnavailable)
 }
+
+func TestBlockedControlWriteHonorsCallerDeadline(t *testing.T) {
+	a, b := net.Pipe()
+	defer b.Close()
+	go func() { var v any; json.NewDecoder(b).Decode(&v); fmt.Fprintln(b, `{"version":"4.6"}`) }()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	c, e := connect(ctx, a, "synthetic-token")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer c.Close()
+	deadline, stop := context.WithTimeout(ctx, 25*time.Millisecond)
+	defer stop()
+	done := make(chan error, 1)
+	go func() { _, e := c.Threads(deadline, control.Filter{}); done <- e }()
+	select {
+	case e := <-done:
+		if e == nil {
+			t.Fatal("blocked write succeeded")
+		}
+	case <-ctx.Done():
+		t.Fatal("write ignored caller deadline")
+	}
+}
+
+func TestControlAdmissionIsCancellable(t *testing.T) {
+	for _, which := range []string{"call", "write"} {
+		t.Run(which, func(t *testing.T) {
+			c := &Connection{callGate: make(chan struct{}, 1), writeGate: make(chan struct{}, 1)}
+			if which == "call" {
+				c.callGate <- struct{}{}
+			} else {
+				c.writeGate <- struct{}{}
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
+			defer cancel()
+			done := make(chan error, 1)
+			go func() { _, e := c.Threads(ctx, control.Filter{}); done <- e }()
+			select {
+			case e := <-done:
+				if e == nil {
+					t.Fatal("blocked admission succeeded")
+				}
+			case <-time.After(time.Second):
+				t.Fatal("admission ignored cancellation")
+			}
+		})
+	}
+}
