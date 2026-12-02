@@ -1,0 +1,148 @@
+package chat
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/yousan/hataori/internal/agent"
+	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/session"
+	"github.com/yousan/hataori/internal/surface"
+	"github.com/yousan/hataori/internal/surface/fake"
+)
+
+// somebodyElsesThread models a service returning a thread a person opened
+// on the trigger before the daemon caught up with that message.
+type somebodyElsesThread struct {
+	*fake.Driver
+	conv surface.Conversation
+}
+
+func (d *somebodyElsesThread) OpenThread(context.Context, surface.Conversation, string) (surface.Conversation, bool, error) {
+	return d.conv, false, nil
+}
+
+func TestTriggerInSomebodyElsesThreadExcludesEarlierInput(t *testing.T) {
+	f := newFront(t, workspaces{})
+	conv := surface.Conversation{Channel: channel, Thread: "already-there"}
+	f.fe.Driver = &somebodyElsesThread{Driver: f.driver, conv: conv}
+	old := f.driver.Inject(conv, fake.Person(owner), "old conversation")
+	old.Time = time.Now().Add(-time.Hour)
+	f.deliver(chanConv, fake.Person(owner), "!go repo:https://example.com/r.git new work")
+	var opened bool
+	var since, made int64
+	if err := f.core.Store.DB.QueryRow(`SELECT opened, since, created_at FROM links WHERE thread = ?`, conv.Thread).Scan(&opened, &since, &made); err != nil {
+		t.Fatal(err)
+	}
+	if opened || since != made {
+		t.Errorf("existing thread: opened %v, since %d, created %d; want false and creation boundary", opened, since, made)
+	}
+	if err := f.core.Machine.Apply(context.Background(), 1, session.Input{Kind: session.AgentEvent,
+		Agent: agent.Event{Seq: 1, Kind: agent.SessionReady}}); err != nil {
+		t.Fatal(err)
+	}
+	api := f.core.As(control.Caller{Principal: "owner", Scopes: []string{channel}, May: control.OpSend})
+	if err := api.Send(context.Background(), f.threadAt(t, conv), "ready", control.Input{Text: "ready"}, control.Refuse); err != nil {
+		t.Fatal(err)
+	}
+	if before, err := f.fe.handleCaughtUp(context.Background(), old); err != nil || !before {
+		t.Errorf("earlier input: skipped %v, error %v", before, err)
+	}
+	var inputs int
+	if err := f.core.Store.DB.QueryRow(`SELECT count(*) FROM events WHERE kind = 'input' AND json_extract(data, '$.text') = ?`, old.Text).Scan(&inputs); err != nil {
+		t.Fatal(err)
+	}
+	if inputs != 0 {
+		t.Errorf("%d earlier messages became input", inputs)
+	}
+	threads, err := f.core.As(control.Caller{Principal: "owner", Scopes: []string{channel}, May: control.OpRead}).Threads(context.Background(), control.Filter{})
+	if err != nil || len(threads) != 1 || len(threads[0].Links) != 1 || threads[0].Links[0].Opened {
+		t.Errorf("reported links: %+v, %v", threads, err)
+	}
+	f.fe.ArchiveWhenAsleep = map[string]bool{channel: true}
+	for _, change := range []string{`{"from":"idle","to":"asleep"}`, `{"from":"idle","to":"closed"}`} {
+		rows, err := f.fe.archiveRows(context.Background(), control.Event{Thread: f.threadAt(t, conv), Scope: channel, Kind: "state", Data: []byte(change)}, []surface.Conversation{conv})
+		if err != nil || len(rows) != 0 {
+			t.Errorf("existing thread lifecycle rows: %v, %v", rows, err)
+		}
+	}
+	next := f.driver.Inject(conv, fake.Person(owner), "new conversation")
+	next.Time = time.Now().Add(time.Second)
+	if before, err := f.fe.handleCaughtUp(context.Background(), next); before || err != nil {
+		t.Errorf("new input: skipped %v, error %v", before, err)
+	}
+	if got := f.runner.handed(); len(got) != 2 || got[1] != "deliver new conversation" {
+		t.Errorf("delivered %v; want ready and new conversation only", got)
+	}
+}
+
+// A cached result must retain its creator decision after the front end is
+// replaced, before the core has committed the first link.
+func TestTriggerCacheKeepsThreadCreator(t *testing.T) {
+	for _, own := range []bool{false, true} {
+		t.Run(map[bool]string{false: "somebody else", true: "client"}[own], func(t *testing.T) {
+			f := newFront(t, workspaces{})
+			if !own {
+				f.fe.Driver = &somebodyElsesThread{Driver: f.driver, conv: surface.Conversation{Channel: channel, Thread: "existing"}}
+			}
+			in := f.driver.Inject(chanConv, fake.Person(owner), "!go work")
+			ctx := context.Background()
+			if _, _, err := f.fe.remember(ctx, in.Ref, in.Text); err != nil {
+				t.Fatal(err)
+			}
+			link, opened, err := f.fe.NewThread(ctx, channel, in.Ref.ID, "work")
+			if err != nil || opened != own {
+				t.Fatalf("first: %v, %v", opened, err)
+			}
+			// No driver: a persisted result answers without another service call.
+			restarted := &FrontEnd{Name: f.fe.Name, Outbox: f.fe.Outbox}
+			again, opened, err := restarted.NewThread(ctx, channel, in.Ref.ID, "work")
+			if err != nil || again != link || opened != own {
+				t.Fatalf("cached: %v, %v, %v; want %v, %v", again, opened, err, link, own)
+			}
+		})
+	}
+}
+
+// Returning an existing thread from NewThread must take the same privacy
+// check as naming that thread in the request, for both Start and Link.
+func TestReturnedExistingThreadKeepsConfinedPrivacyCheck(t *testing.T) {
+	for _, link := range []bool{false, true} {
+		t.Run(map[bool]string{false: "Start", true: "Link"}[link], func(t *testing.T) {
+			f := conversationsFront(t)
+			ctx := context.Background()
+			private := surface.Conversation{Channel: channel, Thread: "private"}
+			f.driver.SetPrivate(private, true)
+			var id control.ThreadID
+			if link {
+				if err := f.fe.handle(callMessage(surface.Conversation{Channel: channel, Thread: "public"}, "public", fake.Person(owner), "hello")); err != nil {
+					t.Fatal(err)
+				}
+				id = f.runner.all()[0].Thread
+				// Remove the existing link so Link asks the owner for one.
+				if _, err := f.core.Store.DB.Exec(`DELETE FROM links WHERE thread_id = ?`, int64(id)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.fe.Driver = &somebodyElsesThread{Driver: f.driver, conv: private}
+			var err error
+			if link {
+				_, err = f.core.As(control.Caller{Principal: "owner", Scopes: []string{channel}, May: control.OpSend}).Link(ctx, id, control.LinkRef{Client: "chat", Channel: channel})
+			} else {
+				err = f.fe.handle(callMessage(chanConv, "private-result", fake.Person(owner), "hello"))
+			}
+			if link && !errors.Is(err, control.ErrForbidden) || !link && err != nil {
+				t.Fatalf("private returned thread: %v; want forbidden", err)
+			}
+			var n int
+			if err := f.core.Store.DB.QueryRow(`SELECT count(*) FROM links WHERE thread = ?`, private.Thread).Scan(&n); err != nil || n != 0 {
+				t.Fatalf("private links %d, error %v", n, err)
+			}
+			if !link && len(f.runner.all()) != 0 {
+				t.Fatal("private session launched")
+			}
+		})
+	}
+}

@@ -61,7 +61,7 @@ var (
 
 func TestRecordsCallsInOrder(t *testing.T) {
 	d := New()
-	th, err := d.OpenThread(ctx, ch, "title")
+	th, _, err := d.OpenThread(ctx, ch, "title")
 	if err != nil || th.Channel != "c1" || th.Thread == "" {
 		t.Fatalf("OpenThread = %+v, %v", th, err)
 	}

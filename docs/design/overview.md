@@ -2871,9 +2871,11 @@ type ThreadLink struct {
 // ScopeOwner is the client that gives a scope its threads. The core asks
 // the owner for a new thread's first link, after the Start is allowed; key
 // is the Start's key. A chat front end opens a chat thread, from the
-// trigger message when key is one, and returns where.
+// trigger message when key is one, and returns where. The boolean reports
+// whether the client made the conversation, including recovery of an earlier
+// open; unknown ownership is false. Earlier text is then not input.
 type ScopeOwner interface {
-	NewThread(ctx context.Context, scope, key, title string) (LinkRef, error)
+	NewThread(ctx context.Context, scope, key, title string) (LinkRef, bool, error)
 }
 
 // LinkChecker is a client's check before a confined thread is linked to an
@@ -3040,8 +3042,10 @@ type Driver interface {
 
 	// OpenThread opens a thread in parent.Channel, from the message
 	// parent.Thread names when it is set; a message that has a thread
-	// already gets that thread back, and no second one is opened.
-	OpenThread(ctx context.Context, parent Conversation, title string) (Conversation, error)
+	// already gets that thread back, and no second one is opened. The boolean
+	// says the service identifies the driver as its creator, including a
+	// recovered earlier open; unknown ownership is false.
+	OpenThread(ctx context.Context, parent Conversation, title string) (Conversation, bool, error)
 	// OpenDirect returns the private conversation with one person, given
 	// by the person's id on the service.
 	OpenDirect(ctx context.Context, who string) (Conversation, error)

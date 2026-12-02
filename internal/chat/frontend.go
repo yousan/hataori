@@ -205,25 +205,26 @@ func (f *FrontEnd) context() context.Context {
 // trigger's Start, whose key is the trigger message's id, the thread is
 // opened from the trigger message (threadOf); for one another client
 // makes, in the channel.
-func (f *FrontEnd) NewThread(ctx context.Context, scope, key, title string) (control.LinkRef, error) {
+func (f *FrontEnd) NewThread(ctx context.Context, scope, key, title string) (control.LinkRef, bool, error) {
 	var n int
 	err := f.Outbox.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM chat_triggers WHERE client = ? AND channel = ? AND message = ?`,
 		f.Name, scope, key).Scan(&n)
 	if err != nil {
-		return control.LinkRef{}, err
+		return control.LinkRef{}, false, err
 	}
 	thread := ""
+	var opened bool
 	if n > 0 {
-		thread, err = f.threadOf(ctx, surface.MessageRef{Conv: surface.Conversation{Channel: scope}, ID: key}, title)
+		thread, opened, err = f.threadOf(ctx, surface.MessageRef{Conv: surface.Conversation{Channel: scope}, ID: key}, title)
 	} else {
 		var conv surface.Conversation
-		conv, err = f.Driver.OpenThread(ctx, surface.Conversation{Channel: scope}, title)
+		conv, opened, err = f.Driver.OpenThread(ctx, surface.Conversation{Channel: scope}, title)
 		thread = conv.Thread
 	}
 	if err != nil {
-		return control.LinkRef{}, err
+		return control.LinkRef{}, false, err
 	}
-	return control.LinkRef{Client: f.Name, Channel: scope, Thread: thread}, nil
+	return control.LinkRef{Client: f.Name, Channel: scope, Thread: thread}, opened, nil
 }
 
 // from is the id the core resolves an author's input by.
@@ -480,32 +481,33 @@ func (f *FrontEnd) start(ctx context.Context, r request, o order, n int64) (cont
 // /new command is no message: its thread is opened in the channel alone.
 // Its title is the prompt's first line; the driver cuts it to what the
 // service takes.
-func (f *FrontEnd) threadOf(ctx context.Context, ref surface.MessageRef, prompt string) (string, error) {
+func (f *FrontEnd) threadOf(ctx context.Context, ref surface.MessageRef, prompt string) (string, bool, error) {
 	f.opening.Lock()
 	defer f.opening.Unlock()
 	db := f.Outbox.Store.DB
 	var thread string
-	if err := db.QueryRowContext(ctx, `SELECT thread FROM chat_triggers WHERE client = ? AND channel = ? AND message = ?`,
-		f.Name, ref.Conv.Channel, ref.ID).Scan(&thread); err != nil {
-		return "", err
+	var opened bool
+	if err := db.QueryRowContext(ctx, `SELECT thread, opened FROM chat_triggers WHERE client = ? AND channel = ? AND message = ?`,
+		f.Name, ref.Conv.Channel, ref.ID).Scan(&thread, &opened); err != nil {
+		return "", false, err
 	}
 	if thread != "" {
-		return thread, nil
+		return thread, opened, nil
 	}
 	title, _, _ := strings.Cut(strings.TrimSpace(prompt), "\n")
 	from := ref.ID
 	if strings.HasPrefix(from, commandKey) {
 		from = ""
 	}
-	conv, err := f.Driver.OpenThread(ctx, surface.Conversation{Channel: ref.Conv.Channel, Thread: from}, strings.TrimSpace(title))
+	conv, opened, err := f.Driver.OpenThread(ctx, surface.Conversation{Channel: ref.Conv.Channel, Thread: from}, strings.TrimSpace(title))
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
-	if _, err := db.ExecContext(ctx, `UPDATE chat_triggers SET thread = ? WHERE client = ? AND channel = ? AND message = ?`,
-		conv.Thread, f.Name, ref.Conv.Channel, ref.ID); err != nil {
-		return "", err
+	if _, err := db.ExecContext(ctx, `UPDATE chat_triggers SET thread = ?, opened = ? WHERE client = ? AND channel = ? AND message = ?`,
+		conv.Thread, opened, f.Name, ref.Conv.Channel, ref.ID); err != nil {
+		return "", false, err
 	}
-	return conv.Thread, nil
+	return conv.Thread, opened, nil
 }
 
 var errNoEvent = errors.New("the thread has no events")

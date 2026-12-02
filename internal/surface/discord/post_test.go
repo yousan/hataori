@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/disgoorg/snowflake/v2"
+
 	"github.com/yousan/hataori/internal/surface"
 )
 
@@ -51,7 +53,7 @@ func TestOpenThread(t *testing.T) {
 	ch, msg := id(from["parent_id"]), id(from["id"]) // the thread has its message's id
 	r.serve(t, "POST /channels/"+ch+"/messages/"+msg+"/threads", "bot/rest-thread-from-message.json")
 	d := testDriver(t, botID(t), r, nil)
-	conv, err := d.OpenThread(context.Background(), surface.Conversation{Channel: ch, Thread: msg}, strings.Repeat("あ", 150))
+	conv, _, err := d.OpenThread(context.Background(), surface.Conversation{Channel: ch, Thread: msg}, strings.Repeat("あ", 150))
 	if err != nil || conv != (surface.Conversation{Channel: ch, Thread: id(from["id"])}) {
 		t.Fatalf("OpenThread: %+v, %v", conv, err)
 	}
@@ -62,7 +64,7 @@ func TestOpenThread(t *testing.T) {
 
 	without := payload(t, "second/rest-thread-without-message.json")
 	r.serve(t, "POST /channels/"+ch+"/threads", "second/rest-thread-without-message.json")
-	conv, err = d.OpenThread(context.Background(), surface.Conversation{Channel: ch}, "a title")
+	conv, _, err = d.OpenThread(context.Background(), surface.Conversation{Channel: ch}, "a title")
 	if err != nil || conv != (surface.Conversation{Channel: ch, Thread: id(without["id"])}) {
 		t.Fatalf("OpenThread without a message: %+v, %v", conv, err)
 	}
@@ -82,12 +84,48 @@ func TestOpenThreadAgainFromTheSameMessage(t *testing.T) {
 	r.serve(t, "POST /channels/"+ch+"/messages/"+m+"/threads", "rethread/rest-rethread-again.json")
 	r.serve(t, "GET /channels/"+ch+"/messages/"+m, "rethread/rest-rethread-get-message.json")
 	d := testDriver(t, botID(t), r, nil)
-	conv, err := d.OpenThread(context.Background(), surface.Conversation{Channel: ch, Thread: m}, "again")
+	conv, _, err := d.OpenThread(context.Background(), surface.Conversation{Channel: ch, Thread: m}, "again")
 	if err != nil || conv != (surface.Conversation{Channel: ch, Thread: id(first["id"])}) {
 		t.Fatalf("OpenThread: %+v, %v; want the thread %s opened the first time", conv, err, id(first["id"]))
 	}
 	if n := r.called("POST /channels/"); n != 1 {
 		t.Fatalf("%d thread requests, want 1", n)
+	}
+}
+
+// Replay the captured existing-thread reply without changing the service's
+// creator. Only the configured account changes: the same reply can recover
+// our lost answer or identify a thread somebody else made.
+func TestOpenThreadReportsCapturedCreator(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		self    snowflake.ID
+		unknown bool
+		want    bool
+	}{
+		{"own lost answer", snowflake.MustParse(id(payload(t, "rethread/rest-rethread-first.json")["owner_id"])), false, true},
+		{"another account", botID(t), false, false},
+		{"unknown creator", botID(t), true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newFakeREST(t)
+			msg := payload(t, "rethread/rest-rethread-get-message.json")
+			ch, m := id(msg["channel_id"]), id(msg["id"])
+			r.serve(t, "POST /channels/"+ch+"/messages/"+m+"/threads", "rethread/rest-rethread-again.json")
+			if tc.unknown {
+				// Deliberately remove evidence from a real capture; this is a
+				// refusal control, not a claim of another captured response.
+				delete(msg["thread"].(map[string]any), "owner_id")
+				r.serveJSON(t, "GET /channels/"+ch+"/messages/"+m, 200, msg)
+			} else {
+				r.serve(t, "GET /channels/"+ch+"/messages/"+m, "rethread/rest-rethread-get-message.json")
+			}
+			d := testDriver(t, tc.self, r, nil)
+			conv, opened, err := d.OpenThread(context.Background(), surface.Conversation{Channel: ch, Thread: m}, "again")
+			if err != nil || conv != (surface.Conversation{Channel: ch, Thread: m}) || opened != tc.want {
+				t.Fatalf("OpenThread = %+v, %v, %v; want creator %v", conv, opened, err, tc.want)
+			}
+		})
 	}
 }
 
