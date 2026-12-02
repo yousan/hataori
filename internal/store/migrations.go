@@ -838,6 +838,7 @@ var migrations = []Migration{
 	)},
 	reportOffersMigration,
 	versionOutagesMigration,
+	reportSummaryMigration,
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {
