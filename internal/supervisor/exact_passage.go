@@ -158,11 +158,10 @@ func exactPassageParts(s string) []string {
 				continue
 			}
 			if inlineLen == 0 {
+				// Keep angle ambiguity sticky: a > may be inside an HTML
+				// attribute, so it cannot safely restore backtick pairing.
 				if line[i] == '<' {
 					angle = true
-				}
-				if line[i] == '>' {
-					angle = false
 				}
 				part.WriteByte(line[i])
 			}

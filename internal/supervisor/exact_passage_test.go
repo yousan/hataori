@@ -55,6 +55,7 @@ func TestExactPassage(t *testing.T) {
 		{"unclosed inline", "before `rain forms", "rain forms", false},
 		{"escaped delimiter parity", "\\`x` rain forms `y`", "rain forms", false},
 		{"escaped delimiter before inline", "\\` prefix `rain forms`", "rain forms", false},
+		{"backtick after quoted angle closer", "<a title=\"> `\"> prefix `rain forms`", "rain forms", false},
 		{"backtick in multiline angle", "<a\n title=`> x `rain forms`", "rain forms", false},
 		{"backtick in angle", "<https://example.invalid/`> x `rain forms`", "rain forms", false},
 		{"list fence dedent", "- ```\n  other\n```\nrain forms\n```", "rain forms", false},
