@@ -14,9 +14,9 @@ import (
 	"github.com/yousan/hataori/internal/core"
 )
 
-// Like the worker identity proof, Darwin uses a disposable HFS+ image. All
+// Darwin uses a disposable HFS+ image. All
 // repositories, staging paths and capability probes belong to this test.
-func cloneCollisionFilesystem(t *testing.T) bool {
+func cloneCollisionFilesystem(t *testing.T) (bool, string) {
 	t.Helper()
 	dir := t.TempDir()
 	if runtime.GOOS == "darwin" {
@@ -61,7 +61,36 @@ func cloneCollisionFilesystem(t *testing.T) bool {
 			caseAliases = aliases
 		}
 	}
-	return caseAliases
+	volume, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return caseAliases, volume
+}
+
+func newCloneCollisionFixture(t *testing.T, volume string) *removal {
+	t.Helper()
+	x := newRemoval(t)
+	rel, err := filepath.Rel(volume, x.tmp)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		t.Fatal("fixture escaped the disposable filesystem")
+	}
+	device := func(path string) uint64 {
+		t.Helper()
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dev, _, ok := identity(info)
+		if !ok {
+			t.Fatal("filesystem device identity unavailable")
+		}
+		return dev
+	}
+	if device(x.tmp) != device(volume) {
+		t.Fatal("fixture is not on the disposable filesystem device")
+	}
+	return x
 }
 
 // Reuse real local Git fixtures, and preserve both inode and content evidence.
@@ -116,7 +145,7 @@ func clonePreservation(t *testing.T, x *removal) func() {
 }
 
 func TestCaseInsensitiveMirrorClone(t *testing.T) {
-	aliases := cloneCollisionFilesystem(t)
+	aliases, volume := cloneCollisionFilesystem(t)
 	// A fresh T is required: the parent already cached its pre-mount TempDir.
 	t.Run("OnVolume", func(t *testing.T) {
 		for _, tc := range []struct {
@@ -124,7 +153,7 @@ func TestCaseInsensitiveMirrorClone(t *testing.T) {
 			pair [2]string
 		}{{"Case", [2]string{"Repo.git", "repo.git"}}, {"Unicode", [2]string{"caf\u00e9.git", "cafe\u0301.git"}}} {
 			t.Run("Mirror"+tc.name, func(t *testing.T) {
-				x := newRemoval(t)
+				x := newCloneCollisionFixture(t, volume)
 				preserved := clonePreservation(t, x)
 				defer preserved()
 				m := x.r.Maker
@@ -179,7 +208,7 @@ func TestCaseInsensitiveMirrorClone(t *testing.T) {
 		}
 		for _, phase := range []string{"Existing", "Publication", "Recovery"} {
 			t.Run("CloneCase"+phase, func(t *testing.T) {
-				x := newRemoval(t)
+				x := newCloneCollisionFixture(t, volume)
 				m := x.r.Maker
 				handle, other := "clone", "Clone"
 				if !aliases {
@@ -223,11 +252,19 @@ func TestCaseInsensitiveMirrorClone(t *testing.T) {
 						t.Fatal("clone did not reach journal pause", err)
 					}
 					err = m.RecoverClone(context.Background(), stage, p)
-					if !errors.Is(err, os.ErrExist) {
-						t.Fatalf("recovery replaced colliding destination: %v", err)
+					if err == nil && samePlacement(p.Dir, p) {
+						t.Fatal("recovery replaced colliding destination")
 					}
-				} else if !errors.Is(err, ErrExists) {
-					t.Fatalf("clone replaced colliding destination: %v", err)
+					if !errors.Is(err, os.ErrExist) {
+						t.Fatalf("unexpected recovery result: %v", err)
+					}
+				} else {
+					if err == nil && samePlacement(p.Dir, p) {
+						t.Fatal("clone replaced colliding destination")
+					}
+					if !errors.Is(err, ErrExists) {
+						t.Fatalf("unexpected clone result: %v", err)
+					}
 				}
 				if phase != "Existing" {
 					if after, err := os.Stat(target); err != nil || !os.SameFile(collision, after) {
@@ -240,7 +277,7 @@ func TestCaseInsensitiveMirrorClone(t *testing.T) {
 			})
 		}
 		t.Run("CloneUnicode", func(t *testing.T) {
-			x := newRemoval(t)
+			x := newCloneCollisionFixture(t, volume)
 			preserved := clonePreservation(t, x)
 			defer preserved()
 			for _, handle := range []string{"caf\u00e9", "cafe\u0301"} {
@@ -258,7 +295,7 @@ func TestCaseInsensitiveMirrorClone(t *testing.T) {
 			}
 		})
 		t.Run("NumericPath", func(t *testing.T) {
-			x := newRemoval(t)
+			x := newCloneCollisionFixture(t, volume)
 			preserved := clonePreservation(t, x)
 			defer preserved()
 			path, err := x.r.Maker.Clone(context.Background(), 123, "file://"+x.bare, nil)

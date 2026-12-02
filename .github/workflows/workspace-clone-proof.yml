@@ -45,8 +45,11 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Named cases on a disposable case-insensitive volume
+        env:
+          PROOF_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$PROOF_SHA"
           git rev-parse HEAD | tee -a "$GITHUB_STEP_SUMMARY"
           log="$RUNNER_TEMP/workspace-clone.log"
           go test -v -count=1 -timeout 5m ./internal/workspace -run '^TestCaseInsensitiveMirrorClone$' 2>&1 | tee "$log"
