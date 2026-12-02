@@ -1606,19 +1606,25 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 
 	// The first link: in the scope's own channel, of the scope's owner.
 	link := control.LinkRef{Client: sc.Owner, Channel: r.Scope, Thread: r.Thread}
+	opened := false
 	if r.Thread == "" {
 		owner, ok := a.c.Owners[sc.Owner]
 		if !ok {
 			return 0, fmt.Errorf("core: start in %q: no owner %q", r.Scope, sc.Owner)
 		}
-		l, err := owner.NewThread(ctx, r.Scope, r.Key, name)
+		l, made, err := owner.NewThread(ctx, r.Scope, r.Key, name)
 		if err != nil {
 			return 0, fmt.Errorf("core: start in %q: owner: %w", r.Scope, err)
 		}
 		if l.Client != sc.Owner || l.Channel != r.Scope || l.Thread == "" {
 			return 0, fmt.Errorf("core: start in %q: owner %q returned a link elsewhere: %s %s %s", r.Scope, sc.Owner, l.Client, l.Channel, l.Thread)
 		}
-		link = l
+		link, opened = l, made
+		if confined && !opened {
+			if err := a.c.checkConfinedLink(ctx, link, kind); err != nil {
+				return 0, err
+			}
+		}
 	}
 
 	var (
@@ -1685,15 +1691,14 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 		}
 		// The first link, with the thread. A conversation links to one
 		// thread at most, so a second thread in it is refused here.
-		// What was written before in one the caller named is no input, and
-		// the owner did not open it.
-		there := r.Thread != ""
+		// Only a conversation confirmed as made by the owner includes earlier
+		// messages. An existing or unknown creator starts at this link.
 		var since int64
-		if there {
+		if !opened {
 			since = now
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO links (thread_id, client, channel, thread, made_by, created_at, since, opened) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			thread, link.Client, link.Channel, link.Thread, string(a.caller.Principal), now, since, !there); err != nil {
+			thread, link.Client, link.Channel, link.Thread, string(a.caller.Principal), now, since, opened); err != nil {
 			return fmt.Errorf("core: create thread: link %s %s %s: %w", link.Client, link.Channel, link.Thread, err)
 		}
 		// The first input came through the first link when the client that

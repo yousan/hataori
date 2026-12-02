@@ -142,8 +142,8 @@ func (w workDir) Confined(_ context.Context, th control.ThreadID, dir string) (s
 // here are known to be public; an unlisted thread has unknown privacy.
 type publicThreads map[string]bool
 
-func (publicThreads) NewThread(context.Context, string, string, string) (control.LinkRef, error) {
-	return control.LinkRef{}, errors.New("the runner fixture does not open chat threads")
+func (publicThreads) NewThread(context.Context, string, string, string) (control.LinkRef, bool, error) {
+	return control.LinkRef{}, false, errors.New("the runner fixture does not open chat threads")
 }
 
 func (p publicThreads) CheckLink(_ context.Context, l control.LinkRef, _ control.ThreadKind) error {
