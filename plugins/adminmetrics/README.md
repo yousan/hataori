@@ -210,7 +210,7 @@ retention logic; this is not production host or real-time performance evidence.
 This is preparation for #1240 only. The Prometheus source is not implemented;
 the current executable supports the builtin source. #1238 sets builtin as the
 default, while #1240 specifies the `source: prometheus` option. Prometheus
-settings require a base URL and request timeout; optional bearer or basic
+settings include a base URL and request timeout; optional bearer or basic
 authentication must use a secret reference. The #1240 contract requires
 resolved credentials to stay out of logs, errors and view data. No accepted
 contract specifies a runnable JSON schema or secret-reference syntax for this
