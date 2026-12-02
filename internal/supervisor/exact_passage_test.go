@@ -76,6 +76,9 @@ func TestExactPassage(t *testing.T) {
 		{"stale inline across fence", "prefix `unfinished\n~~~\nother\n~~~\n`rain forms`", "rain forms", false},
 		{"stale inline across quote", "prefix `unfinished\n> other\n\n`rain forms`", "rain forms", false},
 		{"stale inline across indent", "prefix `unfinished\n    other\n`rain forms`", "rain forms", false},
+		{"stale inline across list", "prefix `unfinished\n- `rain forms`", "rain forms", false},
+		{"stale inline across heading", "prefix `unfinished\n# `rain forms`", "rain forms", false},
+		{"stale inline across rule", "prefix `unfinished\n---\n`rain forms`", "rain forms", false},
 		{"stale inline across blank", "prefix `unfinished\n\n`rain forms`", "rain forms", false},
 		{"stale inline before triple span", "prefix `unfinished\n```other ` rain forms```", "rain forms", false},
 		{"indented fence closer", "~~~\n    ~~~\nrain forms\n~~~", "rain forms", false},
@@ -131,8 +134,14 @@ func TestExactPassageLineBoundaries(t *testing.T) {
 				t.Error("quoted text became eligible after a line break")
 			}
 			if separator != "\n" && separator != "\r" && separator != "\r\n" &&
-				ExactPassage("~~~\nother"+separator+"~~~\nrain forms\n~~~", "rain forms") {
+				(ExactPassage("~~~\nother"+separator+"~~~\nrain forms\n~~~", "rain forms") ||
+					ExactPassage("~~~\n~~~"+separator+"junk\nrain forms\n~~~", "rain forms")) {
 				t.Error("non-CR/LF boundary closed a fence")
+			}
+			if separator != "\n" && separator != "\r" && separator != "\r\n" &&
+				(ExactPassage("> other\n"+separator+"rain forms", "rain forms") ||
+					ExactPassage("> other"+separator+"\nrain forms", "rain forms")) {
+				t.Error("non-CR/LF boundary ended a lazy quote")
 			}
 			if ExactPassage("rain"+separator+"> excluded"+separator+"forms", "rain forms") {
 				t.Error("joined passages across a quoted line")

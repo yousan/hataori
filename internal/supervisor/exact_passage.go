@@ -74,7 +74,8 @@ func exactPassageParts(s string) []string {
 		line := s[start:end]
 		// Broad line recognition is conservative for quote/fence openers,
 		// but only real CR/LF boundaries may close a fence.
-		mayCloseFence := start == 0 || s[start-1] == '\n' || s[start-1] == '\r'
+		physicalLine := (start == 0 || s[start-1] == '\n' || s[start-1] == '\r') &&
+			(end == len(s) || s[end] == '\n' || s[end] == '\r')
 		if end < len(s) {
 			_, size := utf8.DecodeRuneInString(s[end:])
 			end += size
@@ -84,18 +85,22 @@ func exactPassageParts(s string) []string {
 		// later code span. Ambiguous nesting fails closed for the remainder.
 		if inlineLen > 0 && (strings.TrimSpace(line) == "" ||
 			strings.HasPrefix(trimmed, ">") || passageIndentedCode(line) ||
+			trimmed != strings.TrimLeftFunc(line, unicode.IsSpace) ||
+			strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "---") ||
+			strings.HasPrefix(trimmed, "===") || strings.HasPrefix(trimmed, "***") ||
+			strings.HasPrefix(trimmed, "___") ||
 			passageRun(trimmed, '`') >= 3 || passageRun(trimmed, '~') >= 3) {
 			return parts
 		}
 		if fenceLen > 0 {
 			closer := strings.TrimLeft(line, " ")
 			n := passageRun(closer, fence)
-			if mayCloseFence && len(line)-len(closer) <= 3 && n >= fenceLen && strings.Trim(closer[n:], " \t") == "" {
+			if physicalLine && len(line)-len(closer) <= 3 && n >= fenceLen && strings.Trim(closer[n:], " \t") == "" {
 				fence, fenceLen = 0, 0
 			}
 			continue
 		}
-		if strings.TrimSpace(line) == "" {
+		if physicalLine && strings.TrimSpace(line) == "" {
 			quoted = false
 		}
 		if strings.HasPrefix(trimmed, ">") {
