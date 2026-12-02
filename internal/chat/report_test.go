@@ -270,3 +270,15 @@ func TestReportOffersSeparateVersionAndAdapter(t *testing.T) {
 		t.Fatalf("distinct groups produced %d posts", len(posts))
 	}
 }
+
+func TestReportOfferLatestDoesNotRegressAcrossReaders(t *testing.T) {
+	f := reportFront(t)
+	older := reportFailure(t, f, "older", "crashed")
+	newer := reportFailure(t, f, "newer", "crashed")
+	offer(t, f, newer)
+	offer(t, f, older)
+	posts, m := f.dmPosts()
+	if len(posts) != 1 || !strings.Contains(m.Text, "2 failures") || !strings.Contains(m.Text, fmt.Sprintf("Latest thread: #%d ", newer.Thread)) {
+		t.Fatalf("latest regressed: %s", m.Text)
+	}
+}

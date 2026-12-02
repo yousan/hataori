@@ -68,19 +68,23 @@ func (f *FrontEnd) reportEvent(ctx context.Context, e control.Event) error {
 		}
 		var id int64
 		var count int
-		groups, err := tx.QueryContext(ctx, `SELECT id,count,client,recipient FROM report_offers WHERE owner=? AND fingerprint=? AND opened_at>? AND opened_at<=? ORDER BY id`, f.People.Owner(), key, now-int64(24*time.Hour/time.Millisecond), now)
+		var previous reportNotice
+		groups, err := tx.QueryContext(ctx, `SELECT id,count,client,recipient,message FROM report_offers WHERE owner=? AND fingerprint=? AND opened_at>? AND opened_at<=? ORDER BY id`, f.People.Owner(), key, now-int64(24*time.Hour/time.Millisecond), now)
 		if err != nil {
 			return err
 		}
 		for groups.Next() {
 			var candidate int64
 			var n int
-			var client, recipient string
-			if err = groups.Scan(&candidate, &n, &client, &recipient); err != nil {
+			var client, recipient, message string
+			if err = groups.Scan(&candidate, &n, &client, &recipient, &message); err != nil {
 				break
 			}
 			active := client == f.Name || f.Drivers != nil && f.Drivers(client) != nil
 			if active && slices.Contains(f.People.IDs(f.People.Owner(), client), recipient) {
+				if err = json.Unmarshal([]byte(message), &previous); err != nil {
+					break
+				}
 				id, count = candidate, n
 				break
 			}
@@ -93,7 +97,11 @@ func (f *FrontEnd) reportEvent(ctx context.Context, e control.Event) error {
 			return err
 		}
 		count++
-		notice := reportNotice{Thread: thread, Count: count, Draft: d}
+		notice := reportNotice{Position: e.Pos, Thread: thread, Count: count, Draft: d}
+		if previous.Position > e.Pos {
+			notice = previous
+			notice.Count = count
+		}
 		b, err := json.Marshal(notice)
 		if err != nil {
 			return err
@@ -118,9 +126,10 @@ func (f *FrontEnd) reportEvent(ctx context.Context, e control.Event) error {
 }
 
 type reportNotice struct {
-	Thread string
-	Count  int
-	Draft  report.Draft
+	Position uint64
+	Thread   string
+	Count    int
+	Draft    report.Draft
 }
 
 func (n reportNotice) message() surface.Message {
