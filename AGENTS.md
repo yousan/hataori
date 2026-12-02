@@ -72,6 +72,8 @@ Code that removes or resets a working directory must prove there is nothing left
 
 ## Issues
 
+Every new issue gets every `area:` label it touches, at least one, when it is opened (`gh issue create --label area:...`). See the [area label list](docs/development/issue-areas.md). Keep existing phase and `sp:` labels.
+
 This repository tracks problems that any hataori user could hit.
 Do not put deployment details in issues, pull requests, commits or code: no host names, absolute paths from your machine, disk sizes, user or channel IDs, tokens.
 A problem that only happens on one deployment belongs in that deployment's own tracker.
