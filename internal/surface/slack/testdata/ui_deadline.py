@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One generated button, one real click, five-second ACKs. Operator use only.
+"""One generated button, one operator-dispatched press, five-second ACKs.
 
 --help and --clock-only never read configuration or contact Slack. All other
 invocations are live: inspect source/reviews and coordinate with the operator

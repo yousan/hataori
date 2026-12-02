@@ -18,10 +18,10 @@
       "token": "redacted-credential",
       "container": {
         "type": "message",
-        "message_ts": "2795873729.527729",
+        "message_ts": "1000000000.527729",
         "channel_id": "C0000000005",
         "is_ephemeral": false,
-        "thread_ts": "2795873729.527729"
+        "thread_ts": "1000000000.527729"
       },
       "trigger_id": "opaque-12",
       "team": {
@@ -37,21 +37,21 @@
       "message": {
         "user": "U0000000024",
         "type": "message",
-        "ts": "2795873729.527729",
+        "ts": "1000000000.527729",
         "bot_id": "B0000000002",
         "app_id": "A0000000001",
         "text": "[hataori test] operator scenario root; use its thread",
         "team": "T0000000022",
-        "thread_ts": "2795873729.527729",
+        "thread_ts": "1000000000.527729",
         "reply_count": 1,
         "reply_users_count": 1,
-        "latest_reply": "2795873909.267269",
+        "latest_reply": "1000000180.267269",
         "reply_users": [
           "U0000000023"
         ],
         "is_locked": false,
         "subscribed": true,
-        "last_read": "2795873909.267269",
+        "last_read": "1000000180.267269",
         "blocks": [
           {
             "type": "actions",
@@ -96,7 +96,7 @@
             "emoji": true
           },
           "value": "name-3",
-          "action_ts": "2795873980.333897"
+          "action_ts": "1000000251.333897"
         }
       ]
     },

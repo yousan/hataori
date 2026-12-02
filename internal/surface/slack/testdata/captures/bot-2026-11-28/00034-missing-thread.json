@@ -14,7 +14,7 @@
   },
   "status": 200,
   "headers": {
-    "x-slack-req-id": "97c9a35c3ee5142d58688baae023d8bc",
+    "x-slack-req-id": "opaque-146",
     "content-type": "application/json; charset=utf-8",
     "x-accepted-oauth-scopes": "channels:history,groups:history,mpim:history,im:history,read",
     "x-oauth-scopes": "channels:history,channels:read,groups:history,groups:read,im:history,im:read,metadata.message:read,users:read,chat:write,files:write,im:write,reactions:write,incoming-webhook"

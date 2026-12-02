@@ -15,7 +15,7 @@
       "event": {
         "type": "message",
         "user": "U0000000023",
-        "ts": "2795873799.324339",
+        "ts": "1000000070.324339",
         "client_msg_id": "00000000-0000-0000-0000-000000000003",
         "text": "[hataori test] URL <https://example.invalid/redacted-url-5> <@U0000000023>  &amp; &lt; &gt;\n```code```",
         "team": "T0000000022",
@@ -63,12 +63,12 @@
           }
         ],
         "channel": "C0000000005",
-        "event_ts": "2795873799.324339",
+        "event_ts": "1000000070.324339",
         "channel_type": "group"
       },
       "type": "event_callback",
       "event_id": "Ev0000000020",
-      "event_time": 2795873799,
+      "event_time": 1000000070,
       "authorizations": [
         {
           "enterprise_id": null,

@@ -20,12 +20,12 @@
           "type": "message",
           "edited": {
             "user": "U0000000023",
-            "ts": "2795873864.000000"
+            "ts": "1000000135.000000"
           },
           "client_msg_id": "00000000-0000-0000-0000-000000000005",
           "text": "[hataori test] reply edited",
           "team": "T0000000022",
-          "thread_ts": "2795873729.527729",
+          "thread_ts": "1000000000.527729",
           "parent_user_id": "U0000000024",
           "blocks": [
             {
@@ -44,18 +44,18 @@
               ]
             }
           ],
-          "ts": "2795873838.100059",
+          "ts": "1000000109.100059",
           "source_team": "T0000000022",
           "user_team": "T0000000022"
         },
         "previous_message": {
           "user": "U0000000023",
           "type": "message",
-          "ts": "2795873838.100059",
+          "ts": "1000000109.100059",
           "client_msg_id": "00000000-0000-0000-0000-000000000005",
           "text": "[hataori test] reply",
           "team": "T0000000022",
-          "thread_ts": "2795873729.527729",
+          "thread_ts": "1000000000.527729",
           "parent_user_id": "U0000000024",
           "blocks": [
             {
@@ -77,13 +77,13 @@
         },
         "channel": "C0000000005",
         "hidden": true,
-        "ts": "2795873864.005100",
-        "event_ts": "2795873864.005100",
+        "ts": "1000000135.005100",
+        "event_ts": "1000000135.005100",
         "channel_type": "group"
       },
       "type": "event_callback",
       "event_id": "Ev0000000015",
-      "event_time": 2795873864,
+      "event_time": 1000000135,
       "authorizations": [
         {
           "enterprise_id": null,

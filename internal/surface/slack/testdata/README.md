@@ -59,20 +59,29 @@ minutes, configurable with `--step-timeout`. Observe only its newly posted root.
 The scrubber maps IDs consistently per run into `<type>0000000001` through
 `<type>0000000999`, replaces UUIDs, opaque event contexts and both directions of
 pagination cursors, names, workspace domains, emails, all URLs and home paths. Message timestamps are
-shifted by one common integer offset per run, preserving their order and deltas.
-Runs have independent mappings; never compare their placeholder IDs/timestamps.
+shifted by one common integer offset per run, with the earliest positive second
+mapped to 1,000,000,000, preserving positive timestamp order and deltas. The
+`0000000000.000000` no-reply sentinel selects no base and remains unchanged.
+`bot_profile.updated` is always **0 as an explicit privacy placeholder**, not an
+observed update time: stable profile clocks must not link the offsets of runs.
+Runs use separate mappings; never compare their placeholder IDs/timestamps or
+infer profile-update chronology from the redacted value.
 Link markup and controlled test text are preserved, apart from URL/identity
 substitution. Before git, review the output and run the focused capture tests.
 The guard rejects token shapes, non-placeholder IDs, URLs, workspace domains, emails and home paths;
+it also bounds Slack timestamp fields/event times and rejects nonzero profile
+update anchors and unmasked request IDs. Fixture tests check every run's base.
 fixture-derived tests check routing, embedded edit times and cursor correspondence.
-For the UI-deadline run, generated action nonces and HTTP request IDs are also
-replaced consistently, and rendered message clock labels are removed. Wire
+Generated UI action nonces and every run's HTTP request IDs are replaced
+consistently; rendered message clock labels are removed. UI wire
 `unix_ns` and browser numeric `date`, `origin` and `stoppedDate` share one integer
 epoch shift, with the earliest host clock's second mapped to 1,000,000,000.
 This clock base is independent of the supplied candidate's already-shifted Slack
 `ts`/`action_ts`: do not subtract those values from a clock. Host monotonic and
 browser performance/event times, read spans and relative intervals are unchanged.
-The run date remains metadata. No original epoch offset is published.
+The run date remains metadata. These are current-head normalization rules, not
+a claim that the already-published earlier commits concealed their offsets;
+see the privacy correction below.
 
 ## Scopes actually exercised
 
@@ -103,13 +112,15 @@ wire `*-end.json`. The dedicated UI trial additionally has four operator DOM/clo
 artifacts; its wire result is `wire_window_complete_ui_pending`. Earlier end
 records report Socket Mode failure separately. No disconnect envelope arrived.
 There are **319 records across six runs**, including 66 operator-supplied
-scrubbed person-run records. Those 66 were audited again and copied byte for byte;
-their raw recordings, UI artifacts and credentials were not accessed for this
-integration. The candidate's workspace domain was already a name placeholder;
+scrubbed person-run records. The initial person import was byte-for-byte; the
+later public-only privacy correction re-normalizes its clocks and restores the
+zero sentinel. No raw recordings, UI-raw or credentials were used for that repair.
+The candidate's workspace domain was already a name placeholder;
 the scrubber and leak guard now also handle that field explicitly.
 The latest 16 operator-supplied scrubbed records contain 12 wire and four UI/clock
 artifacts. Only that candidate was read, then further normalized as described
-above; the original 303 fixtures remain byte-identical. Operator-specific file
+above. The original 303 were unchanged by that import, but are no longer all
+byte-identical after the privacy correction. Operator-specific file
 and source labels are generalized. Raw/UI-raw, receipts and credentials were not
 accessed, and no collector or browser was started for this integration.
 
@@ -219,6 +230,10 @@ browser epoch/host clock mapping, application receipt is about **601.159 ms** af
 pointerdown and ACK completion **5603.371 ms** after it (about 451.959/5454.171 ms
 after the DOM click event). These are recorded-clock differences, not independent
 UTC accuracy measurements or evidence of server-side ACK acceptance.
+The observer's `buttonsInMessage` diagnostic varies from 2 to 10. Its counting
+selector/source was not supplied, so its semantics are unknown; it is not the
+Block Kit action count and is not used as binding or single-button evidence.
+The sole-target lookup and matched message/action identities supply that binding.
 
 The artifact records disabled detection at **+211.3 ms**, then enabled detection
 at **+1288.4 ms**, before the wire ACK. Those are detection times, not exact state
@@ -248,6 +263,11 @@ cannot settle the deadline. Keep the design's **(unverified)** qualification.
 
 ## Still missing (do not mark #341 complete)
 
+This PR is **part of #341**, not its completion. There is no issue-wide acceptance
+waiver or authority to collect missing scenarios. The operator-approved use of
+fresh private channels in an existing workspace is a recorded adaptation, not
+new permission or a substitute for the owner's acceptance decision on the issue.
+
 - A general interactive UI deadline conclusion: the new wire/DOM/clock artifacts
   support only the bounded observation above; sampling and clock limitations
   remain. The earlier scoped UI report remains separate.
@@ -263,12 +283,61 @@ cannot settle the deadline. Keep the design's **(unverified)** qualification.
 - Independent final/provider reviews and full exact-head/actual-main CI gates.
   Missing scenarios and final acceptance remain supervisor-owned.
 
+## Public-only privacy correction
+
+Claude review [6147174204](https://github.com/yousan/hataori/pull/1128#pullrequestreview-6147174204)
+found that the earlier scrubber selected an all-zero Slack timestamp as its run
+base. In the person fixture this corrupted the deleted-root `latest_reply`
+sentinel and failed to conceal the positive times as documented. Repeated
+`bot_profile.updated` metadata then linked the offsets of all six runs. Earlier
+claims about independent mappings and concealed offsets were therefore too
+strong. This repair uses **only public files committed at `4b70298f`**; no private
+candidate, raw/UI-raw, receipt, credential, uncommitted operator material or live service is
+an input.
+
+The repair restores the one zero `latest_reply` in the captured zero-reply/empty
+reply-users shape, shifts the person's 99 positive timestamp strings and numeric
+event times by one common integer, and leaves their differences/order intact.
+All 173 `bot_profile.updated` occurrences become the explicit redaction value 0.
+All 86 remaining raw HTTP request IDs become run-local opaque placeholders.
+These operations affect 178 of the 319 JSON files without adding/removing records
+or changing message/action/ACK relationships. Profile-update assertions concern
+the redaction policy only; zero is **not** new Slack behavior. The restored
+no-reply sentinel is ground-truth shape recovered from the review and the public
+zero-reply context, rather than an observed new event.
+
+Elapsed, receive/send, boot-relative and browser-performance clocks are unchanged.
+The four UI/clock artifacts are byte-identical to `4b70298f`; recorded UI timing,
+clock-offset calculations, unknown UTC accuracy and unbounded intermediate drift
+retain their previous limits. The raw/scrubbed parity and run provenance remain
+operator reports, not newly verified claims. This corrects normalization; it is
+not erasure of information already published in earlier revisions.
+
+New fixture-derived sentinel/base and cross-run profile regressions fail before
+the scrubber repair. The stronger capture guard rejects the old person time
+range, stable profile anchors and request IDs. The AC4 by-hand negative control
+temporarily adds a test-only token-shaped string to an actual committed capture,
+runs `TestCapturesAreScrubbed` and observes the token-shape failure, then restores
+the capture byte-for-byte. No real token or live call is used.
+
+**Earlier public history remains exposed.** A normal fix cannot revoke the
+test-session time-of-day information or cross-run links in earlier PR commits,
+nor the old request IDs that Slack could correlate internally. Dates were already
+public metadata; the identified defect does not reveal a credential. The
+maintainer/operator must decide whether that limited historical exposure is
+acceptable. If removal is required, the smallest target is the affected old
+capture blobs/PR revisions in #1128 and their cached views, through the repository
+owner/GitHub support process. This worker does not rewrite history, delete/purge
+data, rotate credentials or claim old public copies have disappeared.
+
 ## Dedicated UI-deadline entrypoint and operator procedure
 
 `ui_deadline.py` replaces the previously proposed but nonexistent entrypoint.
 It was prepared/tested offline, then used by the operator for the separately
-authorized December trial above. It does not rerun `person()`. The original 303
-recordings, including the 66-record/14-step person run, are unchanged. Inspect the
+authorized December trial above. That press was automated, not a manually
+performed person/browser check. It does not rerun `person()`. Privacy substitutions
+have since been corrected as described above; observed relative evidence and the
+66-record/14-step person relationships are preserved. Inspect the
 applicable exact-head reviews and coordinate with the operator before any new
 live use. These instructions alone authorize no capture, browser action,
 provider call or merge.
@@ -319,7 +388,7 @@ proof. Keep partial evidence private and do not retry automatically.
 For interruption, in the **same shell**, signal only this job's own PID and wait:
 
 ```sh
-if jobs -pr | rg -qx "$ui_pid"; then kill -INT "$ui_pid"; fi
+if jobs -pr | grep -qx "$ui_pid"; then kill -INT "$ui_pid"; fi
 wait "$ui_pid"
 ```
 
@@ -331,8 +400,9 @@ observed; otherwise say `not captured`. Do not read other conversations/sidebar
 contents or capture unrelated notifications. Do not infer a deadline from a tool
 request timestamp, an automation call's duration or button re-enablement alone.
 
-The UI baseline must be the real DOM click event (`event.timeStamp`,
-`performance.now()` and UTC at the listener), not the tool request. Record sample
+Name the actual DOM event used for the baseline (`pointerdown` or `click`) and
+keep its `event.timeStamp`, `performance.now()` and UTC at the listener; record
+both events when available, separately from the tool request. Record sample
 interval start/end, actual maximum observation gap and timestamp uncertainty.
 Wire records include application-receipt monotonic time, UTC/monotonic clock
 samples, read span, envelope/action IDs and per-delivery ACK correspondence.

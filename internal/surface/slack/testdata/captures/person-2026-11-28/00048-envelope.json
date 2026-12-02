@@ -16,7 +16,7 @@
         "type": "message",
         "subtype": "bot_message",
         "text": "[hataori test] own-channel",
-        "ts": "2795873982.096979",
+        "ts": "1000000253.096979",
         "bot_id": "B0000000003",
         "blocks": [
           {
@@ -36,12 +36,12 @@
           }
         ],
         "channel": "C0000000005",
-        "event_ts": "2795873982.096979",
+        "event_ts": "1000000253.096979",
         "channel_type": "group"
       },
       "type": "event_callback",
       "event_id": "Ev0000000021",
-      "event_time": 2795873982,
+      "event_time": 1000000253,
       "authorizations": [
         {
           "enterprise_id": null,

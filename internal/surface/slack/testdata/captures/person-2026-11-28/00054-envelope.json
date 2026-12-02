@@ -15,7 +15,7 @@
       "event": {
         "type": "message",
         "user": "U0000000023",
-        "ts": "2795874050.762629",
+        "ts": "1000000321.762629",
         "client_msg_id": "00000000-0000-0000-0000-000000000021",
         "text": "[hataori test] ACK late",
         "team": "T0000000022",
@@ -37,12 +37,12 @@
           }
         ],
         "channel": "C0000000005",
-        "event_ts": "2795874050.762629",
+        "event_ts": "1000000321.762629",
         "channel_type": "group"
       },
       "type": "event_callback",
       "event_id": "Ev0000000019",
-      "event_time": 2795874050,
+      "event_time": 1000000321,
       "authorizations": [
         {
           "enterprise_id": null,

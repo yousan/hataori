@@ -14,7 +14,7 @@
   },
   "status": 200,
   "headers": {
-    "x-slack-req-id": "5f629046dead8bd8d81e1e14c0f01c7c",
+    "x-slack-req-id": "opaque-148",
     "content-type": "application/json; charset=utf-8",
     "x-accepted-oauth-scopes": "chat:write",
     "x-oauth-scopes": "channels:history,channels:read,groups:history,groups:read,im:history,im:read,metadata.message:read,users:read,chat:write,files:write,im:write,reactions:write,incoming-webhook"
@@ -35,7 +35,7 @@
         "id": "B0000000002",
         "deleted": false,
         "name": "name-3",
-        "updated": 999999210,
+        "updated": 0,
         "app_id": "A0000000001",
         "user_id": "U0000000060",
         "icons": {

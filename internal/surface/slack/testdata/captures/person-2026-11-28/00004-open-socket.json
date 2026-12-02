@@ -9,7 +9,7 @@
   },
   "status": 200,
   "headers": {
-    "x-slack-req-id": "e7a7da67cad6f5c3e9169970ef77524c",
+    "x-slack-req-id": "opaque-20",
     "content-type": "application/json; charset=utf-8",
     "x-accepted-oauth-scopes": "connections:write",
     "x-oauth-scopes": "connections:write"

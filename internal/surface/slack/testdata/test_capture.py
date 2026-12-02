@@ -18,6 +18,72 @@ def recordings(scenario):
 
 
 class CaptureTests(unittest.TestCase):
+    def test_fixture_time_bases_and_deleted_reply_sentinel(self):
+        for run in sorted((ROOT/"captures").iterdir()):
+            docs = recordings(run.name)
+            times = [Decimal(t) for d in docs for t in scrub.TIMESTAMP.findall(json.dumps(d)) if Decimal(t)]
+            self.assertTrue(times, run.name)
+            self.assertEqual(int(min(times)), 1000000000, run.name)
+        previous = recordings("person-2026-11-28")[20]["body"]["payload"]["event"]["previous_message"]
+        self.assertEqual(previous["latest_reply"], "0000000000.000000")
+        self.assertEqual(previous["reply_count"], 0)
+        self.assertEqual(previous["reply_users"], [])
+
+    def test_zero_sentinel_does_not_select_or_receive_the_time_shift(self):
+        docs = recordings("person-2026-11-28")
+        # Reproduce the captured deleted-thread sentinel shape using public data.
+        previous = docs[20]["body"]["payload"]["event"]["previous_message"]
+        self.assertEqual(previous["reply_count"], 0)
+        previous["latest_reply"] = "0000000000.000000"
+        before = json.dumps(docs)
+        nonzero = [Decimal(t) for t in scrub.TIMESTAMP.findall(before) if Decimal(t)]
+        with tempfile.TemporaryDirectory() as tmp:
+            source, out = Path(tmp)/"source", Path(tmp)/"out"
+            source.mkdir()
+            for i, doc in enumerate(docs):
+                (source/f"{i:03d}.json").write_text(json.dumps(doc))
+            scrub.scrub(source, out)
+            cleaned = [json.loads(p.read_text()) for p in sorted(out.glob("*.json"))]
+            sentinel = cleaned[20]["body"]["payload"]["event"]["previous_message"]["latest_reply"]
+            self.assertTrue(sentinel == "0000000000.000000", "zero sentinel was altered")
+            after = [Decimal(t) for t in scrub.TIMESTAMP.findall(json.dumps(cleaned)) if Decimal(t)]
+            self.assertEqual(int(min(after)), 1000000000)
+            self.assertEqual([t-min(nonzero) for t in nonzero], [t-min(after) for t in after])
+            self.assertEqual(before, json.dumps(docs))
+
+    def test_bot_profile_update_is_redaction_not_a_cross_run_clock_anchor(self):
+        docs = recordings("ui-deadline-2026-12-02")
+        def profiles(v):
+            if isinstance(v, dict):
+                for k, x in v.items():
+                    if k == "bot_profile":
+                        yield x
+                    yield from profiles(x)
+            elif isinstance(v, list):
+                for x in v:
+                    yield from profiles(x)
+        self.assertTrue(list(profiles(docs)))
+        outputs = []
+        for shift in (0, 100):
+            candidate = copy.deepcopy(docs)
+            # Same stable metadata across runs, independently shifted messages.
+            for profile in profiles(candidate):
+                profile["updated"] = 1700000000
+            if shift:
+                candidate = json.loads(scrub.TIMESTAMP.sub(
+                    lambda m: f"{Decimal(m.group())+shift:.6f}", json.dumps(candidate)))
+            with tempfile.TemporaryDirectory() as tmp:
+                source, out = Path(tmp)/"source", Path(tmp)/"out"
+                source.mkdir()
+                for i, d in enumerate(candidate):
+                    (source/f"{i:03d}.json").write_text(json.dumps(d))
+                scrub.scrub(source, out)
+                cleaned = [json.loads(p.read_text()) for p in sorted(out.glob("*.json"))]
+                values = [p["updated"] for p in profiles(cleaned)]
+                self.assertTrue(all(v == 0 for v in values), "stable profile clock was retained")
+                outputs.append(values)
+        self.assertEqual(outputs[0], outputs[1])
+
     def test_ui_deadline_observed_wire_and_click_binding(self):
         docs = recordings("ui-deadline-2026-12-02")
         wire = docs[:12]

@@ -18,11 +18,11 @@
         "message": {
           "subtype": "thread_broadcast",
           "user": "U0000000023",
-          "thread_ts": "2795873729.527729",
+          "thread_ts": "1000000000.527729",
           "root": {
             "user": "U0000000024",
             "type": "message",
-            "ts": "2795873729.527729",
+            "ts": "1000000000.527729",
             "bot_id": "B0000000002",
             "app_id": "A0000000001",
             "text": "[hataori test] operator scenario root; use its thread",
@@ -31,7 +31,7 @@
               "id": "B0000000002",
               "deleted": false,
               "name": "name-3",
-              "updated": 2795871695,
+              "updated": 0,
               "app_id": "A0000000001",
               "user_id": "U0000000024",
               "icons": {
@@ -41,10 +41,10 @@
               },
               "team_id": "T0000000022"
             },
-            "thread_ts": "2795873729.527729",
+            "thread_ts": "1000000000.527729",
             "reply_count": 1,
             "reply_users_count": 1,
-            "latest_reply": "2795873909.267269",
+            "latest_reply": "1000000180.267269",
             "reply_users": [
               "U0000000023"
             ],
@@ -98,16 +98,16 @@
               ]
             }
           ],
-          "ts": "2795873909.267269"
+          "ts": "1000000180.267269"
         },
         "previous_message": {
           "subtype": "thread_broadcast",
           "user": "U0000000023",
-          "thread_ts": "2795873729.527729",
+          "thread_ts": "1000000000.527729",
           "root": {
             "user": "U0000000024",
             "type": "message",
-            "ts": "2795873729.527729",
+            "ts": "1000000000.527729",
             "bot_id": "B0000000002",
             "app_id": "A0000000001",
             "text": "[hataori test] operator scenario root; use its thread",
@@ -116,7 +116,7 @@
               "id": "B0000000002",
               "deleted": false,
               "name": "name-3",
-              "updated": 2795871695,
+              "updated": 0,
               "app_id": "A0000000001",
               "user_id": "U0000000024",
               "icons": {
@@ -126,10 +126,10 @@
               },
               "team_id": "T0000000022"
             },
-            "thread_ts": "2795873729.527729",
+            "thread_ts": "1000000000.527729",
             "reply_count": 1,
             "reply_users_count": 1,
-            "latest_reply": "2795873909.267269",
+            "latest_reply": "1000000180.267269",
             "reply_users": [
               "U0000000023"
             ],
@@ -164,7 +164,7 @@
             ]
           },
           "type": "message",
-          "ts": "2795873909.267269",
+          "ts": "1000000180.267269",
           "client_msg_id": "00000000-0000-0000-0000-000000000010",
           "text": "[hataori test] broadcast",
           "blocks": [
@@ -187,13 +187,13 @@
         },
         "channel": "C0000000005",
         "hidden": true,
-        "ts": "2795873909.005500",
-        "event_ts": "2795873909.005500",
+        "ts": "1000000180.005500",
+        "event_ts": "1000000180.005500",
         "channel_type": "group"
       },
       "type": "event_callback",
       "event_id": "Ev0000000011",
-      "event_time": 2795873909,
+      "event_time": 1000000180,
       "authorizations": [
         {
           "enterprise_id": null,

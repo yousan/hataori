@@ -47,7 +47,8 @@ def scrub(raw, out):
     ids = sorted({m.group() for s in all_strings for m in ID.finditer(s)})
     idmap = {v: ("Ev" if v.startswith("Ev") else v[0])+f"{i+1:010d}" for i, v in enumerate(ids)}
     uuids, urls, names, opaques, emails, nonces = {}, {}, {}, {}, {}, {}
-    times = [decimal.Decimal(m.group()) for s in all_strings for m in TIMESTAMP.finditer(s)]
+    times = [decimal.Decimal(m.group()) for s in all_strings for m in TIMESTAMP.finditer(s)
+             if decimal.Decimal(m.group()) != 0]
     offset = min(times).to_integral_value(rounding=decimal.ROUND_FLOOR)-decimal.Decimal(1000000000) if times else 0
 
     # A supplied candidate may already have shifted Slack ts values but retain
@@ -86,7 +87,8 @@ def scrub(raw, out):
         s = ID.sub(lambda m: idmap[m.group()], s)
         s = UUID.sub(lambda m: uuids.setdefault(m.group(), f"00000000-0000-0000-0000-{len(uuids)+1:012d}"), s)
         s = ACTION_NONCE.sub(lambda m: nonces.setdefault(m.group(), "ui_deadline_action_"+str(len(nonces)+1)), s)
-        s = TIMESTAMP.sub(lambda m: f"{decimal.Decimal(m.group())-offset:.6f}", s)
+        s = TIMESTAMP.sub(lambda m: (f"{decimal.Decimal(m.group())-offset:.6f}"
+                                    if decimal.Decimal(m.group()) != 0 else m.group()), s)
         # Replace whole name occurrences, including the auth.test team/user names.
         for real in sorted(names, key=len, reverse=True):
             s = re.sub(r"(?<![\w-])"+re.escape(real)+r"(?![\w-])", lambda _: names[real], s)
@@ -94,7 +96,10 @@ def scrub(raw, out):
 
     def fix(v, key=""):
         if isinstance(v, dict):
-            return {text(k): fix(x, k) for k, x in v.items()}
+            # Stable profile metadata must not reveal independently shifted run
+            # offsets. Zero is a documented redaction, not a captured update time.
+            return {text(k): (0 if key == "bot_profile" and k == "updated" else fix(x, k))
+                    for k, x in v.items()}
         if isinstance(v, list):
             return [fix(x, key) for x in v]
         if isinstance(v, str):

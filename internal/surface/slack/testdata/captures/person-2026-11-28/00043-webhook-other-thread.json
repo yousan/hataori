@@ -7,7 +7,7 @@
     "method": "incoming-webhook",
     "body": {
       "text": "[hataori test] other-thread",
-      "thread_ts": "2795873729.527729"
+      "thread_ts": "1000000000.527729"
     }
   },
   "status": 200,

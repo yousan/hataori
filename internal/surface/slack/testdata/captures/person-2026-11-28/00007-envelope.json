@@ -15,7 +15,7 @@
       "event": {
         "type": "message",
         "user": "U0000000024",
-        "ts": "2795873729.527729",
+        "ts": "1000000000.527729",
         "bot_id": "B0000000002",
         "app_id": "A0000000001",
         "text": "[hataori test] operator scenario root; use its thread",
@@ -24,7 +24,7 @@
           "id": "B0000000002",
           "deleted": false,
           "name": "name-3",
-          "updated": 2795871695,
+          "updated": 0,
           "app_id": "A0000000001",
           "user_id": "U0000000024",
           "icons": {
@@ -63,12 +63,12 @@
           }
         ],
         "channel": "C0000000005",
-        "event_ts": "2795873729.527729",
+        "event_ts": "1000000000.527729",
         "channel_type": "group"
       },
       "type": "event_callback",
       "event_id": "Ev0000000008",
-      "event_time": 2795873729,
+      "event_time": 1000000000,
       "authorizations": [
         {
           "enterprise_id": null,

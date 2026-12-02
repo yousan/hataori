@@ -26,7 +26,7 @@
             "id": "B0000000002",
             "deleted": false,
             "name": "name-3",
-            "updated": 2795871695,
+            "updated": 0,
             "app_id": "A0000000001",
             "user_id": "U0000000024",
             "icons": {
@@ -64,12 +64,12 @@
               ]
             }
           ],
-          "ts": "2795873729.527729"
+          "ts": "1000000000.527729"
         },
         "previous_message": {
           "user": "U0000000024",
           "type": "message",
-          "ts": "2795873729.527729",
+          "ts": "1000000000.527729",
           "bot_id": "B0000000002",
           "app_id": "A0000000001",
           "text": "[hataori test] operator scenario root; use its thread",
@@ -78,7 +78,7 @@
             "id": "B0000000002",
             "deleted": false,
             "name": "name-3",
-            "updated": 2795871695,
+            "updated": 0,
             "app_id": "A0000000001",
             "user_id": "U0000000024",
             "icons": {
@@ -88,14 +88,14 @@
             },
             "team_id": "T0000000022"
           },
-          "thread_ts": "2795873729.527729",
+          "thread_ts": "1000000000.527729",
           "reply_count": 0,
           "reply_users_count": 0,
-          "latest_reply": "1000000000.000000",
+          "latest_reply": "0000000000.000000",
           "reply_users": [],
           "is_locked": false,
           "subscribed": true,
-          "last_read": "2795873838.100059",
+          "last_read": "1000000109.100059",
           "blocks": [
             {
               "type": "actions",
@@ -127,13 +127,13 @@
         },
         "channel": "C0000000005",
         "hidden": true,
-        "ts": "2795873896.005300",
-        "event_ts": "2795873896.005300",
+        "ts": "1000000167.005300",
+        "event_ts": "1000000167.005300",
         "channel_type": "group"
       },
       "type": "event_callback",
       "event_id": "Ev0000000010",
-      "event_time": 2795873896,
+      "event_time": 1000000167,
       "authorizations": [
         {
           "enterprise_id": null,

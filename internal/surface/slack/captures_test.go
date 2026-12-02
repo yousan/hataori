@@ -25,7 +25,31 @@ var (
 	urlShape    = regexp.MustCompile(`(?:https?|wss)://[^\s<>|"\\]+`)
 	emailShape  = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`)
 	actionNonce = regexp.MustCompile(`ui_deadline_[0-9a-f]{32}`)
+	slackTime   = regexp.MustCompile(`^[0-9]{10}\.[0-9]{6}$`)
 )
+
+var slackTimeKeys = map[string]bool{
+	"ts": true, "thread_ts": true, "event_ts": true, "action_ts": true,
+	"message_ts": true, "deleted_ts": true, "last_read": true, "latest_reply": true,
+	"timestamp": true, "oldest": true, "msgTs": true,
+}
+
+func normalizedSlackTime(value any) bool {
+	if s, ok := value.(string); ok {
+		if s == "0000000000.000000" {
+			return true
+		}
+		if !slackTime.MatchString(s) {
+			return false
+		}
+		n, err := strconv.ParseFloat(s, 64)
+		return err == nil && n >= 1000000000 && n < 1010000000
+	}
+	if n, ok := value.(float64); ok {
+		return n == 0 || (n >= 1000000000 && n < 1010000000)
+	}
+	return false
+}
 
 // Never include the matching value in failures: it might be a credential.
 func captureLeaks(data string) []string {
@@ -37,6 +61,21 @@ func captureLeaks(data string) []string {
 			switch value := value.(type) {
 			case map[string]any:
 				for key, child := range value {
+					if (slackTimeKeys[key] || key == "event_time" || key == "created" || key == "updated") &&
+						!normalizedSlackTime(child) {
+						found = append(found, "Slack timestamp outside normalized window")
+					}
+					if key == "bot_profile" {
+						if profile, ok := child.(map[string]any); ok {
+							if updated, exists := profile["updated"]; exists && updated != float64(0) {
+								found = append(found, "stable bot-profile timestamp anchor")
+							}
+						}
+					}
+					if requestID, ok := child.(string); key == "x-slack-req-id" && ok &&
+						!regexp.MustCompile(`^opaque-[0-9]+$`).MatchString(requestID) {
+						found = append(found, "unredacted request ID")
+					}
 					if domain, ok := child.(string); key == "domain" && ok && domain != "" &&
 						!regexp.MustCompile(`^name-[0-9]+$`).MatchString(domain) {
 						found = append(found, "unredacted workspace domain")
@@ -129,6 +168,11 @@ func TestLeakShapes(t *testing.T) {
 		`{"browser":{"date":1700000000000,"origin":1700000000000}}`,
 		`{"stoppedDate":1700000000000}`,
 		`{"messageText":"APP 4:14 PM"}`,
+		`{"ts":"2700000000.123456"}`,
+		`{"latest_reply":"-1.000000"}`,
+		`{"event_time":2700000000}`,
+		`{"bot_profile":{"updated":1000000000}}`,
+		`{"headers":{"x-slack-req-id":"test-request-id"}}`,
 	} {
 		if len(captureLeaks(s)) == 0 {
 			t.Error("missed leak shape")
@@ -140,6 +184,8 @@ func TestLeakShapes(t *testing.T) {
 		`{"payload":{"team":{"domain":"name-1"}}}`,
 		`{"clock":{"unix_ns":1000000000000000000},"browser":{"date":1000000000000,"origin":999999900000}}`,
 		`{"action_id":"ui_deadline_action_1","messageText":"name-1 APP redacted-clock"}`,
+		`{"ts":"1000000000.123456","latest_reply":"0000000000.000000","event_time":1000000001,"bot_profile":{"updated":0}}`,
+		`{"headers":{"x-slack-req-id":"opaque-1"}}`,
 	} {
 		if len(captureLeaks(s)) != 0 {
 			t.Fatal("rejected placeholders")

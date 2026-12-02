@@ -16,9 +16,9 @@
         "type": "message",
         "subtype": "bot_message",
         "text": "[hataori test] other-thread",
-        "ts": "2795873981.635529",
+        "ts": "1000000252.635529",
         "bot_id": "B0000000004",
-        "thread_ts": "2795873729.527729",
+        "thread_ts": "1000000000.527729",
         "parent_user_id": "U0000000024",
         "blocks": [
           {
@@ -38,12 +38,12 @@
           }
         ],
         "channel": "C0000000005",
-        "event_ts": "2795873981.635529",
+        "event_ts": "1000000252.635529",
         "channel_type": "group"
       },
       "type": "event_callback",
       "event_id": "Ev0000000017",
-      "event_time": 2795873981,
+      "event_time": 1000000252,
       "authorizations": [
         {
           "enterprise_id": null,

@@ -39,7 +39,7 @@
   },
   "status": 200,
   "headers": {
-    "x-slack-req-id": "2433cca6935356a7f8b55af0c4697c64",
+    "x-slack-req-id": "opaque-21",
     "content-type": "application/json; charset=utf-8",
     "x-accepted-oauth-scopes": "chat:write",
     "x-oauth-scopes": "channels:history,channels:read,groups:history,groups:read,im:history,im:read,metadata.message:read,users:read,chat:write,files:write,im:write,reactions:write,incoming-webhook"
@@ -47,11 +47,11 @@
   "body": {
     "ok": true,
     "channel": "C0000000005",
-    "ts": "2795873729.527729",
+    "ts": "1000000000.527729",
     "message": {
       "user": "U0000000024",
       "type": "message",
-      "ts": "2795873729.527729",
+      "ts": "1000000000.527729",
       "bot_id": "B0000000002",
       "app_id": "A0000000001",
       "text": "[hataori test] operator scenario root; use its thread",
@@ -60,7 +60,7 @@
         "id": "B0000000002",
         "deleted": false,
         "name": "name-3",
-        "updated": 2795871695,
+        "updated": 0,
         "app_id": "A0000000001",
         "user_id": "U0000000024",
         "icons": {
