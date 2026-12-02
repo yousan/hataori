@@ -29,6 +29,7 @@ import (
 // Indented code lines are excluded too. Unclosed code is conservatively excluded
 // through the end of the message; escapes do not relax these exclusions. This
 // is a conservative textual grammar, not a chat service's Markdown renderer.
+// Raw HTML code blocks are outside this quoted/fenced/inline-code grammar.
 // Fence closers allow at most three ASCII spaces of indentation. Indented or
 // list-contained fences, ambiguous list indentation, and escaped or
 // angle-contained backticks conservatively
@@ -111,6 +112,11 @@ func exactPassageParts(s string) []string {
 			continue
 		}
 		if quoted {
+			// A fence can end lazy quote continuation and span the next blank
+			// line. Do not discard its opener and later expose its contents.
+			if passageRun(trimmed, '`') >= 3 || passageRun(trimmed, '~') >= 3 {
+				return parts
+			}
 			continue
 		}
 		// Deliberately recognize indented fences as well as indented code.
