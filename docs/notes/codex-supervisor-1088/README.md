@@ -11,6 +11,14 @@ model and settings.
 
 ## Keeping the verified CLI installed
 
+When a confined launch refuses an unverified CLI, the owner gets a direct
+message naming the agent and the installed and verified versions. One incident
+is shared across affected threads, retries and daemon restarts. A later confined
+launch that passes the version check ends it, even if another prerequisite
+still refuses that launch; another mismatch then gets a new notice, including
+the same version pair on the same day. Notice delivery is retried independently
+of the failed thread, and pending notices survive a daemon restart.
+
 The confined Linux launch was checked against **codex-cli 0.163.0**. A
 standalone installation's updater can move its `current` link to another
 version even while ordinary workers continue to run. Keep a separate,

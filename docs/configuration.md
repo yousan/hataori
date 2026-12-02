@@ -73,7 +73,7 @@ A complete example for one Discord channel and Claude Code, with the owner, one 
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `owner` | string | required | The name of the person, under `people`, who owns the instance. The owner may start threads in every enabled scope and post into every thread, and gets the login alert by direct message. In the old form (no `people`), the owner's id itself; see [People](#people). |
+| `owner` | string | required | The name of the person, under `people`, who owns the instance. The owner may start threads in every enabled scope and post into every thread, and gets login and unverified confined-CLI alerts by direct message. A version alert names the agent and installed/verified versions, once per incident across threads and daemon restarts; a successful confined CLI version check ends that incident, so recurrence is reported again. Failed notice delivery is retried. See [keeping the verified Codex CLI installed](notes/codex-supervisor-1088/README.md#keeping-the-verified-cli-installed). In the old form (no `people`), the owner's id itself; see [People](#people). |
 | `people` | array | none | The people hataori knows, one object each (below). Without this key the config is read in the old form. |
 | `trigger` | string | required | The word that starts a thread. A message in an enabled channel that starts with this word, followed by a space or a line break, is an order (see [Orders](#orders)). |
 | `idle` | duration | required | How long a session may sit without a turn before its agent process is stopped. The next message resumes the same conversation. A positive Go duration, such as `"30m"` or `"2h"`. |

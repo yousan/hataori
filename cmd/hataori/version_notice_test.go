@@ -49,10 +49,15 @@ func TestConfinedVersionRefusalTellsOwnerOnce(t *testing.T) {
 	// Explicit fault injection into the real captured --version line.
 	installed := strings.Replace(verified, "0.163.0", "0.172.0", 1)
 	cli := filepath.Join(root, "codex")
-	script := "#!/bin/sh\nif [ \"$1\" = --version ]; then printf '%s\\n' '" + installed + "'; exit 0; fi\nexit 97\n"
-	if err := os.WriteFile(cli, []byte(script), 0700); err != nil {
-		t.Fatal(err)
+	writeVersion := func(output string) {
+		t.Helper()
+		quoted := "'" + strings.ReplaceAll(output, "'", "'\\''") + "'"
+		script := "#!/bin/sh\nif [ \"$1\" = --version ]; then printf '%s\\n' " + quoted + "; exit 0; fi\nexit 97\n"
+		if err := os.WriteFile(cli, []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
 	}
+	writeVersion(installed)
 	// LookPath requires this executable, but the refusal must never run it.
 	if err := os.WriteFile(filepath.Join(root, "bwrap"), []byte("#!/bin/sh\nexit 98\n"), 0700); err != nil {
 		t.Fatal(err)
@@ -73,10 +78,13 @@ func TestConfinedVersionRefusalTellsOwnerOnce(t *testing.T) {
 			Outbox: &chat.Outbox{Store: st, Client: "chat", Driver: driver, Retry: time.Millisecond}}
 	}
 	fe := front()
-	r := &runner.Runner{Root: root, Store: st, Log: slog.Default(), Adapters: map[string]agent.Adapter{codex.Name: ad},
-		Confine: func(context.Context, runner.ConfinedLaunch) (runner.Confined, error) { return runner.Confined{}, nil }}
+	newRunner := func() *runner.Runner {
+		return &runner.Runner{Root: root, Store: st, Log: slog.Default(), Adapters: map[string]agent.Adapter{codex.Name: ad},
+			Confine: func(context.Context, runner.ConfinedLaunch) (runner.Confined, error) { return runner.Confined{}, nil }}
+	}
+	r := newRunner()
 	configureVersionNotices(r, []*chat.FrontEnd{fe})
-	for id := 1; id <= 3; id++ {
+	for id := 1; id <= 5; id++ {
 		for _, q := range []string{
 			fmt.Sprintf(`INSERT INTO threads (id,scope,key,started_by,state,confined,created_at,updated_at) VALUES (%d,'s','t%d','owner','creating',1,0,0)`, id, id),
 			fmt.Sprintf(`INSERT INTO sessions (id,thread_id,agent,state,created_at,updated_at) VALUES (%d,%d,'codex','creating',0,0)`, id, id),
@@ -95,6 +103,7 @@ func TestConfinedVersionRefusalTellsOwnerOnce(t *testing.T) {
 	}
 	l := core.Launch{Session: 1, Thread: 1, Agent: codex.Name, Model: "gpt-6-luna", Dir: root}
 	refused(r.Start(ctx, l))
+	writeVersion(installed + "\nchanging wrapper banner")
 	refused(r.Start(ctx, l)) // Retry of the same launch.
 	l.Session, l.Thread = 2, 2
 	refused(r.Start(ctx, l)) // Another confined thread shares the outage.
@@ -117,9 +126,9 @@ func TestConfinedVersionRefusalTellsOwnerOnce(t *testing.T) {
 	if ordinary, err := ad.Launch(agent.Spec{Dir: root}); err != nil || ordinary.Confined {
 		t.Fatalf("ordinary worker launch changed: %+v, %v", ordinary, err)
 	}
-	var queued int
-	if err := st.DB.QueryRowContext(ctx, `SELECT count(*) FROM chat_outbox`).Scan(&queued); err != nil || queued != 1 {
-		t.Fatalf("queued %d messages, want one: %v", queued, err)
+	var episodes int
+	if err := st.DB.QueryRowContext(ctx, `SELECT count(*) FROM agent_version_outages`).Scan(&episodes); err != nil || episodes != 1 {
+		t.Fatalf("recorded %d episodes, want one: %v", episodes, err)
 	}
 	postCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
@@ -129,6 +138,11 @@ func TestConfinedVersionRefusalTellsOwnerOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The first live OpenDirect fails. The launch already returned; the
+	// persisted pending notice must be retried without another launch.
+	driver.Fail(fakesurface.OpOpenDirect, 1, nil)
+	stopNotices := startVersionNotices(ctx, r, []*chat.FrontEnd{fe})
+	defer func() { stopNotices() }()
 	eventually(t, "version refusal DM", 5*time.Second, func() bool {
 		for _, call := range driver.Calls(dm) {
 			if call.Op == fakesurface.OpPost {
@@ -150,6 +164,38 @@ func TestConfinedVersionRefusalTellsOwnerOnce(t *testing.T) {
 		if !strings.Contains(posts[0].Text, want) {
 			t.Errorf("owner DM %q lacks %q", posts[0].Text, want)
 		}
+	}
+	// A new runner/notifier uses the same persisted episode and outbox key.
+	stopNotices()
+	r = newRunner()
+	stopNotices = startVersionNotices(ctx, r, []*chat.FrontEnd{fe})
+	// Passing the version check closes the episode even if authentication,
+	// the fixture's next prerequisite, refuses the launch. No host is run.
+	writeVersion(verified)
+	l.Session, l.Thread, l.Model = 4, 4, "gpt-6-luna"
+	err = r.Start(ctx, l)
+	var checked *agent.VersionVerifiedError
+	if !errors.As(err, &checked) {
+		t.Fatalf("expected a later prerequisite refusal after version verification: %v", err)
+	}
+	writeVersion(installed)
+	l.Session, l.Thread = 5, 5
+	refused(r.Start(ctx, l))
+	eventually(t, "same-day recurring version refusal DM", 5*time.Second, func() bool {
+		posts := 0
+		for _, call := range driver.Calls(dm) {
+			if call.Op == fakesurface.OpPost {
+				posts++
+			}
+		}
+		return posts == 2
+	})
+	var queued, closed int
+	if err := st.DB.QueryRowContext(ctx, `SELECT count(*) FROM chat_outbox`).Scan(&queued); err != nil || queued != 2 {
+		t.Fatalf("queued %d notices for two incidents, want two: %v", queued, err)
+	}
+	if err := st.DB.QueryRowContext(ctx, `SELECT count(*),sum(closed) FROM agent_version_outages`).Scan(&episodes, &closed); err != nil || episodes != 2 || closed != 1 {
+		t.Fatalf("episodes %d, closed %d; want two incidents, first recovered: %v", episodes, closed, err)
 	}
 	var logins int
 	if err := st.DB.QueryRowContext(ctx, `SELECT count(*) FROM login_outages`).Scan(&logins); err != nil || logins != 0 {

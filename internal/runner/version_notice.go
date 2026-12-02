@@ -2,25 +2,99 @@ package runner
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/yousan/hataori/internal/agent"
+	"github.com/yousan/hataori/internal/store"
 )
 
-func (r *Runner) tellUnverifiedVersion(ctx context.Context, err error) {
+func (r *Runner) recordVersionResult(ctx context.Context, name string, launch agent.Launch, launchErr error) {
 	var mismatch *agent.UnverifiedVersionError
-	if r.TellOwner == nil || !errors.As(err, &mismatch) {
+	var verified *agent.VersionVerifiedError
+	if !errors.As(launchErr, &mismatch) && !(launchErr == nil && launch.Confined) && !errors.As(launchErr, &verified) {
 		return
 	}
-	// Share the durable key across threads, wakes and daemon restarts, while
-	// allowing a different installed or verified version its own notice.
-	data, _ := json.Marshal(mismatch)
-	key := fmt.Sprintf("unverified-cli:%x", sha256.Sum256(data))
-	text := fmt.Sprintf("%s confined launch refused: installed CLI %q; verified CLI %q. Keep the verified executable in place and configure the adapter's command to its pinned absolute path before retrying the failed thread.", mismatch.Agent, mismatch.Installed, mismatch.Verified)
-	if err := r.TellOwner(ctx, key, text); err != nil {
-		r.Log.Error("runner: the owner could not be told about an unverified CLI", "agent", mismatch.Agent, "err", err)
+	// Persist before the caller records the failed launch, including when its
+	// request was cancelled. Episode IDs do not depend on clock resolution.
+	dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	err := r.Store.Update(dctx, func(tx *store.Tx) error {
+		if mismatch != nil {
+			_, err := tx.ExecContext(dctx, `INSERT INTO agent_version_outages (agent, installed, verified)
+				VALUES (?, ?, ?) ON CONFLICT DO NOTHING`, name, mismatch.Installed, mismatch.Verified)
+			return err
+		}
+		_, err := tx.ExecContext(dctx, `UPDATE agent_version_outages SET closed = 1 WHERE agent = ? AND closed = 0`, name)
+		return err
+	})
+	if err != nil {
+		r.Log.Error("runner: recording a CLI version outage", "agent", name, "err", err)
 	}
+}
+
+// VersionNotices retries pending owner notices until ctx ends. Closed episodes
+// whose notice was not queued yet remain pending, also after a daemon restart.
+// The daemon starts this once, and cancels and joins it before closing the store.
+func (r *Runner) VersionNotices(ctx context.Context) error {
+	wait := time.Second
+	for {
+		err := r.sendVersionNotices(ctx)
+		if err != nil && ctx.Err() == nil {
+			r.Log.Warn("runner: the owner could not be told about an unverified CLI; trying again", "err", err, "in", wait)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
+		if err != nil {
+			wait = min(wait*2, time.Minute)
+		} else {
+			wait = time.Second
+		}
+	}
+}
+
+func (r *Runner) sendVersionNotices(ctx context.Context) error {
+	if r.TellOwner == nil {
+		return nil
+	}
+	type outage struct {
+		id                         int64
+		agent, installed, verified string
+	}
+	rows, err := r.Store.DB.QueryContext(ctx, `SELECT id, agent, installed, verified FROM agent_version_outages WHERE told = 0 ORDER BY id LIMIT 32`)
+	if err != nil {
+		return err
+	}
+	var pending []outage
+	for rows.Next() {
+		var o outage
+		if err := rows.Scan(&o.id, &o.agent, &o.installed, &o.verified); err != nil {
+			rows.Close()
+			return err
+		}
+		pending = append(pending, o)
+	}
+	err = rows.Err()
+	rows.Close() // TellOwner writes through the same store.
+	if err != nil {
+		return err
+	}
+	for _, o := range pending {
+		key := fmt.Sprintf("unverified-cli:%d", o.id)
+		text := fmt.Sprintf("%s confined launch refused: installed CLI %q; verified CLI %q. Keep the verified executable in place and configure the adapter's command to its pinned absolute path, then close and reopen the failed thread.", o.agent, o.installed, o.verified)
+		tctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		err := r.TellOwner(tctx, key, text)
+		cancel()
+		if err != nil {
+			return err
+		}
+		if _, err := r.Store.DB.ExecContext(ctx, `UPDATE agent_version_outages SET told = 1 WHERE id = ?`, o.id); err != nil {
+			return err
+		}
+	}
+	return nil
 }

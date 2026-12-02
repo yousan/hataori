@@ -565,7 +565,8 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			}
 		}
 	}
-	configureVersionNotices(r, fronts)
+	stopVersionNotices := startVersionNotices(ctx, r, fronts)
+	defer stopVersionNotices()
 	if err := r.Reconnect(ctx); err != nil {
 		return err
 	}

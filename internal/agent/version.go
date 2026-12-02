@@ -13,3 +13,11 @@ type UnverifiedVersionError struct {
 func (e *UnverifiedVersionError) Error() string {
 	return fmt.Sprintf("%s: confined launch refused: installed CLI %q; requires the verified CLI %s", e.Agent, e.Installed, e.Verified)
 }
+
+// VersionVerifiedError reports a later launch prerequisite's failure after the
+// adapter verified its CLI version. This ends a version outage even when, for
+// example, authentication still prevents the launch. It grants no launch.
+type VersionVerifiedError struct{ Err error }
+
+func (e *VersionVerifiedError) Error() string { return e.Err.Error() }
+func (e *VersionVerifiedError) Unwrap() error { return e.Err }
