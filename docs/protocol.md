@@ -19,7 +19,7 @@ Programs outside the daemon (the `hataori` command, a supervisor, a dashboard, p
 
 ## Versions
 
-The protocol version is `major.minor`, now **4.6**. Both hellos carry it.
+The protocol version is `major.minor`, now **5.0**. Both hellos carry it.
 
 - A client and a daemon whose **major** numbers differ refuse each other. The refusal names both versions, for example `protocol version mismatch: client speaks 2.0, daemon speaks 3.0`.
 - With the same major number and different minor numbers they work together.
@@ -1022,8 +1022,22 @@ One file the owner let through with `Trust`; since 3.28.
 
 ### Type `ThreadInfo`
 
+Since 5.0, `restricted: true` is the minimal view of a private confined
+conversation for a different session or a plugin. Only `id`, `kind` and `state`
+carry information about that thread. `scope`, `repo` and `started_by` are empty,
+`links` is an empty array, `created` and `updated` are zero times, and other
+metadata is absent or zero. These placeholders do not reveal the actual scope,
+starter, timestamps, title, chat name, location, agent or activity. Omission of
+`restricted` means the ordinary summary contract below applies. The thread's
+own session and authorized person-facing callers retain their permitted views.
+A restricted caller cannot read its details, events, terminal output or linked
+chat metadata, or publish another link to it. Unknown privacy is treated as
+private. Required metadata therefore has different meaning in this view;
+4.x peers must refuse 5.0 through the major-version check.
+
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
+| `restricted` | boolean | optional | true for the minimal other-session/plugin view described above; does not grant access; since 5.0 |
 | `machine` | string | optional | the configured machine key, or absent for an older daemon; not an SSH address; since 3.44 |
 | `placement_pending` | boolean | optional | unplaced or waiting for admission on its fixed machine; since 3.46 |
 | `placement_reason` | string | optional | why placement waits; since 3.46 |
@@ -1057,6 +1071,7 @@ The fields of `ThreadInfo`, and:
 
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
+| `restricted` | boolean | optional | inherited from ThreadInfo; since 5.0; callers with a restricted summary are refused detail reads, rather than given a restricted ThreadDetail |
 | `placement_pending` | boolean | optional | as in ThreadInfo; since 3.46 |
 | `placement_reason` | string | optional | as in ThreadInfo; since 3.46 |
 | `availability` | `MachineAvailability` | optional | as in ThreadInfo; since 3.46 |

@@ -2748,6 +2748,7 @@ type HookResult struct {
 // Fields of ThreadInfo, and so of ThreadDetail, besides its id, number,
 // repository, state, who started it and when (section 7.2).
 type ThreadInfo struct {
+	Restricted bool // private conversation viewed by another session: only number, kind and state; protocol allocation pending
 	// ...
 	Title      string // the first line of the first prompt; text, so optional since protocol 2.0
 	Name       string // the chat thread's own name, of the first link (SetName), following a rename; text; since protocol 3.7
@@ -2881,6 +2882,37 @@ type ScopeOwner interface {
 // by the client is exempt. In-process only: no new socket request (#872).
 type LinkChecker interface {
 	CheckLink(ctx context.Context, l LinkRef, kind ThreadKind) error
+}
+
+// QuestionInputAnswerer binds a typed chat reply to one open question and
+// runs before_agent_run after authorization, before durable admission. It
+// cannot answer approvals/proposals; buttons and wire Answer keep their
+// existing behavior. Held replies retain request identity on recovery; their
+// gate has already run; a durable typed-reply flag rechecks ordinary-question
+// status on dispatch. Both immediate and held admission check that status in
+// their transaction. The request-opening event position binds one occurrence
+// of a reusable handle, including held keys and answer acceptance keys.
+// Pending typed answers retain that position; the runner checks it under
+// its codec lock before immediate/recovered handoff. A replaced question
+// retires only that answer and records refusal, preserving continuing turns.
+// In-process only, with existing OpAnswer authority.
+type QuestionInputAnswerer interface {
+ AnswerInput(context.Context, RequestID, int64, Input) error
+}
+
+// ErrNotOpen identifies an already-ended question for the daemon's reply
+// route; core.ErrNotOpen aliases it, with no new wire error code.
+var ErrNotOpen error
+
+// ScopedLinkChecker extends the privacy admission check with the source
+// scope's settings, including through a cross-channel show_in link.
+// LinkPrivacy reports privacy independently of permission; unknown is private.
+// Both are daemon/client interfaces only, not socket operations.
+type ScopedLinkChecker interface {
+	CheckScopedLink(context.Context, LinkRef, ThreadKind, string) error
+}
+type LinkPrivacy interface {
+	PrivateLink(context.Context, LinkRef) (bool, error)
 }
 
 // Connection is implemented by a ScopeOwner that connects to a chat
@@ -3068,8 +3100,9 @@ type Driver interface {
 type Factory func(config *os.Root, settings []byte) (Driver, error)
 
 // ThreadPrivacy asks the service whether an existing thread is private;
-// a missing implementation, an error or an unknown type counts as private
-// for a confined link (#872). The parent must match conv.Channel.
+// nil error verifies the thread ID, parent and type; true then means known
+// private. Unknown/mismatched metadata returns an error and is refused even
+// when the source scope permits private threads.
 type ThreadPrivacy interface {
 	PrivateThread(ctx context.Context, conv Conversation) (bool, error)
 }

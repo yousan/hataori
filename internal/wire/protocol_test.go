@@ -60,7 +60,7 @@ func TestVersions(t *testing.T) {
 	root := t.TempDir()
 	_, owner := newCore(t, root)
 	srv := serve(t, root, owner)
-	c, err := dialPath(srv.Path(), "4.11")
+	c, err := dialPath(srv.Path(), "5.11")
 	if err != nil {
 		t.Fatalf("a newer minor version is refused: %v", err)
 	}
@@ -68,7 +68,7 @@ func TestVersions(t *testing.T) {
 		t.Fatalf("a call with a newer minor version: %v", err)
 	}
 	c.Close()
-	for _, v := range []string{"5.0", "3.48", "2.0", "1.13"} {
+	for _, v := range []string{"6.0", "4.6", "3.48", "2.0", "1.13"} {
 		_, err := dialPath(srv.Path(), v)
 		if err == nil || !strings.Contains(err.Error(), "client speaks "+v) || !strings.Contains(err.Error(), "daemon speaks "+Version) {
 			t.Errorf("client %s: %v", v, err)

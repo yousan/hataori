@@ -16,6 +16,11 @@ const PrivateConversationLine = "Conversations with the supervisor are disabled 
 // opened by this client is trusted; an existing one needs a public answer
 // from the driver. The core invokes it for starts and Link alike.
 func (f *FrontEnd) CheckLink(ctx context.Context, l control.LinkRef, kind control.ThreadKind) error {
+	return f.CheckScopedLink(ctx, l, kind, l.Channel)
+}
+
+// CheckScopedLink uses the thread's source scope, not its display channel.
+func (f *FrontEnd) CheckScopedLink(ctx context.Context, l control.LinkRef, kind control.ThreadKind, scope string) error {
 	if !kind.Confined() {
 		return nil
 	}
@@ -33,7 +38,7 @@ func (f *FrontEnd) CheckLink(ctx context.Context, l control.LinkRef, kind contro
 	p, ok := f.Driver.(surface.ThreadPrivacy)
 	if ok {
 		private, err := p.PrivateThread(ctx, surface.Conversation{Channel: l.Channel, Thread: l.Thread})
-		if err == nil && !private {
+		if err == nil && (!private || f.answerPolicy(scope).PrivateThreads) {
 			return nil
 		}
 	}
@@ -74,15 +79,18 @@ func (f *FrontEnd) call(in surface.Inbound) error {
 	if in.RejectedCall {
 		return f.refuseCall(in, "the author is not a person")
 	}
-	if !in.Call {
-		return nil
-	}
 	if in.Author.Kind != surface.Person {
-		return f.refuseCall(in, "the author is not a person")
+		if in.Call {
+			return f.refuseCall(in, "the author is not a person")
+		}
+		return nil
 	}
 	conv := in.Ref.Conv
 	sc, ok := f.Scopes[conv.Channel]
 	if !ok || !sc.Enabled || !sc.Conversations || f.Converse == nil || f.CheckCall == nil {
+		return nil
+	}
+	if !f.answerPolicy(conv.Channel).accepts(in, false, false, false) {
 		return nil
 	}
 	if err := f.CheckCall(conv.Channel, f.from(in.Author)); err != nil {

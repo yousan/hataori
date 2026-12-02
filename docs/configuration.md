@@ -774,18 +774,40 @@ a person who may act can call the bot to start a conversation. A call in the
 channel opens a chat thread on that message; a call in an existing chat thread
 answers there. Each chat thread has its own conversation and session.
 
-A channel or an existing chat thread needs a call for each input. A chat thread
-hataori opened for a conversation needs none. A message addressed only to
-somebody else is left alone, except in the supervisor's own thread, which keeps
-its existing listening rule. An order in the same message takes precedence;
-a call in a worker's linked thread goes to that worker.
+The keys below belong to `scopes[].supervisor`. With all five omitted, a
+channel or an existing chat thread needs a call for each input; a thread
+hataori opened for a conversation and the supervisor's own thread need none.
 
-Private chat threads do not accept conversations or links to confined threads.
-A caller allowed to act gets one explanation; other authors get no reply.
-A driver that cannot determine whether an existing thread is private is treated
-as private. Messages ignored because they have no required call are not saved,
-logged or passed to plugins. Calls currently carry only their own text, without
-files, earlier messages or the message replied to.
+| Key | Default | Where it applies |
+|---|---|---|
+| `require_mention` | `true` | In the channel, only calls start conversations. With `false`, each message of a person allowed to act can open one. |
+| `require_mention_in_threads` | `true` | In a chat thread that hataori did not open, each input needs a call. |
+| `require_mention_in_own_threads` | `false` | In the supervisor's own thread or a conversation thread hataori opened, require a call for each input when `true`. |
+| `ignore_other_mentions` | `true` | Leave messages addressed only to other people alone in conversations, where no call is needed. With `false`, give them as input; the supervisor may answer `(quiet)`. The own thread always keeps that listening rule. |
+| `private_threads` | `false` | Permit verified private chat threads for conversations and links to confined threads when `true`. |
+
+An order in the same message takes precedence. A call in a worker's linked
+thread goes to that worker, regardless of these keys. Where a mention is
+required, an open question accepts a button, a reply to that current question,
+or a call; a plain message and an unrelated reply do not answer it. Ignored
+person messages are not saved, logged or passed to plugins. Calls carry only
+their own text, without files, earlier messages or the message replied to.
+
+Private chat threads are off by default: a person allowed to act gets one
+explanation and other authors get no reply. A driver that cannot determine
+privacy is refused even with `private_threads: true`. This option applies to
+the source scope, including links displayed elsewhere, and does not enable
+private threads in unlisted channels.
+
+**A private conversation is shared with the scope.** Its input can reach shared
+notes, posts, workers and the scope's dashboard. It is no more private than
+that scope. Other sessions get only its number, kind and state in
+`list_threads`; `read_thread`, detailed/event/terminal reads and event streams
+do not disclose its title or text to them. Their chat layout omits it, and they
+cannot add another publication link for it. The conversation's own session and
+the scope's authorized people retain their reads. Waiting-input notices link
+a private conversation only inside that same chat thread; elsewhere they
+name its number. Unknown privacy is treated the same way for these reads.
 
 A call after a conversation fails to start retries it under the same thread
 number. The new call becomes the replacement session's first input; a failed

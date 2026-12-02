@@ -38,6 +38,9 @@ type FrontEnd struct {
 	Outbox  *Outbox
 	API     func(control.Caller) control.API // the core, as one caller
 	Trigger string                           // the word that starts a thread
+
+	// AnswerPolicies is keyed by source scope, also for cross-client show_in.
+	AnswerPolicies map[string]AnswerPolicy
 	// People is the instance's people config. The front end uses it only
 	// to find the owner: whether a direct message is the owner's, the
 	// owner's id on this service to send the login alert to, and whose
@@ -731,7 +734,7 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 	if len(scopes) == 0 {
 		return nil
 	}
-	api := f.API(control.Caller{From: f.from(in.Author), Scopes: scopes, May: control.OpRead | control.OpSend})
+	api := f.API(control.Caller{From: f.from(in.Author), Scopes: scopes, May: control.OpRead | control.OpSend | control.OpAnswer})
 	t, ok, err := f.threadIn(ctx, api, conv)
 	if err != nil {
 		return err // not known yet whether it is one of ours: try again
@@ -739,6 +742,7 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 	if !ok {
 		return f.call(in)
 	}
+	var replied questionReply
 	if t.Kind == control.KindConversation {
 		if in.Author.Kind != surface.Person {
 			return f.refuseCall(in, "the author is not a person")
@@ -752,11 +756,15 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 			return nil
 		}
 		opened := f.openedHere(t, conv)
-		// An opened failed conversation retains #708 for a plain message.
-		if in.OthersOnly {
+		if !opened && !in.Call && (t.State == control.Failed || t.State == control.Closed || t.State == control.Removed) {
 			return nil
 		}
-		if !in.Call && !opened {
+		reply, err := f.repliedQuestion(ctx, in, t.ID)
+		if err != nil {
+			return err
+		}
+		replied = reply
+		if !f.answerPolicy(t.Scope).accepts(in, false, opened, reply.request != "") {
 			return nil
 		}
 		if f.CheckCall != nil {
@@ -764,16 +772,27 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 				return nil
 			}
 		}
-		if err := f.CheckLink(ctx, control.LinkRef{Client: f.Name, Channel: conv.Channel, Thread: conv.Thread}, t.Kind); err != nil {
+		if err := f.CheckScopedLink(ctx, control.LinkRef{Client: f.Name, Channel: conv.Channel, Thread: conv.Thread}, t.Kind, t.Scope); err != nil {
 			if errors.Is(err, control.ErrForbidden) {
 				return f.privateCall(in, t.Scope)
 			}
 			return err
 		}
-		if in.Call && t.State == control.Failed {
+		if in.Call && replied.request == "" && t.State == control.Failed {
 			return f.retryCall(in, t)
 		}
 		in.Text = stripOwnMentions(in)
+	}
+
+	if t.Kind == control.KindSupervisor {
+		reply, err := f.repliedQuestion(ctx, in, t.ID)
+		if err != nil {
+			return err
+		}
+		replied = reply
+		if !f.answerPolicy(t.Scope).accepts(in, true, true, reply.request != "") {
+			return nil
+		}
 	}
 
 	id := t.ID
@@ -784,6 +803,23 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 	// delivered, an open question gets it as the answer. Whether the author
 	// may give input at all, the core decides too, and it refuses input to a
 	// closed thread, which a message does not wake, and to a failed one.
+	// A reply names one question, including adapter-synthesized calls. Never
+	// reinterpret it as input to a replacement question or turn after a
+	// concurrent answer/withdrawal.
+	if replied.request != "" {
+		answerer, ok := api.(control.QuestionInputAnswerer)
+		if !ok {
+			return fmt.Errorf("chat: question input gate unavailable: %w", control.ErrForbidden)
+		}
+		err := f.answerQuestionInput(ctx, answerer, t.ID, replied, in)
+		if errors.Is(err, control.ErrStopped) {
+			return f.refusedNotice(ctx, in, "Not sent to the agent: "+StoppedLine(err))
+		}
+		if errors.Is(err, control.ErrNotOpen) || errors.Is(err, control.ErrForbidden) || errors.Is(err, session.ErrRefused) {
+			return nil
+		}
+		return err
+	}
 	if err := f.rememberSender(ctx, in.Ref.ID, sender{lamp: "message", msg: in.Ref, ping: pingOf(in.Author)}); err != nil {
 		return err
 	}

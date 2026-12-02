@@ -3,8 +3,14 @@ package discord
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/yousan/hataori/internal/chat"
+	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/store"
 	"github.com/yousan/hataori/internal/surface"
 )
 
@@ -25,11 +31,11 @@ func TestThreadPrivacyUsesCapturedChannel(t *testing.T) {
 				conv.Channel = "not-the-parent"
 			}
 			private, err := d.PrivateThread(context.Background(), conv)
-			if err != nil || private != (file == "third/rest-get-channel.json") {
+			if (err != nil) != (file == "third/rest-get-channel.json") || private != (file == "third/rest-get-channel.json") {
 				t.Fatalf("private: %v, %v", private, err)
 			}
 			conv.Channel = "a different parent"
-			if private, err := d.PrivateThread(context.Background(), conv); err != nil || !private {
+			if private, err := d.PrivateThread(context.Background(), conv); err == nil || !private {
 				t.Fatalf("mismatch: %v, %v", private, err)
 			}
 		})
@@ -57,6 +63,42 @@ func TestRejectedAutomatedCallsFromCaptures(t *testing.T) {
 			d.call(m, &in)
 			if in.Call || !in.RejectedCall {
 				t.Fatalf("call=%v rejected=%v", in.Call, in.RejectedCall)
+			}
+		})
+	}
+}
+
+// Corrupt only validation metadata of a real captured public response. This
+// tests refusal of invalid data, not an invented capture of a private thread.
+func TestPrivateOptInDoesNotAcceptInvalidCapturedThreadMetadata(t *testing.T) {
+	for _, bad := range []string{"parent", "type", "id"} {
+		t.Run(bad, func(t *testing.T) {
+			p := payload(t, "bot/rest-thread-from-message.json")
+			requested := id(p["id"])
+			conv := surface.Conversation{Channel: id(p["parent_id"]), Thread: requested}
+			switch bad {
+			case "parent":
+				conv.Channel = "different-parent"
+			case "type":
+				p["type"] = 999
+			case "id":
+				p["id"] = conv.Channel
+			}
+			r := newFakeREST(t)
+			r.serveJSON(t, "GET /channels/"+requested, 200, p)
+			d := testDriver(t, botID(t), r, nil)
+			root := t.TempDir()
+			if err := os.Mkdir(filepath.Join(root, "state"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			st, err := store.Open(t.Context(), root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.Close()
+			f := &chat.FrontEnd{Name: "discord", Driver: d, Outbox: &chat.Outbox{Store: st}, AnswerPolicies: map[string]chat.AnswerPolicy{conv.Channel: {PrivateThreads: true}}}
+			if err := f.CheckScopedLink(t.Context(), control.LinkRef{Client: "discord", Channel: conv.Channel, Thread: conv.Thread}, control.KindConversation, conv.Channel); !errors.Is(err, control.ErrForbidden) {
+				t.Fatalf("invalid %s accepted under opt-in: %v", bad, err)
 			}
 		})
 	}
