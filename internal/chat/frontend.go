@@ -759,17 +759,22 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 	if since > 0 && in.Time.UnixMilli() < since {
 		return nil
 	}
+	// The message that started the thread, or started it again, was its
+	// input already. Its link counts from its own time (#1414), so a
+	// delivery of it read again, by a catch-up after a start that failed
+	// once it was committed, is not before the boundary: it is the key it
+	// started with that tells it, whatever the thread's kind.
+	var first int
+	if err := f.Outbox.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM inbox WHERE key = ? OR key = ?`,
+		"start:"+t.Scope+"\x00"+in.Ref.ID, "retry:"+t.Scope+"\x00"+in.Ref.ID).Scan(&first); err != nil {
+		return err
+	}
+	if first > 0 {
+		return nil
+	}
 	if t.Kind == control.KindConversation {
 		if in.Author.Kind != surface.Person {
 			return f.refuseCall(in, "the author is not a person")
-		}
-		var first int
-		if err := f.Outbox.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM inbox WHERE key = ? OR key = ?`,
-			"start:"+t.Scope+"\x00"+in.Ref.ID, "retry:"+t.Scope+"\x00"+in.Ref.ID).Scan(&first); err != nil {
-			return err
-		}
-		if first > 0 {
-			return nil
 		}
 		opened := f.openedHere(t, conv)
 		// An opened failed conversation retains #708 for a plain message.

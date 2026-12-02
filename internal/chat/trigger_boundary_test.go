@@ -92,3 +92,42 @@ func TestMessagesAfterTheTriggerBeforeItsLinkAreInput(t *testing.T) {
 		}
 	})
 }
+
+// An order on a call in a chat thread that hataori did not open starts an
+// ordinary thread whose link counts from the order's own time (#1414): what
+// was written after the order is input, what was written before is not,
+// and the order itself, delivered again after its link, as a catch-up
+// reads it after a start that failed once committed, is not given again.
+func TestAnOrderInAThreadCountsFromItsOwnTime(t *testing.T) {
+	f := conversationsFront(t)
+	conv := surface.Conversation{Channel: channel, Thread: "persons-thread"}
+	now := time.Now()
+	order := callMessage(conv, "order", fake.Person(owner), "!go repo:https://example.com/r.git do the work")
+	order.Time = now.Add(-2 * time.Second)
+	if err := f.fe.handle(order); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.runner.all(); len(got) != 1 || got[0].Confined {
+		t.Fatalf("launches %+v, want one ordinary thread", got)
+	}
+	f.readyConversation(t)
+	var since int64
+	if err := f.core.Store.DB.QueryRow(`SELECT since FROM links WHERE thread = ?`, conv.Thread).Scan(&since); err != nil {
+		t.Fatal(err)
+	}
+	if since != order.Time.UnixMilli() {
+		t.Errorf("the link counts from %d, want the order's time %d", since, order.Time.UnixMilli())
+	}
+	for _, in := range []surface.Inbound{
+		order, // delivered again
+		{Time: now.Add(-3 * time.Second), Ref: surface.MessageRef{Conv: conv, ID: "earlier"}, Author: fake.Person(owner), Text: "earlier"},
+		{Time: now.Add(-time.Second), Ref: surface.MessageRef{Conv: conv, ID: "second"}, Author: fake.Person(owner), Text: "second"},
+	} {
+		if err := f.fe.handle(in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, want := f.runner.handed(), []string{"deliver ready", "deliver second"}; !slices.Equal(got, want) {
+		t.Fatalf("handed over %q, want %q", got, want)
+	}
+}

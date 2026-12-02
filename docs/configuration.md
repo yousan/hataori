@@ -225,10 +225,11 @@ A trigger whose message already has a chat thread uses that thread. When the
 service identifies the configured client as its creator, including recovery of
 a lost thread-open reply, it counts as opened by hataori. Otherwise it is left
 unarchived by lifecycle changes, and messages written there before the trigger
-message are not agent input; what is written from the trigger message on is,
-also when hataori handles the trigger late. A link made by `/attach` counts
-from the daemon's clock when it is made, so keep the host's clock synchronized. Drivers that cannot determine the creator report unknown
-ownership and receive the same conservative behavior. Cached trigger results
+message are not agent input; what is written from the trigger message on and
+handled once the thread is linked is, also when hataori handles the trigger
+late. A link made by `/attach` counts from the daemon's clock when it is made,
+so keep the host's clock synchronized. Drivers that cannot determine the
+creator report unknown ownership and receive the same conservative behavior. Cached trigger results
 retain this decision across restarts; old cached results without creator
 evidence default to unknown. This adds no configuration key.
 
