@@ -120,9 +120,23 @@ func (f *FrontEnd) receive(in surface.Inbound) {
 		s.setBehind(conv, true) // and catch up soon
 		return
 	}
-	if err := f.handle(in); err != nil {
-		s.setBehind(conv, true)
-		return
+	before := false
+	if conv.Thread != "" {
+		since, err := f.linkSince(f.context(), conv)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			s.setBehind(conv, true)
+			return
+		}
+		before = err == nil && since > 0 && in.Time.UnixMilli() < since
+	}
+	// A service event queued behind a trigger or an attach can predate the
+	// link even though the thread is linked by the time it is delivered.
+	// Unlinked live calls still reach handle and can start conversations.
+	if !before {
+		if err := f.handle(in); err != nil {
+			s.setBehind(conv, true)
+			return
+		}
 	}
 	if in.Cursor != "" {
 		f.setCursor(f.context(), conv, in.Cursor)
@@ -305,9 +319,7 @@ func (f *FrontEnd) handleCaughtUp(ctx context.Context, in surface.Inbound) (befo
 	if conv.Thread == "" {
 		return false, f.handle(in)
 	}
-	var since int64
-	err = f.Outbox.Store.DB.QueryRowContext(ctx, `SELECT since FROM links WHERE client = ? AND channel = ? AND thread = ?`,
-		f.Name, conv.Channel, conv.Thread).Scan(&since)
+	since, err := f.linkSince(ctx, conv)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		if in.Service {
@@ -316,12 +328,22 @@ func (f *FrontEnd) handleCaughtUp(ctx context.Context, in surface.Inbound) (befo
 		_, err := f.textCommandOnce(ctx, in)
 		return false, err
 	case err != nil:
-		f.Log.Error("chat: catch-up: reading the link", "channel", conv.Channel, "thread", conv.Thread, "err", err)
 		return false, err
 	case in.Time.UnixMilli() < since:
 		return true, nil
 	}
 	return false, f.handle(in)
+}
+
+// linkSince is the same input boundary for live delivery and catch-up.
+func (f *FrontEnd) linkSince(ctx context.Context, conv surface.Conversation) (int64, error) {
+	var since int64
+	err := f.Outbox.Store.DB.QueryRowContext(ctx, `SELECT since FROM links WHERE client = ? AND channel = ? AND thread = ?`,
+		f.Name, conv.Channel, conv.Thread).Scan(&since)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		f.Log.Error("chat: reading the link's input boundary", "channel", conv.Channel, "thread", conv.Thread, "err", err)
+	}
+	return since, err
 }
 
 // runCatchUp catches up again, every retry, on conversations where a

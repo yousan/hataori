@@ -556,19 +556,19 @@ func clone(m surface.Message) surface.Message {
 // parent.Thread names when it is set. The call is recorded in the channel,
 // with the message in From. A message that has a thread already gets that
 // thread back, and nothing is recorded.
-func (d *Driver) OpenThread(_ context.Context, parent surface.Conversation, title string) (surface.Conversation, error) {
+func (d *Driver) OpenThread(_ context.Context, parent surface.Conversation, title string) (surface.Conversation, bool, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	before, after := d.failing(OpOpenThread)
 	if before != nil {
-		return surface.Conversation{}, before
+		return surface.Conversation{}, false, before
 	}
 	from := MessageRef{Conv: surface.Conversation{Channel: parent.Channel}, ID: parent.Thread}
 	if conv, ok := d.fromMessage[from]; ok && parent.Thread != "" {
 		if after != nil {
-			return surface.Conversation{}, after
+			return surface.Conversation{}, false, after
 		}
-		return conv, nil
+		return conv, true, nil
 	}
 	conv := surface.Conversation{Channel: parent.Channel, Thread: d.id("thread")}
 	if parent.Thread != "" {
@@ -576,9 +576,9 @@ func (d *Driver) OpenThread(_ context.Context, parent surface.Conversation, titl
 	}
 	d.record(surface.Conversation{Channel: parent.Channel}, Call{Op: OpOpenThread, Opened: conv, Title: title, From: parent.Thread})
 	if after != nil {
-		return surface.Conversation{}, after
+		return surface.Conversation{}, false, after
 	}
-	return conv, nil
+	return conv, true, nil
 }
 
 // OpenDirect returns the private conversation with who, the same one each time.
