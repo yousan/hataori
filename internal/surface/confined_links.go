@@ -10,11 +10,13 @@ import (
 )
 
 // ConfinedLinkLimits bounds each complete output message, including the code
-// renderer's delimiters. Both limits must be positive. A byte bound also bounds
-// UTF-16 code units for surfaces that count those instead of runes.
+// renderer's delimiters, and the total message count. All limits must be
+// positive. A byte bound also bounds UTF-16 code units for surfaces that count
+// those instead of runes.
 type ConfinedLinkLimits struct {
-	Bytes int
-	Runes int
+	Bytes    int
+	Runes    int
+	Messages int
 }
 
 // FormatConfinedLinks prepares independent messages for a confined post. Only
@@ -30,11 +32,15 @@ type ConfinedLinkLimits struct {
 // delimiters. Each returned message is complete: callers must not split it
 // again or concatenate it with untrusted markup. An allowed URL too long for a
 // message is displayed as code instead of becoming a truncated live link.
+// Whitespace and markup around links are preserved as separate code messages;
+// these count toward Messages too. Exceeding any unsatisfiable limit returns
+// an error with no partial output. Punctuation-adjacent and unknown forms stay
+// code rather than guessing where a service would end their address.
 //
 // This helper does not select confined threads, post messages, suppress previews
 // or establish anything about a service's crawler.
 func FormatConfinedLinks(text string, repositories []string, limits ConfinedLinkLimits, verbatim func(string) string) ([]string, error) {
-	if limits.Bytes <= 0 || limits.Runes <= 0 || verbatim == nil || !utf8.ValidString(text) {
+	if limits.Bytes <= 0 || limits.Runes <= 0 || limits.Messages <= 0 || verbatim == nil || !utf8.ValidString(text) {
 		return nil, errors.New("confined links: invalid limits, renderer or UTF-8")
 	}
 	roots := make(map[string]bool, len(repositories))
@@ -48,6 +54,13 @@ func FormatConfinedLinks(text string, repositories []string, limits ConfinedLink
 		return len(s) <= limits.Bytes && utf8.RuneCountInString(s) <= limits.Runes
 	}
 	var messages []string
+	appendMessage := func(message string) error {
+		if len(messages) >= limits.Messages {
+			return errors.New("confined links: message count exceeds output limit")
+		}
+		messages = append(messages, message)
+		return nil
+	}
 	code := func(s string) error {
 		for s != "" {
 			// Bound the search by the message limits, not the whole input.
@@ -74,7 +87,9 @@ func FormatConfinedLinks(text string, repositories []string, limits ConfinedLink
 			if best == 0 {
 				return errors.New("confined links: code cannot fit output limits")
 			}
-			messages = append(messages, rendered)
+			if err := appendMessage(rendered); err != nil {
+				return err
+			}
 			s = s[ends[best]:]
 		}
 		return nil
@@ -100,7 +115,9 @@ func FormatConfinedLinks(text string, repositories []string, limits ConfinedLink
 		if err := code(text[start:left]); err != nil {
 			return nil, err
 		}
-		messages = append(messages, address)
+		if err := appendMessage(address); err != nil {
+			return nil, err
+		}
 		start = right
 	}
 	if err := code(text[start:]); err != nil {
@@ -113,7 +130,8 @@ func FormatConfinedLinks(text string, repositories []string, limits ConfinedLink
 // Unrecognized forms are still safe because they remain entirely in code.
 var confinedLinkForms = regexp.MustCompile(`https://[^\s]+|<(https://[^\s<>]+)>|!?\[[^\]\r\n]*\]\((https://[^\s()]+)\)`)
 var confinedRepoPath = regexp.MustCompile(`^/[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*$`)
-var confinedResourcePath = regexp.MustCompile(`^/(issues/[1-9][0-9]*|pull/[1-9][0-9]*|commit/[0-9a-fA-F]{7,64}|actions/runs/[1-9][0-9]*|runs/[1-9][0-9]*)$`)
+var confinedRepoHost = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$`)
+var confinedResourcePath = regexp.MustCompile(`^/(issues/[1-9][0-9]*|pull/[1-9][0-9]*|commit/([0-9a-fA-F]{7,40}|[0-9a-fA-F]{64})|runs/[1-9][0-9]*)$`)
 
 func confinedBoundary(text string, at int, before bool) bool {
 	if before {
@@ -132,7 +150,7 @@ func confinedBoundary(text string, at int, before bool) bool {
 
 func confinedRepository(raw string) bool {
 	u, err := url.Parse(raw)
-	return err == nil && u.Scheme == "https" && u.Host != "" &&
+	return err == nil && u.Scheme == "https" && len(u.Host) <= 253 && confinedRepoHost.MatchString(u.Host) &&
 		u.User == nil && u.Port() == "" && !strings.Contains(u.Host, ":") &&
 		u.RawQuery == "" && !u.ForceQuery && u.Fragment == "" &&
 		!strings.ContainsAny(raw, "?#%\\") && u.RawPath == "" &&

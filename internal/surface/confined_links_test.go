@@ -42,7 +42,7 @@ func TestConfinedLinksForms(t *testing.T) {
 		"~~~\n~~~\n" + external, "\\`" + external + "`",
 	} {
 		t.Run(input, func(t *testing.T) {
-			got, err := FormatConfinedLinks(input, []string{confinedTestRepo}, ConfinedLinkLimits{4096, 4096}, confinedTestCode)
+			got, err := FormatConfinedLinks(input, []string{confinedTestRepo}, ConfinedLinkLimits{4096, 4096, 256}, confinedTestCode)
 			if err != nil || !reflect.DeepEqual(got, []string{confinedTestCode(input)}) {
 				t.Fatalf("got %q, %v; want the complete form as code", got, err)
 			}
@@ -51,11 +51,11 @@ func TestConfinedLinksForms(t *testing.T) {
 }
 
 func TestConfinedLinksAllowlist(t *testing.T) {
-	for _, suffix := range []string{"", "/issues/123", "/pull/456", "/commit/abcdef0", "/commit/" + strings.Repeat("a", 40), "/actions/runs/789", "/runs/987"} {
+	for _, suffix := range []string{"", "/issues/123", "/pull/456", "/commit/abcdef0", "/commit/" + strings.Repeat("a", 40), "/commit/" + strings.Repeat("B", 64), "/runs/987"} {
 		address := confinedTestRepo + suffix
 		for _, form := range []string{address, "<" + address + ">", "[a label](" + address + ")", "![image](" + address + ")"} {
 			t.Run(form, func(t *testing.T) {
-				got, err := FormatConfinedLinks(form, []string{confinedTestRepo}, ConfinedLinkLimits{4096, 4096}, confinedTestCode)
+				got, err := FormatConfinedLinks(form, []string{confinedTestRepo}, ConfinedLinkLimits{4096, 4096, 256}, confinedTestCode)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -84,7 +84,8 @@ func TestConfinedLinksRejectVariants(t *testing.T) {
 		confinedTestRepo + "/issues/1?secret", confinedTestRepo + "/issues/1#secret",
 		confinedTestRepo + "/issues/0", confinedTestRepo + "/issues/01", confinedTestRepo + "/issues/-1",
 		confinedTestRepo + "/pull/1/files", confinedTestRepo + "/commit/main", confinedTestRepo + "/commit/abcd",
-		confinedTestRepo + "/actions/runs/1/jobs/2", confinedTestRepo + "/runs/1/extra",
+		confinedTestRepo + "/actions/runs/1", confinedTestRepo + "/actions/runs/1/jobs/2",
+		confinedTestRepo + "/commit/" + strings.Repeat("a", 41), confinedTestRepo + "/commit/" + strings.Repeat("a", 65), confinedTestRepo + "/runs/1/extra",
 		confinedTestRepo + "/../project", confinedTestRepo + "/issues%2f1", confinedTestRepo + "/issues/1%3fsecret",
 		confinedTestRepo + ".git", confinedTestRepo + "-other", confinedTestRepo + "\\issues\\1",
 		"https://forge.example.evil/owner/project", "https://forge.example:443/owner/project",
@@ -98,14 +99,14 @@ func TestConfinedLinksRejectVariants(t *testing.T) {
 	for _, address := range addresses {
 		for _, form := range []string{address, "<" + address + ">", "[label](" + address + ")", "![image](" + address + ")"} {
 			t.Run(form, func(t *testing.T) {
-				got, err := FormatConfinedLinks(form, []string{confinedTestRepo}, ConfinedLinkLimits{4096, 4096}, confinedTestCode)
+				got, err := FormatConfinedLinks(form, []string{confinedTestRepo}, ConfinedLinkLimits{4096, 4096, 256}, confinedTestCode)
 				if err != nil || !reflect.DeepEqual(got, []string{confinedTestCode(form)}) {
 					t.Fatalf("got %q, %v; variant must remain entirely code", got, err)
 				}
 			})
 		}
 	}
-	got, err := FormatConfinedLinks(confinedTestRepo, nil, ConfinedLinkLimits{4096, 4096}, confinedTestCode)
+	got, err := FormatConfinedLinks(confinedTestRepo, nil, ConfinedLinkLimits{4096, 4096, 256}, confinedTestCode)
 	if err != nil || !reflect.DeepEqual(got, []string{confinedTestCode(confinedTestRepo)}) {
 		t.Fatalf("empty allowlist: %q, %v", got, err)
 	}
@@ -122,7 +123,7 @@ func TestConfinedLinksSplitAfterClassification(t *testing.T) {
 	}
 	for _, input := range inputs {
 		for bound := 12; bound < 160; bound++ {
-			limits := ConfinedLinkLimits{bound, bound - 2}
+			limits := ConfinedLinkLimits{bound, bound - 2, 256}
 			got, err := FormatConfinedLinks(input, []string{confinedTestRepo}, limits, confinedTestCode)
 			if err != nil {
 				t.Fatalf("bound %d: %v", bound, err)
@@ -150,24 +151,70 @@ func TestConfinedLinksSplitAfterClassification(t *testing.T) {
 
 func TestConfinedLinksInvalidInput(t *testing.T) {
 	for _, root := range []string{"", "https://forge.example/owner", confinedTestRepo + "/", confinedTestRepo + "?", confinedTestRepo + "#", "https://user@forge.example/owner/project", "https://forge.example:443/owner/project", "https://forge.example/../project", "https://forge.example/owner/%70roject"} {
-		if got, err := FormatConfinedLinks("text", []string{root}, ConfinedLinkLimits{100, 100}, confinedTestCode); err == nil || got != nil {
+		if got, err := FormatConfinedLinks("text", []string{root}, ConfinedLinkLimits{100, 100, 256}, confinedTestCode); err == nil || got != nil {
 			t.Fatalf("accepted invalid root %q: %q, %v", root, got, err)
 		}
 	}
-	for _, limits := range []ConfinedLinkLimits{{0, 100}, {100, 0}, {-1, 100}, {1, 1}} {
+	for _, limits := range []ConfinedLinkLimits{{0, 100, 10}, {100, 0, 10}, {-1, 100, 10}, {1, 1, 10}, {100, 100, 0}, {100, 100, -1}} {
 		if got, err := FormatConfinedLinks("text", nil, limits, confinedTestCode); err == nil || got != nil {
 			t.Fatalf("accepted invalid/unusable limits %v: %q, %v", limits, got, err)
 		}
 	}
 	for _, renderer := range []func(string) string{nil, func(string) string { return "" }, func(string) string { return "\xff" }} {
-		if got, err := FormatConfinedLinks("text", nil, ConfinedLinkLimits{100, 100}, renderer); err == nil || got != nil {
+		if got, err := FormatConfinedLinks("text", nil, ConfinedLinkLimits{100, 100, 256}, renderer); err == nil || got != nil {
 			t.Fatalf("accepted invalid renderer: %q, %v", got, err)
 		}
 	}
-	if got, err := FormatConfinedLinks("\xff", nil, ConfinedLinkLimits{100, 100}, confinedTestCode); err == nil || got != nil {
+	if got, err := FormatConfinedLinks("\xff", nil, ConfinedLinkLimits{100, 100, 256}, confinedTestCode); err == nil || got != nil {
 		t.Fatalf("accepted invalid UTF-8: %q, %v", got, err)
 	}
-	if got, err := FormatConfinedLinks("", nil, ConfinedLinkLimits{100, 100}, confinedTestCode); err != nil || len(got) != 0 {
+	if got, err := FormatConfinedLinks("", nil, ConfinedLinkLimits{100, 100, 256}, confinedTestCode); err != nil || len(got) != 0 {
 		t.Fatalf("empty input: %q, %v", got, err)
+	}
+}
+
+func TestConfinedLinksMessageLimit(t *testing.T) {
+	other := "https://forge.example/owner/project-other"
+	input := confinedTestRepo + " " + other + "/issues/12"
+	want := []string{confinedTestRepo, confinedTestCode(" "), other + "/issues/12"}
+	got, err := FormatConfinedLinks(input, []string{confinedTestRepo, other}, ConfinedLinkLimits{100, 100, 3}, confinedTestCode)
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("multiple roots/links: %q, %v; want %q", got, err, want)
+	}
+	for _, input := range []string{input, strings.Repeat(confinedTestRepo+" ", 30), strings.Repeat("a", 200)} {
+		got, err := FormatConfinedLinks(input, []string{confinedTestRepo, other}, ConfinedLinkLimits{100, 100, 2}, confinedTestCode)
+		if err == nil || got != nil {
+			t.Fatalf("message overflow must return no partial output: %q, %v", got, err)
+		}
+	}
+	// Pin the packing behavior of the isolated renderer: do not regress to
+	// one rune per chunk or silently demote a permitted URL that fits.
+	got, err = FormatConfinedLinks(strings.Repeat("a", 100), nil, ConfinedLinkLimits{100, 100, 2}, confinedTestCode)
+	want = []string{confinedTestCode(strings.Repeat("a", 92)), confinedTestCode(strings.Repeat("a", 8))}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("code packing: %q, %v; want %q", got, err, want)
+	}
+}
+
+func TestConfinedLinksCanonicalHost(t *testing.T) {
+	for _, host := range []string{"Forge.example", "forge.example.", "a>b.example", "a<b.example", "a&b.example", "a(b).example", "a\"b.example", "-forge.example", "forge-.example", "forge..example", strings.Repeat("a", 64) + ".example"} {
+		root := "https://" + host + "/owner/project"
+		got, err := FormatConfinedLinks(root, []string{root}, ConfinedLinkLimits{4096, 4096, 10}, confinedTestCode)
+		if err == nil || got != nil {
+			t.Fatalf("accepted noncanonical root %q: %q, %v", root, got, err)
+		}
+	}
+}
+
+func TestConfinedLinksUnknownFormsStayCode(t *testing.T) {
+	for _, input := range []string{
+		"[label](<" + confinedTestRepo + ">)", "<" + confinedTestRepo + "|label>",
+		confinedTestRepo + ".", confinedTestRepo + "を参照", confinedTestRepo + "\u00a0https://outside.example",
+		confinedTestRepo + "\u3000https://outside.example", confinedTestRepo + "\vhttps://outside.example",
+	} {
+		got, err := FormatConfinedLinks(input, []string{confinedTestRepo}, ConfinedLinkLimits{4096, 4096, 10}, confinedTestCode)
+		if err != nil || !reflect.DeepEqual(got, []string{confinedTestCode(input)}) {
+			t.Fatalf("unknown/adjacent form: %q, %v", got, err)
+		}
 	}
 }
