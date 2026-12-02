@@ -42,6 +42,10 @@ type ChatThread struct {
 // driver's own posts, but not service notices. It downloads no files.
 // A driver may refuse private or unsupported conversations before reading.
 // A Driver without it cannot read history or an individual message.
+// A synthetic thread-starter notice is not the opening message; read the
+// original MessageRef to obtain that opening post. Refusal/gone errors match
+// ErrRefused/ErrGone; they do not instruct callers to discard a cursor.
+// Other failures remain errors.
 type MessageReader interface {
 	ReadMessages(ctx context.Context, conv Conversation, q MessageQuery) (MessagePage, error)
 	ReadMessage(ctx context.Context, ref MessageRef) (HistoryMessage, error)

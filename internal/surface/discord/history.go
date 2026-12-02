@@ -3,6 +3,7 @@ package discord
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -53,6 +54,17 @@ func messageID(s string) (snowflake.ID, error) {
 	return id, nil
 }
 
+// History refusal is not an instruction to discard a consumer's cursor.
+// Preserve the service error and the surface's ordinary gone/refused classes.
+func historyError(op string, err error) error {
+	err = wrap(op, err)
+	var service *Error
+	if errors.As(err, &service) && service.Code == codeUnknownChannel {
+		return fmt.Errorf("%w: %w", surface.ErrGone, err)
+	}
+	return err
+}
+
 func (d *Driver) historyChannel(ctx context.Context, conv surface.Conversation) (historyChannel, error) {
 	ch, err := target(conv)
 	if err != nil {
@@ -60,7 +72,7 @@ func (d *Driver) historyChannel(ctx context.Context, conv surface.Conversation) 
 	}
 	var c historyChannel
 	if err := d.client.Do(rest.GetChannel.Compile(nil, ch), nil, &c, rest.WithCtx(ctx)); err != nil {
-		return c, cursorError(wrap("read the conversation", err))
+		return c, historyError("read the conversation", err)
 	}
 	if c.ID != ch {
 		return c, fmt.Errorf("discord: the service returned another conversation")
@@ -125,7 +137,7 @@ func (d *Driver) ListThreads(ctx context.Context, channel string, q surface.Thre
 		err = d.client.Do(rest.GetActiveGuildThreads.Compile(nil, c.GuildID), nil, &page, rest.WithCtx(ctx))
 	}
 	if err != nil {
-		return out, cursorError(wrap("list chat threads", err))
+		return out, historyError("list chat threads", err)
 	}
 	if !q.Archived {
 		slices.SortFunc(page.Threads, func(a, b historyChannel) int { return cmp(b.ID, a.ID) })
@@ -213,6 +225,8 @@ func historyWritten(m wireMessage) bool {
 
 // ReadMessages includes the bot's own messages and leaves out system
 // messages. Pagination advances across raw messages, including notices.
+// The type-21 starter notice is omitted. For a thread opened from a message,
+// ReadMessage in its parent channel with the thread id reads the opening post.
 func (d *Driver) ReadMessages(ctx context.Context, conv surface.Conversation, q surface.MessageQuery) (surface.MessagePage, error) {
 	var out surface.MessagePage
 	if err := readLimit(q.Limit); err != nil {
@@ -237,7 +251,7 @@ func (d *Driver) ReadMessages(ctx context.Context, conv surface.Conversation, q 
 	out.Type = threadType(c.Type)
 	var page []historyWireMessage
 	if err := d.client.Do(rest.GetMessages.Compile(query, c.ID), nil, &page, rest.WithCtx(ctx)); err != nil {
-		return surface.MessagePage{}, cursorError(wrap("read chat messages", err))
+		return surface.MessagePage{}, historyError("read chat messages", err)
 	}
 	if len(page) == 0 {
 		// The list endpoint silently returns [] without Read Message History.
@@ -257,8 +271,15 @@ func (d *Driver) ReadMessages(ctx context.Context, conv surface.Conversation, q 
 		if probe == 0 {
 			return surface.MessagePage{}, fmt.Errorf("%w: discord: cannot verify history access in an empty conversation", surface.ErrRefused)
 		}
-		if err := d.client.Do(rest.GetMessage.Compile(nil, c.ID, probe), nil, nil, rest.WithCtx(ctx)); err != nil {
-			return surface.MessagePage{}, cursorError(wrap("verify history access", err))
+		err := historyError("verify history access", d.client.Do(rest.GetMessage.Compile(nil, c.ID, probe), nil, nil, rest.WithCtx(ctx)))
+		var service *Error
+		if errors.As(err, &service) && service.Code == codeUnknownMessage && c.LastMessageID != 0 && c.LastMessageID != probe {
+			// A cursor may name a deleted post. One different last-message
+			// probe can establish access, but a permission refusal never can.
+			err = historyError("verify history access", d.client.Do(rest.GetMessage.Compile(nil, c.ID, c.LastMessageID), nil, nil, rest.WithCtx(ctx)))
+		}
+		if err != nil {
+			return surface.MessagePage{}, err
 		}
 		return out, nil
 	}
@@ -295,7 +316,7 @@ func (d *Driver) ReadMessage(ctx context.Context, ref surface.MessageRef) (surfa
 	}
 	var m historyWireMessage
 	if err := d.client.Do(rest.GetMessage.Compile(nil, c.ID, id), nil, &m, rest.WithCtx(ctx)); err != nil {
-		return surface.HistoryMessage{}, cursorError(wrap("read chat message", err))
+		return surface.HistoryMessage{}, historyError("read chat message", err)
 	}
 	if m.ID != id || m.ChannelID != c.ID {
 		return surface.HistoryMessage{}, fmt.Errorf("discord: the service returned another message")

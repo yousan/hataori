@@ -722,6 +722,21 @@ def calls_run(raw, minutes):
         gw.close()
 
 
+def history_archive_timestamp(value):
+    """Match the Go RFC3339Nano cursor, retaining all observed fractional digits."""
+    import re
+    from datetime import datetime
+    match = re.fullmatch(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})", value)
+    if not match:
+        raise ValueError("invalid archive timestamp")
+    stamp = datetime.strptime(match[1] + ("+00:00" if match[3] == "Z" else match[3]), "%Y-%m-%dT%H:%M:%S%z")
+    fraction = (match[2] or "").rstrip("0")
+    zone = "Z" if stamp.utcoffset().total_seconds() == 0 else match[3]
+    cursor = match[1] + ("." + fraction if fraction else "") + zone
+    # Compare the aware whole-second time and the full nanosecond fraction.
+    return cursor, (stamp.replace(microsecond=0), int(fraction.ljust(9, "0")))
+
+
 def history_run(raw):
     """Read-only capture of an explicitly supplied test channel.
 
@@ -745,6 +760,7 @@ def history_run(raw):
             raise RuntimeError(f"{name}: expected HTTP 200, received {status}; response was recorded")
         return data
 
+    get("history-bot", "/users/@me")
     channel = get("history-channel", f"/channels/{ch}")
     public_thread = get("history-thread", f"/channels/{target}")
     private_thread = get("history-private-thread", f"/channels/{private}")
@@ -753,12 +769,18 @@ def history_run(raw):
             private_thread["id"] != private or private_thread["type"] != 12 or
             private_thread["parent_id"] != ch):
         raise RuntimeError("prepared public/private fixture threads do not match the selected channel")
+    # This fixture is deliberately opened from a parent message. The type-21
+    # notice inside it is not a substitute for this original opening post.
+    opening = get("history-opening", f"/channels/{ch}/messages/{target}")
+    if opening["id"] != target or opening["channel_id"] != ch:
+        raise RuntimeError("fixture opening message is not in the selected parent")
     active = get("history-active", f"/guilds/{channel['guild_id']}/threads/active")
     if not any(t["id"] == private and t["type"] == 12 for t in active["threads"]):
         raise RuntimeError("active collection did not include the prepared private thread")
     if sum(t["parent_id"] == ch and t["type"] in (10, 11) for t in active["threads"]) < 2:
         raise RuntimeError("prepare at least two active public threads for listing continuation")
     before = ""
+    before_key = None
     archive_pages = 0
     for page in range(1, 9):
         query = {"limit": 2}
@@ -770,10 +792,11 @@ def history_run(raw):
             archive_pages += 1
         if not data["has_more"]:
             break
-        next_before = data["threads"][-1]["thread_metadata"]["archive_timestamp"]
-        if before and next_before >= before:
+        next_before, next_key = history_archive_timestamp(data["threads"][-1]["thread_metadata"]["archive_timestamp"])
+        if before_key is not None and next_key >= before_key:
             raise RuntimeError("archive cursor did not advance")
         before = next_before
+        before_key = next_key
     else:
         raise RuntimeError("archive fixture exceeded eight pages; use a smaller isolated test channel")
 

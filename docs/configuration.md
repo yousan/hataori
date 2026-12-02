@@ -1028,13 +1028,22 @@ Files and forwarded files are metadata only: no content is fetched. Own posts
 retain their conversation and message id so the caller can identify their link;
 the driver does not know work-thread numbers.
 
+Discord's type-21 thread-starter notice is omitted as a service notice. For a
+thread opened from a message, its opening post remains in the parent channel:
+read that individual message there, using the thread id as its message id.
+
 These capabilities grant no caller access and are not exposed by the control
 socket or supervisor tools in this step. Authorization and context delivery are
 separate work (#888, #889, #894). The control protocol remains unchanged.
 
 Reads use the same identity check and rate limiter as other Discord REST calls.
-Service errors retain their reason. Discord silently returns an empty message
-list without Read Message History; an empty result is therefore checked with a
-single-message read. If no message can be named or that check fails, the read
-returns an error rather than reporting an empty history. This also conservatively
+Service errors retain their status, code and reason; a missing conversation
+matches `surface.ErrGone` and a permanent refusal matches `surface.ErrRefused`.
+History errors do not instruct consumers to discard their cursors.
+Discord silently returns an empty message list without Read Message History;
+an empty result is therefore checked with a
+single-message read. If a cursor's post was deleted, a different last-message id
+is probed once; a permission refusal never triggers that fallback. If no message
+can be named or the checks fail, the read returns an error rather than reporting
+an empty history. This also conservatively
 refuses a truly empty conversation whose history permission cannot be verified.

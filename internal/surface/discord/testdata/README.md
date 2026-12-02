@@ -154,22 +154,41 @@ Required new scrubbed observations, from a permitted isolated test environment:
 
 | Capture | Required evidence |
 |---|---|
+| `rest-history-bot.json` | GET `/users/@me` for the isolated fixture bot; its scrubbed id is the driver identity during replay. |
+| `rest-history-opening.json` | GET the original opening post in the parent channel, using the public thread id as the message id; the type-21 notice remains omitted from history. |
 | `rest-history-channel.json`, `rest-history-thread.json` | Exact GET lookups tying the requested public thread to its parent channel/guild. |
 | `rest-history-active.json` | The real guild active collection, including at least two public threads of the test channel and a private thread visible to the bot; replay must omit the private thread. |
 | `rest-history-private-thread.json` | Exact GET private thread object (`type=12`), with its real parent relationship; replay both read entry points and prove no message GET follows refusal. |
-| `rest-history-archived-1.json` onward | Consecutive public archived collection responses, at least two nonempty pages, `has_more` true then false, preserving archive timestamp cursors. |
+| `rest-history-archived-1.json` onward | Consecutive public archived collection responses, at least two nonempty pages, `has_more` true then false, preserving archive timestamp cursors. The helper canonicalizes the cursor exactly as Go RFC3339Nano does (including UTC `Z` and trimmed fractional zeros), so replay can compare actual request strings. |
 | `rest-history-last.json`, `rest-history-before-1.json` onward | Latest page followed by at least two nonempty before pages and an empty terminal response; exact exclusive cursors/order and no missing/duplicate ids. Existing latest observations above already cover that endpoint's shape. |
 | `rest-history-single.json` | Individual GET of a message from that same public fixture, tying the collection result to lookup. |
 | `rest-history-forward-attachment.json` | A real forwarded snapshot containing an attachment with service-listed metadata. Existing `calls/rest-forward.json` has text but no forwarded attachment. |
+
+`history_errors_test.go` reuses actual service-error bodies to check classification
+and the deleted-cursor fallback. In particular `bot/rest-delete-again.json` is a
+real DELETE error, not a new GET observation. Supplementary channel metadata and
+successful probe envelopes are composed and labeled. Add same-fixture GET error
+captures if permission/deleted-message endpoint behavior must be demonstrated;
+these supplementary tests alone make no such claim.
 
 The existing captured service-error bodies remain useful for status/code
 preservation, but replaying one on another endpoint is not a new observation of
 that endpoint's permissions. The helper records any failure and stops; do not
 turn a failed or incomplete capture into a successful acceptance run.
 
+Use the logical fixture bot **history-read-fixture-bot**, a dedicated bot in a
+consented isolated test guild. No deployment bot, production token/configuration
+or production content is needed. The operator alone supplies its test token via
+`HATAORI_DISCORD_TOKEN_FILE`; never publish that value or an actual account id.
+The `rest-history-bot.json` observation and consistently scrubbed cross-file ids
+identify exactly which bot was used and which posts are its own. Give this bot
+View Channel and Read Message History in the fixture parent, and membership in
+the prepared private thread; no elevated permission is required by the GET-only
+capture helper. Preparation may require a person with the relevant permissions.
+
 The capture operator prepares at least two active public threads, three archived
 public threads, an active private thread visible to the bot, and a selected public
-thread with at least five messages, including a forwarded attachment. Use only
+thread opened from a parent message, with at least five messages including a forwarded attachment. Use only
 consented disposable test content. Set these explicit test fixture ids in addition
 to the test token-file/channel environment variables above:
 
@@ -178,7 +197,7 @@ to the test token-file/channel environment variables above:
 - `HATAORI_DISCORD_HISTORY_FORWARD_MESSAGE`: attachment forward in the public thread.
 
 `capture.py history RAW_DIR` uses only GET requests: channel/thread lookups,
-active/archive collections, latest/before/after pages and individual messages.
+active/archive collections, latest/before/after pages, the parent opening post and individual messages.
 It creates, changes and deletes nothing, follows no attachment URL, opens no
 gateway, and reads no deployment configuration. It bounds archive/before traversal
 to eight pages each and refuses incomplete preparation or nonadvancing cursors.
