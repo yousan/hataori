@@ -24,10 +24,7 @@ func conversationsFront(t *testing.T) *front {
 	f.fe.CheckCall = func(scope, from string) error {
 		return f.core.CheckConversationCall(control.Caller{From: from, Scopes: []string{scope}, May: control.OpStart}, scope)
 	}
-	f.fe.Retry = func(ctx context.Context, scope string, id control.ThreadID, key, from string, in control.Input) error {
-		in.Text = supervisor.FirstConversationInput(in.Text)
-		return f.core.RetryConversation(ctx, control.Caller{From: from, Scopes: []string{scope}, May: control.OpRead | control.OpStart}, id, key, in)
-	}
+	f.fe.Retry = sv.Retry
 	f.fe.Converse = func(ctx context.Context, scope, thread, key, from, text string, at time.Time) (control.ThreadID, error) {
 		return sv.Converse(ctx, supervisor.Call{Scope: scope, Thread: thread, Key: key, From: from, Text: text, Time: at})
 	}
