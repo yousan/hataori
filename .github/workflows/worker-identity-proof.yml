@@ -1,0 +1,88 @@
+name: Worker identity filesystem proof
+
+# Offline proof only. The ordinary ready-head and actual-main full CI gates
+# remain mandatory; this does not establish the parent macOS feature.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+    paths:
+      - .github/workflows/worker-identity-proof.yml
+      - internal/worker/**
+      - internal/workerfiles/**
+      - internal/workerproto/**
+      - internal/instance/**
+      - internal/registry/**
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/worker-identity-proof.yml
+      - internal/worker/**
+      - internal/workerfiles/**
+      - internal/workerproto/**
+      - internal/instance/**
+      - internal/registry/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  case-insensitive-identity:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: macos-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - name: Named cases on a disposable case-insensitive volume
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD | tee -a "$GITHUB_STEP_SUMMARY"
+          log="$RUNNER_TEMP/worker-identity.log"
+          go test -v -count=1 -timeout 3m ./internal/worker -run '^TestWorkerCaseInsensitiveIdentity$' 2>&1 | tee "$log"
+          ! grep -Eq '^[[:space:]]*--- SKIP:' "$log"
+          for name in Machine Session FileHandle Source; do
+            grep -q -- "--- PASS: TestWorkerCaseInsensitiveIdentity/$name " "$log"
+          done
+          test "$(grep -c 'filesystem capability .*aliases=true' "$log")" -eq 2
+          cat "$log" >> "$GITHUB_STEP_SUMMARY"
+      - name: Removing exclusive creation must fail the file collision regression
+        run: |
+          set -euo pipefail
+          # Use Go's overlay so the checkout and implementation stay intact.
+          python3 - <<'PY'
+          import json, os, pathlib
+          source = pathlib.Path('internal/workerfiles/files.go').resolve()
+          original = source.read_text()
+          guard = 'os.O_RDWR|os.O_CREATE|os.O_EXCL|unix.O_NOFOLLOW'
+          assert original.count(guard) == 1
+          temp = pathlib.Path(os.environ['RUNNER_TEMP'])
+          mutant = temp / 'identity-mutant.go'
+          mutant.write_text(original.replace(guard, 'os.O_RDWR|os.O_CREATE|unix.O_NOFOLLOW'))
+          (temp / 'identity-overlay.json').write_text(json.dumps({'Replace': {str(source): str(mutant)}}))
+          PY
+          log="$RUNNER_TEMP/worker-identity-mutant.log"
+          if go test -overlay "$RUNNER_TEMP/identity-overlay.json" -v -count=1 -timeout 3m ./internal/worker -run '^TestWorkerCaseInsensitiveIdentity$/^FileHandle$' >"$log" 2>&1; then
+            cat "$log"
+            echo 'Exclusive-create mutant survived' >&2
+            exit 1
+          fi
+          cat "$log"
+          ! grep -Eq '^[[:space:]]*--- SKIP:' "$log"
+          grep -q -- '--- FAIL: TestWorkerCaseInsensitiveIdentity/FileHandle ' "$log"
+          grep -q 'refused alias acquired a file record' "$log"
+          echo 'PASS: exclusive-create guard removal fails the named collision regression' >> "$GITHUB_STEP_SUMMARY"
