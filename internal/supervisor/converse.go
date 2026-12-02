@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/yousan/hataori/internal/control"
@@ -40,6 +41,24 @@ type Call struct {
 // ErrNoConversations is returned by Converse for a scope in which none
 // starts: one that names no supervisor, or has "conversations": false.
 var ErrNoConversations = errors.New("no conversation with a supervisor starts in this scope")
+
+// firstConversationInput makes an empty first call explicit for a new or
+// replacement session. Calls currently carry no earlier chat messages.
+// The short first line is also the title when a chat thread is opened.
+func firstConversationInput(text string) string {
+	if strings.TrimSpace(text) == "" {
+		return "Conversation without context\nThe calling message has no text, and no earlier messages from this chat thread were supplied."
+	}
+	return text
+}
+
+// Retry is the chat front end's failed-conversation launch callback. The
+// replacement gets the new call as its first input, with the same caller
+// checks as Core.RetryConversation.
+func (s *Sessions) Retry(ctx context.Context, scope string, id control.ThreadID, key, from string, in control.Input) error {
+	in.Text = firstConversationInput(in.Text)
+	return s.Core.RetryConversation(ctx, control.Caller{From: from, Scopes: []string{scope}, May: control.OpRead | control.OpStart}, id, key, in)
+}
 
 // Converse starts a conversation with the supervisor of c.Scope: a thread
 // of the kind control.KindConversation, in the scope's directory, with what
@@ -100,13 +119,13 @@ func (s *Sessions) Converse(ctx context.Context, c Call) (control.ThreadID, erro
 				return t.ID, nil
 			}
 			if t.State == control.Failed {
-				return t.ID, s.Core.RetryConversation(ctx, caller, t.ID, c.Key, control.Input{Text: c.Text, Link: &link})
+				return t.ID, s.Retry(ctx, c.Scope, t.ID, c.Key, c.From, control.Input{Text: c.Text, Link: &link})
 			}
 			return t.ID, s.Core.As(control.Caller{From: c.From, Scopes: []string{c.Scope}, May: control.OpRead | control.OpSend}).Send(ctx, t.ID, c.Key, control.Input{Text: c.Text, Link: &link}, control.Deliver)
 		}
 	}
 	dir := func(ctx context.Context) (string, error) { return s.Dir(ctx, c.Scope) }
 	return s.Core.StartConfined(ctx, caller, control.StartRequest{Key: c.Key, Scope: c.Scope, Thread: c.Thread, Agent: sv.Agent,
-		Input: control.Input{Text: c.Text}, Model: sv.Model, Effort: cmp.Or(sv.Effort, DefaultEffort)},
+		Input: control.Input{Text: firstConversationInput(c.Text)}, Model: sv.Model, Effort: cmp.Or(sv.Effort, DefaultEffort)},
 		control.KindConversation, core.Dir(dir))
 }
