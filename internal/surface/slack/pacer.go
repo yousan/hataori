@@ -33,6 +33,7 @@ func newPacer(postInterval time.Duration) *pacer {
 // decoded method key. The caller must call wait again for every retry and start
 // its call promptly on success. Already admitted calls cannot be recalled by a
 // later retryAfter or cancellation. Waiting does not reserve a future slot.
+// Admission is not FIFO; callers must serialize posts that require ordering.
 func (p *pacer) wait(ctx context.Context, channel, method string) error {
 	for {
 		p.mu.Lock()

@@ -90,6 +90,8 @@ func TestPacerMethodRetry(t *testing.T) {
 		go p.retryAfter("update", 4*time.Second)
 		go p.retryAfter("update", time.Second)
 		synctest.Wait()
+		// Force the shorter response last too, regardless of goroutine order.
+		p.retryAfter("update", time.Second)
 		p.retryAfter("update", 0)
 		p.retryAfter("update", -time.Second)
 		time.Sleep(time.Second)
