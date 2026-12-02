@@ -115,7 +115,8 @@ func TestChannelNameFailedSaveStillObservesSource(t *testing.T) {
 			sc := changed["s"]
 			sc.Name = "Intermediate name"
 			changed["s"] = sc
-			b := channelNameRestart(f, changed, "owner")
+			b := channelNameRestart(f, scopes, "owner")
+			b.Scopes = changed // exercise post-startup observation before a failed save
 			ctx := t.Context()
 			name := "invalid\nname"
 			want := control.ErrSettingInvalid
@@ -144,10 +145,68 @@ func TestChannelNameFailedSaveStillObservesSource(t *testing.T) {
 
 // A restart uses a fresh Core, not a copy of its locks or optional state. The
 // fixture shares only its synthetic database and fake worker infrastructure.
-func channelNameRestart(f *fixture, scopes map[string]Scope, owner string) *Core {
+func channelNameUnstarted(f *fixture, scopes map[string]Scope, owner string) *Core {
 	return &Core{Store: f.core.Store, Machine: f.core.Machine, Scopes: maps.Clone(scopes),
 		Owners: f.core.Owners, People: people.New(nil, owner, nil), Workspaces: f.core.Workspaces,
 		Runner: f.runner, Agent: f.core.Agent, Log: f.core.Log}
+}
+
+func channelNameRestart(f *fixture, scopes map[string]Scope, owner string) *Core {
+	c := channelNameUnstarted(f, scopes, owner)
+	c.ObserveChannelNames(context.Background())
+	return c
+}
+
+func TestChannelNameUnstartedOldCoreCannotObserveOverNewCore(t *testing.T) {
+	f := newFixture(t, fakeOwner{})
+	saveChannelName(t, f.core)
+	changed := maps.Clone(f.core.Scopes)
+	sc := changed["s"]
+	sc.Name = "Unstarted older source"
+	changed["s"] = sc
+	b := channelNameUnstarted(f, changed, "owner")
+	a := channelNameRestart(f, f.core.Scopes, "owner")
+	a.ObserveChannelNames(t.Context())
+	before, err := channelNameOwner(a, "owner").ChannelName(t.Context(), "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := channelNameOwner(b, "owner").SetChannelName(t.Context(), "s", before.Version, "unstarted stale write"); err == nil {
+		t.Fatal("unstarted older Core wrote through a request")
+	}
+	if _, err := channelNameOwner(b, "owner").ChannelName(t.Context(), "s"); err == nil {
+		t.Fatal("unstarted older Core acquired observation authority through a request")
+	}
+	after, err := channelNameOwner(a, "owner").ChannelName(t.Context(), "s")
+	if err != nil || after != before {
+		t.Fatal("unstarted older Core overwrote the newer observation", after, err)
+	}
+}
+
+func TestChannelNameFailedRotationDoesNotReviveSameCore(t *testing.T) {
+	f := newFixture(t, fakeOwner{})
+	saved := saveChannelName(t, f.core)
+	scopes := maps.Clone(f.core.Scopes)
+	sc := f.core.Scopes["s"]
+	sc.Name = "Unrecorded intermediate source"
+	f.core.Scopes["s"] = sc
+	if _, err := f.core.Store.DB.Exec(`ALTER TABLE dashboard_channel_name_sources RENAME TO unavailable_label_fixture`); err != nil {
+		t.Fatal(err)
+	}
+	api := channelNameOwner(f.core, "owner")
+	if _, err := api.ChannelName(t.Context(), "s"); err == nil {
+		t.Fatal("failed source rotation returned a label")
+	}
+	if _, err := f.core.Store.DB.Exec(`ALTER TABLE unavailable_label_fixture RENAME TO dashboard_channel_name_sources`); err != nil {
+		t.Fatal(err)
+	}
+	f.core.Scopes = scopes
+	if _, err := api.ChannelName(t.Context(), "s"); err == nil {
+		t.Fatal("failed source rotation revived the cached A label")
+	}
+	if _, err := api.SetChannelName(t.Context(), "s", saved.Version, "stale write"); err == nil {
+		t.Fatal("failed source rotation accepted a cached A version")
+	}
 }
 
 func channelNameOwner(c *Core, owner string) control.ChannelNameSettings {
@@ -157,6 +216,7 @@ func channelNameOwner(c *Core, owner string) control.ChannelNameSettings {
 
 func saveChannelName(t *testing.T, c *Core) control.ChannelName {
 	t.Helper()
+	c.ObserveChannelNames(t.Context())
 	a := channelNameOwner(c, "owner")
 	current, err := a.ChannelName(t.Context(), "s")
 	if err != nil {
@@ -287,7 +347,9 @@ func TestChannelNameStaleSaveCommitsSourceObservation(t *testing.T) {
 	sc := changed["s"]
 	sc.Name = "New source"
 	changed["s"] = sc
-	b := channelNameOwner(channelNameRestart(f, changed, "owner"), "owner")
+	bCore := channelNameRestart(f, scopes, "owner")
+	bCore.Scopes = changed
+	b := channelNameOwner(bCore, "owner")
 	if _, err := b.SetChannelName(context.Background(), "s", saved.Version, "stale overwrite"); !errors.Is(err, control.ErrSettingConflict) {
 		t.Fatal("stale accepted", err)
 	}
@@ -399,10 +461,10 @@ func TestChannelNameFailedOldCoreCannotRetryOverNewCore(t *testing.T) {
 	sc := changed["s"]
 	sc.Name = "Older failed intermediate source"
 	changed["s"] = sc
-	b := channelNameRestart(f, changed, "owner")
 	if _, err := f.core.Store.DB.Exec(`ALTER TABLE dashboard_channel_name_sources RENAME TO unavailable_label_fixture`); err != nil {
 		t.Fatal(err)
 	}
+	b := channelNameRestart(f, changed, "owner")
 	b.ObserveChannelNames(t.Context())
 	if _, err := f.core.Store.DB.Exec(`ALTER TABLE unavailable_label_fixture RENAME TO dashboard_channel_name_sources`); err != nil {
 		t.Fatal(err)

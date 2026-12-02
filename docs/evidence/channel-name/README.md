@@ -118,3 +118,17 @@ existing screenshot helper is present at the authored base. Adding this route
 to actPaths subjects its POST to changeRoute's existing required-Origin check;
 it creates no exemption. These inspections do not replace full CI or resolve the
 known durable-start contract.
+
+The exact-head Claude follow-up found another independent ordering issue:
+request-driven lazy initialization let an unstarted older Core acquire a journal
+generation after a newer Core. The new regression fails with that lazy path.
+The API now refuses uninitialized Cores; only explicit startup observation can
+initialize them. Fixtures use the real startup order. The scope-lock test now
+saves an actual override, proves configured fallback during contention, and
+proves the override returns after release; its 2.5-second threshold still fails
+the three-second no-fix control. A fixture-edit compilation error was corrected
+and is excluded from negative proof. This does not fix unrecorded startup history.
+The final lazy-initialization overlay compiles and fails the old-Core refusal.
+A second compiling control removes only the post-start rotation-failure latch
+and revives cached A after failed B within one Core; that assertion fails too.
+Keeping that conservative latch is deliberate and affects only label operations.

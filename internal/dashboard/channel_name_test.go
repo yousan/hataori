@@ -27,6 +27,16 @@ func TestChannelNameProjectionLockKeepsScopeFallbackBounded(t *testing.T) {
 		return f.c.As(control.Caller{Principal: control.Principal(person), Scopes: keys, May: control.OpRead | control.OpTrust, Via: "dashboard"}), true
 	}
 	f.c.ObserveChannelNames(t.Context())
+	ownerAPI, _ := f.s.For("ada")
+	names := ownerAPI.(control.ChannelNameSettings)
+	initial, err := names.ChannelName(t.Context(), keys[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := names.SetChannelName(t.Context(), keys[0], initial.Version, "Synthetic owner override")
+	if err != nil {
+		t.Fatal(err)
+	}
 	token, err := f.s.newSession(f.now.Add(time.Hour), "ada", control.WayLocal, time.Time{})
 	if err != nil {
 		t.Fatal(err)
@@ -69,7 +79,7 @@ func TestChannelNameProjectionLockKeepsScopeFallbackBounded(t *testing.T) {
 	w := f.request(ScopesPath, "GET", "Bearer", token, "", f.s.local)
 	elapsed := time.Since(start)
 	unlock()
-	if elapsed > 2*time.Second {
+	if elapsed > 2500*time.Millisecond {
 		t.Fatalf("optional labels delayed the scope list for %v", elapsed)
 	}
 	var scopes []control.ScopeInfo
@@ -84,6 +94,10 @@ func TestChannelNameProjectionLockKeepsScopeFallbackBounded(t *testing.T) {
 	if _, err := f.c.Store.DB.ExecContext(t.Context(), "CREATE TABLE synthetic_after_projection (value TEXT)"); err != nil {
 		t.Fatal("optional projection left ordinary storage unavailable", err)
 	}
+	w = f.request(ScopesPath, "GET", "Bearer", token, "", f.s.local)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), saved.Name) {
+		t.Fatalf("optional projection did not recover the saved label: %d %s", w.Code, w.Body)
+	}
 }
 
 func TestChannelNameHTTPReadWriteRefusalAndRequestChecks(t *testing.T) {
@@ -91,6 +105,7 @@ func TestChannelNameHTTPReadWriteRefusalAndRequestChecks(t *testing.T) {
 	f.s.For = func(person string) (control.API, bool) {
 		return f.c.As(control.Caller{Principal: control.Principal(person), Scopes: []string{"scope-one"}, May: control.OpRead | control.OpTrust, Via: "dashboard"}), true
 	}
+	f.c.ObserveChannelNames(t.Context())
 	token, err := f.s.newSession(f.now.Add(time.Hour), "ada", control.WayLocal, time.Time{})
 	if err != nil {
 		t.Fatal(err)

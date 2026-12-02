@@ -14,6 +14,7 @@ import (
 func TestChannelNameOwnerScopeVersionAndReadBack(t *testing.T) {
 	f := newFixture(t, fakeOwner{})
 	ctx := context.Background()
+	f.core.ObserveChannelNames(ctx)
 	caller := control.Caller{Principal: "owner", Scopes: []string{"s", "off"}, May: control.OpRead | control.OpTrust, Via: "dashboard"}
 	a := f.core.As(caller).(control.ChannelNameSettings)
 	before := f.core.Scopes["s"]

@@ -21,6 +21,9 @@ and the fingerprint is unchanged. Otherwise it rotates the generation, including
 all scopes whose history is uncertain. It then commits J.lastBoot=currentBoot
 separately from value reads, validation and writes. A failed observation leaves
 only label operations unavailable; ordinary recovery continues.
+W admission would need the ordinary durability/lock policy, not the short
+optional-label observation timeout. Its timeout and failure behavior remain part
+of the proposed availability decision, not a new one-second startup guarantee.
 
 Every label read/save transaction must check W.currentBoot equals the Core's
 cached boot, plus the cached J generation and current fingerprint, in the same

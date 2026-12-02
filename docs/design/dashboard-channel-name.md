@@ -42,21 +42,28 @@ An optional label read failure keeps the existing configured/chat label in the
 dashboard scope list and logs a fixed diagnostic without storage details. The
 explicit settings read still returns its error; a failed label store cannot hide
 otherwise visible channels or invent a saved value. The optional scope-list
-projection has one one-second budget for all channels; remaining labels retain
+projection shares a one-second context for cached label reads; remaining labels retain
 their existing fallback when it expires, rather than repeating a store-lock
 wait per scope.
 
 The daemon calls `ObserveChannelNames` after configuration assembly and before
 exposing requests or recovering work. Other in-process embedders must do the
 same to record intermediate sources that receive no settings request. The
-initializer is synchronized with API initialization and does not access the
-label-value table. Its errors disable optional label operations for that Core
+initializer is synchronized and does not access the label-value table. The API
+refuses an uninitialized Core; a request cannot acquire startup observation
+authority. Its errors disable optional label operations for that Core
 and never propagate into ordinary worker recovery. A one-second observation
 context bounds database contention; a real second-connection write-lock test
 asserts return within two seconds and usable ordinary storage after release.
-API observations use an independent bounded context so canceling a browser
-request cannot roll back an already observed transition or permanently disable
-a healthy label store. Healthy unchanged-source restarts preserve saved labels.
+Defensive post-start source observations use an independent bounded context so
+canceling a browser request cannot roll back an already observed transition.
+Daemon configuration is immutable after startup, so its scope projection uses
+the cached path and aggregate deadline; synthetic source-transition fixtures
+exercise the separate observation bound. Journal uncertainty deliberately
+disables only the optional editor for that lifetime. In particular, a failed
+source rotation must not revive the cached A override if the source returns
+from unrecorded B. This latch never gates ordinary worker recovery. Healthy
+unchanged-source restarts preserve saved labels.
 
 Unresolved design hold: if the source journal itself cannot record an
 intermediate startup, a later restart cannot distinguish that history from no

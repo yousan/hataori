@@ -23,7 +23,8 @@ type channelNameSources struct {
 // ObserveChannelNames is called once after configuration assembly, before any
 // dashboard request or recovery. It records only source metadata, never reads
 // the optional label-value table, and never returns an error to ordinary work.
-// The API's lazy call shares the same initializer for in-process clients.
+// In-process embedders must call it explicitly too; an API request cannot
+// acquire startup observation authority on behalf of an uninitialized Core.
 func (c *Core) ObserveChannelNames(ctx context.Context) {
 	c.channelNames.mu.Lock()
 	defer c.channelNames.mu.Unlock()
@@ -99,14 +100,8 @@ func (c *Core) observeChannelNamesLocked(ctx context.Context) {
 func (c *Core) channelNameSource(ctx context.Context, scope string) (channelNameSource, error) {
 	c.channelNames.mu.Lock()
 	defer c.channelNames.mu.Unlock()
-	// An authorized request observes the source independently of its eventual
-	// validation, cancellation or value write. A disconnected browser must not
-	// erase an observed transition or disable labels for the Core's lifetime.
-	observationCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
-	defer cancel()
-	c.observeChannelNamesLocked(observationCtx)
 	state := &c.channelNames
-	if state.failed {
+	if !state.initialized || state.failed {
 		return channelNameSource{}, errChannelNamesUnavailable
 	}
 	previous, ok := state.sources[scope]
@@ -117,6 +112,10 @@ func (c *Core) channelNameSource(ctx context.Context, scope string) (channelName
 	if fingerprint == previous.fingerprint {
 		return previous, nil
 	}
+	// After startup, an authorized observed transition commits independently
+	// of request validation/cancellation. Never use this path to initialize.
+	observationCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+	defer cancel()
 	var next channelNameSource
 	err := c.Store.Update(observationCtx, func(tx *store.Tx) error {
 		result, err := tx.ExecContext(observationCtx, `UPDATE dashboard_channel_name_sources SET source=?,generation=lower(hex(randomblob(16))) WHERE scope=? AND source=? AND generation=?`, fingerprint, scope, previous.fingerprint, previous.generation)
@@ -148,6 +147,8 @@ func channelNameValueBinding(s channelNameSource) string {
 }
 
 func (c *Core) channelNameReadError(err error) {
+	// Uncertain journal history disables only this optional feature. Keep the
+	// latch until a new explicit startup; ordinary recovery never consults it.
 	if errors.Is(err, errChannelNamesUnavailable) {
 		c.channelNames.mu.Lock()
 		c.channelNames.failed = true
