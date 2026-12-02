@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"path/filepath"
 
@@ -26,7 +27,7 @@ type Source struct {
 }
 
 // Format prevents incidental diagnostic formatting from disclosing metadata.
-func (Source) String() string { return "private author source" }
+func (Source) Format(s fmt.State, verb rune) { _, _ = s.Write([]byte("private author source")) }
 
 // ReadSource opens only the existing state database, read-only. It neither
 // reads configuration nor connects to a daemon, migrates or writes state.

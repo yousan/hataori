@@ -3,6 +3,7 @@ package reviewauthor
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -89,6 +90,25 @@ func TestSourceRefusesUnownedOrMissingMetadata(t *testing.T) {
 	}
 }
 
+func TestSourceRefusesRemoteAndUnplacedThreads(t *testing.T) {
+	for _, machine := range []any{"remote-test-machine", nil} {
+		root, s := sourceFixture(t)
+		if _, err := s.DB.Exec(`INSERT INTO machines(key,configured) VALUES('remote-test-machine',1)`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.DB.Exec(`INSERT INTO threads(id,scope,key,repo,workspace,started_by,state,kind,machine,created_at,updated_at)
+		 VALUES(2,'private-scope','other-key','https://github.com/example/project','/private/workspace','private-person','idle','ordinary',?,1,1)`, machine); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.DB.Exec(`INSERT INTO sessions(thread_id,agent,state,created_at,updated_at) VALUES(2,'claude-code','idle',1,1)`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ReadSource(context.Background(), root, 2); err != ErrSource {
+			t.Fatal("accepted a remote or unplaced thread")
+		}
+	}
+}
+
 func TestSourceCannotAccidentallyBecomePublicJSON(t *testing.T) {
 	root, _ := sourceFixture(t)
 	s, err := ReadSource(context.Background(), root, 1)
@@ -98,6 +118,11 @@ func TestSourceCannotAccidentallyBecomePublicJSON(t *testing.T) {
 	b, err := json.Marshal(s)
 	if err != nil || string(b) != "{}" {
 		t.Fatalf("private source serialized: %s, %v", b, err)
+	}
+	for _, format := range []string{"%v", "%+v", "%#v", "%s"} {
+		if got := fmt.Sprintf(format, s); got != "private author source" {
+			t.Fatal("private source formatting was not redacted")
+		}
 	}
 }
 
