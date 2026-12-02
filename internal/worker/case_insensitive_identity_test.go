@@ -182,10 +182,13 @@ func workerIdentityCases(t *testing.T, collisions bool) {
 			if (err == nil) != (key == "build") {
 				t.Fatalf("machine canonical-key contract for %q: %v", key, err)
 			}
+			if err != nil && !strings.Contains(err.Error(), "machines[0].key") {
+				t.Fatalf("machine rejected for an unrelated reason: %v", err)
+			}
 			protected()
 		}
 		for _, main := range []string{"MAIN-TEST", "caf\u00e9", "cafe\u0301"} {
-			if _, err := Initialize(f.root, main); err == nil {
+			if _, err := Initialize(f.root, main); !errors.Is(err, ErrBinding) {
 				t.Fatalf("machine root rebound to %q", main)
 			}
 			protected()
@@ -198,9 +201,11 @@ func workerIdentityCases(t *testing.T, collisions bool) {
 				// Valid opaque spelling, but never another installation's identity.
 				binding.Worker = "Other-Worker"
 			}
-			if r, err := Open(f.root, binding, f.options); err == nil {
-				r.Close()
-				t.Fatal("foreign installation binding opened root")
+			if r, err := Open(f.root, binding, f.options); !errors.Is(err, ErrBinding) {
+				if r != nil {
+					r.Close()
+				}
+				t.Fatalf("foreign installation binding not refused as binding: %v", err)
 			}
 			protected()
 		}
@@ -270,6 +275,19 @@ func workerIdentityCases(t *testing.T, collisions bool) {
 		}
 		// Transfer must not case-fold a handle into authority over a workspace.
 		handle := f.clone()
+		// Keep the existing inode but choose deterministic case-bearing fixture
+		// spelling; random generated handles could contain only digits.
+		w := f.r.state.Workspaces[workspaceKey(f.target, handle)]
+		if err := f.r.root.Rename(filepath.Join("workspaces", handle), "workspaces/workspace-case"); err != nil {
+			t.Fatal(err)
+		}
+		delete(f.r.state.Workspaces, workspaceKey(f.target, handle))
+		handle = "workspace-case"
+		w.Handle = handle
+		f.r.state.Workspaces[workspaceKey(f.target, handle)] = w
+		if err := f.r.save(); err != nil {
+			t.Fatal(err)
+		}
 		if _, err := f.r.ownedWorkspace(f.target, handle); err != nil {
 			t.Fatal(err)
 		}

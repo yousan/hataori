@@ -12,6 +12,12 @@ on:
       - internal/workerproto/**
       - internal/instance/**
       - internal/registry/**
+      - internal/host/**
+      - internal/agent/**
+      - internal/holder/**
+      - internal/workspace/**
+      - go.mod
+      - go.sum
   push:
     branches: [main]
     paths:
@@ -21,6 +27,12 @@ on:
       - internal/workerproto/**
       - internal/instance/**
       - internal/registry/**
+      - internal/host/**
+      - internal/agent/**
+      - internal/holder/**
+      - internal/workspace/**
+      - go.mod
+      - go.sum
 
 permissions:
   contents: read
@@ -54,7 +66,10 @@ jobs:
           git rev-parse HEAD | tee -a "$GITHUB_STEP_SUMMARY"
           log="$RUNNER_TEMP/worker-identity.log"
           go test -v -count=1 -timeout 3m ./internal/worker -run '^TestWorkerCaseInsensitiveIdentity$' 2>&1 | tee "$log"
-          ! grep -Eq '^[[:space:]]*--- SKIP:' "$log"
+          if grep -Eq '^[[:space:]]*--- SKIP:' "$log"; then
+            echo 'A required identity case skipped' >&2
+            exit 1
+          fi
           for name in Machine Session FileHandle Source; do
             grep -q -- "--- PASS: TestWorkerCaseInsensitiveIdentity/OnVolume/$name " "$log"
           done
@@ -82,7 +97,10 @@ jobs:
             exit 1
           fi
           cat "$log"
-          ! grep -Eq '^[[:space:]]*--- SKIP:' "$log"
+          if grep -Eq '^[[:space:]]*--- SKIP:' "$log"; then
+            echo 'The required mutation case skipped' >&2
+            exit 1
+          fi
           grep -q -- '--- FAIL: TestWorkerCaseInsensitiveIdentity/OnVolume/FileHandle ' "$log"
           grep -q 'refused alias acquired a file record' "$log"
           echo 'PASS: exclusive-create guard removal fails the named collision regression' >> "$GITHUB_STEP_SUMMARY"
