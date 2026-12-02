@@ -15,7 +15,7 @@ export function ChannelSelector({ control }: { control: ChannelFilterControl }) 
         <button type="button" onClick={onReset}>{t("channels.reset")}</button>
       </div>
       <details>
-        <summary>{t("channels.selected", { n: selected.size, total: options.length })}</summary>
+        <summary>{ready ? t("channels.selected", { n: selected.size, total: options.length }) : t("channels.loading")}</summary>
         <div className="channel-filter-presets" role="group" aria-label={t("channels.presets")}>
           {(["all", "served", "favorites"] as const).map((preset: Exclude<ChannelPreset, "custom">) => (
             <button type="button" key={preset} data-preset={preset} aria-pressed={preference.preset === preset}
