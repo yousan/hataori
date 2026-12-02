@@ -217,6 +217,10 @@ type Actions struct {
 	// stores it with Inputs before writing, and returns it as WrittenText.
 	// A missing entry leaves recognition to the codec's compatibility rules.
 	InputText map[string]string
+	// InputCommands records exact pipe commands by input ID for correlation
+	// with retained responses after reconnect. These bytes are evidence only:
+	// recording them never authorizes retrying an uncertain write.
+	InputCommands map[string][][]byte
 	// KeysFailed, if set, is called at once when Keys could not be handed
 	// over, before any other call of the codec: nothing of them reached the
 	// terminal (nothing), or part of them may have. The codec then does not
@@ -355,7 +359,7 @@ type Input struct {
 	// IdleOnly forbids delivery into an existing native turn. It is used
 	// only by explicitly deferred management input, not immediate sends.
 	IdleOnly bool
-	// Command is the exact frozen pipe action, with Written and IdleOnly.
+	// Command is the exact recorded pipe action, with Written.
 	// A supporting codec restores its request correlation from these bytes;
 	// it must not infer delivery from equal text or an unrelated turn.
 	Command [][]byte

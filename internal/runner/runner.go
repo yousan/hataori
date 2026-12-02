@@ -1268,26 +1268,33 @@ func (r *Runner) handOverWritten(lv *live) {
 	r.Store.DB.QueryRow(`SELECT first_input FROM sessions WHERE id = ?`, lv.id).Scan(&fi)
 	var f firstInput
 	if fi != "" && json.Unmarshal([]byte(fi), &f) == nil && f.Sent && f.Written {
-		r.restoreWrittenInput(lv, agent.Input{ID: firstInputID, Text: f.Context + f.Input().ForAgent(), Written: true, WrittenAt: r.writtenClock(lv, f.WrittenAt), WrittenText: f.WrittenText, Earlier: !f.Current})
+		r.restoreWrittenInput(lv, agent.Input{ID: firstInputID, Text: f.Context + f.Input().ForAgent(), Written: true, WrittenAt: r.writtenClock(lv, f.WrittenAt), WrittenText: f.WrittenText, Command: f.WrittenCommand, Earlier: !f.Current})
 		lv.resend = false
 	}
-	rows, err := r.Store.DB.Query(`SELECT id, data, context, written, written_text, written_at FROM pending_inputs
+	rows, err := r.Store.DB.Query(`SELECT id, data, context, written, written_text, written_at, written_command FROM pending_inputs
 		WHERE session_id = ? AND request = '' AND written != 0 ORDER BY id`, lv.id)
 	if err != nil {
 		r.Log.Error("written input", "session", lv.id, "err", err)
 		return
 	}
+	defer rows.Close()
 	var ins []agent.Input
 	for rows.Next() {
 		var id, written, writtenAt int64
 		var data, earlier string
-		var writtenText *string
+		var writtenText, command *string
 		var in control.Input
-		if rows.Scan(&id, &data, &earlier, &written, &writtenText, &writtenAt) == nil && json.Unmarshal([]byte(data), &in) == nil {
+		if rows.Scan(&id, &data, &earlier, &written, &writtenText, &writtenAt, &command) == nil && json.Unmarshal([]byte(data), &in) == nil {
+			var commands [][]byte
+			if command != nil && json.Unmarshal([]byte(*command), &commands) != nil {
+				r.Log.Error("invalid written command", "session", lv.id, "input", id)
+				lv.warmPending = true
+				return
+			}
 			// One that a runner from before agent.Input.Earlier wrote, maybe
 			// to this agent, also one that it wrote to an agent before and
 			// marked stale; this runner removes those at a launch (newAgent).
-			ins = append(ins, agent.Input{ID: strconv.FormatInt(id, 10), Text: earlier + in.Text, Written: true, WrittenAt: time.UnixMilli(writtenAt), WrittenText: writtenText, Earlier: written != writtenNow})
+			ins = append(ins, agent.Input{ID: strconv.FormatInt(id, 10), Text: earlier + in.Text, Written: true, WrittenAt: time.UnixMilli(writtenAt), WrittenText: writtenText, Command: commands, Earlier: written != writtenNow})
 		}
 	}
 	rows.Close()
@@ -1323,7 +1330,7 @@ const writtenNow = 2
 
 func (r *Runner) setWritten(lv *live, ids []string, written bool, text map[string]string) error {
 	err := r.Store.Update(context.Background(), func(tx *store.Tx) error {
-		return r.setWrittenTx(context.Background(), tx, lv, ids, written, text)
+		return r.setWrittenTx(context.Background(), tx, lv, ids, written, text, nil)
 	})
 	if err != nil {
 		r.Log.Error("marking input written", "session", lv.id, "err", err)
@@ -1331,8 +1338,17 @@ func (r *Runner) setWritten(lv *live, ids []string, written bool, text map[strin
 	return err
 }
 
-func (r *Runner) setWrittenTx(ctx context.Context, tx *store.Tx, lv *live, ids []string, written bool, text map[string]string) error {
+func (r *Runner) setWrittenTx(ctx context.Context, tx *store.Tx, lv *live, ids []string, written bool, text map[string]string, commands map[string][][]byte) error {
 	for _, id := range ids {
+		var command *string
+		if parts := commands[id]; written && len(parts) > 0 {
+			b, err := json.Marshal(parts)
+			if err != nil {
+				return err
+			}
+			s := string(b)
+			command = &s
+		}
 		var writtenText *string
 		if t, ok := text[id]; written && ok {
 			writtenText = &t
@@ -1347,6 +1363,10 @@ func (r *Runner) setWrittenTx(ctx context.Context, tx *store.Tx, lv *live, ids [
 				continue
 			}
 			f.Written, f.Current, f.WrittenText = written, written, writtenText
+			f.WrittenCommand = nil
+			if command != nil {
+				f.WrittenCommand = commands[id]
+			}
 			if written && f.WrittenAt == 0 {
 				f.WrittenAt = time.Now().UnixMilli()
 			}
@@ -1367,7 +1387,7 @@ func (r *Runner) setWrittenTx(ctx context.Context, tx *store.Tx, lv *live, ids [
 		if written {
 			mark = writtenNow
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE pending_inputs SET written = ?, written_text = ?, written_at=CASE WHEN ?=0 THEN 0 WHEN written_at=0 THEN ? ELSE written_at END WHERE id = ? AND session_id = ?`, mark, writtenText, mark, time.Now().UnixMilli(), row, lv.id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE pending_inputs SET written = ?, written_text = ?, written_command = ?, written_at=CASE WHEN ?=0 THEN 0 WHEN written_at=0 THEN ? ELSE written_at END WHERE id = ? AND session_id = ?`, mark, writtenText, command, mark, time.Now().UnixMilli(), row, lv.id); err != nil {
 			return err
 		}
 	}
@@ -2412,7 +2432,7 @@ func (r *Runner) act(lv *live, a agent.Actions) error {
 		}
 	}
 	if len(a.Inputs) > 0 {
-		if err := r.markWritten(lv, a.Inputs, a.InputText); err != nil {
+		if err := r.markWrittenActions(lv, a); err != nil {
 			// Not written: a codec that is not told so, which counts it
 			// written, fails its turn as "not delivered" when no report comes.
 			failed(true)
