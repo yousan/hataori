@@ -26,6 +26,9 @@ func TestReportSummaryOptInAndScrub(t *testing.T) {
 		}
 	}
 	appendText(1, "earlier-context")
+	if _, err := st.DB.Exec(`INSERT INTO events(scope,thread,thread_id,time,kind,data) VALUES('scope-marker','',1,1,'answer','{"text":"retry-answer-context"}')`); err != nil {
+		t.Fatal(err)
+	}
 	pos := stateEvent(t, st, map[string]any{"session": 1, "from": "running", "to": "failed", "reason": "crashed", "detail": "never-read-detail"})
 	appendText(1, "after-failure-excluded")
 	calls := 0
@@ -39,7 +42,7 @@ func TestReportSummaryOptInAndScrub(t *testing.T) {
 	secrets := []string{"/fixture/private/file", "https://fixture.invalid/private", "person@fixture.invalid", "192.0.2.4", "123456789012345678", "fixture_secret_abcdefghijklmnopqrstuvwxyz"}
 	d, err := Summarize(ctx, st.DB, 1, pos, identity, testIssueURL, func(_ context.Context, name, scope, prompt string) (string, error) {
 		calls++
-		if name != "test-agent" || scope != "scope-marker" || !strings.Contains(prompt, "earlier-context") || strings.Contains(prompt, "after-failure-excluded") || strings.Contains(prompt, "never-read-detail") {
+		if name != "test-agent" || scope != "scope-marker" || !strings.Contains(prompt, "earlier-context") || !strings.Contains(prompt, "retry-answer-context") || strings.Contains(prompt, "after-failure-excluded") || strings.Contains(prompt, "never-read-detail") {
 			t.Fatalf("wrong context: %s", prompt)
 		}
 		return strings.Join(secrets, " "), nil
