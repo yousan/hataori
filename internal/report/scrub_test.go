@@ -94,3 +94,29 @@ func TestScrubDiagnosticWordsInSecrets(t *testing.T) {
 		}
 	}
 }
+
+func TestScrubConfinedVersionRefusal(t *testing.T) {
+	b, err := os.ReadFile("testdata/confined-version-refusal.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "confined launch refused: unverified CLI version: installed CLI <redacted>; requires the verified CLI <redacted>"
+	if got := Scrub(string(b)); got != want {
+		t.Fatalf("capture: got %q, want %q", got, want)
+	}
+	prefix := `resume: runner: codex: confined launch refused: `
+	for _, in := range []string{
+		prefix + `installed CLI "unrecognized output"; requires the verified CLI codex-cli 0.163.0`,
+		prefix + `installed CLI "codex-cli 0.164.0"; requires the verified CLI codex-cli 0.163.0 and more text`,
+		prefix + `installed CLI "codex-cli 0.164.0" extra; requires the verified CLI codex-cli 0.163.0`,
+		prefix + `installed CLI "/home/alice/codex-cli 0.164.0"; requires the verified CLI codex-cli 0.163.0`,
+		prefix + `installed CLI "https://private.example/x"; requires the verified CLI codex-cli 0.163.0`,
+		prefix + `installed CLI "AbCdEfGhIjKlMnOpQrStUvWxYz== 0.164.0"; requires the verified CLI codex-cli 0.163.0`,
+		prefix + `installed CLI "hunter2 0.164.0"; requires the verified CLI codex-cli 0.163.0`,
+		prefix + `installed CLI "my password 0.164.0"; requires the verified CLI codex-cli 0.163.0`,
+	} {
+		if got := Scrub(in); got != "<redacted>" && !strings.HasPrefix(got, "<redacted> ") {
+			t.Fatalf("%q was not redacted: %q", in, got)
+		}
+	}
+}
