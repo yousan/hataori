@@ -205,25 +205,26 @@ func (f *FrontEnd) context() context.Context {
 // trigger's Start, whose key is the trigger message's id, the thread is
 // opened from the trigger message (threadOf); for one another client
 // makes, in the channel.
-func (f *FrontEnd) NewThread(ctx context.Context, scope, key, title string) (control.LinkRef, error) {
+func (f *FrontEnd) NewThread(ctx context.Context, scope, key, title string) (control.LinkRef, bool, error) {
 	var n int
 	err := f.Outbox.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM chat_triggers WHERE client = ? AND channel = ? AND message = ?`,
 		f.Name, scope, key).Scan(&n)
 	if err != nil {
-		return control.LinkRef{}, err
+		return control.LinkRef{}, false, err
 	}
 	thread := ""
+	var opened bool
 	if n > 0 {
-		thread, err = f.threadOf(ctx, surface.MessageRef{Conv: surface.Conversation{Channel: scope}, ID: key}, title)
+		thread, opened, err = f.threadOf(ctx, surface.MessageRef{Conv: surface.Conversation{Channel: scope}, ID: key}, title)
 	} else {
 		var conv surface.Conversation
-		conv, err = f.Driver.OpenThread(ctx, surface.Conversation{Channel: scope}, title)
+		conv, opened, err = f.Driver.OpenThread(ctx, surface.Conversation{Channel: scope}, title)
 		thread = conv.Thread
 	}
 	if err != nil {
-		return control.LinkRef{}, err
+		return control.LinkRef{}, false, err
 	}
-	return control.LinkRef{Client: f.Name, Channel: scope, Thread: thread}, nil
+	return control.LinkRef{Client: f.Name, Channel: scope, Thread: thread}, opened, nil
 }
 
 // from is the id the core resolves an author's input by.
