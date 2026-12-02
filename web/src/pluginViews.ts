@@ -28,4 +28,3 @@ export function pluginData(view: PluginView, query: PluginQuery, signal: AbortSi
 export function pluginViewKey(view: PluginView): `plugin:${string}` {
   return `plugin:${view.plugin}:${view.id}`;
 }
-
