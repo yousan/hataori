@@ -1,0 +1,50 @@
+{
+ "body": {
+  "has_more": false,
+  "members": [],
+  "threads": [
+   {
+    "bitrate": 64000,
+    "flags": 0,
+    "guild_id": "1000000000000000003",
+    "id": "1000000000000000010",
+    "last_message_id": "1000000000000000011",
+    "member_count": 1,
+    "message_count": 1,
+    "name": "[hataori test] history archived 1",
+    "owner_id": "1000000000000000001",
+    "parent_id": "1000000000000000004",
+    "rate_limit_per_user": 0,
+    "rtc_region": null,
+    "thread_metadata": {
+     "archive_timestamp": "2026-12-02T09:02:23.218000+00:00",
+     "archived": true,
+     "auto_archive_duration": 10080,
+     "create_timestamp": "2026-12-02T09:02:19.397000+00:00",
+     "locked": false
+    },
+    "total_message_sent": 1,
+    "type": 11,
+    "user_limit": 0
+   }
+  ]
+ },
+ "date": "2026-12-02T09:03:38Z",
+ "headers": {
+  "content-type": "application/json",
+  "via": "1.1 google",
+  "x-ratelimit-bucket": "00000000000000000000000000000005",
+  "x-ratelimit-limit": "10",
+  "x-ratelimit-remaining": "9",
+  "x-ratelimit-reset": "1796202218.181",
+  "x-ratelimit-reset-after": "0.100"
+ },
+ "request": {
+  "body": null,
+  "files": [],
+  "method": "GET",
+  "path": "/channels/1000000000000000004/threads/archived/public?limit=2&before=2026-12-02T09%3A02%3A31.36Z"
+ },
+ "source": "rest",
+ "status": 200
+}
