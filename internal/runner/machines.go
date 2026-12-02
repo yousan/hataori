@@ -529,15 +529,25 @@ func (r *Runner) machineEffect(ctx context.Context, id int64, remote *machineio.
 }
 
 func (r *Runner) machineEffectFor(ctx context.Context, lv *live, remote *machineio.Remote, m workerproto.Message, inputs ...string) error {
+	inputJSON, _ := json.Marshal(inputs)
 	if _, err := workerproto.Encode(m); err != nil {
-		return &localMachineActionError{&holder.NotSent{Err: err}}
+		// This is definite no-write proof, just as an encoded refusal from
+		// Call was before the local check. Retire the matching accepted answer
+		// atomically without inventing a journaled or delivered effect.
+		var resolution error
+		if len(inputs) > 0 {
+			resolution = r.recordActionResolution(lv, 0, string(inputJSON), "refused", false)
+			if errors.Is(resolution, core.ErrMachineUnchecked) {
+				resolution = nil
+			}
+		}
+		return &localMachineActionError{errors.Join(&holder.NotSent{Err: err}, resolution)}
 	}
 	id := lv.id
 	b, err := json.Marshal(m)
 	if err != nil {
 		return &localMachineActionError{err}
 	}
-	inputJSON, _ := json.Marshal(inputs)
 	_, err = r.Store.DB.ExecContext(ctx, `INSERT INTO session_machine_actions(session_id,run,operation,key,request,state,inputs) VALUES(?,?,?,?,?,'pending',?) ON CONFLICT(session_id,run,operation,key) DO NOTHING`, id, remote.Target.Run, m.Op, m.Key, string(b), string(inputJSON))
 	if err != nil {
 		return &localMachineActionError{&holder.NotSent{Err: err}}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -182,6 +183,130 @@ func TestRemoteLocalRefusalBoundaries(t *testing.T) {
 					t.Fatalf("unexpected RPC count: %d, want %d", calls, want)
 				}
 			}
+		})
+	}
+}
+
+// A synthetic codec can return an answer too large for the wire even though
+// the accepted answer has a durable identity. Exercise the real pending drain.
+type oversizedPendingAnswerCodec struct {
+	agent.Codec
+	calls int
+}
+
+func (c *oversizedPendingAnswerCodec) Answer(a agent.Answer) (agent.Actions, error) {
+	c.calls++
+	return agent.Actions{Reply: []agent.HookReply{{Call: a.Request, Body: []byte(strings.Repeat("x", workerproto.MaxFrame))}}}, nil
+}
+
+func TestRemoteLocalRefusalRetiresOversizedPendingAnswer(t *testing.T) {
+	for _, mode := range []string{"normal", "resolution-db-failure"} {
+		t.Run(mode, func(t *testing.T) {
+			f, _ := remoteFixture(t, false)
+			c := enableFixtureAway(t, f)
+			seedRemote(t, f, 1, "reply ready")
+			waitFor(t, "initial turn", 5*time.Second, f.has("turn_ended", 1))
+			lv, err := f.run.get(1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.run.Close()
+			// These rows are an accepted synthetic answer and its bound caller turn,
+			// not provider output. The normal receipt-key trigger supplies its identity.
+			if _, err := f.st.DB.Exec(`UPDATE sessions SET state='running' WHERE id=1; UPDATE threads SET state='running' WHERE id=1`); err != nil {
+				t.Fatal(err)
+			}
+			var turn int64
+			if err := f.st.DB.QueryRow(`INSERT INTO turns(session_id,started_by,principal,started_at) VALUES(1,'person','owner',?) RETURNING id`, time.Now().UnixMilli()).Scan(&turn); err != nil {
+				t.Fatal(err)
+			}
+			var pending int64
+			if err := f.st.DB.QueryRow(`INSERT INTO pending_inputs(session_id,request,data,context,caller_turn) VALUES(1,'synthetic-answer','{"text":"accepted"}','',?) RETURNING id`, turn).Scan(&pending); err != nil {
+				t.Fatal(err)
+			}
+			var receipt string
+			if err := f.st.DB.QueryRow(`SELECT receipt_key FROM pending_inputs WHERE id=?`, pending).Scan(&receipt); err != nil || receipt == "" {
+				t.Fatalf("missing durable answer identity: %q %v", receipt, err)
+			}
+			if err := f.st.AcknowledgeCatchup(context.Background(), 1, "1"); err != nil {
+				t.Fatal(err)
+			}
+			var invalidations, rpcCalls int
+			m := f.run.Remotes["build"]
+			m.Failed = func(error) { invalidations++; c.connected.Store(false) }
+			f.run.Remotes["build"] = m
+			remote := lv.io.(*machineio.Remote)
+			open := remote.Open
+			remote.Open = func(ctx context.Context) (net.Conn, *workerproto.Connection, error) { rpcCalls++; return open(ctx) }
+			defer func() { remote.Open = open }()
+			codec := &oversizedPendingAnswerCodec{Codec: lv.codec}
+			lv.codec = codec
+			lv.upTo = pending
+			f.run.RevalidatePending = nil // acceptance is explicitly constructed above
+			before := remoteAvailabilitySnapshot(t, f)
+			var journalBefore int
+			if err := f.st.DB.QueryRow(`SELECT count(*) FROM session_machine_actions`).Scan(&journalBefore); err != nil {
+				t.Fatal(err)
+			}
+			// A stale receipt key must not retire a newer accepted row with the same ID.
+			message, err := remote.Request("answer", "stale-answer-proof", workerproto.Answer{Turn: "startup", Request: "synthetic-answer", Data: []byte(strings.Repeat("x", workerproto.MaxFrame))})
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = f.run.machineEffectFor(context.Background(), lv, remote, message, "answer:"+strconv.FormatInt(pending, 10)+":"+receipt+"-stale")
+			var local *localMachineActionError
+			if !errors.As(err, &local) {
+				t.Fatalf("missing local wire refusal: %v", err)
+			}
+			var retained int
+			if err := f.st.DB.QueryRow(`SELECT count(*) FROM pending_inputs WHERE id=? AND receipt_key=?`, pending, receipt).Scan(&retained); err != nil || retained != 1 {
+				t.Fatalf("stale proof retired answer: %d %v", retained, err)
+			}
+			wantCalls := 1
+			if mode == "resolution-db-failure" {
+				if _, err := f.st.DB.Exec(`CREATE TRIGGER fixture_resolution BEFORE DELETE ON pending_inputs BEGIN SELECT RAISE(ABORT,'synthetic refusal resolution failure'); END`); err != nil {
+					t.Fatal(err)
+				}
+				f.run.handOverPending(lv)
+				var pendingCount, refusalCount, endedCount int
+				if err := f.st.DB.QueryRow(`SELECT (SELECT count(*) FROM pending_inputs WHERE id=?),(SELECT count(*) FROM events WHERE kind='machine_action'),(SELECT count(*) FROM turns WHERE id=? AND ended_at IS NOT NULL)`, pending, turn).Scan(&pendingCount, &refusalCount, &endedCount); err != nil {
+					t.Fatal(err)
+				}
+				if pendingCount != 1 || refusalCount != 0 || endedCount != 0 || !strings.Contains(f.log.String(), "synthetic refusal resolution failure") {
+					t.Fatalf("failed resolution lost data or hid its error: pending=%d refusals=%d ended=%d", pendingCount, refusalCount, endedCount)
+				}
+				if _, err := f.st.DB.Exec(`DROP TRIGGER fixture_resolution`); err != nil {
+					t.Fatal(err)
+				}
+				wantCalls++
+			}
+			// Repeated drains must not resubmit a terminally refused accepted answer.
+			f.run.handOverPending(lv)
+			f.run.handOverPending(lv)
+			var remaining, refusals, ended, journalAfter int
+			for _, q := range []struct {
+				sql  string
+				dest *int
+			}{
+				{`SELECT count(*) FROM pending_inputs WHERE session_id=1`, &remaining},
+				{`SELECT count(*) FROM events WHERE thread_id=1 AND kind='machine_action' AND json_extract(data,'$.action')='answer' AND json_extract(data,'$.state')='refused'`, &refusals},
+				{`SELECT count(*) FROM turns WHERE session_id=1 AND ended_at IS NOT NULL AND reason='not delivered'`, &ended},
+				{`SELECT count(*) FROM session_machine_actions`, &journalAfter},
+			} {
+				if err := f.st.DB.QueryRow(q.sql).Scan(q.dest); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if remaining != 0 || refusals != 1 || ended != 1 || codec.calls != wantCalls {
+				t.Errorf("answer did not terminate once: pending=%d refusals=%d ended=%d codec calls=%d", remaining, refusals, ended, codec.calls)
+			}
+			if rpcCalls != wantCalls || journalAfter != journalBefore {
+				t.Errorf("local refusal attempted effect/journal: RPCs=%d journal=%d/%d", rpcCalls, journalAfter, journalBefore)
+			}
+			if after := remoteAvailabilitySnapshot(t, f); after != before || invalidations != 0 || !c.connected.Load() {
+				t.Errorf("pending-answer refusal changed machine: callbacks=%d before=%s after=%s", invalidations, before, after)
+			}
+
 		})
 	}
 }
