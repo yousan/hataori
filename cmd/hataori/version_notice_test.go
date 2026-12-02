@@ -28,6 +28,12 @@ import (
 // Only disposable files and a --version fixture run; no CLI login, provider,
 // bubblewrap, session host or tmux is started.
 func TestConfinedVersionRefusalTellsOwnerOnce(t *testing.T) {
+	for _, other := range []string{"no-owner-identity", "permanent-direct-failure"} {
+		t.Run(other, func(t *testing.T) { testConfinedVersionRefusalTellsOwnerOnce(t, other) })
+	}
+}
+
+func testConfinedVersionRefusalTellsOwnerOnce(t *testing.T, other string) {
 	if runtime.GOOS != "linux" {
 		t.Skip("the verified confined Codex launch is Linux-only")
 	}
@@ -72,7 +78,15 @@ func TestConfinedVersionRefusalTellsOwnerOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	driver := fakesurface.New()
-	directory := people.New([]people.Person{{Name: "owner", IDs: []string{"chat:owner"}}}, "owner", nil)
+	ids := []string{"chat:owner"}
+	otherDriver := fakesurface.New()
+	if other == "permanent-direct-failure" {
+		ids = append(ids, "other:owner")
+		otherDriver.Fail(fakesurface.OpOpenDirect, 1000, nil)
+	}
+	directory := people.New([]people.Person{{Name: "owner", IDs: ids}}, "owner", nil)
+	otherFront := &chat.FrontEnd{Name: "other", Driver: otherDriver, People: directory, Log: slog.Default(),
+		Outbox: &chat.Outbox{Store: st, Client: "other", Driver: otherDriver}}
 	front := func() *chat.FrontEnd {
 		return &chat.FrontEnd{Name: "chat", Driver: driver, People: directory, Log: slog.Default(),
 			Outbox: &chat.Outbox{Store: st, Client: "chat", Driver: driver, Retry: time.Millisecond}}
@@ -141,7 +155,7 @@ func TestConfinedVersionRefusalTellsOwnerOnce(t *testing.T) {
 	// The first live OpenDirect fails. The launch already returned; the
 	// persisted pending notice must be retried without another launch.
 	driver.Fail(fakesurface.OpOpenDirect, 1, nil)
-	stopNotices := startVersionNotices(ctx, r, []*chat.FrontEnd{fe})
+	stopNotices := startVersionNotices(ctx, r, []*chat.FrontEnd{fe, otherFront})
 	defer func() { stopNotices() }()
 	eventually(t, "version refusal DM", 5*time.Second, func() bool {
 		for _, call := range driver.Calls(dm) {
@@ -168,7 +182,7 @@ func TestConfinedVersionRefusalTellsOwnerOnce(t *testing.T) {
 	// A new runner/notifier uses the same persisted episode and outbox key.
 	stopNotices()
 	r = newRunner()
-	stopNotices = startVersionNotices(ctx, r, []*chat.FrontEnd{fe})
+	stopNotices = startVersionNotices(ctx, r, []*chat.FrontEnd{fe, otherFront})
 	// Passing the version check closes the episode even if authentication,
 	// the fixture's next prerequisite, refuses the launch. No host is run.
 	writeVersion(verified)
@@ -196,6 +210,12 @@ func TestConfinedVersionRefusalTellsOwnerOnce(t *testing.T) {
 	}
 	if err := st.DB.QueryRowContext(ctx, `SELECT count(*),sum(closed) FROM agent_version_outages`).Scan(&episodes, &closed); err != nil || episodes != 2 || closed != 1 {
 		t.Fatalf("episodes %d, closed %d; want two incidents, first recovered: %v", episodes, closed, err)
+	}
+	if other == "no-owner-identity" {
+		eventually(t, "unlisted owner identity does not leave notices pending", 5*time.Second, func() bool {
+			var told int
+			return st.DB.QueryRowContext(ctx, `SELECT sum(told) FROM agent_version_outages`).Scan(&told) == nil && told == 2
+		})
 	}
 	var logins int
 	if err := st.DB.QueryRowContext(ctx, `SELECT count(*) FROM login_outages`).Scan(&logins); err != nil || logins != 0 {

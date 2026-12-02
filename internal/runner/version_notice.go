@@ -65,7 +65,7 @@ func (r *Runner) sendVersionNotices(ctx context.Context) error {
 		id                         int64
 		agent, installed, verified string
 	}
-	rows, err := r.Store.DB.QueryContext(ctx, `SELECT id, agent, installed, verified FROM agent_version_outages WHERE told = 0 ORDER BY id LIMIT 32`)
+	rows, err := r.Store.DB.QueryContext(ctx, `SELECT id, agent, installed, verified FROM agent_version_outages WHERE told = 0 ORDER BY id`)
 	if err != nil {
 		return err
 	}
@@ -83,18 +83,23 @@ func (r *Runner) sendVersionNotices(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var errs []error
 	for _, o := range pending {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		key := fmt.Sprintf("unverified-cli:%d", o.id)
-		text := fmt.Sprintf("%s confined launch refused: installed CLI %q; verified CLI %q. Keep the verified executable in place and configure the adapter's command to its pinned absolute path, then close and reopen the failed thread.", o.agent, o.installed, o.verified)
+		text := fmt.Sprintf("%s confined launch refused: installed CLI %q; verified CLI %q. Pin the verified executable and apply any adapter command change using your normal operations procedure before closing and reopening the failed thread.", o.agent, o.installed, o.verified)
 		tctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		err := r.TellOwner(tctx, key, text)
 		cancel()
 		if err != nil {
-			return err
+			errs = append(errs, err)
+			continue // One unreachable service must not starve later incidents.
 		}
 		if _, err := r.Store.DB.ExecContext(ctx, `UPDATE agent_version_outages SET told = 1 WHERE id = ?`, o.id); err != nil {
-			return err
+			errs = append(errs, err)
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
