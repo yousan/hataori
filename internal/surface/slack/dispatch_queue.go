@@ -20,8 +20,10 @@ var (
 // Use one queue across reconnects so an old callback cannot overlap a new one.
 //
 // All methods are concurrency-safe. Capacity bounds queued plus started work,
-// and therefore the number of worker goroutines. A blocked callback uses its
-// slot but holds no queue lock. Idle conversations retain no worker or entry.
+// with one worker per active conversation. A blocked callback uses its slot but
+// holds no queue lock. Workers exit as soon as their conversations become idle.
+// Capacity is global: when full, even another conversation is refused promptly.
+// This helper reserves no per-conversation quota; overload handling is the caller's.
 type dispatchQueue struct {
 	mu       sync.Mutex
 	capacity int
@@ -57,7 +59,8 @@ func newDispatchQueue(capacity int) *dispatchQueue {
 // The returned buffered channel receives exactly one result, then closes: nil
 // after callback returns, or errDispatchCanceled if canceled before invocation
 // was committed. Refusal returns no result channel and never invokes callback.
-// Callbacks must return normally; they must not wait on this queue's done signal.
+// Callbacks must return normally; they must not wait on this queue's done signal
+// or on another callback queued behind them in the same conversation.
 func (q *dispatchQueue) admit(conv surface.Conversation, callback func()) (<-chan error, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -92,10 +95,7 @@ func (q *dispatchQueue) run(conv surface.Conversation, lane *dispatchLane) {
 		q.mu.Lock()
 		call := lane.first
 		if call == nil {
-			delete(q.lanes, conv)
-			if q.closed && len(q.lanes) == 0 {
-				close(q.done)
-			}
+			q.retireLocked(conv)
 			q.mu.Unlock()
 			return
 		}
@@ -114,7 +114,21 @@ func (q *dispatchQueue) run(conv surface.Conversation, lane *dispatchLane) {
 		q.pending--
 		call.result <- nil
 		close(call.result)
+		if lane.first == nil {
+			// Retire the lane in the same critical section that releases its
+			// last capacity slot, before another conversation can use it.
+			q.retireLocked(conv)
+			q.mu.Unlock()
+			return
+		}
 		q.mu.Unlock()
+	}
+}
+
+func (q *dispatchQueue) retireLocked(conv surface.Conversation) {
+	delete(q.lanes, conv)
+	if q.closed && len(q.lanes) == 0 {
+		close(q.done)
 	}
 }
 

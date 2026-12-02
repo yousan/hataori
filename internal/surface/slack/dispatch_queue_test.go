@@ -170,59 +170,66 @@ func TestDispatchQueueCapacityAndCancel(t *testing.T) {
 }
 
 func TestDispatchQueueConcurrentAdmissionAndShutdown(t *testing.T) {
-	for _, cancel := range []bool{false, true} {
-		synctest.Test(t, func(t *testing.T) {
-			const count = 64
-			q := newDispatchQueue(count)
-			var calls [count]atomic.Int32
-			type admission struct {
-				id     int
-				result <-chan error
-				err    error
-			}
-			admitted := make(chan admission, count)
-			start := make(chan struct{})
-			for i := range count {
-				go func() {
-					<-start
-					result, err := q.admit(surface.Conversation{Channel: "channel"}, func() { calls[i].Add(1) })
-					admitted <- admission{i, result, err}
-				}()
-			}
-			go func() {
-				<-start
-				if cancel {
-					q.cancel()
-				} else {
+	for _, mode := range []string{"drain", "close race", "cancel race"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const count = 64
+				q := newDispatchQueue(count)
+				var calls [count]atomic.Int32
+				type admission struct {
+					id     int
+					result <-chan error
+					err    error
+				}
+				admitted := make(chan admission, count)
+				start := make(chan struct{})
+				for i := range count {
+					go func() {
+						<-start
+						result, err := q.admit(surface.Conversation{Channel: "channel"}, func() { calls[i].Add(1) })
+						admitted <- admission{i, result, err}
+					}()
+				}
+				if mode != "drain" {
+					go func() {
+						<-start
+						if mode == "cancel race" {
+							q.cancel()
+						} else {
+							q.close()
+						}
+					}()
+				}
+				close(start)
+				synctest.Wait()
+				if mode == "drain" {
 					q.close()
 				}
-			}()
-			close(start)
-			synctest.Wait()
-			if len(admitted) != count {
-				t.Fatal("admission blocked during shutdown")
-			}
-			for range count {
-				a := <-admitted
-				if a.err != nil {
-					if a.err != errDispatchClosed || a.result != nil || calls[a.id].Load() != 0 {
-						t.Fatalf("invalid refusal: %+v", a)
+				if len(admitted) != count {
+					t.Fatal("admission blocked during shutdown")
+				}
+				for range count {
+					a := <-admitted
+					if a.err != nil {
+						if mode == "drain" || a.err != errDispatchClosed || a.result != nil || calls[a.id].Load() != 0 {
+							t.Fatalf("invalid refusal: %+v", a)
+						}
+						continue
 					}
-					continue
+					want := error(nil)
+					if mode == "cancel race" && calls[a.id].Load() == 0 {
+						want = errDispatchCanceled
+					} else if calls[a.id].Load() != 1 {
+						t.Fatal("accepted callback lost or invoked twice")
+					}
+					dispatchResult(t, a.result, want)
 				}
-				want := error(nil)
-				if cancel && calls[a.id].Load() == 0 {
-					want = errDispatchCanceled
-				} else if calls[a.id].Load() != 1 {
-					t.Fatal("accepted callback lost or invoked twice")
+				select {
+				case <-q.done:
+				default:
+					t.Fatal("shutdown leaked a worker")
 				}
-				dispatchResult(t, a.result, want)
-			}
-			select {
-			case <-q.done:
-			default:
-				t.Fatal("shutdown leaked a worker")
-			}
+			})
 		})
 	}
 }
