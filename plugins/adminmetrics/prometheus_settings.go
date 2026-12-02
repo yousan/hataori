@@ -158,14 +158,32 @@ func (s PrometheusSettings) Timeout() time.Duration {
 // secrets only to the eventual in-memory consumer; it must not persist or log
 // those returned strings. No transport or consumer is installed by this helper.
 type PrometheusCredentials struct {
+	// A closure hides captured strings even when fmt cannot call Format on an
+	// enclosing unexported field, including unsupported formatting verbs.
+	values func() (bearer, username, password string)
+}
+
+type prometheusSecretValues struct {
 	bearer, username, password string
 }
 
-func (c PrometheusCredentials) BearerToken() string         { return c.bearer }
-func (c PrometheusCredentials) BasicAuth() (string, string) { return c.username, c.password }
-func (PrometheusCredentials) Format(f fmt.State, _ rune)    { io.WriteString(f, "[redacted]") }
-func (PrometheusCredentials) MarshalJSON() ([]byte, error)  { return []byte(`"[redacted]"`), nil }
-func (PrometheusCredentials) MarshalText() ([]byte, error)  { return []byte("[redacted]"), nil }
+func (c PrometheusCredentials) BearerToken() string {
+	if c.values == nil {
+		return ""
+	}
+	bearer, _, _ := c.values()
+	return bearer
+}
+func (c PrometheusCredentials) BasicAuth() (string, string) {
+	if c.values == nil {
+		return "", ""
+	}
+	_, username, password := c.values()
+	return username, password
+}
+func (PrometheusCredentials) Format(f fmt.State, _ rune)   { io.WriteString(f, "[redacted]") }
+func (PrometheusCredentials) MarshalJSON() ([]byte, error) { return []byte(`"[redacted]"`), nil }
+func (PrometheusCredentials) MarshalText() ([]byte, error) { return []byte("[redacted]"), nil }
 
 // ResolvePrometheusCredentials reads only the chosen references on each call;
 // there is no cache and settings remain unchanged. read must be a trusted reader
@@ -178,11 +196,14 @@ func ResolvePrometheusCredentials(s PrometheusSettings, read func(string) ([]byt
 	if s.Validate() != nil {
 		return PrometheusCredentials{}, errPrometheusSettings
 	}
-	var c PrometheusCredentials
+	if s.BearerTokenFile == "" && s.BasicUsernameFile == "" {
+		return PrometheusCredentials{}, nil
+	}
+	values := &prometheusSecretValues{}
 	for _, field := range []struct {
 		ref string
 		dst *string
-	}{{s.BearerTokenFile, &c.bearer}, {s.BasicUsernameFile, &c.username}, {s.BasicPasswordFile, &c.password}} {
+	}{{s.BearerTokenFile, &values.bearer}, {s.BasicUsernameFile, &values.username}, {s.BasicPasswordFile, &values.password}} {
 		if field.ref == "" {
 			continue
 		}
@@ -199,8 +220,10 @@ func ResolvePrometheusCredentials(s PrometheusSettings, read func(string) ([]byt
 		}
 		*field.dst = v
 	}
-	if strings.Contains(c.username, ":") || strings.IndexFunc(c.bearer, unicode.IsSpace) >= 0 {
+	if strings.Contains(values.username, ":") || strings.IndexFunc(values.bearer, unicode.IsSpace) >= 0 {
 		return PrometheusCredentials{}, errPrometheusCredentials
 	}
-	return c, nil
+	return PrometheusCredentials{values: func() (string, string, string) {
+		return values.bearer, values.username, values.password
+	}}, nil
 }

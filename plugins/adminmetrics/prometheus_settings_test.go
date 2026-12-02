@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -39,7 +40,7 @@ func TestPrometheusSettingsValid(t *testing.T) {
 }
 
 func TestPrometheusSettingsRefuseUnsafeValues(t *testing.T) {
-	for _, base := range []string{"", "/relative", "//metrics.example", "file:///metrics", "ftp://metrics.example", "https:///path", "https://user:fixture-private@metrics.example", "https://metrics.example?token=fixture-private", "https://metrics.example?", "https://metrics.example#fixture-private", "https://metrics.example#", "https://metrics.example:0", "https://metrics.example:65536", "https://metrics.example:", "https://metrics.example:abc", "https://bad host", "https://bad_host", "https://-bad.example", "https://bad..example", "https://[bad]", "https://::1", "https://[fe80::1%25eth0]", "https://metrics.example/%zz", "https://metrics.example/%0a", "https://metrics.example/\\evil", "https://metrics.example/%5cevil", " https://metrics.example", "https://metrics.example/ trailing", strings.Repeat("x", 4097)} {
+	for _, base := range []string{"", "/relative", "//metrics.example", "file:///metrics", "ftp://metrics.example", "https:///path", "https://user:fixture-private@metrics.example", "https://metrics.example?token=fixture-private", "https://metrics.example?", "https://metrics.example#fixture-private", "https://metrics.example#", "https://metrics.example:0", "https://metrics.example:65536", "https://metrics.example:", "https://metrics.example:abc", "https://bad host", "https://bad_host", "https://-bad.example", "https://bad..example", "https://[bad]", "https://[metrics.example]", "https://[127.0.0.1]", "https://::1:80", "https://::1", "https://[fe80::1%25eth0]", "https://metrics.example/%zz", "https://metrics.example/%0a", "https://metrics.example/\\evil", "https://metrics.example/%5cevil", " https://metrics.example", "https://metrics.example/ trailing", strings.Repeat("x", 4097)} {
 		t.Run(base, func(t *testing.T) {
 			s := prometheusTestSettings()
 			s.BaseURL = base
@@ -130,7 +131,7 @@ func TestPrometheusCredentialsResolveAndRedact(t *testing.T) {
 		}
 	}
 	c, err := ResolvePrometheusCredentials(s, read)
-	if err != nil || calls != 0 || c != (PrometheusCredentials{}) {
+	if err != nil || calls != 0 || c.values != nil {
 		t.Fatal("anonymous settings accessed secrets")
 	}
 	for _, basic := range []bool{false, true} {
@@ -153,6 +154,14 @@ func TestPrometheusCredentialsResolveAndRedact(t *testing.T) {
 		}
 		var output bytes.Buffer
 		log.New(&output, "", 0).Printf("%v %+v %#v %s %q %x %v", c, c, c, c, c, c, &c)
+		wrapper := struct{ credentials PrometheusCredentials }{c}
+		log.New(&output, "", 0).Printf("%v %+v %#v %v %+v %#v", wrapper, wrapper, wrapper, &wrapper, &wrapper, &wrapper)
+		for _, verb := range []string{"s", "q", "x", "d", "p"} {
+			fmt.Fprintf(&output, "%"+verb, c)
+			fmt.Fprintf(&output, "%"+verb, wrapper)
+			fmt.Fprintf(&output, "%"+verb, &wrapper)
+		}
+		slog.New(slog.NewTextHandler(&output, nil)).Info("credential wrapper", "value", wrapper)
 		json.NewEncoder(&output).Encode(struct{ Auth PrometheusCredentials }{c})
 		text, _ := c.MarshalText()
 		output.Write(text)
@@ -201,7 +210,7 @@ func TestPrometheusCredentialsSafeRefusals(t *testing.T) {
 
 func assertPrometheusCredentialsRefused(t *testing.T, c PrometheusCredentials, err error) {
 	t.Helper()
-	if c != (PrometheusCredentials{}) || err == nil || err.Error() != "Prometheus credentials unavailable" || errors.Unwrap(err) != nil || strings.Contains(fmt.Sprint(err), "private") {
+	if c.values != nil || err == nil || err.Error() != "Prometheus credentials unavailable" || errors.Unwrap(err) != nil || strings.Contains(fmt.Sprint(err), "private") {
 		t.Fatal("credential refusal retained partial secrets or exposed provider error")
 	}
 }
