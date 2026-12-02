@@ -214,8 +214,9 @@ default. Prometheus settings require a base URL and request timeout; optional
 bearer or basic authentication must use a secret reference. The source contract
 requires resolved credentials to stay out of logs, errors and returned data.
 The accepted contract does not specify a runnable JSON schema or secret
-reference syntax for this plugin, so none is shown here. Do not put credentials
-in a base URL or settings.
+reference syntax for this plugin, so none is shown here. Do not put literal
+credential values in a base URL or settings; store only the secret reference in
+settings.
 
 The approved exact query expressions are:
 
