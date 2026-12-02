@@ -3,12 +3,13 @@ package main
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/yousan/hataori/internal/chat"
 	"github.com/yousan/hataori/internal/runner"
 )
 
-func configureVersionNotices(r *runner.Runner, fronts []*chat.FrontEnd) {
+func configureVersionNotices(r *runner.Runner, fronts []*chat.FrontEnd, timeout time.Duration) {
 	var owners []*chat.FrontEnd
 	for _, fe := range fronts {
 		if len(fe.People.IDs(fe.People.Owner(), fe.Name)) == 0 {
@@ -20,14 +21,16 @@ func configureVersionNotices(r *runner.Runner, fronts []*chat.FrontEnd) {
 	r.TellOwner = func(ctx context.Context, key, text string) error {
 		var errs []error
 		for _, fe := range owners {
-			errs = append(errs, fe.TellOwner(ctx, key, text))
+			tctx, cancel := context.WithTimeout(ctx, timeout)
+			errs = append(errs, fe.TellOwner(tctx, key, text))
+			cancel()
 		}
 		return errors.Join(errs...)
 	}
 }
 
-func startVersionNotices(ctx context.Context, r *runner.Runner, fronts []*chat.FrontEnd) func() {
-	configureVersionNotices(r, fronts)
+func startVersionNotices(ctx context.Context, r *runner.Runner, fronts []*chat.FrontEnd, timeout time.Duration) func() {
+	configureVersionNotices(r, fronts, timeout)
 	nctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {

@@ -90,9 +90,7 @@ func (r *Runner) sendVersionNotices(ctx context.Context) error {
 		}
 		key := fmt.Sprintf("unverified-cli:%d", o.id)
 		text := fmt.Sprintf("%s confined launch refused: installed CLI %q; verified CLI %q. Pin the verified executable and apply any adapter command change using your normal operations procedure before closing and reopening the failed thread.", o.agent, o.installed, o.verified)
-		tctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		err := r.TellOwner(tctx, key, text)
-		cancel()
+		err := r.TellOwner(ctx, key, text)
 		if err != nil {
 			errs = append(errs, err)
 			continue // One unreachable service must not starve later incidents.

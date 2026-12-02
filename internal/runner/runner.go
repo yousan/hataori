@@ -98,7 +98,8 @@ type Runner struct {
 	// unconfined, and never with what another launch was given.
 	Confine func(ctx context.Context, l ConfinedLaunch) (Confined, error)
 	// TellOwner queues a durable direct notice, once per key, on the owner's
-	// chat services. VersionNotices retries it outside the launch path.
+	// chat services, honoring ctx and bounding each service's attempt separately.
+	// VersionNotices retries it outside the launch path.
 	TellOwner func(ctx context.Context, key, text string) error
 	// Unconfine, when set, takes back what Confine gave the launches of a
 	// session of a thread and of those it replaced, such as a token: Shut

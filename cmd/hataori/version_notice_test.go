@@ -25,10 +25,10 @@ import (
 )
 
 // Exercise the actual adapter refusal, runner and durable owner outbox together.
-// Only disposable files and a --version fixture run; no CLI login, provider,
+// Only disposable files and CLI probe fixtures run; no real CLI login, provider,
 // bubblewrap, session host or tmux is started.
 func TestConfinedVersionRefusalTellsOwnerOnce(t *testing.T) {
-	for _, other := range []string{"no-owner-identity", "permanent-direct-failure"} {
+	for _, other := range []string{"no-owner-identity", "permanent-direct-failure", "direct-timeout"} {
 		t.Run(other, func(t *testing.T) { testConfinedVersionRefusalTellsOwnerOnce(t, other) })
 	}
 }
@@ -79,10 +79,14 @@ func testConfinedVersionRefusalTellsOwnerOnce(t *testing.T, other string) {
 	}
 	driver := fakesurface.New()
 	ids := []string{"chat:owner"}
-	otherDriver := fakesurface.New()
-	if other == "permanent-direct-failure" {
+	var otherDriver surface.Driver = fakesurface.New()
+	if other != "no-owner-identity" {
 		ids = append(ids, "other:owner")
-		otherDriver.Fail(fakesurface.OpOpenDirect, 1000, nil)
+		if other == "direct-timeout" {
+			otherDriver = versionTimeoutDriver{Driver: otherDriver}
+		} else {
+			otherDriver.(*fakesurface.Driver).Fail(fakesurface.OpOpenDirect, 1000, nil)
+		}
 	}
 	directory := people.New([]people.Person{{Name: "owner", IDs: ids}}, "owner", nil)
 	otherFront := &chat.FrontEnd{Name: "other", Driver: otherDriver, People: directory, Log: slog.Default(),
@@ -97,7 +101,7 @@ func testConfinedVersionRefusalTellsOwnerOnce(t *testing.T, other string) {
 			Confine: func(context.Context, runner.ConfinedLaunch) (runner.Confined, error) { return runner.Confined{}, nil }}
 	}
 	r := newRunner()
-	configureVersionNotices(r, []*chat.FrontEnd{fe})
+	configureVersionNotices(r, []*chat.FrontEnd{fe}, 250*time.Millisecond)
 	for id := 1; id <= 5; id++ {
 		for _, q := range []string{
 			fmt.Sprintf(`INSERT INTO threads (id,scope,key,started_by,state,confined,created_at,updated_at) VALUES (%d,'s','t%d','owner','creating',1,0,0)`, id, id),
@@ -123,7 +127,7 @@ func testConfinedVersionRefusalTellsOwnerOnce(t *testing.T, other string) {
 	refused(r.Start(ctx, l)) // Another confined thread shares the outage.
 	// Reconstruct the notification front end against the same durable store.
 	fe = front()
-	configureVersionNotices(r, []*chat.FrontEnd{fe})
+	configureVersionNotices(r, []*chat.FrontEnd{fe}, 250*time.Millisecond)
 	spec, _ := json.Marshal(struct {
 		Agent string
 		Spec  agent.Spec
@@ -155,7 +159,9 @@ func testConfinedVersionRefusalTellsOwnerOnce(t *testing.T, other string) {
 	// The first live OpenDirect fails. The launch already returned; the
 	// persisted pending notice must be retried without another launch.
 	driver.Fail(fakesurface.OpOpenDirect, 1, nil)
-	stopNotices := startVersionNotices(ctx, r, []*chat.FrontEnd{fe, otherFront})
+	// Put the unhealthy service first: exhausting its attempt deadline must
+	// not hand an expired context to the reachable service that follows it.
+	stopNotices := startVersionNotices(ctx, r, []*chat.FrontEnd{otherFront, fe}, 250*time.Millisecond)
 	defer func() { stopNotices() }()
 	eventually(t, "version refusal DM", 5*time.Second, func() bool {
 		for _, call := range driver.Calls(dm) {
@@ -182,7 +188,7 @@ func testConfinedVersionRefusalTellsOwnerOnce(t *testing.T, other string) {
 	// A new runner/notifier uses the same persisted episode and outbox key.
 	stopNotices()
 	r = newRunner()
-	stopNotices = startVersionNotices(ctx, r, []*chat.FrontEnd{fe, otherFront})
+	stopNotices = startVersionNotices(ctx, r, []*chat.FrontEnd{otherFront, fe}, 250*time.Millisecond)
 	// Passing the version check closes the episode even if authentication,
 	// the fixture's next prerequisite, refuses the launch. No host is run.
 	writeVersion(verified)
@@ -221,4 +227,11 @@ func testConfinedVersionRefusalTellsOwnerOnce(t *testing.T, other string) {
 	if err := st.DB.QueryRowContext(ctx, `SELECT count(*) FROM login_outages`).Scan(&logins); err != nil || logins != 0 {
 		t.Fatalf("version refusal opened %d login outages: %v", logins, err)
 	}
+}
+
+type versionTimeoutDriver struct{ surface.Driver }
+
+func (d versionTimeoutDriver) OpenDirect(ctx context.Context, _ string) (surface.Conversation, error) {
+	<-ctx.Done()
+	return surface.Conversation{}, ctx.Err()
 }
