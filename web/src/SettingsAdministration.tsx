@@ -1,3 +1,4 @@
+import { WorkerEffortSettings } from "./WorkerEffortSettings";
 import { trusts } from "./api";
 import { SettingsAction } from "./SettingsAction";
 import type { AgentLimits, ClientState, Me, ScopeInfo, ThreadInfo } from "./api";
@@ -24,7 +25,7 @@ export function SettingsAdministration(props: {
       <h2>{t("settings.visibleChannels")}</h2>
       {scopes === null ? <p>{t("settings.unavailable")}</p> : <ul>{scopes.map(s => <li key={s.key}>{s.name || s.key}</li>)}</ul>}
     </>}
-    {category === "agents" && <><p>{t("settings.recordedAgents")}</p>{agents.length ? <ul>{agents.map(a => <li key={a}>{a}</li>)}</ul> : <p>{t("settings.unavailable")}</p>}</>}
+    {category === "agents" && <><p>{t("settings.recordedAgents")}</p>{agents.length ? <ul>{agents.map(a => <li key={a}>{a}</li>)}</ul> : <p>{t("settings.unavailable")}</p>}{!signedOut && me && scopes && <WorkerEffortSettings key={me.person} scopes={scopes} />}</>}
     {category === "limits" && <>
       <p>{t("settings.observedLimits")}</p>
       {limits.length ? <ul>{limits.map(l => <li key={l.agent} data-settings-limit={l.agent}>
@@ -37,6 +38,6 @@ export function SettingsAdministration(props: {
       <p>{t("settings.permissionsNote")}</p>
       {!signedOut && me && <SettingsAction key={me.person} check={trusts}><Trusts /></SettingsAction>}
     </>}
-    <p className="muted">{t("settings.noEditor")}</p>
+    <p className="muted">{t(category === "agents" ? "workerEffort.unsupported" : "settings.noEditor")}</p>
   </fieldset>;
 }
