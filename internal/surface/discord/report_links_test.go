@@ -119,4 +119,16 @@ func TestReportLinkTooLongProvidesLosslessAttachment(t *testing.T) {
 			t.Fatal("missing complete draft")
 		}
 	}
+	// An inline replacement must remove a formerly downloadable version.
+	m.Links[0].URL = "https://example.invalid/new"
+	if err := d.Edit(context.Background(), ref, m); err != nil {
+		t.Fatal(err)
+	}
+	reqs := r.requests(editKey)
+	b, _ := content(t, reqs[len(reqs)-1])
+	attachments, ok := b["attachments"].([]any)
+	if !ok || len(attachments) != 0 {
+		t.Fatalf("stale attachment retained: %v", b)
+	}
+
 }

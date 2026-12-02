@@ -49,8 +49,9 @@ No failed-thread workspace or ordinary session is modified.
 
 Scratch state is retained privately under the instance's state directory.
 It may contain raw prompt context, agent output and CLI state. It is never
-attached to a report and must not be copied into a public issue. Only the
-scrubbed Markdown draft and complete issue URL are offered to the owner.
+attached to a report and must not be copied into a public issue. The
+scrubbed Markdown draft and complete issue URL are offered to the owner, with
+private thread context in the surrounding notice.
 If they exceed the chat driver's text limit, that driver provides a complete
 text download in the same private conversation; no summary is regenerated
 and no URL is shortened. Opening a link and submitting an issue are separate

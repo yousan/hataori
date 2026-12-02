@@ -58,8 +58,10 @@ characters. Longer URLs are rendered intact as a text link, suppressing link
 previews. The complete notice must fit in one editable message (2000 UTF-16
 code units for this adapter). An oversized notice names this exact limit and
 provides the complete draft and URL as a downloadable text attachment in the
-same private message. The driver constructs the attachment from the scrubbed
-message in memory; it never reads a local file. The complete text is neither
+same private message. The driver constructs the attachment from the complete
+private notice in memory; it never reads a local file. It includes the private
+thread number/link wrapper as well as the scrubbed draft. Review before sharing;
+only the draft and prefilled URL exclude that private wrapper. The complete text is neither
 truncated nor sent to a shortening service. The explicit summary choice and
 quota disclosure remain available. POST and PATCH preserve the same receipt
 and shared deduplication policy.

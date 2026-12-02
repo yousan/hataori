@@ -76,7 +76,7 @@ func (d *Driver) linkFile(ctx context.Context, conv surface.Conversation, key, e
 		return surface.MessageRef{}, err
 	}
 	body := map[string]any{
-		"content":    "The complete draft and URL exceed Discord's 2000 UTF-16 code-unit message limit. Download report-draft.txt for the complete text. If you request a summary, recent thread events go to your configured agent and use your agent quota. Nothing is submitted automatically.",
+		"content":    "The complete draft and URL exceed Discord's 2000 UTF-16 code-unit message limit. Download report-draft.txt for the complete text. This download is private; review it before sharing. If you request a summary, recent thread events go to your configured agent and use your agent quota. Nothing is submitted automatically.",
 		"components": rows, "allowed_mentions": map[string]any{"parse": []string{}}, "flags": 4,
 		"attachments": []map[string]any{{"id": 0, "filename": "report-draft.txt"}},
 	}
