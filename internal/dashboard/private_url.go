@@ -123,10 +123,11 @@ func privateURLDestination(destination, bound string) bool {
 		return false
 	}
 	ip, boundPort, err := net.SplitHostPort(bound)
-	if err != nil || port != boundPort || !isLoopback(ip) {
+	actual, target := net.ParseIP(ip), net.ParseIP(host)
+	if err != nil || port != boundPort || actual == nil || !actual.IsLoopback() || target == nil {
 		return false
 	}
-	return net.ParseIP(host).Equal(net.ParseIP(ip))
+	return target.Equal(actual)
 }
 
 // A browser can reinterpret localhost suffixes and noncanonical IPv4 spellings

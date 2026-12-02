@@ -132,24 +132,24 @@ func TestPrivateURLLocalRoutes(t *testing.T) {
 		{"wrong forward port", "computer", "http://localhost:9000", "127.0.0.1:7467", "", false},
 		{"wrong forward IP", "computer", "http://localhost:9000", "[::1]:7466", "", false},
 		{"nonloopback forward", "computer", "http://localhost:9000", "192.0.2.1:7466", "", false},
-		{"instance with forward", "instance", "http://localhost:7466", "127.0.0.1:7466", "", false},
-		{"phone localhost", "phone", "http://localhost:7466", "", "", false},
+		{"instance with forward", "instance", "http://127.0.0.1:7466", "127.0.0.1:7466", "", false},
+		{"phone instance address", "phone", "http://127.0.0.1:7466", "", "", false},
 		{"phone forward", "phone", "http://localhost:9000", "127.0.0.1:7466", "", false},
-		{"unknown device", "", "http://localhost:7466", "", "", false},
+		{"unknown device", "", "http://127.0.0.1:7466", "", "", false},
 		{"foreign Host", "instance", "http://dashboard.example.test:7466", "", "", false},
 		{"TLS mismatch", "instance", "https://127.0.0.1:7466", "", "", false},
 		{"proxy mismatch", "instance", "http://127.0.0.1:7466", "", "127.0.0.1", false},
 		{"forward secret", "computer", "http://localhost:9000", "secret", "", false},
-		{"userinfo", "instance", "http://user:secret@localhost:7466", "", "", false},
-		{"link fragment", "instance", "http://localhost:7466/#t=secret", "", "", false},
-		{"query", "instance", "http://localhost:7466/?token=secret", "", "", false},
-		{"path", "instance", "http://localhost:7466/api", "", "", false},
-		{"opaque", "instance", "http:localhost:7466", "", "", false},
+		{"userinfo", "instance", "http://user:secret@127.0.0.1:7466", "", "", false},
+		{"link fragment", "instance", "http://127.0.0.1:7466/#t=secret", "", "", false},
+		{"query", "instance", "http://127.0.0.1:7466/?token=secret", "", "", false},
+		{"path", "instance", "http://127.0.0.1:7466/api", "", "", false},
+		{"opaque", "instance", "http:127.0.0.1:7466", "", "", false},
 		{"malformed", "instance", "%", "", "", false},
-		{"zero port", "instance", "http://localhost:0", "", "", false},
-		{"large port", "instance", "http://localhost:65536", "", "", false},
-		{"empty port", "instance", "http://localhost:", "", "", false},
-		{"padded port", "instance", "http://localhost:07466", "", "", false},
+		{"zero port", "instance", "http://127.0.0.1:0", "", "", false},
+		{"large port", "instance", "http://127.0.0.1:65536", "", "", false},
+		{"empty port", "instance", "http://127.0.0.1:", "", "", false},
+		{"padded port", "instance", "http://127.0.0.1:07466", "", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := s.CheckPrivateURL(PrivateURLRoute{Way: control.WayLocal, URL: tc.url, Device: tc.device, ForwardTo: tc.forward, Proxy: tc.proxy})
@@ -206,9 +206,11 @@ func TestPrivateURLWebPolicy(t *testing.T) {
 				}
 			}
 			r.Proxy = proxy
-			r.ForwardTo = "secret"
-			if err := s.CheckPrivateURL(r); err == nil || strings.Contains(err.Error(), "secret") {
-				t.Fatal("web route silently reinterpreted as SSH")
+			for _, target := range []string{"127.0.0.1:7466", "secret"} {
+				r.ForwardTo = target
+				if err := s.CheckPrivateURL(r); err == nil || strings.Contains(err.Error(), "secret") {
+					t.Fatal("web route silently reinterpreted as SSH or disclosed input")
+				}
 			}
 			// Matching does not modify the serving guards. Exercise the real
 			// handler separately: a compatible URL cannot excuse a hostile
@@ -232,6 +234,7 @@ func TestPrivateURLWebPolicy(t *testing.T) {
 			} {
 				req := httptest.NewRequest("GET", web.URL, nil)
 				req.RemoteAddr = "127.0.0.1:9000"
+				req.Header.Set("Origin", web.URL)
 				mutate(req)
 				w := httptest.NewRecorder()
 				s.handler(s.web).ServeHTTP(w, req)
@@ -242,6 +245,7 @@ func TestPrivateURLWebPolicy(t *testing.T) {
 			if proxy != "" {
 				req := httptest.NewRequest("GET", web.URL, nil)
 				req.RemoteAddr = "192.0.2.1:9000"
+				req.Header.Set("Origin", web.URL)
 				w := httptest.NewRecorder()
 				s.handler(s.web).ServeHTTP(w, req)
 				if w.Code != http.StatusForbidden {
@@ -297,7 +301,14 @@ func TestPrivateURLNativeListenerIsNotBrowserReadiness(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { s.Serve(ctx); close(done) }()
-	t.Cleanup(func() { cancel(); <-done })
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("native memory listener did not stop")
+		}
+	})
 	select {
 	case <-ln.accepted:
 	case <-time.After(5 * time.Second):
