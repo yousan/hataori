@@ -23,10 +23,7 @@ type childTurns struct {
 	nativeOnly bool
 }
 
-func (c *codec) startChildTurn(a *agent.Actions, id, turn string) {
-	if turn == "" {
-		return
-	}
+func (c *codec) childTurnState(id string) *childTurns {
 	if c.childTurns == nil {
 		c.childTurns = make(map[string]*childTurns)
 	}
@@ -35,6 +32,14 @@ func (c *codec) startChildTurn(a *agent.Actions, id, turn string) {
 		state = &childTurns{seen: make(map[string]bool)}
 		c.childTurns[id] = state
 	}
+	return state
+}
+
+func (c *codec) startChildTurn(a *agent.Actions, id, turn string) {
+	if turn == "" {
+		return
+	}
+	state := c.childTurnState(id)
 	if state.seen[turn] {
 		return
 	}
@@ -50,7 +55,18 @@ func (c *codec) startChildTurn(a *agent.Actions, id, turn string) {
 }
 
 func (c *codec) completeChildTurn(a *agent.Actions, id, turn string) {
-	if state := c.childTurns[id]; state != nil && state.current != turn {
+	if turn == "" {
+		return
+	}
+	state := c.childTurnState(id)
+	// Retained output may omit a start. Remember every observed terminal
+	// identity so its delayed start cannot replace newer active work.
+	state.seen[turn] = true
+	state.nativeOnly = state.nativeOnly || len(state.seen) > 1
+	if state.current == "" {
+		state.current = turn
+	}
+	if state.current != turn {
 		return
 	}
 	c.endSubagent(a, id)

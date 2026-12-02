@@ -211,6 +211,21 @@ func TestChildReactivation1407(t *testing.T) {
 			if len(a.Events) != 0 {
 				t.Fatal("duplicate start", a)
 			}
+			var old struct {
+				Params params `json:"params"`
+			}
+			if err := json.Unmarshal(childEnd, &old); err != nil {
+				t.Fatal(err)
+			}
+			c.startChildTurn(&a, child, old.Params.Turn.ID)
+			if c.childTurns[child].current != "next-benign-child-turn" {
+				t.Fatal("late terminal turn start replaced the active child")
+			}
+			c.completeChildTurn(&a, child, "unmatched-completed-child-turn")
+			c.startChildTurn(&a, child, "unmatched-completed-child-turn")
+			if len(a.Events) != 0 || c.childTurns[child].current != "next-benign-child-turn" {
+				t.Fatal("unmatched terminal replay replaced active child", a)
+			}
 			start, _ := childCommand1407(t, child)
 			c.Decode(agent.Output, start)
 			for _, line := range [][]byte{activityEnd, childEnd} {
