@@ -114,11 +114,12 @@ func (c *Core) modelConfiguredSource(scope, selected string, model bool) string 
 }
 
 type modelPreferenceSnapshot struct {
-	view     control.ModelPreferenceView
-	stored   store.ModelDefault
-	effort   ModelEffortSnapshot
-	evidence ModelSelectionEvidence
-	binding  string
+	view      control.ModelPreferenceView
+	stored    store.ModelDefault
+	effort    ModelEffortSnapshot
+	evidence  ModelSelectionEvidence
+	selection agent.SelectionResult
+	binding   string
 }
 
 func modelValidate(e ModelSelectionEvidence, model, effort string) agent.SelectionResult {
@@ -167,6 +168,7 @@ func (c *Core) readModelPreferences(ctx context.Context, q store.ModelDefaultRea
 	}
 	out.evidence = svc.Evidence(auth.Scope, auth.Agent)
 	checked := modelValidate(out.evidence, v.Model.Requested, v.Effort.Requested)
+	out.selection = checked
 	v.Compatibility, v.Reason = string(checked.State), checked.Reason
 	v.ResolvedModel, v.ResolvedEffort = checked.Selection.Model, checked.Selection.Effort
 	v.Version = modelSum([]any{out.binding, out.stored, out.effort, out.evidence.Version, out.evidence.Platform, out.evidence.Revision, checked})
@@ -273,8 +275,10 @@ func (a *api) SetModelPreferences(ctx context.Context, request control.ModelPref
 		if err != nil {
 			return err
 		}
+		// An unchanged pair does not imply unchanged adapter evidence.
+		// Compare its revision as well as the target observation revision.
 		if after.evidence.Version != before.evidence.Version || after.evidence.Platform != before.evidence.Platform || after.evidence.Revision != before.evidence.Revision ||
-			after.view.Compatibility != string(agent.SelectionSupported) || after.view.ResolvedModel != checked.Selection.Model || after.view.ResolvedEffort != checked.Selection.Effort {
+			after.selection != checked {
 			return control.ErrModelPreferenceConflict
 		}
 		currentAuthority, err := a.authorizeModelControl(ctx, request.Target, action)

@@ -116,6 +116,11 @@ optional validator remain unknown. Wider ordinary support and execution-target
 observations require evidence through the authorized lane, not assumptions
 from an operator report or from a confined capture.
 
+The exact supported/unknown target tuples, source propagation gap, smallest
+missing observation interface and dispatch boundaries are recorded in
+[model-selection-observations.md](model-selection-observations.md). A scalar
+local observation cannot stand in for heterogeneous eligible targets.
+
 Precedence for future ordinary starts is explicit field, valid stored ordinary
 override, matching configured scope, selected adapter section, legacy instance
 field only for the default agent, then adapter-native default. Shared

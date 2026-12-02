@@ -46,6 +46,15 @@ Compiling negative controls were run and restored:
 4. Removing durable revision advancement fails the clear/ABA test.
 5. Removing the chat Person guard fails the same-ID webhook test.
 
+The bounded execution-evidence continuation added synthetic missing-metadata
+and mid-transaction change tests. The adapter-evidence-revision case failed on
+the previous implementation: a changed validator revision with the same exact
+pair was committed. Comparing the complete validated result before commit
+fixes that case; both fields, revisions and receipts roll back on evidence
+changes. The tests do not claim an actual target observation. Source/capture
+coverage and the missing producer are documented in
+[model-selection-observations.md](../design/model-selection-observations.md).
+
 One intermediate combined check collided with the web build replacing its
 embedded output directory and reported missing embed files. This was a check
 ordering error, not passing evidence. The build and Go checks are serialized
