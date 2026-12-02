@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/yousan/hataori/internal/control"
@@ -40,6 +41,10 @@ type Call struct {
 // ErrNoConversations is returned by Converse for a scope in which none
 // starts: one that names no supervisor, or has "conversations": false.
 var ErrNoConversations = errors.New("no conversation with a supervisor starts in this scope")
+
+// Calls currently carry only their own text, without earlier chat messages.
+// Make a missing first input explicit so the model can ask for the topic.
+const emptyConversationInput = "The calling message has no text, and no earlier messages from this chat thread were supplied."
 
 // Converse starts a conversation with the supervisor of c.Scope: a thread
 // of the kind control.KindConversation, in the scope's directory, with what
@@ -106,7 +111,11 @@ func (s *Sessions) Converse(ctx context.Context, c Call) (control.ThreadID, erro
 		}
 	}
 	dir := func(ctx context.Context) (string, error) { return s.Dir(ctx, c.Scope) }
+	text := c.Text
+	if strings.TrimSpace(text) == "" {
+		text = emptyConversationInput
+	}
 	return s.Core.StartConfined(ctx, caller, control.StartRequest{Key: c.Key, Scope: c.Scope, Thread: c.Thread, Agent: sv.Agent,
-		Input: control.Input{Text: c.Text}, Model: sv.Model, Effort: cmp.Or(sv.Effort, DefaultEffort)},
+		Input: control.Input{Text: text}, Model: sv.Model, Effort: cmp.Or(sv.Effort, DefaultEffort)},
 		control.KindConversation, core.Dir(dir))
 }
