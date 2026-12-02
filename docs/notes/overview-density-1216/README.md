@@ -38,6 +38,15 @@ accessibility tree, keyboard navigation to the thread's expandable full output,
 all detailed columns, and narrow-screen containment and row navigation.
 The test fails on the unchanged build for both languages before the fix.
 
+A separate no-output case uses 24 long titles with empty last output. It checks
+that the omitted Last output column leaves Title wider than State and elapsed,
+and that Title retains most of the table width. The latter catches the 40%
+regression that a title-versus-age comparison alone would miss.
+It fails on `8aac2ae0` (Title 496.4 px) and passes with the conditional width
+(Title 868.7 px; State and elapsed 180.2 / 199.4 px in English / Japanese).
+
+![No output: Title keeps the available space](without-output-ja.png)
+
 To reproduce, build with the pinned Node version as described in
 `web/AGENTS.md`, then run:
 

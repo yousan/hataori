@@ -3,7 +3,7 @@
 .dashboard-overview:lang(en) .all-threads th[data-col="agent"] { white-space: normal; }
 /* Share the space left by the short metadata columns. Override the Work
    table's title-heavy widths only in Overview's default columns. */
-.dashboard-overview[data-technical="false"] .all-threads [data-col="title"] { width: 40%; }
+.dashboard-overview[data-technical="false"] .all-threads[data-columns~="last"] [data-col="title"] { width: 40%; }
 .dashboard-overview[data-technical="false"] .all-threads [data-col="last"] { width: 60%; }
 .dashboard-overview[data-technical="false"] .all-threads td:is([data-col="last"], [data-col="title"]) { min-width: 18ch; max-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .dashboard-overview[data-technical="false"] .all-threads td { padding-block: 2px; }

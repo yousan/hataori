@@ -14,14 +14,20 @@ import (
 // Only synthetic same-origin responses: no daemon, account, config or provider.
 func TestDashboardOverviewDensity(t *testing.T) {
 	for _, lang := range []string{"en", "ja"} {
-		t.Run(lang, func(t *testing.T) { dashboardOverviewDensity(t, lang) })
+		t.Run(lang, func(t *testing.T) {
+			t.Run("with-output", func(t *testing.T) { dashboardOverviewDensity(t, lang, true) })
+			t.Run("without-output", func(t *testing.T) { dashboardOverviewDensity(t, lang, false) })
+		})
 	}
 }
 
-func dashboardOverviewDensity(t *testing.T, lang string) {
+func dashboardOverviewDensity(t *testing.T, lang string, hasOutput bool) {
 	last := strings.Repeat("Synthetic output with a deliberately long explanation. ", 8) + "End of full output."
 	if lang == "ja" {
 		last = strings.Repeat("合成データの確認結果です。長い出力の全文を保持して表示を確認します。", 8) + "全文の末尾。"
+	}
+	if !hasOutput {
+		last = ""
 	}
 	threads := make([]map[string]any, 24)
 	for i := range threads {
@@ -29,7 +35,7 @@ func dashboardOverviewDensity(t *testing.T, lang string) {
 		if lang == "ja" {
 			title = fmt.Sprintf("合成作業 %d", i+1)
 		}
-		if i == 1 {
+		if i == 1 || !hasOutput {
 			title = strings.Repeat(title+" ", 20)
 		}
 		threads[i] = map[string]any{"id": i + 1, "scope": "synthetic", "state": "idle", "links": []any{}, "title": title, "last": last, "repo": "https://example.test/project", "created": "2026-01-01T00:00:00Z", "updated": "2026-01-01T00:00:00Z", "requests": []any{}, "agent": "fixture-agent", "model": "fixture-model", "context": map[string]any{"used": 10, "size": 100}, "tokens": map[string]any{"today": 20}}
@@ -95,6 +101,22 @@ func dashboardOverviewDensity(t *testing.T, lang string) {
 	b.until("Overview entry", `!!document.querySelector('[data-app-view=overview]')`)
 	b.click(`[data-app-view=overview]`)
 	b.until("24 synthetic current threads", `document.querySelectorAll('.dashboard-overview tr[data-thread]').length===24 && document.querySelector('[data-overview-show=active]').getAttribute('aria-pressed')==='true'`)
+	if !hasOutput {
+		b.until("empty output column omitted", `document.querySelector('.dashboard-overview .all-threads').dataset.columns==='state number title age'`)
+		var widths struct{ Title, Age, Table float64 }
+		b.eval(`(() => {const table=document.querySelector('.dashboard-overview .all-threads');return {
+			title:table.querySelector('th[data-col=title]').getBoundingClientRect().width,
+			age:table.querySelector('th[data-col=age]').getBoundingClientRect().width,
+			table:table.getBoundingClientRect().width};})()`, &widths)
+		t.Logf("1280x800 without output: %+v", widths)
+		// Title must remain wider than age and retain most of the available
+		// space. The age comparison alone also passes the former 40% regression.
+		if widths.Title <= widths.Age || widths.Title <= widths.Table/2 {
+			t.Fatalf("without output, title must dominate the metadata columns: %+v", widths)
+		}
+		channelScreenshot(t, b, "overview-density-without-output-"+lang)
+		return
+	}
 	channelScreenshot(t, b, "overview-density-"+lang)
 	var metrics struct {
 		Visible int
