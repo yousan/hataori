@@ -283,7 +283,7 @@ func dashboardSettingsOverview(t *testing.T, lang string) {
 
 	for _, category := range []string{"connections", "agents", "limits", "permissions"} {
 		b.click(fmt.Sprintf(`[data-settings-category=%s]`, category))
-		b.until("supported observation "+category, fmt.Sprintf(`!!document.querySelector('[data-settings-admin=%s]') && !document.querySelector('[data-settings-admin] :is(input,select,textarea)')`, category))
+		b.until("supported observation "+category, fmt.Sprintf(`!!document.querySelector('[data-settings-admin=%s]') && !document.querySelector('[data-settings-admin] :is(input,textarea,form)') && [...document.querySelectorAll('[data-settings-admin] select')].every(e=>e.closest('[data-conversation-limit-settings]'))`, category))
 	}
 	b.until("trust-list read permits the existing action", `!!document.querySelector('[data-tool=trusts]')`)
 	b.click(`[data-tool=trusts]`)
