@@ -148,11 +148,12 @@ func target(conv surface.Conversation) (snowflake.ID, error) {
 //
 // When the message has a thread already, as when the answer to an earlier
 // call was lost, the service refuses (code 160004) and OpenThread returns
-// the thread the message names instead.
-func (d *Driver) OpenThread(ctx context.Context, parent surface.Conversation, title string) (surface.Conversation, error) {
+// the thread the message names instead. The creator reported by Discord
+// (owner_id), rather than the retry itself, determines the ownership result.
+func (d *Driver) OpenThread(ctx context.Context, parent surface.Conversation, title string) (surface.Conversation, bool, error) {
 	ch, err := parseID("channel", parent.Channel)
 	if err != nil {
-		return surface.Conversation{}, err
+		return surface.Conversation{}, false, err
 	}
 	name := cutRunes(strings.TrimSpace(title), maxTitle)
 	if name == "" {
@@ -162,7 +163,7 @@ func (d *Driver) OpenThread(ctx context.Context, parent surface.Conversation, ti
 	if parent.Thread != "" {
 		msg, err := parseID("message", parent.Thread)
 		if err != nil {
-			return surface.Conversation{}, err
+			return surface.Conversation{}, false, err
 		}
 		body := map[string]any{"name": name, "auto_archive_duration": archiveAfter}
 		err = d.client.Do(rest.CreateThreadWithMessage.Compile(nil, ch, msg), body, &c, rest.WithCtx(ctx))
@@ -170,27 +171,27 @@ func (d *Driver) OpenThread(ctx context.Context, parent surface.Conversation, ti
 			err = wrap("open a thread", err)
 			var e *Error
 			if !errors.As(err, &e) || e.Code != codeThreadExists {
-				return surface.Conversation{}, err
+				return surface.Conversation{}, false, err
 			}
 			var m struct {
 				Thread *wireChannel `json:"thread"`
 			}
 			if err := d.client.Do(rest.GetMessage.Compile(nil, ch, msg), nil, &m, rest.WithCtx(ctx)); err != nil {
-				return surface.Conversation{}, wrap("look up the message's thread", err)
+				return surface.Conversation{}, false, wrap("look up the message's thread", err)
 			}
 			if m.Thread == nil || m.Thread.ID == 0 {
-				return surface.Conversation{}, err
+				return surface.Conversation{}, false, err
 			}
 			c = *m.Thread
 		}
 	} else {
 		body := map[string]any{"name": name, "type": 11, "auto_archive_duration": archiveAfter}
 		if err := d.client.Do(rest.CreateThread.Compile(nil, ch), body, &c, rest.WithCtx(ctx)); err != nil {
-			return surface.Conversation{}, wrap("open a thread", err)
+			return surface.Conversation{}, false, wrap("open a thread", err)
 		}
 	}
 	d.setParent(c)
-	return surface.Conversation{Channel: parent.Channel, Thread: c.ID.String()}, nil
+	return surface.Conversation{Channel: parent.Channel, Thread: c.ID.String()}, c.OwnerID != 0 && c.OwnerID == d.botID, nil
 }
 
 // Post posts m, split into several messages in order when its text is longer
