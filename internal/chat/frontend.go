@@ -16,6 +16,7 @@ import (
 	"github.com/yousan/hataori/internal/activity"
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/people"
+	"github.com/yousan/hataori/internal/report"
 	"github.com/yousan/hataori/internal/session"
 	"github.com/yousan/hataori/internal/store"
 	"github.com/yousan/hataori/internal/surface"
@@ -33,11 +34,16 @@ type Scope struct {
 // FrontEnd shows threads in one chat service. It is the surface.Sink of its
 // driver and the control.ScopeOwner of its scopes.
 type FrontEnd struct {
-	Name    string // the client's name, as scopes name their owner
-	Driver  surface.Driver
-	Outbox  *Outbox
-	API     func(control.Caller) control.API // the core, as one caller
-	Trigger string                           // the word that starts a thread
+	// ReportDraft is nil when automatic offers are disabled. It reads only the
+	// private report metadata, never conversation contents.
+	ReportDraft func(context.Context, int64, uint64) (report.Draft, uint64, error)
+	// ReportSummary runs only for an authenticated owner choice on its offer.
+	ReportSummary func(context.Context, int64, uint64) (report.Draft, error)
+	Name          string // the client's name, as scopes name their owner
+	Driver        surface.Driver
+	Outbox        *Outbox
+	API           func(control.Caller) control.API // the core, as one caller
+	Trigger       string                           // the word that starts a thread
 	// People is the instance's people config. The front end uses it only
 	// to find the owner: whether a direct message is the owner's, the
 	// owner's id on this service to send the login alert to, and whose
@@ -61,7 +67,7 @@ type FrontEnd struct {
 	// CheckCall authorizes before the front end asks the service or stores a call.
 	CheckCall func(scope, from string) error
 	// Converse starts or retries a conversation as the message's author.
-	Converse func(ctx context.Context, scope, thread, key, from, text string) (control.ThreadID, error)
+	Converse func(ctx context.Context, scope, thread, key, from, text string, at time.Time) (control.ThreadID, error)
 	// Retry keeps the resolved thread and scope, including through a show_in link.
 	Retry func(ctx context.Context, scope string, id control.ThreadID, key, from string, in control.Input) error
 	// Supervisor returns a scope's supervisor's own thread, 0 when it has
@@ -170,10 +176,11 @@ func (f *FrontEnd) Run(ctx context.Context) error {
 		}
 	}
 	var wg sync.WaitGroup
-	wg.Add(4)
+	wg.Add(5)
 	go func() { defer wg.Done(); f.runCatchUp(ctx) }()
 	go func() { defer wg.Done(); f.Outbox.Run(ctx) }()
 	go func() { defer wg.Done(); f.runLogins(ctx) }()
+	go func() { defer wg.Done(); f.runReportOffers(ctx) }()
 	go func() {
 		defer wg.Done()
 		for ctx.Err() == nil {
@@ -740,6 +747,16 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 	}
 	if !ok {
 		return f.call(in)
+	}
+	// A link can appear after receive's first lookup, while a trigger in
+	// the parent channel is caught up. Check the boundary of the link we
+	// actually resolved before accepting this message as its input.
+	since, err := f.linkSince(ctx, conv)
+	if err != nil {
+		return err
+	}
+	if since > 0 && in.Time.UnixMilli() < since {
+		return nil
 	}
 	if t.Kind == control.KindConversation {
 		if in.Author.Kind != surface.Person {

@@ -183,6 +183,8 @@ func runCtx(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return connectMain(ctx, args[1:], stderr, env)
 	case "report":
 		return reportMain(ctx, args[1:], stdout, stderr)
+	case "report-summary-host":
+		return reportSummaryHostMain(args[1:], stderr)
 	case "statusline":
 		return claudecode.StatusLineMain(args[1:], os.Stdin, stdout, stderr, os.Getenv)
 	case "run", "threads", "thread", "events", "stop", "attach", "close", "remove", "reopen", "signin", "take", "release", "trusts", "untrust":
