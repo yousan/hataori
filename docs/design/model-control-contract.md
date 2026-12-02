@@ -2,8 +2,9 @@
 
 Implementation contract for #1230 under #1233. #1175 retains the ordinary
 effort store/resolver/UI owner; #1232 owns existing-thread application and
-#1229 owns supervisor defaults. This initial checkpoint implements no editor,
-default storage, launch change, or existing-session operation.
+#1229 owns supervisor defaults. The current checkpoint contains independent
+storage, core operations, chat/HTTP handlers and an unmounted Settings editor.
+It does not activate the composed service or change an actual launch/session.
 
 ## Shared authority
 
@@ -22,8 +23,10 @@ plugin callers cannot write. The client named by `Scope.Owner` is not a
 human permission role. The returned scope/client/owner/agent tuple is
 server-resolved and must be checked again in the write transaction; it is
 not a durable bearer grant. Frontends must bind the new grant only through
-their authenticated human caller factories. No caller is granted it by this
-checkpoint.
+their authenticated human caller factories. Chat binds it only for a surface
+Person, with From and the channel's scopes; the core still decides ownership.
+Dashboard grant activation awaits the composed service. Agent, plugin and
+control-socket factories receive no new grant.
 
 Future thread resolution must use the existing scope-hiding and private-read
 checks, preserve `OrdinaryOnly`, and bind session/native identity before
@@ -47,7 +50,7 @@ revision participates in preference CAS. Compatibility is neither permission
 nor an applied-model receipt. Adapter implementations own names and supported
 pairs; the core never maintains a provider model list.
 
-## Persistence handoff still awaited from #1175
+## Persistence and the exact #1175 handoff
 
 The effort owner supplies the exact readback/version/reset DTO, binding tuple,
 transaction helper and ordinary-start insertion. #1230 will compose model
@@ -55,6 +58,63 @@ selection with that contract rather than create a second effort store or
 edit the owned resolver/UI. The integration must compare both field revisions
 and validate the resulting pair atomically. Reset retains monotonic history
 against ABA, and config/scope/owner/agent changes invalidate old bindings.
+
+The independent implementation now provides:
+
+- `store.ModelDefault`: model-only rows keyed by scope/selected agent; durable
+  revisions, clear tombstones, sticky stale state and transaction-bound receipts.
+  `InvalidateModelDefaults` observes the complete configuration at activation,
+  not during reads. Configuration ABA never reactivates a retired row.
+- `control.ModelPreferences`: optional in-process read/update API. Omitted
+  fields retain values, empty fields clear, version and key are explicit.
+  Readback separates stored/configured/requested and verified next-start pair;
+  unknown capabilities leave the verified pair empty. A duplicate returns the
+  exact original committed receipt after current authorization, not a claim
+  that its old version is still current.
+- `core.ModelEffortStore.Read(ctx, q, scope)` returns
+  `ModelEffortSnapshot{Agent, Stored, Configured, Effective, Version}`;
+  `Write(ctx, tx, scope, value, expectedVersion)` changes only effort inside
+  the caller's transaction, without committing. This is a proposed narrow
+  adapter over #1175's existing helpers, not a second effort schema.
+- `ModelControlService.Evidence(scope, agent)` is a pure snapshot of trusted
+  version/platform/capability revision for that scope's eligible execution
+  targets. A local observation cannot establish support for a remote target.
+  Missing evidence refuses writes; no new probe/provider execution is added.
+- `ordinaryPreferenceSelection(ctx, tx, scope, selected, model, effort)` is
+  ready for the owned insertion. The start owner preserves authorization,
+  accepted-key order, confined exclusion and approved-proposal replay. Initial
+  proposal resolution and actual new-start resolution must consume a coherent
+  transaction. This helper is not yet called from Start or shared ModelOf.
+
+The remaining owner handoff is the small adapter over `readWorkerEffort` and
+an extracted transactional effort write, plus coordination of the existing
+effort-only route through shared authority and pair validation. A successful
+legacy effort edit must invalidate model CAS too. The current #1175 DTO and
+binding were inspected on its published PR; no donor source was imported.
+`InitializeModelDefaults` must not be wired until this composition is complete.
+
+Chat registers one target dispatcher. Only explicit `target:scope` has a
+handler; malformed text commands and future targets never become agent input.
+Readback goes to the authenticated person's DM. HTTP uses the existing signed
+session, Origin/Host and recent web-proof gates. These optional in-process and
+dashboard routes add no control-socket message or event format. Old/absent
+implementations return unsupported; no Start/Send/config fallback exists.
+
+The Settings component is independent and not mounted in #1175's owned
+SettingsAdministration hunk. It reads without saving, requires explicit field
+actions, preserves omitted fields, and keeps committed receipts separate from
+current readback. A network-uncertain retry retains the exact request/key;
+stale writes require a fresh read and explicit edit. Its catalog additions
+and generated build do not waive the desktop composition gate.
+
+Codex compatibility is deliberately narrow: ordinary support uses only the
+retained Linux/0.163.0 Luna-low workspace-write/never launch and exact response;
+other ordinary configurations/pairs remain unknown. Confined validation
+delegates to the existing catalog admission function without widening it.
+Existing-session application remains unknown. Other adapters without the
+optional validator remain unknown. Wider ordinary support and execution-target
+observations require evidence through the authorized lane, not assumptions
+from an operator report or from a confined capture.
 
 Precedence for future ordinary starts is explicit field, valid stored ordinary
 override, matching configured scope, selected adapter section, legacy instance
@@ -88,3 +148,8 @@ predicate (member and spoofed-owner writes then fail the tests) and explicit
 pair preservation (model substitution and effort downgrade then fail). The
 guards are restored and the focused tests pass again. No live process or
 provider evidence is claimed by these synthetic tests.
+
+Further checkpoint verification is recorded in
+[model-defaults-1230.md](../evidence/model-defaults-1230.md). Independent reviews,
+real-Claude final-head review, ready-head full CI, integration and actual-main
+gates remain outstanding; a draft checkpoint is not Done.

@@ -66,6 +66,8 @@ func (a *api) authorizeModelControl(ctx context.Context, target control.ModelTar
 		if _, ok := a.c.Agents[chosen]; !ok {
 			return modelAuthority{}, control.ErrUnknownAgent
 		}
+	} else if chosen != a.c.Agent {
+		return modelAuthority{}, control.ErrUnknownAgent
 	}
 	return modelAuthority{Scope: target.Scope, Client: scope.Owner, Owner: a.c.People.Owner(), Agent: chosen}, nil
 }
