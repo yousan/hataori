@@ -1,0 +1,108 @@
+package core
+
+import (
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"slices"
+
+	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/store"
+)
+
+func preferenceSum(v any) string {
+	b, _ := json.Marshal(v)
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+func (a *api) allowWorkerEffort(scope, op string, write bool) error {
+	may := control.OpRead
+	if write {
+		may = control.OpTrust
+	}
+	if err := a.check(may, op, scope); err != nil {
+		return err
+	}
+	if scope == "" || a.c.People == nil || a.caller.Principal == "" || string(a.caller.Principal) != a.c.People.Owner() ||
+		a.caller.Via != "dashboard" || a.caller.From != "" || a.caller.Propose || a.caller.NoText || !a.sees(scope) {
+		return a.refused(op, scope, "only the scoped owner dashboard may configure future worker effort")
+	}
+	if _, ok := a.c.Scopes[scope]; !ok {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (c *Core) readWorkerEffort(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, scope string) (control.WorkerEffort, int64, error) {
+	sc := c.Scopes[scope]
+	agent := cmp.Or(sc.Agent, c.Agent)
+	model, configured := c.ModelOf(scope, agent, "", "")
+	out := control.WorkerEffort{Scope: scope, Agent: agent, Configured: configured, Effective: configured}
+	binding := preferenceSum([]string{scope, sc.Owner, c.People.Owner(), agent, model, configured})
+	var kept, effort string
+	var revision int64
+	err := q.QueryRowContext(ctx, `SELECT binding,effort,revision FROM dashboard_worker_effort WHERE scope=?`, scope).Scan(&kept, &effort, &revision)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return out, 0, err
+	}
+	if kept == binding {
+		out.Effort = effort
+		out.Effective = cmp.Or(effort, configured)
+	}
+	out.Version = preferenceSum([]any{binding, revision, out.Effort})
+	return out, revision, nil
+}
+
+// Approved proposals already carry the effort that was shown, including an
+// empty inherited value. Do not reinterpret it after a preference change.
+func (a *api) workerEffortForStart(ctx context.Context, r control.StartRequest, chosen string, confined bool, inherited string) (string, error) {
+	if confined || r.Effort != "" || a.caller.Via == control.ViaProposal || chosen != cmp.Or(a.c.Scopes[r.Scope].Agent, a.c.Agent) {
+		return inherited, nil
+	}
+	preference, _, err := a.c.readWorkerEffort(ctx, a.c.Store.DB, r.Scope)
+	return preference.Effective, err
+}
+
+func (a *api) WorkerEffort(ctx context.Context, scope string) (control.WorkerEffort, error) {
+	if err := a.allowWorkerEffort(scope, "WorkerEffort", false); err != nil {
+		return control.WorkerEffort{}, err
+	}
+	out, _, err := a.c.readWorkerEffort(ctx, a.c.Store.DB, scope)
+	return out, err
+}
+
+func (a *api) SetWorkerEffort(ctx context.Context, scope, version, effort string) (control.WorkerEffort, error) {
+	if err := a.allowWorkerEffort(scope, "SetWorkerEffort", true); err != nil {
+		return control.WorkerEffort{}, err
+	}
+	if effort != "" && !slices.Contains(control.Efforts, effort) {
+		return control.WorkerEffort{}, control.ErrPreferenceInvalid
+	}
+	var out control.WorkerEffort
+	err := a.c.Store.Update(ctx, func(tx *store.Tx) error {
+		current, revision, err := a.c.readWorkerEffort(ctx, tx, scope)
+		if err != nil {
+			return err
+		}
+		if version == "" || current.Version != version {
+			return control.ErrPreferenceConflict
+		}
+		sc := a.c.Scopes[scope]
+		model, configured := a.c.ModelOf(scope, current.Agent, "", "")
+		binding := preferenceSum([]string{scope, sc.Owner, a.c.People.Owner(), current.Agent, model, configured})
+		if _, err := tx.ExecContext(ctx, `INSERT INTO dashboard_worker_effort(scope,binding,effort,revision) VALUES(?,?,?,?)
+			ON CONFLICT(scope) DO UPDATE SET binding=excluded.binding,effort=excluded.effort,revision=excluded.revision`, scope, binding, effort, revision+1); err != nil {
+			return err
+		}
+		out, _, err = a.c.readWorkerEffort(ctx, tx, scope)
+		return err
+	})
+	return out, err
+}
