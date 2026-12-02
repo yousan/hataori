@@ -29,6 +29,13 @@ type historyChannel struct {
 	} `json:"thread_metadata"`
 }
 
+func (c historyChannel) conversation() surface.Conversation {
+	if isThread(c.Type) {
+		return surface.Conversation{Channel: c.ParentID.String(), Thread: c.ID.String()}
+	}
+	return surface.Conversation{Channel: c.ID.String()}
+}
+
 func threadType(t int) surface.ThreadType {
 	switch t {
 	case 10, 11:
@@ -85,8 +92,14 @@ func (d *Driver) historyChannel(ctx context.Context, conv surface.Conversation) 
 	default:
 		return c, fmt.Errorf("%w: discord: private or unsupported conversation type %d", surface.ErrRefused, c.Type)
 	}
-	if conv.Thread != "" && (!isThread(c.Type) || c.ParentID.String() != conv.Channel) {
-		return c, refusal("read history", "the thread is not in the requested channel")
+	if conv.Thread != "" {
+		parent, err := parseID("parent channel", conv.Channel)
+		if err != nil {
+			return c, err
+		}
+		if !isThread(c.Type) || c.ParentID != parent {
+			return c, refusal("read history", "the thread is not in the requested channel")
+		}
 	}
 	if conv.Thread == "" && isThread(c.Type) {
 		return c, refusal("read history", "a thread needs its parent channel")
@@ -157,7 +170,7 @@ func (d *Driver) ListThreads(ctx context.Context, channel string, q surface.Thre
 			break
 		}
 		out.Threads = append(out.Threads, surface.ChatThread{
-			Conv: surface.Conversation{Channel: channel, Thread: t.ID.String()}, Name: t.Name, Type: surface.PublicThread, Archived: q.Archived,
+			Conv: surface.Conversation{Channel: c.ID.String(), Thread: t.ID.String()}, Name: t.Name, Type: surface.PublicThread, Archived: q.Archived,
 		})
 	}
 	if q.Archived && page.More {
@@ -256,6 +269,9 @@ func (d *Driver) ReadMessages(ctx context.Context, conv surface.Conversation, q 
 	if err := d.client.Do(rest.GetMessages.Compile(query, c.ID), nil, &page, rest.WithCtx(ctx)); err != nil {
 		return surface.MessagePage{}, historyError("read chat messages", err)
 	}
+	if len(page) > q.Limit {
+		return surface.MessagePage{}, fmt.Errorf("discord: message page exceeds the requested limit")
+	}
 	if len(page) == 0 {
 		// The list endpoint silently returns [] without Read Message History.
 		// A successful single-message read proves the permission. If no message
@@ -298,7 +314,7 @@ func (d *Driver) ReadMessages(ctx context.Context, conv surface.Conversation, q 
 		if !historyWritten(m.wireMessage) {
 			continue
 		}
-		v, err := d.historyMessage(m, conv, out.Type)
+		v, err := d.historyMessage(m, c.conversation(), out.Type)
 		if err != nil {
 			return surface.MessagePage{}, err
 		}
@@ -327,5 +343,5 @@ func (d *Driver) ReadMessage(ctx context.Context, ref surface.MessageRef) (surfa
 	if !historyWritten(m.wireMessage) {
 		return surface.HistoryMessage{}, fmt.Errorf("%w: discord: message is a service notice", surface.ErrRefused)
 	}
-	return d.historyMessage(m, ref.Conv, threadType(c.Type))
+	return d.historyMessage(m, c.conversation(), threadType(c.Type))
 }

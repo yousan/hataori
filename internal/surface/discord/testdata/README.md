@@ -137,7 +137,8 @@ requests locally, without using these expired signed addresses or credentials.
 
 `v10/history/` was taken on 2026-12-02, 09:02–09:04 UTC, using API v10,
 REST only, with the PR's `capture.py history` at `40096820` unchanged. The
-logical reader identity is **history-read-fixture-bot**, a dedicated test bot in
+logical reader identity is **history-read-fixture-bot** (an invented role label,
+not an account username or display name), a dedicated test bot in
 an isolated, consented test channel. A separate test bot prepared the fixture.
 The fixture stayed unchanged during the reads. All 20 files were scrubbed in
 one pass; their ids form their own consistent namespace from
@@ -165,7 +166,7 @@ post, the reader's own post and a final post by the preparer.
 | `active` | Labelled trimmed real active collection: two public threads and the visible private thread. Replayed public id pagination excludes that private thread. |
 | `private-thread` | Real type-12 object with reader membership. Both history entry points refuse before any message GET, including a bare private id. |
 | `archived-1`, `archived-2` | Two real archive pages (2 then 1 thread), `has_more` true then false. The second observed `before` is exactly the first page's cursor, including RFC3339Nano fractional-zero trimming. |
-| `last`, `before-1` through `before-4` | Latest then consecutive before responses (2, 2, 2, 1 notice, 0 raw messages). Full pages advance exclusive cursors; the short notice-only page ends ordinary traversal. The separately requested empty terminal page requires the exact access probe below. No user-visible post is lost or duplicated. |
+| `last`, `before-1` through `before-4` | Latest then consecutive before responses (2, 2, 2, 1 notice, 0 raw messages). Full pages advance exclusive cursors; the short notice-only page ends ordinary traversal. The unchanged capture helper continued through the short notice page to record the empty terminal page; the driver test requests that final page explicitly with the exact access probe below. No user-visible post is lost or duplicated. |
 | `access-probe` | Additional GET, recorded with the same REST recorder, for the terminal before request's cursor. HTTP 200; exact message/channel ids. It is the type-21 notice, which is valid permission proof but is not emitted as a user post. |
 | `after`, `single`, `opening` | Same-fixture after read, individual lookup and parent opening-message lookup (message id equals the public thread id). The omitted notice does not replace that opening post. |
 | `forward-attachment` | Actual forwarded snapshot text and attachment metadata: id, name, size, content type and original URL. The attachment URL path names the destination thread; it is not rewritten to the reference's source channel, and is never fetched. |

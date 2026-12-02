@@ -1018,10 +1018,13 @@ implements neither.
 Thread listing reads one channel's public active or public archived threads per
 query. Private threads never appear in those lists. Cursors for active threads
 are thread ids; archived cursors are archive timestamps. Treat both as opaque
-and reuse them only for the same channel and query kind. History reads accept
+and reuse them only for the same channel and query kind. Archive continuation
+inherits [Discord's timestamp-only before filter](https://docs.discord.com/developers/resources/channel#list-public-archived-threads);
+it cannot distinguish equal archive timestamps across a page boundary.
+History reads accept
 before, after, or the last 1–100 messages, return them chronologically, and keep
 pagination moving past omitted system notices. Public thread type is reported
-on both paged and single-message reads. Discord refuses private threads and
+on both paged and single-message reads. The Discord driver refuses private threads and
 unsupported conversation types before reading any messages, even when its bot
 account can see them. Supplying a private thread id directly does not grant access.
 Files and forwarded files are metadata only: no content is fetched. Own posts

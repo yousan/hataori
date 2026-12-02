@@ -223,3 +223,71 @@ func TestHistoryListingDirectConversationIsRefused(t *testing.T) {
 		t.Fatalf("direct conversation must refuse before a collection GET: err=%v requests=%d", err, r.called(""))
 	}
 }
+
+func TestHistoryMessageOverflowRefusesPartialPage(t *testing.T) {
+	for _, direction := range []string{"last", "before", "after"} {
+		t.Run(direction, func(t *testing.T) {
+			d, r, conv := historyFixture(t)
+			historyServe(t, r, "thread", "last")
+			// The real two-message body is deliberately served for a one-row
+			// request: a defensive composition, not a service observation.
+			q := surface.MessageQuery{Limit: 1}
+			if direction == "before" {
+				q.Before = "1000000000000000026"
+			} else if direction == "after" {
+				q.After = "1000000000000000025"
+			}
+			page, err := d.ReadMessages(context.Background(), conv, q)
+			if err == nil || len(page.Messages) != 0 || page.Before != "" || page.After != "" || page.Type != "" {
+				t.Fatalf("message overflow returned a lossy partial page: %+v err=%v", page, err)
+			}
+		})
+	}
+}
+
+func TestHistoryCanonicalConversation(t *testing.T) {
+	t.Run("list-roundtrip", func(t *testing.T) {
+		d, r, conv := historyFixture(t)
+		historyServe(t, r, "channel", "active", "thread", "last")
+		page, err := d.ListThreads(context.Background(), "000"+conv.Channel, surface.ThreadQuery{Limit: 100})
+		if err != nil || len(page.Threads) != 2 {
+			t.Fatalf("list: %+v %v", page, err)
+		}
+		for _, thread := range page.Threads {
+			if thread.Conv.Channel != conv.Channel {
+				t.Fatalf("noncanonical channel: %+v", thread.Conv)
+			}
+		}
+		selected := page.Threads[len(page.Threads)-1].Conv
+		if selected != conv {
+			t.Fatalf("selected thread: %+v, want %+v", selected, conv)
+		}
+		messages, err := d.ReadMessages(context.Background(), selected, surface.MessageQuery{Limit: 2})
+		if err != nil || len(messages.Messages) != 2 || messages.Messages[0].Ref.Conv != conv {
+			t.Fatalf("list/read roundtrip: %+v %v", messages, err)
+		}
+	})
+	for _, single := range []bool{false, true} {
+		t.Run(fmt.Sprintf("read/single=%v", single), func(t *testing.T) {
+			d, r, conv := historyFixture(t)
+			historyServe(t, r, "thread", "last", "single")
+			input := surface.Conversation{Channel: "000" + conv.Channel, Thread: "000" + conv.Thread}
+			if single {
+				m, err := d.ReadMessage(context.Background(), surface.MessageRef{Conv: input, ID: "000" + id(historyBody(t, "single")["id"])})
+				if err != nil || m.Ref.Conv != conv || m.Ref.ID != id(historyBody(t, "single")["id"]) {
+					t.Fatalf("noncanonical single identity: %+v %v", m, err)
+				}
+			} else {
+				page, err := d.ReadMessages(context.Background(), input, surface.MessageQuery{Limit: 2})
+				if err != nil || len(page.Messages) != 2 {
+					t.Fatalf("read: %+v %v", page, err)
+				}
+				for _, m := range page.Messages {
+					if m.Ref.Conv != conv {
+						t.Fatalf("noncanonical message identity: %+v", m)
+					}
+				}
+			}
+		})
+	}
+}
