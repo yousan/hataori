@@ -32,6 +32,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
@@ -45,10 +46,11 @@ jobs:
           PROOF_DIR: ${{ runner.temp }}/restore-proof
           SOURCE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          python3 - <<'PY'
+          python3 -I - <<'PY'
           import hashlib
           import json
           import os
+          import platform
           from pathlib import Path
           import subprocess
           import tempfile
@@ -64,10 +66,19 @@ jobs:
               'TestRestoreCollisionNumericCompatibility',
               'TestRestoreCollisionEncodedUnicodeDistinct',
           }
+          names.update('TestRestoreCollisionCaseInsensitive/' + kind + '/' + case
+                       for kind in ('case', 'case_reverse', 'unicode', 'unicode_reverse')
+                       for case in ('work', 'empty', 'late'))
+          names.update('TestRestoreCollisionCaseInsensitive/' + kind + '/' + case
+                       for kind in ('case', 'case_reverse')
+                       for case in ('registered_work', 'registered_empty'))
+          def require(condition, message):
+              if not condition:
+                  raise RuntimeError(message)
           # Verify both complete named execution and capability output; a zero
           # exit with no tests, skips, compile failures or unrelated failures
           # cannot satisfy positive proof or a negative control.
-          def run(label, pattern, overlay=None, negative=None):
+          def run(label, pattern, overlay=None, negative=None, marker=None):
               command = ['go', 'test', '-json', '-count=1', '-timeout=2m']
               if overlay:
                   command += ['-overlay', str(overlay)]
@@ -76,16 +87,17 @@ jobs:
               (evidence / (label + '.jsonl')).write_text(result.stdout)
               (evidence / (label + '.stderr')).write_text(result.stderr)
               events = [json.loads(line) for line in result.stdout.splitlines() if line.startswith('{')]
-              assert not any(e.get('Action') == 'skip' for e in events), label + ': skipped evidence'
+              require(not any(e.get('Action') == 'skip' for e in events), label + ': skipped evidence')
               if negative:
                   failures = {e.get('Test') for e in events if e.get('Action') == 'fail' and e.get('Test')}
-                  assert result.returncode == 1 and negative in failures, label + ': targeted regression did not fail'
-                  assert any(e.get('Action') == 'run' and e.get('Test') == negative for e in events)
+                  require(result.returncode == 1 and negative in failures, label + ': targeted regression did not fail')
+                  require(any(e.get('Action') == 'run' and e.get('Test') == negative for e in events), label + ': targeted test never ran')
+                  require(any((e.get('Test') == negative or e.get('Test', '').startswith(negative + '/')) and marker in e.get('Output', '') for e in events), label + ': regression assertion missing')
               else:
-                  assert result.returncode == 0, label + ': positive proof failed; see evidence'
+                  require(result.returncode == 0, label + ': positive proof failed; see evidence')
                   passed = {e.get('Test') for e in events if e.get('Action') == 'pass'}
-                  assert names <= passed, label + ': named proof missing'
-                  assert any('RESTORE_CAPABILITY case-insensitive=true canonical-unicode-alias=true' in e.get('Output', '') for e in events)
+                  require(names <= passed, label + ': named proof missing')
+                  require(any('RESTORE_CAPABILITY case-insensitive=true canonical-unicode-alias=true' in e.get('Output', '') for e in events), label + ': capability proof missing')
               print(label + ': verified', flush=True)
 
           metadata = {
@@ -95,7 +107,12 @@ jobs:
               'run_id': os.environ['GITHUB_RUN_ID'],
               'attempt': os.environ['GITHUB_RUN_ATTEMPT'],
               'os': os.environ['RUNNER_OS'],
+              'macos_version': platform.mac_ver()[0],
+              'go_version': subprocess.check_output(['go', 'version'], text=True).strip(),
+              'python_version': platform.python_version(),
           }
+          require(metadata['checkout'] == metadata['source_head'], 'checkout differs from exact source head')
+          require(metadata['os'] == 'macOS', 'hosted macOS proof required')
           (evidence / 'identity.json').write_text(json.dumps(metadata, indent=2))
           run('positive', '^TestRestoreCollision')
 
@@ -104,7 +121,7 @@ jobs:
           rename = checkout / 'internal/workspace/rename_darwin.go'
           originals = {p: p.read_text() for p in (registered, remove, rename)}
           def replace_once(source, old, new):
-              assert source.count(old) == 1, 'guard no longer unique; revise the control'
+              require(source.count(old) == 1, 'guard no longer unique; revise the control')
               return source.replace(old, new, 1)
 
           # Scope registered mutations to RestoreRegistered, without writing
@@ -118,15 +135,15 @@ jobs:
           exists_guard = '\tif _, err := os.Lstat(target); err == nil {\n\t\treturn "", fmt.Errorf("%w: %s", ErrExists, target)\n\t} else if !errors.Is(err, fs.ErrNotExist) {\n\t\treturn "", fmt.Errorf("workspace: %w", err)\n\t}\n'
           controls = [
               ('identity', registered, reg[:start] + replace_once(restore, identity_guard, '') + reg[end:],
-               '^TestRestoreCollisionIdentity$', 'TestRestoreCollisionIdentity'),
+               '^TestRestoreCollisionIdentity$', 'TestRestoreCollisionIdentity', 'RESTORE_IDENTITY_GUARD_MOVED_WRONG_RECORD'),
               ('unicode-handle', registered, reg[:start] + replace_once(restore, handle_guard, '') + reg[end:],
-               '^TestRestoreCollisionRegisteredUnicode$', 'TestRestoreCollisionRegisteredUnicode'),
+               '^TestRestoreCollisionRegisteredUnicode$', 'TestRestoreCollisionRegisteredUnicode', 'RESTORE_UNICODE_HANDLE_ACCEPTED'),
               ('existing-destination', remove, replace_once(originals[remove], exists_guard, ''),
-               '^TestRestoreCollisionCaseInsensitive$/^case$/^empty$', 'TestRestoreCollisionCaseInsensitive/case/empty'),
+               '^TestRestoreCollisionCaseInsensitive$/^case$/^empty$', 'TestRestoreCollisionCaseInsensitive/case/empty', 'RESTORE_RECORD_OVERWRITTEN'),
               ('exclusive-rename', rename, replace_once(originals[rename], 'unix.RENAME_EXCL', '0'),
-               '^TestRestoreCollisionCaseInsensitive$/^case$/^late$', 'TestRestoreCollisionCaseInsensitive/case/late'),
+               '^TestRestoreCollisionCaseInsensitive$/^case$/^late$', 'TestRestoreCollisionCaseInsensitive/case/late', 'RESTORE_EXCLUSIVE_RENAME_OVERWROTE'),
           ]
-          for label, path, mutated, pattern, negative in controls:
+          for label, path, mutated, pattern, negative, marker in controls:
               with tempfile.TemporaryDirectory(prefix='restore-overlay-') as directory:
                   temporary = Path(directory)
                   replacement = temporary / path.name
@@ -138,9 +155,15 @@ jobs:
                       'original_sha256': hashlib.sha256(originals[path].encode()).hexdigest(),
                       'mutant_sha256': hashlib.sha256(mutated.encode()).hexdigest(),
                       'test': pattern,
+                      'required_assertion': marker,
                   }, indent=2))
-                  run(label, pattern, overlay, negative)
-          assert all(path.read_text() == original for path, original in originals.items())
+                  run(label, pattern, overlay, negative, marker)
+          require(all(path.read_text() == original for path, original in originals.items()), 'production source changed')
+          # This verdict accompanies, and never replaces, the exact job/run
+          # conclusion. Failed runs still upload their diagnostic artifacts.
+          (evidence / 'verdict.json').write_text(json.dumps({
+              **metadata, 'verified': True, 'controls': [c[0] for c in controls],
+          }, indent=2))
           PY
       - name: Preserve exact-run proof evidence
         if: always()

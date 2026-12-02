@@ -6,7 +6,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/yousan/hataori/internal/core"
@@ -64,8 +63,9 @@ func restoreCollisionPreserved(t *testing.T, root string, before map[string]stri
 	}
 }
 
-// Probe on the same filesystem as each fixture. The hosted proof sets the
-// required flag: missing capability must fail there, never become a green skip.
+// Probe under the same temporary-directory base used by the fixtures. The
+// hosted proof sets the required flag: missing capability must fail there,
+// never become a green skip.
 func restoreCollisionCapability(t *testing.T, root string) {
 	t.Helper()
 	probe := filepath.Join(root, "capability")
@@ -83,7 +83,7 @@ func restoreCollisionCapability(t *testing.T, root string) {
 		}
 		b, err := os.Stat(second)
 		if errors.Is(err, os.ErrNotExist) || err == nil && !os.SameFile(a, b) {
-			if runtime.GOOS == "darwin" || os.Getenv("HATAORI_RESTORE_COLLISION_REQUIRED") == "1" {
+			if os.Getenv("HATAORI_RESTORE_COLLISION_REQUIRED") == "1" {
 				t.Fatalf("required case/canonical-Unicode alias capability absent for %q/%q", pair[0], pair[1])
 			}
 			t.Skip("filesystem lacks case/canonical-Unicode alias capability; not collision evidence")
@@ -131,7 +131,7 @@ func restoreCollisionOccupied(t *testing.T, registered bool, wanted, occupied st
 		t.Errorf("occupied destination: %v, want ErrExists", err)
 	}
 	if calls != 0 || record != otherRecord {
-		t.Error("refusal published a placement over the other record")
+		t.Error("RESTORE_RECORD_OVERWRITTEN: refusal published a placement over the other record")
 	}
 	restoreCollisionPreserved(t, x.root, before, map[string]core.Placement{entry: p, other: otherRecord})
 }
@@ -162,8 +162,14 @@ func restoreCollisionLate(t *testing.T, wanted, occupied string) {
 		before = treeSnapshot(t, x.root)
 		return nil
 	})
-	if calls != 1 || !errors.Is(err, ErrExists) {
-		t.Fatalf("late collision: calls=%d, error=%v, want one callback and ErrExists", calls, err)
+	if calls != 1 {
+		t.Fatalf("late collision: calls=%d, error=%v, want one callback", calls, err)
+	}
+	if !errors.Is(err, ErrExists) {
+		t.Errorf("late collision: error=%v, want ErrExists", err)
+	}
+	if !samePlacement(other, otherRecord) && samePlacement(target, p) {
+		t.Error("RESTORE_EXCLUSIVE_RENAME_OVERWROTE: late competing directory was replaced")
 	}
 	restoreCollisionPreserved(t, x.root, before, map[string]core.Placement{entry: p, other: otherRecord})
 }
@@ -206,7 +212,7 @@ func TestRestoreCollisionRegisteredUnicode(t *testing.T) {
 			p := restoreCollisionPlacement(t, entry, filepath.Join(x.root, Dir, name))
 			before := treeSnapshot(t, x.root)
 			if err := x.r.RestoreRegistered(context.Background(), entry, p); err == nil {
-				t.Error("registered restore accepted a noncanonical Unicode handle")
+				t.Error("RESTORE_UNICODE_HANDLE_ACCEPTED: registered restore accepted a noncanonical Unicode handle")
 			}
 			restoreCollisionPreserved(t, x.root, before, map[string]core.Placement{entry: p})
 		})
@@ -227,6 +233,9 @@ func TestRestoreCollisionIdentity(t *testing.T) {
 	before := treeSnapshot(t, x.root)
 	if err := x.r.RestoreRegistered(context.Background(), entry, wrong); err == nil {
 		t.Error("restore accepted another record's identity")
+	}
+	if !samePlacement(entry, p) && samePlacement(target, p) {
+		t.Error("RESTORE_IDENTITY_GUARD_MOVED_WRONG_RECORD: source moved under another record's identity")
 	}
 	restoreCollisionPreserved(t, x.root, before, map[string]core.Placement{entry: p, other: wrong})
 }
@@ -268,6 +277,9 @@ func TestRestoreCollisionNumericCompatibility(t *testing.T) {
 		})
 	}
 	t.Run("occupied", func(t *testing.T) { restoreCollisionOccupied(t, false, "7", "7", false) })
+	t.Run("empty", func(t *testing.T) { restoreCollisionOccupied(t, false, "7", "7", true) })
+	t.Run("registered_occupied", func(t *testing.T) { restoreCollisionOccupied(t, true, "7", "7", false) })
+	t.Run("registered_empty", func(t *testing.T) { restoreCollisionOccupied(t, true, "7", "7", true) })
 	t.Run("late", func(t *testing.T) { restoreCollisionLate(t, "7", "7") })
 }
 
