@@ -12,8 +12,12 @@ credentials. No owner TCP listener is permitted.
 Acceptance is tracked separately for implementation, isolated hosted-runner
 execution, packaging, and an explicitly authorized maintainer Mac. Draft or
 skipped jobs, static checks and cross-builds are not runtime acceptance. Real
-Mac installation, GUI login/Keychain availability, menu bar/notifications,
-login startup, teardown and sleep/wake remain unverified. Unsigned outputs
+Mac integration checks are tracked in #1410 on a merged DMG; they are not a
+#1133 merge prerequisite under the maintainer's 2026-12-02 decision. The
+maintainer reports drag installation, the first screen and a submitted request
+on the Dec 1 `c62f8819` candidate; this does not verify a completed turn or
+later builds. GUI login/Keychain availability, menu bar/notifications, login
+startup, teardown and sleep/wake remain unverified. Unsigned outputs
 must not be public Actions artifacts or published releases; #1074 owns the
 public distribution/signing decision.
 
@@ -21,9 +25,10 @@ Only #1072 is in scope. Windows/WSL work waits for #1073. There is no deployment
 or new app sign-in. Existing instance data, configuration, logins, detached
 hosts and referenced binaries must survive stopping, updating and uninstalling.
 
-Required gates: independent Codex implementation review, separate authority
-review, full final-head Linux/macOS CI and full CI on the exact main merge.
-The primary issue requires Codex review and prohibits running Claude.
+Required gates: independent Codex implementation, other-vendor/Claude and
+separate authority reviews, full final-head Linux/macOS CI, current-main and
+own-diff checks, and full CI on the exact main merge. The maintainer explicitly
+authorized the final-head Claude review, superseding the original prohibition.
 
 ## Isolated checks and candidate delivery
 
@@ -47,8 +52,8 @@ the old referenced binary remains available. This is a hosted scratch proof,
 not an interactive login/service-manager or signed-release acceptance check.
 It never runs LaunchAgent installation or a real agent/login. Versioned
 selection/checksum/schema and persistent-stop cases have separate inert file
-fixtures. Hosted execution and interactive real-Mac acceptance remain separate
-gates. `desktop/test/runtime-main.mjs` and
+fixtures. Hosted execution and the follow-up real-Mac evidence remain distinct.
+`desktop/test/runtime-main.mjs` and
 `TestDesktopHostedFixture` are hosted-only entry points; do not run them on an
 operator host. The private helper fixture's normal-suite skip is not evidence.
 Compatibility probes use the computed host endpoint and kernel peer UID, never
@@ -56,8 +61,10 @@ a saved socket pointer. A legacy host created through a different root alias
 can have a different long-path hash; replacement then fails closed and keeps
 the host, selection and pointer intact rather than adopting that endpoint.
 
-A maintainer may create a stable candidate tag at an independently reviewed,
-full-CI-green exact head to supply private device acceptance before merge.
+Tags, Releases, signing and publication remain held. If separately authorized,
+a maintainer may create a stable candidate tag at an independently reviewed,
+full-CI-green exact head for private device acceptance; a tag is not a merge
+prerequisite.
 This workflow never creates a tag. Only a same-repository tag push by the
 repository owner can obtain release-write authority. Its checked DMGs,
 checksums and manifests go only to an exact-source unpublished draft release;
@@ -76,8 +83,8 @@ readiness failure keeps recovery actions reachable. Disable login launcher
 persists Stop and disables/boots out only the exact stored private plist and
 its root-derived GUI-user service label. It retains all instance files and
 binaries; removal of the app itself is manual. These lifecycle behaviors still
-require hosted/runtime and the issue's interactive real-Mac acceptance; this
-README does not mark them executed.
+require the corresponding hosted/runtime evidence and follow-up #1410
+interactive checks; this README does not mark them executed.
 
 Packaging sets `osxSign: false` and `osxNotarize: false`. The pinned packager
 can reset Electron's internal framework ad-hoc signature during its normal

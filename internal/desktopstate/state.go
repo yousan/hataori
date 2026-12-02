@@ -80,9 +80,19 @@ func Open(ctx context.Context, path string) (_ *State, err error) {
 	}
 	_, found := s.desktop.Lstat("launcher.sqlite")
 	fresh := errors.Is(found, os.ErrNotExist)
-	ownedInitialization, err := s.initializationMarker(fresh)
+	complete, err := s.launcherMarker("launcher.initialized", false)
 	if err != nil {
 		return nil, err
+	}
+	if fresh && complete {
+		return nil, errors.New("desktop: established launcher database is missing; it was not recreated")
+	}
+	ownedInitialization, err := s.launcherMarker("launcher.initialization", fresh)
+	if err != nil {
+		return nil, err
+	}
+	if fresh && !ownedInitialization {
+		return nil, errors.New("desktop: ambiguous legacy launcher initialization was preserved")
 	}
 	flags := os.O_RDWR
 	if fresh {
@@ -96,10 +106,10 @@ func Open(ctx context.Context, path string) (_ *State, err error) {
 		var header [72]byte
 		n, readErr := f.ReadAt(header[:], 0)
 		recognized := readErr == nil && string(header[:16]) == "SQLite format 3\x00" && binary.BigEndian.Uint32(header[68:]) == 0x48544453
-		// A permanent private marker reserves this database before its first
-		// creation. Empty/interrupted SQLite initialization can be retried;
-		// an unknown pre-existing file without that provenance stays intact.
-		initial := ownedInitialization && (n == 0 && errors.Is(readErr, io.EOF) || n == len(header) && string(header[:16]) == "SQLite format 3\x00" && binary.BigEndian.Uint32(header[68:]) == 0)
+		// Only the current reservation without completion can retry an empty
+		// initialization. A legacy marker cannot distinguish an interrupted
+		// first open from damage to an established database, including Stop.
+		initial := !complete && ownedInitialization && (n == 0 && errors.Is(readErr, io.EOF) || n == len(header) && string(header[:16]) == "SQLite format 3\x00" && binary.BigEndian.Uint32(header[68:]) == 0)
 		if !recognized && !initial {
 			f.Close()
 			return nil, errors.New("desktop: existing state is not a recognized launcher database")
@@ -149,13 +159,27 @@ func Open(ctx context.Context, path string) (_ *State, err error) {
 	if err != nil {
 		return nil, err
 	}
+	if _, err = s.launcherMarker("launcher.initialized", true); err != nil {
+		return nil, err
+	}
+	// Persist the completion entry before any caller may register or change
+	// intent. No later open may mistake loss of this database for first use.
+	dir, err := s.desktop.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	err = dir.Sync()
+	dir.Close()
+	if err != nil {
+		return nil, err
+	}
 	return s, nil
 }
 
-const initializationMagic = "hataori desktop launcher initialization v1\n"
+const initializationMagic = "hataori desktop launcher initialization v2\n"
+const legacyInitializationMagic = "hataori desktop launcher initialization v1\n"
 
-func (s *State) initializationMarker(create bool) (bool, error) {
-	const name = "launcher.initialization"
+func (s *State) launcherMarker(name string, create bool) (bool, error) {
 	if err := RefuseCollision(s.desktop.Name(), name); err != nil {
 		return false, err
 	}
@@ -182,6 +206,11 @@ func (s *State) initializationMarker(create bool) (bool, error) {
 	}
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, 128))
+	// Intact legacy databases remain readable, but their old reservation
+	// alone cannot license creating or reinitializing an unknown database.
+	if err == nil && name == "launcher.initialization" && string(data) == legacyInitializationMagic {
+		return false, nil
+	}
 	if err != nil || string(data) != initializationMagic {
 		return false, errors.New("desktop: unrecognized initialization marker was preserved")
 	}

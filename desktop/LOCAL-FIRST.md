@@ -82,8 +82,11 @@ Use a fake agent only in isolated tests, never as installed product state.
 The old fcfd034b native build/manifest PASS does not accept this corrected
 source. Fresh independent implementation and authority/privacy reviews, focused
 regressions, final-head and actual merge-main full Linux/macOS/security CI remain
-required. Opu alone performs the authorized mounted-DMG/copy/fresh GUI launch
-and screenshot before a replacement private candidate is returned for trial.
+required. Under the maintainer's 2026-12-02 decision, real-Mac DMG/GUI acceptance
+and the earlier companion-proof route are not merge prerequisites. Remaining
+device checks are tracked in #1410 on a merged DMG. The designated operator
+alone performs any separately authorized mounted-DMG/copy/fresh GUI launch
+before a replacement private candidate is returned for trial.
 No public tag/Release or production/user-session operation is authorized.
 
 ## Native presentation
@@ -153,4 +156,5 @@ Focused isolated cases cover real captured bot/human/webhook payloads through
 a fake REST/gateway; success, cancellation before/after proof, expiry, replay,
 wrong frame/account, existing owner, changed configuration and retained local
 work. These are not live-account or real-Mac acceptance. Final-source reviews,
-applicable full CI and Opu-owned installation/GUI acceptance remain gates.
+applicable full CI remain merge gates. Real installation/GUI checks remain
+follow-up acceptance evidence in #1410, not a source-merge prerequisite.

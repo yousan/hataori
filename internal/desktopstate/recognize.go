@@ -55,7 +55,7 @@ func RecognizesRoot(path string) (bool, error) {
 	}
 	defer f.Close()
 	b, err := io.ReadAll(io.LimitReader(f, 128))
-	if err != nil || string(b) != initializationMagic {
+	if err != nil || string(b) != initializationMagic && string(b) != legacyInitializationMagic {
 		return false, errors.New("desktop: unrecognized root was preserved")
 	}
 	if err := RefuseCollision(d.Name(), "launcher.sqlite"); err != nil {
