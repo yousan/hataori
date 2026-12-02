@@ -833,6 +833,7 @@ var migrations = []Migration{
 		`DROP TABLE chat_named`,
 		`ALTER TABLE chat_named_events RENAME TO chat_named`,
 	)},
+	conversationLimits,
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {
