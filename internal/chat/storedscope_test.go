@@ -1,6 +1,9 @@
 package chat
 
 import (
+	"context"
+	"fmt"
+	"github.com/yousan/hataori/internal/report"
 	"testing"
 
 	"github.com/yousan/hataori/internal/surface"
@@ -46,5 +49,44 @@ func TestStoredScopeRejectsOrdersAndNonPersonButtons(t *testing.T) {
 	f.runner.mu.Unlock()
 	if stops != 1 {
 		t.Fatalf("owner person did not stop: %d", stops)
+	}
+}
+
+func TestStoredScopeReportSummaryDMRequiresPerson(t *testing.T) {
+	for _, author := range []surface.Author{fake.Bot(owner), fake.Webhook(owner)} {
+		t.Run(fmt.Sprint(author.Kind), func(t *testing.T) {
+			f := reportFront(t)
+			sc := f.core.Scopes[channel]
+			sc.Unlisted = true
+			f.core.Scopes[channel] = sc
+			f.fe.Scopes[channel] = Scope{Enabled: true, Unlisted: true}
+			calls := 0
+			f.fe.ReportSummary = func(context.Context, int64, uint64) (report.Draft, error) {
+				calls++
+				return report.Draft{}, nil
+			}
+			e := reportFailure(t, f, "unlisted-failure", "crashed")
+			offer(t, f, e)
+			posts, m := f.dmPosts()
+			if len(posts) != 1 || len(m.Choices) != 1 || posts[0].Ref.Conv.Channel == channel {
+				t.Fatalf("expected a delivered DM offer: %+v", posts)
+			}
+			s := surface.Selection{Author: author, Ref: posts[0].Ref, Token: m.Choices[0].Token}
+			f.fe.Choice(s)
+			f.fe.bg.Wait()
+			var claims int
+			if err := f.fe.Outbox.Store.DB.QueryRow(`SELECT count(*) FROM report_summary_requests`).Scan(&claims); err != nil {
+				t.Fatal(err)
+			}
+			if calls != 0 || claims != 0 {
+				t.Fatalf("non-person DM press claimed a summary: calls=%d claims=%d", calls, claims)
+			}
+			s.Author = fake.Person(owner)
+			f.fe.Choice(s)
+			f.fe.bg.Wait()
+			if calls != 1 {
+				t.Fatalf("person owner lost the same delivered choice: calls=%d", calls)
+			}
+		})
 	}
 }

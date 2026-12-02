@@ -165,6 +165,9 @@ func (s *Sessions) Confine(ctx context.Context, l runner.ConfinedLaunch) (runner
 	if err != nil {
 		return runner.Confined{}, err
 	}
+	if sv.ConversationsOnly && kind == control.KindSupervisor {
+		return runner.Confined{}, fmt.Errorf("%w: scope %q has conversations only", ErrNoChat, l.Scope)
+	}
 	token, err := s.bind(ctx, l.Session, l.Thread, l.Scope, l.StateDir, true)
 	if err != nil {
 		return runner.Confined{}, err

@@ -135,3 +135,50 @@ func TestStoredScopeRestoreDoesNotBindOldOwnThread(t *testing.T) {
 		})
 	}
 }
+
+// Recovery and resume both ask Confine before launching the agent. Restoring
+// a scope must not let a pending or resumed own session regain its tools.
+func TestStoredScopeConfineRejectsOldOwnThread(t *testing.T) {
+	for _, unlisted := range []bool{false, true} {
+		for _, thread := range []control.ThreadID{own, older, lookUp} {
+			for _, existingToken := range []bool{false, true} {
+				t.Run(fmt.Sprintf("unlisted=%v/thread=%d/token=%v", unlisted, thread, existingToken), func(t *testing.T) {
+					var log bytes.Buffer
+					s, tokens := layerSessions(t, &log)
+					s.Root = t.TempDir()
+					policy := s.Scopes["c1"]
+					policy.ConversationsOnly = unlisted
+					s.Scopes["c1"] = policy
+					beside(t, s.Core, control.Asleep, control.Idle, control.Idle)
+					sessionOf(t, s.Core, thread, int64(thread))
+					state := runner.StateDir(s.Root, int64(thread))
+					if err := os.MkdirAll(state, 0700); err != nil {
+						t.Fatal(err)
+					}
+					file := filepath.Join(state, TokenFile)
+					if existingToken {
+						if err := writeToken(file, testToken); err != nil {
+							t.Fatal(err)
+						}
+					}
+					got, err := s.Confine(context.Background(), runner.ConfinedLaunch{Session: int64(thread), Thread: thread, Scope: "c1", StateDir: state, Dir: t.TempDir()})
+					if unlisted && thread == own {
+						if !errors.Is(err, ErrNoChat) || len(tokens.bound) != 0 || len(got.MCP) != 0 || got.Instructions != "" {
+							t.Fatalf("old own launch regained tools: MCP=%d instructions=%v err=%v bindings=%d", len(got.MCP), got.Instructions != "", err, len(tokens.bound))
+						}
+						b, readErr := os.ReadFile(file)
+						if existingToken {
+							if readErr != nil || string(b) != testToken+"\n" {
+								t.Fatalf("retained token file changed: %q %v", b, readErr)
+							}
+						} else if !errors.Is(readErr, os.ErrNotExist) {
+							t.Fatalf("refused launch created a token: %v", readErr)
+						}
+					} else if err != nil || len(tokens.bound) != 1 || len(got.MCP) != 1 {
+						t.Fatalf("permitted launch lost tools: result=%+v err=%v bindings=%d", got, err, len(tokens.bound))
+					}
+				})
+			}
+		}
+	}
+}
