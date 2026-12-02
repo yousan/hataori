@@ -76,10 +76,6 @@ func TestExistingControlConnectionAndGrantedThreadPayload(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer c.Close()
-	scopes, e := c.GrantScopes(ctx)
-	if e != nil || len(scopes) != 1 || scopes[0] != "fixture" {
-		t.Fatal("lifecycle grant missing", e)
-	}
 	// Lifecycle requests and operation responses may cross in either order.
 	rows, e := c.Threads(ctx, control.Filter{})
 	if e != nil {
@@ -87,6 +83,10 @@ func TestExistingControlConnectionAndGrantedThreadPayload(t *testing.T) {
 	}
 	if len(rows) == 0 {
 		t.Fatal("fixture rows missing")
+	}
+	scopes, e := c.GrantScopes(ctx)
+	if e != nil || len(scopes) != 1 || scopes[0] != "fixture" {
+		t.Fatal("lifecycle grant missing", e)
 	}
 	_, e = c.Threads(ctx, control.Filter{})
 	if e == nil || strings.Contains(e.Error(), "synthetic-secret") {
@@ -151,4 +151,88 @@ func TestNullThreadsIsSuccessfulEmptyButMissingResultIsRefused(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestTimedOutReplyIsDiscardedWithoutDisconnect(t *testing.T) {
+	a, b := net.Pipe()
+	defer b.Close()
+	requestSeen := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		d := json.NewDecoder(b)
+		var v any
+		if e := d.Decode(&v); e != nil {
+			done <- e
+			return
+		}
+		fmt.Fprintln(b, `{"version":"4.6"}`)
+		if e := d.Decode(&v); e != nil {
+			done <- e
+			return
+		}
+		close(requestSeen)
+		<-release
+		// The next call is in flight before the old reply arrives.
+		if e := d.Decode(&v); e != nil {
+			done <- e
+			return
+		}
+		fmt.Fprintln(b, `{"id":1,"result":[{"id":99,"state":"running"}]}`)
+		_, e := fmt.Fprintln(b, `{"id":2,"result":null}`)
+		done <- e
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	c, e := connect(ctx, a, "synthetic-token")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer c.Close()
+	callCtx, stop := context.WithCancel(ctx)
+	first := make(chan error, 1)
+	go func() { _, e := c.Threads(callCtx, control.Filter{}); first <- e }()
+	select {
+	case <-requestSeen:
+	case <-ctx.Done():
+		t.Fatal("request not sent")
+	}
+	stop()
+	if e := <-first; e == nil {
+		t.Fatal("cancelled call succeeded")
+	}
+	select {
+	case <-c.Done():
+		t.Fatal("timeout closed transport")
+	default:
+	}
+	close(release)
+	rows, e := c.Threads(ctx, control.Filter{})
+	if e != nil || len(rows) != 0 {
+		t.Fatal("stale response leaked", rows, e)
+	}
+	if e := <-done; e != nil {
+		t.Fatal(e)
+	}
+}
+
+func TestMissingLifecycleGrantDoesNotBlockHostSample(t *testing.T) {
+	a, b := net.Pipe()
+	defer b.Close()
+	go func() { var v any; json.NewDecoder(b).Decode(&v); fmt.Fprintln(b, `{"version":"4.6"}`) }()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	c, e := connect(ctx, a, "synthetic-token")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer c.Close()
+	raw := rawFixture(t)
+	collector := Collector{ReadHost: func() RawHost { return raw }, Threads: c, Interval: time.Minute}
+	sample := collector.Sample(ctx, time.Unix(1800000000, 0))
+	if ctx.Err() != nil {
+		t.Fatal("missing grant exhausted sampling budget")
+	}
+	requireValue(t, sample.Values[1], 5000000*1024)
+	requireGap(t, sample.Values[8], Unavailable, AccessUnavailable)
 }

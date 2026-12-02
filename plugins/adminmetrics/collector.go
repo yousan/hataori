@@ -143,7 +143,10 @@ func (c *Collector) Sample(ctx context.Context, now time.Time) Sample {
 			}
 		}
 	}
-	s.Values[8], s.Visibility = readThreads(ctx, c.Threads)
+	// Do not let missing/slow grant data consume the whole host-sampling budget.
+	threadCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	s.Values[8], s.Visibility = readThreads(threadCtx, c.Threads)
 	return s
 }
 

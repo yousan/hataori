@@ -23,7 +23,9 @@ type Connection struct {
 	writeMu    sync.Mutex
 	callMu     sync.Mutex
 	next       uint64
-	replies    chan envelope
+	pendingMu  sync.Mutex
+	pendingID  uint64
+	pending    chan envelope
 	done       chan struct{}
 	grantReady chan struct{}
 	scopes     []string
@@ -51,7 +53,7 @@ func Connect(ctx context.Context, path, token string) (*Connection, error) {
 	return connect(ctx, conn, token)
 }
 func connect(ctx context.Context, conn net.Conn, token string) (*Connection, error) {
-	c := &Connection{conn: conn, replies: make(chan envelope, 1), done: make(chan struct{}), grantReady: make(chan struct{})}
+	c := &Connection{conn: conn, done: make(chan struct{}), grantReady: make(chan struct{})}
 	conn.SetDeadline(time.Now().Add(5 * time.Second))
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
@@ -124,11 +126,12 @@ func (c *Connection) read() {
 			}
 			continue
 		}
-		select {
-		case c.replies <- m:
-		default:
-			return
+		c.pendingMu.Lock()
+		if c.pending != nil && m.ID == c.pendingID {
+			c.pending <- m
+			c.pending = nil
 		}
+		c.pendingMu.Unlock()
 	}
 }
 func (c *Connection) Done() <-chan struct{} { return c.done }
@@ -136,8 +139,23 @@ func (c *Connection) Close() error          { return c.conn.Close() }
 func (c *Connection) Threads(ctx context.Context, _ control.Filter) ([]control.ThreadInfo, error) {
 	c.callMu.Lock()
 	defer c.callMu.Unlock()
+	if ctx.Err() != nil {
+		return nil, errors.New("thread read unavailable")
+	}
 	c.next++
 	id := c.next
+	reply := make(chan envelope, 1)
+	c.pendingMu.Lock()
+	c.pendingID = id
+	c.pending = reply
+	c.pendingMu.Unlock()
+	defer func() {
+		c.pendingMu.Lock()
+		if c.pendingID == id {
+			c.pending = nil
+		}
+		c.pendingMu.Unlock()
+	}()
 	if c.write(envelope{ID: id, Op: "Threads", Args: struct {
 		Filter struct{} `json:"filter"`
 	}{}}) != nil {
@@ -145,11 +163,10 @@ func (c *Connection) Threads(ctx context.Context, _ control.Filter) ([]control.T
 	}
 	select {
 	case <-ctx.Done():
-		c.Close()
 		return nil, errors.New("thread read unavailable")
 	case <-c.done:
 		return nil, errors.New("thread read unavailable")
-	case m := <-c.replies:
+	case m := <-reply:
 		if m.ID != id || m.Error != nil {
 			return nil, errors.New("thread read unavailable")
 		}
@@ -163,6 +180,9 @@ func (c *Connection) Threads(ctx context.Context, _ control.Filter) ([]control.T
 
 func (c *Connection) Stopping() bool { return c.stopping.Load() }
 func (c *Connection) GrantScopes(ctx context.Context) ([]string, error) {
+	if ctx.Err() != nil {
+		return nil, errors.New("grant unavailable")
+	}
 	select {
 	case <-ctx.Done():
 		return nil, errors.New("grant unavailable")
@@ -170,5 +190,7 @@ func (c *Connection) GrantScopes(ctx context.Context) ([]string, error) {
 		return nil, errors.New("grant unavailable")
 	case <-c.grantReady:
 		return append([]string{}, c.scopes...), nil
+	default:
+		return nil, errors.New("grant unavailable")
 	}
 }

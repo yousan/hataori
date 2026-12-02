@@ -213,7 +213,7 @@ func (h *History) putLocked(i int, s Sample) error {
 }
 func (h *History) pruneLocked(now int64) error {
 	for i, s := range h.rows {
-		if s.At != 0 && (s.At < now-h.retention || s.At > now+h.interval) {
+		if s.At != 0 && s.At < now-h.retention {
 			if e := h.putLocked(i, Sample{}); e != nil {
 				return e
 			}
@@ -227,10 +227,10 @@ func (h *History) Add(s Sample) error {
 	if s.At <= 0 || s.At%h.interval != 0 {
 		return errors.New("unaligned sample")
 	}
-	for _, old := range h.rows {
-		if old.At > s.At {
-			return errBackwardsClock
-		}
+	// Preserve a future record on clock rollback, but keep collecting into other
+	// slots. A wrong-clock row cannot block the entire collector indefinitely.
+	if h.rows[(s.At/h.interval)%HistorySlots].At > s.At {
+		return errBackwardsClock
 	}
 	for _, o := range s.Values {
 		if o.Status == OK {

@@ -177,7 +177,7 @@ func TestSevenDayRetentionAndRestart(t *testing.T) {
 	if e != nil || info.Size() != HistoryBytes {
 		t.Fatalf("size: %v %v", info, e)
 	}
-	if e = h.Add(numericSample(start, 1)); e == nil {
+	if e = h.Add(numericSample(start+MaxRange-HistorySlots*60, 1)); e == nil {
 		t.Fatal("accepted backwards clock")
 	}
 }
@@ -514,16 +514,20 @@ func TestSlowReadPrunesExpiredRecordsAndClockRecovery(t *testing.T) {
 	if h.rows[(start/60)%HistorySlots].At != 0 {
 		t.Fatal("late reads retained expired sample")
 	}
-	// A corrected clock clears implausibly future records in this plugin's ring.
+	// A corrected clock preserves future records while other slots collect.
 	if e := h.Add(numericSample(start+MaxRange, 3)); e != nil {
 		t.Fatal(e)
 	}
+	futureIndex := ((start + MaxRange) / 60) % HistorySlots
 	clock.now = time.Unix(start, 0)
 	clock.waits = 0
 	clock.limit = 2
 	b.Collector.ReadHost = func() RawHost { return raw }
 	if e := b.Run(context.Background()); !errors.Is(e, context.Canceled) {
 		t.Fatal(e)
+	}
+	if h.rows[futureIndex].At != start+MaxRange {
+		t.Fatal("future history erased")
 	}
 	r, e := b.Query(context.Background(), Request{Metric: MemoryUsed, From: start + 120, To: start + 120, Step: 60})
 	if e != nil {

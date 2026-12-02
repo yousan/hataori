@@ -8,28 +8,33 @@ import (
 	"os"
 )
 
-// LinuxHost is invoked only by the opt-in executable, never by tests. dataDir
-// selects the filesystem via statfs; no file contents in that directory are read.
+// PlatformHost is invoked only by the opt-in executable, never by tests.
+// dataDir selects a filesystem; no contents in that directory are read.
 func PlatformHost(dataDir string) HostReader {
-	return func() RawHost {
-		read := func(path string) ([]byte, bool) {
-			f, e := os.Open(path)
-			if e != nil {
-				return nil, false
-			}
-			defer f.Close()
-			b, e := io.ReadAll(io.LimitReader(f, 65537))
-			return b, e == nil && len(b) <= 65536
+	read := func(path string) ([]byte, bool) {
+		f, e := os.Open(path)
+		if e != nil {
+			return nil, false
 		}
+		defer f.Close()
+		b, e := io.ReadAll(io.LimitReader(f, 65537))
+		return b, e == nil && len(b) <= 65536
+	}
+	return linuxHost(dataDir, read, unix.Statfs)
+}
+
+// Inject only at the OS boundary so Linux test instances exercise the same
+// source assembly and collector without accessing the execution host.
+func linuxHost(dataDir string, read func(string) ([]byte, bool), statfs func(string, *unix.Statfs_t) error) HostReader {
+	return func() RawHost {
 		r := RawHost{}
 		r.Stat, r.StatOK = read("/proc/stat")
 		r.Meminfo, r.MemoryOK = read("/proc/meminfo")
 		r.Loadavg, r.LoadOK = read("/proc/loadavg")
 		var s unix.Statfs_t
-		if unix.Statfs(dataDir, &s) == nil {
+		if statfs(dataDir, &s) == nil {
 			setDisk(&r, s)
 		}
-
 		return r
 	}
 }

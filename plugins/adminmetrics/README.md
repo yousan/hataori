@@ -53,6 +53,9 @@ ticks remain missing and are never backfilled. This is not a real-time schedulin
 guarantee under host failure or overload. Startup's first CPU observation is a
 warmup gap; CPU also warms again after a missed interval or a restart. The plugin
 stops when its control connection fails and the existing runtime owns restart.
+A missing lifecycle grant immediately makes only thread counts unavailable.
+Thread reads have a separate one-second budget within the sampling budget;
+timed-out replies are discarded by ID without closing the control connection.
 A daemon `plugin_stopping` request exits cleanly. Host probes are synchronous:
 a kernel-blocked filesystem `statfs` cannot be cancelled by a Go context and may
 stall collection/pruning until it returns or the process is stopped. Once it
@@ -102,9 +105,11 @@ write failure stops collection instead of pretending it was stored.
 
 Startup and each sample prune records strictly older than retention. Downtime
 creates absent slots; queries also apply the retention cutoff and reject future
-samples. After a clock correction, pruning also clears implausible records more
-than one interval into the future; backward ticks within that tolerance are
-skipped until time catches up, without a restart loop.
+samples. After a backward clock correction, future records stay stored but hidden
+until time catches up; current ticks can use other ring slots. A collision with
+a future record skips only that slot, without a restart loop or deleting it.
+As with any wall-clock retention policy, an incorrect forward jump beyond the
+retention window can expire earlier history.
 The fixed file does not grow when samples wrap. Pruning only touches recognized
 records in this plugin's validated file. Symlinks, hardlinks, foreign files,
 unexpected sizes/headers, a nonprivate history directory and a concurrent writer
@@ -168,7 +173,11 @@ returns at most one fixed host and is below these bounds.
 
 `go test -race ./plugins/adminmetrics/...` exercises only injected resource
 fixtures, a fake clock, temporary private history files and `net.Pipe` control
-traffic. It does not invoke `PlatformHost` on Linux. The control test reuses the
+traffic. It does not invoke `PlatformHost` on Linux. The Linux-specific synthetic test
+instance injects only file-read/statfs boundaries into the same Linux source
+assembly, runs 31 scheduled minute boundaries with a fake clock, and compares
+all nine resulting series to the attached dump. This verifies source wiring and
+60-second scheduling without a real host performance claim. The control test reuses the
 checked-in public protocol 4.6 Threads fixture; no real daemon is contacted.
 
 [`testdata/synthetic-30m.json`](testdata/synthetic-30m.json) contains all nine
