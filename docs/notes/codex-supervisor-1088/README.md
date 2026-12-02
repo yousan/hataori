@@ -9,6 +9,29 @@ Other CLI versions, models and operating systems are refused. This is explicit
 selection, not provider failover. Ordinary workers keep their own adapter,
 model and settings.
 
+## Keeping the verified CLI installed
+
+The confined Linux launch was checked against **codex-cli 0.163.0**. A
+standalone installation's updater can move its `current` link to another
+version even while ordinary workers continue to run. Keep a separate,
+version-specific executable outside the updater-managed installation and set
+`adapters.codex.command` to its absolute path. For example, with a separately
+installed copy under a directory you control:
+
+```json
+{"adapters":{"codex":{"command":"/opt/codex-pinned/0.163.0/codex"}}}
+```
+
+Run that exact executable with `--version` and check that it prints
+`codex-cli 0.163.0`. Point at the executable itself, rather than a `current`
+link or wrapper that resolves the updater-managed command. Keep this copy
+outside automatic replacement by the vendor updater or a package manager;
+an absolute path alone does not prevent its target from being overwritten.
+The configured command applies to ordinary Codex workers too. Apply config
+changes using your normal operations procedure before the next confined
+launch; running sessions keep their existing process. Do not change the
+verified-version check to accept an update without new confinement evidence.
+
 ## The boundary
 
 #268 correctly found that sandbox permissions alone do not remove native
