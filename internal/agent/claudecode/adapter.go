@@ -65,7 +65,7 @@ func New(settings []byte) (agent.Adapter, error) {
 		}
 	}
 	a := &Adapter{command: strings.TrimSpace(c.Command), hataori: strings.TrimSpace(c.Hataori),
-		hookTimeout: 24 * time.Hour, passEnv: c.PassEnv, environ: os.Environ}
+		hookTimeout: 24 * time.Hour, passEnv: c.PassEnv, environ: os.Environ, reportVersion: new(agent.ObservedCLIVersion)}
 	if a.command == "" {
 		a.command = "claude"
 	}

@@ -54,7 +54,7 @@ func New(settings []byte) (agent.Adapter, error) {
 			return nil, fmt.Errorf("%s: config: unexpected trailing value", Name)
 		}
 	}
-	a := &Adapter{command: strings.TrimSpace(c.Command), sandbox: strings.TrimSpace(c.Sandbox), approvalPolicy: strings.TrimSpace(c.ApprovalPolicy), passEnv: c.PassEnv, environ: os.Environ}
+	a := &Adapter{command: strings.TrimSpace(c.Command), sandbox: strings.TrimSpace(c.Sandbox), approvalPolicy: strings.TrimSpace(c.ApprovalPolicy), passEnv: c.PassEnv, environ: os.Environ, reportVersion: new(agent.ObservedCLIVersion)}
 	if a.command == "" {
 		a.command = "codex"
 	}

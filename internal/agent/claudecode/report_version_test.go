@@ -33,8 +33,6 @@ func TestReportVersionObservationFromCapture(t *testing.T) {
 	a := raw.(*Adapter)
 	a.command = script
 	a.environ = func() []string { return nil }
-	// Constructor initialization is a separately coordinated integration hunk.
-	a.reportVersion = new(agent.ObservedCLIVersion)
 	if got := a.ReportIdentity(); got.Name != Name || got.Version != "" {
 		t.Fatal("unread version is known")
 	}

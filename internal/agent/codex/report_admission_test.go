@@ -39,8 +39,6 @@ func TestObservedVersionDoesNotAuthorizeConfinedLaunch(t *testing.T) {
 	a := raw.(*Adapter)
 	a.command = cli
 	a.environ = func() []string { return nil }
-	// Constructor integration remains a separately coordinated hunk.
-	a.reportVersion = new(agent.ObservedCLIVersion)
 	launch, err := a.Launch(agent.Spec{Dir: t.TempDir(), StateDir: t.TempDir(), Model: confinedModel, Confine: &agent.Confinement{}})
 	var refusal *agent.UnverifiedVersionError
 	if !errors.As(err, &refusal) || refusal.Installed != line || len(launch.Argv) != 0 {
