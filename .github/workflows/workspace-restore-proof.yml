@@ -1,0 +1,149 @@
+name: Workspace restore proof
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'internal/workspace/**'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/workspace-restore-proof.yml'
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+    paths:
+      - 'internal/workspace/**'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/workspace-restore-proof.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  restore-case-insensitive:
+    name: Restore case-insensitive capability and guard controls
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - name: Non-skipped restore proof and isolated guard-removal controls
+        env:
+          HATAORI_RESTORE_COLLISION_REQUIRED: '1'
+          PROOF_DIR: ${{ runner.temp }}/restore-proof
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+          import tempfile
+
+          checkout = Path.cwd()
+          evidence = Path(os.environ['PROOF_DIR'])
+          evidence.mkdir()
+          package = './internal/workspace'
+          names = {
+              'TestRestoreCollisionCaseInsensitive',
+              'TestRestoreCollisionRegisteredUnicode',
+              'TestRestoreCollisionIdentity',
+              'TestRestoreCollisionNumericCompatibility',
+              'TestRestoreCollisionEncodedUnicodeDistinct',
+          }
+          # Verify both complete named execution and capability output; a zero
+          # exit with no tests, skips, compile failures or unrelated failures
+          # cannot satisfy positive proof or a negative control.
+          def run(label, pattern, overlay=None, negative=None):
+              command = ['go', 'test', '-json', '-count=1', '-timeout=2m']
+              if overlay:
+                  command += ['-overlay', str(overlay)]
+              command += [package, '-run', pattern]
+              result = subprocess.run(command, text=True, capture_output=True)
+              (evidence / (label + '.jsonl')).write_text(result.stdout)
+              (evidence / (label + '.stderr')).write_text(result.stderr)
+              events = [json.loads(line) for line in result.stdout.splitlines() if line.startswith('{')]
+              assert not any(e.get('Action') == 'skip' for e in events), label + ': skipped evidence'
+              if negative:
+                  failures = {e.get('Test') for e in events if e.get('Action') == 'fail' and e.get('Test')}
+                  assert result.returncode == 1 and negative in failures, label + ': targeted regression did not fail'
+                  assert any(e.get('Action') == 'run' and e.get('Test') == negative for e in events)
+              else:
+                  assert result.returncode == 0, label + ': positive proof failed; see evidence'
+                  passed = {e.get('Test') for e in events if e.get('Action') == 'pass'}
+                  assert names <= passed, label + ': named proof missing'
+                  assert any('RESTORE_CAPABILITY case-insensitive=true canonical-unicode-alias=true' in e.get('Output', '') for e in events)
+              print(label + ': verified', flush=True)
+
+          metadata = {
+              'checkout': subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
+              'event_head': os.environ['GITHUB_SHA'],
+              'run_id': os.environ['GITHUB_RUN_ID'],
+              'attempt': os.environ['GITHUB_RUN_ATTEMPT'],
+              'os': os.environ['RUNNER_OS'],
+          }
+          (evidence / 'identity.json').write_text(json.dumps(metadata, indent=2))
+          run('positive', '^TestRestoreCollision')
+
+          registered = checkout / 'internal/workspace/registered.go'
+          remove = checkout / 'internal/workspace/remove.go'
+          rename = checkout / 'internal/workspace/rename_darwin.go'
+          originals = {p: p.read_text() for p in (registered, remove, rename)}
+          def replace_once(source, old, new):
+              assert source.count(old) == 1, 'guard no longer unique; revise the control'
+              return source.replace(old, new, 1)
+
+          # Scope registered mutations to RestoreRegistered, without writing
+          # production sources or changing any other owner's working files.
+          reg = originals[registered]
+          start = reg.index('func (r Remover) RestoreRegistered(')
+          end = reg.index('// PurgeRegistered', start)
+          restore = reg[start:end]
+          identity_guard = '\tif !samePlacement(entry, p) {\n\t\treturn errors.New("workspace: trash identity changed")\n\t}\n'
+          handle_guard = ' || !opaqueName(filepath.Base(p.Dir))'
+          exists_guard = '\tif _, err := os.Lstat(target); err == nil {\n\t\treturn "", fmt.Errorf("%w: %s", ErrExists, target)\n\t} else if !errors.Is(err, fs.ErrNotExist) {\n\t\treturn "", fmt.Errorf("workspace: %w", err)\n\t}\n'
+          controls = [
+              ('identity', registered, reg[:start] + replace_once(restore, identity_guard, '') + reg[end:],
+               '^TestRestoreCollisionIdentity$', 'TestRestoreCollisionIdentity'),
+              ('unicode-handle', registered, reg[:start] + replace_once(restore, handle_guard, '') + reg[end:],
+               '^TestRestoreCollisionRegisteredUnicode$', 'TestRestoreCollisionRegisteredUnicode'),
+              ('existing-destination', remove, replace_once(originals[remove], exists_guard, ''),
+               '^TestRestoreCollisionCaseInsensitive$/^case$/^empty$', 'TestRestoreCollisionCaseInsensitive/case/empty'),
+              ('exclusive-rename', rename, 'package workspace\nimport "os"\nfunc renameNoReplace(from, to string) error { return os.Rename(from, to) }\n',
+               '^TestRestoreCollisionCaseInsensitive$/^case$/^late$', 'TestRestoreCollisionCaseInsensitive/case/late'),
+          ]
+          for label, path, mutated, pattern, negative in controls:
+              with tempfile.TemporaryDirectory(prefix='restore-overlay-') as directory:
+                  temporary = Path(directory)
+                  replacement = temporary / path.name
+                  replacement.write_text(mutated)
+                  overlay = temporary / 'overlay.json'
+                  overlay.write_text(json.dumps({'Replace': {str(path): str(replacement)}}))
+                  (evidence / (label + '-mutation.json')).write_text(json.dumps({
+                      'source': str(path.relative_to(checkout)),
+                      'original_sha256': hashlib.sha256(originals[path].encode()).hexdigest(),
+                      'mutant_sha256': hashlib.sha256(mutated.encode()).hexdigest(),
+                      'test': pattern,
+                  }, indent=2))
+                  run(label, pattern, overlay, negative)
+          assert all(path.read_text() == original for path, original in originals.items())
+          PY
+      - name: Preserve exact-run proof evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: workspace-restore-proof-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/restore-proof/
+          if-no-files-found: error
