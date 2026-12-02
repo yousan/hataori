@@ -18,7 +18,8 @@ import (
 // The binding prevents a stored label from transferring to a different
 // configured client, configured name or instance owner after a restart.
 func (c *Core) channelNameBinding(scope string) string {
-	b, _ := json.Marshal([]string{scope, c.Scopes[scope].Owner, c.Scopes[scope].Name, c.People.Owner()})
+	_, exists := c.Scopes[scope]
+	b, _ := json.Marshal([]any{scope, exists, c.Scopes[scope].Owner, c.Scopes[scope].Name, c.People.Owner()})
 	return channelNameSum(string(b))
 }
 
@@ -48,20 +49,33 @@ func (a *api) allowChannelName(scope, op string, write bool) error {
 	return nil
 }
 
-func (c *Core) readChannelName(ctx context.Context, q interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}, scope string) (control.ChannelName, int64, error) {
+func (c *Core) readChannelName(ctx context.Context, q *store.Tx, scope string, observed channelNameSource) (control.ChannelName, int64, error) {
 	out := control.ChannelName{Scope: scope, Configured: c.Scopes[scope].Name}
+	var live channelNameSource
+	err := q.QueryRowContext(ctx, `SELECT source,generation FROM dashboard_channel_name_sources WHERE scope=?`, scope).Scan(&live.fingerprint, &live.generation)
+	if errors.Is(err, sql.ErrNoRows) {
+		return out, 0, control.ErrSettingConflict
+	}
+	if err != nil {
+		if ctx.Err() != nil {
+			return out, 0, ctx.Err()
+		}
+		return out, 0, errChannelNamesUnavailable
+	}
+	if live != observed || live.fingerprint != c.channelNameBinding(scope) {
+		return out, 0, control.ErrSettingConflict
+	}
+	valueBinding := channelNameValueBinding(live)
 	var binding, name string
 	var revision int64
-	err := q.QueryRowContext(ctx, `SELECT binding, name, revision FROM dashboard_channel_names WHERE scope=?`, scope).Scan(&binding, &name, &revision)
+	err = q.QueryRowContext(ctx, `SELECT binding, name, revision FROM dashboard_channel_names WHERE scope=?`, scope).Scan(&binding, &name, &revision)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return out, 0, err
 	}
-	if binding == c.channelNameBinding(scope) {
+	if binding == valueBinding {
 		out.Name = name
 	}
-	b, _ := json.Marshal([]any{c.channelNameBinding(scope), revision, out.Name})
+	b, _ := json.Marshal([]any{valueBinding, revision, out.Name})
 	out.Version = channelNameSum(string(b))
 	return out, revision, nil
 }
@@ -70,7 +84,17 @@ func (a *api) ChannelName(ctx context.Context, scope string) (control.ChannelNam
 	if err := a.allowChannelName(scope, "ChannelName", false); err != nil {
 		return control.ChannelName{}, err
 	}
-	out, _, err := a.c.readChannelName(ctx, a.c.Store.DB, scope)
+	source, err := a.c.channelNameSource(ctx, scope)
+	if err != nil {
+		return control.ChannelName{}, err
+	}
+	var out control.ChannelName
+	err = a.c.Store.Update(ctx, func(tx *store.Tx) error {
+		var err error
+		out, _, err = a.c.readChannelName(ctx, tx, scope, source)
+		return err
+	})
+	a.c.channelNameReadError(err)
 	return out, err
 }
 
@@ -78,12 +102,16 @@ func (a *api) SetChannelName(ctx context.Context, scope, version, name string) (
 	if err := a.allowChannelName(scope, "SetChannelName", true); err != nil {
 		return control.ChannelName{}, err
 	}
+	source, err := a.c.channelNameSource(ctx, scope)
+	if err != nil {
+		return control.ChannelName{}, err
+	}
 	if !utf8.ValidString(name) || len(name) > MaxName || strings.TrimSpace(name) != name || strings.ContainsFunc(name, unicode.IsControl) {
 		return control.ChannelName{}, control.ErrSettingInvalid
 	}
 	var out control.ChannelName
-	err := a.c.Store.Update(ctx, func(tx *store.Tx) error {
-		current, revision, err := a.c.readChannelName(ctx, tx, scope)
+	err = a.c.Store.Update(ctx, func(tx *store.Tx) error {
+		current, revision, err := a.c.readChannelName(ctx, tx, scope, source)
 		if err != nil {
 			return err
 		}
@@ -91,11 +119,12 @@ func (a *api) SetChannelName(ctx context.Context, scope, version, name string) (
 			return control.ErrSettingConflict
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO dashboard_channel_names(scope,binding,name,revision) VALUES(?,?,?,?)
-			ON CONFLICT(scope) DO UPDATE SET binding=excluded.binding,name=excluded.name,revision=excluded.revision`, scope, a.c.channelNameBinding(scope), name, revision+1); err != nil {
+			ON CONFLICT(scope) DO UPDATE SET binding=excluded.binding,name=excluded.name,revision=excluded.revision`, scope, channelNameValueBinding(source), name, revision+1); err != nil {
 			return err
 		}
-		out, _, err = a.c.readChannelName(ctx, tx, scope)
+		out, _, err = a.c.readChannelName(ctx, tx, scope, source)
 		return err
 	})
+	a.c.channelNameReadError(err)
 	return out, err
 }

@@ -25,7 +25,14 @@ Compare, write and exact read-back use one store transaction. Every save
 increments the durable revision, including a clear or a same-value save, so
 an old version cannot become current again after reverting a name. The version
 also binds the configured name, client and instance owner. Changing that binding
-invalidates a saved override and old versions. Other settings are never copied
+invalidates a saved override and old versions. A separate source journal records
+fresh random generations when a configured name, client, scope existence or
+instance owner changes. Removed scopes retain journal tombstones. Returning to
+an observed earlier source does not restore its override or version. The journal
+commits before label reads, validation and value writes, including failed saves;
+an old initialized Core cannot reclaim a superseded generation. Reads check the
+cached generation and current source in the same transaction as the value.
+Other settings are never copied
 into the override. Only the owner dashboard HTTP `/api/scopes` response projects the override
 before its existing configured/channel fallback. Public socket `Scopes` and
 other people retain their existing labels. The owner sees refreshed labels on
@@ -35,6 +42,28 @@ An optional label read failure keeps the existing configured/chat label in the
 dashboard scope list and logs a fixed diagnostic without storage details. The
 explicit settings read still returns its error; a failed label store cannot hide
 otherwise visible channels or invent a saved value.
+
+The daemon calls `ObserveChannelNames` after configuration assembly and before
+exposing requests or recovering work. Other in-process embedders must do the
+same to record intermediate sources that receive no settings request. The
+initializer is synchronized with API initialization and does not access the
+label-value table. Its errors disable optional label operations for that Core
+and never propagate into ordinary worker recovery. A one-second observation
+context bounds database contention; a real second-connection write-lock test
+asserts return within two seconds and usable ordinary storage after release.
+API observations use an independent bounded context so canceling a browser
+request cannot roll back an already observed transition or permanently disable
+a healthy label store. Healthy unchanged-source restarts preserve saved labels.
+
+Unresolved design hold: if the source journal itself cannot record an
+intermediate startup, a later restart cannot distinguish that history from no
+intermediate startup. Lifetime disablement alone cannot prevent the old label
+from returning after the journal recovers. This candidate does not claim that
+case is solved. Normal-restart persistence and stale source/owner-return refusal
+remain required; neither restart expiry nor a weaker observation guarantee is
+accepted. The bounded independent-start design and its missing evidence are
+recorded in [channel-name-start-history.md](channel-name-start-history.md).
+No startup-fatal sweep is used to conceal the availability tradeoff.
 
 Settings renders an editor only after an explicit authorized read. It never
 writes on category/channel selection. Save feedback requires a successful

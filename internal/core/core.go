@@ -396,6 +396,8 @@ type Core struct {
 	// state in a Send: sendHooks's and its transaction's.
 	stateRead func()
 
+	channelNames channelNameSources
+
 	locks   keyedMutex
 	places  places
 	hostOps hostOpSet

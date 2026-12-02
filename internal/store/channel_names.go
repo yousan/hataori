@@ -7,4 +7,9 @@ var channelNamesMigration = Migration{Name: "dashboard channel names", Up: execA
 		name TEXT NOT NULL,
 		revision INTEGER NOT NULL
 	)`,
+	`CREATE TABLE dashboard_channel_name_sources (
+  scope TEXT PRIMARY KEY,
+  source TEXT NOT NULL,
+  generation TEXT NOT NULL
+ )`,
 )}

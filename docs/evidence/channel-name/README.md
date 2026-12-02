@@ -53,3 +53,40 @@ were deliberately omitted from Claude's text-only input, not from the commit;
 their committed tree entries and reproducible build resolve that conditional
 evidence question. Existing owner dashboard wiring already supplies OpTrust,
 Via=dashboard and no chat From identity.
+
+## Source-return retirement WIP
+
+The original hash-only implementation failed focused negative regressions for
+configured-name/client/owner A-B-A return, fresh-Core restart, old-Core reads and
+stale-save observation. The separate source-generation journal repairs those
+observed transitions without reading the optional label-value table at startup
+or changing `Recover`.
+
+Focused lifecycle regressions include actual database close/reopen (healthy
+same-source persistence and name/owner/removal retirement), stale/invalid/canceled
+saves, both older Core generations, lost journal rows, concurrent initialization,
+and value/journal-table failures while recovering an ordinary pending fake turn.
+The lock test holds a real write lock on a second synthetic SQLite connection,
+checks observation returns within two seconds, releases the lock and checks
+ordinary storage remains usable. No provider, daemon or host service is used.
+
+This remains incomplete: an intermediate startup that cannot write its source
+journal followed by another restart can still revive an older override. Normal
+restart persistence and stale source/owner-return refusal remain required; expiry
+on every restart and a weaker guarantee are rejected. The independent-start
+design has an explicit missing-evidence/availability decision, recorded in the
+[bounded design](../../design/channel-name-start-history.md).
+Source reviews are provisional until that decision and final
+head evidence; draft CI skips are not full validation. The desktop owner was
+asked for the exact generated-page source composition and companion-pin ordering
+on the existing desktop PR. No desktop, workflow or pin changes are included.
+
+Additional compiling negative controls remove source-generation rotation,
+cached-Core generation comparison, cancellation-independent observation, or
+value/journal separation; each fails its intended lifecycle assertion. A
+disposable recovery-coupling control also fails the ordinary-recovery assertion.
+None changes repository source. Focused serial core/dashboard/store tests pass;
+the focused concurrent-initialization/old-Core race run, serialized repository
+vet, formatting and diff checks pass. A separate synthetic overlay extends the
+journal-failure case to a returned A and reproduces the unresolved stale label;
+that failing acceptance assertion is evidence of the hold, not a passing gate.
