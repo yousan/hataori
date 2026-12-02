@@ -53,6 +53,16 @@ func TestExactPassage(t *testing.T) {
 		{"inline cannot join bytes", "rain`other`forms", "rainforms", false},
 		{"multiline inline", "before `other\nrain forms\nother` after", "rain forms", false},
 		{"unclosed inline", "before `rain forms", "rain forms", false},
+		{"escaped delimiter parity", "\\`x` rain forms `y`", "rain forms", false},
+		{"escaped delimiter before inline", "\\` prefix `rain forms`", "rain forms", false},
+		{"backtick in multiline angle", "<a\n title=`> x `rain forms`", "rain forms", false},
+		{"backtick in angle", "<https://example.invalid/`> x `rain forms`", "rain forms", false},
+		{"list fence dedent", "- ```\n  other\n```\nrain forms\n```", "rain forms", false},
+		{"continued list fence dedent", "- a\n\n  ```\n  other\n```\nrain forms\n```", "rain forms", false},
+		{"list fence interrupted", "- ```\nfoo\n  ```\nrain forms", "rain forms", false},
+		{"list indented code", "-     rain forms", "rain forms", false},
+		{"ordered list indented code", "1.     rain forms", "rain forms", false},
+		{"list tab indented code", "-\t  rain forms", "rain forms", false},
 		{"escaped delimiter conservative", "\\`rain forms`", "rain forms", false},
 		{"fenced", "```text\nrain forms\n```", "rain forms", false},
 		{"unclosed fence", "```text\nrain forms", "rain forms", false},
@@ -149,6 +159,10 @@ func TestExactPassageLineBoundaries(t *testing.T) {
 				(ExactPassage("> other\n"+separator+"rain forms", "rain forms") ||
 					ExactPassage("> other"+separator+"\nrain forms", "rain forms")) {
 				t.Error("non-CR/LF boundary ended a lazy quote")
+			}
+			if separator != "\n" && separator != "\r" && separator != "\r\n" &&
+				ExactPassage("    other"+separator+"rain forms", "rain forms") {
+				t.Error("non-CR/LF boundary ended an indented code line")
 			}
 			if ExactPassage("rain"+separator+"> excluded"+separator+"forms", "rain forms") {
 				t.Error("joined passages across a quoted line")

@@ -29,7 +29,10 @@ import (
 // Indented code lines are excluded too. Unclosed code is conservatively excluded
 // through the end of the message; escapes do not relax these exclusions. This
 // is a conservative textual grammar, not a chat service's Markdown renderer.
-// Fence closers allow at most three ASCII spaces of indentation.
+// Fence closers allow at most three ASCII spaces of indentation. Indented or
+// list-contained fences, ambiguous list indentation, and escaped or
+// angle-contained backticks conservatively
+// exclude the remaining message rather than guessing their container or pairing.
 func ExactPassage(currentHumanMessage, question string) bool {
 	if !utf8.ValidString(question) || !utf8.ValidString(currentHumanMessage) {
 		return false
@@ -63,7 +66,7 @@ func exactPassageParts(s string) []string {
 	}
 	var fence byte
 	fenceLen, inlineLen := 0, 0
-	quoted := false
+	quoted, excludedLine, angle := false, false, false
 	// All Unicode line separators must be recognized before whitespace folding,
 	// so a quote after CR, NEL, LS or PS cannot become ordinary matching text.
 	s = strings.ReplaceAll(s, "\r\n", "\n")
@@ -73,6 +76,9 @@ func exactPassageParts(s string) []string {
 			end = start + n
 		}
 		line := s[start:end]
+		if start == 0 || s[start-1] == '\n' || s[start-1] == '\r' {
+			excludedLine = false
+		}
 		// Broad line recognition is conservative for quote/fence openers,
 		// but only real CR/LF boundaries may close a fence.
 		physicalLine := (start == 0 || s[start-1] == '\n' || s[start-1] == '\r') &&
@@ -81,7 +87,10 @@ func exactPassageParts(s string) []string {
 			_, size := utf8.DecodeRuneInString(s[end:])
 			end += size
 		}
-		trimmed := passageContainerText(line)
+		if excludedLine {
+			continue
+		}
+		trimmed, listCode := passageContainerText(line)
 		if fenceLen > 0 {
 			closer := strings.TrimLeft(line, " ")
 			n := passageRun(closer, fence)
@@ -113,6 +122,9 @@ func exactPassageParts(s string) []string {
 					break
 				}
 				flush()
+				if trimmed != line {
+					return parts
+				}
 				fence, fenceLen = marker, n
 				break
 			}
@@ -120,12 +132,21 @@ func exactPassageParts(s string) []string {
 		if fenceLen > 0 {
 			continue
 		}
+		if listCode {
+			flush()
+			return parts
+		}
 		if passageIndentedCode(line) {
+			excludedLine = true
 			flush()
 			continue
 		}
 		for i := 0; i < len(line); {
 			if line[i] == '`' {
+				if angle || (i > 0 && line[i-1] == '\\') {
+					flush()
+					return parts
+				}
 				n := passageRun(line[i:], '`')
 				if inlineLen == 0 {
 					flush()
@@ -137,6 +158,12 @@ func exactPassageParts(s string) []string {
 				continue
 			}
 			if inlineLen == 0 {
+				if line[i] == '<' {
+					angle = true
+				}
+				if line[i] == '>' {
+					angle = false
+				}
 				part.WriteByte(line[i])
 			}
 			i++
@@ -170,7 +197,7 @@ func passageLineBreak(r rune) bool {
 
 // List containers may nest and may contain quotes or fences. This is used only
 // to detect exclusions; matching always retains the original message text.
-func passageContainerText(line string) string {
+func passageContainerText(line string) (string, bool) {
 	s := strings.TrimLeftFunc(line, unicode.IsSpace)
 	for len(s) > 0 {
 		n := 0
@@ -181,20 +208,26 @@ func passageContainerText(line string) string {
 				n++
 			}
 			if n == 0 || n >= len(s) || (s[n] != '.' && s[n] != ')') {
-				return s
+				return s, false
 			}
 			n++
 		}
 		if n >= len(s) {
-			return s
+			return s, false
 		}
 		r, _ := utf8.DecodeRuneInString(s[n:])
 		if !unicode.IsSpace(r) {
-			return s
+			return s, false
 		}
-		s = strings.TrimLeftFunc(s[n:], unicode.IsSpace)
+		rest := strings.TrimLeftFunc(s[n:], unicode.IsSpace)
+		// More than one ASCII space after a list marker may start indented
+		// code. Refuse that physical line instead of tracking renderer columns.
+		if s[n:len(s)-len(rest)] != " " {
+			return rest, true
+		}
+		s = rest
 	}
-	return s
+	return s, false
 }
 
 func passageIndentedCode(line string) bool {
