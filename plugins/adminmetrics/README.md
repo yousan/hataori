@@ -21,9 +21,10 @@ with `builtin` remaining the default. Prometheus settings provide a base URL and
 a positive request timeout, with optional bearer or basic authentication by
 secret reference. Store only the reference in settings; do not put credentials
 in the base URL or other settings. The contract requires the source
-implementation to keep resolved credentials out of logs, unavailable reasons
-and returned data. #1240 does not fix the serialized JSON key names for these
-Prometheus options; the implementation will define those keys.
+implementation to keep resolved credentials out of logs, errors (including
+unavailable reasons) and returned data. #1240 does not fix the serialized JSON
+key names for these Prometheus options; the implementation will define those
+keys.
 Per-metric query overrides replace only the corresponding default below; an
 override does not change other metrics. The configured disk mount point is used
 by both default disk queries. A disk query override replaces the complete
@@ -46,18 +47,17 @@ The mount placeholder above is replaced with the configured mount point and
 quoted as a PromQL string. Disk used and disk free need not add up to the
 filesystem size: reserved blocks can make space available to an unprivileged
 process smaller than filesystem free space. `running_threads` remains a hataori
-metric and is not queried from Prometheus. Query overrides are per resource
-metric; they do not turn Prometheus into a source for thread counts.
+metric and is not queried from Prometheus.
 
 The contract specifies range reads from Prometheus with `/api/v1/query_range`
 and no local history; Prometheus retention bounds available history. A range
-step fits the requested window and point limit. Each `instance` in the query
-results becomes a selectable host; the configured queries and credentials
-determine which instances are returned. An unreachable server, authentication
-failure, empty result or query error is reported as unavailable with a short
-safe reason, never as zero. This is the source contract; it does not claim a
-live Prometheus service, completed source integration, or parent #1204 is Done.
-SNMP remains out of scope.
+step fits the requested window and keeps the grid to at most 1,024 points. Each
+`instance` in the query results becomes a selectable host; the configured
+queries and credentials determine which instances are returned. An unreachable
+server, authentication failure, empty result or query error is reported as
+unavailable with a short safe reason, never as zero. This is the source
+contract; it does not claim a live Prometheus service, completed source
+integration, or parent #1204 is Done.
 
 Unit tests and the public dump use synthetic fixtures and fake clocks. The
 separate [Linux acceptance harness](ACCEPTANCE.md) uses real kernel reads and
