@@ -41,7 +41,10 @@ the next dashboard scope read; the editor explicitly asks for a page reload afte
 An optional label read failure keeps the existing configured/chat label in the
 dashboard scope list and logs a fixed diagnostic without storage details. The
 explicit settings read still returns its error; a failed label store cannot hide
-otherwise visible channels or invent a saved value.
+otherwise visible channels or invent a saved value. The optional scope-list
+projection has one one-second budget for all channels; remaining labels retain
+their existing fallback when it expires, rather than repeating a store-lock
+wait per scope.
 
 The daemon calls `ObserveChannelNames` after configuration assembly and before
 exposing requests or recovering work. Other in-process embedders must do the

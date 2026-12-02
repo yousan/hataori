@@ -309,8 +309,15 @@ func (s *Server) scopes(w http.ResponseWriter, r *http.Request) {
 	}
 	// The optional owner dashboard label never changes wire Scopes semantics.
 	if names, ok := api(r).(control.ChannelNameSettings); ok {
+		// One budget for the whole projection: an optional store lock must not
+		// multiply the wait by the number of otherwise visible channels.
+		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
+		defer cancel()
 		for i := range ss {
-			setting, err := names.ChannelName(r.Context(), ss[i].Key)
+			if ctx.Err() != nil {
+				break
+			}
+			setting, err := names.ChannelName(ctx, ss[i].Key)
 			if errors.Is(err, control.ErrForbidden) {
 				continue
 			}

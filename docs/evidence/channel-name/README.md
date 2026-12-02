@@ -90,3 +90,10 @@ the focused concurrent-initialization/old-Core race run, serialized repository
 vet, formatting and diff checks pass. A separate synthetic overlay extends the
 journal-failure case to a returned A and reproduces the unresolved stale label;
 that failing acceptance assertion is evidence of the hold, not a passing gate.
+
+A fresh implementation review additionally identified an optional scope-list
+latency regression after initialization: sequential label reads used immediate
+write transactions without an aggregate deadline. A real second-connection lock
+made the new HTTP regression fail after three seconds before the fix. The
+projection now has one one-second budget and keeps every remaining configured
+fallback; the regression also checks ordinary storage after releasing its lock.

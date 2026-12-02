@@ -14,7 +14,9 @@ random generation and `lastBoot`. Configured scope existence, client, name and
 current owner participate in the fingerprint; removed scopes retain tombstones.
 
 Before exposing label operations, a new Core acquires its boot once. Its source
-observation preserves a generation only when J.lastBoot equals previousBoot
+observation transaction must fence W.currentBoot against that cached boot, too,
+so a delayed superseded startup cannot overwrite a newer observation. It
+preserves a generation only when J.lastBoot equals previousBoot
 and the fingerprint is unchanged. Otherwise it rotates the generation, including
 all scopes whose history is uncertain. It then commits J.lastBoot=currentBoot
 separately from value reads, validation and writes. A failed observation leaves

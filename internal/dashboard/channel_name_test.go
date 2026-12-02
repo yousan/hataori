@@ -1,15 +1,90 @@
 package dashboard
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/store"
 )
+
+func TestChannelNameProjectionLockKeepsScopeFallbackBounded(t *testing.T) {
+	f := newMemberBrowserFixture(t)
+	keys := []string{"scope-one", "scope-other-private"}
+	for _, key := range keys {
+		sc := f.c.Scopes[key]
+		sc.Name = "Synthetic configured " + key
+		f.c.Scopes[key] = sc
+	}
+	f.s.For = func(person string) (control.API, bool) {
+		return f.c.As(control.Caller{Principal: control.Principal(person), Scopes: keys, May: control.OpRead | control.OpTrust, Via: "dashboard"}), true
+	}
+	f.c.ObserveChannelNames(t.Context())
+	token, err := f.s.newSession(f.now.Add(time.Hour), "ada", control.WayLocal, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := sql.Open("sqlite", filepath.Join(f.root, store.File))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	conn, err := other.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(t.Context(), "BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+	// Bound even the no-fix control: this test owns and releases only its lock.
+	release, released := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(released)
+		timer := time.NewTimer(3 * time.Second)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-release:
+		}
+		conn.ExecContext(context.Background(), "ROLLBACK")
+	}()
+	unlock := func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+		<-released
+	}
+	defer unlock()
+	start := time.Now()
+	w := f.request(ScopesPath, "GET", "Bearer", token, "", f.s.local)
+	elapsed := time.Since(start)
+	unlock()
+	if elapsed > 2*time.Second {
+		t.Fatalf("optional labels delayed the scope list for %v", elapsed)
+	}
+	var scopes []control.ScopeInfo
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &scopes) != nil || len(scopes) != len(keys) {
+		t.Fatalf("optional lock hid visible scopes: %d %s", w.Code, w.Body)
+	}
+	for _, scope := range scopes {
+		if scope.Name != f.c.Scopes[scope.Key].Name {
+			t.Fatal("optional lock changed configured fallback", scope)
+		}
+	}
+	if _, err := f.c.Store.DB.ExecContext(t.Context(), "CREATE TABLE synthetic_after_projection (value TEXT)"); err != nil {
+		t.Fatal("optional projection left ordinary storage unavailable", err)
+	}
+}
 
 func TestChannelNameHTTPReadWriteRefusalAndRequestChecks(t *testing.T) {
 	f := newMemberBrowserFixture(t)
