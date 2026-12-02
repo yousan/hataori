@@ -11,7 +11,8 @@ import (
 // runs of Unicode whitespace to one ASCII space and trim surrounding whitespace;
 // no other characters are changed. The normalized question must be nonempty,
 // valid UTF-8 and at most 500 bytes. A passage need not be a whole sentence or
-// occur only once.
+// occur only once. Matching is literal: edges need not be word or grapheme
+// boundaries. Selecting an excerpt does not preserve the surrounding meaning.
 //
 // This is NOT authorization. The caller must independently select only the
 // current authorized human's message as given to the session (never a transcript,
@@ -26,6 +27,8 @@ import (
 // Indented code lines are excluded too. Unclosed code is conservatively excluded
 // through the end of the message; escapes do not relax these exclusions. This
 // is a conservative textual grammar, not a chat service's Markdown renderer.
+// An inline span meeting a block boundary excludes the rest of the message.
+// Fence closers allow at most three ASCII spaces of indentation.
 func ExactPassage(currentHumanMessage, question string) bool {
 	if !utf8.ValidString(question) || !utf8.ValidString(currentHumanMessage) {
 		return false
@@ -63,18 +66,31 @@ func exactPassageParts(s string) []string {
 	// All Unicode line separators must be recognized before whitespace folding,
 	// so a quote after CR, NEL, LS or PS cannot become ordinary matching text.
 	s = strings.ReplaceAll(s, "\r\n", "\n")
-	s = strings.Map(func(r rune) rune {
-		if passageLineBreak(r) {
-			return '\n'
+	for start, end := 0, 0; start < len(s); start = end {
+		end = len(s)
+		if n := strings.IndexFunc(s[start:], passageLineBreak); n >= 0 {
+			end = start + n
 		}
-		return r
-	}, s)
-	for _, line := range strings.Split(s, "\n") {
+		line := s[start:end]
+		// Broad line recognition is conservative for quote/fence openers,
+		// but only real CR/LF boundaries may close a fence.
+		mayCloseFence := start == 0 || s[start-1] == '\n' || s[start-1] == '\r'
+		if end < len(s) {
+			_, size := utf8.DecodeRuneInString(s[end:])
+			end += size
+		}
 		trimmed := passageContainerText(line)
+		// Do not let a block marker close a stale inline span and expose a
+		// later code span. Ambiguous nesting fails closed for the remainder.
+		if inlineLen > 0 && (strings.TrimSpace(line) == "" ||
+			strings.HasPrefix(trimmed, ">") || passageIndentedCode(line) ||
+			passageRun(trimmed, '`') >= 3 || passageRun(trimmed, '~') >= 3) {
+			return parts
+		}
 		if fenceLen > 0 {
-			closer := strings.TrimLeftFunc(line, unicode.IsSpace)
+			closer := strings.TrimLeft(line, " ")
 			n := passageRun(closer, fence)
-			if n >= fenceLen && strings.TrimSpace(closer[n:]) == "" {
+			if mayCloseFence && len(line)-len(closer) <= 3 && n >= fenceLen && strings.Trim(closer[n:], " \t") == "" {
 				fence, fenceLen = 0, 0
 			}
 			continue

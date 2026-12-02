@@ -14,6 +14,9 @@ func TestExactPassage(t *testing.T) {
 	}{
 		{"whole", "How does rain form?", "How does rain form?", true},
 		{"substring", "Please find how rain forms today.", "how rain forms", true},
+		{"literal partial word", "Is this unsafe?", "safe?", true},
+		{"literal partial grapheme", "cafe\u0301", "cafe", true},
+		{"literal excerpt loses context", "not safe", "safe", true},
 		{"repeated", "rain forms; rain forms", "rain forms", true},
 		{"changed word", "how rain forms", "how snow forms", false},
 		{"changed case", "how rain forms", "How rain forms", false},
@@ -70,6 +73,16 @@ func TestExactPassage(t *testing.T) {
 		{"list tilde fence", "- ~~~text\nrain forms\n~~~", "rain forms", false},
 		{"stray inline before fence", "prefix ```unfinished\n```\nrain forms\n```", "rain forms", false},
 		{"stray single before fence", "prefix `unfinished\n~~~\n` rain forms\n~~~", "rain forms", false},
+		{"stale inline across fence", "prefix `unfinished\n~~~\nother\n~~~\n`rain forms`", "rain forms", false},
+		{"stale inline across quote", "prefix `unfinished\n> other\n\n`rain forms`", "rain forms", false},
+		{"stale inline across indent", "prefix `unfinished\n    other\n`rain forms`", "rain forms", false},
+		{"stale inline across blank", "prefix `unfinished\n\n`rain forms`", "rain forms", false},
+		{"stale inline before triple span", "prefix `unfinished\n```other ` rain forms```", "rain forms", false},
+		{"indented fence closer", "~~~\n    ~~~\nrain forms\n~~~", "rain forms", false},
+		{"tab fence closer", "~~~\n\t~~~\nrain forms\n~~~", "rain forms", false},
+		{"unicode fence closer", "~~~\n\u2003~~~\nrain forms\n~~~", "rain forms", false},
+		{"unicode fence suffix", "~~~\n~~~\u00a0\nrain forms\n~~~", "rain forms", false},
+		{"three spaces fence closer", "~~~\nother\n   ~~~\nrain forms", "rain forms", true},
 		{"mixed indentation", " \train forms", "rain forms", false},
 		{"mixed indentation two spaces", "  \train forms", "rain forms", false},
 		{"plain list", "- rain forms", "rain forms", true},
@@ -116,6 +129,10 @@ func TestExactPassageLineBoundaries(t *testing.T) {
 			}
 			if ExactPassage("ordinary"+separator+"> rain forms", "rain forms") {
 				t.Error("quoted text became eligible after a line break")
+			}
+			if separator != "\n" && separator != "\r" && separator != "\r\n" &&
+				ExactPassage("~~~\nother"+separator+"~~~\nrain forms\n~~~", "rain forms") {
+				t.Error("non-CR/LF boundary closed a fence")
 			}
 			if ExactPassage("rain"+separator+"> excluded"+separator+"forms", "rain forms") {
 				t.Error("joined passages across a quoted line")
