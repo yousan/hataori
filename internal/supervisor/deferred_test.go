@@ -11,6 +11,8 @@ import (
 
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/core"
+	"github.com/yousan/hataori/internal/people"
+	"github.com/yousan/hataori/internal/session"
 )
 
 // A record-only queue peer exercises the actual limiter and durable accounting
@@ -130,5 +132,71 @@ func TestDeferredMCPHasSeparateExplicitTools(t *testing.T) {
 	}
 	if len(p.requests) == 0 || p.requests[len(p.requests)-1].Action != "inspect" {
 		t.Fatal(p.requests)
+	}
+}
+
+// Use the real core admission and limiter, not the queue peer above. Only
+// isolated database metadata is involved; a missing runner precludes effects.
+func TestDeferredEstablishedMetadataThroughMCPBudget(t *testing.T) {
+	ctx := context.Background()
+	c := remindStore(t)
+	now := time.Now().UTC()
+	c.Machine = &session.Machine{Store: c.Store, Now: func() time.Time { return now }}
+	c.People = people.New([]people.Person{{Name: "sv", IDs: []string{ID("c1")}}}, "owner", map[string][]string{"c1": {"sv"}})
+	c.Scopes = map[string]core.Scope{"c1": {Enabled: true}}
+	for _, q := range []string{
+		`INSERT INTO threads(id,scope,key,repo,workspace,started_by,state,confined,kind,created_at,updated_at) VALUES(1,'c1','sv','','','owner','running',1,'supervisor',0,0)`,
+		`INSERT INTO threads(id,scope,key,repo,workspace,started_by,state,created_at,updated_at) VALUES(2,'c1','worker','repo','','owner','running',0,0)`,
+		`INSERT INTO sessions(id,thread_id,agent,agent_session_id,state,created_at,updated_at) VALUES(1,1,'fake','source','running',0,0),(2,2,'fake','original-worker','running',0,0)`,
+	} {
+		if _, e := c.Store.DB.Exec(q); e != nil {
+			t.Fatal(e)
+		}
+	}
+	caller := control.Caller{From: ID("c1"), AsksIn: 1, Scopes: []string{"c1"}, May: control.OpRead | control.OpSend, RefuseBusy: true, OrdinaryOnly: true, DeferInput: true}
+	c.Deferred = &core.DeferredInputs{Core: c, Policy: func(string, control.ThreadID) (control.Caller, []string, error) {
+		return caller, []string{"repo"}, nil
+	}, Transport: func(context.Context, int64) (string, error) { return "original-run", nil }}
+	newBudget := func() *Budget {
+		return &Budget{Core: c, Scope: "c1", Clock: at(now), Zone: time.UTC, Log: c.Log, Limits: Limits{Sends: 1}}
+	}
+	b := newBudget()
+	m := &MCP{Scope: "c1", Dial: func() (control.API, error) { return b.API(c.As(caller)), nil }}
+	args := []byte(`{"number":2,"key":"same-retry","text":"bounded instruction"}`)
+	if _, e := m.call(ctx, ToolDefer, args); e == nil || !strings.HasPrefix(e.Error(), "not allowed:") || !strings.Contains(e.Error(), "workspace") || strings.Contains(e.Error(), "sql:") {
+		t.Fatal("missing metadata exposed an internal failure", e)
+	}
+	if u, e := b.Used(ctx); e != nil || u.Sends != 0 {
+		t.Fatal("failed admission reserved a send", u, e)
+	}
+	var n int
+	if e := c.Store.DB.QueryRow(`SELECT count(*) FROM deferred_sends`).Scan(&n); e != nil || n != 0 {
+		t.Fatal("failed tool call is not a receipt", n, e)
+	}
+	if _, e := c.Store.DB.Exec(`UPDATE threads SET workspace='fixture-workspace' WHERE id=2`); e != nil {
+		t.Fatal(e)
+	}
+	text, e := m.call(ctx, ToolDefer, args)
+	if e != nil {
+		t.Fatal(e)
+	}
+	var first control.DeferredSend
+	if e = json.Unmarshal([]byte(text), &first); e != nil || first.Number <= 0 || first.State != "queued" || first.Session != 2 {
+		t.Fatal("supported established metadata did not return a receipt", text, e)
+	}
+	b = newBudget() // reconstruct the limiter from durable accounting
+	text, e = m.call(ctx, ToolDefer, args)
+	var again control.DeferredSend
+	if e != nil || json.Unmarshal([]byte(text), &again) != nil || again.Number != first.Number {
+		t.Fatal("retry at the send limit did not reuse its receipt", text, e)
+	}
+	if u, e := b.Used(ctx); e != nil || u.Sends != 1 {
+		t.Fatal("receipt was uncharged or double charged", u, e)
+	}
+	if _, e = m.call(ctx, ToolDefer, []byte(`{"number":2,"key":"new-key","text":"new instruction"}`)); e == nil || !strings.HasPrefix(e.Error(), "not allowed:") {
+		t.Fatal("a new key bypassed the send limit", e)
+	}
+	if e := c.Store.DB.QueryRow(`SELECT count(*) FROM workspaces`).Scan(&n); e != nil || n != 0 {
+		t.Fatal("admission manufactured a legacy workspace", n, e)
 	}
 }
