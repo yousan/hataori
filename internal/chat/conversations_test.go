@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yousan/hataori/internal/agent"
 	"github.com/yousan/hataori/internal/control"
@@ -34,7 +35,7 @@ func conversationsFront(t *testing.T) *front {
 
 func callMessage(conv surface.Conversation, key string, author surface.Author, text string) surface.Inbound {
 	const mention = "<@self>"
-	return surface.Inbound{Ref: surface.MessageRef{Conv: conv, ID: key}, Author: author, Text: mention + " " + text,
+	return surface.Inbound{Time: time.Now(), Ref: surface.MessageRef{Conv: conv, ID: key}, Author: author, Text: mention + " " + text,
 		Call: true, OwnMentions: []surface.Span{{Start: 0, End: len(mention)}}}
 }
 
@@ -107,7 +108,7 @@ func TestConversationIgnoresUncalledAndUnauthorizedMessages(t *testing.T) {
 		}
 	}
 	f := conversationsFront(t)
-	in := surface.Inbound{Ref: surface.MessageRef{Conv: surface.Conversation{Channel: channel, Thread: "there"}, ID: "plain"}, Author: fake.Person(owner), Text: "private words"}
+	in := surface.Inbound{Time: time.Now(), Ref: surface.MessageRef{Conv: surface.Conversation{Channel: channel, Thread: "there"}, ID: "plain"}, Author: fake.Person(owner), Text: "private words"}
 	if err := f.fe.handle(in); err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +166,7 @@ func TestOpenedConversationMentionAndFailureRules(t *testing.T) {
 		t.Fatalf("inputs: %v", got)
 	}
 	// A plain message in a bot-opened conversation needs no mention.
-	if err := f.fe.handle(surface.Inbound{Ref: surface.MessageRef{Conv: conv, ID: "plain-next"}, Author: fake.Person(owner), Text: "plain"}); err != nil {
+	if err := f.fe.handle(surface.Inbound{Time: time.Now(), Ref: surface.MessageRef{Conv: conv, ID: "plain-next"}, Author: fake.Person(owner), Text: "plain"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.runner.handed(); len(got) != 2 {
@@ -184,7 +185,7 @@ func TestFailedConversationCallRetriesSameNumberOnce(t *testing.T) {
 	if err := f.core.Machine.Apply(context.Background(), old.Session, session.Input{Kind: session.Exit, Reason: "start: could not confine"}); err != nil {
 		t.Fatal(err)
 	}
-	plain := surface.Inbound{Ref: surface.MessageRef{Conv: conv, ID: "plain"}, Author: fake.Person(owner), Text: "plain"}
+	plain := surface.Inbound{Time: time.Now(), Ref: surface.MessageRef{Conv: conv, ID: "plain"}, Author: fake.Person(owner), Text: "plain"}
 	if err := f.fe.handle(plain); err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +254,7 @@ func TestClosedExistingConversationNeedsCallForClosedLine(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := f.fe.handle(surface.Inbound{Ref: surface.MessageRef{Conv: conv, ID: "plain"}, Author: fake.Person(owner), Text: "plain"}); err != nil {
+	if err := f.fe.handle(surface.Inbound{Time: time.Now(), Ref: surface.MessageRef{Conv: conv, ID: "plain"}, Author: fake.Person(owner), Text: "plain"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.driver.Calls(conv)) != 0 {
@@ -341,7 +342,7 @@ func TestDisablingNewConversationsKeepsExistingInput(t *testing.T) {
 				sc.Enabled = false
 				f.core.Scopes[channel] = sc
 			}
-			if err := f.fe.handle(surface.Inbound{Ref: surface.MessageRef{Conv: conv, ID: "plain"}, Author: fake.Person(owner), Text: "continue"}); err != nil {
+			if err := f.fe.handle(surface.Inbound{Time: time.Now(), Ref: surface.MessageRef{Conv: conv, ID: "plain"}, Author: fake.Person(owner), Text: "continue"}); err != nil {
 				t.Fatal(err)
 			}
 			if got := f.runner.handed(); len(got) != 1 || got[0] != "deliver continue" {

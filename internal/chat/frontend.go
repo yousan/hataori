@@ -741,6 +741,16 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 	if !ok {
 		return f.call(in)
 	}
+	// A link can appear after receive's first lookup, while a trigger in
+	// the parent channel is caught up. Check the boundary of the link we
+	// actually resolved before accepting this message as its input.
+	since, err := f.linkSince(ctx, conv)
+	if err != nil {
+		return err
+	}
+	if since > 0 && in.Time.UnixMilli() < since {
+		return nil
+	}
 	if t.Kind == control.KindConversation {
 		if in.Author.Kind != surface.Person {
 			return f.refuseCall(in, "the author is not a person")

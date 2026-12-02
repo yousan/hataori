@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -50,6 +51,10 @@ func TestTriggerInSomebodyElsesThreadExcludesEarlierInput(t *testing.T) {
 	if before, err := f.fe.handleCaughtUp(context.Background(), old); err != nil || !before {
 		t.Errorf("earlier input: skipped %v, error %v", before, err)
 	}
+	// The gateway may have queued this message behind the trigger while
+	// NewThread was awaiting its service reply. Live delivery must enforce
+	// the same boundary when it finally reaches the linked thread.
+	f.fe.Message(old)
 	var inputs int
 	if err := f.core.Store.DB.QueryRow(`SELECT count(*) FROM events WHERE kind = 'input' AND json_extract(data, '$.text') = ?`, old.Text).Scan(&inputs); err != nil {
 		t.Fatal(err)
@@ -70,11 +75,47 @@ func TestTriggerInSomebodyElsesThreadExcludesEarlierInput(t *testing.T) {
 	}
 	next := f.driver.Inject(conv, fake.Person(owner), "new conversation")
 	next.Time = time.Now().Add(time.Second)
+	f.fe.Message(next)
 	if before, err := f.fe.handleCaughtUp(context.Background(), next); before || err != nil {
 		t.Errorf("new input: skipped %v, error %v", before, err)
 	}
 	if got := f.runner.handed(); len(got) != 2 || got[1] != "deliver new conversation" {
 		t.Errorf("delivered %v; want ready and new conversation only", got)
+	}
+}
+
+func TestLiveCallInUnlinkedThreadStillStartsConversation(t *testing.T) {
+	f := conversationsFront(t)
+	conv := surface.Conversation{Channel: channel, Thread: "unlinked"}
+	f.fe.Message(callMessage(conv, "live-call", fake.Person(owner), "hello"))
+	if launches := f.runner.all(); len(launches) != 1 || launches[0].Input.Text != "hello" {
+		t.Fatalf("unlinked live call launches: %+v", launches)
+	}
+}
+
+func TestLiveMessageCannotAcquireALinkMadeDuringHandling(t *testing.T) {
+	f := newFront(t, workspaces{})
+	id := f.runningThread(t)
+	conv := surface.Conversation{Channel: channel, Thread: "linked-between-lookups"}
+	in := f.driver.Inject(conv, fake.Person(owner), "before the link")
+	in.Time = time.Now().Add(-time.Hour)
+	as := f.fe.API
+	var once sync.Once
+	f.fe.API = func(c control.Caller) control.API {
+		// receive has already found no link. followUp next resolves its
+		// caller and link, while the trigger's catch-up commits the link.
+		once.Do(func() {
+			if _, err := f.core.Store.DB.Exec(`INSERT INTO links (thread_id, client, channel, thread, made_by, created_at, since, opened)
+				VALUES (?, 'chat', ?, ?, 'owner', ?, ?, 0)`, int64(id), channel, conv.Thread, time.Now().UnixMilli(), time.Now().UnixMilli()); err != nil {
+				t.Fatal(err)
+			}
+		})
+		return as(c)
+	}
+	before := len(f.runner.handed())
+	f.fe.Message(in)
+	if got := f.runner.handed(); len(got) != before {
+		t.Fatalf("delivered %v after link appeared; want no earlier input", got)
 	}
 }
 
