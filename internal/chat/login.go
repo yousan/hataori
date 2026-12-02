@@ -275,7 +275,15 @@ func (f *FrontEnd) waitingLogins() []loginKey {
 // link". A press that
 // does nothing writes one log line.
 func (f *FrontEnd) Choice(s surface.Selection) {
+	if f.Scopes[s.Ref.Conv.Channel].Unlisted && s.Author.Kind != surface.Person {
+		return
+	}
 	if rest, ok := strings.CutPrefix(s.Token, reportSummaryToken); ok {
+		// Report offers live in DMs, outside the originating scope's
+		// channel. They still require a person, even with an owner's ID.
+		if s.Author.Kind != surface.Person {
+			return
+		}
 		f.bg.Add(1)
 		go func() { defer f.bg.Done(); f.pressReportSummary(s, rest) }()
 		return

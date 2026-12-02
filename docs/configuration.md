@@ -1050,3 +1050,36 @@ is probed once; a permission refusal never triggers that fallback. If no message
 can be named or the checks fail, the read returns an error rather than reporting
 an empty history. This also conservatively
 refuses a truly empty conversation whose history permission cannot be verified.
+
+## Stored scopes for unlisted channels
+
+A stored scope keeps its client, channel, opaque key and creation time in
+the database. The key is the channel's exact id, and is never decoded as another
+scope or directory. All configured keys are permanently claimed, including keys
+with no threads. Retained history and supervisor directories reserve their keys
+too. A key collision, an existing directory or an uncertain directory check makes
+no scope and logs one line; existing files and threads are untouched.
+
+When an unlisted stored scope's client is still configured, startup restores its
+fixed policy: only the instance owner, no repositories or forge, `watch`, its own
+shared supervisor directory, 6 turns and 5 sends per hour, 500,000 tokens per day,
+and 3 open reminders. Other settings use their normal defaults, including the
+instance progress-publication default. It has
+conversations but no own supervisor thread. A wake without a home is dropped and
+logged once; an old own thread is never used as a fallback. Restoration does not create new scope identities or enable an automatic
+scope-creation trigger.
+
+Listing that key in `scopes` applies the configured people, autonomy and other
+settings, without changing its key, threads, directory or stored identity. Removing
+it restores the fixed policy. `enabled: false` disables the configured scope as
+usual. Listing its key for a different client refuses startup and names both
+clients. Removing its client leaves its threads under the existing removed-scope
+rules until the client is configured again.
+
+Orders and ordinary starts in an unlisted stored scope are refused, including
+starts approved from earlier proposals. The host's local command-line connection
+retains its ordinary-start permission; dashboard, chat and plugin connections do
+not receive it. Bots and webhooks supply no input to an unlisted scope, even if an
+id appears in the people configuration. The dashboard labels the stored policy
+as not listed (`Scopes.unlisted`, protocol 5.1). An unlisted channel with no
+stored scope behaves as before.

@@ -19,10 +19,16 @@ Programs outside the daemon (the `hataori` command, a supervisor, a dashboard, p
 
 ## Versions
 
-The protocol version is `major.minor`, now **4.6**. Both hellos carry it.
+The protocol version is `major.minor`, now **5.1**. Both hellos carry it.
 
 - A client and a daemon whose **major** numbers differ refuse each other. The refusal names both versions, for example `protocol version mismatch: client speaks 2.0, daemon speaks 3.0`.
 - With the same major number and different minor numbers they work together.
+
+**5.1:** `Scopes` may report `unlisted: true` for a stored scope absent
+from configuration. It remains visible to its authorized callers; the dashboard
+labels it as not listed. Omission means the configured policy applies. The field
+does not grant start permission; ordinary starts there require the host command
+line. Callers never set this flag or the daemon's internal start permission.
 
 **A 3.x client and a 4.0 daemon.** 4.0 changes `Limits` from complete-report replacement to per-window merging. Omitted windows retain their value and age. `AgentLimits.at` is the oldest retained observation, and `every` is the shortest retained refresh interval. These meanings differ from 3.x, so the two refuse each other even though the JSON fields have the same shape. See `Limits`, `AgentLimits` and [the observation contract](design/limit-observations.md).
 
@@ -995,6 +1001,7 @@ One scope the caller may see; since 3.5.
 |---|---|---|---|
 | `key` | string | required | the scope's key |
 | `name` | string | optional | the config's name for it, else its channel's as the chat service shows it (`SetName`), which is text and absent for a caller that may not read text; absent when neither is known |
+| `unlisted` | boolean | optional | true for a stored scope absent from configuration; omitted for configured policies; policy origin, never a permission (since 5.1) |
 
 ### Type `TrustedFile`
 
