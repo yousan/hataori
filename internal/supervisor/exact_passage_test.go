@@ -1,0 +1,125 @@
+package supervisor
+
+import (
+	"strings"
+	"testing"
+)
+
+// These are isolated inputs to a pure textual predicate, not invented service
+// payloads, captured agent output, or evidence of attribution/authorization.
+func TestExactPassage(t *testing.T) {
+	for _, tc := range []struct {
+		name, current, question string
+		want                    bool
+	}{
+		{"whole", "How does rain form?", "How does rain form?", true},
+		{"substring", "Please find how rain forms today.", "how rain forms", true},
+		{"repeated", "rain forms; rain forms", "rain forms", true},
+		{"changed word", "how rain forms", "how snow forms", false},
+		{"changed case", "how rain forms", "How rain forms", false},
+		{"changed punctuation", "How does rain form?", "How does rain form!", false},
+		{"joined passages", "rain falls and then snow melts", "rain falls snow melts", false},
+		{"reordered", "rain then snow", "snow then rain", false},
+		{"empty question", "rain", "", false},
+		{"whitespace question", "rain", " \n\t", false},
+		{"empty message", "", "rain", false},
+		{"only prior message", "Please explain snow instead.", "How does rain form?", false},
+		{"quoted prior message", "> How does rain form?\nPlease explain snow instead.", "How does rain form?", false},
+		{"space runs", "how   rain\t forms", " how rain forms ", true},
+		{"line breaks", "how\r\nrain\nforms", "how rain forms", true},
+		{"question line breaks", "how rain forms", "how\r\nrain\tforms", true},
+		{"blank lines are whitespace", "how\n\nrain forms", "how rain forms", true},
+		{"unicode whitespace", "how\u00a0rain\u2003forms", "how rain forms", true},
+		{"unicode words", "質問: 雨はなぜ降る？", "雨はなぜ降る？", true},
+		{"unicode not folded", "café", "cafe\u0301", false},
+		{"invalid question UTF8", "rain", "\xff", false},
+		{"invalid message UTF8", "rain\xff", "rain", false},
+		{"quote", "> rain forms", "rain forms", false},
+		{"nested quote", "  >> rain forms", "rain forms", false},
+		{"unicode indented quote", "\u2003> rain forms", "rain forms", false},
+		{"multiline quote", ">>> outside\nrain forms", "rain forms", false},
+		{"after quote", "> other text\n\nrain forms", "rain forms", true},
+		{"both quoted and unquoted", "> rain forms\n\nrain forms", "rain forms", true},
+		{"quote cannot join", "rain\n> unrelated\nforms", "rain forms", false},
+		{"inline", "`rain forms`", "rain forms", false},
+		{"double inline", "``rain ` forms``", "rain", false},
+		{"triple inline", "```rain forms```", "rain forms", false},
+		{"after inline", "`other` rain forms", "rain forms", true},
+		{"before inline", "rain forms `other`", "rain forms", true},
+		{"inline cannot join", "rain `other` forms", "rain forms", false},
+		{"inline cannot join bytes", "rain`other`forms", "rainforms", false},
+		{"multiline inline", "before `other\nrain forms\nother` after", "rain forms", false},
+		{"unclosed inline", "before `rain forms", "rain forms", false},
+		{"escaped delimiter conservative", "\\`rain forms`", "rain forms", false},
+		{"fenced", "```text\nrain forms\n```", "rain forms", false},
+		{"unclosed fence", "```text\nrain forms", "rain forms", false},
+		{"tilde fence", "~~~text\nrain forms\n~~~", "rain forms", false},
+		{"long fence", "````text\n```\nrain forms\n````", "rain forms", false},
+		{"list marker inside fence", "~~~\n- ~~~\nrain forms\n~~~", "rain forms", false},
+		{"wrong fence marker", "~~~\n```\nrain forms\n~~~", "rain forms", false},
+		{"closing fence text", "~~~\n~~~ not a closer\nrain forms\n~~~", "rain forms", false},
+		{"after fence", "```text\nother\n```\nrain forms", "rain forms", true},
+		{"longer closing fence", "~~~text\nother\n~~~~\nrain forms", "rain forms", true},
+		{"fence cannot join", "rain\n```\nother\n```\nforms", "rain forms", false},
+		{"quoted fence", "> ```\n\nrain forms", "rain forms", true},
+		{"quote inside fence", "```\n> ```\nrain forms\n```", "rain forms", false},
+		{"lazy quote", "> other\nrain forms", "rain forms", false},
+		{"list quote", "- > rain forms", "rain forms", false},
+		{"ordered list quote", "1. > rain forms", "rain forms", false},
+		{"nested list quote", "- 1) > rain forms", "rain forms", false},
+		{"list tilde fence", "- ~~~text\nrain forms\n~~~", "rain forms", false},
+		{"stray inline before fence", "prefix ```unfinished\n```\nrain forms\n```", "rain forms", false},
+		{"stray single before fence", "prefix `unfinished\n~~~\n` rain forms\n~~~", "rain forms", false},
+		{"mixed indentation", " \train forms", "rain forms", false},
+		{"mixed indentation two spaces", "  \train forms", "rain forms", false},
+		{"plain list", "- rain forms", "rain forms", true},
+		{"no visibility claim", "rain\u200bforms", "rain\u200bforms", true},
+		{"indented code", "    rain forms", "rain forms", false},
+		{"tab indented code", "\train forms", "rain forms", false},
+		{"indented cannot join", "rain\n    other\nforms", "rain forms", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ExactPassage(tc.current, tc.question); got != tc.want {
+				t.Errorf("ExactPassage(%q, %q) = %v, want %v", tc.current, tc.question, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestExactPassageByteLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name, question string
+		want           bool
+	}{
+		{"500 ASCII bytes", strings.Repeat("a", 500), true},
+		{"501 ASCII bytes", strings.Repeat("a", 501), false},
+		{"500 UTF8 bytes", strings.Repeat("雨", 166) + "ab", true},
+		{"501 UTF8 bytes", strings.Repeat("雨", 167), false},
+		{"500 after folding", strings.Repeat("a", 249) + " \n\t " + strings.Repeat("b", 250), true},
+		{"501 after folding", strings.Repeat("a", 250) + " \n\t " + strings.Repeat("b", 250), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// The whole message may exceed 500 bytes; only the question is bounded.
+			current := strings.Repeat("prefix ", 100) + normalizePassageSpace(tc.question) + " suffix"
+			if got := ExactPassage(current, tc.question); got != tc.want {
+				t.Errorf("normalized bytes %d: got %v, want %v", len(normalizePassageSpace(tc.question)), got, tc.want)
+			}
+		})
+	}
+}
+
+func TestExactPassageLineBoundaries(t *testing.T) {
+	for _, separator := range []string{"\n", "\r\n", "\r", "\v", "\f", "\u0085", "\u2028", "\u2029"} {
+		t.Run("separator "+separator, func(t *testing.T) {
+			if !ExactPassage("rain"+separator+"forms", "rain forms") {
+				t.Error("ordinary line break did not normalize")
+			}
+			if ExactPassage("ordinary"+separator+"> rain forms", "rain forms") {
+				t.Error("quoted text became eligible after a line break")
+			}
+			if ExactPassage("rain"+separator+"> excluded"+separator+"forms", "rain forms") {
+				t.Error("joined passages across a quoted line")
+			}
+		})
+	}
+}
