@@ -50,9 +50,27 @@ func TestRemoteLocalRefusalOversizedPreservesMachine(t *testing.T) {
 	seedRemote(t, f, 2, "reply unrelated")
 	waitFor(t, "both initial turns", 8*time.Second, f.has("turn_ended", 2))
 	c.generation.Add(1)
-	waitFor(t, "machine ready", 5*time.Second, func() bool {
+	waitFor(t, "both sessions dispatchable after catch-up", 5*time.Second, func() bool {
 		a, err := f.run.MachineAvailability(context.Background(), "build")
-		return err == nil && a.State == "ready"
+		if err != nil || a.State != "ready" {
+			return false
+		}
+		// The last acknowledgement makes the machine ready before the other
+		// follower's next poll clears its own catchingUp flag. Establish both
+		// sessions' dispatch readiness before exercising the local refusal.
+		for _, id := range []int64{1, 2} {
+			lv, err := f.run.get(id)
+			if err != nil {
+				return false
+			}
+			lv.mu.Lock()
+			err = f.run.dispatchAllowed(lv)
+			lv.mu.Unlock()
+			if err != nil {
+				return false
+			}
+		}
+		return true
 	})
 	var acknowledgements int
 	if err := f.st.DB.QueryRow(`SELECT count(*) FROM machine_catchup`).Scan(&acknowledgements); err != nil || acknowledgements != 2 {
