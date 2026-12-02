@@ -267,7 +267,7 @@ type failStart struct {
 }
 
 func (s failStart) Start(ctx context.Context, r control.StartRequest) (control.ThreadID, error) {
-	if _, err := s.fe.NewThread(ctx, r.Scope, r.Key, r.Input.Text); err != nil {
+	if _, _, err := s.fe.NewThread(ctx, r.Scope, r.Key, r.Input.Text); err != nil {
 		return 0, err
 	}
 	return 0, errors.New("stopped")
