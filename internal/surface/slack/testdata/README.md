@@ -1,6 +1,6 @@
 # Slack wire captures (in progress, #341)
 
-Real payloads collected on **2026-11-28**, using direct Web API HTTP requests and
+Real payloads collected on **2026-11-28** and **2026-12-02**, using direct Web API HTTP requests and
 Socket Mode with Python `websocket-client` **1.9.0**. **No slack-go/slack version
 was run**: the design names v0.36.0, but SDK parity, including `UploadFileContext`,
 is still missing. These fixtures are wire evidence, not a Slack driver or a claim
@@ -65,6 +65,14 @@ Link markup and controlled test text are preserved, apart from URL/identity
 substitution. Before git, review the output and run the focused capture tests.
 The guard rejects token shapes, non-placeholder IDs, URLs, workspace domains, emails and home paths;
 fixture-derived tests check routing, embedded edit times and cursor correspondence.
+For the UI-deadline run, generated action nonces and HTTP request IDs are also
+replaced consistently, and rendered message clock labels are removed. Wire
+`unix_ns` and browser numeric `date`, `origin` and `stoppedDate` share one integer
+epoch shift, with the earliest host clock's second mapped to 1,000,000,000.
+This clock base is independent of the supplied candidate's already-shifted Slack
+`ts`/`action_ts`: do not subtract those values from a clock. Host monotonic and
+browser performance/event times, read spans and relative intervals are unchanged.
+The run date remains metadata. No original epoch offset is published.
 
 ## Scopes actually exercised
 
@@ -91,12 +99,19 @@ permission changes are outside this recorder.
 
 Every JSON is a real recording with substitutions, not an invented API example.
 Each directory has `00001-run.json` (date, transport version, manifest) and a final
-`*-end.json` reporting whether Socket Mode failed. No disconnect envelope arrived.
-There are **303 records across five runs**, including 66 operator-supplied
+wire `*-end.json`. The dedicated UI trial additionally has four operator DOM/clock
+artifacts; its wire result is `wire_window_complete_ui_pending`. Earlier end
+records report Socket Mode failure separately. No disconnect envelope arrived.
+There are **319 records across six runs**, including 66 operator-supplied
 scrubbed person-run records. Those 66 were audited again and copied byte for byte;
 their raw recordings, UI artifacts and credentials were not accessed for this
 integration. The candidate's workspace domain was already a name placeholder;
 the scrubber and leak guard now also handle that field explicitly.
+The latest 16 operator-supplied scrubbed records contain 12 wire and four UI/clock
+artifacts. Only that candidate was read, then further normalized as described
+above; the original 303 fixtures remain byte-identical. Operator-specific file
+and source labels are generalized. Raw/UI-raw, receipts and credentials were not
+accessed, and no collector or browser was started for this integration.
 
 | Directory / files | Observed scenario |
 |---|---|
@@ -115,6 +130,8 @@ the scrubber and leak guard now also handle that field explicitly.
 | `person-2026-11-28/00031-envelope`, `00034-envelope`, `00037-envelope`, `00051-envelope`, `00052-ack`, `00053-ack` | Two distinct presses and delayed interactive redelivery/ACKs |
 | `person-2026-11-28/00039-webhook-*` through `00050-step` | Both apps' webhook posts and matching events |
 | `person-2026-11-28/00054-envelope` through `00066-end` | Late/missing event ACK windows, retries and final `socket_failure=null` |
+| `captures/ui-deadline-2026-12-02/00001-run` through `00012-ui-end` | Sole generated button, one interactive delivery, five-second ACK and twelve-second wire window |
+| `ui-deadline-2026-12-02/9010-operator-ui-clock-pre`, `9020-operator-ui-observation`, `9030-operator-ui-clock-post`, `9990-operator-ui-result` | Supplied scrubbed DOM transitions, trusted click, notices, clock brackets and operator completion |
 
 ## Observations and open questions
 
@@ -183,11 +200,57 @@ or independently checked**, and the UI observation clock is not established as
 the wire clock. This limited report does not establish a three-second UI deadline
 or show that no error appeared elsewhere. That design fact stays **unverified**.
 
+## Dedicated delayed-button observation (2026-12-02)
+
+The operator reports inspecting source head `4e1d7307`, then running exactly one
+`ui_deadline.py` collector with umask 077 and one trusted CDP-dispatched press on
+the sole generated button. The imported wire records confirm the exact
+channel/message/action/envelope correspondence and exit 0 with
+`wire_window_complete_ui_pending`. There is **one interactive delivery and no
+redelivery in the 12.001-second window**. Its ACK finishes **5.002215 seconds**
+after application receipt, 2.215 ms after its five-second schedule. This differs
+from the November delayed-button sample; neither sample predicts future retries.
+
+The DOM artifact binds to that message and contains one trusted pointerdown /
+mousedown / pointerup / mouseup / click sequence, with `targetMatches=true`.
+Use the **pointerdown event timestamp** as the reported press baseline; the DOM
+`click` event is 149.2 ms later, and listener/tool times are separate. Against the
+browser epoch/host clock mapping, application receipt is about **601.159 ms** after
+pointerdown and ACK completion **5603.371 ms** after it (about 451.959/5454.171 ms
+after the DOM click event). These are recorded-clock differences, not independent
+UTC accuracy measurements or evidence of server-side ACK acceptance.
+
+The artifact records disabled detection at **+211.3 ms**, then enabled detection
+at **+1288.4 ms**, before the wire ACK. Those are detection times, not exact state
+transition times. The observer reports 916 samples at a requested 20 ms interval,
+from **-3115.5 ms to +15844.3 ms** relative to pointerdown, with a **221.4 ms maximum
+gap** and no visibility changes. It retains state/notice changes and summary
+counts, rather than every sample. The operator reports covering the target and
+page-wide role=alert/status/alertdialog, aria-live and toast selectors. Recorded
+notice text is only empty or Slack's existing `loading…`; **no additional error or
+notification was observed in the sampled regions**. This is not proof of absence
+between samples or outside those selectors. No screenshot or observer source was
+supplied, so the selector coverage/count/gap remain observer/operator reports.
+
+Before and after the press, eight same-process host/browser brackets per phase
+give browser-minus-host interval intersections of approximately
+**[-0.561, +0.697] ms** and **[-0.888, +0.743] ms**, including clock-read spans.
+These intersections assume a constant offset within each phase; they do not bound
+unmeasured drift during observation. Separate browser-bracketed `--clock-only`
+probes span **120.4–317.1 ms**. UTC accuracy remains explicitly unknown. Tests
+recompute these relationships from the normalized fixtures; the common epoch
+shift preserves them, without assigning the Slack timestamps to that clock base.
+
+This is checked scrubbed wire/DOM evidence for one five-second-ACK trial. It does
+**not establish a general three-second interactive Socket Mode UI deadline**:
+button re-enablement predates ACK, notification sampling has gaps, and one trial
+cannot settle the deadline. Keep the design's **(unverified)** qualification.
+
 ## Still missing (do not mark #341 complete)
 
-- Full interactive UI deadline evidence: one delayed-button wire sample and
-  scoped operator-reported UI observations are available; page-wide notices,
-  independently checked UI artifacts and a general deadline conclusion are not.
+- A general interactive UI deadline conclusion: the new wire/DOM/clock artifacts
+  support only the bounded observation above; sampling and clock limitations
+  remain. The earlier scoped UI report remains separate.
 - Public-channel captures: no public test channel is provisioned. Do not substitute
   an existing channel. Separate other-app bot-account evidence is also missing.
 - `ratelimited` / `Retry-After`: the bounded update run hit no limit. No fabricated
@@ -196,16 +259,19 @@ or show that no error appeared elsewhere. That design fact stays **unverified**.
 - Go SDK behavior/version validation, especially `UploadFileContext`. The HTTP
   flow succeeded, but that is not evidence that the library was exercised.
 - A `disconnect` envelope did not occur; the recorder will keep it if received.
-- Independent final review and final PR/main CI gates. This work remains draft.
+- Metadata recovery: paginated reads did not establish reliable metadata recovery.
+- Independent final/provider reviews and full exact-head/actual-main CI gates.
+  Missing scenarios and final acceptance remain supervisor-owned.
 
-## Dedicated UI-deadline preparation (not run live)
+## Dedicated UI-deadline entrypoint and operator procedure
 
 `ui_deadline.py` replaces the previously proposed but nonexistent entrypoint.
-Its source is prepared and tested **offline only**. It does not rerun `person()`.
-The existing 303 recordings, including the 66-record/14-step person run, are
-unchanged. Inspect the exact implementation/authority reviews and coordinate with
-the operator before any live use. This preparation authorizes no live capture,
-browser action, provider call or promotion of the draft.
+It was prepared/tested offline, then used by the operator for the separately
+authorized December trial above. It does not rerun `person()`. The original 303
+recordings, including the 66-record/14-step person run, are unchanged. Inspect the
+applicable exact-head reviews and coordinate with the operator before any new
+live use. These instructions alone authorize no capture, browser action,
+provider call or merge.
 
 From the repository root, after operator coordination:
 
@@ -280,6 +346,6 @@ correlation inconclusive. No tool-request time is substituted for the click.
 
 Raw wire/UI artifacts remain private. A later authorized handoff must consistently
 scrub every real ID, name, workspace domain, URL and credential across wire, clock
-and UI evidence and rerun the existing leak checks. No new raw handoff is made by
-this source preparation. SDK, 429, metadata recovery, other-bot/public-channel
+and UI evidence and rerun the existing leak checks. No raw handoff was made for
+this integration. SDK, 429, metadata recovery, other-bot/public-channel
 evidence, full UI conclusions and final review/CI/merge gates remain separate.

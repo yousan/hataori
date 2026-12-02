@@ -18,6 +18,149 @@ def recordings(scenario):
 
 
 class CaptureTests(unittest.TestCase):
+    def test_ui_deadline_observed_wire_and_click_binding(self):
+        docs = recordings("ui-deadline-2026-12-02")
+        wire = docs[:12]
+        self.assertEqual([d["sequence"] for d in wire], list(range(1, 13)))
+        calls = [d for d in wire if d.get("source") == "http"]
+        self.assertEqual([d["request"]["method"] for d in calls],
+                         ["auth.test", "apps.connections.open", "chat.postMessage"])
+        posted = calls[-1]["body"]
+        binding = next(d for d in wire if d.get("source") == "ui-binding")
+        deliveries = [d for d in wire if d.get("body", {}).get("type") == "interactive"]
+        self.assertEqual(len(deliveries), 1)  # No redelivery in this window only.
+        delivery = deliveries[0]
+        p = delivery["body"]["payload"]
+        self.assertEqual(p["container"]["message_ts"], posted["ts"])
+        self.assertEqual(p["channel"]["id"], posted["channel"])
+        self.assertEqual(p["actions"][0]["action_id"], binding["action_id"])
+        self.assertEqual(p["message"]["ts"], binding["message_ts"])
+        acks = [d for d in wire if d.get("source") == "socket-send"]
+        self.assertEqual(len(acks), 1)
+        ack = acks[0]
+        self.assertEqual(ack["envelope_id"], delivery["body"]["envelope_id"])
+        self.assertAlmostEqual(ack["since_first_seconds"], 5.002214887, places=8)
+        self.assertAlmostEqual(ack["schedule_lateness_upper_seconds"], 0.002214887, places=8)
+        self.assertAlmostEqual(ack["send_finished_monotonic_seconds"]-
+                               delivery["received_monotonic_seconds"], ack["since_first_seconds"], places=8)
+        complete = next(d for d in wire if d.get("source") == "ui-complete")
+        self.assertGreaterEqual((complete["clock"]["monotonic_ns"]-delivery["clock"]["monotonic_ns"])/1e9, 12)
+        self.assertEqual(wire[-1]["result"], "wire_window_complete_ui_pending")
+        self.assertEqual(wire[-1]["exit_code"], 0)
+        ui = next(d for d in docs if d.get("source") == "operator-browser-observer")
+        self.assertEqual(ui["button_lookup"]["n"], 1)
+        self.assertEqual(ui["button_lookup"]["buttons"], 1)
+        observer = ui["observer"]
+        clicks = observer["clicks"]
+        self.assertEqual([c["type"] for c in clicks], ["pointerdown", "mousedown", "pointerup", "mouseup", "click"])
+        for c in clicks:
+            self.assertTrue(c["isTrusted"] and c["inButton"] and c["targetMatches"])
+            self.assertEqual(c["msgTs"], binding["message_ts"])
+        baseline = clicks[0]["eventTimeStamp"]  # Press baseline, not tool/handler time.
+        self.assertAlmostEqual(clicks[-1]["eventTimeStamp"]-baseline, 149.2, places=3)
+        changes = [s for s in observer["states"] if s["state"].get("disabled") is True]
+        self.assertEqual(len(changes), 1)
+        self.assertAlmostEqual(changes[0]["perf"]-baseline, 211.3, places=3)
+        self.assertAlmostEqual(observer["states"][-1]["perf"]-baseline, 1288.4, places=3)
+        self.assertAlmostEqual(observer["maxGap"], 221.4, places=3)
+        self.assertGreater(baseline-observer["firstSample"], 3100)
+        self.assertGreater(observer["lastSample"]-baseline, 15800)
+        self.assertEqual(observer["samples"], 916)
+        self.assertEqual(observer["visibility"], [])
+        texts = {r["text"] for n in observer["notices"] for r in n["regions"]}
+        self.assertEqual(texts, {"", "loading\u2026"})  # Sampled selectors, not a universal absence claim.
+
+    def test_ui_clock_mapping_bounds_and_press_baseline(self):
+        docs = recordings("ui-deadline-2026-12-02")
+        D = Decimal
+        for doc in (d for d in docs if d.get("label") in {"pre", "post"}):
+            intervals = []
+            for r in doc["rows"]:
+                if r["kind"] == "inprocess":
+                    b = D(str(r["browser"]["origin"]))+D(str(r["browser"]["perf"]))
+                    lo, hi = r["host_before"], r["host_after"]
+                    intervals.append((b-D(hi["unix_ns"])/10**6-D(hi["read_span_ns"])/2/10**6,
+                                      b-D(lo["unix_ns"])/10**6+D(lo["read_span_ns"])/2/10**6))
+                else:
+                    a, b = r["browser_before"], r["browser_after"]
+                    width = D(str(b["perf"]))-D(str(a["perf"]))
+                    self.assertGreater(width, 120)
+                    self.assertLess(width, 320)
+                    self.assertIsNone(r["host_probe"]["utc_accuracy_error_ns"])
+            self.assertEqual(len(intervals), 8)
+            lower, upper = max(i[0] for i in intervals), min(i[1] for i in intervals)
+            self.assertLessEqual(lower, upper)
+            self.assertGreater(lower, D("-0.9"))
+            self.assertLess(upper, D("0.8"))
+        ui = next(d["observer"] for d in docs if d.get("source") == "operator-browser-observer")
+        baseline = D(str(ui["installed"]["origin"]))+D(str(ui["clicks"][0]["eventTimeStamp"]))
+        delivery = next(d for d in docs if "received_monotonic_seconds" in d)
+        ack = next(d for d in docs if "send_finished_monotonic_seconds" in d)
+        self.assertAlmostEqual(float(D(delivery["clock"]["unix_ns"])/10**6-baseline), 601.159424, places=5)
+        self.assertAlmostEqual(float(D(ack["clock"]["unix_ns"])/10**6-baseline), 5603.371025, places=5)
+        self.assertIsNone(delivery["clock"]["utc_accuracy_error_ns"])
+
+    def test_scrub_ui_clocks_nonce_and_rendered_time(self):
+        docs = recordings("ui-deadline-2026-12-02")
+        # Scalar substitutions in the real operator wire/DOM shapes.
+        nonce = "ui_deadline_"+"a"*32
+        for d in docs:
+            if d.get("source") == "ui-binding":
+                d["action_id"] = nonce
+            if "x-slack-req-id" in d.get("headers", {}):
+                d["headers"]["x-slack-req-id"] = "b"*32
+        ui = next(d for d in docs if d.get("source") == "operator-browser-observer")
+        ui["observer"]["states"][1]["state"]["messageText"] = "name-3 APP 4:14 PM"
+        def shift(v):
+            if isinstance(v, dict):
+                for k, x in v.items():
+                    if isinstance(x, (int, float)):
+                        if k == "unix_ns":
+                            v[k] += 700000000*10**9
+                        elif k in {"date", "origin", "stoppedDate"}:
+                            v[k] += 700000000*1000
+                    shift(x)
+            elif isinstance(v, list):
+                for x in v:
+                    shift(x)
+        shift(docs)
+        def values(doc, key):
+            if isinstance(doc, dict):
+                for k, v in doc.items():
+                    if k == key and isinstance(v, (int, float)):
+                        yield v
+                    yield from values(v, key)
+            elif isinstance(doc, list):
+                for v in doc:
+                    yield from values(v, key)
+        with tempfile.TemporaryDirectory() as tmp:
+            source, out = Path(tmp)/"source", Path(tmp)/"out"
+            source.mkdir()
+            for i, d in enumerate(docs):
+                (source/f"{i:03d}.json").write_text(json.dumps(d))
+            before = [p.read_bytes() for p in sorted(source.glob("*.json"))]
+            scrub.scrub(source, out)
+            cleaned = [json.loads(p.read_text()) for p in sorted(out.glob("*.json"))]
+            self.assertEqual(before, [p.read_bytes() for p in sorted(source.glob("*.json"))])
+            self.assertFalse(nonce in json.dumps(cleaned), "action nonce was retained")
+            self.assertFalse("4:14 PM" in json.dumps(cleaned), "rendered time was retained")
+            for d in cleaned:
+                request_id = d.get("headers", {}).get("x-slack-req-id")
+                if request_id:
+                    self.assertRegex(request_id, r"^opaque-[0-9]+$")
+            old = list(values(docs, "unix_ns"))
+            new = list(values(cleaned, "unix_ns"))
+            self.assertLess(max(new), 1100000000*10**9)
+            self.assertEqual([x-old[0] for x in old], [x-new[0] for x in new])
+            offset_ns = old[0]-new[0]
+            for key in ("date", "origin", "stoppedDate"):
+                for a, b in zip(values(docs, key), values(cleaned, key)):
+                    self.assertAlmostEqual(a-b, offset_ns/10**6, delta=0.001)
+            for key in ("monotonic_ns", "perf", "eventTimeStamp", "msgTs", "ts", "action_ts"):
+                self.assertEqual(list(values(docs, key)), list(values(cleaned, key)))
+            self.assertEqual(scrub.TIMESTAMP.findall(json.dumps(docs)),
+                             scrub.TIMESTAMP.findall(json.dumps(cleaned)))
+
     def test_person_steps_and_message_shapes(self):
         docs = recordings("person-2026-11-28")
         self.assertEqual([d["sequence"] for d in docs], list(range(1, 67)))

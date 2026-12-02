@@ -20,10 +20,11 @@ func TestCaptureTools(t *testing.T) {
 }
 
 var (
-	slackID    = regexp.MustCompile(`\b(?:[UTCAFBGDWE][A-Z0-9]{8,}|Ev[A-Za-z0-9]{8,})\b`)
-	tokenShape = regexp.MustCompile(`(?:xox[bpe]-|xapp-)[A-Za-z0-9-]+`)
-	urlShape   = regexp.MustCompile(`(?:https?|wss)://[^\s<>|"\\]+`)
-	emailShape = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`)
+	slackID     = regexp.MustCompile(`\b(?:[UTCAFBGDWE][A-Z0-9]{8,}|Ev[A-Za-z0-9]{8,})\b`)
+	tokenShape  = regexp.MustCompile(`(?:xox[bpe]-|xapp-)[A-Za-z0-9-]+`)
+	urlShape    = regexp.MustCompile(`(?:https?|wss)://[^\s<>|"\\]+`)
+	emailShape  = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`)
+	actionNonce = regexp.MustCompile(`ui_deadline_[0-9a-f]{32}`)
 )
 
 // Never include the matching value in failures: it might be a credential.
@@ -40,6 +41,15 @@ func captureLeaks(data string) []string {
 						!regexp.MustCompile(`^name-[0-9]+$`).MatchString(domain) {
 						found = append(found, "unredacted workspace domain")
 					}
+					if n, ok := child.(float64); ok &&
+						((key == "unix_ns" && n >= 1100000000e9) ||
+							((key == "date" || key == "origin" || key == "stoppedDate") && n >= 1100000000e3)) {
+						found = append(found, "unshifted UI/wire clock")
+					}
+					if s, ok := child.(string); key == "messageText" && ok &&
+						regexp.MustCompile(`\b[0-9]{1,2}:[0-9]{2}\s*[AP]M\b`).MatchString(s) {
+						found = append(found, "rendered wall-clock time")
+					}
 					checkDomain(child)
 				}
 			case []any:
@@ -52,6 +62,9 @@ func captureLeaks(data string) []string {
 	}
 	if tokenShape.MatchString(data) {
 		found = append(found, "token-shaped string")
+	}
+	if actionNonce.MatchString(data) {
+		found = append(found, "unredacted generated action nonce")
 	}
 	for _, id := range slackID.FindAllString(data, -1) {
 		num := id[1:]
@@ -111,6 +124,11 @@ func TestLeakShapes(t *testing.T) {
 		`<https://example.invalid/redacted-url-1|https://files.slack.com/files-pri/test>`,
 		`<https://example.invalid/redacted-url-1?signature=secret|test link label>`,
 		`{"payload":{"team":{"domain":"test-workspace-domain"}}}`,
+		"ui_deadline_" + strings.Repeat("a", 32),
+		`{"clock":{"unix_ns":1700000000000000000}}`,
+		`{"browser":{"date":1700000000000,"origin":1700000000000}}`,
+		`{"stoppedDate":1700000000000}`,
+		`{"messageText":"APP 4:14 PM"}`,
 	} {
 		if len(captureLeaks(s)) == 0 {
 			t.Error("missed leak shape")
@@ -120,6 +138,8 @@ func TestLeakShapes(t *testing.T) {
 		`U0000000001 Ev0000000002 https://example.invalid/redacted-url-1 user1@example.com`,
 		`<https://example.invalid/redacted-url-1|test link label>`,
 		`{"payload":{"team":{"domain":"name-1"}}}`,
+		`{"clock":{"unix_ns":1000000000000000000},"browser":{"date":1000000000000,"origin":999999900000}}`,
+		`{"action_id":"ui_deadline_action_1","messageText":"name-1 APP redacted-clock"}`,
 	} {
 		if len(captureLeaks(s)) != 0 {
 			t.Fatal("rejected placeholders")

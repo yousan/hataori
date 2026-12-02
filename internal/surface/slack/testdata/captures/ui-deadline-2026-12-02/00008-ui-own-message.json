@@ -1,0 +1,84 @@
+{
+  "sequence": 8,
+  "elapsed_seconds": 2.15432,
+  "source": "socket-receive",
+  "body": {
+    "envelope_id": "00000000-0000-0000-0000-000000000001",
+    "payload": {
+      "token": "redacted-credential",
+      "team_id": "T0000000005",
+      "context_team_id": "T0000000005",
+      "context_enterprise_id": null,
+      "api_app_id": "A0000000001",
+      "event": {
+        "type": "message",
+        "user": "U0000000007",
+        "ts": "1000000000.948209",
+        "bot_id": "B0000000002",
+        "app_id": "A0000000001",
+        "text": "[hataori test] UI deadline; click the sole button once",
+        "team": "T0000000005",
+        "bot_profile": {
+          "id": "B0000000002",
+          "deleted": false,
+          "name": "name-3",
+          "updated": 999675998,
+          "app_id": "A0000000001",
+          "user_id": "U0000000007",
+          "icons": {
+            "image_36": "https://example.invalid/redacted-url-2",
+            "image_48": "https://example.invalid/redacted-url-3",
+            "image_72": "https://example.invalid/redacted-url-4"
+          },
+          "team_id": "T0000000005"
+        },
+        "blocks": [
+          {
+            "type": "actions",
+            "block_id": "opaque-5",
+            "elements": [
+              {
+                "type": "button",
+                "action_id": "ui_deadline_action_1",
+                "text": {
+                  "type": "plain_text",
+                  "text": "ACK after five seconds",
+                  "emoji": true
+                },
+                "value": "ui_deadline_action_1"
+              }
+            ]
+          }
+        ],
+        "channel": "C0000000003",
+        "event_ts": "1000000000.948209",
+        "channel_type": "group"
+      },
+      "type": "event_callback",
+      "event_id": "Ev0000000004",
+      "event_time": 1000000000,
+      "authorizations": [
+        {
+          "enterprise_id": null,
+          "team_id": "T0000000005",
+          "user_id": "U0000000007",
+          "is_bot": true,
+          "is_enterprise_install": false
+        }
+      ],
+      "is_ext_shared_channel": false,
+      "event_context": "opaque-6"
+    },
+    "type": "events_api",
+    "accepts_response_payload": false,
+    "retry_attempt": 0,
+    "retry_reason": ""
+  },
+  "clock": {
+    "monotonic_ns": 511407140099023,
+    "unix_ns": 1000000002278453848,
+    "read_span_ns": 1153,
+    "utc_accuracy_error_ns": null,
+    "browser_offset_error_ns": null
+  }
+}
