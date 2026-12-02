@@ -52,6 +52,7 @@ type pendingInput struct {
 	request int
 	turn    string
 	steer   bool
+	refused bool   // rejected steer retained in arrival order until all replies arrive
 	thread  string // frozen native thread for IdleOnly acknowledgement
 }
 
@@ -169,7 +170,8 @@ func (c *codec) Open() agent.Actions {
 	if c.spec.ResumeID != "" {
 		method = "thread/resume"
 		p["threadId"] = c.spec.ResumeID
-	} else if c.spec.Effort != "" {
+	}
+	if c.spec.Effort != "" && (c.spec.ResumeID == "" || c.spec.Confine != nil) {
 		if config, ok := p["config"].(map[string]any); ok {
 			config["model_reasoning_effort"] = c.spec.Effort
 		} else {
@@ -479,7 +481,12 @@ func (c *codec) response(a *agent.Actions, m message, line []byte) {
 		c.session = r.Thread.ID
 		ready := agent.Event{Kind: agent.SessionReady, SessionID: c.session, Model: r.Model, Effort: r.Effort}
 		if c.spec.Confine != nil {
-			if c.opts.confinedInstructions == "" {
+			_, selectionErr := confinedModelCatalog(r.Model, r.Effort)
+			// Retained pre-upgrade resume handshakes can report no effort.
+			// Only recovery admits that absence; every following turn still
+			// sends the validated configured effort explicitly.
+			effortMatches := c.spec.Effort == "" || r.Effort == c.spec.Effort || c.recoverGate && c.spec.ResumeID != "" && r.Effort == ""
+			if c.opts.confinedInstructions == "" || selectionErr != nil || r.Model != c.spec.Model || !effortMatches {
 				c.closed = true
 				c.emit(a, agent.Event{Kind: agent.SessionEnded, Reason: agent.BlockedAtStart})
 				return

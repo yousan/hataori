@@ -326,7 +326,7 @@ func (c *Core) again(ctx context.Context, tx *store.Tx, id control.ThreadID, sco
 		dir = workspace.String
 	}
 	first := FirstInput{AcceptedOperation: old.AcceptedOperation, Principal: old.Principal, From: old.From, Key: old.Key, Text: old.Text, Link: old.Link,
-		Before: old.Before, After: old.After, Via: old.Via, Context: old.Context, Dir: dir, NoInput: old.NoInput}
+		Before: old.Before, After: old.After, Via: old.Via, Files: old.Files, Attachments: old.Attachments, Context: old.Context, Dir: dir, NoInput: old.NoInput}
 	if old.Wake {
 		// A woken session's agent would have resumed the conversation; the
 		// new one gets it before the input, as a session that replaces one
@@ -377,7 +377,7 @@ func (c *Core) again(ctx context.Context, tx *store.Tx, id control.ThreadID, sco
 	}
 	l.AcceptedOperation = first.AcceptedOperation
 	l.Dir, l.Principal, l.From, l.Key, l.Context, l.NoInput = first.Dir, first.Principal, first.From, first.Key, first.Context, first.NoInput
-	l.Input = control.Input{Text: first.Text, Link: first.Link, Before: first.Before, After: first.After, Via: first.Via}
+	l.Input = first.Input()
 	return l, waits, nil
 }
 

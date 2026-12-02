@@ -29,6 +29,12 @@ How to read it:
 9. **Two things have no hook:** the folder-trust dialog at a workspace's first start, and the end of an interrupted turn. Section 3.5 says how each is handled; the first is answered by keys before the session starts (decided, section 10).
 10. **hataori is added to the terminals people already use, not a replacement for them.** Its own session host stays the default, but holding a terminal is a replaceable part, so tmux, and on macOS cmux and iTerm2, can hold a session too. With a Claude Code plugin the person installs, a session they started in their own window reports through the same hooks and can be taken in as a thread, explicitly, by its owner (sections 4.3 and 4.8; decided 2026-11-19, section 10).
 
+### Review invariants
+
+Review every feature and pull request against these invariants:
+
+- [ ] **Conversation continuity.** Automatic launch and lifecycle paths keep an existing conversation in its chat thread. Check restart, sleep/resume, recovery, config changes and a lost agent conversation against [the rule in section 10](#conversation-continuity). A replacement chat thread requires a person to close the old thread first. An explicit additional chat link (section 5.2) keeps the existing links and is not a replacement.
+
 ## 2. What c-lord taught us
 
 ### 2.1 Feature inventory
@@ -466,7 +472,7 @@ The driver splits long text, picks buttons or a menu, and maps a status to whate
 
 - **The first link** is made when the thread starts: the scope's owner opens the chat thread, from the trigger message when there is one, and the core stores it with the thread in the same transaction. A conversation that a call starts (#857) may be linked to the chat thread it was called in, which was there before; a look-up has no link.
 - **A second link is attached by hand**, from the channel that should show the thread: `/attach <number>` there, or `<trigger> attach <number>` on a surface without commands. The front end calls `Link` with that channel and no conversation; once the core allows the link, it asks that client, as it asks a scope's owner at `Start`, to open a chat thread in the channel, titled like the thread, so a refused attach opens nothing. Used inside a chat thread, `/attach` links that chat thread. hataori never opens a link in another channel by itself. *Why:* the person who attaches is looking at the channel that will show the work, so nobody gets a copy of a conversation they did not ask for; an automatic link would post every thread of a scope into every channel allowed to show it, and would need a rule for which channel of several; attaching also works for threads that started before the channel was allowed.
-- **A link in another channel needs the config.** A thread belongs to one scope, and a link outside the scope's own channel is made only when the scope's config lists that channel in `show_in`, as `<client>:<channel>`. Without the entry no link is made, nothing is posted there, and the refusal is logged with the thread, the client and the channel. So a thread is never copied into a channel with a wider audience by accident. A link whose channel is no longer listed when its client's front end starts is not served: nothing is posted there and nothing written there is input, then or once the entry is back, when the link counts as made at that start; what waited to be posted there is dropped at the start, and the link itself stays, so that the entry put back shows the thread there again (#572).
+- **A link in another channel needs the config.** A thread belongs to one scope, and a link outside the scope's own channel is made only when the scope's config lists that channel in `show_in`, as `<client>:<channel>`. Without the entry no link is made, nothing is posted there, and the refusal is logged with the thread, the client and the channel. So a thread is never copied into a channel with a wider audience by accident. A link whose channel is no longer listed when its client's front end starts is not served: nothing is posted there and nothing written there is input, then or once the entry is back, when the link counts as made at that start; what waited to be posted there is dropped at the start, and the link itself stays, so that the entry put back shows the thread there again (#572). Each restored link keeps an output boundary at the latest event when links are settled: older events never make new outbox rows there, including delayed progress or held output, while other links retain their backlog (#1036). Outbox rows also carry the earliest event covered by their content: a turn activity file, a running-tool progress line or a subagent end line that straddles restoration is refused there, even if its delivery key is newer than the boundary.
 - **The same people.** `Link` is checked like `Send`: the person (section 5.5) must be allowed in the thread's scope; the channel the link is in does not widen or narrow that. Every input through any link goes through the same check.
 - **A link says who opened its conversation** (#857): the client, or somebody before the link was made, as with `/attach` or a call in a chat thread that was there. hataori archives (`archive_when_asleep`), renames and closes only a conversation that its client opened. Of the links made before, a thread's first link counts as opened by the client and every other one as not, so that a doubtful one is left alone. A link of a confined thread in a private chat thread is refused, however it is made, unless the scope's `private_threads` says otherwise (section 7.1): before the core allows one, it asks that client's front end, and a client that cannot tell counts as saying that it is private, but for a conversation that it opened itself.
 - **Every link reads the same conversation.** Besides the agent's output, each link shows the input and answers given through the other links, from the `input` and `answer` events, which name the link and the person they came through: one line each, `<person>: <text>`. The link the input came through does not get it again. Input and answers given in the dashboard (section 7.2) come through no link: their events say so with `via` `dashboard`, and every link shows them the same way. So does the prompt of a turn typed at the agent's terminal, through `hataori attach` or the dashboard's terminal, when the agent reports it: its `input` event has `via` `terminal` and the owner as its person, since only the owner can reach a session's terminal (section 7.2); the turn's final answer follows after the line "(typed at the terminal)" (section 4.3). Input that came through no link and names no `via`, such as the supervisor's, is not copied. A message that did not reach the agent (a guest's, one refused, one in a closed thread) produces no event and is not copied to any link.
@@ -535,7 +541,7 @@ So a running instance accepts exactly whom it accepts today, and the daemon logs
 │   ├── log/
 │   └── sessions/<id>/        events.ndjson, terminal log, host socket, agent settings, attachments
 ├── workspaces/<number>/   the thread's workspace; threads made before links keep their stored path
-├── mirrors/      one bare mirror per remote
+├── mirrors/      one selected mirror per remote, plus retained generations
 └── trash/        removed workspaces, kept for the retention period
 ```
 
@@ -595,9 +601,15 @@ Who is allowed is in the config file, not in the database: the people, their ids
 
 ### 6.3 Workspaces and mirrors
 
-A workspace is a full clone per thread. To avoid downloading a repository for every thread, hataori keeps one bare mirror per remote, fetches it before a clone, and clones from it. The rule: **a workspace stays valid if its mirror is deleted.** So the clone takes its objects by hard link or copy, not by a reference to the mirror's object store, and its `origin` points at the real remote. (c-lord references the mirror's objects and protects them by never pruning the mirror.) A mirror that cannot be fetched in time is used as it is, or skipped; it never blocks a thread.
+A workspace is a full clone per thread. To avoid downloading a repository for every thread, hataori fetches the selected bare mirror of a remote before each clone and clones from it. Older recovery generations may be retained, as described below. The rule: **a workspace stays valid if its mirror is deleted.** So the clone takes its objects by hard link or copy, not by a reference to the mirror's object store, and its `origin` points at the real remote. (c-lord references the mirror's objects and protects them by never pruning the mirror.) A mirror that cannot be fetched in time is used as it is, or skipped; it never blocks a thread.
 
-A mirror's branches and tags are made those of the remote before each clone, so that a workspace has no branch or tag the remote no longer has: the proof of section 4.6 would refuse to remove it for that (#832). What the remote deleted or moved may be nowhere but in the mirror, so the mirror drops no object for it. First what only adds to the mirror is fetched, without force and without pruning. Then hataori asks what branches and tags the remote has. When that is not what the fetch got, as when the remote moved on since, or is not in the mirror with all that it reaches, nothing is dropped. What a branch or tag is to be moved to gets a ref below `refs/hataori/fetched/` until one holds it. Then each tip that the branches and tags would no longer name, and that neither those of the remote nor a kept ref reach, gets a ref `refs/hataori/kept/<object id>` (an annotated tag its tag object; another name when that one cannot be had). So does what the reflog of such a branch or tag names, in a mirror that has reflogs. (One that has them in a reftable keeps the branch or tag.) Only when both are read back are branches and tags deleted and moved, each only from the value that was looked at. A daemon that dies in between leaves every tip reachable, and the next update finishes, once a git that the dead daemon started to change refs has ended too. (A lock file that a killed git left on `packed-refs` stays, and as long as it does no packed branch is deleted.) When a tip cannot be kept, nothing is deleted or moved; then, and when the remote cannot be asked or the branch of its `HEAD` cannot be told, a workspace may still have a branch that the remote has not. When the remote deleted the branch that the mirror's `HEAD` names, `HEAD` follows the remote's. Nothing in hataori moves or deletes a kept ref, and a `gc` of the mirror drops no object (`gc.pruneExpire` is `never` there): it may run while refs are made and deleted, and does not read them all at once. `git gc --prune=<date>` and `git prune` by hand go past that, as in any repository: not while hataori runs. The mirror hides `refs/hataori` from everyone who reads from it or pushes to it (`transfer.hideRefs`; the user's and the system's config cannot undo it, only a later entry of the mirror's own or of the environment), so that no kept ref gets into a workspace; and a remote inside an instance root proves nothing in the first place. The objects of kept refs do get into a workspace, with the mirror's other objects, where nothing names them.
+A mirror's branches and tags are made those of the remote before each clone, so that a workspace has no branch or tag the remote no longer has: the proof of section 4.6 would refuse to remove it for that (#832). What the remote deleted or moved may be nowhere but in the mirror, so the mirror drops no object for it. First what only adds to the mirror is fetched, without force and without pruning. Then hataori asks what branches and tags the remote has. When that is not what the fetch got, as when the remote moved on since, or is not in the mirror with all that it reaches, nothing is dropped. What a branch or tag is to be moved to gets a ref below `refs/hataori/fetched/` until one holds it. Then each tip that the branches and tags would no longer name, and that neither those of the remote nor a kept ref reach, gets a ref `refs/hataori/kept/<object id>` (an annotated tag its tag object; another name when that one cannot be had). So does what the reflog of such a branch or tag names, in a mirror that has reflogs. (One that has them in a reftable keeps the branch or tag.) Only when both are read back are branches and tags deleted and moved, each only from the value that was looked at. A daemon that dies in between leaves every tip reachable, and the next update finishes, once a git that the dead daemon started to change refs has ended too. (Git locks are handled by selecting a new generation, as below; they are never removed.) When a tip cannot be kept, nothing is deleted or moved; then, and when the remote cannot be asked or the branch of its `HEAD` cannot be told, a workspace may still have a branch that the remote has not. When the remote deleted the branch that the mirror's `HEAD` names, `HEAD` follows the remote's. Nothing in hataori moves or deletes a kept ref, and a `gc` of the mirror drops no object (`gc.pruneExpire` is `never` there): it may run while refs are made and deleted, and does not read them all at once. `git gc --prune=<date>` and `git prune` by hand go past that, as in any repository: not while hataori runs. The mirror hides `refs/hataori` from everyone who reads from it or pushes to it (`transfer.hideRefs`; the user's and the system's config cannot undo it, only a later entry of the mirror's own or of the environment), so that no kept ref gets into a workspace; and a remote inside an instance root proves nothing in the first place. The objects of kept refs in the selected generation do get into a workspace, with that generation's other objects, where nothing names them. Objects retained only in an older generation do not accompany a new clone.
+
+**Recovery from a Git lock (#919).** A `config.lock`, `packed-refs.lock`, `HEAD.lock` or a lock below `refs/` may belong to a live Git that somebody started by hand. Even a prepared `git update-ref --stdin` transaction can close its lock's descriptor while waiting to commit, so age, the daemon's separate flock and a process/descriptor probe cannot prove that a lock is stale. No such lock is removed. Before changing a mirror, hataori checks for these locks; it also checks after an update, since a killed Git may have left one.
+
+When there is a lock, hataori builds a separate bare generation from the upstream repository under the same bounded deadline. Only after the clone is complete, its hidden-ref and no-pruning settings are established, it has no object alternates, and its files and directories are synced, is it published at a unique final pathname below `mirrors/`. An atomically replaced, synced private pointer under `state/mirrors-tmp/` selects it for future updates and clones. The existing per-remote flock covers selection, publication and the workspace clone; each Git command receives the concrete selected pathname, never a pathname redirected by the pointer. An absent pointer selects the original mirror; an invalid, foreign or unreadable pointer causes an upstream fallback. A recovery that fails before selection leaves the previous generation selected and may use it as-is.
+
+Every previous generation stays at exactly its original pathname, including the original `<key>.git` directory, its locks, untracked files, refs, reflogs and objects. No symlink replaces it and no directory is renamed away. A live Git may still commit or abort there after selection changes, without touching the new generation. Work retained only there stays there; it is not assumed copied into the fresh generation. Published generations orphaned by an interrupted pointer publication are retained too. There is no generation cleanup in this change: their number and retained storage can grow. Removing generations needs a separate proof and procedure. Existing workspaces remain independent of every generation, and a repository anywhere inside the instance root remains no backup for removal's proof (section 4.6).
 
 A clone is made in a directory of its own and renamed into place, so a half-made workspace never appears. Right before the rename, the core records where the workspace goes and the device and inode of the clone, which the rename keeps. A daemon that died before it recorded the finished workspace takes the directory at that place only when its device and inode match. If nothing is there, it clones again; any other directory there is refused and left as it is. Nothing is written into the workspace to mark it.
 
@@ -685,7 +697,7 @@ Under the scope's autonomy (below) a send or a start can be a proposal that a pe
 
 **Who its tools are** (#269; decisions 1 and 2 of #267). `hataori mcp --scope <scope>` connects to the control socket with a token in its hello (`$HATAORI_TOKEN`), which the daemon issues for each supervisor session and puts in that session's MCP config, in its state directory, outside the workspace. The daemon binds the connection to the Caller it issued the token for: that scope only, `OpRead | OpStart | OpSend`, every `Send` treated as `Refuse` (`Caller.RefuseBusy`), and every input marked (`Caller.Mark`) except an answer to an open question. Nothing `hataori mcp` sends widens it. An unknown or revoked token is refused and logged without the token; a connection with no token is still the owner. The caller's id is `supervisor:<scope>`, and the operator makes it a person by listing that id under a person of its own and that person in the scope's `people`: then the core's one check (section 5.1) allows its `Start` and `Send`, and its events name that person. Without the entry it can read its scope but gives no input, and removing the entry turns the supervisor off for that scope. Each input it gives, other than an answer to an open question, starts with the line `From the supervisor of this channel:`, added by the core from the caller, never by `hataori mcp`; a thread's title is made from the text without it. A send that answers a worker's open question is not marked, since the question tool takes the answer line by line or as a choice's label; the `answer` event names the supervisor's person. `read_thread` returns at most `--output-max` bytes of output (4096 when not given), with a line saying it was cut. A tool's refusal is a tool error that starts with the reason: `busy`, `not in this scope` or `not allowed`.
 
-**Its thread and its session** (#270; decision 3 of #267). A scope names its supervisor in the config (`scopes[].supervisor`: the agent, the model, the effort and instructions). The daemon starts its thread once, as the owner, in the scope's own channel, opened by the scope's front end like any thread, under the key `hataori-supervisor`. After a restart the daemon takes the scope's supervisor thread by its kind (section 5.1; before #857, the scope's newest confined thread), so nothing starts twice; a failed one is kept, and one the owner closed is replaced by a new one, under the key `hataori-supervisor-after-<number>` (closing a failed supervisor is how a person asks for a new one). A Start key is kept per scope, so a daemon that died during that Start gets the same thread back. The thread is started confined: `core.Core.StartConfined`, which is no operation of the control API, records it on the thread, and its directory is the scope's, in `<root>/confined/`, given by the workspace maker instead of a clone and outside `workspaces/`, which is all the remover removes; the core refuses to remove it anyway (#645; before, each thread had `<root>/confined/<number>`, made empty; below, *Its directory and its notes*). When the config names no model, its model is the one the selected supervisor agent's order gives a thread of the scope, and its effort is `high` (#652; below, *Its model and effort*). Every launch of its sessions, new, resumed after sleep, recovered after a daemon died or begun again for a lost conversation, reads the thread's confinement in the runner, so none is ever unconfined: the spec gets `Confine` with the MCP servers the daemon gives that launch, and an adapter whose launch does not say `Confined` is refused before any process starts, which fails the thread with that reason. Claude Code's launch adds `--restricted --strict-mcp-config --mcp-config <state>/claude-mcp.json --tools "Read,Glob,Grep"`, the flags checked above (until #868 the list had `Write` and `Edit` too); that check ran them with `--setting-sources project,local`, which the launch does not pass, and it also found that the user's own settings, skills and plugins add no tool (under `--restricted` the user's settings file is not loaded at all, see below). The check tried only Read and Write outside the directory. The session may have files written in its own directory, so the launch also keeps out what it could plant there for its next start: it adds `--setting-sources user`, so that the project's and the local settings files, which lie in that directory, stay out by that flag as well as by `--restricted` (which, as its help says and as Claude Code 2.1.328 showed, ignores the user's settings file too, whatever `--setting-sources` names: under it the init event lists none of the user's plugins and not the user's model, so a supervisor gets no `env`, hooks or plugins from the user's settings, only hataori's `--settings`, managed settings and the variables the adapter passes); it shows hataori's own status line alone, since hataori would otherwise copy a project's status line command into its `--settings`, and even the user's own runs in that directory, often running git; and it sets `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `ENABLE_CLAUDEAI_MCP_SERVERS=false` and `GIT_DIR=/dev/null`, so that a CLAUDE.md there with imports of files outside is not loaded, no memory is kept outside the directory, no claude.ai connector joins the listed MCP server, and a `.git` there, whose config could name a command (such as `core.fsmonitor`) that the CLI's own look at the directory would make git run, is no repository. Nor may it write such files: the daemon refuses a path any part of which starts with a dot (`.claude/`, `.mcp.json`, `.git/`, `.vscode/`, ...; #868), and so, as a second line, does the session's `PermissionRequest` hook, which `--restricted` leaves the writes to settings, git and tool configuration files to, as it refuses any path outside the directory (#423). That the CLI honours the hook's refusal is documented, not yet checked against the real CLI **(unverified)**: the check needs a logged-in turn. These additions were not part of #268's check; the real supervisor check (`docs/testing.md`) plants each of them. Input that reaches the session can itself be a command: the CLI reads one that starts with `!` as a command for its shell mode, and runs it under `--restricted` too, and one that starts with `/` as one of its own commands (`/add-dir` widens the directories the file tools may use). So in a confined session, an input is pasted after `(message) `, and the CLI takes it as a prompt (#426; Claude Code 2.1.328, also after the CLI put an interrupted prompt back in the box), unless its first character past spaces is a digit or a letter of a common script (Latin, Greek, Cyrillic, Han, kana, Hangul syllables), all of which show: what the CLI takes out of the start, and which starts it reads as a command, are the CLI's own, so the adapter does not rely on them; and no control character but line feeds and tabs is pasted into it, so that nothing in it starts an escape sequence, with a carriage return pasted as a line feed, since it is what Enter sends and would submit the text before it where a paste is not bracketed (#914). After a restart, an input that an older hataori may have left in the box, pasted in a way this rule would not paste it, is not submitted (the runner records which written inputs it wrote itself, and tells the codec of the others, `agent.Input.Earlier`), and nothing is pasted after it until the CLI reports each such input as a prompt that is not a task notification's (known only by what an older hataori pasted for it, also as the CLI reports it, without the escape sequences that start with ESC [ and the characters that do not show; not by a prompt that the CLI may report of an input pasted before it, nor by what this hataori would paste for it, which can be another input's paste), or the session ends; the turn it was to start ends after the input timeout as not delivered, naming no input, the inputs given meanwhile end as not delivered, and such an input does not end meanwhile, so that it is handed to the codec again after another restart while the same agent runs; the session's end, with which the box's text goes, ends it as not delivered, and so, at once, each other input pasted and not reported, in the order pasted, so that the one waited for, if any, whose turn it is, ends first; any other turn that runs then (one typed at the terminal, say) ends with the first as not delivered (only the first end ends a turn; the others' ends only remove them). Meanwhile each input the thread is given ends at once as not delivered, and the thread is not closed while its agent is idle, since the row is pending; its agent is put to sleep after the idle period as ever, which each such input starts again, and the agent its next input starts has an empty box: before the runner launches an agent, it removes the rows of what was written to one before, which nothing reports any more, so that the input is neither held again nor pending. Only an input that still has a row is held: what an older hataori pasted for an input that has ended is not known. The agent's launch says that its adapter does so, and an agent whose launch does not cannot be confined. Input can also name a file: the CLI puts what `@path`, `@server:resource` or `@agent-<type>` in a paste names into the conversation, and `--restricted` keeps out only files outside the directory (2.1.332, Appendix B, "Mentions in a paste"). So in a confined session every `@` of an input, also one in a word, is pasted as `(at)`, and the instructions tell the agent so, so that it writes `@` itself in what it passes on and where it mentions a person; an adapter whose launch does not say that its agent takes no input for a mention (`NoMentions`) is refused like one that does not say `Confined` (#887), and so is one whose launch does not say that it leaves the session no built-in tool that writes (`NoWriteTools`, #868). The MCP config names one server, `hataori mcp --scope <scope> --root <root>`, with the session's token in `HATAORI_TOKEN`. Claude Code connects to it beside its start and takes a prompt before it is connected, and that turn's first request then has none of its tools; no setting makes the interactive CLI wait (2.1.331). So `hataori mcp` reports to the session's host once the CLI has its tools, and input is pasted after that, or after 10 seconds without the report, with a line in the daemon's log (#704). A session keeps one token for its life (decision 1): the daemon issues it at the session's first launch and keeps it in the session's state directory, gives it to each launch, and binds it again at a restart, before the socket serves, so an agent that kept running keeps its tools; the token of an older session of the thread is revoked when a newer one starts. The stored spec keeps the confinement without the MCP servers, so no token is in the store. An ordinary thread's launch is unchanged, byte for byte. Codex now has an explicitly selected, fail-closed Linux confined launch for the verified CLI/model combination: empty native environments on every turn, an authoritative pinned Direct model catalog with no exec/wait cells, isolated mutable CLI state, read-only existing authentication, supplied scope MCP only, and literal input without file/skill expansion. See [current proof, limitations and non-destructive switching](../notes/codex-supervisor-1088/README.md). Other Codex versions/models/platforms and unsupported adapters remain refused.
+**Its thread and its session** (#270; decision 3 of #267). A scope names its supervisor in the config (`scopes[].supervisor`: the agent, the model, the effort and instructions). The daemon starts its thread once, as the owner, in the scope's own channel, opened by the scope's front end like any thread, under the key `hataori-supervisor`. Under [the conversation-continuity rule in section 10](#conversation-continuity), after a restart the daemon takes the scope's supervisor thread by its kind (section 5.1; before #857, the scope's newest confined thread), so nothing starts twice; a failed one is kept, and one the owner closed is replaced by a new one, under the key `hataori-supervisor-after-<number>` (closing a failed supervisor is how a person asks for a new one). A Start key is kept per scope, so a daemon that died during that Start gets the same thread back. The thread is started confined: `core.Core.StartConfined`, which is no operation of the control API, records it on the thread, and its directory is the scope's, in `<root>/confined/`, given by the workspace maker instead of a clone and outside `workspaces/`, which is all the remover removes; the core refuses to remove it anyway (#645; before, each thread had `<root>/confined/<number>`, made empty; below, *Its directory and its notes*). When the config names no model, its model is the one the selected supervisor agent's order gives a thread of the scope, and its effort is `high` (#652; below, *Its model and effort*). Every launch of its sessions, new, resumed after sleep, recovered after a daemon died or begun again for a lost conversation, reads the thread's confinement in the runner, so none is ever unconfined: the spec gets `Confine` with the MCP servers the daemon gives that launch, and an adapter whose launch does not say `Confined` is refused before any process starts, which fails the thread with that reason. Claude Code's launch adds `--restricted --strict-mcp-config --mcp-config <state>/claude-mcp.json --tools "Read,Glob,Grep"`, the flags checked above (until #868 the list had `Write` and `Edit` too); that check ran them with `--setting-sources project,local`, which the launch does not pass, and it also found that the user's own settings, skills and plugins add no tool (under `--restricted` the user's settings file is not loaded at all, see below). The check tried only Read and Write outside the directory. The session may have files written in its own directory, so the launch also keeps out what it could plant there for its next start: it adds `--setting-sources user`, so that the project's and the local settings files, which lie in that directory, stay out by that flag as well as by `--restricted` (which, as its help says and as Claude Code 2.1.328 showed, ignores the user's settings file too, whatever `--setting-sources` names: under it the init event lists none of the user's plugins and not the user's model, so a supervisor gets no `env`, hooks or plugins from the user's settings, only hataori's `--settings`, managed settings and the variables the adapter passes); it shows hataori's own status line alone, since hataori would otherwise copy a project's status line command into its `--settings`, and even the user's own runs in that directory, often running git; and it sets `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `ENABLE_CLAUDEAI_MCP_SERVERS=false` and `GIT_DIR=/dev/null`, so that a CLAUDE.md there with imports of files outside is not loaded, no memory is kept outside the directory, no claude.ai connector joins the listed MCP server, and a `.git` there, whose config could name a command (such as `core.fsmonitor`) that the CLI's own look at the directory would make git run, is no repository. Nor may it write such files: the daemon refuses a path any part of which starts with a dot (`.claude/`, `.mcp.json`, `.git/`, `.vscode/`, ...; #868), and so, as a second line, does the session's `PermissionRequest` hook, which `--restricted` leaves the writes to settings, git and tool configuration files to, as it refuses any path outside the directory (#423). That the CLI honours the hook's refusal is documented, not yet checked against the real CLI **(unverified)**: the check needs a logged-in turn. These additions were not part of #268's check; the real supervisor check (`docs/testing.md`) plants each of them. Input that reaches the session can itself be a command: the CLI reads one that starts with `!` as a command for its shell mode, and runs it under `--restricted` too, and one that starts with `/` as one of its own commands (`/add-dir` widens the directories the file tools may use). So in a confined session, an input is pasted after `(message) `, and the CLI takes it as a prompt (#426; Claude Code 2.1.328, also after the CLI put an interrupted prompt back in the box), unless its first character past spaces is a digit or a letter of a common script (Latin, Greek, Cyrillic, Han, kana, Hangul syllables), all of which show: what the CLI takes out of the start, and which starts it reads as a command, are the CLI's own, so the adapter does not rely on them; and no control character but line feeds and tabs is pasted into it, so that nothing in it starts an escape sequence, with a carriage return pasted as a line feed, since it is what Enter sends and would submit the text before it where a paste is not bracketed (#914). After a restart, an input that an older hataori may have left in the box, pasted in a way this rule would not paste it, is not submitted (the runner records which written inputs it wrote itself, and tells the codec of the others, `agent.Input.Earlier`), and nothing is pasted after it until the CLI reports each such input as a prompt that is not a task notification's (known only by what an older hataori pasted for it, also as the CLI reports it, without the escape sequences that start with ESC [ and the characters that do not show; not by a prompt that the CLI may report of an input pasted before it, nor by what this hataori would paste for it, which can be another input's paste), or the session ends; the turn it was to start ends after the input timeout as not delivered, naming no input, the inputs given meanwhile end as not delivered, and such an input does not end meanwhile, so that it is handed to the codec again after another restart while the same agent runs; the session's end, with which the box's text goes, ends it as not delivered, and so, at once, each other input pasted and not reported, in the order pasted, so that the one waited for, if any, whose turn it is, ends first; any other turn that runs then (one typed at the terminal, say) ends with the first as not delivered (only the first end ends a turn; the others' ends only remove them). Meanwhile each input the thread is given ends at once as not delivered, and the thread is not closed while its agent is idle, since the row is pending; its agent is put to sleep after the idle period as ever, which each such input starts again, and the agent its next input starts has an empty box: before the runner launches an agent, it removes the rows of what was written to one before, which nothing reports any more, so that the input is neither held again nor pending. Only an input that still has a row is held: what an older hataori pasted for an input that has ended is not known. The agent's launch says that its adapter does so, and an agent whose launch does not cannot be confined. Input can also name a file: the CLI puts what `@path`, `@server:resource` or `@agent-<type>` in a paste names into the conversation, and `--restricted` keeps out only files outside the directory (2.1.332, Appendix B, "Mentions in a paste"). So in a confined session every `@` of an input, also one in a word, is pasted as `(at)`, and the instructions tell the agent so, so that it writes `@` itself in what it passes on and where it mentions a person; an adapter whose launch does not say that its agent takes no input for a mention (`NoMentions`) is refused like one that does not say `Confined` (#887), and so is one whose launch does not say that it leaves the session no built-in tool that writes (`NoWriteTools`, #868). The MCP config names one server, `hataori mcp --scope <scope> --root <root>`, with the session's token in `HATAORI_TOKEN`. Claude Code connects to it beside its start and takes a prompt before it is connected, and that turn's first request then has none of its tools; no setting makes the interactive CLI wait (2.1.331). So `hataori mcp` reports to the session's host once the CLI has its tools, and input is pasted after that, or after 10 seconds without the report, with a line in the daemon's log (#704). A session keeps one token for its life (decision 1): the daemon issues it at the session's first launch and keeps it in the session's state directory, gives it to each launch, and binds it again at a restart, before the socket serves, so an agent that kept running keeps its tools; the token of an older session of the thread is revoked when a newer one starts. The stored spec keeps the confinement without the MCP servers, so no token is in the store. An ordinary thread's launch is unchanged, byte for byte. Codex now has an explicitly selected, fail-closed Linux confined launch for the verified CLI/model combination: empty native environments on every turn, an authoritative pinned Direct model catalog with no exec/wait cells, isolated mutable CLI state, read-only existing authentication, supplied scope MCP only, and literal input without file/skill expansion. See [current proof, limitations and non-destructive switching](../notes/codex-supervisor-1088/README.md). Other Codex versions/models/platforms and unsupported adapters remain refused.
 
 One limit is not enforced by this: the supervisor can *ask* a worker thread to merge or delete. What a worker may do is decided by that worker's own rules. Messages from a supervisor are marked as such, so a worker's instructions can treat them differently from a person's; an answer to a worker's question is not marked, and its `answer` event names the supervisor.
 
@@ -769,7 +781,7 @@ What the daemon does with a wake's answer and with `@<name>` is the operator's t
 
 A turn that a person started is posted whatever `report` says. The chat front end tells a supervisor's thread by its kind (section 5.1). *Why:* in a busy channel every wake posted several lines when nobody was needed, and each reply to a person was followed by a ping. A person should be called when needed, and then by name.
 
-*A config change reaches its session* (#641). Every launch of a supervisor's session, a resume included, takes its model, its effort, its instructions and its MCP server from the config the daemon loaded. When the daemon starts, it compares what the supervisor's live session was launched with to what a launch would give now. When they differ, the daemon puts the session to sleep at its first idle moment (no turn running, no open request, no background task), as the idle period would, and logs one line that names what changed; the next message resumes the same conversation, in the same thread, with the new launch, and the next wake gets a new conversation with it (below, *A wake in a conversation of its own*). A running turn is not interrupted, and without a change nothing is relaunched. A new hataori whose built-in layer differs counts as a change, and so does a change of a config key that the config's layer states. The user's files are not compared: a change to one is named in the next wake instead (below, *Two layers*). *Why:* in a busy channel the supervisor was never idle for the idle period, so a change never reached it, and the only way was a new thread, which lost the conversation.
+*A config change reaches its session* (#641). Every launch of a supervisor's session, a resume included, takes its model, its effort, its instructions and its MCP server from the config the daemon loaded. When the daemon starts, it compares what the supervisor's live session was launched with to what a launch would give now. When they differ, the daemon puts the session to sleep at its first idle moment (no turn running, no open request, no background task), as the idle period would, and logs one line that names what changed; the next message resumes the conversation with the new launch, under [the continuity rule in section 10](#conversation-continuity), and the next wake gets a new conversation with it (below, *A wake in a conversation of its own*). A running turn is not interrupted, and without a change nothing is relaunched. A new hataori whose built-in layer differs counts as a change, and so does a change of a config key that the config's layer states. The user's files are not compared: a change to one is named in the next wake instead (below, *Two layers*). *Why:* in a busy channel the supervisor was never idle for the idle period, so a change never reached it, and the only way was a new thread, which lost the conversation.
 
 *Its model and effort.* `scopes[].supervisor.agent` selects its adapter independently of workers; absent, it uses the instance default. Without an explicit supervisor model, the selected agent's model order applies: the scope's model only when its worker adapter matches, then the selected adapter section, then top-level only for the instance default, then the CLI default. Its effort defaults to `high`. Existing sessions keep their adapter; changing it uses the [operator switch procedure](../notes/codex-supervisor-1088/README.md), preserving notes/history and workers. (#652; an adapter no longer names a cheapest model.) *Why:* on the cheapest model without an effort its answers stayed on the surface; on the scope's model at effort `high` it worked questions out, cited the design and found an inconsistency in its own instructions.
 
@@ -1364,6 +1376,7 @@ None.
 
 ### Decided
 
+- <a id="conversation-continuity"></a>**hataori never moves a conversation to another chat thread by itself** (#668; the maintainer, 2026-11-23). Every new launch of a thread's agent session continues in the same chat thread: a restart, a resume after sleep, recovery after the daemon died, a config change, or an agent conversation begun again after it was lost. A new chat thread takes a conversation's place only when a person closes the old thread; section 7.1 describes that replacement for a supervisor. A new agent session or agent conversation does not imply a new chat thread. This rule applies to every feature and is checked in [Review invariants](#review-invariants).
 - **Desktop apps for macOS and Windows** (#1069; the maintainer, 2026-11-27). [Section 7.4](#74-desktop-apps-macos-then-windows-through-wsl). These ten decisions are fixed:
   1. The window is Electron around the existing dashboard, with no second UI. Its bundled Chromium keeps xterm.js rendering consistent across systems; Tauri/Wails use the system WebKit/WebView2 instead.
   2. Electron only starts/stops the daemon, stays in the macOS menu bar or Windows notification area, shows notifications, updates itself and provides first-run setup. Setup checks Claude Code or Codex and asks for config inputs (bot token, scope, repository); agent login stays section 3.4 and the existing flow, with no app login.
@@ -2069,6 +2082,26 @@ Optional `WorkerWorkspaces` routes removal, reopen and trash acknowledgement
 to typed resident operations; opaque worker handles are never main paths.
 
 ### Control API
+
+Worker input attachments (#890) use daemon-only `control.Input.Attachments`
+(service-listed name and URL) and `control.Input.Files` (the resolved name and
+path or skipped reason). Neither is accepted over the control socket. Durable
+first inputs keep references until resolution; durable pending inputs and
+answers keep results until the adapter confirms delivery. The `input` and
+`answer` events add optional text field `files` in protocol 4.5; signed URLs
+and filesystem directories are never file metadata in event data. Public paths
+are generated copy names; the agent alone receives the full local path.
+A session changed during fetching refuses acceptance so
+its input can be retried against the new session. Confined attachments remain
+refused until #891. Remote workers receive named skips without a fetch until
+worker transfer is supported. Held input retains its private attachment metadata.
+
+```go
+// IncomingFile is supplied only by the daemon's chat front end.
+type IncomingFile struct { Name, URL string }
+// InputFile is an event result: Path or Reason is set, never a source URL.
+type InputFile struct { Name, Path, Reason string }
+```
 
 ```go
 // Package control: everything a client can ask of the core.
@@ -2851,9 +2884,18 @@ type ThreadLink struct {
 // ScopeOwner is the client that gives a scope its threads. The core asks
 // the owner for a new thread's first link, after the Start is allowed; key
 // is the Start's key. A chat front end opens a chat thread, from the
-// trigger message when key is one, and returns where.
+// trigger message when key is one, and returns where. The boolean reports
+// whether the client made the conversation, including recovery of an earlier
+// open; unknown ownership is false. Earlier text is then not input.
 type ScopeOwner interface {
-	NewThread(ctx context.Context, scope, key, title string) (LinkRef, error)
+	NewThread(ctx context.Context, scope, key, title string) (LinkRef, bool, error)
+}
+
+// LinkChecker is a client's check before a confined thread is linked to an
+// existing chat thread. Unknown privacy is refused; a conversation opened
+// by the client is exempt. In-process only: no new socket request (#872).
+type LinkChecker interface {
+	CheckLink(ctx context.Context, l LinkRef, kind ThreadKind) error
 }
 
 // Connection is implemented by a ScopeOwner that connects to a chat
@@ -3013,8 +3055,10 @@ type Driver interface {
 
 	// OpenThread opens a thread in parent.Channel, from the message
 	// parent.Thread names when it is set; a message that has a thread
-	// already gets that thread back, and no second one is opened.
-	OpenThread(ctx context.Context, parent Conversation, title string) (Conversation, error)
+	// already gets that thread back, and no second one is opened. The boolean
+	// says the service identifies the driver as its creator, including a
+	// recovered earlier open; unknown ownership is false.
+	OpenThread(ctx context.Context, parent Conversation, title string) (Conversation, bool, error)
 	// OpenDirect returns the private conversation with one person, given
 	// by the person's id on the service.
 	OpenDirect(ctx context.Context, who string) (Conversation, error)
@@ -3034,11 +3078,112 @@ type Driver interface {
 	Limits() Limits // message length, choices and files per message, file size, which optional calls work, whether commands work
 }
 
+// ThreadLister is optional. A Driver without it cannot list chat threads.
+// Only public threads of channel are returned, never private threads.
+type ThreadLister interface {
+	ListThreads(ctx context.Context, channel string, q ThreadQuery) (ThreadPage, error)
+}
+
+// ThreadQuery selects active or archived threads. Before is a Next cursor
+// returned by the same query; it is opaque to callers. Limit is 1..100.
+type ThreadQuery struct {
+	Archived bool
+	Before   string
+	Limit    int
+}
+
+type ThreadPage struct {
+	Threads []ChatThread
+	Next    string // empty at the end; a page may be empty and still have Next
+}
+
+type ThreadType string
+
+const (
+	PublicThread  ThreadType = "public"
+	PrivateThread ThreadType = "private"
+)
+
+type ChatThread struct {
+	Conv     Conversation
+	Name     string
+	Type     ThreadType
+	Archived bool
+}
+
+// MessageReader is optional. It reads service messages, including the
+// driver's own posts, but not service notices. It downloads no files.
+// A driver may refuse private or unsupported conversations before reading.
+// A Driver without it cannot read history or an individual message.
+// A synthetic thread-starter notice is not the opening message; read the
+// original MessageRef to obtain that opening post. Refusal/gone errors match
+// ErrRefused/ErrGone; they do not instruct callers to discard a cursor.
+// Other failures remain errors.
+type MessageReader interface {
+	ReadMessages(ctx context.Context, conv Conversation, q MessageQuery) (MessagePage, error)
+	ReadMessage(ctx context.Context, ref MessageRef) (HistoryMessage, error)
+}
+
+// MessageQuery reads at most Limit service messages (1..100), before or
+// after a message id, exclusively. Both empty means the last Limit.
+// Before and After cannot both be set. Notices consume places in a page.
+type MessageQuery struct {
+	Before string
+	After  string
+	Limit  int
+}
+
+// MessagePage is in chronological order. Before and After advance past all
+// service messages read, including notices left out of Messages. Continue
+// with the cursor for the requested direction until it is empty.
+type MessagePage struct {
+	Messages []HistoryMessage
+	Type     ThreadType // empty for a channel or direct conversation
+	Before   string
+	After    string
+}
+
+type HistoryMessage struct {
+	Ref       MessageRef
+	Author    Author
+	Time      time.Time
+	Text      string
+	ReplyTo   *MessageRef
+	Forwarded []ForwardedMessage
+	Files     []RemoteFile
+	Own       bool // this driver's account; Ref identifies the post and its conversation
+	Type      ThreadType
+}
+
+// ForwardedMessage has no author when the service reports none. It is
+// outside text; forwarding does not make its text the sender's own.
+type ForwardedMessage struct {
+	Text  string
+	Files []RemoteFile
+}
+
+// RemoteFile is metadata as the service lists it. URL is untrusted input,
+// not a path on disk or permission to fetch it.
+type RemoteFile struct {
+	ID          string
+	Name        string
+	Size        int64
+	ContentType string
+	URL         string
+}
+
 // Factory makes a Driver from its opaque section of the instance's config.
 // config is the instance's config directory, the one place a driver may read
 // a secret from. Register(name, f) fails when name is taken; Lookup(name)
 // finds it.
 type Factory func(config *os.Root, settings []byte) (Driver, error)
+
+// ThreadPrivacy asks the service whether an existing thread is private;
+// a missing implementation, an error or an unknown type counts as private
+// for a confined link (#872). The parent must match conv.Channel.
+type ThreadPrivacy interface {
+	PrivateThread(ctx context.Context, conv Conversation) (bool, error)
+}
 
 // Namer is implemented by a Driver that can tell the name the service shows
 // people for a conversation, such as "#general" for a Discord channel; ""
@@ -3177,6 +3322,11 @@ type Inbound struct {
 	// conversation, one that forwards another and one that was edited are no
 	// call. A driver that cannot tell reports none.
 	Call bool
+	// RejectedCall says an automated author addressed this account with a
+	// mention or reply. It is evidence for a refusal log only, never input.
+	// Unlike Call, it may recognize the account's literal mention when the
+	// service omits webhook mention metadata. Quotes and code do not count.
+	RejectedCall bool
 	// OthersOnly says that the message mentions an account or replies to a
 	// post, and neither is the driver's own or may be: a mention of a group
 	// that may hold the account, such as a role or everyone, and a reply to a
@@ -3195,6 +3345,15 @@ type Inbound struct {
 // Span is the part of a text from byte Start to before byte End.
 type Span struct{ Start, End int }
 
+// AttachmentReader opens service-listed files on the service's own HTTPS
+// attachment hosts, without redirects. The daemon bounds bytes and time after
+// the core authorizes input; bots and webhooks never request their files.
+type AttachmentReader interface {
+ OpenAttachment(ctx context.Context, address string) (io.ReadCloser, error)
+}
+// File uses Path for outgoing local files, URL for incoming service files.
+type File struct { Name, Path, URL string }
+
 type Message struct {
 	Text    string
 	Files   []File
@@ -3207,6 +3366,13 @@ type Message struct {
 ```
 
 ### Agent adapter
+
+Confined Codex model selection (#1198) is admitted centrally by the adapter's
+verified model/effort catalogs. Initial and resumed launches honor the configured
+selection; ordinary worker defaults and core authority checks are unchanged.
+The pinned Direct catalog and explicit V2 native-tool restriction are required
+together: disabling the older multi-agent flag alone does not remove V2 tools.
+See [Astra confinement evidence](../notes/codex-supervisor-1198/README.md).
 
 ```go
 // Package agent: a coding agent.

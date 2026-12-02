@@ -1,0 +1,21 @@
+{
+ "body": [],
+ "date": "2026-12-02T09:03:40Z",
+ "headers": {
+  "content-type": "application/json",
+  "via": "1.1 google",
+  "x-ratelimit-bucket": "00000000000000000000000000000004",
+  "x-ratelimit-limit": "5",
+  "x-ratelimit-remaining": "1",
+  "x-ratelimit-reset": "1796202224.388",
+  "x-ratelimit-reset-after": "3.898"
+ },
+ "request": {
+  "body": null,
+  "files": [],
+  "method": "GET",
+  "path": "/channels/1000000000000000005/messages?before=1000000000000000007&limit=2"
+ },
+ "source": "rest",
+ "status": 200
+}

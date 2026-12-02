@@ -1,14 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { t } from "./catalog";
 import { useLayout } from "./layout";
-import { linkRefused } from "./session";
+import { linkRefused, watchProof } from "./session";
 import { useDashboard, useNow } from "./live";
 import { StatusBar } from "./StatusBar";
 import { TabBar, tabID } from "./TabBar";
 import { type AttachSwitch, defaultView, ThreadPane, type View } from "./ThreadPane";
 import type { Typing } from "./TerminalView";
 import { type AttachState, Attachment, useMayAct, web } from "./attach";
-import { AllThreads } from "./AllThreads";
 import { Details } from "./Details";
 import { NarrowHost, NarrowThread, useNarrow } from "./Narrow";
 import { useWorkspaces } from "./workspaces";
@@ -19,13 +18,14 @@ import { useTheme } from "./theme";
 import type { HostKey } from "./keys";
 import { Operation, type OpState, useMayOperate } from "./operate";
 import { displayTitle } from "./format";
-import { hiddenCount, ShowChoice, showsHost, useShow } from "./show";
+import { hiddenCount, showsHost, useShow } from "./show";
 import { openInChat } from "./chatTree";
 import { type Density, Tree } from "./Tree";
 import { type Me, me as readMe } from "./api";
 import { useChannelFilter } from "./useChannelFilter";
 import { ChannelNarrowList } from "./ChannelNarrowList";
 import { ApplicationFrame, type ApplicationView } from "./ApplicationFrame";
+import { DashboardOverview } from "./DashboardOverview";
 import { DashboardSettings } from "./DashboardSettings";
 
 const densityKey = "hataori.density";
@@ -60,14 +60,20 @@ export function App() {
   // threads of a scope it covers are those the chat shows (show.tsx).
   const open = useMemo(() => openInChat(d.layout, d.threads ?? []), [d.layout, d.threads]);
   const hiddenThreads = hiddenCount(showing, d.threads, open);
-  // Who signed in and how, for the tree's bottom bar: read once a session
-  // is there.
+  // Read the actual account again when the existing proof/session observer
+  // announces adoption, including passkey checks within the Settings dialog.
   const [me, setMe] = useState<Me | null>(null);
   useEffect(() => {
     if (d.signedOut) { setMe(null); return; }
     let closed = false;
-    readMe().then((value) => { if (!closed) setMe(value); }, () => { if (!closed) setMe(null); });
-    return () => { closed = true; };
+    let revision = 0;
+    const read = () => {
+      const n = ++revision;
+      readMe().then((value) => { if (!closed && n === revision) setMe(value); }, () => { if (!closed && n === revision) setMe(null); });
+    };
+    const off = watchProof(read);
+    read();
+    return () => { closed = true; off(); };
   }, [d.signedOut]);
   const channels = useChannelFilter(d.signedOut ? null : me, d.layout, d.scopes, d.threads);
 
@@ -286,19 +292,15 @@ export function App() {
     }
   }, [opened, d.threads]);
 
-  const overview = <main className="dashboard-overview">
-    <header className="overview-heading"><h1>{t("nav.overview")}</h1>
-      <ShowChoice show={showing} onShow={setShowing} hidden={hiddenThreads} terminals={hiddenHosts} />
-    </header>
-    <AllThreads threads={d.threads} workspaces={workspaces} now={now} selected={current}
-      onOpen={(n) => {
-        if (narrow) { setOpenedHost(null); openNarrow(n); }
-        else openWorkThread(n);
-        setAppView("work");
-      }} show={showing} open={open} onShow={setShowing} scopes={d.scopes} />
-  </main>;
+  const overview = <DashboardOverview threads={d.threads} workspaces={workspaces} now={now} selected={current}
+    attention={d.attention} onOpen={(n) => {
+      if (narrow) { setOpenedHost(null); openNarrow(n); }
+      else openWorkThread(n);
+      setAppView("work");
+    }} show={showing} open={open} onShow={setShowing} scopes={d.scopes} />;
   const settings = <DashboardSettings theme={theme} onTheme={setTheme} density={density}
-    onDensity={pickDensity} layout={layout} onLayout={setLayout} />;
+    onDensity={pickDensity} layout={layout} onLayout={setLayout} me={me} signedOut={d.signedOut}
+    clients={d.clients} scopes={d.scopes} threads={d.threads} limits={d.limits} now={now} />;
 
   if (narrow) {
     const x = opened === null ? undefined : thread(opened);

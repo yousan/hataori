@@ -46,6 +46,7 @@ func (k InputKind) String() string {
 
 // Input is one thing that happened to a session.
 type Input struct {
+	Files     []control.InputFile // Send, Answer: attachment paths and skipped reasons
 	Kind      InputKind
 	Principal control.Principal // Send, Answer: who, a person
 	From      string            // Send, Answer: the "<client>:<id>" it came from, if relayed
@@ -68,6 +69,9 @@ type Input struct {
 // gave it, since protocol 2.2.
 func given(in Input) map[string]any {
 	d := map[string]any{"text": in.Text}
+	if len(in.Files) > 0 {
+		d["files"] = control.EventFiles(in.Files)
+	}
 	if in.Principal != "" {
 		d["principal"] = string(in.Principal)
 	}
@@ -166,6 +170,7 @@ func (s Snapshot) ended() control.State {
 
 // OpenTurn is a turn that has started and not ended.
 type OpenTurn struct {
+	ID        int64  // durable machine identity, zero before insertion
 	By        string // ByCaller, ByAgent or ByTerminal
 	Principal control.Principal
 	From      string // the "<client>:<id>" the input that started it came from
@@ -392,6 +397,9 @@ func stepAgent(s Snapshot, in Input, r *Result,
 		}
 	case agent.TurnEnded:
 		if s.State != control.Running || s.Turn == nil {
+			return false
+		}
+		if (e.NativeTurn != "" && e.Turn == 0) || (e.Turn != 0 && e.Turn != s.Turn.ID) {
 			return false
 		}
 		ended := Ended{Outcome: Completion, Background: e.Background, Subagents: e.Subagents}

@@ -56,7 +56,7 @@ func TestOpenNewThenAgain(t *testing.T) {
 		t.Fatalf("journal_mode = %q", mode)
 	}
 	want := tables(t, s)
-	if want != "agent_limits,approvals,chat_cursors,chat_held,chat_inbound,chat_logins,chat_named,chat_notices,chat_outbox,chat_reopen_held,chat_senders,chat_triggers,dashboard_access_attempts,dashboard_access_keys,dashboard_access_requests,dashboard_setup_instance,dashboard_setups,deferred_sends,events,inbox,links,login_outage_threads,login_outages,machine_absence_notices,machine_agent_health,machine_availability,machine_catchup,machine_health,machine_held_actions,machine_inventory,machine_main_identity,machine_rejected_inputs,machine_reservations,machine_run_history,machines,names,pending_inputs,pending_placements,placement_mode,plugin_outages,proposals,requests,schema_version,session_files,session_io_sources,session_machine_actions,session_machine_runs,session_pauses,session_read_proofs,session_reads,sessions,sqlite_sequence,startup_steps,supervisor_asked,supervisor_dirs,supervisor_docs,supervisor_files,supervisor_given,supervisor_reminders,supervisor_wakes,supervisor_writes,threads,trusted_files,turns,waiting_inputs,workspaces" {
+	if want != "agent_limits,agent_version_outages,approvals,chat_cursors,chat_held,chat_inbound,chat_logins,chat_named,chat_notices,chat_outbox,chat_reopen_held,chat_senders,chat_triggers,dashboard_access_attempts,dashboard_access_keys,dashboard_access_requests,dashboard_setup_instance,dashboard_setups,deferred_sends,events,inbox,input_attachments,links,login_outage_threads,login_outages,machine_absence_notices,machine_agent_health,machine_availability,machine_catchup,machine_health,machine_held_actions,machine_inventory,machine_main_identity,machine_rejected_inputs,machine_reservations,machine_run_history,machines,names,pending_inputs,pending_placements,placement_mode,plugin_outages,proposals,report_failures,report_offers,report_summary_requests,requests,schema_version,session_files,session_io_sources,session_machine_actions,session_machine_runs,session_pauses,session_read_proofs,session_reads,sessions,sqlite_sequence,startup_steps,supervisor_asked,supervisor_dirs,supervisor_docs,supervisor_files,supervisor_given,supervisor_reminders,supervisor_wakes,supervisor_writes,threads,trusted_files,turns,waiting_inputs,workspaces" {
 		t.Fatalf("tables = %s", want)
 	}
 	s.Close()
@@ -230,6 +230,35 @@ func TestTriggerThreadsKeptOnUpgrade(t *testing.T) {
 	}
 	if got["m1"] != "th1" || got["m2"] != "" || len(got) != 2 {
 		t.Fatalf("threads %v, want m1 in th1 and m2 in none", got)
+	}
+}
+
+// An old cached thread has no creator evidence. Upgrading must preserve it
+// without granting archive/history ownership to the client.
+func TestTriggerCreatorUnknownOnUpgrade(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "db")
+	step := slices.IndexFunc(migrations, func(m Migration) bool { return m.Name == "chat_triggers.opened" })
+	if step < 0 {
+		t.Fatal("no step chat_triggers.opened")
+	}
+	s, err := open(ctx, path, migrations[:step])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec(`INSERT INTO chat_triggers (client, channel, message, text, received_at, thread) VALUES ('chat', 'c1', 'm1', 'work', 1, 'existing')`); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	s, err = open(ctx, path, migrations)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var thread string
+	var opened bool
+	if err := s.DB.QueryRow(`SELECT thread, opened FROM chat_triggers WHERE message = 'm1'`).Scan(&thread, &opened); err != nil || thread != "existing" || opened {
+		t.Fatalf("upgraded trigger: thread %q, opened %v, error %v", thread, opened, err)
 	}
 }
 

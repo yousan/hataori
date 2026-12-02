@@ -28,11 +28,12 @@
 //	hataori plugin [--root DIR]                 write the instance's Claude Code plugin under the
 //	                                            root, and print the two commands that install it
 //	hataori version
+//	hataori report THREAD [--root DIR]           print a private failure draft and a prefilled issue link
 //	hataori worker main-id|init|run --root DIR --main ID [--installation ID]
 //
 // The root is --root, or $HATAORI_ROOT. Output is one JSON object per line,
-// except for attach, whose output is the agent's terminal, and plugin, which
-// prints the commands for a person to run.
+// except for attach, whose output is the agent's terminal, plugin, which
+// prints commands for a person to run, and report, which prints Markdown and a URL.
 //
 // Exit codes: 0 success; 1 an error, such as no daemon running for the
 // root; 2 a usage error; 3 (thread, stop) no thread of this instance has
@@ -108,7 +109,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return runCtx(context.Background(), args, stdout, stderr)
 }
 
-const usage = "usage: hataori run|threads|thread NUMBER|events [--after N] [--follow]|stop NUMBER|attach NUMBER|close NUMBER|remove NUMBER|reopen NUMBER|signin [--web]|take WINDOW --scope SCOPE [--key KEY]|release NUMBER|trusts|untrust ID [--root DIR] | hataori connect [[user@]host] [--root DIR] [--hataori PATH] [--port N] | hataori mcp --scope SCOPE [--root DIR] [--output-max BYTES] | hataori plugin [--root DIR] | hataori worker main-id|init|run --root DIR --main ID [--installation ID] | hataori version | hataori host <state-dir> | hataori hook [--wait] [--timeout DURATION] | hataori hook --window --root DIR | hataori statusline --last FILE [--run COMMAND]"
+const usage = "usage: hataori run|threads|thread NUMBER|report NUMBER|events [--after N] [--follow]|stop NUMBER|attach NUMBER|close NUMBER|remove NUMBER|reopen NUMBER|signin [--web]|take WINDOW --scope SCOPE [--key KEY]|release NUMBER|trusts|untrust ID [--root DIR] | hataori connect [[user@]host] [--root DIR] [--hataori PATH] [--port N] | hataori mcp --scope SCOPE [--root DIR] [--output-max BYTES] | hataori plugin [--root DIR] | hataori worker main-id|init|run --root DIR --main ID [--installation ID] | hataori version | hataori host <state-dir> | hataori hook [--wait] [--timeout DURATION] | hataori hook --window --root DIR | hataori statusline --last FILE [--run COMMAND]"
 
 func runCtx(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
@@ -178,6 +179,10 @@ func runCtx(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			return exitError
 		}
 		return connectMain(ctx, args[1:], stderr, env)
+	case "report":
+		return reportMain(ctx, args[1:], stdout, stderr)
+	case "report-summary-host":
+		return reportSummaryHostMain(args[1:], stderr)
 	case "statusline":
 		return claudecode.StatusLineMain(args[1:], os.Stdin, stdout, stderr, os.Getenv)
 	case "run", "threads", "thread", "events", "stop", "attach", "close", "remove", "reopen", "signin", "take", "release", "trusts", "untrust":

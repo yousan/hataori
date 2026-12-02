@@ -313,6 +313,7 @@ func (p *program) turn(by, input, script string, agentTurns chan time.Duration) 
 	}
 	p.report(turn)
 	end := map[string]any{"t": "end", "status": "completed", "reason": "", "background": 0}
+	exitAfterTurn := false
 	if !loggedIn(p.configDir) {
 		end["status"], end["reason"] = "failed", string(agent.Login)
 		p.report(end)
@@ -436,6 +437,8 @@ func (p *program) turn(by, input, script string, agentTurns chan time.Duration) 
 			end["status"], end["reason"] = "failed", arg
 		case "exit":
 			return 3, true
+		case "exit-after-turn":
+			exitAfterTurn = true
 		case "interrupt-delay":
 			d, _ := time.ParseDuration(arg)
 			p.mu.Lock()
@@ -545,7 +548,7 @@ func (p *program) turn(by, input, script string, agentTurns chan time.Duration) 
 		time.Sleep(lateUsage)
 		p.report(late)
 	}
-	return 0, false
+	return 0, exitAfterTurn
 }
 
 // lateUsage is how long after the turn's end late-usage is reported.

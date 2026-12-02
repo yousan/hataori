@@ -148,8 +148,8 @@ type fakeOwner struct {
 	err error
 }
 
-func (o fakeOwner) NewThread(_ context.Context, scope, _, _ string) (control.LinkRef, error) {
-	return control.LinkRef{Client: "chat", Channel: scope, Thread: o.key}, o.err
+func (o fakeOwner) NewThread(_ context.Context, scope, _, _ string) (control.LinkRef, bool, error) {
+	return control.LinkRef{Client: "chat", Channel: scope, Thread: o.key}, true, o.err
 }
 
 type fakeWorkspaces struct{}
@@ -921,9 +921,9 @@ func TestTitleCutAtACharacter(t *testing.T) {
 // countingOwner counts the threads it is asked for.
 type countingOwner struct{ n int }
 
-func (o *countingOwner) NewThread(_ context.Context, scope, _, _ string) (control.LinkRef, error) {
+func (o *countingOwner) NewThread(_ context.Context, scope, _, _ string) (control.LinkRef, bool, error) {
 	o.n++
-	return control.LinkRef{Client: "chat", Channel: scope, Thread: fmt.Sprintf("new-%d", o.n)}, nil
+	return control.LinkRef{Client: "chat", Channel: scope, Thread: fmt.Sprintf("new-%d", o.n)}, true, nil
 }
 
 // Input reaches the agent only from the owner or one of the people of the
@@ -998,4 +998,10 @@ func TestOnlyThePeopleOfTheScopeAct(t *testing.T) {
 	if owner.n != 1 {
 		t.Fatalf("the scope owner was asked for %d threads, want 1", owner.n)
 	}
+}
+
+func (fakeOwner) CheckLink(context.Context, control.LinkRef, control.ThreadKind) error { return nil }
+
+func (*countingOwner) CheckLink(context.Context, control.LinkRef, control.ThreadKind) error {
+	return nil
 }
