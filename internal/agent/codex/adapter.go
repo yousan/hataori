@@ -37,6 +37,7 @@ type Adapter struct {
 	command, sandbox, approvalPolicy string
 	passEnv                          []string
 	environ                          func() []string
+	reportVersion                    *agent.ObservedCLIVersion
 }
 
 // New constructs an adapter from its JSON configuration.
@@ -179,6 +180,9 @@ func (a *Adapter) run(ctx context.Context, spec agent.Spec, args ...string) ([]b
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
+	if err == nil && len(args) == 1 && args[0] == "--version" {
+		a.reportVersion.Store(strings.TrimPrefix(strings.TrimSpace(string(out)), "codex-cli "))
+	}
 	return out, stderr.Bytes(), err
 }
 

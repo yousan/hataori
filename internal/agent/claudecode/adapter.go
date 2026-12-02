@@ -48,6 +48,8 @@ type Adapter struct {
 	passEnv      []string
 
 	environ func() []string // the daemon's environment; os.Environ unless a test sets it
+
+	reportVersion *agent.ObservedCLIVersion
 }
 
 var _ agent.Adapter = (*Adapter)(nil)
@@ -353,7 +355,12 @@ func (a *Adapter) run(ctx context.Context, spec agent.Spec, args ...string) ([]b
 	cmd := exec.CommandContext(ctx, a.command, args...)
 	cmd.Env = a.loginEnv(spec)
 	cmd.Dir = os.TempDir()
-	return cmd.Output()
+	out, err := cmd.Output()
+	if err == nil && len(args) == 1 && args[0] == "--version" {
+		version, _, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
+		a.reportVersion.Store(version)
+	}
+	return out, err
 }
 
 // ForWorker excludes ambient pass_env credentials from both probes and launches.
