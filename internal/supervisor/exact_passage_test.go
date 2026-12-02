@@ -44,6 +44,10 @@ func TestExactPassage(t *testing.T) {
 		{"after quote", "> other text\n\nrain forms", "rain forms", true},
 		{"both quoted and unquoted", "> rain forms\n\nrain forms", "rain forms", true},
 		{"quote cannot join", "rain\n> unrelated\nforms", "rain forms", false},
+		// A blank line ends the quote, so only the quote-boundary flush keeps
+		// the text before it from joining the text after it.
+		{"quote cannot join after blank", "rain\n> unrelated\n\nforms", "rain forms", false},
+		{"quote cannot join after blank, words", "how\n> x\n\ndoes rain form", "how does rain form", false},
 		{"inline", "`rain forms`", "rain forms", false},
 		{"double inline", "``rain ` forms``", "rain", false},
 		{"triple inline", "```rain forms```", "rain forms", false},
@@ -174,6 +178,9 @@ func TestExactPassageLineBoundaries(t *testing.T) {
 			}
 			if ExactPassage("rain"+separator+"> excluded"+separator+"forms", "rain forms") {
 				t.Error("joined passages across a quoted line")
+			}
+			if ExactPassage("rain"+separator+"> excluded\n\nforms", "rain forms") {
+				t.Error("joined passages across a quote ended by a blank line")
 			}
 		})
 	}
