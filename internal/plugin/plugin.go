@@ -126,9 +126,10 @@ type Grant struct {
 	Scopes    []string // the scopes it may see and act in
 	// Operations are the control operations it may call, Events the event
 	// kinds it may read, and Hooks the hook points it handles.
-	Operations []string
-	Events     []control.EventKind
-	Hooks      []Hook
+	Operations     []string
+	Events         []control.EventKind
+	Hooks          []Hook
+	DashboardViews []control.PluginView // explicit owner-view grants, independent of operations/text
 	// Conversation is whether it may read message text: the manifest asks
 	// for it and the config grants it.
 	Conversation bool
@@ -152,7 +153,7 @@ const prefix = "config: "
 
 var (
 	entryKeys = []string{"id", "path", "sha256", "external", "token_file", "scopes",
-		"operations", "events", "hooks", "conversation", "settings"}
+		"operations", "events", "hooks", "conversation", "settings", "dashboard_views"}
 	entryHookKeys = []string{"point", "timeout", "on_failure"}
 )
 
@@ -213,6 +214,9 @@ func load(key string, raw json.RawMessage, scopes []string, ids map[string]bool)
 		return g, o.fail("id", "%q, but the plugin's manifest says %q", g.ID, m.ID)
 	}
 	g.Version, g.Protocol, g.Schema = m.Version, m.Protocol, m.Config
+	if g.DashboardViews, err = grantViews(o, m.DashboardViews); err != nil {
+		return g, err
+	}
 
 	if g.Operations, err = narrow(o, "operations", m.Operations, checkOperation); err != nil {
 		return g, err

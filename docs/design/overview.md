@@ -1973,6 +1973,19 @@ All numbers are `yousan/c-lord` issues.
 
 Declared in `internal/control`, `internal/surface` and `internal/agent`; the packages hold the types this appendix leaves out. Names will move during phase 1; the split between the three packages should not. A pull request that changes one of the packages changes this appendix with it.
 
+### Owner-only plugin dashboard data
+
+`internal/control/plugin_views.go` defines `PluginView` (plugin/id, EN/JA
+title, owner audience and optional metric descriptors), `PluginViewQuery`,
+`PluginViewRequest`, `PluginViewCall` and typed time-series data. These are
+data declarations, not HTML, script or another listener. The effective manifest
+grant names exact view IDs explicitly; it grants no existing operation or text
+access. The daemon supplies the `control.PluginDashboard` interface; core
+authorization owns discovery and data access. The request/response fields,
+bounds, gap semantics and integration stage are documented in
+[the plugin dashboard contract](plugin-dashboard-views.md). #1239 adds its
+runtime operations and protocol/goldens with this boundary before ready.
+
 ### Durable deferred management input
 
 Protocol 3.48 adds `API.DeferredSend(context.Context, DeferredSendRequest)
@@ -3838,6 +3851,16 @@ Section 7.1, "Conversations in any chat thread". Besides the phase criterion, it
 
 ### Plugins
 
+- [ ] An explicitly granted manifest owner-view appears immediately after
+  Overview; absent/undeclared/ungranted views add no tab. Only the current
+  owner may discover/read it, through central authorization, with logged
+  refusals and exact plugin/view binding.
+- [ ] A structured time series arrives on the existing plugin control
+  connection and is drawn by dashboard code; no plugin HTML/script/listener.
+  A stopped/crashing/slow plugin is unavailable within 15 seconds while
+  other views work. Grant loss/sign-out clears displayed data.
+- [ ] Synthetic EN/JA, light/dark/narrow, owner/member/revoke/timeout tests
+  and Japanese-light 1280×800 before/after screenshots cover the view.
 - [ ] An example plugin written in a language other than Go is in the repository, and the tests below use it.
 - [ ] The plugin connects, reads events from a position and calls `Threads`. A call to an operation its grant lacks is refused and logged.
 - [ ] A plugin is not started when the hash of its executable differs from the config, and it is refused when its protocol major version differs. Each log line names both values.
