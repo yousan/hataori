@@ -191,6 +191,9 @@ func (f *FrontEnd) show(ctx context.Context) error {
 			}
 			rows = append(append(rows, wr...), lr...)
 		}
+		if err := f.reportEvent(ctx, e); err != nil {
+			return err
+		}
 		lr, err := f.loginEvent(ctx, e, linked)
 		if err != nil {
 			return err
