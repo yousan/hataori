@@ -21,8 +21,12 @@ again preserves its original timestamp. A fallback cannot inherit the
 rejected steer's expired budget on another reconnect.
 
 Preparation does not submit requests or create caller events during warm
-replay. Restoration validates the unchanged complete set, original input
-identity/text, thread, request identity and consistent outcome. It restores
+replay. After validating the complete set, preparation also advances the request
+allocator past every pinned ID. Retained rate-limit or interrupted-turn
+notifications can create requests during replay; those requests must never
+consume a pinned identity before restoration. Restoration validates the unchanged
+complete set, original input identity/text, thread, request identity and consistent
+outcome. It restores
 all siblings before applying accepted/refused transitions, and never writes.
 Normal runner scheduling submits the eligible fallback after native completion.
 An exact recorded steer cannot be acknowledged by an equal-text notification.
@@ -59,6 +63,12 @@ outstanding siblings and move in arrival order ahead of later queued input.
   commit, warm replay and written handoff with the genuine steer capture.
   It covers unread/decoded/committed ACKs, retained ACK reconstruction, and
   injected ACK commit failure, with two reconnects and no duplicate input.
+- `TestWrittenSteerRecoveryReservesIDsBeforeReplay` uses unchanged captured
+  rate-limit and interrupted-turn notifications across a database close/reopen.
+  Both retained and later decoded refusal transitions restore successfully and
+  deliver the original ID/text once. The accepted runner regression also keeps
+  a captured rate-limit notification before retained, unread, or absent replies;
+  an absent reply stays pending until the genuine acceptance arrives.
 - Runner persistence tests independently close/reopen the database, preserve
   opaque binary commands and original ID/text, prove transaction rollback,
   clear superseded evidence, and reject corrupt metadata before handoff.
@@ -75,8 +85,22 @@ request ID. No rejection payload was invented and no provider was contacted.
 
 A source overlay replacing restoration with the old written/waiting behavior
 makes `TestRejectedSteerDurableReconnect` fail with no fallback submission.
-The restored implementation passes. Reverting the runner persistence hook
-also makes its database-reopen regression fail with missing correlation.
+The restored implementation passes. Removing only the pre-replay ID reservation
+also makes all four notification/refusal cases and all three notification/ACK
+runner cases fail with `request identity is already used`; with it they pass.
+Reverting the runner persistence hook also makes its database-reopen regression
+fail with missing correlation.
+
+The source reviews at `752563ff` remain historical evidence. SAME208's blocking
+request-ID collision is addressed by the reservation above, pending final-head
+re-review. SAME216's authority review found no blocking authority defect at that
+old head; its nonblocking notes remain: broad JSON-RPC error authority, stricter
+success matching, legacy-before-correlated handoff, implicit ACK-fence release,
+no conflict backoff, and legacy request-ID reuse. The notification regression
+covers correlated IDs only. Neither review clears the rejected-wire gap: the
+owner and acceptor must explicitly accept its state-transition-only evidence
+before merge, or supply valid capture evidence through an authorized route.
+No new capture or provider invocation is part of this change.
 
 Final-head other-vendor review, retained independent Codex coverage, explicit
 Claude gates, separate authority/data-integrity review, full applicable ready

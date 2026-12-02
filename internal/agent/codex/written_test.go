@@ -362,3 +362,101 @@ func TestWrittenSteerRecoveryRequiresExactEvidence(t *testing.T) {
 		})
 	}
 }
+
+// Retained notifications can emit requests even though warm replay discards
+// their writes. They must not consume an outstanding steer's durable identity.
+// Notification bytes are genuine; refusal remains a decoded state transition.
+func TestWrittenSteerRecoveryReservesIDsBeforeReplay(t *testing.T) {
+	for _, scenario := range []string{"steer", "interrupt"} {
+		for _, replyBeforeRestore := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/replyBeforeRestore=%v", scenario, replyBeforeRestore), func(t *testing.T) {
+				var before []wireLine
+				var notification []byte
+				cut := false
+				for _, l := range replay(t, scenario) {
+					m := parse(t, l.Msg)
+					if l.Dir == "send" && (m.Method == "turn/steer" || m.Method == "turn/interrupt") {
+						cut = true
+					}
+					if !cut {
+						before = append(before, l)
+						continue
+					}
+					if l.Dir != "recv" {
+						continue
+					}
+					if scenario == "steer" && m.Method == "account/rateLimits/updated" || scenario == "interrupt" && m.Method == "turn/completed" {
+						notification = l.Msg
+						break
+					}
+				}
+				if notification == nil {
+					t.Fatal("missing captured replay notification")
+				}
+				f := newWrittenFixture(t)
+				live := NewCodec(agent.Spec{}, Options{}).(*codec)
+				feed(t, live, before, 0)
+				in := agent.Input{ID: "7", Text: "original input\nkept exactly"}
+				a, err := live.Input(in)
+				if err != nil || len(a.InputCommands[in.ID]) != 1 {
+					t.Fatalf("steer: %+v %v", a, err)
+				}
+				request := parse(t, a.Write[0]).ID
+				f.save(in, a)
+				ins := f.reopen()
+				c := NewCodec(agent.Spec{}, Options{}).(*codec)
+				if err := c.PrepareWrittenInputs(ins); err != nil {
+					t.Fatal(err)
+				}
+				feed(t, c, before, 0)
+				notified := c.Decode(agent.Output, notification)
+				wantMethod := RateLimitsRead
+				if scenario == "interrupt" {
+					wantMethod = "thread/backgroundTerminals/clean"
+				}
+				if len(notified.Write) != 1 || parse(t, notified.Write[0]).Method != wantMethod {
+					t.Fatalf("capture did not exercise a replayed request: %+v", notified)
+				}
+				var ignored agent.Actions
+				if replyBeforeRestore {
+					c.inputSteerFailed(&ignored, request)
+				}
+				if a, err := c.RestoreWrittenInputs(ins); err != nil || len(a.Write) != 0 {
+					t.Fatalf("notification prevented restoration: %+v %v", a, err)
+				}
+				if parse(t, notified.Write[0]).ID <= request {
+					t.Fatal("replayed request did not reserve the pending identity")
+				}
+				if !replyBeforeRestore {
+					if a := c.Tick(time.Now().Add(time.Hour)); len(a.Inputs) != 0 || len(a.Events) != 0 {
+						t.Fatalf("unknown request retried/expired: %+v", a)
+					}
+					delete(c.requests, request)
+					c.inputSteerFailed(&ignored, request)
+				}
+				// Native completion for the rate-limit case is also captured.
+				// The interrupt case has already completed during replay.
+				if scenario == "steer" {
+					for _, l := range replay(t, scenario) {
+						if l.Dir == "recv" && parse(t, l.Msg).Method == "turn/completed" {
+							a = c.Decode(agent.Output, l.Msg)
+							break
+						}
+					}
+				} else {
+					a = c.Tick(time.Now())
+				}
+				if !reflect.DeepEqual(a.Inputs, []string{in.ID}) || len(a.Write) != 1 {
+					t.Fatalf("lost fallback after notification replay: %+v", a)
+				}
+				cmd := parse(t, a.Write[0])
+				if cmd.Method != "turn/start" || cmd.Params["input"].([]any)[0].(map[string]any)["text"] != in.Text {
+					t.Fatalf("changed fallback text: %+v", cmd)
+				}
+				if a := c.Tick(time.Now()); len(a.Inputs) != 0 {
+					t.Fatalf("duplicate fallback: %+v", a)
+				}
+			})
+		}
+	}
+}

@@ -59,6 +59,12 @@ func (c *codec) PrepareWrittenInputs(ins []agent.Input) error {
 		}
 		prepared[s.request], ids[in.ID] = s, true
 	}
+	// Retained notifications can allocate requests before restoration (for
+	// example, a limits read or interrupted-turn cleanup). Reserve the entire
+	// validated set now, without marking those identities as new requests.
+	for request := range prepared {
+		c.next = max(c.next, request+1)
+	}
 	c.writtenRecovery = prepared
 	return nil
 }

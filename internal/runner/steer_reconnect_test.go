@@ -19,6 +19,7 @@ type steerCapture struct {
 	before          [][]byte
 	command, reply  []byte
 	completed, user []byte
+	rateLimits      []byte
 	text            string
 }
 
@@ -64,6 +65,9 @@ func capturedSteer(t *testing.T) steerCapture {
 		if m.ID == 4 {
 			capture.reply = row.Msg
 		}
+		if m.Method == "account/rateLimits/updated" {
+			capture.rateLimits = row.Msg
+		}
 		if m.Method == "turn/completed" {
 			capture.completed = row.Msg
 		}
@@ -74,7 +78,7 @@ func capturedSteer(t *testing.T) steerCapture {
 	if err := s.Err(); err != nil {
 		t.Fatal(err)
 	}
-	if len(capture.before) == 0 || capture.reply == nil || capture.completed == nil || capture.user == nil {
+	if len(capture.before) == 0 || capture.reply == nil || capture.completed == nil || capture.user == nil || capture.rateLimits == nil {
 		t.Fatal("incomplete steer capture")
 	}
 	return capture
@@ -127,7 +131,7 @@ func rebuildSteer(t *testing.T, x *reader) {
 }
 
 func TestAcceptedSteerDurableReconnect(t *testing.T) {
-	for _, boundary := range []string{"before reply", "decoded", "committed", "retained ACK", "ACK commit failure"} {
+	for _, boundary := range []string{"before reply", "decoded", "committed", "retained ACK", "ACK commit failure", "notification then retained reply", "notification then unread reply", "notification without reply"} {
 		t.Run(boundary, func(t *testing.T) {
 			capture := capturedSteer(t)
 			x := storedReader(t, codex.NewCodec(agent.Spec{}, codex.Options{}))
@@ -145,7 +149,13 @@ func TestAcceptedSteerDurableReconnect(t *testing.T) {
 			if err := x.r.markWrittenActions(x.lv, a); err != nil {
 				t.Fatal(err)
 			}
-			x.appendTo(filepath.Join(x.lv.dir, host.EventsFile), steerReplyID(t, capture.reply, a.Write[0]))
+			if boundary == "notification then retained reply" || boundary == "notification then unread reply" || boundary == "notification without reply" {
+				x.appendTo(filepath.Join(x.lv.dir, host.EventsFile), capture.rateLimits)
+				x.commitStep() // retain the notification before the steer response
+			}
+			if boundary != "notification without reply" {
+				x.appendTo(filepath.Join(x.lv.dir, host.EventsFile), steerReplyID(t, capture.reply, a.Write[0]))
+			}
 			switch boundary {
 			case "decoded":
 				if b := x.r.read(x.lv); b.err != nil {
@@ -153,7 +163,7 @@ func TestAcceptedSteerDurableReconnect(t *testing.T) {
 				}
 			case "committed":
 				commitSteerRead(t, x)
-			case "retained ACK", "ACK commit failure":
+			case "retained ACK", "ACK commit failure", "notification then retained reply":
 				x.commitStep() // retain bytes; deliberately leave the pending ACK uncommitted
 			}
 			if boundary == "ACK commit failure" {
@@ -172,10 +182,22 @@ func TestAcceptedSteerDurableReconnect(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			replyPending := boundary == "notification without reply"
 			for range 2 {
 				rebuildSteer(t, x)
 				if x.lv.readErr != nil {
 					t.Fatal(x.lv.readErr)
+				}
+				if replyPending {
+					var n int
+					if err := x.r.Store.DB.QueryRow(`SELECT count(*) FROM pending_inputs WHERE id=7`).Scan(&n); err != nil || n != 1 {
+						t.Fatalf("uncertain steer lost: pending=%d err=%v", n, err)
+					}
+					if a := x.lv.codec.Tick(time.Now().Add(time.Hour)); len(a.Inputs) != 0 || len(a.Events) != 0 {
+						t.Fatalf("uncertain steer retried/expired: %+v", a)
+					}
+					x.appendTo(filepath.Join(x.lv.dir, host.EventsFile), steerReplyID(t, capture.reply, a.Write[0]))
+					replyPending = false
 				}
 				b := commitSteerRead(t, x)
 				for _, a := range b.actions {
