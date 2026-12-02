@@ -11,12 +11,27 @@ import (
 	"github.com/yousan/hataori/internal/agent"
 )
 
+var ErrInvalidState = errors.New("invalid recorded state event")
+
 var ErrNothing = errors.New("nothing to report: thread is not failed or has no recorded failure")
 
 // Load reads one snapshot, selecting only session metadata and state events.
 // It never reads prompts, output, titles, repositories, spec or attachments.
 // The returned position identifies the failure privately; it is not in Draft.
 func Load(ctx context.Context, db *sql.DB, thread int64, identity func(string) agent.ReportIdentity, issueURL func(string, string) string) (Draft, uint64, error) {
+	return load(ctx, db, thread, 0, identity, issueURL)
+}
+
+// LoadFailure builds the draft for an exact recorded failure, even when the
+// thread has recovered since. It does not read conversation events.
+func LoadFailure(ctx context.Context, db *sql.DB, thread int64, position uint64, identity func(string) agent.ReportIdentity, issueURL func(string, string) string) (Draft, uint64, error) {
+	if position == 0 {
+		return Draft{}, 0, ErrNothing
+	}
+	return load(ctx, db, thread, position, identity, issueURL)
+}
+
+func load(ctx context.Context, db *sql.DB, thread int64, at uint64, identity func(string) agent.ReportIdentity, issueURL func(string, string) string) (Draft, uint64, error) {
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return Draft{}, 0, err
@@ -24,14 +39,38 @@ func Load(ctx context.Context, db *sql.DB, thread int64, identity func(string) a
 	defer tx.Rollback()
 	var sid int64
 	var name, state, sessionState string
-	err = tx.QueryRowContext(ctx, `SELECT s.id, s.agent, t.state, s.state FROM threads t JOIN sessions s ON s.thread_id=t.id WHERE t.id=? ORDER BY s.id DESC LIMIT 1`, thread).Scan(&sid, &name, &state, &sessionState)
+	if at == 0 {
+		err = tx.QueryRowContext(ctx, `SELECT s.id, s.agent, t.state, s.state FROM threads t JOIN sessions s ON s.thread_id=t.id WHERE t.id=? ORDER BY s.id DESC LIMIT 1`, thread).Scan(&sid, &name, &state, &sessionState)
+	} else {
+		var raw []byte
+		err = tx.QueryRowContext(ctx, `SELECT data FROM events WHERE pos=? AND thread_id=? AND kind='state'`, at, thread).Scan(&raw)
+		if errors.Is(err, sql.ErrNoRows) {
+			return Draft{}, 0, ErrNothing
+		}
+		if err != nil {
+			return Draft{}, 0, err
+		}
+		var event struct {
+			Session int64
+			To      string
+		}
+		if json.Unmarshal(raw, &event) != nil {
+			return Draft{}, 0, ErrInvalidState
+		}
+		if event.To != "failed" {
+			return Draft{}, 0, ErrNothing
+		}
+		state, sessionState = "failed", "failed"
+		err = tx.QueryRowContext(ctx, `SELECT id,agent FROM sessions WHERE id=? AND thread_id=?`, event.Session, thread).Scan(&sid, &name)
+	}
+
 	if errors.Is(err, sql.ErrNoRows) || err == nil && (state != "failed" || sessionState != "failed") {
 		return Draft{}, 0, ErrNothing
 	}
 	if err != nil {
 		return Draft{}, 0, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT pos,time,data FROM events WHERE thread_id=? AND kind='state' ORDER BY pos DESC`, thread)
+	rows, err := tx.QueryContext(ctx, `SELECT pos,time,data FROM events WHERE thread_id=? AND kind='state' AND (?=0 OR pos<=?) ORDER BY pos DESC`, thread, at, at)
 	if err != nil {
 		return Draft{}, 0, err
 	}
@@ -54,7 +93,7 @@ func Load(ctx context.Context, db *sql.DB, thread int64, identity func(string) a
 		// Deliberately exclude detail: it can be a terminal screen containing
 		// the conversation. Reason is still untrusted and goes through Scrub.
 		if err := json.Unmarshal(data, &e); err != nil {
-			return Draft{}, 0, errors.New("invalid recorded state event")
+			return Draft{}, 0, ErrInvalidState
 		}
 		if e.Session != sid {
 			continue

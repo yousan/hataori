@@ -76,7 +76,7 @@ A complete example for one Discord channel and Claude Code, with the owner, one 
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `owner` | string | required | The name of the person, under `people`, who owns the instance. The owner may start threads in every enabled scope and post into every thread, and gets the login alert by direct message. In the old form (no `people`), the owner's id itself; see [People](#people). |
+| `owner` | string | required | The name of the person, under `people`, who owns the instance. The owner may start threads in every enabled scope and post into every thread, and gets login and unverified confined-CLI alerts by direct message. A version alert names the agent and installed/verified versions. Each pair shares an incident across threads and daemon restarts until a confined CLI version check succeeds; recurrence is then reported again. Failed delivery is retried without blocking later incidents on reachable services. Services without an owner identity are skipped. See [keeping the verified Codex CLI installed](notes/codex-supervisor-1088/README.md#keeping-the-verified-cli-installed). In the old form (no `people`), the owner's id itself; see [People](#people). |
 | `people` | array | none | The people hataori knows, one object each (below). Without this key the config is read in the old form. |
 | `trigger` | string | required | The word that starts a thread. A message in an enabled channel that starts with this word, followed by a space or a line break, is an order (see [Orders](#orders)). |
 | `idle` | duration | required | How long a session may sit without a turn before its agent process is stopped. The next message resumes the same conversation. A positive Go duration, such as `"30m"` or `"2h"`. |
@@ -998,3 +998,55 @@ worker-side hook deadlines still run. Local-only defaults remain unchanged.
 
 These behaviors are tested with isolated resident/fake-agent fixtures and CI.
 They do not establish actual macOS worker sleep/login-session runtime support.
+
+## Error report offers
+
+`report_offers` is an instance-level boolean, default `true`. A failure that
+has a report draft offers it privately to the instance owner through a linked
+chat front end. Set `"report_offers": false` to disable these notices; the
+read-only `hataori report THREAD --root DIR` command still works. No report is
+submitted automatically. See [owner report offers](report-offers.md) for
+recipient, deduplication, delivery and new-front-end requirements.
+
+## Optional chat history reads
+
+The Discord driver implements `surface.ThreadLister` and `surface.MessageReader`
+(#886). These are driver capabilities and add no configuration keys. A driver
+without the corresponding interface cannot perform that read; the fake driver
+implements neither.
+
+Thread listing reads one channel's public active or public archived threads per
+query. Private threads never appear in those lists. Cursors for active threads
+are thread ids; archived cursors are archive timestamps. Treat both as opaque
+and reuse them only for the same channel and query kind. Archive continuation
+inherits [Discord's timestamp-only before filter](https://docs.discord.com/developers/resources/channel#list-public-archived-threads);
+it cannot distinguish equal archive timestamps across a page boundary.
+History reads accept
+before, after, or the last 1–100 messages, return them chronologically, and keep
+pagination moving past omitted system notices. Public thread type is reported
+on both paged and single-message reads. The Discord driver refuses private threads and
+unsupported conversation types before reading any messages, even when its bot
+account can see them. Supplying a private thread id directly does not grant access.
+Files and forwarded files are metadata only: no content is fetched. Own posts
+retain their conversation and message id so the caller can identify their link;
+the driver does not know work-thread numbers.
+
+Discord's type-21 thread-starter notice is omitted as a service notice. For a
+thread opened from a message, its opening post remains in the parent channel:
+read that individual message there, using the thread id as its message id.
+
+These capabilities grant no caller access and are not exposed by the control
+socket or supervisor tools in this step. Authorization and context delivery are
+separate work (#888, #889, #894). The control protocol remains unchanged.
+
+Reads use the same identity check and rate limiter as other Discord REST calls.
+Service errors retain their status, code and reason; a missing conversation
+matches `surface.ErrGone` and a permanent refusal matches `surface.ErrRefused`.
+History errors do not instruct consumers to discard their cursors.
+Discord silently returns an empty message list without Read Message History;
+an empty result is therefore checked with a
+single-message read. If a cursor's post was deleted, a different last-message id
+is probed once; a permission refusal never triggers that fallback. If no message
+can be named or the checks fail, the read returns an error rather than reporting
+an empty history. This also conservatively
+refuses a truly empty conversation whose history permission cannot be verified.
