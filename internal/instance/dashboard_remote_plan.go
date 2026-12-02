@@ -127,7 +127,10 @@ func remoteDashboardChoiceValid(choice RemoteDashboardChoice) bool {
 	case RemoteRouteSSH:
 		return choice.Device == RemoteDeviceComputer && u.Scheme == "http" && loopback
 	case RemoteRouteVPN, RemoteRouteHTTPS:
-		if u.Scheme != "https" || loopback {
+		// The localhost namespace always names the opening device, even
+		// when a subdomain looks like the name of a private dashboard.
+		lowerHost := strings.ToLower(host)
+		if u.Scheme != "https" || loopback || lowerHost == "localhost" || strings.HasSuffix(lowerHost, ".localhost") {
 			return false
 		}
 		if ipErr == nil {

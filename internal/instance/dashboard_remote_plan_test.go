@@ -18,8 +18,13 @@ func TestRemoteDashboardPlanRoutesAndRoundTrip(t *testing.T) {
 			{RemoteRouteSSH, RemoteDeviceComputer, "http://[::1]:8765"},
 			{RemoteRouteVPN, RemoteDeviceComputer, "https://dashboard.example"},
 			{RemoteRouteVPN, RemoteDevicePhone, "https://100.64.0.1"},
+			{RemoteRouteVPN, RemoteDevicePhone, "https://100.127.255.255"},
+			{RemoteRouteVPN, RemoteDevicePhone, "https://[::ffff:100.64.0.1]"},
 			{RemoteRouteVPN, RemoteDevicePhone, "https://[fd00::1]:9443"},
 			{RemoteRouteHTTPS, RemoteDeviceComputer, "https://10.0.0.1"},
+			{RemoteRouteHTTPS, RemoteDeviceComputer, "https://172.16.0.1"},
+			{RemoteRouteHTTPS, RemoteDeviceComputer, "https://172.31.255.255"},
+			{RemoteRouteHTTPS, RemoteDeviceComputer, "https://[::ffff:10.0.0.1]"},
 			{RemoteRouteHTTPS, RemoteDevicePhone, "https://dashboard.example/"},
 		} {
 			t.Run(choice.Route+"/"+choice.Device+"/"+choice.URL, func(t *testing.T) {
@@ -130,6 +135,8 @@ func TestRemoteDashboardPlanRejectsPublicFallbackAndCredentials(t *testing.T) {
 		"https://8.8.8.8", "https://[2606:4700:4700::1111]", "https://[::ffff:8.8.8.8]",
 		"https://0.0.0.0", "https://[::]", "https://169.254.1.1", "https://[fe80::1%25eth0]",
 		"https://localhost", "https://127.0.0.1", "https://[::1]", "https://224.0.0.1",
+		"https://LOCALHOST", "https://dashboard.localhost", "https://Dashboard.LOCALHOST", "https://a.b.localhost:9443",
+		"https://100.63.255.255", "https://100.128.0.1", "https://172.15.0.1", "https://172.32.0.1", "https://192.169.0.1",
 		"https://2130706433", "https://127.1", "https://-bad.example", "https://bad..example",
 		"https://0x8.8.8.8", "https://0x7f.0.0.1", "https://0x08080808", "https://8.8.8.0x8",
 		"https://010.010.010.010", "https://[dashboard.example]", "https://[10.0.0.1]",
