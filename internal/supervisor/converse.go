@@ -42,9 +42,15 @@ type Call struct {
 // starts: one that names no supervisor, or has "conversations": false.
 var ErrNoConversations = errors.New("no conversation with a supervisor starts in this scope")
 
-// Calls currently carry only their own text, without earlier chat messages.
-// Make a missing first input explicit so the model can ask for the topic.
-const emptyConversationInput = "The calling message has no text, and no earlier messages from this chat thread were supplied."
+// FirstConversationInput makes an empty first call explicit for a new or
+// replacement session. Calls currently carry no earlier chat messages.
+// The short first line is also the title when a chat thread is opened.
+func FirstConversationInput(text string) string {
+	if strings.TrimSpace(text) == "" {
+		return "Conversation without context\nThe calling message has no text, and no earlier messages from this chat thread were supplied."
+	}
+	return text
+}
 
 // Converse starts a conversation with the supervisor of c.Scope: a thread
 // of the kind control.KindConversation, in the scope's directory, with what
@@ -105,17 +111,13 @@ func (s *Sessions) Converse(ctx context.Context, c Call) (control.ThreadID, erro
 				return t.ID, nil
 			}
 			if t.State == control.Failed {
-				return t.ID, s.Core.RetryConversation(ctx, caller, t.ID, c.Key, control.Input{Text: c.Text, Link: &link})
+				return t.ID, s.Core.RetryConversation(ctx, caller, t.ID, c.Key, control.Input{Text: FirstConversationInput(c.Text), Link: &link})
 			}
 			return t.ID, s.Core.As(control.Caller{From: c.From, Scopes: []string{c.Scope}, May: control.OpRead | control.OpSend}).Send(ctx, t.ID, c.Key, control.Input{Text: c.Text, Link: &link}, control.Deliver)
 		}
 	}
 	dir := func(ctx context.Context) (string, error) { return s.Dir(ctx, c.Scope) }
-	text := c.Text
-	if strings.TrimSpace(text) == "" {
-		text = emptyConversationInput
-	}
 	return s.Core.StartConfined(ctx, caller, control.StartRequest{Key: c.Key, Scope: c.Scope, Thread: c.Thread, Agent: sv.Agent,
-		Input: control.Input{Text: text}, Model: sv.Model, Effort: cmp.Or(sv.Effort, DefaultEffort)},
+		Input: control.Input{Text: FirstConversationInput(c.Text)}, Model: sv.Model, Effort: cmp.Or(sv.Effort, DefaultEffort)},
 		control.KindConversation, core.Dir(dir))
 }
