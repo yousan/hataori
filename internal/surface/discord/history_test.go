@@ -181,7 +181,7 @@ func TestHistoryListsCapturedThreadObjects(t *testing.T) {
 	archived := payload(t, "second/rest-set-thread-archived.json")
 	// Existing captures contain individual thread objects, not collection
 	// envelopes. These composed responses exercise their conversion; real
-	// active/archive collection and private-thread captures are still needed.
+	// active/archive collection and private-thread replays live in history_captures_test.go.
 	for _, a := range []bool{false, true} {
 		r := newFakeREST(t)
 		d := testDriver(t, 1, r, nil)
@@ -263,7 +263,7 @@ func TestHistoryThreadContinuationAndPrivateExclusion(t *testing.T) {
 	b := payload(t, "second/rest-thread-without-message.json")
 	private := payload(t, "bot/rest-thread-from-message.json")
 	// A deliberate private-type variation supplements the captures. It does
-	// not replace the missing real private-thread collection capture.
+	// not replace the real private-thread collection replay.
 	private["type"] = 12
 	private["id"] = "1000000000000000999"
 	r := newFakeREST(t)

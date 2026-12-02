@@ -107,7 +107,7 @@ func TestHistoryRefusesPrivateAndUnknownBeforeReading(t *testing.T) {
 	for _, typ := range []int{12, 99} {
 		for _, one := range []bool{false, true} {
 			// These deliberate channel-type mutations test refusal only. They
-			// do not supply the missing real private-thread capture evidence.
+			// supplement the real private-thread refusal in history_captures_test.go.
 			thread := payload(t, "unbroken/rest-thread-for-pages.json")
 			thread["type"] = typ
 			conv := surface.Conversation{Channel: id(thread["parent_id"]), Thread: id(thread["id"])}
