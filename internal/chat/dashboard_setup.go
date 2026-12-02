@@ -73,6 +73,9 @@ func (f *FrontEnd) dashboardSetup(ctx context.Context, c surface.Command, action
 		s.Message = "The selected local listener or current access changed. Resume again after the operator checks it."
 	}
 	text := s.Message
+	if action == "help" {
+		text += "\n\n" + dashboardPrivateRouteHelp()
+	}
 	if s.Reference != "" {
 		text = fmt.Sprintf("Local dashboard setup %s\nState: %s\nListen: %s\nVersion: %s\n%s", s.Reference, s.State, s.Listen, s.Version, s.Message)
 	}

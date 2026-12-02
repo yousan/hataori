@@ -19,7 +19,14 @@ func dashboardSetupHelp(f *FrontEnd) string {
 	}
 	return "For local-only setup, ask the instance operator to add or merge \"dashboard\": {\"listen\": \"127.0.0.1:7466\"} in this instance's config/hataori.json, preserving any existing dashboard.web settings, then apply the configuration and restart the instance. " +
 		"This request changes no configuration and starts no listener. On the instance host, hataori signin --root <instance-root> checks the local listener; hataori signin --web --root <instance-root> keeps an explicitly configured web selection. " +
-		"For setup help from chat, use " + help + ". After setup, use " + again + " again to check the selected listener and request a personal link. This does not verify access from another device."
+		"For setup help from chat, use " + help + ". After setup, use " + again + " again to check the selected listener and request a personal link. This does not verify access from another device.\n\n" + dashboardPrivateRouteHelp()
+}
+
+func dashboardPrivateRouteHelp() string {
+	return "This instance machine: open an instance localhost URL on the machine running hataori. localhost refers to the device where the browser runs.\n" +
+		"Another computer: with hataori and SSH available, run hataori connect <instance-ssh-host> --root <instance-root> on that computer, or ask the operator about SSH forwarding. An SSH-forwarded localhost URL works on the client computer running the SSH forward; keep that connection open. It is not a phone URL.\n" +
+		"Phone: ask the operator about a private VPN or an internal HTTPS dashboard address configured for this instance and reachable from the phone. This does not require phone SSH or a particular VPN product.\n" +
+		"This help does not verify remote reachability, grant access or configure a route; it starts no listener or proxy. Keep the route private. Never forward someone else's personal sign-in link."
 }
 
 // Guidance contains no private host, scope or URL. Deliver it privately on

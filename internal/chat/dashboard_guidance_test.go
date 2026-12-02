@@ -3,13 +3,85 @@ package chat
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/dashboardsetup"
 	"github.com/yousan/hataori/internal/surface"
 	"github.com/yousan/hataori/internal/surface/fake"
 )
+
+func TestDashboardPrivateDeviceHelp(t *testing.T) {
+	for _, setup := range []bool{false, true} {
+		for _, slash := range []bool{false, true} {
+			for _, failure := range []string{"", "open", "post"} {
+				t.Run(fmt.Sprintf("setup=%t/slash=%t/failure=%s", setup, slash, failure), func(t *testing.T) {
+					f := newFront(t, workspaces{})
+					f.driver.SetLimits(surface.Limits{Commands: slash})
+					if setup {
+						f.core.Setup = &dashboardsetup.Service{Read: func() ([]byte, error) {
+							return []byte(`{"owner":"owner","people":[{"name":"owner","ids":["chat:owner-1"]}],"trigger":"!go","idle":"30m"}`), nil
+						}}
+					}
+					l := &selectedLink{}
+					f.core.SignIn = l
+					switch failure {
+					case "open":
+						f.driver.Fail(fake.OpOpenDirect, 1, surface.ErrRefused)
+					case "post":
+						f.fe.Driver = echoing{f.driver}
+					}
+					if slash {
+						f.command(chanConv, fake.Person(owner), "device-help", dashboardCommand, surface.Arg{Name: "action", Value: "help"})
+					} else {
+						f.deliver(chanConv, fake.Person(owner), "!go dashboard help")
+					}
+					if len(l.ways) != 0 {
+						t.Fatal("help minted a sign-in link")
+					}
+					direct, err := f.driver.OpenDirect(context.Background(), owner)
+					if err != nil {
+						t.Fatal(err)
+					}
+					private := postsIn(f.driver, direct)
+					if failure == "" {
+						if len(private) != 1 || len(postsIn(f.driver, chanConv)) != 0 {
+							t.Fatal("help did not use one private message")
+						}
+						for _, want := range []string{"This instance machine:", "Another computer:", "Phone:", "localhost refers to the device", "hataori connect", "SSH forwarding", "client computer running the SSH forward", "VPN", "internal HTTPS", "does not require phone SSH", "does not verify remote reachability", "no listener"} {
+							if !strings.Contains(private[0], want) {
+								t.Errorf("missing device guidance %q", want)
+							}
+						}
+						if setup && !strings.Contains(private[0], "Apply saves an exact-source-version loopback setting") {
+							t.Error("shipped setup instructions lost")
+						}
+					} else {
+						f.settled(t, chanConv)
+						var public []string
+						for _, call := range f.driver.Calls(chanConv) {
+							if call.Op == fake.OpPost && call.Message.ReplyTo != nil {
+								public = append(public, call.Message.Text)
+							}
+						}
+						if len(private) != 0 || len(public) != 1 || !strings.Contains(public[0], "Allow direct messages") {
+							t.Fatalf("failed private help: private=%q public=%q", private, public)
+						}
+						for _, text := range append(public, strings.Join(f.log.lines(), "\n")) {
+							for _, secret := range []string{"hataori connect", "SSH", "VPN", "config/", "http", testToken} {
+								if strings.Contains(text, secret) {
+									t.Errorf("private guidance escaped via failure: %q", secret)
+								}
+							}
+						}
+					}
+				})
+			}
+		}
+	}
+}
 
 // All host names, URLs and identities in these tests are isolated fixtures.
 type selectedLink struct {
