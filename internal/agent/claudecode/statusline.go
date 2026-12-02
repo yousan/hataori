@@ -166,13 +166,43 @@ func userLine(command string, input []byte) []byte {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), userLineTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "sh", "-c", command)
+	finishedR, finishedW, err := os.Pipe()
+	if err != nil {
+		return nil
+	}
+	defer finishedR.Close()
+	defer finishedW.Close()
+	// The outer shell reports command completion separately from stdout, which
+	// descendants may keep open. Only it inherits the completion descriptor.
+	cmd := exec.Command("sh", "-c", `sh -c "$1" 3>&-; printf . >&3`, "statusline", command)
+	cmd.ExtraFiles = []*os.File{finishedW}
 	cmd.Stdin = bytes.NewReader(input)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	cmd.WaitDelay = time.Second // a descendant that keeps stdout open
-	out, _ := cmd.Output()
-	return out
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.WaitDelay = time.Second // bound pipes even if a command leaves its group
+	if err := cmd.Start(); err != nil {
+		return nil
+	}
+	finishedW.Close()
+	finished := make(chan struct{})
+	go func() {
+		var b [1]byte
+		finishedR.Read(b[:])
+		close(finished)
+	}()
+	select {
+	case <-finished:
+	case <-ctx.Done():
+	}
+	// Never Wait before this kill: the unreaped group leader reserves its PID
+	// even if it has already exited. No cancellation callback or delayed signal
+	// may target the group after Wait makes that identity reusable.
+	syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	finishedR.Close()
+	<-finished
+	cmd.Wait()
+	return out.Bytes()
 }
 
 // lastHandedOn is the content of the --last file.
