@@ -174,6 +174,11 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	if err := st.LinkThreads(ctx, scopeClients, lg); err != nil {
 		return err
 	}
+	// Input revocation depends only on the loaded config, even if a
+	// destination's driver is absent or can never verify its identity.
+	if err := revokeUnservedInputs(ctx, st, cfg); err != nil {
+		return err
+	}
 
 	exe, err := os.Executable()
 	if err != nil {
@@ -548,9 +553,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			fe.CheckCall = func(scope, from string) error {
 				return c.CheckConversationCall(control.Caller{From: from, Scopes: []string{scope}, May: control.OpStart}, scope)
 			}
-			fe.Retry = func(ctx context.Context, scope string, id control.ThreadID, key, from string, in control.Input) error {
-				return c.RetryConversation(ctx, control.Caller{From: from, Scopes: []string{scope}, May: control.OpRead | control.OpStart}, id, key, in)
-			}
+			fe.Retry = sv.Retry
 			fe.Converse = func(ctx context.Context, scope, thread, key, from, text string, at time.Time) (control.ThreadID, error) {
 				return sv.Converse(ctx, supervisor.Call{Scope: scope, Thread: thread, Key: key, From: from, Text: text, Time: at})
 			}
@@ -1092,6 +1095,9 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 		if cfg.ReportOffers {
 			fe.ReportDraft = func(ctx context.Context, id int64, pos uint64) (report.Draft, uint64, error) {
 				return report.LoadFailure(ctx, st.DB, id, pos, reportIdentity, reportIssueURL)
+			}
+			fe.ReportSummary = func(ctx context.Context, id int64, pos uint64) (report.Draft, error) {
+				return requestedReportSummary(ctx, root, cfg, st.DB, id, pos)
 			}
 		}
 		configureDashboardChat(fe, cfg)
