@@ -57,3 +57,13 @@ func TestDashboardManifestRejectsUnsafeDeclarations(t *testing.T) {
 		}
 	}
 }
+
+func TestPluginViewsCannotBecomePluginOperations(t *testing.T) {
+	for _, name := range []string{"PluginViews", "PluginView"} {
+		body := strings.Replace(dashboardManifest, `"dashboard_views":`, `"operations":["`+name+`"],"dashboard_views":`, 1)
+		p := newPlugin(t, body)
+		if _, err := ReadManifest(filepath.Join(filepath.Dir(p), ManifestFile)); err == nil || !strings.Contains(err.Error(), "never given") {
+			t.Fatal("plugin acquired owner view operation")
+		}
+	}
+}

@@ -25,6 +25,8 @@ func TestPluginViewQueryAndGapContract(t *testing.T) {
 		t.Fatal("gaps became numeric zero")
 	}
 	for _, mutate := range []func(*PluginViewData){
+		func(x *PluginViewData) { x.Series = nil },
+		func(x *PluginViewData) { x.Series[0].Points = nil },
 		func(x *PluginViewData) { x.Metric = "another_metric" },
 		func(x *PluginViewData) { x.Series[0].Host = "other" },
 		func(x *PluginViewData) { x.Series[0].Points[1].Value = &zero },

@@ -1,9 +1,10 @@
 # Owner-only plugin dashboard data
 
 Implementation contract for #1239 under #338; coordinated with #1238/#1240.
-The schema/grant and bounded data helpers are the first implementation slice.
-Runtime/API/UI integration, final reviews and CI are not yet accepted by this
-checkpoint. #1204 Phase 4 requires actual runtime/API merge and CI evidence.
+The implementation includes manifest/grants, central core checks, existing
+control-connection requests, read-only dashboard routes and isolated renderer.
+Final version/goldens, reviews and CI are not yet accepted by this checkpoint.
+#1204 Phase 4 requires actual runtime/API merge and CI evidence.
 
 ## Agreed source-independent time series
 
@@ -40,6 +41,9 @@ Response (data only; no HTML/script/template/asset URL):
 - At most eight distinct hosts, 8192 total points, one MiB encoded response.
   A requested host matches exactly. Host labels are at most 128 UTF-8 bytes;
   units at most 32. Labels are rendered as escaped text, never fetched/executed.
+  View-capable token peers also require one JSON object per bounded wire line
+  (one MiB plus 64 KiB envelope allowance), before JSON allocation. Multiline
+  JSON cannot bypass this bound; peers without view grants are unchanged.
 - Points are ordered, unique and exactly on the requested grid. Downsampling
   selects observations at that grid; unaligned or missed samples are gaps.
   Neither source, core nor dashboard interpolates or fills a gap with zero.
@@ -67,6 +71,9 @@ grant loss. A stopped/crashing/slow plugin becomes unavailable within 15 seconds
 without disabling Work, Overview or Settings. The renderer retains no data in
 browser storage and runs no plugin-supplied script or markup. Existing dashboard
 CSP, listener, session and permission operations remain unchanged.
+The two new read paths pass existing native/member route admission and then
+reach central core authorization: native owners work; authenticated members
+are centrally refused and logged. Route admission does not grant view access.
 
 ## Integration ownership
 

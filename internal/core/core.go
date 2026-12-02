@@ -379,6 +379,9 @@ type Core struct {
 	// section 7.3) inside Start and Send, before the input is accepted.
 	// Nil: there are none, and input is not held up.
 	Hooks control.Hooks
+	// PluginDashboard is structured owner-view data on existing plugin peers.
+	// It supplies current effective grants; core.check owns authorization.
+	PluginDashboard control.PluginDashboard
 	// Preface, when set, is what the agent of an asleep thread is given
 	// before the input of a Send that wakes it (FirstInput.Context), read
 	// in the Send's transaction, unless the Send is a fresh caller's
@@ -507,9 +510,17 @@ type api struct {
 // and the operation name when the caller is limited (granted), and scope,
 // when it is not empty, must be one of the caller's. A refusal writes one
 // log line.
-func (a *api) check(op control.Ops, name, scope string) error {
+func (a *api) check(op control.Ops, name, scope string, view ...pluginViewKey) error {
 	if err := a.granted(name, scope); err != nil {
 		return err
+	}
+	if name == "PluginViews" || name == "PluginView" {
+		if a.caller.Principal == "" || string(a.caller.Principal) != a.c.People.Owner() || a.caller.NoText {
+			return a.refused(name, scope, "plugin views require the current owner")
+		}
+		if name == "PluginView" && (len(view) != 1 || a.c.PluginDashboard == nil || !a.c.PluginDashboard.Granted(view[0].plugin, view[0].view)) {
+			return a.refused(name, scope, "the exact plugin dashboard view is not granted")
+		}
 	}
 	if a.caller.May.Has(op) && (scope == "" || slices.Contains(a.caller.Scopes, scope)) {
 		if op == control.OpRead && scope != "" && !a.personSees(scope) {

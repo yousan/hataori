@@ -842,9 +842,60 @@ A write or an edit that does not fit what is there now changes nothing and is an
 
 Result: `FilesAnswer`
 
+### Operation `PluginViews`
+
+Owner-only dashboard view discovery. Requires `OpRead`, the current nonempty
+owner principal and a text-capable caller. The core's central check rechecks
+each exact plugin/view against the effective enabled config grant; refusals
+are logged. Only manifest-declared `audience: "owner"` views explicitly listed
+in `plugins[].dashboard_views` appear. Omission/empty grant means none. Neither
+this operation nor `PluginView` can be granted to plugin callers. No arguments.
+
+Result: [`PluginView`]
+
+### Operation `PluginView`
+
+Read structured data for one exact granted view, checked by the same central
+function before and after the request. A changed owner or revoked grant
+discards an in-flight answer with `forbidden`. No worker, scope, conversation,
+model, budget or existing operation grant changes. The deadline is at most
+15 seconds (or the caller's earlier deadline). A stopped, disconnected, slow,
+unsupported or invalid plugin response is a sanitized `error`, not raw plugin
+text. Other dashboard operations remain available. Invalid queries are `error`.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `plugin` | string | required | exact enabled plugin ID |
+| `view` | string | required | exact explicitly granted view ID |
+| `query` | `PluginViewQuery` | required | bounded time-series query |
+
+Result: `PluginViewData`
+
 ## Requests the daemon sends
 
 Since 3.16. The daemon sends these to a plugin, on a connection made with the plugin's token that is not a stream: the oldest such connection that is still open. A connection that becomes a stream takes none from then on, so a plugin keeps one connection for requests, as the project's client does, and follows events on others. Until the daemon has read a connection's first request, it does not know that the connection will be a stream, and may send a request on it: a client skips such a line, unanswered, on its stream, and the daemon counts the request as failed once the stream starts. A plugin that does not know one answers `not_supported`, as for any request.
+
+### Request `plugin_view`
+
+Owner-authorized view data request on the plugin's existing oldest non-stream
+token-bound connection. It carries no principal, input, conversation, terminal
+output or credentials. No new listener or executable page is introduced.
+The plugin returns data; the dashboard renders escaped labels and its own
+charts. Plugin HTML, scripts and supplied resource URLs are never executed.
+
+View-capable plugin peers opt into a maximum inbound newline-delimited wire
+record of 1 MiB + 64 KiB, enforced before JSON allocation, including unknown
+and error envelopes. The result itself is bounded to 1 MiB encoded JSON.
+Existing peers without view grants retain their established framing contract;
+outbound plugin operation results and event streams are unchanged.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `view` | string | required | granted view ID |
+| `query` | `PluginViewQuery` | required | bounded time-series query |
+| `left` | integer | required | remaining milliseconds, at most 15000 |
+
+Result: `PluginViewData`
 
 ### Request `hook`
 
@@ -897,6 +948,93 @@ Tells the plugin that hataori is about to stop it. The daemon waits for the answ
 Result: none
 
 ## Types
+
+### Type `PluginView`
+
+At most 8 declared views per plugin. Plugin/view IDs use the existing registry
+identifier rules. The plugin ID comes from the effective grant, not its view.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `plugin` | string | required | enabled plugin ID |
+| `id` | string | required | view ID |
+| `title` | `PluginViewTitle` | required | localized plain-text title |
+| `audience` | string | required | only `owner` |
+| `metrics` | [`PluginViewMetric`] | optional | at most 32 selectable metrics |
+
+### Type `PluginViewTitle`
+
+Both titles are nonempty plain text, at most 256 UTF-8 bytes, without control
+characters. The dashboard chooses the current catalog language.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `en` | string | required | English title |
+| `ja` | string | required | Japanese title |
+
+### Type `PluginViewMetric`
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `id` | string | required | metric identifier |
+| `title` | `PluginViewTitle` | required | localized plain-text title |
+
+### Type `PluginViewQuery`
+
+UTC Unix seconds, inclusive endpoints; `0 <= from <= to`, range at most 7 days,
+positive integral step, at most 1024 grid points. Larger ranges require an
+explicit larger step (7 days at 600 seconds fits); storage capacity is separate.
+An empty metric requests the plugin's default. Otherwise metric IDs match
+`[a-z][a-z0-9_.-]*`, at most 64 ASCII bytes. Optional host is at most 128 UTF-8
+bytes without controls. No query language, path or URL is interpreted.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `metric` | string | required | exact metric ID, or empty for the default |
+| `from` | integer | required | inclusive start |
+| `to` | integer | required | inclusive end |
+| `step` | integer | required | grid spacing in seconds |
+| `host` | string | optional | exact host label filter |
+
+### Type `PluginViewData`
+
+At most 8 unique hosts and 8192 points total. Response metric must match a
+nonempty requested metric; every returned host must match an explicit filter.
+Unit is at most 32 UTF-8 bytes without controls. Reasons are fixed safe codes
+`[a-z0-9_]*`, at most 64 bytes, never raw upstream errors, paths, URLs or secrets.
+No response, query or series content is logged or persisted by the dashboard.
+Owner/session change, sign-out or a forbidden/revoked view clears displayed
+data and invalidates pending responses. A 15-second in-memory lease clears
+stale data even if a refresh never answers.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `metric` | string | required | metric ID |
+| `unit` | string | required | plain-text unit |
+| `series` | [`PluginViewSeries`] | required | bounded host series |
+| `status` | string | required | `ok`, `partial`, `unsupported`, `unavailable` |
+| `reason` | string | optional | safe reason code |
+
+### Type `PluginViewSeries`
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `host` | string | required | nonempty safe host label |
+| `points` | [`PluginViewPoint`] | required | ordered unique grid observations |
+
+### Type `PluginViewPoint`
+
+Only observations exactly at requested grid timestamps qualify. An unaligned,
+missed or unsupported sample stays a null gap, never zero-filled, interpolated
+or silently bucketed. Absent timestamps also break chart paths. A real zero
+is a finite numeric `ok` value. The JSON value is required and nullable.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `at` | integer | required | UTC Unix seconds on the requested grid |
+| `value` | float64 | required | finite number for `ok`, JSON null otherwise |
+| `status` | string | required | `ok`, `missing`, `unsupported`, `unavailable` |
+| `reason` | string | optional | safe reason code |
 
 ### Type `LinkRef`
 

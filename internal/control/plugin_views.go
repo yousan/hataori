@@ -19,6 +19,11 @@ const (
 	OpPluginView        = "plugin_view"
 )
 
+var (
+	ErrPluginViewQuery       = errors.New("invalid plugin view query")
+	ErrPluginViewUnavailable = errors.New("plugin view unavailable")
+)
+
 type PluginViewTitle struct {
 	EN string `json:"en"`
 	JA string `json:"ja"`
@@ -121,7 +126,7 @@ func pluginReason(s string) bool {
 // neither this boundary nor the renderer interpolates or fills with zero.
 func (d PluginViewData) Validate(q PluginViewQuery) error {
 	bad := errors.New("invalid plugin view data")
-	if q.Validate() != nil || !ValidPluginMetric(d.Metric) || q.Metric != "" && d.Metric != q.Metric || !pluginLabel(d.Unit, 32) || !pluginReason(d.Reason) || len(d.Series) > MaxPluginViewHosts {
+	if q.Validate() != nil || !ValidPluginMetric(d.Metric) || q.Metric != "" && d.Metric != q.Metric || !pluginLabel(d.Unit, 32) || !pluginReason(d.Reason) || d.Series == nil || len(d.Series) > MaxPluginViewHosts {
 		return bad
 	}
 	switch d.Status {
@@ -134,7 +139,7 @@ func (d PluginViewData) Validate(q PluginViewQuery) error {
 	}
 	hosts := map[string]bool{}
 	for _, s := range d.Series {
-		if s.Host == "" || !pluginLabel(s.Host, 128) || hosts[s.Host] || q.Host != "" && s.Host != q.Host || len(s.Points) > MaxPluginViewPoints {
+		if s.Host == "" || !pluginLabel(s.Host, 128) || hosts[s.Host] || q.Host != "" && s.Host != q.Host || s.Points == nil || len(s.Points) > MaxPluginViewPoints {
 			return bad
 		}
 		hosts[s.Host] = true
