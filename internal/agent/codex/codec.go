@@ -628,7 +628,8 @@ func (c *codec) turnCompleted(a *agent.Actions, p params) {
 		c.emit(a, agent.Event{Kind: agent.Text, Text: *c.held, Final: true})
 		c.held = nil
 	}
-	e := agent.Event{Kind: agent.TurnEnded}
+	children := c.backgroundSubagents()
+	e := agent.Event{Kind: agent.TurnEnded, Background: len(children), Subagents: children}
 	switch p.Turn.Status {
 	case "interrupted":
 		e.Status = agent.Interrupted

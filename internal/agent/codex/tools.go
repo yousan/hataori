@@ -39,14 +39,28 @@ func (c *codec) endSubagent(a *agent.Actions, id string) {
 	}
 	e.Kind = agent.SubagentEnded
 	c.subagents[id] = e
+	c.endThreadTools(a, id)
 	c.emit(a, e)
+}
+
+// backgroundSubagents returns only children with no observed terminal event.
+// A root turn ending is not evidence that its children have stopped.
+func (c *codec) backgroundSubagents() []string {
+	var ids []string
+	for _, id := range c.subOrder {
+		if c.subagents[id].Kind == agent.SubagentStarted {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 // toolItem handles tool and subagent activity items.
 func (c *codec) toolItem(a *agent.Actions, p params, method string, line []byte) bool {
 	it := p.Item
 	if it.Type == "subAgentActivity" {
-		if !c.started && p.ThreadID == c.session {
+		_, known := c.subagents[it.AgentThreadID]
+		if it.Kind == "started" && !known && !c.started && p.ThreadID == c.session {
 			c.reportStart(a, agent.ByAgent, -1)
 		}
 		name := path.Base(it.AgentPath)
@@ -118,10 +132,20 @@ func (c *codec) toolItem(a *agent.Actions, p params, method string, line []byte)
 	return true
 }
 
-// endTools closes remaining tools and subagents at the end of the turn.
+// endTools closes only the root's tools. Children have their own lifecycle.
 func (c *codec) endTools(a *agent.Actions) {
+	c.endThreadTools(a, "")
+}
+
+// endThreadTools closes tools owned by the thread whose turn ended.
+func (c *codec) endThreadTools(a *agent.Actions, parent string) {
+	var remaining []string
 	for _, id := range c.toolOrder {
 		e := c.tools[id]
+		if e.Parent != parent {
+			remaining = append(remaining, id)
+			continue
+		}
 		if e.Kind == agent.ToolStarted {
 			e.Kind = agent.ToolEnded
 			c.tools[id] = e
@@ -129,9 +153,5 @@ func (c *codec) endTools(a *agent.Actions) {
 			c.emit(a, e)
 		}
 	}
-	for _, id := range c.subOrder {
-		c.endSubagent(a, id)
-	}
-	c.toolOrder = nil
-	c.subOrder = nil
+	c.toolOrder = remaining
 }
