@@ -112,7 +112,7 @@ func TestThreadCommandTellsAHataoriThread(t *testing.T) {
 	r.connected(t)
 	th := r.order(t, 0, "!go repo:"+bareRepo(t)+" reply hi")
 	r.posted(t, th, "hi")
-	ordinary, _ := r.driver.OpenThread(nil, c1, "a thread of people")
+	ordinary, _, _ := r.driver.OpenThread(nil, c1, "a thread of people")
 	n := numberOf(t, r.root, th)
 	if code, out, _ := cli(t, "thread", "--root", r.root, n); n == "" || code != 0 || !strings.Contains(out, `"thread":"`+th.Thread+`"`) || !strings.Contains(out, `"state":`) {
 		t.Fatalf("thread %s: exit %d, %s", n, code, out)
