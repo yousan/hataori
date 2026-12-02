@@ -990,6 +990,9 @@ func (r *Runner) Reconnect(ctx context.Context) error {
 	if err := r.stopSleepers(ctx); err != nil {
 		return err
 	}
+	if err := r.refuseUnstartedTakeIns(ctx); err != nil {
+		return err
+	}
 	// Only completed launches (zero) can reconnect. A canceled placement
 	// intent keeps a distinct durable phase, including across later restarts.
 	rows, err := r.Store.DB.QueryContext(ctx, `SELECT id, spec FROM sessions
@@ -1121,7 +1124,10 @@ func (r *Runner) follow(id int64, ad agent.Adapter, spec agent.Spec, m mode) err
 	if !lv.remote {
 		if spec.TakenIn {
 			if err := r.checkTakenRouting(lv); err != nil {
-				return r.refuseTakenRouting(id, err)
+				if resumed {
+					return r.refuseTakenRouting(id, err)
+				}
+				return fmt.Errorf("runner: session %d: incomplete take-in: %w", id, err)
 			}
 			// A later preflight can still fail; only a registered follower
 			// retains the verified relay connection.

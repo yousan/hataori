@@ -50,7 +50,7 @@ func newTakeInRecovery(t *testing.T, prefix int) *takeInRecoveryFixture {
 		t.Fatal(err)
 	}
 	f.note = takenIn{Window: w, Server: f.rep.Server, Pane: f.rep.Pane}
-	for _, q := range []string{`UPDATE sessions SET state='creating',launch=0 WHERE id=1`, `UPDATE threads SET state='creating' WHERE id=1`} {
+	for _, q := range []string{`UPDATE sessions SET state='creating',launch=0 WHERE id=1`, `UPDATE threads SET state='creating',foreign_workspace=1 WHERE id=1`} {
 		if _, err := r.Store.DB.Exec(q); err != nil {
 			t.Fatal(err)
 		}
@@ -119,7 +119,7 @@ func TestTakeInRecoveryDurablePrefixes(t *testing.T) {
 				if state == "idle" || state == "running" || state == "waiting" {
 					t.Fatalf("incomplete prefix advertises usable state %q", state)
 				}
-				if prefix > 0 && !strings.Contains(reason, "incomplete take-in") {
+				if !strings.Contains(reason, "incomplete take-in") {
 					t.Fatalf("missing durable incomplete diagnosis: %q", reason)
 				}
 				if _, err := f.r.get(1); err == nil {
@@ -127,6 +127,28 @@ func TestTakeInRecoveryDurablePrefixes(t *testing.T) {
 				}
 			} else if state != "idle" || reason != "" {
 				t.Fatalf("complete take-in: state=%q reason=%q", state, reason)
+			}
+		})
+	}
+}
+
+func TestTakeInRecoveryPreservesOtherPendingLaunches(t *testing.T) {
+	for _, q := range []string{
+		`UPDATE threads SET foreign_workspace=0 WHERE id=1`,
+		`UPDATE sessions SET launch=1 WHERE id=1`,
+		`UPDATE sessions SET launch=2 WHERE id=1`,
+	} {
+		t.Run(q, func(t *testing.T) {
+			f := newTakeInRecovery(t, 0)
+			if _, err := f.r.Store.DB.Exec(q); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.r.Reconnect(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			state, reason := f.state(t)
+			if state != "creating" || reason != "" {
+				t.Fatalf("ordinary pending launch changed: state=%q reason=%q", state, reason)
 			}
 		})
 	}
@@ -227,5 +249,47 @@ func TestTakeInRecoveryRoutesEventsOnce(t *testing.T) {
 				t.Fatalf("pass %d: %s count=%d want=%d", pass, kind, n, want)
 			}
 		}
+	}
+}
+
+func TestTakeInRecoveryDeferredCleanupPreservesForeignRoute(t *testing.T) {
+	f := newTakeInRecovery(t, 6)
+	f.rec.Session = 2
+	if err := window.WriteRecord(f.r.Root, f.rec); err != nil {
+		t.Fatal(err)
+	}
+	for pass := 0; pass < 2; pass++ {
+		if err := f.r.Reconnect(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		rec, ok, err := window.ReadRecord(f.r.Root, f.rep.Server, f.rep.Pane)
+		if err != nil || !ok || rec != f.rec {
+			t.Fatalf("pass %d: foreign route changed: %+v %v %v", pass, rec, ok, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(f.spec.StateDir, TakenFile)); !os.IsNotExist(err) {
+		t.Fatalf("failed attachment note not cleaned: %v", err)
+	}
+	if c, err := host.Dial(f.spec.StateDir); err == nil {
+		c.Close()
+		t.Fatal("failed attachment relay not cleaned")
+	}
+}
+
+func TestTakeInRecoveryDeferredCleanupOfDeadRelay(t *testing.T) {
+	f := newTakeInRecovery(t, 6)
+	if _, err := host.Stop(f.spec.StateDir, time.Second, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	for pass := 0; pass < 2; pass++ {
+		if err := f.r.Reconnect(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, ok, err := window.ReadRecord(f.r.Root, f.rep.Server, f.rep.Pane); err != nil || ok {
+		t.Fatalf("failed attachment route not cleaned: %v %v", ok, err)
+	}
+	if _, err := os.Stat(filepath.Join(f.spec.StateDir, TakenFile)); !os.IsNotExist(err) {
+		t.Fatalf("failed attachment note not cleaned: %v", err)
 	}
 }
