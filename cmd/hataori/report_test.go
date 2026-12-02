@@ -32,6 +32,14 @@ func TestReportCommandOfflineReadOnly(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
+	// Offers are an independent opt-out. The offline draft remains available
+	// even with the switch disabled (and never parses this configuration).
+	if err := os.Mkdir(filepath.Join(root, "config"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "config", "hataori.json"), []byte(`{"report_offers":false}`), 0600); err != nil {
+		t.Fatal(err)
+	}
 	before, err := os.ReadFile(filepath.Join(root, store.File))
 	if err != nil {
 		t.Fatal(err)

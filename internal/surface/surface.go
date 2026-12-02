@@ -337,6 +337,7 @@ type Arg struct {
 // Message says what to show, not how.
 type Message struct {
 	Text    string
+	Links   []Link // optional navigation, never a submitted action
 	Files   []File
 	Choices []Choice    // rendered as buttons or a menu; each carries an opaque token
 	Multi   bool        // several Choices may be chosen at once; needs Limits.MultiSelect

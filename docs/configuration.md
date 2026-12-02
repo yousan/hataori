@@ -999,3 +999,12 @@ worker-side hook deadlines still run. Local-only defaults remain unchanged.
 
 These behaviors are tested with isolated resident/fake-agent fixtures and CI.
 They do not establish actual macOS worker sleep/login-session runtime support.
+
+## Error report offers
+
+`report_offers` is an instance-level boolean, default `true`. A failure that
+has a report draft offers it privately to the instance owner through a linked
+chat front end. Set `"report_offers": false` to disable these notices; the
+read-only `hataori report THREAD --root DIR` command still works. No report is
+submitted automatically. See [owner report offers](report-offers.md) for
+recipient, deduplication, delivery and new-front-end requirements.
