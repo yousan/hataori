@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdtemp, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { inspect } from 'node:util';
 import { NativeTransport } from './src/transport.mjs';
 import { createWindow } from './src/window.mjs';
 
@@ -12,14 +13,42 @@ const { app, protocol } = electron;
 const mode = process.env.FIRST_LOCAL_MODE;
 if (process.platform !== 'darwin' || process.getuid() === 0 || process.env.GITHUB_ACTIONS !== 'true' || process.env.RUNNER_ENVIRONMENT !== 'github-hosted' || !['ready', 'blocked'].includes(mode)) throw Error('Disposable ordinary-user macOS proof required');
 let child, childDone, window, transport, scratch, ending = false, aborted = false, fatalReject, fatalError;
-let childLog = '', outputRefused = false;
+let diagnosticBytes = 0;
+let childLog = '', childStderr = '', outputRefused = false, childExit;
+// Only the isolated fake fixture's bounded diagnostics may reach the CI log.
+// Protocol records contain private bindings/drafts and are never printed.
+function diagnostic(value) {
+  try {
+    let text = typeof value === 'string' ? value : value instanceof Error ? value.stack || value.message : inspect(value, { depth: 2, maxStringLength: 4096, maxArrayLength: 32, customInspect: false, getters: false });
+    // Assertion diffs can contain a private draft/object. Keep their headline.
+    if (value instanceof Error && value.name === 'AssertionError') text = 'AssertionError: ' + value.message.split('\n')[0];
+    text = text.split('\n').map(line => line.includes('FIRST_LOCAL_1194 ') ? line.slice(0, line.indexOf('FIRST_LOCAL_1194 ')) + '[private fixture protocol omitted]' : line).join('\n');
+    for (const path of [scratch, process.env.RUNNER_TEMP, process.env.FIRST_LOCAL_BINARY, process.env.FIRST_LOCAL_TRANSPORT, process.env.HOME].filter(Boolean).sort((a, b) => b.length - a.length)) text = text.split(path).join('[private path]');
+    return text;
+  } catch { return '[unformattable private proof error]'; }
+}
+function report(label, value) {
+  try {
+    // Errors/rejections are not subject to the child's capture limit. Bound the
+    // aggregate diagnostic log too, including repeated error callbacks.
+    const remaining = Math.max(0, 256 * 1024 - diagnosticBytes);
+    if (!remaining) return;
+    const bytes = Buffer.from(label + ': ' + diagnostic(value).replaceAll('\n', '\n  '));
+    console.error(bytes.subarray(0, remaining).toString('utf8'));
+    diagnosticBytes += Math.min(bytes.length, remaining);
+    if (bytes.length > remaining) console.error('Private proof diagnostic log limit');
+  } catch { /* Reporting must never interrupt owned cleanup. */ }
+}
+function expectedRegression(error) {
+  try { return error?.message === 'EXPECTED_UNTAKEABLE_READY_STILL_CREATING'; } catch { return false; }
+}
 const pending = new Map();
 const fatal = new Promise((_, reject) => { fatalReject = reject; });
 fatal.catch(() => {});
-function fail(error) { fatalError ||= error; aborted = true; fatalReject(error); for (const p of pending.values()) p.reject(error); pending.clear(); }
+function fail(error) { error = Error(diagnostic(error)); fatalError ||= error; aborted = true; fatalReject(error); for (const p of pending.values()) p.reject(error); pending.clear(); }
 function active() { if (aborted) throw Error('Private proof already ended'); }
-process.on('uncaughtException', () => fail(Error('Uncaught private proof failure')));
-process.on('unhandledRejection', () => fail(Error('Unhandled private proof failure')));
+process.on('uncaughtException', error => { report('Uncaught private proof failure', error); fail(error); });
+process.on('unhandledRejection', error => { report('Unhandled private proof failure', error); fail(error); });
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function bounded(promise, ms, message) {
   let timer;
@@ -64,9 +93,11 @@ async function run() {
   child.stdout.setEncoding('utf8');
   child.stdout.on('data', part => {
     if (outputRefused) return;
+    const remaining = Math.max(0, 128 * 1024 - bytes);
+    childLog += Buffer.from(part).subarray(0, remaining).toString('utf8');
     bytes += Buffer.byteLength(part);
     if (bytes > 128 * 1024 || buffer.length + part.length > 32768) { outputRefused = true; buffer = ''; fail(Error('Private fixture output limit')); return; }
-    buffer += part; childLog += part;
+    buffer += part;
     let at;
     while ((at = buffer.indexOf('\n')) >= 0) {
       const line = buffer.slice(0, at); buffer = buffer.slice(at + 1);
@@ -75,11 +106,22 @@ async function run() {
       catch { fail(Error('Invalid private fixture message')); }
     }
   });
-  child.stderr.on('data', part => { if (outputRefused) return; bytes += part.length; if (bytes > 128 * 1024) { outputRefused = true; fail(Error('Private fixture output limit')); } });
-  child.stdin.on('error', () => fail(Error('Private fixture input refused')));
+  child.stderr.setEncoding('utf8');
+  child.stderr.on('data', part => {
+    if (outputRefused) return;
+    const remaining = Math.max(0, 128 * 1024 - bytes);
+    childStderr += Buffer.from(part).subarray(0, remaining).toString('utf8');
+    bytes += Buffer.byteLength(part);
+    if (bytes > 128 * 1024) { outputRefused = true; fail(Error('Private fixture output limit')); }
+  });
+  child.stdin.on('error', error => { report('Private fixture input refused', error); fail(error); });
   childDone = new Promise((resolve, reject) => {
-    child.once('error', () => { const error = Error('Private fixture spawn refused'); fail(error); reject(error); });
-    child.once('close', code => { if (code === 0 && ending) resolve(); else { const error = Error('Private fixture ended before owned cleanup'); fail(error); reject(error); } });
+    child.once('error', error => { report('Private fixture spawn refused', error); fail(error); reject(error); });
+    child.once('close', (code, signal) => {
+      childExit = `exit code=${code}; signal=${signal || 'none'}`;
+      if (code === 0 && ending) resolve();
+      else { const error = Error('Private fixture ended before owned cleanup: ' + childExit); fail(error); reject(error); }
+    });
   });
   childDone.catch(() => {});
   const initial = await ready; active();
@@ -157,16 +199,25 @@ async function finish(error) {
   for (const p of pending.values()) p.reject(Error('Private proof cleanup')); pending.clear();
   let clean = true;
   for (const close of [() => transport?.close(), () => window?.destroy(), () => child?.stdin.end()]) {
-    try { await cleanupBounded(Promise.resolve(close()), 10000); } catch { clean = false; }
+    try { await cleanupBounded(Promise.resolve(close()), 10000); } catch (error) { clean = false; report('Owned cleanup failed', error); }
   }
   if (childDone) {
-    try { await cleanupBounded(childDone, 35000); } catch { clean = false; }
+    try { await cleanupBounded(childDone, 35000); } catch (error) { clean = false; report('Owned cleanup failed', error); }
   }
   if (fatalError || !childDone || outputRefused || !childLog.includes('FIRST_LOCAL_CLEANUP_1194: owned-session-closed; launcher-joined') || !/--- PASS: TestDesktopFirstLocal1194 /u.test(childLog) || childLog.includes('--- SKIP:')) clean = false;
   if (clean) console.log('PASS first-local-1194 owned-cleanup-joined; named-Go-test-PASS; no-skip');
   else { code = 2; console.error('First-screen owned cleanup or named Go test refused'); }
+  if ((error && !expectedRegression(error)) || !clean) {
+    report('Private fixture status', childExit || 'no close status received');
+    report('Private fixture stdout', childLog);
+    report('Private fixture stderr', childStderr);
+    if (fatalError) report('Private fixture failure', fatalError);
+  }
   // The expected regression marker is valid only after successful cleanup.
-  if (error) console.error(error.message === 'EXPECTED_UNTAKEABLE_READY_STILL_CREATING' && clean ? error.message : 'First-screen proof failed: ' + error.message);
+  if (error) {
+    if (expectedRegression(error) && clean) console.error(error.message);
+    else report('First-screen proof failed', error);
+  }
   app.exit(code);
 }
 async function execute() {
