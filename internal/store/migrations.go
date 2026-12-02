@@ -833,6 +833,9 @@ var migrations = []Migration{
 		`DROP TABLE chat_named`,
 		`ALTER TABLE chat_named_events RENAME TO chat_named`,
 	)},
+	{Name: "chat_triggers.opened", Up: execAll(
+		`ALTER TABLE chat_triggers ADD COLUMN opened INTEGER NOT NULL DEFAULT 0`,
+	)},
 	// The accepted input's confined origin, at the event-log boundary before
 	// it was taken. Keeping the history routes old turn ends consistently.
 	{Name: "thread_homes", Up: execAll(

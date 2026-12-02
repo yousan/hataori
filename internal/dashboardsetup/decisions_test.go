@@ -281,6 +281,70 @@ func TestMemberGrantDescriptorAndMintCallerAreNotBearerPermissions(t *testing.T)
 	}
 }
 
+func TestMemberGrantSupersededApprovalIsForbidden(t *testing.T) {
+	s, _, _ := setupFixture(t)
+	ctx := context.Background()
+	p := decisionAccess(t, s, "request", "first", control.DashboardSetupStatus{Route: "local"})
+	decide(t, s, "approve", p)
+	p = decisionAccess(t, s, "request-status", "", p)
+	if !p.Granted || p.Grant == nil {
+		t.Fatal("approved requester did not receive its grant")
+	}
+	g := *p.Grant
+	if e := s.VerifyGrant(ctx, g, control.WayLocal); e != nil {
+		t.Fatalf("original approval does not validate: %v", e)
+	}
+
+	next := decisionAccess(t, s, "request", "changed-route", control.DashboardSetupStatus{Route: "web"})
+	if next.Reference == p.Reference || next.Version == p.Version || next.Scope != p.Scope || next.Route != "web" {
+		t.Fatal("new route did not create a distinct request for the same scope")
+	}
+	row, e := s.Store.AccessRequest(ctx, g.Reference)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if row.State != "superseded" || row.Decision != "approved" || grantOf(row) != g {
+		t.Fatal("old request did not retain its approved decision and exact grant while superseded")
+	}
+	if e := s.VerifyGrant(ctx, g, control.WayLocal); !errors.Is(e, control.ErrForbidden) {
+		t.Fatalf("superseded approval still validates: got %v, want ErrForbidden", e)
+	}
+}
+
+func TestMemberGrantCannotMintForAnotherConfiguredScopeMember(t *testing.T) {
+	s, data, _ := setupFixture(t)
+	ctx := context.Background()
+	*data = bytes.Replace(*data, []byte(`{"name":"grace","ids":["chat:guest-fixture"]}`), []byte(`{"name":"grace","ids":["chat:guest-fixture"]},{"name":"linus","ids":["chat:second-fixture"]}`), 1)
+	*data = bytes.Replace(*data, []byte(`"people":["grace"]`), []byte(`"people":["grace","linus"]`), 1)
+	other := control.Caller{Principal: "linus", From: "chat:second-fixture", Scopes: []string{"scope-fixture"}, May: control.OpDashboardRequest}
+	_, cfg, e := s.accessSource()
+	if e != nil {
+		t.Fatal(e)
+	}
+	if !accessAuthorized(cfg, other, "scope-fixture") {
+		t.Fatal("second configured member does not pass the scope check")
+	}
+
+	p := decisionAccess(t, s, "request", "first", control.DashboardSetupStatus{})
+	decide(t, s, "approve", p)
+	p = decisionAccess(t, s, "request-status", "", p)
+	if !p.Granted || p.Grant == nil {
+		t.Fatal("approved requester did not receive its grant")
+	}
+	g := *p.Grant
+	caller := member
+	caller.DashboardGrant = &g
+	if got, e := s.AuthorizeMemberLink(ctx, caller, control.WayLocal); e != nil || got != g {
+		t.Fatalf("approved requester could not mint its own grant: %v", e)
+	}
+
+	// Scope membership alone does not approve this second member's use of the grant.
+	other.DashboardGrant = &g
+	if got, e := s.AuthorizeMemberLink(ctx, other, control.WayLocal); !errors.Is(e, control.ErrForbidden) || got != (control.DashboardGrant{}) {
+		t.Fatalf("another scope member minted with a grant it was never given: got %v, want ErrForbidden and no grant", e)
+	}
+}
+
 func TestMemberDecisionSurvivesListenerAndUnrelatedConfigurationChanges(t *testing.T) {
 	s, data, _ := setupFixture(t)
 	p := decisionAccess(t, s, "request", "first", control.DashboardSetupStatus{})

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/core"
@@ -30,6 +31,10 @@ type Call struct {
 	// taken out by the front end, which alone knows how its service writes
 	// one. Its first line is the thread's title.
 	Text string
+	// Time is the service's message timestamp. A call redirected to a
+	// conversation linked meanwhile must still respect that link's input
+	// boundary. A missing timestamp cannot admit pre-link input.
+	Time time.Time
 }
 
 // ErrNoConversations is returned by Converse for a scope in which none
@@ -78,6 +83,14 @@ func (s *Sessions) Converse(ctx context.Context, c Call) (control.ThreadID, erro
 			t := threads[0]
 			if t.Kind != control.KindConversation {
 				return t.ID, core.ErrKindKey
+			}
+			var since int64
+			if err := s.Core.Store.DB.QueryRowContext(ctx, `SELECT since FROM links WHERE thread_id = ? AND client = ? AND channel = ? AND thread = ?`,
+				int64(t.ID), link.Client, link.Channel, link.Thread).Scan(&since); err != nil {
+				return 0, err
+			}
+			if since > 0 && c.Time.UnixMilli() < since {
+				return t.ID, nil
 			}
 			var retried int
 			if err := s.Core.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM inbox WHERE key = ?`, "retry:"+c.Scope+"\x00"+c.Key).Scan(&retried); err != nil {
