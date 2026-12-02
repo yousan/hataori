@@ -28,10 +28,16 @@ function dashboard() {
   class SignedOut extends Error {}
   const counts = { threads: 0, scopes: 0, layout: 0 };
   let bad = "", error: Error = new Error("temporary failure");
+  const pending = new Map();
   let list = [{ id: 1, state: "idle" }];
   const api = { SignedOut, eventsPath: "/events", thread: async () => ({ events: [] }), limits: async () => [], clients: async () => [] };
   for (const name of Object.keys(counts)) api[name] = async () => {
     counts[name]++;
+    if (pending.has(name)) {
+      const promise = pending.get(name);
+      pending.delete(name);
+      return promise;
+    }
     if (bad === name) throw error;
     return name === "threads" ? list : [];
   };
@@ -59,6 +65,11 @@ function dashboard() {
     get state() { return state; },
     fail(name = "threads", err = new Error("temporary failure")) { bad = name; error = err; },
     recover() { bad = ""; list = [{ id: 1, state: "idle" }, { id: 2, state: "idle" }]; },
+    defer(name = "threads") {
+      let resolve, reject;
+      pending.set(name, new Promise((ok, fail) => { resolve = ok; reject = fail; }));
+      return { resolve, reject };
+    },
     event() { stream.onmessage({ lastEventId: "2", data: "{}" }); },
     unmount() { cleanup(); },
     async tick(ms) {
@@ -141,5 +152,45 @@ test("real events expedite a pending retry and coalesce into one refresh", async
   assert.equal(d.counts.threads, reads + 1);
   await d.tick(2000);
   assert.equal(d.counts.threads, reads + 1, "successful event refresh cancels retry");
+  d.unmount();
+});
+
+test("a late failure after unmount cannot schedule a retry", async () => {
+  const d = dashboard();
+  await settle();
+  const pending = d.defer();
+  d.event(); await d.tick(150);
+  const reads = d.counts.threads;
+  d.unmount(); pending.reject(new Error("late failure"));
+  await settle(); await d.tick(60000);
+  assert.equal(d.counts.threads, reads);
+});
+
+test("an obsolete failed read cannot restart retry after a newer success", async () => {
+  const d = dashboard();
+  await settle();
+  const pending = d.defer();
+  d.event(); await d.tick(150);
+  d.recover(); d.event(); await d.tick(150);
+  assert.equal(d.state.threads.length, 2);
+  const reads = d.counts.threads;
+  pending.reject(new Error("obsolete failure"));
+  await settle(); await d.tick(6000);
+  assert.equal(d.counts.threads, reads);
+  d.unmount();
+});
+
+test("401 from an overlapping refresh cancels a pending retry", async () => {
+  const d = dashboard();
+  await settle();
+  const pending = d.defer();
+  d.event(); await d.tick(150);
+  d.fail(); d.event(); await d.tick(150);
+  pending.reject(new d.SignedOut());
+  await settle();
+  const reads = d.counts.threads;
+  assert.equal(d.state.signedOut, true);
+  await d.tick(60000);
+  assert.equal(d.counts.threads, reads);
   d.unmount();
 });
