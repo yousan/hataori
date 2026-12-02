@@ -73,11 +73,12 @@ function hasValue(c: Column, x: ThreadInfo, w: Workspace | undefined): boolean {
   return true; // state, number, age: every thread has them
 }
 
-function Row(props: { x: ThreadInfo; w: Workspace | undefined; now: number; selected: boolean; onOpen: (n: number) => void; shown: ReadonlySet<Column>; order: readonly Column[] }) {
-  const { x, w, now, selected, onOpen, shown, order } = props;
+function Row(props: { x: ThreadInfo; w: Workspace | undefined; now: number; selected: boolean; onOpen: (n: number) => void; shown: ReadonlySet<Column>; order: readonly Column[]; compact: boolean }) {
+  const { x, w, now, selected, onOpen, shown, order, compact } = props;
   const ws = readable(w);
   const pct = contextPct(x);
   const cell = (c: Column, td: ReactNode) => (shown.has(c) ? td : null);
+  const preview = (text: string) => compact ? <span className="cell-preview">{text}</span> : text;
   const row = (
     <tr
       className={selected ? "selected" : undefined}
@@ -105,7 +106,7 @@ function Row(props: { x: ThreadInfo; w: Workspace | undefined; now: number; sele
       {cell(
         "title",
         <td data-col="title" className="cell-title" title={fullTitle(x) || undefined}>
-          <span className="cell-preview">{displayTitle(x) || dash()}</span>
+          {preview(displayTitle(x) || dash())}
         </td>,
       )}
       {cell(
@@ -152,7 +153,7 @@ function Row(props: { x: ThreadInfo; w: Workspace | undefined; now: number; sele
       {cell(
         "last",
         <td data-col="last" className="cell-last" title={x.last || undefined}>
-          <span className="cell-preview">{x.last || dash()}</span>
+          {preview(x.last || dash())}
         </td>,
       )}
     </tr>
@@ -212,7 +213,7 @@ export function AllThreads({ threads, workspaces, now, selected, onOpen, show, o
             </th>
           </tr>
           {l.map((x) => (
-            <Row key={x.id} x={x} w={workspaces.get(x.id)} now={now} selected={selected === x.id} onOpen={onOpen} shown={shown} order={heads.map(c => c.col)} />
+            <Row key={x.id} x={x} w={workspaces.get(x.id)} now={now} selected={selected === x.id} onOpen={onOpen} shown={shown} order={heads.map(c => c.col)} compact={compact} />
           ))}
         </tbody>
       ))}
