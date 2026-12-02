@@ -35,7 +35,7 @@ func TestBuiltinLinuxInstanceCadenceCI(t *testing.T) {
 	defer cancel()
 	dir := t.TempDir()
 	executable := filepath.Join(dir, "admin-metrics")
-	build := exec.CommandContext(ctx, "go", "build", "-o", executable, "./cmd/admin-metrics")
+	build := exec.CommandContext(ctx, "go", "build", "-buildvcs=false", "-o", executable, "./cmd/admin-metrics")
 	build.Env = append(os.Environ(), "GOPROXY=off", "GOSUMDB=off", "GOVCS=*:off", "GOFLAGS=-mod=readonly", "GOTOOLCHAIN=local")
 	build.Stdout, build.Stderr = io.Discard, io.Discard
 	if build.Run() != nil {
@@ -61,7 +61,7 @@ func TestBuiltinLinuxInstanceCadenceCI(t *testing.T) {
 		t.Fatal("isolated control fixture creation failed")
 	}
 	defer listener.Close()
-	// The fake chat creates two active agent turns and one completed turn.
+	// The fake chat holds two static running states and one completed state.
 	// No chat service, coding CLI, real daemon or provider is contacted.
 	chat := acceptanceChat{}
 	chat.submit(&acceptanceAgent{running: true})

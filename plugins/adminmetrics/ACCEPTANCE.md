@@ -27,7 +27,8 @@ authority credential. Never set it manually to run the real collector locally.
 Existing authorization is limited to the ephemeral Linux job described above;
 any future runner/workflow change requires a fresh authority check.
 
-For clarity, the narrow equivalent command **inside that authorized job only** is:
+For clarity, the narrow command **inside that authorized job only, under the same
+sudo/unshare/setpriv wrapper shown in the workflow**, is:
 
 ```sh
 go test -count=1 -timeout 6m ./plugins/adminmetrics -run '^TestBuiltinLinuxInstanceCadenceCI$'
