@@ -459,7 +459,9 @@ func (c *client) Issues(ctx context.Context, r forge.Repo, s forge.State) (forge
 	out.More = a.More
 	for _, v := range a.Items {
 		item := v.item()
-		resolve(&item.Author)
+		if e == nil {
+			resolve(&item.Author)
+		}
 		out.Items = append(out.Items, item)
 	}
 	return out, e
@@ -480,7 +482,9 @@ func (c *client) Pulls(ctx context.Context, r forge.Repo, s forge.State) (forge.
 	out.More = a.More
 	for _, v := range a.Items {
 		item := v.item()
-		resolve(&item.Author)
+		if e == nil {
+			resolve(&item.Author)
+		}
 		out.Items = append(out.Items, item)
 	}
 	return out, e
@@ -493,7 +497,9 @@ func (c *client) comments(ctx context.Context, p string, resolve func(*forge.Aut
 	out.More = a.More
 	for _, v := range a.Items {
 		item := v.item()
-		resolve(&item.Author)
+		if e == nil {
+			resolve(&item.Author)
+		}
 		out.Items = append(out.Items, item)
 	}
 	return out, e

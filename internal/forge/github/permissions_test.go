@@ -107,9 +107,10 @@ func TestPermissionReadLifetimeAndFailures(t *testing.T) {
 	// A grant for one repository must not reach another repository.
 	cap.Status = 200
 	f.captures[cap.Request] = cap
+	otherBefore := len(f.requests)
 	c.authorResolver(context.Background(), forge.Repo{Owner: "fixture", Name: "other"})(&a)
-	if a.Write {
-		t.Fatal("grant crossed repository boundary")
+	if a.Write || len(f.requests) != otherBefore+1 || f.requests[otherBefore].URL.Path != "/repos/fixture/other/collaborators/fixture-owner/permission" {
+		t.Fatal("other repository was not independently verified")
 	}
 	// Transport failure, canceled calls, malformed identity and repository are closed.
 	f.override = func(*http.Request) (*http.Response, error) { return nil, errors.New("secret_marker unavailable") }
@@ -182,5 +183,94 @@ func TestPermissionRequestsAreBoundedByDistinctReturnedAuthors(t *testing.T) {
 	}
 	if len(seen) == 0 || len(seen) > 5 {
 		t.Fatalf("permission request count %d", len(seen))
+	}
+}
+
+func TestPermissionRateLimitStopsFurtherLookups(t *testing.T) {
+	for _, status := range []int{403, 429} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			allowed := captureFile(t, "permission")
+			limited := captureFile(t, "rate-limited")
+			limited.Status = status
+			limited.Request = "GET /repos/fixture/repository/collaborators/limited/permission"
+			f := &fake{captures: map[string]capture{allowed.Request: allowed, limited.Request: limited}}
+			c := newClient("marker", f)
+			repo := forge.Repo{Owner: "fixture", Name: "repository"}
+			resolve := c.authorResolver(context.Background(), repo)
+			writer := forge.Author{Login: "fixture-owner"}
+			resolve(&writer)
+			if !writer.Write {
+				t.Fatal("captured writer not verified")
+			}
+			a := forge.Author{Login: "limited"}
+			resolve(&a)
+			if a.Write {
+				t.Fatal("limited author was promoted")
+			}
+			before := len(f.requests)
+			for _, login := range []string{"limited", "another", "yet-another"} {
+				a := forge.Author{Login: login, Write: true}
+				resolve(&a)
+				if a.Write {
+					t.Fatal("unverified author was promoted after rate limit")
+				}
+			}
+			resolve(&writer)
+			if !writer.Write || len(f.requests) != before {
+				t.Fatal("rate limit did not stop lookups or lost an already verified author")
+			}
+			// The hold belongs to this read, not to the client or a later read.
+			c.authorResolver(context.Background(), repo)(&writer)
+			if !writer.Write || len(f.requests) != before+1 {
+				t.Fatal("later read did not verify again")
+			}
+		})
+	}
+}
+
+func TestPermissionLookupsSkipFailedPages(t *testing.T) {
+	// Explicit pagination-failure variants of captured list payloads.
+	for _, kind := range []string{"issues", "pulls", "comments"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newFake(t)
+			source, path := "issues-page-2", "/repos/urfave/cli/issues"
+			if kind == "pulls" {
+				source, path = "pulls", "/repos/urfave/cli/pulls"
+			}
+			if kind == "comments" {
+				source, path = "issue-comments", "/repos/cli/cli/issues/15104/comments"
+			}
+			cap := captureFile(t, source)
+			q := page(1, 100)
+			if kind != "comments" {
+				q.Set("state", "all")
+				q.Set("sort", "updated")
+				q.Set("direction", "desc")
+			}
+			cap.Headers = map[string]string{"Link": `<https://api.github.com/next>; rel="next"`}
+			f.captures["GET "+path+"?"+q.Encode()] = cap
+			q.Set("page", "2")
+			failure := captureFile(t, "rate-limited")
+			f.captures["GET "+path+"?"+q.Encode()] = failure
+			c := newClient("marker", f)
+			var err error
+			switch kind {
+			case "issues":
+				_, err = c.Issues(context.Background(), forge.Repo{Owner: "urfave", Name: "cli"}, forge.All)
+			case "pulls":
+				_, err = c.Pulls(context.Background(), forge.Repo{Owner: "urfave", Name: "cli"}, forge.All)
+			case "comments":
+				_, err = c.comments(context.Background(), path, func(*forge.Author) { t.Error("failed comment page resolved an author") })
+			}
+			var refusal *forge.Error
+			if !errors.As(err, &refusal) || !refusal.RateLimited {
+				t.Fatalf("missing page failure: %v", err)
+			}
+			for _, r := range f.requests {
+				if strings.Contains(r.URL.Path, "/collaborators/") {
+					t.Errorf("failed page triggered permission lookup: %s", r.URL.Path)
+				}
+			}
+		})
 	}
 }
