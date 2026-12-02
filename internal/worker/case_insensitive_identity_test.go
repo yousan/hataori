@@ -107,6 +107,10 @@ func identityPreservation(t *testing.T, f *workspaceFixture) func() {
 			}
 		}
 	}
+	device, inode, ok := directoryIdentity(infos[0])
+	if !ok {
+		t.Fatal("numeric fixture identity unknown")
+	}
 	return func() {
 		t := f.t
 		t.Helper()
@@ -124,6 +128,11 @@ func identityPreservation(t *testing.T, f *workspaceFixture) func() {
 		}
 		if f.git(dir, "rev-parse", "HEAD") != head || f.git(dir, "status", "--porcelain=v1") != status {
 			t.Fatal("numeric workspace or untracked/unpushed work changed")
+		}
+		for _, w := range f.r.state.Workspaces {
+			if w.Handle == "240" || w.Device == device && w.Inode == inode {
+				t.Fatal("unregistered numeric workspace acquired worker authority")
+			}
 		}
 	}
 }
@@ -244,7 +253,11 @@ func workerIdentityCases(t *testing.T, collisions bool) {
 			{Thread: first.Thread, Session: "case", Run: first.Run},
 			{Thread: first.Thread, Session: first.Session, Run: "run"},
 		} {
-			if f.r.runDir(first) == f.r.runDir(alias) {
+			firstPath, aliasPath := f.r.runDir(first), f.r.runDir(alias)
+			if strings.IndexFunc(firstPath+aliasPath, func(c rune) bool { return c > 127 }) >= 0 {
+				t.Fatal("physical session keys must stay ASCII")
+			}
+			if strings.EqualFold(firstPath, aliasPath) {
 				t.Fatal("case-distinct targets of the same thread share a physical key")
 			}
 			if workerproto.CheckTarget(first, alias) == nil {

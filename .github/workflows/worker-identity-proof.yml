@@ -16,6 +16,7 @@ on:
       - internal/agent/**
       - internal/holder/**
       - internal/workspace/**
+      - internal/core/**
       - go.mod
       - go.sum
   push:
@@ -31,6 +32,7 @@ on:
       - internal/agent/**
       - internal/holder/**
       - internal/workspace/**
+      - internal/core/**
       - go.mod
       - go.sum
 
@@ -57,9 +59,6 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.x"
       - name: Named cases on a disposable case-insensitive volume
         run: |
           set -euo pipefail
