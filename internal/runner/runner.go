@@ -97,6 +97,9 @@ type Runner struct {
 	// fails, the launch fails: a confined session is never started
 	// unconfined, and never with what another launch was given.
 	Confine func(ctx context.Context, l ConfinedLaunch) (Confined, error)
+	// TellOwner queues a durable direct notice, once per key, on the owner's
+	// chat services. A verified-version refusal never initiates a login flow.
+	TellOwner func(ctx context.Context, key, text string) error
 	// Unconfine, when set, takes back what Confine gave the launches of a
 	// session of a thread and of those it replaced, such as a token: Shut
 	// calls it once the session is closed, before its agent is stopped. It
@@ -419,6 +422,7 @@ func (r *Runner) launch(ctx context.Context, id int64, agentName string, ad agen
 	}
 	launch, err := ad.Launch(run)
 	if err != nil {
+		r.tellUnverifiedVersion(ctx, err)
 		return agent.Spec{}, fmt.Errorf("runner: %w", err)
 	}
 	if run.Confine != nil && !launch.Confined {

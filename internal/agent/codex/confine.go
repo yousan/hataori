@@ -105,8 +105,11 @@ func (a *Adapter) confinedLaunch(spec agent.Spec) (agent.Launch, error) {
 		return refuse("cannot resolve Codex executable")
 	}
 	version, _, err := a.run(context.Background(), spec, "--version")
-	if err != nil || strings.TrimSpace(string(version)) != confinedVersion {
+	if err != nil {
 		return refuse("requires the verified CLI " + confinedVersion)
+	}
+	if installed := strings.TrimSpace(string(version)); installed != confinedVersion {
+		return agent.Launch{}, &agent.UnverifiedVersionError{Agent: Name, Installed: installed, Verified: confinedVersion}
 	}
 
 	_, status, err := a.run(context.Background(), spec, "login", "status")
