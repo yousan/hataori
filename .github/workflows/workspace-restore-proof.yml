@@ -43,6 +43,7 @@ jobs:
         env:
           HATAORI_RESTORE_COLLISION_REQUIRED: '1'
           PROOF_DIR: ${{ runner.temp }}/restore-proof
+          SOURCE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           python3 - <<'PY'
           import hashlib
@@ -90,6 +91,7 @@ jobs:
           metadata = {
               'checkout': subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
               'event_head': os.environ['GITHUB_SHA'],
+              'source_head': os.environ['SOURCE_HEAD'],
               'run_id': os.environ['GITHUB_RUN_ID'],
               'attempt': os.environ['GITHUB_RUN_ATTEMPT'],
               'os': os.environ['RUNNER_OS'],
@@ -121,7 +123,7 @@ jobs:
                '^TestRestoreCollisionRegisteredUnicode$', 'TestRestoreCollisionRegisteredUnicode'),
               ('existing-destination', remove, replace_once(originals[remove], exists_guard, ''),
                '^TestRestoreCollisionCaseInsensitive$/^case$/^empty$', 'TestRestoreCollisionCaseInsensitive/case/empty'),
-              ('exclusive-rename', rename, 'package workspace\nimport "os"\nfunc renameNoReplace(from, to string) error { return os.Rename(from, to) }\n',
+              ('exclusive-rename', rename, replace_once(originals[rename], 'unix.RENAME_EXCL', '0'),
                '^TestRestoreCollisionCaseInsensitive$/^case$/^late$', 'TestRestoreCollisionCaseInsensitive/case/late'),
           ]
           for label, path, mutated, pattern, negative in controls:
