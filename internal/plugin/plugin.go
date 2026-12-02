@@ -42,8 +42,8 @@ var points = map[string]Failure{
 
 // operations are the operations of the control protocol, as
 // docs/protocol.md lists them; a test keeps the two equal.
-var operations = []string{"Answer", "AskInterrupt", "AttachTerminal", "AttachWorker", "Clients", "Close", "DashboardSetup", "DeferredSend", "End", "Events", "Files", "Forge", "HostKeys", "HostScreen", "HostTerminals", "HostView", "Layout", "Limits", "Link", "PluginViews", "PluginView",
-	"OperateHost", "Release", "Remind", "Remove", "Reopen", "Scopes", "Send", "SetLayout", "SetName", "SignInLink", "Start", "StartWithoutSettings", "Stop", "TakeIn", "Terminal", "Thread", "ThreadEvents", "Threads", "Trust", "Trusts", "Untrust", "Workspace"}
+var operations = []string{"Answer", "AskInterrupt", "AttachTerminal", "AttachWorker", "Clients", "Close", "DashboardSetup", "DeferredSend", "End", "Events", "Files", "Forge", "HostKeys", "HostScreen", "HostTerminals", "HostView", "Layout", "Limits", "Link", "OperateHost", "PluginView", "PluginViews",
+	"Release", "Remind", "Remove", "Reopen", "Scopes", "Send", "SetLayout", "SetName", "SignInLink", "Start", "StartWithoutSettings", "Stop", "TakeIn", "Terminal", "Thread", "ThreadEvents", "Threads", "Trust", "Trusts", "Untrust", "Workspace"}
 
 // never are the operations no plugin is given, whatever its manifest and
 // its config say: the dashboard's setup and sign-in; the terminals on the host, read
