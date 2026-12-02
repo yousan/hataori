@@ -342,7 +342,7 @@ type waking struct {
 	retry   <-chan time.Time                        // a send to try again after an error
 	later   <-chan time.Time                        // a step towards the end of a gate's hold
 	until   time.Time                               // the end of a gate's hold; zero for none
-	held    bool                                    // waits for the supervisor's thread to change
+	held    bool                                    // waits for the supervisor's thread to change, or for a held input
 	// waiting holds each worker thread whose last turn end waits for its
 	// background tasks (Waiting), until the thread starts a turn or
 	// BackgroundWait has passed; then stale holds it, folded like a turn
@@ -997,7 +997,8 @@ func (r *waking) toSleep(ctx context.Context, sv control.ThreadID) (bool, error)
 }
 
 // ready looks up the supervisor's thread and reports whether it may be
-// woken now: idle or asleep, with no input held for it (core.Core.InputHeld). Running, it is not sent to, so that a wake
+// woken now: idle or asleep, with no input held for it
+// (core.Core.InputHeld). Running, it is not sent to, so that a wake
 // never goes in while its turn may ask a question; should the turn start
 // and ask one before the Send, the waker's caller (NoAnswer) has the Send
 // refused as busy instead of taken as the answer. None yet, starting, waiting, failed or closed, it is not sent
@@ -1017,6 +1018,9 @@ func (r *waking) ready(ctx context.Context) (control.ThreadID, bool, error) {
 		// A message refused while a wake's conversation ran is tried again
 		// by its client within seconds: it goes first, and the wake is made
 		// after its turn, or once it is no longer held (#1411).
+		if !r.held {
+			r.w.Log.Info("supervisor wake held: an input refused by a wake's conversation waits", "scope", r.w.Scope, "thread", sv)
+		}
 		r.held = true
 		r.retry = r.w.clock().After(heldStep)
 		return sv, false, nil

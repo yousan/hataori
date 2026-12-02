@@ -2724,7 +2724,7 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 	if err != nil || !accepted {
 		return err
 	}
-	if !a.fresh {
+	if !a.fresh && (guard == nil || guard.held || guard.deferred != 0) {
 		a.c.held.taken(id)
 	}
 	if waits {
