@@ -515,10 +515,10 @@ func TestSlowReadPrunesExpiredRecordsAndClockRecovery(t *testing.T) {
 		t.Fatal("late reads retained expired sample")
 	}
 	// A corrected clock preserves future records while other slots collect.
-	if e := h.Add(numericSample(start+MaxRange, 3)); e != nil {
+	if e := h.Add(numericSample(start+2*MaxRange, 3)); e != nil {
 		t.Fatal(e)
 	}
-	futureIndex := ((start + MaxRange) / 60) % HistorySlots
+	futureIndex := ((start + 2*MaxRange) / 60) % HistorySlots
 	clock.now = time.Unix(start, 0)
 	clock.waits = 0
 	clock.limit = 2
@@ -526,7 +526,7 @@ func TestSlowReadPrunesExpiredRecordsAndClockRecovery(t *testing.T) {
 	if e := b.Run(context.Background()); !errors.Is(e, context.Canceled) {
 		t.Fatal(e)
 	}
-	if h.rows[futureIndex].At != start+MaxRange {
+	if h.rows[futureIndex].At != start+2*MaxRange {
 		t.Fatal("future history erased")
 	}
 	r, e := b.Query(context.Background(), Request{Metric: MemoryUsed, From: start + 120, To: start + 120, Step: 60})
@@ -550,5 +550,29 @@ func TestResponseSummariesKeepFailureAndUnsupportedMeaning(t *testing.T) {
 		if r.Status != tc.status || r.Reason != tc.reason {
 			t.Fatalf("wrong summary: %+v", r)
 		}
+	}
+}
+
+func TestBackwardClockDoesNotOverwriteOrFillDowntime(t *testing.T) {
+	start := int64(1800000000)
+	h := history(t, MaxRange)
+	for _, at := range []int64{start, start + 600} {
+		if e := h.Add(numericSample(at, 42)); e != nil {
+			t.Fatal(e)
+		}
+	}
+	for _, at := range []int64{start, start + 60, start + 600} {
+		if e := h.Add(numericSample(at, 99)); !errors.Is(e, errBackwardsClock) {
+			t.Fatal("rollback altered past", at, e)
+		}
+	}
+	if h.rows[(start/60)%HistorySlots].Values[0].Value == nil || *h.rows[(start/60)%HistorySlots].Values[0].Value != 42 {
+		t.Fatal("past overwritten")
+	}
+	if h.rows[((start+60)/60)%HistorySlots].At != 0 {
+		t.Fatal("downtime filled")
+	}
+	if e := h.Add(numericSample(start+660, 43)); e != nil {
+		t.Fatal("clock catch-up failed", e)
 	}
 }

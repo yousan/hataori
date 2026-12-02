@@ -107,11 +107,14 @@ write failure stops collection instead of pretending it was stored.
 
 Startup and each sample prune records strictly older than retention. Downtime
 creates absent slots; queries also apply the retention cutoff and reject future
-samples. After a backward clock correction, future records stay stored but hidden
-until time catches up; current ticks can use other ring slots. A collision with
-a future record skips only that slot, without a restart loop or deleting it.
-As with any wall-clock retention policy, an incorrect forward jump beyond the
-retention window can expire earlier history.
+samples. After a backward clock correction, records stay stored but hidden until
+time catches up. The retained high-water mark rejects equal/earlier timestamps,
+so rollback cannot overwrite observations or fill intervening downtime gaps.
+Marks more than retention ahead are ignored for this check to bound a bad-clock
+blackout, but their occupied slots are still protected. No clock-fault heuristic
+can establish true wall time: an incorrect forward jump beyond retention can
+expire earlier history, and far-future records remain timestamped by that clock.
+This is not evidence of time comparability across clock faults.
 The fixed file does not grow when samples wrap. Pruning only touches recognized
 records in this plugin's validated file. Symlinks, hardlinks, foreign files,
 unexpected sizes/headers, a nonprivate history directory and a concurrent writer

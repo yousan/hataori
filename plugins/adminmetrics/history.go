@@ -227,8 +227,15 @@ func (h *History) Add(s Sample) error {
 	if s.At <= 0 || s.At%h.interval != 0 {
 		return errors.New("unaligned sample")
 	}
-	// Preserve a future record on clock rollback, but keep collecting into other
-	// slots. A wrong-clock row cannot block the entire collector indefinitely.
+	// Preserve observed history and downtime gaps during an ordinary rollback.
+	// The retained high-water mark rejects repeated/past-labelled ticks. Ignore
+	// implausible marks more than retention ahead, so a bad far-future record
+	// cannot suspend every slot indefinitely; still preserve its occupied slot.
+	for _, old := range h.rows {
+		if old.At >= s.At && old.At-s.At <= h.retention {
+			return errBackwardsClock
+		}
+	}
 	if h.rows[(s.At/h.interval)%HistorySlots].At > s.At {
 		return errBackwardsClock
 	}
