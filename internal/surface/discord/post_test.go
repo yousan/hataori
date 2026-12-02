@@ -53,8 +53,8 @@ func TestOpenThread(t *testing.T) {
 	ch, msg := id(from["parent_id"]), id(from["id"]) // the thread has its message's id
 	r.serve(t, "POST /channels/"+ch+"/messages/"+msg+"/threads", "bot/rest-thread-from-message.json")
 	d := testDriver(t, botID(t), r, nil)
-	conv, _, err := d.OpenThread(context.Background(), surface.Conversation{Channel: ch, Thread: msg}, strings.Repeat("あ", 150))
-	if err != nil || conv != (surface.Conversation{Channel: ch, Thread: id(from["id"])}) {
+	conv, opened, err := d.OpenThread(context.Background(), surface.Conversation{Channel: ch, Thread: msg}, strings.Repeat("あ", 150))
+	if err != nil || !opened || conv != (surface.Conversation{Channel: ch, Thread: id(from["id"])}) {
 		t.Fatalf("OpenThread: %+v, %v", conv, err)
 	}
 	body, _ := content(t, r.requests("POST /channels/" + ch + "/messages/" + msg + "/threads")[0])
@@ -64,8 +64,8 @@ func TestOpenThread(t *testing.T) {
 
 	without := payload(t, "second/rest-thread-without-message.json")
 	r.serve(t, "POST /channels/"+ch+"/threads", "second/rest-thread-without-message.json")
-	conv, _, err = d.OpenThread(context.Background(), surface.Conversation{Channel: ch}, "a title")
-	if err != nil || conv != (surface.Conversation{Channel: ch, Thread: id(without["id"])}) {
+	conv, opened, err = d.OpenThread(context.Background(), surface.Conversation{Channel: ch}, "a title")
+	if err != nil || !opened || conv != (surface.Conversation{Channel: ch, Thread: id(without["id"])}) {
 		t.Fatalf("OpenThread without a message: %+v, %v", conv, err)
 	}
 	body, _ = content(t, r.requests("POST /channels/" + ch + "/threads")[0])
