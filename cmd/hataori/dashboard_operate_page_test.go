@@ -245,11 +245,11 @@ func TestDashboardOperateInThePage(t *testing.T) {
 		t.Errorf("keys sent %q, want %q", keys, w)
 	}
 
-	// Away to another tab and back while on: the pane's terminal, made
-	// again, still takes keys.
+	// Away to Overview and back while on: the same mounted terminal
+	// retains its operation and still takes keys.
 	had, _ := os.ReadFile(r.got) // the pane's cat writes on after what it wrote
-	b.click(`.tab[data-tab=all] .tab-main`)
-	b.until("the All threads tab", `!!document.querySelector('.tab.active[data-tab=all]')`)
+	b.click(`[data-app-view=overview]`)
+	b.until("the All threads tab", `!!document.querySelector('[data-app-panel=overview][data-active=true]')`)
 	b.click(r.paneTab() + " .tab-main")
 	b.until("the pane's tab again, still on", fmt.Sprintf(`document.querySelector('.pane.active [data-operate]')?.dataset.operate === 'on' && !!document.querySelector(%q)`, active(fmt.Sprintf("[data-host-screen=%q] textarea", r.pane))))
 	r.focusPane(b)

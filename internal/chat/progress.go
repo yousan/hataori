@@ -169,7 +169,7 @@ func (f *FrontEnd) lineRows(ctx context.Context, r *reader, now time.Time, id co
 		if last, _, err := f.Outbox.lineChanges(ctx, conv, q.anchor); err != nil || last.IsZero() {
 			// Not posted yet (also not before a restart): post it.
 			q.stopping = stopped
-			return []Row{{Event: q.anchor, Part: linePart, Conv: conv, Message: m, Decoration: true}}
+			return []Row{{Event: q.anchor, From: q.turn, Part: linePart, Conv: conv, Message: m, Decoration: true}}
 		}
 	}
 	if stopped {
@@ -178,7 +178,7 @@ func (f *FrontEnd) lineRows(ctx context.Context, r *reader, now time.Time, id co
 			return nil
 		}
 		q.stopping = true
-		return []Row{{Event: q.anchor, Part: stoppedPart, Conv: conv, Message: m, Decoration: true,
+		return []Row{{Event: q.anchor, From: q.turn, Part: stoppedPart, Conv: conv, Message: m, Decoration: true,
 			Op: Edit, Target: &RowKey{Event: q.anchor, Part: linePart}}}
 	}
 	if n <= q.edit {
@@ -192,7 +192,7 @@ func (f *FrontEnd) lineRows(ctx context.Context, r *reader, now time.Time, id co
 		return nil
 	}
 	q.edit = n
-	return []Row{{Event: q.anchor, Part: linePart + int(n), Conv: conv, Message: m, Decoration: true,
+	return []Row{{Event: q.anchor, From: q.turn, Part: linePart + int(n), Conv: conv, Message: m, Decoration: true,
 		Op: Edit, Target: &RowKey{Event: q.anchor, Part: linePart}}}
 }
 
