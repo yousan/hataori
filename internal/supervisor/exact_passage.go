@@ -21,13 +21,14 @@ import (
 // checks nor enables a lookup.
 //
 // Quoted lines begin with > after whitespace or list markers; >>> excludes the
-// remaining text. A quote conservatively continues through the next blank line.
-// Backtick runs delimit inline code, including multiline spans. Runs of three
+// remaining text. A quote conservatively continues through the next blank
+// physical line (only ASCII spaces/tabs).
+// Backtick runs delimit inline code. An inline span crossing a line break
+// conservatively excludes the rest of the message. Runs of three
 // or more backticks or tildes at the start of a line delimit fenced code.
 // Indented code lines are excluded too. Unclosed code is conservatively excluded
 // through the end of the message; escapes do not relax these exclusions. This
 // is a conservative textual grammar, not a chat service's Markdown renderer.
-// An inline span meeting a block boundary excludes the rest of the message.
 // Fence closers allow at most three ASCII spaces of indentation.
 func ExactPassage(currentHumanMessage, question string) bool {
 	if !utf8.ValidString(question) || !utf8.ValidString(currentHumanMessage) {
@@ -81,17 +82,6 @@ func exactPassageParts(s string) []string {
 			end += size
 		}
 		trimmed := passageContainerText(line)
-		// Do not let a block marker close a stale inline span and expose a
-		// later code span. Ambiguous nesting fails closed for the remainder.
-		if inlineLen > 0 && (strings.TrimSpace(line) == "" ||
-			strings.HasPrefix(trimmed, ">") || passageIndentedCode(line) ||
-			trimmed != strings.TrimLeftFunc(line, unicode.IsSpace) ||
-			strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "---") ||
-			strings.HasPrefix(trimmed, "===") || strings.HasPrefix(trimmed, "***") ||
-			strings.HasPrefix(trimmed, "___") ||
-			passageRun(trimmed, '`') >= 3 || passageRun(trimmed, '~') >= 3) {
-			return parts
-		}
 		if fenceLen > 0 {
 			closer := strings.TrimLeft(line, " ")
 			n := passageRun(closer, fence)
@@ -100,7 +90,7 @@ func exactPassageParts(s string) []string {
 			}
 			continue
 		}
-		if physicalLine && strings.TrimSpace(line) == "" {
+		if physicalLine && strings.Trim(line, " \t") == "" {
 			quoted = false
 		}
 		if strings.HasPrefix(trimmed, ">") {
@@ -114,8 +104,6 @@ func exactPassageParts(s string) []string {
 		if quoted {
 			continue
 		}
-		// Detect fences independently of an earlier inline opener: a stray
-		// backtick must not make a later fenced block eligible.
 		// Deliberately recognize indented fences as well as indented code.
 		for _, marker := range []byte{'`', '~'} {
 			n := passageRun(trimmed, marker)
@@ -153,9 +141,12 @@ func exactPassageParts(s string) []string {
 			}
 			i++
 		}
-		if inlineLen == 0 {
-			part.WriteByte(' ')
+		if inlineLen > 0 {
+			// A multiline span is ambiguous with block markup in later lines.
+			// Its opening delimiter already flushed all eligible prefix text.
+			return parts
 		}
+		part.WriteByte(' ')
 	}
 	flush()
 	return parts
