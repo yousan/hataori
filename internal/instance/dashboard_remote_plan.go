@@ -113,7 +113,13 @@ func remoteDashboardChoiceValid(choice RemoteDashboardChoice) bool {
 	}
 	host := u.Hostname()
 	ip, ipErr := netip.ParseAddr(host)
+	if strings.HasPrefix(u.Host, "[") && (ipErr != nil || !ip.Is6()) {
+		return false
+	}
 	if ipErr == nil {
+		if ip.Zone() != "" {
+			return false
+		}
 		ip = ip.Unmap()
 	}
 	loopback := host == "localhost" || ipErr == nil && ip.IsLoopback()
@@ -127,7 +133,7 @@ func remoteDashboardChoiceValid(choice RemoteDashboardChoice) bool {
 		if ipErr == nil {
 			// Include shared-address space used by private mesh VPNs. Public,
 			// wildcard, link-local and multicast literals are never fallbacks.
-			return ip.Zone() == "" && (ip.IsPrivate() || netip.MustParsePrefix("100.64.0.0/10").Contains(ip))
+			return ip.IsPrivate() || netip.MustParsePrefix("100.64.0.0/10").Contains(ip)
 		}
 		return remoteDashboardDNSName(host)
 	default:
@@ -139,6 +145,13 @@ func remoteDashboardDNSName(host string) bool {
 	// Require a conventional ASCII DNS name, without resolving it. Reject
 	// numeric aliases for IPs; DNS privacy must be established separately.
 	if len(host) > 253 || !strings.Contains(host, ".") || strings.Trim(host, "0123456789.") == "" {
+		return false
+	}
+	// Browsers treat a final decimal/hexadecimal component as an IPv4
+	// address, including mixed aliases such as 0x8.8.8.8. Do not let these
+	// reach the DNS intent branch when netip rejects their spelling.
+	last := host[strings.LastIndexByte(host, '.')+1:]
+	if strings.Trim(last, "0123456789") == "" || strings.HasPrefix(strings.ToLower(last), "0x") {
 		return false
 	}
 	for _, label := range strings.Split(host, ".") {

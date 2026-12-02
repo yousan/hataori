@@ -112,6 +112,9 @@ func TestRemoteDashboardPlanRejectsPublicFallbackAndCredentials(t *testing.T) {
 		{RemoteRouteSSH, "", "http://localhost:7466"},
 		{RemoteRouteSSH, RemoteDeviceComputer, "http://192.168.1.1:7466"},
 		{RemoteRouteSSH, RemoteDeviceComputer, "https://localhost:7466"},
+		{RemoteRouteSSH, RemoteDeviceComputer, "http://[localhost]:7466"},
+		{RemoteRouteSSH, RemoteDeviceComputer, "http://[127.0.0.1]:7466"},
+		{RemoteRouteSSH, RemoteDeviceComputer, "http://[::1%25eth0]:7466"},
 	} {
 		if plan, err := PlanRemoteDashboard([]byte(validConfig), choice); !errors.Is(err, ErrRemotePlanInvalid) || plan != (RemoteDashboardPlan{}) {
 			t.Fatalf("unsafe choice accepted: %+v", choice)
@@ -128,6 +131,8 @@ func TestRemoteDashboardPlanRejectsPublicFallbackAndCredentials(t *testing.T) {
 		"https://0.0.0.0", "https://[::]", "https://169.254.1.1", "https://[fe80::1%25eth0]",
 		"https://localhost", "https://127.0.0.1", "https://[::1]", "https://224.0.0.1",
 		"https://2130706433", "https://127.1", "https://-bad.example", "https://bad..example",
+		"https://0x8.8.8.8", "https://0x7f.0.0.1", "https://0x08080808", "https://8.8.8.0x8",
+		"https://010.010.010.010", "https://[dashboard.example]", "https://[10.0.0.1]",
 		"https://dashboard.example.", "https://dash_board.example", "https://[not-an-ip]",
 	} {
 		for _, route := range []string{RemoteRouteVPN, RemoteRouteHTTPS} {
