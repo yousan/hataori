@@ -236,8 +236,7 @@ func TestClosedConversationReadersDoNotStart(t *testing.T) {
 }
 
 func TestConversationReaderStopsAfterClosureAndRestartsOnReopen(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
+	ctx := context.Background()
 	c := remindStore(t)
 	c.People = people.New(nil, "owner", nil)
 	beside(t, c, control.Idle, control.Idle, "")
@@ -253,6 +252,9 @@ func TestConversationReaderStopsAfterClosureAndRestartsOnReopen(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// Bound reader lifecycle waits after the database fixture is ready.
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
 	done := make(chan struct{})
 	go func() { w.Run(ctx); close(done) }()
 	// Wait for the live subscription to catch up before closing it.
