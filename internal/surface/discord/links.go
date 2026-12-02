@@ -1,6 +1,9 @@
 package discord
 
 import (
+	"context"
+	"github.com/disgoorg/disgo/discord"
+	"github.com/disgoorg/disgo/rest"
 	"github.com/yousan/hataori/internal/surface"
 	"net/url"
 	"strings"
@@ -28,9 +31,10 @@ func messageComponents(m surface.Message) ([]map[string]any, error) {
 	return rows, nil
 }
 
-// Keep a report offer in one editable message. Refuse explicitly before any
-// network call when a lossless inline rendering cannot fit.
+// Keep a report offer in one editable message. Oversized inline content is
+// carried in a complete downloadable text attachment by Post/Edit.
 func (d *Driver) renderLinks(m surface.Message) (surface.Message, error) {
+	original := m
 	hadLinks := len(m.Links) > 0
 	links := m.Links
 	m.Links = nil
@@ -42,7 +46,61 @@ func (d *Driver) renderLinks(m surface.Message) (surface.Message, error) {
 		}
 	}
 	if hadLinks && length(m.Text) > maxText {
-		return surface.Message{}, refusal("post", "the complete report and link exceed the 2000-character message limit; use hataori report to obtain the complete draft and URL locally")
+		return surface.Message{}, &linkOverflow{message: original}
 	}
 	return m, nil
+}
+
+// linkOverflow contains only the caller-provided draft; it never reads files.
+type linkOverflow struct{ message surface.Message }
+
+func (*linkOverflow) Error() string {
+	return "complete draft exceeds the 2000 UTF-16 code-unit message limit; download the complete draft attachment"
+}
+
+func (d *Driver) linkFile(ctx context.Context, conv surface.Conversation, key, editID string, overflow *linkOverflow) (surface.MessageRef, error) {
+	m := overflow.message
+	if len(m.Files) > 0 || m.ReplyTo != nil {
+		return surface.MessageRef{}, refusal("report attachment", "complete report attachment cannot replace files or a reply")
+	}
+	text := m.Text
+	for _, l := range m.Links {
+		text += "\n" + l.Label + ": <" + l.URL + ">"
+	}
+	rows, err := components(m.Choices, m.Multi)
+	if err != nil {
+		return surface.MessageRef{}, err
+	}
+	ch, err := target(conv)
+	if err != nil {
+		return surface.MessageRef{}, err
+	}
+	body := map[string]any{
+		"content":    "The complete draft and URL exceed Discord's 2000 UTF-16 code-unit message limit. Download report-draft.txt for the complete text. If you request a summary, recent thread events go to your configured agent and use your agent quota. Nothing is submitted automatically.",
+		"components": rows, "allowed_mentions": map[string]any{"parse": []string{}}, "flags": 4,
+		"attachments": []map[string]any{{"id": 0, "filename": "report-draft.txt"}},
+	}
+	route := rest.CreateMessage.Compile(nil, ch)
+	if editID != "" {
+		id, err := parseID("message", editID)
+		if err != nil {
+			return surface.MessageRef{}, err
+		}
+		route = rest.UpdateMessage.Compile(nil, ch, id)
+	} else if key != "" {
+		body["nonce"] = nonce(key, 0)
+		body["enforce_nonce"] = true
+	}
+	payload, err := discord.PayloadWithFiles(body, discord.NewFile("report-draft.txt", "", strings.NewReader(text)))
+	if err != nil {
+		return surface.MessageRef{}, err
+	}
+	var out wireMessage
+	if err := d.client.Do(route, payload, &out, rest.WithCtx(ctx)); err != nil {
+		return surface.MessageRef{}, wrap("report attachment", err)
+	}
+	if editID != "" {
+		return surface.MessageRef{Conv: conv, ID: editID}, nil
+	}
+	return surface.MessageRef{Conv: conv, ID: out.ID.String()}, nil
 }

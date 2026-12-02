@@ -1091,6 +1091,9 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 			fe.ReportDraft = func(ctx context.Context, id int64, pos uint64) (report.Draft, uint64, error) {
 				return report.LoadFailure(ctx, st.DB, id, pos, reportIdentity, reportIssueURL)
 			}
+			fe.ReportSummary = func(ctx context.Context, id int64, pos uint64) (report.Draft, error) {
+				return requestedReportSummary(ctx, root, cfg, st.DB, id, pos)
+			}
 		}
 		configureDashboardChat(fe, cfg)
 		if cfg.LoginRelay {

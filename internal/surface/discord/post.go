@@ -219,6 +219,10 @@ func (d *Driver) Post(ctx context.Context, conv surface.Conversation, key string
 	var renderErr error
 	m, renderErr = d.renderLinks(m)
 	if renderErr != nil {
+		var overflow *linkOverflow
+		if errors.As(renderErr, &overflow) {
+			return d.linkFile(ctx, conv, key, "", overflow)
+		}
 		return surface.MessageRef{}, renderErr
 	}
 	if m.ReplyTo != nil && strings.HasPrefix(m.ReplyTo.ID, commandReplyPrefix) {
@@ -382,6 +386,11 @@ func (d *Driver) Edit(ctx context.Context, ref surface.MessageRef, m surface.Mes
 	var renderErr error
 	m, renderErr = d.renderLinks(m)
 	if renderErr != nil {
+		var overflow *linkOverflow
+		if errors.As(renderErr, &overflow) {
+			_, err := d.linkFile(ctx, ref.Conv, "", ref.ID, overflow)
+			return err
+		}
 		return renderErr
 	}
 	ch, err := target(ref.Conv)

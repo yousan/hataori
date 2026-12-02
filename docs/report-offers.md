@@ -56,13 +56,19 @@ mentions or fetch link previews automatically.
 The current chat adapter renders a navigation button for URLs of at most 512
 characters. Longer URLs are rendered intact as a text link, suppressing link
 previews. The complete notice must fit in one editable message (2000 UTF-16
-code units for this adapter). An oversized notice is explicitly refused before
-any send, with the limit and the lossless `hataori report` alternative; no
-partial draft is sent. The CLI prints the complete draft and full URL locally.
-An in-product downloadable draft would be another lossless UI option, but is
-not implemented here. The current closed-vocabulary scrubber produces short
-reasons; boundary tests also exercise oversized inputs to prevent silent loss
-if draft contents grow in future.
+code units for this adapter). An oversized notice names this exact limit and
+provides the complete draft and URL as a downloadable text attachment in the
+same private message. The driver constructs the attachment from the scrubbed
+message in memory; it never reads a local file. The complete text is neither
+truncated nor sent to a shortening service. The explicit summary choice and
+quota disclosure remain available. POST and PATCH preserve the same receipt
+and shared deduplication policy.
+
+The optional `FrontEnd.ReportSummary` callback adds a surface-neutral choice
+that discloses recent-event sharing with the owner's configured agent and
+quota use. It runs only after a current-owner selection of the exact delivered
+notice. See [report summaries](report-summary.md) for context, confinement,
+retention and replay behavior.
 
 ## Evidence
 
@@ -71,4 +77,6 @@ message PATCH payload fixtures under the adapter's `testdata/`. The response
 identity decoder is unchanged. Tests independently inspect outgoing request
 bodies at 512 and 513 URL characters, including `style: 5`, the exact URL,
 absence of an action token, and preservation of the full fallback text on
-both POST and PATCH. No synthetic response is represented as a new capture.
+both POST and PATCH. Oversized tests inspect the exact limit notice and every
+byte of the complete downloadable attachment while replaying the same captured
+responses. No synthetic response is represented as a new capture.
