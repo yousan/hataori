@@ -558,6 +558,8 @@ const (
 	// OpTrust may let the files a start-up dialog named through for a
 	// scope's repository, and withdraw that (Trust, Untrust). The core
 	// honours it only for the owner. Since 3.28.
+	// Owner dashboard APIs also require it for in-process display-name writes;
+	// it does not grant surface naming or configuration-file access.
 	OpTrust
 	// OpReopen may reopen a closed or removed thread (ReopenThread). The
 	// core honours it only for the owner: the owner's connection on the

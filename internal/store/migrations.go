@@ -836,6 +836,7 @@ var migrations = []Migration{
 	{Name: "chat_triggers.opened", Up: execAll(
 		`ALTER TABLE chat_triggers ADD COLUMN opened INTEGER NOT NULL DEFAULT 0`,
 	)},
+	channelNamesMigration,
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {
