@@ -14,15 +14,17 @@ import (
 
 type desktopLocalOwner struct{ state *desktopstate.State }
 
-func (o desktopLocalOwner) NewThread(ctx context.Context, scope, key, _ string) (control.LinkRef, error) {
+func (o desktopLocalOwner) NewThread(ctx context.Context, scope, key, _ string) (control.LinkRef, bool, error) {
 	var request desktopDraft
 	if scope != desktopLocalScope || !desktopstate.ValidLocalKey(key) {
-		return control.LinkRef{}, errors.New("desktop: invalid local task identity")
+		return control.LinkRef{}, false, errors.New("desktop: invalid local task identity")
 	}
 	if err := o.state.LocalRecord(ctx, "request:"+key, &request); err != nil || request.Key != key {
-		return control.LinkRef{}, errors.New("desktop: no saved local request")
+		return control.LinkRef{}, false, errors.New("desktop: no saved local request")
 	}
-	return control.LinkRef{Client: desktopLocalClient, Channel: scope, Thread: key}, nil
+	// The private receipt proves this client's local conversation, including
+	// recovery of an earlier open; the boolean is ownership, not novelty.
+	return control.LinkRef{Client: desktopLocalClient, Channel: scope, Thread: key}, true, nil
 }
 
 type desktopWorkspaces struct {
