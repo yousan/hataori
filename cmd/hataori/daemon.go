@@ -35,6 +35,7 @@ import (
 	"github.com/yousan/hataori/internal/people"
 	"github.com/yousan/hataori/internal/plugin"
 	"github.com/yousan/hataori/internal/relay"
+	"github.com/yousan/hataori/internal/report"
 	"github.com/yousan/hataori/internal/runner"
 	"github.com/yousan/hataori/internal/session"
 	"github.com/yousan/hataori/internal/store"
@@ -1088,6 +1089,11 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 				}
 				return []string{dir, runner.StateDir(root, session)}, nil
 			}}
+		if cfg.ReportOffers {
+			fe.ReportDraft = func(ctx context.Context, id int64, pos uint64) (report.Draft, uint64, error) {
+				return report.LoadFailure(ctx, st.DB, id, pos, reportIdentity, reportIssueURL)
+			}
+		}
 		configureDashboardChat(fe, cfg)
 		if cfg.LoginRelay {
 			fe.Relay = lr

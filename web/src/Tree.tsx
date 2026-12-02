@@ -517,6 +517,7 @@ export function Tree(props: Props) {
         </div>
       </div>
       <div className="tree-body">
+        {threads === null && <p className="none" role="status">{t("channels.loading")}</p>}
         {waiting.length > 0 && (
           <section className="attention" data-section="attention">
             <h2>{t("tree.attention")}</h2>
