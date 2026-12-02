@@ -8,7 +8,9 @@ import (
 	"errors"
 	"io"
 	"os"
+	"runtime"
 	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
 )
@@ -26,6 +28,10 @@ const errSnapshot = refusal("the private before-content snapshot cannot be verif
 // supervisor_writes entry, retain the returned reference for the entire hold,
 // and still perform the journal's normal version check before any scope write.
 // This helper neither authorizes nor performs a scope write or a restore.
+//
+// The current ACL reader is implemented only on Linux. Other platforms refuse
+// preparation/readback until effective ACL privacy can be verified; mode bits
+// alone are not sufficient on systems with inherited extended ACLs.
 //
 // No garbage collection is provided. Interrupted unpublished preparations may
 // leave private scratch files; they are never accepted as published snapshots.
@@ -55,7 +61,7 @@ type snapshotEnvelope struct {
 }
 
 func (b snapshotBinding) valid() bool {
-	if b.Scope == "" || len(b.Scope) > 1024 || len(b.Path) > 4096 {
+	if b.Scope == "" || !utf8.ValidString(b.Scope) || len(b.Scope) > 1024 || len(b.Path) > 4096 {
 		return false
 	}
 	if _, err := filePath(b.Path); err != nil {
@@ -213,7 +219,7 @@ func snapshotVerify(raw []byte, b snapshotBinding) (snapshotRef, error) {
 	var e snapshotEnvelope
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&e) != nil || e.Binding != b || e.Absent != (b.Version == "") ||
+	if decoder.Decode(&e) != nil || e.Binding != b || e.Absent != (b.Version == "") || e.Absent != (e.Content == nil) ||
 		len(e.Content) > FileMax || e.Absent && len(e.Content) != 0 ||
 		!e.Absent && versionOf(string(e.Content)) != b.Version {
 		return snapshotRef{}, errSnapshot
@@ -265,6 +271,11 @@ func snapshotOpenAt(dir *os.File, name string, flags int, mode uint32) (*os.File
 }
 
 func snapshotPrivate(f *os.File, directory bool) error {
+	// acl_other.go cannot verify extended access. Refuse before reading any
+	// source content or creating snapshot files on those platforms.
+	if runtime.GOOS != "linux" {
+		return errSnapshot
+	}
 	st, err := f.Stat()
 	if err != nil || directory != st.IsDir() || !directory && !st.Mode().IsRegular() {
 		return errSnapshot

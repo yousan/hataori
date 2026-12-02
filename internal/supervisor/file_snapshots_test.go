@@ -7,6 +7,7 @@ import (
 	"os"
 	osexec "os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -21,6 +22,14 @@ type snapshotFixture struct {
 }
 
 func newSnapshotFixture(t *testing.T) snapshotFixture {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		t.Skip("snapshot preparation refuses platforms without an effective ACL reader")
+	}
+	return newSnapshotRoots(t)
+}
+
+func newSnapshotRoots(t *testing.T) snapshotFixture {
 	t.Helper()
 	base := t.TempDir()
 	stateDir, sourceDir := filepath.Join(base, "state"), filepath.Join(base, "source")
@@ -147,7 +156,7 @@ func TestFileSnapshotsBinding(t *testing.T) {
 }
 
 func TestFileSnapshotsRefusals(t *testing.T) {
-	for _, kind := range []string{"hash", "expected-absence", "expected-present", "escape", "absolute", "dot", "empty-scope", "version", "source-link", "parent-link", "source-directory", "oversize", "state-link", "state-public", "snapshot-public", "published-link", "corrupt", "digest", "absent-content"} {
+	for _, kind := range []string{"hash", "expected-absence", "expected-present", "escape", "absolute", "dot", "empty-scope", "invalid-utf8-scope", "version", "source-link", "parent-link", "source-directory", "oversize", "state-link", "state-public", "snapshot-public", "published-link", "corrupt", "digest", "absent-content"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newSnapshotFixture(t)
 			w := f.put(t, "note", []byte("original"))
@@ -167,6 +176,8 @@ func TestFileSnapshotsRefusals(t *testing.T) {
 				w.path = "./note"
 			case "empty-scope":
 				scope = ""
+			case "invalid-utf8-scope":
+				scope = "scope\xff"
 			case "version":
 				w.was = "NOT-A-HASH"
 			case "source-link":
@@ -189,7 +200,11 @@ func TestFileSnapshotsRefusals(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "snapshot-public":
-				if err := os.Mkdir(filepath.Join(f.stateDir, snapshotDirectory), 0o755); err != nil {
+				dir := filepath.Join(f.stateDir, snapshotDirectory)
+				if err := os.Mkdir(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(dir, 0o755); err != nil {
 					t.Fatal(err)
 				}
 			case "published-link":
@@ -360,6 +375,100 @@ func TestFileSnapshotsConcurrent(t *testing.T) {
 		}
 		if !strings.HasPrefix(entry.Name(), ".preparing-") && entry.Name() != refs[0].binding.name() {
 			t.Fatal("unexpected snapshot name")
+		}
+	}
+}
+
+// This runs on every target, including Darwin: unsupported ACL verification is
+// an exercised refusal, never a silently successful privacy check.
+func TestFileSnapshotsPrivacyPlatform(t *testing.T) {
+	f := newSnapshotRoots(t)
+	w := f.put(t, "note", []byte("original"))
+	ref, err := f.snapshots.prepare(f.source, "scope", w)
+	if runtime.GOOS == "linux" {
+		if err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if err == nil || ref != (snapshotRef{}) {
+		t.Fatal("unverified ACL privacy accepted")
+	}
+	if _, err := os.Lstat(filepath.Join(f.stateDir, snapshotDirectory)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("unsupported platform created snapshot storage")
+	}
+	if _, _, err := f.snapshots.read(snapshotRef{snapshotBinding{"scope", w.path, w.was}, versionOf("anything")}, "scope", w); err == nil {
+		t.Fatal("unsupported platform accepted readback")
+	}
+	if got, err := os.ReadFile(filepath.Join(f.sourceDir, w.path)); err != nil || string(got) != "original" {
+		t.Fatal("refusal changed source")
+	}
+}
+
+func TestFileSnapshotsEmptyEncoding(t *testing.T) {
+	for _, absent := range []bool{false, true} {
+		b := snapshotBinding{"scope", "empty", versionOf("")}
+		content := []byte(nil) // Not the encoding produced for an existing empty file.
+		if absent {
+			b.Version = ""
+			content = []byte{} // Not the encoding produced for absence.
+		}
+		raw, err := json.Marshal(snapshotEnvelope{b, absent, content})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := snapshotVerify(raw, b); err == nil {
+			t.Fatalf("noncanonical empty content accepted: absent=%v", absent)
+		}
+	}
+}
+
+func TestFileSnapshotsInvalidScopeNeverPublishes(t *testing.T) {
+	f := newSnapshotFixture(t)
+	w := f.put(t, "note", []byte("original"))
+	if _, err := f.snapshots.prepare(f.source, "scope\xff", w); err == nil {
+		t.Fatal("invalid scope accepted")
+	}
+	// Invalid bindings must be rejected before any storage is created, not
+	// merely return an error after publication. This avoids depending on the
+	// JSON encoder's spelling of invalid bytes versus a valid replacement rune.
+	if _, err := os.Lstat(filepath.Join(f.stateDir, snapshotDirectory)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("invalid scope created snapshot storage")
+	}
+	b := snapshotBinding{"scope\ufffd", w.path, w.was}
+	if _, err := f.snapshots.prepare(f.source, b.Scope, w); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFileSnapshotsCompetingPublication(t *testing.T) {
+	for _, corrupt := range []bool{false, true} {
+		f := newSnapshotFixture(t)
+		w := f.put(t, "note", []byte("original"))
+		b := snapshotBinding{"scope", w.path, w.was}
+		var other []byte
+		f.snapshots.hook = func(step string) error {
+			if step != "temp-synced" {
+				return nil
+			}
+			e := snapshotEnvelope{b, false, []byte("original")}
+			if corrupt {
+				e.Content = []byte("unrelated existing work")
+			}
+			other, _ = json.Marshal(e)
+			return os.WriteFile(filepath.Join(f.stateDir, snapshotDirectory, b.name()), other, 0o600)
+		}
+		ref, err := f.snapshots.prepare(f.source, "scope", w)
+		if corrupt {
+			if err == nil || ref != (snapshotRef{}) {
+				t.Fatal("competing corrupt publication accepted")
+			}
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(filepath.Join(f.stateDir, snapshotDirectory, b.name()))
+		if err != nil || !bytes.Equal(got, other) {
+			t.Fatal("existing publication overwritten")
 		}
 	}
 }
