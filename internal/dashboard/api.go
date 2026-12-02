@@ -111,6 +111,8 @@ func (s *Server) writeBy(exp time.Time) time.Time {
 var errNotFound = core.ErrNotFound
 
 func (s *Server) routes() {
+	s.mux.HandleFunc("GET "+ChannelNamePath, s.channelName)
+	s.mux.HandleFunc("POST "+ChannelNamePath, s.channelName)
 	s.mux.HandleFunc("GET "+ThreadsPath, s.threads)
 	s.mux.HandleFunc("GET "+ScopesPath, s.scopes)
 	s.mux.HandleFunc("GET "+LayoutPath, s.layout)
@@ -304,6 +306,22 @@ func (s *Server) scopes(w http.ResponseWriter, r *http.Request) {
 	}
 	if ss == nil {
 		ss = []control.ScopeInfo{}
+	}
+	// The optional owner dashboard label never changes wire Scopes semantics.
+	if names, ok := api(r).(control.ChannelNameSettings); ok {
+		for i := range ss {
+			setting, err := names.ChannelName(r.Context(), ss[i].Key)
+			if errors.Is(err, control.ErrForbidden) {
+				continue
+			}
+			if err != nil {
+				s.apiError(w, err)
+				return
+			}
+			if setting.Name != "" {
+				ss[i].Name = setting.Name
+			}
+		}
 	}
 	writeJSON(w, ss)
 }

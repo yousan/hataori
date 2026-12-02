@@ -1,0 +1,101 @@
+package core
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/store"
+)
+
+// The binding prevents a stored label from transferring to a different
+// configured client, configured name or instance owner after a restart.
+func (c *Core) channelNameBinding(scope string) string {
+	b, _ := json.Marshal([]string{scope, c.Scopes[scope].Owner, c.Scopes[scope].Name, c.People.Owner()})
+	return channelNameSum(string(b))
+}
+
+func channelNameSum(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
+}
+
+func (a *api) allowChannelName(scope, op string, write bool) error {
+	may := control.OpRead
+	if write {
+		may = control.OpTrust
+	}
+	if err := a.check(may, op, scope); err != nil {
+		return err
+	}
+	// Reuse the owner's dashboard action permission without granting surface
+	// naming or host setup privileges to browser callers, agents or plugins.
+	if scope == "" || a.c.People == nil || a.caller.Principal == "" ||
+		string(a.caller.Principal) != a.c.People.Owner() || a.caller.Via != "dashboard" ||
+		a.caller.From != "" || a.caller.NoText || a.caller.Propose || !a.sees(scope) {
+		return control.ErrForbidden
+	}
+	if _, ok := a.c.Scopes[scope]; !ok {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (c *Core) readChannelName(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, scope string) (control.ChannelName, int64, error) {
+	out := control.ChannelName{Scope: scope, Configured: c.Scopes[scope].Name}
+	var binding, name string
+	var revision int64
+	err := q.QueryRowContext(ctx, `SELECT binding, name, revision FROM dashboard_channel_names WHERE scope=?`, scope).Scan(&binding, &name, &revision)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return out, 0, err
+	}
+	if binding == c.channelNameBinding(scope) {
+		out.Name = name
+	}
+	b, _ := json.Marshal([]any{c.channelNameBinding(scope), revision, out.Name})
+	out.Version = channelNameSum(string(b))
+	return out, revision, nil
+}
+
+func (a *api) ChannelName(ctx context.Context, scope string) (control.ChannelName, error) {
+	if err := a.allowChannelName(scope, "ChannelName", false); err != nil {
+		return control.ChannelName{}, err
+	}
+	out, _, err := a.c.readChannelName(ctx, a.c.Store.DB, scope)
+	return out, err
+}
+
+func (a *api) SetChannelName(ctx context.Context, scope, version, name string) (control.ChannelName, error) {
+	if err := a.allowChannelName(scope, "SetChannelName", true); err != nil {
+		return control.ChannelName{}, err
+	}
+	if !utf8.ValidString(name) || len(name) > MaxName || strings.TrimSpace(name) != name || strings.ContainsFunc(name, unicode.IsControl) {
+		return control.ChannelName{}, control.ErrSettingInvalid
+	}
+	var out control.ChannelName
+	err := a.c.Store.Update(ctx, func(tx *store.Tx) error {
+		current, revision, err := a.c.readChannelName(ctx, tx, scope)
+		if err != nil {
+			return err
+		}
+		if version == "" || current.Version != version {
+			return control.ErrSettingConflict
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO dashboard_channel_names(scope,binding,name,revision) VALUES(?,?,?,?)
+			ON CONFLICT(scope) DO UPDATE SET binding=excluded.binding,name=excluded.name,revision=excluded.revision`, scope, a.c.channelNameBinding(scope), name, revision+1); err != nil {
+			return err
+		}
+		out, _, err = a.c.readChannelName(ctx, tx, scope)
+		return err
+	})
+	return out, err
+}
