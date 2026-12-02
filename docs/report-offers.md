@@ -9,3 +9,66 @@ The implementation belongs to the shared chat front end. Drivers render the
 notice and its issue link; they do not select report contents, recipients or
 deduplication policy. An instance can disable offers without disabling the
 offline `hataori report` command.
+
+## Delivery and deduplication
+
+`report_offers` defaults to `true`. Setting it to `false` stops both creation
+and delivery of offers; it does not affect the offline command. A failure is
+identified by its durable state-event position. Only served links newer than
+their restored-output boundary qualify. The draft is built from that exact
+failure even when the thread has already recovered or retried.
+
+The first linked front end claims a failure across all front ends. The
+instance owner's failures with equal scrubbed reason, reporting-binary version
+and adapter join the first offer for 24 hours from its creation. Later failures
+edit its count, latest thread and draft; the window does not slide. Delivery
+uses the first offer's front end. Removing that front end or its recipient
+from the owner's configured identities makes it ineligible for new grouping.
+A changed owner never receives or updates the former owner's pending notices.
+
+Only scrubbed draft fields enter the group fingerprint. Thread numbers and
+chat links are private notice context and never enter the new-issue URL.
+Historical event replay does not count or send an offered failure again.
+
+Remote messaging is not an atomic database transaction. Before posting, the
+front end records its intent durably. A successful response saves the message
+reference, and subsequent delivery edits that message. An explicit refusal
+can retry. An ambiguous result or a crash between POST and receipt cannot
+safely retry after a service's nonce retention expires, so it is retained
+without reposting; the offline draft remains available. Failed edits never
+block later unrelated offers and never cause replacement DMs.
+
+## Implementing a front end
+
+Use the shared chat `FrontEnd.ReportDraft` callback and event/delivery loops.
+The daemon leaves the callback nil when offers are disabled. A new UI can
+reuse the same notice and durable offer policy without adding report content
+or deduplication logic to a driver.
+
+A surface driver implements `OpenDirect`, `Post` and `Edit`, and `Linker` for
+the latest thread link. `surface.Message.Links` contains a label and complete
+URL for recipient-chosen navigation, with no action token. The driver renders
+links and handles its own service limits. A driver without buttons includes
+the complete URL as text. It must not silently truncate or split a URL or
+send it to an external shortening service. Outgoing content must not create
+mentions or fetch link previews automatically.
+
+The current chat adapter renders a navigation button for URLs of at most 512
+characters. Longer URLs are rendered intact as a text link, suppressing link
+previews. The complete notice must fit in one editable message (2000 UTF-16
+code units for this adapter). An oversized notice is explicitly refused before
+any send, with the limit and the lossless `hataori report` alternative; no
+partial draft is sent. The CLI prints the complete draft and full URL locally.
+An in-product downloadable draft would be another lossless UI option, but is
+not implemented here. The current closed-vocabulary scrubber produces short
+reasons; boundary tests also exercise oversized inputs to prevent silent loss
+if draft contents grow in future.
+
+## Evidence
+
+Adapter tests replay the existing real, scrubbed DM-opening, message POST and
+message PATCH payload fixtures under the adapter's `testdata/`. The response
+identity decoder is unchanged. Tests independently inspect outgoing request
+bodies at 512 and 513 URL characters, including `style: 5`, the exact URL,
+absence of an action token, and preservation of the full fallback text on
+both POST and PATCH. No synthetic response is represented as a new capture.

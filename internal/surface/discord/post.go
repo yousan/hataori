@@ -215,6 +215,11 @@ func (d *Driver) OpenThread(ctx context.Context, parent surface.Conversation, ti
 // after the command; after that, or after a restart, the Post fails with an
 // Error that is not temporary.
 func (d *Driver) Post(ctx context.Context, conv surface.Conversation, key string, m surface.Message) (surface.MessageRef, error) {
+	var renderErr error
+	m, renderErr = d.renderLinks(m)
+	if renderErr != nil {
+		return surface.MessageRef{}, renderErr
+	}
 	if m.ReplyTo != nil && strings.HasPrefix(m.ReplyTo.ID, commandReplyPrefix) {
 		return d.postAnswer(ctx, conv, key, m)
 	}
@@ -222,11 +227,11 @@ func (d *Driver) Post(ctx context.Context, conv surface.Conversation, key string
 	if err != nil {
 		return surface.MessageRef{}, err
 	}
-	buttons, err := components(m.Choices, m.Multi)
+	buttons, err := messageComponents(m)
 	if err != nil {
 		return surface.MessageRef{}, err
 	}
-	if len(m.Choices) > 0 && len(m.Files) > 0 {
+	if (len(m.Choices) > 0 || len(m.Links) > 0) && len(m.Files) > 0 {
 		return surface.MessageRef{}, refusal("post", "a post with choices cannot carry files")
 	}
 	if len(m.Files) > maxFiles {
@@ -292,7 +297,7 @@ func (d *Driver) Post(ctx context.Context, conv surface.Conversation, key string
 			// With files it read them, which may work later.
 			return first, &Error{Op: "post", Local: len(mc.Files) == 0, Err: err}
 		}
-		if i == len(parts)-1 && len(m.Choices) > 0 {
+		if i == len(parts)-1 && (len(m.Choices) > 0 || len(m.Links) > 0) {
 			// The buttons go on the last part, added as plain JSON rather
 			// than through disgo's component types.
 			var plain map[string]any
@@ -313,7 +318,7 @@ func (d *Driver) Post(ctx context.Context, conv surface.Conversation, key string
 		if i == 0 {
 			first = surface.MessageRef{Conv: conv, ID: out.ID.String()}
 		}
-		if i == len(parts)-1 && len(m.Choices) > 0 {
+		if i == len(parts)-1 && (len(m.Choices) > 0 || len(m.Links) > 0) {
 			first = surface.MessageRef{Conv: conv, ID: out.ID.String()}
 		}
 	}
@@ -373,6 +378,11 @@ func nonce(key string, i int) string {
 // Edit replaces the text of a posted message. A text longer than one
 // message is refused: an edit cannot become several messages.
 func (d *Driver) Edit(ctx context.Context, ref surface.MessageRef, m surface.Message) error {
+	var renderErr error
+	m, renderErr = d.renderLinks(m)
+	if renderErr != nil {
+		return renderErr
+	}
 	ch, err := target(ref.Conv)
 	if err != nil {
 		return err
@@ -384,7 +394,7 @@ func (d *Driver) Edit(ctx context.Context, ref surface.MessageRef, m surface.Mes
 	if n := length(m.Text); n > maxText {
 		return &Error{Op: "edit", Status: http.StatusBadRequest, Message: fmt.Sprintf("%d characters, at most %d fit", n, maxText)}
 	}
-	buttons, err := components(m.Choices, m.Multi)
+	buttons, err := messageComponents(m)
 	if err != nil {
 		return err
 	}
