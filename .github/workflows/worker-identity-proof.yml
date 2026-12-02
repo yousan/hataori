@@ -74,6 +74,52 @@ jobs:
           done
           test "$(grep -c 'filesystem capability .*aliases=true' "$log")" -eq 2
           cat "$log" >> "$GITHUB_STEP_SUMMARY"
+      - name: Each identity case runs independently
+        run: |
+          set -euo pipefail
+          for name in Machine Session FileHandle Source; do
+            log="$RUNNER_TEMP/worker-identity-$name.log"
+            go test -v -count=1 -timeout 3m ./internal/worker \
+              -run "^TestWorkerCaseInsensitiveIdentity$/^OnVolume$/^${name}$" 2>&1 | tee "$log"
+            if grep -Eq '^[[:space:]]*--- SKIP:' "$log"; then
+              echo 'A required standalone identity case skipped' >&2
+              exit 1
+            fi
+            grep -q -- "--- PASS: TestWorkerCaseInsensitiveIdentity/OnVolume/$name " "$log"
+            test "$(grep -c 'filesystem capability .*aliases=true' "$log")" -eq 2
+            echo "PASS: standalone $name" >> "$GITHUB_STEP_SUMMARY"
+          done
+      - name: Removing case selection must fail standalone Machine
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, pathlib
+          source = pathlib.Path('internal/worker/case_insensitive_identity_test.go').resolve()
+          original = source.read_text()
+          guard = 'if collisions && fileHandleRan {'
+          assert original.count(guard) == 1
+          temp = pathlib.Path(os.environ['RUNNER_TEMP'])
+          mutant = temp / 'identity-selection-mutant_test.go'
+          # Keep the variable used while restoring unconditional collision recovery.
+          mutant.write_text(original.replace(guard, 'if collisions && (fileHandleRan || !fileHandleRan) {'))
+          (temp / 'identity-selection-overlay.json').write_text(json.dumps({'Replace': {str(source): str(mutant)}}))
+          PY
+          log="$RUNNER_TEMP/worker-identity-selection-mutant.log"
+          if go test -overlay "$RUNNER_TEMP/identity-selection-overlay.json" -v -count=1 -timeout 3m ./internal/worker \
+            -run '^TestWorkerCaseInsensitiveIdentity$/^OnVolume$/^Machine$' >"$log" 2>&1; then
+            cat "$log"
+            echo 'Unscoped collision recovery mutant survived' >&2
+            exit 1
+          fi
+          cat "$log"
+          if grep -Eq '^[[:space:]]*--- SKIP:' "$log"; then
+            echo 'The required selection regression skipped' >&2
+            exit 1
+          fi
+          grep -q -- '--- PASS: TestWorkerCaseInsensitiveIdentity/OnVolume/Machine ' "$log"
+          grep -q -- '--- FAIL: TestWorkerCaseInsensitiveIdentity/OnVolume ' "$log"
+          grep -q 'collision recovery adopted or replayed an existing file' "$log"
+          echo 'PASS: removing case selection fails standalone Machine after its own assertions pass' >> "$GITHUB_STEP_SUMMARY"
       - name: Removing exclusive creation must fail the file collision regression
         run: |
           set -euo pipefail

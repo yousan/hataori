@@ -310,7 +310,9 @@ func workerIdentityCases(t *testing.T, collisions bool) {
 		protected()
 	})
 
+	fileHandleRan := false
 	run("FileHandle", func(t *testing.T) {
+		fileHandleRan = true
 		original := []byte("original session attachment")
 		m := f.request("upload", "case-file", &f.target, workerproto.Upload{Handle: "Case", Digest: fileDigest(original), Size: uint64(len(original)), Data: original, Final: true})
 		if rec := f.receipt(m); rec.State != "complete" {
@@ -400,7 +402,7 @@ func workerIdentityCases(t *testing.T, collisions bool) {
 	f.restart()
 	// An exclusive-create collision retains an unknown receipt, never adopts
 	// the existing file or silently replays the upload after restart.
-	if collisions {
+	if collisions && fileHandleRan {
 		rec := f.r.state.Receipts[receiptKey(f.target, "upload", "alias-upload")]
 		if rec == nil || rec.Receipt.State != "unknown" || rec.Receipt.Result != nil || f.r.state.Files[workspaceKey(f.target, "case")] != nil {
 			t.Fatal("collision recovery adopted or replayed an existing file")
