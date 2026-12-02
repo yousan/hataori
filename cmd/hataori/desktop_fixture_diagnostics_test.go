@@ -53,7 +53,4 @@ func TestDesktopFixtureDiagnostics1389(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fixture-driver checks: %v", err)
 	}
-	// Temporary CI negative control for #1389: ordinary non-verbose go test
-	// hides passing-test logs. Remove only after linking this failed run.
-	t.Fatal("INTENTIONAL_CI_NEGATIVE_CONTROL_1389: expose the injected fixture failure log")
 }
