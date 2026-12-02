@@ -210,6 +210,10 @@ func (f *FrontEnd) deliverReportOffer(ctx context.Context, o reportOffer) error 
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	m := o.notice.message()
+	if f.ReportSummary != nil {
+		m.Text += "\nOptional summary: sends recent thread events to your configured agent and uses your agent quota. Only if you request it."
+		m.Choices = []surface.Choice{{Label: "Request agent summary", Token: fmt.Sprintf("%s%d:%d", reportSummaryToken, o.id, o.notice.Position)}}
+	}
 	var err error
 	if o.ref.ID == "" {
 		// Opening a private conversation creates no message. Refuse before
@@ -239,7 +243,7 @@ func (f *FrontEnd) deliverReportOffer(ctx context.Context, o reportOffer) error 
 	// Finish the receipt even when cancellation follows successful delivery.
 	save, done := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer done()
-	_, err = f.Outbox.Store.DB.ExecContext(save, `UPDATE report_offers SET shown=?,dm_channel=?,dm_thread=?,dm_ref=?,retries=0,retry_at=0 WHERE id=?`, o.count, o.ref.Conv.Channel, o.ref.Conv.Thread, o.ref.ID, o.id)
+	_, err = f.Outbox.Store.DB.ExecContext(save, `UPDATE report_offers SET shown=?,delivered_pos=?,dm_channel=?,dm_thread=?,dm_ref=?,retries=0,retry_at=0 WHERE id=?`, o.count, o.notice.Position, o.ref.Conv.Channel, o.ref.Conv.Thread, o.ref.ID, o.id)
 	return err
 }
 
