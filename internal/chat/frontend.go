@@ -61,7 +61,7 @@ type FrontEnd struct {
 	// CheckCall authorizes before the front end asks the service or stores a call.
 	CheckCall func(scope, from string) error
 	// Converse starts or retries a conversation as the message's author.
-	Converse func(ctx context.Context, scope, thread, key, from, text string) (control.ThreadID, error)
+	Converse func(ctx context.Context, scope, thread, key, from, text string, at time.Time) (control.ThreadID, error)
 	// Retry keeps the resolved thread and scope, including through a show_in link.
 	Retry func(ctx context.Context, scope string, id control.ThreadID, key, from string, in control.Input) error
 	// Supervisor returns a scope's supervisor's own thread, 0 when it has

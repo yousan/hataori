@@ -117,6 +117,63 @@ func TestLiveMessageCannotAcquireALinkMadeDuringHandling(t *testing.T) {
 	if got := f.runner.handed(); len(got) != before {
 		t.Fatalf("delivered %v after link appeared; want no earlier input", got)
 	}
+	if f.fe.inboundState().isBehind(conv) {
+		t.Fatal("the old message failed instead of being skipped")
+	}
+}
+
+func TestLiveCallCannotAcquireConversationLinkMadeDuringHandling(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		at      time.Time
+		deliver bool
+	}{
+		{"earlier", time.Now().Add(-time.Hour), false},
+		{"unknown time", time.Time{}, false},
+		{"later", time.Now().Add(time.Hour), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := conversationsFront(t)
+			ctx := context.Background()
+			public := surface.Conversation{Channel: channel, Thread: "original"}
+			if err := f.fe.handle(callMessage(public, "original-call", fake.Person(owner), "hello")); err != nil {
+				t.Fatal(err)
+			}
+			launch := f.runner.all()[0]
+			if err := f.core.Machine.Apply(ctx, launch.Session, session.Input{Kind: session.AgentEvent,
+				Agent: agent.Event{Seq: 1, Kind: agent.SessionReady}}); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.core.As(control.Caller{Principal: "owner", Scopes: []string{channel}, May: control.OpSend}).Send(ctx, launch.Thread, "ready", control.Input{Text: "ready"}, control.Refuse); err != nil {
+				t.Fatal(err)
+			}
+			conv := surface.Conversation{Channel: channel, Thread: "conversation-linked-late"}
+			in := callMessage(conv, "old-call", fake.Person(owner), "queued call")
+			in.Time = tc.at
+			check := f.fe.CheckCall
+			f.fe.CheckCall = func(scope, from string) error {
+				// Both frontend lookups have already found no link. The parent
+				// trigger commits one before Converse resolves the call's target.
+				if _, err := f.core.Store.DB.Exec(`INSERT INTO links (thread_id, client, channel, thread, made_by, created_at, since, opened)
+			VALUES (?, 'chat', ?, ?, 'owner', ?, ?, 0)`, int64(launch.Thread), channel, conv.Thread, time.Now().UnixMilli(), time.Now().UnixMilli()); err != nil {
+					t.Fatal(err)
+				}
+				return check(scope, from)
+			}
+			before := len(f.runner.handed())
+			f.fe.Message(in)
+			want := before
+			if tc.deliver {
+				want++
+			}
+			if got := f.runner.handed(); len(got) != want {
+				t.Fatalf("delivered %v through late conversation link; want %d inputs", got, want)
+			}
+			if f.fe.inboundState().isBehind(conv) {
+				t.Fatal("queued call failed instead of respecting its boundary")
+			}
+		})
+	}
 }
 
 // A cached result must retain its creator decision after the front end is
