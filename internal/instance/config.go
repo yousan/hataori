@@ -56,6 +56,8 @@ type Config struct {
 	// command for the owner (section 4.7); "login_relay": false switches it
 	// off, and the alert stays.
 	LoginRelay bool
+	// ReportOffers sends private failure draft offers; default true.
+	ReportOffers bool
 	// ProgressLogs publishes detailed per-turn tool activity; default true.
 	ProgressLogs    bool
 	ProgressLogMode activity.Mode
@@ -427,6 +429,7 @@ type fileConfig struct {
 	Model            string                     `json:"model"`
 	Effort           string                     `json:"effort"`
 	Context          *int                       `json:"context_bytes"`
+	ReportOffers     *bool                      `json:"report_offers"`
 	LoginRelay       *bool                      `json:"login_relay"`
 	HostTerms        bool                       `json:"host_terminals"`
 	HostInput        bool                       `json:"host_input"`
@@ -503,6 +506,7 @@ func ParseConfig(data []byte) (*Config, error) {
 	}
 	c := &Config{
 		LoginRelay:      f.LoginRelay == nil || *f.LoginRelay,
+		ReportOffers:    f.ReportOffers == nil || *f.ReportOffers,
 		ProgressLogs:    mode != activity.Off,
 		ProgressLogMode: mode,
 		HostTerminals:   f.HostTerms,

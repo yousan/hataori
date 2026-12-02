@@ -1,7 +1,15 @@
 .dashboard-overview .all-threads { width: 100%; table-layout: auto; }
 .dashboard-overview .all-threads th { white-space: nowrap; word-break: normal; overflow-wrap: normal; }
 .dashboard-overview:lang(en) .all-threads th[data-col="agent"] { white-space: normal; }
-.dashboard-overview[data-technical="false"] .all-threads td:is([data-col="last"], [data-col="title"]) { min-width: 18ch; max-width: 52ch; white-space: normal; overflow-wrap: anywhere; }
+/* Share the space left by the short metadata columns. Override the Work
+   table's title-heavy widths only in Overview's default columns. */
+.dashboard-overview[data-technical="false"] .all-threads[data-columns~="last"] [data-col="title"] { width: 40%; }
+.dashboard-overview[data-technical="false"] .all-threads [data-col="last"] { width: 60%; }
+.dashboard-overview[data-technical="false"] .all-threads td:is([data-col="last"], [data-col="title"]) { min-width: 18ch; max-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.dashboard-overview[data-technical="false"] .all-threads td { padding-block: 2px; }
+/* Clip only the visual preview: complete text stays in the DOM and tooltip,
+   and the row's keyboard button opens the thread's expandable full output. */
+.dashboard-overview[data-technical="false"] .cell-preview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; line-height: 1.3; }
 .dashboard-overview .all-threads td[data-col="age"] { min-width: 15ch; white-space: nowrap; }
 .dashboard-overview .all-threads td[data-col="number"] { min-width: 5ch; }
 .overview-states { display: flex; flex-wrap: wrap; gap: 4px; }
