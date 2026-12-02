@@ -275,7 +275,19 @@ type Waker struct {
 	// the thread's conversation.
 	Sleep func(ctx context.Context, thread control.ThreadID) (bool, error)
 
+	// inputHeld, set by tests, stands for core.Core.InputHeld.
+	inputHeld func(control.ThreadID) bool
+
 	read atomic.Uint64
+}
+
+// held reports whether an input to the supervisor's thread sv waits to be
+// tried again after a wake's conversation refused it (#1411).
+func (w *Waker) held(sv control.ThreadID) bool {
+	if w.inputHeld != nil {
+		return w.inputHeld(sv)
+	}
+	return w.Core.InputHeld(sv)
 }
 
 // Read returns the position of the last event the waker read.
@@ -985,7 +997,7 @@ func (r *waking) toSleep(ctx context.Context, sv control.ThreadID) (bool, error)
 }
 
 // ready looks up the supervisor's thread and reports whether it may be
-// woken now: idle or asleep. Running, it is not sent to, so that a wake
+// woken now: idle or asleep, with no input held for it (core.Core.InputHeld). Running, it is not sent to, so that a wake
 // never goes in while its turn may ask a question; should the turn start
 // and ask one before the Send, the waker's caller (NoAnswer) has the Send
 // refused as busy instead of taken as the answer. None yet, starting, waiting, failed or closed, it is not sent
@@ -1001,8 +1013,19 @@ func (r *waking) ready(ctx context.Context) (control.ThreadID, bool, error) {
 		r.held = true
 		return sv, false, nil
 	}
+	if r.w.held(sv) {
+		// A message refused while a wake's conversation ran is tried again
+		// by its client within seconds: it goes first, and the wake is made
+		// after its turn, or once it is no longer held (#1411).
+		r.held = true
+		r.retry = r.w.clock().After(heldStep)
+		return sv, false, nil
+	}
 	return sv, true, nil
 }
+
+// heldStep is how often a wake held behind a held input looks again.
+const heldStep = 2 * time.Second
 
 // prepare makes the wake of what is folded. Without a thread the gate
 // admits and without a decision, the events are handled and nothing is
