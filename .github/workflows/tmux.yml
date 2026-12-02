@@ -120,6 +120,9 @@ jobs:
           git rev-parse HEAD
           tmux -V
           go test -timeout 150m -count="$TEST_COUNT" -run "$TEST_NAMES" ./internal/holder/tmux
+      - name: Repeat the no-ps stop regression on tmux 3.4
+        if: ${{ !cancelled() && steps.tmux-build.outcome == 'success' && matrix.version == '3.4' }}
+        run: go test -v -timeout 15m -count=50 -run '^TestStopEndsAnAgentTmuxTellsOf$' ./internal/holder/tmux
       - name: Test closed-terminal ownership through the runner
         if: ${{ !cancelled() && steps.tmux-build.outcome == 'success' && !matrix.tests }}
         run: go test -timeout 5m -count="$TEST_COUNT" -run '^TestClosedTerminal' ./internal/runner
