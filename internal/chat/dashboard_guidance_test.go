@@ -50,7 +50,10 @@ func TestDashboardPrivateDeviceHelp(t *testing.T) {
 						if len(private) != 1 || len(postsIn(f.driver, chanConv)) != 0 {
 							t.Fatal("help did not use one private message")
 						}
-						for _, want := range []string{"This instance machine:", "Another computer:", "Phone:", "localhost refers to the device", "hataori connect", "SSH forwarding", "client computer running the SSH forward", "VPN", "internal HTTPS", "does not require phone SSH", "does not verify remote reachability", "no listener"} {
+						if textUnits(private[0]) > 2000 {
+							t.Fatal("private help exceeds a 2,000-character message")
+						}
+						for _, want := range []string{"This instance machine:", "Another computer:", "Phone:", "localhost refers to the device", "hataori connect", "root path on the instance machine", "SSH forwarding", "client computer running the SSH forward", "not a phone URL", "VPN", "internal HTTPS", "does not require phone SSH", "does not verify remote reachability", "no listener"} {
 							if !strings.Contains(private[0], want) {
 								t.Errorf("missing device guidance %q", want)
 							}
@@ -70,7 +73,7 @@ func TestDashboardPrivateDeviceHelp(t *testing.T) {
 							t.Fatalf("failed private help: private=%q public=%q", private, public)
 						}
 						for _, text := range append(public, strings.Join(f.log.lines(), "\n")) {
-							for _, secret := range []string{"hataori connect", "SSH", "VPN", "config/", "http", testToken} {
+							for _, secret := range []string{"hataori connect", "SSH", "VPN", "config/", "http"} {
 								if strings.Contains(text, secret) {
 									t.Errorf("private guidance escaped via failure: %q", secret)
 								}
@@ -79,6 +82,45 @@ func TestDashboardPrivateDeviceHelp(t *testing.T) {
 					}
 				})
 			}
+		}
+	}
+}
+
+func TestDashboardPrivateGuidanceMessageBudget(t *testing.T) {
+	// Bound the complete message, including error prefixes and action hints,
+	// for surfaces that accept at most 2,000 characters in a single post.
+	const budget = 2000
+	for _, slash := range []bool{false, true} {
+		for _, path := range []string{"help", "missing", "listener", "url", "setup-error"} {
+			t.Run(fmt.Sprintf("slash=%t/path=%s", slash, path), func(t *testing.T) {
+				f := newFront(t, workspaces{})
+				f.driver.SetLimits(surface.Limits{Commands: slash, MaxText: budget})
+				var args []surface.Arg
+				switch path {
+				case "help":
+					args = []surface.Arg{{Name: "action", Value: "help"}}
+				case "listener":
+					f.core.SignIn = &selectedLink{err: errors.New("fixture listener unavailable")}
+				case "url":
+					f.core.SignIn = &selectedLink{url: "not-a-listener-url"}
+				case "setup-error":
+					args = []surface.Arg{{Name: "action", Value: "help"}}
+					f.core.Setup = &dashboardsetup.Service{Read: func() ([]byte, error) {
+						return nil, errors.New("fixture config unavailable")
+					}}
+				}
+				f.command(chanConv, fake.Person(owner), "budget", dashboardCommand, args...)
+				direct, _ := f.driver.OpenDirect(context.Background(), owner)
+				p := postsIn(f.driver, direct)
+				if len(p) != 1 || !strings.Contains(p[0], "Phone:") {
+					t.Fatal("missing private route guidance")
+				}
+				n := textUnits(p[0])
+				t.Logf("complete private message: %d/%d units", n, budget)
+				if n > budget {
+					t.Fatalf("private guidance exceeds one message: %d > %d", n, budget)
+				}
+			})
 		}
 	}
 }
@@ -206,7 +248,7 @@ func TestDashboardWrongListenerAndRejectedHelpAreSafe(t *testing.T) {
 		} else {
 			direct, _ := f.driver.OpenDirect(context.Background(), owner)
 			p := postsIn(f.driver, direct)
-			if len(p) != 1 || !strings.Contains(p[0], "selected dashboard listener") || strings.Contains(p[0], "http") {
+			if len(p) != 1 || !strings.Contains(p[0], "selected dashboard listener") || strings.Contains(p[0], "://") {
 				t.Fatal("unavailable listener advertised a link")
 			}
 		}

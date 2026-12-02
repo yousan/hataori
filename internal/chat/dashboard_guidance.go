@@ -24,7 +24,7 @@ func dashboardSetupHelp(f *FrontEnd) string {
 
 func dashboardPrivateRouteHelp() string {
 	return "This instance machine: open an instance localhost URL on the machine running hataori. localhost refers to the device where the browser runs.\n" +
-		"Another computer: with hataori and SSH available, run hataori connect <instance-ssh-host> --root <instance-root> on that computer, or ask the operator about SSH forwarding. An SSH-forwarded localhost URL works on the client computer running the SSH forward; keep that connection open. It is not a phone URL.\n" +
+		"Another computer: with hataori and SSH available, run hataori connect <instance-ssh-host> --root <instance-root> there, using the root path on the instance machine, or ask the operator about SSH forwarding. An SSH-forwarded localhost URL works on the client computer running the SSH forward; keep that connection open. It is not a phone URL.\n" +
 		"Phone: ask the operator about a private VPN or an internal HTTPS dashboard address configured for this instance and reachable from the phone. This does not require phone SSH or a particular VPN product.\n" +
 		"This help does not verify remote reachability, grant access or configure a route; it starts no listener or proxy. Keep the route private. Never forward someone else's personal sign-in link."
 }
