@@ -13,52 +13,6 @@ are coordination evidence, not a merged runtime API. No new listener, private
 dashboard path or unmerged runtime operation is introduced here. Prometheus is
 the ordered successor #1240; SNMP and quota expansion are excluded.
 
-## Prometheus source contract
-
-This section records the approved Prometheus contract; this source is not
-implemented yet. The settings contract adds selectable `source: prometheus`,
-with `builtin` remaining the default. Prometheus settings provide a base URL and
-a positive request timeout, with optional bearer or basic authentication by
-secret reference. Store only the reference in settings; do not put credentials
-in the base URL or other settings. The contract requires the source
-implementation to keep resolved credentials out of logs, errors (including
-unavailable reasons) and returned data. #1240 does not fix the serialized JSON
-key names for these Prometheus options; the implementation will define those
-keys.
-Per-metric query overrides replace only the corresponding default below; an
-override does not change other metrics. The configured disk mount point is used
-by both default disk queries. A disk query override replaces the complete
-default expression and must include any desired mount filter itself.
-
-Defaults use `node_exporter` metrics:
-
-| Resource | Default PromQL | Meaning |
-|---|---|---|
-| CPU percent | `100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])))` | Non-idle CPU percent, grouped by `instance`. |
-| Memory used | `node_memory_MemTotal_bytes - node_memory_MemAvailable_bytes` | Total minus available memory. |
-| Memory total | `node_memory_MemTotal_bytes` | Total memory. |
-| Swap used | `node_memory_SwapTotal_bytes - node_memory_SwapFree_bytes` | Total minus free swap. |
-| Swap total | `node_memory_SwapTotal_bytes` | Total swap. |
-| Disk used | `node_filesystem_size_bytes{mountpoint="<configured mount>"} - node_filesystem_free_bytes{mountpoint="<configured mount>"}` | Filesystem size minus free bytes for the configured mount. |
-| Disk free | `node_filesystem_avail_bytes{mountpoint="<configured mount>"}` | Bytes available to an unprivileged process on that mount, matching the builtin `disk_free_bytes` meaning. |
-| Load (1 minute) | `node_load1` | One-minute load average; not CPU percent. |
-
-The mount placeholder above is replaced with the configured mount point and
-quoted as a PromQL string. Disk used and disk free need not add up to the
-filesystem size: reserved blocks can make space available to an unprivileged
-process smaller than filesystem free space. `running_threads` remains a hataori
-metric and is not queried from Prometheus.
-
-The contract specifies range reads from Prometheus with `/api/v1/query_range`
-and no local history; Prometheus retention bounds available history. A range
-step fits the requested window and keeps the grid to at most 1,024 points. Each
-`instance` in the query results becomes a selectable host; the configured
-queries and credentials determine which instances are returned. An unreachable
-server, authentication failure, empty result or query error is reported as
-unavailable with a short safe reason, never as zero. This is the source
-contract; it does not claim a live Prometheus service, completed source
-integration, or parent #1204 is Done.
-
 Unit tests and the public dump use synthetic fixtures and fake clocks. The
 separate [Linux acceptance harness](ACCEPTANCE.md) uses real kernel reads and
 elapsed time only on the existing authorized ephemeral Linux CI runner. Never
@@ -86,16 +40,13 @@ Settings are the JSON file supplied by `HATAORI_PLUGIN_SETTINGS`:
 }
 ```
 
-This example shows the currently implemented builtin settings. The directory
-above is illustrative, not a deployment value. The operator must
+The directory above is illustrative, not a deployment value. The operator must
 identify the actual Hataori data directory; the plugin only calls `statfs` on it,
 never reads its files. Source/interval/retention default to builtin/60s/7d.
 The data directory is required. Intervals must be whole-minute multiples from
 60 to 3600 seconds; retention must be at least one interval and at most 7 days.
-For the builtin settings shown here, unknown settings, non-builtin sources and
-invalid limits are refused. This bounds sampling and storage even when settings
-are untrusted. Prometheus settings are described by the approved contract above;
-they are not implemented by this builtin source.
+Unknown settings, other sources and invalid limits are refused. This bounds
+sampling and storage even when settings are untrusted.
 
 Collection runs inside the separate plugin executable, not the daemon. On each
 UTC interval boundary it records one observation set. At the default interval,
@@ -253,3 +204,36 @@ genuine zero vs missing, macOS unsupported behavior, 7 days + 1 hour pruning,
 10-minute downtime, exact-grid/range limits, restart/corruption, history path
 protection, grant changes/refusals and ordinary thread lifecycle history. Fake time establishes scheduling and
 retention logic; this is not production host or real-time performance evidence.
+
+## Prometheus preparation — not enabled
+
+This is preparation for #1240 only. The Prometheus source is not implemented,
+settings do not enable it, and builtin remains the current supported source. The
+approved contract selects `source: prometheus` while keeping `builtin` as the
+default. Prometheus settings require a base URL and request timeout; optional
+bearer or basic authentication must use a secret reference. The source contract
+requires resolved credentials to stay out of logs, errors and returned data.
+The accepted contract does not specify a runnable JSON schema or secret
+reference syntax for this plugin, so none is shown here. Do not put credentials
+in a base URL or settings.
+
+The approved exact query expressions are:
+
+- CPU percent: `100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])))`
+- Memory used: `node_memory_MemTotal_bytes - node_memory_MemAvailable_bytes`
+- Memory total: `node_memory_MemTotal_bytes`
+
+Swap used/total, disk used/free for a configured mount, and one-minute load are
+required metrics. Their exact default expressions remain pending acceptance of
+the #1391 planner contract. Draft or unmerged planner code is not that approval,
+so this preparation does not publish those expressions as approved defaults.
+Overrides replace the default query for their individual metric.
+
+For this source, Prometheus owns history; the plugin does not keep local history.
+Ranges use `/api/v1/query_range` with a step that fits the requested window. Each
+returned `instance` is a selectable host. Running-thread counts continue to come
+from hataori itself. An unreachable server, authentication failure, empty result
+or query error is unavailable with a short reason, never zero. SNMP remains out
+of scope. These statements describe preparation only: they do not enable the
+source, establish a live-service guarantee, or satisfy #1398's query-documentation
+acceptance criteria while the planner defaults remain unaccepted.
