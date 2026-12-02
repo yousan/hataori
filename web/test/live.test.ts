@@ -108,11 +108,31 @@ for (const endpoint of ["threads", "scopes", "layout"]) test(`a failed ${endpoin
   assert.equal(d.counts.threads, reads + 1, "one retry per delay");
   assert.equal(d.state.threads, good);
   d.recover();
-  await d.tick(2000);
+  await d.tick(4000);
   assert.equal(d.state.threads.length, 2);
   const recovered = d.counts.threads;
   await d.tick(6000);
   assert.equal(d.counts.threads, recovered, "success stops retries");
+  d.unmount();
+});
+
+test("persistent failure backs off to a capped delay and success resets it", async () => {
+  const d = dashboard();
+  await settle();
+  d.fail(); d.event(); await d.tick(150);
+  for (const delay of [2000, 4000, 8000, 16000, 30000, 30000]) {
+    const reads = d.counts.threads;
+    await d.tick(delay - 1);
+    assert.equal(d.counts.threads, reads);
+    await d.tick(1);
+    assert.equal(d.counts.threads, reads + 1);
+  }
+  d.recover(); await d.tick(30000);
+  assert.equal(d.state.threads.length, 2);
+  d.fail(); d.event(); await d.tick(150);
+  const reads = d.counts.threads;
+  await d.tick(2000);
+  assert.equal(d.counts.threads, reads + 1, "success resets backoff");
   d.unmount();
 });
 

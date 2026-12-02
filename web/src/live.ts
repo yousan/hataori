@@ -61,6 +61,8 @@ const refreshDelay = 150;
 // retryDelay is how long the page waits before it tries again to read the
 // list, including a refresh while the stream stays open.
 const retryDelay = 2000;
+// Failed refreshes back off to this ceiling until a read succeeds.
+const maxRetryDelay = 30000;
 // reopenDelay is how long the page waits before it opens a stream that the
 // server refused again.
 const reopenDelay = 2000;
@@ -154,6 +156,7 @@ export function useDashboard(): Dashboard {
     let source: Stream | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined; // a read to come
     let timerDelay = 0;
+    let retryWait = retryDelay;
     let retry: ReturnType<typeof setTimeout> | undefined; // a start to try again
     let last = 0; // the position to go on after
     let out = false; // the session has ended
@@ -197,9 +200,13 @@ export function useDashboard(): Dashboard {
           if (d && a) attention.set(d.id, a);
         }
         setState((s) => ({ ...s, threads: ts, scopes: ss, layout: ls, attention }));
+        retryWait = retryDelay;
       } catch (err) {
         if (err instanceof SignedOut) signedOut();
-        else if (n === reads.current) later(retryDelay);
+        else if (n === reads.current) {
+          later(retryWait);
+          retryWait = Math.min(retryWait * 2, maxRetryDelay);
+        }
       }
     };
     // readLimits reads the remaining usage apart from the threads: a server
