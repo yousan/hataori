@@ -207,34 +207,36 @@ retention logic; this is not production host or real-time performance evidence.
 
 ## Prometheus preparation — not enabled
 
-This is preparation for #1240 only. The Prometheus source is not implemented,
-settings do not enable it, and builtin remains the current supported source. The
-approved contract selects `source: prometheus` while keeping `builtin` as the
-default. Prometheus settings require a base URL and request timeout; optional
-bearer or basic authentication must use a secret reference. The source contract
-requires resolved credentials to stay out of logs, errors and returned data.
-The accepted contract does not specify a runnable JSON schema or secret
-reference syntax for this plugin, so none is shown here. Do not put literal
-credential values in a base URL or settings; store only the secret reference in
-settings.
+This is preparation for #1240 only. The Prometheus source is not implemented;
+the current executable supports the builtin source. #1238 sets builtin as the
+default, while #1240 specifies the `source: prometheus` option. Prometheus
+settings require a base URL and request timeout; optional bearer or basic
+authentication must use a secret reference. The #1240 contract requires
+resolved credentials to stay out of logs, errors and view data. No accepted
+contract specifies a runnable JSON schema or secret-reference syntax for this
+plugin, so none is shown here. Do not put literal credential values in a base
+URL or settings; store only the secret reference in settings.
 
-The approved exact query expressions are:
+The exact CPU and memory expressions in #1240 are:
 
 - CPU percent: `100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])))`
 - Memory used: `node_memory_MemTotal_bytes - node_memory_MemAvailable_bytes`
 - Memory total: `node_memory_MemTotal_bytes`
 
 Swap used/total, disk used/free for a configured mount, and one-minute load are
-required metrics. Their exact default expressions remain pending acceptance of
-the #1391 planner contract. Draft or unmerged planner code is not that approval,
-so this preparation does not publish those expressions as approved defaults.
-Overrides replace the default query for their individual metric.
+required metrics in #1240. Their exact default expressions remain pending
+acceptance of the #1391 planner contract. Draft or unmerged planner code is not
+that acceptance, so this preparation does not publish those expressions as
+approved defaults. #1240 also specifies per-metric overrides, each replacing
+the default query for its metric.
 
-For this source, Prometheus owns history; the plugin does not keep local history.
-Ranges use `/api/v1/query_range` with a step that fits the requested window. Each
-returned `instance` is a selectable host. Running-thread counts continue to come
-from hataori itself. An unreachable server, authentication failure, empty result
-or query error is unavailable with a short reason, never zero. SNMP remains out
-of scope. These statements describe preparation only: they do not enable the
-source, establish a live-service guarantee, or satisfy #1398's query-documentation
-acceptance criteria while the planner defaults remain unaccepted.
+The #1240 contract assigns history to Prometheus, with no local history for this
+source. It specifies range reads using `/api/v1/query_range` and a step that fits
+the requested window. #1240 makes each returned `instance` selectable in
+resource data; this preparation does not define viewer authorization or connect
+that data to a view. Running-thread counts remain sourced from hataori. #1240
+requires an unreachable server, authentication failure, empty result or query
+error to be reported as unavailable with a short reason, never zero; resolved
+credentials must not appear in that reason. SNMP is out of scope. This
+preparation does not enable the source, establish a live-service guarantee,
+satisfy #1398's remaining acceptance criteria or close the issue.
