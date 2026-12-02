@@ -13,8 +13,10 @@ are coordination evidence, not a merged runtime API. No new listener, private
 dashboard path or unmerged runtime operation is introduced here. Prometheus is
 the ordered successor #1240; SNMP and quota expansion are excluded.
 
-Tests and sample evidence use synthetic fixtures, temporary directories and fake
-clocks. Do not run the collector against a production host to validate this PR.
+Unit tests and the public dump use synthetic fixtures and fake clocks. The
+separate [Linux acceptance harness](ACCEPTANCE.md) uses real kernel reads and
+elapsed time only on the existing authorized ephemeral Linux CI runner. Never
+run that harness or collector on this development/production host or on Mac.
 
 ## Executable and settings
 
@@ -110,8 +112,9 @@ creates absent slots; queries also apply the retention cutoff and reject future
 samples. After a backward clock correction, records stay stored but hidden until
 time catches up. The retained high-water mark rejects equal/earlier timestamps,
 so rollback cannot overwrite observations or fill intervening downtime gaps.
-Marks more than retention ahead are ignored for this check to bound a bad-clock
-blackout, but their occupied slots are still protected. No clock-fault heuristic
+Marks more than retention ahead are ignored for this check, but their occupied
+slots are still protected. Refusal resumes when time comes within retention of
+such a mark and can last up to the retention period. No clock-fault heuristic
 can establish true wall time: an incorrect forward jump beyond retention can
 expire earlier history, and far-future records remain timestamped by that clock.
 This is not evidence of time comparability across clock faults.
@@ -176,7 +179,7 @@ returns at most one fixed host and is below these bounds.
 
 ## Synthetic evidence and tests
 
-`go test -race ./plugins/adminmetrics/...` exercises only injected resource
+`env -u CI go test -race ./plugins/adminmetrics/...` exercises only injected resource
 fixtures, a fake clock, temporary private history files and `net.Pipe` control
 traffic. It does not invoke `PlatformHost` on Linux. The Linux-specific synthetic test
 instance injects only file-read/statfs boundaries into the same Linux source
@@ -193,7 +196,7 @@ No host name, account, credential or production sample is present. The ordinary
 test checks the dump byte-for-byte. Intentional regeneration, after inspection:
 
 ```sh
-UPDATE_METRICS_SYNTHETIC=1 go test ./plugins/adminmetrics -run '^TestSyntheticThirtyMinuteDump$'
+env -u CI UPDATE_METRICS_SYNTHETIC=1 go test ./plugins/adminmetrics -run '^TestSyntheticThirtyMinuteDump$'
 ```
 
 Other checks cover counter resets/missed intervals, total-minus-available memory,
