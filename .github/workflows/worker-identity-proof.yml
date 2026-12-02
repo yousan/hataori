@@ -56,7 +56,7 @@ jobs:
           go test -v -count=1 -timeout 3m ./internal/worker -run '^TestWorkerCaseInsensitiveIdentity$' 2>&1 | tee "$log"
           ! grep -Eq '^[[:space:]]*--- SKIP:' "$log"
           for name in Machine Session FileHandle Source; do
-            grep -q -- "--- PASS: TestWorkerCaseInsensitiveIdentity/$name " "$log"
+            grep -q -- "--- PASS: TestWorkerCaseInsensitiveIdentity/OnVolume/$name " "$log"
           done
           test "$(grep -c 'filesystem capability .*aliases=true' "$log")" -eq 2
           cat "$log" >> "$GITHUB_STEP_SUMMARY"
@@ -76,13 +76,13 @@ jobs:
           (temp / 'identity-overlay.json').write_text(json.dumps({'Replace': {str(source): str(mutant)}}))
           PY
           log="$RUNNER_TEMP/worker-identity-mutant.log"
-          if go test -overlay "$RUNNER_TEMP/identity-overlay.json" -v -count=1 -timeout 3m ./internal/worker -run '^TestWorkerCaseInsensitiveIdentity$/^FileHandle$' >"$log" 2>&1; then
+          if go test -overlay "$RUNNER_TEMP/identity-overlay.json" -v -count=1 -timeout 3m ./internal/worker -run '^TestWorkerCaseInsensitiveIdentity$/^OnVolume$/^FileHandle$' >"$log" 2>&1; then
             cat "$log"
             echo 'Exclusive-create mutant survived' >&2
             exit 1
           fi
           cat "$log"
           ! grep -Eq '^[[:space:]]*--- SKIP:' "$log"
-          grep -q -- '--- FAIL: TestWorkerCaseInsensitiveIdentity/FileHandle ' "$log"
+          grep -q -- '--- FAIL: TestWorkerCaseInsensitiveIdentity/OnVolume/FileHandle ' "$log"
           grep -q 'refused alias acquired a file record' "$log"
           echo 'PASS: exclusive-create guard removal fails the named collision regression' >> "$GITHUB_STEP_SUMMARY"

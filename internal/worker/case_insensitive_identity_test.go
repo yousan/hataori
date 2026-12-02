@@ -42,6 +42,7 @@ func identityFilesystem(t *testing.T) bool {
 		dir = mount
 	}
 	t.Setenv("TMPDIR", dir)
+	t.Setenv("GOTMPDIR", dir)
 	caseAliases := false
 	for i, pair := range [][2]string{{"Case", "case"}, {"caf\u00e9", "cafe\u0301"}} {
 		path := filepath.Join(dir, pair[0])
@@ -129,7 +130,40 @@ func identityPreservation(t *testing.T, f *workspaceFixture) func() {
 
 func TestWorkerCaseInsensitiveIdentity(t *testing.T) {
 	collisions := identityFilesystem(t)
+	// testing.T caches its temporary parent. Use a fresh T after setting the
+	// volume, so fixtures cannot reuse the parent's pre-mount temp directory.
+	t.Run("OnVolume", func(t *testing.T) { workerIdentityCases(t, collisions) })
+}
+
+func workerIdentityCases(t *testing.T, collisions bool) {
 	f := newWorkspaceFixture(t)
+	volume, err := filepath.EvalSymlinks(os.Getenv("TMPDIR"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	volumeInfo, err := os.Stat(volume)
+	if err != nil {
+		t.Fatal(err)
+	}
+	volumeDevice, _, ok := fileIdentity(volumeInfo)
+	if !ok {
+		t.Fatal("test volume device unknown")
+	}
+	for _, path := range []string{f.root, f.seed, f.repository} {
+		physical, err := filepath.EvalSymlinks(path)
+		if err != nil || !inside(physical, volume) {
+			t.Fatal("identity fixture escaped the test volume", err)
+		}
+		info, err := os.Stat(physical)
+		if err != nil {
+			t.Fatal(err)
+		}
+		device, _, ok := fileIdentity(info)
+		if !ok || device != volumeDevice {
+			t.Fatal("identity fixture is on another filesystem")
+		}
+	}
+	t.Log("resident, workspace and Git fixtures verified on the capability-probed volume")
 	protected := identityPreservation(t, f)
 	run := func(name string, test func(*testing.T)) {
 		t.Run(name, func(t *testing.T) {
@@ -201,10 +235,17 @@ func TestWorkerCaseInsensitiveIdentity(t *testing.T) {
 		// distinct even when the filesystem would fold the original spelling.
 		first := workerproto.Target{Thread: 81, Session: "Case", Run: "Run"}
 		second := workerproto.Target{Thread: 82, Session: "case", Run: "run"}
-		alias := second
-		alias.Thread = first.Thread
-		if f.r.runDir(first) == f.r.runDir(alias) {
-			t.Fatal("case-distinct targets of the same thread share a physical key")
+		for _, alias := range []workerproto.Target{
+			{Thread: first.Thread, Session: "case", Run: first.Run},
+			{Thread: first.Thread, Session: first.Session, Run: "run"},
+		} {
+			if f.r.runDir(first) == f.r.runDir(alias) {
+				t.Fatal("case-distinct targets of the same thread share a physical key")
+			}
+			if workerproto.CheckTarget(first, alias) == nil {
+				t.Fatal("case alias acquired authority over another target")
+			}
+			protected()
 		}
 		for _, target := range []workerproto.Target{first, second} {
 			if rec := f.receipt(f.request("prepare", "case-prepare", &target, workerproto.Prepare{Policy: []string{}})); rec.State != "complete" {
