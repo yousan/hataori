@@ -131,3 +131,40 @@ test("only recorded clients lose stale channel keys while unreadable scopes are 
     preset: "custom", selected: ["chan:fixture/lobby"], favorites: ["chan:fixture/lobby"],
   });
 });
+
+test("custom checkbox edits keep absent-client selections through storage and layout return", async () => {
+  const data = new Map<string, string>();
+  const storage = { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => { data.set(k, v); }, removeItem: (k: string) => { data.delete(k); } };
+  const key = (await channelPreferenceKey({ person: "fixture-owner", way: "web" }))!;
+  const scopes = [{ key: "build" }, { key: "deploy" }];
+  const missing: ChatLayout[] = [{ client: "other", groups: [] }];
+  const available = channelOptions(missing, scopes, []);
+  writeChannelPreference(storage, key, {
+    preset: "custom", selected: ["chan:fixture/lobby", "chan:fixture/gone", "scope:build"], favorites: ["chan:fixture/lobby"],
+  });
+  const read = (currentLayout: ChatLayout[]) => {
+    const options = channelOptions(currentLayout, scopes, []);
+    writeChannelPreference(storage, key, reconcileChannels(readChannelPreference(storage, key), options, currentLayout));
+    return readChannelPreference(storage, key);
+  };
+  read(missing);
+  // Exercise the selector's toggle -> hook reconciliation -> persistent write.
+  // Selecting another visible option and deselecting one must both retain the
+  // custom keys that cannot currently be displayed.
+  for (const toggle of ["scope:deploy", "scope:build"]) {
+    const next = toggleChannel(readChannelPreference(storage, key), available, toggle);
+    writeChannelPreference(storage, key, reconcileChannels(next, available, missing));
+    const saved = readChannelPreference(storage, key);
+    assert.ok(saved.selected.includes("chan:fixture/lobby"));
+    assert.ok(saved.selected.includes("chan:fixture/gone"));
+    assert.deepEqual(saved.favorites, ["chan:fixture/lobby"]);
+  }
+  assert.deepEqual([...selectedChannels(readChannelPreference(storage, key), available)], ["scope:deploy"]);
+  const returned = read(layout);
+  assert.deepEqual(new Set(returned.selected), new Set(["chan:fixture/lobby", "scope:deploy"]));
+  assert.deepEqual(returned.favorites, ["chan:fixture/lobby"]);
+  // Switching from a preset does not resurrect its inactive custom selection.
+  const fromServed = toggleChannel({ ...returned, preset: "served", selected: ["chan:absent/old-custom"] }, available, "scope:build");
+  assert.deepEqual(fromServed.selected, ["scope:deploy"]);
+  assert.deepEqual([...selectedChannels(returned, channelOptions(layout, scopes, []))], ["chan:fixture/lobby", "scope:deploy"]);
+});

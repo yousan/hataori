@@ -66,7 +66,11 @@ export function toggleChannel(p: ChannelPreference, options: readonly ChannelOpt
   const selected = new Set(selectedChannels(p, options));
   if (selected.has(key)) selected.delete(key);
   else if (options.some((c) => c.key === key)) selected.add(key);
-  return { ...p, preset: "custom", selected: [...selected] };
+  // A custom set can include an unrecorded client's invisible channels. Keep
+  // those keys until reconciliation has that client's layout to prune them.
+  const known = new Set(options.map((c) => c.key));
+  const retained = p.preset === "custom" ? p.selected.filter((k) => !known.has(k)) : [];
+  return { ...p, preset: "custom", selected: [...new Set([...retained, ...selected])] };
 }
 
 export function toggleFavorite(p: ChannelPreference, key: string): ChannelPreference {
