@@ -59,12 +59,9 @@ func (c *codec) PrepareWrittenInputs(ins []agent.Input) error {
 		}
 		prepared[s.request], ids[in.ID] = s, true
 	}
-	// Retained notifications can allocate requests before restoration (for
-	// example, a limits read or interrupted-turn cleanup). Reserve the entire
-	// validated set now, without marking those identities as new requests.
-	for request := range prepared {
-		c.next = max(c.next, request+1)
-	}
+	// write skips these exact identities when it reaches them. Do not advance
+	// next here: earlier confined handshake requests must replay with their
+	// original IDs so only their own acknowledgements can release the gate.
 	c.writtenRecovery = prepared
 	return nil
 }

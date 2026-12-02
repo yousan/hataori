@@ -20,14 +20,15 @@ A changed command starts a new delivery budget; recording the same attempt
 again preserves its original timestamp. A fallback cannot inherit the
 rejected steer's expired budget on another reconnect.
 
-Preparation does not submit requests or create caller events during warm
-replay. After validating the complete set, preparation also advances the request
-allocator past every pinned ID. Retained rate-limit or interrupted-turn
-notifications can create requests during replay; those requests must never
-consume a pinned identity before restoration. Restoration validates the unchanged
-complete set, original input identity/text, thread, request identity and consistent
-outcome. It restores
-all siblings before applying accepted/refused transitions, and never writes.
+Preparation validates and pins the complete pending set without submitting
+requests, creating caller events, or advancing the allocator. At each actual
+request allocation, `write` skips only the exact pinned IDs it reaches. Earlier
+handshake requests and the confined instruction injection retain their original
+IDs and bytes. Retained rate-limit or interrupted-turn notifications cannot
+consume pending steer identities. Restoration validates the unchanged complete
+set, original input identity/text, thread, request identity and consistent
+outcome. It restores all siblings before applying accepted/refused transitions,
+and never writes.
 Normal runner scheduling submits the eligible fallback after native completion.
 An exact recorded steer cannot be acknowledged by an equal-text notification.
 
@@ -69,6 +70,16 @@ outstanding siblings and move in arrival order ahead of later queued input.
   deliver the original ID/text once. The accepted runner regression also keeps
   a captured rate-limit notification before retained, unread, or absent replies;
   an absent reply stays pending until the genuine acceptance arrives.
+- `TestConfinedWrittenSteerReplay` closes/reopens the database with two pending
+  steers. It composes the genuine confined handshake, instruction ACK, native
+  turn, steer ACK and rate-limit captures, relocating only request and thread
+  correlation IDs. It covers original injection IDs 4 and 5, with a later
+  rate-limit response retained, unread or absent. Only the original ACK opens
+  the gate, no live Tick reinjects instructions, and a rejected/accepted pair
+  retains its exact input identity and literal text. Negative controls withhold
+  the ACK, relocate it to the wrong ID, or supply a genuine nonempty result at
+  the gate ID; none authorizes a turn. These are composite capture controls,
+  not a newly captured end-to-end session.
 - Runner persistence tests independently close/reopen the database, preserve
   opaque binary commands and original ID/text, prove transaction rollback,
   clear superseded evidence, and reject corrupt metadata before handoff.
@@ -85,21 +96,23 @@ request ID. No rejection payload was invented and no provider was contacted.
 
 A source overlay replacing restoration with the old written/waiting behavior
 makes `TestRejectedSteerDurableReconnect` fail with no fallback submission.
-The restored implementation passes. Removing only the pre-replay ID reservation
-also makes all four notification/refusal cases and all three notification/ACK
-runner cases fail with `request identity is already used`; with it they pass.
-Reverting the runner persistence hook also makes its database-reopen regression
-fail with missing correlation.
+The restored implementation passes. Removing only the allocation-time skip
+makes the four non-confined notification/refusal cases and three notification/ACK
+runner cases fail with `request identity is already used`. Reinstating the
+pre-replay allocator jump from `79e467f9` makes all six confined replay cases
+fail: the original instruction ACK no longer matches, a later response can close
+the session, or a live Tick repeats the injection. Reverting the runner
+persistence hook also makes its database-reopen regression fail with missing
+correlation. Source overlays leave the working source untouched.
 
-The source reviews at `752563ff` remain historical evidence. SAME208's blocking
-request-ID collision is addressed by the reservation above, pending final-head
-re-review. SAME216's authority review found no blocking authority defect at that
-old head; its nonblocking notes remain: broad JSON-RPC error authority, stricter
-success matching, legacy-before-correlated handoff, implicit ACK-fence release,
-no conflict backoff, and legacy request-ID reuse. The notification regression
-covers correlated IDs only. Neither review clears the rejected-wire gap: the
-owner and acceptor must explicitly accept its state-transition-only evidence
-before merge, or supply valid capture evidence through an authorized route.
+The earlier implementation and authority reviews remain historical evidence.
+The confined allocator repair requires fresh final-head reviews. Nonblocking
+notes remain: broad JSON-RPC error authority, stricter success matching,
+legacy-before-correlated handoff, implicit ACK-fence release, no conflict
+backoff, and legacy request-ID reuse. The notification regression covers
+correlated IDs only. The rejected-wire capture acceptance gate is explicitly
+held: the owner and acceptor must accept its state-transition-only evidence
+before merge, or valid capture evidence must arrive through an authorized route.
 No new capture or provider invocation is part of this change.
 
 Final-head other-vendor review, retained independent Codex coverage, explicit

@@ -117,6 +117,11 @@ func (c *codec) write(a *agent.Actions, method string, p any, request bool) int 
 	m := map[string]any{"method": method, "params": p}
 	id := 0
 	if request {
+		// Pending steers are absent from replayed output. Reserve their IDs
+		// without renumbering earlier handshake or instruction requests.
+		for c.writtenRecovery[c.next] != nil {
+			c.next++
+		}
 		id = c.next
 		c.next++
 		m["id"] = id
