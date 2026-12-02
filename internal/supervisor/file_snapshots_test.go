@@ -397,9 +397,6 @@ func TestFileSnapshotsPrivacyPlatform(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(f.stateDir, snapshotDirectory)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("unsupported platform created snapshot storage")
 	}
-	if _, _, err := f.snapshots.read(snapshotRef{snapshotBinding{"scope", w.path, w.was}, versionOf("anything")}, "scope", w); err == nil {
-		t.Fatal("unsupported platform accepted readback")
-	}
 	if got, err := os.ReadFile(filepath.Join(f.sourceDir, w.path)); err != nil || string(got) != "original" {
 		t.Fatal("refusal changed source")
 	}
@@ -470,5 +467,30 @@ func TestFileSnapshotsCompetingPublication(t *testing.T) {
 		if err != nil || !bytes.Equal(got, other) {
 			t.Fatal("existing publication overwritten")
 		}
+	}
+}
+
+func TestFileSnapshotsReadPrivacyPlatform(t *testing.T) {
+	f := newSnapshotRoots(t)
+	w := placing{path: "note", was: versionOf("original")}
+	b := snapshotBinding{"scope", w.path, w.was}
+	raw, err := json.Marshal(snapshotEnvelope{b, false, []byte("original")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(f.stateDir, snapshotDirectory)
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, b.name()), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, absent, err := f.snapshots.read(snapshotRef{b, versionOf(string(raw))}, b.Scope, w)
+	if runtime.GOOS == "linux" {
+		if err != nil || absent || string(got) != "original" {
+			t.Fatalf("valid private snapshot refused: %v", err)
+		}
+	} else if err == nil || got != nil || absent {
+		t.Fatal("unsupported platform read a valid stored snapshot")
 	}
 }
