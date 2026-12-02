@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"syscall"
@@ -78,7 +79,13 @@ const confinedInputNote = "In input, (at) stands for @ and (dollar) stands for $
 // authentication read-only: a refresh cannot overwrite the original authentication file. Only
 // explicit runtime paths and supplied MCP commands/absolute arguments are
 // mounted. No authentication bytes are read or copied by hataori.
-func (a *Adapter) confinedLaunch(spec agent.Spec) (agent.Launch, error) {
+func (a *Adapter) confinedLaunch(spec agent.Spec) (launch agent.Launch, launchErr error) {
+	versionVerified := false
+	defer func() {
+		if versionVerified && launchErr != nil {
+			launchErr = &agent.VersionVerifiedError{Err: launchErr}
+		}
+	}()
 	refuse := func(why string) (agent.Launch, error) {
 		return agent.Launch{}, fmt.Errorf("%s: confined launch refused: %s", Name, why)
 	}
@@ -105,9 +112,17 @@ func (a *Adapter) confinedLaunch(spec agent.Spec) (agent.Launch, error) {
 		return refuse("cannot resolve Codex executable")
 	}
 	version, _, err := a.run(context.Background(), spec, "--version")
-	if err != nil || strings.TrimSpace(string(version)) != confinedVersion {
+	if err != nil {
 		return refuse("requires the verified CLI " + confinedVersion)
 	}
+	if installed := strings.TrimSpace(string(version)); installed != confinedVersion {
+		installed = reportedCLIVersion(version)
+		if installed == confinedVersion {
+			installed = "unrecognized output" // Extra output does not weaken the exact verification check.
+		}
+		return agent.Launch{}, &agent.UnverifiedVersionError{Agent: Name, Installed: installed, Verified: confinedVersion}
+	}
+	versionVerified = true
 
 	_, status, err := a.run(context.Background(), spec, "login", "status")
 	if err != nil || strings.TrimSpace(string(status)) != "Logged in using ChatGPT" {
@@ -264,6 +279,18 @@ func (a *Adapter) confinedLaunch(spec agent.Spec) (agent.Launch, error) {
 	}
 	argv = append(argv, cli, "app-server")
 	return agent.Launch{Argv: argv, Env: env, Files: map[string][]byte{confinedHome + "/config.toml": []byte(config), confinedInstructions: []byte(instructions), confinedCatalogFile: catalog}, Confined: true, NoWriteTools: true, NoCommands: true, NoMentions: true}, nil
+}
+
+var cliVersionLine = regexp.MustCompile(`^codex-cli [0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$`)
+
+// Bound and normalize only the reported version, never the admission check.
+func reportedCLIVersion(output []byte) string {
+	line, _, _ := strings.Cut(string(output), "\n")
+	line = strings.TrimSpace(line)
+	if len(line) <= 64 && cliVersionLine.MatchString(line) {
+		return line
+	}
+	return "unrecognized output"
 }
 
 func (c *codec) inputText(text string) string {
