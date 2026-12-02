@@ -41,7 +41,11 @@ func run(ctx context.Context) error {
 		}
 	}()
 	b := metrics.Builtin{History: h, Clock: metrics.RealClock{}, Collector: &metrics.Collector{ReadHost: metrics.PlatformHost(s.DataDirectory), Threads: c, Interval: time.Duration(s.Interval) * time.Second}}
-	return b.Run(ctx)
+	e = b.Run(ctx)
+	if c.Stopping() {
+		return nil
+	}
+	return e
 }
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

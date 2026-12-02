@@ -31,6 +31,8 @@ type threadFunc func(context.Context, control.Filter) ([]control.ThreadInfo, err
 func (f threadFunc) Threads(ctx context.Context, q control.Filter) ([]control.ThreadInfo, error) {
 	return f(ctx, q)
 }
+func (f threadFunc) GrantScopes(context.Context) ([]string, error) { return []string{"fixture"}, nil }
+
 func grantedThreads() threadFunc {
 	return func(context.Context, control.Filter) ([]control.ThreadInfo, error) {
 		return []control.ThreadInfo{{ID: 1, Scope: "fixture", State: control.Running}, {ID: 2, Scope: "fixture", State: control.Idle}}, nil
@@ -263,7 +265,7 @@ func TestHistoryNeverOverwritesForeignOrLinkedFiles(t *testing.T) {
 	}
 }
 
-func TestScopeMembershipRevalidatedBeforeHistoricalCount(t *testing.T) {
+func TestGrantRevalidatedWithoutErasingLifecycleHistory(t *testing.T) {
 	h := history(t, MaxRange)
 	at := int64(1800000000)
 	reader := grantedThreads()
@@ -285,6 +287,15 @@ func TestScopeMembershipRevalidatedBeforeHistoricalCount(t *testing.T) {
 	c.Threads = threadFunc(func(context.Context, control.Filter) ([]control.ThreadInfo, error) {
 		return []control.ThreadInfo{{ID: 2, Scope: "fixture", State: control.Idle}}, nil
 	})
+	r, _ = b.Query(context.Background(), q)
+	requireValue(t, r.Series[0].Points[0].Observation, 1)
+	// Availability changes invalidate new counts, not already-observed history.
+	c.Threads = threadFunc(func(context.Context, control.Filter) ([]control.ThreadInfo, error) {
+		return []control.ThreadInfo{{Availability: &control.MachineAvailability{State: "away"}}}, nil
+	})
+	r, _ = b.Query(context.Background(), q)
+	requireValue(t, r.Series[0].Points[0].Observation, 1)
+	c.Threads = scopedThreads{threadFunc: reader, scopes: []string{"different"}}
 	r, _ = b.Query(context.Background(), q)
 	requireGap(t, r.Series[0].Points[0].Observation, Missing, VisibilityChanged)
 	c.Threads = nil
@@ -407,4 +418,133 @@ func TestRingWrapAndTornRecordNeverBecomeZero(t *testing.T) {
 		t.Fatal(e)
 	}
 	requireGap(t, r.Series[0].Points[0].Observation, Missing, NoSample)
+}
+
+type scopedThreads struct {
+	threadFunc
+	scopes []string
+}
+
+func (s scopedThreads) GrantScopes(context.Context) ([]string, error) { return s.scopes, nil }
+
+func TestDirectorySubstitutionCannotRedirectHistory(t *testing.T) {
+	for _, kind := range []string{"replacement", "symlink"} {
+		t.Run(kind, func(t *testing.T) {
+			base := t.TempDir()
+			path := filepath.Join(base, "checked")
+			if e := os.Mkdir(path, 0700); e != nil {
+				t.Fatal(e)
+			}
+			before, e := os.Lstat(path)
+			if e != nil {
+				t.Fatal(e)
+			}
+			foreign := t.TempDir()
+			precious := filepath.Join(foreign, "samples.bin")
+			if e := os.WriteFile(precious, []byte("precious"), 0600); e != nil {
+				t.Fatal(e)
+			}
+			root, e := checkedRoot(func() (*os.Root, error) {
+				if e := os.Rename(path, filepath.Join(base, "original")); e != nil {
+					return nil, e
+				}
+				if kind == "symlink" {
+					e = os.Symlink(foreign, path)
+				} else {
+					e = os.Mkdir(path, 0700)
+				}
+				if e != nil {
+					return nil, e
+				}
+				return os.OpenRoot(path)
+			}, before)
+			if e == nil {
+				root.Close()
+				t.Fatal("accepted substituted directory")
+			}
+			b, e := os.ReadFile(precious)
+			if e != nil || string(b) != "precious" {
+				t.Fatal("foreign file changed")
+			}
+		})
+	}
+}
+
+func TestValidHistoryHardlinkRefusedWithoutMutation(t *testing.T) {
+	dir := t.TempDir()
+	h, e := OpenHistory(dir, 60, MaxRange)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = h.Add(numericSample(1800000000, 42)); e != nil {
+		t.Fatal(e)
+	}
+	h.Close()
+	path := filepath.Join(dir, "resource-history-v1", "samples.bin")
+	copyPath := filepath.Join(t.TempDir(), "precious")
+	if e = os.Link(path, copyPath); e != nil {
+		t.Fatal(e)
+	}
+	before, e := os.ReadFile(copyPath)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if h, e = OpenHistory(dir, 60, MaxRange); e == nil {
+		h.Close()
+		t.Fatal("accepted linked valid history")
+	}
+	after, e := os.ReadFile(copyPath)
+	if e != nil || string(after) != string(before) {
+		t.Fatal("linked data changed")
+	}
+}
+
+func TestSlowReadPrunesExpiredRecordsAndClockRecovery(t *testing.T) {
+	start := int64(1800000000)
+	h := history(t, 60)
+	if e := h.Add(numericSample(start, 1)); e != nil {
+		t.Fatal(e)
+	}
+	clock := &fakeClock{now: time.Unix(start, 0), limit: 4}
+	raw := rawFixture(t)
+	b := Builtin{History: h, Clock: clock, Collector: &Collector{Interval: time.Minute, Threads: grantedThreads(), ReadHost: func() RawHost { clock.now = clock.now.Add(6 * time.Second); return raw }}}
+	if e := b.Run(context.Background()); !errors.Is(e, context.Canceled) {
+		t.Fatal(e)
+	}
+	if h.rows[(start/60)%HistorySlots].At != 0 {
+		t.Fatal("late reads retained expired sample")
+	}
+	// A corrected clock clears implausibly future records in this plugin's ring.
+	if e := h.Add(numericSample(start+MaxRange, 3)); e != nil {
+		t.Fatal(e)
+	}
+	clock.now = time.Unix(start, 0)
+	clock.waits = 0
+	clock.limit = 2
+	b.Collector.ReadHost = func() RawHost { return raw }
+	if e := b.Run(context.Background()); !errors.Is(e, context.Canceled) {
+		t.Fatal(e)
+	}
+	r, e := b.Query(context.Background(), Request{Metric: MemoryUsed, From: start + 120, To: start + 120, Step: 60})
+	if e != nil {
+		t.Fatal(e)
+	}
+	requireValue(t, r.Series[0].Points[0].Observation, 5000000*1024)
+}
+
+func TestResponseSummariesKeepFailureAndUnsupportedMeaning(t *testing.T) {
+	for _, tc := range []struct {
+		points []Point
+		status Status
+		reason Reason
+	}{
+		{[]Point{{Observation: absent(Unavailable, AccessUnavailable)}}, Unavailable, AccessUnavailable},
+		{[]Point{{Observation: absent(Unsupported, PlatformUnsupported)}, {Observation: absent(Missing, NoSample)}}, Unsupported, PlatformUnsupported},
+	} {
+		r := Response{Series: []Series{{Points: tc.points}}}
+		summarize(&r)
+		if r.Status != tc.status || r.Reason != tc.reason {
+			t.Fatalf("wrong summary: %+v", r)
+		}
+	}
 }

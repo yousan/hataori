@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/yousan/hataori/internal/control"
@@ -16,13 +18,16 @@ import (
 // Connection speaks only the existing public 4.x plugin lifecycle and Threads
 // operations. There is deliberately no plugin_view operation before #1239 lands.
 type Connection struct {
-	conn    net.Conn
-	scan    *bufio.Scanner
-	writeMu sync.Mutex
-	callMu  sync.Mutex
-	next    uint64
-	replies chan envelope
-	done    chan struct{}
+	conn       net.Conn
+	scan       *bufio.Scanner
+	writeMu    sync.Mutex
+	callMu     sync.Mutex
+	next       uint64
+	replies    chan envelope
+	done       chan struct{}
+	grantReady chan struct{}
+	scopes     []string
+	stopping   atomic.Bool
 }
 type envelope struct {
 	ID     uint64          `json:"id"`
@@ -46,7 +51,7 @@ func Connect(ctx context.Context, path, token string) (*Connection, error) {
 	return connect(ctx, conn, token)
 }
 func connect(ctx context.Context, conn net.Conn, token string) (*Connection, error) {
-	c := &Connection{conn: conn, replies: make(chan envelope, 1), done: make(chan struct{})}
+	c := &Connection{conn: conn, replies: make(chan envelope, 1), done: make(chan struct{}), grantReady: make(chan struct{})}
 	conn.SetDeadline(time.Now().Add(5 * time.Second))
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
@@ -89,7 +94,21 @@ func (c *Connection) read() {
 		if m.Op != "" {
 			r := envelope{ID: m.ID, Result: json.RawMessage(`{}`)}
 			switch m.Op {
-			case "plugin_started", "plugin_stopping":
+			case "plugin_started":
+				select {
+				case <-c.grantReady:
+					return
+				default:
+				}
+				data, _ := json.Marshal(m.Args)
+				var grant control.PluginStarted
+				if json.Unmarshal(data, &grant) != nil || grant.Plugin != "admin-metrics" || !slices.Contains(grant.Operations, "Threads") {
+					return
+				}
+				c.scopes = append([]string{}, grant.Scopes...)
+				close(c.grantReady)
+			case "plugin_stopping":
+				c.stopping.Store(true)
 			default:
 				r.Result = nil
 				r.Error = &struct {
@@ -135,9 +154,21 @@ func (c *Connection) Threads(ctx context.Context, _ control.Filter) ([]control.T
 			return nil, errors.New("thread read unavailable")
 		}
 		var rows []control.ThreadInfo
-		if len(m.Result) == 0 || string(m.Result) == "null" || json.Unmarshal(m.Result, &rows) != nil {
+		if len(m.Result) == 0 || json.Unmarshal(m.Result, &rows) != nil {
 			return nil, errors.New("thread read unavailable")
 		}
 		return rows, nil
+	}
+}
+
+func (c *Connection) Stopping() bool { return c.stopping.Load() }
+func (c *Connection) GrantScopes(ctx context.Context) ([]string, error) {
+	select {
+	case <-ctx.Done():
+		return nil, errors.New("grant unavailable")
+	case <-c.done:
+		return nil, errors.New("grant unavailable")
+	case <-c.grantReady:
+		return append([]string{}, c.scopes...), nil
 	}
 }

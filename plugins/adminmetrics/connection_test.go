@@ -76,6 +76,10 @@ func TestExistingControlConnectionAndGrantedThreadPayload(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer c.Close()
+	scopes, e := c.GrantScopes(ctx)
+	if e != nil || len(scopes) != 1 || scopes[0] != "fixture" {
+		t.Fatal("lifecycle grant missing", e)
+	}
 	// Lifecycle requests and operation responses may cross in either order.
 	rows, e := c.Threads(ctx, control.Filter{})
 	if e != nil {
@@ -92,6 +96,9 @@ func TestExistingControlConnectionAndGrantedThreadPayload(t *testing.T) {
 	case <-c.Done():
 	case <-ctx.Done():
 		t.Fatal("stopping did not disconnect")
+	}
+	if !c.Stopping() {
+		t.Fatal("graceful stop not distinguished")
 	}
 	if e := <-done; e != nil {
 		t.Fatal(e)
@@ -111,5 +118,37 @@ func TestControlHandshakeRefusalDoesNotDiscloseToken(t *testing.T) {
 	_, e := connect(ctx, a, "synthetic-token")
 	if e == nil || strings.Contains(e.Error(), "synthetic-token") {
 		t.Fatalf("bad refusal %v", e)
+	}
+}
+
+func TestNullThreadsIsSuccessfulEmptyButMissingResultIsRefused(t *testing.T) {
+	for _, payload := range []string{`{"id":1,"result":null}`, `{"id":1}`} {
+		t.Run(payload, func(t *testing.T) {
+			a, b := net.Pipe()
+			defer b.Close()
+			go func() {
+				d := json.NewDecoder(b)
+				var v any
+				d.Decode(&v)
+				fmt.Fprintln(b, `{"version":"4.6"}`)
+				d.Decode(&v)
+				fmt.Fprintln(b, payload)
+			}()
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			c, e := connect(ctx, a, "synthetic-token")
+			if e != nil {
+				t.Fatal(e)
+			}
+			defer c.Close()
+			rows, e := c.Threads(ctx, control.Filter{})
+			if strings.Contains(payload, "null") {
+				if e != nil || len(rows) != 0 {
+					t.Fatal("valid empty response refused", e)
+				}
+			} else if e == nil {
+				t.Fatal("missing result accepted")
+			}
+		})
 	}
 }

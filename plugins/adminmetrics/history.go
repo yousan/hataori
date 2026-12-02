@@ -21,6 +21,8 @@ const recordSize = 160
 const HistoryBytes = headerSize + HistorySlots*recordSize
 const historyMagic = "hataori-metrics-history-v1"
 
+var errBackwardsClock = errors.New("sample clock moved backwards")
+
 var statuses = []Status{OK, Missing, Unsupported, Unavailable}
 var reasons = []Reason{"", NoSample, Warmup, CounterReset, ReadFailed, PlatformUnsupported, AccessUnavailable, VisibilityChanged}
 
@@ -41,19 +43,23 @@ func OpenHistory(directory string, interval, retention int64) (*History, error) 
 	if !filepath.IsAbs(directory) || e != nil || !parent.IsDir() {
 		return nil, errors.New("invalid plugin state directory")
 	}
-	// The caller supplies the plugin's own state directory. Never reset a path,
-	// follow a symlink or truncate an existing file on an invalid header.
-	path := filepath.Join(directory, "resource-history-v1")
-	if e := os.Mkdir(path, 0700); e != nil && !os.IsExist(e) {
+	// Pin both directories and compare identities before any child write. A
+	// concurrent replacement of the checked path must not redirect history.
+	parentRoot, e := checkedRoot(func() (*os.Root, error) { return os.OpenRoot(directory) }, parent)
+	if e != nil {
+		return nil, e
+	}
+	defer parentRoot.Close()
+	if e := parentRoot.Mkdir("resource-history-v1", 0700); e != nil && !os.IsExist(e) {
 		return nil, errors.New("history directory unavailable")
 	}
-	info, e := os.Lstat(path)
+	info, e := parentRoot.Lstat("resource-history-v1")
 	if e != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
 		return nil, errors.New("history directory must be private")
 	}
-	root, e := os.OpenRoot(path)
+	root, e := checkedRoot(func() (*os.Root, error) { return parentRoot.OpenRoot("resource-history-v1") }, info)
 	if e != nil {
-		return nil, errors.New("history directory unavailable")
+		return nil, e
 	}
 	defer root.Close()
 	created := false
@@ -127,6 +133,20 @@ func OpenHistory(directory string, interval, retention int64) (*History, error) 
 	return h, nil
 }
 
+// checkedRoot is also exercised with a deterministic path substitution in tests.
+func checkedRoot(open func() (*os.Root, error), before os.FileInfo) (*os.Root, error) {
+	root, e := open()
+	if e != nil {
+		return nil, errors.New("history directory unavailable")
+	}
+	after, e := root.Stat(".")
+	if e != nil || !os.SameFile(before, after) || before.Mode() != after.Mode() {
+		root.Close()
+		return nil, errors.New("history directory changed")
+	}
+	return root, nil
+}
+
 func encodeSample(s Sample) []byte {
 	b := make([]byte, recordSize)
 	binary.LittleEndian.PutUint64(b, uint64(s.At))
@@ -193,7 +213,7 @@ func (h *History) putLocked(i int, s Sample) error {
 }
 func (h *History) pruneLocked(now int64) error {
 	for i, s := range h.rows {
-		if s.At != 0 && s.At < now-h.retention {
+		if s.At != 0 && (s.At < now-h.retention || s.At > now+h.interval) {
 			if e := h.putLocked(i, Sample{}); e != nil {
 				return e
 			}
@@ -209,7 +229,7 @@ func (h *History) Add(s Sample) error {
 	}
 	for _, old := range h.rows {
 		if old.At > s.At {
-			return errors.New("sample clock moved backwards")
+			return errBackwardsClock
 		}
 	}
 	for _, o := range s.Values {

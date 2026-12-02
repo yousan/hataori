@@ -26,12 +26,23 @@ func PlatformHost(dataDir string) HostReader {
 		r.Meminfo, r.MemoryOK = read("/proc/meminfo")
 		r.Loadavg, r.LoadOK = read("/proc/loadavg")
 		var s unix.Statfs_t
-		if unix.Statfs(dataDir, &s) == nil && s.Bsize > 0 && s.Blocks <= ^uint64(0)/uint64(s.Bsize) && s.Bfree <= s.Blocks && s.Bavail <= s.Bfree {
-			r.DiskTotal = s.Blocks * uint64(s.Bsize)
-			r.DiskFree = s.Bfree * uint64(s.Bsize)
-			r.DiskAvailable = s.Bavail * uint64(s.Bsize)
-			r.DiskOK = true
+		if unix.Statfs(dataDir, &s) == nil {
+			setDisk(&r, s)
 		}
+
 		return r
+	}
+}
+
+func setDisk(r *RawHost, s unix.Statfs_t) {
+	size := s.Frsize
+	if size == 0 {
+		size = s.Bsize
+	}
+	if size > 0 && s.Blocks <= ^uint64(0)/uint64(size) && s.Bfree <= s.Blocks && s.Bavail <= s.Bfree {
+		r.DiskTotal = s.Blocks * uint64(size)
+		r.DiskFree = s.Bfree * uint64(size)
+		r.DiskAvailable = s.Bavail * uint64(size)
+		r.DiskOK = true
 	}
 }

@@ -122,30 +122,38 @@ func validate(q Request) error {
 }
 
 func summarize(r *Response) {
-	var ok, missing bool
-	allUnsupported := len(r.Series) > 0
+	var ok, gap, unsupported, unavailable bool
+	reason := NoSample
 	for _, s := range r.Series {
 		for _, p := range s.Points {
-			if p.Status != Unsupported {
-				allUnsupported = false
-			}
-			if p.Status == OK {
+			switch p.Status {
+			case OK:
 				ok = true
-			} else {
-				missing = true
+			case Unsupported:
+				unsupported = true
+				gap = true
+			case Unavailable:
+				unavailable = true
+				gap = true
+				if p.Reason != "" {
+					reason = p.Reason
+				}
+			default:
+				gap = true
 			}
 		}
 	}
+	r.Reason = ""
 	switch {
-	case allUnsupported:
-		r.Status = Unsupported
-		r.Reason = PlatformUnsupported
-	case ok && missing:
+	case ok && gap:
 		r.Status = Partial
 	case ok:
 		r.Status = OK
+	case unsupported && !unavailable:
+		r.Status = Unsupported
+		r.Reason = PlatformUnsupported
 	default:
 		r.Status = Unavailable
-		r.Reason = NoSample
+		r.Reason = reason
 	}
 }

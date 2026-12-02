@@ -24,6 +24,7 @@ type RawHost struct {
 }
 type HostReader func() RawHost
 type ThreadReader interface {
+	GrantScopes(context.Context) ([]string, error)
 	Threads(context.Context, control.Filter) ([]control.ThreadInfo, error)
 }
 type Sample struct {
@@ -147,28 +148,32 @@ func (c *Collector) Sample(ctx context.Context, now time.Time) Sample {
 }
 
 // Only granted Threads results contribute. No metadata or identities are stored.
-// A visibility digest conservatively prevents replay after visible membership
-// changes; it is not an authority token. Query rechecks the live grant.
+// A digest binds stored counts to explicit lifecycle grant scopes, not thread
+// membership. It is not an authority token. Query rechecks the live grant.
 func readThreads(ctx context.Context, reader ThreadReader) (Observation, [32]byte) {
 	if reader == nil {
 		return absent(Unavailable, AccessUnavailable), [32]byte{}
 	}
+	scopes, e := reader.GrantScopes(ctx)
+	if e != nil {
+		return absent(Unavailable, AccessUnavailable), [32]byte{}
+	}
+	scopes = append([]string{}, scopes...)
+	sort.Strings(scopes)
+	b, _ := json.Marshal(scopes)
+	key := sha256.Sum256(b)
 	rows, e := reader.Threads(ctx, control.Filter{})
 	if e != nil {
 		return absent(Unavailable, AccessUnavailable), [32]byte{}
 	}
-	ids := make([]string, 0, len(rows))
 	count := 0
 	for _, r := range rows {
-		ids = append(ids, fmt.Sprintf("%d:%s", r.ID, r.Scope))
 		if r.Availability != nil && r.Availability.State != "ready" {
-			return absent(Unavailable, AccessUnavailable), [32]byte{}
+			return absent(Unavailable, AccessUnavailable), key
 		}
 		if r.State == control.Running {
 			count++
 		}
 	}
-	sort.Strings(ids)
-	b, _ := json.Marshal(ids)
-	return value(float64(count)), sha256.Sum256(b)
+	return value(float64(count)), key
 }

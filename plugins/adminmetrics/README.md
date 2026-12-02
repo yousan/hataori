@@ -53,6 +53,11 @@ ticks remain missing and are never backfilled. This is not a real-time schedulin
 guarantee under host failure or overload. Startup's first CPU observation is a
 warmup gap; CPU also warms again after a missed interval or a restart. The plugin
 stops when its control connection fails and the existing runtime owns restart.
+A daemon `plugin_stopping` request exits cleanly. Host probes are synchronous:
+a kernel-blocked filesystem `statfs` cannot be cancelled by a Go context and may
+stall collection/pruning until it returns or the process is stopped. Once it
+returns, a late observation is discarded and retention is pruned. The scheduling
+tests establish the loop logic, not a bound on kernel/filesystem latency.
 Logs use a fixed error message rather than paths, tokens or upstream diagnostics.
 
 ## Builtin measurements
@@ -64,8 +69,8 @@ Logs use a fixed error message rather than paths, tokens or upstream diagnostics
 | `memory_total_bytes` | bytes | `MemTotal`. |
 | `swap_used_bytes` | bytes | `SwapTotal - SwapFree`. |
 | `swap_total_bytes` | bytes | `SwapTotal`; a reported zero is valid when no swap is configured. |
-| `disk_used_bytes` | bytes | `(Blocks - Bfree) * Bsize` on the data-directory filesystem. |
-| `disk_free_bytes` | bytes | `Bavail * Bsize` on that same filesystem: space available to an unprivileged process. Reserved blocks mean used + available need not equal filesystem total. No path or filesystem label is returned. |
+| `disk_used_bytes` | bytes | `(Blocks - Bfree) * Frsize` (Bsize fallback when Frsize is zero) on the data-directory filesystem. |
+| `disk_free_bytes` | bytes | `Bavail * Frsize` (same fallback) on that same filesystem: space available to an unprivileged process. Reserved blocks mean used + available need not equal filesystem total. No path or filesystem label is returned. |
 | `load1` | load | First value of `/proc/loadavg`; not normalized and not CPU percent. |
 | `running_threads` | threads | Count of rows with state `running` in a successful granted `Threads` response. Includes visible ordinary/supervisor threads; excludes idle/waiting/background-only work. It is not an OS-process count or an instance-wide total. |
 
@@ -76,15 +81,14 @@ Tests compile/run the unsupported stub on non-Linux CI.
 
 Thread identities, titles, paths, scope names and conversation are never persisted
 or returned by this resource interface. Historical counts carry only a hash of
-the then-visible thread IDs/scopes. A query re-reads granted `Threads`; a refusal
-withholds counts, and a different visible membership yields gaps for those old
-samples. This conservative rule deliberately sacrifices history when membership
-changes instead of exposing aggregates from a different population. If any
-returned thread has non-ready machine availability, the count is unavailable;
-an away machine's last state is not proof of current running work. A successful
-empty visible list is a genuine zero. The digest is not an authority token and
-does not authorize any future UI audience. #1239 owns owner/view authorization
-and invalidation; usage/context/quota sections remain unchanged.
+the explicit scopes in the authenticated existing `plugin_started` grant. A query
+re-reads granted `Threads`; a refusal withholds counts, and a changed grant scope
+set yields gaps for old samples. Ordinary thread creation/removal does not erase
+history. If any returned thread has non-ready machine availability, the new count
+is unavailable; already-observed history under the same grant remains usable.
+A successful empty visible list is a genuine zero. The digest is not an authority
+token and does not authorize any future UI audience. #1239 owns owner/view
+authorization and invalidation; usage/context/quota sections remain unchanged.
 
 ## Bounded history and failure behavior
 
@@ -98,11 +102,19 @@ write failure stops collection instead of pretending it was stored.
 
 Startup and each sample prune records strictly older than retention. Downtime
 creates absent slots; queries also apply the retention cutoff and reject future
-samples. A backwards sample clock is refused without clearing newer history.
+samples. After a clock correction, pruning also clears implausible records more
+than one interval into the future; backward ticks within that tolerance are
+skipped until time catches up, without a restart loop.
 The fixed file does not grow when samples wrap. Pruning only touches recognized
 records in this plugin's validated file. Symlinks, hardlinks, foreign files,
 unexpected sizes/headers, a nonprivate history directory and a concurrent writer
 are refused without truncation. No workspace or unrelated file is removed.
+Both the parent and history directory are pinned and their opened identities
+checked before child writes. An interrupted initial header write deliberately
+fails closed on restart: the plugin cannot distinguish it from unrelated data,
+and requires an operator to supply a separate empty state directory. It never
+removes or resets that ambiguous file. This trades automatic recovery for data
+preservation without temporary-file accumulation.
 Changing interval/retention requires a separately provisioned empty plugin state
 directory; incompatible existing history is preserved and refused, never reset.
 
@@ -173,5 +185,5 @@ UPDATE_METRICS_SYNTHETIC=1 go test ./plugins/adminmetrics -run '^TestSyntheticTh
 Other checks cover counter resets/missed intervals, total-minus-available memory,
 genuine zero vs missing, macOS unsupported behavior, 7 days + 1 hour pruning,
 10-minute downtime, exact-grid/range limits, restart/corruption, history path
-protection and visibility changes/refusals. Fake time establishes scheduling and
+protection, grant changes/refusals and ordinary thread lifecycle history. Fake time establishes scheduling and
 retention logic; this is not production host or real-time performance evidence.

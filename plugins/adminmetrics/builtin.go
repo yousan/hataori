@@ -79,11 +79,21 @@ func (b *Builtin) Run(ctx context.Context) error {
 		readCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		s := b.Collector.Sample(readCtx, actual)
 		cancel()
-		if b.Clock.Now().Sub(next) > 5*time.Second {
+		finished := b.Clock.Now()
+		if finished.Before(next) || finished.Sub(next) > 5*time.Second {
+			if e := b.History.Prune(finished.Unix()); e != nil {
+				return e
+			}
 			continue
 		}
 		s.At = next.Unix()
 		if e := b.History.Add(s); e != nil {
+			if errors.Is(e, errBackwardsClock) {
+				if e := b.History.Prune(finished.Unix()); e != nil {
+					return e
+				}
+				continue
+			}
 			return e
 		}
 	}
@@ -105,9 +115,9 @@ func (b *Builtin) Query(ctx context.Context, q Request) (Response, error) {
 	var visible [32]byte
 	allowed := true
 	if q.Metric == RunningThreads {
-		o, k := readThreads(ctx, b.Collector.Threads)
+		_, k := readThreads(ctx, b.Collector.Threads)
 		visible = k
-		allowed = o.Status == OK
+		allowed = k != [32]byte{}
 	}
 	now := b.Clock.Now().Unix()
 	h := b.History
