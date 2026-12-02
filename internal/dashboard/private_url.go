@@ -19,6 +19,8 @@ type PrivateURLRoute struct {
 	// ForwardTo is the instance-side TCP destination of an explicitly chosen
 	// SSH forward. Only a computer using the local listener may name it. The
 	// browser URL is then on that computer, not on the instance or a phone.
+	// The destination must use the actual numeric bound address: a hostname
+	// cannot prove which listener receives the forwarded connection.
 	ForwardTo string
 	// Proxy is the expected immediate proxy peer IP, or empty for a direct
 	// connection. It must match the selected listener's existing policy.
@@ -86,7 +88,7 @@ func matchPrivateURL(route PrivateURLRoute, l *listener, bound string) error {
 		}
 		// A loopback web address still belongs to the instance; HTTPS does
 		// not turn it into a phone's or another computer's local address.
-		if route.Device != "instance" && isLoopback(u.Hostname()) {
+		if route.Device != "instance" && !privateURLRemoteHost(u.Hostname()) {
 			return refuse()
 		}
 	default:
@@ -112,17 +114,36 @@ func privateURLAddress(u *url.URL) string {
 	return net.JoinHostPort(u.Hostname(), port)
 }
 
-// Match the actual port and loopback address without resolving names. localhost
-// is the existing listener policy's loopback alias; numeric addresses must name
-// the bound IP, so a different loopback destination cannot stand in for it.
+// Match the actual port and numeric loopback address without resolving names.
+// Accepting localhost as an HTTP Host does not establish its TCP destination:
+// it may resolve to another address/family with a different listener.
 func privateURLDestination(destination, bound string) bool {
 	host, port, err := net.SplitHostPort(destination)
-	if err != nil || !loopbackName(destination) {
+	if err != nil {
 		return false
 	}
 	ip, boundPort, err := net.SplitHostPort(bound)
 	if err != nil || port != boundPort || !isLoopback(ip) {
 		return false
 	}
-	return strings.EqualFold(host, "localhost") || net.ParseIP(host).Equal(net.ParseIP(ip))
+	return net.ParseIP(host).Equal(net.ParseIP(ip))
+}
+
+// A browser can reinterpret localhost suffixes and noncanonical IPv4 spellings
+// as its own machine. Reject ambiguous numeric names rather than implementing
+// a second URL parser or resolving them. This only narrows helper acceptance;
+// the listener's Host/Origin policy is untouched.
+func privateURLRemoteHost(host string) bool {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return false
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return !ip.IsLoopback() && !ip.IsUnspecified()
+	}
+	if strings.Contains(host, ":") { // Invalid or zoned IP literal.
+		return false
+	}
+	last := host[strings.LastIndexByte(host, '.')+1:]
+	return last != "" && strings.Trim(last, "0123456789") != "" && !strings.HasPrefix(last, "0x")
 }
