@@ -105,7 +105,7 @@ function Row(props: { x: ThreadInfo; w: Workspace | undefined; now: number; sele
       {cell(
         "title",
         <td data-col="title" className="cell-title" title={fullTitle(x) || undefined}>
-          {displayTitle(x) || dash()}
+          <span className="cell-preview">{displayTitle(x) || dash()}</span>
         </td>,
       )}
       {cell(
@@ -152,7 +152,7 @@ function Row(props: { x: ThreadInfo; w: Workspace | undefined; now: number; sele
       {cell(
         "last",
         <td data-col="last" className="cell-last" title={x.last || undefined}>
-          {x.last || dash()}
+          <span className="cell-preview">{x.last || dash()}</span>
         </td>,
       )}
     </tr>
