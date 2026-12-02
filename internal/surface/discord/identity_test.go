@@ -50,7 +50,7 @@ func TestNoCallIsMadeAsAnotherBot(t *testing.T) {
 		"Delete":     func(d *Driver) error { return d.Delete(ctx, ref) },
 		"SetStatus":  func(d *Driver) error { return d.SetStatus(ctx, ref, surface.Working) },
 		"SetThread":  func(d *Driver) error { return d.SetThread(ctx, thread, surface.ThreadMeta{Archived: true}) },
-		"OpenThread": func(d *Driver) error { _, err := d.OpenThread(ctx, conv, "a title"); return err },
+		"OpenThread": func(d *Driver) error { _, _, err := d.OpenThread(ctx, conv, "a title"); return err },
 		"OpenDirect": func(d *Driver) error { _, err := d.OpenDirect(ctx, "1000000000000000001"); return err },
 		"Since":      func(d *Driver) error { _, err := d.Since(ctx, conv, "1"); return err },
 		"Name":       func(d *Driver) error { _, err := d.Name(ctx, conv); return err },

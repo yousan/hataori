@@ -481,32 +481,33 @@ func (f *FrontEnd) start(ctx context.Context, r request, o order, n int64) (cont
 // /new command is no message: its thread is opened in the channel alone.
 // Its title is the prompt's first line; the driver cuts it to what the
 // service takes.
-func (f *FrontEnd) threadOf(ctx context.Context, ref surface.MessageRef, prompt string) (string, error) {
+func (f *FrontEnd) threadOf(ctx context.Context, ref surface.MessageRef, prompt string) (string, bool, error) {
 	f.opening.Lock()
 	defer f.opening.Unlock()
 	db := f.Outbox.Store.DB
 	var thread string
-	if err := db.QueryRowContext(ctx, `SELECT thread FROM chat_triggers WHERE client = ? AND channel = ? AND message = ?`,
-		f.Name, ref.Conv.Channel, ref.ID).Scan(&thread); err != nil {
-		return "", err
+	var opened bool
+	if err := db.QueryRowContext(ctx, `SELECT thread, opened FROM chat_triggers WHERE client = ? AND channel = ? AND message = ?`,
+		f.Name, ref.Conv.Channel, ref.ID).Scan(&thread, &opened); err != nil {
+		return "", false, err
 	}
 	if thread != "" {
-		return thread, nil
+		return thread, opened, nil
 	}
 	title, _, _ := strings.Cut(strings.TrimSpace(prompt), "\n")
 	from := ref.ID
 	if strings.HasPrefix(from, commandKey) {
 		from = ""
 	}
-	conv, err := f.Driver.OpenThread(ctx, surface.Conversation{Channel: ref.Conv.Channel, Thread: from}, strings.TrimSpace(title))
+	conv, opened, err := f.Driver.OpenThread(ctx, surface.Conversation{Channel: ref.Conv.Channel, Thread: from}, strings.TrimSpace(title))
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
-	if _, err := db.ExecContext(ctx, `UPDATE chat_triggers SET thread = ? WHERE client = ? AND channel = ? AND message = ?`,
-		conv.Thread, f.Name, ref.Conv.Channel, ref.ID); err != nil {
-		return "", err
+	if _, err := db.ExecContext(ctx, `UPDATE chat_triggers SET thread = ?, opened = ? WHERE client = ? AND channel = ? AND message = ?`,
+		conv.Thread, opened, f.Name, ref.Conv.Channel, ref.ID); err != nil {
+		return "", false, err
 	}
-	return conv.Thread, nil
+	return conv.Thread, opened, nil
 }
 
 var errNoEvent = errors.New("the thread has no events")
