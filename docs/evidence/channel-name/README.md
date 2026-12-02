@@ -43,3 +43,13 @@ Page.enable and failed before authentication; correcting the harness is not a
 product fix. Independent implementation and separate privacy/authority reviews,
 mandatory Claude review, full ready-head CI and actual merged-main CI remain
 separate completion gates. No local full Go suite or tmux tests were run.
+
+Claude review identified an optional-label availability regression: a label
+storage error must not hide the existing channel list. The projection now keeps
+the configured/chat fallback and logs a fixed diagnostic; an additional real
+HTTP regression drops only the label table and checks the preserved list. The
+explicit setting read still fails truthfully. Generated page assets and PNGs
+were deliberately omitted from Claude's text-only input, not from the commit;
+their committed tree entries and reproducible build resolve that conditional
+evidence question. Existing owner dashboard wiring already supplies OpTrust,
+Via=dashboard and no chat From identity.

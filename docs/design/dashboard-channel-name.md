@@ -31,6 +31,11 @@ before its existing configured/channel fallback. Public socket `Scopes` and
 other people retain their existing labels. The owner sees refreshed labels on
 the next dashboard scope read; the editor explicitly asks for a page reload after save.
 
+An optional label read failure keeps the existing configured/chat label in the
+dashboard scope list and logs a fixed diagnostic without storage details. The
+explicit settings read still returns its error; a failed label store cannot hide
+otherwise visible channels or invent a saved value.
+
 Settings renders an editor only after an explicit authorized read. It never
 writes on category/channel selection. Save feedback requires a successful
 operation followed by actual read-back of the requested value. Refusal, stale

@@ -315,8 +315,10 @@ func (s *Server) scopes(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if err != nil {
-				s.apiError(w, err)
-				return
+				// An optional label must never hide the existing channel list.
+				// Keep the configured/chat fallback without storage details.
+				s.Log.Warn("dashboard channel label unavailable")
+				continue
 			}
 			if setting.Name != "" {
 				ss[i].Name = setting.Name

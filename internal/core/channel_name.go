@@ -40,7 +40,7 @@ func (a *api) allowChannelName(scope, op string, write bool) error {
 	if scope == "" || a.c.People == nil || a.caller.Principal == "" ||
 		string(a.caller.Principal) != a.c.People.Owner() || a.caller.Via != "dashboard" ||
 		a.caller.From != "" || a.caller.NoText || a.caller.Propose || !a.sees(scope) {
-		return control.ErrForbidden
+		return a.refused(op, scope, "only the scoped owner dashboard may configure its display name")
 	}
 	if _, ok := a.c.Scopes[scope]; !ok {
 		return ErrNotFound

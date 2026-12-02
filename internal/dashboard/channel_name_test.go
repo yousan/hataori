@@ -96,4 +96,9 @@ func TestChannelNameHTTPReadWriteRefusalAndRequestChecks(t *testing.T) {
 	if w = f.request(path, "GET", "Bearer", token, "", f.s.local); w.Code != 500 || strings.Contains(w.Body.String(), "dashboard_channel_names") {
 		t.Fatalf("storage error: %d %s", w.Code, w.Body)
 	}
+	w = f.request(ScopesPath, "GET", "Bearer", token, "", f.s.local)
+	var fallback []control.ScopeInfo
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &fallback) != nil || len(fallback) != 1 || fallback[0].Name != initial.Configured {
+		t.Fatalf("optional label failure hid configured channels: %d %s", w.Code, w.Body)
+	}
 }
