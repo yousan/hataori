@@ -855,6 +855,7 @@ var migrations = []Migration{
 			thread INTEGER NOT NULL,
 			pos INTEGER NOT NULL,
 			since INTEGER NOT NULL,
+			retired INTEGER NOT NULL DEFAULT 0,
 			send_to INTEGER,
 			send_key TEXT,
 			send_text TEXT,

@@ -82,3 +82,33 @@ func TestApprovedProposalKeepsItsConfinedOrigin(t *testing.T) {
 		t.Fatalf("approved start home %d: %v", home, err)
 	}
 }
+
+// A durable deferred instruction changes the home when dispatched and accepted,
+// not when queued or retried while its target is busy.
+func TestDeferredSendHomeMovesOnlyOnAcceptance(t *testing.T) {
+	ctx := context.Background()
+	x := newDeferredFixture(t)
+	r := x.queue(t)
+	for range 2 {
+		x.reconstruct()
+		x.d.DispatchOnce(ctx)
+	}
+	if n := count(t, x.core.Store, "thread_homes"); n != 0 {
+		t.Fatalf("queued input moved home: %d", n)
+	}
+	x.idle(t)
+	x.reconstruct()
+	x.d.DispatchOnce(ctx)
+	var home control.ThreadID
+	if err := x.core.Store.DB.QueryRow(`SELECT home FROM thread_homes WHERE thread=?`, x.target).Scan(&home); err != nil || home != 10 {
+		t.Fatalf("accepted deferred home=%d, %v; want issuer 10", home, err)
+	}
+	if got := x.receipt(t, r.Number).State; got != "accepted" {
+		t.Fatalf("receipt state=%s", got)
+	}
+	x.reconstruct()
+	x.d.DispatchOnce(ctx)
+	if n := count(t, x.core.Store, "thread_homes"); n != 1 {
+		t.Fatalf("dispatch retry changed home history: %d", n)
+	}
+}
