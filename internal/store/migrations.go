@@ -794,6 +794,45 @@ var migrations = []Migration{
 	dashboardSetupMigration,
 	dashboardAccessMigration,
 	dashboardDecisionMigration,
+	{Name: "input_attachments", Up: execAll(
+		`CREATE TABLE input_attachments (
+   id INTEGER PRIMARY KEY AUTOINCREMENT,
+   session_id INTEGER NOT NULL REFERENCES sessions(id),
+   message TEXT NOT NULL,
+   ordinal INTEGER NOT NULL,
+   name TEXT NOT NULL,
+   path TEXT NOT NULL DEFAULT '',
+   digest TEXT NOT NULL DEFAULT '',
+   identity TEXT NOT NULL DEFAULT '',
+   size INTEGER NOT NULL DEFAULT 0,
+   given INTEGER NOT NULL DEFAULT 0,
+   reason TEXT NOT NULL DEFAULT '',
+   UNIQUE(session_id, message, ordinal)
+  )`,
+	)},
+	approvalInputMigration,
+	// A restored chat link must not replay events produced while it was
+	// unserved, even if its client's event cursor never saw that scope.
+	// Zero preserves existing links; the front end sets the boundary when
+	// settling a revoked or restored link (#1036).
+	{Name: "links.output_after", Up: execAll(
+		`ALTER TABLE links ADD COLUMN output_after INTEGER NOT NULL DEFAULT 0`,
+		// Keep each naming event separately so a restored link can omit
+		// earlier names/counts before a quiet-hours summary is rendered.
+		// Existing rollups all precede any new restoration boundary.
+		`CREATE TABLE chat_named_events (
+			client TEXT NOT NULL,
+			thread INTEGER NOT NULL,
+			end_at INTEGER NOT NULL,
+			name   TEXT NOT NULL,
+			times  INTEGER NOT NULL,
+			pos    INTEGER NOT NULL,
+			PRIMARY KEY (client, thread, end_at, name, pos)
+		)`,
+		`INSERT INTO chat_named_events SELECT client, thread, end_at, name, times, pos FROM chat_named`,
+		`DROP TABLE chat_named`,
+		`ALTER TABLE chat_named_events RENAME TO chat_named`,
+	)},
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {

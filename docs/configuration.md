@@ -81,7 +81,8 @@ A complete example for one Discord channel and Claude Code, with the owner, one 
 | `model` | string | empty | The model of a thread of the default agent (`agent`) whose order, scope and adapter section name none. Empty leaves it to the agent's own default. |
 | `effort` | string | empty | The effort of a thread of the default agent (`agent`) whose order, scope and adapter section name none. Empty leaves it to the agent's own default. |
 | `context_bytes` | integer | `8192` | When the agent no longer has a thread's conversation and a new session replaces it, the thread's earlier inputs and final answers are given to the new session, cut to this many bytes. Must be greater than 0. |
-| `progress_logs` | boolean | `true` | Publish detailed tool activity as `progress.txt` on completed, failed and stopped turns. A scope may override this value; see [Detailed activity files](#detailed-activity-files). |
+| `progress_log_mode` | string | `"final-only"` | Publish detailed activity in `streaming`, `final-only`, or `off` mode; see [Detailed activity files](#detailed-activity-files). |
+| `progress_logs` | boolean | omitted | Legacy setting: `true` means `final-only`, `false` means `off`. Cannot be combined with `progress_log_mode` at the same level. |
 | `login_relay` | boolean | `true` | When turns fail because the agent is logged out, the owner gets one direct message about it. With `true`, hataori also runs the agent's login command, sends the owner the sign-in link, and passes the code the owner replies with back to it, or, for a login that takes no code back (Codex), shows the code to enter on the page. `false` keeps the alert and switches the relay off. |
 | `machines` | array | implicit `local` | Machine configuration, identity and deterministic admission (below). |
 | `scopes` | array | empty | The channels hataori serves, one object each (below). A channel that is not listed, or not enabled, starts nothing. When a scope is taken out, its threads stay: the owner still reads, stops, closes and removes them, with the `hataori` command and in the dashboard, and nothing starts in them until the scope is back. |
@@ -204,13 +205,14 @@ installation, configured repository grants and an existing agent login.
 | `key` | string | required | The scope's id. For Discord, the channel id. Each key may be listed once. |
 | `client` | string | required | The driver that owns the scope: `"discord"`. It must also be configured under `drivers`. |
 | `name` | string | empty | What the dashboard calls the scope. Without it, the dashboard shows the channel's name as the chat service shows it (for Discord, `#name`, looked up each time the driver connects), else the key. |
-| `progress_logs` | boolean | inherited | Override the top-level `progress_logs` for threads belonging to this source scope, including their authorized links in other channels. |
+| `progress_log_mode` | string | inherited | Override detailed activity publication for this source scope and its authorized links. |
+| `progress_logs` | boolean | inherited | Legacy scope override: `true` selects `final-only`, `false` selects `off`. Cannot be combined with the mode at the same level. |
 | `enabled` | boolean | `false` | Whether orders in this scope start threads. |
 | `agent` | string | the default agent | The agent of new threads started here whose order names none: a name under `adapters`. Refused at start when it names an adapter `adapters` does not configure. |
 | `model` | string | empty | The model of threads started here that run the scope's agent and whose order names none. |
 | `effort` | string | empty | The effort of threads started here that run the scope's agent and whose order names none. |
 | `people` | array of strings | empty | Names of the people, under `people`, who may start threads here and post into them besides the owner. Empty strings are ignored. |
-| `show_in` | array of strings | empty | Other channels where this scope's threads may be shown, each as `<client>:<channel>`, such as `"discord:<channel id>"` (for another client, its name under `drivers`). A person allowed in this scope attaches a thread there with `/attach` (see "Showing a thread in another channel"). Without an entry, an attach in that channel makes no link, shows nothing there and writes one log line. The scope's own channel is never listed. Once the daemon runs without an entry, nothing more of the scope's threads is posted in that channel: what waited to be posted there is dropped, and one log line at start names the links. The links stay, and with the entry back the threads are shown there again. |
+| `show_in` | array of strings | empty | Other channels where this scope's threads may be shown, each as `<client>:<channel>`, such as `"discord:<channel id>"` (for another client, its name under `drivers`). A person allowed in this scope attaches a thread there with `/attach` (see "Showing a thread in another channel"). Without an entry, an attach in that channel makes no link, shows nothing there and writes one log line. The scope's own channel is never listed. Once the daemon runs without an entry, nothing more of the scope's threads is posted in that channel: what waited to be posted there is dropped, and one log line at start names the links. The links stay, and with the entry back the threads are shown there again. Their output resumes after the latest stored event when the links are settled at that start; output from the revoked period is not replayed, even for a scope owned by another client. Other links keep their pending output. A turn activity file or subagent summary that covers events before restoration is withheld from the restored link; subsequent turns and subagents are shown normally. |
 | `trust_files` | array of strings | empty | Files that the folder-trust dialog of a new workspace may say trusting the folder loads, as it writes them, such as `".claude/settings.json"`, `".claude/settings.local.json"` or `".mcp.json"`. hataori answers the dialog yes for this scope's threads only when the list holds every file the dialog names: a repository whose project settings run commands then runs them. Without an entry, such a thread fails at any start that shows that dialog (the first in a new workspace) as `blocked at start`, and the chat thread gets a "This thread could not start" message, which the dashboard also shows. It says in plain words why hataori stopped: it does not answer that dialog for a person when it names files, since trusting the folder lets the repository's settings run commands without asking, and it stops for any such file without judging the repository. It quotes the dialog as Claude Code drew it, with the files it names, and says what to do next: on a chat service with buttons it offers "Start without this repository's settings" (every launch of the thread leaves the project's and the local settings files out, so their hooks never run; anyone who may start a thread here may choose it), "Trust and start" (the owner only: it trusts exactly the files named for this scope's threads on that repository, kept in the instance's database, not in this file, and taken with this list at every later launch; `hataori trusts` and the dashboard list them, and `hataori untrust NUMBER` withdraws one) and "Do not start" (the thread is closed); it also names this list with its scope, which is all it says without buttons. The dialog that names no file is answered as before, and a supervisor's session, which ignores those files, gets it answered whatever it names (design, section 3.5). Each launch takes the list from the config the daemon loaded. |
 | `posters` | array of strings | empty | The old form only: ids, on this scope's client, of who may post here besides the owner. For Discord, user ids, or the id of a webhook for posts made through that webhook. Refused in a config with `people`. |
 | `supervisor` | object | absent | The scope's supervisor (below). Without it the scope has none, and nothing changes. |
@@ -220,30 +222,61 @@ installation, configured repository grants and an existing agent login.
 
 Ordinary Codex and Claude Code coding-worker turns publish available user-visible tool arguments, commands,
 results/errors and lifecycle identifiers in an ordered UTF-8 `progress.txt`.
-Publication defaults to on. Set top-level `"progress_logs": false` to suppress
-it globally; `scopes[].progress_logs` explicitly overrides the global value in
-either direction. Only JSON booleans are accepted; `null`, strings and numbers
-are refused. Configuration is read at daemon start. This controls publication
-of subsequently processed outcomes, not collection of text-protected tool
-events or withdrawal of already queued/sent messages. Confined supervisor, conversation and lookup
-threads publish no automatic activity files or failure notices: their existing
-quiet/needed/digest reporting gates take precedence, even with an explicit
-`progress_logs: true`. Supporting detailed confined reports is deferred.
+Publication defaults to `final-only`. Set `"progress_log_mode": "streaming"`
+for incremental files, or `"progress_log_mode": "off"` for none. The global
+policy is inherited by each scope; either `scopes[].progress_log_mode` or its
+legacy boolean overrides that policy. Existing `progress_logs: true` selects
+`final-only`; `false` selects `off`. Setting both keys at the same level is
+rejected, even if equivalent. Unknown modes, wrong types and `null` are refused.
+
+Configuration is read once at daemon start, without hot reload. The selected
+policy applies to subsequently processed events, including an open turn on
+restart: streaming resumes its authorized unpublished suffix and preserves
+accepted chunk identities. Changing modes never withdraws already queued or
+sent files, or removes text-protected events. Unlinking stops new publication;
+existing outbox link/revocation rules still govern queued delivery. A blocked
+question ends this publication window without a terminal activity attachment.
+A subsequent turn starts its own sequence. Instance shutdown cancels the one
+shared timer and subscriptions; durable outbox rows and turn positions recover
+on restart. No user files are removed.
+
+Confined supervisor, conversation and lookup threads publish no automatic
+activity files or failure notices. Their existing quiet/needed/digest gates
+take precedence in every mode, including explicit streaming. Supporting
+detailed confined reports is deferred.
 Normal replies, questions,
 results, lamps and Stop keep their existing behavior.
 
-Files are attached only at completed, failed or stopped outcomes when tool or
-activity with available details exists. Lifecycle names alone do not produce
-a purported detailed log. A blocked question does not trigger a file. Live file
-refresh is deferred; completed-turn files do not provide live updates. Each
-entry is bounded to 16 KiB and the file content to 256 KiB per turn. Service
-limits split it into at most eight numbered `progress-NN-of-NN.txt` files and
-at most eight messages, with explicit truncation markers. An impossibly small
-file limit or local write failure produces a short notice. Attachment sends
-use the existing outbox keys and delivery/retry/refusal rules, as bounded
-optional decorations, without failing the coding turn. Retained files remain
-in the daemon's chat file storage like other outgoing copies; this setting
-adds no retention cleanup or disk quota for the event store.
+In `final-only`, files are attached only at completed, failed or stopped
+outcomes with available detail. In `streaming`, new detail is batched at most
+once per 60 seconds per linked turn, with no empty batches or per-tool messages.
+Each incremental filename identifies its turn, update sequence and event range.
+Completion, failure and stop flush any new tail (without waiting 60 seconds),
+then publish the clearly labeled final consolidated `progress.txt`. Incremental
+files contain only new visible detail; the final copy covers the bounded full
+turn. Lifecycle names alone do not produce a purported detailed log. Off
+suppresses both incremental and final files, preserving ordinary chat.
+
+Each entry is bounded to 16 KiB. Incremental file bytes total at most 256 KiB
+per turn, separately from the existing full-turn 256 KiB final copy. Each batch
+or final copy respects service byte/file limits and splits into at most eight
+UTF-8 files and eight messages, with explicit truncation markers. Only one
+incremental batch can remain outstanding per open turn; terminal processing
+may add one tail batch and one consolidated copy. The accumulator retains only
+bounded unpublished detail. Ticks consume it without reading the transcript;
+restart recovery seeks from the accepted outbox checkpoint, or the current
+turn start if none exists. Earlier turns are never reconstructed for streaming.
+
+Attachments use immutable retained files and existing outbox delivery keys,
+retry/refusal and link checks. A chunk checkpoint is accepted atomically with
+its outbox rows, not with a successful network upload. Later activity files
+wait for earlier files to settle; failed optional uploads allow ordinary replies
+past them. Each activity upload attempt has a ten-second context deadline,
+and the existing bounded decoration retry policy applies. Uploads do not run
+in the coding machine. An impossibly small service limit or local failure
+cannot fail the coding turn; the existing final-file failure notice remains.
+Retained copies stay in daemon chat storage like other outgoing files; this
+setting adds no event-store retention cleanup or disk quota.
 
 Only the authorized, already linked conversations of the source thread receive
 files. They are generated from that turn/session's text-authorized events;
@@ -267,7 +300,7 @@ A supervisor is one more thread of the scope, started by the daemon (design, sec
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `agent` | string | the default agent (`agent`) | The configured adapter that runs it, independently of ordinary workers. The scope's `agent` does not apply. Claude Code and the verified Linux Codex launch support confinement; unsupported adapters fail before an agent process starts. Codex requires CLI 0.163.0, model `gpt-6-luna`, bubblewrap and existing file-based ChatGPT CLI authentication; other versions/models/platforms are refused. See [proof and operator switching](notes/codex-supervisor-1088/README.md). |
+| `agent` | string | the default agent (`agent`) | The configured adapter that runs it, independently of ordinary workers. The scope's `agent` does not apply. Claude Code and the verified Linux Codex launch support confinement; unsupported adapters fail before an agent process starts. Codex requires CLI 0.163.0, a verified model (`gpt-6-luna` or `gpt-6-astra`) and its supported effort, bubblewrap and existing file-based ChatGPT CLI authentication; other versions/models/platforms and unsupported efforts are refused. See [Astra model support](notes/codex-supervisor-1198/README.md) and [provider switching](notes/codex-supervisor-1088/README.md). |
 | `model` | string | the scope's model | Its model, belonging to the selected supervisor adapter. Without the key the model order uses the scope's `model` only when its worker adapter matches the selected adapter, then the selected adapter section, then top-level only for the instance default, then the CLI default. Codex requires the verified model explicitly or in its adapter defaults. A change takes effect as *When a change takes effect* below says. |
 | `effort` | string | `"high"` | Its effort. Without the key it is `high`, whatever effort the scope, the adapter section or the top-level key gives other threads. A change takes effect as *When a change takes effect* below says. |
 | `instructions` | string | empty | The config's instructions: given at each start of its session, a resume included, at the end of the config's layer of its instructions (below, *Its instructions*). A change takes effect as *When a change takes effect* below says. |
@@ -734,6 +767,34 @@ Flags may come before or after `NUMBER`. Exit codes: 0 success, 1 error (for exa
 
 Three more commands are internal, run by hataori itself, and not for people: `hataori host <state-dir>` runs one agent session, `hataori hook [--wait] [--timeout DURATION]` is the command Claude Code's hooks call, and `hataori mcp --scope SCOPE --root DIR` is a supervisor's MCP server, which its agent starts with its token in `HATAORI_TOKEN`.
 
+## Conversations with the supervisor
+
+In an enabled, listed channel with a supervisor and `conversations` enabled,
+a person who may act can call the bot to start a conversation. A call in the
+channel opens a chat thread on that message; a call in an existing chat thread
+answers there. Each chat thread has its own conversation and session.
+
+A channel or an existing chat thread needs a call for each input. A chat thread
+hataori opened for a conversation needs none. A message addressed only to
+somebody else is left alone, except in the supervisor's own thread, which keeps
+its existing listening rule. An order in the same message takes precedence;
+a call in a worker's linked thread goes to that worker.
+
+Private chat threads do not accept conversations or links to confined threads.
+A caller allowed to act gets one explanation; other authors get no reply.
+A driver that cannot determine whether an existing thread is private is treated
+as private. Messages ignored because they have no required call are not saved,
+logged or passed to plugins. Calls currently carry only their own text, without
+files, earlier messages or the message replied to.
+
+A call after a conversation fails to start retries it under the same thread
+number. The new call becomes the replacement session's first input; a failed
+resume also keeps the earlier discussion. This works through secondary links
+and when the retry waits for a conversation slot. A plain message in a failed
+conversation gets the existing failure explanation only where hataori opened
+the chat thread. In an existing chat thread whose conversation is closed,
+only a call gets the closed-thread reply.
+
 ## Orders
 
 An order is a message in an enabled channel (not in a thread):
@@ -782,6 +843,44 @@ A thread can be shown in more than one chat conversation, on one chat service or
 - The channel must be the scope's own or listed in the scope's `show_in`. The person must be the owner or one of the scope's `people`, as for posting into the thread.
 - Attaching a thread where it is shown already changes nothing. A chat thread that shows one hataori thread is not linked to another.
 - A refused attach links nothing, opens nothing and writes one log line.
+
+### Files attached to worker input
+
+Ordinary worker threads receive files attached to input from people who may act.
+The daemon keeps the copies in `state/sessions/<id>/attachments/`, outside the
+checkout. Limits are 8 MB per file, 10 files and 20 MB per message, and 100 MB
+per session. PNG, JPEG, GIF, WebP, PDF and UTF-8 text are accepted by content;
+archives are not opened. Skipped files are named with a reason in the input.
+Only service attachment hosts are fetched, over HTTPS without redirects;
+message links, embeds and previews are never fetched. At the session limit,
+only unchanged copies already given to the agent may be removed.
+
+Copies are created under generated flat names with exclusive creation, never
+through links. The daemon records each copy's hash and filesystem identity;
+accepting or writing an input does not make its files eligible for pruning.
+Only the adapter's delivery confirmation does. Before pruning, an eligible
+entry is isolated and verified again. A copy changed or replaced meanwhile is
+preserved, with an exclusive link back when its original name is still free;
+uncertain entries remain in `state/sessions/<id>/.attachment-gc-<random>/`.
+These preserved directories are not revisited or counted toward the automatic
+100 MB attachment-copy limit. A person must inspect and remove them manually;
+the daemon never treats them as disposable merely because a retry succeeded.
+An already open descriptor can still write to a delivered copy after its final
+pruning check; unlinking its isolated name does not close that descriptor.
+Untracked or partially saved files are counted but never removed automatically.
+Recorded copies whose input never reached the agent, including a refused retry
+after session replacement, also remain unprunable and count toward the limit.
+They require manual inspection rather than guessing that delivery occurred.
+If enough space cannot be reclaimed safely, subsequent files are skipped and
+the input still reaches the agent with the reasons. There are no new config
+keys. A replacement session of the same thread may receive the existing copy;
+its delivery confirmation marks that original copy, without changing ownership.
+Public input/answer events carry only the generated copy name; the agent's input
+carries its full local path. Remote workers receive a named skip without a fetch:
+daemon-local copies are not worker transfers. Confined sessions, earlier messages
+and quoted-message files are left for #891.
+Attachment annotations are free text. Answer an exact-choice question separately
+from attached files so its choice label is not combined with those annotations.
 
 
 ## Worker resident configuration

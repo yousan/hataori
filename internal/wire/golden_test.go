@@ -43,7 +43,7 @@ var (
 // eventData is an example of every event kind's data.
 var eventData = map[control.EventKind]string{
 	"approval_asked":       `{"request":"approval-1","action":"interrupt","target":8,"turn":12,"reason":"urgent","principal":"sv1","from":"supervisor:C0123"}`,
-	"approval_answered":    `{"request":"approval-1","allow":true,"outcome":"interrupted","target":8,"principal":"alice","from":"discord:W1","link":{"client":"discord","channel":"C0123","thread":"T0456"},"via":"dashboard"}`,
+	"approval_answered":    `{"request":"approval-1","allow":true,"outcome":"not_interrupted","target":8,"principal":"alice","from":"discord:W1","link":{"client":"discord","channel":"C0123","thread":"T0456"},"via":"dashboard"}`,
 	"proposal_made":        `{"deferred":9,"action":"send","machine":"build","agent":"claude-code","effort":"high","from":"supervisor:C0123","model":"opus","number":3,"principal":"sv1","question":"request-1","repo":"https://example.com/repo.git","research":true,"request":"proposal-1","target":8,"text":"Run the tests."}`,
 	"proposal_answered":    `{"deferred":9,"action":"send","allow":true,"from":"discord:W1","link":{"client":"discord","channel":"C0123","thread":"T0456"},"number":3,"outcome":"failed","principal":"alice","reason":"not allowed","request":"proposal-1","target":8,"via":"dashboard"}`,
 	"thread_created":       `{"effort":"high","from":"discord:W1","kind":"ordinary","model":"opus","principal":"dispatch","repo":"https://example.com/repo.git","research":true,"session":3,"thread":7,"via":"proposal"}`,
@@ -53,11 +53,11 @@ var eventData = map[control.EventKind]string{
 	"post_sent":            `{"event":41,"link":{"channel":"C0123","client":"discord","thread":"T0456"},"message":"M0999","part":0,"text":"All tests pass."}`,
 	"post_cancelled":       `{"edit":true,"event":41,"failed":true,"link":{"channel":"C0123","client":"discord","thread":"T0456"},"part":0,"plugin":"secret-scan","reason":"it did not answer within 5s"}`,
 	"post_refused":         `{"event":41,"link":{"channel":"C0123","client":"discord","thread":"T0456"},"message":"M0999","part":0,"reason":"discord: post: 403 Missing Access (code 50001)"}`,
-	"input":                `{"after":"Say which tests failed.","before":"Answer in English.","from":"discord:W1","link":{"channel":"C0123","client":"discord","thread":"T0456"},"principal":"dispatch","session":3,"text":"Run the tests.","turn":12,"via":"dashboard"}`,
+	"input":                `{"files":[{"name":"picture.png","path":"m-message-0-picture.png"},{"name":"archive.zip","reason":"unsupported file type"}],"after":"Say which tests failed.","before":"Answer in English.","from":"discord:W1","link":{"channel":"C0123","client":"discord","thread":"T0456"},"principal":"dispatch","session":3,"text":"Run the tests.","turn":12,"via":"dashboard"}`,
 	"input_waiting":        `{"session":3,"input":"42","reason":"Enter could not be handed to the agent's window"}`,
 	"input_waits":          `{"running":[12,15],"session":3}`,
 	"input_failed":         `{"from":"discord:W1","input":"42","key":"M0789","link":{"channel":"C0123","client":"discord","thread":"T0456"},"principal":"dispatch","reason":"not delivered","session":3,"text":"Run the tests.","via":"dashboard"}`,
-	"answer":               `{"from":"discord:W1","link":{"channel":"C0123","client":"discord","thread":"T0456"},"principal":"dispatch","request":"3:toolu_2","session":3,"text":"blue","turn":13,"via":"dashboard"}`,
+	"answer":               `{"files":[{"name":"picture.png","path":"m-message-0-picture.png"},{"name":"archive.zip","reason":"unsupported file type"}],"from":"discord:W1","link":{"channel":"C0123","client":"discord","thread":"T0456"},"principal":"dispatch","request":"3:toolu_2","session":3,"text":"blue","turn":13,"via":"dashboard"}`,
 	"stop":                 `{"from":"discord:W1","principal":"alice","session":3,"turn":12,"via":"dashboard"}`,
 	"text":                 `{"final":true,"session":3,"text":"All tests pass."}`,
 	"tool_started":         `{"activity":"arguments: echo hello","id":"toolu_1","parent":"agent_1","session":3,"tool":"Bash"}`,

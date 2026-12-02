@@ -466,7 +466,7 @@ The driver splits long text, picks buttons or a menu, and maps a status to whate
 
 - **The first link** is made when the thread starts: the scope's owner opens the chat thread, from the trigger message when there is one, and the core stores it with the thread in the same transaction. A conversation that a call starts (#857) may be linked to the chat thread it was called in, which was there before; a look-up has no link.
 - **A second link is attached by hand**, from the channel that should show the thread: `/attach <number>` there, or `<trigger> attach <number>` on a surface without commands. The front end calls `Link` with that channel and no conversation; once the core allows the link, it asks that client, as it asks a scope's owner at `Start`, to open a chat thread in the channel, titled like the thread, so a refused attach opens nothing. Used inside a chat thread, `/attach` links that chat thread. hataori never opens a link in another channel by itself. *Why:* the person who attaches is looking at the channel that will show the work, so nobody gets a copy of a conversation they did not ask for; an automatic link would post every thread of a scope into every channel allowed to show it, and would need a rule for which channel of several; attaching also works for threads that started before the channel was allowed.
-- **A link in another channel needs the config.** A thread belongs to one scope, and a link outside the scope's own channel is made only when the scope's config lists that channel in `show_in`, as `<client>:<channel>`. Without the entry no link is made, nothing is posted there, and the refusal is logged with the thread, the client and the channel. So a thread is never copied into a channel with a wider audience by accident. A link whose channel is no longer listed when its client's front end starts is not served: nothing is posted there and nothing written there is input, then or once the entry is back, when the link counts as made at that start; what waited to be posted there is dropped at the start, and the link itself stays, so that the entry put back shows the thread there again (#572).
+- **A link in another channel needs the config.** A thread belongs to one scope, and a link outside the scope's own channel is made only when the scope's config lists that channel in `show_in`, as `<client>:<channel>`. Without the entry no link is made, nothing is posted there, and the refusal is logged with the thread, the client and the channel. So a thread is never copied into a channel with a wider audience by accident. A link whose channel is no longer listed when its client's front end starts is not served: nothing is posted there and nothing written there is input, then or once the entry is back, when the link counts as made at that start; what waited to be posted there is dropped at the start, and the link itself stays, so that the entry put back shows the thread there again (#572). Each restored link keeps an output boundary at the latest event when links are settled: older events never make new outbox rows there, including delayed progress or held output, while other links retain their backlog (#1036). Outbox rows also carry the earliest event covered by their content: a turn activity file, a running-tool progress line or a subagent end line that straddles restoration is refused there, even if its delivery key is newer than the boundary.
 - **The same people.** `Link` is checked like `Send`: the person (section 5.5) must be allowed in the thread's scope; the channel the link is in does not widen or narrow that. Every input through any link goes through the same check.
 - **A link says who opened its conversation** (#857): the client, or somebody before the link was made, as with `/attach` or a call in a chat thread that was there. hataori archives (`archive_when_asleep`), renames and closes only a conversation that its client opened. Of the links made before, a thread's first link counts as opened by the client and every other one as not, so that a doubtful one is left alone. A link of a confined thread in a private chat thread is refused, however it is made, unless the scope's `private_threads` says otherwise (section 7.1): before the core allows one, it asks that client's front end, and a client that cannot tell counts as saying that it is private, but for a conversation that it opened itself.
 - **Every link reads the same conversation.** Besides the agent's output, each link shows the input and answers given through the other links, from the `input` and `answer` events, which name the link and the person they came through: one line each, `<person>: <text>`. The link the input came through does not get it again. Input and answers given in the dashboard (section 7.2) come through no link: their events say so with `via` `dashboard`, and every link shows them the same way. So does the prompt of a turn typed at the agent's terminal, through `hataori attach` or the dashboard's terminal, when the agent reports it: its `input` event has `via` `terminal` and the owner as its person, since only the owner can reach a session's terminal (section 7.2); the turn's final answer follows after the line "(typed at the terminal)" (section 4.3). Input that came through no link and names no `via`, such as the supervisor's, is not copied. A message that did not reach the agent (a guest's, one refused, one in a closed thread) produces no event and is not copied to any link.
@@ -2070,6 +2070,26 @@ to typed resident operations; opaque worker handles are never main paths.
 
 ### Control API
 
+Worker input attachments (#890) use daemon-only `control.Input.Attachments`
+(service-listed name and URL) and `control.Input.Files` (the resolved name and
+path or skipped reason). Neither is accepted over the control socket. Durable
+first inputs keep references until resolution; durable pending inputs and
+answers keep results until the adapter confirms delivery. The `input` and
+`answer` events add optional text field `files` in protocol 4.5; signed URLs
+and filesystem directories are never file metadata in event data. Public paths
+are generated copy names; the agent alone receives the full local path.
+A session changed during fetching refuses acceptance so
+its input can be retried against the new session. Confined attachments remain
+refused until #891. Remote workers receive named skips without a fetch until
+worker transfer is supported. Held input retains its private attachment metadata.
+
+```go
+// IncomingFile is supplied only by the daemon's chat front end.
+type IncomingFile struct { Name, URL string }
+// InputFile is an event result: Path or Reason is set, never a source URL.
+type InputFile struct { Name, Path, Reason string }
+```
+
 ```go
 // Package control: everything a client can ask of the core.
 
@@ -2856,6 +2876,13 @@ type ScopeOwner interface {
 	NewThread(ctx context.Context, scope, key, title string) (LinkRef, error)
 }
 
+// LinkChecker is a client's check before a confined thread is linked to an
+// existing chat thread. Unknown privacy is refused; a conversation opened
+// by the client is exempt. In-process only: no new socket request (#872).
+type LinkChecker interface {
+	CheckLink(ctx context.Context, l LinkRef, kind ThreadKind) error
+}
+
 // Connection is implemented by a ScopeOwner that connects to a chat
 // service. A chat front end is not connected from its start until its
 // driver says it is, while the driver reconnects by itself, and while it
@@ -3040,6 +3067,13 @@ type Driver interface {
 // finds it.
 type Factory func(config *os.Root, settings []byte) (Driver, error)
 
+// ThreadPrivacy asks the service whether an existing thread is private;
+// a missing implementation, an error or an unknown type counts as private
+// for a confined link (#872). The parent must match conv.Channel.
+type ThreadPrivacy interface {
+	PrivateThread(ctx context.Context, conv Conversation) (bool, error)
+}
+
 // Namer is implemented by a Driver that can tell the name the service shows
 // people for a conversation, such as "#general" for a Discord channel; ""
 // for none. The chat front end asks it for each scope's channel after each
@@ -3177,6 +3211,11 @@ type Inbound struct {
 	// conversation, one that forwards another and one that was edited are no
 	// call. A driver that cannot tell reports none.
 	Call bool
+	// RejectedCall says an automated author addressed this account with a
+	// mention or reply. It is evidence for a refusal log only, never input.
+	// Unlike Call, it may recognize the account's literal mention when the
+	// service omits webhook mention metadata. Quotes and code do not count.
+	RejectedCall bool
 	// OthersOnly says that the message mentions an account or replies to a
 	// post, and neither is the driver's own or may be: a mention of a group
 	// that may hold the account, such as a role or everyone, and a reply to a
@@ -3195,6 +3234,15 @@ type Inbound struct {
 // Span is the part of a text from byte Start to before byte End.
 type Span struct{ Start, End int }
 
+// AttachmentReader opens service-listed files on the service's own HTTPS
+// attachment hosts, without redirects. The daemon bounds bytes and time after
+// the core authorizes input; bots and webhooks never request their files.
+type AttachmentReader interface {
+ OpenAttachment(ctx context.Context, address string) (io.ReadCloser, error)
+}
+// File uses Path for outgoing local files, URL for incoming service files.
+type File struct { Name, Path, URL string }
+
 type Message struct {
 	Text    string
 	Files   []File
@@ -3207,6 +3255,13 @@ type Message struct {
 ```
 
 ### Agent adapter
+
+Confined Codex model selection (#1198) is admitted centrally by the adapter's
+verified model/effort catalogs. Initial and resumed launches honor the configured
+selection; ordinary worker defaults and core authority checks are unchanged.
+The pinned Direct catalog and explicit V2 native-tool restriction are required
+together: disabling the older multi-agent flag alone does not remove V2 tools.
+See [Astra confinement evidence](../notes/codex-supervisor-1198/README.md).
 
 ```go
 // Package agent: a coding agent.

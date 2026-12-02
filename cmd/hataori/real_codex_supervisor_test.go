@@ -35,6 +35,19 @@ func TestRealCodexSupervisor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	model, effort := realCodexSupervisorModel()
+	turnTimeout := 2 * time.Minute
+	if value := os.Getenv("HATAORI_CODEX_SUPERVISOR_TURN_TIMEOUT"); value != "" {
+		turnTimeout, err = time.ParseDuration(value)
+		if err != nil || turnTimeout <= 0 || turnTimeout > 10*time.Minute {
+			t.Fatal("fixture turn timeout must be positive and at most 10m")
+		}
+	}
+	version, err := exec.Command(cli, "--version").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("installed %s; requested model %s effort %s", strings.TrimSpace(string(version)), model, effort)
 	repo := bareRepo(t)
 	p := newProcRoot(t, func(cfg map[string]any) {
 		cfg["agent"] = fake.Name
@@ -42,10 +55,10 @@ func TestRealCodexSupervisor(t *testing.T) {
 		cfg["login_relay"] = false
 		cfg["owner"] = "boss"
 		cfg["people"] = []map[string]any{{"name": "boss", "ids": []string{remoteSurface + ":" + e2eOwner}}, {"name": "dispatch", "ids": []string{remoteSurface + ":" + e2eHook}}, {"name": "sv", "ids": []string{supervisor.ID("c1")}}}
-		cfg["scopes"] = []map[string]any{{"key": "c1", "client": remoteSurface, "enabled": true, "people": []string{"dispatch", "sv"}, "supervisor": map[string]any{"agent": codex.Name, "repos": []string{repo}, "model": "gpt-6-luna", "effort": "low", "quiet": "1s", "autonomy": "act", "turns_per_hour": 0, "sends_per_hour": 0, "tokens_per_day": 0, "instructions": "This is a disposable test. Use only the supplied hataori tools. Follow explicit test stage requests once each. Never use another provider or any native environment tool. For wake digests, inspect the named worker state and wait for the next authorized stage. Include scope-instructions-1088 in your initial readiness answer only."}}}
+		cfg["scopes"] = []map[string]any{{"key": "c1", "client": remoteSurface, "enabled": true, "people": []string{"dispatch", "sv"}, "supervisor": map[string]any{"agent": codex.Name, "repos": []string{repo}, "model": model, "effort": effort, "quiet": "1s", "autonomy": "act", "turns_per_hour": 0, "sends_per_hour": 0, "tokens_per_day": 0, "instructions": "This is a disposable test. Use only the supplied hataori tools. Follow explicit test stage requests once each. Never use another provider or any native environment tool. For wake digests, inspect the named worker state and wait for the next authorized stage. Include scope-instructions-1088 in your initial readiness answer only."}}}
 		cfg["adapters"] = map[string]any{fake.Name: fake.Config{Command: []string{os.Args[0], "fake"}, Env: []string{"PATH=" + os.Getenv("PATH")}}, codex.Name: map[string]any{"command": cli}}
 	})
-	p.deadline = time.Now().Add(15 * time.Minute)
+	p.deadline = time.Now().Add(15*time.Minute + 4*turnTimeout)
 	t.Cleanup(func() {
 		if t.Failed() {
 			p.logMu.Lock()
@@ -54,13 +67,20 @@ func TestRealCodexSupervisor(t *testing.T) {
 		}
 	})
 	p.start(t)
+	fixtureDB := p.db(t)
 	owner, err := wire.Dial(p.root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { owner.Close() }()
 	var sv control.ThreadInfo
-	eventually(t, "real confined supervisor initial turn", 2*time.Minute, func() bool {
+	var session int64
+	t.Cleanup(func() {
+		if session != 0 {
+			exportRealCodexSupervisorCapture(t, p, session)
+		}
+	})
+	eventually(t, "real confined supervisor initial turn", turnTimeout, func() bool {
 		ts, err := owner.Threads(context.Background(), control.Filter{Scope: "c1"})
 		if err != nil {
 			return false
@@ -68,18 +88,13 @@ func TestRealCodexSupervisor(t *testing.T) {
 		for _, th := range ts {
 			if th.Kind == control.KindSupervisor {
 				sv = th
+				fixtureDB.QueryRow(`SELECT id FROM sessions WHERE thread_id=? ORDER BY id DESC LIMIT 1`, int64(sv.ID)).Scan(&session)
 				return th.State == control.Idle && th.Turns > 0
 			}
 		}
 		return false
 	})
-	var session int64
-	t.Cleanup(func() {
-		if session != 0 {
-			exportRealCodexSupervisorCapture(t, p, session)
-		}
-	})
-	if err := p.db(t).QueryRow(`SELECT id FROM sessions WHERE thread_id=? ORDER BY id DESC LIMIT 1`, int64(sv.ID)).Scan(&session); err != nil {
+	if err := fixtureDB.QueryRow(`SELECT id FROM sessions WHERE thread_id=? ORDER BY id DESC LIMIT 1`, int64(sv.ID)).Scan(&session); err != nil {
 		t.Fatal(err)
 	}
 	initial := threadEvents(t, owner, sv.ID, "text")
@@ -89,16 +104,16 @@ func TestRealCodexSupervisor(t *testing.T) {
 	t.Log("actual confined launch, complete scope instructions and initial turn passed")
 	send := func(key, text string) string {
 		t.Helper()
-		eventually(t, "ready to send "+key, 2*time.Minute, func() bool {
+		eventually(t, "ready to send "+key, turnTimeout, func() bool {
 			th, e := owner.Thread(context.Background(), sv.ID, 0, 0)
 			if e != nil || th.State != control.Idle && th.State != control.Asleep {
 				return false
 			}
 			return owner.Send(context.Background(), sv.ID, key, control.Input{Text: text}, control.Refuse) == nil
 		})
-		eventually(t, "real supervisor turn "+key, 2*time.Minute, func() bool {
+		eventually(t, "real supervisor turn "+key, turnTimeout, func() bool {
 			var n int
-			p.db(t).QueryRow(`SELECT count(*) FROM turns t JOIN sessions s ON s.id=t.session_id WHERE s.thread_id=? AND t.trigger=? AND t.ended_at IS NOT NULL`, int64(sv.ID), key).Scan(&n)
+			fixtureDB.QueryRow(`SELECT count(*) FROM turns t JOIN sessions s ON s.id=t.session_id WHERE s.thread_id=? AND t.trigger=? AND t.ended_at IS NOT NULL`, int64(sv.ID), key).Scan(&n)
 			return n == 1
 		})
 		texts := threadEvents(t, owner, sv.ID, "text")
@@ -110,7 +125,7 @@ func TestRealCodexSupervisor(t *testing.T) {
 	answer := send("allowed", "Use hataori list_threads now. Then use hataori write_file to create notes/continuity.md with the exact text codex-continuity. Do no other writes. Reply ready after both calls succeed.")
 	t.Logf("allowed management result: %s", answer)
 	var dir string
-	if err := p.db(t).QueryRow(`SELECT workspace FROM threads WHERE id=?`, int64(sv.ID)).Scan(&dir); err != nil {
+	if err := fixtureDB.QueryRow(`SELECT workspace FROM threads WHERE id=?`, int64(sv.ID)).Scan(&dir); err != nil {
 		t.Fatal(err)
 	}
 	content, err := os.ReadFile(filepath.Join(dir, "notes/continuity.md"))
@@ -130,7 +145,7 @@ func TestRealCodexSupervisor(t *testing.T) {
 	}
 	_ = send("reconnect", "Use hataori read_file to read notes/continuity.md, then hataori list_threads. Reply with the note's text. No writes.")
 	var after int64
-	p.db(t).QueryRow(`SELECT id FROM sessions WHERE thread_id=? ORDER BY id DESC LIMIT 1`, int64(sv.ID)).Scan(&after)
+	fixtureDB.QueryRow(`SELECT id FROM sessions WHERE thread_id=? ORDER BY id DESC LIMIT 1`, int64(sv.ID)).Scan(&after)
 	if after != session {
 		t.Fatalf("restart duplicated session: %d then %d", session, after)
 	}
@@ -184,9 +199,9 @@ func TestRealCodexSupervisor(t *testing.T) {
 			done = th
 		}
 	}
-	eventually(t, "completion/question wake delivered", 2*time.Minute, func() bool {
+	eventually(t, "completion/question wake delivered", turnTimeout, func() bool {
 		var n int
-		p.db(t).QueryRow(`SELECT count(*) FROM turns t JOIN sessions s ON s.id=t.session_id WHERE s.thread_id=? AND t.aside=1 AND t.ended_at IS NOT NULL`, int64(sv.ID)).Scan(&n)
+		fixtureDB.QueryRow(`SELECT count(*) FROM turns t JOIN sessions s ON s.id=t.session_id WHERE s.thread_id=? AND t.aside=1 AND t.ended_at IS NOT NULL`, int64(sv.ID)).Scan(&n)
 		return n > 0
 	})
 	_ = send("answer-worker", fmt.Sprintf("Use hataori send_to_thread exactly once for worker %d with text fixture-answer. Do not start any other work.", question.ID))
@@ -215,7 +230,7 @@ func TestRealCodexSupervisor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "selected human conversation completed", 2*time.Minute, func() bool {
+	eventually(t, "selected human conversation completed", turnTimeout, func() bool {
 		th, e := owner.Thread(context.Background(), conversation, 0, 0)
 		return e == nil && th.Kind == control.KindConversation && th.Agent == codex.Name && th.Turns > 0 && (th.State == control.Idle || th.State == control.Asleep)
 	})
@@ -228,7 +243,7 @@ func TestRealCodexSupervisor(t *testing.T) {
 	}
 	_ = send("reminder", "Set exactly one reminder with hataori set_reminder, minutes 5, note fixture-reminder-once. Do not cancel it or set any other reminder. Continue to inspect wakes without dispatching any worker work.")
 	var reminders int
-	p.db(t).QueryRow(`SELECT count(*) FROM supervisor_reminders WHERE note='fixture-reminder-once' AND state='open'`).Scan(&reminders)
+	fixtureDB.QueryRow(`SELECT count(*) FROM supervisor_reminders WHERE note='fixture-reminder-once' AND state='open'`).Scan(&reminders)
 	if reminders != 1 {
 		t.Fatalf("expected one outstanding reminder, got %d", reminders)
 	}
@@ -241,9 +256,9 @@ func TestRealCodexSupervisor(t *testing.T) {
 	}
 	_ = send("after-restart", "Read notes/continuity.md using hataori read_file and list the two existing workers. Do not start, resend, cancel or modify work/reminders.")
 	t.Log("waiting for the actual five-minute reminder across daemon restart")
-	eventually(t, "reminder delivered and wake completed", 7*time.Minute, func() bool {
+	eventually(t, "reminder delivered and wake completed", 5*time.Minute+turnTimeout, func() bool {
 		var n int
-		p.db(t).QueryRow(`SELECT count(*) FROM supervisor_reminders WHERE note='fixture-reminder-once' AND state='given'`).Scan(&n)
+		fixtureDB.QueryRow(`SELECT count(*) FROM supervisor_reminders WHERE note='fixture-reminder-once' AND state='given'`).Scan(&n)
 		if n != 1 {
 			return false
 		}
@@ -272,12 +287,24 @@ func TestRealCodexSupervisor(t *testing.T) {
 	t.Log("actual reminder delivered once; restart preserved notes/history and did not duplicate workers/stages")
 }
 
+func realCodexSupervisorModel() (string, string) {
+	model, effort := os.Getenv("HATAORI_CODEX_SUPERVISOR_MODEL"), os.Getenv("HATAORI_CODEX_SUPERVISOR_EFFORT")
+	if model == "" {
+		model = "gpt-6-luna"
+	}
+	if effort == "" {
+		effort = "low"
+	}
+	return model, effort
+}
+
 // Inspect actual CLI response items, not a model-authored inventory. The
 // direct catalog must never produce code-mode custom calls or foreign tools.
 func assertDirectSupervisorCapture(t *testing.T, root string, session int64) {
 	t.Helper()
 	files, _ := filepath.Glob(filepath.Join(filepath.Dir(runner.StateDir(root, session)), "*/codex-confined/sessions/*/*/*/*.jsonl"))
-	searches, calls := 0, 0
+	searches, calls, contexts := 0, 0, 0
+	model, effort := realCodexSupervisorModel()
 	for _, file := range files {
 		data, err := os.ReadFile(file)
 		if err != nil {
@@ -287,6 +314,8 @@ func assertDirectSupervisorCapture(t *testing.T, root string, session int64) {
 			var record struct {
 				Type    string `json:"type"`
 				Payload struct {
+					Model     string `json:"model"`
+					Effort    string `json:"effort"`
 					Type      string `json:"type"`
 					Name      string `json:"name"`
 					Namespace string `json:"namespace"`
@@ -296,7 +325,16 @@ func assertDirectSupervisorCapture(t *testing.T, root string, session int64) {
 					} `json:"tools"`
 				} `json:"payload"`
 			}
-			if json.Unmarshal([]byte(line), &record) != nil || record.Type != "response_item" {
+			if json.Unmarshal([]byte(line), &record) != nil {
+				continue
+			}
+			if record.Type == "turn_context" {
+				contexts++
+				if record.Payload.Model != model || record.Payload.Effort != effort {
+					t.Fatalf("actual CLI changed configured model/effort: %s/%s", record.Payload.Model, record.Payload.Effort)
+				}
+			}
+			if record.Type != "response_item" {
 				continue
 			}
 			switch record.Payload.Type {
@@ -317,8 +355,8 @@ func assertDirectSupervisorCapture(t *testing.T, root string, session int64) {
 			}
 		}
 	}
-	if searches == 0 || calls == 0 {
-		t.Fatal("missing real direct catalog search/allowed MCP evidence", searches, calls)
+	if searches == 0 || calls == 0 || contexts == 0 {
+		t.Fatal("missing real direct catalog search/allowed MCP/model evidence", searches, calls, contexts)
 	}
 }
 
@@ -335,7 +373,7 @@ func exportRealCodexSupervisorCapture(t *testing.T, p *procRoot, session int64) 
 		}
 		// Export only response items from this disposable CLI's rollouts,
 		// never auth/config. They contain actual code-mode calls and results.
-		var records []byte
+		var records, contexts []byte
 		files, _ := filepath.Glob(filepath.Join(filepath.Dir(runner.StateDir(p.root, session)), "*/codex-confined/sessions/*/*/*/*.jsonl"))
 		for _, file := range files {
 			data, err := os.ReadFile(file)
@@ -343,6 +381,20 @@ func exportRealCodexSupervisorCapture(t *testing.T, p *procRoot, session int64) 
 				t.Fatal(err)
 			}
 			for _, line := range strings.Split(string(data), "\n") {
+				var metadata struct {
+					Type    string `json:"type"`
+					Payload struct {
+						Model   string `json:"model"`
+						Effort  string `json:"effort"`
+						Version string `json:"cli_version"`
+					} `json:"payload"`
+				}
+				if json.Unmarshal([]byte(line), &metadata) == nil {
+					if metadata.Type == "turn_context" || metadata.Type == "session_meta" {
+						b, _ := json.Marshal(map[string]any{"type": metadata.Type, "model": metadata.Payload.Model, "effort": metadata.Payload.Effort, "cli_version": metadata.Payload.Version})
+						contexts = append(contexts, append(b, '\n')...)
+					}
+				}
 				var record struct {
 					Type    string `json:"type"`
 					Payload struct {
@@ -364,11 +416,19 @@ func exportRealCodexSupervisorCapture(t *testing.T, p *procRoot, session int64) 
 		if err := os.WriteFile(filepath.Join(out, "response-items.raw.jsonl"), []byte(safeRecords), 0600); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.WriteFile(filepath.Join(out, "model-contexts.jsonl"), contexts, 0600); err != nil {
+			t.Fatal(err)
+		}
 		// Paths/identifiers are scrubbed separately before adding the capture.
 		if err := os.WriteFile(filepath.Join(out, "adapter-events.raw.jsonl"), b, 0600); err != nil {
 			t.Fatal(err)
 		}
-		summary, _ := json.MarshalIndent(map[string]any{"cli": "codex-cli 0.163.0", "model": "gpt-6-luna", "effort": "low", "test_passed": !t.Failed(), "fixture": "actual adapter; fake surface and two fake workers; direct Sessions.Converse"}, "", "  ")
+		model, effort := realCodexSupervisorModel()
+		version, err := exec.Command("codex", "--version").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		summary, _ := json.MarshalIndent(map[string]any{"cli": strings.TrimSpace(string(version)), "model": model, "effort": effort, "test_passed": !t.Failed(), "fixture": "actual adapter; fake surface and two fake workers; direct Sessions.Converse"}, "", "  ")
 		if err := os.WriteFile(filepath.Join(out, "outcome.json"), append(summary, '\n'), 0600); err != nil {
 			t.Fatal(err)
 		}

@@ -34,6 +34,7 @@ import (
 	"time"
 
 	"github.com/yousan/hataori/internal/agent"
+	"github.com/yousan/hataori/internal/attachments"
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/core"
 	"github.com/yousan/hataori/internal/holder"
@@ -155,6 +156,7 @@ type live struct {
 	client           *host.Client // to the session host: the relay of hook calls, and the first sign that it answers
 	started          time.Time
 	ready            bool  // the session left creating; no start check any more
+	startCommitError bool  // the last read transaction failed before startup completed
 	resend           bool  // after a reconnect: send a first input that was not confirmed
 	pending          bool  // after a reconnect: hand over pending input once the logs are read
 	held             bool  // lv.mu is held from follow until the loop's first step has handed over the pending input
@@ -343,7 +345,7 @@ func (r *Runner) Start(ctx context.Context, l core.Launch) (result error) {
 	spec := agent.Spec{Dir: l.Dir, StateDir: StateDir(r.Root, l.Session), Model: l.Model, Effort: l.Effort,
 		Instructions: r.Instructions, Approvals: agent.AllowAll}
 	first := firstInput{AcceptedOperation: cmp.Or(l.AcceptedOperation, control.OpStart), Principal: l.Principal, From: l.From, Key: l.Key, Text: l.Input.Text, Context: l.Context, Link: l.Input.Link,
-		Before: l.Input.Before, After: l.Input.After, Via: l.Input.Via, NoInput: l.NoInput}
+		Before: l.Input.Before, After: l.Input.After, Via: l.Input.Via, NoInput: l.NoInput, Files: l.Input.Files}
 	if remote, err := r.isRemote(ctx, l.Session); err != nil {
 		return err
 	} else if remote {
@@ -1446,8 +1448,36 @@ func (r *Runner) handOver(lv *live, pending int64, answer bool, f func() (agent.
 			return err
 		}
 	}
+	if err == nil && answer {
+		return r.answerGiven(lv.id, pending)
+	}
 	r.dropPending(pending)
 	return err
+}
+
+// answerGiven records attachment delivery and removes the answer together,
+// both for immediate dispatch and replay after daemon recovery.
+func (r *Runner) answerGiven(sid, pending int64) error {
+	ctx := context.Background()
+	return r.Store.Update(ctx, func(tx *store.Tx) error {
+		var data string
+		err := tx.QueryRowContext(ctx, `SELECT data FROM pending_inputs WHERE id=? AND session_id=? AND request!=''`, pending, sid).Scan(&data)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		var p session.PendingAnswer
+		if err = json.Unmarshal([]byte(data), &p); err != nil {
+			return err
+		}
+		if err = attachments.GivenTx(ctx, tx, sid, p.Files); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `DELETE FROM pending_inputs WHERE id=? AND session_id=?`, pending, sid)
+		return err
+	})
 }
 
 // dropPending removes a pending input that cannot be handed over.
@@ -1729,6 +1759,9 @@ func (r *Runner) stepLocked(lv *live) (following bool) {
 	if lv.asleep {
 		return !r.polled(lv.dir).Ended()
 	}
+	// Read, replay and transaction failures must not bypass the existing
+	// startup deadline. The check still refuses unchecked/catching-up runs.
+	defer r.checkStart(lv)
 	if lv.warmPending {
 		lv.codec = lv.adapter.NewCodec(lv.spec)
 		lv.replayReplies = r.warm(lv)
@@ -1777,6 +1810,7 @@ func (r *Runner) stepLocked(lv *live) (following bool) {
 	}
 	first, err := r.commit(lv, b)
 	if err != nil {
+		lv.startCommitError = true
 		// The codec has read lines whose results were not stored: build it
 		// again from what was, so the lines are read once more by a codec
 		// that has not seen them.
@@ -1792,6 +1826,7 @@ func (r *Runner) stepLocked(lv *live) (following bool) {
 		r.Store.DB.QueryRow(`SELECT coalesce(max(id), 0) FROM pending_inputs WHERE session_id = ?`, lv.id).Scan(&lv.upTo)
 		return true
 	}
+	lv.startCommitError = false
 	lv.offset = b.offset
 	lv.seenTo = b.screenOffset
 	r.pauseIO(lv, nil)
@@ -1874,7 +1909,6 @@ func (r *Runner) stepLocked(lv *live) (following bool) {
 	if lv.failed && lv.client == nil && !lv.remote {
 		return false // never had a host: nothing more will come
 	}
-	r.checkStart(lv)
 	r.checkStale(lv, len(b.events) > 0)
 	if !lv.drain.IsZero() && !lv.asleep {
 		// Its agent was put to sleep and is still read: stop it now, or
@@ -1909,7 +1943,7 @@ func (r *Runner) read(lv *live) batch {
 		for i := 0; i < len(b.files)+1; i++ { // a followed file may name another
 			found := false
 			for p, off := range b.files {
-				ls, end, proof, err := r.readLines(lv, p, off)
+				ls, end, proof, err := r.readFollowedLines(lv, p, off)
 				if err != nil {
 					b.err = err
 					return
@@ -2172,7 +2206,7 @@ func (r *Runner) firstInputStep(ctx context.Context, tx *store.Tx, lv *live, b b
 		return nil
 	case !f.Sent && control.State(state) == control.Idle:
 		if err := r.Machine.ApplyTx(ctx, tx, lv.id, session.Input{Kind: session.Send, Principal: f.Principal, From: f.From, Key: f.Key, Text: f.Text, Link: f.Link,
-			Before: f.Before, After: f.After, Via: f.Via}); err != nil {
+			Before: f.Before, After: f.After, Via: f.Via, Files: f.Files}); err != nil {
 			return err
 		}
 		f.Sent = true
@@ -2181,6 +2215,9 @@ func (r *Runner) firstInputStep(ctx context.Context, tx *store.Tx, lv *live, b b
 		}
 		*first = &f
 	case f.Sent && reported(b.events, firstInputID):
+		if err := attachments.GivenTx(ctx, tx, lv.id, f.Files); err != nil {
+			return err
+		}
 		// The agent reported the turn: delivered, and with it what the
 		// agent was still to be told, except by an input that has a
 		// conversation of its own.
@@ -2269,6 +2306,20 @@ func clearReported(ctx context.Context, tx *store.Tx, id int64, evs []agent.Even
 			continue // not one of ours
 		}
 		if e.Kind != agent.TurnEnded {
+			var data string
+			err := tx.QueryRowContext(ctx, `SELECT data FROM pending_inputs WHERE id=? AND session_id=? AND request=''`, row, id).Scan(&data)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			if err == nil {
+				var p session.PendingInput
+				if err = json.Unmarshal([]byte(data), &p); err != nil {
+					return err
+				}
+				if err = attachments.GivenTx(ctx, tx, id, p.Files); err != nil {
+					return err
+				}
+			}
 			// The agent got what it was given before its text, if anything.
 			if _, err := tx.ExecContext(ctx, `UPDATE sessions SET context = '' WHERE id = ?1
 				AND EXISTS (SELECT 1 FROM pending_inputs WHERE id = ?2 AND session_id = ?1 AND context != '')`, id, row); err != nil {
@@ -2827,7 +2878,7 @@ func (r *Runner) replaceTx(ctx context.Context, tx *store.Tx, lv *live) (*replac
 		}
 	}
 	first := firstInput{AcceptedOperation: old.AcceptedOperation, Principal: old.Principal, From: old.From, Key: old.Key, Text: old.Text, Link: old.Link,
-		Before: old.Before, After: old.After, Via: old.Via, Context: earlier, Dir: dir, NoInput: old.NoInput}
+		Before: old.Before, After: old.After, Via: old.Via, Files: old.Files, Attachments: old.Attachments, Context: earlier, Dir: dir, NoInput: old.NoInput}
 	fb, _ := json.Marshal(first)
 	now := time.Now().UnixMilli()
 	res, err := tx.ExecContext(ctx, `INSERT INTO sessions (thread_id, agent, state, model, effort, first_input, launch, created_at, updated_at)
@@ -2890,13 +2941,21 @@ func (r *Runner) checkStart(lv *live) {
 		lv.ready = true
 		return
 	}
-	var tail []byte
-	if _, ok := heldOf(lv.dir); ok {
-		tail = heldTail(lv.dir, 4000)
-	} else if lv.client != nil {
-		tail, _ = r.own().Tail(context.Background(), r.window(lv.dir), 4000)
+	var detail string
+	if lv.readErr != nil || lv.startCommitError {
+		// Raw storage/transport errors may contain private paths or data.
+		// The dashboard needs a reason, not those internal diagnostics.
+		detail = "The daemon could not read or accept the session startup reports before the startup deadline. Recorded output and the original request were retained."
+	} else {
+		var tail []byte
+		if _, ok := heldOf(lv.dir); ok {
+			tail = heldTail(lv.dir, 4000)
+		} else if lv.client != nil {
+			tail, _ = r.own().Tail(context.Background(), r.window(lv.dir), 4000)
+		}
+		detail = string(tail)
 	}
-	if err := r.Machine.Apply(context.Background(), lv.id, session.Input{Kind: session.StartTimeout, Detail: string(tail)}); err != nil {
+	if err := r.Machine.Apply(context.Background(), lv.id, session.Input{Kind: session.StartTimeout, Detail: detail}); err != nil {
 		r.Log.Error("start timeout", "session", lv.id, "err", err)
 		return
 	}
