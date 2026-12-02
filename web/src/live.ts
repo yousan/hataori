@@ -59,7 +59,7 @@ export interface Dashboard {
 // refreshDelay gathers the events that come together into one read.
 const refreshDelay = 150;
 // retryDelay is how long the page waits before it tries again to read the
-// list it starts from.
+// list, including a refresh while the stream stays open.
 const retryDelay = 2000;
 // reopenDelay is how long the page waits before it opens a stream that the
 // server refused again.
@@ -153,12 +153,15 @@ export function useDashboard(): Dashboard {
     let closed = false;
     let source: Stream | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined; // a read to come
+    let timerDelay = 0;
     let retry: ReturnType<typeof setTimeout> | undefined; // a start to try again
     let last = 0; // the position to go on after
     let out = false; // the session has ended
 
     const signedOut = () => {
       out = true;
+      clearTimeout(timer);
+      clearTimeout(retry);
       source?.close();
       if (!closed) setState((s) => ({ ...s, signedOut: true, live: { ...s.live, connected: false } }));
     };
@@ -166,6 +169,9 @@ export function useDashboard(): Dashboard {
     // read reads the list, and what each thread that needs attention waits
     // on. Only the newest read is kept.
     const read = async () => {
+      if (closed || out) return;
+      clearTimeout(timer);
+      timer = undefined;
       const n = ++reads.current;
       try {
         readLimits();
@@ -184,7 +190,7 @@ export function useDashboard(): Dashboard {
             }),
           ),
         );
-        if (closed || n !== reads.current) return;
+        if (closed || out || n !== reads.current) return;
         const attention = new Map<number, Attention>();
         for (const d of details) {
           const a = d && attentionOf(d);
@@ -193,6 +199,7 @@ export function useDashboard(): Dashboard {
         setState((s) => ({ ...s, threads: ts, scopes: ss, layout: ls, attention }));
       } catch (err) {
         if (err instanceof SignedOut) signedOut();
+        else if (n === reads.current) later(retryDelay);
       }
     };
     // readLimits reads the remaining usage apart from the threads: a server
@@ -200,6 +207,7 @@ export function useDashboard(): Dashboard {
     // stays. Only the newest read is kept.
     let limitReads = 0;
     const readLimits = async () => {
+      if (closed || out) return;
       const n = ++limitReads;
       try {
         const ls = await limits();
@@ -212,6 +220,7 @@ export function useDashboard(): Dashboard {
     // readLimits reads the usage.
     let clientReads = 0;
     const readClients = async () => {
+      if (closed || out) return;
       const n = ++clientReads;
       try {
         const cs = await clients();
@@ -222,12 +231,16 @@ export function useDashboard(): Dashboard {
     };
     // later reads once after the events of the next refreshDelay, however
     // many come: a steady flow of events does not hold the read back.
-    const later = () => {
-      if (timer !== undefined) return;
+    // A failed refresh uses the same single timer, so retries cannot pile up.
+    const later = (delay = refreshDelay) => {
+      if (closed || out) return;
+      if (timer !== undefined && delay >= timerDelay) return;
+      clearTimeout(timer);
+      timerDelay = delay;
       timer = setTimeout(() => {
         timer = undefined;
         read();
-      }, refreshDelay);
+      }, delay);
     };
     const at = (pos: number) => {
       last = Math.max(last, pos);
@@ -275,12 +288,12 @@ export function useDashboard(): Dashboard {
       try {
         const first = await threads();
         const after = await lastPosition(first);
-        if (closed) return;
+        if (closed || out) return;
         open(after);
         await read();
       } catch (err) {
         if (err instanceof SignedOut) signedOut();
-        else if (!closed) retry = setTimeout(begin, retryDelay);
+        else if (!closed && !out) retry = setTimeout(begin, retryDelay);
       }
     };
     begin();
