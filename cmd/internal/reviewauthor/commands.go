@@ -75,6 +75,23 @@ func ReadCheckout(ctx context.Context, s Source, run Command) (Checkout, error) 
 	if err != nil || actual != expected {
 		return Checkout{}, ErrBinding
 	}
+	// The bounded entry supports self-contained clones only. A worker-written
+	// gitdir/common-dir redirect must not substitute a different checkout.
+	gitDir := filepath.Join(expected, ".git")
+	st, err := os.Lstat(gitDir)
+	if err != nil || !st.IsDir() {
+		return Checkout{}, ErrBinding
+	}
+	for _, args := range [][]string{{"rev-parse", "--absolute-git-dir"}, {"rev-parse", "--path-format=absolute", "--git-common-dir"}} {
+		v, err := read(args...)
+		if err != nil {
+			return Checkout{}, ErrBinding
+		}
+		resolved, err := filepath.EvalSymlinks(v)
+		if err != nil || resolved != gitDir {
+			return Checkout{}, ErrBinding
+		}
+	}
 	branch, err := read("symbolic-ref", "--quiet", "--short", "HEAD")
 	if err != nil {
 		return Checkout{}, ErrBinding
@@ -83,7 +100,7 @@ func ReadCheckout(ctx context.Context, s Source, run Command) (Checkout, error) 
 	if err != nil || !fullSHA.MatchString(head) {
 		return Checkout{}, ErrBinding
 	}
-	remote, err := read("config", "--local", "--get", "remote.origin.url")
+	remote, err := read("config", "--local", "--get-all", "remote.origin.url")
 	if err != nil {
 		return Checkout{}, ErrBinding
 	}

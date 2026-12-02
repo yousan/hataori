@@ -63,6 +63,11 @@ func readSource(ctx context.Context, db *sql.DB, thread int64) (Source, error) {
 	if err != nil || machine != store.LocalMachine || kind != "ordinary" || confined || foreign || s.Repository == "" || !filepath.IsAbs(s.Workspace) {
 		return Source{}, ErrSource
 	}
+	var shared bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM threads WHERE id<>? AND machine=? AND workspace=?)`,
+		thread, store.LocalMachine, s.Workspace).Scan(&shared); err != nil || shared {
+		return Source{}, ErrSource
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT id,agent FROM sessions WHERE thread_id=? ORDER BY id`, thread)
 	if err != nil {
 		return Source{}, ErrSource

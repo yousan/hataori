@@ -23,13 +23,25 @@ The owner-side source reader opens the existing state database with `mode=ro`
 and reads the thread's repository/workspace plus every session's registered
 adapter in one transaction. It never loads instance configuration, migrates
 the database or contacts the daemon. Confined threads, foreign or remote
-workspaces, missing metadata and mixed-provider history are refused.
+workspaces, missing metadata, a workspace recorded for multiple local threads,
+and mixed-provider history within the selected thread are refused.
 
 The complete history is intentionally conservative: metadata establishes
 provider participation, not which provider wrote individual hunks. A newer
 session does not erase earlier participation. Model names, prompts, PR text
 and GitHub account names cannot override this result. A source fingerprint
 is private local change detection, not a public attestation.
+
+The history is per thread, not per Git commit. It cannot detect code imported
+from another thread/checkout or establish who wrote each hunk. Before choosing
+the thread, the maintainer must establish from trusted assignment/handoff records
+that this is the PR's sole implementation thread. A branch continued elsewhere,
+mixed implementation across threads, or unknown origin is outside this command's
+provable scope: do not invoke it to overwrite the author label. Retain existing
+review coverage and resolve provenance independently. A convenient checkout of
+someone else's branch, worker claims or the GitHub account cannot satisfy this
+precondition. The shared-workspace check is an additional ambiguity refusal,
+not proof against cross-workspace imports or filesystem aliases.
 
 Public provenance may identify the source kind, implementing adapter and
 public repository/PR/head. It must not expose instance paths, thread/session/
@@ -60,7 +72,8 @@ never build or run this entry from the PR checkout with owner credentials.
 The command reads that thread's recorded workspace, verifies its current Git
 root, origin, branch and commit, then compares them with the open same-repository
 GitHub PR. Private or unknown repository visibility, forks, detached heads and
-every identity mismatch are refused.
+every identity mismatch are refused. Only self-contained clones are supported;
+linked worktrees, gitdir/common-dir redirection and multiple origin URLs refuse.
 It does not fetch, check out code, execute repository hooks/builds/scripts,
 create PRs, mark them ready, request reviews or grant worker forge authority.
 
@@ -71,8 +84,11 @@ repository, with pull-request read and issue-label write permissions (GitHub's
 It neither obtains credentials from hataori nor reads/changes secrets or host
 configuration. It does not request or install credentials; insufficient existing
 permissions cause refusal and do not authorize a scope expansion.
-Only the fixed `agent:claude-code` label can be added/deleted; unrelated labels
-are preserved. Label creation/administration is outside this entry.
+Only the fixed `agent:claude-code` name can be added/deleted; unrelated labels
+are preserved. The add operation may create that fixed name if GitHub permits
+it; otherwise it refuses. No general label-administration endpoint is exposed.
+Operators should provision the fixed label under their existing repository
+administration process and verify actual server behavior during adoption.
 
 ### Reconciliation and refusal
 

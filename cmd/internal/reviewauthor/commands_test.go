@@ -48,16 +48,36 @@ func TestReadCheckoutBindsActualRootBranchAndCommitWithoutGitEnvironmentOverride
 		t.Fatal("accepted a detached head")
 	}
 	git("checkout", "fixture-branch")
-	git("remote", "set-url", "origin", "https://credential@example.invalid/owner/repo")
+	git("config", "--add", "remote.origin.url", "https://github.com/other/project")
+	if _, err := ReadCheckout(ctx, s, RunCommand); err != ErrBinding {
+		t.Fatal("accepted ambiguous origin URLs")
+	}
+	git("config", "--unset-all", "remote.origin.url")
+	git("config", "--add", "remote.origin.url", "https://credential@example.invalid/owner/repo")
 	if _, err := ReadCheckout(ctx, s, RunCommand); err != ErrBinding {
 		t.Fatal("accepted a credentialed/untrusted origin")
+	}
+	git("remote", "set-url", "origin", "https://github.com/yousan/hataori.git")
+	redirect := filepath.Join(workspace, ".git-redirect")
+	if err := os.Rename(filepath.Join(workspace, ".git"), redirect); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workspace, ".git"), []byte("gitdir: "+redirect+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadCheckout(ctx, s, RunCommand); err != ErrBinding {
+		t.Fatal("accepted a redirected Git directory")
 	}
 }
 
 func TestReadCheckoutCommandsCannotInvokeRepositoryHooks(t *testing.T) {
 	root := t.TempDir()
+	gitDir := filepath.Join(root, ".git")
+	if err := os.Mkdir(gitDir, 0700); err != nil {
+		t.Fatal(err)
+	}
 	p := capturedPull(t)
-	answers := []string{root, p.Head.Ref, p.Head.SHA, "https://github.com/" + p.Base.Repo.FullName}
+	answers := []string{root, gitDir, gitDir, p.Head.Ref, p.Head.SHA, "https://github.com/" + p.Base.Repo.FullName}
 	reads := 0
 	_, err := ReadCheckout(context.Background(), Source{Workspace: root}, func(_ context.Context, name string, args []string, input []byte) ([]byte, error) {
 		prefix := []string{"--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.DevNull, "-C", root}

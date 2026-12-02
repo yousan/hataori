@@ -46,6 +46,13 @@ func DecodePull(b []byte) (Pull, error) {
 	if len(b) > 4<<20 || json.Unmarshal(b, &p) != nil {
 		return Pull{}, ErrBinding
 	}
+	var required struct {
+		Draft  *bool           `json:"draft"`
+		Labels json.RawMessage `json:"labels"`
+	}
+	if json.Unmarshal(b, &required) != nil || required.Draft == nil || len(required.Labels) == 0 || string(required.Labels) == "null" {
+		return Pull{}, ErrBinding
+	}
 	return p, nil
 }
 

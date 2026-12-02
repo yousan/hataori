@@ -83,10 +83,11 @@ func TestSyncRejectsChangesBeforeMutation(t *testing.T) {
 	for _, what := range []string{"head", "source", "ready"} {
 		t.Run(what, func(t *testing.T) {
 			s, f, sync := syncFixture(t)
-			// The source is observed before the remote read, so change it at the
-			// first read to make it visible in the next source snapshot.
+			// Source is read before remote metadata. Change it at the first
+			// remote read so the second source snapshot sees it; change remote
+			// metadata at the second read to exercise the pre-write observation.
 			f.onRead = func(n int) {
-				if n == 1 {
+				if what == "source" && n == 1 || what != "source" && n == 2 {
 					switch what {
 					case "head":
 						f.p.Head.SHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"

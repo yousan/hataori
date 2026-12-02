@@ -83,3 +83,40 @@ func TestRepositoryDoesNotInterpretCredentialsOrEndpoints(t *testing.T) {
 		}
 	}
 }
+
+func TestDecodeRefusesUnknownDraftAndLabelState(t *testing.T) {
+	b, err := os.ReadFile("testdata/pull-1251.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"draft", "labels"} {
+		var payload map[string]any
+		if err := json.Unmarshal(b, &payload); err != nil {
+			t.Fatal(err)
+		}
+		for _, absent := range []bool{false, true} {
+			payload[field] = nil
+			if absent {
+				delete(payload, field)
+			}
+			changed, err := json.Marshal(payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := DecodePull(changed); err != ErrBinding {
+				t.Fatal("accepted unknown draft/label state")
+			}
+		}
+	}
+}
+
+func TestDecodeCapturedNonemptyLabels(t *testing.T) {
+	b, err := os.ReadFile("testdata/pull-cli-15207.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := DecodePull(b)
+	if err != nil || len(p.Labels) != 2 || p.Labels[0].Name != "external" || p.Labels[1].Name != "ready-for-review" || p.HasClaudeLabel() {
+		t.Fatal("could not decode captured label-bearing API response")
+	}
+}

@@ -77,6 +77,7 @@ func TestSourceRefusesUnownedOrMissingMetadata(t *testing.T) {
 		"no-sessions":        `DELETE FROM sessions`,
 		"empty-agent":        `UPDATE sessions SET agent=''`,
 		"unknown-agent":      `UPDATE sessions SET agent='unknown'`,
+		"shared-workspace":   `INSERT INTO threads(id,scope,key,workspace,started_by,state,created_at,updated_at) VALUES(2,'private-scope','other-key','/private/workspace','private-person','idle',1,1)`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			root, s := sourceFixture(t)
