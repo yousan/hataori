@@ -668,7 +668,7 @@ type StartRequest struct {
 // Input is what a client gives an agent.
 type Input struct {
 	// ScopeFiles is consumed only by a daemon-bound scope-file provider.
-	// The core refuses unresolved paths. Since protocol 4.7.
+	// The core refuses unresolved paths. Since protocol 4.8.
 	ScopeFiles []string `json:"scope_files,omitempty"`
 	// Attachments and Files are daemon-only input metadata. Durable first and
 	// pending inputs store them explicitly; neither is accepted on the socket.
