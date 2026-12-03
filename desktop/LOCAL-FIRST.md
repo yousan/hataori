@@ -13,6 +13,15 @@ you like help with?”, with optional “Choose a working folder”. The app pro
 its private local identity and storage without asking for names or credentials.
 Login launch defaults off and is an explicit setting, separate from Start/Stop.
 
+A default instance left by an earlier build's setup form that was closed
+unfinished (#1193) holds nothing of the person's: it has no configuration, no
+registered selection and only that setup's known files. First launch moves it
+next to itself as `default.unfinished-<UTC date and time>`, never deleting it,
+and starts a fresh default. Anything else in the folder, or a folder a running
+process holds, stays untouched and is refused. Every startup refusal dialog
+names the instance's folder, says why in plain words and says that moving the
+folder away starts fresh.
+
 A request without a project uses a real, new app-managed local working
 directory. An existing-files request uses only the directory the user explicitly
 chooses. Neither path needs Git, a remote URL, a synthetic repository, Discord,

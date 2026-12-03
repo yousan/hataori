@@ -6,6 +6,7 @@ import { NativeTransport } from './transport.mjs';
 import { DiscordConnection } from './discord.mjs';
 import { createWindow } from './window.mjs';
 import { verifyManifest } from './manifest.mjs';
+import { refusalMessage } from './refusal.mjs';
 import { protectDraftWindow, quitAfterSaving, reloadAfterSaving, checkDraftTransition } from './quit.mjs';
 import { command, checkedBinding, checkedRegistration, startLocal, launchLocal, desktopRequest, enableLogin, disableLogin } from './lifecycle.mjs';
 
@@ -25,7 +26,11 @@ async function joinOwned() {
   if (refused) throw new Error('Owned operation refused');
 }
 const show = () => { window?.show(); window?.focus(); };
-const unavailable = () => dialog.showErrorBox('hataori', 'The selected private instance is unavailable or incompatible. Existing configuration, logins, data and session hosts were retained.');
+const instanceFolder = () => root ?? join(app.getPath('userData'), 'instances', 'default');
+const unavailable = error => {
+  const { message, detail } = refusalMessage(instanceFolder(), error);
+  dialog.showErrorBox('hataori', `${message}\n\n${detail}`);
+};
 const notify = body => {
   // Fixed main-process messages only; never terminal/event text or login URLs.
   if (Notification.isSupported()) new Notification({ title: 'hataori', body }).show();
@@ -161,7 +166,7 @@ function action(fn) {
   return async () => {
     if (busy || quitting) return;
     busy = true; menu();
-    try { await fn(); } catch { unavailable(); }
+    try { await fn(); } catch (error) { unavailable(error); }
     finally { busy = false; menu(); }
   };
 }
@@ -236,8 +241,8 @@ else {
     binary = join(resources, 'hataori'); helper = join(resources, 'hataori-desktop-transport');
     tray = new Tray(nativeImage.createEmpty()); tray.setTitle('h'); tray.setToolTip('hataori');
     tray.on('click', show); menu(); await open();
-  }).catch(() => {
-    unavailable();
+  }).catch(error => {
+    unavailable(error);
     // A failed bootstrap/readiness must leave explicit Start/update/registration
     // recovery reachable. Persisted Stop is never changed by this error path.
     if (managed && tray) menu(); else app.quit();
