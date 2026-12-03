@@ -1,0 +1,152 @@
+package reviewrequest
+
+import (
+	"reflect"
+	"testing"
+)
+
+func readyFacts() Facts {
+	return Facts{Binding: Binding{Head: "head-a", Vendor: OpenAI, Revision: 1}, Fresh: true, Ready: true, SameRepository: true, SecretAvailable: true}
+}
+func requestFor(f Facts) Request { return Request{ID: "request-a", Binding: f.Binding, Event: Ready} }
+
+func TestRequestEligibility(t *testing.T) {
+	tests := []struct {
+		name   string
+		change func(*Facts, *Request)
+	}{
+		{"unknown vendor", func(f *Facts, r *Request) { f.Binding.Vendor = ""; r.Binding = f.Binding }},
+		{"unsupported vendor", func(f *Facts, r *Request) { f.Binding.Vendor = "other"; r.Binding = f.Binding }},
+		{"missing head", func(f *Facts, r *Request) { f.Binding.Head = ""; r.Binding = f.Binding }},
+		{"missing revision", func(f *Facts, r *Request) { f.Binding.Revision = 0; r.Binding = f.Binding }},
+		{"stale binding", func(f *Facts, r *Request) { f.Fresh = false }},
+		{"draft or unknown readiness", func(f *Facts, r *Request) { f.Ready = false }},
+		{"fork or unknown origin", func(f *Facts, r *Request) { f.SameRepository = false }},
+		{"unavailable secret", func(f *Facts, r *Request) { f.SecretAvailable = false }},
+		{"changed head", func(f *Facts, r *Request) { f.Binding.Head = "head-b" }},
+		{"changed author", func(f *Facts, r *Request) { f.Binding.Vendor = Claude }},
+		{"changed binding revision", func(f *Facts, r *Request) { f.Binding.Revision++ }},
+		{"push event", func(f *Facts, r *Request) { r.Event = "push" }},
+		{"unknown event", func(f *Facts, r *Request) { r.Event = "" }},
+		{"missing identity", func(f *Facts, r *Request) { r.ID = "" }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := readyFacts()
+			r := requestFor(f)
+			tt.change(&f, &r)
+			s, d := ReduceRequest(State{}, f, r)
+			if d.Intent != nil || d.Accepted || len(s.Receipts) != 0 || d.Reason == "" {
+				t.Fatalf("did not refuse: %+v %+v", s, d)
+			}
+		})
+	}
+	for _, v := range []Vendor{OpenAI, Claude} {
+		t.Run(string(v), func(t *testing.T) {
+			f := readyFacts()
+			f.Binding.Vendor = v
+			if v == Claude {
+				f.SecretAvailable = false
+			}
+			s, d := ReduceRequest(State{}, f, requestFor(f))
+			if d.Intent == nil || d.Intent.Route != primary(f.Binding) || len(s.Receipts) != 1 {
+				t.Fatalf("eligible route: %+v %+v", s, d)
+			}
+		})
+	}
+}
+
+func TestReplayRetryAndChangedHead(t *testing.T) {
+	f := readyFacts()
+	r := requestFor(f)
+	s, _ := ReduceRequest(State{}, f, r)
+	for _, id := range []string{r.ID, "racing-id"} {
+		again := r
+		again.ID = id
+		next, d := ReduceRequest(s, f, again)
+		if !d.Replay || d.Intent != nil || !reflect.DeepEqual(s, next) {
+			t.Fatal("duplicate intent", d)
+		}
+	}
+	conflict := r
+	conflict.Event = ControlledRerequest
+	if _, d := ReduceRequest(s, f, conflict); d.Replay || d.Reason == "" {
+		t.Fatal("identity collision accepted")
+	}
+	result := s.Receipts[0]
+	result.Outcome = Failed
+	failed, d := ReduceResult(s, f, result)
+	if d.Intent != nil || d.Accepted {
+		t.Fatal("failure became fallback/success")
+	}
+	retry := r
+	retry.ID = "retry"
+	if _, d := ReduceRequest(failed, f, retry); d.Intent != nil {
+		t.Fatal("ready retry accepted")
+	}
+	retry.Event = ControlledRerequest
+	next, d := ReduceRequest(failed, f, retry)
+	if d.Intent == nil || len(next.Receipts) != 2 || failed.Receipts[0].Outcome != Failed {
+		t.Fatal("controlled retry refused or input mutated")
+	}
+	f.Binding.Head = "head-b"
+	newHead := requestFor(f)
+	newHead.ID = "new-head"
+	if _, d := ReduceRequest(s, f, newHead); d.Intent == nil {
+		t.Fatal("new head suppressed")
+	}
+	if _, d := ReduceRequest(s, f, r); d.Intent != nil {
+		t.Fatal("stale request accepted")
+	}
+}
+
+func TestResultEligibilityAndQuota(t *testing.T) {
+	f := readyFacts()
+	r := requestFor(f)
+	s, _ := ReduceRequest(State{}, f, r)
+	success := s.Receipts[0]
+	success.Outcome = Succeeded
+	for _, change := range []func(*Facts, *Receipt){
+		func(f *Facts, r *Receipt) { f.Binding.Head = "head-b" }, func(f *Facts, r *Receipt) { f.Binding.Revision++ }, func(f *Facts, r *Receipt) { f.Binding.Vendor = Claude },
+		func(f *Facts, r *Receipt) { f.Fresh = false }, func(f *Facts, r *Receipt) { f.Ready = false }, func(f *Facts, r *Receipt) { f.SameRepository = false }, func(f *Facts, r *Receipt) { f.SecretAvailable = false },
+		func(f *Facts, r *Receipt) { r.Request.ID = "unknown" }, func(f *Facts, r *Receipt) { r.Route = CodexReview }, func(f *Facts, r *Receipt) { r.Outcome = Pending }, func(f *Facts, r *Receipt) { r.Outcome = "error" },
+	} {
+		badFacts := f
+		badResult := success
+		change(&badFacts, &badResult)
+		next, d := ReduceResult(s, badFacts, badResult)
+		if d.Accepted || d.Intent != nil || !reflect.DeepEqual(next, s) {
+			t.Fatalf("bad result accepted: %+v %+v", badFacts, badResult)
+		}
+	}
+	done, d := ReduceResult(s, f, success)
+	if !d.Accepted || s.Receipts[0].Outcome != Pending {
+		t.Fatal("success missing or input mutated")
+	}
+	if _, d := ReduceResult(done, f, success); !d.Replay || d.Accepted {
+		t.Fatal("success replay counted twice")
+	}
+	if _, d := ReduceRequest(done, f, Request{ID: "extra", Binding: f.Binding, Event: ControlledRerequest}); !d.Replay {
+		t.Fatal("successful head reviewed again")
+	}
+	quota := success
+	quota.Outcome = QuotaExhausted
+	fallback, d := ReduceResult(s, f, quota)
+	if d.Intent == nil || d.Intent.Route != IndependentSameVendor || d.Accepted {
+		t.Fatal("quota fallback missing")
+	}
+	if _, d := ReduceResult(fallback, f, quota); !d.Replay || d.Intent != nil {
+		t.Fatal("duplicate fallback")
+	}
+	fallbackResult := *derefLast(fallback)
+	fallbackResult.Outcome = Succeeded
+	accepted, d := ReduceResult(fallback, f, fallbackResult)
+	if !d.Accepted || len(accepted.Receipts) != 2 {
+		t.Fatal("fallback success missing")
+	}
+	fallbackResult.Outcome = QuotaExhausted
+	if _, d := ReduceResult(fallback, f, fallbackResult); d.Intent != nil || d.Accepted {
+		t.Fatal("recursive fallback")
+	}
+}
+func derefLast(s State) *Receipt { return &s.Receipts[len(s.Receipts)-1] }
