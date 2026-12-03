@@ -154,3 +154,15 @@ test('immediate finite reads yield to scheduled cancellation before completion',
   await assert.rejects(verifyUpdatePayload(reader, { ...expected(data), signal: controller.signal }), /scheduled deadline/u);
   assert(reader.reads <= 64); assert.equal(reader.closes, 1);
 });
+
+test('shared backing cannot change the measured view during hashing', async () => {
+  class HiddenSharedBytes extends Uint8Array { get buffer() { return new ArrayBuffer(1); } }
+  for (const value of [new Uint8Array(new SharedArrayBuffer(1)),
+    new Uint8Array(new SharedArrayBuffer(1, { maxByteLength: 2 })),
+    new HiddenSharedBytes(new SharedArrayBuffer(1, { maxByteLength: 2 }))]) {
+    const reader = source();
+    reader.read = async function () { return this.reads++ === 0 ? { done: false, value } : { done: true }; };
+    await assert.rejects(verifyUpdatePayload(reader, expected(value)), /Shared payload bytes refused/u);
+    assert.equal(reader.closes, 1);
+  }
+});

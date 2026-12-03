@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
 import { setImmediate } from 'node:timers/promises';
+import { types } from 'node:util';
 
 const typedArrayByteLength = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), 'byteLength').get;
+const typedArrayBuffer = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), 'buffer').get;
 
 export const UPDATE_PAYLOAD_CHUNK_BYTES = 64 * 1024;
 
@@ -50,6 +52,8 @@ export async function verifyUpdatePayload(reader, expectations = {}) {
           (value !== undefined && !(value instanceof Uint8Array))) throw new Error('Invalid payload read');
       // Properties of a Uint8Array subclass may lie; hash.update uses its
       // actual backing bytes, so length checks must use the same internal view.
+      // Shared backing could grow between measuring and hashing on a worker.
+      if (value !== undefined && types.isSharedArrayBuffer(typedArrayBuffer.call(value))) throw new Error('Shared payload bytes refused');
       const size = value === undefined ? 0 : typedArrayByteLength.call(value);
       if (done) {
         if (size) throw new Error('Invalid payload EOF');
