@@ -16,8 +16,9 @@ type threadListFacts struct {
 	// CurrentMark includes effective scope-held and inherited worker marks,
 	// not only the thread's current conversation's own durable mark.
 	CurrentMark listProvenance
-	// LastTurnMark is the producing turn's retained effective provenance,
-	// including inherited worker/scope-held marks, even after replacement.
+	// LastTurnMark is clear only when both the thread's last turn and the
+	// producer of retained Last text are known unmarked, including effective
+	// inherited worker/scope-held marks, even after replacement.
 	LastTurnMark listProvenance
 	LookupKind   listProvenance
 	MarkedTitle  listProvenance
@@ -60,7 +61,7 @@ func projectThreadList(t control.ThreadInfo, facts threadListFacts) threadListEn
 		return out
 	}
 	out.Metadata = &threadListMetadata{
-		Title: t.Title, Last: t.Last, Repo: t.Repo,
+		Title: t.Title, Last: t.Last, Repo: repository(t.Repo),
 		Model: t.Model, Effort: t.Effort, StartedBy: t.StartedBy,
 		Updated: t.Updated.UTC().Format("2006-01-02 15:04Z"),
 	}

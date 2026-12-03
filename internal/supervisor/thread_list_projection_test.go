@@ -121,3 +121,18 @@ func assertRestrictedThreadList(t *testing.T, got threadListEntry, kind control.
 		}
 	}
 }
+
+func TestThreadListProjectionRepositoryCredentials(t *testing.T) {
+	for _, address := range []string{"https://user:SECRET@example.invalid/repo", "https://user:p@ss:SECRET@example.invalid/repo", ""} {
+		source := control.ThreadInfo{ID: 42, Kind: control.KindOrdinary, State: control.Asleep, Repo: address}
+		facts := threadListFacts{listProvenanceClear, listProvenanceClear, listProvenanceClear, listProvenanceClear}
+		got := projectThreadList(source, facts)
+		if got.Metadata == nil || got.Metadata.Repo != repository(address) {
+			t.Fatal("repository rendering changed")
+		}
+		raw, err := json.Marshal(got)
+		if err != nil || strings.Contains(string(raw), "SECRET") || strings.Contains(fmt.Sprintf("%+v", got.Metadata), "SECRET") {
+			t.Fatal("repository credentials exposed")
+		}
+	}
+}
