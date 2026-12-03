@@ -218,3 +218,40 @@ func TestRequestOutcomeUnknownProducerAndInvalidReloadRefuse(t *testing.T) {
 		t.Fatal("unknown destination projected")
 	}
 }
+
+func TestRequestOutcomeCorruptReloadBlocksOtherwiseValidOutcomeAndWake(t *testing.T) {
+	creation := requestOutcomeFixture()
+	good := creation
+	good.Producer.ID = "valid"
+	good.Producer.Origin.Turn++
+	for _, corrupt := range []func(*requestOutcomeHistory){
+		func(s *requestOutcomeHistory) { s.Requests[0].Creation.Producer.Provenance = WakeProvenanceUnknown },
+		func(s *requestOutcomeHistory) { s.Requests[0].Outcome.Producer.Origin.Turn++ },
+		func(s *requestOutcomeHistory) { s.Requests = append(s.Requests, s.Requests[0]) },
+	} {
+		bad := requestOutcomeHistory{Scope: "scope", Requests: []requestOutcomeRecord{
+			{creation, &requestTerminalOutcome{creation.Producer, requestTerminalDenied, "old"}},
+			{Creation: good},
+		}}
+		corrupt(&bad)
+		raw, err := json.Marshal(bad)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var reopened requestOutcomeHistory
+		if err := json.Unmarshal(raw, &reopened); err != nil {
+			t.Fatal(err)
+		}
+		outcome := requestTerminalOutcome{good.Producer, requestTerminalAllowed, "new"}
+		next, result := reduceRequestOutcome(reopened, outcome)
+		if result != requestOutcomeRefused || !reflect.DeepEqual(next, reopened) {
+			t.Fatal("invalid reloaded history accepted an otherwise valid outcome")
+		}
+		// A fully matching completed record must still not hide corruption in
+		// another record; outcome presence alone cannot explain this refusal.
+		reopened.Requests[1].Outcome = &outcome
+		if item, err := reopened.outcomeWake(good.Producer.ID, WakeItemID{Position: 1}, 9); err == nil || item != (WakeItem{}) {
+			t.Fatal("invalid reloaded history projected an otherwise valid wake")
+		}
+	}
+}
