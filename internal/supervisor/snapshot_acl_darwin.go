@@ -9,6 +9,7 @@ package supervisor
 #include <errno.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <uuid/uuid.h>
 
 // fstatx_np retrieves security information from the pinned object, including
 // the distinction between no ACL and a failure to retrieve its ACL.
@@ -33,6 +34,14 @@ static int snapshot_acl_check_with(int fd,
         return -1;
     }
     int present = 0;
+    // A named stream (resource fork) gets its authority from the data fork,
+    // but XNU omits its extended security in fstatx. Require the security
+    // header, not merely the stat fields, even when it contains no ACL.
+    if (filesec_query_property(security, FILESEC_UUID, &present) != 0 || !present ||
+        filesec_query_property(security, FILESEC_GRPUUID, &present) != 0 || !present) {
+        filesec_free(security);
+        return -1;
+    }
     if (filesec_query_property(security, FILESEC_ACL, &present) != 0) {
         filesec_free(security);
         return -1;
@@ -88,6 +97,8 @@ import (
 // retain control of the object and its metadata; this is a point-in-time check,
 // not isolation from hostile code running with the daemon's UID.
 // Every allow ACE refuses, including owner-only and inherit-only grants.
+// Only local APFS/HFS objects with a complete extended-security observation
+// are supported; resource forks and unverifiable access models refuse.
 func snapshotDarwinPrivate(f *os.File, directory bool) error {
 	if f == nil {
 		return errSnapshot

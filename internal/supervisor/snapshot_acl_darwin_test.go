@@ -255,6 +255,10 @@ static int fixture_statx(int fd, struct stat *info, filesec_t security) {
     if (fstat(fd, info) != 0) return -1;
     if (filesec_set_property(security, FILESEC_OWNER, &info->st_uid) != 0 ||
         filesec_set_property(security, FILESEC_MODE, &info->st_mode) != 0) return -1;
+    if (strcmp(fixture_mode, "missing-security") == 0) return 0;
+    uuid_t zero = {0};
+    if (filesec_set_property(security, FILESEC_UUID, &zero) != 0 ||
+        filesec_set_property(security, FILESEC_GRPUUID, &zero) != 0) return -1;
     return 0;
 }
 int main(int argc, char **argv) {
@@ -277,7 +281,22 @@ int main(int argc, char **argv) {
 	if err := snapshotDarwinPrivate(f, false); err != nil {
 		t.Fatalf("private FD positive control: %v", err)
 	}
-	for _, mode := range []string{"populated", "failed", "incomplete"} {
+	for _, mode := range []string{"populated", "failed", "incomplete", "missing-security"} {
 		snapshotDarwinSetFixture(t, tool, f, mode)
+	}
+}
+
+func TestSnapshotDarwinPrivateResourceFork(t *testing.T) {
+	f := snapshotDarwinObject(t, false)
+	if snapshotDarwinPrivate(f, false) != nil {
+		t.Fatal("data fork positive control refused")
+	}
+	fork, err := os.OpenFile(f.Name()+"/..namedfork/rsrc", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fork.Close()
+	if snapshotDarwinPrivate(fork, false) != errSnapshot {
+		t.Fatal("resource fork without its own security observation accepted")
 	}
 }
