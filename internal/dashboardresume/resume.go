@@ -12,9 +12,10 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"time"
+	"unicode/utf8"
 )
 
-// Binding contains exact non-secret identifiers/fingerprints. Requester and
+// Binding contains exact non-secret UTF-8 identifiers/fingerprints. Requester and
 // Identity are the authenticated member, never a substituted owner. Route and
 // Listener identify the chosen plan and observed listener, not a URL or secret.
 // Revision is the request revision; Config is the current configuration digest.
@@ -24,8 +25,12 @@ type Binding struct {
 }
 
 func (b Binding) complete() bool {
-	return b.Request != "" && b.Instance != "" && b.Requester != "" && b.Identity != "" && b.Scope != "" &&
-		b.Revision != "" && b.Config != "" && b.Route != "" && b.Listener != ""
+	for _, value := range []string{b.Request, b.Instance, b.Requester, b.Identity, b.Scope, b.Revision, b.Config, b.Route, b.Listener} {
+		if value == "" || !utf8.ValidString(value) {
+			return false
+		}
+	}
+	return true
 }
 
 // Observation is caller-established freshness, not an authority constructed by
@@ -108,6 +113,13 @@ type Advice struct {
 // positive result requires complete, identically bound current facts. Missing
 // facts fail closed; a request expires exactly at ExpiresAt.
 func Evaluate(f Facts, now time.Time) Advice {
+	// JSON time offsets have minute precision. Canonical UTC preserves exact
+	// instants even for supplied zones with second-resolution offsets.
+	f.Observation.At = f.Observation.At.UTC()
+	f.Request.Observation.At = f.Request.Observation.At.UTC()
+	f.Grant.Observation.At = f.Grant.Observation.At.UTC()
+	f.Route.Observation.At = f.Route.Observation.At.UTC()
+	f.Request.ExpiresAt = f.Request.ExpiresAt.UTC()
 	encoded, err := json.Marshal(f)
 	if err != nil {
 		return Advice{Reason: Unknown}

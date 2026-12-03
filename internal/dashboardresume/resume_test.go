@@ -264,3 +264,61 @@ func TestResumeInvalidTimeFactsFailWithoutRawDiagnostic(t *testing.T) {
 	f.Request.ExpiresAt = time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)
 	requireRefused(t, f, clock.now, Unknown)
 }
+
+func TestResumeInvalidUTF8BindingsCannotAliasAdvice(t *testing.T) {
+	for _, field := range []string{"Request", "Instance", "Requester", "Identity", "Scope", "Revision", "Config", "Route", "Listener"} {
+		t.Run(field, func(t *testing.T) {
+			// JSON replaces both invalid byte sequences with U+FFFD. Refusing them
+			// keeps the digest from aliasing two distinct supplied identifiers.
+			for _, value := range []string{string([]byte{0xff}), string([]byte{0xfe})} {
+				f, clock := resumeFixture()
+				reflect.ValueOf(&f.Current).Elem().FieldByName(field).SetString(value)
+				f.Request.Binding, f.Grant.Binding, f.Route.Binding = f.Current, f.Current, f.Current
+				requireRefused(t, f, clock.now, Unknown)
+			}
+		})
+	}
+}
+
+func TestResumeFingerprintPreservesExactTimeInstants(t *testing.T) {
+	for _, field := range []string{"observation", "expiry"} {
+		t.Run(field, func(t *testing.T) {
+			f, clock := resumeFixture()
+			set := func(offset int) {
+				minute := 4
+				if field == "expiry" {
+					minute = 5
+				}
+				at := time.Date(2026, 1, 2, 3, minute, 4, 0, time.FixedZone("normalized-test-zone", offset))
+				if field == "expiry" {
+					f.Request.ExpiresAt = at
+				} else {
+					f.Observation.At = at
+					f.Request.Observation, f.Grant.Observation, f.Route.Observation = f.Observation, f.Observation, f.Observation
+				}
+			}
+			set(1)
+			prior := Evaluate(f, clock.now)
+			if !prior.Eligible {
+				t.Fatal(prior)
+			}
+			set(2)
+			if !Evaluate(f, clock.now).Eligible {
+				t.Fatal("changed current facts refused")
+			}
+			if StillCurrent(prior, f, clock.now) {
+				t.Fatal("distinct instants aliased in advice")
+			}
+		})
+	}
+	// An equivalent representation of the same instant is the same fact.
+	f, clock := resumeFixture()
+	prior := Evaluate(f, clock.now)
+	zone := time.FixedZone("equivalent-zone", 1)
+	f.Observation.At = f.Observation.At.In(zone)
+	f.Request.Observation, f.Grant.Observation, f.Route.Observation = f.Observation, f.Observation, f.Observation
+	f.Request.ExpiresAt = f.Request.ExpiresAt.In(zone)
+	if !StillCurrent(prior, f, clock.now) {
+		t.Fatal("same instants changed fingerprint")
+	}
+}
