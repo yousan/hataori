@@ -4,29 +4,53 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
 
 permissions:
   contents: read
 
+concurrency:
+  # A PR identifies its source branch, including PRs from forks. Every
+  # non-PR run gets its own group, so even pending main/tag runs survive.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  test:
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      code: ${{ steps.filter.outputs.code == 'true' || steps.filter.outputs.policy == 'true' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require complete diff base
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: '[[ "$BASE_SHA" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ && "$BASE_SHA" =~ [1-9a-f] ]]'
+      - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3
+        id: filter
+        with:
+          # The PR files API truncates at 3,000 entries. Use Git for every
+          # event; compare PRs to their frozen base, pushes to the full range.
+          token: ''
+          base: ${{ github.event.pull_request.base.sha || github.event.before || github.ref }}
+          predicate-quantifier: every
+          filters: .github/filters.yml
+
+  # Development feedback includes test compilation and the source-only
+  # architecture guard. A green check here is not a full-suite result.
+  check:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      # The example plugin is Python 3 (examples/plugins/marker): its tests
-      # fail, not skip, without it.
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.x"
-      # The host terminal tests start a tmux server of their own.
-      - name: install tmux
-        run: command -v tmux >/dev/null || { sudo apt-get update && sudo apt-get install -y tmux; }
-      # The hataori connect tests start an sshd of their own, as this user.
-      - name: install sshd
-        run: test -x /usr/sbin/sshd || { sudo apt-get update && sudo apt-get install -y openssh-server; }
       - name: gofmt
         run: |
           unformatted="$(gofmt -l .)"
@@ -38,13 +62,56 @@ jobs:
       - run: go vet ./...
       - name: build without cgo
         run: CGO_ENABLED=0 go build ./...
+      - name: compile tests without running them
+        run: go test -exec /bin/true ./...
+      - name: core and adapter boundary
+        run: go test ./cmd/hataori -run '^TestAdaptersOnlyUnderCmd$' -count=1
+
+  # The full suites run on pushes to main only. A pull request gates on the
+  # cheap checks above plus a local run of its merge result (docs/testing.md).
+  test:
+    needs: [changes, check]
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      # The example plugin is Python 3 (examples/plugins/marker): its tests
+      # fail, not skip, without it.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      # The host terminal tests start a tmux server of their own. The
+      # removal tests need a process namespace with a reaper, so unrelated
+      # protected processes and orphaned zombies cannot block their proof.
+      - name: install tmux and tini
+        run: |
+          if ! command -v tmux >/dev/null || ! command -v tini >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y tmux tini
+          fi
+      # The hataori connect tests start an sshd of their own, as this user.
+      - name: install sshd
+        run: test -x /usr/sbin/sshd || { sudo apt-get update && sudo apt-get install -y openssh-server; }
+      - name: isolated worker SSH scenarios
+        run: go test -v -count=1 -timeout 2m ./internal/workerssh
       # cmd/hataori runs the daemon, session hosts and a browser for each
       # end-to-end test, and takes close to go test's default of ten minutes
       # per package on macOS (#625).
-      - run: go test -timeout 30m ./...
+      - name: go test in a private process namespace
+        run: |
+          sudo --preserve-env=HOME,CI unshare --pid --fork --mount-proc \
+            setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups \
+            env "PATH=$PATH" "LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}" \
+            tini -- go test -p 1 -timeout 30m ./...
 
   # The same code runs on macOS (design, section 6.4).
   test-macos:
+    needs: [changes, check]
+    # As test: main pushes only; a skipped check keeps its name on PRs.
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -75,6 +142,8 @@ jobs:
           "$copy/Contents/MacOS/Google Chrome" --version
           echo "HATAORI_TEST_CHROME=$copy/Contents/MacOS/Google Chrome" >> "$GITHUB_ENV"
       - run: go vet ./...
+      - name: isolated worker SSH scenarios
+        run: go test -v -count=1 -timeout 2m ./internal/workerssh
       - name: build without cgo
         run: CGO_ENABLED=0 go build ./...
       - name: go test
@@ -86,6 +155,8 @@ jobs:
   # hataori for macOS, where `hataori connect` runs on the person's
   # machine: both architectures, kept as artifacts of the run.
   build-macos:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -108,6 +179,8 @@ jobs:
   # The dashboard's page (design, section 7.2): its built files are
   # committed, so this builds them again and fails when they differ.
   web:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:

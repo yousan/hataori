@@ -179,8 +179,8 @@ func TestDashboardTerminalPaneIsReadOnly(t *testing.T) {
 	// Every request of the page: a GET or HEAD of its own routes, with no
 	// body, and nothing typed in its address.
 	page, _ := url.Parse(r.base)
-	routes := []string{"/", "/signin", "/api/session", "/favicon.ico", "/api/threads", "/api/scopes", "/api/layout", "/api/threadevents", "/api/thread", "/api/events", "/api/terminal", "/api/limits", "/api/clients", "/api/me", "/api/workspace", "/api/hostterminals", "/api/hostscreen", "/api/operate/may", "/api/act/may"}
-	requests := 0
+	routes := []string{"/", "/signin", "/api/session", "/favicon.ico", "/api/threads", "/api/scopes", "/api/layout", "/api/threadevents", "/api/thread", "/api/events", "/api/terminal", "/api/limits", "/api/clients", "/api/pluginviews", "/api/me", "/api/workspace", "/api/hostterminals", "/api/hostscreen", "/api/operate/may", "/api/act/may", "/api/dashboard-access"}
+	requests, accessChecks := 0, 0
 	for _, e := range b.events {
 		switch e.Method {
 		case "Network.webSocketCreated":
@@ -212,6 +212,14 @@ func TestDashboardTerminalPaneIsReadOnly(t *testing.T) {
 			}
 			if !slices.Contains(routes, u.Path) && !strings.HasPrefix(u.Path, "/assets/") {
 				t.Fatalf("the page asked for %s", q.URL)
+			}
+			if u.Path == "/api/dashboard-access" {
+				// Settings permission discovery is a bodyless GET, never an
+				// owner decision or a request reference carried in the URL.
+				if q.Method != "GET" || u.RawQuery != "" {
+					t.Fatal("settings permission discovery was not a plain GET")
+				}
+				accessChecks++
 			}
 			// Nothing can ride in the address or a header: each route takes
 			// only its own parameters, with this thread's id or a number,
@@ -278,6 +286,9 @@ func TestDashboardTerminalPaneIsReadOnly(t *testing.T) {
 	}
 	if requests == 0 {
 		t.Fatal("no request of the page was seen: the check would test nothing")
+	}
+	if accessChecks == 0 {
+		t.Fatal("the page did not make its read-only settings permission check")
 	}
 
 	// The session got no input: two turns, both from the control socket,

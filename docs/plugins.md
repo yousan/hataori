@@ -57,6 +57,10 @@ This binds a plugin that connects with its token. It is not confinement: a proce
 
 A plugin calls as the id `plugin:<id>`. Its `Start`, `Send`, `Answer`, `Stop` and `Link` are refused like a guest's unless the operator lists that id under a person of the config and that person in the scope's `people` ([configuration.md, `people[]`](configuration.md#people)), as for a supervisor. `AskInterrupt` is refused in this version whatever the grant: a plugin has no thread to ask in.
 
+`DeferredSend` is never granted to plugins, in either manifest or config. Durable
+management sends require the daemon's supervisor-only authority and budget path;
+an operation name or a forged grant cannot acquire that capability.
+
 ## How a plugin runs
 
 hataori starts each plugin that is not `external` as a child process when the daemon starts, once the control socket listens.
@@ -94,11 +98,25 @@ The manifest is `hataori-plugin.json`, in the same directory as the plugin's exe
 | `id` | string | required | The plugin's name: a lowercase letter, then lowercase letters, digits and `-`. The config entry's `id` must be the same. |
 | `version` | string | required | The plugin's version, as its author writes it. hataori does not interpret it. |
 | `protocol` | string | required | The control protocol it speaks, `"<major>.<minor>"`: the major version, and the lowest minor version it needs, such as `"3.0"` ([protocol.md, Versions](protocol.md#versions)). |
-| `operations` | array of strings | empty | The control operations it calls, by their names in [protocol.md](protocol.md#operations), such as `Threads` and `Events`. `SignInLink`, `HostTerminals`, `HostScreen`, `HostView`, `OperateHost` (with `HostKeys` and `End`), `AttachTerminal`, `Close`, `Remove`, `TakeIn`, `Release`, `Forge`, `Remind` and `Files` are refused: no plugin gets them. |
+| `operations` | array of strings | empty | The control operations it calls, by their names in [protocol.md](protocol.md#operations), such as `Threads` and `Events`. `DashboardSetup`, `SignInLink`, `HostTerminals`, `HostScreen`, `HostView`, `OperateHost` (with `HostKeys` and `End`), `AttachTerminal`, `Close`, `Remove`, `TakeIn`, `Release`, `Forge`, `Remind` and `Files` are refused: no plugin gets them. |
 | `events` | array of strings | empty | The event kinds it reads, by their names in [protocol.md](protocol.md#events), such as `turn_started` and `turn_ended`. These are the observe hooks. |
 | `hooks` | array | empty | The hook points it handles, one object each (below), each point once. |
 | `conversation` | boolean | `false` | Whether it needs message text: inputs to the agent, the agent's text, outgoing posts and thread titles. Without it, and without the operator's grant, what the plugin gets has the text left out. |
 | `config` | object or boolean | none | A JSON Schema for the plugin's settings, for people and tools. hataori keeps it as written and does not check the settings against it; the plugin checks its own settings. |
+| `dashboard_views` | array | empty | At most eight owner-only structured-data views (below). Publishing requires an explicit matching config grant; it adds no operation or conversation permission. |
+
+### `dashboard_views[]`
+
+Each view declares `id` (a unique registry name, at most 64 bytes),
+`title: {en, ja}` (both nonempty plain labels, at most 256 UTF-8 bytes each),
+and `audience: "owner"`. Other audiences and markup/script fields are refused.
+Optional `metrics` contains at most 32 `{id, title: {en, ja}}` descriptors,
+allowing the dashboard to offer supported metric choices without core-specific
+collector code. A descriptor is metadata, never an executable chart or query.
+Metric IDs are at most 64 lowercase ASCII letters/digits/underscore/dot/hyphen,
+starting with a letter. No descriptor means the empty metric requests a default.
+The exact data contract and current implementation stage are in
+[plugin-dashboard-views.md](design/plugin-dashboard-views.md).
 
 ### `hooks[]`
 

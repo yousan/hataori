@@ -8,6 +8,7 @@ package surface
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"time"
 
@@ -48,8 +49,10 @@ type Driver interface {
 	// OpenThread opens a thread in parent.Channel and returns it. When
 	// parent.Thread is set, it names a message in that channel, and the
 	// thread is opened from that message; when that message has a thread
-	// already, OpenThread returns it and opens none.
-	OpenThread(ctx context.Context, parent Conversation, title string) (Conversation, error)
+	// already, OpenThread returns it and opens none. The boolean says the
+	// service identifies this driver as its creator, including a recovered
+	// earlier open. When the creator cannot be determined it is false.
+	OpenThread(ctx context.Context, parent Conversation, title string) (Conversation, bool, error)
 	// OpenDirect returns the private conversation with one person, given
 	// by the person's id on the service.
 	OpenDirect(ctx context.Context, who string) (Conversation, error)
@@ -86,6 +89,13 @@ type Driver interface {
 // nil, it costs the service nothing.
 type Identified interface {
 	CheckIdentity(ctx context.Context) error
+}
+
+// ThreadPrivacy is implemented by a Driver that can determine whether an
+// existing thread is private. An error means it cannot tell; a caller must
+// treat that as private. The parent channel must match conv.Channel.
+type ThreadPrivacy interface {
+	PrivateThread(ctx context.Context, conv Conversation) (bool, error)
 }
 
 // Namer is implemented by a Driver that can tell the name the service shows
@@ -274,6 +284,11 @@ type Inbound struct {
 	// conversation, one that forwards another and one that was edited are no
 	// call. A driver that cannot tell reports none.
 	Call bool
+	// RejectedCall says an automated author addressed this account with a
+	// mention or reply. It is evidence for a refusal log only, never input.
+	// Unlike Call, it may recognize the account's literal mention when the
+	// service omits webhook mention metadata. Quotes and code do not count.
+	RejectedCall bool
 	// OthersOnly says that the message mentions an account or replies to a
 	// post, and neither is the driver's own or may be: a mention of a group
 	// that may hold the account, such as a role or everyone, and a reply to a
@@ -325,6 +340,7 @@ type Arg struct {
 // Message says what to show, not how.
 type Message struct {
 	Text    string
+	Links   []Link // optional navigation, never a submitted action
 	Files   []File
 	Choices []Choice    // rendered as buttons or a menu; each carries an opaque token
 	Multi   bool        // several Choices may be chosen at once; needs Limits.MultiSelect
@@ -333,10 +349,18 @@ type Message struct {
 	Quiet   bool        // no notification
 }
 
-// File is a file in a message, stored on local disk.
+// AttachmentReader is an optional driver capability. It opens only a service's
+// own HTTPS attachment address, sends credentials only where required by that
+// service, and never follows redirects. The caller bounds reads and time.
+type AttachmentReader interface {
+	OpenAttachment(context.Context, string) (io.ReadCloser, error)
+}
+
+// File is a local outgoing file or a service-listed incoming attachment.
 type File struct {
 	Name string // the name shown in chat
-	Path string // where the content is
+	Path string // outgoing content on disk
+	URL  string // incoming attachment address; never an embed or proxy address
 }
 
 // Choice is one option of a message.

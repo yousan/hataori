@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"syscall"
@@ -27,23 +28,24 @@ import (
 // line, so the command runs the user's own one with the same input and
 // prints what it printed: the user's line still shows in hataori's panes.
 // It hands rate_limits to the session host as a hook call of the event
-// statusLineEvent, when they changed or every limitsEvery.
+// statusLineEvent, only when they change. A repeated value may be cached
+// by an idle CLI and is no evidence of a new observation (#923).
 const (
 	statusLineEvent = "hataori:statusline"
-	// limitsEvery is how often the status line hands on rate_limits that
-	// did not change, and so the Every of its Limits events.
+	// limitsEvery is how long a reported snapshot is treated as current
+	// without a changed observation, and so the Every of its Limits events.
 	limitsEvery = 5 * time.Minute
 	// statusLineRefresh is the refreshInterval hataori sets, in seconds,
 	// unless the user's status line asks for a shorter one: the command runs
-	// at least that often, so a report is never more than limitsEvery late.
+	// at least that often, so a changed snapshot is noticed promptly.
 	statusLineRefresh = 60
 	// statusLineLast is the file in the state directory that holds what
 	// was last handed on, and when.
 	statusLineLast = "claude-statusline-last.json"
 )
 
-// userLineTimeout bounds the user's status line command, and everything it
-// started: on the deadline its process group is killed.
+// userLineTimeout bounds the user's status line command. Its process group
+// is killed when the command finishes or reaches this deadline.
 var userLineTimeout = 10 * time.Second
 
 // statusLine is the statusLine setting.
@@ -129,9 +131,11 @@ const StatusLineUsageText = `usage: hataori statusline --last FILE [--run COMMAN
 
 Claude Code's status line in a hataori session. Reads the status line's
 input on stdin, hands its rate_limits to the session host named by
-$` + host.HookEnvVar + ` when they changed or every 5 minutes (FILE keeps what
-was handed on last), runs COMMAND with sh and the same input, and prints
-what it printed. Exit status 0, or 64 for bad arguments.
+$` + host.HookEnvVar + ` when they change (FILE keeps what was handed on
+last). Unchanged cached values do not renew the report's age. Runs COMMAND
+with sh and the same input, and prints what it printed. Descendants remaining
+in its process group are killed when COMMAND ends or times out. Exit status
+0, or 64 for bad arguments.
 `
 
 // StatusLineMain is `hataori statusline`. Nothing it fails to do stops
@@ -155,21 +159,51 @@ func StatusLineMain(args []string, stdin io.Reader, stdout, stderr io.Writer, ge
 	return 0
 }
 
-// userLine runs the user's status line command with input and returns
-// what it printed.
+// userLine runs the user's status line command with input, cleans up its
+// process group on completion or timeout, and returns what it printed.
 func userLine(command string, input []byte) []byte {
 	if command == "" {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), userLineTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "sh", "-c", command)
+	finishedR, finishedW, err := os.Pipe()
+	if err != nil {
+		return nil
+	}
+	defer finishedR.Close()
+	defer finishedW.Close()
+	// The outer shell reports command completion separately from stdout, which
+	// descendants may keep open. Only it inherits the completion descriptor.
+	cmd := exec.Command("sh", "-c", `sh -c "$1" 3>&-; printf . >&3`, "statusline", command)
+	cmd.ExtraFiles = []*os.File{finishedW}
 	cmd.Stdin = bytes.NewReader(input)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	cmd.WaitDelay = time.Second // a descendant that keeps stdout open
-	out, _ := cmd.Output()
-	return out
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.WaitDelay = time.Second // bound pipes even if a command leaves its group
+	if err := cmd.Start(); err != nil {
+		return nil
+	}
+	finishedW.Close()
+	finished := make(chan struct{})
+	go func() {
+		var b [1]byte
+		finishedR.Read(b[:])
+		close(finished)
+	}()
+	select {
+	case <-finished:
+	case <-ctx.Done():
+	}
+	// Never Wait before this kill: the unreaped group leader reserves its PID
+	// even if it has already exited. No cancellation callback or delayed signal
+	// may target the group after Wait makes that identity reusable.
+	syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	finishedR.Close()
+	<-finished
+	cmd.Wait()
+	return out.Bytes()
 }
 
 // lastHandedOn is the content of the --last file.
@@ -179,8 +213,10 @@ type lastHandedOn struct {
 }
 
 // handOn hands the input's rate_limits to the host, unless the same was
-// handed on less than limitsEvery ago. An input without rate_limits hands
-// on nothing: the account reports none (or none yet).
+// already handed on. An unchanged CLI snapshot may be arbitrarily old, so
+// even a periodic refresh must not give it a new observation time.
+// An input without rate_limits hands on nothing: the account reports none
+// (or none yet).
 func handOn(socket, last string, input []byte, now time.Time) {
 	var in struct {
 		RateLimits json.RawMessage `json:"rate_limits"`
@@ -195,7 +231,7 @@ func handOn(socket, last string, input []byte, now time.Time) {
 	payload, _ := json.Marshal(map[string]any{"hook_event_name": statusLineEvent, "rate_limits": json.RawMessage(compact.Bytes())})
 	var prev lastHandedOn
 	if b, err := os.ReadFile(last); err == nil && json.Unmarshal(b, &prev) == nil &&
-		bytes.Equal(prev.Payload, payload) && now.Sub(time.UnixMilli(prev.At)) < limitsEvery {
+		sameStatusLinePayload(prev.Payload, payload) {
 		return
 	}
 	if _, err := host.Call(socket, payload, false, 5*time.Second); err != nil {
@@ -216,6 +252,14 @@ func handOn(socket, last string, input []byte, now time.Time) {
 	if err != nil {
 		os.Remove(f.Name())
 	}
+}
+
+// sameStatusLinePayload compares values rather than JSON spelling: object
+// order, whitespace and numeric formatting do not make a new observation.
+// The previous file may have been written by an older version.
+func sameStatusLinePayload(a, b []byte) bool {
+	var av, bv any
+	return json.Unmarshal(a, &av) == nil && json.Unmarshal(b, &bv) == nil && reflect.DeepEqual(av, bv)
 }
 
 // windowMinutes are the lengths of the windows Claude Code names.
@@ -251,7 +295,7 @@ func decodeLimits(raw json.RawMessage, at time.Time) *agent.LimitReport {
 		}
 		return strings.Compare(a, b)
 	})
-	r := &agent.LimitReport{At: at, Every: limitsEvery, Windows: []agent.LimitWindow{}}
+	r := &agent.LimitReport{At: at, Every: limitsEvery, Windows: []agent.LimitWindow{}, Cached: true}
 	for _, n := range names {
 		w := ws[n]
 		if w.Used == nil {

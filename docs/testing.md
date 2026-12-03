@@ -1,5 +1,140 @@
 # Testing
 
+On Linux, removal refuses when `lsof` cannot inspect any process it lists,
+including processes unrelated to hataori. Run the suite in a private PID
+namespace with its own `/proc` when the host has protected processes. CI
+does this with `unshare` and `tini`, dropping privileges to the runner's
+user before starting the reaper and tests. The reaper collects orphaned
+children so their zombies do not block later removal tests. Packages run
+serially so another package's protected helpers cannot block a removal. This
+isolates the tests; the application's removal check has no exception for tests.
+The manually dispatched integration-proof workflow uses the same isolation
+for its full Linux suite and targeted runtime feedback. This does not activate
+that route or change its frozen-control and authority requirements.
+
+The [CI policy and staged release design](design/ci-policy.md) distinguishes
+development feedback, integration sweeps and immutable release gates. The
+merge gate below replaces its phase-1 rule that ready PRs run the full hosted
+suites; pushes to main still run them.
+
+## The merge gate
+
+Hosted `test`, `test-macos`, the tmux matrix and Desktop's `desktop-macos`
+do not run on pull requests. They run on every push to main, as the safety
+net. A pull request may be
+merged when all of these hold for its exact current head:
+
+1. **Cheap hosted checks.** `changes`, `check` (format, vet, build, test
+   compilation and the source-only core/adapter architecture test), `web` and
+   `build-macos` succeeded, or were skipped by the docs-only filters below.
+2. **A local run of the merge result.** Run the full Linux suite on `main`
+   with the PR head merged on top. Several ready PRs may be stacked into one
+   merge train and tested together; merge them all only if the run passes.
+
+   ```sh
+   git checkout --detach origin/main
+   git merge --no-ff <PR head> [<next PR head> ...]
+   go vet ./...
+   GOMAXPROCS=6 go test -p 3 -timeout 30m ./...
+   ```
+
+   Also build `web/` if the PR changed it. Run one gate at a time on a
+   machine, and do not start one on a machine that is already loaded. Tests
+   that need a tmux server stay CI-only.
+
+   Packages run in parallel here, unlike the hosted `test` job. A removal
+   test can then refuse because another package's test holds a process it
+   cannot inspect (see the start of this page). When a removal refuses for
+   that reason only, rerun the failing packages alone with `-p 1`, in a
+   private PID namespace where the machine allows one, and record that run.
+   Any other failure fails the gate.
+
+   A PR that changes darwin-specific code, `internal/host`, the terminal or
+   pty code, the dashboard's browser tests or the desktop app also needs a
+   macOS run: the same `go test` command, on a macOS machine, for the
+   affected packages and the packages that import them. A PR that changes
+   `desktop/` also runs there, as an ordinary user, the parts of
+   `desktop-macos` that need no disposable runner:
+
+   ```sh
+   go test -p 1 -count=1 ./internal/nativehttp ./internal/desktopstate \
+     ./internal/desktopsetup ./internal/desktopbridge
+   npm ci --ignore-scripts --prefix desktop
+   node desktop/node_modules/electron/install.js
+   npm test --prefix desktop
+   npm run make --prefix desktop
+   ```
+
+   `desktop/scripts/hosted-check.sh` itself, with its runtime fixture, runs
+   only on a GitHub-hosted runner: main's `desktop-macos` run covers it after
+   the merge. A PR that changes
+   `internal/holder/tmux`, `internal/hostterm` or
+   `internal/runner/closed_terminal_test.go` keeps the hosted tmux matrix:
+   pull requests still run it for those paths.
+3. **Record the result** on the PR head, as a commit status whose context is
+   `local/linux` or `local/macos`, `success` or `failure`, with the merge
+   base and the duration as its description:
+
+   ```sh
+   gh api repos/<owner>/<repo>/statuses/<head> -f state=success \
+     -f context=local/linux -f description="<merge base> <duration>"
+   ```
+
+   Add a short PR comment with the command, the base commit and the outcome.
+4. **Reviews.** Every review the PR's body or issue requires is present for
+   that head, with no blocking finding.
+
+Merge in batches, then check the hosted CI run of main's newest merge commit.
+If it fails, find the PR that broke it, revert or fix it, and merge nothing
+else until main is green again.
+
+## Draft and filtered checks
+
+Draft code PRs run the same cheap checks. Batch fixes into reviewable pushes
+rather than repeatedly starting new runs for intermediate edits; a new push
+cancels the PR's superseded runs.
+
+The shared [filters](../.github/filters.yml) use the entire PR diff or pushed
+main range. Non-policy root Markdown, `docs/`, `site/` and `LICENSE` alone skip
+unrelated runtime/build jobs. Executable contracts `docs/protocol.md`,
+`docs/plugins.md` and `docs/configuration.md` retain the full main OS suites
+for their wire/plugin consistency tests. The four explicitly listed
+rate-limit/statusline captures and capture-metadata scrubber used by adapter
+tests also retain OS validation.
+Policy overrides, package Markdown, fixtures,
+dependencies, generated assets and unknown paths remain code. Existing
+`test`, `test-macos`, `build-macos`, `web` and `tmux` job IDs remain, so a
+skipped job keeps its check name; a skipped matrix has the aggregate `tmux`
+check, not ten executed version checks. On main, compatibility is selected
+from its complete path/dependency/policy diff; manual tmux dispatch retains
+its explicit revision/test inputs. Every main run keeps a separate
+concurrency group; Pages is unchanged.
+
+## CI when no macOS runner is available
+
+Rerun a CI job by hand when GitHub cannot assign its hosted macOS runner
+(#733). The `test-macos` job can be cancelled before its first step with
+the annotation `The job was not acquired by Runner of type hosted even
+after multiple attempts`, sometimes accompanied by a macOS arm64 capacity
+warning. No test ran in that job; this is a runner availability failure.
+
+Check the failed run's `test-macos` annotation and steps in GitHub Actions
+before rerunning. For that annotation, use **Re-run failed jobs**, or:
+
+```sh
+gh run rerun <run-id> --failed
+```
+
+If the next attempt has the same annotation and still ran no steps, rerun
+the failed jobs again when capacity is available. A failure after steps
+started needs investigation of its own; the capacity annotation does not
+explain a failed test.
+
+This is a manual policy: CI does not retry automatically. A longer test
+timeout does not address a runner that was never assigned. `test-macos` runs
+on main's pushes only: after merging, check the push run on main's merge
+commit and rerun its failed jobs if this runner availability failure occurs.
+
 ## Phase 1 acceptance criteria and their tests
 
 Every acceptance criterion of phase 1 ([design, section 8](design/overview.md#phase-1-replace-c-lord-for-dispatched-orders-discord-and-claude-code)), and the tests that cover it with the fakes. `e2e` tests are in `cmd/hataori` and run the daemon (in the test process, or as a process of its own where a test kills it), a session host, the fake agent and the fake surface; the others are named with their package. A criterion that needs the real services says so, and why.
@@ -24,6 +159,7 @@ Every acceptance criterion of phase 1 ([design, section 8](design/overview.md#ph
 | Three posts into a thread while the daemon is down are run once each, in order, after it starts | e2e `TestThreePostsWhileTheDaemonIsDownRunOnceEachInOrder`; `internal/chat`: `TestThreeMessagesWhileDownRunOnceEachInOrder`, `TestCursorStaysWhenAFailureComesBetween` | |
 | After the idle period the agent process is gone; the next post resumes the same conversation. The same after all processes were killed | e2e `TestIdlePeriodEndsTheAgentAndTheNextPostResumes`, `TestEverySessionProcessKilledThenTheNextPostResumes`; `internal/runner`: `TestIdleSessionSleepsAndResumes`, `TestRebootThenResume` | |
 | When turns fail because the agent is logged out, the owner gets one direct message for the outage, also across a daemon restart, and threads that stop later are added to it | e2e `TestLoginOutageWithTheFakes`; `internal/chat`: `TestOneDirectMessagePerOutage`; `internal/session`: `TestLoginOutageSurvivesRestart` | |
+| An unverified confined CLI produces one owner DM per incident across retries, threads and reconstructed front ends; delivery retries and same-pair recurrence work even when an earlier service has no owner identity, permanently refuses direct messages or exhausts its attempt timeout | `cmd/hataori`: `TestConfinedVersionRefusalTellsOwnerOnce`; `internal/agent/codex`: `TestReportedCLIVersionFromCapture` | |
 | The owner's reply with the code, and nothing else, reaches the login command; on success the message says so and each stopped thread gets one line; no message is resent | e2e `TestLoginOutageWithTheFakes`; `internal/chat`: `TestDirectMessagesThatAreNoCode`; `internal/relay`: `TestLoginThroughTheRelay`, `TestCodeOnlyWhenAskedAndOneWord` | a real login: `TestRealLogin` below runs the real command with a wrong code only |
 | After a login through the relay, the sign-in link and the code are found nowhere in the database, the event log or the log files | e2e `TestLoginOutageWithTheFakes` (every table and every file under the root) | |
 | No code path in the binary removes or resets a working directory, except the removal of section 4.6, and that only through `Remove` | `cmd/hataori`: `TestRemovalsAreAllowListed` (its list names `Core.remove`, reached from `Remove` and the removal pass, as the only caller of the removal) | |
@@ -56,6 +192,30 @@ The check skips when Codex is not installed or is not signed in. It uses the ins
 8. With `HATAORI_REAL_CODEX_LONG=1`, wait for four foreground sleeps and check that the turn takes at least 30 minutes and ends once. Without the flag this step is skipped.
 
 The check ends every process it starts, also after a failed step, provided `go test` does not stop it first: it keeps two minutes of the `-timeout` for that, and refuses to start when the time left is too short for its steps. It never writes the user's Codex configuration. It compares the checksum of `config.toml` in the Codex home before and after the check; the adapter passes its trust override on the command line.
+
+### Confined Codex supervisor
+
+```sh
+HATAORI_REAL_CODEX_SUPERVISOR=1 go test -p 1 -count=1 -run '^TestRealCodexSupervisor$' -v -timeout 18m ./cmd/hataori
+```
+
+Linux only, codex-cli 0.163.0, model `gpt-6-luna`, existing ChatGPT CLI
+file authentication and bubblewrap. No terminal or other provider runs. The
+actual adapter launches a disposable daemon/scope with a fake chat surface
+and two fake workers. It checks composed instruction delivery and refresh,
+direct MCP management and file access, actual catalog search outputs with no
+code-mode/custom tool calls, daemon restart,
+process resume, conversation and fresh wake launches, question answering,
+authorized next-stage dispatch, a real five-minute reminder and no duplicate
+worker/stage after restart. The conversation step calls the existing
+`Sessions.Converse` entry point as a chat adapter would; it does not add or
+claim mention routing in a front end.
+
+`HATAORI_CODEX_SUPERVISOR_CAPTURE` may name a new directory for only the
+fixture's output and selected response items, with its generated MCP token
+redacted. Never export authentication, generated credential config or the
+database. Scrub paths and identifiers before committing captures. See the
+[confinement evidence and operator switching procedure](notes/codex-supervisor-1088/README.md).
 
 ### Codex criteria (Appendix E) and their tests
 
