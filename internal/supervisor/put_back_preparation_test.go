@@ -106,12 +106,12 @@ func TestPutBackPreparationRetainsExactVersions(t *testing.T) {
 }
 
 func TestPutBackPreparationRefusals(t *testing.T) {
-	for _, kind := range []string{"stale", "scope", "path", "version", "digest", "original-corrupt", "displaced-corrupt", "record-corrupt", "record-public", "record-link", "original-link", "source-link", "parent-link", "state-public", "escape", "absolute", "unknown-source"} {
+	for _, kind := range []string{"stale", "scope", "path", "version", "digest", "original-corrupt", "prepared-original-corrupt", "displaced-corrupt", "record-corrupt", "record-public", "record-link", "original-link", "source-link", "parent-link", "state-public", "escape", "absolute", "unknown-source"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newPutBackFixture(t, false, false)
 			scope, w, current, original := "scope", f.w, f.current, f.original
 			var prepared putBackRef
-			if kind == "displaced-corrupt" || kind == "record-corrupt" || kind == "record-public" || kind == "record-link" {
+			if kind == "prepared-original-corrupt" || kind == "displaced-corrupt" || kind == "record-corrupt" || kind == "record-public" || kind == "record-link" {
 				prepared = f.prepare(t)
 			}
 			snapshotPath := filepath.Join(f.stateDir, snapshotDirectory, original.binding.name())
@@ -127,7 +127,7 @@ func TestPutBackPreparationRefusals(t *testing.T) {
 				w.was = versionOf("wrong original")
 			case "digest":
 				original.digest = versionOf("wrong envelope")
-			case "original-corrupt":
+			case "original-corrupt", "prepared-original-corrupt":
 				if err := os.WriteFile(snapshotPath, []byte("corrupt original"), 0o600); err != nil {
 					t.Fatal(err)
 				}
@@ -227,7 +227,7 @@ func putBackStateBytes(t *testing.T, dir string) map[string][]byte {
 func TestPutBackPreparationBoundReadback(t *testing.T) {
 	f := newPutBackFixture(t, false, false)
 	ref := f.prepare(t)
-	for _, kind := range []string{"scope", "path", "original-version", "current", "record-digest", "original-digest", "copied-binding"} {
+	for _, kind := range []string{"scope", "path", "original-version", "current", "record-digest", "reference-binding", "original-digest", "copied-binding"} {
 		scope, w, current, original, prepared := "scope", f.w, f.current, f.original, ref
 		switch kind {
 		case "scope":
@@ -240,6 +240,8 @@ func TestPutBackPreparationBoundReadback(t *testing.T) {
 			current = versionOf("other current")
 		case "record-digest":
 			prepared.digest = versionOf("forged digest")
+		case "reference-binding":
+			prepared.binding.Current = versionOf("forged current binding")
 		case "original-digest":
 			original.digest = versionOf("forged original digest")
 		case "copied-binding":
@@ -460,6 +462,30 @@ func TestPutBackPreparationEmptyAndOriginalAgain(t *testing.T) {
 		got, err := f.preparations.read(ref, f.original, "scope", f.w, f.current)
 		if err != nil || got.DisplacedAbsent || !bytes.Equal(got.Displaced, content) || got.OriginalAbsent || string(got.Original) != "original\x00\xff\r\n" {
 			t.Fatal("empty/original version identity changed")
+		}
+	}
+}
+
+func TestPutBackPreparationCanonicalRecord(t *testing.T) {
+	f := newPutBackFixture(t, false, false)
+	ref := f.prepare(t)
+	path := filepath.Join(f.stateDir, snapshotDirectory, ref.binding.name())
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, changed := range [][]byte{
+		append(append([]byte{}, raw...), []byte("{}")...),
+		append(append([]byte{}, raw...), ' '),
+		bytes.Replace(raw, []byte(`"DisplacedDigest":`), []byte(`"DisplacedDigest":"ignored duplicate","DisplacedDigest":`), 1),
+		bytes.Replace(raw, []byte(`"DisplacedDigest":`), []byte(`"Unknown":0,"DisplacedDigest":`), 1),
+	} {
+		if err := os.WriteFile(path, changed, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ref.digest = versionOf(string(changed))
+		if _, err := f.preparations.read(ref, f.original, "scope", f.w, f.current); err == nil {
+			t.Fatal("noncanonical prepared record accepted")
 		}
 	}
 }
