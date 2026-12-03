@@ -76,3 +76,9 @@ func localPreSendRefusal(err error) bool {
 	var nothing *holder.NotSent
 	return errors.As(err, &local) && errors.As(local.error, &nothing)
 }
+
+// A later local refusal in a multi-effect action cannot prove that an earlier
+// effect was unsent. Limit immediate answer reconsideration to one hook reply.
+func localAnswerPreSendRefusal(a agent.Actions, err error) bool {
+	return len(a.Reply) == 1 && len(a.Keys) == 0 && len(a.Write) == 0 && localPreSendRefusal(err)
+}

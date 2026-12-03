@@ -112,3 +112,21 @@ func TestSubscriptionAwayBecomingReadyDoesNotBypassExecutionCheck(t *testing.T) 
 		t.Fatal("ready transition bypassed login check")
 	}
 }
+
+func TestSubscriptionNoHoldExemptionForDestructiveOperations(t *testing.T) {
+	f, id, _, _ := awayFixture(t)
+	subscriptionPeople(f)
+	f.core.Subscriptions = &Subscriptions{}
+	a := f.core.As(control.Caller{From: "chat:human", Scopes: []string{"s"}, May: all | control.OpClose | control.OpRemove})
+	for name, call := range map[string]func() error{
+		"close":  func() error { return a.CloseThread(context.Background(), id) },
+		"remove": func() error { return a.RemoveThread(context.Background(), id) },
+	} {
+		if err := call(); !errors.Is(err, ErrForbidden) {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	if len(f.runner.calls) != 0 || count(t, f.core.Store, "machine_held_actions") != 0 {
+		t.Fatal("non-hold operation gained an exemption")
+	}
+}

@@ -1432,7 +1432,7 @@ func (r *Runner) handOver(lv *live, pending int64, answer bool, f func() (agent.
 			return nil
 		}
 		if err != nil || !answer {
-			if answer && localPreSendRefusal(err) {
+			if answer && localAnswerPreSendRefusal(a, err) {
 				delete(lv.handed, pending)
 			}
 			return err
