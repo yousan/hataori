@@ -68,6 +68,9 @@ type Runner struct {
 	Host     host.Command             // how to run `hataori host`
 	Root     string                   // the instance root
 	Log      *slog.Logger
+	// PrepareSpec may narrow local launch permissions and revalidate an
+	// explicitly selected working directory before any adapter launch.
+	PrepareSpec func(context.Context, int64, agent.Spec) (agent.Spec, error)
 	// IO resolves only a remotely placed session's durable machine/run. Local
 	// sessions use the existing holder and a Local session I/O implementation.
 	IO            func(context.Context, int64) (machineio.Session, error)
@@ -376,6 +379,12 @@ func (r *Runner) launch(ctx context.Context, id int64, agentName string, ad agen
 	thread, scope, confined, err := r.confinement(ctx, id)
 	if err != nil {
 		return agent.Spec{}, err
+	}
+	if r.PrepareSpec != nil {
+		spec, err = r.PrepareSpec(ctx, id, spec)
+		if err != nil {
+			return agent.Spec{}, err
+		}
 	}
 	if confined && spec.Confine == nil {
 		spec.Confine = &agent.Confinement{}

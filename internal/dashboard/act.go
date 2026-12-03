@@ -319,8 +319,8 @@ func (s *Server) choose(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), actTimeout)
 	defer cancel()
 	a := api(r)
-	// A close names no session to the core: as the chat's button does, make
-	// sure that the thread still waits for this choice.
+	// Check the displayed choice before dispatch. The mutation also checks the
+	// expected session atomically, since a retry may replace it after this read.
 	t, err := a.Thread(ctx, req.Thread, 0, 0)
 	if err != nil {
 		s.actAnswer(w, err)
@@ -336,7 +336,11 @@ func (s *Server) choose(w http.ResponseWriter, r *http.Request) {
 	case control.StartWithoutSettings:
 		err = a.StartWithoutSettings(ctx, req.Thread, req.Session)
 	case control.StartClosed:
-		err = a.CloseThread(ctx, req.Thread)
+		if closer, ok := a.(control.BlockedStartCloser); ok {
+			err = closer.CloseBlockedStart(ctx, req.Thread, req.Session)
+		} else {
+			err = hsession.ErrRefused
+		}
 	default:
 		http.Error(w, "choice is required: trusted, without project settings or closed", http.StatusBadRequest)
 		return
