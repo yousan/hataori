@@ -143,11 +143,16 @@ class CompositionDiagnosticsTest(unittest.TestCase):
                             contextlib.redirect_stdout(io.StringIO()):
                         with self.assertRaisesRegex(ValueError, "desktop workspace confinement changed"):
                             proof.compose(candidate, companion, root / "stale-output", integrated)
+                    self.assertFalse((root / "stale-output/composition.json").exists())
                     git("fetch", str(candidate), integrated, repo=companion)
                     git("checkout", "--detach", integrated, repo=companion)
                     with patch.multiple(proof, MAIN=main, TIMEOUT=timeout, DESKTOP=integrated), \
                             contextlib.redirect_stdout(io.StringIO()):
                         updated = proof.compose(candidate, companion, root / "integrated-output", integrated)
+                    self.assertEqual(git("rev-parse", "HEAD"), integrated)
+                    self.assertEqual(git("status", "--porcelain"), "")
+                    self.assertEqual(git("rev-parse", "HEAD", repo=companion), integrated)
+                    self.assertEqual(git("status", "--porcelain", repo=companion), "")
                     self.assertEqual(updated["desktop_companion"], integrated)
                     self.assertEqual(updated["tree"], git("rev-parse", integrated + "^{tree}"))
                     self.assertEqual((root / "integrated-output/source/cmd/hataori/desktop_workspaces.go").read_text(),
