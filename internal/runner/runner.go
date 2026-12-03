@@ -2298,6 +2298,11 @@ func (r *Runner) firstInputStep(ctx context.Context, tx *store.Tx, lv *live, b b
 	willHandOver := !f.NoInput && !f.Written && ((!f.Sent && control.State(state) == control.Idle) || (f.Sent && lv.resend && !reported(b.events, firstInputID) && !notDelivered(b.events, firstInputID)))
 	if willHandOver && r.RevalidateInitial != nil {
 		if err := r.RevalidateInitial(ctx, tx, lv.id); err != nil {
+			// Preserve the exact hold/error contract even when a joined failure
+			// also contains a refusal; commit alone decides whether it may hold.
+			if errors.Is(err, core.ErrInitialEvidenceUnavailable) {
+				return err
+			}
 			if errors.Is(err, core.ErrForbidden) {
 				return nil
 			}

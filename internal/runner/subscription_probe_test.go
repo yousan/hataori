@@ -190,6 +190,7 @@ func TestSubscriptionInitialHoldDoesNotMaskOtherFailures(t *testing.T) {
 		"ordinary":          ordinary,
 		"generic-unchecked": core.ErrMachineUnchecked,
 		"joined":            errors.Join(core.ErrInitialEvidenceUnavailable, ordinary),
+		"joined-refusal":    errors.Join(core.ErrInitialEvidenceUnavailable, core.ErrForbidden, ordinary),
 		"wrapped":           fmt.Errorf("independent operation: %w", core.ErrInitialEvidenceUnavailable),
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -341,5 +342,27 @@ func TestSubscriptionInitialFailedCommitDoesNotPublishHandoff(t *testing.T) {
 	}
 	if offset != 0 || turns != 0 || !x.lv.resend {
 		t.Fatalf("failed commit changed state: offset=%d turns=%d resend=%v", offset, turns, x.lv.resend)
+	}
+}
+
+func TestSubscriptionInitialWriteDoesNotCommitJoinedFailure(t *testing.T) {
+	x, _ := subscriptionProbeReader(t)
+	failure := errors.Join(core.ErrInitialEvidenceUnavailable, core.ErrForbidden, errors.New("independent write failure"))
+	x.r.RevalidateInitial = func(ctx context.Context, tx *store.Tx, sid int64) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET log_offset=123 WHERE id=?`, sid); err != nil {
+			return err
+		}
+		return failure
+	}
+	err := x.r.revalidateActions(x.lv, agent.Actions{Inputs: []string{firstInputID}, Write: [][]byte{[]byte("input")}})
+	if !errors.Is(err, failure) {
+		t.Fatalf("write failure hidden: %v", err)
+	}
+	var offset int64
+	if err := x.r.Store.DB.QueryRow(`SELECT log_offset FROM sessions WHERE id=1`).Scan(&offset); err != nil {
+		t.Fatal(err)
+	}
+	if offset != 0 {
+		t.Fatalf("joined write failure committed transaction: offset=%d", offset)
 	}
 }

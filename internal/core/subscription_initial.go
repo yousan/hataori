@@ -50,6 +50,8 @@ func (c *Core) PrepareInitial(ctx context.Context, sid int64) context.Context {
 	if c.Subscriptions == nil {
 		return ctx
 	}
+	// A failed new preparation must not expose evidence inherited from ctx.
+	ctx = context.WithValue(ctx, initialLoginKey{}, initialLoginEvidence{})
 	snapshot, err := readInitialLogin(ctx, c.Store.DB, sid)
 	if err != nil || snapshot.Input == "" {
 		return ctx

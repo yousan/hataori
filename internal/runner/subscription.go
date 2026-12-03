@@ -44,6 +44,9 @@ func (r *Runner) revalidateActions(lv *live, a agent.Actions) error {
 					return nil
 				}
 				denied = r.RevalidateInitial(ctx, tx, lv.id)
+				if errors.Is(denied, core.ErrInitialEvidenceUnavailable) {
+					return denied // a joined failure must roll back, even with ErrForbidden
+				}
 				if errors.Is(denied, core.ErrForbidden) {
 					return nil
 				}

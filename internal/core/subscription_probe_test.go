@@ -57,7 +57,7 @@ func TestSubscriptionRemotePendingUsesOneArchivingBillingCheck(t *testing.T) {
 }
 
 func TestSubscriptionInitialEvidenceBoundToDurableInputAndAccount(t *testing.T) {
-	for _, mode := range []string{"shared", "unknown", "missing", "input-changed", "agent-changed", "profile-changed", "policy-changed", "expired"} {
+	for _, mode := range []string{"shared", "unknown", "missing", "input-changed", "agent-changed", "profile-changed", "policy-changed", "expired", "missing-preparation-target"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newFixture(t, fakeOwner{key: "thread"})
 			subscriptionPeople(f)
@@ -95,6 +95,8 @@ func TestSubscriptionInitialEvidenceBoundToDurableInputAndAccount(t *testing.T) 
 				mutation = `UPDATE sessions SET agent='different-agent' WHERE id=?`
 			case "profile-changed":
 				mutation = `UPDATE sessions SET spec='{"Spec":{"ConfigDir":"different-profile"}}' WHERE id=?`
+			case "missing-preparation-target":
+				ctx = f.core.PrepareInitial(ctx, sid+100)
 			case "expired":
 				evidence := ctx.Value(initialLoginKey{}).(initialLoginEvidence)
 				evidence.expires = time.Now().Add(-time.Second)
