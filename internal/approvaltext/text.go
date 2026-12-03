@@ -37,7 +37,7 @@ func Validate(text string) error {
 		if matched {
 			continue
 		}
-		if (unicode.IsControl(r) && r != '\n' && r != '\t') || unicode.Is(unicode.Cf, r) || ignorable(r) || strings.ContainsRune("\u2800\U00013441\U00013442\U00016fe4\U0001d159", r) {
+		if (unicode.IsControl(r) && r != '\n' && r != '\t') || unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r) || unicode.Is(unicode.Co, r) || noncharacter(r) || ignorable(r) || strings.ContainsRune("\u2800\U00013441\U00013442\U00016fe4\U0001d159", r) {
 			return fmt.Errorf("character U+%04X does not show at byte %d", r, at+1)
 		}
 		at += size
@@ -48,4 +48,8 @@ func Validate(text string) error {
 func ignorable(r rune) bool {
 	i := sort.Search(len(defaultIgnorable), func(i int) bool { return defaultIgnorable[i][1] >= r })
 	return i < len(defaultIgnorable) && defaultIgnorable[i][0] <= r
+}
+
+func noncharacter(r rune) bool {
+	return r >= 0xfdd0 && r <= 0xfdef || r&0xffff == 0xfffe || r&0xffff == 0xffff
 }

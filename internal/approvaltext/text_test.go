@@ -20,6 +20,7 @@ func TestApprovalTextCharactersAndPositions(t *testing.T) {
 		"\u00ad", "\u034f", "\u115f", "\u1160", "\u17b4", "\u180b", "\u3164", "\uffa0", // other ignorables
 		"\ufe0e", "\ufe0f", "\U000e0100", "\U000e0001", "\U000e0061", // selectors/tags
 		"\u2800", "\U00013441", "\U00013442", "\U00016fe4", "\U0001d159", // blank letters
+		"\u2028", "\u2029", "\ue000", "\U000f0000", "\U00100000", "\ufdd0", "\uffff", "\U0010ffff",
 		"\u200d💻", "\ufe0f\ufe0f", string([]byte{0xff}),
 	} {
 		if err := Validate("界" + suffix); err == nil || !strings.Contains(err.Error(), "byte 4") {

@@ -34,7 +34,7 @@ func (a *api) AskInterrupt(ctx context.Context, id control.ThreadID, key, reason
 		return "", a.refused("AskInterrupt", scope, "approval thread is not in the scope")
 	}
 	if err := approvaltext.Validate(reason); err != nil {
-		return "", fmt.Errorf("core: interrupt reason: %w", err)
+		return "", fmt.Errorf("core: interrupt reason: %v: %w", err, session.ErrRefused)
 	}
 	var handle control.RequestID
 	err = a.c.Store.Update(ctx, func(tx *store.Tx) error {

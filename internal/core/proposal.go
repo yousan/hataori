@@ -132,7 +132,7 @@ func (a *api) proposeSend(ctx context.Context, scope string, id control.ThreadID
 func (a *api) propose(ctx context.Context, action, key string, call proposalCall,
 	what func(tx *store.Tx, d map[string]any) (control.ThreadID, string, error)) error {
 	if err := approvaltext.Validate(call.Text); err != nil {
-		return fmt.Errorf("core: proposal text: %w", err)
+		return fmt.Errorf("core: proposal text: %v: %w", err, session.ErrRefused)
 	}
 	var askKey any
 	if key != "" {
@@ -154,10 +154,10 @@ func (a *api) propose(ctx context.Context, action, key string, call proposalCall
 		if err != nil {
 			return err
 		}
-		for _, name := range []string{"repo", "agent", "model", "effort"} {
+		for _, name := range []string{"repo", "agent", "model", "effort", "machine"} {
 			if text, ok := d[name].(string); ok {
 				if err := approvaltext.Validate(text); err != nil {
-					return fmt.Errorf("core: proposal %s: %w", name, err)
+					return fmt.Errorf("core: proposal %s: %v: %w", name, err, session.ErrRefused)
 				}
 			}
 		}

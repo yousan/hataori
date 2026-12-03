@@ -3,7 +3,9 @@
 `Validate` runs before a request is stored or its event is emitted. It accepts
 at most 32 KiB of UTF-8 and reports the first refused character's one-based
 UTF-8 byte position. Line feeds and tabs are allowed. Other controls and format characters, Unicode's
-Default_Ignorable_Code_Point characters and blank letters are refused.
+Default_Ignorable_Code_Point characters, blank letters, Unicode line and
+paragraph separators, private-use characters and noncharacters are refused.
+Private-use glyphs have no portable rendering, and noncharacters have none.
 
 The only exceptions are U+200D and U+FE0F inside emoji sequences listed by
 Unicode 18.0. The whitelist includes the qualification forms in `emoji-test.txt`

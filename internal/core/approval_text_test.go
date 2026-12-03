@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/session"
 )
 
 // Validation must precede both the durable request and its event.
@@ -29,7 +30,7 @@ func TestApprovalTextRejectedBeforeStorage(t *testing.T) {
 			{"interrupt", func() error { _, err := asker.AskInterrupt(context.Background(), running, "", text); return err }},
 		} {
 			err := call.run()
-			if err == nil || errors.Is(err, control.ErrProposed) {
+			if !errors.Is(err, session.ErrRefused) {
 				t.Errorf("%s accepted invalid approval text (%d bytes)", call.name, len(text))
 			}
 		}
@@ -45,5 +46,16 @@ func TestApprovalTextRejectedBeforeStorage(t *testing.T) {
 		if n != 0 {
 			t.Fatalf("posted %d invalid %s events", n, kind)
 		}
+	}
+}
+
+func TestApprovalMachineRejectedBeforeStorage(t *testing.T) {
+	f, proposer, _, _ := proposalFixture(t)
+	err := proposer.(*api).proposeStart(context.Background(), control.StartRequest{Scope: "s", Machine: "host\u200b", Input: control.Input{Text: "do it"}}, "fake", "", "")
+	if !errors.Is(err, session.ErrRefused) {
+		t.Fatalf("got %v, want refusal", err)
+	}
+	if count(t, f.core.Store, "proposals") != 0 {
+		t.Fatal("stored invalid machine")
 	}
 }

@@ -3047,7 +3047,7 @@ Declared above, in protocol 1.5: `ThreadInfo`'s `agent`, `model`, `effort`, `tur
 
 ### Surface driver
 
-#884 uses `Verbatimer` for the complete proposal and interrupt payload, with target/model/effort outside it and metadata also shown literally. A driver that splits a message retains all text and keeps each `Verbatim` block literal in every part; only the last part has `Choices`, and `Post` returns its reference on success. The declarations and wire encodings are unchanged. The shared validator (`internal/approvaltext`) is also available to later lookup and release requests.
+The confirmation presenter uses `Verbatimer` for the complete proposal and interrupt payload, with target/model/effort outside it and metadata also shown literally. A driver that splits a message retains all text and keeps each `Verbatim` block literal in every part; only the last part has `Choices`, and `Post` returns its reference on success. The declarations and wire encodings are unchanged. The shared validator (`internal/approvaltext`) is also available to later lookup and release requests.
 
 ```go
 // Package surface: a chat service.
