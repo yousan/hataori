@@ -1,5 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { DesktopHome } from "../src/DesktopHome";
+import { DesktopHome, DesktopExamples } from "../src/DesktopHome";
+import type { DesktopDraft } from "../src/desktop-home";
+import type { ReactElement, ReactNode } from "react";
 import { WorkSummary } from "../src/WorkSummary";
 import type { Event, ThreadInfo } from "../src/api";
 import { CompletedView, DesktopDone } from "../src/DesktopDone";
@@ -19,3 +21,18 @@ export function completed(done: CompletedTurn, folder: FolderIdentity, on: { fol
 }
 export function doneCard(x: ThreadInfo) { return renderToStaticMarkup(<DesktopDone x={x} subscribe={() => () => {}} opens={0} />); }
 export type { Event };
+export function examples(draft: DesktopDraft | null) { return renderToStaticMarkup(<DesktopExamples draft={draft} disabled={false} pick={() => {}} />); }
+// DesktopExamples has no hooks, so calling it yields its element tree. Return the
+// example buttons' click handlers without a browser.
+export function exampleClicks(draft: DesktopDraft, pick: (text: string) => void): Array<() => void> {
+  const clicks: Array<() => void> = [];
+  const walk = (node: ReactNode) => {
+    if (Array.isArray(node)) return node.forEach(walk);
+    if (!node || typeof node !== "object") return;
+    const element = node as ReactElement<{ onClick?: () => void; children?: ReactNode }>;
+    if (element.type === "button" && element.props.onClick) clicks.push(element.props.onClick);
+    walk(element.props.children);
+  };
+  walk(DesktopExamples({ draft, disabled: false, pick }));
+  return clicks;
+}

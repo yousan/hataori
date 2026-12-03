@@ -123,7 +123,7 @@ interface ThreadProps {
   mayAct: boolean; // the server lets this person give the thread input
   now: number;
   onOpen: (n: number) => void; // opens another thread
-  offline?: boolean; // true: the event stream was open and is lost; false: it is open
+  offline?: boolean; // true: the recorded list may be stale; false: refreshed on the current stream
 }
 
 // NarrowThread is one thread opened from the list: what it waits on, its

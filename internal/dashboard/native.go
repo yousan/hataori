@@ -98,7 +98,7 @@ func nativeRoute(method, path string) bool {
 		switch path {
 		case NativeIdentityPath, ThreadsPath, ScopesPath, LayoutPath, ThreadPath,
 			ThreadEventsPath, EventsPath, TerminalPath, HostScreenPath, LimitsPath,
-			ClientsPath, TrustsPath, WorkspacePath, HostTerminalsPath, MePath,
+			ClientsPath, TrustsPath, WorkspacePath, HostTerminalsPath, MePath, PluginViewsPath, PluginViewPath,
 			ActMayPath, OperateMayPath, OperatePath, AttachPath:
 			return true
 		}
