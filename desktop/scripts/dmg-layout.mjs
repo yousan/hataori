@@ -69,22 +69,27 @@ function finderEntries(alias) {
   ];
 }
 
+// An HFS+ volume reports its 32-bit catalog node IDs as inode numbers, which is
+// what the alias must hold. `catalogId` exists so tests on a scratch directory
+// (APFS has 64-bit inodes) can supply a stand-in mapping; the packager never does.
+const identity = id => id;
+
 // Writes `.DS_Store` into the root of a mounted, writable image whose
 // `.background/background.png` is already in place. The background alias
 // records that file's real identifiers, which is why this runs after mounting.
 // `aliasMount` is where Finder will find the volume, not where it is mounted now.
-export async function writeFinderLayout(mount, { volumeName = dmgLayout.volumeName, aliasMount = `/Volumes/${volumeName}` } = {}) {
+export async function writeFinderLayout(mount, { volumeName = dmgLayout.volumeName, aliasMount = `/Volumes/${volumeName}`, catalogId = identity } = {}) {
   const folder = join(mount, '.background'), file = join(mount, backgroundFile);
   const [volume, parent, target] = await Promise.all([stat(mount), stat(folder), stat(file)]);
   const alias = encodeAlias(
     { name: volumeName, created: volume.birthtime, mount: aliasMount },
-    { name: 'background.png', folderName: '.background', path: `/${backgroundFile}`, cnid: target.ino, folderCnid: parent.ino, cnidPath: [parent.ino], created: target.birthtime },
+    { name: 'background.png', folderName: '.background', path: `/${backgroundFile}`, cnid: catalogId(target.ino), folderCnid: catalogId(parent.ino), cnidPath: [catalogId(parent.ino)], created: target.birthtime },
   );
   await writeFile(join(mount, '.DS_Store'), encodeDSStore(finderEntries(alias)), { flag: 'wx', mode: 0o644 });
 }
 
 // Proves a root's `.DS_Store` carries this layout and nothing else.
-export async function verifyFinderLayout(mount, { volumeName = dmgLayout.volumeName } = {}) {
+export async function verifyFinderLayout(mount, { volumeName = dmgLayout.volumeName, catalogId = identity } = {}) {
   const entries = decodeDSStore(await readFile(join(mount, '.DS_Store')));
   const find = (name, code) => {
     const found = entries.filter(entry => entry.name === name && entry.code === code);
@@ -109,6 +114,6 @@ export async function verifyFinderLayout(mount, { volumeName = dmgLayout.volumeN
     }
   }
   const background = await stat(join(mount, backgroundFile));
-  if (alias.target.cnid !== background.ino) throw new Error('DS_Store background alias does not identify the packaged background file');
+  if (alias.target.cnid !== catalogId(background.ino)) throw new Error('DS_Store background alias does not identify the packaged background file');
   assertDmgRoot(await readdir(mount), { required: hiddenMembers, tolerated: systemHiddenMembers });
 }

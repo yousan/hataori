@@ -275,6 +275,9 @@ function macSeconds(date) {
 // `target` is { name, folderName, path: '/.background/background.png',
 // cnid, folderCnid, cnidPath: [number], created: Date }.
 export function encodeAlias(volume, target) {
+  for (const id of [target.cnid, target.folderCnid, ...target.cnidPath]) {
+    if (!Number.isInteger(id) || id < 0 || id > 0xffffffff) throw new RangeError('An alias needs 32-bit HFS+ catalog node IDs');
+  }
   const volumeSeconds = macSeconds(volume.created), targetSeconds = macSeconds(target.created);
   const fixed = Buffer.alloc(150 - 8);
   let at = 0;

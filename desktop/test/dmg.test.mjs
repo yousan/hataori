@@ -14,6 +14,8 @@ import {
   Real, decodeAlias, decodeBinaryPlist, decodeDSStore, encodeAlias, encodeBinaryPlist, encodeDSStore, iconLocation,
 } from '../scripts/ds-store.mjs';
 
+// The scratch directory may be on APFS (64-bit inodes); an HFS+ volume's catalog IDs are 32-bit.
+const catalogId = ino => Number(BigInt(ino) % 4294967296n);
 const everyMember = [...visibleMembers, ...hiddenMembers];
 
 test('the root allows exactly two visible items and an enumerated set of hidden ones', () => {
@@ -51,7 +53,7 @@ async function mountFixture(t) {
 
 test('the Finder layout places both icons, sizes the window and names the packaged background', async t => {
   const mount = await mountFixture(t);
-  await writeFinderLayout(mount);
+  await writeFinderLayout(mount, { catalogId });
   const entries = decodeDSStore(await readFile(join(mount, '.DS_Store')));
   const record = (name, code) => entries.find(entry => entry.name === name && entry.code === code).value;
   assert.equal(entries.length, 6);
@@ -76,31 +78,36 @@ test('the Finder layout places both icons, sizes the window and names the packag
   // The app sits left of the shortcut on one row, so the drag runs left to right.
   assert.ok(app.readUInt32BE(0) < applications.readUInt32BE(0));
   assert.equal(app.readUInt32BE(4), applications.readUInt32BE(4));
-  await verifyFinderLayout(mount);
-  await assert.rejects(() => writeFinderLayout(mount), { code: 'EEXIST' });
+  await verifyFinderLayout(mount, { catalogId });
+  await assert.rejects(() => writeFinderLayout(mount, { catalogId }), { code: 'EEXIST' });
 });
 
 test('layout verification refuses an extra visible item, an unexpected hidden item, a replaced background or another layout', async t => {
   const mount = await mountFixture(t);
-  await writeFinderLayout(mount);
-  await verifyFinderLayout(mount);
+  await writeFinderLayout(mount, { catalogId });
+  await verifyFinderLayout(mount, { catalogId });
   await writeFile(join(mount, 'install.command'), '');
-  await assert.rejects(() => verifyFinderLayout(mount), /exactly Applications and hataori\.app/u);
+  await assert.rejects(() => verifyFinderLayout(mount, { catalogId }), /exactly Applications and hataori\.app/u);
   await rm(join(mount, 'install.command'));
   await writeFile(join(mount, '.hidden-extra'), '');
-  await assert.rejects(() => verifyFinderLayout(mount), /Unexpected hidden DMG member \.hidden-extra/u);
+  await assert.rejects(() => verifyFinderLayout(mount, { catalogId }), /Unexpected hidden DMG member \.hidden-extra/u);
   await rm(join(mount, '.hidden-extra'));
-  await verifyFinderLayout(mount);
+  await verifyFinderLayout(mount, { catalogId });
   // A different file at the background path has other identifiers than the alias records.
   await writeFile(join(mount, '.background/replacement'), 'replaced');
   await rename(join(mount, '.background/replacement'), join(mount, backgroundFile));
-  await assert.rejects(() => verifyFinderLayout(mount), /alias does not identify/u);
+  await assert.rejects(() => verifyFinderLayout(mount, { catalogId }), /alias does not identify/u);
   const other = await mountFixture(t);
-  await writeFinderLayout(other);
+  await writeFinderLayout(other, { catalogId });
   await rm(join(other, '.DS_Store'));
   const entries = [{ name: '.', code: 'vSrn', type: 'long', value: 1 }];
   await writeFile(join(other, '.DS_Store'), encodeDSStore(entries));
-  await assert.rejects(() => verifyFinderLayout(other), /unexpected records/u);
+  await assert.rejects(() => verifyFinderLayout(other, { catalogId }), /unexpected records/u);
+});
+
+test('an alias refuses identifiers an HFS+ catalog cannot hold', async t => {
+  const mount = await mountFixture(t);
+  await assert.rejects(() => writeFinderLayout(mount, { catalogId: () => 2 ** 33 }), /32-bit HFS\+ catalog node IDs/u);
 });
 
 test('the DS_Store writer is deterministic and byte-identical to the verified reference output', () => {
