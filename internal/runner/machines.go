@@ -401,12 +401,15 @@ func (r *Runner) inheritWorkspace(ctx context.Context, id int64, workspace strin
 // actRemote persists the exact effect before sending it. The main's written
 // input marker is already durable. Replay rebuilds codecs without this method.
 func (r *Runner) actRemote(lv *live, a agent.Actions, failed func(bool)) (result error) {
+	// Only an unsuccessful remote observation/effect invalidates the machine.
+	// Local validation and journal failures say nothing about its connection.
+	var remoteFailure bool
 	if r.AwayEnabled && !r.sessionChecked(lv.id) {
 		failed(true) // readiness refused before any effect was journaled or sent
 		return core.ErrMachineUnchecked
 	}
 	defer func() {
-		if result != nil && r.AwayEnabled {
+		if result != nil && remoteFailure && r.AwayEnabled {
 			key, err := r.sessionMachine(lv.id)
 			if err == nil {
 				if m := r.Remotes[key]; m.Failed != nil {
@@ -418,11 +421,13 @@ func (r *Runner) actRemote(lv *live, a agent.Actions, failed func(bool)) (result
 	}()
 	remote, ok := lv.io.(*machineio.Remote)
 	if !ok {
+		remoteFailure = true
 		return errors.New("runner: remote effect transport is unavailable")
 	}
 	ctx := context.Background()
 	info, err := remote.Info(ctx)
 	if err != nil {
+		remoteFailure = true
 		failed(true)
 		return err
 	}
@@ -471,6 +476,8 @@ func (r *Runner) actRemote(lv *live, a agent.Actions, failed func(bool)) (result
 			return &holder.NotSent{Err: err}
 		}
 		if err := r.machineEffectFor(ctx, lv, remote, m, inputs...); err != nil {
+			var local *localMachineActionError
+			remoteFailure = !errors.As(err, &local)
 			var nothing *holder.NotSent
 			failed(errors.As(err, &nothing))
 			return err
@@ -502,30 +509,52 @@ func (r *Runner) actRemote(lv *live, a agent.Actions, failed func(bool)) (result
 			return &holder.NotSent{Err: err}
 		}
 		if err := r.machineEffectFor(ctx, lv, remote, m, inputs...); err != nil {
+			var local *localMachineActionError
+			remoteFailure = !errors.As(err, &local)
 			return err
 		}
 	}
 	return nil
 }
 
+// localMachineActionError marks failures proven to precede the effect RPC.
+// It is deliberately distinct from NotSent, which also wraps transport errors.
+// Once an RPC is attempted, receipt/persistence ambiguity remains conservative.
+type localMachineActionError struct{ error }
+
+func (e *localMachineActionError) Unwrap() error { return e.error }
+
 func (r *Runner) machineEffect(ctx context.Context, id int64, remote *machineio.Remote, m workerproto.Message, inputs ...string) error {
 	return r.machineEffectFor(ctx, &live{id: id}, remote, m, inputs...)
 }
 
 func (r *Runner) machineEffectFor(ctx context.Context, lv *live, remote *machineio.Remote, m workerproto.Message, inputs ...string) error {
+	inputJSON, _ := json.Marshal(inputs)
+	if _, err := workerproto.Encode(m); err != nil {
+		// This is definite no-write proof, just as an encoded refusal from
+		// Call was before the local check. Retire the matching accepted answer
+		// atomically without inventing a journaled or delivered effect.
+		var resolution error
+		if len(inputs) > 0 {
+			resolution = r.recordActionResolution(lv, 0, string(inputJSON), "refused", false)
+			if errors.Is(resolution, core.ErrMachineUnchecked) {
+				resolution = nil
+			}
+		}
+		return &localMachineActionError{errors.Join(&holder.NotSent{Err: err}, resolution)}
+	}
 	id := lv.id
 	b, err := json.Marshal(m)
 	if err != nil {
-		return err
+		return &localMachineActionError{err}
 	}
-	inputJSON, _ := json.Marshal(inputs)
 	_, err = r.Store.DB.ExecContext(ctx, `INSERT INTO session_machine_actions(session_id,run,operation,key,request,state,inputs) VALUES(?,?,?,?,?,'pending',?) ON CONFLICT(session_id,run,operation,key) DO NOTHING`, id, remote.Target.Run, m.Op, m.Key, string(b), string(inputJSON))
 	if err != nil {
-		return &holder.NotSent{Err: err}
+		return &localMachineActionError{&holder.NotSent{Err: err}}
 	}
 	var action int64
 	if err := r.Store.DB.QueryRowContext(ctx, `SELECT id FROM session_machine_actions WHERE session_id=? AND run=? AND operation=? AND key=?`, id, remote.Target.Run, m.Op, m.Key).Scan(&action); err != nil {
-		return &holder.NotSent{Err: err}
+		return &localMachineActionError{&holder.NotSent{Err: err}}
 	}
 	_, err = remote.Effect(ctx, m)
 	state := "complete"

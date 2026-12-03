@@ -45,6 +45,9 @@ func Scrub(reason string) string {
 		}
 	}
 	reason = strings.TrimSpace(reason)
+	if summary := settingsRefusal(reason); summary != "" {
+		return summary
+	}
 	for _, known := range []string{
 		"blocked at start", "cannot resume", "resumed another session",
 		"the window took no input", "not delivered", "api_error", "unavailable",
