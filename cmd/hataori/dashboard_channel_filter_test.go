@@ -28,6 +28,10 @@ func TestDashboardChannelSelector(t *testing.T) {
 }
 
 func channelSelectorBrowser(t *testing.T, lang, scheme string) {
+	screenshotName := lang
+	if scheme == "dark" {
+		screenshotName += "-dark-start"
+	}
 	var mu sync.Mutex
 	var writes, unexpected []string
 	var sends []map[string]any
@@ -177,7 +181,7 @@ func channelSelectorBrowser(t *testing.T, lang, scheme string) {
 	navigate()
 	b.until("permitted identity", `document.querySelector('.me-name')?.textContent === 'fixture-a'`)
 	// Baseline is the delivered page with the selector collapsed/showing all.
-	channelScreenshot(t, b, "before-"+lang)
+	channelScreenshot(t, b, "before-"+screenshotName)
 	b.click(`.channel-filter summary`)
 	b.until("selector choices", `document.querySelectorAll('[data-channel-option]').length === 3`)
 	setSearch := func(query string) {
@@ -238,7 +242,7 @@ func channelSelectorBrowser(t *testing.T, lang, scheme string) {
 	}
 	b.click(`[data-tool="theme"]`)
 	b.until(wantTheme+" selector theme", `document.documentElement.dataset.theme === `+js(wantTheme))
-	channelScreenshot(t, b, "after-"+lang)
+	channelScreenshot(t, b, "after-"+screenshotName)
 	// Reload the same identity restores favorites/preset without storing a bearer.
 	navigate()
 	b.click(`.channel-filter summary`)
@@ -272,7 +276,7 @@ func channelSelectorBrowser(t *testing.T, lang, scheme string) {
 	if !fits {
 		t.Fatal("selector overflows narrow viewport")
 	}
-	channelScreenshot(t, b, "narrow-"+lang)
+	channelScreenshot(t, b, "narrow-"+screenshotName)
 	b.click(`.channel-filter-heading button`)
 	b.until("reset shows all", `document.querySelector('.channel-filter summary').textContent.includes('3')`)
 	b.eval(`Object.keys(localStorage).some(k=>k.startsWith('hataori.channels.'))`, &safe)
