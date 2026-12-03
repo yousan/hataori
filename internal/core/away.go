@@ -38,6 +38,9 @@ type heldAction struct {
 // RevalidateInitial runs inside the read commit before unwritten initial
 // input. A ready event may have changed creating to idle during catch-up.
 func (c *Core) RevalidateInitial(ctx context.Context, tx *store.Tx, sid int64) error {
+	if err := c.revalidateSubscriptionInitial(ctx, tx, sid); err != nil {
+		return err
+	}
 	if c.Deferred != nil {
 		if err := c.Deferred.RevalidateTx(ctx, tx, sid, "first"); err != nil {
 			if !errors.Is(err, ErrForbidden) {
@@ -81,7 +84,7 @@ func (c *Core) RevalidateInitial(ctx context.Context, tx *store.Tx, sid int64) e
 	if f.NoInput || f.Written {
 		return nil
 	}
-	old := control.Caller{Principal: f.Principal, From: f.From, Via: f.Via}
+	old := control.Caller{Webhook: f.Webhook, Principal: f.Principal, From: f.From, Via: f.Via}
 	var fresh control.Caller
 	var err error
 	if c.Away.Caller == nil || !c.Scopes[scope].Enabled {
@@ -105,7 +108,7 @@ func (c *Core) RevalidateInitial(ctx context.Context, tx *store.Tx, sid int64) e
 		if api.caller.Principal != old.Principal {
 			err = ErrForbidden
 		} else {
-			err = api.act(op, name, scope)
+			err = api.act(ctx, op, name, scope)
 		}
 	}
 	if err == nil {
@@ -147,7 +150,7 @@ func (c *Core) RevalidateInitial(ctx context.Context, tx *store.Tx, sid int64) e
 }
 
 func (c *Core) keepPendingAuthority(ctx context.Context, tx *store.Tx, pending int64, caller control.Caller, op control.Ops) error {
-	if c.Away == nil {
+	if c.Away == nil && c.Subscriptions == nil {
 		return nil
 	}
 	caller.May = 0
@@ -166,6 +169,9 @@ func (c *Core) keepPendingAuthority(ctx context.Context, tx *store.Tx, pending i
 // RevalidatePending covers accepted-before-disconnection inputs, including the
 // race between a successful API readiness check and the first transport write.
 func (c *Core) RevalidatePending(ctx context.Context, sid, pending int64) error {
+	if err := c.revalidateSubscriptionPending(ctx, sid, pending); err != nil {
+		return err
+	}
 	if c.Deferred != nil {
 		var refused error
 		err := c.Store.Update(ctx, func(tx *store.Tx) error {

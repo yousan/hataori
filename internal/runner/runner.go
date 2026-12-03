@@ -348,7 +348,7 @@ func (r *Runner) Start(ctx context.Context, l core.Launch) (result error) {
 	}
 	spec := agent.Spec{Dir: l.Dir, StateDir: StateDir(r.Root, l.Session), Model: l.Model, Effort: l.Effort,
 		Instructions: r.Instructions, Approvals: agent.AllowAll}
-	first := firstInput{AcceptedOperation: cmp.Or(l.AcceptedOperation, control.OpStart), Principal: l.Principal, From: l.From, Key: l.Key, Text: l.Input.Text, Context: l.Context, Link: l.Input.Link,
+	first := firstInput{Webhook: l.Webhook, AcceptedOperation: cmp.Or(l.AcceptedOperation, control.OpStart), Principal: l.Principal, From: l.From, Key: l.Key, Text: l.Input.Text, Context: l.Context, Link: l.Input.Link,
 		Before: l.Input.Before, After: l.Input.After, Via: l.Input.Via, NoInput: l.NoInput, Files: l.Input.Files}
 	if remote, err := r.isRemote(ctx, l.Session); err != nil {
 		return err
@@ -1391,37 +1391,10 @@ func (r *Runner) setWrittenTx(ctx context.Context, tx *store.Tx, lv *live, ids [
 // host has taken it. One the codec refuses is removed, and its error
 // returned. lv.mu is held.
 func (r *Runner) handOver(lv *live, pending int64, answer bool, f func() (agent.Actions, error)) error {
-	if r.RevalidatePending != nil {
-		if err := r.RevalidatePending(context.Background(), lv.id, pending); err != nil {
-			data, _ := json.Marshal(map[string]any{"action": "pending input", "state": "refused", "reason": "authorization or scope changed; queued delivery was withdrawn"})
-			recordErr := r.Store.Update(context.Background(), func(tx *store.Tx) error {
-				if answer {
-					return r.refusePendingAnswerTx(context.Background(), tx, lv.id, pending, "authorization or scope changed; queued answer was withdrawn")
-				}
-				var id control.ThreadID
-				if e := tx.QueryRowContext(context.Background(), `SELECT thread_id FROM sessions WHERE id=?`, lv.id).Scan(&id); e != nil {
-					return e
-				}
-				if !answer {
-					var seq uint64
-					if e := tx.QueryRowContext(context.Background(), `SELECT last_seq+1 FROM sessions WHERE id=?`, lv.id).Scan(&seq); e != nil {
-						return e
-					}
-					if e := r.Machine.ApplyTx(context.Background(), tx, lv.id, session.Input{Kind: session.AgentEvent, Agent: agent.Event{Kind: agent.TurnEnded, Seq: seq, Input: strconv.FormatInt(pending, 10), Status: agent.Failed, Reason: agent.NotDelivered}}); e != nil {
-						return e
-					}
-				}
-				_, e := tx.Append(context.Background(), control.Event{Thread: id, Kind: "machine_action", Data: data})
-				return e
-			})
-			if recordErr != nil {
-				return errors.Join(err, recordErr)
-			}
-			r.Store.DB.QueryRow(`SELECT last_seq FROM sessions WHERE id=?`, lv.id).Scan(&lv.seq)
-			r.dropPending(pending)
-			return err
-		}
+	if err := r.revalidatePending(lv, pending, answer); err != nil {
+		return err
 	}
+
 	if r.Deferred != nil {
 		// A later accepted input can emit an action while an older deferred
 		// receipt is pending. If that action is fenced and reconstructed,
@@ -1460,6 +1433,45 @@ func (r *Runner) handOver(lv *live, pending int64, answer bool, f func() (agent.
 	}
 	r.dropPending(pending)
 	return err
+}
+
+// revalidatePending also runs after a codec releases an input it held while busy.
+func (r *Runner) revalidatePending(lv *live, pending int64, answer bool) error {
+	if r.RevalidatePending != nil {
+		if err := r.RevalidatePending(context.Background(), lv.id, pending); err != nil {
+			if errors.Is(err, core.ErrMachineUnchecked) {
+				return err
+			}
+			data, _ := json.Marshal(map[string]any{"action": "pending input", "state": "refused", "reason": "authorization or scope changed; queued delivery was withdrawn"})
+			recordErr := r.Store.Update(context.Background(), func(tx *store.Tx) error {
+				if answer {
+					return r.refusePendingAnswerTx(context.Background(), tx, lv.id, pending, "authorization or scope changed; queued answer was withdrawn")
+				}
+				var id control.ThreadID
+				if e := tx.QueryRowContext(context.Background(), `SELECT thread_id FROM sessions WHERE id=?`, lv.id).Scan(&id); e != nil {
+					return e
+				}
+				if !answer {
+					var seq uint64
+					if e := tx.QueryRowContext(context.Background(), `SELECT last_seq+1 FROM sessions WHERE id=?`, lv.id).Scan(&seq); e != nil {
+						return e
+					}
+					if e := r.Machine.ApplyTx(context.Background(), tx, lv.id, session.Input{Kind: session.AgentEvent, Agent: agent.Event{Kind: agent.TurnEnded, Seq: seq, Input: strconv.FormatInt(pending, 10), Status: agent.Failed, Reason: agent.NotDelivered}}); e != nil {
+						return e
+					}
+				}
+				_, e := tx.Append(context.Background(), control.Event{Thread: id, Kind: "machine_action", Data: data})
+				return e
+			})
+			if recordErr != nil {
+				return errors.Join(err, recordErr)
+			}
+			r.Store.DB.QueryRow(`SELECT last_seq FROM sessions WHERE id=?`, lv.id).Scan(&lv.seq)
+			r.dropPending(pending)
+			return err
+		}
+	}
+	return nil
 }
 
 // answerGiven records attachment delivery and removes the answer together,
@@ -2454,6 +2466,12 @@ func (r *Runner) do(lv *live, a agent.Actions) error {
 // act hands input to the agent through its holder and answers waiting hook
 // calls. It returns the first error, which it has logged.
 func (r *Runner) act(lv *live, a agent.Actions) error {
+	if err := r.revalidateActions(lv, a); err != nil {
+		if a.KeysFailed != nil {
+			a.KeysFailed(true)
+		}
+		return err
+	}
 	if lv.deferredBlocked && (len(a.Keys) > 0 || len(a.Write) > 0 || len(a.Reply) > 0) {
 		r.holdDeferredActions(lv, []agent.Actions{a})
 		return core.ErrMachineUnchecked
@@ -2937,7 +2955,7 @@ func (r *Runner) replaceTx(ctx context.Context, tx *store.Tx, lv *live) (*replac
 			return nil, err
 		}
 	}
-	first := firstInput{AcceptedOperation: old.AcceptedOperation, Principal: old.Principal, From: old.From, Key: old.Key, Text: old.Text, Link: old.Link,
+	first := firstInput{Webhook: old.Webhook, AcceptedOperation: old.AcceptedOperation, Principal: old.Principal, From: old.From, Key: old.Key, Text: old.Text, Link: old.Link,
 		Before: old.Before, After: old.After, Via: old.Via, Files: old.Files, Attachments: old.Attachments, Context: earlier, Dir: dir, NoInput: old.NoInput}
 	fb, _ := json.Marshal(first)
 	now := time.Now().UnixMilli()

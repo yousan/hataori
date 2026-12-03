@@ -407,6 +407,10 @@ type API interface {
 // Start, Send, Answer, Stop, Close and Remove are refused unless the
 // Principal is the owner or one of the people of the thread's scope.
 type Caller struct {
+	// Webhook is authenticated by the chat adapter, never by a wire request.
+	// Durable caller records retain it; it does not replace person/scope grants.
+	Webhook bool
+
 	// DashboardGrant binds a member link request to one approved non-bearer intent.
 	// A browser session and a plugin never acquire sign-in permission from it.
 	DashboardGrant *DashboardGrant

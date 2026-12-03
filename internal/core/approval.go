@@ -140,10 +140,16 @@ func (a *api) answerApproval(ctx context.Context, req control.RequestID, ans con
 		a.hidden("Answer", "request", string(req), scope)
 		return noRequestErr(req)
 	}
-	if err := a.act(control.OpAnswer, "Answer", scope); err != nil {
+	if err := a.act(ctx, control.OpAnswer, "Answer", scope); err != nil {
+		return err
+	}
+	if err := a.subscriptionThread(ctx, "Answer", scope, thread); err != nil {
 		return err
 	}
 	if err := a.ordinaryOnly(ctx, "Answer", scope, thread); err != nil {
+		return err
+	}
+	if err := a.subscriptionThread(ctx, "Answer", scope, target); err != nil {
 		return err
 	}
 	if string(a.caller.Principal) == principal {
