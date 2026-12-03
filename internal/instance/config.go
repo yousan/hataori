@@ -56,6 +56,8 @@ type Config struct {
 	// command for the owner (section 4.7); "login_relay": false switches it
 	// off, and the alert stays.
 	LoginRelay bool
+	// ReportOffers sends private failure draft offers; default true.
+	ReportOffers bool
 	// ProgressLogs publishes detailed per-turn tool activity; default true.
 	ProgressLogs    bool
 	ProgressLogMode activity.Mode
@@ -212,6 +214,9 @@ type Supervisor struct {
 	// section 7.1, "Its directory and its notes"). Each is absolute, and no
 	// two have the same base name, also when told apart by case only.
 	Files []string
+	// Workers is the scoped running-worker target; zero disables capacity wakes.
+	// Parsing stores the target only; wake delivery is wired separately.
+	Workers int
 }
 
 // Repo is one entry of a supervisor's repos.
@@ -339,6 +344,7 @@ type fileSupervisor struct {
 		To   string `json:"to"`
 		Zone string `json:"zone"`
 	} `json:"quiet_hours"`
+	Workers json.RawMessage `json:"workers"`
 }
 
 // Dashboard is the "dashboard" section of the config: a loopback listener,
@@ -427,6 +433,7 @@ type fileConfig struct {
 	Model            string                     `json:"model"`
 	Effort           string                     `json:"effort"`
 	Context          *int                       `json:"context_bytes"`
+	ReportOffers     *bool                      `json:"report_offers"`
 	LoginRelay       *bool                      `json:"login_relay"`
 	HostTerms        bool                       `json:"host_terminals"`
 	HostInput        bool                       `json:"host_input"`
@@ -503,6 +510,7 @@ func ParseConfig(data []byte) (*Config, error) {
 	}
 	c := &Config{
 		LoginRelay:      f.LoginRelay == nil || *f.LoginRelay,
+		ReportOffers:    f.ReportOffers == nil || *f.ReportOffers,
 		ProgressLogs:    mode != activity.Off,
 		ProgressLogMode: mode,
 		HostTerminals:   f.HostTerms,
@@ -782,6 +790,11 @@ func ParseConfig(data []byte) (*Config, error) {
 			}
 			if err := sc.Supervisor.posts(sv, key+".supervisor"); err != nil {
 				return nil, err
+			}
+			if len(sv.Workers) != 0 {
+				if err := json.Unmarshal(sv.Workers, &sc.Supervisor.Workers); err != nil || sc.Supervisor.Workers < 0 {
+					return nil, fmt.Errorf("config: key %q must be a non-negative integer", key+".supervisor.workers")
+				}
 			}
 			bases := map[string]int{}
 			for j, f := range sv.Files {

@@ -169,7 +169,8 @@ func (s *Server) serveConn(ctx context.Context, c *net.UnixConn) {
 		return
 	}
 	// Whatever the hello's decoder read ahead belongs to the requests.
-	dec = json.NewDecoder(bufio.NewReader(io.MultiReader(dec.Buffered(), c)))
+	input := bufio.NewReader(io.MultiReader(dec.Buffered(), c))
+	dec = json.NewDecoder(input)
 	if major(h.Version) != major(Version) {
 		msg := versionError(h.Version, Version).Error()
 		s.Log.Warn("control connection refused", "reason", msg)
@@ -217,12 +218,16 @@ func (s *Server) serveConn(ctx context.Context, c *net.UnixConn) {
 	if s.Peered != nil {
 		s.Peered(api, p)
 	}
+	var peerDecoder interface{ Decode(any) error } = dec
+	if p.readLimit > 0 {
+		peerDecoder = newRecordDecoder(io.MultiReader(dec.Buffered(), input), p.readLimit)
+	}
 	defer func() {
 		s.mu.Lock()
 		delete(s.peers, p)
 		s.mu.Unlock()
 	}()
-	err = p.serve(ctx, dec, func(req request) bool {
+	err = p.serve(ctx, peerDecoder, func(req request) bool {
 		if req.Op != "Events" && req.Op != "Terminal" && req.Op != "OperateHost" {
 			return false
 		}

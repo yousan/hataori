@@ -1,0 +1,4 @@
+{"status":"success","data":{"resultType":"matrix","result":[
+{"metric":{"instance":"node-a:9100","job":"node"},"values":[[1000,"12.5"],[1060,"0"],[1120,"40.25"]]},
+{"metric":{"instance":"node-b:9100","job":"node"},"values":[[1000,"80"],[1060,"81.5"],[1120,"82"]]}
+]}}

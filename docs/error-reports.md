@@ -42,5 +42,6 @@ if needed, the reason is shortened first with the same marker. Metadata remains.
 
 The URL targets the project's issue creation form. Hataori does not open it or
 send anything to GitHub. The person reads the draft, optionally opens the link,
-reviews the prefilled issue and chooses whether to submit it. This feature
-does not include an agent-written summary or automatic submission.
+reviews the prefilled issue and chooses whether to submit it. An optional [agent-written summary](report-summary.md) requires an explicit
+request and uses the owner's configured agent and quota. Ordinary drafts never
+start an agent; nothing submits an issue automatically.
