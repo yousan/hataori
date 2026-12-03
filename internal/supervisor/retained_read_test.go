@@ -11,13 +11,13 @@ func retainedReadFixture() []retainedReadSegment {
 	clean := retainedReadSource{WakeOrigin{Thread: 1, Turn: 2}, WakeClean}
 	outside := retainedReadSource{WakeOrigin{Thread: 1, Turn: 1}, WakeOutside}
 	return []retainedReadSegment{
+		{retainedReadOutput, "clean-marker", []retainedReadSource{clean}},
 		{retainedReadTitle, "title-marker", []retainedReadSource{outside, clean}},
 		{retainedReadOutput, "output-marker", []retainedReadSource{outside}},
 		{retainedReadQuestion, "question-marker", []retainedReadSource{outside}},
 		{retainedReadChoice, "choice-marker", []retainedReadSource{outside}},
 		{retainedReadRequest, "request-marker", []retainedReadSource{outside}},
 		{retainedReadOutcome, "outcome-marker", []retainedReadSource{outside}},
-		{retainedReadOutput, "clean-marker", []retainedReadSource{clean}},
 	}
 }
 
@@ -25,7 +25,7 @@ func TestRetainedReadRecordsAllSourcesBeforeAnyMarker(t *testing.T) {
 	in := retainedReadFixture()
 	var recorded []retainedReadSource
 	var want []retainedReadSource
-	for _, s := range in[:6] {
+	for _, s := range in[1:] {
 		want = append(want, s.Sources...)
 	}
 	out, err := sequenceRetainedRead(context.Background(), in, func(_ context.Context, s retainedReadSource) error {
@@ -81,7 +81,7 @@ func TestRetainedReadInvalidProvenanceRefusesWholeBatch(t *testing.T) {
 		func(in []retainedReadSegment) { in[6].Sources[0].Origin.Turn = 0 },
 		func(in []retainedReadSegment) { in[6].Sources[0].Provenance = WakeProvenanceUnknown },
 		func(in []retainedReadSegment) { in[6].Sources[0].Provenance = WakeProvenance(99) },
-		func(in []retainedReadSegment) { in[6].Sources[0].Origin.Turn = 1 },
+		func(in []retainedReadSegment) { in[0].Sources[0].Origin.Turn = 1 },
 		func(in []retainedReadSegment) { in[6].Kind = "unknown" },
 	} {
 		in := retainedReadFixture()
@@ -106,8 +106,8 @@ func TestRetainedReadReplacementAndCallbackMutationKeepProducer(t *testing.T) {
 	var recorded []retainedReadSource
 	out, err := sequenceRetainedRead(context.Background(), in, func(_ context.Context, source retainedReadSource) error {
 		recorded = append(recorded, source)
-		in[0].Text = "replacement-title"
-		in[0].Sources[0] = retainedReadSource{WakeOrigin{Thread: 1, Turn: 99}, WakeClean}
+		in[1].Text = "replacement-title"
+		in[1].Sources[0] = retainedReadSource{WakeOrigin{Thread: 1, Turn: 99}, WakeClean}
 		return nil
 	}, func(_ context.Context, s retainedReadSegment) (string, error) {
 		if s.Kind == retainedReadTitle && (s.Sources[0].Origin.Turn != 1 || s.Sources[0].Provenance != WakeOutside) {
@@ -115,13 +115,13 @@ func TestRetainedReadReplacementAndCallbackMutationKeepProducer(t *testing.T) {
 		}
 		return s.Text, nil
 	})
-	if err != nil || out[0] != "title-marker" || recorded[0].Origin.Turn != 1 {
+	if err != nil || out[1] != "title-marker" || recorded[0].Origin.Turn != 1 {
 		t.Fatalf("replacement affected retained read: %v %v %v", out, err, recorded)
 	}
 }
 
 func TestRetainedReadCleanNeedsNoRecorderAndErrorsReturnNoText(t *testing.T) {
-	in := retainedReadFixture()[6:]
+	in := retainedReadFixture()[:1]
 	out, err := sequenceRetainedRead(context.Background(), in, nil, func(_ context.Context, s retainedReadSegment) (string, error) { return s.Text, nil })
 	if err != nil || !reflect.DeepEqual(out, []string{"clean-marker"}) {
 		t.Fatalf("clean read = %v %v", out, err)
@@ -141,5 +141,24 @@ func TestRetainedReadCleanNeedsNoRecorderAndErrorsReturnNoText(t *testing.T) {
 	out, err = sequenceRetainedRead(context.Background(), in, nil, func(_ context.Context, s retainedReadSegment) (string, error) { return s.Text, errors.New(s.Text) })
 	if out != nil || err != errRetainedRead {
 		t.Fatal("renderer failure returned text or leaked its error")
+	}
+	for _, cancelRender := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(context.Background())
+		calls := 0
+		out, err = sequenceRetainedRead(ctx, append(in, in...), nil, func(_ context.Context, s retainedReadSegment) (string, error) {
+			calls++
+			if calls == 2 {
+				if cancelRender {
+					cancel()
+				} else {
+					return s.Text, errors.New("renderer failed after partial output")
+				}
+			}
+			return s.Text, nil
+		})
+		cancel()
+		if calls != 2 || out != nil || err != errRetainedRead {
+			t.Fatalf("partial output escaped: cancel=%v calls=%d out=%v err=%v", cancelRender, calls, out, err)
+		}
 	}
 }
