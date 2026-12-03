@@ -14,7 +14,7 @@ import (
 // omits ACLs on resource forks, whose authority belongs to their data fork.
 // An arbitrary *os.File is therefore insufficient input to the ACL checker.
 type snapshotDarwinFile struct {
-	*os.File
+	file     *os.File
 	dataFork bool
 }
 
@@ -47,5 +47,5 @@ func snapshotDarwinOpen(parent *os.File, name string) (*snapshotDarwinFile, erro
 		}
 		return nil, errSnapshot
 	}
-	return &snapshotDarwinFile{File: opened, dataFork: true}, nil
+	return &snapshotDarwinFile{file: opened, dataFork: true}, nil
 }

@@ -21,7 +21,7 @@ func TestSnapshotDarwinPrivateNoCGO(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer opened.Close()
+	defer opened.file.Close()
 	if snapshotDarwinPrivate(opened, false) != errSnapshot {
 		t.Fatal("unverifiable ACL accepted")
 	}

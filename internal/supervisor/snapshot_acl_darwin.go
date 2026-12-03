@@ -97,10 +97,10 @@ import (
 // Only local APFS/HFS data forks opened by snapshotDarwinOpen are supported.
 // Arbitrary descriptors (including resource forks) have no accepted provenance.
 func snapshotDarwinPrivate(f *snapshotDarwinFile, directory bool) error {
-	if f == nil || f.File == nil || !f.dataFork {
+	if f == nil || f.file == nil || !f.dataFork {
 		return errSnapshot
 	}
-	conn, err := f.SyscallConn()
+	conn, err := f.file.SyscallConn()
 	if err != nil {
 		return errSnapshot
 	}

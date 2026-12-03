@@ -100,7 +100,7 @@ func snapshotDarwinObject(t *testing.T, directory bool) *snapshotDarwinFile {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { opened.Close() })
+	t.Cleanup(func() { opened.file.Close() })
 	return opened
 }
 
@@ -119,7 +119,7 @@ func TestSnapshotDarwinPrivateACL(t *testing.T) {
 				t.Run(acl, func(t *testing.T) {
 					f := snapshotDarwinObject(t, directory)
 					if acl != "absent" {
-						snapshotDarwinSetFixture(t, tool, f.File, acl)
+						snapshotDarwinSetFixture(t, tool, f.file, acl)
 					}
 					err := snapshotDarwinPrivate(f, directory)
 					refuse := acl == "allow" || acl == "inherit" || acl == "deny-allow"
@@ -138,26 +138,26 @@ func TestSnapshotDarwinPrivateDescriptor(t *testing.T) {
 		t.Run(map[bool]string{false: "private-original", true: "allow-original"}[originalAllows], func(t *testing.T) {
 			f := snapshotDarwinObject(t, false)
 			if originalAllows {
-				snapshotDarwinSetFixture(t, tool, f.File, "allow")
+				snapshotDarwinSetFixture(t, tool, f.file, "allow")
 			}
-			if err := os.Rename(f.Name(), f.Name()+"-pinned"); err != nil {
+			if err := os.Rename(f.file.Name(), f.file.Name()+"-pinned"); err != nil {
 				t.Fatal(err)
 			}
-			replacement, err := os.OpenFile(f.Name(), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+			replacement, err := os.OpenFile(f.file.Name(), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer replacement.Close()
-			parent, err := os.Open(filepath.Dir(f.Name()))
+			parent, err := os.Open(filepath.Dir(f.file.Name()))
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer parent.Close()
-			openedReplacement, err := snapshotDarwinOpen(parent, filepath.Base(f.Name()))
+			openedReplacement, err := snapshotDarwinOpen(parent, filepath.Base(f.file.Name()))
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer openedReplacement.Close()
+			defer openedReplacement.file.Close()
 			if !originalAllows {
 				snapshotDarwinSetFixture(t, tool, replacement, "allow")
 			}
@@ -177,16 +177,16 @@ func TestSnapshotDarwinPrivateRefusals(t *testing.T) {
 		if snapshotDarwinPrivate(f, !directory) != errSnapshot {
 			t.Fatal("wrong object type accepted")
 		}
-		if err := f.Chmod(0o644); err != nil {
+		if err := f.file.Chmod(0o644); err != nil {
 			t.Fatal(err)
 		}
 		if snapshotDarwinPrivate(f, directory) != errSnapshot {
 			t.Fatal("public mode accepted")
 		}
-		if err := f.Chmod(0o600); err != nil {
+		if err := f.file.Chmod(0o600); err != nil {
 			t.Fatal(err)
 		}
-		f.Close()
+		f.file.Close()
 		if snapshotDarwinPrivate(f, directory) != errSnapshot {
 			t.Fatal("unverifiable closed descriptor accepted")
 		}
@@ -203,7 +203,7 @@ func TestSnapshotDarwinPrivateRefusals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
+	defer f.file.Close()
 	if snapshotDarwinPrivate(f, false) != errSnapshot {
 		t.Fatal("device accepted")
 	}
@@ -213,7 +213,7 @@ func TestSnapshotDarwinPrivateKernelFacts(t *testing.T) {
 	f := snapshotDarwinObject(t, true)
 	var st unix.Stat_t
 	var fs unix.Statfs_t
-	if unix.Fstat(int(f.Fd()), &st) != nil || unix.Fstatfs(int(f.Fd()), &fs) != nil {
+	if unix.Fstat(int(f.file.Fd()), &st) != nil || unix.Fstatfs(int(f.file.Fd()), &fs) != nil {
 		t.Fatal("cannot inspect disposable directory")
 	}
 	uid := uint32(os.Geteuid())
@@ -310,7 +310,7 @@ int main(int argc, char **argv) {
 		t.Fatalf("private FD positive control: %v", err)
 	}
 	for _, mode := range []string{"populated", "failed", "incomplete", "public", "wrong-owner", "wrong-type"} {
-		snapshotDarwinSetFixture(t, tool, f.File, mode)
+		snapshotDarwinSetFixture(t, tool, f.file, mode)
 	}
 }
 
@@ -319,20 +319,25 @@ func TestSnapshotDarwinPrivateResourceFork(t *testing.T) {
 	if snapshotDarwinPrivate(f, false) != nil {
 		t.Fatal("data fork positive control refused")
 	}
-	fork, err := os.OpenFile(f.Name()+"/..namedfork/rsrc", os.O_CREATE|os.O_RDWR, 0o600)
+	fork, err := os.OpenFile(f.file.Name()+"/..namedfork/rsrc", os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer fork.Close()
-	if snapshotDarwinPrivate(&snapshotDarwinFile{File: fork}, false) != errSnapshot {
+	if snapshotDarwinPrivate(&snapshotDarwinFile{file: fork}, false) != errSnapshot {
 		t.Fatal("resource fork without its own security observation accepted")
 	}
-	for _, name := range []string{"..namedfork/rsrc", "", ".", "..", "a\x00b"} {
-		if opened, err := snapshotDarwinOpen(f.File, name); err != errSnapshot || opened != nil {
+	parent, err := os.Open(filepath.Dir(f.file.Name()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parent.Close()
+	for _, name := range []string{"private/..namedfork/rsrc", "", ".", "..", "a\x00b"} {
+		if opened, err := snapshotDarwinOpen(parent, name); err != errSnapshot || opened != nil {
 			t.Fatalf("invalid data-fork provenance accepted: %q", name)
 		}
 	}
-	if opened, err := snapshotDarwinOpen(f.File, "rsrc"); err != errSnapshot || opened != nil {
+	if opened, err := snapshotDarwinOpen(f.file, "rsrc"); err != errSnapshot || opened != nil {
 		t.Fatal("non-directory parent accepted")
 	}
 }
@@ -366,11 +371,27 @@ func TestSnapshotDarwinOpenPinned(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(path, "private"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Chmod(filepath.Join(path, "private"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	replacementParent, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer replacementParent.Close()
+	replacement, err := snapshotDarwinOpen(replacementParent, "private")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer replacement.file.Close()
+	if snapshotDarwinPrivate(replacement, false) != errSnapshot {
+		t.Fatal("replacement positive control did not refuse")
+	}
 	opened, err := snapshotDarwinOpen(parent, "private")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer opened.Close()
+	defer opened.file.Close()
 	if snapshotDarwinPrivate(opened, false) != nil {
 		t.Fatal("open followed the replacement parent path")
 	}
