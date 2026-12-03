@@ -44,6 +44,10 @@ export function App() {
   const [theme, setTheme] = useTheme();
   const [appView, setAppView] = useState<ApplicationView>("work");
   const d = useDashboard();
+  // true: the stream was open and is gone, so what the panes show was last
+  // recorded (it opened at least once); false: it is open; undefined: it has
+  // not opened yet.
+  const streamLost = d.live.connected ? false : d.opens > 0 ? true : undefined;
   const now = useNow(1000);
   const [filter, setFilter] = useState("");
   const [density, setDensity] = useState<Density>(savedDensity);
@@ -336,6 +340,7 @@ export function App() {
               mayAct={mayAct}
               now={now}
               onOpen={openNarrow}
+              offline={streamLost}
             />
           ) : (
             <ChannelNarrowList
@@ -459,6 +464,7 @@ export function App() {
                         attach={switchFor(k, paneThread(k)!.id)}
                         mayAct={mayAct}
                         onOpen={openWorkThread}
+                        offline={streamLost}
                       />
                     ) : (
                       <p className="empty">{t("pane.later")}</p>

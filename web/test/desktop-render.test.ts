@@ -54,6 +54,7 @@ test("native first-use branding retains the request flow and historical output",
   const css = await readFile(join(root, "src/desktop.css"), "utf8");
   for (const selectors of css.replace(/\/\*[\s\S]*?\*\//gu, "").matchAll(/(?:^|[{}])\s*([^{}]+)\{/gu)) {
     if (selectors[1].trim().startsWith("@")) continue;
+    if (/^(?:from|to|\d+%)(?:\s*,\s*(?:from|to|\d+%))*$/u.test(selectors[1].trim())) continue; // @keyframes steps
     for (const selector of selectors[1].split(",")) assert.ok(selector.trim().startsWith(".desktop-shell"), selector);
   }
   assert.equal(/url\s*\(|@import|\.machine-status|\.cached|\.channel-filter|\.tree-top/u.test(css), false);

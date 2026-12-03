@@ -4,6 +4,7 @@ import { DesktopDiscord } from "./DesktopDiscord";
 import { DesktopBrand } from "./DesktopBrand";
 import { t } from "./catalog";
 import { desktopRequest, loadDesktopDraft, openDesktopThread, desktopText, DesktopDraftWriter, type DesktopDraft } from "./desktop-home";
+import { bindDesktopTask, forgetDesktopTasks } from "./desktop-work";
 import desktopStyles from "./desktop.css?inline";
 
 export function DesktopHome() {
@@ -28,6 +29,11 @@ export function DesktopHome() {
     active.current = done;
     return () => { finish(); if (active.current === done) active.current = undefined; };
   };
+  // The task view names the working folder only of the thread this draft started.
+  useEffect(() => {
+    if (draft?.thread !== undefined) bindDesktopTask(draft.thread, draft.folder);
+  }, [draft?.thread, draft?.folder]);
+  useEffect(() => forgetDesktopTasks, []);
   const changeDraft = (value: DesktopDraft) => { latest.current = value; setDraft(value); };
   const writer = useRef(new DesktopDraftWriter(desktopRequest));
   useEffect(() => window.hataoriNative?.onQuit?.(async phase => {
