@@ -38,6 +38,9 @@ func (c *Client) dialConnection(ctx context.Context) (net.Conn, error) {
 		if err == nil {
 			return conn, nil
 		}
+		if c.dialWait > 0 && ctx.Err() != nil {
+			return nil, restartDialError(ctx, err)
+		}
 		if c.dialWait <= 0 || (!errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ECONNREFUSED)) {
 			return nil, err
 		}
@@ -45,8 +48,12 @@ func (c *Client) dialConnection(ctx context.Context) (net.Conn, error) {
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return nil, fmt.Errorf("daemon may be restarting; could not reconnect; retry the tool call: %w (last dial: %v)", ctx.Err(), err)
+			return nil, restartDialError(ctx, err)
 		case <-timer.C:
 		}
 	}
+}
+
+func restartDialError(ctx context.Context, last error) error {
+	return fmt.Errorf("daemon may be restarting; could not reconnect; retry the tool call: %w (last dial: %v)", ctx.Err(), last)
 }
