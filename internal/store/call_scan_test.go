@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -14,7 +15,11 @@ func TestCallScanRestartAndIsolation(t *testing.T) {
 	ctx := context.Background()
 	root := newRoot(t)
 	// Upgrade an existing database without touching any ordinary cursors.
-	s, err := open(ctx, filepath.Join(root, File), migrations[:len(migrations)-1])
+	at := slices.IndexFunc(migrations, func(m Migration) bool { return m.Name == callScanMigration.Name })
+	if at < 0 {
+		t.Fatal("call-scan migration is missing")
+	}
+	s, err := open(ctx, filepath.Join(root, File), migrations[:at])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,6 +50,26 @@ func TestCallScanRestartAndIsolation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// All three keys are at revision 1. Advancing one must not update a
+	// neighbour sharing either its client or its channel.
+	if err := s.Update(ctx, func(tx *Tx) error {
+		return tx.AdvanceCallScan(ctx, "client", "channel", 1, "next")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	check := func() {
+		t.Helper()
+		for _, key := range [][2]string{{"client", "channel"}, {"other", "channel"}, {"client", "other"}} {
+			want := CallScanCheckpoint{cursor + key[0] + key[1], 1}
+			if key == [2]string{"client", "channel"} {
+				want = CallScanCheckpoint{"next", 2}
+			}
+			if p, err := s.CallScan(ctx, key[0], key[1]); err != nil || p != want {
+				t.Fatalf("checkpoint %v = %+v, %v; want %+v", key, p, err, want)
+			}
+		}
+	}
+	check()
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -53,12 +78,7 @@ func TestCallScanRestartAndIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	for _, key := range [][2]string{{"client", "channel"}, {"other", "channel"}, {"client", "other"}} {
-		p, err := s.CallScan(ctx, key[0], key[1])
-		if err != nil || p != (CallScanCheckpoint{cursor + key[0] + key[1], 1}) {
-			t.Fatalf("reopened = %+v, %v", p, err)
-		}
-	}
+	check()
 	var pos int
 	var ordinary, thread string
 	if err := s.DB.QueryRow(`SELECT pos FROM chat_cursors WHERE client='client'`).Scan(&pos); err != nil {
@@ -121,7 +141,7 @@ func TestCallScanCASAndRollback(t *testing.T) {
 	if err := s.DB.QueryRow(`SELECT count(*) FROM chat_cursors WHERE client='rollback'`).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("side effect: %d %v", count, err)
 	}
-	// Two writers that observed revision 1 can commit exactly one advancement.
+	// The store serializes these writers; only one can advance revision 1.
 	var wg sync.WaitGroup
 	results := make(chan error, 2)
 	for _, value := range []string{"", "first"} {

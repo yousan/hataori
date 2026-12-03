@@ -63,7 +63,9 @@ func readCallScan(ctx context.Context, q querier, client, channel string) (CallS
 
 // AdvanceCallScan compares expected with the current revision and increments it.
 // The caller must process the covered work successfully before advancing, and
-// return any error from Update so processing and progress commit together.
+// return any error, including ErrCallScanStale, from the Update callback so
+// processing and progress commit together. Invalid metadata errors are also
+// propagated; callers must not treat a refused advance as successful work.
 // Even an unchanged or empty cursor advances the revision; cursors are never
 // ordered or interpreted here. Metadata values are not included in errors.
 func (tx *Tx) AdvanceCallScan(ctx context.Context, client, channel string, expected int64, cursor string) error {
