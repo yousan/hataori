@@ -165,6 +165,8 @@ func dashboardSettingsOverview(t *testing.T, lang string) {
 			} else {
 				answer([]any{map[string]any{"id": 1, "scope": "synthetic", "repo": "https://example.test/project", "file": "synthetic.md", "by": "synthetic-owner", "at": "2026-01-01T00:00:00Z"}})
 			}
+		case "/api/pluginviews":
+			answer([]any{})
 		case "/api/hostterminals":
 			w.WriteHeader(http.StatusForbidden)
 		case "/api/workspace":
