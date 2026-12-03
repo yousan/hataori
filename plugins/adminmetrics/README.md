@@ -205,38 +205,64 @@ genuine zero vs missing, macOS unsupported behavior, 7 days + 1 hour pruning,
 protection, grant changes/refusals and ordinary thread lifecycle history. Fake time establishes scheduling and
 retention logic; this is not production host or real-time performance evidence.
 
+## Prometheus source
+
+`PrometheusSource` implements the same `Source` interface over a Prometheus
+server's HTTP API. History stays in Prometheus: the source has no `History`,
+opens no files and stores nothing between queries. It is not selectable from the
+plugin's settings file yet; `NewPrometheusSource` takes validated
+`PrometheusSettings`, the query-plan settings and a confined secret reader.
+
+Each query sends one `POST /api/v1/query_range` under the configured base URL
+with `query`, `start`, `end`, the planned `step` and `timeout` (the configured
+request timeout, also enforced on the client). A bearer token or basic-auth pair
+read from the referenced secret files is sent as an `Authorization` header;
+redirects are never followed, so a credential is not sent elsewhere.
+
+Every instance in the answer is its own series/host. An unreachable server,
+timeout, authentication failure (`access_unavailable`), non-200 status, query
+error, empty answer or malformed answer returns `unavailable` with a short
+allowlisted reason and no series, never zero. Nothing from errors, response
+bodies or headers is copied into a response, so credentials and server text
+cannot leak through it.
+
 ## Prometheus preparation — not enabled
 
-This is preparation for #1240 only. The Prometheus source is not implemented;
-the current executable supports the builtin source. #1238 sets builtin as the
-default, while #1240 specifies the `source: prometheus` option. Prometheus
-settings include a base URL and request timeout; optional bearer or basic
-authentication must use a secret reference. The #1240 contract requires
-resolved credentials to stay out of logs, errors and view data. No accepted
-contract specifies a runnable JSON schema or secret-reference syntax for this
-plugin, so none is shown here. Do not put literal credential values in a base
-URL or settings; store only the secret reference in settings.
+The executable still accepts only `source: builtin`; selecting Prometheus from
+its settings file is not enabled. The source and its validated connection
+settings are available as library components, as described above.
 
-The exact CPU and memory expressions in #1240 are:
+[`prometheus_settings.go`](prometheus_settings.go) defines `base_url`,
+`request_timeout_seconds` (1–300 whole seconds), and optional authentication
+fields `bearer_token_file`, `basic_username_file` and `basic_password_file`.
+Authentication values are file references relative to the trusted config
+directory, not literal credentials. References are slash-separated relative
+paths of at most 255 bytes, with no empty, `.` or `..` components, backslash,
+colon, whitespace or control characters. Bearer and basic authentication are
+mutually exclusive; basic username and password references must be supplied
+together. The integrating caller must supply a confined secret reader. Do not
+put credentials in the base URL or settings. Resolved credentials stay out of
+logs, errors, view data and unavailable reasons. These fields are not yet part
+of the executable's settings schema.
 
-- CPU percent: `100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])))`
-- Memory used: `node_memory_MemTotal_bytes - node_memory_MemAvailable_bytes`
-- Memory total: `node_memory_MemTotal_bytes`
+[`prometheus_plan.go`](prometheus_plan.go) supplies these default expressions:
 
-Swap used/total, disk used/free for a configured mount, and one-minute load are
-required metrics in #1240. Their exact default expressions remain pending
-acceptance of the #1391 planner contract. Draft or unmerged planner code is not
-that acceptance, so this preparation does not publish those expressions as
-approved defaults. #1240 also specifies per-metric overrides, each replacing
-the default query for its metric.
+| Metric | Default expression |
+|---|---|
+| CPU percent | `100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])))` |
+| Memory used | `node_memory_MemTotal_bytes - node_memory_MemAvailable_bytes` |
+| Memory total | `node_memory_MemTotal_bytes` |
+| Swap used | `node_memory_SwapTotal_bytes - node_memory_SwapFree_bytes` |
+| Swap total | `node_memory_SwapTotal_bytes` |
+| Disk used | `node_filesystem_size_bytes{mountpoint="MOUNT"} - node_filesystem_free_bytes{mountpoint="MOUNT"}` |
+| Disk free | `node_filesystem_avail_bytes{mountpoint="MOUNT"}` |
+| One-minute load | `node_load1` |
 
-The #1240 contract assigns history to Prometheus, with no local history for this
-source. It specifies range reads using `/api/v1/query_range` and a step that fits
-the requested window. #1240 makes each returned `instance` selectable in
-resource data; this preparation does not define viewer authorization or connect
-that data to a view. Running-thread counts remain sourced from hataori. #1240
-requires an unreachable server, authentication failure, empty result or query
-error to be reported as unavailable with a short reason, never zero; resolved
-credentials must not appear in that reason. SNMP is out of scope. This
-preparation does not enable the source, establish a live-service guarantee,
-satisfy #1398's remaining acceptance criteria or close the issue.
+`MOUNT` stands for the configured mount point, which the planner quotes and
+escapes as one PromQL string. Per-metric overrides in `PrometheusPlanSettings.Queries`
+replace the entire default expression for that metric; empty overrides are
+refused. Running-thread counts remain sourced from hataori. Range queries use
+a step sized to the requested window. Prometheus owns this source's history;
+there is no local retention. Unavailable results follow the source behavior
+above and are never replaced with zero. SNMP is outside this source's scope;
+these settings and queries do not guarantee live-service availability.

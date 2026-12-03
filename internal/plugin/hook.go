@@ -41,15 +41,20 @@ type Dispatcher struct {
 	grants []Grant
 	log    *slog.Logger
 
-	mu    sync.Mutex
-	conns map[string][]Conn // by plugin id, oldest first
+	mu           sync.Mutex
+	conns        map[string][]Conn                        // by plugin id, oldest first
+	views        map[string]map[string]control.PluginView // trusted effective dashboard grants
+	viewOrder    []control.PluginView
+	viewRevision uint64 // any effective view grant replacement invalidates replies
 }
 
 var _ control.Hooks = (*Dispatcher)(nil)
 
 // NewDispatcher returns the dispatcher of grants, in the config's order.
 func NewDispatcher(grants []Grant, log *slog.Logger) *Dispatcher {
-	return &Dispatcher{grants: grants, log: log, conns: map[string][]Conn{}}
+	d := &Dispatcher{grants: grants, log: log, conns: map[string][]Conn{}}
+	d.SetDashboardViews(grants)
+	return d
 }
 
 // bound is an API the core bound to a plugin's caller, marked with the
@@ -84,6 +89,13 @@ func (d *Dispatcher) Peered(api control.API, c Conn) {
 	g, ok := d.grant(b.id)
 	if !ok {
 		return
+	}
+	if len(g.DashboardViews) > 0 {
+		if bounded, ok := c.(interface{ SetInboundLimit(int) }); ok {
+			// The one-MiB view result plus a bounded wire envelope. Other
+			// plugin/control peers keep their established framing limits.
+			bounded.SetInboundLimit(control.MaxPluginViewBytes + 64*1024)
+		}
 	}
 	d.mu.Lock()
 	first := len(d.live(g.ID)) == 0
