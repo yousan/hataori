@@ -11,18 +11,22 @@ import (
 // runs of Unicode whitespace to one ASCII space and trim surrounding whitespace;
 // no other characters are changed. The normalized question must be nonempty,
 // valid UTF-8 and at most 500 bytes. A passage need not be a whole sentence or
-// occur only once. Matching is literal: edges need not be word or grapheme
-// boundaries. Selecting an excerpt does not preserve the surrounding meaning.
+// occur only once. Matching is literal and checks word edges and combining marks;
+// it does not split letter/digit words or start inside a combining sequence.
+// Han, Hiragana, Katakana, Thai, Lao, Khmer and Myanmar allow adjacent excerpts
+// within those scripts, which do not require spaces between words.
+// Selecting an excerpt does not preserve the surrounding meaning.
 //
 // This is NOT authorization. The caller must independently select only the
-// current authorized human's message as given to the session (never a transcript,
+// current authorized human's decoded surface text as given to the session (never a transcript,
 // wake or assembled context), check that the conversation is unmarked, and apply
 // the separate visible-text validation. This helper neither performs those
 // checks nor enables a lookup.
 //
 // Quoted lines begin with > after whitespace or list markers; >>> excludes the
 // remaining text. A quote conservatively continues through the next blank
-// physical line (only ASCII spaces/tabs).
+// physical line (only ASCII spaces/tabs), deliberately more broadly than the
+// single-line quote rendering on some surfaces.
 // Backtick runs delimit inline code. An inline span crossing a line break
 // conservatively excludes the rest of the message. Runs of three
 // or more backticks or tildes at the start of a line delimit fenced code.
@@ -43,11 +47,79 @@ func ExactPassage(currentHumanMessage, question string) bool {
 		return false
 	}
 	for _, passage := range exactPassageParts(currentHumanMessage) {
-		if strings.Contains(normalizePassageSpace(passage), question) {
+		if passageContainsWords(normalizePassageSpace(passage), question) {
 			return true
 		}
 	}
 	return false
+}
+
+// Check every occurrence: an embedded suffix can precede a whole-word match.
+func passageContainsWords(passage, question string) bool {
+	first, _ := utf8.DecodeRuneInString(question)
+	if unicode.IsMark(first) {
+		return false
+	}
+	for offset := 0; offset <= len(passage)-len(question); {
+		i := strings.Index(passage[offset:], question)
+		if i < 0 {
+			return false
+		}
+		start := offset + i
+		end := start + len(question)
+		if passageTokenBoundary(passage, start) && passageTokenBoundary(passage, end) {
+			return true
+		}
+		offset = start + 1
+	}
+	return false
+}
+
+func passageTokenBoundary(s string, at int) bool {
+	if at == 0 || at == len(s) {
+		return true
+	}
+	before, beforeSize := utf8.DecodeLastRuneInString(s[:at])
+	after, afterSize := utf8.DecodeRuneInString(s[at:])
+	if unicode.IsMark(after) || before == '\u200d' || after == '\u200d' ||
+		after >= 0x1f3fb && after <= 0x1f3ff ||
+		before >= 0x1f1e6 && before <= 0x1f1ff && after >= 0x1f1e6 && after <= 0x1f1ff ||
+		passageWordContinues(before, after) {
+		return false
+	}
+	if at+afterSize < len(s) {
+		next, _ := utf8.DecodeRuneInString(s[at+afterSize:])
+		if passageTokenJoiner(before, after, next) {
+			return false
+		}
+	}
+	if at-beforeSize > 0 {
+		prev, _ := utf8.DecodeLastRuneInString(s[:at-beforeSize])
+		if passageTokenJoiner(prev, before, after) {
+			return false
+		}
+	}
+	return true
+}
+
+func passageTokenJoiner(before, separator, after rune) bool {
+	if separator == '\'' || separator == '\u2019' || separator == '\uff07' {
+		if (unicode.IsLetter(before) || unicode.IsMark(before)) && unicode.IsLetter(after) {
+			return true
+		}
+	}
+	return unicode.IsPunct(separator) && unicode.IsDigit(before) && unicode.IsDigit(after)
+}
+
+func passageWordContinues(a, b rune) bool {
+	word := func(r rune) bool {
+		return unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r) || unicode.Is(unicode.Pc, r)
+	}
+	return word(a) && word(b) && !(passageUnspacedScript(a) && passageUnspacedScript(b) && !unicode.IsDigit(a) && !unicode.IsDigit(b))
+}
+
+func passageUnspacedScript(r rune) bool {
+	return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar)
 }
 
 func normalizePassageSpace(s string) string {
