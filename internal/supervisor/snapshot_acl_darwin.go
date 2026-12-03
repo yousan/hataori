@@ -11,10 +11,12 @@ package supervisor
 #include <unistd.h>
 #include <uuid/uuid.h>
 
-// fstatx_np retrieves security information from the pinned object, including
-// the distinction between no ACL and a failure to retrieve its ACL.
-// See Apple's libc statx_np implementation and filesec API contract.
-static int snapshot_acl_check_with(int fd,
+// Reviewed against Apple Libc 71bbe350ab79eef58113991d817ccc6165061a64:
+// sys/statx_np.c:155-199 obtains the complete kernel ACL before populating
+// OWNER/MODE; its realloc failure can return zero without populating them.
+// gen/filesec.c:263-268 adopts ACL_RAW without allocating; :146-153 returns
+// an independent ACL copy. See the pinned source links in the pull request.
+static int snapshot_acl_check_with(int fd, uid_t uid, mode_t kind,
     int (*statx)(int, struct stat *, filesec_t)) {
     filesec_t security = filesec_init();
     if (security == NULL) return -1;
@@ -29,19 +31,13 @@ static int snapshot_acl_check_with(int fd,
     mode_t mode;
     if (filesec_get_property(security, FILESEC_OWNER, &owner) != 0 ||
         filesec_get_property(security, FILESEC_MODE, &mode) != 0 ||
-        owner != info.st_uid || mode != info.st_mode) {
+        owner != info.st_uid || mode != info.st_mode ||
+        info.st_uid != uid || (info.st_mode & S_IFMT) != kind ||
+        (info.st_mode & 077) != 0) {
         filesec_free(security);
         return -1;
     }
     int present = 0;
-    // A named stream (resource fork) gets its authority from the data fork,
-    // but XNU omits its extended security in fstatx. Require the security
-    // header, not merely the stat fields, even when it contains no ACL.
-    if (filesec_query_property(security, FILESEC_UUID, &present) != 0 || !present ||
-        filesec_query_property(security, FILESEC_GRPUUID, &present) != 0 || !present) {
-        filesec_free(security);
-        return -1;
-    }
     if (filesec_query_property(security, FILESEC_ACL, &present) != 0) {
         filesec_free(security);
         return -1;
@@ -51,7 +47,8 @@ static int snapshot_acl_check_with(int fd,
         return 0;
     }
     acl_t acl = NULL;
-    if (filesec_get_property(security, FILESEC_ACL, &acl) != 0 || acl == NULL) {
+    if (filesec_get_property(security, FILESEC_ACL, &acl) != 0 ||
+        acl == NULL || acl == (acl_t)_FILESEC_REMOVE_ACL) {
         filesec_free(security);
         return -1;
     }
@@ -80,8 +77,8 @@ static int snapshot_acl_check_with(int fd,
     }
 }
 
-static int snapshot_acl_check(int fd) {
-    return snapshot_acl_check_with(fd, fstatx_np);
+static int snapshot_acl_check(int fd, uid_t uid, mode_t kind) {
+    return snapshot_acl_check_with(fd, uid, kind, fstatx_np);
 }
 */
 import "C"
@@ -97,10 +94,10 @@ import (
 // retain control of the object and its metadata; this is a point-in-time check,
 // not isolation from hostile code running with the daemon's UID.
 // Every allow ACE refuses, including owner-only and inherit-only grants.
-// Only local APFS/HFS objects with a complete extended-security observation
-// are supported; resource forks and unverifiable access models refuse.
-func snapshotDarwinPrivate(f *os.File, directory bool) error {
-	if f == nil {
+// Only local APFS/HFS data forks opened by snapshotDarwinOpen are supported.
+// Arbitrary descriptors (including resource forks) have no accepted provenance.
+func snapshotDarwinPrivate(f *snapshotDarwinFile, directory bool) error {
+	if f == nil || f.File == nil || !f.dataFork {
 		return errSnapshot
 	}
 	conn, err := f.SyscallConn()
@@ -123,7 +120,11 @@ func snapshotDarwinPrivate(f *os.File, directory bool) error {
 			int64(C.fpathconf(C.int(fd), C._PC_AUTH_OPAQUE_NP))) {
 			return
 		}
-		if C.snapshot_acl_check(C.int(fd)) == 0 {
+		kind := C.mode_t(unix.S_IFREG)
+		if directory {
+			kind = C.mode_t(unix.S_IFDIR)
+		}
+		if C.snapshot_acl_check(C.int(fd), C.uid_t(os.Geteuid()), kind) == 0 {
 			accepted = true
 		}
 	})

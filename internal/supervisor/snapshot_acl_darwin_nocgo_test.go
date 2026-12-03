@@ -8,12 +8,21 @@ import (
 )
 
 func TestSnapshotDarwinPrivateNoCGO(t *testing.T) {
-	f, err := os.CreateTemp(t.TempDir(), "private")
+	parent, err := os.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
-	if snapshotDarwinPrivate(f, false) != errSnapshot {
+	defer parent.Close()
+	// Use an otherwise valid data-fork descriptor, not a zero-provenance value.
+	if err := os.WriteFile(parent.Name()+"/private", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	opened, err := snapshotDarwinOpen(parent, "private")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Close()
+	if snapshotDarwinPrivate(opened, false) != errSnapshot {
 		t.Fatal("unverifiable ACL accepted")
 	}
 }
