@@ -41,7 +41,8 @@ type CapacitySnapshot struct {
 // same thread replaces the entire earlier one, including unavailable facts.
 // Observations must bind current-session identity and state/turn consistently;
 // retained thread state alone is not evidence of present activity. This helper
-// neither authorizes observation nor extends the caller's visibility.
+// neither authorizes observation nor extends the caller's visibility. A non-ready
+// machine availability or paused I/O means the retained state is not current.
 func SnapshotCapacity(scope string, observations []CapacityObservation) CapacitySnapshot {
 	var out CapacitySnapshot
 	if scope == "" {
@@ -54,6 +55,9 @@ func SnapshotCapacity(scope string, observations []CapacityObservation) Capacity
 	for _, o := range latest {
 		t := o.Thread
 		if t.ID <= 0 || t.Scope != scope || t.Kind != control.KindOrdinary || t.Confined || t.PlacementPending {
+			continue
+		}
+		if t.Availability != nil && t.Availability.State != "ready" || t.IOPaused != "" {
 			continue
 		}
 		if o.CurrentSession <= 0 || o.Session != o.CurrentSession || o.Snapshot == nil {

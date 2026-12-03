@@ -36,11 +36,23 @@ func TestCapacitySnapshotFilters(t *testing.T) {
 		{"confined", func(o *CapacityObservation) { o.Thread.Confined = true }},
 		{"no thread", func(o *CapacityObservation) { o.Thread.ID = 0 }},
 		{"pending placement", func(o *CapacityObservation) { o.Thread.PlacementPending = true }},
+		{"paused I/O", func(o *CapacityObservation) { o.Thread.IOPaused = "unavailable" }},
 		{"no observation", func(o *CapacityObservation) { o.Snapshot = nil }},
 		{"no current session", func(o *CapacityObservation) { o.CurrentSession = 0 }},
 		{"old session", func(o *CapacityObservation) { o.CurrentSession++ }},
 		{"unidentified session", func(o *CapacityObservation) { o.Session = 0 }},
 		{"state disagreement", func(o *CapacityObservation) { o.Thread.State = control.Creating }},
+	}
+	for _, availability := range []string{"away", "checking", "catching_up", "unavailable", "future", ""} {
+		tests = append(tests, struct {
+			name   string
+			change func(*CapacityObservation)
+		}{
+			"availability/" + availability, func(o *CapacityObservation) {
+				o.Thread.Availability = &control.MachineAvailability{State: availability}
+				o.Thread.Availability.LastKnownState = o.Thread.State
+			},
+		})
 	}
 	for _, tt := range tests {
 		for _, state := range []control.State{control.Running, control.Idle, control.Asleep} {
@@ -123,6 +135,10 @@ func TestCapacitySnapshotReplacement(t *testing.T) {
 		{"new idle session has unknown end", func(o *CapacityObservation) {
 			o.Thread.State, o.Snapshot.State, o.Snapshot.Turn = control.Idle, control.Idle, nil
 		}, CapacitySnapshot{Idle: 1, Workers: []IdleWorker{{1, "worker", time.Time{}}}}},
+		{"away replacement", func(o *CapacityObservation) {
+			o.Thread.Availability = &control.MachineAvailability{State: "away"}
+			o.Thread.Availability.LastKnownState = o.Thread.State
+		}, CapacitySnapshot{}},
 		{"new unavailable session", func(o *CapacityObservation) { o.Snapshot = nil }, CapacitySnapshot{}},
 		{"old session observation", func(o *CapacityObservation) { o.Session = old.Session }, CapacitySnapshot{}},
 		{"closed replacement", func(o *CapacityObservation) { o.Thread.State, o.Snapshot.State = control.Closed, control.Closed }, CapacitySnapshot{}},
@@ -136,6 +152,19 @@ func TestCapacitySnapshotReplacement(t *testing.T) {
 			got := SnapshotCapacity("work", []CapacityObservation{old, old, later, later})
 			if !reflect.DeepEqual(got, tt.want) {
 				t.Fatalf("got %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCapacitySnapshotReadyAvailability(t *testing.T) {
+	for _, state := range []control.State{control.Running, control.Idle, control.Asleep} {
+		t.Run(string(state), func(t *testing.T) {
+			o := capacityWorker(1, state)
+			want := SnapshotCapacity("work", []CapacityObservation{o})
+			o.Thread.Availability = &control.MachineAvailability{State: "ready"}
+			if got := SnapshotCapacity("work", []CapacityObservation{o}); !reflect.DeepEqual(got, want) {
+				t.Fatalf("ready machine: got %+v, want %+v", got, want)
 			}
 		})
 	}
