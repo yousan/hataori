@@ -98,7 +98,7 @@ func TestFirstWorkerProcfsMetadataRefusals(t *testing.T) {
 	if end < 0 {
 		t.Fatal("own stat has no command terminator")
 	}
-	for _, kind := range []string{"missing", "malformed", "directory", "permission"} {
+	for _, kind := range []string{"missing", "malformed", "directory"} {
 		t.Run(kind, func(t *testing.T) {
 			root := t.TempDir()
 			pid := os.Getpid()
@@ -112,16 +112,9 @@ func TestFirstWorkerProcfsMetadataRefusals(t *testing.T) {
 				err = os.WriteFile(path, captured[:end+1], 0600)
 			case "directory":
 				err = os.Mkdir(path, 0700)
-			case "permission":
-				err = os.WriteFile(path, captured, 0000)
 			}
 			if err != nil {
 				t.Fatal(err)
-			}
-			if kind == "permission" {
-				if _, err := os.ReadFile(path); !errors.Is(err, os.ErrPermission) {
-					t.Fatalf("fixture did not establish a permission refusal: %v", err)
-				}
 			}
 			birth, ended, birthErr := firstWorkerBirthIn(root, pid)
 			children, scanErr := firstWorkerScanChildren(root, os.Getpid())
@@ -134,9 +127,21 @@ func TestFirstWorkerProcfsMetadataRefusals(t *testing.T) {
 			if birth != "" || ended || birthErr == nil || scanErr == nil {
 				t.Fatalf("untrusted metadata accepted: %q %t %v %v %v", birth, ended, birthErr, children, scanErr)
 			}
-			if kind == "permission" && (!errors.Is(birthErr, os.ErrPermission) || !errors.Is(scanErr, os.ErrPermission)) {
-				t.Fatal("permission failure was not preserved")
-			}
 		})
+	}
+}
+
+func TestFirstWorkerProcfsErrorClassification(t *testing.T) {
+	// Inject OS failures, not process metadata. File modes cannot establish
+	// EACCES for a runner with DAC override capability (including some CI).
+	for _, errno := range []syscall.Errno{syscall.ENOENT, syscall.ESRCH, syscall.EACCES, syscall.EPERM, syscall.EIO} {
+		err := &os.PathError{Op: "read", Path: "stat", Err: errno}
+		want := errno == syscall.ENOENT || errno == syscall.ESRCH
+		if got := firstWorkerProcDisappeared(err); got != want {
+			t.Errorf("classification of %v: got %t, want %t", errno, got, want)
+		}
+	}
+	if firstWorkerProcDisappeared(nil) {
+		t.Fatal("successful observation classified as disappeared")
 	}
 }
