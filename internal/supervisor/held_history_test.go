@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -246,17 +247,9 @@ func TestHeldHistoryReloadRejectsCorruption(t *testing.T) {
 			t.Fatal("noncanonical history accepted")
 		}
 	}
-	h.Events = append(h.Events, h.Events[0])
-	bad, _ := json.Marshal(h)
-	if _, err := unmarshalHeldHistory(bad); err == nil {
-		t.Fatal("duplicate stored identity accepted")
-	}
-	if _, err := marshalHeldHistory(h); err == nil {
-		t.Fatal("invalid history serialized")
-	}
-	if _, err := heldWriteVersions(h); err == nil {
-		t.Fatal("invalid history summarized")
-	}
+	// Keep the transition valid so only the duplicate-identity guard refuses it.
+	h.Events = append(h.Events, historyWrite("first", h.Events[0].Version, versionOf("second")))
+	assertHeldHistoryRejected(t, h)
 }
 
 func TestHeldHistoryRequiresOriginalOnFirstWrite(t *testing.T) {
@@ -318,5 +311,133 @@ func TestHeldHistoryReloadedObservationReplay(t *testing.T) {
 		if _, err := reduceHeldHistory(reloaded, o, event); err == nil {
 			t.Fatal("conflicting observation replay accepted")
 		}
+	}
+}
+
+// Exercise every boundary that consumes an already assembled history. Encoding
+// with json.Marshal bypasses the validated writer, as corrupted storage can.
+func assertHeldHistoryRejected(t *testing.T, h heldHistory) {
+	t.Helper()
+	before, err := json.Marshal(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := unmarshalHeldHistory(before); err == nil {
+		t.Error("invalid history reloaded")
+	}
+	if _, err := marshalHeldHistory(h); err == nil {
+		t.Error("invalid history serialized")
+	}
+	if _, err := heldWriteVersions(h); err == nil {
+		t.Error("invalid history summarized")
+	}
+	e := historyWrite("valid-next", h.Events[len(h.Events)-1].Version, versionOf("next"))
+	got, err := reduceHeldHistory(h, h.Original, e)
+	after, _ := json.Marshal(h)
+	returned, _ := json.Marshal(got)
+	if err == nil || !bytes.Equal(before, after) || !bytes.Equal(before, returned) {
+		t.Error("reducer accepted or changed invalid prior history")
+	}
+}
+
+func TestHeldHistoryReloadRefusesObservationFirst(t *testing.T) {
+	for _, kind := range []heldEventKind{heldReleaseContent, heldPutBack, heldMissing} {
+		t.Run(string(kind), func(t *testing.T) {
+			version := versionOf("original")
+			if kind == heldMissing {
+				version = ""
+			}
+			o := historyOriginal(version)
+			e := heldHistoryEvent{ID: "observation", Scope: "scope", Path: "notes/file", Kind: kind, Expected: version, Version: version}
+			assertHeldHistoryRejected(t, heldHistory{o, []heldHistoryEvent{e}})
+		})
+	}
+}
+
+func TestHeldHistoryRejectsNoncanonicalHashes(t *testing.T) {
+	valid := versionOf("first")
+	for name, bad := range map[string]string{"uppercase": strings.ToUpper(valid), "short": valid[:62]} {
+		for _, field := range []string{"expected", "version", "digest"} {
+			t.Run(name+"/"+field, func(t *testing.T) {
+				o := historyOriginal("")
+				e := historyWrite("first", "", valid)
+				switch field {
+				case "expected":
+					e.Expected = bad
+				case "version":
+					e.Version = bad
+				case "digest":
+					o.Digest = bad
+				}
+				// Check shape independently of expected-current equality or
+				// original rebinding, which would mask a missing hash guard.
+				if heldEventShapeValid(o, e) {
+					t.Error("noncanonical hash accepted as a fact")
+				}
+				if got, err := reduceHeldHistory(heldHistory{}, o, e); err == nil || !reflect.DeepEqual(got, heldHistory{}) {
+					t.Error("noncanonical hash established history")
+				}
+				assertHeldHistoryRejected(t, heldHistory{o, []heldHistoryEvent{e}})
+			})
+		}
+	}
+}
+
+func TestHeldHistoryRefusesObservationAttribution(t *testing.T) {
+	o := historyOriginal(versionOf("original"))
+	first := versionOf("first")
+	h := historyAppend(t, heldHistory{}, o, historyWrite("first", o.Binding.Version, first))
+	for _, kind := range []heldEventKind{heldReleaseContent, heldPutBack, heldMissing} {
+		for _, field := range []string{"writer", "turn"} {
+			t.Run(string(kind)+"/"+field, func(t *testing.T) {
+				e := heldHistoryEvent{ID: "observation", Scope: "scope", Path: "notes/file", Kind: kind, Expected: first, Version: first}
+				if kind == heldPutBack {
+					e.Version = o.Binding.Version
+				}
+				if kind == heldMissing {
+					e.Version = ""
+				}
+				if field == "writer" {
+					e.Writer = 42
+				} else {
+					e.Turn = 7
+				}
+				before, _ := json.Marshal(h)
+				got, err := reduceHeldHistory(h, o, e)
+				after, _ := json.Marshal(h)
+				returned, _ := json.Marshal(got)
+				if err == nil || !bytes.Equal(before, after) || !bytes.Equal(before, returned) {
+					t.Fatal("attributed observation accepted or changed prior history")
+				}
+				assertHeldHistoryRejected(t, heldHistory{o, append(slices.Clone(h.Events), e)})
+			})
+		}
+	}
+}
+
+func TestHeldHistoryRefusesReleaseOfMissingContent(t *testing.T) {
+	o := historyOriginal("")
+	first := versionOf("first")
+	h := historyAppend(t, heldHistory{}, o, historyWrite("first", "", first))
+	h = historyAppend(t, h, o, heldHistoryEvent{ID: "missing", Scope: "scope", Path: "notes/file", Kind: heldMissing, Expected: first})
+	e := heldHistoryEvent{ID: "release", Scope: "scope", Path: "notes/file", Kind: heldReleaseContent}
+	before, _ := json.Marshal(h)
+	got, err := reduceHeldHistory(h, o, e)
+	after, _ := json.Marshal(h)
+	returned, _ := json.Marshal(got)
+	if err == nil || !bytes.Equal(before, after) || !bytes.Equal(before, returned) {
+		t.Fatal("empty release observation accepted or changed prior history")
+	}
+	assertHeldHistoryRejected(t, heldHistory{o, append(slices.Clone(h.Events), e)})
+}
+
+func TestHeldHistoryRefusesUnboundedOrPaddedIdentity(t *testing.T) {
+	for _, id := range []string{" padded", "padded ", strings.Repeat("x", 1025)} {
+		o := historyOriginal("")
+		e := historyWrite(id, "", versionOf("first"))
+		if got, err := reduceHeldHistory(heldHistory{}, o, e); err == nil || !reflect.DeepEqual(got, heldHistory{}) {
+			t.Error("invalid identity established history")
+		}
+		assertHeldHistoryRejected(t, heldHistory{o, []heldHistoryEvent{e}})
 	}
 }
