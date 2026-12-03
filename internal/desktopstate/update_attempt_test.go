@@ -11,6 +11,13 @@ import (
 	"testing"
 )
 
+// These tests supply normalized durable-reservation acknowledgments. The
+// parent integration must implement the actual independent checkpoint store.
+func testReserveAttempt(previous, next UpdateAttemptReceipt) error { return nil }
+func confirmedAttempt(receipt UpdateAttemptReceipt) UpdateAttemptCheckpoint {
+	return UpdateAttemptCheckpoint{Confirmed: receipt}
+}
+
 func attemptBinding() UpdateAttemptBinding {
 	return UpdateAttemptBinding{AttemptID: "attempt-A", InstanceID: "instance-A", CurrentManifest: "exact-current-manifest", CandidateManifest: "exact-candidate-manifest"}
 }
@@ -18,7 +25,7 @@ func attemptBinding() UpdateAttemptBinding {
 func newAttempt(t *testing.T) (string, *UpdateAttempt) {
 	t.Helper()
 	dir := rootFixture(t)
-	a, err := CreateUpdateAttempt(dir, attemptBinding(), "candidate prepared; no switch performed")
+	a, err := CreateUpdateAttempt(dir, attemptBinding(), "candidate prepared; no switch performed", testReserveAttempt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,13 +51,13 @@ func TestUpdateAttemptRestartAndExactReplay(t *testing.T) {
 				t.Fatal(prepared)
 			}
 			a.Close()
-			a, err := OpenUpdateAttempt(dir, attemptBinding(), prepared)
+			a, err := OpenUpdateAttempt(dir, attemptBinding(), confirmedAttempt(prepared), testReserveAttempt)
 			if err != nil {
 				t.Fatal(err)
 			}
 			started := advanceAttempt(t, a, prepared, UpdateSwitchStarted, "switch intent observed")
 			a.Close()
-			a, err = OpenUpdateAttempt(dir, attemptBinding(), started)
+			a, err = OpenUpdateAttempt(dir, attemptBinding(), confirmedAttempt(started), testReserveAttempt)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -66,11 +73,11 @@ func TestUpdateAttemptRestartAndExactReplay(t *testing.T) {
 				t.Fatal("idempotent replay changed files")
 			}
 			a.Close()
-			history, err := InspectUpdateAttempt(dir, attemptBinding(), final)
+			history, err := InspectUpdateAttempt(dir, attemptBinding(), confirmedAttempt(final))
 			if err != nil || !reflect.DeepEqual(history, []UpdateAttemptReceipt{prepared, started, final}) {
 				t.Fatalf("restart lost exact evidence: %+v %v", history, err)
 			}
-			a, err = OpenUpdateAttempt(dir, attemptBinding(), final)
+			a, err = OpenUpdateAttempt(dir, attemptBinding(), confirmedAttempt(final), testReserveAttempt)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -120,17 +127,17 @@ func TestUpdateAttemptRefusesIdentityRevisionAndTransitionConflicts(t *testing.T
 	}
 	a.Close()
 	for _, checkpoint := range []UpdateAttemptReceipt{{}, prepared} {
-		if reopened, err := OpenUpdateAttempt(dir, attemptBinding(), checkpoint); err == nil {
+		if reopened, err := OpenUpdateAttempt(dir, attemptBinding(), confirmedAttempt(checkpoint), testReserveAttempt); err == nil {
 			reopened.Close()
 			t.Fatal("missing/stale checkpoint admitted")
 		}
-		if history, err := InspectUpdateAttempt(dir, attemptBinding(), checkpoint); !errors.Is(err, ErrUpdateAttemptUncertain) || len(history) != 2 {
+		if history, err := InspectUpdateAttempt(dir, attemptBinding(), confirmedAttempt(checkpoint)); !errors.Is(err, ErrUpdateAttemptUncertain) || len(history) != 2 {
 			t.Fatal("unacknowledged tail not exposed", history, err)
 		}
 	}
 	wrong := attemptBinding()
 	wrong.CandidateManifest += "-other"
-	if reopened, err := OpenUpdateAttempt(dir, wrong, started); err == nil {
+	if reopened, err := OpenUpdateAttempt(dir, wrong, confirmedAttempt(started), testReserveAttempt); err == nil {
 		reopened.Close()
 		t.Fatal("reopened a different identity")
 	}
@@ -202,14 +209,14 @@ func TestUpdateAttemptMissingCorruptOrUnknownHistoryRefusesWithoutReset(t *testi
 				write("attempt.lock", nil)
 			}
 			before := attemptFiles(t, dir)
-			if reopened, err := OpenUpdateAttempt(dir, attemptBinding(), final); err == nil {
+			if reopened, err := OpenUpdateAttempt(dir, attemptBinding(), confirmedAttempt(final), testReserveAttempt); err == nil {
 				reopened.Close()
 				t.Fatal("damaged history accepted")
 			}
-			if _, err := InspectUpdateAttempt(dir, attemptBinding(), final); err == nil {
+			if _, err := InspectUpdateAttempt(dir, attemptBinding(), confirmedAttempt(final)); err == nil {
 				t.Fatal("recovery synthesized certainty")
 			}
-			if retry, err := CreateUpdateAttempt(dir, attemptBinding(), "retry"); err == nil {
+			if retry, err := CreateUpdateAttempt(dir, attemptBinding(), "retry", testReserveAttempt); err == nil {
 				retry.Close()
 				t.Fatal("existing evidence reset")
 			}
@@ -276,11 +283,11 @@ func TestUpdateAttemptFaultsRetainUncertaintyAndLeaveInstanceUntouched(t *testin
 					t.Fatal("uncertain handle mutated again", err)
 				}
 				a.Close()
-				if reopened, err := OpenUpdateAttempt(dir, attemptBinding(), prepared); err == nil {
+				if reopened, err := OpenUpdateAttempt(dir, attemptBinding(), confirmedAttempt(prepared), testReserveAttempt); err == nil {
 					reopened.Close()
 					t.Fatal("unacknowledged persistence accepted")
 				}
-				if history, err := InspectUpdateAttempt(dir, attemptBinding(), prepared); !errors.Is(err, ErrUpdateAttemptUncertain) || len(history) < 1 || history[0] != prepared {
+				if history, err := InspectUpdateAttempt(dir, attemptBinding(), confirmedAttempt(prepared)); !errors.Is(err, ErrUpdateAttemptUncertain) || len(history) < 1 || history[0] != prepared {
 					t.Fatal("recovery lost prepared evidence or hid uncertainty", history, err)
 				}
 				if !reflect.DeepEqual(files, attemptFiles(t, dir)) || !reflect.DeepEqual(before, snapshot()) {
@@ -305,7 +312,7 @@ func TestUpdateAttemptInterruptedInitializationAndLease(t *testing.T) {
 		for _, point := range []string{"write", "file-sync", "dir-sync"} {
 			t.Run(name+":"+point, func(t *testing.T) {
 				dir := rootFixture(t)
-				_, err := createUpdateAttempt(dir, attemptBinding(), "prepare", func(step string) error {
+				_, err := createUpdateAttempt(dir, attemptBinding(), "prepare", testReserveAttempt, func(step string) error {
 					if step == name+":"+point {
 						return errors.New("interrupted initialization")
 					}
@@ -315,11 +322,11 @@ func TestUpdateAttemptInterruptedInitializationAndLease(t *testing.T) {
 					t.Fatal("initialization failure ignored")
 				}
 				before := attemptFiles(t, dir)
-				if retry, err := CreateUpdateAttempt(dir, attemptBinding(), "prepare"); err == nil {
+				if retry, err := CreateUpdateAttempt(dir, attemptBinding(), "prepare", testReserveAttempt); err == nil {
 					retry.Close()
 					t.Fatal("interrupted initialization reset")
 				}
-				if _, err := InspectUpdateAttempt(dir, attemptBinding(), UpdateAttemptReceipt{}); !errors.Is(err, ErrUpdateAttemptUncertain) {
+				if _, err := InspectUpdateAttempt(dir, attemptBinding(), UpdateAttemptCheckpoint{}); !errors.Is(err, ErrUpdateAttemptUncertain) {
 					t.Fatal("interrupted initialization was certain", err)
 				}
 				if !reflect.DeepEqual(before, attemptFiles(t, dir)) {
@@ -329,11 +336,11 @@ func TestUpdateAttemptInterruptedInitializationAndLease(t *testing.T) {
 		}
 	}
 	dir, a := newAttempt(t)
-	if other, err := OpenUpdateAttempt(dir, attemptBinding(), a.Latest()); err == nil {
+	if other, err := OpenUpdateAttempt(dir, attemptBinding(), confirmedAttempt(a.Latest()), testReserveAttempt); err == nil {
 		other.Close()
 		t.Fatal("concurrent owner admitted")
 	}
-	if _, err := InspectUpdateAttempt(dir, attemptBinding(), a.Latest()); err == nil {
+	if _, err := InspectUpdateAttempt(dir, attemptBinding(), confirmedAttempt(a.Latest())); err == nil {
 		t.Fatal("read inspected an in-progress writer")
 	}
 }
@@ -358,10 +365,151 @@ func TestUpdateAttemptRequiresSuccessfulFileAndDirectoryDurability(t *testing.T)
 				t.Fatal("failed durability acknowledged new evidence", calls, a.Latest())
 			}
 			a.Close()
-			if reopened, err := OpenUpdateAttempt(dir, attemptBinding(), prepared); err == nil {
+			if reopened, err := OpenUpdateAttempt(dir, attemptBinding(), confirmedAttempt(prepared), testReserveAttempt); err == nil {
 				reopened.Close()
 				t.Fatal("failed durability tail was adopted")
 			}
 		})
+	}
+}
+
+func TestUpdateAttemptIndependentPendingSurvivesLostUnacknowledgedTail(t *testing.T) {
+	for _, point := range []string{"create", "write", "file-sync", "dir-sync"} {
+		t.Run(point, func(t *testing.T) {
+			// Normalized independently durable caller facts, deliberately kept
+			// outside the journal while simulating lost unacknowledged entries.
+			checkpoint := UpdateAttemptCheckpoint{}
+			var pending UpdateAttemptReceipt
+			reserve := func(previous, next UpdateAttemptReceipt) error {
+				if checkpoint.Pending || checkpoint.Confirmed != previous {
+					return errors.New("checkpoint reservation conflict")
+				}
+				checkpoint.Pending = true
+				pending = next
+				return nil
+			}
+			dir := rootFixture(t)
+			a, err := CreateUpdateAttempt(dir, attemptBinding(), "prepare", reserve)
+			if err != nil {
+				t.Fatal(err)
+			}
+			prepared := a.Latest()
+			if !checkpoint.Pending || pending != prepared {
+				t.Fatal("creation wrote without an independent pending reservation")
+			}
+			checkpoint = confirmedAttempt(prepared) // caller acknowledges success
+			a.fault = func(step string) error {
+				if step == "receipt-2.json:"+point {
+					if !checkpoint.Pending || pending.Previous != updateAttemptDigest(prepared) {
+						t.Fatal("write preceded independent durable reservation")
+					}
+					return errors.New("lost unacknowledged transition")
+				}
+				return nil
+			}
+			if _, err := a.Advance(prepared, UpdateSwitchStarted, "start"); !errors.Is(err, ErrUpdateAttemptUncertain) {
+				t.Fatal(err)
+			}
+			a.Close()
+			// Model power loss of the new, unacknowledged directory entries.
+			for _, suffix := range []string{"json", "seal"} {
+				if err := os.Remove(filepath.Join(dir, "receipt-2."+suffix)); err != nil && !errors.Is(err, os.ErrNotExist) {
+					t.Fatal(err)
+				}
+			}
+			before := attemptFiles(t, dir)
+			if !checkpoint.Pending {
+				t.Fatal("failed write cleared independent pending evidence")
+			}
+			if reopened, err := OpenUpdateAttempt(dir, attemptBinding(), checkpoint, reserve); err == nil {
+				reopened.Close()
+				t.Fatal("lost tail bypassed pending reservation")
+			}
+			if history, err := InspectUpdateAttempt(dir, attemptBinding(), checkpoint); !errors.Is(err, ErrUpdateAttemptUncertain) || len(history) != 1 || history[0] != prepared {
+				t.Fatal("lost-tail recovery hid uncertainty", history, err)
+			}
+			if !reflect.DeepEqual(before, attemptFiles(t, dir)) {
+				t.Fatal("uncertain restart changed history")
+			}
+		})
+	}
+}
+
+func TestUpdateAttemptRequiresReservationBeforeMutation(t *testing.T) {
+	dir, a := newAttempt(t)
+	prepared := a.Latest()
+	before := attemptFiles(t, dir)
+	a.reserve = func(previous, next UpdateAttemptReceipt) error { return errors.New("durable pending unavailable") }
+	if _, err := a.Advance(prepared, UpdateSwitchStarted, "start"); !errors.Is(err, ErrUpdateAttemptUncertain) {
+		t.Fatal("reservation failure admitted mutation", err)
+	}
+	if !reflect.DeepEqual(before, attemptFiles(t, dir)) {
+		t.Fatal("failed reservation wrote history")
+	}
+	fresh := rootFixture(t)
+	if created, err := CreateUpdateAttempt(fresh, attemptBinding(), "prepare", a.reserve); err == nil {
+		created.Close()
+		t.Fatal("creation bypassed reservation failure")
+	}
+	if len(attemptFiles(t, fresh)) != 0 {
+		t.Fatal("creation wrote before independent pending reservation")
+	}
+}
+
+func TestUpdateAttemptRejectsImplicitDirectoryAndMissingReservation(t *testing.T) {
+	// t.Chdir points at an empty 0700 directory to prove an empty path does not
+	// silently become the current working directory.
+	dir := rootFixture(t)
+	t.Chdir(dir)
+	if a, err := CreateUpdateAttempt("", attemptBinding(), "prepare", testReserveAttempt); err == nil {
+		a.Close()
+		t.Fatal("empty path selected the current directory")
+	}
+	if a, err := CreateUpdateAttempt(dir, attemptBinding(), "prepare", nil); err == nil {
+		a.Close()
+		t.Fatal("missing reservation contract admitted creation")
+	}
+	if len(attemptFiles(t, dir)) != 0 {
+		t.Fatal("invalid creation changed the current directory")
+	}
+	if a, err := OpenUpdateAttempt("", attemptBinding(), UpdateAttemptCheckpoint{}, testReserveAttempt); err == nil {
+		a.Close()
+		t.Fatal("empty open path selected the current directory")
+	}
+	if _, err := InspectUpdateAttempt("", attemptBinding(), UpdateAttemptCheckpoint{}); err == nil {
+		t.Fatal("empty inspect path selected the current directory")
+	}
+}
+
+func TestUpdateAttemptLostInitializationStillRequiresPendingResolution(t *testing.T) {
+	dir := rootFixture(t)
+	pending := false
+	reserve := func(previous, next UpdateAttemptReceipt) error {
+		if pending {
+			return errors.New("initialization pending")
+		}
+		pending = true
+		return nil
+	}
+	_, err := createUpdateAttempt(dir, attemptBinding(), "prepare", reserve, func(step string) error {
+		if step == "receipt-1.json:dir-sync" {
+			return errors.New("initialization entry lost")
+		}
+		return nil
+	})
+	if err == nil || !pending {
+		t.Fatal("interrupted creation had no independent reservation", err)
+	}
+	for _, name := range []string{"attempt.lock", "binding.json", "receipt-1.json"} {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if a, err := CreateUpdateAttempt(dir, attemptBinding(), "prepare", reserve); err == nil {
+		a.Close()
+		t.Fatal("lost initialization was silently retried")
+	}
+	if len(attemptFiles(t, dir)) != 0 {
+		t.Fatal("refused initialization retry changed evidence")
 	}
 }

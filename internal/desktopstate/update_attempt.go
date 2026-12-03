@@ -46,6 +46,23 @@ type UpdateAttemptReceipt struct {
 	Previous string               `json:"previous"`
 }
 
+// UpdateAttemptCheckpoint is supplied by an independent durable caller store.
+// Pending must survive even if all unacknowledged journal entries are lost.
+// Only after a successful call may the caller durably acknowledge its returned
+// receipt and clear Pending. Recovery observations cannot clear it.
+type UpdateAttemptCheckpoint struct {
+	Confirmed UpdateAttemptReceipt
+	Pending   bool
+}
+
+// ReserveUpdateAttempt must durably compare-and-set the caller checkpoint from
+// the exact confirmed predecessor, with no pending operation, to Pending before
+// returning nil. For creation the predecessor is zero. It must refuse an
+// existing reservation, including interrupted initialization. Failure must not
+// authorize retry; the caller store resolves its own uncertain persistence.
+// This module never implements or bypasses that store's durability contract.
+type ReserveUpdateAttempt func(previous, next UpdateAttemptReceipt) error
+
 // UpdateAttempt owns only an explicitly supplied private, disposable directory.
 // All writes are exclusive new files. It never removes files, enumerates other
 // attempts or opens an instance, executable, launcher or database.
@@ -58,6 +75,7 @@ type UpdateAttempt struct {
 	uncertain bool
 	fault     func(string) error // per-handle persistence fault injection
 	fileSync  func(*os.File) error
+	reserve   ReserveUpdateAttempt
 }
 
 func validUpdateBinding(b UpdateAttemptBinding) bool {
@@ -79,14 +97,16 @@ func updateAttemptDigest(r UpdateAttemptReceipt) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// CreateUpdateAttempt requires an existing empty private directory. Interrupted
-// creation is retained and can only be inspected, never retried or reset here.
-func CreateUpdateAttempt(path string, binding UpdateAttemptBinding, evidence string) (*UpdateAttempt, error) {
-	return createUpdateAttempt(path, binding, evidence, nil)
+// CreateUpdateAttempt requires an explicitly supplied, existing empty private
+// directory whose parent entry the caller has already durably provisioned.
+// Interrupted creation is retained and cannot be reset here. The independent
+// pending reservation also survives loss of all new directory entries.
+func CreateUpdateAttempt(path string, binding UpdateAttemptBinding, evidence string, reserve ReserveUpdateAttempt) (*UpdateAttempt, error) {
+	return createUpdateAttempt(path, binding, evidence, reserve, nil)
 }
 
-func createUpdateAttempt(path string, binding UpdateAttemptBinding, evidence string, fault func(string) error) (_ *UpdateAttempt, err error) {
-	if !validUpdateBinding(binding) || evidence == "" || len(evidence) > 4096 || !utf8.ValidString(evidence) {
+func createUpdateAttempt(path string, binding UpdateAttemptBinding, evidence string, reserve ReserveUpdateAttempt, fault func(string) error) (_ *UpdateAttempt, err error) {
+	if path == "" || reserve == nil || !validUpdateBinding(binding) || evidence == "" || len(evidence) > 4096 || !utf8.ValidString(evidence) {
 		return nil, errors.New("desktop: invalid update-attempt identity or evidence")
 	}
 	first := UpdateAttemptReceipt{Binding: binding, Revision: 1, Stage: UpdatePrepared, Evidence: evidence}
@@ -97,7 +117,7 @@ func createUpdateAttempt(path string, binding UpdateAttemptBinding, evidence str
 	if err != nil {
 		return nil, err
 	}
-	a := &UpdateAttempt{root: root, binding: binding, fault: fault, fileSync: (*os.File).Sync}
+	a := &UpdateAttempt{root: root, binding: binding, fault: fault, fileSync: (*os.File).Sync, reserve: reserve}
 	defer func() {
 		if err != nil {
 			a.Close()
@@ -106,6 +126,9 @@ func createUpdateAttempt(path string, binding UpdateAttemptBinding, evidence str
 	entries, err := a.inventory()
 	if err != nil || len(entries) != 0 {
 		return nil, ErrUpdateAttemptUncertain
+	}
+	if err = reserve(UpdateAttemptReceipt{}, first); err != nil {
+		return nil, fmt.Errorf("%w: reservation failed", ErrUpdateAttemptUncertain)
 	}
 	if err = a.lock(true); err != nil {
 		return nil, err
@@ -121,10 +144,13 @@ func createUpdateAttempt(path string, binding UpdateAttemptBinding, evidence str
 }
 
 // OpenUpdateAttempt requires the last receipt independently retained by the
-// caller after a successful durable call. Never manufacture this checkpoint
-// from InspectUpdateAttempt: an unacknowledged tail or lost history must refuse
-// mutation. Persisting that caller checkpoint belongs to future integration.
-func OpenUpdateAttempt(path string, binding UpdateAttemptBinding, confirmed UpdateAttemptReceipt) (_ *UpdateAttempt, err error) {
+// caller after a successful durable call, with no pending operation. Never
+// manufacture this checkpoint from InspectUpdateAttempt. Persisting and
+// authorizing that caller checkpoint belongs to future integration.
+func OpenUpdateAttempt(path string, binding UpdateAttemptBinding, checkpoint UpdateAttemptCheckpoint, reserve ReserveUpdateAttempt) (_ *UpdateAttempt, err error) {
+	if checkpoint.Pending || reserve == nil {
+		return nil, ErrUpdateAttemptUncertain
+	}
 	a, err := openUpdateAttempt(path, binding)
 	if err != nil {
 		return nil, err
@@ -135,30 +161,32 @@ func OpenUpdateAttempt(path string, binding UpdateAttemptBinding, confirmed Upda
 		}
 	}()
 	a.history, err = a.readHistory()
-	if err != nil || len(a.history) == 0 || a.history[len(a.history)-1] != confirmed {
+	if err != nil || len(a.history) == 0 || a.history[len(a.history)-1] != checkpoint.Confirmed {
 		return nil, ErrUpdateAttemptUncertain
 	}
+	a.reserve = reserve
 	return a, nil
 }
 
-// InspectUpdateAttempt returns the validated prefix even when recovery is
-// uncertain. A missing/mismatched independently retained checkpoint reports
-// uncertainty, including a well-formed but unacknowledged tail. It is read-only.
-func InspectUpdateAttempt(path string, binding UpdateAttemptBinding, confirmed UpdateAttemptReceipt) ([]UpdateAttemptReceipt, error) {
+// InspectUpdateAttempt returns a validated prefix when safely inspectable, even
+// when recovery is uncertain. A missing/mismatched independent checkpoint or
+// pending operation reports uncertainty, including a well-formed unacknowledged
+// tail. It is read-only.
+func InspectUpdateAttempt(path string, binding UpdateAttemptBinding, checkpoint UpdateAttemptCheckpoint) ([]UpdateAttemptReceipt, error) {
 	a, err := openUpdateAttempt(path, binding)
 	if err != nil {
 		return nil, err
 	}
 	defer a.Close()
 	history, err := a.readHistory()
-	if err != nil || len(history) == 0 || history[len(history)-1] != confirmed {
+	if err != nil || checkpoint.Pending || len(history) == 0 || history[len(history)-1] != checkpoint.Confirmed {
 		return history, ErrUpdateAttemptUncertain
 	}
 	return history, nil
 }
 
 func openUpdateAttempt(path string, binding UpdateAttemptBinding) (*UpdateAttempt, error) {
-	if !validUpdateBinding(binding) {
+	if path == "" || !validUpdateBinding(binding) {
 		return nil, ErrUpdateAttemptUncertain
 	}
 	root, err := nativehttp.OpenPrivateRoot(path)
@@ -230,6 +258,10 @@ func (a *UpdateAttempt) Advance(previous UpdateAttemptReceipt, stage, evidence s
 	}
 	if !validUpdateTransition(previous.Stage, stage) || next.Revision > 3 {
 		return UpdateAttemptReceipt{}, errors.New("desktop: invalid update-attempt transition")
+	}
+	if a.reserve == nil || a.reserve(previous, next) != nil {
+		a.uncertain = true
+		return UpdateAttemptReceipt{}, ErrUpdateAttemptUncertain
 	}
 	if err := a.persist(next); err != nil {
 		a.uncertain = true
@@ -355,18 +387,18 @@ func (a *UpdateAttempt) persist(receipt UpdateAttemptReceipt) error {
 }
 
 func (a *UpdateAttempt) writeExclusive(name string, data []byte) error {
-	if err := RefuseCollision(a.root.Name(), name); err != nil {
-		return err
-	}
-	file, err := nativehttp.OpenPrivateFile(a.root, name, os.O_WRONLY|os.O_CREATE|os.O_EXCL)
-	if err != nil {
-		return err
-	}
 	step := func(point string) error {
 		if a.fault != nil {
 			return a.fault(name + ":" + point)
 		}
 		return nil
+	}
+	if err := step("create"); err != nil {
+		return err
+	}
+	file, err := nativehttp.OpenPrivateFile(a.root, name, os.O_WRONLY|os.O_CREATE|os.O_EXCL)
+	if err != nil {
+		return err
 	}
 	err = step("write")
 	if err == nil {
