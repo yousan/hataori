@@ -36,6 +36,10 @@ sets reuse the same originating snapshots across operation keys.
 Unconfirmed originating snapshots are retained conservatively, including across
 restarts and rejected operations, and count against that session's existing
 100 MiB attachment cap. They are not automatically pruned or marked as delivered.
+Once retained snapshots or recovery fill that shared budget, ordinary chat
+attachments to the originating supervisor session are refused too, even if
+no further worker handoff is requested. A new originating session has its own
+budget; there is no automatic recovery of capacity in the old session.
 If safe storage cannot be prepared or a saved copy changes, the request refuses.
 Worker copies continue to use the existing confirmed-delivery retention policy.
 
