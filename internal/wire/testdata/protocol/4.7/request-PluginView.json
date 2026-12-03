@@ -1,0 +1,1 @@
+{"id":1,"op":"PluginView","args":{"plugin":"metrics","view":"status","query":{"metric":"cpu_percent","from":1800000000,"to":1800000120,"step":60,"host":"local"}}}
