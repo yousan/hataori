@@ -9,12 +9,11 @@ package supervisor
 #include <errno.h>
 #include <fcntl.h>
 #include <unistd.h>
-#include <uuid/uuid.h>
 
 // Reviewed against Apple Libc 71bbe350ab79eef58113991d817ccc6165061a64:
-// sys/statx_np.c:155-199 obtains the complete kernel ACL before populating
+// sys/statx_np.c:168-215 obtains the complete kernel ACL before populating
 // OWNER/MODE; its realloc failure can return zero without populating them.
-// gen/filesec.c:263-268 adopts ACL_RAW without allocating; :146-153 returns
+// gen/filesec.c:272-277 adopts ACL_RAW without allocating; :148-160 returns
 // an independent ACL copy. See the pinned source links in the pull request.
 static int snapshot_acl_check_with(int fd, uid_t uid, mode_t kind,
     int (*statx)(int, struct stat *, filesec_t)) {

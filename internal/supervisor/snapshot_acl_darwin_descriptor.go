@@ -35,7 +35,7 @@ func snapshotDarwinOpen(parent *os.File, name string) (*snapshotDarwinFile, erro
 		if unix.Fstat(int(fd), &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR {
 			return
 		}
-		next, err := unix.Openat(int(fd), name, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+		next, err := unix.Openat(int(fd), name, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_NOCTTY, 0)
 		if err == nil {
 			// Name is diagnostic only; no later check resolves it.
 			opened = os.NewFile(uintptr(next), filepath.Join(parent.Name(), name))
