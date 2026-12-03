@@ -28,6 +28,10 @@ A group is also ineligible after a permanent refusal or once a POST has been
 attempted without a saved message reference. A later failure then opens a new
 offer; it never reposts the earlier failure. Groups waiting for temporary
 open/edit backoff remain eligible, as do delivered groups whose count is current.
+The attempted-POST rule also applies while the first POST is still in flight,
+so a failure arriving before its receipt is saved can open another offer.
+After a permanent open refusal, each new failure can try opening its own offer
+once; the refused failures themselves are never retried.
 A changed owner never receives or updates the former owner's pending notices.
 
 Only scrubbed draft fields enter the group fingerprint. Thread numbers and
