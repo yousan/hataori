@@ -173,7 +173,7 @@ func TestUploadSource(t *testing.T) {
 			})
 			err := copyUploadSourceWithOpen(ctx, writer, path, tt.expected, tt.limit, open)
 			if !errors.Is(err, tt.want) {
-				t.Fatalf("got %v, want %v", err, tt.want)
+				t.Errorf("got %v, want %v", err, tt.want)
 			}
 			if err != nil && (strings.Contains(err.Error(), path) || strings.Contains(err.Error(), privateErr.Error())) {
 				t.Fatalf("leaked source or downstream detail: %v", err)
