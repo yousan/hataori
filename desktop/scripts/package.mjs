@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { verifyManifest } from '../src/manifest.mjs';
 import { stageDmgSource } from './dmg-source.mjs';
+import { detach } from './dmg-detach.mjs';
 import { dmgLayout, verifyFinderLayout, writeFinderLayout } from './dmg-layout.mjs';
 
 if (process.platform !== 'darwin' || process.env.CI !== 'true') throw new Error('Disposable hosted macOS CI required');
@@ -65,12 +66,6 @@ const dmg = path.join(desktop, 'out', `hataori-${version}-${arch}.dmg`);
 const hdiutil = (...args) => execFileSync('/usr/bin/hdiutil', args, { stdio: 'inherit' });
 const attach = (file, mountpoint, ...mode) => execFileSync('/usr/bin/hdiutil',
   ['attach', ...mode, '-noverify', '-noautoopen', '-nobrowse', '-mountpoint', mountpoint, file], { stdio: 'inherit' });
-async function detach(mountpoint) {
-  for (let attempt = 0; attempt < 5; attempt++) {
-    try { return hdiutil('detach', mountpoint); } catch { await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1))); }
-  }
-  hdiutil('detach', '-force', mountpoint);
-}
 // Finder keeps the window layout in the image's own root, so build a writable
 // image, mount it privately, write the layout beside the staged background and
 // compress it. The temporary image and mount point live in one directory that
