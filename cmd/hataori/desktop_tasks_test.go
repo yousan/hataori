@@ -9,7 +9,9 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/yousan/hataori/internal/agent"
@@ -345,10 +347,22 @@ func openFolder(t *testing.T, ctx context.Context, root string, thread control.T
 		return nil, nil, errors.New("open must not dial")
 	}, func() bool { return true })
 	var result struct {
-		Path string `json:"path"`
+		Path   string `json:"path"`
+		Device string `json:"device"`
+		Inode  string `json:"inode"`
 	}
 	if err == nil {
 		err = json.Unmarshal(out.Bytes(), &result)
+	}
+	if err == nil {
+		st, statErr := os.Stat(result.Path)
+		if statErr != nil {
+			t.Fatal(statErr)
+		}
+		raw := st.Sys().(*syscall.Stat_t)
+		if result.Device != strconv.FormatUint(uint64(raw.Dev), 10) || result.Inode != strconv.FormatUint(uint64(raw.Ino), 10) {
+			t.Fatal("main process did not receive the verified folder identity")
+		}
 	}
 	return result.Path, err
 }

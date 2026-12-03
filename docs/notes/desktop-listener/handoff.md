@@ -273,3 +273,10 @@ returns the path to the main process alone, which opens it with
 Unknown, replaced and other tasks' folders are refused, and nothing opens
 automatically, runs a command or launches a URL. Real file-manager acceptance
 on a Mac stays with the separately authorized operator.
+
+For #1334, the helper returns the verified device and inode as decimal strings
+to the main process only. Electron rechecks both with bigint `lstat`, then checks
+the IPC generation and current window immediately before `shell.openPath`. No
+identity or path is returned to the renderer. This bounds the pre-open checks;
+the OS file manager still receives a pathname, so atomicity after dispatch is
+not claimed and remains part of separately authorized macOS acceptance.

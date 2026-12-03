@@ -17,6 +17,7 @@ export function useCompletedTurn(x: ThreadInfo, subscribe: (f: (e: Event) => voi
   const id = x.id;
   const [events, setEvents] = useState<Event[]>([]);
   const held = useRef<Event[]>([]);
+  const [loadedOpen, setLoadedOpen] = useState<number | null>(null);
   const add = (more: readonly Event[]) => {
     const next = merge(held.current, more);
     if (next !== held.current) {
@@ -37,6 +38,7 @@ export function useCompletedTurn(x: ThreadInfo, subscribe: (f: (e: Event) => voi
     const read = async () => {
       try {
         await readNewestTurn((before, limit) => threadEvents(id, before, limit), add, { page, pages, stopped: () => gone });
+        if (!gone) setLoadedOpen(opens);
       } catch {
         if (!gone) retry = setTimeout(read, retryDelay);
       }
@@ -47,7 +49,9 @@ export function useCompletedTurn(x: ThreadInfo, subscribe: (f: (e: Event) => voi
       clearTimeout(retry);
     };
   }, [id, opens]);
-  return useMemo(() => completedTurn(events, x.state), [events, x.state]);
+  // A replay or retained completion is not a fresh snapshot after reconnect.
+  // Keep it hidden until this connection's newest history read succeeds.
+  return useMemo(() => loadedOpen === opens ? completedTurn(events, x.state) : null, [events, x.state, loadedOpen, opens]);
 }
 
 // DesktopActions are what the app shell lets a task view do. newRequest goes

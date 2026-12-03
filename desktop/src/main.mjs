@@ -69,7 +69,7 @@ const facade = {
   cancelDiscord() { if (discord) void owned(discord.cancel()).catch(() => {}); },
   fetch(request) { if (!transport || (quitting || reloading) && !['GET', 'HEAD'].includes(request.method)) throw new Error('Private instance unavailable'); return transport.fetch(request); },
   socket(path, receive) { if (!transport || quitting || reloading) throw new Error('Private instance unavailable'); return transport.socket(path, receive); },
-  async desktop(request) {
+  async desktop(request, context) {
     checkDraftTransition(request.action, quitting, reloading);
     if (request.action === 'choose-folder') {
       const target = window;
@@ -83,7 +83,8 @@ const facade = {
     if (request.action === 'open-folder') {
       const target = window;
       if (!target || target.isDestroyed() || quitting || reloading) throw new Error('Desktop window unavailable');
-      return owned(openTaskFolder(request.thread, thread => desktopRequest(binary, root, { action: 'open', thread }), path => shell.openPath(path)));
+      return owned(openTaskFolder(request.thread, thread => desktopRequest(binary, root, { action: 'open', thread }), path => shell.openPath(path),
+        () => context?.valid?.() === true && window === target && !target.isDestroyed() && !quitting && !reloading));
     }
     return owned(desktopRequest(binary, root, request));
   },

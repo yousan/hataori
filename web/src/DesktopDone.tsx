@@ -71,8 +71,8 @@ export function CompletedView(props: {
   );
 }
 
-function Done(props: { x: ThreadInfo; subscribe: (f: (e: Event) => void) => () => void; opens: number; onFollowUp?: () => void }) {
-  const { x, subscribe, opens, onFollowUp } = props;
+function Done(props: { x: ThreadInfo; subscribe: (f: (e: Event) => void) => () => void; opens: number; offline?: boolean; onFollowUp?: () => void }) {
+  const { x, subscribe, opens, offline, onFollowUp } = props;
   const done = useCompletedTurn(x, subscribe, opens);
   const folder = folderIdentity(x, useDesktopBinding());
   const actions = useDesktopActions();
@@ -86,7 +86,7 @@ function Done(props: { x: ThreadInfo; subscribe: (f: (e: Event) => void) => () =
     };
   }, []);
   useEffect(() => setRefused(false), [x.id]);
-  if (!done) return null;
+  if (!done || offline !== false) return null;
   const open = async () => {
     if (opening) return;
     setOpening(true);
@@ -115,7 +115,7 @@ function Done(props: { x: ThreadInfo; subscribe: (f: (e: Event) => void) => () =
 
 // DesktopDone is the native app's completed-turn card for the thread. The web
 // dashboard shows none, and reads nothing for it.
-export function DesktopDone(props: { x: ThreadInfo; subscribe: (f: (e: Event) => void) => () => void; opens: number; onFollowUp?: () => void }) {
+export function DesktopDone(props: { x: ThreadInfo; subscribe: (f: (e: Event) => void) => () => void; opens: number; offline?: boolean; onFollowUp?: () => void }) {
   if (!isNativeDesktop()) return null;
   return <Done key={props.x.id} {...props} />;
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"os/exec"
+	"strconv"
 	"strings"
 
 	"github.com/yousan/hataori/internal/control"
@@ -122,6 +123,10 @@ func desktopTaskRequestMain(ctx context.Context, root string, in io.Reader, out 
 			return err
 		}
 		result["path"] = p.Path
+		// Preserve full-width identity across JSON without JavaScript rounding.
+		// These fields stay in the trusted helper/main-process boundary.
+		result["device"] = strconv.FormatUint(p.Device, 10)
+		result["inode"] = strconv.FormatUint(p.Inode, 10)
 	case "start":
 		if req.Key != draft.Key || strings.TrimSpace(draft.Text) == "" {
 			return errors.New("desktop: saved request required")
