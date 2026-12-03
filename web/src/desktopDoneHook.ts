@@ -62,6 +62,9 @@ export function useCompletedTurn(x: ThreadInfo, subscribe: (f: (e: Event) => voi
 // sent stays as it is.
 export interface DesktopActions {
   newRequest: () => void;
+  // folderThread is the one task whose folder the app can open now: the task
+  // of the latest draft. Another task's folder is refused.
+  folderThread: number | undefined;
 }
 export const DesktopActionsContext = createContext<DesktopActions | null>(null);
 export const useDesktopActions = () => useContext(DesktopActionsContext);

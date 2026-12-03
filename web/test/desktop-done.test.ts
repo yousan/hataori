@@ -71,8 +71,10 @@ test("the result is this turn's own final text, withheld or missing, never anoth
   assert.deepEqual(completedTurn([start(1, 1), text(2, { text: "  " }), end(3, 1)], "idle")?.result, { kind: "none" });
   // The previous turn's final text is not this turn's result.
   assert.deepEqual(completedTurn([start(1, 1), text(2, { text: "old" }), end(3, 1), start(4, 2), end(5, 2)], "idle")?.result, { kind: "none" });
-  // The start of this turn is not in what was read: the result is not guessed.
-  assert.deepEqual(completedTurn([text(2, { text: "old" }), end(3, 1)], "idle")?.result, { kind: "none" });
+  // The start of this turn is not in what was read (a long turn): the previous end bounds it, or the result is called unread, never "none".
+  assert.deepEqual(completedTurn([end(1, 1), text(2, { text: "long turn answer" }), end(3, 2)], "idle")?.result, { kind: "text", text: "long turn answer" });
+  assert.deepEqual(completedTurn([text(2, { text: "maybe old" }), end(3, 2)], "idle")?.result, { kind: "unread" });
+  assert.deepEqual(completedTurn([end(3, 2)], "idle")?.result, { kind: "unread" });
   // Another session's text is not this turn's.
   assert.deepEqual(completedTurn([start(1, 1), { ...text(2, { text: "other" }), data: { session: 2, final: true, text: "other" } }, end(3, 1)], "idle")?.result, { kind: "none" });
   // A background count that is missing or not exactly zero is not "finished".
@@ -128,6 +130,9 @@ test("completed-turn card says only what the record proves, in both languages", 
     assert.match(withheld, /data-done-result="withheld"/u);
     assert.equal(withheld.includes("Synthetic final answer") || withheld.includes("an older last output"), false);
     assert.match(fixture.completed({ ...done, result: { kind: "none" } }, { kind: "managed" }), /data-done-result="none"/u);
+    const unread: string = fixture.completed({ ...done, result: { kind: "unread" } }, { kind: "managed" });
+    assert.match(unread, /data-done-result="unread"/u);
+    assert.equal(unread.includes(language === "ja" ? "記録されていません" : "No final answer is recorded"), false); // not claimed missing
     // The web dashboard renders none of this, and a thread with no read events renders none yet.
     assert.equal(fixture.doneCard(x), "");
     location.origin = "https://example.test";

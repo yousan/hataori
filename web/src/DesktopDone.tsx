@@ -38,7 +38,7 @@ export function CompletedView(props: {
         </p>
       ) : (
         <p className="desktop-done-missing" data-done-result={done.result.kind}>
-          {t(done.result.kind === "withheld" ? "desktop.done.withheld" : "desktop.done.noResult")}
+          {t(done.result.kind === "withheld" ? "desktop.done.withheld" : done.result.kind === "unread" ? "desktop.done.unread" : "desktop.done.noResult")}
         </p>
       )}
       <p className="desktop-work-folder" data-done-folder={folder.kind}>
@@ -106,7 +106,7 @@ function Done(props: { x: ThreadInfo; subscribe: (f: (e: Event) => void) => () =
       folder={folder}
       onFollowUp={onFollowUp}
       onNewRequest={actions?.newRequest}
-      onOpenFolder={() => void open()}
+      onOpenFolder={actions?.folderThread === x.id ? () => void open() : undefined}
       opening={opening}
       refused={refused}
     />
@@ -117,5 +117,5 @@ function Done(props: { x: ThreadInfo; subscribe: (f: (e: Event) => void) => () =
 // dashboard shows none, and reads nothing for it.
 export function DesktopDone(props: { x: ThreadInfo; subscribe: (f: (e: Event) => void) => () => void; opens: number; onFollowUp?: () => void }) {
   if (!isNativeDesktop()) return null;
-  return <Done {...props} />;
+  return <Done key={props.x.id} {...props} />;
 }

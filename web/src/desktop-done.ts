@@ -10,7 +10,8 @@ import type { Event, State } from "./api";
 export type Result =
   | { kind: "text"; text: string } // the final text of this very turn
   | { kind: "withheld" } // the record has it, withheld from this caller
-  | { kind: "none" }; // no final text is recorded for this turn
+  | { kind: "none" } // no final text is recorded for this turn
+  | { kind: "unread" }; // too little of the record is read to tell which text is this turn's
 
 export interface CompletedTurn {
   pos: number; // the position of the turn_ended event: one completion has one position
@@ -41,10 +42,15 @@ export function completedTurn(events: readonly Event[], state: State): Completed
   if (d.outcome !== "completion" || d.background !== 0 || session === undefined || turn === undefined) return null;
   // Input or a question recorded after the end belongs to what comes next.
   if (list.some((e) => e.pos > end.pos && (e.kind === "input" || e.kind === "request" || e.kind === "answer"))) return null;
+  // The turn's events lie after its start, or else after the end of the
+  // session's previous turn. With neither read, nothing says where it began.
   const start = [...list].reverse().find((e) => e.kind === "turn_started" && e.pos < end.pos && int(e.data?.session) === session && int(e.data?.turn) === turn);
-  let result: Result = { kind: "none" };
-  if (start) {
-    const finals = list.filter((e) => e.kind === "text" && e.pos > start.pos && e.pos < end.pos && int(e.data?.session) === session && e.data?.final === true);
+  const previous = [...list].reverse().find((e) => e.kind === "turn_ended" && e.pos < end.pos && int(e.data?.session) === session);
+  const from = start?.pos ?? previous?.pos;
+  let result: Result = { kind: "unread" };
+  if (from !== undefined) {
+    result = { kind: "none" };
+    const finals = list.filter((e) => e.kind === "text" && e.pos > from && e.pos < end.pos && int(e.data?.session) === session && e.data?.final === true);
     const last = finals[finals.length - 1];
     if (last) {
       const text = last.data?.text;

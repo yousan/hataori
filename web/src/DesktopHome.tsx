@@ -94,7 +94,7 @@ export function DesktopHome() {
     if (draft?.thread) await fresh();
     setActivity(false);
   };
-  return <DesktopActionsContext.Provider value={{ newRequest: () => void newRequest() }}><div className="desktop-shell" inert={closing}>
+  return <DesktopActionsContext.Provider value={{ newRequest: () => void newRequest(), folderThread: draft?.thread }}><div className="desktop-shell" inert={closing}>
     <style>{desktopStyles}</style>
     <header className="desktop-header">
       <DesktopBrand />
