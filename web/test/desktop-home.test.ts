@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DesktopDraftWriter, openDesktopThread, desktopText, type DesktopDraft, type DesktopRequest } from "../src/desktop-home.ts";
+import { DesktopDraftWriter, openDesktopThread, desktopText, applyDesktopExample, desktopExamples, desktopExamplesVisible, type DesktopDraft, type DesktopRequest } from "../src/desktop-home.ts";
 
 const draft: DesktopDraft = { key: "a".repeat(32), text: "first", folder: "", repository: "" };
 
@@ -65,4 +65,26 @@ test("StrictMode initial reads share one IPC and browser pages have no desktop c
   assert.equal(a, b); await Promise.all([a, b]); assert.equal(calls, 1);
   Object.defineProperty(globalThis, "location", { configurable: true, value: { origin: "https://example.test" } });
   await assert.rejects(home.desktopRequest({ action: "load" })); assert.equal(calls, 1);
+});
+
+test("an example fills only an empty editable draft and never replaces a retained one", () => {
+  const empty: DesktopDraft = { key: "b".repeat(32), text: "", folder: "", repository: "" };
+  const filled = applyDesktopExample(empty, "Help me plan a trip.");
+  assert.equal(filled.text, "Help me plan a trip.");
+  // Only the text changes: the key, the chosen-folder receipt and the repository stay as they were.
+  assert.deepEqual({ ...filled, text: "" }, empty);
+  const withFolder = { ...empty, folder: "c".repeat(32) };
+  assert.equal(applyDesktopExample(withFolder, "x").folder, withFolder.folder);
+  // Whitespace alone is still an empty request.
+  assert.equal(applyDesktopExample({ ...empty, text: " \n\t " }, "Explain this.").text, "Explain this.");
+  // A retained or half-typed draft, and one already sent as a thread, come back as the same object.
+  for (const kept of [{ ...empty, text: "my retained request" }, { ...empty, text: "x" }, { ...empty, thread: 2 }, { ...empty, text: "sent", thread: 2 }]) {
+    assert.equal(applyDesktopExample(kept, "Explain this."), kept);
+    assert.equal(desktopExamplesVisible(kept), false);
+  }
+  assert.equal(desktopExamplesVisible(null), false);
+  assert.equal(desktopExamplesVisible(empty), true);
+  // An example longer than the persistence limit is cut like any typed text.
+  assert.ok(new TextEncoder().encode(applyDesktopExample(empty, "日".repeat(20000)).text).length <= 32768);
+  assert.equal(desktopExamples.length, 4);
 });

@@ -39,6 +39,30 @@ test("native first-use branding retains the request flow and historical output",
     assert.equal(home.includes("<input"), false); // URL/Discord fields remain explicit optional actions.
     assert.equal(home.includes("data-work-summary"), false); // No fabricated task/progress.
     assert.match(home, /<style>[\s\S]*\.desktop-shell/u);
+    // The folder action says it is optional; the repository action stays a quiet secondary link.
+    assert.ok(home.includes(language === "ja" ? "任意" : "Optional"));
+    assert.match(home, /class="desktop-folder"/u);
+    assert.match(home, /class="desktop-optional"/u);
+    // Examples appear only on a loaded, empty draft: never before the draft loads.
+    assert.equal(home.includes("class=\"desktop-examples\""), false);
+    const empty = { key: "a".repeat(32), text: "", folder: "", repository: "" };
+    const shown = fixture.examples(empty);
+    assert.equal((shown.match(/<button type="button"/gu) ?? []).length, 4);
+    assert.ok(shown.includes(language === "ja" ? "または例から始める" : "Or start from an example"));
+    assert.ok(shown.includes(language === "ja" ? "このコードを説明する" : "Explain this code"));
+    assert.ok(shown.includes(language === "ja" ? "週末の旅行を計画する" : "Plan a weekend trip"));
+    assert.equal(shown.includes("tabindex"), false); // native buttons: keyboard reachable in document order
+    assert.equal(fixture.examples({ ...empty, text: "  \n" }).includes("class=\"desktop-examples\""), true);
+    assert.equal(fixture.examples({ ...empty, text: "my own request" }), "");
+    assert.equal(fixture.examples({ ...empty, thread: 3 }), "");
+    assert.equal(fixture.examples(null), "");
+    const picked: string[] = [];
+    const clicks = fixture.exampleClicks(empty, (text: string) => picked.push(text));
+    assert.equal(clicks.length, 4);
+    for (const click of clicks) click();
+    assert.equal(picked.length, 4);
+    assert.equal(new Set(picked).size, 4);
+    for (const text of picked) assert.ok(text.length > 40 && text.length < 200);
     const x = { id: 1, scope: "desktop.local", state: "idle", title: "request", repo: "", updated: "2026-11-30T00:00:00Z", last: "<script>inert recorded text</script>", turns: 1 };
     const native = fixture.summary(x);
     assert.match(native, /desktop-output-heading/u);
@@ -56,5 +80,7 @@ test("native first-use branding retains the request flow and historical output",
     if (selectors[1].trim().startsWith("@")) continue;
     for (const selector of selectors[1].split(",")) assert.ok(selector.trim().startsWith(".desktop-shell"), selector);
   }
+  assert.match(css, /\.desktop-shell :focus-visible \{ outline: 3px solid/u); // visible focus for every control
+  assert.equal(/animation|transition/u.test(css), false); // no motion to reduce
   assert.equal(/url\s*\(|@import|\.machine-status|\.cached|\.channel-filter|\.tree-top/u.test(css), false);
 });

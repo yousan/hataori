@@ -1,3 +1,4 @@
+import type { Key } from "./catalog";
 export interface DesktopDraft {
   key: string;
   text: string;
@@ -91,4 +92,27 @@ export class DesktopDraftWriter {
       }
     } catch (error) { this.pending = undefined; throw error; }
   }
+}
+
+// Example requests. Each fills the editable request text and does nothing else:
+// no submit, agent, service, file inspection, access grant or folder choice.
+// Text comes from the catalogue; two are everyday requests, two are for developers.
+export const desktopExamples: ReadonlyArray<{ id: string; title: Key; text: Key }> = [
+  { id: "trip", title: "desktop.example.tripTitle", text: "desktop.example.tripText" },
+  { id: "photos", title: "desktop.example.photosTitle", text: "desktop.example.photosText" },
+  { id: "explain", title: "desktop.example.explainTitle", text: "desktop.example.explainText" },
+  { id: "test", title: "desktop.example.testTitle", text: "desktop.example.testText" },
+];
+
+// The examples are offered only on a genuinely empty request: not once the
+// person has typed anything, and not for a request that already became a thread.
+export function desktopExamplesVisible(draft: DesktopDraft | null): boolean {
+  return draft !== null && !draft.thread && draft.text.trim() === "";
+}
+
+// Returns the same draft object when it is not empty, so a retained or edited
+// request is never silently overwritten.
+export function applyDesktopExample(draft: DesktopDraft, text: string): DesktopDraft {
+  if (!desktopExamplesVisible(draft)) return draft;
+  return { ...draft, text: desktopText(text) };
 }
