@@ -441,6 +441,8 @@ func proposalOutcome(err error) (outcome, reason string) {
 		return proposalFailed, "unknown agent"
 	case errors.Is(err, control.ErrUnknownEffort):
 		return proposalFailed, "unknown effort"
+	case errors.Is(err, errInputCopies):
+		return proposalFailed, errInputCopies.Error()
 	case errors.Is(err, session.ErrRefused):
 		// The thread's session takes no input in its state, as one that
 		// failed or is not started yet.

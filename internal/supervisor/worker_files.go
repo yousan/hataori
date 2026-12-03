@@ -74,7 +74,7 @@ func (f *filing) workerFiles(ctx context.Context, key string, in control.Input) 
 		if err != nil {
 			return control.Input{}, err
 		}
-		if parts[0] == "docs" {
+		if strings.EqualFold(parts[0], DocsDir) || same(root, parts[0], DocsDir) {
 			return control.Input{}, refusal("docs files cannot be given to workers")
 		}
 		data, err := workerFile(root, parts)

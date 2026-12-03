@@ -1730,6 +1730,21 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 			return fmt.Errorf("core: create session: %w", err)
 		}
 		sessionID, _ = res.LastInsertId()
+		if inputCopies(r.Input.Attachments) {
+			r.Input, err = a.c.prepareStartCopies(ctx, tx, sessionID, r.Key, r.Input)
+			if err != nil {
+				return err
+			}
+			first.Attachments, first.Files = nil, r.Input.Files
+			kept.Attachments, kept.Files = nil, r.Input.Files
+			fi, err = json.Marshal(first)
+			if err != nil {
+				return err
+			}
+			if _, err = tx.ExecContext(ctx, `UPDATE sessions SET first_input=? WHERE id=?`, string(fi), sessionID); err != nil {
+				return err
+			}
+		}
 		if !confined && a.c.Placement != nil {
 			if placementWait {
 				data, err := json.Marshal(placementRequest{Caller: a.caller})

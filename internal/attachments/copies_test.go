@@ -21,10 +21,13 @@ func TestPreparedCopiesSurviveRestartAndRefuseTampering(t *testing.T) {
 	if err != nil || len(files) != 1 || files[0].SHA256 != hash([]byte("original")) || files[0].Size != 8 {
 		t.Fatalf("restored copy: %+v %v", files, err)
 	}
-	// Same key retains the original bytes and metadata, not new source data.
-	_, again, err := fresh.Prepare(ctx, 1, "snapshot", []LocalFile{{Name: "changed", Data: []byte("changed")}})
-	if err != nil || again[0].SHA256 != metadata[0].SHA256 || again[0].Name != metadata[0].Name {
-		t.Fatalf("snapshot changed: %+v %v", again, err)
+	// The same key cannot silently select different files or bytes.
+	if _, _, err := fresh.Prepare(ctx, 1, "snapshot", []LocalFile{{Name: "changed", Data: []byte("changed")}}); err == nil {
+		t.Fatal("changed request reused a key")
+	}
+	_, again, err := fresh.Prepare(ctx, 1, "same-files-new-key", []LocalFile{{Name: "notes/brief.md", Data: []byte("original")}})
+	if err != nil || again[0].Path != metadata[0].Path {
+		t.Fatalf("identical snapshots were duplicated: %+v %v", again, err)
 	}
 	if err := os.Chmod(metadata[0].Path, 0600); err != nil {
 		t.Fatal(err)
@@ -63,7 +66,7 @@ func TestPreparedCopiesFailClosedOnStorageAndInvalidReference(t *testing.T) {
 	if _, _, err := m.Prepare(ctx, 1, "full", []LocalFile{{Name: "brief.md", Data: []byte("more")}}); err == nil {
 		t.Fatal("storage cap did not refuse")
 	}
-	if _, err := os.Stat(filepath.Join(m.Root, "state", "sessions", "1", "attachments", filename("snapshot", 0, "brief.md"))); err != nil {
+	if _, err := os.Stat(filepath.Join(m.Root, "state", "sessions", "1", "attachments", filename(refs[0].Copy.Message, 0, "brief.md"))); err != nil {
 		t.Fatal("unconfirmed snapshot was pruned", err)
 	}
 }

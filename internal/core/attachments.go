@@ -2,12 +2,42 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/people"
+	"github.com/yousan/hataori/internal/session"
 	"github.com/yousan/hataori/internal/store"
 )
+
+var errInputCopies = errors.New("the required file copies could not be verified or stored")
+
+func refusedInputCopies() error { return fmt.Errorf("%w: %w", errInputCopies, session.ErrRefused) }
+
+func inputCopies(files []control.IncomingFile) bool {
+	for _, f := range files {
+		if f.Copy != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Core) prepareStartCopies(ctx context.Context, tx *store.Tx, sid int64, key string, in control.Input) (control.Input, error) {
+	resolver, ok := c.Attachments.(interface {
+		ResolveTx(context.Context, *store.Tx, int64, string, []control.IncomingFile) ([]control.InputFile, error)
+	})
+	if !ok {
+		return in, refusedInputCopies()
+	}
+	files, err := resolver.ResolveTx(ctx, tx, sid, key, in.Attachments)
+	if err != nil {
+		return in, refusedInputCopies()
+	}
+	in.Files, in.Attachments = files, nil
+	return in, nil
+}
 
 func (c *Core) resolveAttachments(ctx context.Context, sid int64, from, key string, in control.Input) (control.Input, error) {
 	if len(in.Attachments) == 0 {
@@ -52,6 +82,9 @@ func (c *Core) resolveAttachments(ctx context.Context, sid int64, from, key stri
 		}
 	}
 	if err != nil {
+		if inputCopies(in.Attachments) {
+			return in, refusedInputCopies()
+		}
 		return in, err
 	}
 	in.Files, in.Attachments = files, nil

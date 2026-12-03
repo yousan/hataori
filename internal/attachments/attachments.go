@@ -54,20 +54,35 @@ func (m *Manager) Resolve(ctx context.Context, sid int64, client, message string
 	if m.Driver != nil {
 		reader, _ = m.Driver(client).(surface.AttachmentReader)
 	}
-	return m.resolve(ctx, sid, message, files, reader, strict)
+	return m.resolve(ctx, m.Store.DB, sid, message, files, reader, strict, false)
 }
 
-func (m *Manager) resolve(ctx context.Context, sid int64, message string, files []control.IncomingFile, reader surface.AttachmentReader, strict bool) ([]control.InputFile, error) {
+type ledger interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+// ResolveTx prepares required copies for a newly inserted session, before its
+// creation commits. It neither prunes nor uses a second database connection.
+// No other operation can know this uncommitted session, so no session lock is
+// taken while holding the store's single-connection transaction.
+func (m *Manager) ResolveTx(ctx context.Context, tx *store.Tx, sid int64, message string, files []control.IncomingFile) ([]control.InputFile, error) {
+	return m.resolve(ctx, tx, sid, message, files, nil, true, true)
+}
+
+func (m *Manager) resolve(ctx context.Context, db ledger, sid int64, message string, files []control.IncomingFile, reader surface.AttachmentReader, strict, transactional bool) ([]control.InputFile, error) {
 	if message == "" {
 		if strict {
 			return nil, errCopy
 		}
 		return skipped(files, "attachment message identity is missing"), nil
 	}
-	v, _ := m.locks.LoadOrStore(sid, &sync.Mutex{})
-	mu := v.(*sync.Mutex)
-	mu.Lock()
-	defer mu.Unlock()
+	if !transactional {
+		v, _ := m.locks.LoadOrStore(sid, &sync.Mutex{})
+		mu := v.(*sync.Mutex)
+		mu.Lock()
+		defer mu.Unlock()
+	}
 	fetchCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	root, err := m.directory(sid)
@@ -83,11 +98,11 @@ func (m *Manager) resolve(ctx context.Context, sid int64, message string, files 
 	for i, f := range files {
 		result := control.InputFile{Name: f.Name}
 		var size int64
-		err := m.Store.DB.QueryRowContext(ctx, `SELECT name, path, reason, size FROM input_attachments WHERE session_id=? AND message=? AND ordinal=?`, sid, message, i).Scan(&result.Name, &result.Path, &result.Reason, &size)
+		err := db.QueryRowContext(ctx, `SELECT name, path, reason, size FROM input_attachments WHERE session_id=? AND message=? AND ordinal=?`, sid, message, i).Scan(&result.Name, &result.Path, &result.Reason, &size)
 		if err == nil {
 			total += size
 			if result.Path != "" {
-				if ok, _ := m.unchanged(ctx, root, sid, filepath.Base(result.Path)); !ok {
+				if ok, _ := m.unchangedLedger(ctx, db, root, sid, filepath.Base(result.Path)); !ok {
 					result.Path = ""
 					result.Reason = "the saved copy changed or is unavailable"
 				}
@@ -101,7 +116,7 @@ func (m *Manager) resolve(ctx context.Context, sid int64, message string, files 
 					return nil, errCopy
 				}
 				var digest string
-				if err := m.Store.DB.QueryRowContext(ctx, `SELECT digest FROM input_attachments WHERE session_id=? AND message=? AND ordinal=?`, sid, message, i).Scan(&digest); err != nil {
+				if err := db.QueryRowContext(ctx, `SELECT digest FROM input_attachments WHERE session_id=? AND message=? AND ordinal=?`, sid, message, i).Scan(&digest); err != nil {
 					return nil, err
 				}
 				result.Size, result.SHA256 = size, digest
@@ -117,7 +132,7 @@ func (m *Manager) resolve(ctx context.Context, sid int64, message string, files 
 		case i >= CountLimit:
 			result.Reason = "too many files (limit 10)"
 		case f.Copy != nil:
-			data, result.Reason = m.copyData(ctx, f)
+			data, result.Reason = m.copyData(ctx, db, f)
 			size = int64(len(data))
 			total += size
 		case reader == nil:
@@ -141,7 +156,24 @@ func (m *Manager) resolve(ctx context.Context, sid int64, message string, files 
 		var digest, identity string
 		if result.Reason == "" {
 			size = int64(len(data))
-			if err := m.makeRoom(ctx, root, sid, size); err != nil {
+			room := func() error {
+				if !transactional {
+					return m.makeRoom(ctx, root, sid, size)
+				}
+				n, err := used(root)
+				if err != nil {
+					return err
+				}
+				limit := int64(SessionLimit)
+				if m.sessionLimit > 0 {
+					limit = m.sessionLimit
+				}
+				if n+size > limit {
+					return errNoRoom
+				}
+				return nil
+			}
+			if err := room(); err != nil {
 				result.Reason = "attachment storage cannot be measured or prepared"
 				if errors.Is(err, errNoRoom) {
 					result.Reason = "session storage limit (100 MB), no safe copy to remove"
@@ -189,7 +221,7 @@ func (m *Manager) resolve(ctx context.Context, sid int64, message string, files 
 		}
 		// Never delete an unrecorded or half-written file: there is no durable
 		// ownership proof for it. Directory accounting still counts its bytes.
-		_, err = m.Store.DB.ExecContext(ctx, `INSERT INTO input_attachments (session_id,message,ordinal,name,path,digest,identity,size,reason) VALUES (?,?,?,?,?,?,?,?,?)`, sid, message, i, result.Name, result.Path, digest, identity, size, result.Reason)
+		_, err = db.ExecContext(ctx, `INSERT INTO input_attachments (session_id,message,ordinal,name,path,digest,identity,size,reason) VALUES (?,?,?,?,?,?,?,?,?)`, sid, message, i, result.Name, result.Path, digest, identity, size, result.Reason)
 		if err != nil {
 			return nil, err
 		}
@@ -323,8 +355,12 @@ func (m *Manager) openDirectories(parts []string) (*os.Root, error) {
 }
 
 func (m *Manager) unchanged(ctx context.Context, r *os.Root, sid int64, name string) (bool, error) {
+	return m.unchangedLedger(ctx, m.Store.DB, r, sid, name)
+}
+
+func (m *Manager) unchangedLedger(ctx context.Context, db ledger, r *os.Root, sid int64, name string) (bool, error) {
 	var digest, identity string
-	err := m.Store.DB.QueryRowContext(ctx, `SELECT digest,identity FROM input_attachments WHERE session_id=? AND path=?`, sid, filepath.Join(m.Root, "state", "sessions", strconv.FormatInt(sid, 10), "attachments", name)).Scan(&digest, &identity)
+	err := db.QueryRowContext(ctx, `SELECT digest,identity FROM input_attachments WHERE session_id=? AND path=?`, sid, filepath.Join(m.Root, "state", "sessions", strconv.FormatInt(sid, 10), "attachments", name)).Scan(&digest, &identity)
 	if err != nil {
 		return false, err
 	}

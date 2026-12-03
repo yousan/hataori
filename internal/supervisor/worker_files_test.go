@@ -148,11 +148,12 @@ func TestWorkerScopeFilesStartAndSend(t *testing.T) {
 }
 
 func TestWorkerScopeFilesRefuseBeforeStartOrSend(t *testing.T) {
-	for _, bad := range []string{"../outside", "/absolute", "docs/private.md", "notes", "notes/link", "alias/secret", "notes/hard", "notes/large", "notes/fifo", "notes/bad.png", "too many", "too much"} {
+	for _, bad := range []string{"../outside", "/absolute", "docs/private.md", "Docs/private.md", "notes", "notes/link", "alias/secret", "notes/hard", "notes/large", "notes/fifo", "notes/bad.png", "too many", "too much"} {
 		t.Run(bad, func(t *testing.T) {
 			f, c, w := workerFilesFixture(t)
 			put(t, f.dir, "notes/good.md", "good")
 			put(t, f.dir, "docs/private.md", "docs")
+			put(t, f.dir, "Docs/private.md", "case alias")
 			put(t, f.outside, "secret", "outside")
 			put(t, f.outside, "hard-target", "outside hard link")
 			if err := os.Symlink(filepath.Join(f.outside, "secret"), filepath.Join(f.dir, "notes/link")); err != nil {
@@ -263,5 +264,72 @@ func TestWorkerScopeFilesCannotBypassAuthorityOrPlacement(t *testing.T) {
 	var n int
 	if err := c.Store.DB.QueryRow(`SELECT count(*) FROM input_attachments`).Scan(&n); err != nil || n != 0 || len(w.starts) != 0 || len(w.sends) != 0 {
 		t.Fatalf("guard leaked a copy/input: %d %v", n, err)
+	}
+}
+
+func TestWorkerScopeFilesFailedApprovalCreatesNoWorker(t *testing.T) {
+	for _, failure := range []string{"changed snapshot", "target full"} {
+		t.Run(failure, func(t *testing.T) {
+			f, c, w := workerFilesFixture(t)
+			in, _ := workerFilesInput(t, f)
+			api := f.files.API(c.As(Caller("c1", filesOwn, Propose)), "c1", filesOwn)
+			_, err := api.Start(context.Background(), control.StartRequest{Key: "proposal", Scope: "c1", Repo: "https://example.com/r.git", Input: in})
+			var proposal *control.Proposed
+			if !errors.As(err, &proposal) {
+				t.Fatal(err)
+			}
+			if failure == "changed snapshot" {
+				var path string
+				if err := c.Store.DB.QueryRow(`SELECT path FROM input_attachments WHERE session_id=1 AND ordinal>=0 ORDER BY ordinal LIMIT 1`).Scan(&path); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(path, 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte("changed"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(path, 0400); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				dir := filepath.Join(f.root, "state", "sessions", "2", "attachments")
+				if err := os.MkdirAll(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				file, err := os.Create(filepath.Join(dir, "unrecorded"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := file.Truncate(attachments.SessionLimit); err != nil {
+					t.Fatal(err)
+				}
+				if err := file.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var handle string
+			if err := c.Store.DB.QueryRow(`SELECT handle FROM proposals WHERE id=?`, proposal.Number).Scan(&handle); err != nil {
+				t.Fatal(err)
+			}
+			owner := c.As(control.Caller{Principal: "owner", Scopes: []string{"c1"}, May: control.OpAnswer})
+			if err := owner.Answer(context.Background(), control.RequestID(handle), control.Answer{Allow: true}); err != nil {
+				t.Fatal(err)
+			}
+			var state string
+			if err := c.Store.DB.QueryRow(`SELECT state FROM proposals WHERE id=?`, proposal.Number).Scan(&state); err != nil {
+				t.Fatal(err)
+			}
+			var threads, sessions int
+			if err := c.Store.DB.QueryRow(`SELECT count(*) FROM threads`).Scan(&threads); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Store.DB.QueryRow(`SELECT count(*) FROM sessions`).Scan(&sessions); err != nil {
+				t.Fatal(err)
+			}
+			if state != "failed" || len(w.starts) != 0 || threads != 3 || sessions != 1 {
+				t.Fatalf("failed approval created worker: state=%s starts=%d threads=%d sessions=%d", state, len(w.starts), threads, sessions)
+			}
+		})
 	}
 }

@@ -30,6 +30,9 @@ and its private receipt retains the exact snapshots. Approval does not reread
 mutable scope paths. Watch mode refuses before preparing copies. Normal caller,
 repository, budget, busy and proposal-approval checks still apply.
 
+Reusing an operation key with different files refuses. Identical ordered file
+sets reuse the same originating snapshots across operation keys.
+
 Unconfirmed originating snapshots are retained conservatively, including across
 restarts and rejected operations, and count against that session's existing
 100 MiB attachment cap. They are not automatically pruned or marked as delivered.
