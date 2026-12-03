@@ -134,6 +134,15 @@ func TestSubscriptionRevalidatesQueuedInputAndRetainsWebhook(t *testing.T) {
 			if webhook && err != nil || !webhook && !errors.Is(err, ErrForbidden) {
 				t.Fatalf("pending recheck webhook=%v: %v", webhook, err)
 			}
+			if !webhook {
+				var saved string
+				if err := f.core.Store.DB.QueryRow(`SELECT data FROM machine_rejected_inputs WHERE session_id=?`, sid).Scan(&saved); err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(saved, "retained work") {
+					t.Fatal("refused accepted work was not preserved")
+				}
+			}
 		})
 	}
 }
@@ -257,5 +266,37 @@ func TestSubscriptionUnplacedAPIStartCanBeCanceled(t *testing.T) {
 	}
 	if err := a.CloseThread(context.Background(), id); err != nil {
 		t.Fatalf("cancel unplaced API start: %v", err)
+	}
+}
+
+func TestSubscriptionLegacyAnswersUseTheirAcceptedCallerTurn(t *testing.T) {
+	for _, tc := range []struct {
+		from   string
+		shared bool
+	}{{"chat:o1", false}, {"chat:human", true}} {
+		f := newFixture(t, fakeOwner{key: "thread"})
+		subscriptionPeople(f)
+		_, sid := f.running(t, "owner")
+		f.agentEvent(t, sid, 2, agent.Event{Kind: agent.Request, Request: &agent.RequestInfo{ID: "legacy-question", Text: "which?", Choices: []string{"one", "two"}}})
+		var handle string
+		if err := f.core.Store.DB.QueryRow(`SELECT handle FROM requests WHERE session_id=?`, sid).Scan(&handle); err != nil {
+			t.Fatal(err)
+		}
+		a := f.core.As(control.Caller{From: tc.from, Scopes: []string{"s"}, May: all})
+		if err := a.Answer(context.Background(), control.RequestID(handle), control.Answer{Text: "one"}); err != nil {
+			t.Fatal(err)
+		}
+		var pending int64
+		var authority string
+		if err := f.core.Store.DB.QueryRow(`SELECT id,authority FROM pending_inputs WHERE session_id=? AND request!=''`, sid).Scan(&pending, &authority); err != nil {
+			t.Fatal(err)
+		}
+		if authority != "" {
+			t.Fatal("fixture must come from the old single-machine writer")
+		}
+		f.core.Subscriptions = &Subscriptions{Probe: func(context.Context, LoginAccount) bool { return tc.shared }}
+		if err := f.core.RevalidatePending(context.Background(), sid, pending); err != nil {
+			t.Fatalf("legacy answer %s: %v", tc.from, err)
+		}
 	}
 }

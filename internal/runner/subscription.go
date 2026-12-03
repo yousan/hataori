@@ -23,6 +23,16 @@ func (r *Runner) revalidateActions(lv *live, a agent.Actions) error {
 			}
 			var denied error
 			err := r.Store.Update(context.Background(), func(tx *store.Tx) error {
+				// A codec may retry a refused paste. An empty durable slot is a
+				// withdrawn/reported input, never fresh authorization to write.
+				var raw string
+				if err := tx.QueryRowContext(context.Background(), `SELECT first_input FROM sessions WHERE id=?`, lv.id).Scan(&raw); err != nil {
+					return err
+				}
+				if raw == "" {
+					denied = core.ErrForbidden
+					return nil
+				}
 				denied = r.RevalidateInitial(context.Background(), tx, lv.id)
 				if errors.Is(denied, core.ErrForbidden) {
 					return nil
@@ -37,6 +47,15 @@ func (r *Runner) revalidateActions(lv *live, a agent.Actions) error {
 				return denied
 			}
 		} else if pending, err := strconv.ParseInt(id, 10, 64); err == nil {
+			if r.RevalidatePending != nil {
+				var exists bool
+				if err := r.Store.DB.QueryRow(`SELECT EXISTS(SELECT 1 FROM pending_inputs WHERE id=? AND session_id=?)`, pending, lv.id).Scan(&exists); err != nil {
+					return err
+				}
+				if !exists {
+					return core.ErrForbidden
+				}
+			}
 			if err := r.revalidatePending(lv, pending, false); err != nil {
 				return err
 			}

@@ -2984,6 +2984,7 @@ func (r *Runner) launchReplacement(rep replacement) {
 	l, first := rep.l, rep.first
 	r.at("after replace")
 	l.AcceptedOperation = first.AcceptedOperation
+	l.Webhook = first.Webhook
 	l.Dir, l.Principal, l.From, l.Key, l.Context = first.Dir, first.Principal, first.From, first.Key, first.Context
 	l.Input, l.NoInput = first.Input(), first.NoInput
 	if err := r.Start(ctx, l); err != nil {

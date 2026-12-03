@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 
@@ -75,12 +76,41 @@ func (c *Core) revalidateSubscriptionPending(ctx context.Context, sid, pending i
 		// Older single-machine daemons stored the accepted caller in Origin only.
 		// Never invent an owner or webhook for an input whose provenance is absent.
 		var p session.PendingInput
-		if json.Unmarshal([]byte(data), &p) != nil || p.Origin == nil {
-			return ErrMachineUnchecked // retain unknown legacy work for operator recovery
+		if json.Unmarshal([]byte(data), &p) != nil {
+			return ErrMachineUnchecked
 		}
-		a.Caller = control.Caller{Principal: p.Origin.Principal, From: p.Origin.From}
+		if p.Origin != nil {
+			a.Caller = control.Caller{Principal: p.Origin.Principal, From: p.Origin.From}
+		} else {
+			// Answers predate Origin. pend binds each answer to the exact caller
+			// turn created by the accepted Answer transition, not the latest turn.
+			err := c.Store.DB.QueryRowContext(ctx, `SELECT tr.principal,tr.from_id FROM pending_inputs p JOIN turns tr ON tr.id=p.caller_turn AND tr.session_id=p.session_id WHERE p.id=? AND p.session_id=? AND p.request!=''`, pending, sid).Scan(&a.Caller.Principal, &a.Caller.From)
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrMachineUnchecked
+			}
+			if err != nil {
+				return err
+			}
+		}
 	} else if json.Unmarshal([]byte(raw), &a) != nil {
 		return ErrMachineUnchecked
 	}
-	return c.subscriptionStoredCaller(ctx, c.Store.DB, a.Caller, scope, id)
+	err := c.subscriptionStoredCaller(ctx, c.Store.DB, a.Caller, scope, id)
+	if errors.Is(err, ErrForbidden) {
+		// Unknown status intentionally has the same policy as subscription.
+		// Keep the entire accepted payload before the runner withdraws it;
+		// a transient failed probe must not erase the only copy of the work.
+		archived, e := json.Marshal(struct {
+			Pending   int64
+			Data      json.RawMessage
+			Authority string
+		}{pending, json.RawMessage(data), raw})
+		if e != nil {
+			return errors.Join(ErrMachineUnchecked, e)
+		}
+		if _, e = c.Store.DB.ExecContext(ctx, `INSERT INTO machine_rejected_inputs(session_id,data,reason,created_at) VALUES(?,?,?,?)`, sid, string(archived), SubscriptionReason, c.now().UnixMilli()); e != nil {
+			return errors.Join(ErrMachineUnchecked, e)
+		}
+	}
+	return err
 }

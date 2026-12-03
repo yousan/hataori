@@ -131,7 +131,7 @@ func subscriptionStartupNotice(ctx context.Context, c *core.Core, fronts []*chat
 	if len(lines) == 0 {
 		return
 	}
-	text := "These scopes use the owner's personal subscription; only the owner and configured automations may act. Listed people who cannot act as humans:\n" + strings.Join(lines, "\n")
+	text := "Subscription or unverified logins restrict these scopes to the owner and configured automations on the affected destinations. Restricted people:\n" + strings.Join(lines, "\n")
 	for _, f := range fronts {
 		if len(c.People.IDs(c.People.Owner(), f.Name)) > 0 {
 			if err := f.TellOwner(ctx, "subscription-start:"+epoch, text); err != nil && ctx.Err() == nil {

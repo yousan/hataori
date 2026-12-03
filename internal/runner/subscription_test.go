@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -63,6 +65,22 @@ func TestSubscriptionCodecHeldInputRecheckedAtWrite(t *testing.T) {
 			if writes == 0 {
 				t.Fatal("capture did not release held input")
 			}
+			retries := 0
+			now := time.Now()
+			for i := 0; i < 5; i++ {
+				a := x.lv.codec.Tick(now.Add(time.Duration(i) * time.Second))
+				if len(a.Inputs) == 0 {
+					continue
+				}
+				retries++
+				if err := x.r.act(x.lv, a); !errors.Is(err, core.ErrForbidden) {
+					t.Fatalf("withdrawn input retry reached transport: %v", err)
+				}
+			}
+			if retries == 0 {
+				t.Fatal("codec did not exercise its refused-paste retry")
+			}
+
 		})
 	}
 }
@@ -85,5 +103,36 @@ func TestSubscriptionWebhookCompletesThroughRealRunner(t *testing.T) {
 	}
 	if reason == string(agent.NotDelivered) {
 		t.Fatal("webhook provenance lost during launch")
+	}
+}
+
+func TestSubscriptionWebhookSurvivesCannotResumeReplacement(t *testing.T) {
+	conv := t.TempDir()
+	f := newFixture(t, options{idlePeriod: 300 * time.Millisecond, conversations: conv})
+	f.core.People = people.New([]people.Person{{Name: "owner", IDs: []string{ownerFrom}}, {Name: "hook", IDs: []string{"chat:hook"}}}, "owner", map[string][]string{"s": {"hook"}})
+	f.core.Subscriptions = &core.Subscriptions{}
+	f.run.RevalidateInitial = f.core.RevalidateInitial
+	f.run.RevalidatePending = f.core.RevalidatePending
+	f.start("reply first")
+	waitFor(t, "asleep", 15*time.Second, func() bool { return sessionState(t, f.st, 1) == "asleep" })
+	waitFor(t, "owned fake agent ended", 15*time.Second, func() bool { return !agentAlive(t, f.root, 1) })
+	files, _ := filepath.Glob(filepath.Join(conv, "*"))
+	for _, p := range files {
+		if err := os.Remove(p); err != nil {
+			t.Fatal(err)
+		}
+	} // expire only this test's fake conversation
+	a := f.core.As(control.Caller{From: "chat:hook", Webhook: true, Scopes: []string{"s"}, May: all})
+	send(t, a, thread, "hook-wake", "reply preserved")
+	waitFor(t, "replacement reply", 15*time.Second, func() bool {
+		for _, e := range f.eventData("text") {
+			if e["text"] == "preserved" && e["session"] == 2.0 {
+				return true
+			}
+		}
+		return false
+	})
+	if len(f.eventData("session_replaced")) != 1 {
+		t.Fatal("cannot-resume path was not exercised")
 	}
 }
