@@ -42,9 +42,18 @@ export function searchChannels(options: readonly ChannelOption[], query: string)
   return options.filter((c) => c.name.toLocaleLowerCase().includes(q));
 }
 
-export function reconcileChannels(p: ChannelPreference, options: readonly ChannelOption[]): ChannelPreference {
+export function reconcileChannels(p: ChannelPreference, options: readonly ChannelOption[], layout: readonly ChatLayout[]): ChannelPreference {
   const known = new Set(options.map((c) => c.key));
-  return { preset: p.preset, selected: [...new Set(p.selected)].filter((k) => known.has(k)), favorites: [...new Set(p.favorites)].filter((k) => known.has(k)) };
+  const recorded = new Set(layout.map((l) => l.client));
+  // A missing client may not have recorded its layout after reconnecting yet.
+  // Keep its preferences in storage; selectedChannels still uses only options
+  // from the current permitted read. Scope keys retain the stale-key rule.
+  const keep = (key: string) => {
+    if (known.has(key)) return true;
+    const channel = /^chan:([^/]+)\/(.+)$/.exec(key);
+    return channel !== null && !recorded.has(channel[1]);
+  };
+  return { preset: p.preset, selected: [...new Set(p.selected)].filter(keep), favorites: [...new Set(p.favorites)].filter(keep) };
 }
 
 export function selectedChannels(p: ChannelPreference, options: readonly ChannelOption[]): ReadonlySet<string> {
@@ -57,7 +66,11 @@ export function toggleChannel(p: ChannelPreference, options: readonly ChannelOpt
   const selected = new Set(selectedChannels(p, options));
   if (selected.has(key)) selected.delete(key);
   else if (options.some((c) => c.key === key)) selected.add(key);
-  return { ...p, preset: "custom", selected: [...selected] };
+  // A custom set can include an unrecorded client's invisible channels. Keep
+  // those keys until reconciliation has that client's layout to prune them.
+  const known = new Set(options.map((c) => c.key));
+  const retained = p.preset === "custom" ? p.selected.filter((k) => !known.has(k)) : [];
+  return { ...p, preset: "custom", selected: [...new Set([...retained, ...selected])] };
 }
 
 export function toggleFavorite(p: ChannelPreference, key: string): ChannelPreference {
