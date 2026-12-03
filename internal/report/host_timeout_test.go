@@ -1,10 +1,11 @@
 package report
 
 import (
-	"github.com/yousan/hataori/internal/agent"
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/yousan/hataori/internal/agent"
 )
 
 func hostTimeoutCapture(t *testing.T) string {
