@@ -6,11 +6,12 @@ import { NativeTransport } from './transport.mjs';
 import { DiscordConnection } from './discord.mjs';
 import { createWindow } from './window.mjs';
 import { verifyManifest } from './manifest.mjs';
+import { openTaskFolder } from './folder.mjs';
 import { refusalMessage } from './refusal.mjs';
 import { protectDraftWindow, quitAfterSaving, reloadAfterSaving, checkDraftTransition } from './quit.mjs';
 import { command, checkedBinding, checkedRegistration, startLocal, launchLocal, desktopRequest, enableLogin, disableLogin } from './lifecycle.mjs';
 
-const { app, protocol, dialog, Menu, Tray, nativeImage, Notification } = electron;
+const { app, protocol, dialog, shell, Menu, Tray, nativeImage, Notification } = electron;
 protocol.registerSchemesAsPrivileged([{ scheme: 'hataori-desktop', privileges: {
   standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true,
 } }]);
@@ -78,6 +79,11 @@ const facade = {
       if (picked.canceled || picked.filePaths.length !== 1) return { cancelled: true };
       if (window !== target || target.isDestroyed() || quitting || reloading || target.webContents.mainFrame !== frame || target.webContents.getURL() !== page) throw new Error('Desktop window changed');
       return owned(desktopRequest(binary, root, { action: 'choose', path: picked.filePaths[0] }));
+    }
+    if (request.action === 'open-folder') {
+      const target = window;
+      if (!target || target.isDestroyed() || quitting || reloading) throw new Error('Desktop window unavailable');
+      return owned(openTaskFolder(request.thread, thread => desktopRequest(binary, root, { action: 'open', thread }), path => shell.openPath(path)));
     }
     return owned(desktopRequest(binary, root, request));
   },

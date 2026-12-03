@@ -28,12 +28,13 @@ type desktopDraft struct {
 }
 
 type desktopTaskRequest struct {
-	Action     string `json:"action"`
-	Key        string `json:"key,omitempty"`
-	Text       string `json:"text,omitempty"`
-	Folder     string `json:"folder,omitempty"`
-	Repository string `json:"repository,omitempty"`
-	Path       string `json:"path,omitempty"` // accepted only from the trusted main-process picker
+	Action     string           `json:"action"`
+	Key        string           `json:"key,omitempty"`
+	Text       string           `json:"text,omitempty"`
+	Folder     string           `json:"folder,omitempty"`
+	Repository string           `json:"repository,omitempty"`
+	Path       string           `json:"path,omitempty"`   // accepted only from the trusted main-process picker
+	Thread     control.ThreadID `json:"thread,omitempty"` // "open" only: the task whose folder the main process may open
 }
 
 func desktopTaskMain(ctx context.Context, root string, in io.Reader, out io.Writer) error {
@@ -108,6 +109,19 @@ func desktopTaskRequestMain(ctx context.Context, root string, in io.Reader, out 
 			return err
 		}
 		result["folder"] = key
+	case "open":
+		// Resolved by task identity, never from a renderer path: only the task
+		// the draft started, in the folder recorded for that very attempt, and
+		// only while that folder is still the directory that was recorded. The
+		// path goes to the main process, which does not pass it on.
+		if req.Thread == 0 || draft.Thread != req.Thread || draft.Repository != "" || draft.Attempt == "" {
+			return errors.New("desktop: no local folder is bound to this task")
+		}
+		p, err := s.VerifiedLocalWorkspace(ctx, draft.Attempt, draft.Folder)
+		if err != nil {
+			return err
+		}
+		result["path"] = p.Path
 	case "start":
 		if req.Key != draft.Key || strings.TrimSpace(draft.Text) == "" {
 			return errors.New("desktop: saved request required")

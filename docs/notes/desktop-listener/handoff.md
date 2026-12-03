@@ -250,3 +250,26 @@ key is empty). Any other task, a malformed key, or no binding shows that the
 folder is unavailable. No path crosses to the renderer and no IPC, control or
 protocol field is added. A human-readable folder name needs a new display field
 approved by the IPC/native owner first; this change does not add one.
+
+## Native done view and Open folder (#1334)
+
+The completed-turn card is driven only by the thread's newest recorded
+`turn_ended` with outcome `completion` and `background` exactly 0, while the
+server state is idle and no input, question or answer is recorded after it. Its
+result is the final `text` of that same turn; a withheld or missing text is
+described as such. Failure, blocked, idle without an end record, disconnect and
+a later turn never produce it. It claims the recorded end only, not that the
+work or any effect outside the thread was checked. No event or protocol field is
+added.
+
+Open folder is a new native capability that needs the IPC/native owner's
+authority review: the renderer sends `{ action: "open-folder", thread }` and
+nothing else. The main process asks the Go helper (`hataori desktop tasks`,
+action `open`) which resolves the folder from the latest draft record only when
+that draft is bound to this thread, is not a repository, and its recorded
+folder still verifies against the device and inode it recorded. The helper
+returns the path to the main process alone, which opens it with
+`shell.openPath`; the page gets `{ opened: true }` or a refusal, never a path.
+Unknown, replaced and other tasks' folders are refused, and nothing opens
+automatically, runs a command or launches a URL. Real file-manager acceptance
+on a Mac stays with the separately authorized operator.

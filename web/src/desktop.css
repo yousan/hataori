@@ -56,6 +56,10 @@
 .desktop-shell .desktop-work-state.state-waiting { color: #2e2144; background: #fff2d8; }
 .desktop-shell .desktop-work-state.state-failed { color: #2e2144; background: #fde4e1; }
 .desktop-shell .desktop-work-state.state-asleep, .desktop-shell .desktop-work-state.state-closed, .desktop-shell .desktop-work-state.state-removed { color: var(--muted); }
+.desktop-shell .desktop-done { margin: 0 0 14px; padding: 14px 16px; border: 1px solid #d9d1e5; border-left: 4px solid #8061b5; border-radius: 10px; background: color-mix(in srgb, var(--bg) 94%, #9577c9); }
+.desktop-shell .desktop-done-proof, .desktop-shell .desktop-done-missing { margin: 10px 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.desktop-shell .desktop-done-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 6px; }
+.desktop-shell .desktop-done-actions .desktop-secondary { color: #2e2144; }
 .desktop-shell .desktop-work-offline { margin: 0 0 10px; padding: 10px 14px; border-left: 3px solid #b77819; border-radius: 4px; color: #2e2144; background: #fff2d8; }
 .desktop-shell .desktop-work-pulse { width: 10px; height: 10px; flex: none; border-radius: 50%; background: #8061b5; }
 @media (prefers-reduced-motion: no-preference) {
