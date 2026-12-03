@@ -268,6 +268,10 @@ func TestHeldHistoryRequiresOriginalOnFirstWrite(t *testing.T) {
 			t.Fatal("first write accepted without original snapshot identity")
 		}
 	}
+	o := historyOriginal("")
+	if got, err := reduceHeldHistory(heldHistory{}, o, historyWrite("first", versionOf("unexpected existing bytes"), versionOf("first"))); err == nil || !reflect.DeepEqual(got, heldHistory{}) {
+		t.Fatal("first write did not match original current version")
+	}
 }
 
 func TestHeldHistoryRejectsPartialOriginal(t *testing.T) {
