@@ -48,6 +48,7 @@ import (
 // Runner runs the sessions of one instance. It implements core.Runner.
 type Runner struct {
 	Deferred          *core.DeferredInputs
+	PrepareInitial    func(context.Context, int64) context.Context
 	RevalidateInitial func(context.Context, *store.Tx, int64) error
 	RevalidatePending func(context.Context, int64, int64) error
 	AwayEnabled       bool
@@ -2122,18 +2123,19 @@ func truncate(s string, n int) string {
 // transaction, and the first input once the agent is ready.
 func (r *Runner) commit(lv *live, b batch) (*firstInput, error) {
 	var (
-		first *firstInput
-		rep   *replacement
-		slept bool
+		first       *firstInput
+		rep         *replacement
+		slept       bool
+		initialHeld bool
 	)
 	seq := lv.seq
 	codecAttribution, attributable := lv.codec.(agent.TurnAttributor)
 	var attribution agent.TurnAttribution
 	var appliedEvents []agent.Event
-	err := r.Store.Update(context.Background(), func(tx *store.Tx) error {
-		ctx := context.Background()
+	ctx := r.prepareInitial(lv.id)
+	err := r.Store.Update(ctx, func(tx *store.Tx) error {
 		seq = lv.seq
-		first, rep, slept = nil, nil, false
+		first, rep, slept, initialHeld = nil, nil, false, false
 		if attributable {
 			attribution = codecAttribution.TurnAttribution()
 			if err := commitAttributionAnswer(ctx, tx, lv.id, b.attributionBefore, &attribution); err != nil {
@@ -2229,7 +2231,12 @@ func (r *Runner) commit(lv *live, b batch) (*firstInput, error) {
 			}
 		} else {
 			if err := r.firstInputStep(ctx, tx, lv, appliedBatch, &first); err != nil {
-				return err
+				// Only this exact no-effect hold may commit unrelated events.
+				// A wrapped/joined hold or an ordinary failure still rolls back.
+				if err != core.ErrInitialEvidenceUnavailable {
+					return err
+				}
+				initialHeld = true
 			}
 		}
 		if err := r.endAside(ctx, tx, lv, b, &slept); err != nil {
@@ -2249,7 +2256,7 @@ func (r *Runner) commit(lv *live, b batch) (*firstInput, error) {
 			codecAttribution.RestoreTurnAttribution(attribution)
 		}
 		lv.seq = seq
-		if !lv.catchingUp {
+		if !lv.catchingUp && !initialHeld {
 			lv.resend = false
 		}
 		if slept {
@@ -2261,7 +2268,10 @@ func (r *Runner) commit(lv *live, b batch) (*firstInput, error) {
 			go r.launchReplacement(*rep)
 		}
 	}
-	return first, err
+	if err != nil {
+		return nil, err
+	}
+	return first, nil
 }
 
 // firstInputStep hands over the session's first input once its agent is

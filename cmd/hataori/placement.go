@@ -144,6 +144,7 @@ func configurePlacement(ctx context.Context, root string, cfg *instance.Config, 
 	r.AwayGrace = cfg.MachineAwayGrace
 	c.Away = &core.MachineAway{Status: r.MachineAvailability, Caller: p.Caller}
 	r.RevalidatePending = c.RevalidatePending
+	r.PrepareInitial = c.PrepareInitial
 	r.RevalidateInitial = c.RevalidateInitial
 	r.Admit = c.AdmitSession
 	r.RevalidateLaunch = c.RevalidatePlacementLaunch

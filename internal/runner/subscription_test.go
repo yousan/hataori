@@ -88,6 +88,7 @@ func TestSubscriptionCodecHeldInputRecheckedAtWrite(t *testing.T) {
 			x.r.Machine = &session.Machine{Store: x.r.Store}
 			shared := true
 			c := &core.Core{Store: x.r.Store, Machine: x.r.Machine, Log: x.r.Log, People: people.New([]people.Person{{Name: "owner"}, {Name: "member", IDs: []string{"chat:m"}}}, "owner", map[string][]string{"s": {"member"}}), Subscriptions: &core.Subscriptions{Probe: func(context.Context, core.LoginAccount) bool { return shared }}}
+			x.r.PrepareInitial = c.PrepareInitial
 			x.r.RevalidateInitial = c.RevalidateInitial
 			x.r.RevalidatePending = c.RevalidatePending
 			x.hooks(hookLine("start", captured(t, "plain/hooks/01-SessionStart.json", nil)), hookLine("prompt", captured(t, "plain/hooks/02-UserPromptSubmit.json", nil)))
@@ -285,6 +286,7 @@ func TestSubscriptionWebhookCompletesThroughRealRunner(t *testing.T) {
 	f := newFixture(t, options{}) // fake pipe agent; no terminal or external service
 	f.core.People = people.New([]people.Person{{Name: "owner", IDs: []string{ownerFrom}}, {Name: "hook", IDs: []string{"chat:hook"}}}, "owner", map[string][]string{"s": {"hook"}})
 	f.core.Subscriptions = &core.Subscriptions{}
+	f.run.PrepareInitial = f.core.PrepareInitial
 	f.run.RevalidateInitial = f.core.RevalidateInitial
 	f.run.RevalidatePending = f.core.RevalidatePending
 	a := f.core.As(control.Caller{From: "chat:hook", Webhook: true, Scopes: []string{"s"}, May: all})
@@ -307,6 +309,7 @@ func TestSubscriptionWebhookSurvivesCannotResumeReplacement(t *testing.T) {
 	f := newFixture(t, options{idlePeriod: 300 * time.Millisecond, conversations: conv})
 	f.core.People = people.New([]people.Person{{Name: "owner", IDs: []string{ownerFrom}}, {Name: "hook", IDs: []string{"chat:hook"}}}, "owner", map[string][]string{"s": {"hook"}})
 	f.core.Subscriptions = &core.Subscriptions{}
+	f.run.PrepareInitial = f.core.PrepareInitial
 	f.run.RevalidateInitial = f.core.RevalidateInitial
 	f.run.RevalidatePending = f.core.RevalidatePending
 	f.start("reply first")

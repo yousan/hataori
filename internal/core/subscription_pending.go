@@ -38,7 +38,7 @@ func (c *Core) revalidateSubscriptionInitial(ctx context.Context, tx *store.Tx, 
 	if f.Written || f.NoInput {
 		return nil
 	}
-	err := c.subscriptionStoredCaller(ctx, tx, control.Caller{Principal: f.Principal, From: f.From, Webhook: f.Webhook}, scope, id)
+	err := c.subscriptionInitialDecision(ctx, tx, sid, control.Caller{Principal: f.Principal, From: f.From, Webhook: f.Webhook}, scope)
 	if err == nil {
 		return nil
 	}

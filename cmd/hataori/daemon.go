@@ -486,6 +486,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	c.Deferred = &core.DeferredInputs{Core: c, Policy: sv.DeferredPolicy, Transport: r.DeferredTransport}
 	r.Deferred = c.Deferred
 	r.RevalidatePending = c.RevalidatePending
+	r.PrepareInitial = c.PrepareInitial
 	r.RevalidateInitial = c.RevalidateInitial
 	// A test's token: of the scope's autonomy, or, for a scope that names no
 	// supervisor, one that acts, as every token did before autonomy (#650).

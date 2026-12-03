@@ -220,7 +220,9 @@ func (c *Core) RevalidatePending(ctx context.Context, sid, pending int64) error 
 	} else if a.Operation != control.OpSend {
 		return ErrForbidden
 	}
-	if _, err := api.actThread(ctx, a.Operation, name, id); err != nil {
+	// Billing was checked above, where refusals archive the accepted payload.
+	// A second probe here could withdraw work without preserving it.
+	if _, err := api.actThreadGrant(ctx, a.Operation, name, id); err != nil {
 		return err
 	}
 	return api.ordinaryOnly(ctx, name, scope, id)

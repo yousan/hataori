@@ -161,9 +161,10 @@ func TestSubscriptionRevalidatesInitialAndKeepsRejectedInput(t *testing.T) {
 	var sid int64
 	f.core.Store.DB.QueryRow(`SELECT max(id) FROM sessions WHERE thread_id=?`, id).Scan(&sid)
 	shared = false
+	ctx := f.core.PrepareInitial(context.Background(), sid)
 	var refused error
-	if err := f.core.Store.Update(context.Background(), func(tx *store.Tx) error {
-		refused = f.core.RevalidateInitial(context.Background(), tx, sid)
+	if err := f.core.Store.Update(ctx, func(tx *store.Tx) error {
+		refused = f.core.RevalidateInitial(ctx, tx, sid)
 		if errors.Is(refused, ErrForbidden) {
 			return nil
 		}
@@ -320,8 +321,9 @@ func TestSubscriptionWithdrawalPreservesAnotherTurnAndWrittenInput(t *testing.T)
 		t.Fatal(err)
 	}
 	f.core.Subscriptions = &Subscriptions{}
-	err := f.core.Store.Update(context.Background(), func(tx *store.Tx) error {
-		err := f.core.RevalidateInitial(context.Background(), tx, sid)
+	ctx := f.core.PrepareInitial(context.Background(), sid)
+	err := f.core.Store.Update(ctx, func(tx *store.Tx) error {
+		err := f.core.RevalidateInitial(ctx, tx, sid)
 		if errors.Is(err, ErrForbidden) {
 			return nil
 		}

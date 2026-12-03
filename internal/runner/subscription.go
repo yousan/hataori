@@ -11,6 +11,14 @@ import (
 	"github.com/yousan/hataori/internal/store"
 )
 
+func (r *Runner) prepareInitial(sid int64) context.Context {
+	ctx := context.Background()
+	if r.PrepareInitial != nil {
+		ctx = r.PrepareInitial(ctx, sid)
+	}
+	return ctx
+}
+
 // A codec can retain input across many polls. Recheck its durable caller when
 // the codec finally produces a transport write, as well as at initial handoff.
 func (r *Runner) revalidateActions(lv *live, a agent.Actions) error {
@@ -22,19 +30,20 @@ func (r *Runner) revalidateActions(lv *live, a agent.Actions) error {
 			if r.RevalidateInitial == nil {
 				continue
 			}
+			ctx := r.prepareInitial(lv.id)
 			var denied error
-			err := r.Store.Update(context.Background(), func(tx *store.Tx) error {
+			err := r.Store.Update(ctx, func(tx *store.Tx) error {
 				// A codec may retry a refused paste. An empty durable slot is a
 				// withdrawn/reported input, never fresh authorization to write.
 				var raw string
-				if err := tx.QueryRowContext(context.Background(), `SELECT first_input FROM sessions WHERE id=?`, lv.id).Scan(&raw); err != nil {
+				if err := tx.QueryRowContext(ctx, `SELECT first_input FROM sessions WHERE id=?`, lv.id).Scan(&raw); err != nil {
 					return err
 				}
 				if raw == "" {
 					denied = core.ErrForbidden
 					return nil
 				}
-				denied = r.RevalidateInitial(context.Background(), tx, lv.id)
+				denied = r.RevalidateInitial(ctx, tx, lv.id)
 				if errors.Is(denied, core.ErrForbidden) {
 					return nil
 				}
