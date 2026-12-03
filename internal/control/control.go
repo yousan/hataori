@@ -663,6 +663,12 @@ type StartRequest struct {
 	// never blocks it. Only a caller with Caller.Research may ask for it;
 	// any other is ErrForbidden. Since 3.34.
 	Research bool `json:"research,omitempty"`
+	// Since is the service's timestamp of the message that asked for the
+	// start. When the first link is a conversation the client did not
+	// open, what was written there from Since on is input, and what was
+	// written before is not; zero makes it the core's clock at the link.
+	// Daemon-only: never read from a client, nor sent on the socket.
+	Since time.Time `json:"-"`
 }
 
 // Input is what a client gives an agent.

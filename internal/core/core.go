@@ -1704,10 +1704,16 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 		// The first link, with the thread. A conversation links to one
 		// thread at most, so a second thread in it is refused here.
 		// Only a conversation confirmed as made by the owner includes earlier
-		// messages. An existing or unknown creator starts at this link.
+		// messages. An existing or unknown creator starts at the message that
+		// asked for the start, by the service's clock, so that what was
+		// written after it and before this commit is input (#1414); without
+		// one, at this link.
 		var since int64
 		if !opened {
 			since = now
+			if !r.Since.IsZero() && r.Since.UnixMilli() > 0 {
+				since = r.Since.UnixMilli()
+			}
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO links (thread_id, client, channel, thread, made_by, created_at, since, opened) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 			thread, link.Client, link.Channel, link.Thread, string(a.caller.Principal), now, since, opened); err != nil {
