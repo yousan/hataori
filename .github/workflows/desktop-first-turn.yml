@@ -6,6 +6,7 @@ on:
     paths:
       - .github/workflows/desktop-first-turn.yml
       - scripts/desktop-first-turn-proof.py
+      - scripts/test_desktop_first_turn_proof.py
       - cmd/**
       - internal/**
       - desktop/**
@@ -17,6 +18,7 @@ on:
     paths:
       - .github/workflows/desktop-first-turn.yml
       - scripts/desktop-first-turn-proof.py
+      - scripts/test_desktop_first_turn_proof.py
       - cmd/**
       - internal/**
       - desktop/**
@@ -36,7 +38,7 @@ jobs:
     if: >-
       github.repository == 'yousan/hataori' &&
       (github.event_name == 'push' ||
-        (github.event.pull_request.number == 1195 && !github.event.pull_request.draft &&
+        ((github.event.pull_request.number == 1195 || github.event.pull_request.number == 1504) && !github.event.pull_request.draft &&
          github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: ubuntu-latest
     timeout-minutes: 10
