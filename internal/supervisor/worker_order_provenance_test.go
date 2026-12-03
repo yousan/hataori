@@ -139,12 +139,12 @@ func TestWorkerOrderMonotonicInterleavings(t *testing.T) {
 		state := workerOrderHistory{Scope: "scope", Worker: 2}
 		retained := map[workerOrderOrigin]bool{}
 		for _, fact := range prefix {
-			prior := state
+			prior := slices.Clone(state.Accepted)
 			next, result := reduceWorkerOrder(state, fact)
 			if result != workerOrderRecorded {
 				t.Fatalf("permutation %d refused", count)
 			}
-			if len(prior.Accepted) != len(state.Accepted) {
+			if !reflect.DeepEqual(prior, state.Accepted) {
 				t.Fatal("prior history changed")
 			}
 			if fact.Provenance == workerOrderOutside {
@@ -163,9 +163,11 @@ func TestWorkerOrderMonotonicInterleavings(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := json.Unmarshal(raw, &state); err != nil {
+			var loaded workerOrderHistory
+			if err := json.Unmarshal(raw, &loaded); err != nil {
 				t.Fatal(err)
 			}
+			state = loaded
 			reloaded, known := state.outsideOrigins()
 			if !known || !reflect.DeepEqual(origins, reloaded) {
 				t.Fatal("reload changed origins")
@@ -217,7 +219,7 @@ func TestWorkerOrderIsolation(t *testing.T) {
 }
 
 func TestWorkerOrderInvalidHistory(t *testing.T) {
-	for _, name := range []string{"duplicate", "approval", "confirmation", "provenance", "scope", "worker", "action", "turn", "kind"} {
+	for _, name := range []string{"duplicate", "approval", "confirmation", "provenance", "scope", "worker", "action", "turn", "kind", "thread", "negative thread", "unknown provenance", "empty kind", "negative worker"} {
 		t.Run(name, func(t *testing.T) {
 			prior := approvedOrder("prior", workerOrderOutside)
 			state := workerOrderHistory{Scope: "scope", Worker: 2, Accepted: []workerOrderFact{prior}}
@@ -240,6 +242,17 @@ func TestWorkerOrderInvalidHistory(t *testing.T) {
 				state.Accepted[0].Origin.Turn = ""
 			case "kind":
 				state.Accepted[0].Kind = "stop"
+			case "thread":
+				state.Accepted[0].Origin.Thread = 0
+			case "negative thread":
+				state.Accepted[0].Origin.Thread = -1
+			case "unknown provenance":
+				state.Accepted[0].Provenance = "unknown"
+			case "empty kind":
+				state.Accepted[0].Kind = ""
+			case "negative worker":
+				state.Worker = -1
+				state.Accepted[0].Worker = -1
 			}
 			next, result := reduceWorkerOrder(state, approvedOrder("next", workerOrderClean))
 			if result != workerOrderRefused || !reflect.DeepEqual(next, state) {
@@ -252,5 +265,47 @@ func TestWorkerOrderInvalidHistory(t *testing.T) {
 	}
 	if origins, known := (workerOrderHistory{}).outsideOrigins(); known || origins != nil {
 		t.Fatal("unbound history reported clean")
+	}
+}
+
+func TestWorkerOrderConflictingInterleavings(t *testing.T) {
+	for _, firstOrigin := range []workerOrderTextOrigin{workerOrderClean, workerOrderOutside} {
+		first := approvedOrder("same", firstOrigin)
+		state, result := reduceWorkerOrder(workerOrderHistory{Scope: "scope", Worker: 2}, first)
+		if result != workerOrderRecorded {
+			t.Fatal("first fact refused")
+		}
+		conflict := first
+		if firstOrigin == workerOrderClean {
+			conflict.Provenance = workerOrderOutside
+		} else {
+			conflict.Provenance = workerOrderClean
+		}
+		next, result := reduceWorkerOrder(state, conflict)
+		if result != workerOrderRefused || !reflect.DeepEqual(next, state) {
+			t.Fatal("conflict changed established history")
+		}
+		// Refusal is not clean and must stop integration; it cannot establish which
+		// of two contradictory caller assertions is authoritative.
+	}
+}
+
+func TestWorkerOrderUnsortedHistory(t *testing.T) {
+	b, a := approvedOrder("b", workerOrderOutside), approvedOrder("a", workerOrderOutside)
+	state := workerOrderHistory{Scope: "scope", Worker: 2, Accepted: []workerOrderFact{b, a}}
+	for _, fact := range []workerOrderFact{a, b} {
+		next, result := reduceWorkerOrder(state, fact)
+		if result != workerOrderReplay || !reflect.DeepEqual(next, state) {
+			t.Fatal("replay reordered supplied history")
+		}
+	}
+	invalid := a
+	invalid.Approved = false
+	if next, result := reduceWorkerOrder(state, invalid); result != workerOrderRefused || !reflect.DeepEqual(next, state) {
+		t.Fatal("refusal changed supplied history")
+	}
+	origins, known := state.outsideOrigins()
+	if !known || !reflect.DeepEqual(origins, []workerOrderOrigin{a.Origin, b.Origin}) {
+		t.Fatal("projection is not deterministic")
 	}
 }

@@ -24,6 +24,7 @@ const (
 // workerOrderOrigin identifies the originating turn, not the conversation's
 // current replacement. Action is a stable normalized identity unique within the
 // supplied scope/worker history; retrying must not mint a new identity.
+// The caller supplies normalized identifiers; this helper compares them exactly.
 type workerOrderOrigin struct {
 	Scope  string
 	Thread control.ThreadID
@@ -67,8 +68,10 @@ const (
 
 // reduceWorkerOrder retains approved, confirmed start/send facts monotonically.
 // It does not authorize, start/send, assign a core mark, wake, or expose a thread.
-// Replays/refusals return the supplied state unchanged. New results have their
-// own canonically ordered slice, independent of arrival order and input storage.
+// Replays/refusals return the supplied state unchanged. Refused NEVER means
+// clean: the caller must fail closed on conflicting facts or invalid history.
+// New results have their own canonically ordered slice, independent of arrival
+// order for conflict-free facts and independent of input storage.
 func reduceWorkerOrder(state workerOrderHistory, fact workerOrderFact) (workerOrderHistory, workerOrderReduction) {
 	if !state.valid() || !fact.validFor(state.Scope, state.Worker) {
 		return state, workerOrderRefused
