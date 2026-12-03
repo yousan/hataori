@@ -134,7 +134,7 @@ func settingsAccountRefresh(t *testing.T, mode string) {
 			answer(map[string]any{"may": false})
 		case "/api/scopes":
 			answer([]any{map[string]any{"key": "synthetic", "name": "Synthetic channel"}})
-		case "/api/threads", "/api/layout", "/api/limits", "/api/clients":
+		case "/api/threads", "/api/layout", "/api/limits", "/api/clients", "/api/pluginviews":
 			answer([]any{})
 		case "/api/hostterminals":
 			w.WriteHeader(http.StatusForbidden)
