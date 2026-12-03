@@ -100,6 +100,30 @@ func TestHeldReleaseLedgerReopenRetainsConsumedIdentities(t *testing.T) {
 	}
 }
 
+func TestHeldReleaseLedgerCompleteTailTruncationCannotConsumeAgain(t *testing.T) {
+	l, dir := newHeldReleaseLedger(t)
+	r := heldReleaseRequest("request", 1)
+	admitHeldRelease(t, l, r)
+	path := filepath.Join(dir, heldReleaseHistoryName)
+	st, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result, err := l.consume(context.Background(), r, heldReleaseObservation(r)); err != nil || result != heldContentFresh {
+		t.Fatal("initial consumption failed", result, err)
+	}
+	if err := os.Truncate(path, st.Size()); err != nil {
+		t.Fatal(err)
+	}
+	reopened := reopenHeldReleaseLedger(t, dir)
+	if result, err := reopened.consume(context.Background(), r, heldReleaseObservation(r)); result == heldContentFresh || err == nil {
+		t.Fatalf("confirmed consumption was forgotten after complete-frame truncation: %s %v", result, err)
+	}
+	if err := reopened.initialize(context.Background()); err == nil {
+		t.Fatal("truncated history was reset")
+	}
+}
+
 func TestHeldReleaseLedgerBindingAndIDReuseRefuse(t *testing.T) {
 	l, dir := newHeldReleaseLedger(t)
 	ctx := context.Background()
@@ -235,7 +259,7 @@ func TestHeldReleaseLedgerConcurrentConsumersSerializeAcrossHandles(t *testing.T
 }
 
 func TestHeldReleaseLedgerInterruptedAppendRecoversOrRefuses(t *testing.T) {
-	for _, boundary := range []string{"before-append", "record-partial", "record-written", "file-synced", "directory-synced", "verified"} {
+	for _, boundary := range []string{"before-append", "record-partial", "record-written", "file-synced", "directory-synced", "witness-created", "witness-partial", "witness-written", "witness-synced", "witness-directory-synced", "verified"} {
 		t.Run(boundary, func(t *testing.T) {
 			l, dir := newHeldReleaseLedger(t)
 			r := heldReleaseRequest("request", 1)
@@ -254,7 +278,7 @@ func TestHeldReleaseLedgerInterruptedAppendRecoversOrRefuses(t *testing.T) {
 				t.Fatal(err)
 			}
 			reopened := reopenHeldReleaseLedger(t, dir)
-			if boundary == "record-partial" {
+			if boundary == "record-partial" || boundary == "witness-created" || boundary == "witness-partial" {
 				if result, err := reopened.consume(context.Background(), r, heldReleaseObservation(r)); err == nil || result == heldContentFresh {
 					t.Fatal("torn record accepted")
 				}
@@ -282,6 +306,46 @@ func TestHeldReleaseLedgerInterruptedAppendRecoversOrRefuses(t *testing.T) {
 			}
 			if result, err := reopened.consume(context.Background(), r, heldReleaseObservation(r)); err != nil || result != want {
 				t.Fatalf("recovery = %s %v; want %s", result, err, want)
+			}
+		})
+	}
+}
+
+func TestHeldReleaseLedgerInvalidWitnessRefuses(t *testing.T) {
+	for _, damage := range []string{"truncated", "checksum", "symlink", "public", "unexpected sequence"} {
+		t.Run(damage, func(t *testing.T) {
+			l, dir := newHeldReleaseLedger(t)
+			r := heldReleaseRequest("request", 1)
+			admitHeldRelease(t, l, r)
+			path := filepath.Join(dir, (heldReleaseHead{Sequence: 2}).name())
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch damage {
+			case "truncated":
+				err = os.WriteFile(path, raw[:len(raw)/2], 0o600)
+			case "checksum":
+				raw[len(raw)/2] ^= 1
+				err = os.WriteFile(path, raw, 0o600)
+			case "symlink":
+				err = os.Rename(path, path+"-saved")
+				if err == nil {
+					err = os.Symlink(path+"-saved", path)
+				}
+			case "public":
+				err = os.Chmod(path, 0o644)
+			case "unexpected sequence":
+				err = os.WriteFile(filepath.Join(dir, (heldReleaseHead{Sequence: 9}).name()), raw, 0o600)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result, err := l.consume(context.Background(), r, heldReleaseObservation(r)); err == nil || result == heldContentFresh {
+				t.Fatal("uncertain head witness accepted")
+			}
+			if err := l.initialize(context.Background()); err == nil {
+				t.Fatal("uncertain head witness reset")
 			}
 		})
 	}

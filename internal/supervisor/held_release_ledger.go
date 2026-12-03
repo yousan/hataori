@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -17,6 +19,7 @@ import (
 
 const (
 	heldReleaseHistoryName = "held-release-history"
+	heldReleaseHeadPrefix  = "held-release-head-"
 	heldReleaseMaxBytes    = 8 << 20
 	heldReleaseMaxRequests = 2048
 	heldReleaseMaxRecords  = 2*heldReleaseMaxRequests + 1
@@ -36,6 +39,8 @@ var errHeldReleaseLedger = errors.New("held release: private consumption history
 // partial, corrupt or full history is never reset. No record/file is removed or
 // overwritten. A torn append makes the repository refuse until independently
 // reconciled; complete unsynced records are verified and synced before reuse.
+// Immutable head witnesses independently retain each certified sequence/digest/
+// length, so truncation at a complete frame boundary cannot hide a consumption.
 type heldReleaseLedger struct {
 	state  *os.Root
 	scope  string
@@ -66,6 +71,17 @@ type heldReleaseHistory struct {
 	sequence uint64
 	digest   string
 	size     int
+	heads    []heldReleaseHead
+}
+
+type heldReleaseHead struct {
+	Sequence uint64
+	Digest   string
+	Size     int
+}
+
+func (h heldReleaseHead) name() string {
+	return heldReleaseHeadPrefix + strconv.FormatUint(h.Sequence, 10)
 }
 
 func (l *heldReleaseLedger) step(at string) error {
@@ -240,7 +256,7 @@ func (l *heldReleaseLedger) locked(ctx context.Context, create bool, use func(*o
 	history, err := l.load(f)
 	// A prior caller may have died after writing a complete frame. Sync both
 	// file and directory before accepting that history, including on replay.
-	if err != nil || l.sync(f) != nil || l.sync(dir) != nil || ctx.Err() != nil || l.step("loaded") != nil {
+	if err != nil || l.sync(f) != nil || l.sync(dir) != nil || l.certify(dir, history) != nil || ctx.Err() != nil || l.step("loaded") != nil {
 		return errHeldReleaseLedger
 	}
 	if err := use(dir, f, history); err != nil || ctx.Err() != nil {
@@ -296,7 +312,7 @@ func (l *heldReleaseLedger) append(ctx context.Context, dir, f *os.File, h heldR
 	}
 	verified, err := l.load(f)
 	if err != nil || verified.sequence != entry.Sequence || verified.digest != frame.Digest ||
-		verified.size != h.size+len(raw) || ctx.Err() != nil || l.step("verified") != nil {
+		verified.size != h.size+len(raw) || l.certify(dir, verified) != nil || ctx.Err() != nil || l.step("verified") != nil {
 		return errHeldReleaseLedger
 	}
 	return nil
@@ -372,7 +388,88 @@ func (l *heldReleaseLedger) load(f *os.File) (heldReleaseHistory, error) {
 			h.paths[r.Path] = state
 		}
 		h.sequence, h.digest = e.Sequence, frame.Digest
+		h.heads = append(h.heads, heldReleaseHead{h.sequence, h.digest, len(line) + 1 + h.size})
+		h.size += len(line) + 1
 	}
-	h.size = len(raw)
 	return h, nil
+}
+
+// certify checks every retained witness against the complete journal, including
+// witnesses beyond a truncated but otherwise valid prefix. Only the verified,
+// already-synced current head can get a new witness. Failed/torn witness writes
+// refuse permanently rather than overwriting an uncertain record. No witness
+// contains retained text or grants any release authority.
+func (l *heldReleaseLedger) certify(dir *os.File, h heldReleaseHistory) error {
+	if h.sequence == 0 || len(h.heads) != int(h.sequence) {
+		return errHeldReleaseLedger
+	}
+	scan, err := snapshotOpenAt(dir, ".", unix.O_RDONLY|unix.O_DIRECTORY, 0)
+	if err != nil {
+		return errHeldReleaseLedger
+	}
+	names, readErr := scan.Readdirnames(heldReleaseMaxRecords + 130)
+	scan.Close()
+	if readErr != nil && readErr != io.EOF || len(names) >= heldReleaseMaxRecords+130 {
+		return errHeldReleaseLedger
+	}
+	currentPresent := false
+	for _, name := range names {
+		if !strings.HasPrefix(name, heldReleaseHeadPrefix) {
+			continue
+		}
+		n, err := strconv.ParseUint(strings.TrimPrefix(name, heldReleaseHeadPrefix), 10, 64)
+		if err != nil || n == 0 || n > h.sequence {
+			return errHeldReleaseLedger
+		}
+		expected := h.heads[n-1]
+		if name != expected.name() || !l.verifyHead(dir, name, expected, n == h.sequence) {
+			return errHeldReleaseLedger
+		}
+		currentPresent = currentPresent || n == h.sequence
+	}
+	if currentPresent {
+		return nil
+	}
+	head := h.heads[len(h.heads)-1]
+	raw, err := json.Marshal(head)
+	if err != nil {
+		return errHeldReleaseLedger
+	}
+	f, err := snapshotOpenAt(dir, head.name(), unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL, 0o600)
+	if err != nil {
+		return errHeldReleaseLedger
+	}
+	defer f.Close()
+	if !heldReleasePrivateFile(f) || l.step("witness-created") != nil {
+		return errHeldReleaseLedger
+	}
+	mid := len(raw) / 2
+	if n, err := f.Write(raw[:mid]); err != nil || n != mid || l.step("witness-partial") != nil {
+		return errHeldReleaseLedger
+	}
+	if n, err := f.Write(raw[mid:]); err != nil || n != len(raw)-mid || l.step("witness-written") != nil {
+		return errHeldReleaseLedger
+	}
+	if l.sync(f) != nil || l.step("witness-synced") != nil || l.sync(dir) != nil || l.step("witness-directory-synced") != nil ||
+		!l.verifyHead(dir, head.name(), head, false) {
+		return errHeldReleaseLedger
+	}
+	return nil
+}
+
+func (l *heldReleaseLedger) verifyHead(dir *os.File, name string, expected heldReleaseHead, syncHead bool) bool {
+	f, err := snapshotOpenAt(dir, name, unix.O_RDONLY, 0)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	if !heldReleasePrivateFile(f) {
+		return false
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, 513))
+	if err != nil || len(raw) > 512 {
+		return false
+	}
+	canonical, err := json.Marshal(expected)
+	return err == nil && bytes.Equal(raw, canonical) && (!syncHead || l.sync(f) == nil)
 }
