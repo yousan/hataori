@@ -3130,10 +3130,14 @@ func (a *api) checkHost(name string) error {
 	return fmt.Errorf("core: %s: %w", name, ErrForbidden)
 }
 
-// hostPIDs includes session hosts and connected attach clients. The stored
-// launch is written before the host starts, its PID only afterward.
+// hostPIDs includes local session hosts and connected attach clients. The
+// stored launch is written before the host starts, its PID only afterward.
+// Worker process identities belong to another machine and must not be used
+// to exclude local terminals. Unknown machine ownership still refuses access.
 func (c *Core) hostPIDs(ctx context.Context) ([]int, error) {
-	rows, err := c.Store.DB.QueryContext(ctx, `SELECT id, host_pid FROM sessions WHERE (host_pid > 0 OR spec != '') AND state NOT IN (?, ?, ?)`,
+	rows, err := c.Store.DB.QueryContext(ctx, `SELECT s.id, s.host_pid, t.machine FROM sessions s
+		LEFT JOIN threads t ON t.id = s.thread_id
+		WHERE (s.host_pid > 0 OR s.spec != '') AND s.state NOT IN (?, ?, ?)`,
 		string(control.Asleep), string(control.Closed), string(control.Removed))
 	if err != nil {
 		return nil, fmt.Errorf("core: %w", err)
@@ -3145,9 +3149,13 @@ func (c *Core) hostPIDs(ctx context.Context) ([]int, error) {
 	var hosts []runningHost
 	for rows.Next() {
 		var h runningHost
-		if err := rows.Scan(&h.id, &h.pid); err != nil {
+		var machine string
+		if err := rows.Scan(&h.id, &h.pid, &machine); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("core: %w", err)
+		}
+		if machine != store.LocalMachine {
+			continue
 		}
 		hosts = append(hosts, h)
 	}
