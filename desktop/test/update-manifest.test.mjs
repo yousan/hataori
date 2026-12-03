@@ -61,3 +61,12 @@ test('enforces UTF-8, complete JSON, and inclusive byte bound', () => {
   ]) assert.throws(() => decodeUpdateManifest(input));
   assert.throws(() => decodeUpdateManifest(data.toString()));
 });
+
+test('checks numeric tokens before conversion can round invalid identities', () => {
+  const text = JSON.stringify(manifest());
+  for (const [key, original] of [['format', '1'], ['schema', '7']]) {
+    for (const value of [original + '.0000000000000000001', original + '.0', original + 'e0', '-0', '9007199254740993']) {
+      assert.throws(() => decodeUpdateManifest(Buffer.from(text.replace(`"${key}":${original}`, `"${key}":${value}`))), value);
+    }
+  }
+});

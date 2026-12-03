@@ -56,6 +56,9 @@ export function decodeUpdateManifest(bytes) {
     const token = /^(?:true|false|null|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)/u.exec(text.slice(pos));
     if (!token) return fail();
     pos += token[0].length;
+    // The existing numeric fields are positive integers. Validate the token
+    // before Number conversion can round a fractional or oversized identity.
+    if (/^[-0-9]/u.test(token[0]) && (!/^(?:0|[1-9][0-9]*)$/u.test(token[0]) || !Number.isSafeInteger(Number(token[0])))) return fail();
     return JSON.parse(token[0]);
   };
   const manifest = value();
