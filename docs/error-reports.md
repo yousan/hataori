@@ -54,8 +54,8 @@ is an empty string: no destination, no sending, and the existing offer and
 `hataori report` behavior stay unchanged. Hataori has no built-in destination.
 The command never sends to a tracker, including with `--summary`.
 
-The notice names the destination host and explains that summarizing shares
-bounded recent events with the owner's configured agent and uses its quota.
+The notice names the destination host and explains that summarizing sends
+only scrubbed failure facts to the owner's configured agent and uses its quota.
 `report_privacy_note` optionally adds up to 500 characters of operator-provided
 retention/deletion information. The note is shown to the owner, never included
 in the tracker event. Treat the DSN as configuration secret; it is never shown
@@ -69,6 +69,13 @@ With a destination, the owner has three choices:
   are not sent retroactively. New groups say **Sent automatically** and show
   **Stop sending automatically**, which clears that consent. Consent survives
   restart and is scoped to the owner and full destination (including project).
+  The authenticated grantor and a canonical digest of all the owner's qualified
+  service identities bind the grant. Replacing, adding or removing an owner
+  identity requires fresh consent; reordering the same identities does not.
+  The same mapping shares consent across front ends. Display, automatic claim
+  and send reservation validate provenance. Unverifiable older grants are
+  inactive; observing an invalid grant durably retires it, so restoring a prior
+  mapping cannot silently revive it.
 - **Don't send** records that nothing was sent. Later clicks cannot reverse or
   repeat that group's decision.
 

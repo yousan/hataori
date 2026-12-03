@@ -169,6 +169,9 @@ func (f *FrontEnd) flushReportOffers(ctx context.Context) error {
 	if f.ReportDraft == nil {
 		return nil
 	}
+	if err := f.expireReportConsent(ctx); err != nil {
+		return err
+	}
 	ids := f.People.IDs(f.People.Owner(), f.Name)
 	if len(ids) == 0 {
 		return nil

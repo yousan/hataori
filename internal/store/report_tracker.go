@@ -13,3 +13,11 @@ var reportTrackerMigration = Migration{Name: "report_tracker", Up: execAll(
  )`,
 	`CREATE INDEX report_send_rate ON report_sends(reserved_at)`,
 )}
+
+// Old consent has no verifiable grantor: retain its record but never activate
+// it. A fresh authenticated Always choice replaces it with provenance.
+var reportConsentMigration = Migration{Name: "report_consent_provenance", Up: execAll(
+	`ALTER TABLE report_sharing ADD COLUMN owner_provenance TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE report_sharing ADD COLUMN grantor TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE report_sharing ADD COLUMN revoked INTEGER NOT NULL DEFAULT 0`,
+)}

@@ -840,6 +840,7 @@ var migrations = []Migration{
 	versionOutagesMigration,
 	reportSummaryMigration,
 	reportTrackerMigration,
+	reportConsentMigration,
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {

@@ -31,8 +31,8 @@ func (f *FrontEnd) trackerMessage(ctx context.Context, o reportOffer) (surface.M
 	if f.ReportPrivacyNote != "" {
 		notice += "\n" + f.ReportPrivacyNote
 	}
-	var sharing, afterOffer int64
-	if err := f.Outbox.Store.DB.QueryRowContext(ctx, `SELECT coalesce(max(generation),0),coalesce(max(after_offer),0) FROM report_sharing WHERE owner=? AND destination=?`, f.People.Owner(), f.ReportTracker.Identity()).Scan(&sharing, &afterOffer); err != nil {
+	sharing, afterOffer, err := f.reportConsent(ctx, f.Outbox.Store.DB)
+	if err != nil {
 		return surface.Message{}, err
 	}
 	brief := fmt.Sprintf("Failure report available (%d failures).", o.count)
@@ -117,6 +117,10 @@ func (f *FrontEnd) pressReportSend(s surface.Selection, token string) {
 // The claim is per group, not per latest failure or message edit.
 func (f *FrontEnd) chooseReportSend(ctx context.Context, id int64, action string, consent int64) error {
 	destination := f.ReportTracker.Identity()
+	provenance := f.reportOwnerProvenance()
+	if provenance == "" {
+		return nil
+	}
 	var claimed bool
 	var pos uint64
 	var thread int64
@@ -139,7 +143,17 @@ func (f *FrontEnd) chooseReportSend(ctx context.Context, id int64, action string
 		if !valid {
 			return nil
 		}
+		if f.reportOwnerProvenance() != provenance {
+			return nil
+		}
+		currentGeneration, afterOffer, err := f.reportConsent(ctx, tx)
+		if err != nil {
+			return err
+		}
 		if action == "stop" {
+			if currentGeneration == 0 || currentGeneration != consent {
+				return nil
+			}
 			// Bind Stop to the opt-in generation displayed by this message.
 			res, err := tx.ExecContext(ctx, `DELETE FROM report_sharing WHERE owner=? AND destination=? AND generation=?`, owner, destination, consent)
 			if err != nil {
@@ -154,12 +168,10 @@ func (f *FrontEnd) chooseReportSend(ctx context.Context, id int64, action string
 			return err
 		}
 		if action == "auto" {
-			if err := tx.QueryRowContext(ctx, `SELECT coalesce(max(generation),0) FROM report_sharing WHERE owner=? AND destination=? AND after_offer<?`, owner, destination, id).Scan(&sharingGeneration); err != nil {
-				return err
-			}
-			if sharingGeneration == 0 {
+			if currentGeneration == 0 || id <= afterOffer {
 				return nil
 			}
+			sharingGeneration = currentGeneration
 		}
 		state := "summarizing"
 		if action == "no" {
@@ -174,16 +186,19 @@ func (f *FrontEnd) chooseReportSend(ctx context.Context, id int64, action string
 			return err
 		}
 		if action == "always" {
-			if _, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO report_sharing(owner,destination,after_offer,generation) VALUES(?,?,(SELECT max(id) FROM report_offers),?)`, owner, destination, id); err != nil {
-				return err
+			if currentGeneration == 0 {
+				_, err = tx.ExecContext(ctx, `INSERT INTO report_sharing(owner,destination,after_offer,generation,owner_provenance,grantor) VALUES(?,?,(SELECT max(id) FROM report_offers),?,?,?) ON CONFLICT(owner,destination) DO UPDATE SET after_offer=excluded.after_offer,generation=excluded.generation,owner_provenance=excluded.owner_provenance,grantor=excluded.grantor,revoked=0`, owner, destination, id, provenance, reportGrantor(client, recipient))
+				if err != nil {
+					return err
+				}
+				currentGeneration = id
 			}
-			if err = tx.QueryRowContext(ctx, `SELECT generation FROM report_sharing WHERE owner=? AND destination=?`, owner, destination).Scan(&sharingGeneration); err != nil {
-				return err
-			}
+			sharingGeneration = currentGeneration
 			if _, err = tx.ExecContext(ctx, `UPDATE report_offers SET report_revision=report_revision+1 WHERE owner=?`, owner); err != nil {
 				return err
 			}
 		}
+
 		if _, err = tx.ExecContext(ctx, `UPDATE report_offers SET report_revision=report_revision+1 WHERE id=?`, id); err != nil {
 			return err
 		}
@@ -216,12 +231,15 @@ func (f *FrontEnd) chooseReportSend(ctx context.Context, id int64, action string
 	var reserved bool
 	err = f.Outbox.Store.Update(ctx, func(tx *store.Tx) error {
 		state := "sending"
+		if f.reportOwnerProvenance() != provenance {
+			state = "stopped"
+		}
 		if action == "auto" || action == "always" {
-			var enabled int
-			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM report_sharing WHERE owner=? AND destination=? AND generation=?`, f.People.Owner(), destination, sharingGeneration).Scan(&enabled); err != nil {
+			generation, _, err := f.reportConsent(ctx, tx)
+			if err != nil {
 				return err
 			}
-			if enabled == 0 {
+			if generation == 0 || generation != sharingGeneration {
 				state = "stopped"
 			}
 		}
@@ -276,7 +294,11 @@ func (f *FrontEnd) automaticReports(ctx context.Context) error {
 	if f.ReportTracker == nil || f.ReportSummary == nil {
 		return nil
 	}
-	rows, err := f.Outbox.Store.DB.QueryContext(ctx, `SELECT o.id FROM report_offers o JOIN report_sharing p ON p.owner=o.owner AND p.destination=? LEFT JOIN report_sends s ON s.offer=o.id WHERE o.owner=? AND o.client=? AND o.dm_ref<>'' AND s.offer IS NULL AND o.id>p.after_offer ORDER BY o.id`, f.ReportTracker.Identity(), f.People.Owner(), f.Name)
+	generation, after, err := f.reportConsent(ctx, f.Outbox.Store.DB)
+	if err != nil || generation == 0 {
+		return err
+	}
+	rows, err := f.Outbox.Store.DB.QueryContext(ctx, `SELECT o.id FROM report_offers o LEFT JOIN report_sends s ON s.offer=o.id WHERE o.owner=? AND o.client=? AND o.dm_ref<>'' AND s.offer IS NULL AND o.id>? ORDER BY o.id`, f.People.Owner(), f.Name, after)
 	if err != nil {
 		return err
 	}
