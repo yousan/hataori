@@ -1,0 +1,64 @@
+/* Native-only, mounted with DesktopHome. Shared dashboard and machine styles
+   remain separate; every selector stays below the native shell. */
+.desktop-shell {
+  min-height: 100%;
+  color: var(--fg);
+  background: #251d50;
+  font-size: 15px;
+  line-height: 1.5;
+}
+.desktop-shell .desktop-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  max-width: 1360px;
+  margin: 0 auto;
+  padding: 18px 32px;
+  color: #f8f5ff;
+}
+.desktop-shell .desktop-brand { display: flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 650; letter-spacing: -.04em; }
+.desktop-shell .desktop-brand svg { width: 44px; height: 44px; flex: none; }
+.desktop-shell .desktop-header nav { display: flex; flex-wrap: wrap; gap: 8px; }
+.desktop-shell button { font: inherit; cursor: pointer; }
+.desktop-shell button:disabled { cursor: default; }
+.desktop-shell .desktop-header button { padding: 8px 12px; border: 1px solid #655780; border-radius: 10px; color: inherit; background: transparent; }
+.desktop-shell .desktop-header button:hover { background: #3d3168; }
+.desktop-shell .desktop-home { max-width: 960px; margin: 24px auto; padding: 0 24px 48px; }
+.desktop-shell .desktop-composer { --bg: #fcfbff; --fg: #29243c; --muted: #69637c; --line: #ded9eb; --accent: #6851a6; padding: clamp(24px, 5vw, 56px); color: var(--fg); border: 1px solid #e8e2f0; border-radius: 24px; background: var(--bg); box-shadow: 0 20px 64px #100b3033; }
+.desktop-shell .desktop-composer h1 { margin: 0 0 30px; font-size: clamp(26px, 4vw, 38px); line-height: 1.25; font-weight: 650; letter-spacing: -.035em; }
+.desktop-shell .desktop-request-label { display: block; color: var(--muted); font-size: 13px; font-weight: 600; }
+.desktop-shell .desktop-composer textarea { display: block; box-sizing: border-box; width: 100%; min-height: 180px; margin-top: 10px; padding: 18px; resize: vertical; font: inherit; line-height: 1.6; color: var(--fg); background: #fff; border: 1px solid #cec5df; border-radius: 14px; }
+.desktop-shell .desktop-composer textarea:focus { outline: 3px solid #9c83d944; border-color: #8061b5; }
+.desktop-shell .desktop-request-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 18px; }
+.desktop-shell .desktop-secondary { padding: 9px 13px; border: 1px solid #d9d1e5; border-radius: 10px; background: #fff; color: var(--fg); }
+.desktop-shell .desktop-secondary:hover:not(:disabled) { background: #f0ebf8; }
+.desktop-shell .desktop-send { margin-left: auto; padding: 11px 24px; border: 1px solid #e5a120; border-radius: 11px; color: #2e2144; background: #ffbf43; font-weight: 650; }
+.desktop-shell .desktop-send:hover:not(:disabled) { background: #ffce6b; }
+.desktop-shell .desktop-send:disabled { opacity: .55; }
+.desktop-shell .desktop-optional { margin-top: 18px; font-size: 13px; }
+.desktop-shell .desktop-optional button { padding: 3px 0; border: 0; color: #6851a6; background: transparent; text-decoration: underline; text-underline-offset: 3px; }
+.desktop-shell .desktop-composer input { max-width: 100%; padding: 8px; font: inherit; color: var(--fg); background: #fff; border: 1px solid #cec5df; border-radius: 6px; }
+.desktop-shell .desktop-composer [role="alert"] { padding: 12px 16px; border-left: 3px solid #b77819; border-radius: 4px; background: #fff2d8; }
+.desktop-shell .desktop-settings { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--line); }
+.desktop-shell .desktop-activity { height: calc(100vh - 80px); min-height: 380px; background: var(--bg); }
+.desktop-shell .desktop-activity > .shell { height: 100%; }
+.desktop-shell .work-summary { margin: 16px; padding: 18px 22px; border: 1px solid var(--line); border-radius: 14px; background: color-mix(in srgb, var(--bg) 92%, #9577c9); }
+.desktop-shell .desktop-output-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 20px; }
+.desktop-shell .desktop-output-heading h3 { margin: 0; font-size: 16px; }
+.desktop-shell .desktop-output-heading time { color: var(--muted); font-size: 12px; }
+.desktop-shell .desktop-output { max-height: 22rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 14px 0; font-size: 16px; }
+.desktop-shell .desktop-output-note { color: var(--muted); font-size: 12px; }
+.desktop-shell .conv-final { border-left: 3px solid #b59aeb; background: color-mix(in srgb, var(--bg) 94%, #9577c9); }
+.desktop-shell .conv-turn-end { padding: 12px 16px; color: var(--fg); background: color-mix(in srgb, var(--bg) 86%, #9577c9); border-radius: 8px; font-weight: 600; }
+.desktop-shell :focus-visible { outline: 3px solid #a488d8; outline-offset: 3px; }
+@media (max-width: 680px) {
+  .desktop-shell .desktop-header { gap: 12px; padding: 12px 16px; }
+  .desktop-shell .desktop-header nav { justify-content: flex-end; }
+  .desktop-shell .desktop-brand { gap: 5px; font-size: 18px; }
+  .desktop-shell .desktop-brand svg { width: 34px; height: 34px; }
+  .desktop-shell .desktop-home { margin-top: 12px; padding: 0 12px 24px; }
+  .desktop-shell .desktop-composer { border-radius: 18px; }
+  .desktop-shell .desktop-send { margin-left: 0; }
+  .desktop-shell .desktop-activity { height: calc(100vh - 70px); }
+}
