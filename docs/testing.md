@@ -41,6 +41,13 @@ merged when all of these hold for its exact current head:
    machine, and do not start one on a machine that is already loaded. Tests
    that need a tmux server stay CI-only.
 
+   Packages run in parallel here, unlike the hosted `test` job. A removal
+   test can then refuse because another package's test holds a process it
+   cannot inspect (see the start of this page). When a removal refuses for
+   that reason only, rerun the failing packages alone with `-p 1`, in a
+   private PID namespace where the machine allows one, and record that run.
+   Any other failure fails the gate.
+
    A PR that changes darwin-specific code, `internal/host`, the terminal or
    pty code, the dashboard's browser tests or the desktop app also needs a
    macOS run: the same `go test` command, on a macOS machine, for the
