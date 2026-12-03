@@ -1,3 +1,5 @@
+//go:build linux && !android
+
 package supervisor
 
 import (
@@ -9,31 +11,23 @@ import (
 )
 
 func TestSnapshotLinuxAccessModel(t *testing.T) {
-	for _, magic := range []int64{unix.EXT4_SUPER_MAGIC, unix.TMPFS_MAGIC} {
-		if got := snapshotLinuxAccessModel(magic); got != snapshotPOSIXModeACL {
-			t.Fatalf("reviewed local model %#x refused: %d", magic, got)
+	for _, fs := range []snapshotLinuxMount{{"ext2", unix.EXT4_SUPER_MAGIC}, {"ext3", unix.EXT4_SUPER_MAGIC}, {"ext4", unix.EXT4_SUPER_MAGIC}, {"tmpfs", unix.TMPFS_MAGIC}} {
+		if got := snapshotLinuxAccessModel(fs); got != snapshotPOSIXModeACL {
+			t.Fatalf("reviewed local model %+v refused: %d", fs, got)
 		}
 	}
-	// Normalized kernel facts, not captured service output or live mounts.
-	for _, tc := range []struct {
-		name  string
-		magic int64
-	}{
-		{"nfs-v3-v4", unix.NFS_SUPER_MAGIC},
-		{"smb-cifs", unix.CIFS_SUPER_MAGIC},
-		{"smb2", 0xfe534d42},
-		{"fuse", unix.FUSE_SUPER_MAGIC},
-		{"9p", unix.V9FS_MAGIC},
-		{"overlay", unix.OVERLAYFS_SUPER_MAGIC},
-		{"unreviewed-xfs", unix.XFS_SUPER_MAGIC},
-		{"unreviewed-btrfs", unix.BTRFS_SUPER_MAGIC},
-		{"zero", 0}, {"negative", -1}, {"unknown", 0x12345678},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := snapshotLinuxAccessModel(tc.magic); got != 0 {
-				t.Fatalf("unverified model %#x accepted: %d", tc.magic, got)
+	// Kernel-normalized type is independent of a remote server's statfs magic.
+	for _, kind := range []string{"9p", "nfs", "nfs4", "cifs", "smb3", "fuse", "overlay", "xfs", "btrfs", "", "unknown"} {
+		for _, magic := range []uint64{unix.EXT4_SUPER_MAGIC, unix.TMPFS_MAGIC, unix.NFS_SUPER_MAGIC, unix.CIFS_SUPER_MAGIC, unix.FUSE_SUPER_MAGIC, unix.V9FS_MAGIC, 0, 0x12345678} {
+			if got := snapshotLinuxAccessModel(snapshotLinuxMount{kind, magic}); got != 0 {
+				t.Fatalf("unverified model %q/%#x accepted: %d", kind, magic, got)
 			}
-		})
+		}
+	}
+	for _, fs := range []snapshotLinuxMount{{"ext4", unix.TMPFS_MAGIC}, {"tmpfs", unix.EXT4_SUPER_MAGIC}, {"ext4", 0}, {"tmpfs", 0}} {
+		if snapshotLinuxAccessModel(fs) != 0 {
+			t.Fatalf("mismatched kernel facts accepted: %+v", fs)
+		}
 	}
 }
 
@@ -44,43 +38,27 @@ func TestSnapshotStateFilesystemProbe(t *testing.T) {
 	}
 	defer f.Close()
 	for _, tc := range []struct {
-		name       string
-		mode       uint32
-		magic      int64
-		statError  error
-		fsError    error
-		wantAccept bool
+		name                  string
+		mode                  uint32
+		fs                    snapshotLinuxMount
+		statError, mountError error
+		wantAccept            bool
 	}{
-		{"ext", unix.S_IFDIR | 0o700, unix.EXT4_SUPER_MAGIC, nil, nil, true},
-		{"tmpfs", unix.S_IFDIR | 0o700, unix.TMPFS_MAGIC, nil, nil, true},
-		{"unknown", unix.S_IFDIR | 0o700, 0, nil, nil, false},
-		{"nfs", unix.S_IFDIR | 0o700, unix.NFS_SUPER_MAGIC, nil, nil, false},
-		{"file", unix.S_IFREG | 0o600, unix.EXT4_SUPER_MAGIC, nil, nil, false},
-		{"symlink", unix.S_IFLNK | 0o700, unix.EXT4_SUPER_MAGIC, nil, nil, false},
-		{"fifo", unix.S_IFIFO | 0o600, unix.EXT4_SUPER_MAGIC, nil, nil, false},
-		// Populate otherwise acceptable facts before returning the error, so
-		// dropping an error check cannot pass because of a second refusal.
-		{"stat-error", unix.S_IFDIR | 0o700, unix.EXT4_SUPER_MAGIC, unix.EIO, nil, false},
-		{"statfs-error", unix.S_IFDIR | 0o700, unix.EXT4_SUPER_MAGIC, nil, unix.EIO, false},
+		{"ext", unix.S_IFDIR | 0700, snapshotLinuxMount{"ext4", unix.EXT4_SUPER_MAGIC}, nil, nil, true},
+		{"tmpfs", unix.S_IFDIR | 0700, snapshotLinuxMount{"tmpfs", unix.TMPFS_MAGIC}, nil, nil, true},
+		{"unknown", unix.S_IFDIR | 0700, snapshotLinuxMount{}, nil, nil, false},
+		{"9p-forged-magic", unix.S_IFDIR | 0700, snapshotLinuxMount{"9p", unix.EXT4_SUPER_MAGIC}, nil, nil, false},
+		{"file", unix.S_IFREG | 0600, snapshotLinuxMount{"ext4", unix.EXT4_SUPER_MAGIC}, nil, nil, false},
+		{"symlink", unix.S_IFLNK | 0700, snapshotLinuxMount{"ext4", unix.EXT4_SUPER_MAGIC}, nil, nil, false},
+		{"fifo", unix.S_IFIFO | 0600, snapshotLinuxMount{"ext4", unix.EXT4_SUPER_MAGIC}, nil, nil, false},
+		{"block", unix.S_IFBLK | 0600, snapshotLinuxMount{"ext4", unix.EXT4_SUPER_MAGIC}, nil, nil, false},
+		{"socket", unix.S_IFSOCK | 0600, snapshotLinuxMount{"ext4", unix.EXT4_SUPER_MAGIC}, nil, nil, false},
+		// Otherwise acceptable facts accompany each error, isolating the guard.
+		{"stat-error", unix.S_IFDIR | 0700, snapshotLinuxMount{"ext4", unix.EXT4_SUPER_MAGIC}, unix.EIO, nil, false},
+		{"mount-error", unix.S_IFDIR | 0700, snapshotLinuxMount{"ext4", unix.EXT4_SUPER_MAGIC}, nil, unix.EIO, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			model, err := snapshotStateFilesystemProbe(f,
-				func(fd int, st *unix.Stat_t) error {
-					st.Mode = tc.mode
-					return tc.statError
-				},
-				func(fd int, fs *unix.Statfs_t) error {
-					// All supported magic values fit every Linux Type width.
-					fs.Type = 0
-					if tc.magic == unix.EXT4_SUPER_MAGIC {
-						fs.Type = unix.EXT4_SUPER_MAGIC
-					} else if tc.magic == unix.TMPFS_MAGIC {
-						fs.Type = unix.TMPFS_MAGIC
-					} else if tc.magic == unix.NFS_SUPER_MAGIC {
-						fs.Type = unix.NFS_SUPER_MAGIC
-					}
-					return tc.fsError
-				})
+			model, err := snapshotStateFilesystemProbe(f, func(fd int, st *unix.Stat_t) error { st.Mode = tc.mode; return tc.statError }, func(fd int) (snapshotLinuxMount, error) { return tc.fs, tc.mountError })
 			if tc.wantAccept {
 				if model != snapshotPOSIXModeACL || err != nil {
 					t.Fatalf("positive control refused: %d %v", model, err)
@@ -101,7 +79,7 @@ func TestSnapshotStateFilesystemProbe(t *testing.T) {
 func TestSnapshotStateFilesystemPinned(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "state")
-	if err := os.Mkdir(path, 0o700); err != nil {
+	if err := os.Mkdir(path, 0700); err != nil {
 		t.Fatal(err)
 	}
 	f, err := os.Open(path)
@@ -116,8 +94,7 @@ func TestSnapshotStateFilesystemPinned(t *testing.T) {
 	if err := os.Rename(path, filepath.Join(root, "pinned")); err != nil {
 		t.Fatal(err)
 	}
-	// A different type at the diagnostic path makes path re-resolution fail.
-	if err := os.WriteFile(path, nil, 0o600); err != nil {
+	if err := os.WriteFile(path, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
 	seen := 0
@@ -132,30 +109,27 @@ func TestSnapshotStateFilesystemPinned(t *testing.T) {
 		seen++
 		return nil
 	}
-	model, err := snapshotStateFilesystemProbe(f, check,
-		func(fd int, fs *unix.Statfs_t) error {
-			var st unix.Stat_t
-			if err := check(fd, &st); err != nil {
-				return err
-			}
-			// Normalize only filesystem capability; inode binding is real.
-			fs.Type = unix.EXT4_SUPER_MAGIC
-			return nil
-		})
-	if model != snapshotPOSIXModeACL || err != nil || seen != 2 {
-		t.Fatalf("pinned observations: model=%d err=%v count=%d", model, err, seen)
-	}
-	// Exercise the production syscalls without assuming the test host's FS.
-	var fs unix.Statfs_t
-	if err := unix.Fstatfs(int(f.Fd()), &fs); err != nil {
-		t.Fatal(err)
-	}
-	model, err = snapshotStateFilesystem(f)
-	if fs.Type == unix.EXT4_SUPER_MAGIC || fs.Type == unix.TMPFS_MAGIC {
-		if model != snapshotPOSIXModeACL || err != nil {
-			t.Fatalf("supported real descriptor refused: %d %v", model, err)
+	model, err := snapshotStateFilesystemProbe(f, check, func(fd int) (snapshotLinuxMount, error) {
+		var st unix.Stat_t
+		if err := check(fd, &st); err != nil {
+			return snapshotLinuxMount{}, err
 		}
-	} else if model != 0 || err != errSnapshot {
-		t.Fatalf("unsupported real descriptor accepted: %d %v", model, err)
+		// Normalize capability only; both inode observations above are real.
+		return snapshotLinuxMount{"ext4", unix.EXT4_SUPER_MAGIC}, nil
+	})
+	if model != snapshotPOSIXModeACL || err != nil || seen != 2 {
+		t.Fatalf("pinned observations: %d %v count=%d", model, err, seen)
+	}
+	// Exercise real kernel syscalls. An unavailable statmount/unique mount ID
+	// is an explicit refusal, never a skip or a fallback to the host's magic.
+	fs, mountErr := snapshotLinuxMountForFD(int(f.Fd()))
+	t.Logf("kernel mount identity available=%v; reviewed access model=%v", mountErr == nil, snapshotLinuxAccessModel(fs) != 0)
+	model, err = snapshotStateFilesystem(f)
+	if mountErr != nil || snapshotLinuxAccessModel(fs) == 0 {
+		if model != 0 || err != errSnapshot {
+			t.Fatalf("unverified real descriptor accepted: %d %v", model, err)
+		}
+	} else if model != snapshotPOSIXModeACL || err != nil {
+		t.Fatalf("supported real descriptor refused: %d %v", model, err)
 	}
 }
