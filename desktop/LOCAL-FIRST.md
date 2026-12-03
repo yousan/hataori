@@ -19,8 +19,8 @@ registered selection and only that setup's known files. First launch moves it
 next to itself as `default.unfinished-<UTC date and time>`, never deleting it,
 and starts a fresh default. Anything else in the folder, or a folder a running
 process holds, stays untouched and is refused. Every startup refusal dialog
-names the instance's folder, says why in plain words and says that moving the
-folder away starts fresh.
+names the instance's folder and says why in plain words; when the reason is
+what the folder holds, it also says that moving the folder away starts fresh.
 
 A request without a project uses a real, new app-managed local working
 directory. An existing-files request uses only the directory the user explicitly
