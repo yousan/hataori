@@ -75,7 +75,11 @@ func (f *FrontEnd) trackerMessage(ctx context.Context, o reportOffer) (surface.M
 	if sharing > 0 {
 		m.Choices = append(m.Choices, surface.Choice{Label: "Stop sending automatically", Token: fmt.Sprintf("%sstop:%d:%s:%d", reportSendToken, o.id, f.ReportTracker.Identity()[:32], sharing)})
 	}
-	m.Links = []surface.Link{{Label: "File on GitHub yourself", URL: o.notice.Draft.URL, Plain: true}}
+	label := f.ReportFileLabel
+	if label == "" {
+		label = "File issue yourself"
+	}
+	m.Links = []surface.Link{{Label: label, URL: o.notice.Draft.URL, Plain: true}}
 	// Keep the destination/quota notice visible even if the full report needs an attachment.
 	m.AttachmentNotice = notice + "\n" + brief
 	return m, nil

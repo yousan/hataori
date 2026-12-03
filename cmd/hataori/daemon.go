@@ -1116,6 +1116,7 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 		if cfg.ReportOffers {
 			fe.ReportTracker = tracker
 			fe.ReportPrivacyNote = cfg.ReportPrivacyNote
+			fe.ReportFileLabel = "File on GitHub yourself"
 			fe.ReportDraft = func(ctx context.Context, id int64, pos uint64) (report.Draft, uint64, error) {
 				return report.LoadFailure(ctx, st.DB, id, pos, reportIdentity, reportIssueURL)
 			}

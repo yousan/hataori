@@ -390,3 +390,52 @@ func TestTrackerGroupSummarizesFirstFailure(t *testing.T) {
 		t.Fatal("group not sent exactly once")
 	}
 }
+
+// This is a composed automatic-send gate, not just a syntax scrubber test.
+// The readable summary used for a manually reviewed draft must not disclose
+// prose identifiers when the next group is sent without another owner choice.
+func TestTrackerAutomaticSummaryPrivacy(t *testing.T) {
+	f, capture, calls := trackerFront(t)
+	offer(t, f, reportFailure(t, f, "first", "crashed"))
+	pressTracker(t, f, trackerChoice(t, f, 0, "Summarize and send (always)"))
+	second := reportFailure(t, f, "chat-marker", "login")
+	markers := []string{"repository-marker", "title-marker", "user-marker", "conversation-marker"}
+	if _, err := f.fe.Outbox.Store.DB.Exec(`UPDATE threads SET repo=?,title=?,started_by=? WHERE id=?`, markers[0], markers[1], markers[2], second.Thread); err != nil {
+		t.Fatal(err)
+	}
+	f.event(t, second.Thread, "input", map[string]any{"text": markers[3], "turn": 1, "principal": "owner", "via": "web"})
+	if err := f.fe.Outbox.Store.Update(context.Background(), func(tx *store.Tx) error {
+		var err error
+		second.Pos, err = tx.Append(context.Background(), second)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.fe.ReportSummary = func(ctx context.Context, id int64, pos uint64) (report.Draft, error) {
+		calls.Add(1)
+		return report.Summarize(ctx, f.fe.Outbox.Store.DB, id, pos, func(string) agent.ReportIdentity { return agent.ReportIdentity{Name: "fake"} }, nil, func(_ context.Context, _, _, prompt string) (string, error) {
+			if !strings.Contains(prompt, markers[3]) {
+				t.Error("automatic summary did not read planted conversation")
+			}
+			return "Failure while working on " + strings.Join(markers, " "), nil
+		})
+	}
+	offer(t, f, second)
+	flushTracker(t, f)
+	events := capture.events()
+	if calls.Load() != 2 || len(events) != 2 {
+		t.Fatal("automatic summary/event was omitted")
+	}
+	var event report.TrackerEvent
+	if err := json.Unmarshal([]byte(events[1]), &event); err != nil {
+		t.Fatal(err)
+	}
+	if event.Extra.Summary == "" {
+		t.Fatal("required summary was dropped")
+	}
+	for _, marker := range markers {
+		if strings.Contains(events[1], marker) {
+			t.Errorf("automatic event leaked planted prose marker %q", marker)
+		}
+	}
+}
