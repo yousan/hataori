@@ -154,8 +154,8 @@ func (w *Waker) needsReader(ctx context.Context, id control.ThreadID) (bool, err
 		SELECT 1 FROM events e WHERE e.scope = ? AND (e.kind = 'turn_ended' OR
 		(e.kind = 'state' AND json_extract(e.data, '$.from') = 'creating' AND json_extract(e.data, '$.to') = 'failed'))
 		AND e.pos > (SELECT max(?, since, coalesce((SELECT min(pos) FROM events WHERE thread_id = ? AND kind = 'thread_created'), 0)) FROM supervisor_wakes WHERE scope = ?)
-		AND coalesce((SELECT CASE WHEN t.kind = 'conversation' AND coalesce((SELECT json_extract(s.data, '$.to')
-			FROM events s WHERE s.thread_id = t.id AND s.kind = 'state' AND s.pos < e.pos ORDER BY s.pos DESC LIMIT 1), '') NOT IN ('closed', 'removed', 'failed') THEN h.home ELSE 0 END
+		AND coalesce((SELECT CASE WHEN t.kind = 'conversation' AND coalesce((SELECT CASE WHEN s.kind = 'session_replaced' THEN 'creating' ELSE json_extract(s.data, '$.to') END
+			FROM events s WHERE s.thread_id = t.id AND s.kind IN ('state', 'session_replaced') AND s.pos < e.pos ORDER BY s.pos DESC LIMIT 1), '') NOT IN ('closed', 'removed', 'failed') THEN h.home ELSE 0 END
 			FROM thread_homes h JOIN threads t ON t.id = h.home WHERE h.thread = e.thread_id AND h.after < e.pos ORDER BY h.after DESC LIMIT 1), 0) = ?)`,
 		w.Scope, int64(pos), int64(id), w.Scope, int64(id)).Scan(&pending)
 	return pending, err
@@ -209,10 +209,12 @@ func (r *waking) checkpoint(ctx context.Context) error {
 
 // homeOf resolves the reader at the event position. Closing a home hands new
 // events to the own reader; the closed reader still drains its earlier events.
+// A replacement session makes a failed home live before its first state event,
+// including while it waits asleep for a conversation place.
 func (w *Waker) homeOf(ctx context.Context, e control.Event) (control.ThreadID, error) {
 	var home control.ThreadID
-	err := w.Core.Store.DB.QueryRowContext(ctx, `SELECT CASE WHEN t.kind = ? AND coalesce((SELECT json_extract(s.data, '$.to')
-			FROM events s WHERE s.thread_id = t.id AND s.kind = 'state' AND s.pos < ? ORDER BY s.pos DESC LIMIT 1), '') NOT IN ('closed', 'removed', 'failed') THEN h.home ELSE 0 END
+	err := w.Core.Store.DB.QueryRowContext(ctx, `SELECT CASE WHEN t.kind = ? AND coalesce((SELECT CASE WHEN s.kind = 'session_replaced' THEN 'creating' ELSE json_extract(s.data, '$.to') END
+			FROM events s WHERE s.thread_id = t.id AND s.kind IN ('state', 'session_replaced') AND s.pos < ? ORDER BY s.pos DESC LIMIT 1), '') NOT IN ('closed', 'removed', 'failed') THEN h.home ELSE 0 END
 		FROM thread_homes h JOIN threads t ON t.id = h.home
 		WHERE h.thread = ? AND h.after < ?
 		ORDER BY h.after DESC LIMIT 1`, string(control.KindConversation), int64(e.Pos), int64(e.Thread), int64(e.Pos)).Scan(&home)

@@ -301,20 +301,28 @@ func TestRetriedConversationRestartsRetiredReader(t *testing.T) {
 	c := remindStore(t)
 	c.People = people.New(nil, "owner", nil)
 	beside(t, c, control.Idle, control.Failed, "")
+	exec(t, c, `INSERT INTO events(pos,scope,thread,thread_id,time,kind,data) VALUES(1,'c1','',1,0,'state','{"session":1,"from":"creating","to":"failed","reason":"start_failed"}')`,
+		`INSERT INTO thread_homes(thread,after,home) VALUES(2,0,1)`)
 	if err := Begin(ctx, c, "c1"); err != nil {
 		t.Fatal(err)
 	}
 	// The failed launch has already drained and retired its reader.
-	exec(t, c, `INSERT INTO supervisor_conversation_wakes(scope,thread,pos,since,retired) VALUES('c1',1,0,0,1)`)
+	exec(t, c, `INSERT INTO supervisor_conversation_wakes(scope,thread,pos,since,retired) VALUES('c1',1,1,1,1)`)
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	caught, stored := make(chan struct{}, 1), make(chan struct{}, 1)
 	w := &Waker{Core: c, Scope: "c1", Owner: "owner", Log: c.Log, Quiet: time.Millisecond,
 		Hook: func(step string) error {
 			switch step {
 			case "homes caught up":
-				caught <- struct{}{}
+				select {
+				case caught <- struct{}{}:
+				case <-ctx.Done():
+				}
 			case "stored":
-				stored <- struct{}{}
+				select {
+				case stored <- struct{}{}:
+				case <-ctx.Done():
+				}
 				return errors.New("stop before sending the recorded home wake")
 			}
 			return nil
@@ -331,24 +339,18 @@ func TestRetriedConversationRestartsRetiredReader(t *testing.T) {
 	var end uint64
 	if err := c.Store.Update(ctx, func(tx *store.Tx) error {
 		// RetryConversation/again replaces the failed session without emitting
-		// a state with reason reopen. The replacement later becomes idle.
-		if _, err := tx.ExecContext(ctx, `UPDATE threads SET state='idle' WHERE id=1`); err != nil {
+		// a state with reason reopen. Waiting for a place can leave it asleep
+		// indefinitely, with no nonterminal state event before the worker ends.
+		if _, err := tx.ExecContext(ctx, `UPDATE threads SET state='asleep' WHERE id=1`); err != nil {
 			return err
 		}
 		for _, e := range []control.Event{
 			{Thread: older, Kind: "session_replaced", Data: []byte(`{"session":1,"new_session":2,"reason":"conversation called again"}`)},
-			{Thread: older, Kind: "state", Data: []byte(`{"session":2,"from":"creating","to":"idle","reason":"started"}`)},
+			{Thread: worker, Kind: "text", Data: []byte(`{"session":3,"text":"after retry","final":true}`)},
 		} {
 			if _, err := tx.Append(ctx, e); err != nil {
 				return err
 			}
-		}
-		var after uint64
-		if err := tx.QueryRowContext(ctx, `SELECT max(pos) FROM events`).Scan(&after); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO thread_homes(thread,after,home) VALUES(2,?,1)`, int64(after)); err != nil {
-			return err
 		}
 		var err error
 		end, err = tx.Append(ctx, turnEnd(0, worker))
@@ -372,6 +374,23 @@ func TestRetriedConversationRestartsRetiredReader(t *testing.T) {
 	_, home, ok := ParseWakeKey(key)
 	if !ok || home != older {
 		t.Fatalf("wake key %q is not addressed to the retried home", key)
+	}
+	for _, home := range []control.ThreadID{0, older} {
+		r := newWaking(&Waker{Core: c, Scope: "c1", target: home})
+		if err := r.event(ctx, turnEnd(end, worker)); err != nil {
+			t.Fatal(err)
+		}
+		want := 0
+		text := ""
+		if home == older {
+			want, text = 1, "after retry"
+		}
+		if got := len(r.ended); got != want {
+			t.Fatalf("reader %d holds %d worker ends, want %d", home, got, want)
+		}
+		if got, err := r.output(ctx, worker, 0, end, 100, end); err != nil || got != text {
+			t.Fatalf("reader %d output %q, %v; want %q", home, got, err, text)
+		}
 	}
 }
 
@@ -438,32 +457,46 @@ func TestConversationGivenPrunesOnlyAtItsOwnCursor(t *testing.T) {
 }
 
 func TestRetiredReaderCatchesReopenCompletionCloseBeforeManager(t *testing.T) {
-	ctx := context.Background()
-	c := remindStore(t)
-	beside(t, c, control.Idle, control.Closed, "")
-	if err := Begin(ctx, c, "c1"); err != nil {
-		t.Fatal(err)
-	}
-	exec(t, c, `INSERT INTO supervisor_conversation_wakes(scope,thread,pos,since,retired) VALUES('c1',1,30,10,1)`,
-		`INSERT INTO thread_homes(thread,after,home) VALUES(2,10,1)`,
-		`INSERT INTO events(pos,scope,thread,thread_id,time,kind,data) VALUES
-		(20,'c1','',1,0,'state','{"to":"closed"}'),
-		(50,'c1','',1,0,'state','{"to":"asleep","reason":"reopen"}'),
-		(60,'c1','',2,0,'turn_ended','{"outcome":"completion","background":0}'),
-		(70,'c1','',1,0,'state','{"to":"closed"}')`)
-	w := &Waker{Core: c, Scope: "c1", target: older}
-	if needed, err := w.needsReader(ctx, older); err != nil || !needed {
-		t.Fatalf("reopen interval work was lost: needed=%v, %v", needed, err)
-	}
-	r := newWaking(w)
-	if err := r.load(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.event(ctx, turnEnd(60, worker)); err != nil {
-		t.Fatal(err)
-	}
-	if r.ended[worker].Pos != 60 {
-		t.Fatal("recovered reader did not fold preclosure end")
+	for _, tc := range []struct{ name, terminal, kind, data string }{
+		{"reopen", "closed", "state", `{"to":"asleep","reason":"reopen"}`},
+		{"retry", "failed", "session_replaced", `{"session":1,"new_session":2,"reason":"conversation called again"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			c := remindStore(t)
+			beside(t, c, control.Idle, control.Closed, "")
+			if err := Begin(ctx, c, "c1"); err != nil {
+				t.Fatal(err)
+			}
+			exec(t, c, `INSERT INTO supervisor_conversation_wakes(scope,thread,pos,since,retired) VALUES('c1',1,30,10,1)`,
+				`INSERT INTO thread_homes(thread,after,home) VALUES(2,10,1)`,
+				fmt.Sprintf(`INSERT INTO events(pos,scope,thread,thread_id,time,kind,data) VALUES
+    (20,'c1','',1,0,'state','{"to":"%s"}'),
+    (50,'c1','',1,0,'%s','%s'),
+    (60,'c1','',2,0,'turn_ended','{"outcome":"completion","background":0}'),
+    (70,'c1','',1,0,'state','{"to":"closed"}')`, tc.terminal, tc.kind, tc.data))
+			w := &Waker{Core: c, Scope: "c1", target: older}
+			if needed, err := w.needsReader(ctx, older); err != nil || !needed {
+				t.Fatalf("live interval work was lost: needed=%v, %v", needed, err)
+			}
+			r := newWaking(w)
+			if err := r.load(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.event(ctx, turnEnd(60, worker)); err != nil {
+				t.Fatal(err)
+			}
+			if r.ended[worker].Pos != 60 {
+				t.Fatal("recovered reader did not fold preclosure end")
+			}
+			if home, err := w.homeOf(ctx, turnEnd(80, worker)); err != nil || home != 0 {
+				t.Fatalf("later closure did not restore fallback: home=%d, %v", home, err)
+			}
+			exec(t, c, `UPDATE supervisor_conversation_wakes SET pos=70,retired=1 WHERE thread=1`)
+			if needed, err := w.needsReader(ctx, older); err != nil || needed {
+				t.Fatalf("drained replacement restarted after closure: needed=%v, %v", needed, err)
+			}
+		})
 	}
 }
 

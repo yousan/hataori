@@ -1544,8 +1544,8 @@ func (r *waking) output(ctx context.Context, id control.ThreadID, from, to uint6
 			WHERE done.thread_id = e.thread_id AND done.kind = 'turn_ended' AND done.pos > e.pos AND done.pos <= ?), e.pos) AS anchor
 		FROM events e WHERE e.thread_id = ? AND e.kind = 'text' AND e.pos > ? AND e.pos <= ?)
 		SELECT json_extract(data, '$.text') FROM output
-		WHERE coalesce((SELECT CASE WHEN origin.kind = 'conversation' AND coalesce((SELECT json_extract(s.data, '$.to')
-				FROM events s WHERE s.thread_id = origin.id AND s.kind = 'state' AND s.pos < output.anchor ORDER BY s.pos DESC LIMIT 1), '') NOT IN ('closed', 'removed', 'failed') THEN h.home ELSE 0 END
+		WHERE coalesce((SELECT CASE WHEN origin.kind = 'conversation' AND coalesce((SELECT CASE WHEN s.kind = 'session_replaced' THEN 'creating' ELSE json_extract(s.data, '$.to') END
+				FROM events s WHERE s.thread_id = origin.id AND s.kind IN ('state', 'session_replaced') AND s.pos < output.anchor ORDER BY s.pos DESC LIMIT 1), '') NOT IN ('closed', 'removed', 'failed') THEN h.home ELSE 0 END
 			FROM thread_homes h JOIN threads origin ON origin.id = h.home
 			WHERE h.thread = output.thread_id AND h.after < output.anchor ORDER BY h.after DESC LIMIT 1), 0) = ?
 		ORDER BY pos DESC`, int64(ended), int64(id), int64(from), int64(to), int64(r.w.target))
