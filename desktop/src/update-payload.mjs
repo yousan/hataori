@@ -16,6 +16,9 @@ export const UPDATE_PAYLOAD_CHUNK_BYTES = 64 * 1024;
 // sourceIdentity and expectations come independently from the caller; they
 // must not be obtained from untrusted payload text. The receipt proves only
 // byte equality for this consumed source, never expected-digest provenance.
+// sourceIdentity is a caller label, not independent source authentication.
+// maxBytes bounds accepted/hashed bytes; EOF probing may consume one extra
+// byte before rejecting growth. The caller must allow that bounded probe.
 export async function verifyUpdatePayload(reader, expectations = {}) {
   if (!reader || typeof reader.read !== 'function' || typeof reader.close !== 'function') throw new Error('Invalid payload reader');
   const read = reader.read.bind(reader);
