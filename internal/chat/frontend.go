@@ -76,9 +76,10 @@ type FrontEnd struct {
 	Supervisor func(ctx context.Context, scope string) (control.ThreadID, control.State, error)
 	Log        *slog.Logger
 
-	// The progress line: posted after QuietAfter (90s) of a turn without
-	// output, edited at most every EditEvery (15s), checked every Tick (1s).
-	QuietAfter, EditEvery, Tick time.Duration
+	// Tick checks status cards; one second when zero.
+	Tick time.Duration
+	// DashboardURL is the configured dashboard address, without credentials.
+	DashboardURL string
 	// FileRoots returns the directories a session's files may be handed
 	// over from: the thread's workspace and the session's state
 	// directory. A file elsewhere, also through a symbolic link, is

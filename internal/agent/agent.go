@@ -431,6 +431,8 @@ const (
 	InputTaken
 	// InputWaiting reports a delayed terminal handoff without ending a turn.
 	InputWaiting
+	// PlanUpdated replaces the current turn's visible checklist (Text).
+	PlanUpdated
 )
 
 // Starter says who started a turn.

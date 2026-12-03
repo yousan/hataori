@@ -60,6 +60,7 @@ var eventData = map[control.EventKind]string{
 	"answer":               `{"files":[{"name":"picture.png","path":"m-message-0-picture.png"},{"name":"archive.zip","reason":"unsupported file type"}],"from":"discord:W1","link":{"channel":"C0123","client":"discord","thread":"T0456"},"principal":"dispatch","request":"3:toolu_2","session":3,"text":"blue","turn":13,"via":"dashboard"}`,
 	"stop":                 `{"from":"discord:W1","principal":"alice","session":3,"turn":12,"via":"dashboard"}`,
 	"text":                 `{"final":true,"session":3,"text":"All tests pass."}`,
+	"plan_updated":         `{"session":3,"text":"- [x] Inspect\n- [~] Implement\n- [ ] Verify"}`,
 	"tool_started":         `{"activity":"arguments: echo hello","id":"toolu_1","parent":"agent_1","session":3,"tool":"Bash"}`,
 	"tool_ended":           `{"activity":"result: hello; exit 0","id":"toolu_1","session":3,"tool":"Bash"}`,
 	"subagent_started":     `{"id":"agent_1","name":"general-purpose","session":3}`,

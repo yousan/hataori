@@ -15,8 +15,8 @@ What works today:
 
 - An order in an enabled Discord channel opens a thread, clones the repository into its own working directory, and runs Claude Code or Codex there. Messages in the thread continue the same session.
 - Model and effort per order, with defaults per channel and agent.
-- Replies in the thread: progress text, the final answer, a progress line while a tool runs long, subagent start and end lines, long replies split, and files the agent hands over.
-- Questions in the thread, answered by buttons or a message; message status reactions, completion and attention pings, and a Stop button on the progress line. Ordinary agent sessions allow permissions automatically by default.
+- Replies in the thread: progress text, the final answer, one live status card per turn, subagent start and end lines, long replies split, and files the agent hands over.
+- Questions in the thread, answered by buttons or a message; message status reactions, completion and attention pings, and a Stop button on the status card. Ordinary agent sessions allow permissions automatically by default.
 - Access for the owner and configured people or automated posters, checked per channel; guests are refused and logged.
 - Agent sessions outlive the daemon: a restart does not stop running turns, and messages posted while the daemon was down are run once each, in order, after it starts.
 - Idle sessions sleep and resume on the next message.
@@ -106,6 +106,8 @@ Not built yet:
    ```
 
    hataori opens a thread on the message and the agent's replies appear there. Post into the thread to continue. From another terminal, `./hataori threads` lists the threads and `./hataori events --follow` shows the turns as they start and end.
+
+Each worker turn starts a quiet status card. It shows the latest plan, current tool and its elapsed time, the step count and turn duration, and a live-terminal link when a dashboard URL is configured. The Stop button uses the same authorization as stopping the turn elsewhere. Updates are coalesced to at most one edit every five seconds; the finished card is one outcome line without a button. Discord progress prose uses subtext (`-# `) while fenced code stays intact. The final answer remains a new reply that pings its sender.
 
 ### The dashboard from your own machine
 

@@ -566,6 +566,12 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		// (#352), and writes post_sent when a plugin may read it.
 		postSent := slices.ContainsFunc(grants, func(g plugin.Grant) bool { return slices.Contains(g.Events, "post_sent") })
 		for _, fe := range fronts {
+			if dash != nil {
+				fe.DashboardURL = dash.URL(control.WayWeb)
+				if fe.DashboardURL == "" {
+					fe.DashboardURL = dash.URL(control.WayLocal)
+				}
+			}
 			fe.CheckCall = func(scope, from string) error {
 				return c.CheckConversationCall(control.Caller{From: from, Scopes: []string{scope}, May: control.OpStart}, scope)
 			}

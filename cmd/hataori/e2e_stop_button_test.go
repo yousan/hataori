@@ -20,7 +20,7 @@ import (
 func quickLines(t *testing.T) func() *chat.FrontEnd {
 	var fe *chat.FrontEnd
 	frontEndHook = func(f *chat.FrontEnd) {
-		f.QuietAfter, f.EditEvery, f.Tick = 300*time.Millisecond, time.Hour, 20*time.Millisecond
+		f.Tick = 20 * time.Millisecond
 		fe = f
 	}
 	t.Cleanup(func() { frontEndHook = nil })
@@ -184,7 +184,7 @@ func TestStopButtonOfATurnThatEndsBeforeTheCallStopsNothing(t *testing.T) {
 	called, go_ := make(chan int64, 1), make(chan struct{})
 	var fe *chat.FrontEnd
 	frontEndHook = func(f *chat.FrontEnd) {
-		f.QuietAfter, f.EditEvery, f.Tick = 300*time.Millisecond, time.Hour, 20*time.Millisecond
+		f.Tick = 20 * time.Millisecond
 		api := f.API
 		f.API = func(c control.Caller) control.API { return stopAfter{API: api(c), called: called, go_: go_} }
 		fe = f

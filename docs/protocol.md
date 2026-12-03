@@ -19,7 +19,7 @@ Programs outside the daemon (the `hataori` command, a supervisor, a dashboard, p
 
 ## Versions
 
-The protocol version is `major.minor`, now **4.6**. Both hellos carry it.
+The protocol version is `major.minor`, now **4.7**. Both hellos carry it.
 
 - A client and a daemon whose **major** numbers differ refuse each other. The refusal names both versions, for example `protocol version mismatch: client speaks 2.0, daemon speaks 3.0`.
 - With the same major number and different minor numbers they work together.
@@ -1844,6 +1844,15 @@ Since 3.23. A `Stop` interrupted the thread's running turn. It is written in the
 | `session` | integer | required | the session |
 | `text` | string | optional | text the agent wrote |
 | `final` | boolean | required | the turn's final answer |
+
+### Event `plan_updated`
+
+Since 4.7. Replaces the current turn's visible checklist, without starting a tool or changing session state. An empty checklist clears the plan.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `session` | integer | required | the session |
+| `text` | string | optional | bounded, scrubbed visible plan checklist; omitted without text-read permission |
 
 ### Event `tool_started`
 

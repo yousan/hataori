@@ -39,6 +39,8 @@ type Row struct {
 	// other post that fails holds them back until it is posted, or is given
 	// up as the service refused it (surface.ErrRefused).
 	Decoration bool
+	// Card marks a coalesced turn-status presentation row.
+	Card bool
 	// ReplyToRow makes the message a reply to the message another row
 	// posted, once that row is sent; Message.ReplyTo is used otherwise.
 	ReplyToRow *RowKey
@@ -110,16 +112,19 @@ type Outbox struct {
 	// without one, no reader needs it, and posting writes no event.
 	PostSent bool
 
-	once sync.Once
-	wake chan struct{}
-	mu   sync.Mutex
-	busy map[surface.Conversation]bool
+	once   sync.Once
+	wake   chan struct{}
+	mu     sync.Mutex
+	busy   map[surface.Conversation]bool
+	cards  map[cardKey]bool
+	cardWG sync.WaitGroup
 }
 
 func (o *Outbox) init() {
 	o.once.Do(func() {
 		o.wake = make(chan struct{}, 1)
 		o.busy = map[surface.Conversation]bool{}
+		o.cards = map[cardKey]bool{}
 		if o.MaxFailures <= 0 {
 			o.MaxFailures = 3
 		}
@@ -150,6 +155,8 @@ type message struct {
 	Quiet   bool             `json:"quiet,omitempty"`
 	// ReplyRow is Row.ReplyToRow, resolved when the row is posted.
 	ReplyRow *RowKey `json:"reply_row,omitempty"`
+	Card     bool    `json:"card,omitempty"`
+	RetryAt  int64   `json:"retry_at,omitempty"`
 	Op       Op      `json:"op,omitempty"`
 	Target   *RowKey `json:"target,omitempty"`
 	On       *ref    `json:"on,omitempty"`
@@ -169,7 +176,7 @@ type ref struct {
 func encode(r Row) ([]byte, error) {
 	m := r.Message
 	s := message{Text: m.Text, Files: m.Files, Choices: m.Choices, Multi: m.Multi, Notify: m.Notify, Quiet: m.Quiet,
-		ReplyRow: r.ReplyToRow, Op: r.Op, Target: r.Target, Activity: r.activity}
+		ReplyRow: r.ReplyToRow, Op: r.Op, Target: r.Target, Activity: r.activity, Card: r.Card}
 	if r := m.ReplyTo; r != nil {
 		s.ReplyTo = &ref{Channel: r.Conv.Channel, Thread: r.Conv.Thread, ID: r.ID}
 	}
@@ -315,7 +322,7 @@ func (o *Outbox) state(ctx context.Context, conv surface.Conversation, k RowKey)
 func (o *Outbox) Run(ctx context.Context) error {
 	o.init()
 	var wg sync.WaitGroup
-	defer wg.Wait()
+	defer func() { wg.Wait(); o.cardWG.Wait() }()
 	tick := time.NewTicker(o.Retry)
 	defer tick.Stop()
 	for {
@@ -403,6 +410,12 @@ func (o *Outbox) drain(ctx context.Context, conv surface.Conversation) {
 				continue
 			}
 			left = true
+			var meta message
+			if json.Unmarshal(r.message, &meta) == nil && meta.Card {
+				o.sendCard(ctx, conv, r, meta)
+				failed[r.id] = true
+				continue
+			}
 			switch o.send(ctx, conv, r) {
 			case stuck:
 				return
@@ -475,6 +488,19 @@ func (o *Outbox) send(ctx context.Context, conv surface.Conversation, r pending)
 		return stuck
 	}
 	m, meta, err := decode(r.message)
+	if meta.Card {
+		anchor := r.event
+		if meta.Target != nil {
+			anchor = meta.Target.Event
+		}
+		var until sql.NullInt64
+		if err := o.Store.DB.QueryRowContext(ctx, `SELECT max(json_extract(message,'$.retry_at')) FROM chat_outbox WHERE client=? AND channel=? AND thread=? AND (event=? OR json_extract(message,'$.target.event')=?)`, o.Client, conv.Channel, conv.Thread, anchor, anchor).Scan(&until); err != nil {
+			return stuck
+		}
+		if until.Valid && until.Int64 > o.now().UnixMilli() {
+			return failedPost
+		}
+	}
 	replyRow := meta.ReplyRow
 	if err == nil && replyRow != nil {
 		state, to, err := o.state(ctx, conv, *replyRow)
@@ -499,6 +525,15 @@ func (o *Outbox) send(ctx context.Context, conv surface.Conversation, r pending)
 		o.Log.Error("chat outbox: dropping an unreadable row", "key", k, "err", err)
 		return o.record(ctx, failedPost, r.id, `UPDATE chat_outbox SET state = 'dropped' WHERE id = ?`, r.id)
 	}
+	if meta.Card && meta.Op == Edit && meta.Target != nil {
+		var last sql.NullInt64
+		if err := o.Store.DB.QueryRowContext(ctx, `SELECT max(sent_at) FROM chat_outbox WHERE client=? AND channel=? AND thread=? AND state='sent' AND json_extract(message,'$.op')='edit' AND json_extract(message,'$.target.event')=? AND json_extract(message,'$.target.part')=?`, o.Client, conv.Channel, conv.Thread, meta.Target.Event, meta.Target.Part).Scan(&last); err != nil {
+			return stuck
+		}
+		if last.Valid && o.now().Sub(time.UnixMilli(last.Int64)) < 5*time.Second {
+			return failedPost
+		}
+	}
 	if meta.Op == Edit || meta.Op == Delete {
 		return o.change(ctx, conv, r, meta, m)
 	}
@@ -516,14 +551,24 @@ func (o *Outbox) send(ctx context.Context, conv surface.Conversation, r pending)
 		return out
 	}
 	m.Text = text
-	ref, err := o.postActivity(ctx, conv, k, m, r.part)
+	var ref surface.MessageRef
+	if driver, ok := o.Driver.(surface.DecorationDriver); meta.Card && ok {
+		ref, err = driver.PostDecoration(ctx, conv, k, m)
+	} else {
+		ref, err = o.postActivity(ctx, conv, k, m, r.part)
+	}
 	if err == nil {
 		return o.sent(ctx, r, ref, m.Text)
 	}
 	if ctx.Err() != nil {
 		return stuck
 	}
-	if r.decoration && r.failures+1 >= o.MaxFailures {
+	if meta.Card {
+		if retry := o.cardRetry(ctx, r, err); retry {
+			return failedPost
+		}
+	}
+	if r.decoration && r.failures+1 >= o.MaxFailures && (!meta.Card || o.cardBehind(ctx, conv, r)) {
 		o.Log.Warn("chat outbox: dropping a decoration", "key", k, "failures", r.failures+1, "err", err)
 		return o.record(ctx, failedPost, r.id, `UPDATE chat_outbox SET state = 'dropped', failures = failures + 1 WHERE id = ?`, r.id)
 	}
@@ -597,7 +642,11 @@ func (o *Outbox) change(ctx context.Context, conv surface.Conversation, r pendin
 		}
 	}
 	if meta.Op == Edit {
-		err = o.Driver.Edit(ctx, to, m)
+		if driver, ok := o.Driver.(surface.DecorationDriver); meta.Card && ok {
+			err = driver.EditDecoration(ctx, to, m)
+		} else {
+			err = o.Driver.Edit(ctx, to, m)
+		}
 	} else {
 		err = o.Driver.Delete(ctx, to)
 	}
@@ -608,7 +657,15 @@ func (o *Outbox) change(ctx context.Context, conv surface.Conversation, r pendin
 	if ctx.Err() != nil {
 		return stuck
 	}
-	if meta.Op == Edit && r.decoration && r.failures+1 >= o.MaxFailures {
+	if meta.Card {
+		if retry := o.cardRetry(ctx, r, err); retry {
+			return failedPost
+		}
+	}
+	if meta.Card && errors.Is(err, surface.ErrRefused) {
+		return o.record(ctx, failedPost, r.id, `UPDATE chat_outbox SET state='dropped' WHERE id=?`, r.id)
+	}
+	if meta.Op == Edit && r.decoration && !meta.Card && r.failures+1 >= o.MaxFailures {
 		o.Log.Warn("chat outbox: dropping an edit", "key", k, "failures", r.failures+1, "err", err)
 		return o.record(ctx, failedPost, r.id, `UPDATE chat_outbox SET state = 'dropped', failures = failures + 1 WHERE id = ?`, r.id)
 	}
@@ -931,4 +988,61 @@ func (o *Outbox) record(ctx context.Context, ok outcome, id int64, q string, arg
 		return stuck
 	}
 	return ok
+}
+
+// cardBehind permits dropping a failed initial decoration only when ordinary
+// output is waiting behind it. A lone card retains the latest turn state.
+func (o *Outbox) cardBehind(ctx context.Context, conv surface.Conversation, r pending) bool {
+	var n int
+	err := o.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM chat_outbox WHERE client=? AND channel=? AND thread=? AND state='pending' AND decoration=0 AND (event>? OR (event=? AND part>?))`, o.Client, conv.Channel, conv.Thread, r.event, r.event, r.part).Scan(&n)
+	return err == nil && n > 0
+}
+
+// A card owns a separate sender lane. A slow decoration RPC cannot hold up
+// the ordinary sender, including progress and the final answer.
+type cardKey struct {
+	conv   surface.Conversation
+	anchor uint64
+}
+
+func (o *Outbox) sendCard(ctx context.Context, conv surface.Conversation, r pending, meta message) {
+	anchor := r.event
+	if meta.Target != nil {
+		anchor = meta.Target.Event
+	}
+	k := cardKey{conv, anchor}
+	o.mu.Lock()
+	if o.cards[k] {
+		o.mu.Unlock()
+		return
+	}
+	o.cards[k] = true
+	o.cardWG.Add(1)
+	o.mu.Unlock()
+	go func() {
+		defer o.cardWG.Done()
+		// Return rate-limit/network waits to the outbox rather than monopolizing
+		// the driver's route while normal messages are ready to send.
+		call, cancel := context.WithTimeout(ctx, 2*time.Second)
+		result := o.send(call, conv, r)
+		cancel()
+		o.mu.Lock()
+		delete(o.cards, k)
+		o.mu.Unlock()
+		if result == posted || result == reread {
+			o.poke()
+		}
+	}()
+}
+func (o *Outbox) cardRetry(ctx context.Context, r pending, err error) bool {
+	var retry interface{ RetryAfter() time.Duration }
+	if !errors.As(err, &retry) || retry.RetryAfter() <= 0 {
+		return false
+	}
+	until := o.now().Add(retry.RetryAfter()).UnixMilli()
+	_, updateErr := o.Store.DB.ExecContext(ctx, `UPDATE chat_outbox SET failures=failures+1,message=json_set(message,'$.retry_at',?) WHERE id=?`, until, r.id)
+	if updateErr != nil {
+		o.Log.Warn("chat outbox: retaining card retry", "err", updateErr)
+	}
+	return true
 }
