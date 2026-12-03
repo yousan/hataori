@@ -49,11 +49,15 @@ func (r *Runner) revalidateActions(lv *live, a agent.Actions) error {
 		} else if pending, err := strconv.ParseInt(id, 10, 64); err == nil {
 			if r.RevalidatePending != nil {
 				var exists bool
-				if err := r.Store.DB.QueryRow(`SELECT EXISTS(SELECT 1 FROM pending_inputs WHERE id=? AND session_id=?)`, pending, lv.id).Scan(&exists); err != nil {
+				var written int
+				if err := r.Store.DB.QueryRow(`SELECT count(*)>0,coalesce(max(written),0) FROM pending_inputs WHERE id=? AND session_id=?`, pending, lv.id).Scan(&exists, &written); err != nil {
 					return err
 				}
 				if !exists {
 					return core.ErrForbidden
+				}
+				if written != 0 {
+					continue
 				}
 			}
 			if err := r.revalidatePending(lv, pending, false); err != nil {

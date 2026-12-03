@@ -45,15 +45,22 @@ func (c *Core) revalidateSubscriptionInitial(ctx context.Context, tx *store.Tx, 
 	if !errors.Is(err, ErrForbidden) {
 		return err
 	}
-	if f.Sent {
-		var seq uint64
-		if e := tx.QueryRowContext(ctx, `SELECT last_seq+1 FROM sessions WHERE id=?`, sid).Scan(&seq); e != nil {
+	if f.Sent && f.TurnID != 0 {
+		var current int64
+		if e := tx.QueryRowContext(ctx, `SELECT coalesce(max(id),0) FROM turns WHERE session_id=? AND ended_at IS NULL`, sid).Scan(&current); e != nil {
 			return e
 		}
-		if e := c.Machine.ApplyTx(ctx, tx, sid, session.Input{Kind: session.AgentEvent, Agent: agent.Event{Kind: agent.TurnEnded, Seq: seq, Input: "first", Status: agent.Failed, Reason: agent.NotDelivered}}); e != nil {
-			return e
+		if current == f.TurnID {
+			var seq uint64
+			if e := tx.QueryRowContext(ctx, `SELECT last_seq+1 FROM sessions WHERE id=?`, sid).Scan(&seq); e != nil {
+				return e
+			}
+			if e := c.Machine.ApplyTx(ctx, tx, sid, session.Input{Kind: session.AgentEvent, Agent: agent.Event{Kind: agent.TurnEnded, Seq: seq, Input: "first", Status: agent.Failed, Reason: agent.NotDelivered}}); e != nil {
+				return e
+			}
 		}
 	}
+
 	if _, e := tx.ExecContext(ctx, `INSERT INTO machine_rejected_inputs(session_id,data,reason,created_at) VALUES(?,?,?,?)`, sid, raw, SubscriptionReason, c.now().UnixMilli()); e != nil {
 		return e
 	}
@@ -67,9 +74,15 @@ func (c *Core) revalidateSubscriptionPending(ctx context.Context, sid, pending i
 		return nil
 	}
 	var raw, data, scope string
+	var written int
 	var id control.ThreadID
-	if err := c.Store.DB.QueryRowContext(ctx, `SELECT p.authority,p.data,t.scope,t.id FROM pending_inputs p JOIN sessions s ON s.id=p.session_id JOIN threads t ON t.id=s.thread_id WHERE p.id=? AND s.id=?`, pending, sid).Scan(&raw, &data, &scope, &id); err != nil {
+	if err := c.Store.DB.QueryRowContext(ctx, `SELECT p.authority,p.data,t.scope,t.id,p.written FROM pending_inputs p JOIN sessions s ON s.id=p.session_id JOIN threads t ON t.id=s.thread_id WHERE p.id=? AND s.id=?`, pending, sid).Scan(&raw, &data, &scope, &id, &written); err != nil {
 		return err
+	}
+	// Once transport has begun, later codec actions complete the same write;
+	// do not relabel it as undelivered or leave a partial paste for the next input.
+	if written != 0 {
+		return nil
 	}
 	var a struct{ Caller control.Caller }
 	if raw == "" {

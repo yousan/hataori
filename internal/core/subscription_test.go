@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"github.com/yousan/hataori/internal/agent"
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/people"
+	"github.com/yousan/hataori/internal/session"
 	"github.com/yousan/hataori/internal/store"
 )
 
@@ -298,5 +300,52 @@ func TestSubscriptionLegacyAnswersUseTheirAcceptedCallerTurn(t *testing.T) {
 		if err := f.core.RevalidatePending(context.Background(), sid, pending); err != nil {
 			t.Fatalf("legacy answer %s: %v", tc.from, err)
 		}
+	}
+}
+
+func TestSubscriptionWithdrawalPreservesAnotherTurnAndWrittenInput(t *testing.T) {
+	f := newFixture(t, fakeOwner{key: "thread"})
+	subscriptionPeople(f)
+	id, sid := f.running(t, "owner")
+	var old int64
+	f.core.Store.DB.QueryRow(`SELECT id FROM turns WHERE session_id=? AND ended_at IS NULL`, sid).Scan(&old)
+	f.agentEvent(t, sid, 2, agent.Event{Kind: agent.TurnEnded, Status: agent.Completed})
+	if err := f.owner.Send(context.Background(), id, "new-owner-turn", control.Input{Text: "owner work"}, control.Deliver); err != nil {
+		t.Fatal(err)
+	}
+	var current int64
+	f.core.Store.DB.QueryRow(`SELECT id FROM turns WHERE session_id=? AND ended_at IS NULL`, sid).Scan(&current)
+	raw, _ := json.Marshal(FirstInput{Principal: "member", From: "chat:human", Sent: true, TurnID: old, Text: "old queued initial"})
+	if _, err := f.core.Store.DB.Exec(`UPDATE sessions SET first_input=? WHERE id=?`, string(raw), sid); err != nil {
+		t.Fatal(err)
+	}
+	f.core.Subscriptions = &Subscriptions{}
+	err := f.core.Store.Update(context.Background(), func(tx *store.Tx) error {
+		err := f.core.RevalidateInitial(context.Background(), tx, sid)
+		if errors.Is(err, ErrForbidden) {
+			return nil
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ended sql.NullInt64
+	if err := f.core.Store.DB.QueryRow(`SELECT ended_at FROM turns WHERE id=?`, current).Scan(&ended); err != nil {
+		t.Fatal(err)
+	}
+	if ended.Valid {
+		t.Fatal("subscription withdrawal ended another caller's turn")
+	}
+	// This transport already began while the login was shared. A later submit
+	// belongs to that write, not a fresh accepted action under the new login.
+	b, _ := json.Marshal(session.PendingInput{Input: control.Input{Text: "partly written"}, Origin: &session.InputOrigin{Principal: "member", From: "chat:human"}})
+	res, err := f.core.Store.DB.Exec(`INSERT INTO pending_inputs(session_id,data,written) VALUES(?,?,2)`, sid, string(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending, _ := res.LastInsertId()
+	if err := f.core.RevalidatePending(context.Background(), sid, pending); err != nil {
+		t.Fatalf("already-written input relabeled undelivered: %v", err)
 	}
 }
