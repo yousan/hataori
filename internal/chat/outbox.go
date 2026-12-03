@@ -147,6 +147,7 @@ func (o *Outbox) poke() {
 // message is surface.Message as stored.
 type message struct {
 	Text    string           `json:"text,omitempty"`
+	Links   []surface.Link   `json:"links,omitempty"`
 	Files   []surface.File   `json:"files,omitempty"`
 	Choices []surface.Choice `json:"choices,omitempty"`
 	Multi   bool             `json:"multi,omitempty"`
@@ -175,7 +176,7 @@ type ref struct {
 
 func encode(r Row) ([]byte, error) {
 	m := r.Message
-	s := message{Text: m.Text, Files: m.Files, Choices: m.Choices, Multi: m.Multi, Notify: m.Notify, Quiet: m.Quiet,
+	s := message{Text: m.Text, Links: m.Links, Files: m.Files, Choices: m.Choices, Multi: m.Multi, Notify: m.Notify, Quiet: m.Quiet,
 		ReplyRow: r.ReplyToRow, Op: r.Op, Target: r.Target, Activity: r.activity, Card: r.Card}
 	if r := m.ReplyTo; r != nil {
 		s.ReplyTo = &ref{Channel: r.Conv.Channel, Thread: r.Conv.Thread, ID: r.ID}
@@ -200,7 +201,7 @@ func decode(data []byte) (surface.Message, message, error) {
 	if err := json.Unmarshal(data, &s); err != nil {
 		return surface.Message{}, s, err
 	}
-	m := surface.Message{Text: s.Text, Files: s.Files, Choices: s.Choices, Multi: s.Multi, Notify: s.Notify, Quiet: s.Quiet}
+	m := surface.Message{Text: s.Text, Links: s.Links, Files: s.Files, Choices: s.Choices, Multi: s.Multi, Notify: s.Notify, Quiet: s.Quiet}
 	if r := s.ReplyTo; r != nil {
 		m.ReplyTo = &surface.MessageRef{Conv: surface.Conversation{Channel: r.Channel, Thread: r.Thread}, ID: r.ID}
 	}

@@ -1861,7 +1861,7 @@ Since 4.7. Replaces the current turn's visible checklist, without starting a too
 | `session` | integer | required | the session |
 | `id` | string | required | pairs it with its `tool_ended` |
 | `tool` | string | required | the tool's name |
-| `summary` | string | optional | adapter-normalized, bounded, scrubbed step label; paths are workspace-relative; text, omitted without text-read permission; since 4.8 |
+| `summary` | string | optional | adapter-normalized, bounded, scrubbed step label; file-step paths are workspace-relative, command previews retain selected command words; text, omitted without text-read permission; since 4.8 |
 | `activity` | string | optional | bounded, scrubbed user-visible arguments/results selected by the adapter; text, omitted without text-read permission; since 4.1 |
 | `parent` | string | optional | the `id` of the subagent the tool runs in; absent for the agent's own tools; since 1.2 |
 

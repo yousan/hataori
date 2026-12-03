@@ -210,12 +210,34 @@ func TestCardLinksOnlyAConfiguredDashboard(t *testing.T) {
 	f := newFront(t, workspaces{})
 	id := f.runningThread(t)
 	q := &quiet{since: t0}
-	if text := f.fe.cardMessage(context.Background(), id, q, t0).Text; strings.Contains(text, "Live terminal") {
-		t.Fatal("unconfigured dashboard produced a link")
+	for _, base := range []string{"", "https://user:secret@dash.example.com", "https://dash.example.com/?token=secret", "https://dash.example.com/#secret", "https://dash.example.com/private"} {
+		f.fe.DashboardURL = base
+		m := f.fe.cardMessage(context.Background(), id, q, t0)
+		if len(m.Links) != 0 || strings.Contains(m.Text, "Live terminal") {
+			t.Fatalf("invalid or unconfigured base produced navigation: %+v", m)
+		}
 	}
-	f.fe.DashboardURL = "https://dash.example.com/"
-	want := fmt.Sprintf("[Live terminal](https://dash.example.com/?thread=%d)", id)
-	if text := f.fe.cardMessage(context.Background(), id, q, t0).Text; !strings.Contains(text, want) {
-		t.Fatalf("missing configured terminal link %q: %s", want, text)
+	for _, base := range []string{"https://dash.example.com/", "http://localhost:1234"} {
+		f.fe.DashboardURL = base
+		m := f.fe.cardMessage(context.Background(), id, q, t0)
+		want := surface.Link{Label: "Live terminal", URL: fmt.Sprintf("%s/?thread=%d", strings.TrimRight(base, "/"), id)}
+		if len(m.Links) != 1 || m.Links[0] != want || strings.Contains(m.Text, "[Live terminal]") {
+			t.Fatalf("missing structured terminal link %+v: %+v", want, m)
+		}
 	}
+}
+
+func TestStatusCardDeliversStructuredTerminalLink(t *testing.T) {
+	f := newFront(t, workspaces{})
+	f.fe.DashboardURL = "https://dash.example.com"
+	id := f.runningThread(t)
+	f.showing(t)
+	waitFor(t, "the delivered terminal link", func() bool {
+		for _, c := range cardCalls(f, id) {
+			if strings.Contains(c.Message.Text, fmt.Sprintf("https://dash.example.com/?thread=%d", id)) {
+				return true
+			}
+		}
+		return false
+	})
 }

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -141,7 +142,7 @@ func (f *FrontEnd) lineRows(ctx context.Context, r *reader, now time.Time, id co
 	if err != nil {
 		return nil
 	}
-	if before.Text == m.Text && slices.Equal(before.Choices, m.Choices) {
+	if before.Text == m.Text && slices.Equal(before.Choices, m.Choices) && slices.Equal(before.Links, m.Links) {
 		return nil
 	}
 	var last sql.NullInt64
@@ -176,12 +177,25 @@ func (f *FrontEnd) cardMessage(ctx context.Context, id control.ThreadID, q *quie
 		step = stoppingText
 	}
 	fmt.Fprintf(&b, "Now: %s\nSteps: %d · %s", step, q.steps, duration(nonnegative(now.Sub(q.since))))
-	if f.DashboardURL != "" {
-		fmt.Fprintf(&b, "\n[Live terminal](%s/?thread=%d)", strings.TrimRight(f.DashboardURL, "/"), id)
-	}
 	m := surface.Message{Text: activity.Limit(b.String(), 1900), Quiet: true}
+	if link := terminalURL(f.DashboardURL, id); link != "" {
+		m.Links = []surface.Link{{Label: "Live terminal", URL: link}}
+	}
 	if !stopped && err == nil && q.turn != 0 {
 		m.Choices = []surface.Choice{stopChoice(id, q.turn)}
 	}
 	return m
+}
+
+// Accept only a dashboard base, never a sign-in URL or credential-bearing URL.
+func terminalURL(base string, id control.ThreadID) string {
+	u, err := url.Parse(base)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+		return ""
+	}
+	u.Path = "/"
+	q := u.Query()
+	q.Set("thread", fmt.Sprint(id))
+	u.RawQuery = q.Encode()
+	return u.String()
 }

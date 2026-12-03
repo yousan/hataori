@@ -32,7 +32,9 @@ func (*Driver) ProgressText(text string) string {
 			width = n
 			continue
 		}
-		lines[i] = "-# " + line
+		if strings.TrimSpace(line) != "" {
+			lines[i] = "-# " + line
+		}
 	}
 	return strings.Join(lines, "\n")
 }

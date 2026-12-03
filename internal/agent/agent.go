@@ -508,8 +508,9 @@ type Event struct {
 	// It never contains provider envelopes or hidden model messages.
 	Activity string `json:",omitempty"`
 	// Summary is the adapter's bounded, scrubbed display for a tool step.
-	// File paths, when present, are relative to Spec.Dir. It is presentation
-	// only; consumers never need to interpret native tool arguments.
+	// File-step paths are relative to Spec.Dir; command previews retain the
+	// selected command words. Consumers never need to interpret native tool
+	// arguments to display it.
 	Summary string `json:",omitempty"` // ToolStarted
 
 	Request *RequestInfo // Request; RequestWithdrawn uses only its ID
