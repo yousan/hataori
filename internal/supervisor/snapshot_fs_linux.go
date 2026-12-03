@@ -30,7 +30,7 @@ func snapshotStateFilesystemProbe(f *os.File,
 	}
 	var model snapshotAccessModel
 	// Control keeps the same descriptor alive across both observations, even
-	// against concurrent Close. No pathname, mount table or subprocess is used.
+	// against concurrent Close. Only FD and kernel mount identities are used.
 	err = conn.Control(func(fd uintptr) {
 		var st unix.Stat_t
 		if stat(int(fd), &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR {
@@ -56,17 +56,20 @@ func snapshotStateFilesystemProbe(f *os.File,
 //
 // Reviewed primary Linux v6.12 contracts:
 //   - ext family (0xef53: ext2, ext3/ext4, including compatibility mounts):
-//     fs/ext2/namei.c and fs/ext4/namei.c inode operations use POSIX ACL getters;
-//     fs/ext2/super.c and fs/ext4/super.c export this filesystem magic.
-//   - tmpfs: mm/shmem.c directory operations use simple_set_acl/cached POSIX ACLs and its
-//     statfs exports TMPFS_MAGIC. It is volatile; this is only an access model.
+//     fs/ext2/namei.c and fs/ext4/namei.c directory operations have POSIX ACL
+//     getters and no custom permission op (VFS generic_permission applies).
+//     fs/ext2/super.c and fs/ext4/super.c establish this superblock magic.
+//   - tmpfs: mm/shmem.c directory operations use simple_set_acl, no custom
+//     permission op, and cached POSIX ACLs initialized by simple_acl_create.
+//     Its superblock uses TMPFS_MAGIC. It is volatile; this is only a model.
 //   - fs/namei.c generic_permission/acl_permission_check and
-//     fs/posix_acl.c posix_acl_permission/posix_acl_equiv_mode enforce the mask.
+//     fs/posix_acl.c posix_acl_permission enforce the mask; ACL create/chmod
+//     and posix_acl_update_mode keep group-class mode bits consistent.
 //
 // Sources: https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/?h=v6.12
 //
 // Remote/server-defined NFS/NFSv4 and SMB/CIFS, FUSE and 9p, overlay
-// stacks and every other unreviewed/unknown magic refuse. Linux itself and
+// stacks and every other unreviewed type/magic pair refuse. Linux itself and
 // missing POSIX ACL xattrs are never substitutes for this allowlist.
 func snapshotLinuxAccessModel(fs snapshotLinuxMount) snapshotAccessModel {
 	switch fs.kind {
