@@ -19,7 +19,7 @@ Programs outside the daemon (the `hataori` command, a supervisor, a dashboard, p
 
 ## Versions
 
-The protocol version is `major.minor`, now **4.7**. Both hellos carry it.
+The protocol version is `major.minor`, now **4.8**. Both hellos carry it.
 
 - A client and a daemon whose **major** numbers differ refuse each other. The refusal names both versions, for example `protocol version mismatch: client speaks 2.0, daemon speaks 3.0`.
 - With the same major number and different minor numbers they work together.
@@ -1861,6 +1861,7 @@ Since 4.7. Replaces the current turn's visible checklist, without starting a too
 | `session` | integer | required | the session |
 | `id` | string | required | pairs it with its `tool_ended` |
 | `tool` | string | required | the tool's name |
+| `summary` | string | optional | adapter-normalized, bounded, scrubbed step label; paths are workspace-relative; text, omitted without text-read permission; since 4.8 |
 | `activity` | string | optional | bounded, scrubbed user-visible arguments/results selected by the adapter; text, omitted without text-read permission; since 4.1 |
 | `parent` | string | optional | the `id` of the subagent the tool runs in; absent for the agent's own tools; since 1.2 |
 

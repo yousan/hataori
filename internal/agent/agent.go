@@ -507,6 +507,10 @@ type Event struct {
 	// Activity is bounded, scrubbed user-visible tool arguments/results.
 	// It never contains provider envelopes or hidden model messages.
 	Activity string `json:",omitempty"`
+	// Summary is the adapter's bounded, scrubbed display for a tool step.
+	// File paths, when present, are relative to Spec.Dir. It is presentation
+	// only; consumers never need to interpret native tool arguments.
+	Summary string `json:",omitempty"` // ToolStarted
 
 	Request *RequestInfo // Request; RequestWithdrawn uses only its ID
 

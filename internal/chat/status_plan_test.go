@@ -23,3 +23,16 @@ func TestFakePlanEventReplacesCardPlan(t *testing.T) {
 		t.Fatal("cleared plan remains")
 	}
 }
+
+func TestCardUsesNormalizedStepWithoutParsingActivity(t *testing.T) {
+	f := newFront(t, workspaces{})
+	id := f.runningThread(t)
+	r := &reader{quiet: map[control.ThreadID]*quiet{}}
+	r.track(control.Event{Thread: id, Pos: 1, Kind: "turn_started", Time: t0})
+	r.track(control.Event{Thread: id, Pos: 2, Kind: "tool_started", Time: t0,
+		Data: []byte(`{"id":"step","tool":"ToolName","summary":"Agent supplied step","activity":"opaque adapter detail"}`)})
+	text := f.fe.cardMessage(context.Background(), id, r.quiet[id], t0).Text
+	if !strings.Contains(text, "Now: Agent supplied step") || strings.Contains(text, "opaque adapter detail") {
+		t.Fatal(text)
+	}
+}

@@ -61,7 +61,7 @@ var eventData = map[control.EventKind]string{
 	"stop":                 `{"from":"discord:W1","principal":"alice","session":3,"turn":12,"via":"dashboard"}`,
 	"text":                 `{"final":true,"session":3,"text":"All tests pass."}`,
 	"plan_updated":         `{"session":3,"text":"- [x] Inspect\n- [~] Implement\n- [ ] Verify"}`,
-	"tool_started":         `{"activity":"arguments: echo hello","id":"toolu_1","parent":"agent_1","session":3,"tool":"Bash"}`,
+	"tool_started":         `{"activity":"arguments: echo hello","id":"toolu_1","parent":"agent_1","session":3,"summary":"Bash: echo hello","tool":"Bash"}`,
 	"tool_ended":           `{"activity":"result: hello; exit 0","id":"toolu_1","session":3,"tool":"Bash"}`,
 	"subagent_started":     `{"id":"agent_1","name":"general-purpose","session":3}`,
 	"subagent_ended":       `{"id":"agent_1","session":3}`,

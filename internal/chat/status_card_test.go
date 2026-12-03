@@ -197,20 +197,25 @@ func TestInitialCardSurvivesTransientFailuresWithoutBacklog(t *testing.T) {
 	waitFor(t, "card after more than MaxFailures", func() bool { return len(cardCalls(f, id)) > 0 })
 }
 
-func TestCardStepPathsAreRelativeAndBounded(t *testing.T) {
+func TestCardPresentationIsBounded(t *testing.T) {
 	f := newFront(t, workspaces{})
 	id := f.runningThread(t)
-	f.fe.FileRoots = func(context.Context, control.ThreadID, int64) ([]string, error) {
-		return []string{"/fixture/work"}, nil
-	}
-	for _, tc := range []struct{ name, args, want string }{{"Read", `{"file_path":"/fixture/work/internal/main.go"}`, "Read: internal/main.go"}, {"Edit", `{"file_path":"/elsewhere/private"}`, "Edit"}, {"Bash", `{"command":"go test ./..."}`, "Bash: go test"}} {
-		got := f.fe.stepText(context.Background(), id, tool{name: tc.name, activity: "arguments: " + tc.args})
-		if got != tc.want {
-			t.Fatalf("%s: %q, want %q", tc.name, got, tc.want)
-		}
-	}
-	q := &quiet{since: t0, plan: strings.Repeat("x", 1200), tools: []tool{{name: "Bash", activity: `arguments: {"command":"echo ` + strings.Repeat("x", 8000) + `"}`, since: t0}}}
+	q := &quiet{since: t0, plan: strings.Repeat("x", 1200), tools: []tool{{name: "Tool", summary: strings.Repeat("x", 8000), since: t0}}}
 	if text := f.fe.cardMessage(context.Background(), id, q, t0).Text; len(text) > 1900 {
 		t.Fatalf("oversized card: %d bytes", len(text))
+	}
+}
+
+func TestCardLinksOnlyAConfiguredDashboard(t *testing.T) {
+	f := newFront(t, workspaces{})
+	id := f.runningThread(t)
+	q := &quiet{since: t0}
+	if text := f.fe.cardMessage(context.Background(), id, q, t0).Text; strings.Contains(text, "Live terminal") {
+		t.Fatal("unconfigured dashboard produced a link")
+	}
+	f.fe.DashboardURL = "https://dash.example.com/"
+	want := fmt.Sprintf("[Live terminal](https://dash.example.com/?thread=%d)", id)
+	if text := f.fe.cardMessage(context.Background(), id, q, t0).Text; !strings.Contains(text, want) {
+		t.Fatalf("missing configured terminal link %q: %s", want, text)
 	}
 }

@@ -88,7 +88,7 @@ var EventKinds = map[EventKind][]Field{
 	"stop":              {req("session", Integer), req("turn", Integer), opt("principal", String), opt("from", String), opt("via", String)},
 	"text":              {req("session", Integer), text("text", String), req("final", Boolean)},
 	"plan_updated":      {req("session", Integer), text("text", String)},
-	"tool_started":      {req("session", Integer), req("id", String), req("tool", String), opt("parent", String), text("activity", String)},
+	"tool_started":      {req("session", Integer), req("id", String), req("tool", String), opt("parent", String), text("activity", String), text("summary", String)},
 	"tool_ended":        {req("session", Integer), req("id", String), req("tool", String), text("activity", String)},
 	"subagent_started":  {req("session", Integer), req("id", String), opt("name", String)},
 	"subagent_ended":    {req("session", Integer), req("id", String)},

@@ -496,6 +496,9 @@ func agentOut(e agent.Event) Out {
 		d["text"] = activity.Text(e.Text)
 	case agent.ToolStarted, agent.ToolEnded:
 		d["id"], d["tool"] = e.ID, e.Tool
+		if e.Kind == agent.ToolStarted && e.Summary != "" {
+			d["summary"] = activity.Limit(activity.Text(e.Summary), 180)
+		}
 		if e.Activity != "" {
 			d["activity"] = activity.Text(e.Activity)
 		}
