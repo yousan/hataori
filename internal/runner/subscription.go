@@ -7,6 +7,7 @@ import (
 
 	"github.com/yousan/hataori/internal/agent"
 	"github.com/yousan/hataori/internal/core"
+	"github.com/yousan/hataori/internal/holder"
 	"github.com/yousan/hataori/internal/store"
 )
 
@@ -66,4 +67,12 @@ func (r *Runner) revalidateActions(lv *live, a agent.Actions) error {
 		}
 	}
 	return nil
+}
+
+// A no-write proof outside the local rejection wrapper may describe a different
+// attempt. Only the rejected local attempt itself can release retry protection.
+func localPreSendRefusal(err error) bool {
+	var local *localMachineActionError
+	var nothing *holder.NotSent
+	return errors.As(err, &local) && errors.As(local.error, &nothing)
 }

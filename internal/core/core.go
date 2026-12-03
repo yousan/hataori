@@ -855,14 +855,21 @@ func (c *Core) LeftScopes(ctx context.Context) ([]string, error) {
 // actThread is checkThread for a call that gives the agent input, or stops
 // it: act in the thread's scope.
 func (a *api) actThread(ctx context.Context, op control.Ops, name string, id control.ThreadID) (string, error) {
+	scope, err := a.actThreadGrant(ctx, op, name, id)
+	if err != nil {
+		return scope, err
+	}
+	return scope, a.subscriptionThread(ctx, name, scope, id)
+}
+
+// actThreadGrant permits retaining raw work, not executing it. Only callers
+// with a durable hold path may defer the separate subscription execution check.
+func (a *api) actThreadGrant(ctx context.Context, op control.Ops, name string, id control.ThreadID) (string, error) {
 	scope, err := a.threadScope(ctx, name, id)
 	if err != nil {
 		return "", err
 	}
-	if err := a.act(ctx, op, name, scope); err != nil {
-		return scope, err
-	}
-	return scope, a.subscriptionThread(ctx, name, scope, id)
+	return scope, a.act(ctx, op, name, scope)
 }
 
 func (a *api) Threads(ctx context.Context, f control.Filter) ([]control.ThreadInfo, error) {
@@ -2492,7 +2499,7 @@ var errPromptBuild = errors.New("ordinary input still needs prompt-build hooks")
 var errAttachments = errors.New("input still needs attachment copies")
 
 func (a *api) send(ctx context.Context, id control.ThreadID, key string, in control.Input, busy control.Busy, guard *sendGuard) error {
-	scope, err := a.actThread(ctx, control.OpSend, "Send", id)
+	scope, err := a.actThreadGrant(ctx, control.OpSend, "Send", id)
 	if err != nil {
 		return err
 	}
@@ -2507,9 +2514,15 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 	}
 	if a.caller.Propose {
 		// Nothing is sent: a person decides (Caller.Propose).
+		if err := a.subscriptionThread(ctx, "Send", scope, id); err != nil {
+			return err
+		}
 		return a.proposeSend(ctx, scope, id, key, in)
 	}
 	if held, err := a.hold(ctx, id, "send", key, "", heldAction{Input: in, Busy: busy}); err != nil || held {
+		return err
+	}
+	if err := a.subscriptionThread(ctx, "Send", scope, id); err != nil {
 		return err
 	}
 	asked := busy
@@ -2963,9 +2976,6 @@ func (a *api) Answer(ctx context.Context, req control.RequestID, ans control.Ans
 	if err := a.act(ctx, control.OpAnswer, "Answer", scope); err != nil {
 		return err
 	}
-	if err := a.subscriptionThread(ctx, "Answer", scope, thread); err != nil {
-		return err
-	}
 	if err := a.ordinaryOnly(ctx, "Answer", scope, thread); err != nil {
 		return err
 	}
@@ -2975,6 +2985,10 @@ func (a *api) Answer(ctx context.Context, req control.RequestID, ans control.Ans
 	if held, err := a.hold(ctx, thread, "answer", string(req), string(req), heldAction{Answer: ans}); err != nil || held {
 		return err
 	}
+	if err := a.subscriptionThread(ctx, "Answer", scope, thread); err != nil {
+		return err
+	}
+
 	// The machine refuses it, atomically, if it was closed since.
 	var pending int64
 	err = a.c.Store.Update(ctx, func(tx *store.Tx) error {
@@ -3009,7 +3023,8 @@ func (a *api) Answer(ctx context.Context, req control.RequestID, ans control.Ans
 // sends the interrupt, so a turn that ended after the caller looked, and
 // the turn after it, are never stopped by the call.
 func (a *api) Stop(ctx context.Context, id control.ThreadID, turn int64) error {
-	if _, err := a.actThread(ctx, control.OpStop, "Stop", id); err != nil {
+	scope, err := a.actThreadGrant(ctx, control.OpStop, "Stop", id)
+	if err != nil {
 		return err
 	}
 	sid, state, err := a.c.current(ctx, a.c.Store.DB, id)
@@ -3017,6 +3032,9 @@ func (a *api) Stop(ctx context.Context, id control.ThreadID, turn int64) error {
 		return err
 	}
 	if state != control.Running {
+		if err := a.subscriptionThread(ctx, "Stop", scope, id); err != nil {
+			return err
+		}
 		if turn != 0 {
 			return fmt.Errorf("core: stop turn %d of thread %d: it is not running: %w", turn, id, session.ErrRefused)
 		}
@@ -3031,6 +3049,9 @@ func (a *api) Stop(ctx context.Context, id control.ThreadID, turn int64) error {
 			return err
 		}
 		return ErrActionHeld
+	}
+	if err := a.subscriptionThread(ctx, "Stop", scope, id); err != nil {
+		return err
 	}
 	// Who asked goes on the turn the runner interrupts, chosen in the same
 	// step, so that the reader of that turn's end can tell it was stopped.

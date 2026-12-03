@@ -166,7 +166,8 @@ type live struct {
 	held             bool  // lv.mu is held from follow until the loop's first step has handed over the pending input
 	upTo             int64 // highest pending row handed over or included in recovery
 
-	handed map[int64]bool // pending rows already held by this codec, under mu
+	subscriptionRecovery bool
+	handed               map[int64]bool // pending rows already held by this codec, under mu
 	// drain is until when the agent, its session asleep, is still read
 	// before it is stopped: an agent may record a turn's last usage after
 	// the turn's end (agent.Event.Late). Zero: not asleep by hataori's hand.
@@ -1431,6 +1432,9 @@ func (r *Runner) handOver(lv *live, pending int64, answer bool, f func() (agent.
 			return nil
 		}
 		if err != nil || !answer {
+			if answer && localPreSendRefusal(err) {
+				delete(lv.handed, pending)
+			}
 			return err
 		}
 	}
@@ -1574,6 +1578,7 @@ func saveRead(ctx context.Context, tx *store.Tx, session int64, b batch) error {
 // It returns the replies to hook calls it produced: one that was never sent
 // because the daemon died first still has its call waiting at the host.
 func (r *Runner) warm(lv *live) []agent.HookReply {
+	lv.subscriptionRecovery = false
 	lv.handed = nil // the rebuilt codec has not been given durable pending rows
 	replies, err := r.warmIO(lv)
 	if err != nil {
@@ -2507,10 +2512,11 @@ func (r *Runner) act(lv *live, a agent.Actions) error {
 		// A codec without KeysFailed can otherwise wait forever for a reply
 		// to an unsent request. Rebuild its remaining inputs from durable rows;
 		// new handoffs wait so they cannot overtake those inputs.
+		lv.subscriptionRecovery = true
 		lv.warmPending, lv.pending = true, true
 		return err
 	}
-	if lv.warmPending && len(a.Inputs) > 0 {
+	if lv.subscriptionRecovery && len(a.Inputs) > 0 {
 		return core.ErrMachineUnchecked // do not overtake an earlier unsent batch
 	}
 	if lv.deferredBlocked && (len(a.Keys) > 0 || len(a.Write) > 0 || len(a.Reply) > 0) {
