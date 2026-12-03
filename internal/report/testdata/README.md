@@ -25,3 +25,15 @@ does not recursively remove any directory.
 
 The synthetic adversarial strings in `scrub_test.go` supplement these real
 captures; they are not presented as captured agent or service output.
+
+## Host-still-running resume failure
+
+`host-timeout.txt` is the normalized real failure from
+[issue #1350](https://github.com/yousan/hataori/issues/1350)'s recorded-reason
+table (`resume: runner: session <n>: its host is still running after <duration>`,
+produced by `internal/runner`). The issue recorded the number and duration as
+placeholders; here they are the stand-ins `1` and `10s`, the runner's default
+wait for the host to end. No production access or new capture was performed for
+#1359. The other durations, the `start` variant, and every rejected form in
+`host_timeout_test.go` are generated invariants and adversarial controls, not
+additional real captures.
