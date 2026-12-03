@@ -1860,7 +1860,7 @@ func TestFilesKilled(t *testing.T) {
 					}
 				}
 				// The process did die in the middle of it.
-				gone := step == "dropped" || placed && c.before[c.r.Path] != ""
+				gone := step == "dropped"
 				if own := ownFiles(t, f.dir); (len(own) == 0) != gone || len(own) > 1 {
 					t.Fatalf("killed, its own files are %v", own)
 				}

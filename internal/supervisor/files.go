@@ -571,14 +571,15 @@ func (s *ScopeFiles) write(ctx context.Context, scope string, thread control.Thr
 		as = &cur.access
 	}
 	left, err := s.place(ctx, id, dir, root, &w, next, as)
-	if err == nil {
+	made := err == nil || errors.Is(err, errFileInstalled)
+	if made {
 		w.name = userFile(root, path)
 	}
 	if left == nil {
-		left = s.finish(ctx, root, id, w, err == nil)
+		left = s.finish(ctx, root, id, w, made)
 	}
 	if left != nil { // the next write does it, or the next start
-		w.made = sql.NullBool{Bool: err == nil, Valid: true}
+		w.made = sql.NullBool{Bool: made, Valid: true}
 		left = errors.Join(left, s.amend(ctx, id, w))
 		s.Log.Error("a supervisor's write is not settled", "scope", scope, "err", left)
 	}
@@ -705,10 +706,12 @@ func room(ctx context.Context, root *os.Root, more bool, grown int64) error {
 		return nil
 	}
 	var (
-		files int
-		bytes int64
+		files         int
+		bytes         int64
+		retained      int
+		retainedBytes int64
 	)
-	return fs.WalkDir(root.FS(), ".", func(path string, d fs.DirEntry, err error) error {
+	err := fs.WalkDir(root.FS(), ".", func(path string, d fs.DirEntry, err error) error {
 		switch {
 		case errors.Is(err, fs.ErrNotExist), errors.Is(err, fs.ErrPermission):
 			return nil // gone meanwhile, or not for the daemon to count
@@ -728,6 +731,15 @@ func room(ctx context.Context, root *os.Root, more bool, grown int64) error {
 			}
 			files++
 			bytes += st.Size()
+			for _, part := range strings.Split(path, "/") {
+				if strings.HasPrefix(part, replacedPrefix) {
+					retainedBytes += st.Size()
+					break
+				}
+			}
+		}
+		if strings.HasPrefix(d.Name(), replacedPrefix) {
+			retained++
 		}
 		if more && files >= dirFiles {
 			return refusal(fmt.Sprintf("more than %d files in the directory", dirFiles))
@@ -737,6 +749,13 @@ func room(ctx context.Context, root *os.Root, more bool, grown int64) error {
 		}
 		return nil
 	})
+	var why refusal
+	if errors.As(err, &why) {
+		// The quota walk stops at its limit. These are observed counts, not
+		// an inventory or proof that any retained inode is safe to delete.
+		return refusal(fmt.Sprintf("retained recovery: %d entries, %d bytes observed before quota scan stopped; .files-replaced-* beside replaced files (hidden from Files); no automatic cleanup; ask the file manager to reconcile; %s", retained, retainedBytes, why))
+	}
+	return err
 }
 
 // placing is a write as supervisor_writes records it before it is made.
@@ -891,7 +910,7 @@ func (s *ScopeFiles) name(dir string, root, parent *os.Root, w placing, own *os.
 			return errMeanwhile
 		}
 		s.step("placing")
-		if err := s.replace(parent, w, own, as); err != nil {
+		if err := s.replace(parent, w, as); err != nil {
 			return err
 		}
 	}

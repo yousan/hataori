@@ -16,9 +16,13 @@ const replacedPrefix = ".files-replaced-"
 
 const errReplacementConflict = refusal("the file changed during replacement; displaced content is retained in a .files-replaced- file beside it")
 
+// errFileInstalled keeps post-exchange errors from erasing the notification or
+// work-report association of a write that has already changed the destination.
+var errFileInstalled = errors.New("the new file was installed")
+
 // replace exchanges whole files without unlinking the destination. The extra
 // name is kept even on an uncertain failure; cleanup owns only w.tmp.
-func (s *ScopeFiles) replace(parent *os.Root, w placing, own *os.File, as *access) error {
+func (s *ScopeFiles) replace(parent *os.Root, w placing, as *access) (err error) {
 	parts := w.parts()
 	name := parts[len(parts)-1]
 	kept := replacedPrefix + strings.TrimPrefix(w.tmp, tmpPrefix)
@@ -41,6 +45,11 @@ func (s *ScopeFiles) replace(parent *os.Root, w placing, own *os.File, as *acces
 		}
 		return fault("exchanging the file with its retained predecessor", err)
 	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(errFileInstalled, err)
+		}
+	}()
 	if err := d.Sync(); err != nil {
 		return fault("syncing the retained file's name", err)
 	}
@@ -67,12 +76,7 @@ func (s *ScopeFiles) replace(parent *os.Root, w placing, own *os.File, as *acces
 	if err != nil || previous == nil || previous.Version != w.was || previous.access != *as {
 		return errReplacementConflict
 	}
-	// Match the ordinary rename's temporary-name lifecycle. drop still checks
-	// identity and closes own; it cannot remove the retained predecessor.
-	if ours, err := isAt(own, parent, w.tmp); err == nil && ours {
-		if err := parent.Remove(w.tmp); err != nil {
-			return fault("removing the daemon's own file", err)
-		}
-	}
+	// place owns ordinary scratch cleanup. The retained predecessor is never
+	// passed to it; do not add another check-then-remove boundary here.
 	return nil
 }

@@ -6,9 +6,138 @@ import (
 	"os"
 	osexec "os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 )
+
+func TestFilesReplacementConflictAccountsForInstalledWrite(t *testing.T) {
+	for _, path := range append(append([]string{}, UserFiles...), WorkPath) {
+		t.Run(path, func(t *testing.T) {
+			f := newFilesFixture(t)
+			ctx := context.Background()
+			put(t, f.dir, path, "base")
+			f.files.Hook = func(step string) {
+				if step == "placing" {
+					put(t, f.dir, path, "person's edit")
+				}
+			}
+			ans, err := f.own.Files(ctx, writeOf(path, "installed", versionOf("base")))
+			if err == nil && ans.Refused == "" {
+				t.Fatal("conflict was not reported")
+			}
+			if got := holds(t, f.dir, path); got != "installed" {
+				t.Fatalf("installed content = %q", got)
+			}
+			if err := f.files.Ended(ctx, "c1", filesOwn, 1); err != nil {
+				t.Fatal(err)
+			}
+			if path == WorkPath {
+				var count int
+				err := f.files.Store.DB.QueryRow(`SELECT count(*) FROM supervisor_writes WHERE path = ? AND version = ? AND done = 1`, path, versionOf("installed")).Scan(&count)
+				if err != nil || count != 1 {
+					t.Fatalf("installed work report association = %d, %v", count, err)
+				}
+				w := &Waker{Core: workCore(f), Scope: "c1", Owner: "p", Log: f.files.Log}
+				if got := w.workReportContext(ctx, f.dir, versionOf("installed"), completedWork()); !strings.Contains(got, "Pending work report") {
+					t.Fatalf("installed work report context = %s", got)
+				}
+			} else {
+				turns, err := f.files.Untold(ctx, "c1")
+				if err != nil || len(turns) != 1 || len(turns[0].Names) != 1 || turns[0].Names[0] != path {
+					t.Fatalf("installed user-file notification = %+v, %v", turns, err)
+				}
+			}
+		})
+	}
+}
+
+// Known unresolved finding 3: even a definite exchange failure retains a
+// proposal. This characterizes the held behavior, not a successful leak fix.
+// The initial no-proposal regression failed; do not add a check/unlink race to
+// make it pass without an independently reviewed cleanup boundary.
+func TestFilesReplacementMissingDestinationRetainsProposal(t *testing.T) {
+	f := newFilesFixture(t)
+	put(t, f.dir, "plan.md", "base")
+	f.files.Hook = func(step string) {
+		if step == "placing" {
+			if err := os.Rename(filepath.Join(f.dir, "plan.md"), filepath.Join(f.dir, "saved.md")); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	ans, err := f.own.Files(context.Background(), writeOf("plan.md", "proposal", versionOf("base")))
+	if err != nil || ans.Refused == "" {
+		t.Fatalf("missing destination = %+v, %v", ans, err)
+	}
+	entries, err := os.ReadDir(f.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	retained := 0
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), replacedPrefix) {
+			retained++
+			if got := holds(t, f.dir, e.Name()); got != "proposal" {
+				t.Fatalf("retained proposal = %q", got)
+			}
+		}
+		if strings.HasPrefix(e.Name(), tmpPrefix) {
+			t.Errorf("ordinary scratch was not settled: %s", e.Name())
+		}
+	}
+	if retained != 1 {
+		t.Fatalf("retained proposals = %d, want the documented unresolved one", retained)
+	}
+	if got := holds(t, f.dir, "saved.md"); got != "base" {
+		t.Fatalf("saved destination = %q", got)
+	}
+}
+
+func TestFilesReplacementQuotaExplainsRetainedContent(t *testing.T) {
+	for _, work := range []bool{false, true} {
+		t.Run(map[bool]string{false: "Files", true: "work_record"}[work], func(t *testing.T) {
+			f := newFilesFixture(t)
+			m := workMCP(f, "c1", filesOwn)
+			path := "plan.md"
+			if work {
+				path = WorkPath
+				if got, bad := writeWork(t, m, completedWork(), ""); bad {
+					t.Fatal(got)
+				}
+			} else {
+				put(t, f.dir, path, "base")
+			}
+			before := holds(t, f.dir, path)
+			put(t, f.dir, replacedPrefix+"fixture", "base")
+			sized(t, f.dir, "full", dirBytes)
+			var message string
+			if work {
+				r := completedWork()
+				r.Objective = "Changed objective"
+				got, bad := writeWork(t, m, r, versionOf(before))
+				if !bad {
+					t.Fatal("over-quota work record was accepted")
+				}
+				message = got
+			} else {
+				_, err := f.own.Files(context.Background(), writeOf(path, "new", versionOf(before)))
+				if err == nil {
+					t.Fatal("over-quota write was accepted")
+				}
+				message = err.Error()
+			}
+			for _, want := range []string{"retained recovery: 1 entries, 4 bytes", ".files-replaced-* beside replaced files", "more than 20 MB"} {
+				if !strings.Contains(message, want) {
+					t.Errorf("quota refusal missing %q: %s", want, message)
+				}
+			}
+			if holds(t, f.dir, path) != before || holds(t, f.dir, replacedPrefix+"fixture") != "base" {
+				t.Fatal("quota refusal changed existing content")
+			}
+		})
+	}
+}
 
 func TestFilesFinalReplacementKeepsConcurrentEdit(t *testing.T) {
 	for _, op := range []string{"write", "edit"} {
