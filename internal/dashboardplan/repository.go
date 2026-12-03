@@ -129,7 +129,8 @@ func (r *Repository) Close() error {
 
 // Save validates the explicitly supplied plan against caller-supplied current
 // configuration bytes, which are never retained. expected=0 creates a request;
-// an identical creation retry is accepted only while revision is still one.
+// an identical retry is accepted only at the revision immediately produced by
+// that save (including creation at revision one).
 // Updates require the current revision and the original configuration version.
 // Identical saves do not extend expiry or advance revision. A different source
 // configuration requires a new request ID, not reuse of an old request.
@@ -157,7 +158,7 @@ func (r *Repository) Save(b Binding, id string, expected uint64, data []byte, pl
 		if p.Plan.BaseVersion != plan.BaseVersion {
 			return Request{}, ErrConflict
 		}
-		if expected != p.Revision && !(expected == 0 && p.Revision == 1 && p.Plan == plan && p.ExpiresMS == expires.UnixMilli()) {
+		if expected != p.Revision && !(expected < math.MaxUint64 && expected+1 == p.Revision && p.Plan == plan && p.ExpiresMS == expires.UnixMilli()) {
 			return Request{}, ErrConflict
 		}
 		if p, err = r.expire(j, p, now); err != nil {

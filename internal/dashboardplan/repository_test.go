@@ -180,6 +180,11 @@ func TestRepositoryRevisionGuards(t *testing.T) {
 		t.Fatal(updated, err)
 	}
 	before := f.bytes()
+	// An exact retry of the accepted update must not create another revision.
+	retry, err := f.r.Save(f.b, f.id, p.Revision, []byte(source), next, f.expires, f.now)
+	if err != nil || retry != updated || !bytes.Equal(before, f.bytes()) {
+		t.Fatal("identical update retry was not idempotent", retry, err)
+	}
 	for _, revision := range []uint64{0, 1, 3} {
 		if _, err := f.r.Save(f.b, f.id, revision, []byte(source), f.plan, f.expires, f.now); !errors.Is(err, ErrConflict) {
 			t.Fatalf("stale save %d: %v", revision, err)
