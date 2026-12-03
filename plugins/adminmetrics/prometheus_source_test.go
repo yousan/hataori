@@ -37,6 +37,18 @@ type fakePrometheus struct {
 	forms    []map[string][]string
 }
 
+func (f *fakePrometheus) got() []*http.Request {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]*http.Request(nil), f.requests...)
+}
+
+func (f *fakePrometheus) gotForms() []map[string][]string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]map[string][]string(nil), f.forms...)
+}
+
 func newFakePrometheus(t *testing.T, fn http.HandlerFunc) *fakePrometheus {
 	f := &fakePrometheus{}
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -81,10 +93,10 @@ func TestPrometheusSourceSendsPlannedQuery(t *testing.T) {
 	if err != nil || r.Status != OK || len(r.Series) != 2 || r.Series[0].Host != "node-a:9100" || r.Series[1].Host != "node-b:9100" {
 		t.Fatalf("%+v, %v", r, err)
 	}
-	if len(f.requests) != 1 {
-		t.Fatalf("requests: %d", len(f.requests))
+	if len(f.got()) != 1 {
+		t.Fatalf("requests: %d", len(f.got()))
 	}
-	req, form := f.requests[0], f.forms[0]
+	req, form := f.got()[0], f.gotForms()[0]
 	if req.Method != http.MethodPost || req.URL.Path != "/api/v1/query_range" || req.URL.RawQuery != "" {
 		t.Fatalf("request: %s %s", req.Method, req.URL)
 	}
@@ -114,16 +126,16 @@ func TestPrometheusSourceChoosesStepAndSelectsHost(t *testing.T) {
 	if err != nil || r.Status != Partial || len(r.Series) != 1 || r.Series[0].Host != "b" || len(r.Series[0].Points) != 2 {
 		t.Fatalf("%+v, %v", r, err)
 	}
-	if f.forms[0]["step"][0] != "1" || f.forms[0]["query"][0] != "node_load1" {
-		t.Fatalf("form: %v", f.forms[0])
+	if f.gotForms()[0]["step"][0] != "1" || f.gotForms()[0]["query"][0] != "node_load1" {
+		t.Fatalf("form: %v", f.gotForms()[0])
 	}
 	// A larger window picks a coarser automatic step, and the grid follows it.
 	f2 := newFakePrometheus(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"status":"success","data":{"resultType":"matrix","result":[{"metric":{"instance":"a"},"values":[[0,"1"],[591,"2"]]}]}}`))
 	})
 	r, err = newSource(t, f2, nil).Query(context.Background(), Request{Metric: Load, From: 0, To: MaxRange})
-	if err != nil || f2.forms[0]["step"][0] != "591" || r.Status != Partial || len(r.Series[0].Points) != MaxPoints || *r.Series[0].Points[1].Value != 2 || r.Series[0].Points[1].At != 591 {
-		t.Fatalf("step: %v, %+v, %v", f2.forms, r.Status, err)
+	if err != nil || f2.gotForms()[0]["step"][0] != "591" || r.Status != Partial || len(r.Series[0].Points) != MaxPoints || *r.Series[0].Points[1].Value != 2 || r.Series[0].Points[1].At != 591 {
+		t.Fatalf("step: %v, %+v, %v", f2.gotForms(), r.Status, err)
 	}
 }
 
@@ -137,7 +149,7 @@ func TestPrometheusSourceBasicAuthAndBasePath(t *testing.T) {
 	if r, err := src.Query(context.Background(), promRequest); err != nil || r.Status != OK {
 		t.Fatalf("%+v, %v", r, err)
 	}
-	req := f.requests[0]
+	req := f.got()[0]
 	u, p, ok := req.BasicAuth()
 	if req.URL.Path != "/prefix/api/v1/query_range" || !ok || u != "operator" || p != testPassword || strings.Contains(req.Header.Get("Authorization"), "Bearer") {
 		t.Fatalf("%s %q %q %v", req.URL.Path, u, p, ok)
@@ -147,8 +159,8 @@ func TestPrometheusSourceBasicAuthAndBasePath(t *testing.T) {
 func TestPrometheusSourceWithoutCredentialsSendsNone(t *testing.T) {
 	f := newFakePrometheus(t, serveFixture(t, "success"))
 	src := newSource(t, f, func(s *PrometheusSettings) { s.BearerTokenFile = "" })
-	if r, err := src.Query(context.Background(), promRequest); err != nil || r.Status != OK || f.requests[0].Header.Get("Authorization") != "" {
-		t.Fatalf("%+v, %v, %q", r, err, f.requests[0].Header.Get("Authorization"))
+	if r, err := src.Query(context.Background(), promRequest); err != nil || r.Status != OK || f.got()[0].Header.Get("Authorization") != "" {
+		t.Fatalf("%+v, %v, %q", r, err, f.got()[0].Header.Get("Authorization"))
 	}
 }
 
@@ -243,8 +255,8 @@ func TestPrometheusSourceDoesNotFollowRedirects(t *testing.T) {
 	})
 	r, err := newSource(t, f, nil).Query(context.Background(), promRequest)
 	assertUnavailable(t, r, err, ReadFailed)
-	if len(other.requests) != 0 {
-		t.Fatalf("followed redirect with credentials: %d requests", len(other.requests))
+	if len(other.got()) != 0 {
+		t.Fatalf("followed redirect with credentials: %d requests", len(other.got()))
 	}
 }
 
@@ -259,7 +271,7 @@ func TestPrometheusSourceRefusesBadInputs(t *testing.T) {
 			t.Fatalf("accepted %+v", q)
 		}
 	}
-	if len(f.requests) != 0 {
+	if len(f.got()) != 0 {
 		t.Fatalf("refused request still reached the server")
 	}
 	// Settings and credentials fail at construction with no secret in the error.
