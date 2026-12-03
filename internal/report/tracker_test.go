@@ -69,7 +69,7 @@ func TestTrackerAllowlistAndTransport(t *testing.T) {
 	if err := json.Unmarshal(sent, &e); err != nil {
 		t.Fatal(err)
 	}
-	if e.Message != d.Title+"\n"+d.Reason || e.Extra.Summary != d.Summary || e.Extra.Date != d.Date || e.Extra.State != d.State || e.Tags.CLIVersion != "1.2.3" || e.Tags.OS != d.OS || e.Tags.Architecture != d.Architecture || e.Tags.Version != d.Version || e.Tags.Adapter != d.Adapter || e.Tags.Operation != d.Operation || len(e.Fingerprint) != 1 || e.Fingerprint[0] != "group-fingerprint" || len(e.EventID) != 32 {
+	if e.Message != d.Title+"\n"+d.Reason || e.Extra.Summary != TrackerSummary(d, d.Summary) || e.Extra.Date != d.Date || e.Extra.State != d.State || e.Tags.CLIVersion != "1.2.3" || e.Tags.OS != d.OS || e.Tags.Architecture != d.Architecture || e.Tags.Version != d.Version || e.Tags.Adapter != d.Adapter || e.Tags.Operation != d.Operation || len(e.Fingerprint) != 1 || e.Fingerprint[0] != "group-fingerprint" || len(e.EventID) != 32 {
 		t.Fatalf("wrong allowlist: %s", sent)
 	}
 }

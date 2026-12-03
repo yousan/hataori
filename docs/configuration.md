@@ -1025,7 +1025,7 @@ the destination requires a fresh choice. `report_offers: false` also disables
 tracker choices and automatic sending; the CLI never submits to a tracker.
 
 Events contain only draft title/reason, version/OS/architecture/adapter/CLI
-version/operation tags, state/date, scrubbed summary, the existing grouping
+version/operation tags, state/date, a validated fact-derived summary, the existing grouping
 fingerprint and a random event ID. They omit private thread/chat/user identities,
 links, repositories, paths, raw conversation, configuration and credentials.
 Twenty attempts per rolling hour are allowed across the instance. HTTPS sends

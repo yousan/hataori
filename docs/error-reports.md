@@ -90,8 +90,22 @@ The event is constructed with an explicit field allowlist:
 
 No thread number/link, chat/user identity, repository, workspace path, raw
 conversation, prompt, terminal output, environment, attachment, DSN or privacy
-note is added to the event. Only the existing summary function handles agent
-output; its scrubber is the privacy boundary for the summary. The tracker
+note is added to the event. Tracker summaries have a separate information-flow boundary. The existing
+confined agent turn receives only the scrubbed operation, state transition and
+reason, not recent events or private thread metadata. It selects operation-first
+or cause-first presentation of these facts. The application renders and validates
+the complete sentences; free prose cannot contribute words. If the agent returns
+anything else, a nonempty summary of this failure's operation, state and cause is
+used, explicitly prefixed `Fact summary (agent prose not accepted):`. This is a
+fact-dependent fallback, not a claim about attempts or remedies absent from the
+draft. The summary bounds the displayed cause to 350 characters with an explicit
+truncation marker; the event's full draft reason remains unchanged.
+
+Immediately before building the event, draft facts are independently reloaded;
+a summary callback cannot replace title, reason, tags or other metadata. The
+event encoder also accepts only the canonical fact-derived summaries. The
+human-reviewed CLI/no-destination summary still uses its existing readable
+scrubber and recent context, without automatic tracker submission. The tracker
 naturally observes its network connection; no client address is added as an
 event field. There is no SDK collecting additional context.
 

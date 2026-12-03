@@ -439,3 +439,29 @@ func TestTrackerAutomaticSummaryPrivacy(t *testing.T) {
 		}
 	}
 }
+
+func TestTrackerSummaryCannotReplaceDraftFacts(t *testing.T) {
+	f, capture, _ := trackerFront(t)
+	first := reportFailure(t, f, "first", "crashed")
+	f.fe.ReportSummary = func(context.Context, int64, uint64) (report.Draft, error) {
+		return report.Draft{Title: "private-title", Reason: "private-reason", Version: "private-version", Adapter: "private-adapter", Summary: "velvet otter"}, nil
+	}
+	offer(t, f, first)
+	pressTracker(t, f, trackerChoice(t, f, 0, "Summarize and send"))
+	events := capture.events()
+	if len(events) != 1 {
+		t.Fatal("event suppressed")
+	}
+	for _, secret := range []string{"private-title", "private-reason", "private-version", "private-adapter", "velvet otter"} {
+		if strings.Contains(events[0], secret) {
+			t.Errorf("summary replaced trusted facts: %s", secret)
+		}
+	}
+	var event report.TrackerEvent
+	if err := json.Unmarshal([]byte(events[0]), &event); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(event.Message, "crashed") || !strings.Contains(event.Extra.Summary, "crashed") || !strings.Contains(event.Extra.Summary, "agent prose not accepted") {
+		t.Fatal("useful facts or fallback disclosure missing")
+	}
+}

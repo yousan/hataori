@@ -204,7 +204,12 @@ func (f *FrontEnd) chooseReportSend(ctx context.Context, id int64, action string
 	if err != nil {
 		return f.finishReportSend(ctx, id, "summary_failed")
 	}
-	payload, err := report.Event(d, fingerprint)
+	facts, factPos, err := f.ReportDraft(ctx, thread, pos)
+	if err != nil || factPos != pos {
+		return f.finishReportSend(ctx, id, "summary_failed")
+	}
+	facts.Summary = report.TrackerSummary(facts, d.Summary)
+	payload, err := report.Event(facts, fingerprint)
 	if err != nil {
 		return f.finishReportSend(ctx, id, "summary_failed")
 	}

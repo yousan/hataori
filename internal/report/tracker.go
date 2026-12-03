@@ -80,7 +80,7 @@ type trackerExtra struct {
 	Summary string `json:"summary"`
 }
 
-// Event uses only the typed fields produced by Build and WithSummary. The
+// Event uses Build metadata and validates the summary against those facts. The
 // grouping key is the same hash the private offer uses across instances.
 func Event(d Draft, fingerprint string) ([]byte, error) {
 	var id [16]byte
@@ -91,7 +91,7 @@ func Event(d Draft, fingerprint string) ([]byte, error) {
 	id[8] = id[8]&0x3f | 0x80
 	e := TrackerEvent{EventID: hex.EncodeToString(id[:]), Message: d.Title + "\n" + d.Reason,
 		Tags:        trackerTags{d.Version, d.OS, d.Architecture, d.Adapter, d.CLIVersion, d.Operation},
-		Fingerprint: []string{fingerprint}, Extra: trackerExtra{d.State, d.Date, d.Summary}}
+		Fingerprint: []string{fingerprint}, Extra: trackerExtra{d.State, d.Date, TrackerSummary(d, d.Summary)}}
 	return json.Marshal(e)
 }
 
