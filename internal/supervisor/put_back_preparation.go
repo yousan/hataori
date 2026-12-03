@@ -22,9 +22,10 @@ const errPutBackPreparation = refusal("the private put-back preparation cannot b
 // Linux effective-ACL restrictions; same-UID hostile writers are not isolated.
 // A later restore must independently check approval, ownership and live content.
 type putBackPreparations struct {
-	snapshots *fileSnapshots
-	hook      func(string) error
-	syncFn    func(*os.File) error // failure injection; nil uses File.Sync
+	snapshots      *fileSnapshots
+	hook           func(string) error
+	syncFn         func(*os.File) error      // failure injection; nil uses File.Sync
+	ownershipCheck func(*os.File, bool) bool // additional refusal injection, never grants ownership
 }
 
 type putBackBinding struct {
@@ -86,7 +87,7 @@ func (p *putBackPreparations) prepare(source *os.Root, original snapshotRef, sco
 	if _, _, err := p.snapshots.read(original, scope, w); err != nil {
 		return putBackRef{}, errPutBackPreparation
 	}
-	if !putBackCurrent(source, w.path, current) {
+	if !p.current(source, w.path, current) {
 		return putBackRef{}, errPutBackPreparation
 	}
 	if p.step("current-checked") != nil {
@@ -105,7 +106,7 @@ func (p *putBackPreparations) prepare(source *os.Root, original snapshotRef, sco
 		if err != nil {
 			return putBackRef{}, errPutBackPreparation
 		}
-		if _, err = p.read(ref, original, scope, w, current); err != nil || !putBackCurrent(source, w.path, current) {
+		if _, err = p.read(ref, original, scope, w, current); err != nil || !p.current(source, w.path, current) {
 			return putBackRef{}, errPutBackPreparation
 		}
 		return ref, nil
@@ -162,7 +163,7 @@ func (p *putBackPreparations) prepare(source *os.Root, original snapshotRef, sco
 	if err != nil {
 		return putBackRef{}, errPutBackPreparation
 	}
-	if _, err = p.read(ref, original, scope, w, current); err != nil || !putBackCurrent(source, w.path, current) || p.step("verified") != nil {
+	if _, err = p.read(ref, original, scope, w, current); err != nil || !p.current(source, w.path, current) || p.step("verified") != nil {
 		return putBackRef{}, errPutBackPreparation
 	}
 	return ref, nil
@@ -222,13 +223,17 @@ func verifyPutBack(raw []byte, b putBackBinding) (putBackRef, error) {
 }
 
 func putBackCurrent(source *os.Root, path, expected string) bool {
-	content, absent, err := putBackSource(source, path)
+	return (&putBackPreparations{}).current(source, path, expected)
+}
+
+func (p *putBackPreparations) current(source *os.Root, path, expected string) bool {
+	content, absent, err := p.source(source, path)
 	return err == nil && absent == (expected == "") && (absent || versionOf(string(content)) == expected)
 }
 
 // Unlike ordinary snapshot capture, preparation also requires explicit source
 // ownership. Every directory is pinned and opened without following a link.
-func putBackSource(source *os.Root, path string) ([]byte, bool, error) {
+func (p *putBackPreparations) source(source *os.Root, path string) ([]byte, bool, error) {
 	parts, err := filePath(path)
 	if err != nil {
 		return nil, false, errPutBackPreparation
@@ -238,7 +243,7 @@ func putBackSource(source *os.Root, path string) ([]byte, bool, error) {
 		return nil, false, errPutBackPreparation
 	}
 	defer func() { at.Close() }()
-	if !putBackOwned(at, true) {
+	if !p.owned(at, true) {
 		return nil, false, errPutBackPreparation
 	}
 	for _, part := range parts[:len(parts)-1] {
@@ -251,7 +256,7 @@ func putBackSource(source *os.Root, path string) ([]byte, bool, error) {
 		}
 		at.Close()
 		at = next
-		if !putBackOwned(at, true) {
+		if !p.owned(at, true) {
 			return nil, false, errPutBackPreparation
 		}
 	}
@@ -263,7 +268,7 @@ func putBackSource(source *os.Root, path string) ([]byte, bool, error) {
 		return nil, false, errPutBackPreparation
 	}
 	defer fh.Close()
-	if !putBackOwned(fh, false) {
+	if !p.owned(fh, false) {
 		return nil, false, errPutBackPreparation
 	}
 	raw, err := io.ReadAll(io.LimitReader(fh, FileMax+1))
@@ -271,6 +276,10 @@ func putBackSource(source *os.Root, path string) ([]byte, bool, error) {
 		return nil, false, errPutBackPreparation
 	}
 	return raw, false, nil
+}
+
+func (p *putBackPreparations) owned(f *os.File, directory bool) bool {
+	return putBackOwned(f, directory) && (p.ownershipCheck == nil || p.ownershipCheck(f, directory))
 }
 
 func putBackOwned(f *os.File, directory bool) bool {

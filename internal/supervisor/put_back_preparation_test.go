@@ -149,18 +149,34 @@ func TestPutBackPreparationRefusals(t *testing.T) {
 				if kind == "original-link" {
 					target = snapshotPath
 				}
+				raw, err := os.ReadFile(target)
+				if err != nil {
+					t.Fatal(err)
+				}
+				outside := filepath.Join(t.TempDir(), "valid-external-object")
+				if err := os.WriteFile(outside, raw, 0o600); err != nil {
+					t.Fatal(err)
+				}
 				if err := os.Remove(target); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.Symlink(f.sentinel, target); err != nil {
+				if err := os.Symlink(outside, target); err != nil {
 					t.Fatal(err)
 				}
 			case "source-link":
 				path := filepath.Join(f.sourceDir, w.path)
+				raw, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				outside := filepath.Join(t.TempDir(), "valid-displaced-content")
+				if err := os.WriteFile(outside, raw, 0o600); err != nil {
+					t.Fatal(err)
+				}
 				if err := os.Remove(path); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.Symlink(f.sentinel, path); err != nil {
+				if err := os.Symlink(outside, path); err != nil {
 					t.Fatal(err)
 				}
 			case "parent-link":
@@ -183,11 +199,22 @@ func TestPutBackPreparationRefusals(t *testing.T) {
 			}
 			// Preserve every pre-existing state object, including corrupt bytes.
 			before := putBackStateBytes(t, f.stateDir)
+			sourceBefore, err := os.ReadFile(filepath.Join(f.sourceDir, f.w.path))
+			if err != nil {
+				t.Fatal(err)
+			}
 			got, err := f.preparations.prepare(f.source, original, scope, w, current)
 			if err == nil || got != (putBackRef{}) {
 				t.Fatal("unsafe preparation accepted")
 			}
 			after := putBackStateBytes(t, f.stateDir)
+			if len(before) != len(after) {
+				t.Fatal("refusal created unexpected private state")
+			}
+			sourceAfter, err := os.ReadFile(filepath.Join(f.sourceDir, f.w.path))
+			if err != nil || !bytes.Equal(sourceBefore, sourceAfter) {
+				t.Fatal("refusal changed held source")
+			}
 			for path, raw := range before {
 				if !bytes.Equal(raw, after[path]) {
 					t.Fatalf("pre-existing state overwritten: %s", path)
@@ -199,6 +226,54 @@ func TestPutBackPreparationRefusals(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPutBackPreparationSourceOwnershipRefusal(t *testing.T) {
+	for _, node := range []string{"root", "parent", "file"} {
+		f := newPutBackFixture(t, false, false)
+		rootInfo, err := os.Stat(f.sourceDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.preparations.ownershipCheck = func(file *os.File, directory bool) bool {
+			switch node {
+			case "root":
+				st, err := file.Stat()
+				return err == nil && !os.SameFile(st, rootInfo)
+			case "parent":
+				return !directory || file.Name() != "notes"
+			default:
+				return directory
+			}
+		}
+		before := putBackStateBytes(t, f.stateDir)
+		if ref, err := f.preparations.prepare(f.source, f.original, "scope", f.w, f.current); err == nil || ref != (putBackRef{}) {
+			t.Fatalf("unverifiable %s ownership accepted", node)
+		}
+		after := putBackStateBytes(t, f.stateDir)
+		if len(before) != len(after) {
+			t.Fatal("ownership refusal published state")
+		}
+		for path, raw := range before {
+			if !bytes.Equal(raw, after[path]) {
+				t.Fatal("ownership refusal changed state")
+			}
+		}
+		if !putBackCurrent(f.source, f.w.path, f.current) {
+			t.Fatal("ownership refusal changed source")
+		}
+	}
+}
+
+func TestPutBackPreparationSourcePaths(t *testing.T) {
+	f := newPutBackFixture(t, false, false)
+	for _, path := range []string{"../unrelated", f.sentinel, "notes/untracked/child"} {
+		for _, expected := range []string{"", versionOf("unrelated work\x00\xff")} {
+			if putBackCurrent(f.source, path, expected) {
+				t.Fatalf("unsafe source path accepted: %s", path)
+			}
+		}
 	}
 }
 
