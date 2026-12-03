@@ -36,7 +36,17 @@ indefinitely without invoking this action.
 ## Implementation boundaries
 
 - `desktop/scripts/dmg-source.mjs:stageDmgSource`: add only the Applications
-  symlink; retain portable framework links during copy.
+  symlink and the hidden install-window background; retain portable framework
+  links during copy.
+- Install window (#1331): the DMG shows exactly `hataori.app` and the
+  `/Applications` shortcut, with a short “Drag to Applications” instruction and
+  an arrow. Finder's layout and picture are hidden, inert data:
+  `.background/background.png` (drawn from the app icon's palette by
+  `dmg-background.mjs`) and a root `.DS_Store` (`ds-store.mjs`, `dmg-layout.mjs`).
+  `package.mjs` builds a writable image, writes the layout once the picture has
+  real identifiers, converts to the compressed image and re-mounts it read-only
+  to prove the root holds only the enumerated members. `assertDmgRoot` is the
+  single list; any other visible or hidden member is refused.
 - `cmd/hataori/desktop_setup.go:desktopAgents`: PATH plus fixed GUI installation
   candidates, all checked by the existing installed-executable validator.
 - Desktop bootstrap/lifecycle: initialize/reuse only a recognized app-owned
