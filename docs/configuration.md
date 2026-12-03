@@ -124,9 +124,10 @@ confinement requirements are in the [managed update design](design/agent-updates
 | `adapters.<name>.auto_update` | boolean | `true` | Per-adapter permission. `false` disables automatic updates without changing installation mode. `true` cannot override global disable or adopt an external installation. |
 
 Write the adapter policy keys exactly as shown; case variants are refused.
-When adding these keys, remove ambiguous case variants of existing adapter
-settings (for example, both `command` and `Command`); they are refused so
-extracting policy cannot change which external setting the adapter reads.
+When adding these keys, remove duplicate keys and ambiguous case variants of
+existing adapter settings (for example, both `command` and `Command`); they are
+refused so extracting policy cannot change which external setting the adapter
+reads.
 All existing installations remain external by default. To disable future
 Hataori automatic update work globally, set `"agent_updates": {"enabled": false}`.
 To disable it for one adapter, add `"auto_update": false` to that adapter's

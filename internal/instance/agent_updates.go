@@ -90,11 +90,31 @@ func agentUpdateConfig(data json.RawMessage, adapters map[string][]byte) (agentu
 		}
 		policies[name] = a
 		if changed {
-			// Map encoding sorts keys. Refuse ambiguous aliases instead of
-			// changing which value a case-insensitive factory reads last.
+			// Map decoding collapses exact duplicates, and encoding sorts
+			// aliases. Inspect the original keys before either can change a
+			// factory's sequential decoding (notably a string then null).
+			dec := json.NewDecoder(bytes.NewReader(section))
+			if _, err := dec.Token(); err != nil {
+				return p, nil, fmt.Errorf("config: key %q: expected an object", "adapters."+name)
+			}
 			var keys []string
-			for key := range obj {
+			for dec.More() {
+				token, err := dec.Token()
+				if err != nil {
+					return p, nil, fmt.Errorf("config: key %q: invalid setting name", "adapters."+name)
+				}
+				key, ok := token.(string)
+				var value json.RawMessage
+				if !ok || dec.Decode(&value) != nil {
+					return p, nil, fmt.Errorf("config: key %q: invalid setting", "adapters."+name)
+				}
+				if key == "installation" || key == "auto_update" {
+					continue
+				}
 				for _, prior := range keys {
+					if key == prior {
+						return p, nil, fmt.Errorf("config: key %q: duplicate setting names", "adapters."+name)
+					}
 					if strings.EqualFold(key, prior) {
 						return p, nil, fmt.Errorf("config: key %q: ambiguous case-variant setting names", "adapters."+name)
 					}

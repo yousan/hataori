@@ -110,6 +110,44 @@ func TestAgentUpdateRefusesReorderingExternalSettings(t *testing.T) {
 	}
 }
 
+// Normalized configuration policy: a trailing null does not overwrite a
+// previously decoded string. Collapsing duplicate keys would change the command
+// or permissions that a strict adapter factory receives.
+func TestAgentUpdateRefusesCollapsingExternalSettings(t *testing.T) {
+	for _, field := range []string{"command", "sandbox", "approval_policy"} {
+		t.Run(field, func(t *testing.T) {
+			section := `{"` + field + `":"private-value","` + field + `":null}`
+			cfg, err := ParseConfig([]byte("{" + updateConfigBase + `,"adapters":{"one":` + section + `}}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var settings struct {
+				Command        string `json:"command"`
+				Sandbox        string `json:"sandbox"`
+				ApprovalPolicy string `json:"approval_policy"`
+			}
+			dec := json.NewDecoder(bytes.NewReader(cfg.Adapters["one"]))
+			dec.DisallowUnknownFields()
+			if err := dec.Decode(&settings); err != nil {
+				t.Fatal(err)
+			}
+			if settings.Command+settings.Sandbox+settings.ApprovalPolicy != "private-value" {
+				t.Fatal("legacy duplicate/null string semantics changed")
+			}
+			for _, policy := range []string{`"auto_update":false`, `"installation":"external"`} {
+				updated := strings.TrimSuffix(section, "}") + "," + policy + "}"
+				cfg, err := ParseConfig([]byte("{" + updateConfigBase + `,"adapters":{"one":` + updated + `}}`))
+				if cfg != nil || err == nil {
+					t.Fatalf("policy extraction could collapse existing settings: %s", updated)
+				}
+				if !strings.Contains(err.Error(), `"adapters.one"`) || !strings.Contains(err.Error(), "duplicate") || strings.Contains(err.Error(), "private-value") {
+					t.Fatalf("refusal must name the section without its values: %v", err)
+				}
+			}
+		})
+	}
+}
+
 func TestAgentUpdateConfigRefusals(t *testing.T) {
 	tests := []struct{ extra, key string }{
 		{`"agent_updates":[]`, "agent_updates"},
