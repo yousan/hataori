@@ -106,26 +106,29 @@ func quietHoursObservedState(value string) string {
 	}
 }
 
-// The child injects a failed assertion after real fixture lamps settle. The
-// parent checks ordinary non-verbose output, including the actual DB observer.
+// The parent owns the fixture and its cleanup. The child only injects a failed
+// assertion with the parent's bounded observation, and owns no agent processes.
+// Check that the actual DB observation appears in ordinary non-verbose output.
 func TestQuietHoursLampFailureDiagnostics(t *testing.T) {
 	const child = "HATAORI_TEST_QUIET_LAMP_DIAGNOSTICS"
+	const observation = "HATAORI_TEST_QUIET_LAMP_OBSERVATION"
 	if os.Getenv(child) == "1" {
-		rt := newReportTest(t, nil)
-		stop, owner, sv, conv := rt.started(t)
-		defer stop()
-		rt.wake(t, owner, sv, "synthetic wake")
-		failing := rt.r.driver.Inject(conv, fakesurface.Person(e2eOwner), "fail api_error")
-		eventually(t, "fixture lamps before injection", 15*time.Second, lampsAre(rt.r.driver, failing.Ref, working, failed))
 		quietHoursLampAssertion(t, 0, func() bool { return false }, func() string {
-			return quietHoursLampObservation(rt, sv.ID, failing.Ref)
+			return os.Getenv(observation)
 		})
 		return
 	}
+	rt := newReportTest(t, nil)
+	stop, owner, sv, conv := rt.started(t)
+	defer stop()
+	rt.wake(t, owner, sv, "synthetic wake")
+	failing := rt.r.driver.Inject(conv, fakesurface.Person(e2eOwner), "fail api_error")
+	eventually(t, "fixture lamps before injection", 15*time.Second, lampsAre(rt.r.driver, failing.Ref, working, failed))
+	facts := quietHoursLampObservation(rt, sv.ID, failing.Ref)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestQuietHoursLampFailureDiagnostics$", "-test.timeout=45s")
-	cmd.Env = append(os.Environ(), child+"=1")
+	cmd.Env = append(os.Environ(), child+"=1", observation+"="+facts)
 	output, err := cmd.CombinedOutput()
 	if ctx.Err() != nil {
 		t.Fatal("diagnostic control exceeded its deadline")
