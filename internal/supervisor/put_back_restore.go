@@ -14,12 +14,13 @@ const (
 )
 
 // Attempt is a private recovery directory name, never a cleanup instruction.
-// Uncertain means a namespace mutation happened but its final state/durability
-// could not be certified. Never retry, roll back or discard evidence by guess.
+// Uncertain means a namespace mutation was attempted but its final state or
+// durability could not be certified. Never retry, roll back or discard evidence
+// by guess, including when the syscall returned an error.
 type putBackRestoreResult struct {
 	Status  putBackRestoreStatus
 	Attempt string
-	Mutated bool
+	Mutated bool // a successful syscall was observed; false does not prove non-execution
 }
 
 // putBackRestore is an unwired Linux primitive, not an approval operation.
@@ -58,7 +59,7 @@ func (r *putBackRestore) restore(source *os.Root, ref putBackRef, original snaps
 		return operationErr
 	})
 	if calls != 1 || err != nil || operationErr != nil {
-		if result.Mutated {
+		if result.Mutated || result.Status == putBackRestoreUncertain {
 			result.Status = putBackRestoreUncertain
 		} else {
 			result.Status = putBackRestoreRefused

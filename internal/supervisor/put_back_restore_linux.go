@@ -194,6 +194,9 @@ func (r *putBackRestore) restoreLocked(source *os.Root, ref putBackRef, original
 	if rename == nil {
 		rename = unix.Renameat2
 	}
+	// An error response alone cannot establish non-execution (for example on
+	// a remote filesystem). Preserve uncertainty even when success is unknown.
+	result.Status = putBackRestoreUncertain
 	switch {
 	case retained.OriginalAbsent:
 		err = rename(int(parent.Fd()), leaf, int(attempt.Fd()), "displaced", unix.RENAME_NOREPLACE)

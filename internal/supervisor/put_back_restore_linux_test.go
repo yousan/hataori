@@ -320,11 +320,35 @@ func TestPutBackRestoreAbsentTargetNeverOverwritesNewWork(t *testing.T) {
 	}
 	stateBefore := putBackStateBytes(t, f.stateDir)
 	result, err := r.restore(f.source, ref, f.original, "scope", f.w, f.current)
-	if err == nil || result.Mutated || result.Status != putBackRestoreRefused {
+	if err == nil || result.Mutated || result.Status != putBackRestoreUncertain {
 		t.Fatalf("new work overwritten: %+v, %v", result, err)
 	}
 	if raw, err := os.ReadFile(filepath.Join(f.sourceDir, f.w.path)); err != nil || string(raw) != "NEW_UNRELATED_WORK" {
 		t.Fatal("new work lost")
+	}
+	assertPutBackRestoreEvidence(t, f, ref, stateBefore)
+}
+
+func TestPutBackRestoreAmbiguousRenameErrorRetainsEvidence(t *testing.T) {
+	f := newPutBackRestoreFixture(t, []byte("original"), false, []byte("current"), false)
+	ref := f.prepare(t)
+	r := putBackTestRestorer(f)
+	r.renameFn = func(oldfd int, old string, newfd int, name string, flags uint) error {
+		if err := unix.Renameat2(oldfd, old, newfd, name, flags); err != nil {
+			t.Fatal(err)
+		}
+		return unix.EIO // A lost/error response cannot prove non-execution.
+	}
+	stateBefore := putBackStateBytes(t, f.stateDir)
+	result, err := r.restore(f.source, ref, f.original, "scope", f.w, f.current)
+	if err == nil || result.Status != putBackRestoreUncertain {
+		t.Fatalf("ambiguous rename claimed no mutation: %+v, %v", result, err)
+	}
+	if raw, err := os.ReadFile(filepath.Join(f.sourceDir, f.w.path)); err != nil || string(raw) != "original" {
+		t.Fatal("test did not exercise an applied mutation")
+	}
+	if raw, err := os.ReadFile(filepath.Join(f.stateDir, putBackRestoreDirectory, result.Attempt, "retained-displaced")); err != nil || string(raw) != "current" {
+		t.Fatal("ambiguous outcome lost displaced inode")
 	}
 	assertPutBackRestoreEvidence(t, f, ref, stateBefore)
 }
