@@ -31,14 +31,14 @@ func TestTriggerInSomebodyElsesThreadExcludesEarlierInput(t *testing.T) {
 	f.fe.Driver = &somebodyElsesThread{Driver: f.driver, conv: conv}
 	old := f.driver.Inject(conv, fake.Person(owner), "old conversation")
 	old.Time = time.Now().Add(-time.Hour)
-	f.deliver(chanConv, fake.Person(owner), "!go repo:https://example.com/r.git new work")
+	trigger := f.deliver(chanConv, fake.Person(owner), "!go repo:https://example.com/r.git new work")
 	var opened bool
-	var since, made int64
-	if err := f.core.Store.DB.QueryRow(`SELECT opened, since, created_at FROM links WHERE thread = ?`, conv.Thread).Scan(&opened, &since, &made); err != nil {
+	var since int64
+	if err := f.core.Store.DB.QueryRow(`SELECT opened, since FROM links WHERE thread = ?`, conv.Thread).Scan(&opened, &since); err != nil {
 		t.Fatal(err)
 	}
-	if opened || since != made {
-		t.Errorf("existing thread: opened %v, since %d, created %d; want false and creation boundary", opened, since, made)
+	if opened || since != trigger.Time.UnixMilli() {
+		t.Errorf("existing thread: opened %v, since %d; want false and the trigger's time %d", opened, since, trigger.Time.UnixMilli())
 	}
 	if err := f.core.Machine.Apply(context.Background(), 1, session.Input{Kind: session.AgentEvent,
 		Agent: agent.Event{Seq: 1, Kind: agent.SessionReady}}); err != nil {

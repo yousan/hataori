@@ -550,6 +550,7 @@ func TestShortPagesWithNext(t *testing.T) {
 		if r.URL.Query().Get("page") == "1" && !strings.HasSuffix(r.URL.Path, "/status") {
 			h.Set("Link", `<ignored>; rel="next"`)
 		}
+		body = strings.ReplaceAll(body, `"abc"`, `"`+checksCommit+`"`)
 		return &http.Response{StatusCode: 200, Header: h, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
 	}
 	c := newClient("marker", f)
