@@ -1,0 +1,320 @@
+package supervisor
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/store"
+)
+
+// LimitWait is how long the supervisor is not woken after one of its turns
+// failed for its agent's usage limit, when the agent did not report when
+// the used-up window resets.
+const LimitWait = time.Hour
+
+// LimitKeyPrefix starts the key of the notice that a supervisor's turn met
+// its agent's usage limit (Tell); the rest is the position of its end.
+const LimitKeyPrefix = "hataori-limit-"
+
+// limitFailure reports whether e is a turn end that failed for the agent's
+// usage limit.
+func limitFailure(e control.Event) bool {
+	if e.Kind != TurnEnded {
+		return false
+	}
+	var d struct {
+		Outcome string `json:"outcome"`
+		Reason  string `json:"reason"`
+	}
+	json.Unmarshal(e.Data, &d) // the store checked the event against its schema
+	return d.Outcome == "failure" && d.Reason == "limit"
+}
+
+// LimitStopped is the notice posted once in the supervisor's thread when
+// one of its turns met its agent's usage limit: no turn of it starts before
+// until, the window's reported reset when known, and what comes meanwhile
+// waits for it.
+func LimitStopped(until time.Time, known bool) string {
+	when := "until " + dueTime(until) + ", when its usage window resets"
+	if !known {
+		when = fmt.Sprintf("for %s, until %s: it did not say when its usage window resets", span(LimitWait), dueTime(until))
+	}
+	return "The supervisor's agent reached its usage limit. It is not woken " + when +
+		". The events of this channel, and messages written here, wait until then and are given to it in its first wake."
+}
+
+// HeldMessage is a message a person wrote in one of the supervisor's
+// threads while its agent's usage limit stopped it.
+type HeldMessage struct {
+	ID        int64
+	Thread    control.ThreadID
+	Principal string
+	Text      string
+	At        time.Time
+}
+
+// withHeld adds the messages held during a stop to digest, a wake's text:
+// its first line counts them, and they follow its body, each quoted.
+func withHeld(digest string, held []HeldMessage, loc *time.Location) string {
+	if len(held) == 0 {
+		return digest
+	}
+	what := "1 message written to you waited for your usage limit to reset"
+	if len(held) > 1 {
+		what = fmt.Sprintf("%d messages written to you waited for your usage limit to reset", len(held))
+	}
+	first, rest, _ := strings.Cut(digest, "\n")
+	if first == "hataori: ." {
+		first = "hataori: " + what + "."
+	} else {
+		first = strings.TrimSuffix(first, ".") + ", and " + what + "."
+	}
+	var b strings.Builder
+	b.WriteString(first + "\n" + rest)
+	b.WriteString("\nWritten in your threads while your agent's usage limit stopped you:\n")
+	for _, m := range held {
+		fmt.Fprintf(&b, "\nThread %d, by %s at %s:\n", m.Thread, m.Principal, dueTime(m.At.In(loc)))
+		for _, line := range strings.Split(m.Text, "\n") {
+			b.WriteString(strings.TrimRight("> "+line, " ") + "\n")
+		}
+	}
+	return b.String()
+}
+
+// stopped reports whether the supervisor's usage limit stops its wakes.
+func (r *waking) stopped() bool { return !r.stop.IsZero() }
+
+// stopStep waits, a step at a time, for the end of the stop, and reports
+// whether it has not come yet by the wall clock.
+func (r *waking) stopStep() bool {
+	left := r.stop.Sub(r.w.clock().Now())
+	if left <= 0 {
+		return false
+	}
+	r.stopAt = r.w.clock().After(min(left, holdStep))
+	return true
+}
+
+// limited handles e, a turn end of one of the supervisor's threads: one
+// that failed for its agent's usage limit stops the wakes until the
+// window's reported reset, or for LimitWait, and posts a notice once; one
+// that completed ends a stop. A turn end the stored stop is past already,
+// as one read again after a restart, changes nothing.
+func (r *waking) limited(ctx context.Context, e control.Event) error {
+	db := r.w.Core.Store.DB
+	var (
+		pos, until   int64
+		known, alive int
+		thread       int64
+	)
+	err := db.QueryRowContext(ctx, `SELECT pos, until, known, active, thread FROM supervisor_stops WHERE scope = ?`, r.w.Scope).
+		Scan(&pos, &until, &known, &alive, &thread)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("supervisor: the usage limit's stop: %w", err)
+	}
+	stored := err == nil
+	if stored && uint64(pos) > e.Pos {
+		return nil
+	}
+	if !limitFailure(e) {
+		var d struct {
+			Outcome string `json:"outcome"`
+		}
+		json.Unmarshal(e.Data, &d) // the store checked the event against its schema
+		if d.Outcome == "completion" && stored && alive == 1 {
+			// It works again, as after a person's turn at its terminal.
+			return r.endStop(ctx)
+		}
+		return nil
+	}
+	if stored && uint64(pos) == e.Pos {
+		if alive == 0 {
+			return nil
+		}
+		return r.tellStop(ctx, e.Pos, control.ThreadID(thread), time.UnixMilli(until), known == 1)
+	}
+	now := r.w.clock().Now()
+	end, ok, err := r.resets(ctx, e, now)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		end = now.Add(LimitWait)
+	}
+	err = r.w.Core.Store.Update(ctx, func(tx *store.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO supervisor_stops (scope, thread, pos, until, known, active) VALUES (?, ?, ?, ?, ?, 1)
+			ON CONFLICT (scope) DO UPDATE SET thread = excluded.thread, pos = excluded.pos, until = excluded.until, known = excluded.known, active = 1`,
+			r.w.Scope, int64(e.Thread), int64(e.Pos), end.UnixMilli(), map[bool]int{true: 1}[ok])
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("supervisor: storing the usage limit's stop: %w", err)
+	}
+	r.w.Log.Info("the supervisor's agent reached its usage limit; it is not woken until its window resets",
+		"scope", r.w.Scope, "thread", int64(e.Thread), "until", end, "reported", ok)
+	return r.tellStop(ctx, e.Pos, e.Thread, end, ok)
+}
+
+// tellStop starts waiting for the end of the stop at until, made by the turn
+// end at pos of thread, and posts its notice there, once.
+func (r *waking) tellStop(ctx context.Context, pos uint64, thread control.ThreadID, until time.Time, known bool) error {
+	r.stop = until
+	r.stopAt = nil
+	if !r.stopStep() {
+		r.stopAt = r.w.clock().After(0)
+	}
+	text := LimitStopped(until.In(r.w.clock().Now().Location()), known)
+	if r.w.Tell == nil {
+		r.w.Log.Warn(text, "scope", r.w.Scope, "thread", int64(thread))
+		return nil
+	}
+	return r.w.Tell(ctx, thread, LimitKeyPrefix+strconv.FormatUint(pos, 10), text)
+}
+
+// resets returns when the used-up usage window of the agent of e's session
+// resets, the latest if several are, as the agent last reported it; ok is
+// false when it reported none that is used up and resets after now.
+func (r *waking) resets(ctx context.Context, e control.Event, now time.Time) (time.Time, bool, error) {
+	var d struct {
+		Session int64 `json:"session"`
+	}
+	json.Unmarshal(e.Data, &d) // the store checked the event against its schema
+	var agent string
+	err := r.w.Core.Store.DB.QueryRowContext(ctx, `SELECT agent FROM sessions WHERE id = ?`, d.Session).Scan(&agent)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("supervisor: the agent of the supervisor's session: %w", err)
+	}
+	limits, err := r.api.Limits(ctx)
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	var end time.Time
+	for _, l := range limits {
+		if l.Agent != agent {
+			continue
+		}
+		for _, w := range l.Windows {
+			if w.Used >= 100 && w.Resets != nil && w.Resets.After(now) && w.Resets.After(end) {
+				end = *w.Resets
+			}
+		}
+	}
+	return end, !end.IsZero(), nil
+}
+
+// endStop ends the stop: the supervisor may be woken again, with what waited.
+func (r *waking) endStop(ctx context.Context) error {
+	err := r.w.Core.Store.Update(ctx, func(tx *store.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE supervisor_stops SET active = 0 WHERE scope = ?`, r.w.Scope)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("supervisor: ending the usage limit's stop: %w", err)
+	}
+	r.stop, r.stopAt = time.Time{}, nil
+	r.w.Log.Info("the supervisor's usage limit no longer stops its wakes", "scope", r.w.Scope)
+	// Read only now: a message the core kept before the stop ended is
+	// counted, and one after it was given to the thread.
+	if err := r.countHeld(ctx); err != nil {
+		return err
+	}
+	if r.quiet != nil || r.later != nil || r.retry != nil {
+		return nil // the wake comes when they end
+	}
+	return r.attempt(ctx)
+}
+
+// loadStop reads the stop that a stored turn end made, if it still holds:
+// a restart neither wakes the supervisor before its end nor posts its
+// notice again.
+func (r *waking) loadStop(ctx context.Context) error {
+	var (
+		pos, until, thread int64
+		known              int
+	)
+	err := r.w.Core.Store.DB.QueryRowContext(ctx, `SELECT pos, until, known, thread FROM supervisor_stops WHERE scope = ? AND active = 1`, r.w.Scope).
+		Scan(&pos, &until, &known, &thread)
+	if errors.Is(err, sql.ErrNoRows) {
+		return r.countHeld(ctx)
+	}
+	if err != nil {
+		return fmt.Errorf("supervisor: the usage limit's stop: %w", err)
+	}
+	if err := r.tellStop(ctx, uint64(pos), control.ThreadID(thread), time.UnixMilli(until), known == 1); err != nil {
+		return err
+	}
+	return r.countHeld(ctx)
+}
+
+// countHeld reads how many messages written during a stop no stored wake
+// carries yet.
+func (r *waking) countHeld(ctx context.Context) error {
+	err := r.w.Core.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM supervisor_held WHERE scope = ? AND wake IS NULL`, r.w.Scope).Scan(&r.people)
+	if err != nil {
+		return fmt.Errorf("supervisor: the messages held for the usage limit: %w", err)
+	}
+	return nil
+}
+
+// heldMessages returns the messages written during a stop that no stored
+// wake carries yet, in order.
+func (r *waking) heldMessages(ctx context.Context) ([]HeldMessage, error) {
+	rows, err := r.w.Core.Store.DB.QueryContext(ctx, `SELECT id, thread, principal, text, at FROM supervisor_held
+		WHERE scope = ? AND wake IS NULL ORDER BY id`, r.w.Scope)
+	if err != nil {
+		return nil, fmt.Errorf("supervisor: the messages held for the usage limit: %w", err)
+	}
+	defer rows.Close()
+	var out []HeldMessage
+	for rows.Next() {
+		var (
+			m      HeldMessage
+			thread int64
+			at     int64
+		)
+		if err := rows.Scan(&m.ID, &thread, &m.Principal, &m.Text, &at); err != nil {
+			return nil, fmt.Errorf("supervisor: the messages held for the usage limit: %w", err)
+		}
+		m.Thread, m.At = control.ThreadID(thread), time.UnixMilli(at)
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// carriesHeld marks the held messages a wake about to be stored carries.
+func (r *waking) carriesHeld(ctx context.Context, key string, held []HeldMessage) func(*store.Tx) error {
+	return func(tx *store.Tx) error {
+		for _, m := range held {
+			if _, err := tx.ExecContext(ctx, `UPDATE supervisor_held SET wake = ? WHERE id = ?`, key, m.ID); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+}
+
+// clearsHeld forgets the held messages the stored wake carried, once it was
+// accepted; dropsHeld gives them back to the next wake, when it was not.
+func (r *waking) clearsHeld(ctx context.Context) func(*store.Tx) error {
+	return func(tx *store.Tx) error {
+		_, err := tx.ExecContext(ctx, `DELETE FROM supervisor_held WHERE scope = ? AND wake IS NOT NULL`, r.w.Scope)
+		return err
+	}
+}
+
+func (r *waking) dropsHeld(ctx context.Context) func(*store.Tx) error {
+	return func(tx *store.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE supervisor_held SET wake = NULL WHERE scope = ? AND wake IS NOT NULL`, r.w.Scope)
+		return err
+	}
+}

@@ -1,0 +1,159 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/supervisor"
+	"github.com/yousan/hataori/internal/surface"
+	fakesurface "github.com/yousan/hataori/internal/surface/fake"
+)
+
+// limitPosts returns the posts in the supervisor's thread that say its
+// agent's usage limit was reached: the waker's notice, and the chat's line
+// of a failed turn.
+func (wt *wakeTest) limitPosts(sv control.ThreadInfo) []string {
+	var out []string
+	conv := surface.Conversation{Channel: sv.Links[0].Channel, Thread: sv.Links[0].Thread}
+	for _, c := range wt.r.driver.Calls(conv) {
+		if c.Op == fakesurface.OpPost && strings.Contains(c.Message.Text, "usage limit") {
+			out = append(out, c.Message.Text)
+		}
+	}
+	return out
+}
+
+// noTurn fails unless thread sv still has n turns after a few seconds, which
+// a wake that should not happen would take to start a turn.
+func (wt *wakeTest) noTurn(t *testing.T, sv control.ThreadID, n int, when string) {
+	t.Helper()
+	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		if got := wt.turns(t, sv); got != n {
+			t.Fatalf("%d supervisor turns %s, want %d", got, when, n)
+		}
+	}
+}
+
+// After a supervisor's turn failed for its agent's usage limit, the events
+// of five worker turns before the window's reported reset start no
+// supervisor turn and post nothing more than one notice, which names the
+// reset; nor does a person's message in its thread start a turn. The first
+// wake after the reset gives all of it: the five turn ends, folded as
+// usual, and the person's message (#1422).
+func TestSupervisorLimitWaitsForTheReset(t *testing.T) {
+	wt := newWakeTest(t)
+	stop, owner, sv := wt.start(t)
+	defer stop()
+	conv := surface.Conversation{Channel: sv.Links[0].Channel, Thread: sv.Links[0].Thread}
+
+	reset := wakeBase.Add(5 * time.Hour)
+	sendAndRead(t, owner, sv.ID, "limit", fmt.Sprintf("limits 0 300 five_hour:300:40:%d seven_day:10080:100:%d\nfail limit",
+		wakeBase.Add(2*time.Hour).Unix(), reset.Unix()))
+	wt.read(t, wt.ended(t, sv.ID, 2))
+	turns, wakes := wt.turns(t, sv.ID), len(wt.wakes(t, sv.ID))
+
+	var workers []control.ThreadID
+	for i := range 5 {
+		id, pos := wt.worker(t, owner, "c1", fmt.Sprintf("w%d", i), fmt.Sprintf("reply event %d", i))
+		workers = append(workers, id)
+		wt.read(t, pos)
+		wt.clock().advance(30 * time.Second) // past the quiet period
+	}
+	wt.clock().advance(2 * time.Minute)
+	wt.noTurn(t, sv.ID, turns, "after five events before the reset")
+	posts := wt.limitPosts(sv)
+	want := "The supervisor's agent reached its usage limit. It is not woken until " + reset.Format("2006-01-02 15:04 MST") +
+		", when its usage window resets."
+	if len(posts) != 1 || !strings.HasPrefix(posts[0], want) {
+		t.Fatalf("the posts of the usage limit in the supervisor's thread: %q, want one that begins %q", posts, want)
+	}
+
+	wt.r.driver.Inject(conv, fakesurface.Person(e2eOwner), "reply held hello")
+	held := func() (n int) {
+		wt.db.QueryRow(`SELECT count(*) FROM supervisor_held WHERE scope = 'c1'`).Scan(&n)
+		return n
+	}
+	eventually(t, "the person's message to be kept or to start a turn", 10*time.Second, func() bool {
+		return held() == 1 || wt.turns(t, sv.ID) != turns
+	})
+	wt.noTurn(t, sv.ID, turns, "after a person's message before the reset")
+	if posts := wt.limitPosts(sv); len(posts) != 1 {
+		t.Fatalf("the posts of the usage limit after a person's message: %q, want 1", posts)
+	}
+
+	wt.until(t, reset.Add(-time.Minute))
+	wt.noTurn(t, sv.ID, turns, "a minute before the reset")
+	wt.until(t, reset)
+	got := wt.woken(t, owner, sv.ID, wakes+1)[wakes]
+	head := "hataori: turns ended in 5 threads of this channel, and 1 message written to you waited for your usage limit to reset.\n"
+	if !strings.HasPrefix(got, head) {
+		t.Fatalf("the first wake after the reset:\n%s\nwant it to begin %q", got, head)
+	}
+	for i, id := range workers {
+		if !strings.Contains(got, fmt.Sprintf("\nThread %d: reply event %d\nEnded: completed. Background tasks: 0.\nLast output:\n> event %d\n", id, i, i)) {
+			t.Errorf("the wake does not give thread %d's turn end:\n%s", id, got)
+		}
+	}
+	if !strings.Contains(got, "\nWritten in your threads while your agent's usage limit stopped you:\n") ||
+		!strings.Contains(got, fmt.Sprintf("\nThread %d, by ", sv.ID)) || !strings.Contains(got, "\n> reply held hello\n") {
+		t.Errorf("the wake does not give the person's message:\n%s", got)
+	}
+	if n := wt.turns(t, sv.ID); n != turns+1 {
+		t.Errorf("%d supervisor turns after the reset, want %d: one wake", n, turns+1)
+	}
+	if posts := wt.limitPosts(sv); len(posts) != 1 {
+		t.Errorf("the posts of the usage limit in the supervisor's thread: %q, want 1", posts)
+	}
+	if n := held(); n != 0 {
+		t.Errorf("%d messages still kept after the wake that gave them", n)
+	}
+}
+
+// Without a reported reset the supervisor is not woken for
+// supervisor.LimitWait, also across a restart, which posts no second
+// notice; then it is.
+func TestSupervisorLimitWithoutAResetWaitsTheFixedInterval(t *testing.T) {
+	wt := newWakeTest(t)
+	stop, owner, sv := wt.start(t)
+	at := wt.clock().Now()
+	sendAndRead(t, owner, sv.ID, "limit", "fail limit")
+	wt.read(t, wt.ended(t, sv.ID, 2))
+	turns, wakes := wt.turns(t, sv.ID), len(wt.wakes(t, sv.ID))
+	id, pos := wt.worker(t, owner, "c1", "w", "reply event")
+	wt.read(t, pos)
+	wt.clock().advance(30 * time.Second) // past the quiet period
+	time.Sleep(500 * time.Millisecond)
+	wt.clock().advance(2 * time.Minute) // and any hold's step
+	wt.noTurn(t, sv.ID, turns, "after an event")
+	until := at.Add(supervisor.LimitWait)
+	var ms int64
+	if err := wt.db.QueryRow(`SELECT until FROM supervisor_stops WHERE scope = 'c1'`).Scan(&ms); err != nil {
+		t.Fatal(err)
+	}
+	end := time.UnixMilli(ms)
+	if end.Before(until) || end.After(until.Add(time.Minute)) {
+		t.Fatalf("stopped until %v, want %v", end, until)
+	}
+	want := fmt.Sprintf("The supervisor's agent reached its usage limit. It is not woken for 1 hour, until %s: it did not say when its usage window resets.",
+		end.In(time.Local).Format("2006-01-02 15:04 MST"))
+	if posts := wt.limitPosts(sv); len(posts) != 1 || !strings.HasPrefix(posts[0], want) {
+		t.Fatalf("the posts of the usage limit: %q, want one that begins %q", posts, want)
+	}
+	stop()
+	stop, owner, _ = wt.start(t)
+	defer stop()
+	wt.read(t, pos)
+	wt.until(t, end.Add(-time.Minute))
+	wt.noTurn(t, sv.ID, turns, "before the end of the wait")
+	if posts := wt.limitPosts(sv); len(posts) != 1 {
+		t.Fatalf("the posts of the usage limit after a restart: %q, want 1", posts)
+	}
+	wt.until(t, end.Add(time.Minute))
+	got := wt.woken(t, owner, sv.ID, wakes+1)[wakes]
+	if !strings.Contains(got, fmt.Sprintf("\nThread %d: reply event\n", id)) {
+		t.Fatalf("the wake after the wait does not give the turn end:\n%s", got)
+	}
+}
