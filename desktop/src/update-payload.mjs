@@ -1,4 +1,7 @@
 import { createHash } from 'node:crypto';
+import { setImmediate } from 'node:timers/promises';
+
+const typedArrayByteLength = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), 'byteLength').get;
 
 export const UPDATE_PAYLOAD_CHUNK_BYTES = 64 * 1024;
 
@@ -17,9 +20,11 @@ export async function verifyUpdatePayload(reader, expectations = {}) {
   if (!reader || typeof reader.read !== 'function' || typeof reader.close !== 'function') throw new Error('Invalid payload reader');
   const read = reader.read.bind(reader);
   const close = reader.close.bind(reader);
-  const { sourceIdentity, sha256, byteLength, maxBytes, signal } = expectations ?? {};
+  let signal;
   let receipt;
   try {
+    const { sourceIdentity, sha256, byteLength, maxBytes, signal: suppliedSignal } = expectations ?? {};
+    signal = suppliedSignal;
     if (typeof sourceIdentity !== 'string' || sourceIdentity.length === 0 || sourceIdentity.length > 4096 ||
         typeof sha256 !== 'string' || !/^[0-9a-f]{64}$/u.test(sha256) ||
         !Number.isSafeInteger(byteLength) || byteLength <= 0 ||
@@ -28,21 +33,27 @@ export async function verifyUpdatePayload(reader, expectations = {}) {
     signal.throwIfAborted();
     const hash = createHash('sha256');
     let total = 0;
+    let reads = 0;
     for (;;) {
+      // Immediate/synchronous sources must still let deadline timers fire.
+      if (++reads % 64 === 0) await setImmediate();
       signal.throwIfAborted();
       // Probe at most one extra byte to distinguish exact EOF from growth.
       const limit = Math.min(UPDATE_PAYLOAD_CHUNK_BYTES, byteLength - total + 1);
       const chunk = await read({ maxBytes: limit, signal });
       signal.throwIfAborted();
-      if (!chunk || typeof chunk.done !== 'boolean' ||
-          (chunk.value !== undefined && !(chunk.value instanceof Uint8Array))) throw new Error('Invalid payload read');
-      if (chunk.done) {
-        if (chunk.value?.byteLength) throw new Error('Invalid payload EOF');
+      const { done, value } = chunk ?? {};
+      if (typeof done !== 'boolean' ||
+          (value !== undefined && !(value instanceof Uint8Array))) throw new Error('Invalid payload read');
+      // Properties of a Uint8Array subclass may lie; hash.update uses its
+      // actual backing bytes, so length checks must use the same internal view.
+      const size = value === undefined ? 0 : typedArrayByteLength.call(value);
+      if (done) {
+        if (size) throw new Error('Invalid payload EOF');
         break;
       }
-      const size = chunk.value?.byteLength ?? 0;
       if (size === 0 || size > limit || size > maxBytes - total || size > byteLength - total) throw new Error('Payload length mismatch');
-      hash.update(chunk.value);
+      hash.update(value);
       total += size;
     }
     if (total !== byteLength) throw new Error('Payload length mismatch');

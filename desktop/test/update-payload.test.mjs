@@ -115,3 +115,42 @@ test('source or close failures never produce a receipt', async () => {
     if (operation === 'read') assert.equal(reader.closes, 1);
   }
 });
+
+test('uses actual typed-array bytes rather than overridable size properties', async () => {
+  class MisreportedBytes extends Uint8Array { get byteLength() { return 3; } }
+  const value = new MisreportedBytes([1, 2]);
+  const reader = source();
+  reader.read = async function () { return this.reads++ === 0 ? { done: false, value } : { done: true }; };
+  await assert.rejects(verifyUpdatePayload(reader, { ...expected(value), byteLength: 3, maxBytes: 3 }), /length mismatch/u);
+  assert.equal(reader.closes, 1);
+});
+
+test('reads each result value once, keeping hashed bytes and counted bytes identical', async () => {
+  const reader = source();
+  reader.read = async function () {
+    if (this.reads++) return { done: true };
+    let accesses = 0;
+    return { done: false, get value() { return accesses++ === 0 ? bytes : Buffer.from('different'); } };
+  };
+  assert.equal((await verifyUpdatePayload(reader, expected())).sha256, digest(bytes));
+  assert.equal(reader.closes, 1);
+});
+
+test('expectation access failure still releases the transferred reader', async () => {
+  const reader = source();
+  await assert.rejects(verifyUpdatePayload(reader, { get sourceIdentity() { throw new Error('expectation failed'); } }), /expectation failed/u);
+  assert.equal(reader.reads, 0); assert.equal(reader.closes, 1);
+});
+
+test('immediate finite reads yield to scheduled cancellation before completion', async () => {
+  const controller = new AbortController();
+  const data = Buffer.alloc(4096, 1);
+  const reader = source(data, 1);
+  const read = reader.read.bind(reader);
+  reader.read = options => {
+    if (!reader.reads) setImmediate(() => controller.abort(new Error('scheduled deadline')));
+    return read(options);
+  };
+  await assert.rejects(verifyUpdatePayload(reader, { ...expected(data), signal: controller.signal }), /scheduled deadline/u);
+  assert(reader.reads <= 64); assert.equal(reader.closes, 1);
+});
