@@ -23,8 +23,8 @@ func TestFilesReplacementConflictAccountsForInstalledWrite(t *testing.T) {
 				}
 			}
 			ans, err := f.own.Files(ctx, writeOf(path, "installed", versionOf("base")))
-			if err == nil && ans.Refused == "" {
-				t.Fatal("conflict was not reported")
+			if !errors.Is(err, errFileInstalled) || !strings.Contains(err.Error(), "the new file was installed") {
+				t.Fatalf("installed conflict was not reported: %+v, %v", ans, err)
 			}
 			if got := holds(t, f.dir, path); got != "installed" {
 				t.Fatalf("installed content = %q", got)
@@ -52,7 +52,7 @@ func TestFilesReplacementConflictAccountsForInstalledWrite(t *testing.T) {
 	}
 }
 
-// Known unresolved finding 3: even a definite exchange failure retains a
+// Known unresolved finding 3 of PR #1497 / issue #1464: even a definite exchange failure retains a
 // proposal. This characterizes the held behavior, not a successful leak fix.
 // The initial no-proposal regression failed; do not add a check/unlink race to
 // make it pass without an independently reviewed cleanup boundary.

@@ -77,6 +77,8 @@ Two cleanup limits remain unresolved:
 
 - Even a definite exchange failure, such as a removed destination or an
   unsupported filesystem, currently leaves a proposed-content recovery entry.
+  A crash after reserving the recovery link but before exchange, or a failed
+  pre-exchange directory sync, also leaves that proposal.
   Repeated failures therefore consume quota without installing a replacement.
   The missing-destination test characterizes this known blocker; it is not
   evidence that the leak is fixed. Checking an inode and then unlinking its
@@ -85,7 +87,10 @@ Two cleanup limits remain unresolved:
   unlinking. It does not exclude a non-cooperating writer swapping that name
   between those operations. This PR removes its additional success-path unlink
   but does not claim to repair that existing boundary. Retained predecessors
-  are never passed to ordinary scratch cleanup.
+  are never passed to ordinary scratch cleanup. Successful replacements now
+  also reach that inherited check/unlink boundary because exchange leaves the
+  proposal scratch name present; main's successful rename consumed that name.
+  This increases exposure to the unresolved boundary and is not a safety proof.
 
 Recommended owner decision: keep the PR unmerged until a practical retention
 and recovery contract is selected. Keeping every predecessor and refusing at
