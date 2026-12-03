@@ -24,17 +24,29 @@ const (
 // attachmentSourceID is canonical within a driver/account. Current, replied-to
 // and history views of the same message have the same identity. A forward is a
 // separate snapshot of its containing message, never its forwarder's own file.
-// Direct messages use ForwardIndex=-1; forwards use their zero-based index.
+// Direct messages use ForwardNumber=0; forwards use a one-based snapshot number.
+// A missing snapshot number therefore never identifies the first forward.
 // All identifiers are opaque and compared exactly, without concatenation.
 type attachmentSourceID struct {
-	Client       string
-	Account      string
-	Message      surface.MessageRef
-	ForwardIndex int
+	Client        string
+	Account       string
+	Message       surface.MessageRef
+	ForwardNumber int
 }
 
+// Do not reuse surface.AuthorKind here: its zero value means Person, which
+// would turn an omitted author-kind fact into an authenticated person.
+type attachmentAuthorKind uint8
+
+const (
+	attachmentAuthorUnknown attachmentAuthorKind = iota
+	attachmentPerson
+	attachmentBot
+	attachmentWebhook
+)
+
 type attachmentAuthor struct {
-	Kind surface.AuthorKind
+	Kind attachmentAuthorKind
 	ID   string
 }
 
@@ -85,8 +97,10 @@ type attachmentAdmission struct {
 // planAttachmentAdmission is a pure, unwired planner, not a fetch or delivery
 // authorization endpoint. It checks all repeated source facts before admitting
 // anything, so a later contradiction also excludes earlier files. Exact repeats
-// are excluded in caller order. Replay protection lasts only for this supplied
-// batch; a future caller must supply retained sources when planning a replay.
+// are excluded in caller order. Deduplication lasts only for this supplied
+// batch. A future caller combining retained and new sources must consume only
+// results for new input indices; earlier admissions are not durable receipts.
+// Cross-call/restart fetch and delivery idempotency belong to parent integration.
 // No service lookup, mark persistence, storage, network or input wiring occurs.
 func planAttachmentAdmission(sources []attachmentSource) []attachmentAdmission {
 	facts := make(map[attachmentSourceID]attachmentAuthority)
@@ -134,22 +148,22 @@ func (s attachmentSource) exclusion() attachmentExclusion {
 	}
 	switch s.Kind {
 	case attachmentCurrent, attachmentReply, attachmentHistory:
-		if s.ID.ForwardIndex != -1 {
+		if s.ID.ForwardNumber != 0 {
 			return attachmentInvalidSource
 		}
 	case attachmentForward:
-		if s.ID.ForwardIndex < 0 {
+		if s.ID.ForwardNumber <= 0 {
 			return attachmentInvalidSource
 		}
 	default:
 		return attachmentInvalidSource
 	}
 	a := s.Authority
-	if a.Author.ID == "" || (a.Author.Kind != surface.Person && a.Author.Kind != surface.Bot && a.Author.Kind != surface.Webhook) {
+	if a.Author.ID == "" || (a.Author.Kind != attachmentPerson && a.Author.Kind != attachmentBot && a.Author.Kind != attachmentWebhook) {
 		return attachmentUnknownAuthor
 	}
 	known := func(f attachmentKnowledge) bool { return f == attachmentNo || f == attachmentYes }
-	if !known(a.MayAct) || !known(a.TrustedChat) || (a.Author.Kind != surface.Person && a.MayAct == attachmentYes) {
+	if !known(a.MayAct) || !known(a.TrustedChat) || (a.Author.Kind != attachmentPerson && a.MayAct == attachmentYes) {
 		return attachmentUnknownTrust
 	}
 	if a.MayAct != attachmentYes && a.TrustedChat != attachmentYes {

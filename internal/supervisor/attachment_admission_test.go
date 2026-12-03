@@ -12,9 +12,9 @@ func admittedAttachmentSource() attachmentSource {
 	return attachmentSource{
 		ID: attachmentSourceID{Client: "client", Account: "account", Message: surface.MessageRef{
 			Conv: surface.Conversation{Channel: "channel", Thread: "thread"}, ID: "message",
-		}, ForwardIndex: -1},
+		}, ForwardNumber: 0},
 		Kind: attachmentCurrent,
-		Authority: attachmentAuthority{Author: attachmentAuthor{Kind: surface.Person, ID: "allowed"},
+		Authority: attachmentAuthority{Author: attachmentAuthor{Kind: attachmentPerson, ID: "allowed"},
 			MayAct: attachmentYes, TrustedChat: attachmentNo},
 		FileIDs: []string{"file"},
 	}
@@ -41,32 +41,33 @@ func TestAttachmentAdmissionAuthorFacts(t *testing.T) {
 			s.Authority.MayAct, s.Authority.TrustedChat = attachmentNo, attachmentYes
 		}, ""},
 		{"bot with same permitted person ID", func(s *attachmentSource) {
-			s.Authority.Author.Kind = surface.Bot
+			s.Authority.Author.Kind = attachmentBot
 			s.Authority.MayAct = attachmentNo
 		}, attachmentNotAllowed},
 		{"webhook with same permitted person ID", func(s *attachmentSource) {
-			s.Authority.Author.Kind = surface.Webhook
+			s.Authority.Author.Kind = attachmentWebhook
 			s.Authority.MayAct = attachmentNo
 		}, attachmentNotAllowed},
 		{"explicitly trusted bot", func(s *attachmentSource) {
-			s.Authority.Author.Kind = surface.Bot
+			s.Authority.Author.Kind = attachmentBot
 			s.Authority.MayAct, s.Authority.TrustedChat = attachmentNo, attachmentYes
 		}, ""},
 		{"explicitly trusted webhook", func(s *attachmentSource) {
-			s.Authority.Author.Kind = surface.Webhook
+			s.Authority.Author.Kind = attachmentWebhook
 			s.Authority.MayAct, s.Authority.TrustedChat = attachmentNo, attachmentYes
 		}, ""},
 		{"bot cannot have human may-act", func(s *attachmentSource) {
-			s.Authority.Author.Kind = surface.Bot
+			s.Authority.Author.Kind = attachmentBot
 		}, attachmentUnknownTrust},
 		{"unknown forward author", func(s *attachmentSource) {
-			s.Kind, s.ID.ForwardIndex = attachmentForward, 0
+			s.Kind, s.ID.ForwardNumber = attachmentForward, 1
 			s.Authority.Author.ID = ""
 		}, attachmentUnknownAuthor},
 		{"independently authenticated forward author", func(s *attachmentSource) {
-			s.Kind, s.ID.ForwardIndex = attachmentForward, 0
+			s.Kind, s.ID.ForwardNumber = attachmentForward, 1
 		}, ""},
 		{"missing actual author", func(s *attachmentSource) { s.Authority.Author.ID = "" }, attachmentUnknownAuthor},
+		{"omitted author kind", func(s *attachmentSource) { s.Authority.Author.Kind = attachmentAuthorUnknown }, attachmentUnknownAuthor},
 		{"unknown author kind", func(s *attachmentSource) { s.Authority.Author.Kind = 99 }, attachmentUnknownAuthor},
 		{"missing may-act despite trust", func(s *attachmentSource) {
 			s.Authority.MayAct, s.Authority.TrustedChat = attachmentUnknown, attachmentYes
@@ -78,7 +79,8 @@ func TestAttachmentAdmissionAuthorFacts(t *testing.T) {
 		{"missing channel", func(s *attachmentSource) { s.ID.Message.Conv.Channel = "" }, attachmentInvalidSource},
 		{"missing message", func(s *attachmentSource) { s.ID.Message.ID = "" }, attachmentInvalidSource},
 		{"unknown source kind", func(s *attachmentSource) { s.Kind = 99 }, attachmentInvalidSource},
-		{"direct with snapshot index", func(s *attachmentSource) { s.ID.ForwardIndex = 0 }, attachmentInvalidSource},
+		{"direct with snapshot index", func(s *attachmentSource) { s.ID.ForwardNumber = 1 }, attachmentInvalidSource},
+		{"negative snapshot number", func(s *attachmentSource) { s.Kind, s.ID.ForwardNumber = attachmentForward, -1 }, attachmentInvalidSource},
 		{"forward without snapshot index", func(s *attachmentSource) { s.Kind = attachmentForward }, attachmentInvalidSource},
 		{"missing file", func(s *attachmentSource) { s.FileIDs = []string{""} }, attachmentMissingFile},
 	}
@@ -98,7 +100,7 @@ func TestAttachmentAdmissionAuthorFacts(t *testing.T) {
 func TestAttachmentAdmissionForwarderDoesNotAuthorizeOriginal(t *testing.T) {
 	current := admittedAttachmentSource()
 	forward := current
-	forward.Kind, forward.ID.ForwardIndex = attachmentForward, 0
+	forward.Kind, forward.ID.ForwardNumber = attachmentForward, 1
 	forward.Authority = attachmentAuthority{}
 	reply := current
 	reply.ID.Message.ID, reply.Kind = "reply", attachmentReply
@@ -120,7 +122,7 @@ func TestAttachmentAdmissionConflictsInvalidateEarlierFiles(t *testing.T) {
 		edit func(*attachmentSource)
 	}{
 		{"author", func(s *attachmentSource) { s.Authority.Author.ID = "other" }},
-		{"author kind", func(s *attachmentSource) { s.Authority.Author.Kind = surface.Webhook }},
+		{"author kind", func(s *attachmentSource) { s.Authority.Author.Kind = attachmentWebhook }},
 		{"may-act", func(s *attachmentSource) { s.Authority.MayAct = attachmentNo }},
 		{"trusted", func(s *attachmentSource) { s.Authority.TrustedChat = attachmentYes }},
 		{"unknown", func(s *attachmentSource) { s.Authority.TrustedChat = attachmentUnknown }},
@@ -180,7 +182,7 @@ func TestAttachmentAdmissionCrossSourceCollisions(t *testing.T) {
 		{"channel", func(s *attachmentSource) { s.ID.Message.Conv.Channel = "other" }},
 		{"thread", func(s *attachmentSource) { s.ID.Message.Conv.Thread = "other" }},
 		{"message", func(s *attachmentSource) { s.ID.Message.ID = "other" }},
-		{"forward snapshot", func(s *attachmentSource) { s.Kind, s.ID.ForwardIndex = attachmentForward, 0 }},
+		{"forward snapshot", func(s *attachmentSource) { s.Kind, s.ID.ForwardNumber = attachmentForward, 1 }},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			first := admittedAttachmentSource()
@@ -193,9 +195,9 @@ func TestAttachmentAdmissionCrossSourceCollisions(t *testing.T) {
 		})
 	}
 	a := admittedAttachmentSource()
-	a.Kind, a.ID.ForwardIndex = attachmentForward, 0
+	a.Kind, a.ID.ForwardNumber = attachmentForward, 1
 	b := a
-	b.ID.ForwardIndex = 1
+	b.ID.ForwardNumber = 2
 	if got := planAttachmentAdmission([]attachmentSource{a, b}); got[0].Reason != "" || got[1].Reason != "" {
 		t.Fatalf("distinct snapshots collided: %+v", got)
 	}
