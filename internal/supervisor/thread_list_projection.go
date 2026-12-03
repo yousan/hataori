@@ -13,7 +13,11 @@ const (
 )
 
 type threadListFacts struct {
-	CurrentMark  listProvenance
+	// CurrentMark includes effective scope-held and inherited worker marks,
+	// not only the thread's current conversation's own durable mark.
+	CurrentMark listProvenance
+	// LastTurnMark is the producing turn's retained effective provenance,
+	// including inherited worker/scope-held marks, even after replacement.
 	LastTurnMark listProvenance
 	LookupKind   listProvenance
 	MarkedTitle  listProvenance
@@ -28,10 +32,10 @@ type threadListEntry struct {
 	Metadata *threadListMetadata `json:"metadata,omitempty"`
 }
 
-// Only the existing listing's metadata, plus the chat name, is projected.
+// Only the existing listing's metadata is projected. Chat names have separate
+// author provenance and are never inferred safe from a title's provenance.
 type threadListMetadata struct {
 	Title     string            `json:"title,omitempty"`
-	Name      string            `json:"name,omitempty"`
 	Last      string            `json:"last,omitempty"`
 	Repo      string            `json:"repo,omitempty"`
 	Model     string            `json:"model,omitempty"`
@@ -56,7 +60,7 @@ func projectThreadList(t control.ThreadInfo, facts threadListFacts) threadListEn
 		return out
 	}
 	out.Metadata = &threadListMetadata{
-		Title: t.Title, Name: t.Name, Last: t.Last, Repo: t.Repo,
+		Title: t.Title, Last: t.Last, Repo: t.Repo,
 		Model: t.Model, Effort: t.Effort, StartedBy: t.StartedBy,
 		Updated: t.Updated.UTC().Format("2006-01-02 15:04Z"),
 	}
