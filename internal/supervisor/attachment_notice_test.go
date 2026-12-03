@@ -188,3 +188,20 @@ func TestAttachmentNoticeByteLimitKeepsOrderedPrefix(t *testing.T) {
 		t.Fatalf("ordered prefix: %q, %v", got, err)
 	}
 }
+
+func TestAttachmentNoticeShortFinalEntryReplacesLongerOmission(t *testing.T) {
+	// This renderer's outputs are already literal blocks; in particular an
+	// empty name stays empty and the safe single-letter reason stays literal.
+	files := []control.InputFile{{Name: "large", Reason: "x"}, {Name: "", Reason: "x"}}
+	render := func(s string) (string, error) {
+		if s == "large" {
+			return strings.Repeat("x", attachmentNoticeMaxBytes-77), nil
+		}
+		return s, nil
+	}
+	got, err := buildAttachmentNotice(files, render)
+	if err != nil || len(got) != attachmentNoticeMaxBytes-1 || strings.Contains(got, "omitted") ||
+		strings.Count(got, "Skipped reason:\n") != 2 {
+		t.Fatalf("entirely fitting input omitted: %d bytes, %v", len(got), err)
+	}
+}

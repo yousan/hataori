@@ -51,10 +51,9 @@ func buildAttachmentNotice(files []control.InputFile, render attachmentLiteralRe
 		}
 		return fmt.Sprintf("Attachments omitted: %d (notice limits).\n", count)
 	}
-	var out strings.Builder
-	shown := 0
+	var entries []string
 	for i, file := range files {
-		if shown == attachmentNoticeMaxFiles {
+		if len(entries) == attachmentNoticeMaxFiles {
 			break
 		}
 		name, err := render(file.Name)
@@ -78,11 +77,24 @@ func buildAttachmentNotice(files []control.InputFile, render attachmentLiteralRe
 			break
 		}
 		entry := fmt.Sprintf("Attachment %d\nName:\n%s\n%s:\n%s\n", i+1, name, label, outcome)
-		if out.Len()+len(entry)+len(omitted(len(files)-i-1)) > attachmentNoticeMaxBytes {
+		if len(entry) > attachmentNoticeMaxBytes {
 			break
 		}
+		entries = append(entries, entry)
+	}
+	// A remaining entry may be shorter than the omission notice it replaces.
+	// Evaluate all bounded candidate prefixes before choosing the longest fit;
+	// reserving a footer eagerly could omit even an entirely fitting input.
+	shown, bytes := 0, 0
+	for i, entry := range entries {
+		bytes += len(entry)
+		if bytes+len(omitted(len(files)-i-1)) <= attachmentNoticeMaxBytes {
+			shown = i + 1
+		}
+	}
+	var out strings.Builder
+	for _, entry := range entries[:shown] {
 		out.WriteString(entry)
-		shown++
 	}
 	out.WriteString(omitted(len(files) - shown))
 	return out.String(), nil
