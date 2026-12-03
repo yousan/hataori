@@ -135,21 +135,21 @@ func PlanMessageReferences(in ReferenceInput) ([]ReferenceEntry, error) {
 		}
 		out = append(out, e)
 		// Own posts are number-only or withheld, including any embedded forwards.
-		if f.Message != nil && !f.Message.Own {
+		if f.Message != nil && !f.Message.Own && f.Ref != in.Trigger.Ref {
 			out = appendReferenceForwards(out, *f.Message)
 		}
 	}
-	// Trigger forwards are outside sources even when the forwarding author is
-	// the driver's account. If Recent already contains Trigger, avoid duplicates.
-	if _, ok := seen[in.Trigger.Ref]; !ok {
-		out = appendReferenceForwards(out, in.Trigger)
-	} else {
+	// The accepted trigger is distinct from a selected context reference. Its
+	// forwards are always outside sources, even for the driver's account, and
+	// occur once whether or not Recent also contains the trigger.
+	if i, ok := seen[in.Trigger.Ref]; ok {
 		// Different snapshots of the trigger cannot safely select forward indices.
-		f := facts[seen[in.Trigger.Ref]]
+		f := facts[i]
 		if f.Message == nil || !reflect.DeepEqual(*f.Message, in.Trigger) {
 			return nil, errors.New("reference plan: conflicting trigger facts")
 		}
 	}
+	out = appendReferenceForwards(out, in.Trigger)
 	return out, nil
 }
 

@@ -118,6 +118,12 @@ func TestReferencePlanForwardsAlwaysOutside(t *testing.T) {
 			if err != nil || len(got) != 2 {
 				t.Fatalf("forwards = %#v, %v", got, err)
 			}
+			// Recent inclusion must not change the trigger's forward plan,
+			// including when the forwarding account is the driver's own.
+			withRecent, err := PlanMessageReferences(ReferenceInput{Trigger: m, Recent: []ReferenceFact{referenceAvailable(m)}})
+			if err != nil || len(withRecent) != 3 || !reflect.DeepEqual(withRecent[1:], got) {
+				t.Fatalf("trigger forwards depend on recent window: %#v, %v", withRecent, err)
+			}
 			for i, e := range got {
 				if e.Source != ReferenceForward || e.Ref != m.Ref || e.ForwardIndex != i || !e.Outside || e.Author != (surface.Author{}) || e.OwnThread != 0 || e.TextBudget != 4096 || e.State != ReferenceAvailable || e.Time != m.Time {
 					t.Fatalf("forward attribution = %#v", e)
