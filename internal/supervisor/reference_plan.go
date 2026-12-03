@@ -53,7 +53,8 @@ const (
 // ReferenceEntry carries attribution and selection only: no body, file, preview,
 // service cursor or guessed time. ForwardIndex selects a snapshot in Ref's
 // Forwarded list; it is -1 for a message. A forward's Author and OwnThread are
-// empty, irrespective of who forwarded it; Ref attributes its containing post.
+// empty, irrespective of who forwarded it; Ref and Time attribute its containing
+// post, not an inferred original message or original timestamp.
 // Outside is mandatory for forwards, not a trust classification for messages.
 // Message authors still need the parent's trust, quoting and mark gates.
 // Withheld entries and own-thread references have no text budget.

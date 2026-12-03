@@ -188,6 +188,7 @@ func TestReferencePlanRefusesMissingAndConflictingFacts(t *testing.T) {
 		"negative author kind":    func(in *ReferenceInput) { in.Reply.Message.Author.Kind = -1 },
 		"non-own provenance":      func(in *ReferenceInput) { in.Reply.OwnThread = 1 },
 		"negative provenance":     func(in *ReferenceInput) { in.Reply.OwnThread = -1 },
+		"negative own provenance": func(in *ReferenceInput) { in.Reply.Message.Own = true; in.Reply.OwnThread = -1 },
 		"unknown state":           func(in *ReferenceInput) { in.Reply.State = 99 },
 		"deleted with message":    func(in *ReferenceInput) { in.Reply.State = ReferenceDeleted },
 		"unreadable with message": func(in *ReferenceInput) { in.Reply.State = ReferenceUnreadable },
