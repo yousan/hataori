@@ -96,7 +96,7 @@ func dashboardNavigationBrowser(t *testing.T, lang string) {
 			answer(map[string]any{"may": false})
 		case "/api/dashboard-access":
 			answer(map[string]any{"may_decide": false})
-		case "/api/limits", "/api/clients":
+		case "/api/limits", "/api/clients", "/api/pluginviews":
 			answer([]any{})
 		case "/api/hostterminals":
 			w.WriteHeader(http.StatusForbidden)
