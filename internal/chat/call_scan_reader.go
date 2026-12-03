@@ -74,6 +74,9 @@ func readCallScan(ctx context.Context, options callScanOptions, callbacks callSc
 			page, err := callbacks.ListThreads(ctx, read.Conv.Channel, read.ThreadQuery)
 			if err != nil {
 				scan.readFailed()
+				if ctx.Err() != nil {
+					stop("cancelled")
+				}
 				return finish()
 			}
 			if ctx.Err() != nil {
@@ -85,6 +88,9 @@ func readCallScan(ctx context.Context, options callScanOptions, callbacks callSc
 			page, err := callbacks.ReadMessages(ctx, read.Conv, read.MessageQuery)
 			if err != nil {
 				scan.readFailed()
+				if ctx.Err() != nil {
+					stop("cancelled")
+				}
 				return finish()
 			}
 			if ctx.Err() != nil {
