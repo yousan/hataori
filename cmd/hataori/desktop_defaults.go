@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"time"
 
 	"github.com/yousan/hataori/internal/agent/codex"
 	"github.com/yousan/hataori/internal/desktopsetup"
@@ -26,7 +27,12 @@ func desktopLocalConfig() ([]byte, error) {
 
 // desktopPrepare initializes only the app's recognized default. A crash can
 // resume missing registration; an existing selection and Stop stay unchanged.
+// A default left by an earlier build's unfinished setup holds nothing of the
+// person's: it is moved aside under a dated name, never deleted.
 func desktopPrepare(ctx context.Context, root, resources string) (desktopstate.Selection, error) {
+	if _, err := desktopsetup.SetAsideUnfinished(root, time.Now()); err != nil {
+		return desktopstate.Selection{}, err
+	}
 	r, err := desktopsetup.LocalRoot(root)
 	if err != nil {
 		return desktopstate.Selection{}, err
