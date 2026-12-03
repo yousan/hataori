@@ -102,7 +102,13 @@ func (w *Waker) homes(ctx context.Context) error {
 			if !ok {
 				return ctx.Err()
 			}
-			if e.Kind != "thread_created" && !(e.Kind == "state" && reopened(e)) {
+			if e.Kind == control.CaughtUp && w.Hook != nil {
+				if err := w.Hook("homes caught up"); err != nil {
+					return errHook{err}
+				}
+			}
+			// Retrying a failed launch replaces its session, without a reopen.
+			if e.Kind != "thread_created" && e.Kind != "session_replaced" && !(e.Kind == "state" && reopened(e)) {
 				continue
 			}
 			kind, err := w.Core.Kind(ctx, e.Thread)

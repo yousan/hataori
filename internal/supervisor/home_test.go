@@ -296,6 +296,85 @@ func TestConversationReaderStopsAfterClosureAndRestartsOnReopen(t *testing.T) {
 	}
 }
 
+func TestRetriedConversationRestartsRetiredReader(t *testing.T) {
+	ctx := context.Background()
+	c := remindStore(t)
+	c.People = people.New(nil, "owner", nil)
+	beside(t, c, control.Idle, control.Failed, "")
+	if err := Begin(ctx, c, "c1"); err != nil {
+		t.Fatal(err)
+	}
+	// The failed launch has already drained and retired its reader.
+	exec(t, c, `INSERT INTO supervisor_conversation_wakes(scope,thread,pos,since,retired) VALUES('c1',1,0,0,1)`)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	caught, stored := make(chan struct{}, 1), make(chan struct{}, 1)
+	w := &Waker{Core: c, Scope: "c1", Owner: "owner", Log: c.Log, Quiet: time.Millisecond,
+		Hook: func(step string) error {
+			switch step {
+			case "homes caught up":
+				caught <- struct{}{}
+			case "stored":
+				stored <- struct{}{}
+				return errors.New("stop before sending the recorded home wake")
+			}
+			return nil
+		}}
+	done := make(chan error, 1)
+	go func() { done <- w.homes(ctx) }()
+	defer func() { cancel(); <-done }()
+	// Ensure the manager finished its initial scan while the home was failed.
+	select {
+	case <-caught:
+	case <-ctx.Done():
+		t.Fatal("home manager did not catch up")
+	}
+	var end uint64
+	if err := c.Store.Update(ctx, func(tx *store.Tx) error {
+		// RetryConversation/again replaces the failed session without emitting
+		// a state with reason reopen. The replacement later becomes idle.
+		if _, err := tx.ExecContext(ctx, `UPDATE threads SET state='idle' WHERE id=1`); err != nil {
+			return err
+		}
+		for _, e := range []control.Event{
+			{Thread: older, Kind: "session_replaced", Data: []byte(`{"session":1,"new_session":2,"reason":"conversation called again"}`)},
+			{Thread: older, Kind: "state", Data: []byte(`{"session":2,"from":"creating","to":"idle","reason":"started"}`)},
+		} {
+			if _, err := tx.Append(ctx, e); err != nil {
+				return err
+			}
+		}
+		var after uint64
+		if err := tx.QueryRowContext(ctx, `SELECT max(pos) FROM events`).Scan(&after); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO thread_homes(thread,after,home) VALUES(2,?,1)`, int64(after)); err != nil {
+			return err
+		}
+		var err error
+		end, err = tx.Append(ctx, turnEnd(0, worker))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-stored:
+	case <-ctx.Done():
+		t.Fatal("retried conversation did not prepare its worker's wake")
+	}
+	var to uint64
+	var key string
+	if err := c.Store.DB.QueryRow(`SELECT send_to,send_key FROM supervisor_conversation_wakes WHERE thread=1`).Scan(&to, &key); err != nil {
+		t.Fatal(err)
+	}
+	if to != end {
+		t.Fatalf("wake covers %d, want worker end %d", to, end)
+	}
+	_, home, ok := ParseWakeKey(key)
+	if !ok || home != older {
+		t.Fatalf("wake key %q is not addressed to the retried home", key)
+	}
+}
+
 func TestClosedReaderDrainsPendingWorkBeforeRetiring(t *testing.T) {
 	ctx := context.Background()
 	c := remindStore(t)

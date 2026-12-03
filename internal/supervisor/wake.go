@@ -256,7 +256,9 @@ type Waker struct {
 	// "stored", once it is stored and before it is sent, and "sent", once
 	// it was accepted and before its position is stored; and "files told",
 	// once the lines naming the files that a supervisor's turn wrote were
-	// posted, before that is recorded. An error stops the waker there, as
+	// posted, before that is recorded; and "homes caught up", once the
+	// conversation reader manager has read its initial event snapshot.
+	// An error stops the waker there, as
 	// a daemon killed at that moment.
 	Hook func(step string) error
 	// Before, when set, is called right before each wake is sent to the
