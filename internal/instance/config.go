@@ -214,6 +214,9 @@ type Supervisor struct {
 	// section 7.1, "Its directory and its notes"). Each is absolute, and no
 	// two have the same base name, also when told apart by case only.
 	Files []string
+	// Workers is the scoped running-worker target; zero disables capacity wakes.
+	// Parsing stores the target only; wake delivery is wired separately.
+	Workers int
 }
 
 // Repo is one entry of a supervisor's repos.
@@ -341,6 +344,7 @@ type fileSupervisor struct {
 		To   string `json:"to"`
 		Zone string `json:"zone"`
 	} `json:"quiet_hours"`
+	Workers json.RawMessage `json:"workers"`
 }
 
 // Dashboard is the "dashboard" section of the config: a loopback listener,
@@ -786,6 +790,11 @@ func ParseConfig(data []byte) (*Config, error) {
 			}
 			if err := sc.Supervisor.posts(sv, key+".supervisor"); err != nil {
 				return nil, err
+			}
+			if len(sv.Workers) != 0 {
+				if err := json.Unmarshal(sv.Workers, &sc.Supervisor.Workers); err != nil || sc.Supervisor.Workers < 0 {
+					return nil, fmt.Errorf("config: key %q must be a non-negative integer", key+".supervisor.workers")
+				}
 			}
 			bases := map[string]int{}
 			for j, f := range sv.Files {

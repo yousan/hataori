@@ -139,7 +139,7 @@ func channelSelectorBrowser(t *testing.T, lang string) {
 			answer(map[string]any{"may": false})
 		case "/api/dashboard-access":
 			answer(map[string]any{"may_decide": false})
-		case "/api/limits", "/api/clients", "/api/threadevents":
+		case "/api/limits", "/api/clients", "/api/threadevents", "/api/pluginviews":
 			answer([]any{})
 		case "/api/hostterminals":
 			w.WriteHeader(http.StatusForbidden)
