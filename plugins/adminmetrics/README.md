@@ -204,3 +204,24 @@ genuine zero vs missing, macOS unsupported behavior, 7 days + 1 hour pruning,
 10-minute downtime, exact-grid/range limits, restart/corruption, history path
 protection, grant changes/refusals and ordinary thread lifecycle history. Fake time establishes scheduling and
 retention logic; this is not production host or real-time performance evidence.
+
+## Prometheus source
+
+`PrometheusSource` implements the same `Source` interface over a Prometheus
+server's HTTP API. History stays in Prometheus: the source has no `History`,
+opens no files and stores nothing between queries. It is not selectable from the
+plugin's settings file yet; `NewPrometheusSource` takes validated
+`PrometheusSettings`, the query-plan settings and a confined secret reader.
+
+Each query sends one `POST /api/v1/query_range` under the configured base URL
+with `query`, `start`, `end`, the planned `step` and `timeout` (the configured
+request timeout, also enforced on the client). A bearer token or basic-auth pair
+read from the referenced secret files is sent as an `Authorization` header;
+redirects are never followed, so a credential is not sent elsewhere.
+
+Every instance in the answer is its own series/host. An unreachable server,
+timeout, authentication failure (`access_unavailable`), non-200 status, query
+error, empty answer or malformed answer returns `unavailable` with a short
+allowlisted reason and no series, never zero. Nothing from errors, response
+bodies or headers is copied into a response, so credentials and server text
+cannot leak through it.

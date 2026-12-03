@@ -308,7 +308,7 @@ func testConfinedLaunchIsolationAndRefusals(t *testing.T, model string) {
 	auth := filepath.Join(login, "auth.json")
 	os.WriteFile(auth, []byte("synthetic-auth-do-not-overwrite"), 0600)
 	cli := filepath.Join(root, "codex")
-	os.WriteFile(cli, []byte("#!/bin/sh\nif [ \"$1\" = --version ]; then printf 'codex-cli 0.163.0\\n'; else printf 'Logged in using ChatGPT\\n' >&2; fi\n"), 0700)
+	os.WriteFile(cli, []byte("#!/bin/sh\nif [ \"$1\" = --version ]; then printf 'codex-cli 0.173.0\\n'; else printf 'Logged in using ChatGPT\\n' >&2; fi\n"), 0700)
 	// No bubblewrap is executed by this contract test.
 	os.WriteFile(filepath.Join(root, "bwrap"), []byte("#!/bin/sh\nexit 99\n"), 0700)
 	t.Setenv("PATH", root+":"+os.Getenv("PATH"))
@@ -386,6 +386,14 @@ func testConfinedLaunchIsolationAndRefusals(t *testing.T, model string) {
 	want, _ := confinedModelCatalog(changed.Model, changed.Effort)
 	if !bytes.Equal(replacement.Files[confinedCatalogFile], want) {
 		t.Fatal("model switch retained previous catalog")
+	}
+	legacy := bytes.Replace(launch.Files[confinedCatalogFile], []byte(`"apply_patch_tool_type": null`), []byte(`"apply_patch_tool_type": "freeform"`), 1)
+	if err := os.WriteFile(previous, legacy, 0600); err != nil {
+		t.Fatal(err)
+	}
+	upgraded, err := a.Launch(changed)
+	if err != nil || !bytes.Equal(upgraded.Files[confinedCatalogFile], want) {
+		t.Fatal("previous generated catalog was not replaced by the restricted catalog", err)
 	}
 	if err := os.WriteFile(previous, []byte("unrecognized catalog"), 0600); err != nil {
 		t.Fatal(err)
