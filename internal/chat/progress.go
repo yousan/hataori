@@ -24,6 +24,7 @@ const (
 // retained for the activity reader, which also uses its turn boundary.
 type quiet struct {
 	anchor, turn uint64
+	scope        string
 	since        time.Time
 	tools        []tool
 	steps        int
@@ -48,7 +49,7 @@ func (r *reader) track(e control.Event) []Row {
 	q := r.quiet[e.Thread]
 	switch e.Kind {
 	case "turn_started":
-		r.quiet[e.Thread] = &quiet{anchor: e.Pos, turn: e.Pos, since: e.Time}
+		r.quiet[e.Thread] = &quiet{anchor: e.Pos, turn: e.Pos, scope: e.Scope, since: e.Time}
 	case "tool_started":
 		if q != nil && !slices.ContainsFunc(q.tools, func(t tool) bool { return t.id == d.ID }) {
 			q.steps++
@@ -159,16 +160,21 @@ func (f *FrontEnd) lineRows(ctx context.Context, r *reader, now time.Time, id co
 }
 
 func (f *FrontEnd) cardMessage(ctx context.Context, id control.ThreadID, q *quiet, now time.Time) surface.Message {
+	// Stored events carry the thread's source scope. Its activity policy
+	// applies to every authorized link, including after reader recovery.
+	details := f.progressMode(q.scope) != activity.Off
 	var b strings.Builder
-	if q.plan != "" {
+	if details && q.plan != "" {
 		fmt.Fprintf(&b, "Plan:\n%s\n\n", q.plan)
 	}
 	step := "Thinking"
 	if len(q.tools) > 0 {
 		t := q.tools[len(q.tools)-1]
-		step = oneLine(t.summary)
-		if step == "" {
-			step = oneLine(t.name)
+		step = oneLine(t.name)
+		if details && t.summary != "" {
+			if summary := oneLine(t.summary); summary != "" {
+				step = summary
+			}
 		}
 		step += " · " + duration(nonnegative(now.Sub(t.since)))
 	}
