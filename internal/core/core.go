@@ -403,6 +403,7 @@ type Core struct {
 	places  places
 	hostOps hostOpSet
 	layouts layouts
+	held    heldInputs
 }
 
 // keyedMutex serializes work per key.
@@ -2625,6 +2626,7 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 				return fmt.Errorf("core: send to %v: %w", id, err)
 			}
 			if aside.Valid {
+				a.c.held.refused(id)
 				return fmt.Errorf("core: send to %v: a wake's conversation runs: %w", id, ErrBusy)
 			}
 		}
@@ -2732,6 +2734,9 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 	}
 	if err != nil || !accepted {
 		return err
+	}
+	if !a.fresh && (guard == nil || guard.held || guard.deferred != 0) {
+		a.c.held.taken(id)
 	}
 	if waits {
 		a.c.places.tell()
