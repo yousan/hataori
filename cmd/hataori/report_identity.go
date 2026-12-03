@@ -8,6 +8,8 @@ import (
 
 // liveReportIdentity reads observations from the configured adapter. A fresh
 // offline adapter has no observation and must not probe to fill one in.
+// This is the latest observation at draft time, not a failure-time version.
+// The report loader suppresses it for failures recorded on another machine.
 func liveReportIdentity(r core.Runner) func(string) agent.ReportIdentity {
 	live, ok := r.(*runner.Runner)
 	if !ok || live == nil {

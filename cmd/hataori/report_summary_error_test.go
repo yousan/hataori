@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yousan/hataori/internal/agent"
 	"github.com/yousan/hataori/internal/instance"
 	"github.com/yousan/hataori/internal/report"
 	"github.com/yousan/hataori/internal/store"
@@ -50,9 +51,9 @@ func TestReportCommandSummaryFailureShowsCause(t *testing.T) {
 	}
 	cause := errors.New("requested-summary-cause-marker")
 	calls := 0
-	request := func(gotCtx context.Context, gotRoot string, cfg *instance.Config, db *sql.DB, thread int64, position uint64) (report.Draft, error) {
+	request := func(gotCtx context.Context, gotRoot string, cfg *instance.Config, db *sql.DB, thread int64, position uint64, identity func(string) agent.ReportIdentity) (report.Draft, error) {
 		calls++
-		if gotCtx != ctx || gotRoot != root || cfg == nil || db == nil || thread != 1 || position == 0 {
+		if gotCtx != ctx || gotRoot != root || cfg == nil || db == nil || thread != 1 || position == 0 || identity == nil {
 			t.Fatal("incorrect summary request")
 		}
 		return report.Draft{Markdown: "must-not-print-draft-marker", URL: "https://example.invalid/unsubmitted-issue"}, cause
