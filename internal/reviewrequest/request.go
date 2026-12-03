@@ -69,7 +69,13 @@ type Receipt struct {
 	Outcome Outcome
 }
 
-type State struct{ Receipts []Receipt }
+type State struct {
+	Receipts []Receipt
+	// Suppressed retains distinct event identities deduplicated while another
+	// request for the binding was pending or successful. They remain consumed
+	// even if that other request subsequently fails.
+	Suppressed []Request
+}
 
 type Decision struct {
 	Intent   *Receipt
@@ -100,7 +106,14 @@ func ReduceRequest(s State, f Facts, r Request) (State, Decision) {
 		(primary(r.Binding) == ClaudeReview && !f.SecretAvailable) {
 		return s, Decision{Reason: "ineligible request facts or event"}
 	}
-	seenHead := false
+	for _, prior := range s.Suppressed {
+		if prior.ID == r.ID {
+			if prior != r {
+				return s, Decision{Reason: "conflicting request identity"}
+			}
+			return s, Decision{Replay: true}
+		}
+	}
 	for _, prior := range s.Receipts {
 		if prior.Request.ID == r.ID {
 			if prior.Request != r {
@@ -108,10 +121,15 @@ func ReduceRequest(s State, f Facts, r Request) (State, Decision) {
 			}
 			return s, Decision{Replay: true}
 		}
+	}
+	seenHead := false
+	for _, prior := range s.Receipts {
 		if prior.Request.Binding == r.Binding {
 			seenHead = true
 			if prior.Outcome == Pending || prior.Outcome == Succeeded {
-				return s, Decision{Replay: true}
+				next := s
+				next.Suppressed = append(append([]Request(nil), s.Suppressed...), r)
+				return next, Decision{Replay: true}
 			}
 		}
 	}
@@ -119,7 +137,8 @@ func ReduceRequest(s State, f Facts, r Request) (State, Decision) {
 		return s, Decision{Reason: "retry requires controlled re-request"}
 	}
 	receipt := Receipt{Request: r, Route: primary(r.Binding), Outcome: Pending}
-	next := State{Receipts: append(append([]Receipt(nil), s.Receipts...), receipt)}
+	next := s
+	next.Receipts = append(append([]Receipt(nil), s.Receipts...), receipt)
 	return next, Decision{Intent: &receipt}
 }
 
@@ -142,7 +161,8 @@ func ReduceResult(s State, f Facts, result Receipt) (State, Decision) {
 		if prior.Outcome != Pending {
 			return s, Decision{Replay: prior == result, Reason: "result already recorded"}
 		}
-		next := State{Receipts: append([]Receipt(nil), s.Receipts...)}
+		next := s
+		next.Receipts = append([]Receipt(nil), s.Receipts...)
 		next.Receipts[i] = result
 		d := Decision{Accepted: result.Outcome == Succeeded}
 		if result.Outcome == QuotaExhausted && result.Route == primary(f.Binding) {

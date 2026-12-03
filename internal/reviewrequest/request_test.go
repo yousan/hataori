@@ -64,7 +64,7 @@ func TestReplayRetryAndChangedHead(t *testing.T) {
 		again := r
 		again.ID = id
 		next, d := ReduceRequest(s, f, again)
-		if !d.Replay || d.Intent != nil || !reflect.DeepEqual(s, next) {
+		if !d.Replay || d.Intent != nil || !reflect.DeepEqual(s.Receipts, next.Receipts) {
 			t.Fatal("duplicate intent", d)
 		}
 	}
@@ -150,3 +150,29 @@ func TestResultEligibilityAndQuota(t *testing.T) {
 	}
 }
 func derefLast(s State) *Receipt { return &s.Receipts[len(s.Receipts)-1] }
+
+func TestSuppressedRequestStaysConsumedAfterFailure(t *testing.T) {
+	f := readyFacts()
+	a := requestFor(f)
+	s, _ := ReduceRequest(State{}, f, a)
+	b := a
+	b.ID = "racing-request"
+	b.Event = ControlledRerequest
+	suppressed, d := ReduceRequest(s, f, b)
+	if !d.Replay || d.Intent != nil || len(suppressed.Suppressed) != 1 || len(s.Suppressed) != 0 {
+		t.Fatal("suppression not retained independently")
+	}
+	failure := s.Receipts[0]
+	failure.Outcome = Failed
+	failed, _ := ReduceResult(suppressed, f, failure)
+	next, d := ReduceRequest(failed, f, b)
+	if !d.Replay || d.Intent != nil || !reflect.DeepEqual(next, failed) {
+		t.Fatal("suppressed event replayed after failure")
+	}
+	conflicting := b
+	conflicting.Binding.Head = "head-b"
+	f.Binding = conflicting.Binding
+	if _, d := ReduceRequest(failed, f, conflicting); d.Intent != nil || d.Replay || d.Reason == "" {
+		t.Fatal("suppressed ID reused for another head")
+	}
+}
