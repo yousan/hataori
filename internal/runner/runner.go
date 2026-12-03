@@ -164,7 +164,9 @@ type live struct {
 	resend           bool  // after a reconnect: send a first input that was not confirmed
 	pending          bool  // after a reconnect: hand over pending input once the logs are read
 	held             bool  // lv.mu is held from follow until the loop's first step has handed over the pending input
-	upTo             int64 // the last pending input there was at the reconnect; later ones are handed over by their call
+	upTo             int64 // highest pending row handed over or included in recovery
+
+	handed map[int64]bool // pending rows already held by this codec, under mu
 	// drain is until when the agent, its session asleep, is still read
 	// before it is stopped: an agent may record a turn's last usage after
 	// the turn's end (agent.Event.Late). Zero: not asleep by hataori's hand.
@@ -1391,17 +1393,17 @@ func (r *Runner) setWrittenTx(ctx context.Context, tx *store.Tx, lv *live, ids [
 // host has taken it. One the codec refuses is removed, and its error
 // returned. lv.mu is held.
 func (r *Runner) handOver(lv *live, pending int64, answer bool, f func() (agent.Actions, error)) error {
+	// Recovery may pick up a row whose original Deliver call is still waiting
+	// for mu. Do not give the same unwritten row to this codec twice.
+	lv.upTo = max(lv.upTo, pending)
+	if lv.handed[pending] {
+		return nil
+	}
 	if err := r.revalidatePending(lv, pending, answer); err != nil {
 		return err
 	}
 
-	if r.Deferred != nil {
-		// A later accepted input can emit an action while an older deferred
-		// receipt is pending. If that action is fenced and reconstructed,
-		// retain this row in the recovery horizon, including held answers.
-		lv.upTo = max(lv.upTo, pending)
-	}
-	if lv.deferredBlocked {
+	if lv.warmPending || lv.deferredBlocked {
 		// Do not give an unwritten later row to a codec that could hold it
 		// without emitting an action. Recovery will hand that durable row
 		// over once, after reconciling the original receiver receipt.
@@ -1417,6 +1419,10 @@ func (r *Runner) handOver(lv *live, pending int64, answer bool, f func() (agent.
 		return errors.Join(err, recordErr)
 	}
 	if err == nil {
+		if lv.handed == nil {
+			lv.handed = map[int64]bool{}
+		}
+		lv.handed[pending] = true
 		if answer {
 			lv.answerPending = pending
 			defer func() { lv.answerPending = 0 }()
@@ -1429,7 +1435,11 @@ func (r *Runner) handOver(lv *live, pending int64, answer bool, f func() (agent.
 		}
 	}
 	if err == nil && answer {
-		return r.answerGiven(lv.id, pending)
+		err = r.answerGiven(lv.id, pending)
+		if err == nil {
+			delete(lv.handed, pending)
+		}
+		return err
 	}
 	r.dropPending(pending)
 	return err
@@ -1558,6 +1568,7 @@ func saveRead(ctx context.Context, tx *store.Tx, session int64, b batch) error {
 // It returns the replies to hook calls it produced: one that was never sent
 // because the daemon died first still has its call waiting at the host.
 func (r *Runner) warm(lv *live) []agent.HookReply {
+	lv.handed = nil // the rebuilt codec has not been given durable pending rows
 	replies, err := r.warmIO(lv)
 	if err != nil {
 		r.pauseIO(lv, err)
@@ -2214,6 +2225,13 @@ func (r *Runner) commit(lv *live, b batch) (*firstInput, error) {
 		return tx.QueryRowContext(ctx, `SELECT last_seq FROM sessions WHERE id=?`, lv.id).Scan(&seq)
 	})
 	if err == nil {
+		for _, e := range b.events {
+			if e.Kind == agent.TurnStarted || e.Kind == agent.InputTaken || unreported(e) {
+				if id, err := strconv.ParseInt(e.Input, 10, 64); err == nil {
+					delete(lv.handed, id)
+				}
+			}
+		}
 		if attributable {
 			codecAttribution.RestoreTurnAttribution(attribution)
 		}
@@ -2470,7 +2488,22 @@ func (r *Runner) act(lv *live, a agent.Actions) error {
 		if a.KeysFailed != nil {
 			a.KeysFailed(true)
 		}
+		if errors.Is(err, core.ErrForbidden) {
+			if refuser, ok := lv.codec.(agent.InputRefuser); ok {
+				// The core already recorded the refused input's outcome. Do not
+				// commit codec outcomes for other inputs in this unsent batch:
+				// their durable rows must survive for ordered recovery.
+				refuser.RefuseInput(a.Inputs, agent.NotDelivered)
+			}
+		}
+		// A codec without KeysFailed can otherwise wait forever for a reply
+		// to an unsent request. Rebuild its remaining inputs from durable rows;
+		// new handoffs wait so they cannot overtake those inputs.
+		lv.warmPending, lv.pending = true, true
 		return err
+	}
+	if lv.warmPending && len(a.Inputs) > 0 {
+		return core.ErrMachineUnchecked // do not overtake an earlier unsent batch
 	}
 	if lv.deferredBlocked && (len(a.Keys) > 0 || len(a.Write) > 0 || len(a.Reply) > 0) {
 		r.holdDeferredActions(lv, []agent.Actions{a})

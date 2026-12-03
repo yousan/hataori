@@ -1,20 +1,85 @@
 package runner
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
 	"github.com/yousan/hataori/internal/agent"
+	"github.com/yousan/hataori/internal/agent/codex"
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/core"
 	"github.com/yousan/hataori/internal/people"
 	"github.com/yousan/hataori/internal/session"
 )
+
+func TestSubscriptionRefusedSteerReleasesCodecForOwner(t *testing.T) {
+	c := codex.NewCodec(agent.Spec{}, codex.Options{})
+	x := storedReader(t, c)
+	x.r.Machine = &session.Machine{Store: x.r.Store}
+	x.r.RevalidatePending = func(context.Context, int64, int64) error { return core.ErrForbidden }
+	if _, err := x.r.Store.DB.Exec(`INSERT INTO pending_inputs(id,session_id,data) VALUES(1,1,'{"text":"member steer"}')`); err != nil {
+		t.Fatal(err)
+	}
+	c.Open()
+	f, err := os.Open("../agent/codex/testdata/0.163.0/steer/wire.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	scan := bufio.NewScanner(f)
+	scan.Buffer(make([]byte, 4096), 4<<20)
+	refused := false
+	for scan.Scan() {
+		var line struct {
+			Dir string          `json:"dir"`
+			Msg json.RawMessage `json:"msg"`
+		}
+		if err := json.Unmarshal(scan.Bytes(), &line); err != nil {
+			t.Fatal(err)
+		}
+		var msg struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		if err := json.Unmarshal(line.Msg, &msg); err != nil {
+			t.Fatal(err)
+		}
+		if line.Dir == "send" {
+			if msg.Method == "turn/steer" {
+				a, err := c.Input(agent.Input{ID: "1", Text: "member steer"})
+				if err != nil || len(a.Write) != 1 {
+					t.Fatalf("capture did not produce a steer: %+v %v", a, err)
+				}
+				if err := x.r.act(x.lv, a); !errors.Is(err, core.ErrForbidden) {
+					t.Fatalf("steer was not refused: %v", err)
+				}
+				refused = true
+			}
+			continue
+		}
+		if refused && len(msg.ID) > 0 {
+			continue // the refused request never reaches the server
+		}
+		c.Decode(agent.Output, line.Msg)
+	}
+	if err := scan.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if !refused {
+		t.Fatal("capture had no steer")
+	}
+	a, err := c.Input(agent.Input{ID: "owner-next", Text: "continue"})
+	if err != nil || len(a.Write) != 1 {
+		t.Fatalf("refused steer blocked the next owner input: %+v %v", a, err)
+	}
+}
 
 func TestSubscriptionCodecHeldInputRecheckedAtWrite(t *testing.T) {
 	for _, id := range []string{"1", firstInputID} {
@@ -53,11 +118,13 @@ func TestSubscriptionCodecHeldInputRecheckedAtWrite(t *testing.T) {
 			x.hooks(hookLine("stop", captured(t, "plain/hooks/03-Stop.json", nil)))
 			b := x.r.read(x.lv)
 			writes := 0
+			var refused agent.Actions
 			for _, a := range b.actions {
 				if len(a.Inputs) == 0 {
 					continue
 				}
 				writes++
+				refused = a
 				if err := x.r.act(x.lv, a); !errors.Is(err, core.ErrForbidden) {
 					t.Fatalf("held input reached transport: %v", err)
 				}
@@ -65,23 +132,90 @@ func TestSubscriptionCodecHeldInputRecheckedAtWrite(t *testing.T) {
 			if writes == 0 {
 				t.Fatal("capture did not release held input")
 			}
-			retries := 0
+			if err := x.r.act(x.lv, refused); !errors.Is(err, core.ErrForbidden) {
+				t.Fatalf("withdrawn action retry reached transport: %v", err)
+			}
 			now := time.Now()
 			for i := 0; i < 5; i++ {
 				a := x.lv.codec.Tick(now.Add(time.Duration(i) * time.Second))
 				if len(a.Inputs) == 0 {
 					continue
 				}
-				retries++
-				if err := x.r.act(x.lv, a); !errors.Is(err, core.ErrForbidden) {
-					t.Fatalf("withdrawn input retry reached transport: %v", err)
-				}
-			}
-			if retries == 0 {
-				t.Fatal("codec did not exercise its refused-paste retry")
+				t.Fatalf("codec retained a definitively refused input: %+v", a.Inputs)
 			}
 
 		})
+	}
+}
+
+type subscriptionHeldCodec struct {
+	agent.Codec
+	inputs []string
+}
+
+func (c *subscriptionHeldCodec) Input(in agent.Input) (agent.Actions, error) {
+	c.inputs = append(c.inputs, in.ID)
+	return agent.Actions{}, nil
+}
+
+func (c *subscriptionHeldCodec) RefuseInput(ids []string, reason agent.Reason) agent.Actions {
+	var a agent.Actions
+	for _, id := range ids {
+		a.Events = append(a.Events, agent.Event{Kind: agent.TurnEnded, Input: id, Status: agent.Failed, Reason: reason})
+	}
+	return a
+}
+
+func TestSubscriptionRefusedBatchRecoversOwnerInputsOnceInOrder(t *testing.T) {
+	x := storedReader(t, &subscriptionHeldCodec{})
+	x.r.Machine = &session.Machine{Store: x.r.Store}
+	denied := false
+	x.r.RevalidatePending = func(_ context.Context, _, id int64) error {
+		if denied && id == 2 {
+			return core.ErrForbidden
+		}
+		return nil
+	}
+	for _, id := range []int{1, 2, 3, 4} {
+		if _, err := x.r.Store.DB.Exec(`INSERT INTO pending_inputs(id,session_id,data) VALUES(?,1,'{"text":"retained"}')`, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Row 1's original Deliver is delayed; rows 2 and 3 reach the codec first.
+	for _, id := range []int64{2, 3} {
+		if err := x.r.handOver(x.lv, id, false, func() (agent.Actions, error) { return agent.Actions{}, nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	denied = true
+	if err := x.r.act(x.lv, agent.Actions{Inputs: []string{"2", "3"}, Write: [][]byte{[]byte("unsent batch")}}); !errors.Is(err, core.ErrForbidden) {
+		t.Fatal(err)
+	}
+	if !x.lv.warmPending || !x.lv.pending {
+		t.Fatal("unsent batch did not schedule recovery")
+	}
+	if err := x.r.act(x.lv, agent.Actions{Inputs: []string{"3"}, Write: [][]byte{[]byte("later owner action")}}); !errors.Is(err, core.ErrMachineUnchecked) {
+		t.Fatalf("later action overtook the unsent batch: %v", err)
+	}
+	// A newly arriving owner input must wait behind the retained owner input.
+	if err := x.r.handOver(x.lv, 4, false, func() (agent.Actions, error) {
+		t.Fatal("new input overtook recovery")
+		return agent.Actions{}, nil
+	}); !errors.Is(err, core.ErrMachineUnchecked) {
+		t.Fatal(err)
+	}
+	// Rebuild the codec as the next poll does, then replay the durable horizon.
+	c := &subscriptionHeldCodec{}
+	x.lv.codec, x.lv.handed, x.lv.warmPending = c, nil, false
+	x.r.handOverPending(x.lv)
+	if !reflect.DeepEqual(c.inputs, []string{"1", "3", "4"}) {
+		t.Fatalf("recovery lost or reordered owner input: %v", c.inputs)
+	}
+	if err := x.r.handOver(x.lv, 1, false, func() (agent.Actions, error) {
+		t.Fatal("delayed original Deliver duplicated the recovered input")
+		return agent.Actions{}, nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 
