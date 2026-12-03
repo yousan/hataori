@@ -81,6 +81,7 @@ A complete example for one Discord channel and Claude Code, with the owner, one 
 | `trigger` | string | required | The word that starts a thread. A message in an enabled channel that starts with this word, followed by a space or a line break, is an order (see [Orders](#orders)). |
 | `idle` | duration | required | How long a session may sit without a turn before its agent process is stopped. The next message resumes the same conversation. A positive Go duration, such as `"30m"` or `"2h"`. |
 | `agent` | string | the only adapter | The agent of new threads whose order and scope name none: a name under `adapters`. Required when `adapters` names more than one; refused at start when it names an adapter `adapters` does not configure. |
+| `agent_updates` | object | policy defaults below | Operator policy for managed agent CLI updates. This binary parses the policy but does not yet install or update agent CLIs; managed selection refuses explicitly. See [Agent update policy](#agent-update-policy). |
 | `model` | string | empty | The model of a thread of the default agent (`agent`) whose order, scope and adapter section name none. Empty leaves it to the agent's own default. |
 | `effort` | string | empty | The effort of a thread of the default agent (`agent`) whose order, scope and adapter section name none. Empty leaves it to the agent's own default. |
 | `context_bytes` | integer | `8192` | When the agent no longer has a thread's conversation and a new session replaces it, the thread's earlier inputs and final answers are given to the new session, cut to this many bytes. Must be greater than 0. |
@@ -106,6 +107,41 @@ A new thread uses the order's `agent:`, then the scope's `agent`, then the top-l
 Model and effort are chosen in this order: the order's `model:` / `effort:`, the scope's when the thread runs the scope's agent, the agent's adapter section, the top-level key for the default agent, then the agent's own default.
 
 Names in `drivers`, `adapters` and `scopes[].client` start with a lowercase letter and contain only lowercase letters, digits and `-`.
+
+### Agent update policy
+
+These settings prepare managed CLI updates. This binary does not yet download,
+install or promote agent CLIs. `installation: "managed"` refuses at startup,
+even with automatic updates disabled, until the safe managed launch path is
+available. It never silently starts the external command instead. Delivery and
+confinement requirements are in the [managed update design](design/agent-updates.md).
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `agent_updates.enabled` | boolean | `true` | Global permission for Hataori automatic update work; `false` overrides every adapter's `auto_update`. It does not opt an external installation into management. |
+| `agent_updates.check_interval` | duration string | `"24h"` | Planned automatic check cadence, from `"1h"` through `"168h"` inclusive. Empty, invalid or out-of-range values refuse. |
+| `adapters.<name>.installation` | string | `"external"` | `external` keeps the operator's PATH, custom or pinned command. `managed` is reserved for explicit adoption of immutable version slots and currently refuses as unsupported. It cannot be combined with an explicit `command`, including an empty one. |
+| `adapters.<name>.auto_update` | boolean | `true` | Per-adapter permission. `false` disables automatic updates without changing installation mode. `true` cannot override global disable or adopt an external installation. |
+
+Write the adapter policy keys exactly as shown; case variants are refused.
+When adding these keys, remove ambiguous case variants of existing adapter
+settings (for example, both `command` and `Command`); they are refused so
+extracting policy cannot change which external setting the adapter reads.
+All existing installations remain external by default. To disable future
+Hataori automatic update work globally, set `"agent_updates": {"enabled": false}`.
+To disable it for one adapter, add `"auto_update": false` to that adapter's
+section. These settings do not disable vendor self-updaters for external
+installations. Existing instructions for separately pinned verified executables
+still apply.
+
+As with the rest of this file, changes take effect when the daemon restarts;
+editing the file alone is not a live switch. There is no chat, agent, plugin or
+dashboard operation to change this policy. The later coordinator must cancel
+queued/in-flight work on shutdown and recheck the new policy before any work
+or promotion on restart. Already started staging may finish only as unselected
+data; disable preserves selected versions and running sessions. Those lifecycle
+guarantees are tracked implementation requirements, not functionality in this
+configuration-only step.
 
 ### `machines[]`
 
