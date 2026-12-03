@@ -1441,7 +1441,9 @@ func (r *Runner) handOver(lv *live, pending int64, answer bool, f func() (agent.
 		}
 		return err
 	}
-	r.dropPending(pending)
+	if r.dropPending(pending) {
+		delete(lv.handed, pending)
+	}
 	return err
 }
 
@@ -1477,7 +1479,9 @@ func (r *Runner) revalidatePending(lv *live, pending int64, answer bool) error {
 				return errors.Join(err, recordErr)
 			}
 			r.Store.DB.QueryRow(`SELECT last_seq FROM sessions WHERE id=?`, lv.id).Scan(&lv.seq)
-			r.dropPending(pending)
+			if r.dropPending(pending) {
+				delete(lv.handed, pending)
+			}
 			return err
 		}
 	}
@@ -1510,10 +1514,12 @@ func (r *Runner) answerGiven(sid, pending int64) error {
 }
 
 // dropPending removes a pending input that cannot be handed over.
-func (r *Runner) dropPending(pending int64) {
+func (r *Runner) dropPending(pending int64) bool {
 	if _, err := r.Store.DB.Exec(`DELETE FROM pending_inputs WHERE id = ?`, pending); err != nil {
 		r.Log.Error("pending input", "pending", pending, "err", err)
+		return false
 	}
+	return true
 }
 
 // saveRead stores how far a step read, and the ranges it read after the
@@ -2118,6 +2124,7 @@ func (r *Runner) commit(lv *live, b batch) (*firstInput, error) {
 	seq := lv.seq
 	codecAttribution, attributable := lv.codec.(agent.TurnAttributor)
 	var attribution agent.TurnAttribution
+	var appliedEvents []agent.Event
 	err := r.Store.Update(context.Background(), func(tx *store.Tx) error {
 		ctx := context.Background()
 		seq = lv.seq
@@ -2152,6 +2159,7 @@ func (r *Runner) commit(lv *live, b batch) (*firstInput, error) {
 		if err != nil {
 			return err
 		}
+		appliedEvents = applied
 		for _, e := range applied {
 			if attributable && e.Kind == agent.RequestWithdrawn && e.NativeTurn == "" && attribution.Waiting {
 				e.NativeTurn = attribution.Native
@@ -2225,7 +2233,7 @@ func (r *Runner) commit(lv *live, b batch) (*firstInput, error) {
 		return tx.QueryRowContext(ctx, `SELECT last_seq FROM sessions WHERE id=?`, lv.id).Scan(&seq)
 	})
 	if err == nil {
-		for _, e := range b.events {
+		for _, e := range appliedEvents {
 			if e.Kind == agent.TurnStarted || e.Kind == agent.InputTaken || unreported(e) {
 				if id, err := strconv.ParseInt(e.Input, 10, 64); err == nil {
 					delete(lv.handed, id)

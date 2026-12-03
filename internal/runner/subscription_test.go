@@ -219,6 +219,68 @@ func TestSubscriptionRefusedBatchRecoversOwnerInputsOnceInOrder(t *testing.T) {
 	}
 }
 
+func TestSubscriptionDeferredAcknowledgementAllowsReusedPendingID(t *testing.T) {
+	f := newDeferredProgress(t, "start", agent.AllowAll)
+	_, _, response, started, user, _, _ := deferredNative(t)
+	f.queueCrash("before pending dispatch")
+	f.pump()
+	f.pump()
+	if f.p.count() != 1 {
+		t.Fatalf("deferred input was not submitted: %d", f.p.count())
+	}
+	var original int64
+	if err := f.x.r.Store.DB.QueryRow(`SELECT id FROM pending_inputs WHERE session_id=1`).Scan(&original); err != nil {
+		t.Fatal(err)
+	}
+	f.append(response, started, user)
+	f.pump()
+	var count int
+	if err := f.x.r.Store.DB.QueryRow(`SELECT count(*) FROM pending_inputs WHERE session_id=1`).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("captured acknowledgement did not retire input: %d %v", count, err)
+	}
+	if err := f.owner.Send(context.Background(), 1, "owner-after-deferred", control.Input{Text: "owner input after acknowledgement"}, control.Deliver); err != nil {
+		t.Fatal(err)
+	}
+	var reused int64
+	if err := f.x.r.Store.DB.QueryRow(`SELECT id FROM pending_inputs WHERE session_id=1`).Scan(&reused); err != nil || reused != original {
+		t.Fatalf("fixture did not exercise SQLite ID reuse: %d %d %v", original, reused, err)
+	}
+	if f.p.ordinaryCount() != 1 {
+		t.Fatal("acknowledged deferred input blocked the next owner input")
+	}
+}
+
+func TestSubscriptionAnswerReceiptReleasesReusedPendingID(t *testing.T) {
+	for _, state := range []string{"complete", "refused"} {
+		t.Run(state, func(t *testing.T) {
+			x := storedReader(t, &subscriptionHeldCodec{})
+			x.r.Machine = &session.Machine{Store: x.r.Store}
+			if _, err := x.r.Store.DB.Exec(`INSERT INTO pending_inputs(id,session_id,request,data,receipt_key) VALUES(1,1,'question','{}','receipt')`); err != nil {
+				t.Fatal(err)
+			}
+			x.lv.handed = map[int64]bool{1: true}
+			if err := x.r.resolveActionInputs(x.lv, `["answer:1:receipt"]`, state); err != nil {
+				t.Fatal(err)
+			}
+			result, err := x.r.Store.DB.Exec(`INSERT INTO pending_inputs(session_id,data) VALUES(1,'{"text":"owner input"}')`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			id, err := result.LastInsertId()
+			if err != nil || id != 1 {
+				t.Fatalf("fixture did not reuse the retired answer ID: %d %v", id, err)
+			}
+			delivered := false
+			if err := x.r.handOver(x.lv, id, false, func() (agent.Actions, error) {
+				delivered = true
+				return agent.Actions{}, nil
+			}); err != nil || !delivered {
+				t.Fatalf("retired answer blocked new input: %v", err)
+			}
+		})
+	}
+}
+
 func TestSubscriptionWebhookCompletesThroughRealRunner(t *testing.T) {
 	f := newFixture(t, options{}) // fake pipe agent; no terminal or external service
 	f.core.People = people.New([]people.Person{{Name: "owner", IDs: []string{ownerFrom}}, {Name: "hook", IDs: []string{"chat:hook"}}}, "owner", map[string][]string{"s": {"hook"}})

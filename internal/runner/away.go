@@ -348,9 +348,11 @@ func (r *Runner) recordActionResolution(lv *live, action int64, raw, state strin
 		return err
 	}
 	var retryAnswer int64
+	var retiredAnswers []int64
 	var unsent []string
 	ctx := context.Background()
 	err := r.Store.Update(ctx, func(tx *store.Tx) error {
+		retiredAnswers = nil
 		if action != 0 {
 			if _, err := tx.ExecContext(ctx, `UPDATE session_machine_actions SET state=? WHERE id=?`, state, action); err != nil {
 				return err
@@ -384,6 +386,9 @@ func (r *Runner) recordActionResolution(lv *live, action int64, raw, state strin
 				} else if err := r.refusePendingAnswerTx(ctx, tx, lv.id, id); err != nil {
 					return err
 				}
+				if state == "complete" || len(retryUnavailable) == 0 || !retryUnavailable[0] {
+					retiredAnswers = append(retiredAnswers, id)
+				}
 			} else if state == "refused" {
 				unsent = append(unsent, in)
 			}
@@ -392,6 +397,9 @@ func (r *Runner) recordActionResolution(lv *live, action int64, raw, state strin
 	})
 	if err != nil {
 		return err
+	}
+	for _, id := range retiredAnswers {
+		delete(lv.handed, id)
 	}
 	if err := r.Store.DB.QueryRow(`SELECT last_seq FROM sessions WHERE id=?`, lv.id).Scan(&lv.seq); err != nil {
 		return err
