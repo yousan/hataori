@@ -47,6 +47,12 @@ test('empty, truncated, changed and growing streams never succeed', async () => 
   assert.equal(reader.closes, 1);
 });
 
+test('matching digest cannot excuse a shorter stream than the declared length', async () => {
+  const reader = source(bytes);
+  await assert.rejects(verifyUpdatePayload(reader, { ...expected(), byteLength: bytes.length + 1, maxBytes: bytes.length + 1 }), /length mismatch/u);
+  assert.equal(reader.closes, 1);
+});
+
 test('malformed expectations are refused before consumption and reader is released', async () => {
   for (const patch of [{ sha256: 'A'.repeat(64) }, { sha256: 1 }, { sha256: 'a'.repeat(63) }, { sourceIdentity: '' },
     { byteLength: 0 }, { byteLength: -1 }, { byteLength: 1.5 }, { byteLength: Number.MAX_SAFE_INTEGER + 1 },
