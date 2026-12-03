@@ -17,10 +17,12 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/yousan/hataori/internal/activity"
 	"github.com/yousan/hataori/internal/people"
 	"github.com/yousan/hataori/internal/registry"
+	"github.com/yousan/hataori/internal/report"
 )
 
 // ConfigFile is the config's path relative to the root.
@@ -57,7 +59,9 @@ type Config struct {
 	// off, and the alert stays.
 	LoginRelay bool
 	// ReportOffers sends private failure draft offers; default true.
-	ReportOffers bool
+	ReportOffers      bool
+	ReportDSN         string
+	ReportPrivacyNote string
 	// ProgressLogs publishes detailed per-turn tool activity; default true.
 	ProgressLogs    bool
 	ProgressLogMode activity.Mode
@@ -422,32 +426,34 @@ type fileWeb struct {
 
 // The config as written in the file.
 type fileConfig struct {
-	ProgressLogs     *bool                      `json:"progress_logs"`
-	ProgressLogMode  *string                    `json:"progress_log_mode"`
-	MachineAwayGrace string                     `json:"machine_away_grace"`
-	Owner            string                     `json:"owner"`
-	Agent            string                     `json:"agent"`
-	People           *[]filePerson              `json:"people"`
-	Trigger          string                     `json:"trigger"`
-	Idle             string                     `json:"idle"`
-	Model            string                     `json:"model"`
-	Effort           string                     `json:"effort"`
-	Context          *int                       `json:"context_bytes"`
-	ReportOffers     *bool                      `json:"report_offers"`
-	LoginRelay       *bool                      `json:"login_relay"`
-	HostTerms        bool                       `json:"host_terminals"`
-	HostInput        bool                       `json:"host_input"`
-	InputIdle        string                     `json:"host_input_idle"`
-	Holder           string                     `json:"holder"`
-	TermSize         *fileTerminalSize          `json:"terminal_size"`
-	Scopes           []fileScope                `json:"scopes"`
-	Machines         []fileMachine              `json:"machines"`
-	Dashboard        *fileDashboard             `json:"dashboard"`
-	Cleanup          *fileCleanup               `json:"cleanup"`
-	Forges           map[string]json.RawMessage `json:"forges"`
-	Drivers          map[string]json.RawMessage `json:"drivers"`
-	Adapters         map[string]json.RawMessage `json:"adapters"`
-	Plugins          []json.RawMessage          `json:"plugins"`
+	ReportDSN         string                     `json:"report_dsn"`
+	ReportPrivacyNote string                     `json:"report_privacy_note"`
+	ProgressLogs      *bool                      `json:"progress_logs"`
+	ProgressLogMode   *string                    `json:"progress_log_mode"`
+	MachineAwayGrace  string                     `json:"machine_away_grace"`
+	Owner             string                     `json:"owner"`
+	Agent             string                     `json:"agent"`
+	People            *[]filePerson              `json:"people"`
+	Trigger           string                     `json:"trigger"`
+	Idle              string                     `json:"idle"`
+	Model             string                     `json:"model"`
+	Effort            string                     `json:"effort"`
+	Context           *int                       `json:"context_bytes"`
+	ReportOffers      *bool                      `json:"report_offers"`
+	LoginRelay        *bool                      `json:"login_relay"`
+	HostTerms         bool                       `json:"host_terminals"`
+	HostInput         bool                       `json:"host_input"`
+	InputIdle         string                     `json:"host_input_idle"`
+	Holder            string                     `json:"holder"`
+	TermSize          *fileTerminalSize          `json:"terminal_size"`
+	Scopes            []fileScope                `json:"scopes"`
+	Machines          []fileMachine              `json:"machines"`
+	Dashboard         *fileDashboard             `json:"dashboard"`
+	Cleanup           *fileCleanup               `json:"cleanup"`
+	Forges            map[string]json.RawMessage `json:"forges"`
+	Drivers           map[string]json.RawMessage `json:"drivers"`
+	Adapters          map[string]json.RawMessage `json:"adapters"`
+	Plugins           []json.RawMessage          `json:"plugins"`
 }
 
 type fileTerminalSize struct {
@@ -509,22 +515,30 @@ func ParseConfig(data []byte) (*Config, error) {
 		return nil, fmt.Errorf("config: %w", err)
 	}
 	c := &Config{
-		LoginRelay:      f.LoginRelay == nil || *f.LoginRelay,
-		ReportOffers:    f.ReportOffers == nil || *f.ReportOffers,
-		ProgressLogs:    mode != activity.Off,
-		ProgressLogMode: mode,
-		HostTerminals:   f.HostTerms,
-		HostInput:       f.HostInput,
-		HostInputIdle:   5 * time.Minute,
-		Owner:           strings.TrimSpace(f.Owner),
-		Agent:           strings.TrimSpace(f.Agent),
-		Trigger:         strings.TrimSpace(f.Trigger),
-		Model:           strings.TrimSpace(f.Model),
-		Effort:          strings.TrimSpace(f.Effort),
-		Forges:          raw(f.Forges),
-		Drivers:         raw(f.Drivers),
-		Adapters:        raw(f.Adapters),
-		Plugins:         f.Plugins,
+		LoginRelay:        f.LoginRelay == nil || *f.LoginRelay,
+		ReportOffers:      f.ReportOffers == nil || *f.ReportOffers,
+		ReportDSN:         strings.TrimSpace(f.ReportDSN),
+		ReportPrivacyNote: strings.TrimSpace(f.ReportPrivacyNote),
+		ProgressLogs:      mode != activity.Off,
+		ProgressLogMode:   mode,
+		HostTerminals:     f.HostTerms,
+		HostInput:         f.HostInput,
+		HostInputIdle:     5 * time.Minute,
+		Owner:             strings.TrimSpace(f.Owner),
+		Agent:             strings.TrimSpace(f.Agent),
+		Trigger:           strings.TrimSpace(f.Trigger),
+		Model:             strings.TrimSpace(f.Model),
+		Effort:            strings.TrimSpace(f.Effort),
+		Forges:            raw(f.Forges),
+		Drivers:           raw(f.Drivers),
+		Adapters:          raw(f.Adapters),
+		Plugins:           f.Plugins,
+	}
+	if utf8.RuneCountInString(c.ReportPrivacyNote) > 500 {
+		return nil, errors.New("config: key \"report_privacy_note\": exceeds 500 characters")
+	}
+	if _, err := report.NewTracker(c.ReportDSN); err != nil {
+		return nil, errors.New("config: key \"report_dsn\": expected an HTTPS Sentry DSN")
 	}
 	if c.Agent == "" && len(c.Adapters) == 1 {
 		for name := range c.Adapters {

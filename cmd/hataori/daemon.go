@@ -1039,6 +1039,10 @@ var frontEndHook func(*chat.FrontEnd)
 // whose client has the driver's name. Scopes of other clients keep no
 // owner here.
 func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.Store, c *core.Core, lr *relay.Relay, lg *slog.Logger) ([]*chat.FrontEnd, error) {
+	tracker, err := report.NewTracker(cfg.ReportDSN)
+	if err != nil {
+		return nil, err
+	}
 	var names []string
 	for name := range cfg.Drivers {
 		names = append(names, name)
@@ -1110,6 +1114,8 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 				return []string{dir, runner.StateDir(root, session)}, nil
 			}}
 		if cfg.ReportOffers {
+			fe.ReportTracker = tracker
+			fe.ReportPrivacyNote = cfg.ReportPrivacyNote
 			fe.ReportDraft = func(ctx context.Context, id int64, pos uint64) (report.Draft, uint64, error) {
 				return report.LoadFailure(ctx, st.DB, id, pos, reportIdentity, reportIssueURL)
 			}

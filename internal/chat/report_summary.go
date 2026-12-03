@@ -12,7 +12,7 @@ import (
 const reportSummaryToken = "report-summary:"
 
 func (f *FrontEnd) pressReportSummary(s surface.Selection, token string) {
-	if f.ReportDraft == nil || f.ReportSummary == nil || !f.owner(s.Author) {
+	if f.ReportTracker != nil || f.ReportDraft == nil || f.ReportSummary == nil || !f.owner(s.Author) {
 		return
 	}
 	a, b, ok := strings.Cut(token, ":")

@@ -1,13 +1,115 @@
-# Sending failure reports
+# Error report drafts
 
-Implementation in progress for #1517. No tracker destination ships with hataori.
-An empty destination preserves the existing private draft offer and command.
+Run `hataori report THREAD --root DIR` (or set `HATAORI_ROOT`) to print a
+Markdown draft for a currently failed thread, followed by a prefilled issue
+link. The command works without a running daemon. It opens the existing state
+database read-only: no configuration, migration, agent launch, login probe or
+network request is needed. A missing/non-failed thread, or one without a
+recorded failure for its current session, prints "nothing to report" and
+exits non-zero. Unreadable state produces a generic error without echoing paths.
 
-The configured tracker receives only explicitly selected draft fields and the
-summary returned by the existing scrubbed-summary function. Thread identities,
-links, raw events and conversation text are never serialized into a tracker
-request. The owner chooses once, always, or do not send. Durable claims precede
-summary and network calls; ambiguous delivery is never replayed after restart.
+The draft is limited to the hataori version, OS and architecture, adapter
+name and known CLI version, failed operation and state transition, scrubbed
+failure reason, and UTC date. Conversation text, prompts, titles, repository
+URLs, paths, environment variables, attachments, chat identifiers, host names
+and credentials must never enter it.
 
-This feature depends on the readable-summary change in #1415 / #1418. That
-change lands first; its owner retains the scrubber implementation.
+The version is the reporting binary's `hataori version`, with build metadata
+restricted to a release number or `dev` and a verified-shape source commit.
+Unrecognized custom build labels are shown as `unknown`. OS and architecture
+are those of the reporting binary. The date comes from the recorded failure,
+converted to UTC with no time of day. Operation and state use fixed vocabularies;
+a creating failure following a wake is a resume. A turn/input failure that
+leaves the session idle or asleep is not a failed session and is not reported.
+
+Adapter identity comes through `agent.ReportDescriber`, not through a command
+path or instance nickname. The optional CLI version must be known for the
+failed launch. Existing sessions do not record it, so the built-in adapters
+leave it `unknown`; the command does not guess it from a currently installed
+CLI which may have changed since the failure. A new adapter may return a known
+numeric CLI version through that interface. An unavailable adapter is `unknown`.
+
+The reason scrubber is intentionally lossy. It replaces paths, home-directory
+forms, URLs, e-mail addresses, IP addresses, host names, long numeric IDs and
+token-like strings with fixed markers. It then recognizes complete known diagnostic forms and emits fixed summaries,
+replacing all other free text with `<redacted>` and the kinds of syntax removed. This
+second step also removes short secrets, single-label hosts, encoded paths and
+quoted conversation which pattern matching alone cannot identify. Even a bare
+public host name may be removed. Terminal `detail`, prompts and conversation
+events are excluded entirely. The scrubbed reason is limited to 2000 characters
+including `<truncated>`. The final issue URL is limited to 8000 encoded bytes;
+if needed, the reason is shortened first with the same marker. Metadata remains.
+
+The URL targets the project's issue creation form. Hataori does not open it or
+send anything to GitHub. The person reads the draft, optionally opens the link,
+reviews the prefilled issue and chooses whether to submit it. An optional [agent-written summary](report-summary.md) requires an explicit
+request and uses the owner's configured agent and quota. Ordinary drafts never
+start an agent; nothing submits an issue automatically.
+
+## Optional tracker delivery
+
+
+Set `report_dsn` to an HTTPS Sentry DSN to enable tracker choices. The default
+is an empty string: no destination, no sending, and the existing offer and
+`hataori report` behavior stay unchanged. Hataori has no built-in destination.
+The command never sends to a tracker, including with `--summary`.
+
+The notice names the destination host and explains that summarizing shares
+bounded recent events with the owner's configured agent and uses its quota.
+`report_privacy_note` optionally adds up to 500 characters of operator-provided
+retention/deletion information. The note is shown to the owner, never included
+in the tracker event. Treat the DSN as configuration secret; it is never shown
+in messages or configuration-validation errors.
+
+With a destination, the owner has three choices:
+
+- **Summarize and send** summarizes the group's first failure and sends once.
+- **Summarize and send (always)** does the same and saves consent for new offers
+  created after that choice, at this exact destination. Existing pending offers
+  are not sent retroactively. New groups say **Sent automatically** and show
+  **Stop sending automatically**, which clears that consent. Consent survives
+  restart and is scoped to the owner and full destination (including project).
+- **Don't send** records that nothing was sent. Later clicks cannot reverse or
+  repeat that group's decision.
+
+The GitHub draft remains a secondary **File on GitHub yourself** text link.
+Every sent notice includes the exact JSON event. Oversized notices retain the
+host, quota/privacy notice and delivery status above a complete text attachment.
+That private attachment includes the offer's private thread context; it is not
+the tracker request and should not be shared as though it were the event.
+
+The event is constructed with an explicit field allowlist:
+
+| Field | Contents |
+| --- | --- |
+| `message` | Draft title and scrubbed failure reason |
+| `tags` | `hataori_version`, `os`, `architecture`, `adapter`, `cli_version`, `operation` from the draft |
+| `fingerprint` | The existing offer grouping hash of scrubbed reason, hataori version and adapter |
+| `extra` | Draft `state`, UTC `date`, and the existing scrubbed `summary` |
+| `event_id` | Random UUID for the tracker protocol; no instance or thread identity |
+
+No thread number/link, chat/user identity, repository, workspace path, raw
+conversation, prompt, terminal output, environment, attachment, DSN or privacy
+note is added to the event. Only the existing summary function handles agent
+output; its scrubber is the privacy boundary for the summary. The tracker
+naturally observes its network connection; no client address is added as an
+event field. There is no SDK collecting additional context.
+
+A durable claim precedes the summary, and a separate durable reservation
+precedes the network request. Each 24-hour group runs at most one summary and
+one submission; later failures update its count. A crash after either claim
+leaves an interrupted or unconfirmed notice, without repeating the operation.
+The body is sent through the [Sentry store API](https://develop.sentry.dev/sdk/foundations/envelopes/event-payloads/)
+over HTTPS, with a ten-second timeout and no redirects. There are zero automatic
+retries, including for server errors: acceptance may have occurred even when a
+response is lost. Failures are shown without echoing remote response text.
+
+At most 20 attempts are reserved per instance in any rolling hour, across all
+owners, destinations and front ends. Failed or interrupted attempts consume a
+slot; a restart does not reset it. The 21st attempt is refused in its notice,
+not queued for later. A requested summary may already have used agent quota
+before the send limit is checked. Stopping automatic sending while a summary
+runs prevents its later send; an already-reserved request may finish. Old
+buttons are bound to their displayed destination, and Stop is bound to the
+particular consent generation, so stale clicks cannot redirect reports or
+revoke a later opt-in.

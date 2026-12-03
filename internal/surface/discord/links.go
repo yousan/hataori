@@ -39,7 +39,7 @@ func (d *Driver) renderLinks(m surface.Message) (surface.Message, error) {
 	links := m.Links
 	m.Links = nil
 	for _, link := range links {
-		if utf8.RuneCountInString(link.URL) <= d.MaxLinkURL() {
+		if !link.Plain && utf8.RuneCountInString(link.URL) <= d.MaxLinkURL() {
 			m.Links = append(m.Links, link)
 		} else {
 			m.Text += "\n" + link.Label + ": <" + link.URL + ">"
@@ -79,6 +79,9 @@ func (d *Driver) linkFile(ctx context.Context, conv surface.Conversation, key, e
 		"content":    "The complete draft and URL exceed Discord's 2000 UTF-16 code-unit message limit. Download report-draft.txt for the complete text. This download is private; review it before sharing. If you request a summary, recent thread events go to your configured agent and use your agent quota. Nothing is submitted automatically.",
 		"components": rows, "allowed_mentions": map[string]any{"parse": []string{}}, "flags": 4,
 		"attachments": []map[string]any{{"id": 0, "filename": "report-draft.txt"}},
+	}
+	if m.AttachmentNotice != "" {
+		body["content"] = m.AttachmentNotice + "\nDownload report-draft.txt for the complete report and link."
 	}
 	route := rest.CreateMessage.Compile(nil, ch)
 	if editID != "" {

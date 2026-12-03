@@ -132,3 +132,56 @@ func TestReportLinkTooLongProvidesLosslessAttachment(t *testing.T) {
 	}
 
 }
+
+// The input envelopes come from existing test-server captures, including the
+// real direct-message POST/PATCH response shapes. No production data is used.
+func TestTrackerChoicesAndReceiptCapturedResponses(t *testing.T) {
+	r := newFakeREST(t)
+	dm := payload(t, "person/rest-open-direct.json")
+	posted := payload(t, "person/rest-post-button.json")
+	conv := surface.Conversation{Channel: id(dm["id"])}
+	postKey := "POST /channels/" + conv.Channel + "/messages"
+	editKey := "PATCH /channels/" + conv.Channel + "/messages/" + id(posted["id"])
+	r.serve(t, postKey, "person/rest-post-button.json")
+	r.serve(t, editKey, "person/rest-edit-direct.json")
+	d := testDriver(t, botID(t), r, nil)
+	notice := "Destination: tracker.invalid. Summarizing uses your configured agent and agent quota.\nFixture privacy note."
+	choices := []surface.Choice{{Label: "Summarize and send", Token: "report-send:once:1:fixture:0"}, {Label: "Summarize and send (always)", Token: "report-send:always:1:fixture:0"}, {Label: "Don't send", Token: "report-send:no:1:fixture:0"}}
+	m := surface.Message{Text: notice + "\nComplete scrubbed draft", Choices: choices, Links: []surface.Link{{Label: "File on GitHub yourself", URL: "https://example.invalid/new", Plain: true}}, AttachmentNotice: notice}
+	ref, err := d.Post(context.Background(), conv, "report.1", m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := content(t, r.requests(postKey)[0])
+	tokens := buttonTokens(t, b)
+	if len(tokens) != 3 {
+		t.Fatalf("got %d buttons", len(tokens))
+	}
+	// Button objects must have the captured service component shape.
+	captured := capture(t, "choices/rest-post-buttons.json")["request"].(map[string]any)["body"].(map[string]any)
+	shape := captured["components"].([]any)[0].(map[string]any)["components"].([]any)[0].(map[string]any)
+	row := b["components"].([]any)[0].(map[string]any)["components"].([]any)
+	for i, c := range choices {
+		button := row[i].(map[string]any)
+		if tokens[i] != c.Token || button["label"] != c.Label || button["type"] != shape["type"] || button["custom_id"] == nil {
+			t.Fatalf("invalid button: %v", button)
+		}
+	}
+	if len(b["components"].([]any)) != 1 || b["content"] != m.Text+"\nFile on GitHub yourself: <https://example.invalid/new>" {
+		t.Fatalf("secondary link is not plain: %v", b)
+	}
+	m.Text = notice + "\nSent automatically to tracker.invalid.\nExact event submitted:\n" + strings.Repeat("safe content ", 250)
+	m.AttachmentNotice = notice + "\nSent automatically to tracker.invalid."
+	m.Choices = []surface.Choice{{Label: "Stop sending automatically", Token: "report-send:stop:1:fixture:1"}}
+	if err := d.Edit(context.Background(), ref, m); err != nil {
+		t.Fatal(err)
+	}
+	b, names := content(t, r.requests(editKey)[0])
+	text := b["content"].(string)
+	if len(names) != 1 || names[0] != "report-draft.txt" || !strings.Contains(text, notice) || !strings.Contains(text, "Sent automatically") || strings.Contains(text, "Nothing is submitted automatically") {
+		t.Fatalf("misleading or incomplete attachment notice: %v", b)
+	}
+	if got := buttonTokens(t, b); len(got) != 1 || got[0] != m.Choices[0].Token {
+		t.Fatal("missing Stop choice")
+	}
+}
