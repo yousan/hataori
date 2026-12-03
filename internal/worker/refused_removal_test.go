@@ -32,25 +32,36 @@ func TestRefusedRemovalWorkspaceTransfersAndRestarts(t *testing.T) {
 		t.Fatalf("want proof refusal: %+v", rec)
 	}
 	var trash string
+	var history trashRecord
 	for _, tr := range f.r.state.Trashes {
 		trash = tr.Handle
+		history = *tr
 	}
 	assertRefusedHistory := func(target workerproto.Target, phase string) {
 		t.Helper()
 		for _, op := range []string{"restore", "acknowledge", "purge"} {
+			code := "wrong_target"
+			if phase == "before" {
+				code = "not_ready"
+				if op == "purge" {
+					code = "denied"
+				}
+			}
 			reply := f.call(f.request(op, phase+"-"+op, &target, workerproto.Trash{Trash: trash}))
-			if reply.Kind != "refusal" {
+			if reply.Kind == "refusal" {
+				refused(t, reply, code)
+			} else {
 				var rec workerproto.Receipt
 				if err := json.Unmarshal(reply.Body, &rec); err != nil {
 					t.Fatal(err)
 				}
-				if rec.State != "refused" {
+				if rec.State != "refused" || rec.Refusal == nil || rec.Refusal.Code != code {
 					t.Fatalf("historical trash authorized %s: %+v", op, rec)
 				}
 			}
 		}
 		tr := f.r.state.Trashes[workspaceKey(f.target, trash)]
-		if tr.State != "refused" || tr.Acknowledged {
+		if *tr != history {
 			t.Fatalf("refused history changed: %+v", tr)
 		}
 	}
