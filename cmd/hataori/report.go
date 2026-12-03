@@ -15,16 +15,24 @@ import (
 
 	"github.com/yousan/hataori/internal/agent"
 	"github.com/yousan/hataori/internal/forge/github"
+	"github.com/yousan/hataori/internal/instance"
 	"github.com/yousan/hataori/internal/report"
 	"github.com/yousan/hataori/internal/store"
 )
 
-// reportMain is offline and read-only. It does not open instance configuration,
-// connect to a daemon, migrate a database, probe a CLI or contact a service.
+type reportSummaryRequester func(context.Context, string, *instance.Config, *sql.DB, int64, uint64) (report.Draft, error)
+
+// reportMain is offline and read-only unless --summary explicitly requests a
+// separate configured agent turn. Neither path changes the failed session.
 func reportMain(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	return reportMainWithSummary(ctx, args, stdout, stderr, requestedReportSummary)
+}
+
+func reportMainWithSummary(ctx context.Context, args []string, stdout, stderr io.Writer, requestSummary reportSummaryRequester) int {
 	fs := flag.NewFlagSet("report", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	root := fs.String("root", os.Getenv("HATAORI_ROOT"), "the instance root")
+	summary := fs.Bool("summary", false, "request one separate summary turn using your configured agent and quota")
 	var pos []string
 	for {
 		if err := fs.Parse(args); err != nil {
@@ -37,7 +45,7 @@ func reportMain(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		args = fs.Args()[1:]
 	}
 	if *root == "" || len(pos) != 1 || !isNumber(pos[0]) {
-		fmt.Fprintln(stderr, "usage: hataori report THREAD --root DIR")
+		fmt.Fprintln(stderr, "usage: hataori report THREAD [--summary] --root DIR")
 		return exitUsage
 	}
 	id, _ := strconv.ParseInt(strings.TrimPrefix(pos[0], "#"), 10, 64)
@@ -54,7 +62,7 @@ func reportMain(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(1)
-	draft, _, err := report.Load(ctx, db, id, reportIdentity, reportIssueURL)
+	draft, position, err := report.Load(ctx, db, id, reportIdentity, reportIssueURL)
 	if errors.Is(err, report.ErrNothing) {
 		fmt.Fprintln(stdout, report.ErrNothing)
 		return exitError
@@ -62,6 +70,19 @@ func reportMain(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	if err != nil {
 		fmt.Fprintln(stderr, "hataori report: cannot read recorded failure")
 		return exitError
+	}
+	if *summary {
+		cfg, err := instance.ReadConfig(*root)
+		if err != nil {
+			fmt.Fprintln(stderr, "hataori report: cannot read configuration for requested summary")
+			return exitError
+		}
+		fmt.Fprintln(stderr, "Requested summary: recent thread events are sent to your configured agent and use your agent quota. Nothing is submitted to an issue tracker.")
+		draft, err = requestSummary(ctx, *root, cfg, db, id, position)
+		if err != nil {
+			fmt.Fprintf(stderr, "hataori report: summary unavailable or failed; no report was submitted: %v\n", err)
+			return exitError
+		}
 	}
 	if _, err := fmt.Fprintf(stdout, "%s\n%s\n", draft.Markdown, draft.URL); err != nil {
 		return exitError

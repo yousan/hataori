@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"syscall"
@@ -19,7 +20,7 @@ import (
 
 // The empty environment protocol, pinned Direct catalog and actual tools were
 // checked together. A different CLI, model or catalog needs a new real capture.
-const confinedVersion = "codex-cli 0.163.0"
+const confinedVersion = "codex-cli 0.173.0"
 const confinedModel = "gpt-6-luna"
 const confinedHome = "codex-confined"
 const confinedInstructions = confinedHome + "/instructions.txt"
@@ -31,7 +32,7 @@ var confinedCatalog []byte
 var confinedAstraCatalog []byte
 
 // confinedModelCatalog is the single admission check for launch and recovery.
-// Catalogs are isolated per model so the existing Luna catalog stays byte-identical.
+// Catalogs retain the verified model instructions and explicitly remove native patch tools.
 func confinedModelCatalog(model, effort string) ([]byte, error) {
 	var data []byte
 	switch model {
@@ -44,16 +45,17 @@ func confinedModelCatalog(model, effort string) ([]byte, error) {
 	}
 	var catalog struct {
 		Models []struct {
-			Slug    string `json:"slug"`
-			Mode    string `json:"tool_mode"`
-			Default string `json:"default_reasoning_level"`
+			Slug    string          `json:"slug"`
+			Mode    string          `json:"tool_mode"`
+			Patch   json.RawMessage `json:"apply_patch_tool_type"`
+			Default string          `json:"default_reasoning_level"`
 			Efforts []struct {
 				Effort string `json:"effort"`
 			} `json:"supported_reasoning_levels"`
 		} `json:"models"`
 	}
-	if err := json.Unmarshal(data, &catalog); err != nil || len(catalog.Models) != 1 || catalog.Models[0].Slug != model || catalog.Models[0].Mode != "direct" {
-		return nil, fmt.Errorf("requires a verified Direct model catalog")
+	if err := json.Unmarshal(data, &catalog); err != nil || len(catalog.Models) != 1 || catalog.Models[0].Slug != model || catalog.Models[0].Mode != "direct" || !bytes.Equal(catalog.Models[0].Patch, []byte("null")) {
+		return nil, fmt.Errorf("requires a verified Direct model catalog without native patch tools")
 	}
 	if effort == "" {
 		effort = catalog.Models[0].Default
@@ -64,6 +66,22 @@ func confinedModelCatalog(model, effort string) ([]byte, error) {
 		}
 	}
 	return nil, fmt.Errorf("requires a verified effort for the confined model")
+}
+
+// Recognize the exact previously generated catalogs so an existing session can
+// receive the new restriction on relaunch. This does not admit those catalogs
+// for execution: launch always writes the current verified catalog.
+func recognizedConfinedCatalog(data []byte) bool {
+	for _, current := range [][]byte{confinedCatalog, confinedAstraCatalog} {
+		if bytes.Equal(data, current) {
+			return true
+		}
+		previous := bytes.Replace(current, []byte(`"apply_patch_tool_type": null`), []byte(`"apply_patch_tool_type": "freeform"`), 1)
+		if bytes.Equal(data, previous) {
+			return true
+		}
+	}
+	return false
 }
 
 const confinedCatalogFile = confinedHome + "/model-catalog.json"
@@ -78,7 +96,13 @@ const confinedInputNote = "In input, (at) stands for @ and (dollar) stands for $
 // authentication read-only: a refresh cannot overwrite the original authentication file. Only
 // explicit runtime paths and supplied MCP commands/absolute arguments are
 // mounted. No authentication bytes are read or copied by hataori.
-func (a *Adapter) confinedLaunch(spec agent.Spec) (agent.Launch, error) {
+func (a *Adapter) confinedLaunch(spec agent.Spec) (launch agent.Launch, launchErr error) {
+	versionVerified := false
+	defer func() {
+		if versionVerified && launchErr != nil {
+			launchErr = &agent.VersionVerifiedError{Err: launchErr}
+		}
+	}()
 	refuse := func(why string) (agent.Launch, error) {
 		return agent.Launch{}, fmt.Errorf("%s: confined launch refused: %s", Name, why)
 	}
@@ -105,9 +129,17 @@ func (a *Adapter) confinedLaunch(spec agent.Spec) (agent.Launch, error) {
 		return refuse("cannot resolve Codex executable")
 	}
 	version, _, err := a.run(context.Background(), spec, "--version")
-	if err != nil || strings.TrimSpace(string(version)) != confinedVersion {
+	if err != nil {
 		return refuse("requires the verified CLI " + confinedVersion)
 	}
+	if installed := strings.TrimSpace(string(version)); installed != confinedVersion {
+		installed = reportedCLIVersion(version)
+		if installed == confinedVersion {
+			installed = "unrecognized output" // Extra output does not weaken the exact verification check.
+		}
+		return agent.Launch{}, &agent.UnverifiedVersionError{Agent: Name, Installed: installed, Verified: confinedVersion}
+	}
+	versionVerified = true
 
 	_, status, err := a.run(context.Background(), spec, "login", "status")
 	if err != nil || strings.TrimSpace(string(status)) != "Logged in using ChatGPT" {
@@ -168,7 +200,7 @@ func (a *Adapter) confinedLaunch(spec agent.Spec) (agent.Launch, error) {
 	}
 	if data, err := os.ReadFile(filepath.Join(spec.StateDir, confinedCatalogFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return refuse("cannot inspect existing generated model catalog")
-	} else if err == nil && !bytes.Equal(data, confinedCatalog) && !bytes.Equal(data, confinedAstraCatalog) {
+	} else if err == nil && !recognizedConfinedCatalog(data) {
 		return refuse("refusing to overwrite an unrecognized model catalog")
 	}
 	// A fresh generated config is the only user config in this namespace.
@@ -264,6 +296,18 @@ func (a *Adapter) confinedLaunch(spec agent.Spec) (agent.Launch, error) {
 	}
 	argv = append(argv, cli, "app-server")
 	return agent.Launch{Argv: argv, Env: env, Files: map[string][]byte{confinedHome + "/config.toml": []byte(config), confinedInstructions: []byte(instructions), confinedCatalogFile: catalog}, Confined: true, NoWriteTools: true, NoCommands: true, NoMentions: true}, nil
+}
+
+var cliVersionLine = regexp.MustCompile(`^codex-cli [0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$`)
+
+// Bound and normalize only the reported version, never the admission check.
+func reportedCLIVersion(output []byte) string {
+	line, _, _ := strings.Cut(string(output), "\n")
+	line = strings.TrimSpace(line)
+	if len(line) <= 64 && cliVersionLine.MatchString(line) {
+		return line
+	}
+	return "unrecognized output"
 }
 
 func (c *codec) inputText(text string) string {

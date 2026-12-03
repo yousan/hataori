@@ -1,5 +1,9 @@
 # Astra confined supervisor follow-up (#1198)
 
+For the later verified CLI upgrade and additional native-patch restriction, see
+[#1444](../codex-supervisor-1444/README.md). The evidence below is the original
+0.163.0 model-admission proof.
+
 This focused follow-up to closed #1088 admits explicitly configured
 `gpt-6-astra` alongside the existing `gpt-6-luna` supervisor model. It keeps the
 Linux / `codex-cli 0.163.0` pin, Direct tool mode, isolated CLI state, empty

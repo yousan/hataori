@@ -71,7 +71,7 @@ func dashboardOverviewDensity(t *testing.T, lang string, hasOutput bool) {
 			answer(threads[n-1])
 		case "/api/scopes":
 			answer([]any{map[string]any{"key": "synthetic", "name": "#Synthetic"}})
-		case "/api/layout", "/api/limits", "/api/clients", "/api/threadevents":
+		case "/api/layout", "/api/limits", "/api/clients", "/api/threadevents", "/api/pluginviews":
 			answer([]any{})
 		case "/api/act/may", "/api/operate/may":
 			answer(map[string]any{"may": false})

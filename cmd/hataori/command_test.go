@@ -50,7 +50,7 @@ func TestMain(m *testing.M) {
 			os.Exit(firstWorkerSleeper(os.Args[2:]))
 		case "first-worker-ssh":
 			os.Exit(firstWorkerSSHClient(os.Args[2:]))
-		case "host", "hook", "login-guard", "mcp", "statusline", "signin", "threads", "exec", "pipe": // signin: as hataori on the host, run over SSH by hataori connect; threads: run by a test plugin
+		case "host", "report-summary-host", "hook", "login-guard", "mcp", "statusline", "signin", "threads", "exec", "pipe": // signin: as hataori on the host, run over SSH by hataori connect; threads: run by a test plugin
 			// As main runs them: SIGINT and SIGTERM do not end the process.
 			ctx, _ := signalContext()
 			os.Exit(runCtx(ctx, os.Args[1:], os.Stdout, os.Stderr))
