@@ -214,3 +214,25 @@ test("401 from an overlapping refresh cancels a pending retry", async () => {
   assert.equal(d.counts.threads, reads);
   d.unmount();
 });
+
+for (const endpoint of ["threads", "scopes", "layout"]) test(`failed event refreshes do not grow ${endpoint} retry backoff`, async () => {
+  const d = dashboard();
+  await settle();
+  const good = d.state.threads;
+  d.fail(endpoint);
+  for (let i = 0; i < 4; i++) {
+    d.event();
+    await d.tick(150);
+    assert.equal(d.state.threads, good);
+  }
+  const reads = d.counts.threads;
+  d.recover();
+  await d.tick(1999);
+  assert.equal(d.counts.threads, reads, "wait for the first backoff step");
+  await d.tick(1);
+  assert.equal(d.counts.threads, reads + 1);
+  assert.equal(d.state.threads.length, 2, "recover within 2 seconds of quiet");
+  await d.tick(30000);
+  assert.equal(d.counts.threads, reads + 1, "successful retry stops recovery");
+  d.unmount();
+});

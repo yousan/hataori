@@ -171,7 +171,7 @@ export function useDashboard(): Dashboard {
 
     // read reads the list, and what each thread that needs attention waits
     // on. Only the newest read is kept.
-    const read = async () => {
+    const read = async (retrying = false) => {
       if (closed || out) return;
       clearTimeout(timer);
       timer = undefined;
@@ -184,7 +184,7 @@ export function useDashboard(): Dashboard {
         const [ts, ss, ls] = await Promise.all([threads(), scopes(), layout()]);
         // A thread that goes away between the list and its detail keeps
         // the list good: it shows without what it waits on until the next
-        // read.
+        // read. Detail failures alone do not schedule list recovery.
         const details = await Promise.all(
           ts.filter(needsAttention).map((x) =>
             thread(x.id, detailEvents).catch((err) => {
@@ -204,8 +204,10 @@ export function useDashboard(): Dashboard {
       } catch (err) {
         if (err instanceof SignedOut) signedOut();
         else if (n === reads.current) {
-          later(retryWait);
-          retryWait = Math.min(retryWait * 2, maxRetryDelay);
+          // Only a failed automatic retry grows the wait. Event bursts
+          // must not push recovery farther away while the route is down.
+          if (retrying) retryWait = Math.min(retryWait * 2, maxRetryDelay);
+          later(retryWait, true);
         }
       }
     };
@@ -239,14 +241,14 @@ export function useDashboard(): Dashboard {
     // later reads once after the events of the next refreshDelay, however
     // many come: a steady flow of events does not hold the read back.
     // A failed refresh uses the same single timer, so retries cannot pile up.
-    const later = (delay = refreshDelay) => {
+    const later = (delay = refreshDelay, retrying = false) => {
       if (closed || out) return;
       if (timer !== undefined && delay >= timerDelay) return;
       clearTimeout(timer);
       timerDelay = delay;
       timer = setTimeout(() => {
         timer = undefined;
-        read();
+        read(retrying);
       }, delay);
     };
     const at = (pos: number) => {
