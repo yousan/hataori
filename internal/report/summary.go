@@ -82,8 +82,9 @@ func Summarize(ctx context.Context, db *sql.DB, thread int64, position uint64, i
 }
 
 // WithSummary never exposes the raw agent output, including on truncation.
+// The summary is prose, so it uses ScrubSummary, not the one-line Scrub.
 func WithSummary(d Draft, raw string, issueURL func(string, string) string) Draft {
-	s := Scrub(raw)
+	s := ScrubSummary(raw)
 	if utf8.RuneCountInString(raw) > SummaryLimit {
 		s = strings.TrimSuffix(s, truncated) + truncated
 	}
