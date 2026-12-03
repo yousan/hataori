@@ -53,8 +53,21 @@ merged when all of these hold for its exact current head:
    pty code, the dashboard's browser tests or the desktop app also needs a
    macOS run: the same `go test` command, on a macOS machine, for the
    affected packages and the packages that import them. A PR that changes
-   `desktop/` also runs `bash desktop/scripts/hosted-check.sh` there, the
-   check `desktop-macos` runs on main. A PR that changes
+   `desktop/` also runs there, as an ordinary user, the parts of
+   `desktop-macos` that need no disposable runner:
+
+   ```sh
+   go test -p 1 -count=1 ./internal/nativehttp ./internal/desktopstate \
+     ./internal/desktopsetup ./internal/desktopbridge
+   npm ci --ignore-scripts --prefix desktop
+   node desktop/node_modules/electron/install.js
+   npm test --prefix desktop
+   npm run make --prefix desktop
+   ```
+
+   `desktop/scripts/hosted-check.sh` itself, with its runtime fixture, runs
+   only on a GitHub-hosted runner: main's `desktop-macos` run covers it after
+   the merge. A PR that changes
    `internal/holder/tmux`, `internal/hostterm` or
    `internal/runner/closed_terminal_test.go` keeps the hosted tmux matrix:
    pull requests still run it for those paths.
