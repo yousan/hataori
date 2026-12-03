@@ -219,6 +219,10 @@ func (d *Driver) Post(ctx context.Context, conv surface.Conversation, key string
 	var renderErr error
 	m, renderErr = d.renderLinks(m)
 	if renderErr != nil {
+		var overflow *linkOverflow
+		if errors.As(renderErr, &overflow) {
+			return d.linkFile(ctx, conv, key, "", overflow)
+		}
 		return surface.MessageRef{}, renderErr
 	}
 	if m.ReplyTo != nil && strings.HasPrefix(m.ReplyTo.ID, commandReplyPrefix) {
@@ -379,9 +383,15 @@ func nonce(key string, i int) string {
 // Edit replaces the text of a posted message. A text longer than one
 // message is refused: an edit cannot become several messages.
 func (d *Driver) Edit(ctx context.Context, ref surface.MessageRef, m surface.Message) error {
+	hadLinks := len(m.Links) > 0
 	var renderErr error
 	m, renderErr = d.renderLinks(m)
 	if renderErr != nil {
+		var overflow *linkOverflow
+		if errors.As(renderErr, &overflow) {
+			_, err := d.linkFile(ctx, ref.Conv, "", ref.ID, overflow)
+			return err
+		}
 		return renderErr
 	}
 	ch, err := target(ref.Conv)
@@ -402,6 +412,9 @@ func (d *Driver) Edit(ctx context.Context, ref surface.MessageRef, m surface.Mes
 	// An edit replaces the message: no choices remove its buttons and its
 	// menu.
 	body := map[string]any{"content": m.Text, "components": buttons}
+	if hadLinks {
+		body["attachments"] = []any{}
+	} // Replace any previous downloadable report.
 	return wrap("edit", d.client.Do(rest.UpdateMessage.Compile(nil, ch, id), body, nil, rest.WithCtx(ctx)))
 }
 

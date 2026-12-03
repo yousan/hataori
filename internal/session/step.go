@@ -170,6 +170,7 @@ func (s Snapshot) ended() control.State {
 
 // OpenTurn is a turn that has started and not ended.
 type OpenTurn struct {
+	ID        int64  // durable machine identity, zero before insertion
 	By        string // ByCaller, ByAgent or ByTerminal
 	Principal control.Principal
 	From      string // the "<client>:<id>" the input that started it came from
@@ -396,6 +397,9 @@ func stepAgent(s Snapshot, in Input, r *Result,
 		}
 	case agent.TurnEnded:
 		if s.State != control.Running || s.Turn == nil {
+			return false
+		}
+		if (e.NativeTurn != "" && e.Turn == 0) || (e.Turn != 0 && e.Turn != s.Turn.ID) {
 			return false
 		}
 		ended := Ended{Outcome: Completion, Background: e.Background, Subagents: e.Subagents}
