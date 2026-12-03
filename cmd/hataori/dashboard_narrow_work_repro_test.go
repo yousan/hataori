@@ -1,20 +1,15 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 )
-
-const narrowWorkBrokenNavigation = "HATAORI_TEST_NARROW_WORK_BROKEN_NAVIGATION"
 
 // Isolate the density test's navigation transition using the shipped page and
 // browser fixture. All API data is synthetic; no daemon or service is started.
@@ -22,13 +17,13 @@ func TestDashboardNarrowOverviewToWork(t *testing.T) {
 	for _, lang := range []string{"en", "ja"} {
 		t.Run(lang, func(t *testing.T) {
 			for _, scheme := range []string{"light", "dark"} {
-				t.Run(scheme, func(t *testing.T) { dashboardNarrowWorkRepro(t, lang, scheme) })
+				t.Run(scheme, func(t *testing.T) { dashboardNarrowWorkRepro(t, lang, scheme, false) })
 			}
 		})
 	}
 }
 
-func dashboardNarrowWorkRepro(t *testing.T, lang, scheme string) {
+func dashboardNarrowWorkRepro(t *testing.T, lang, scheme string, broken bool) string {
 	threads := make([]map[string]any, 24)
 	for i := range threads {
 		threads[i] = map[string]any{
@@ -105,12 +100,36 @@ func dashboardNarrowWorkRepro(t *testing.T, lang, scheme string) {
 	narrowWorkWait(t, b, "narrow Overview and Detailed columns", `!!document.querySelector('.shell.narrow') && innerWidth===390 && visible(document.querySelector('[data-app-panel=overview]')) && document.querySelector('.dashboard-overview')?.dataset.technical==='true'`)
 	narrowWorkClick(t, b, `[data-overview-technical]`)
 	narrowWorkWait(t, b, "narrow default columns and first thread", `document.querySelector('.dashboard-overview')?.dataset.technical==='false' && document.querySelector('.dashboard-overview tbody tr[data-thread]')?.dataset.thread==='1' && visible(document.querySelector('.dashboard-overview tr[data-thread="1"] .row-open'))`)
-	if os.Getenv(narrowWorkBrokenNavigation) == "1" {
+	if broken {
 		// Test-only negative control: block the row click before React sees it.
 		b.eval(`document.addEventListener('click', e => {if(e.target.closest('.dashboard-overview .row-open')) {e.preventDefault();e.stopImmediatePropagation()}}, true); true`, nil)
 	}
-	narrowWorkClick(t, b, `.dashboard-overview tr[data-thread="1"] .row-open`)
-	narrowWorkWait(t, b, "narrow first row selects thread 1 and shows Work summary", `history.state?.hataoriThread===1 && document.querySelector('[data-app-panel=work]')?.dataset.active==='true' && visible(document.querySelector('[data-app-panel=work]')) && visible(document.querySelector('[data-narrow-thread="1"]')) && visible(document.querySelector('[data-work-summary="1"]')) && document.querySelector('[data-work-summary="1"] .work-last summary span')?.textContent==='Synthetic output for work 1' && document.querySelector('.dashboard-overview tr[aria-current=true]')?.dataset.thread==='1' && !visible(document.querySelector('[data-app-panel=overview]'))`)
+	checkTransition := func(reporter browserTest) {
+		narrowWorkClick(reporter, b, `.dashboard-overview tr[data-thread="1"] .row-open`)
+		narrowWorkWait(reporter, b, "narrow first row selects thread 1 and shows Work summary", `history.state?.hataoriThread===1 && document.querySelector('[data-app-panel=work]')?.dataset.active==='true' && visible(document.querySelector('[data-app-panel=work]')) && visible(document.querySelector('[data-narrow-thread="1"]')) && visible(document.querySelector('[data-work-summary="1"]')) && document.querySelector('[data-work-summary="1"] .work-last summary span')?.textContent==='Synthetic output for work 1' && document.querySelector('.dashboard-overview tr[aria-current=true]')?.dataset.thread==='1' && !visible(document.querySelector('[data-app-panel=overview]'))`)
+	}
+	if !broken {
+		checkTransition(t)
+		return ""
+	}
+	// Capture only the final action/assertion's Fatalf. The parent testing.T
+	// still owns browser/server cleanup, even when the captured goroutine exits.
+	recorder := &browserRecorder{message: make(chan string, 1)}
+	b.t = recorder
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		checkTransition(recorder)
+	}()
+	<-finished
+	b.t = t
+	select {
+	case message := <-recorder.message:
+		return message
+	default:
+		t.Fatal("broken navigation did not fail the named assertion")
+		return ""
+	}
 }
 
 // Keep visibility checks and failure facts local: the shared browser until/click
@@ -121,7 +140,7 @@ const narrowWorkVisible = `const visible=e=>{
   return r.width>0 && r.height>0 && r.bottom>0 && r.right>0 && r.top<innerHeight && r.left<innerWidth;
 };`
 
-func narrowWorkClick(t *testing.T, b *browser, selector string) {
+func narrowWorkClick(t browserTest, b *browser, selector string) {
 	t.Helper()
 	narrowWorkWait(t, b, "click target visible", `visible(document.querySelector(`+js(selector)+`))`)
 	var clicked bool
@@ -130,7 +149,7 @@ func narrowWorkClick(t *testing.T, b *browser, selector string) {
 	}
 }
 
-func narrowWorkWait(t *testing.T, b *browser, what, expr string) {
+func narrowWorkWait(t browserTest, b *browser, what, expr string) {
 	t.Helper()
 	for deadline := time.Now().Add(b.timeout); ; time.Sleep(b.poll) {
 		var ok bool
@@ -143,7 +162,7 @@ func narrowWorkWait(t *testing.T, b *browser, what, expr string) {
 	}
 }
 
-func narrowWorkFailure(t *testing.T, b *browser, what string) {
+func narrowWorkFailure(t browserTest, b *browser, what string) {
 	t.Helper()
 	var facts json.RawMessage
 	if b.evalException(`(() => {`+narrowWorkVisible+`
@@ -172,25 +191,14 @@ func narrowWorkFailure(t *testing.T, b *browser, what string) {
 }
 
 func TestDashboardNarrowOverviewToWorkBrokenNavigation(t *testing.T) {
-	chromePath(t) // Preserve the browser fixture's skip policy when not installed.
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestDashboardNarrowOverviewToWork$/^en$/^light$", "-test.timeout=50s")
-	cmd.Env = append(os.Environ(), narrowWorkBrokenNavigation+"=1")
-	output, err := cmd.CombinedOutput()
-	if ctx.Err() != nil {
-		t.Fatal("broken-navigation control exceeded its deadline")
-	}
-	if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 1 {
-		t.Fatalf("broken navigation must fail the named assertion: %v", err)
-	}
+	output := dashboardNarrowWorkRepro(t, "en", "light", true)
 	for _, want := range []string{"the page never showed narrow first row selects thread 1 and shows Work summary", "NARROW_WORK_DIAGNOSTICS", `"expectedThread":1`, `"historyThread":null`, `"view":"overview"`, `"viewport":{"width":390,"height":844,"narrow":true}`, `"overviewVisible":true`, `"workVisible":false`, `"summaryVisible":false`} {
-		if !strings.Contains(string(output), want) {
+		if !strings.Contains(output, want) {
 			t.Errorf("broken-navigation output lacks %s", want)
 		}
 	}
 	for _, forbidden := range []string{"<div", "Synthetic work", "Synthetic output", "synthetic-person", "example.test"} {
-		if strings.Contains(string(output), forbidden) {
+		if strings.Contains(output, forbidden) {
 			t.Error("broken-navigation diagnostic leaked fixture content or HTML")
 		}
 	}
