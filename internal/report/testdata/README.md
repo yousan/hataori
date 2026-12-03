@@ -47,3 +47,13 @@ wait for the host to end. No production access or new capture was performed for
 #1359. The other durations, the `start` variant, and every rejected form in
 `host_timeout_test.go` are generated invariants and adversarial controls, not
 additional real captures.
+
+## The six recorded forms
+
+`recorded_forms_test.go` reads one capture per start/resume failure form that
+[issue #1350](https://github.com/yousan/hataori/issues/1350) recorded on a real
+instance and checks that none of them becomes `<redacted>`. Besides the files
+described above (`confined-refusal.txt`, `settings-required.txt`,
+`host-timeout.txt`, `clone-exit.txt`), `blocked-at-start.txt` and
+`cannot-resume.txt` are the two plain reasons from the same table, copied as
+recorded. No production access or new capture was performed for #1350.
