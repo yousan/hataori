@@ -44,6 +44,7 @@ jobs:
     outputs:
       code: ${{ steps.filter.outputs.code == 'true' || steps.filter.outputs.policy == 'true' }}
       tmux: ${{ steps.filter.outputs.tmux }}
+      tmux_code: ${{ steps.filter.outputs.tmux_code }}
     steps:
       - uses: actions/checkout@v4
       - name: Require complete diff base
@@ -63,8 +64,11 @@ jobs:
 
   tmux:
     needs: changes
+    # Pull requests run the matrix only when they change the tmux-dependent
+    # code itself: the local merge gate cannot run it (docs/testing.md).
     if: >-
-      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (github.event_name != 'pull_request' ||
+        (!github.event.pull_request.draft && needs.changes.outputs.tmux_code == 'true')) &&
       (github.event_name == 'workflow_dispatch' ||
         (needs.changes.outputs.code == 'true' && needs.changes.outputs.tmux == 'true'))
     runs-on: ubuntu-24.04

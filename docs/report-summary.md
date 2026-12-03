@@ -11,10 +11,29 @@ directory, using the existing adapter confinement contract with no MCP tools.
 It never resumes or changes the failed conversation. Unsupported confinement
 is refused; there is no unrestricted fallback.
 
-Before the owner sees the result, the summary passes through the same
-closed-vocabulary scrubber as the failure reason. Unrecognized prose is
-redacted, even when that removes useful narrative. The summary is at most
-600 characters, with an explicit marker when the agent exceeds that bound.
+Before the owner sees the result, the summary passes through its own
+scrubber, not the closed-vocabulary one used for the failure reason. It
+replaces sensitive syntax with a marker (`<path>`, `<url>`, `<email>`, `<ip>`,
+`<host>`, `<id>` for 15 or more digits, `<token>` for long token-like strings,
+`<encoded>` for percent- or backslash-escaped text, `<assignment>` for
+`KEY=value`) and keeps ordinary prose. It also reduces the text to one line of
+printable characters and turns backticks into apostrophes, so the text cannot
+close the code block it is shown in. The summary is at most 600 characters,
+with an explicit marker when the agent exceeds that bound.
+
+The scrubber is deliberately broad where it can be: any word with a slash,
+any dotted word (`e.g.`, `file.txt`, `v1.2.3`) and any run of two colons
+between hex digits (`12:30:45`) is replaced, which can make ordinary prose
+harder to read.
+
+The risk that remains is in the words. A person's name, a password written as
+a word, a short secret under 24 characters, a repository name or a host name
+without a dot has no syntax to recognize and passes through. So do look-alike
+forms of the removed syntax, such as full-width characters, `example[.]com`
+or HTML-escaped text. The prompt asks the agent to leave such things
+out, but that is a request, not a guarantee. The owner reads the text in the
+draft before opening or submitting anything, and removes what should not be
+public. The failure reason itself keeps the stricter scrubber.
 
 The CLI's ordinary draft path remains offline and opens the original database
 read-only. `--summary` additionally reads the instance's configuration and
