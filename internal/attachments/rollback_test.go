@@ -216,6 +216,9 @@ func TestNewSessionRefusesUnregisteredAttachmentState(t *testing.T) {
 	if err := CheckNewSession(m.Root, 2); err == nil {
 		t.Fatal("a new session could inherit unknown attachments")
 	}
+	if next, err := FreshSessionID(context.Background(), m.Root, 2); err != nil || next != 3 {
+		t.Fatalf("retained state blocked future allocation: %d %v", next, err)
+	}
 	if b, err := os.ReadFile(path); err != nil || string(b) != "work" {
 		t.Fatal("unknown work changed", err)
 	}

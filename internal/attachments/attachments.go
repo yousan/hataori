@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -35,10 +36,12 @@ const (
 )
 
 type Manager struct {
-	Root   string
-	Store  *store.Store
-	Driver func(string) surface.Driver
-	locks  sync.Map
+	Root             string
+	Store            *store.Store
+	Driver           func(string) surface.Driver
+	locks            sync.Map
+	recoveryMu       sync.Mutex
+	recoveryReserved map[int64]int64
 	// sessionLimit is overridden only by storage-pruning tests.
 	sessionLimit int64
 	beforePrune  func() // tests: a file changes after the eligibility check
@@ -117,7 +120,8 @@ func (m *Manager) resolve(ctx context.Context, db ledger, sid int64, message str
 				return nil, err
 			}
 			if transactional {
-				if err := m.recoveryRoom(created.origin, projected); err != nil {
+				created.release, err = m.reserveRecovery(created.origin, projected)
+				if err != nil {
 					return nil, err
 				}
 			}
@@ -194,16 +198,17 @@ func (m *Manager) resolve(ctx context.Context, db ledger, sid int64, message str
 			return nil, errCopy
 		}
 		var digest, identity string
+		var releaseRoom func()
 		if result.Reason == "" {
 			size = int64(len(data))
 			room := func() error {
 				if !transactional {
-					if strict && f.Copy == nil {
-						if err := m.recoveryRoom(sid, size); err != nil {
-							return err
-						}
+					if err := m.makeRoom(ctx, root, sid, size); err != nil {
+						return err
 					}
-					return m.makeRoom(ctx, root, sid, size)
+					var err error
+					releaseRoom, err = m.reserveRecovery(sid, size)
+					return err
 				}
 				n, err := used(root)
 				if err != nil {
@@ -265,6 +270,9 @@ func (m *Manager) resolve(ctx context.Context, db ledger, sid int64, message str
 					}
 				}
 			}
+		}
+		if releaseRoom != nil {
+			releaseRoom()
 		}
 		if strict || f.Copy != nil {
 			if result.Reason != "" || result.Path == "" {
@@ -444,9 +452,12 @@ func used(r *os.Root) (int64, error) {
 		return 0, err
 	}
 	defer d.Close()
-	entries, err := d.ReadDir(-1)
-	if err != nil {
+	entries, err := d.ReadDir(10001)
+	if err != nil && !errors.Is(err, io.EOF) {
 		return 0, err
+	}
+	if len(entries) > 10000 {
+		return 0, errCopy
 	}
 	var total int64
 	for _, entry := range entries {
@@ -455,6 +466,9 @@ func used(r *os.Root) (int64, error) {
 			return 0, err
 		}
 		if st.Mode().IsRegular() {
+			if st.Size() < 0 || st.Size() > math.MaxInt64-total {
+				return 0, errCopy
+			}
 			total += st.Size()
 		}
 	}

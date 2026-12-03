@@ -194,7 +194,8 @@ func (a *api) TakeIn(ctx context.Context, req control.TakeInRequest) (control.Th
 			return fmt.Errorf("core: create session: %w", err)
 		}
 		sessionID, _ = res.LastInsertId()
-		if err := a.c.checkNewAttachmentArea(ctx, sessionID); err != nil {
+		sessionID, err = a.c.newAttachmentSession(ctx, tx, sessionID)
+		if err != nil {
 			return err
 		}
 		data, _ := json.Marshal(map[string]any{"thread": thread, "session": sessionID, "repo": "",

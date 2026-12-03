@@ -15,18 +15,28 @@ var errInputCopies = errors.New("the required file copies could not be verified 
 
 func refusedInputCopies() error { return fmt.Errorf("%w: %w", errInputCopies, session.ErrRefused) }
 
-func (c *Core) checkNewAttachmentArea(ctx context.Context, sid int64) error {
+func (c *Core) newAttachmentSession(ctx context.Context, tx *store.Tx, sid int64) (int64, error) {
 	if check, ok := c.Attachments.(interface {
-		CheckNewSession(context.Context, int64) error
+		FreshSessionID(context.Context, int64) (int64, error)
 	}); ok {
-		if err := check.CheckNewSession(ctx, sid); err != nil {
+		next, err := check.FreshSessionID(ctx, sid)
+		if err != nil {
 			if ctx.Err() != nil {
-				return ctx.Err()
+				return 0, ctx.Err()
 			}
-			return refusedInputCopies()
+			return 0, refusedInputCopies()
 		}
+		if next < sid {
+			return 0, refusedInputCopies()
+		}
+		if next != sid {
+			if _, err := tx.ExecContext(ctx, `UPDATE sessions SET id=? WHERE id=?`, next, sid); err != nil {
+				return 0, err
+			}
+		}
+		return next, nil
 	}
-	return nil
+	return sid, nil
 }
 
 func inputCopies(files []control.IncomingFile) bool {

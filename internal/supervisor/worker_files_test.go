@@ -268,7 +268,7 @@ func TestWorkerScopeFilesCannotBypassAuthorityOrPlacement(t *testing.T) {
 }
 
 func TestWorkerScopeFilesFailedApprovalCreatesNoWorker(t *testing.T) {
-	for _, failure := range []string{"changed snapshot", "target full"} {
+	for _, failure := range []string{"changed snapshot", "recovery full"} {
 		t.Run(failure, func(t *testing.T) {
 			f, c, w := workerFilesFixture(t)
 			in, _ := workerFilesInput(t, f)
@@ -293,7 +293,7 @@ func TestWorkerScopeFilesFailedApprovalCreatesNoWorker(t *testing.T) {
 					t.Fatal(err)
 				}
 			} else {
-				dir := filepath.Join(f.root, "state", "sessions", "2", "attachments")
+				dir := filepath.Join(f.root, "state", ".attachment-rollbacks", "1", "retained")
 				if err := os.MkdirAll(dir, 0700); err != nil {
 					t.Fatal(err)
 				}
@@ -353,13 +353,13 @@ func TestWorkerScopeFilesRollbackCleansCopiesAfterLaterStoreFailure(t *testing.T
 	}
 }
 
-func TestWorkerScopeFileResidueRefusesPlainSessionNumberReuse(t *testing.T) {
+func TestWorkerScopeFileResidueSkipsNumberWithoutBlockingPlainStart(t *testing.T) {
 	f, c, w := workerFilesFixture(t)
 	path := "state/sessions/2/attachments/unknown"
 	put(t, f.root, path, "another scope's retained work")
 	api := f.files.API(c.As(Caller("c1", filesOwn, Act)), "c1", filesOwn)
-	if id, err := api.Start(context.Background(), control.StartRequest{Key: "plain", Scope: "c1", Repo: "https://example.com/r.git", Input: control.Input{Text: "plain"}}); err == nil || id != 0 || len(w.starts) != 0 {
-		t.Fatalf("plain start inherited stale state: %d %v", id, err)
+	if id, err := api.Start(context.Background(), control.StartRequest{Key: "plain", Scope: "c1", Repo: "https://example.com/r.git", Input: control.Input{Text: "plain"}}); err != nil || id == 0 || len(w.starts) != 1 || w.starts[0].Session == 2 {
+		t.Fatalf("plain start blocked or inherited stale state: %d %v", id, err)
 	}
 	if b, err := os.ReadFile(filepath.Join(f.root, path)); err != nil || string(b) != "another scope's retained work" {
 		t.Fatal("retained data changed", err)

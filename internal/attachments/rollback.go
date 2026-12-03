@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"strconv"
+	"sync"
 )
 
 const recoveryDirectory = ".attachment-rollbacks"
@@ -18,6 +20,7 @@ type rollbackCopies struct {
 	files   []rollbackCopy
 	manager *Manager
 	origin  int64
+	release func()
 }
 
 // done runs after the creating transaction finishes. No file is unlinked:
@@ -25,6 +28,9 @@ type rollbackCopies struct {
 // state directory. Open descriptors keep writing the retained inode. The caller
 // retains in place on a committed or uncertain transaction outcome.
 func (r *rollbackCopies) done(retain bool) {
+	if r.release != nil {
+		defer r.release()
+	}
 	root := r.root
 	r.root = nil
 	if root == nil {
@@ -94,31 +100,51 @@ func (m *Manager) recoveryRoot(origin int64) (*os.Root, error) {
 
 // Recovery remains inside the originating session's conservative byte budget.
 // Unknown entries refuse measurement; no recovery garbage collection is used.
-func (m *Manager) recoveryRoom(origin int64, projected int64) error {
+func (m *Manager) reserveRecovery(origin int64, projected int64) (func(), error) {
+	m.recoveryMu.Lock()
+	defer m.recoveryMu.Unlock()
+	limit := int64(SessionLimit)
+	if origin <= 0 || projected < 0 || projected > limit {
+		return nil, errNoRoom
+	}
 	source, err := m.directory(origin)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer source.Close()
 	n, err := used(source)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	recovery, err := m.recoveryRoot(origin)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer recovery.Close()
 	count := 0
 	retained, err := recoveryBytes(recovery, 0, &count)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	limit := int64(SessionLimit)
-	if n+retained+projected > limit {
-		return errNoRoom
+	pending := m.recoveryReserved[origin]
+	if n > limit || retained > limit || pending > limit || n+retained+pending+projected > limit {
+		return nil, errNoRoom
 	}
-	return nil
+	if m.recoveryReserved == nil {
+		m.recoveryReserved = make(map[int64]int64)
+	}
+	m.recoveryReserved[origin] += projected
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			m.recoveryMu.Lock()
+			defer m.recoveryMu.Unlock()
+			m.recoveryReserved[origin] -= projected
+			if m.recoveryReserved[origin] == 0 {
+				delete(m.recoveryReserved, origin)
+			}
+		})
+	}, nil
 }
 
 func recoveryBytes(root *os.Root, depth int, count *int) (int64, error) {
@@ -146,6 +172,9 @@ func recoveryBytes(root *os.Root, depth int, count *int) (int64, error) {
 		}
 		switch {
 		case st.Mode().IsRegular():
+			if st.Size() < 0 || st.Size() > math.MaxInt64-total {
+				return 0, errCopy
+			}
 			total += st.Size()
 		case st.IsDir():
 			sub, err := root.OpenRoot(entry.Name())
@@ -161,6 +190,9 @@ func recoveryBytes(root *os.Root, depth int, count *int) (int64, error) {
 			sub.Close()
 			if err != nil {
 				return 0, err
+			}
+			if size > math.MaxInt64-total {
+				return 0, errCopy
 			}
 			total += size
 		default:

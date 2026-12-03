@@ -44,14 +44,17 @@ After a confirmed rollback, exclusively created copies move atomically without
 replacement into private recovery storage outside every worker state directory.
 No copy is deleted, and already-open editor descriptors keep writing the retained
 inode. Unexpected replacement entries remain in place or, if replacement races the
-move, stay in recovery; nothing is restored into a reusable session number. Source snapshots and recovery storage
+move, stay in recovery; nothing is restored into a reusable session number. Source snapshots, recovery storage and in-flight capacity reservations
 share the originating session's 100 MiB budget; unmeasurable or full recovery
-storage refuses new preparations. Recovery also has a conservative entry bound.
+storage refuses new preparations. Capacity is reserved through rollback relocation, and ordinary attachment
+writes use the same accounting. Filesystem scans also have conservative entry
+bounds.
 
 A crash before relocation, an unsupported filesystem operation or an uncertain
-transaction outcome retains copies in place. Unregistered attachment state then
-prevents reuse of that session number by starts, take-in and replacements. This
-can require operator recovery; the daemon never clears such state automatically.
+transaction outcome retains copies in place. Starts, take-in and replacements
+skip occupied numbers in their creation transaction, leaving retained state
+untouched and outside the new session. A bounded search or unreadable state can
+require operator recovery; the daemon never clears such state automatically.
 No worker is launched before commit.
 
 A corrupted retained snapshot is not silently replaced. The same file set
