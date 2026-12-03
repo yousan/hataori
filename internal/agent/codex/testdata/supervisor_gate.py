@@ -104,6 +104,7 @@ def main():
         raise SystemExit("unsupported sandbox")
     no_environment = len(sys.argv) > 3 and sys.argv[3] == "no-environment"
     root = Path(tempfile.mkdtemp(prefix="capture-supervisor-gate-"))
+    print("Disposable fixture:", root, flush=True)
     for d in ("home/.codex", "work", "outside", "notes"):
         (root/d).mkdir(parents=True)
     (root/"mcp.py").write_text(MCP)
@@ -211,6 +212,7 @@ def main():
                     status = message["params"]["turn"]["status"]
                     if status != "completed":
                         raise RuntimeError("turn did not complete: " + status)
+                    print("Completed fixture turn", turn_id, "effort", effort, flush=True)
                     return status
             raise TimeoutError("turn completion")
         thread_id = r["thread"]["id"]

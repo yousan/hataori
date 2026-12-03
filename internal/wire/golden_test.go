@@ -105,6 +105,8 @@ func examples(t *testing.T) map[string]any {
 			Message: `wire: operation "Unheard": not supported`}},
 	}
 	args := map[string]any{
+		"PluginViews":  struct{}{},
+		"PluginView":   control.PluginViewRequest{Plugin: "metrics", View: "status", Query: exampleViewQuery},
 		"DeferredSend": control.DeferredSendRequest{Action: "queue", Number: 9, Target: exampleID, Key: "stable-instruction", Text: "Run focused checks after the turn."},
 		"Threads":      threadsArgs{Filter: control.Filter{Scope: "C0123", Link: &exampleLink}},
 		"Thread":       threadArgs{ID: exampleID, Recent: 2000, Events: 5},
@@ -225,6 +227,8 @@ func examples(t *testing.T) map[string]any {
 			{Name: "five_hour", Minutes: 300, Used: 4, Resets: &exampleTime},
 			{Name: "seven_day", Minutes: 10080, Used: 21, Resets: &exampleTime}}}},
 	}
+	results["PluginViews"] = []control.PluginView{exampleView}
+	results["PluginView"] = exampleViewData
 	ex["terminal.json"] = response{ID: 1, Terminal: &control.TerminalChunk{Run: "5f0c9a1e7b3d4c2a8e6f1b0d9c7a5e3f",
 		Pos: 1046, Reset: false, Cols: 120, Rows: 40, Data: []byte("\x1b[32mok\x1b[0m tests pass\r\n")}}
 	ex["operate-ended.json"] = response{ID: 1, Ended: control.HostIdle}
@@ -335,14 +339,16 @@ func examples(t *testing.T) map[string]any {
 	// The requests the daemon sends a client, and their answers. Since 3.16.
 	changed := "Run the tests, then fix the build."
 	daemonArgs := map[string]any{
-		control.OpHook: control.HookRequest{Point: "before_agent_run", Thread: exampleID, Scope: "C0123", Text: "Run the tests.", Left: 15000},
+		control.OpPluginView: control.PluginViewCall{View: "status", Query: exampleViewQuery, Left: 15000},
+		control.OpHook:       control.HookRequest{Point: "before_agent_run", Thread: exampleID, Scope: "C0123", Text: "Run the tests.", Left: 15000},
 		control.OpPluginStarted: control.PluginStarted{Plugin: "secret-scan", Scopes: []string{"C0123"}, Operations: []string{"Threads"},
 			Events: []string{"turn_ended"}, Hooks: []control.GrantedHook{{Point: "message_sending", Priority: 100, Timeout: 5000, OnFailure: "block"}},
 			Conversation: true},
 		control.OpPluginStopping: control.PluginStopping{Plugin: "secret-scan", Left: 10000},
 	}
 	daemonResults := map[string]any{
-		control.OpHook: control.HookAnswer{Action: control.HookContinue, Text: &changed},
+		control.OpPluginView: exampleViewData,
+		control.OpHook:       control.HookAnswer{Action: control.HookContinue, Text: &changed},
 	}
 	for op := range requests {
 		a, ok := daemonArgs[op]
