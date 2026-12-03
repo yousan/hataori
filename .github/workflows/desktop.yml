@@ -66,9 +66,11 @@ jobs:
       - name: Compile the hosted fixture without running it
         run: go test -exec /bin/true ./cmd/hataori
 
+  # The macOS packaging check runs on pushes to main only. A pull request
+  # that changes the desktop app gates on a local macOS run (docs/testing.md).
   desktop-macos:
     needs: [desktop-inputs, desktop-check]
-    if: needs.desktop-inputs.outputs.relevant == 'true' && !startsWith(github.ref, 'refs/tags/') && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    if: needs.desktop-inputs.outputs.relevant == 'true' && !startsWith(github.ref, 'refs/tags/') && github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:

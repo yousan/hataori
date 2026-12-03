@@ -3,9 +3,19 @@ import { App } from "./App";
 import { DesktopDiscord } from "./DesktopDiscord";
 import { DesktopBrand } from "./DesktopBrand";
 import { t } from "./catalog";
-import { desktopRequest, loadDesktopDraft, openDesktopThread, desktopText, DesktopDraftWriter, type DesktopDraft } from "./desktop-home";
+import { desktopRequest, loadDesktopDraft, openDesktopThread, desktopText, desktopExamples, desktopExamplesVisible, applyDesktopExample, DesktopDraftWriter, type DesktopDraft } from "./desktop-home";
 import { bindDesktopTask, forgetDesktopTasks } from "./desktop-work";
 import desktopStyles from "./desktop.css?inline";
+
+export function DesktopExamples({ draft, disabled, pick }: { draft: DesktopDraft | null; disabled: boolean; pick: (text: string) => void }) {
+  if (!desktopExamplesVisible(draft)) return null;
+  return <section className="desktop-examples" aria-labelledby="desktop-examples-heading">
+    <h2 id="desktop-examples-heading">{t("desktop.example.heading")}</h2>
+    <ul>{desktopExamples.map(example => <li key={example.id}>
+      <button type="button" disabled={disabled} onClick={() => pick(t(example.text))}>{t(example.title)}</button>
+    </li>)}</ul>
+  </section>;
+}
 
 export function DesktopHome() {
   const [draft, setDraft] = useState<DesktopDraft | null>(null);
@@ -22,6 +32,7 @@ export function DesktopHome() {
   const [closing, setClosing] = useState(false);
   const closingRef = useRef(false);
   const latest = useRef<DesktopDraft | null>(null);
+  const request = useRef<HTMLTextAreaElement>(null);
   const active = useRef<Promise<void> | undefined>(undefined);
   const beginAction = () => {
     let finish = () => {};
@@ -50,6 +61,15 @@ export function DesktopHome() {
     if (!draft || draft.thread || busy || closingRef.current) return;
     writer.current.save(draft).catch(() => setFailed(true));
   }, [draft, busy]);
+  const pickExample = (text: string) => {
+    if (!draft || busy || closingRef.current) return;
+    const next = applyDesktopExample(draft, text);
+    if (next === draft) return;
+    setLimited(false);
+    changeDraft(next);
+    // The example is only a starting point: put the cursor where the person edits it.
+    requestAnimationFrame(() => request.current?.focus());
+  };
   const openThread = (thread?: number) => {
     openDesktopThread(thread);
     setActivity(true);
@@ -103,17 +123,20 @@ export function DesktopHome() {
       <main className="desktop-home"><div className="desktop-composer">
         <h1>{t("desktop.setup.prompt")}</h1>
         <form onSubmit={submit}>
-          <label className="desktop-request-label">{t("desktop.setup.request")}<textarea maxLength={32768} value={draft?.text ?? ""} readOnly={!draft || busy || !!draft.thread} onChange={e => { if (draft && !closingRef.current) { const text = desktopText(e.target.value); setLimited(text !== e.target.value); changeDraft({ ...draft, text }); } }} /></label>
+          <label className="desktop-request-label">{t("desktop.setup.request")}<textarea ref={request} maxLength={32768} value={draft?.text ?? ""} readOnly={!draft || busy || !!draft.thread} onChange={e => { if (draft && !closingRef.current) { const text = desktopText(e.target.value); setLimited(text !== e.target.value); changeDraft({ ...draft, text }); } }} /></label>
           {limited && <p role="alert">{t("desktop.setup.textLimit")}</p>}
           <div className="desktop-request-actions">
-            <button className="desktop-secondary" type="button" onClick={choose} disabled={!draft || busy || !!draft.thread}>{t("desktop.setup.folder")}</button>
-            <button className="desktop-send" disabled={!draft || busy || !draft.text.trim()}>{t(busy ? "desktop.setup.working" : "desktop.setup.run")}</button>
             {draft?.thread && <button className="desktop-secondary" type="button" onClick={fresh} disabled={busy}>{t("desktop.setup.newRequest")}</button>}
+            <button className="desktop-send" disabled={!draft || busy || !draft.text.trim()}>{t(busy ? "desktop.setup.working" : "desktop.setup.run")}</button>
+          </div>
+          <div className="desktop-optional">
+            <button className="desktop-folder" type="button" onClick={choose} disabled={!draft || busy || !!draft.thread}>{t("desktop.setup.folder")}<span className="desktop-optional-tag">{t("desktop.setup.optional")}</span></button>
+            <button type="button" disabled={busy || !!draft?.thread} onClick={() => setRepository(!repository)}>{t("desktop.setup.openRepository")}</button>
           </div>
           {draft?.folder && <p>{t("desktop.setup.folderSelected")}</p>}
-          <div className="desktop-optional"><button type="button" disabled={busy || !!draft?.thread} onClick={() => setRepository(!repository)}>{t("desktop.setup.openRepository")}</button></div>
           {repository && <p><label>{t("desktop.setup.repository")}<input maxLength={2048} readOnly={!draft || busy || !!draft.thread} value={draft?.repository ?? ""} onChange={e => draft && !closingRef.current && changeDraft({ ...draft, repository: e.target.value, folder: "" })} /></label></p>}
         </form>
+        <DesktopExamples draft={draft} disabled={busy} pick={pickExample} />
         {needsAgent && <p role="alert">{t("desktop.setup.installAgent")}</p>}
         {executionUnavailable && <p role="alert">{t("desktop.setup.executionUnavailable")}</p>}
         {failed && <p role="alert">{t("desktop.setup.unavailable")}</p>}

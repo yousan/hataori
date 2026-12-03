@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { t } from "./catalog";
+import { lang, t } from "./catalog";
 import { useLayout } from "./layout";
 import { linkRefused, watchProof } from "./session";
 import { useDashboard, useNow } from "./live";
@@ -27,6 +27,8 @@ import { ChannelNarrowList } from "./ChannelNarrowList";
 import { ApplicationFrame, type ApplicationView } from "./ApplicationFrame";
 import { DashboardOverview } from "./DashboardOverview";
 import { DashboardSettings } from "./DashboardSettings";
+import { PluginDashboard, usePluginViews } from "./PluginDashboard";
+import { pluginViewKey } from "./pluginViews";
 
 const densityKey = "hataori.density";
 
@@ -48,6 +50,9 @@ export function App() {
   // recorded (it opened at least once); false: it is open; undefined: it has
   // not opened yet.
   const streamLost = d.live.connected ? false : d.opens > 0 ? true : undefined;
+  const pluginViews = usePluginViews(d.signedOut);
+  const plugins = pluginViews.views.map((item) => ({ key: pluginViewKey(item), label: item.title[lang],
+    panel: <PluginDashboard view={item} active={!d.signedOut && appView === pluginViewKey(item)} revision={pluginViews.revision} onRefused={pluginViews.clear} /> }));
   const now = useNow(1000);
   const [filter, setFilter] = useState("");
   const [density, setDensity] = useState<Density>(savedDensity);
@@ -310,7 +315,7 @@ export function App() {
     const x = opened === null ? undefined : thread(opened);
     const loading = opened !== null && d.threads === null;
     return (
-      <ApplicationFrame narrow view={appView} onView={setAppView} signedOut={d.signedOut}
+      <ApplicationFrame narrow view={appView} onView={setAppView} signedOut={d.signedOut} plugins={plugins}
         refused={linkRefused()} overview={overview} settings={settings} status={
         <StatusBar
           selected={openedHost !== null ? undefined : x}
@@ -364,7 +369,7 @@ export function App() {
   }
 
   return (
-    <ApplicationFrame narrow={false} view={appView} onView={setAppView} signedOut={d.signedOut}
+    <ApplicationFrame narrow={false} view={appView} onView={setAppView} signedOut={d.signedOut} plugins={plugins}
       refused={linkRefused()} overview={overview} settings={settings} status={
       <StatusBar
         selected={current === null ? undefined : thread(current)}
