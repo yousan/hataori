@@ -839,6 +839,16 @@ var migrations = []Migration{
 	reportOffersMigration,
 	versionOutagesMigration,
 	reportSummaryMigration,
+	{Name: "chat_call_retries", Up: execAll(
+		`CREATE TABLE chat_call_retries (
+			client TEXT NOT NULL,
+			channel TEXT NOT NULL,
+			thread TEXT NOT NULL,
+			message TEXT NOT NULL,
+			at INTEGER NOT NULL,
+			PRIMARY KEY (client, channel, thread, message)
+		)`,
+	)},
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {
