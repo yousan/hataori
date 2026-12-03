@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { type Event, sameThread, type ThreadInfo, threadEvents } from "./api";
 import { merge } from "./conversation";
-import { type CompletedTurn, completedTurn } from "./desktop-done";
+import { type CompletedTurn, completedTurn, readNewestTurn } from "./desktop-done";
 
 // page is how many events one read asks for: the control API's most.
 const page = 100;
@@ -36,14 +36,7 @@ export function useCompletedTurn(x: ThreadInfo, subscribe: (f: (e: Event) => voi
     let retry: ReturnType<typeof setTimeout> | undefined;
     const read = async () => {
       try {
-        let before = 0;
-        for (let n = 0; n < pages; n++) {
-          const evs = await threadEvents(id, before, page);
-          if (gone) return;
-          add(evs);
-          if (evs.length < page || evs.some((e) => e.kind === "turn_started")) return;
-          before = evs[0].pos;
-        }
+        await readNewestTurn((before, limit) => threadEvents(id, before, limit), add, { page, pages, stopped: () => gone });
       } catch {
         if (!gone) retry = setTimeout(read, retryDelay);
       }

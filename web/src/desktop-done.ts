@@ -59,3 +59,22 @@ export function completedTurn(events: readonly Event[], state: State): Completed
   }
   return { pos: end.pos, time: end.time, session, turn, result };
 }
+
+// readNewestTurn reads a thread's newest events, a page at a time and back
+// from the newest, until a turn's start is read, the log's start is reached,
+// or `pages` pages are read; each page goes to add as it comes. It stops as
+// soon as `stopped()` says so.
+export async function readNewestTurn<E extends { pos: number; kind: string }>(
+  fetchPage: (before: number, limit: number) => Promise<readonly E[]>,
+  add: (page: readonly E[]) => void,
+  options: { page: number; pages: number; stopped: () => boolean },
+): Promise<void> {
+  let before = 0;
+  for (let n = 0; n < options.pages; n++) {
+    const evs = await fetchPage(before, options.page);
+    if (options.stopped()) return;
+    add(evs);
+    if (evs.length < options.page || evs.some((e) => e.kind === "turn_started")) return;
+    before = evs[0].pos;
+  }
+}

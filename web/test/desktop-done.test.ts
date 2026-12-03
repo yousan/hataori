@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 import { build } from "vite";
 import react from "@vitejs/plugin-react";
 import type { Event, State } from "../src/api.ts";
-import { completedTurn, type CompletedTurn } from "../src/desktop-done.ts";
+import { completedTurn, readNewestTurn, type CompletedTurn } from "../src/desktop-done.ts";
 
 // Real events of a daemon run with its fake agent (see the file's source).
 const capture: { events: Event[] } = JSON.parse(await readFile(join(import.meta.dirname, "testdata/desktop-done-events.json"), "utf8"));
@@ -138,4 +138,40 @@ test("completed-turn card says only what the record proves, in both languages", 
     location.origin = "https://example.test";
     assert.equal(fixture.doneCard(x), "");
   }
+});
+
+// A thread's log of `n` events, served as the control API does: the `limit`
+// events before position `before` (0 = from the newest).
+const log = (n: number, startAt: number[] = []) => {
+  const all = Array.from({ length: n }, (_, i) => ({ pos: i + 1, kind: startAt.includes(i + 1) ? "turn_started" : "tool" }));
+  const asked: number[] = [];
+  const fetchPage = async (before: number, limit: number) => {
+    asked.push(before);
+    const upto = before === 0 ? all : all.filter((e) => e.pos < before);
+    return upto.slice(Math.max(0, upto.length - limit));
+  };
+  return { fetchPage, asked };
+};
+
+test("the newest turn is read back page by page, and only as far as its start", async () => {
+  const got: number[] = [];
+  const l = log(450, [260]);
+  await readNewestTurn(l.fetchPage, (p) => got.push(...p.map((e) => e.pos)), { page: 100, pages: 5, stopped: () => false });
+  assert.deepEqual(l.asked, [0, 351]); // the second page holds the start at 260: no third read; each page asks before the last one's oldest
+  assert.equal(Math.min(...got), 251);
+  assert.equal(new Set(got).size, got.length);
+});
+
+test("the read stops at the page bound, at the log's start, and when it is cancelled", async () => {
+  const far = log(1000);
+  await readNewestTurn(far.fetchPage, () => {}, { page: 100, pages: 5, stopped: () => false });
+  assert.equal(far.asked.length, 5);
+  const short = log(30);
+  await readNewestTurn(short.fetchPage, () => {}, { page: 100, pages: 5, stopped: () => false });
+  assert.equal(short.asked.length, 1);
+  const added: number[] = [];
+  const cancelled = log(1000);
+  await readNewestTurn(cancelled.fetchPage, (p) => added.push(p.length), { page: 100, pages: 5, stopped: () => true });
+  assert.deepEqual(added, []);
+  await assert.rejects(readNewestTurn(async () => { throw new Error("down"); }, () => {}, { page: 100, pages: 5, stopped: () => false }));
 });
