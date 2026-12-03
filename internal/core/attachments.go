@@ -15,6 +15,20 @@ var errInputCopies = errors.New("the required file copies could not be verified 
 
 func refusedInputCopies() error { return fmt.Errorf("%w: %w", errInputCopies, session.ErrRefused) }
 
+func (c *Core) checkNewAttachmentArea(ctx context.Context, sid int64) error {
+	if check, ok := c.Attachments.(interface {
+		CheckNewSession(context.Context, int64) error
+	}); ok {
+		if err := check.CheckNewSession(ctx, sid); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return refusedInputCopies()
+		}
+	}
+	return nil
+}
+
 func inputCopies(files []control.IncomingFile) bool {
 	for _, f := range files {
 		if f.Copy != nil {
@@ -33,6 +47,9 @@ func (c *Core) prepareStartCopies(ctx context.Context, tx *store.Tx, sid int64, 
 	}
 	files, done, err := resolver.ResolveTx(ctx, tx, sid, key, in.Attachments)
 	if err != nil {
+		if ctx.Err() != nil {
+			return in, done, ctx.Err()
+		}
 		return in, done, refusedInputCopies()
 	}
 	in.Files, in.Attachments = files, nil
@@ -83,6 +100,9 @@ func (c *Core) resolveAttachments(ctx context.Context, sid int64, from, key stri
 	}
 	if err != nil {
 		if inputCopies(in.Attachments) {
+			if ctx.Err() != nil {
+				return in, ctx.Err()
+			}
 			return in, refusedInputCopies()
 		}
 		return in, err

@@ -38,28 +38,28 @@ func bindManifest(ctx context.Context, db ledger, sid int64, key, digest string)
 	return nil
 }
 
-func (m *Manager) copyManifest(ctx context.Context, db ledger, files []control.IncomingFile) (string, error) {
+func (m *Manager) copyManifest(ctx context.Context, db ledger, files []control.IncomingFile) (string, int64, error) {
 	if len(files) > CountLimit {
-		return "", errCopy
+		return "", 0, errCopy
 	}
 	items := make([]manifestItem, len(files))
 	total := 0
 	for i, f := range files {
 		if f.Copy == nil {
-			return "", errCopy
+			return "", 0, errCopy
 		}
 		data, reason := m.copyData(ctx, db, f)
 		total += len(data)
 		if reason != "" || total > MessageLimit {
-			return "", errCopy
+			return "", 0, errCopy
 		}
 		items[i] = manifestItem{f.Name, len(data), hash(data)}
 	}
 	raw, err := json.Marshal(items)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
-	return hash(raw), nil
+	return hash(raw), int64(total), nil
 }
 
 // LocalFile contains bytes already authorized and bounded by a daemon provider.

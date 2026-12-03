@@ -2949,6 +2949,9 @@ func (r *Runner) replaceTx(ctx context.Context, tx *store.Tx, lv *live) (*replac
 	if l.Session, err = res.LastInsertId(); err != nil {
 		return nil, err
 	}
+	if err := attachments.CheckNewSession(r.Root, l.Session); err != nil {
+		return nil, err
+	}
 	if _, err := tx.ExecContext(ctx, `UPDATE threads SET state = ?, updated_at = ? WHERE id = ?`,
 		string(control.Creating), now, tid); err != nil {
 		return nil, err

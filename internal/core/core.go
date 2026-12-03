@@ -1731,6 +1731,9 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 			return fmt.Errorf("core: create session: %w", err)
 		}
 		sessionID, _ = res.LastInsertId()
+		if err := a.c.checkNewAttachmentArea(ctx, sessionID); err != nil {
+			return err
+		}
 		if inputCopies(r.Input.Attachments) {
 			if confined || machine != store.LocalMachine {
 				return refusedInputCopies()

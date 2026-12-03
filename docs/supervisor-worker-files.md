@@ -40,13 +40,24 @@ If safe storage cannot be prepared or a saved copy changes, the request refuses.
 Worker copies continue to use the existing confirmed-delivery retention policy.
 
 Required start copies are prepared before the worker-creation transaction commits.
-After rollback, cleanup isolates only files this invocation exclusively created
-and removes them only while identity, bytes, links and read-only permissions
-remain unchanged. Changed or replaced entries are preserved. A crash before
-cleanup may retain unrecorded copies under an uncommitted session number; they
-are never automatically overwritten or discarded and can consume that number's
-later attachment quota. No worker is launched before commit.
+After a confirmed rollback, exclusively created copies move atomically without
+replacement into private recovery storage outside every worker state directory.
+No copy is deleted, and already-open editor descriptors keep writing the retained
+inode. Unexpected replacement entries remain in place or, if replacement races the
+move, stay in recovery; nothing is restored into a reusable session number. Source snapshots and recovery storage
+share the originating session's 100 MiB budget; unmeasurable or full recovery
+storage refuses new preparations. Recovery also has a conservative entry bound.
+
+A crash before relocation, an unsupported filesystem operation or an uncertain
+transaction outcome retains copies in place. Unregistered attachment state then
+prevents reuse of that session number by starts, take-in and replacements. This
+can require operator recovery; the daemon never clears such state automatically.
+No worker is launched before commit.
 
 A corrupted retained snapshot is not silently replaced. The same file set
 continues to refuse for that originating session, even with a new operation key;
 a new originating session can prepare its own snapshots.
+
+The private-state format version also advances without changing existing data.
+Older binaries refuse the migrated database before reading pending copy receipts
+or proposals, rather than silently executing them as text-only operations.

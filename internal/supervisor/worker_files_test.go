@@ -352,3 +352,16 @@ func TestWorkerScopeFilesRollbackCleansCopiesAfterLaterStoreFailure(t *testing.T
 		t.Fatalf("retry could not use clean session ID: %v", err)
 	}
 }
+
+func TestWorkerScopeFileResidueRefusesPlainSessionNumberReuse(t *testing.T) {
+	f, c, w := workerFilesFixture(t)
+	path := "state/sessions/2/attachments/unknown"
+	put(t, f.root, path, "another scope's retained work")
+	api := f.files.API(c.As(Caller("c1", filesOwn, Act)), "c1", filesOwn)
+	if id, err := api.Start(context.Background(), control.StartRequest{Key: "plain", Scope: "c1", Repo: "https://example.com/r.git", Input: control.Input{Text: "plain"}}); err == nil || id != 0 || len(w.starts) != 0 {
+		t.Fatalf("plain start inherited stale state: %d %v", id, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(f.root, path)); err != nil || string(b) != "another scope's retained work" {
+		t.Fatal("retained data changed", err)
+	}
+}

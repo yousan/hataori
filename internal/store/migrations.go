@@ -839,6 +839,9 @@ var migrations = []Migration{
 	reportOffersMigration,
 	versionOutagesMigration,
 	reportSummaryMigration,
+	// Older binaries must not silently drop daemon-only copy capabilities
+	// from pending inputs or approved proposals stored by this version.
+	{Name: "scope file copy receipts", Up: execAll()},
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {

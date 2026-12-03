@@ -68,6 +68,13 @@ type ledger interface {
 // taken while holding the store's single-connection transaction.
 func (m *Manager) ResolveTx(ctx context.Context, tx *store.Tx, sid int64, message string, files []control.IncomingFile) ([]control.InputFile, func(bool), error) {
 	created := &rollbackCopies{}
+	created.manager = m
+	for _, file := range files {
+		if file.Copy == nil || file.Copy.Session <= 0 || (created.origin != 0 && created.origin != file.Copy.Session) {
+			return nil, created.done, errCopy
+		}
+		created.origin = file.Copy.Session
+	}
 	out, err := m.resolve(ctx, tx, sid, message, files, nil, true, true, created)
 	return out, created.done, err
 }
@@ -105,9 +112,14 @@ func (m *Manager) resolve(ctx context.Context, db ledger, sid int64, message str
 	// some copies, and another originating session can reuse its key.
 	for _, f := range files {
 		if f.Copy != nil {
-			digest, err := m.copyManifest(ctx, db, files)
+			digest, projected, err := m.copyManifest(ctx, db, files)
 			if err != nil {
 				return nil, err
+			}
+			if transactional {
+				if err := m.recoveryRoom(created.origin, projected); err != nil {
+					return nil, err
+				}
 			}
 			if err := bindManifest(ctx, db, sid, message, digest); err != nil {
 				return nil, err
@@ -186,6 +198,11 @@ func (m *Manager) resolve(ctx context.Context, db ledger, sid int64, message str
 			size = int64(len(data))
 			room := func() error {
 				if !transactional {
+					if strict && f.Copy == nil {
+						if err := m.recoveryRoom(sid, size); err != nil {
+							return err
+						}
+					}
 					return m.makeRoom(ctx, root, sid, size)
 				}
 				n, err := used(root)
@@ -228,7 +245,7 @@ func (m *Manager) resolve(ctx context.Context, db ledger, sid int64, message str
 							dst.Close()
 							return nil, errCopy
 						}
-						created.files = append(created.files, rollbackCopy{name: name, identity: fileIdentity(st), digest: hash(data)})
+						created.files = append(created.files, rollbackCopy{name: name, identity: fileIdentity(st)})
 					}
 					_, err = dst.Write(data)
 					if err == nil && (strict || f.Copy != nil) {
