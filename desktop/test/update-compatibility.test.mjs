@@ -23,6 +23,12 @@ const cases = [
   ['missing verification', f => { delete f.candidate.verifiedIdentity; }, 'verification_unknown'],
   ['changed commit', f => { f.candidate.manifest.commit = 'd'.repeat(40); }, 'verification_mismatch'],
   ['same version different executable', f => { f.candidate.manifest.files.hataori = 'd'.repeat(64); }, 'verification_mismatch'],
+  ['stale verification with fresh compatibility proofs', f => {
+    f.candidate.manifest.files.hataori = 'd'.repeat(64);
+    const identity = updateReleaseIdentity(f.candidate.manifest);
+    f.current.database.compatibility.candidateIdentity = identity;
+    for (const host of f.current.hosts.entries) host.compatibility.candidateIdentity = identity;
+  }, 'verification_mismatch'],
   ['unknown candidate app', f => { delete f.candidate.appVersion; }, 'version_unknown'],
   ['unknown candidate daemon', f => { delete f.candidate.daemonVersion; }, 'version_unknown'],
   ['unknown running app', f => { delete f.current.appVersion; }, 'version_unknown'],
@@ -101,7 +107,7 @@ test('release identity includes all compatibility facts and is independent of fi
 test('removing refusal guards is caught by the negative cases', async () => {
   const source = await readFile(new URL('../src/update-compatibility.mjs', import.meta.url), 'utf8');
   const guards = [
-    ['verification_mismatch', 'same version different executable'],
+    ['verification_mismatch', 'stale verification with fresh compatibility proofs'],
     ['version_mismatch', 'running app daemon mismatch'],
     ['platform_mismatch', 'architecture mismatch'],
     ['protocol_mismatch', 'protocol mismatch'],
@@ -115,10 +121,15 @@ test('removing refusal guards is caught by the negative cases', async () => {
     ['host_incompatible', 'mixed host incompatible'],
   ];
   for (const [reason, name] of guards) {
-    const changed = source.replace(`return refuse('${reason}')`, 'return Object.freeze({ eligible: true, reason: "compatible" })');
+    const refusal = source.indexOf(`return refuse('${reason}');`);
+    assert.ok(refusal >= 0, reason);
+    const start = source.lastIndexOf('if (', refusal);
+    const end = source.indexOf(';', refusal) + 1;
+    // Remove the whole condition and refusal; subsequent guards still execute.
+    const changed = source.slice(0, start) + source.slice(end);
     assert.notEqual(changed, source, reason);
     const mutant = await import(`data:text/javascript;base64,${Buffer.from(changed).toString('base64')}`);
     const input = facts(), [, edit] = cases.find(([label]) => label === name); edit(input);
-    assert.throws(() => assert.equal(mutant.decideUpdateCompatibility(input).eligible, false), assert.AssertionError, reason);
+    assert.throws(() => assert.deepEqual(mutant.decideUpdateCompatibility(input), { eligible: false, reason }), assert.AssertionError, reason);
   }
 });
