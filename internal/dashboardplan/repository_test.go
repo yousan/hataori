@@ -36,7 +36,11 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f.plan = f.choice("https://dashboard.example")
-	f.open()
+	var err error
+	f.r, err = Create(f.dir, f.b.Instance)
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() { f.r.Close() })
 	return f
 }
@@ -132,7 +136,7 @@ func TestRepositoryBindingAndConfigurationGuards(t *testing.T) {
 			if _, err := f.r.Load(b, f.id, p.Revision, []byte(source), f.now); !errors.Is(err, ErrBinding) {
 				t.Fatal("load accepted wrong binding", err)
 			}
-			if _, err := f.r.Cancel(b, f.id, p.Revision, []byte(source), f.now); !errors.Is(err, ErrBinding) {
+			if _, err := f.r.Cancel(b, f.id, p.Revision, f.now); !errors.Is(err, ErrBinding) {
 				t.Fatal("cancel accepted wrong binding", err)
 			}
 			if _, err := f.r.Save(b, f.id, p.Revision, []byte(source), f.choice("https://other.example"), f.expires, f.now); !errors.Is(err, ErrBinding) {
@@ -147,9 +151,6 @@ func TestRepositoryBindingAndConfigurationGuards(t *testing.T) {
 	}
 	if _, err := f.r.Load(f.b, f.id, p.Revision, changed, f.now); !errors.Is(err, ErrConflict) {
 		t.Fatal("resumed stale config", err)
-	}
-	if _, err := f.r.Cancel(f.b, f.id, p.Revision, changed, f.now); !errors.Is(err, ErrConflict) {
-		t.Fatal("cancel accepted stale config", err)
 	}
 	if _, err := f.r.Save(f.b, f.id, p.Revision, changed, fresh, f.expires, f.now); !errors.Is(err, ErrConflict) {
 		t.Fatal("rebound old request to new config", err)
@@ -187,7 +188,7 @@ func TestRepositoryRevisionGuards(t *testing.T) {
 	if _, err := f.r.Load(f.b, f.id, p.Revision, []byte(source), f.now); !errors.Is(err, ErrConflict) {
 		t.Fatal("stale resume", err)
 	}
-	if _, err := f.r.Cancel(f.b, f.id, p.Revision, []byte(source), f.now); !errors.Is(err, ErrConflict) {
+	if _, err := f.r.Cancel(f.b, f.id, p.Revision, f.now); !errors.Is(err, ErrConflict) {
 		t.Fatal("stale cancel", err)
 	}
 	if _, err := f.r.Save(f.b, f.id, updated.Revision, []byte(source), next, f.expires.Add(time.Hour), f.now); !errors.Is(err, ErrConflict) {
@@ -211,7 +212,11 @@ func TestRepositoryTerminalStatusSurvivesRestartAndClockRollback(t *testing.T) {
 			var got Request
 			var err error
 			if state == Cancelled {
-				got, err = f.r.Cancel(f.b, f.id, p.Revision, []byte(source), f.now)
+				var status Status
+				status, err = f.r.Cancel(f.b, f.id, p.Revision, f.now)
+				if err == nil {
+					got, err = f.r.Load(f.b, f.id, status.Revision, []byte(source), f.now)
+				}
 			} else {
 				got, err = f.r.Load(f.b, f.id, p.Revision, []byte(source), f.expires)
 			}
@@ -226,8 +231,8 @@ func TestRepositoryTerminalStatusSurvivesRestartAndClockRollback(t *testing.T) {
 			if _, err := f.r.Save(f.b, f.id, got.Revision, []byte(source), f.plan, f.expires, f.now); !errors.Is(err, ErrInactive) {
 				t.Fatal("revived terminal request", err)
 			}
-			cancelled, err := f.r.Cancel(f.b, f.id, got.Revision, []byte(source), f.now)
-			if err != nil || cancelled != got {
+			cancelled, err := f.r.Cancel(f.b, f.id, got.Revision, f.now)
+			if err != nil || cancelled != statusOf(got) {
 				t.Fatal("terminal cancel not idempotent", cancelled, err)
 			}
 		})
@@ -307,5 +312,64 @@ func TestRepositoryRejectsSecretOrUnverifiedIntentChanges(t *testing.T) {
 	}
 	if !bytes.Equal(before, f.bytes()) {
 		t.Fatal("invalid request retained data")
+	}
+}
+
+func TestRepositoryStatusRecoversLostRepliesWithoutResumingStalePlans(t *testing.T) {
+	f := newFixture(t)
+	p := f.save()
+	next := f.choice("https://changed.example")
+	if _, err := f.r.Save(f.b, f.id, p.Revision, []byte(source), next, f.expires, f.now); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a lost successful update reply: only the old revision is known.
+	f.reopen()
+	status, err := f.r.Status(f.b, f.id, f.now)
+	if err != nil || status.Revision != 2 || status.State != Unverified {
+		t.Fatal(status, err)
+	}
+	if _, err := f.r.Load(f.b, f.id, p.Revision, []byte(source), f.now); !errors.Is(err, ErrConflict) {
+		t.Fatal("stale revision resumed", err)
+	}
+	changedSource := []byte(source + "\n")
+	if _, err := f.r.Load(f.b, f.id, status.Revision, changedSource, f.now); !errors.Is(err, ErrConflict) {
+		t.Fatal("stale config resumed", err)
+	}
+	// Cancellation needs authenticated binding/revision, not old config bytes.
+	cancelled, err := f.r.Cancel(f.b, f.id, status.Revision, f.now)
+	if err != nil || cancelled.State != Cancelled {
+		t.Fatal(cancelled, err)
+	}
+	f.reopen()
+	got, err := f.r.Status(f.b, f.id, f.now)
+	if err != nil || got != cancelled {
+		t.Fatal("lost cancellation reply unrecoverable", got, err)
+	}
+	wrong := f.b
+	wrong.Requester = strings.Repeat("4", 64)
+	if _, err := f.r.Status(wrong, f.id, f.now); !errors.Is(err, ErrBinding) {
+		t.Fatal("metadata escaped binding", err)
+	}
+}
+
+func TestRepositoryExpirySurvivesConfigurationChange(t *testing.T) {
+	f := newFixture(t)
+	p := f.save()
+	if _, err := f.r.Load(f.b, f.id, p.Revision, []byte(source+"\n"), f.expires); !errors.Is(err, ErrConflict) {
+		t.Fatal("stale plan resumed", err)
+	}
+	f.reopen()
+	status, err := f.r.Status(f.b, f.id, f.now)
+	if err != nil || status.State != Expired || status.Revision != 2 {
+		t.Fatal("expiry lost after stale-source inspection", status, err)
+	}
+	other := strings.Repeat("b", 32)
+	if _, err := f.r.Save(f.b, other, 0, []byte(source), f.plan, f.expires, f.now); err != nil {
+		t.Fatal(err)
+	}
+	// A status-only caller can expire a different request without source bytes.
+	status, err = f.r.Status(f.b, other, f.expires)
+	if err != nil || status.State != Expired || status.Revision != 2 {
+		t.Fatal(status, err)
 	}
 }

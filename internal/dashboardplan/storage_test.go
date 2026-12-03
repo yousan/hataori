@@ -3,6 +3,7 @@ package dashboardplan
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -86,6 +87,55 @@ func TestRepositoryMissingJournalIsNotReinitializedWhileOpen(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(f.dir, journalName)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("missing journal silently replaced", err)
+	}
+	f.r.Close()
+	if r, err := Open(f.dir, f.b.Instance); !errors.Is(err, ErrStorage) {
+		if r != nil {
+			r.Close()
+		}
+		t.Fatal("reopen recreated lost history", err)
+	}
+	if r, err := Create(f.dir, f.b.Instance); !errors.Is(err, ErrStorage) {
+		if r != nil {
+			r.Close()
+		}
+		t.Fatal("create reused an existing repository", err)
+	}
+	if _, err := os.Lstat(filepath.Join(f.dir, journalName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("lost history was reinitialized", err)
+	}
+}
+
+func TestRepositoryCapacityPreservesTerminalHistory(t *testing.T) {
+	f := newFixture(t)
+	p := f.save()
+	j, err := f.r.disk.read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Bounded normalized journal fixture; no service/agent output or real data.
+	j.Requests = map[string]Request{}
+	for n := range maxRequests {
+		q := p
+		q.ID = fmt.Sprintf("%032x", n)
+		q.State = Cancelled
+		q.Revision = 2
+		j.Requests[q.ID] = q
+	}
+	if err := f.r.disk.write(j); err != nil {
+		t.Fatal(err)
+	}
+	before := f.bytes()
+	if _, err := f.r.Save(f.b, f.id, 0, []byte(source), f.plan, f.expires, f.now); !errors.Is(err, ErrFull) {
+		t.Fatal("capacity was not explicit", err)
+	}
+	if !bytes.Equal(before, f.bytes()) {
+		t.Fatal("capacity discarded terminal history")
+	}
+	f.reopen()
+	status, err := f.r.Status(f.b, fmt.Sprintf("%032x", 0), f.now)
+	if err != nil || status.State != Cancelled {
+		t.Fatal(status, err)
 	}
 }
 

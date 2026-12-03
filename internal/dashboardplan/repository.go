@@ -18,6 +18,7 @@ var (
 	ErrInactive = errors.New("dashboard route plans: request is cancelled or expired")
 	ErrStorage  = errors.New("dashboard route plans: private storage unavailable")
 	ErrLocked   = errors.New("dashboard route plans: repository already open")
+	ErrFull     = errors.New("dashboard route plans: retained request capacity reached")
 )
 
 const (
@@ -39,7 +40,8 @@ type Binding struct {
 }
 
 // Request contains only intent and bounded metadata. ID is a caller-supplied
-// 128-bit lowercase hex idempotency key, local to this instance. Revision starts
+// cryptographically random 128-bit lowercase hex idempotency key, local to this
+// instance. Callers must not derive IDs from predictable inputs. Revision starts
 // at one. State is never readiness or approval; Plan.Status stays unverified,
 // including after cancellation/expiry. Terminal requests cannot be revived.
 type Request struct {
@@ -51,31 +53,59 @@ type Request struct {
 	ExpiresMS int64                        `json:"expires_ms"`
 }
 
+// Status contains no plan and makes no freshness/readiness/approval claim. It
+// lets a bound caller recover a revision after a lost reply or uncertain write.
+type Status struct {
+	ID        string
+	Revision  uint64
+	State     string
+	ExpiresMS int64
+}
+
+func statusOf(p Request) Status { return Status{p.ID, p.Revision, p.State, p.ExpiresMS} }
+
 // Repository holds an exclusive process lock until Close and serializes its
 // goroutines. A second opener is refused, not allowed to write a stale snapshot.
 // Storage must be a dedicated private directory owned by the trusted caller;
 // this does not sandbox a hostile process running as that same OS user.
+// The bounded repository retains at most 256 requests, including terminal
+// history. It returns ErrFull instead of deleting history and making old IDs
+// reusable. Retention/compaction and caller admission policy belong to future
+// integration; the caller must not bypass capacity by resetting storage.
 type Repository struct {
 	mu       sync.Mutex
 	disk     *disk
 	instance string
 }
 
-// Open opens or initializes a dedicated, existing 0700 directory. It never
+// Open opens an initialized repository in a dedicated 0700 directory. It never
 // reads instance configuration or repairs existing files. instanceID is the
 // trusted instance fingerprint, retained and checked on every reopen.
 func Open(directory, instanceID string) (*Repository, error) {
+	return open(directory, instanceID, false)
+}
+
+// Create explicitly initializes an empty, existing 0700 directory. An existing
+// lock or journal is refused, including after interrupted initialization. Never
+// fall back to Create when Open fails: missing history must not revive requests.
+func Create(directory, instanceID string) (*Repository, error) {
+	return open(directory, instanceID, true)
+}
+
+func open(directory, instanceID string, create bool) (*Repository, error) {
 	if !hexID(instanceID, 64) {
 		return nil, ErrInvalid
 	}
-	d, err := openDisk(directory)
+	d, err := openDisk(directory, create)
 	if err != nil {
 		return nil, err
 	}
 	r := &Repository{disk: d, instance: instanceID}
 	j, err := d.read()
-	if errors.Is(err, errAbsent) {
+	if create && errors.Is(err, errAbsent) {
 		err = d.write(journal{Version: 1, Instance: instanceID, Requests: map[string]Request{}})
+	} else if errors.Is(err, errAbsent) {
+		err = ErrStorage
 	} else if err == nil && j.Instance != instanceID {
 		err = ErrBinding
 	}
@@ -110,6 +140,9 @@ func (r *Repository) Save(b Binding, id string, expected uint64, data []byte, pl
 		return Request{}, ErrInvalid
 	}
 	if err := instance.ValidateRemoteDashboardPlan(data, plan); err != nil {
+		if errors.Is(err, instance.ErrRemotePlanInvalid) {
+			return Request{}, ErrInvalid
+		}
 		return Request{}, ErrConflict
 	}
 	j, err := r.read(b)
@@ -131,7 +164,7 @@ func (r *Repository) Save(b Binding, id string, expected uint64, data []byte, pl
 			return Request{}, err
 		}
 		if p.State != Unverified {
-			return p, ErrInactive
+			return Request{}, ErrInactive
 		}
 		if p.Plan == plan && p.ExpiresMS == expires.UnixMilli() {
 			return p, nil
@@ -146,7 +179,10 @@ func (r *Repository) Save(b Binding, id string, expected uint64, data []byte, pl
 		if expected != 0 {
 			return Request{}, ErrConflict
 		}
-		if len(j.Requests) >= maxRequests || !expires.After(now) || expires.Sub(now) > maxLifetime {
+		if len(j.Requests) >= maxRequests {
+			return Request{}, ErrFull
+		}
+		if expires.UnixMilli() <= now.UnixMilli() || expires.Sub(now) > maxLifetime {
 			return Request{}, ErrInvalid
 		}
 		p = Request{ID: id, Binding: b, Revision: 1, Plan: plan, State: Unverified, ExpiresMS: expires.UnixMilli()}
@@ -165,27 +201,58 @@ func (r *Repository) Save(b Binding, id string, expected uint64, data []byte, pl
 func (r *Repository) Load(b Binding, id string, revision uint64, data []byte, now time.Time) (Request, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	j, p, err := r.lookup(b, id, revision, data, now)
-	if err != nil {
-		return Request{}, err
-	}
-	return r.expire(j, p, now)
-}
-
-// Cancel is revision-bound and durable. Repeating it at the current revision
-// is idempotent; it never alters networking, access or the saved plan.
-func (r *Repository) Cancel(b Binding, id string, revision uint64, data []byte, now time.Time) (Request, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	j, p, err := r.lookup(b, id, revision, data, now)
+	j, p, err := r.lookupRevision(b, id, revision, now)
 	if err != nil {
 		return Request{}, err
 	}
 	p, err = r.expire(j, p, now)
-	if err != nil || p.State != Unverified {
-		return p, err
+	if err != nil {
+		return Request{}, err
 	}
-	return r.terminal(j, p, Cancelled)
+	if instance.ValidateRemoteDashboardPlan(data, p.Plan) != nil {
+		return Request{}, ErrConflict
+	}
+	return p, nil
+}
+
+// Cancel is revision-bound and durable. Repeating it at the current revision
+// is idempotent; it never alters networking, access or the saved plan. Current
+// source bytes are unnecessary because it returns metadata only, never a plan.
+func (r *Repository) Cancel(b Binding, id string, revision uint64, now time.Time) (Status, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	j, p, err := r.lookupRevision(b, id, revision, now)
+	if err != nil {
+		return Status{}, err
+	}
+	p, err = r.expire(j, p, now)
+	if err != nil {
+		return Status{}, err
+	}
+	if p.State == Unverified {
+		p, err = r.terminal(j, p, Cancelled)
+	}
+	if err != nil {
+		return Status{}, err
+	}
+	return statusOf(p), nil
+}
+
+// Status returns bound metadata without requiring source bytes or an expected
+// revision. It records expiry even when configuration changed, and is safe to
+// repeat after a lost reply. It cannot resume or expose a different plan.
+func (r *Repository) Status(b Binding, id string, now time.Time) (Status, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	j, p, err := r.lookup(b, id, now)
+	if err != nil {
+		return Status{}, err
+	}
+	p, err = r.expire(j, p, now)
+	if err != nil {
+		return Status{}, err
+	}
+	return statusOf(p), nil
 }
 
 func (r *Repository) read(b Binding) (journal, error) {
@@ -205,8 +272,8 @@ func (r *Repository) read(b Binding) (journal, error) {
 	return j, nil
 }
 
-func (r *Repository) lookup(b Binding, id string, revision uint64, data []byte, now time.Time) (journal, Request, error) {
-	if !validBinding(b) || !hexID(id, 32) || revision == 0 || !validTime(now) {
+func (r *Repository) lookup(b Binding, id string, now time.Time) (journal, Request, error) {
+	if !validBinding(b) || !hexID(id, 32) || !validTime(now) {
 		return journal{}, Request{}, ErrInvalid
 	}
 	j, err := r.read(b)
@@ -217,7 +284,18 @@ func (r *Repository) lookup(b Binding, id string, revision uint64, data []byte, 
 	if !ok || p.Binding != b {
 		return journal{}, Request{}, ErrBinding
 	}
-	if p.Revision != revision || instance.ValidateRemoteDashboardPlan(data, p.Plan) != nil {
+	return j, p, nil
+}
+
+func (r *Repository) lookupRevision(b Binding, id string, revision uint64, now time.Time) (journal, Request, error) {
+	if revision == 0 {
+		return journal{}, Request{}, ErrInvalid
+	}
+	j, p, err := r.lookup(b, id, now)
+	if err != nil {
+		return journal{}, Request{}, err
+	}
+	if p.Revision != revision {
 		return journal{}, Request{}, ErrConflict
 	}
 	return j, p, nil

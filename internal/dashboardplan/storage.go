@@ -31,12 +31,16 @@ type disk struct {
 	broken bool
 }
 
-func openDisk(path string) (*disk, error) {
+func openDisk(path string, create bool) (*disk, error) {
 	root, err := nativehttp.OpenPrivateRoot(path)
 	if err != nil {
 		return nil, ErrStorage
 	}
-	f, err := nativehttp.OpenPrivateFile(root, "repository.lock", os.O_RDWR|os.O_CREATE)
+	flags := os.O_RDWR
+	if create {
+		flags |= os.O_CREATE | os.O_EXCL
+	}
+	f, err := nativehttp.OpenPrivateFile(root, "repository.lock", flags)
 	if err != nil {
 		root.Close()
 		return nil, ErrStorage
@@ -49,7 +53,21 @@ func openDisk(path string) (*disk, error) {
 		}
 		return nil, ErrStorage
 	}
-	return &disk{root: root, lock: f}, nil
+	d := &disk{root: root, lock: f}
+	if create {
+		dir, err := root.Open(".")
+		if err != nil {
+			d.close()
+			return nil, ErrStorage
+		}
+		entries, err := dir.ReadDir(2)
+		err = errors.Join(err, dir.Close())
+		if err != nil && !errors.Is(err, io.EOF) || len(entries) != 1 || entries[0].Name() != "repository.lock" {
+			d.close()
+			return nil, ErrStorage
+		}
+	}
+	return d, nil
 }
 
 func (d *disk) close() error {
@@ -91,7 +109,8 @@ func (d *disk) read() (journal, error) {
 		}
 	}
 	// A plan is never exposed until ValidateRemoteDashboardPlan checks it
-	// against explicit current source bytes in Load/Cancel/Save.
+	// against explicit current source bytes in Load/Save. Status/Cancel only
+	// return metadata. They can retire stale intent without resuming its plan.
 	return j, nil
 }
 
@@ -129,6 +148,8 @@ func (d *disk) write(j journal) (err error) {
 	if err != nil {
 		return err
 	}
+	// A process crash can leave this private scratch file. Reopen ignores it;
+	// automatic cleanup must not delete another writer's possible evidence.
 	defer d.root.Remove(name) // Only this call's newly created scratch file.
 	_, err = f.Write(data)
 	if err == nil {
