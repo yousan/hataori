@@ -505,6 +505,9 @@ func TestUpdateAttemptLostInitializationStillRequiresPendingResolution(t *testin
 			t.Fatal(err)
 		}
 	}
+	if _, err := InspectUpdateAttempt(dir, attemptBinding(), UpdateAttemptCheckpoint{Pending: true}); !errors.Is(err, ErrUpdateAttemptUncertain) {
+		t.Fatal("lost pending initialization did not report uncertainty", err)
+	}
 	if a, err := CreateUpdateAttempt(dir, attemptBinding(), "prepare", reserve); err == nil {
 		a.Close()
 		t.Fatal("lost initialization was silently retried")
@@ -512,4 +515,59 @@ func TestUpdateAttemptLostInitializationStillRequiresPendingResolution(t *testin
 	if len(attemptFiles(t, dir)) != 0 {
 		t.Fatal("refused initialization retry changed evidence")
 	}
+}
+
+func TestUpdateAttemptOldReplayCannotAcknowledgeAnotherReservation(t *testing.T) {
+	checkpoint := UpdateAttemptCheckpoint{}
+	var reserved UpdateAttemptReceipt
+	reserve := func(previous, next UpdateAttemptReceipt) error {
+		if checkpoint.Pending || checkpoint.Confirmed != previous {
+			return errors.New("reservation conflict")
+		}
+		checkpoint.Pending = true
+		reserved = next
+		return nil
+	}
+	// Model the caller's required exact-next CAS. It is not an implementation
+	// of the integration's independent durable checkpoint store.
+	acknowledge := func(receipt UpdateAttemptReceipt) error {
+		if !checkpoint.Pending || receipt != reserved {
+			return errors.New("acknowledgment does not match reserved next")
+		}
+		checkpoint = confirmedAttempt(receipt)
+		reserved = UpdateAttemptReceipt{}
+		return nil
+	}
+	dir := rootFixture(t)
+	a, err := CreateUpdateAttempt(dir, attemptBinding(), "prepare", reserve)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	prepared := a.Latest()
+	if err := acknowledge(prepared); err != nil {
+		t.Fatal(err)
+	}
+	started := advanceAttempt(t, a, prepared, UpdateSwitchStarted, "start")
+	if err := acknowledge(started); err != nil {
+		t.Fatal(err)
+	}
+	final := advanceAttempt(t, a, started, UpdateReconciled, "reconciled evidence")
+	replay := advanceAttempt(t, a, prepared, UpdateSwitchStarted, "start")
+	if err := acknowledge(replay); err == nil || !checkpoint.Pending || reserved != final {
+		t.Fatal("old replay cleared a different pending reservation", err)
+	}
+	a.Close()
+	if reopened, err := OpenUpdateAttempt(dir, attemptBinding(), checkpoint, reserve); err == nil {
+		reopened.Close()
+		t.Fatal("unacknowledged final outcome admitted restart")
+	}
+	if err := acknowledge(final); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenUpdateAttempt(dir, attemptBinding(), checkpoint, reserve)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened.Close()
 }

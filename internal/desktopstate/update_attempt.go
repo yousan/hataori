@@ -48,8 +48,10 @@ type UpdateAttemptReceipt struct {
 
 // UpdateAttemptCheckpoint is supplied by an independent durable caller store.
 // Pending must survive even if all unacknowledged journal entries are lost.
-// Only after a successful call may the caller durably acknowledge its returned
-// receipt and clear Pending. Recovery observations cannot clear it.
+// The store also durably retains the exact reserved next receipt. Acknowledging
+// a successful result must CAS that same reservation to that exact receipt;
+// an old successful replay must never clear another transition's Pending.
+// Recovery observations cannot clear it.
 type UpdateAttemptCheckpoint struct {
 	Confirmed UpdateAttemptReceipt
 	Pending   bool
@@ -57,10 +59,12 @@ type UpdateAttemptCheckpoint struct {
 
 // ReserveUpdateAttempt must durably compare-and-set the caller checkpoint from
 // the exact confirmed predecessor, with no pending operation, to Pending before
-// returning nil. For creation the predecessor is zero. It must refuse an
+// returning nil, retaining the exact next receipt with that reservation.
+// For creation the predecessor is zero. It must refuse an
 // existing reservation, including interrupted initialization. Failure must not
 // authorize retry; the caller store resolves its own uncertain persistence.
 // This module never implements or bypasses that store's durability contract.
+// The callback must not reenter this handle; Advance holds its mutex.
 type ReserveUpdateAttempt func(previous, next UpdateAttemptReceipt) error
 
 // UpdateAttempt owns only an explicitly supplied private, disposable directory.
@@ -175,7 +179,7 @@ func OpenUpdateAttempt(path string, binding UpdateAttemptBinding, checkpoint Upd
 func InspectUpdateAttempt(path string, binding UpdateAttemptBinding, checkpoint UpdateAttemptCheckpoint) ([]UpdateAttemptReceipt, error) {
 	a, err := openUpdateAttempt(path, binding)
 	if err != nil {
-		return nil, err
+		return nil, errors.Join(ErrUpdateAttemptUncertain, err)
 	}
 	defer a.Close()
 	history, err := a.readHistory()
