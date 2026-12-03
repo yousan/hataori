@@ -29,7 +29,7 @@ import (
 const FileMax = 256 << 10
 
 // The most that a supervisor's directory holds besides docs/ after a write,
-// unless the write makes it no larger.
+// including the retained predecessor of an existing-file replacement.
 const (
 	dirBytes = 20 << 20
 	dirFiles = 500
@@ -45,7 +45,8 @@ const (
 // "No write is lost"). Everything is done inside the directory of the
 // caller's scope, part by part of the path and through no link of any kind.
 // The writes of a directory are made one after another, each whole or not
-// at all, and each only where it fits what is there at that moment. Only
+// at all. Existing destinations stay recoverable if an external writer
+// races the final check; see docs/development/supervisor-file-recovery.md. Only
 // the daemon's own files, which it recorded before it made them
 // (supervisor_writes), are ever removed.
 type ScopeFiles struct {
@@ -57,6 +58,7 @@ type ScopeFiles struct {
 	// daemon's own file of a write is there, empty; "written", once it holds
 	// the whole new content and before what is there is looked at for the
 	// last time; "placing", after that and before it takes the file's name;
+	// "exchanged", once the old inode has a durable retained name;
 	// "placed", once it has it; and "dropped", once it has no other name and
 	// before the directory is synced.
 	Hook func(step string)
@@ -664,14 +666,14 @@ func (s *ScopeFiles) allowed(ctx context.Context, root *os.Root, parts []string,
 			}
 		}
 	}
-	var size int64
 	if cur != nil {
-		size = cur.Size
 		if err := s.writable(root, parts); err != nil {
 			return err
 		}
 	}
-	return room(ctx, root, cur == nil, int64(len(next))-size)
+	// A replacement retains the displaced inode, so it adds one file and
+	// the entire new content, just as creation does.
+	return room(ctx, root, true, int64(len(next)))
 }
 
 // writable says that the daemon may not write the file at parts, though it
@@ -772,7 +774,7 @@ func (s *ScopeFiles) there(root *os.Root, parts []string) (int, error) {
 
 // place puts text where w says, whole and with the access of the file that
 // it replaces (as; nil for a new one): it is written beside the file and
-// takes its name only where what stands there is still what w replaces. It
+// exchanges an existing destination into a retained recovery name. It
 // leaves no file of the daemon's own, or left says why one. A directory that
 // someone else made on the way meanwhile counts in w, the write id, as one
 // that was there.
@@ -889,8 +891,8 @@ func (s *ScopeFiles) name(dir string, root, parent *os.Root, w placing, own *os.
 			return errMeanwhile
 		}
 		s.step("placing")
-		if err := parent.Rename(w.tmp, parts[last]); err != nil {
-			return fault("putting the file in its place", err)
+		if err := s.replace(parent, w, own, as); err != nil {
+			return err
 		}
 	}
 	s.step("placed")

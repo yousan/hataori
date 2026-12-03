@@ -827,8 +827,8 @@ func sized(t *testing.T, dir, name string, size int64) {
 	}
 }
 
-// The directory holds 20 MB besides docs/, hidden files too; a write that
-// makes it no larger is made all the same.
+// The directory holds 20 MB besides docs/, including retained predecessors.
+// A replacement needs room for its new bytes even when its text is shorter.
 func TestFilesBytesOfTheDirectory(t *testing.T) {
 	const why = "more than 20 MB in the directory"
 	f := newFilesFixture(t)
@@ -840,13 +840,18 @@ func TestFilesBytesOfTheDirectory(t *testing.T) {
 	f.refused(t, f.own, writeOf("a.md", strings.Repeat("a", 101), versionOf(strings.Repeat("a", 100))), why)
 	f.refused(t, f.own, editOf("a.md", strings.Repeat("a", 100), strings.Repeat("b", 101)), why)
 	made(t, f.own, writeOf("empty.md", "", "")) // it holds nothing more
-	made(t, f.own, writeOf("a.md", strings.Repeat("b", 100), versionOf(strings.Repeat("a", 100))))
-	v := made(t, f.own, writeOf("a.md", strings.Repeat("b", 99), versionOf(strings.Repeat("b", 100))))
-	made(t, f.own, writeOf("b.md", "b", ""))
-	f.refused(t, f.own, writeOf("a.md", strings.Repeat("b", 100), v), why)
-	sized(t, f.dir, "notes/.large", dirBytes+100) // a person's
-	made(t, f.own, writeOf("a.md", "b", v))
-	f.refused(t, f.own, writeOf("a.md", "bb", versionOf("b")), why)
+	f.refused(t, f.own, writeOf("a.md", strings.Repeat("b", 100), versionOf(strings.Repeat("a", 100))), why)
+	f.refused(t, f.own, editOf("a.md", strings.Repeat("a", 100), "b"), why)
+	// Make room for the full new content. The old 100 bytes stay retained.
+	sized(t, f.dir, "notes/.large", dirBytes-199)
+	v := made(t, f.own, writeOf("a.md", strings.Repeat("b", 99), versionOf(strings.Repeat("a", 100))))
+	assertFileContentRecoverable(t, f.dir, strings.Repeat("a", 100))
+	f.refused(t, f.own, writeOf("b.md", "b", ""), why)
+	f.refused(t, f.own, writeOf("a.md", "b", v), why)
+	// Even beyond the limit, an unchanged request remains a no-op.
+	sized(t, f.dir, "notes/.large", dirBytes+100)
+	made(t, f.own, writeOf("a.md", strings.Repeat("b", 99), v))
+	f.refused(t, f.own, writeOf("a.md", "b", v), why)
 }
 
 // The directory holds 500 files besides docs/, hidden ones and those that
@@ -871,11 +876,13 @@ func TestFilesNumberInTheDirectory(t *testing.T) {
 	v := made(t, f.own, writeOf("500.md", "500", ""))
 	f.refused(t, f.own, writeOf("501.md", "", ""), why)
 	f.refused(t, f.own, writeOf("new/501.md", "", ""), why)
-	made(t, f.own, writeOf("500.md", "another", v))
+	f.refused(t, f.own, writeOf("500.md", "another", v), why)
 	if err := os.Remove(filepath.Join(f.dir, "499.md")); err != nil {
 		t.Fatal(err)
 	}
-	made(t, f.own, writeOf("new/500.md", "", ""))
+	made(t, f.own, writeOf("500.md", "another", v)) // retained predecessor is file 500
+	assertFileContentRecoverable(t, f.dir, "500")
+	f.refused(t, f.own, writeOf("new/500.md", "", ""), why)
 	f.refused(t, f.own, writeOf("501.md", "", ""), why)
 
 	root, err := openDir(f.dir)
@@ -1769,8 +1776,8 @@ func TestFilesPlaced(t *testing.T) {
 	}
 }
 
-// A rename to another name of the daemon's own file, which someone gave it,
-// does nothing: its own name goes all the same.
+// Even a destination replaced with another link to the proposed content is
+// a conflict. Its retained name must never be mistaken for disposable scratch.
 func TestFilesPlacedAlready(t *testing.T) {
 	f := newFilesFixture(t)
 	put(t, f.dir, "plan.md", "old")
@@ -1780,7 +1787,10 @@ func TestFilesPlacedAlready(t *testing.T) {
 			t.Error(err)
 		}
 	}})
-	made(t, f.own, writeOf("plan.md", "new", versionOf("old")))
+	ans, err := f.own.Files(context.Background(), writeOf("plan.md", "new", versionOf("old")))
+	if err == nil && ans.Refused == "" {
+		t.Fatal("replacement of the destination was not reported")
+	}
 	if own := ownFiles(t, f.dir); !done() || len(own) != 0 || f.recorded(t) != 0 || holds(t, f.dir, "plan.md") != "new" {
 		t.Errorf("own files %v, %d recorded, the file holds %q", own, f.recorded(t), holds(t, f.dir, "plan.md"))
 	}
