@@ -23,7 +23,7 @@ import (
 //     thread in the scope may press it.
 //  2. Trust and start: the files are trusted for the scope's threads on the
 //     thread's repository, and the thread starts (Trust). The owner only.
-//  3. Do not start: the thread is closed (CloseThread).
+//  3. Do not start: the blocked session is closed (CloseBlockedStart).
 //
 // A token names the thread, the state event and the choice, so it works
 // after a restart. A press calls the core as the person who pressed; the
@@ -105,8 +105,8 @@ func (f *FrontEnd) pressBlocked(s surface.Selection, rest string) {
 		return
 	}
 	if later {
-		// An old message's buttons act on its session only: "Do not
-		// start" names no session to the core.
+		// An old message's buttons act on its session only. The core also
+		// checks this when applying the choice, in case a retry races us.
 		ignored("the thread has a later session", nil)
 		return
 	}
@@ -130,7 +130,11 @@ func (f *FrontEnd) pressBlocked(s surface.Selection, rest string) {
 		err = f.API(caller).Trust(ctx, thread, sf.session, sf.trust)
 	case choiceClose:
 		caller.May |= control.OpClose
-		err = f.API(caller).CloseThread(ctx, thread)
+		if closer, ok := f.API(caller).(control.BlockedStartCloser); ok {
+			err = closer.CloseBlockedStart(ctx, thread, sf.session)
+		} else {
+			err = session.ErrRefused
+		}
 	default:
 		ignored("no button of the front end's", nil)
 		return
