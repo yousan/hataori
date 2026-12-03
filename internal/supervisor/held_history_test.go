@@ -284,3 +284,35 @@ func TestHeldHistoryRejectsPartialOriginal(t *testing.T) {
 		t.Fatal("partial original serialized")
 	}
 }
+
+func TestHeldHistoryReloadedObservationReplay(t *testing.T) {
+	o := historyOriginal("")
+	version := versionOf("first")
+	events := []heldHistoryEvent{
+		historyWrite("first", "", version),
+		{ID: "shown", Scope: "scope", Path: "notes/file", Kind: heldReleaseContent, Expected: version, Version: version},
+		{ID: "put back", Scope: "scope", Path: "notes/file", Kind: heldPutBack, Expected: version},
+		{ID: "missing", Scope: "scope", Path: "notes/file", Kind: heldMissing},
+		historyWrite("later", "", versionOf("later")),
+	}
+	var h heldHistory
+	for _, event := range events {
+		h = historyAppend(t, h, o, event)
+	}
+	raw, _ := marshalHeldHistory(h)
+	reloaded, err := unmarshalHeldHistory(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range events {
+		if got := historyAppend(t, reloaded, o, event); !reflect.DeepEqual(got, h) {
+			t.Fatal("reloaded replay changed history")
+		}
+	}
+	for _, event := range events[1:4] {
+		event.Version = versionOf("conflicting observation")
+		if _, err := reduceHeldHistory(reloaded, o, event); err == nil {
+			t.Fatal("conflicting observation replay accepted")
+		}
+	}
+}
