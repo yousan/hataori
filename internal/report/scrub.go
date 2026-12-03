@@ -29,6 +29,12 @@ var sensitive = []struct {
 // Recognize whole diagnostic forms, never vocabulary words inside arbitrary
 // prose: a hostname or password can itself be a word such as "runner" or "login".
 var confinedRefusal = regexp.MustCompile(`(?i)^(?:(?:start|resume): )?(?:runner: )?(?:[a-z][a-z0-9-]{0,22}: )?confined launch refused: requires the verified CLI [a-z][a-z0-9-]{0,22} <host>$`)
+
+// The version-mismatch form of the same refusal. Both quoted and unquoted
+// values must be one CLI name and one version (already rewritten to <host>),
+// and the two names must agree, so no free text fits. Anything else, including
+// "unrecognized output", falls through to redaction.
+var confinedVersionRefusal = regexp.MustCompile(`(?i)^(?:(?:start|resume): )?(?:runner: )?(?:[a-z][a-z0-9-]{0,22}: )?confined launch refused: installed CLI "([a-z][a-z0-9-]{0,22}) <host>"; requires the verified CLI ([a-z][a-z0-9-]{0,22}) <host>$`)
 var fileFailure = regexp.MustCompile(`(?i)^(?:open|stat|lstat|mkdir|chdir) <path>: (?:permission denied|no such file or directory)$`)
 
 // Scrub removes sensitive syntax and all unrecognized free text. It neither
@@ -45,6 +51,9 @@ func Scrub(reason string) string {
 		}
 	}
 	reason = strings.TrimSpace(reason)
+	if summary := settingsRefusal(reason); summary != "" {
+		return summary
+	}
 	for _, known := range []string{
 		"blocked at start", "cannot resume", "resumed another session",
 		"the window took no input", "not delivered", "api_error", "unavailable",
@@ -56,6 +65,9 @@ func Scrub(reason string) string {
 	}
 	if confinedRefusal.MatchString(reason) {
 		return "confined launch refused: requires the verified CLI <redacted>"
+	}
+	if m := confinedVersionRefusal.FindStringSubmatch(reason); m != nil && strings.EqualFold(m[1], m[2]) {
+		return "confined launch refused: unverified CLI version: installed CLI <redacted>; requires the verified CLI <redacted>"
 	}
 	if fileFailure.MatchString(reason) {
 		if strings.HasSuffix(strings.ToLower(reason), "permission denied") {
