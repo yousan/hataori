@@ -8,6 +8,7 @@ import (
 	"github.com/yousan/hataori/internal/agent"
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/people"
+	"github.com/yousan/hataori/internal/session"
 )
 
 func TestWorkerHomeFollowsAcceptedConfinedInput(t *testing.T) {
@@ -55,6 +56,35 @@ func TestWorkerHomeFollowsAcceptedConfinedInput(t *testing.T) {
 		t.Fatalf("busy send: %v", err)
 	}
 	home(own, 2)
+}
+
+func TestPersonCreatedWorkersFailedResumeKeepsAcceptedHome(t *testing.T) {
+	ctx := context.Background()
+	k := newKinds(t)
+	talk := k.start(t, control.KindConversation, "talk")
+	person := k.core.As(control.Caller{Principal: "owner", Scopes: []string{"s"}, May: all})
+	w, err := person.Start(ctx, control.StartRequest{Scope: "s", Key: "person-worker", Thread: "person-worker", Input: control.Input{Text: "go"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid := k.session(t, w)
+	k.agentEvent(t, sid, 1, agent.Event{Kind: agent.SessionReady, SessionID: "person-conversation"})
+	if err := k.core.Machine.Apply(ctx, sid, session.Input{Kind: session.IdleTimeout}); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.as(talk, false).Send(ctx, w, "home-resume", control.Input{Text: "continue"}, control.Refuse); err != nil {
+		t.Fatal(err)
+	}
+	// The fake runner accepted the resume but has not produced SessionReady.
+	// Its process exits while creating, as a real failed resume does.
+	if err := k.core.Machine.Apply(ctx, sid, session.Input{Kind: session.Exit, Reason: "resume: cannot start"}); err != nil {
+		t.Fatal(err)
+	}
+	var home control.ThreadID
+	var beforeFailure bool
+	if err := k.core.Store.DB.QueryRow(`SELECT home, after < (SELECT max(pos) FROM events WHERE thread_id=? AND kind='state' AND json_extract(data,'$.from')='creating' AND json_extract(data,'$.to')='failed') FROM thread_homes WHERE thread=?`, w, w).Scan(&home, &beforeFailure); err != nil || home != talk || !beforeFailure {
+		t.Fatalf("failed person worker home=%d, before failure=%v, %v", home, beforeFailure, err)
+	}
 }
 
 func TestApprovedProposalKeepsItsConfinedOrigin(t *testing.T) {

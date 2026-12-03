@@ -50,6 +50,53 @@ func TestWorkerEndsHaveIndependentHomeReaders(t *testing.T) {
 	}
 }
 
+func TestAcceptedHomeReceivesPersonCreatedWorkersResumeFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name, creator string
+		home          int
+		after         uint64
+		closed        bool
+		want          control.ThreadID
+		notified      bool
+	}{
+		{"person worker without home", "chat:ann", 0, 0, false, 0, false},
+		{"home assigned after failure", "chat:ann", older, 30, false, 0, false},
+		{"accepted conversation send", "chat:ann", older, 10, false, older, true},
+		{"accepted own send", "chat:ann", own, 10, false, 0, true},
+		{"closed accepted home", "chat:ann", older, 10, true, 0, true},
+		{"legacy supervisor start", ID("c1"), 0, 0, false, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			c := remindStore(t)
+			beside(t, c, control.Idle, control.Idle, "")
+			if err := Begin(ctx, c, "c1"); err != nil {
+				t.Fatal(err)
+			}
+			exec(t, c, `UPDATE threads SET state='failed' WHERE id=2`,
+				fmt.Sprintf(`INSERT INTO events(pos,scope,thread,thread_id,time,kind,data) VALUES(5,'c1','',2,0,'thread_created','{"from":"%s"}')`, tc.creator))
+			if tc.home != 0 {
+				exec(t, c, fmt.Sprintf(`INSERT INTO thread_homes(thread,after,home) VALUES(2,%d,%d)`, tc.after, tc.home))
+			}
+			if tc.closed {
+				exec(t, c, `UPDATE threads SET state='closed' WHERE id=1`,
+					`INSERT INTO events(pos,scope,thread,thread_id,time,kind,data) VALUES(15,'c1','',1,0,'state','{"to":"closed"}')`)
+			}
+			e := control.Event{Pos: 20, Thread: worker, Kind: "state", Data: []byte(`{"session":2,"from":"creating","to":"failed","reason":"start_failed"}`)}
+			for _, home := range []control.ThreadID{0, older} {
+				r := newWaking(&Waker{Core: c, Scope: "c1", target: home})
+				if err := r.event(ctx, e); err != nil {
+					t.Fatal(err)
+				}
+				want := tc.notified && home == tc.want
+				if got := r.ended[worker]; (got.Pos == e.Pos) != want {
+					t.Fatalf("reader %d failure position=%d, want notification=%v", home, got.Pos, want)
+				}
+			}
+		})
+	}
+}
+
 func TestConversationWakeStorageAndKeysAreIndependent(t *testing.T) {
 	ctx := context.Background()
 	c := remindStore(t)

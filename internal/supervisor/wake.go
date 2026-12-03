@@ -698,15 +698,16 @@ func failedStart(e control.Event) bool {
 }
 
 // stands reports whether e, a failed start, is of a thread that the
-// supervisor started, and how that thread is still: a session that could
-// not resume was replaced in the same step, and a person may have started
-// the thread again, or closed it.
+// supervisor started or gave accepted input, and how that thread is still:
+// a session that could not resume was replaced in the same step, and a person
+// may have started the thread again, or closed it.
 func (r *waking) stands(ctx context.Context, e control.Event) (bool, error) {
 	var stands bool
 	err := r.w.Core.Store.DB.QueryRowContext(ctx, `SELECT state = ?
-		AND EXISTS (SELECT 1 FROM events WHERE thread_id = threads.id AND kind = 'thread_created' AND json_extract(data, '$.from') = ?)
+		AND (EXISTS (SELECT 1 FROM events WHERE thread_id = threads.id AND kind = 'thread_created' AND json_extract(data, '$.from') = ?)
+			OR EXISTS (SELECT 1 FROM thread_homes WHERE thread = threads.id AND after < ?))
 		AND NOT EXISTS (SELECT 1 FROM events WHERE thread_id = threads.id AND kind = 'state' AND pos > ?)
-		FROM threads WHERE id = ?`, string(control.Failed), ID(r.w.Scope), int64(e.Pos), int64(e.Thread)).Scan(&stands)
+		FROM threads WHERE id = ?`, string(control.Failed), ID(r.w.Scope), int64(e.Pos), int64(e.Pos), int64(e.Thread)).Scan(&stands)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return false, fmt.Errorf("supervisor: a thread that failed: %w", err)
 	}
