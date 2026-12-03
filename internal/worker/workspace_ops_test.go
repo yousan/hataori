@@ -430,7 +430,7 @@ func TestWorkerReplacementFixtureReportsRemovalRefusal(t *testing.T) {
 			name := "TestWorkerCrashNeverAdoptsWorkspaceReplacements/" + op
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			command := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestWorkerCrashNeverAdoptsWorkspaceReplacements$/^"+op+"$", "-test.count=1")
+			command := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestWorkerCrashNeverAdoptsWorkspaceReplacements$/^"+op+"$", "-test.count=1", "-test.parallel=1")
 			command.Env = append(os.Environ(), "HATAORI_TEST_REPLACEMENT_REMOVAL_REFUSAL="+name)
 			out, err := command.CombinedOutput()
 			var exit *exec.ExitError
