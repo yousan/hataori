@@ -289,44 +289,6 @@ static int fixture_statx(int fd, struct stat *info, filesec_t security) {
     return 0;
 }
 
-func TestSnapshotDarwinOpenPinned(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "parent")
-	if err := os.Mkdir(path, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(path, "private"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("private", filepath.Join(path, "link")); err != nil {
-		t.Fatal(err)
-	}
-	parent, err := os.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer parent.Close()
-	if opened, err := snapshotDarwinOpen(parent, "link"); err != errSnapshot || opened != nil {
-		t.Fatal("symlink accepted as data-fork provenance")
-	}
-	if err := os.Rename(path, filepath.Join(root, "pinned")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(path, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(path, "private"), nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	opened, err := snapshotDarwinOpen(parent, "private")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer opened.Close()
-	if snapshotDarwinPrivate(opened, false) != nil {
-		t.Fatal("open followed the replacement parent path")
-	}
-}
 int main(int argc, char **argv) {
     if (argc != 2) return 1;
     fixture_mode = argv[1];
@@ -372,5 +334,44 @@ func TestSnapshotDarwinPrivateResourceFork(t *testing.T) {
 	}
 	if opened, err := snapshotDarwinOpen(f.File, "rsrc"); err != errSnapshot || opened != nil {
 		t.Fatal("non-directory parent accepted")
+	}
+}
+
+func TestSnapshotDarwinOpenPinned(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "parent")
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path, "private"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("private", filepath.Join(path, "link")); err != nil {
+		t.Fatal(err)
+	}
+	parent, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parent.Close()
+	if opened, err := snapshotDarwinOpen(parent, "link"); err != errSnapshot || opened != nil {
+		t.Fatal("symlink accepted as data-fork provenance")
+	}
+	if err := os.Rename(path, filepath.Join(root, "pinned")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path, "private"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	opened, err := snapshotDarwinOpen(parent, "private")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Close()
+	if snapshotDarwinPrivate(opened, false) != nil {
+		t.Fatal("open followed the replacement parent path")
 	}
 }
