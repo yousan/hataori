@@ -19,8 +19,9 @@ suites; pushes to main still run them.
 
 ## The merge gate
 
-Hosted `test`, `test-macos` and the tmux matrix do not run on pull requests.
-They run on every push to main, as the safety net. A pull request may be
+Hosted `test`, `test-macos`, the tmux matrix and Desktop's `desktop-macos`
+do not run on pull requests. They run on every push to main, as the safety
+net. A pull request may be
 merged when all of these hold for its exact current head:
 
 1. **Cheap hosted checks.** `changes`, `check` (format, vet, build, test
@@ -34,7 +35,7 @@ merged when all of these hold for its exact current head:
    git checkout --detach origin/main
    git merge --no-ff <PR head> [<next PR head> ...]
    go vet ./...
-   GOMAXPROCS=6 go test -p 3 ./...
+   GOMAXPROCS=6 go test -p 3 -timeout 30m ./...
    ```
 
    Also build `web/` if the PR changed it. Run one gate at a time on a
@@ -52,6 +53,8 @@ merged when all of these hold for its exact current head:
    pty code, the dashboard's browser tests or the desktop app also needs a
    macOS run: the same `go test` command, on a macOS machine, for the
    affected packages and the packages that import them. A PR that changes
+   `desktop/` also runs `bash desktop/scripts/hosted-check.sh` there, the
+   check `desktop-macos` runs on main. A PR that changes
    `internal/holder/tmux`, `internal/hostterm` or
    `internal/runner/closed_terminal_test.go` keeps the hosted tmux matrix:
    pull requests still run it for those paths.
