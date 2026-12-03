@@ -23,6 +23,7 @@ import (
 	"github.com/yousan/hataori/internal/people"
 	"github.com/yousan/hataori/internal/registry"
 	"github.com/yousan/hataori/internal/report"
+	"github.com/yousan/hataori/internal/workspace"
 )
 
 // ConfigFile is the config's path relative to the root.
@@ -131,6 +132,8 @@ type Scope struct {
 	Agent   string   // "agent": the adapter of threads started here; empty for Config.Agent
 	Model   string   // default model; empty for the agent's own default
 	Effort  string   // default effort; empty for the agent's own default
+	Calls   string   // channel calls: "worker" or "conversation"
+	Repo    string   // default repository for channel calls that start workers
 	People  []string // names of the people who may act here besides the owner
 	// Machines restricts ordinary starts. Nil permits all configured machines;
 	// a non-nil empty list permits none. Confined threads stay local.
@@ -479,6 +482,8 @@ type fileScope struct {
 	Agent      string          `json:"agent"`
 	Model      string          `json:"model"`
 	Effort     string          `json:"effort"`
+	Calls      string          `json:"calls"`
+	Repo       string          `json:"repo"`
 	People     []string        `json:"people"`
 	Posters    []string        `json:"posters"`
 	Supervisor *fileSupervisor `json:"supervisor"`
@@ -676,6 +681,23 @@ func ParseConfig(data []byte) (*Config, error) {
 			ArchiveWhenAsleep: s.ArchiveWhenAsleep,
 			Model:             strings.TrimSpace(s.Model),
 			Effort:            strings.TrimSpace(s.Effort),
+			Calls:             strings.TrimSpace(s.Calls),
+			Repo:              strings.TrimSpace(s.Repo),
+		}
+		if sc.Repo != "" {
+			if err := workspace.CheckAddress(sc.Repo); err != nil {
+				return nil, fmt.Errorf("config: key %q: %v", key+".repo", err)
+			}
+		}
+		switch sc.Calls {
+		case "":
+			sc.Calls = "conversation"
+			if sc.Repo != "" {
+				sc.Calls = "worker"
+			}
+		case "worker", "conversation":
+		default:
+			return nil, fmt.Errorf("config: key %q: expected \"worker\" or \"conversation\"", key+".calls")
 		}
 		sc.ProgressLogMode, err = activity.ResolveMode(s.ProgressLogMode, s.ProgressLogs, c.ProgressLogMode)
 		if err != nil {
