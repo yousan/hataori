@@ -76,6 +76,15 @@ func reduceUploadProgress(id uploadProgressIdentity, expected int64, facts []upl
 	if id.Workspace == "" || id.Target.Channel == "" || id.Attempt == "" || id.File == "" || expected < 0 {
 		return refuse()
 	}
+	// Refusal must not hide a lost completion response later in the history.
+	// Only well-formed completion uncertainty for this identity contributes;
+	// foreign facts cannot attach uncertainty to a different attempt.
+	for _, fact := range facts {
+		if fact.Identity == id && fact.Step == uploadProgressComplete && fact.Bytes == 0 &&
+			(fact.Outcome == uploadProgressUnknown || fact.Outcome == uploadProgressCancelled) {
+			advice.Uncertain = true
+		}
+	}
 	var seen [3]uploadProgressFact
 	next := uploadProgressAllocate
 	terminal := false
@@ -108,7 +117,7 @@ func reduceUploadProgress(id uploadProgressIdentity, expected int64, facts []upl
 			case uploadProgressCancelled:
 				advice.Reason = uploadProgressCancelledReason
 				// Cancellation while completing cannot prove non-delivery.
-				advice.Uncertain = fact.Step == uploadProgressComplete
+				advice.Uncertain = advice.Uncertain || fact.Step == uploadProgressComplete
 			}
 			continue
 		}

@@ -129,6 +129,36 @@ func TestUploadProgressInvalidIdentity(t *testing.T) {
 	assertUploadProgressRefused(t, reduceUploadProgress(id, -1, nil))
 }
 
+func TestUploadProgressRefusalPreservesLaterCompletionUncertainty(t *testing.T) {
+	for _, outcome := range []uploadProgressOutcome{uploadProgressUnknown, uploadProgressCancelled} {
+		id, facts := uploadProgressFixture()
+		lost := facts[2]
+		lost.Outcome = outcome
+		foreign := facts[0]
+		foreign.Identity.Attempt = "other"
+		conflict := facts[1]
+		conflict.Bytes = 4
+		for _, history := range [][]uploadProgressFact{
+			{facts[0], facts[1], foreign, lost},
+			{facts[0], facts[1], conflict, lost},
+			{facts[0], facts[1], facts[2], lost},
+			{lost, facts[0], facts[1]},
+		} {
+			got := reduceUploadProgress(id, 12, history)
+			assertUploadProgressRefused(t, got)
+			if !got.Uncertain {
+				t.Fatalf("refusal hid completion uncertainty: %+v", got)
+			}
+		}
+		lost.Identity.Attempt = "other"
+		got := reduceUploadProgress(id, 12, append(facts, lost))
+		assertUploadProgressRefused(t, got)
+		if got.Uncertain {
+			t.Fatalf("foreign completion attached uncertainty: %+v", got)
+		}
+	}
+}
+
 func assertUploadProgressRefused(t *testing.T, got uploadProgressAdvice) {
 	t.Helper()
 	if got.Delivered || !got.PreserveSource || got.Reason != uploadProgressInvalidReason {
