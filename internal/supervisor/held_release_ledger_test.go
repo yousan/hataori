@@ -329,9 +329,10 @@ func TestHeldReleaseLedgerInvalidWitnessRefuses(t *testing.T) {
 				raw[len(raw)/2] ^= 1
 				err = os.WriteFile(path, raw, 0o600)
 			case "symlink":
-				err = os.Rename(path, path+"-saved")
+				saved := filepath.Join(dir, "saved-head")
+				err = os.Rename(path, saved)
 				if err == nil {
-					err = os.Symlink(path+"-saved", path)
+					err = os.Symlink(saved, path)
 				}
 			case "public":
 				err = os.Chmod(path, 0o644)
@@ -348,6 +349,79 @@ func TestHeldReleaseLedgerInvalidWitnessRefuses(t *testing.T) {
 				t.Fatal("uncertain head witness reset")
 			}
 		})
+	}
+}
+
+func TestHeldReleaseLedgerWitnessSyncFailureNeverReportsFresh(t *testing.T) {
+	for _, failure := range []string{"new witness sync", "existing witness sync", "directory after witness"} {
+		t.Run(failure, func(t *testing.T) {
+			l, dir := newHeldReleaseLedger(t)
+			r := heldReleaseRequest("request", 1)
+			admitHeldRelease(t, l, r)
+			witness := (heldReleaseHead{Sequence: 3}).name()
+			if failure == "existing witness sync" {
+				witness = (heldReleaseHead{Sequence: 2}).name()
+			}
+			l.syncFn = func(f *os.File) error {
+				if failure != "directory after witness" && f.Name() == witness {
+					return errors.New("witness sync failed")
+				}
+				return f.Sync()
+			}
+			l.hook = func(at string) error {
+				if failure == "directory after witness" && at == "witness-synced" {
+					l.syncFn = func(f *os.File) error {
+						st, err := f.Stat()
+						if err != nil {
+							return err
+						}
+						if st.IsDir() {
+							return errors.New("directory sync failed")
+						}
+						return f.Sync()
+					}
+				}
+				return nil
+			}
+			if result, err := l.consume(context.Background(), r, heldReleaseObservation(r)); err == nil || result == heldContentFresh {
+				t.Fatalf("witness failure = %s %v", result, err)
+			}
+			want := heldContentReplay
+			if failure == "existing witness sync" {
+				want = heldContentFresh
+			}
+			if result, err := reopenHeldReleaseLedger(t, dir).consume(context.Background(), r, heldReleaseObservation(r)); err != nil || result != want {
+				t.Fatalf("witness recovery = %s %v; want %s", result, err, want)
+			}
+		})
+	}
+}
+
+func TestHeldReleaseLedgerMissingJournalWithWitnessesCannotInitialize(t *testing.T) {
+	l, dir := newHeldReleaseLedger(t)
+	r := heldReleaseRequest("request", 1)
+	admitHeldRelease(t, l, r)
+	if result, err := l.consume(context.Background(), r, heldReleaseObservation(r)); err != nil || result != heldContentFresh {
+		t.Fatal(result, err)
+	}
+	saved := filepath.Join(dir, "saved-journal")
+	if err := os.Rename(filepath.Join(dir, heldReleaseHistoryName), saved); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened := reopenHeldReleaseLedger(t, dir)
+	if err := reopened.initialize(context.Background()); err == nil {
+		t.Fatal("missing journal reset beside confirmed witnesses")
+	}
+	if result, err := reopened.consume(context.Background(), r, heldReleaseObservation(r)); err == nil || result == heldContentFresh {
+		t.Fatal("missing journal accepted")
+	}
+	after, err := os.ReadFile(saved)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatal("retained journal changed")
 	}
 }
 
