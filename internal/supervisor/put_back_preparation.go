@@ -21,6 +21,8 @@ const errPutBackPreparation = refusal("the private put-back preparation cannot b
 // Its state/source roots have exactly fileSnapshots' daemon-ownership and
 // Linux effective-ACL restrictions; same-UID hostile writers are not isolated.
 // A later restore must independently check approval, ownership and live content.
+// Live ownership is checked on successful preparation, not certified forever by
+// the record: recovery after any error/crash reads retained version facts only.
 type putBackPreparations struct {
 	snapshots      *fileSnapshots
 	hook           func(string) error

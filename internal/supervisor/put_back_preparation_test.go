@@ -106,7 +106,7 @@ func TestPutBackPreparationRetainsExactVersions(t *testing.T) {
 }
 
 func TestPutBackPreparationRefusals(t *testing.T) {
-	for _, kind := range []string{"stale", "scope", "path", "version", "digest", "original-corrupt", "prepared-original-corrupt", "displaced-corrupt", "record-corrupt", "record-public", "record-link", "original-link", "source-link", "parent-link", "state-public", "escape", "absolute", "unknown-source"} {
+	for _, kind := range []string{"stale", "scope", "path", "version", "digest", "original-corrupt", "prepared-original-corrupt", "displaced-corrupt", "record-corrupt", "record-public", "record-link", "original-link", "source-link", "parent-link", "state-public", "escape", "absolute", "closed-source"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newPutBackFixture(t, false, false)
 			scope, w, current, original := "scope", f.w, f.current, f.original
@@ -194,7 +194,7 @@ func TestPutBackPreparationRefusals(t *testing.T) {
 				w.path = "../outside"
 			case "absolute":
 				w.path = "/outside"
-			case "unknown-source":
+			case "closed-source":
 				f.source.Close()
 			}
 			// Preserve every pre-existing state object, including corrupt bytes.
@@ -561,6 +561,97 @@ func TestPutBackPreparationCanonicalRecord(t *testing.T) {
 		ref.digest = versionOf(string(changed))
 		if _, err := f.preparations.read(ref, f.original, "scope", f.w, f.current); err == nil {
 			t.Fatal("noncanonical prepared record accepted")
+		}
+	}
+}
+
+func TestPutBackPreparationPublicationRace(t *testing.T) {
+	for _, kind := range []string{"identical", "corrupt", "symlink"} {
+		f := newPutBackFixture(t, false, false)
+		originalRef := f.prepare(t)
+		path := filepath.Join(f.stateDir, snapshotDirectory, originalRef.binding.name())
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		outside := filepath.Join(t.TempDir(), "valid-record")
+		if err := os.WriteFile(outside, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		expected := raw
+		if kind == "corrupt" {
+			expected = []byte("competing incomplete record")
+		}
+		f.preparations.hook = func(at string) error {
+			if at != "temp-synced" {
+				return nil
+			}
+			if kind == "symlink" {
+				return os.Symlink(outside, path)
+			}
+			return os.WriteFile(path, expected, 0o600)
+		}
+		ref, err := f.preparations.prepare(f.source, f.original, "scope", f.w, f.current)
+		if kind == "identical" {
+			if err != nil || ref != originalRef {
+				t.Fatal("identical competing publication was not reused")
+			}
+		} else if err == nil || ref != (putBackRef{}) {
+			t.Fatal("unsafe competing publication accepted")
+		}
+		got, readErr := os.ReadFile(path)
+		if readErr != nil || !bytes.Equal(got, expected) {
+			t.Fatal("competing record overwritten")
+		}
+		st, statErr := os.Lstat(path)
+		if statErr != nil {
+			t.Fatal(statErr)
+		}
+		if kind == "symlink" && st.Mode()&os.ModeSymlink == 0 {
+			t.Fatal("competing symlink replaced")
+		}
+		if !putBackCurrent(f.source, f.w.path, f.current) {
+			t.Fatal("publication race changed source")
+		}
+	}
+}
+
+func TestPutBackPreparationAbsentSymlinks(t *testing.T) {
+	for _, kind := range []string{"file", "parent"} {
+		f := newPutBackFixture(t, false, true)
+		if kind == "file" {
+			if err := os.Symlink(filepath.Join(t.TempDir(), "missing"), filepath.Join(f.sourceDir, f.w.path)); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			if err := os.Rename(filepath.Join(f.sourceDir, "notes"), filepath.Join(f.sourceDir, "saved")); err != nil {
+				t.Fatal(err)
+			}
+			outside := t.TempDir()
+			// The target exists but held is absent. Following it would falsely
+			// accept absence; the untracked sentinel remains visible unchanged.
+			if err := os.WriteFile(filepath.Join(outside, "untracked"), []byte("unrelated untracked content"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, filepath.Join(f.sourceDir, "notes")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		before := putBackStateBytes(t, f.stateDir)
+		if ref, err := f.preparations.prepare(f.source, f.original, "scope", f.w, f.current); err == nil || ref != (putBackRef{}) {
+			t.Fatal("symlink interpreted as absence")
+		}
+		after := putBackStateBytes(t, f.stateDir)
+		if len(before) != len(after) {
+			t.Fatal("absent symlink refusal created state")
+		}
+		for path, raw := range before {
+			if !bytes.Equal(raw, after[path]) {
+				t.Fatal("absent symlink refusal changed snapshot")
+			}
 		}
 	}
 }
