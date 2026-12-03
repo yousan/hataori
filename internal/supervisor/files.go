@@ -1113,11 +1113,20 @@ func (s *ScopeFiles) clear(root *os.Root, w placing) (made bool, err error) {
 			s.Log.Warn(notItsOwn, "path", w.own())
 			break
 		}
+		// After exchange, an editor may replace the destination again while
+		// our proposal scratch still exists. A distinct retained inode is
+		// evidence of placement even when the destination is no longer its
+		// hard link. Inspect that name only; cleanup never owns it.
+		exchanged := false
+		if w.was != "" {
+			kept, err := parent.Lstat(replacementName(w.tmp))
+			exchanged = err == nil && !os.SameFile(tmp, kept)
+		}
 		if err := parent.Remove(w.tmp); err != nil {
 			return false, fault("removing the daemon's own file", err)
 		}
 		replaced := w.was == "" && err == nil && tmp.Mode().Perm() != 0
-		return placed || replaced, nil
+		return placed || replaced || exchanged, nil
 	case !errors.Is(err, fs.ErrNotExist):
 		return false, fault("looking at the daemon's own file", err)
 	}

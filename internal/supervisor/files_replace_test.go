@@ -139,6 +139,64 @@ func TestFilesReplacementQuotaExplainsRetainedContent(t *testing.T) {
 	}
 }
 
+func TestFilesReplacementCrashAccountsForInstalledWrite(t *testing.T) {
+	const rootEnv = "HATAORI_TEST_INSTALLED_CRASH_ROOT"
+	const pathEnv = "HATAORI_TEST_INSTALLED_CRASH_PATH"
+	if root := os.Getenv(rootEnv); root != "" {
+		f := openFilesFixture(t, root)
+		path := os.Getenv(pathEnv)
+		f.files.Hook = func(step string) {
+			if step != "exchanged" {
+				return
+			}
+			// An editor saves the installed text into a different inode. The
+			// proposal scratch is no longer a hard link to the destination.
+			put(t, f.dir, "editor-save", "installed")
+			if err := os.Rename(filepath.Join(f.dir, "editor-save"), filepath.Join(f.dir, path)); err != nil {
+				t.Fatal(err)
+			}
+			syscall.Kill(os.Getpid(), syscall.SIGKILL)
+			select {}
+		}
+		ans, err := f.own.Files(context.Background(), writeOf(path, "installed", versionOf("base")))
+		t.Fatalf("child did not stop after the editor save: %+v, %v", ans, err)
+	}
+	for _, path := range []string{"AGENTS.md", WorkPath} {
+		t.Run(path, func(t *testing.T) {
+			f := newFilesFixture(t)
+			put(t, f.dir, path, "base")
+			cmd := osexec.Command(os.Args[0], "-test.run=^TestFilesReplacementCrashAccountsForInstalledWrite$")
+			cmd.Env = append(os.Environ(), rootEnv+"="+f.root, pathEnv+"="+path)
+			out, err := cmd.CombinedOutput()
+			var died *osexec.ExitError
+			if !errors.As(err, &died) || died.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+				t.Fatalf("child did not die at the requested boundary: %v, %s", err, out)
+			}
+			ctx := context.Background()
+			if err := f.files.Sweep(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if holds(t, f.dir, path) != "installed" {
+				t.Fatal("recovery changed the installed content")
+			}
+			if err := f.files.Ended(ctx, "c1", filesOwn, 1); err != nil {
+				t.Fatal(err)
+			}
+			if path == WorkPath {
+				w := &Waker{Core: workCore(f), Scope: "c1", Owner: "p", Log: f.files.Log}
+				if got := w.workReportContext(ctx, f.dir, versionOf("installed"), completedWork()); !strings.Contains(got, "Pending work report") {
+					t.Fatalf("recovered work report context = %s", got)
+				}
+			} else {
+				turns, err := f.files.Untold(ctx, "c1")
+				if err != nil || len(turns) != 1 || len(turns[0].Names) != 1 || turns[0].Names[0] != path {
+					t.Fatalf("recovered notification = %+v, %v", turns, err)
+				}
+			}
+		})
+	}
+}
+
 func TestFilesFinalReplacementKeepsConcurrentEdit(t *testing.T) {
 	for _, op := range []string{"write", "edit"} {
 		for _, how := range []string{"in-place", "new-inode"} {

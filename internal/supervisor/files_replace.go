@@ -20,12 +20,16 @@ const errReplacementConflict = refusal("the file changed during replacement; dis
 // work-report association of a write that has already changed the destination.
 var errFileInstalled = errors.New("the new file was installed")
 
+func replacementName(tmp string) string {
+	return replacedPrefix + strings.TrimPrefix(tmp, tmpPrefix)
+}
+
 // replace exchanges whole files without unlinking the destination. The extra
 // name is kept even on an uncertain failure; cleanup owns only w.tmp.
 func (s *ScopeFiles) replace(parent *os.Root, w placing, as *access) (err error) {
 	parts := w.parts()
 	name := parts[len(parts)-1]
-	kept := replacedPrefix + strings.TrimPrefix(w.tmp, tmpPrefix)
+	kept := replacementName(w.tmp)
 	if err := parent.Link(w.tmp, kept); err != nil {
 		return fault("reserving the displaced file's name", err)
 	}

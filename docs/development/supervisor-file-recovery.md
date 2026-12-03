@@ -17,6 +17,9 @@ permission conflict reports an error explaining that displaced content is kept;
 the new whole file may already be at the requested path. Do not interpret this
 error as a rollback or blindly retry it. An installed replacement still records
 its user-file notification or work-report association when that check fails.
+Restart settlement also inspects the retained inode when proposal scratch
+remains: an editor's later atomic save must not make an exchanged write appear
+uninstalled merely because the destination is no longer the scratch's hard link.
 
 These retained files are not temporary files. Neither restart recovery nor later
 writes delete them, even when their content matches a known version. An editor
