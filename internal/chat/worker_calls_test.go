@@ -120,7 +120,7 @@ func TestChannelWorkerCalls(t *testing.T) {
 				t.Fatal(err)
 			}
 			got := f.runner.handed()
-			if len(got) != 1 || !strings.Contains(got[0], "continue here") {
+			if len(got) != 1 || got[0] != "deliver "+next.Text {
 				t.Fatalf("worker input: %v", got)
 			}
 		})

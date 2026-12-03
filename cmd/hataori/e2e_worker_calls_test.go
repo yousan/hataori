@@ -97,7 +97,10 @@ func TestDaemonChannelWorkerCalls(t *testing.T) {
 			if !found {
 				t.Fatal("no thread was opened on the call")
 			}
-			call(conv, e2eOwner, "reply follow-up")
+			// Linked workers keep the mention in their input, as before.
+			// Put the fake agent's command on its own line so that it is
+			// executable both with that mention and in a conversation.
+			call(conv, e2eOwner, "\nreply follow-up")
 			r.posted(t, conv, "follow-up")
 			// Under either setting an existing unlinked chat thread is a conversation.
 			existing := surface.Conversation{Channel: "c1", Thread: "existing"}
