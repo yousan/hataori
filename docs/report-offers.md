@@ -24,6 +24,10 @@ and adapter join the first offer for 24 hours from its creation. Later failures
 edit its count, latest thread and draft; the window does not slide. Delivery
 uses the first offer's front end. Removing that front end or its recipient
 from the owner's configured identities makes it ineligible for new grouping.
+A group is also ineligible after a permanent refusal or once a POST has been
+attempted without a saved message reference. A later failure then opens a new
+offer; it never reposts the earlier failure. Groups waiting for temporary
+open/edit backoff remain eligible, as do delivered groups whose count is current.
 A changed owner never receives or updates the former owner's pending notices.
 
 Only scrubbed draft fields enter the group fingerprint. Thread numbers and
@@ -36,7 +40,8 @@ reference, and subsequent delivery edits that message. A permanent refusal stops
 failures back off durably from five seconds to one hour. An ambiguous result or a crash between POST and receipt cannot
 safely retry after a service's nonce retention expires, so it is retained
 without reposting; the offline draft remains available. Failed edits never
-block later unrelated offers and never cause replacement DMs.
+block later unrelated offers and never cause replacement DMs for the same
+failures. A new failure can start a new offer after a permanent edit refusal.
 
 ## Implementing a front end
 
