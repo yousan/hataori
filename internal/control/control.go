@@ -399,6 +399,10 @@ type API interface {
 	// connection, whose scope and thread count whatever the request says;
 	// the core answers ErrNotSupported. Since 3.41.
 	Files(ctx context.Context, r FilesRequest) (FilesAnswer, error)
+	// PluginViews discovers explicitly granted owner-only plugin views.
+	PluginViews(context.Context) ([]PluginView, error)
+	// PluginView reads structured data through the current exact plugin grant.
+	PluginView(context.Context, PluginViewRequest) (PluginViewData, error)
 }
 
 // Caller is who is asking. An API value is bound to one Caller,

@@ -688,6 +688,7 @@ When the daemon starts, it reads each plugin's manifest, `hataori-plugin.json` i
 | `hooks` | array | the manifest's | The hook points it handles, one object each (below): some or all of its manifest's `hooks`. Without this key, every hook point of the manifest with its defaults. |
 | `conversation` | boolean | `false` | Whether it may read message text: inputs, the agent's text, posts and thread titles. Only for a manifest that asks for `conversation`; without this grant, what the plugin gets has the text left out. |
 | `settings` | object | `{}` | The plugin's own settings. hataori checks only that they are an object and gives them to the plugin as written, `null` values included. The manifest's `config` schema is not applied to them. |
+| `dashboard_views` | array of strings | empty | Explicit opt-in view IDs from this plugin's manifest. Omitted or empty grants no dashboard view. An undeclared ID is refused. This neither grants control operations nor changes `conversation`. |
 
 No plugin is given `SignInLink`, `HostTerminals`, `HostScreen`, `HostView`, `OperateHost` (with `HostKeys` and `End`), `AttachTerminal`, `Close`, `Remove`, `TakeIn` or `Release`: a manifest or an entry that names one is refused with one line naming the key. A plugin calls as the id `plugin:<id>`; to let it `Start`, `Send`, `Answer`, `Stop` or `Link`, list that id under a person and the person in the scope's `people`.
 

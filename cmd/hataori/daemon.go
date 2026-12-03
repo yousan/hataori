@@ -504,6 +504,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	// dispatcher of its hooks knows its connections by that binding, and
 	// tells it plugin_started when it connects.
 	hooks := plugin.NewDispatcher(grants, lg)
+	c.PluginDashboard = hooks
 	// The core runs the input hook points through it (#351), before any
 	// input can come: nothing has served or recovered yet. Without plugins
 	// it has none, and input goes as it did before hooks.
