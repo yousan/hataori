@@ -70,3 +70,18 @@ test('checks numeric tokens before conversion can round invalid identities', () 
     }
   }
 });
+
+test('bounds actual bytes and refuses backing that can grow concurrently', () => {
+  class MisreportedBytes extends Uint8Array { get byteLength() { return 1; } }
+  const padded = Buffer.concat([encode(manifest()), Buffer.alloc(UPDATE_MANIFEST_MAX_BYTES, 32)]);
+  assert.throws(() => decodeUpdateManifest(new MisreportedBytes(padded)));
+  assert.deepEqual(decodeUpdateManifest(new MisreportedBytes(encode(manifest()))), manifest());
+  class HiddenSharedBytes extends Uint8Array { get buffer() { return new ArrayBuffer(1); } }
+  for (const value of [new Uint8Array(new SharedArrayBuffer(UPDATE_MANIFEST_MAX_BYTES)),
+    new Uint8Array(new SharedArrayBuffer(UPDATE_MANIFEST_MAX_BYTES, { maxByteLength: UPDATE_MANIFEST_MAX_BYTES * 2 })),
+    new HiddenSharedBytes(new SharedArrayBuffer(UPDATE_MANIFEST_MAX_BYTES))]) {
+    value.set(encode(manifest()));
+    value.fill(32, encode(manifest()).length);
+    assert.throws(() => decodeUpdateManifest(value));
+  }
+});

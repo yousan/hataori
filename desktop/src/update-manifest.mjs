@@ -1,9 +1,18 @@
+import { types } from 'node:util';
+
 export const UPDATE_MANIFEST_MAX_BYTES = 16384;
+const typedArray = Object.getPrototypeOf(Uint8Array.prototype);
+const actualByteLength = Object.getOwnPropertyDescriptor(typedArray, 'byteLength').get;
+const actualBuffer = Object.getOwnPropertyDescriptor(typedArray, 'buffer').get;
 
 // Supplied bytes only. Decoding establishes neither provenance nor compatibility.
 // Keep duplicate detection before JSON.parse can discard ambiguous members.
 export function decodeUpdateManifest(bytes) {
-  if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0 || bytes.byteLength > UPDATE_MANIFEST_MAX_BYTES) throw new Error('Invalid manifest byte length');
+  if (!(bytes instanceof Uint8Array)) throw new Error('Invalid manifest bytes');
+  const length = actualByteLength.call(bytes);
+  // A subclass may override byteLength/buffer. Shared backing could grow
+  // between measuring and decoding, so only an unshared view is accepted.
+  if (length === 0 || length > UPDATE_MANIFEST_MAX_BYTES || types.isSharedArrayBuffer(actualBuffer.call(bytes))) throw new Error('Invalid manifest byte length');
   const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
   let pos = 0;
   const fail = () => { throw new Error('Invalid desktop update manifest'); };
