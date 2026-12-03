@@ -19,11 +19,15 @@ import (
 // terminal discovery, real config or external service is started or read.
 func TestDashboardChannelSelector(t *testing.T) {
 	for _, lang := range []string{"en", "ja"} {
-		t.Run(lang, func(t *testing.T) { channelSelectorBrowser(t, lang) })
+		t.Run(lang, func(t *testing.T) {
+			for _, scheme := range []string{"light", "dark"} {
+				t.Run(scheme, func(t *testing.T) { channelSelectorBrowser(t, lang, scheme) })
+			}
+		})
 	}
 }
 
-func channelSelectorBrowser(t *testing.T, lang string) {
+func channelSelectorBrowser(t *testing.T, lang, scheme string) {
 	var mu sync.Mutex
 	var writes, unexpected []string
 	var sends []map[string]any
@@ -164,6 +168,7 @@ func channelSelectorBrowser(t *testing.T, lang string) {
 	t.Cleanup(s.Close)
 	b := newBrowser(t, "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1")
 	b.call("Page.enable", map[string]any{})
+	b.call("Emulation.setEmulatedMedia", map[string]any{"features": []map[string]string{{"name": "prefers-color-scheme", "value": scheme}}})
 	b.call("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": `if (!localStorage.getItem('hataori-session')) localStorage.setItem('hataori-session', 'fixture-session-a');`})
 	navigate := func() {
 		b.call("Page.navigate", map[string]any{"url": s.URL + "/?lang=" + lang})
@@ -227,8 +232,12 @@ func channelSelectorBrowser(t *testing.T, lang string) {
 	b.filter("no-thread-matches")
 	b.until("thread search empty state", `!!document.querySelector('[data-section="threads"] .none')`)
 	b.filter("")
+	wantTheme := "dark"
+	if scheme == "dark" {
+		wantTheme = "light"
+	}
 	b.click(`[data-tool="theme"]`)
-	b.until("dark selector theme", `document.documentElement.dataset.theme === 'dark'`)
+	b.until(wantTheme+" selector theme", `document.documentElement.dataset.theme === `+js(wantTheme))
 	channelScreenshot(t, b, "after-"+lang)
 	// Reload the same identity restores favorites/preset without storing a bearer.
 	navigate()
