@@ -54,7 +54,7 @@ func (m *Manager) Resolve(ctx context.Context, sid int64, client, message string
 	if m.Driver != nil {
 		reader, _ = m.Driver(client).(surface.AttachmentReader)
 	}
-	return m.resolve(ctx, m.Store.DB, sid, message, files, reader, strict, false)
+	return m.resolve(ctx, m.Store.DB, sid, message, files, reader, strict, false, nil)
 }
 
 type ledger interface {
@@ -66,11 +66,13 @@ type ledger interface {
 // creation commits. It neither prunes nor uses a second database connection.
 // No other operation can know this uncommitted session, so no session lock is
 // taken while holding the store's single-connection transaction.
-func (m *Manager) ResolveTx(ctx context.Context, tx *store.Tx, sid int64, message string, files []control.IncomingFile) ([]control.InputFile, error) {
-	return m.resolve(ctx, tx, sid, message, files, nil, true, true)
+func (m *Manager) ResolveTx(ctx context.Context, tx *store.Tx, sid int64, message string, files []control.IncomingFile) ([]control.InputFile, func(bool), error) {
+	created := &rollbackCopies{}
+	out, err := m.resolve(ctx, tx, sid, message, files, nil, true, true, created)
+	return out, created.done, err
 }
 
-func (m *Manager) resolve(ctx context.Context, db ledger, sid int64, message string, files []control.IncomingFile, reader surface.AttachmentReader, strict, transactional bool) ([]control.InputFile, error) {
+func (m *Manager) resolve(ctx context.Context, db ledger, sid int64, message string, files []control.IncomingFile, reader surface.AttachmentReader, strict, transactional bool, created *rollbackCopies) ([]control.InputFile, error) {
 	if message == "" {
 		if strict {
 			return nil, errCopy
@@ -93,6 +95,26 @@ func (m *Manager) resolve(ctx context.Context, db ledger, sid int64, message str
 		return skipped(files, "attachment storage is unavailable"), nil
 	}
 	defer root.Close()
+	if created != nil {
+		created.root, err = root.OpenRoot(".")
+		if err != nil {
+			return nil, errCopy
+		}
+	}
+	// Bind the target's request too: a failed send may already have saved
+	// some copies, and another originating session can reuse its key.
+	for _, f := range files {
+		if f.Copy != nil {
+			digest, err := m.copyManifest(ctx, db, files)
+			if err != nil {
+				return nil, err
+			}
+			if err := bindManifest(ctx, db, sid, message, digest); err != nil {
+				return nil, err
+			}
+			break
+		}
+	}
 	var out []control.InputFile
 	var total int64
 	for i, f := range files {
@@ -120,6 +142,12 @@ func (m *Manager) resolve(ctx context.Context, db ledger, sid int64, message str
 					return nil, err
 				}
 				result.Size, result.SHA256 = size, digest
+				if f.Copy != nil {
+					data, reason := m.copyData(ctx, db, f)
+					if reason != "" || result.Name != f.Name || size != int64(len(data)) || digest != hash(data) {
+						return nil, errCopy
+					}
+				}
 			}
 			out = append(out, result)
 			continue
@@ -194,6 +222,14 @@ func (m *Manager) resolve(ctx context.Context, db ledger, sid int64, message str
 				if err != nil {
 					result.Reason = "a new attachment file could not be created"
 				} else {
+					if created != nil {
+						st, statErr := dst.Stat()
+						if statErr != nil {
+							dst.Close()
+							return nil, errCopy
+						}
+						created.files = append(created.files, rollbackCopy{name: name, identity: fileIdentity(st), digest: hash(data)})
+					}
 					_, err = dst.Write(data)
 					if err == nil && (strict || f.Copy != nil) {
 						err = dst.Chmod(0400)

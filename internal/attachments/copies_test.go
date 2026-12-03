@@ -70,3 +70,37 @@ func TestPreparedCopiesFailClosedOnStorageAndInvalidReference(t *testing.T) {
 		t.Fatal("unconfirmed snapshot was pruned", err)
 	}
 }
+
+func TestCopyTargetKeyCannotReuseAnotherOriginsPartialReceipt(t *testing.T) {
+	m, _ := fixture(t)
+	ctx := context.Background()
+	for _, sid := range []int{2, 3} {
+		if _, err := m.Store.DB.Exec(`INSERT INTO sessions(id,thread_id,agent,state,created_at,updated_at) VALUES(?,1,'fake','idle',0,0)`, sid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, _, err := m.Prepare(ctx, 1, "source-key", []LocalFile{{Name: "brief.md", Data: []byte("first")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The files were saved, but the caller's accepting transaction failed.
+	old, err := m.Resolve(ctx, 3, "", "send-key", first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _, err := m.Prepare(ctx, 2, "source-key", []LocalFile{{Name: "brief.md", Data: []byte("other")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Resolve(ctx, 3, "", "send-key", other); err == nil {
+		t.Fatal("another origin reused a target receipt with different bytes")
+	}
+	longer := append(append([]control.IncomingFile(nil), first...), other...)
+	if _, err := m.Resolve(ctx, 3, "", "send-key", longer); err == nil {
+		t.Fatal("target key accepted a changed file count")
+	}
+	again, err := m.Resolve(ctx, 3, "", "send-key", first)
+	if err != nil || len(again) != 1 || again[0].Path != old[0].Path || again[0].SHA256 != hash([]byte("first")) {
+		t.Fatalf("original receipt did not survive: %+v %v", again, err)
+	}
+}

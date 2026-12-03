@@ -24,19 +24,19 @@ func inputCopies(files []control.IncomingFile) bool {
 	return false
 }
 
-func (c *Core) prepareStartCopies(ctx context.Context, tx *store.Tx, sid int64, key string, in control.Input) (control.Input, error) {
+func (c *Core) prepareStartCopies(ctx context.Context, tx *store.Tx, sid int64, key string, in control.Input) (control.Input, func(bool), error) {
 	resolver, ok := c.Attachments.(interface {
-		ResolveTx(context.Context, *store.Tx, int64, string, []control.IncomingFile) ([]control.InputFile, error)
+		ResolveTx(context.Context, *store.Tx, int64, string, []control.IncomingFile) ([]control.InputFile, func(bool), error)
 	})
 	if !ok {
-		return in, refusedInputCopies()
+		return in, nil, refusedInputCopies()
 	}
-	files, err := resolver.ResolveTx(ctx, tx, sid, key, in.Attachments)
+	files, done, err := resolver.ResolveTx(ctx, tx, sid, key, in.Attachments)
 	if err != nil {
-		return in, refusedInputCopies()
+		return in, done, refusedInputCopies()
 	}
 	in.Files, in.Attachments = files, nil
-	return in, nil
+	return in, done, nil
 }
 
 func (c *Core) resolveAttachments(ctx context.Context, sid int64, from, key string, in control.Input) (control.Input, error) {

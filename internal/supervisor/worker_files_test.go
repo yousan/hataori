@@ -333,3 +333,22 @@ func TestWorkerScopeFilesFailedApprovalCreatesNoWorker(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkerScopeFilesRollbackCleansCopiesAfterLaterStoreFailure(t *testing.T) {
+	f, c, w := workerFilesFixture(t)
+	in, _ := workerFilesInput(t, f)
+	f.sql(t, `CREATE TRIGGER fail_created BEFORE INSERT ON events WHEN NEW.kind='thread_created' BEGIN SELECT RAISE(ABORT,'injected'); END`)
+	api := f.files.API(c.As(Caller("c1", filesOwn, Act)), "c1", filesOwn)
+	if id, err := api.Start(context.Background(), control.StartRequest{Key: "failed", Scope: "c1", Repo: "https://example.com/r.git", Input: in}); err == nil || id != 0 {
+		t.Fatalf("store failure accepted: %d %v", id, err)
+	}
+	dir := filepath.Join(f.root, "state", "sessions", "2", "attachments")
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 0 || len(w.starts) != 0 {
+		t.Fatalf("rollback leaked copies/worker: %v %v", entries, err)
+	}
+	f.sql(t, `DROP TRIGGER fail_created`)
+	if _, err := api.Start(context.Background(), control.StartRequest{Key: "retry", Scope: "c1", Repo: "https://example.com/r.git", Input: in}); err != nil || len(w.starts) != 1 {
+		t.Fatalf("retry could not use clean session ID: %v", err)
+	}
+}

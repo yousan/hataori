@@ -38,3 +38,15 @@ restarts and rejected operations, and count against that session's existing
 100 MiB attachment cap. They are not automatically pruned or marked as delivered.
 If safe storage cannot be prepared or a saved copy changes, the request refuses.
 Worker copies continue to use the existing confirmed-delivery retention policy.
+
+Required start copies are prepared before the worker-creation transaction commits.
+After rollback, cleanup isolates only files this invocation exclusively created
+and removes them only while identity, bytes, links and read-only permissions
+remain unchanged. Changed or replaced entries are preserved. A crash before
+cleanup may retain unrecorded copies under an uncommitted session number; they
+are never automatically overwritten or discarded and can consume that number's
+later attachment quota. No worker is launched before commit.
+
+A corrupted retained snapshot is not silently replaced. The same file set
+continues to refuse for that originating session, even with a new operation key;
+a new originating session can prepare its own snapshots.

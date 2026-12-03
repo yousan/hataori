@@ -1556,6 +1556,7 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 	}
 	var observations map[string]placement.Observation
 	var unlockPlacement func()
+	var copiesDone func(bool)
 	if !confined && a.c.Placement != nil {
 		unlockPlacement = sync.OnceFunc(a.c.locks.lock("machine-placement"))
 		defer unlockPlacement()
@@ -1731,7 +1732,10 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 		}
 		sessionID, _ = res.LastInsertId()
 		if inputCopies(r.Input.Attachments) {
-			r.Input, err = a.c.prepareStartCopies(ctx, tx, sessionID, r.Key, r.Input)
+			if confined || machine != store.LocalMachine {
+				return refusedInputCopies()
+			}
+			r.Input, copiesDone, err = a.c.prepareStartCopies(ctx, tx, sessionID, r.Key, r.Input)
 			if err != nil {
 				return err
 			}
@@ -1789,6 +1793,19 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 	// other scope needs to wait for this session's workspace or agent I/O.
 	if unlockPlacement != nil {
 		unlockPlacement()
+	}
+	if copiesDone != nil {
+		retain := err == nil
+		if !retain {
+			// A failed commit response is not proof that no receipt exists.
+			// Retain copies on any uncertainty (or session-number reuse).
+			check, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			var exists bool
+			qerr := a.c.Store.DB.QueryRowContext(check, `SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?)`, sessionID).Scan(&exists)
+			cancel()
+			retain = qerr != nil || exists
+		}
+		copiesDone(retain)
 	}
 	if errors.Is(err, errDup) { // a concurrent call with the same key won
 		id, _, err := a.c.started(ctx, inboxKey)

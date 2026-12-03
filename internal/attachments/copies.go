@@ -17,6 +17,51 @@ import (
 
 var errCopy = errors.New("attachment copies could not be verified or stored; nothing was sent")
 
+type manifestItem struct {
+	Name   string
+	Size   int
+	SHA256 string
+}
+
+func bindManifest(ctx context.Context, db ledger, sid int64, key, digest string) error {
+	_, err := db.ExecContext(ctx, `INSERT INTO input_attachments(session_id,message,ordinal,name) VALUES(?,?,-1,?) ON CONFLICT DO NOTHING`, sid, key, digest)
+	if err != nil {
+		return err
+	}
+	var bound string
+	if err := db.QueryRowContext(ctx, `SELECT name FROM input_attachments WHERE session_id=? AND message=? AND ordinal=-1`, sid, key).Scan(&bound); err != nil {
+		return err
+	}
+	if bound != digest {
+		return fmt.Errorf("file request key was reused with different files: %w", errCopy)
+	}
+	return nil
+}
+
+func (m *Manager) copyManifest(ctx context.Context, db ledger, files []control.IncomingFile) (string, error) {
+	if len(files) > CountLimit {
+		return "", errCopy
+	}
+	items := make([]manifestItem, len(files))
+	total := 0
+	for i, f := range files {
+		if f.Copy == nil {
+			return "", errCopy
+		}
+		data, reason := m.copyData(ctx, db, f)
+		total += len(data)
+		if reason != "" || total > MessageLimit {
+			return "", errCopy
+		}
+		items[i] = manifestItem{f.Name, len(data), hash(data)}
+	}
+	raw, err := json.Marshal(items)
+	if err != nil {
+		return "", err
+	}
+	return hash(raw), nil
+}
+
 // LocalFile contains bytes already authorized and bounded by a daemon provider.
 type LocalFile struct {
 	Name string
@@ -33,12 +78,7 @@ func (m *Manager) Prepare(ctx context.Context, sid int64, key string, files []Lo
 	}
 	reader := localReader{}
 	refs := make([]control.IncomingFile, len(files))
-	type item struct {
-		Name   string
-		Size   int
-		SHA256 string
-	}
-	manifest := make([]item, len(files))
+	manifest := make([]manifestItem, len(files))
 	var total int
 	for i, f := range files {
 		total += len(f.Data)
@@ -47,7 +87,7 @@ func (m *Manager) Prepare(ctx context.Context, sid int64, key string, files []Lo
 		}
 		refs[i] = control.IncomingFile{Name: f.Name, URL: strconv.Itoa(i)}
 		reader[refs[i].URL] = f.Data
-		manifest[i] = item{f.Name, len(f.Data), hash(f.Data)}
+		manifest[i] = manifestItem{f.Name, len(f.Data), hash(f.Data)}
 	}
 	raw, err := json.Marshal(manifest)
 	if err != nil {
@@ -57,19 +97,11 @@ func (m *Manager) Prepare(ctx context.Context, sid int64, key string, files []Lo
 	// Bind the caller's key before any partial preparation. Ordinal -1 is
 	// metadata only and cannot be used as a copy capability. Identical file
 	// sets share one immutable snapshot, reducing conservative retention.
-	_, err = m.Store.DB.ExecContext(ctx, `INSERT INTO input_attachments(session_id,message,ordinal,name) VALUES(?,?,-1,?) ON CONFLICT DO NOTHING`, sid, key, digest)
-	if err != nil {
+	if err := bindManifest(ctx, m.Store.DB, sid, key, digest); err != nil {
 		return nil, nil, err
-	}
-	var bound string
-	if err := m.Store.DB.QueryRowContext(ctx, `SELECT name FROM input_attachments WHERE session_id=? AND message=? AND ordinal=-1`, sid, key).Scan(&bound); err != nil {
-		return nil, nil, err
-	}
-	if bound != digest {
-		return nil, nil, fmt.Errorf("file request key was reused with different files: %w", errCopy)
 	}
 	snapshotKey := "scope-snapshot:" + digest
-	metadata, err := m.resolve(ctx, m.Store.DB, sid, snapshotKey, refs, reader, true, false)
+	metadata, err := m.resolve(ctx, m.Store.DB, sid, snapshotKey, refs, reader, true, false, nil)
 	if err != nil {
 		return nil, nil, err
 	}
