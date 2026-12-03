@@ -46,7 +46,7 @@ var permissionLogin = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*(\[bot\])?$`)
 func (c *client) authorResolver(ctx context.Context, repo forge.Repo) func(*forge.Author) {
 	prefix, err := repoPath(repo)
 	verified := make(map[string]bool)
-	rateLimited := false
+	stopped := false
 	return func(a *forge.Author) {
 		a.Write = false
 		if err != nil || ctx.Err() != nil || !permissionLogin.MatchString(a.Login) {
@@ -57,15 +57,15 @@ func (c *client) authorResolver(ctx context.Context, repo forge.Repo) func(*forg
 			a.Write = write
 			return
 		}
-		if rateLimited {
+		if stopped {
 			return
 		}
 		var p permission
 		_, readErr := c.get(ctx, prefix+"/collaborators/"+a.Login+"/permission", nil, &p)
 		var refusal *forge.Error
-		// Once this read reaches a rate limit, leave later unknown authors
+		// Once this read is denied or rate limited, leave later unknown authors
 		// unverified without spending more requests. A new read checks again.
-		rateLimited = errors.As(readErr, &refusal) && refusal.RateLimited
+		stopped = errors.As(readErr, &refusal) && (refusal.RateLimited || refusal.Status == 401 || refusal.Status == 403)
 		a.Write = readErr == nil && p.writes(a.Login)
 		verified[key] = a.Write
 	}

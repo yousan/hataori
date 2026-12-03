@@ -360,12 +360,12 @@ func TestSupervisorForgeTools(t *testing.T) {
 		args map[string]any
 		want string
 	}{
-		{supervisor.ToolIssues, map[string]any{"repo": "acme/widgets"}, "#1 open (Its title is withheld: stranger has no write access to the repository"},
-		{supervisor.ToolIssue, map[string]any{"repo": "acme/widgets", "number": 1}, "(Its text is withheld: stranger has no write access"},
-		{supervisor.ToolPulls, map[string]any{"repo": "acme/widgets"}, "#4 open (Its title and branch are withheld: stranger"},
-		{supervisor.ToolPull, map[string]any{"repo": "acme/widgets", "number": 3}, "COMMENTED by stranger (no write access)"},
+		{supervisor.ToolIssues, map[string]any{"repo": "acme/widgets"}, "#1 open (Its title is withheld: write access not verified for stranger in the repository"},
+		{supervisor.ToolIssue, map[string]any{"repo": "acme/widgets", "number": 1}, "(Its text is withheld: write access not verified for stranger"},
+		{supervisor.ToolPulls, map[string]any{"repo": "acme/widgets"}, "#4 open (Its title and branch are withheld: write access not verified for stranger"},
+		{supervisor.ToolPull, map[string]any{"repo": "acme/widgets", "number": 3}, "COMMENTED by stranger (write access not verified)"},
 		{supervisor.ToolPull, map[string]any{"repo": "acme/widgets", "number": 3}, "- by alice (write access) on build.sh"},
-		{supervisor.ToolPull, map[string]any{"repo": "acme/widgets", "number": 4}, "(Its body is withheld: stranger"},
+		{supervisor.ToolPull, map[string]any{"repo": "acme/widgets", "number": 4}, "(Its body is withheld: write access not verified for stranger"},
 		{supervisor.ToolPull, map[string]any{"repo": "acme/widgets", "number": 4}, "- renamed (path withheld) +1 -0"},
 		{supervisor.ToolPull, map[string]any{"repo": "acme/widgets", "number": 4}, "- check_run (name withheld): completed, success"},
 	} {

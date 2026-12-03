@@ -278,3 +278,13 @@ func forgePermissionAuthors(t *testing.T, value any, login string, write, withhe
 		}
 	}
 }
+
+func TestUnverifiedPermissionWording(t *testing.T) {
+	a := control.ForgeAuthor{Login: "maintainer"}
+	if got := who(a); got != "maintainer (write access not verified)" {
+		t.Fatalf("unverified author: %s", got)
+	}
+	if got := withheld(a, "Body"); got != "(Body withheld: write access not verified for maintainer in the repository, and this channel does not trust them.)" {
+		t.Fatalf("withheld explanation: %s", got)
+	}
+}

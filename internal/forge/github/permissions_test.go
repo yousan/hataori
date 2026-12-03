@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -186,12 +187,19 @@ func TestPermissionRequestsAreBoundedByDistinctReturnedAuthors(t *testing.T) {
 	}
 }
 
-func TestPermissionRateLimitStopsFurtherLookups(t *testing.T) {
-	for _, status := range []int{403, 429} {
-		t.Run(http.StatusText(status), func(t *testing.T) {
+func TestPermissionRefusalStopsFurtherLookups(t *testing.T) {
+	for _, tc := range []struct {
+		status  int
+		capture string
+	}{
+		{403, "rate-limited"}, {429, "rate-limited"},
+		// Status-only invariant variants of a captured non-rate-limit refusal.
+		{401, "not-found"}, {403, "not-found"},
+	} {
+		t.Run(http.StatusText(tc.status)+"/"+tc.capture, func(t *testing.T) {
 			allowed := captureFile(t, "permission")
-			limited := captureFile(t, "rate-limited")
-			limited.Status = status
+			limited := captureFile(t, tc.capture)
+			limited.Status = tc.status
 			limited.Request = "GET /repos/fixture/repository/collaborators/limited/permission"
 			f := &fake{captures: map[string]capture{allowed.Request: allowed, limited.Request: limited}}
 			c := newClient("marker", f)
@@ -212,12 +220,12 @@ func TestPermissionRateLimitStopsFurtherLookups(t *testing.T) {
 				a := forge.Author{Login: login, Write: true}
 				resolve(&a)
 				if a.Write {
-					t.Fatal("unverified author was promoted after rate limit")
+					t.Fatal("unverified author was promoted after refusal")
 				}
 			}
 			resolve(&writer)
 			if !writer.Write || len(f.requests) != before {
-				t.Fatal("rate limit did not stop lookups or lost an already verified author")
+				t.Fatal("refusal did not stop lookups or lost an already verified author")
 			}
 			// The hold belongs to this read, not to the client or a later read.
 			c.authorResolver(context.Background(), repo)(&writer)
@@ -274,3 +282,31 @@ func TestPermissionLookupsSkipFailedPages(t *testing.T) {
 		})
 	}
 }
+
+// A transport failure after refusal headers must not discard the refusal status.
+func TestPermissionInterruptedRefusalStopsFurtherLookups(t *testing.T) {
+	for _, status := range []int{401, 403, 429} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			f := newFake(t)
+			f.override = func(r *http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(interruptedPermissionBody{}), Request: r}, nil
+			}
+			c := newClient("marker", f)
+			resolve := c.authorResolver(context.Background(), forge.Repo{Owner: "fixture", Name: "repository"})
+			for _, login := range []string{"first", "second"} {
+				a := forge.Author{Login: login, Write: true}
+				resolve(&a)
+				if a.Write {
+					t.Fatal("interrupted refusal promoted author")
+				}
+			}
+			if len(f.requests) != 1 {
+				t.Fatalf("got %d requests after refusal", len(f.requests))
+			}
+		})
+	}
+}
+
+type interruptedPermissionBody struct{}
+
+func (interruptedPermissionBody) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }

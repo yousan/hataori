@@ -221,9 +221,11 @@ func (c *client) get(ctx context.Context, path string, q url.Values, out any) (n
 		return false, err
 	}
 	defer resp.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-	if err != nil {
-		return false, err
+	b, readErr := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	// Preserve refusal headers even when its body cannot be read. Successful
+	// responses still require a complete body before decoding any evidence.
+	if readErr != nil {
+		b = nil
 	}
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		return false, errors.New("forge answered with a redirect")
@@ -255,6 +257,9 @@ func (c *client) get(ctx context.Context, path string, q url.Values, out any) (n
 			}
 		}
 		return false, e
+	}
+	if readErr != nil {
+		return false, readErr
 	}
 	if err := json.Unmarshal(b, out); err != nil {
 		return false, err
