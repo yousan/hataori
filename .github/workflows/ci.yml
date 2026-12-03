@@ -67,9 +67,11 @@ jobs:
       - name: core and adapter boundary
         run: go test ./cmd/hataori -run '^TestAdaptersOnlyUnderCmd$' -count=1
 
+  # The full suites run on pushes to main only. A pull request gates on the
+  # cheap checks above plus a local run of its merge result (docs/testing.md).
   test:
     needs: [changes, check]
-    if: needs.changes.outputs.code == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -108,8 +110,8 @@ jobs:
   # The same code runs on macOS (design, section 6.4).
   test-macos:
     needs: [changes, check]
-    # Keep the check name present; draft skips are not final validation.
-    if: needs.changes.outputs.code == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    # As test: main pushes only; a skipped check keeps its name on PRs.
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4

@@ -224,9 +224,12 @@ installation, configured repository grants and an existing agent login.
 A trigger whose message already has a chat thread uses that thread. When the
 service identifies the configured client as its creator, including recovery of
 a lost thread-open reply, it counts as opened by hataori. Otherwise it is left
-unarchived by lifecycle changes, and messages written before the link was made
-are not agent input. Drivers that cannot determine the creator report unknown
-ownership and receive the same conservative behavior. Cached trigger results
+unarchived by lifecycle changes, and messages written there before the trigger
+message are not agent input; what is written from the trigger message on and
+handled once the thread is linked is, also when hataori handles the trigger
+late. A link made by `/attach` counts from the daemon's clock when it is made,
+so keep the host's clock synchronized. Drivers that cannot determine the
+creator report unknown ownership and receive the same conservative behavior. Cached trigger results
 retain this decision across restarts; old cached results without creator
 evidence default to unknown. This adds no configuration key.
 
@@ -692,6 +695,7 @@ When the daemon starts, it reads each plugin's manifest, `hataori-plugin.json` i
 | `hooks` | array | the manifest's | The hook points it handles, one object each (below): some or all of its manifest's `hooks`. Without this key, every hook point of the manifest with its defaults. |
 | `conversation` | boolean | `false` | Whether it may read message text: inputs, the agent's text, posts and thread titles. Only for a manifest that asks for `conversation`; without this grant, what the plugin gets has the text left out. |
 | `settings` | object | `{}` | The plugin's own settings. hataori checks only that they are an object and gives them to the plugin as written, `null` values included. The manifest's `config` schema is not applied to them. |
+| `dashboard_views` | array of strings | empty | Explicit opt-in view IDs from this plugin's manifest. Omitted or empty grants no dashboard view. An undeclared ID is refused. This neither grants control operations nor changes `conversation`. |
 
 No plugin is given `SignInLink`, `HostTerminals`, `HostScreen`, `HostView`, `OperateHost` (with `HostKeys` and `End`), `AttachTerminal`, `Close`, `Remove`, `TakeIn` or `Release`: a manifest or an entry that names one is refused with one line naming the key. A plugin calls as the id `plugin:<id>`; to let it `Start`, `Send`, `Answer`, `Stop` or `Link`, list that id under a person and the person in the scope's `people`.
 

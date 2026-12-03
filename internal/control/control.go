@@ -399,6 +399,10 @@ type API interface {
 	// connection, whose scope and thread count whatever the request says;
 	// the core answers ErrNotSupported. Since 3.41.
 	Files(ctx context.Context, r FilesRequest) (FilesAnswer, error)
+	// PluginViews discovers explicitly granted owner-only plugin views.
+	PluginViews(context.Context) ([]PluginView, error)
+	// PluginView reads structured data through the current exact plugin grant.
+	PluginView(context.Context, PluginViewRequest) (PluginViewData, error)
 }
 
 // Caller is who is asking. An API value is bound to one Caller,
@@ -663,6 +667,12 @@ type StartRequest struct {
 	// never blocks it. Only a caller with Caller.Research may ask for it;
 	// any other is ErrForbidden. Since 3.34.
 	Research bool `json:"research,omitempty"`
+	// Since is the service's timestamp of the message that asked for the
+	// start. When the first link is a conversation the client did not
+	// open, what was written there from Since on is input, and what was
+	// written before is not; zero makes it the core's clock at the link.
+	// Daemon-only: never read from a client, nor sent on the socket.
+	Since time.Time `json:"-"`
 }
 
 // Input is what a client gives an agent.
