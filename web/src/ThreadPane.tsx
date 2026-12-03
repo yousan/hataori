@@ -111,7 +111,7 @@ export function ThreadPane(props: {
   mayAct?: boolean; // the server lets this person give the thread input
   narrow?: boolean; // the narrow layout, where every thread has the input box
   onOpen?: (id: ThreadID) => void; // opens another thread
-  offline?: boolean; // true: the page had the event stream and lost it; false: it is open; absent: not known
+  offline?: boolean; // true: the recorded list may be stale; false: refreshed on the current stream; absent: not known
 }) {
   const { x, now, subscribe, opens, fit, onView, typing, attach, mayAct, narrow, onOpen, offline } = props;
   const [terminal, setTerminal] = useState<boolean | null>(null);

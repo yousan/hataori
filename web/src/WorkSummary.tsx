@@ -25,9 +25,9 @@ function folderLine(f: FolderIdentity): string {
 // NativeWork puts the recorded request, the server's state and the working
 // folder before the recorded output. It shows no step, percentage or estimate:
 // only the state the server reports, the requests it reports open, and the
-// last output with its time. offline is true when the page lost its event
-// stream, so every line is the last recorded one, and false while the stream
-// is open, the only time the running mark shows; unknown shows neither.
+// last output with its time. offline stays true after losing the event
+// stream until the list refresh succeeds on the new connection. Only a
+// refreshed, connected observation shows the running mark; unknown shows neither.
 function NativeWork({ x, requests, offline }: { x: ThreadInfo; requests: readonly OpenRequest[]; offline?: boolean }) {
   const folder = folderIdentity(x, useDesktopBinding());
   return (
