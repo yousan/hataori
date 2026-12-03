@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -177,6 +178,8 @@ func TestMessageSendingRewritesAndCancels(t *testing.T) {
 // not hooked again.
 func TestPostSentOncePerRow(t *testing.T) {
 	r, issue := outboxRoot(t, true, "", "")
+	lost := &lostReplyAck{Driver: r.driver, text: "ONCE"}
+	drivers.Store(r.root, lost)
 	stop := runDaemon(t, r.root)
 	r.connected(t)
 	p := &fakePlugin{}
@@ -193,8 +196,9 @@ func TestPostSentOncePerRow(t *testing.T) {
 	r.driver.Inject(th, fakesurface.Webhook(e2eHook), "reply between")
 	r.posted(t, th, "between")
 
-	// The service takes the next post, and its answer is lost.
-	r.driver.FailAfter(fakesurface.OpPost, 1, nil)
+	// The service takes this reply, and its answer is lost. Card posts
+	// must not consume the failure intended for this outbox row.
+	lost.armed.Store(true)
 	r.driver.Inject(th, fakesurface.Webhook(e2eHook), "reply ONCE")
 	eventually(t, "the post of ONCE", r.within(15*time.Second), func() bool { return r.postsWith(th, "ONCE") > 0 })
 	stop()
@@ -235,6 +239,41 @@ func TestPostSentOncePerRow(t *testing.T) {
 	}
 	if p.count("message_sending", "ONCE") != 1 {
 		t.Fatalf("the row posted again was hooked again: %v", p.got())
+	}
+}
+
+// lostReplyAck preserves the fake driver's capabilities and loses exactly
+// one selected reply's acknowledgement after the service has posted it.
+type lostReplyAck struct {
+	*fakesurface.Driver
+	text  string
+	armed atomic.Bool
+}
+
+func (d *lostReplyAck) Post(ctx context.Context, conv surface.Conversation, key string, m surface.Message) (surface.MessageRef, error) {
+	ref, err := d.Driver.Post(ctx, conv, key, m)
+	if err == nil && m.Text == d.text && d.armed.CompareAndSwap(true, false) {
+		return surface.MessageRef{}, fakesurface.ErrInjected
+	}
+	return ref, err
+}
+
+func TestLostReplyAckTargetsOnlyTheReply(t *testing.T) {
+	d := &lostReplyAck{Driver: fakesurface.New(), text: "ONCE"}
+	d.armed.Store(true)
+	conv := surface.Conversation{Channel: "fixture"}
+	if _, err := d.Post(context.Background(), conv, "4.1073741824", surface.Message{Text: "Now: Thinking"}); err != nil {
+		t.Fatal("the card consumed the reply failure:", err)
+	}
+	if _, err := d.Post(context.Background(), conv, "5.0", surface.Message{Text: "ONCE"}); err != fakesurface.ErrInjected {
+		t.Fatalf("reply acknowledgement was not lost: %v", err)
+	}
+	if _, err := d.Post(context.Background(), conv, "5.0", surface.Message{Text: "ONCE"}); err != nil {
+		t.Fatal("the retry failed:", err)
+	}
+	calls := d.Calls(conv)
+	if len(calls) != 3 || calls[1].Message.Text != "ONCE" || calls[2].Message.Text != "ONCE" {
+		t.Fatalf("the service did not take both reply attempts: %+v", calls)
 	}
 }
 
