@@ -6,7 +6,7 @@ import (
 )
 
 func readyFacts() Facts {
-	return Facts{Binding: Binding{Head: "head-a", Vendor: OpenAI, Revision: 1}, Fresh: true, Ready: true, SameRepository: true, SecretAvailable: true}
+	return Facts{Binding: Binding{Head: "head-a", Vendor: VendorB, Revision: 1}, Fresh: true, Ready: true, SameRepository: true, SecretAvailable: true}
 }
 func requestFor(f Facts) Request { return Request{ID: "request-a", Binding: f.Binding, Event: Ready} }
 
@@ -24,7 +24,7 @@ func TestRequestEligibility(t *testing.T) {
 		{"fork or unknown origin", func(f *Facts, r *Request) { f.SameRepository = false }},
 		{"unavailable secret", func(f *Facts, r *Request) { f.SecretAvailable = false }},
 		{"changed head", func(f *Facts, r *Request) { f.Binding.Head = "head-b" }},
-		{"changed author", func(f *Facts, r *Request) { f.Binding.Vendor = Claude }},
+		{"changed author", func(f *Facts, r *Request) { f.Binding.Vendor = VendorA }},
 		{"changed binding revision", func(f *Facts, r *Request) { f.Binding.Revision++ }},
 		{"push event", func(f *Facts, r *Request) { r.Event = "push" }},
 		{"unknown event", func(f *Facts, r *Request) { r.Event = "" }},
@@ -41,11 +41,11 @@ func TestRequestEligibility(t *testing.T) {
 			}
 		})
 	}
-	for _, v := range []Vendor{OpenAI, Claude} {
+	for _, v := range []Vendor{VendorB, VendorA} {
 		t.Run(string(v), func(t *testing.T) {
 			f := readyFacts()
 			f.Binding.Vendor = v
-			if v == Claude {
+			if v == VendorA {
 				f.SecretAvailable = false
 			}
 			s, d := ReduceRequest(State{}, f, requestFor(f))
@@ -107,9 +107,9 @@ func TestResultEligibilityAndQuota(t *testing.T) {
 	success := s.Receipts[0]
 	success.Outcome = Succeeded
 	for _, change := range []func(*Facts, *Receipt){
-		func(f *Facts, r *Receipt) { f.Binding.Head = "head-b" }, func(f *Facts, r *Receipt) { f.Binding.Revision++ }, func(f *Facts, r *Receipt) { f.Binding.Vendor = Claude },
+		func(f *Facts, r *Receipt) { f.Binding.Head = "head-b" }, func(f *Facts, r *Receipt) { f.Binding.Revision++ }, func(f *Facts, r *Receipt) { f.Binding.Vendor = VendorA },
 		func(f *Facts, r *Receipt) { f.Fresh = false }, func(f *Facts, r *Receipt) { f.Ready = false }, func(f *Facts, r *Receipt) { f.SameRepository = false }, func(f *Facts, r *Receipt) { f.SecretAvailable = false },
-		func(f *Facts, r *Receipt) { r.Request.ID = "unknown" }, func(f *Facts, r *Receipt) { r.Route = CodexReview }, func(f *Facts, r *Receipt) { r.Outcome = Pending }, func(f *Facts, r *Receipt) { r.Outcome = "error" },
+		func(f *Facts, r *Receipt) { r.Request.ID = "unknown" }, func(f *Facts, r *Receipt) { r.Route = ReviewB }, func(f *Facts, r *Receipt) { r.Outcome = Pending }, func(f *Facts, r *Receipt) { r.Outcome = "error" },
 	} {
 		badFacts := f
 		badResult := success

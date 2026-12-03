@@ -3,18 +3,21 @@
 package reviewrequest
 
 // Vendor is an authoritative author attribution supplied by the caller.
+// VendorA is the policy vendor whose review route requires the supplied secret
+// fact. VendorB is the other approved vendor. The caller must map real adapters
+// to these fixed policy roles; unknown vendors must not be mapped to VendorB.
 type Vendor string
 
 const (
-	Claude Vendor = "claude"
-	OpenAI Vendor = "openai"
+	VendorA Vendor = "vendor-a"
+	VendorB Vendor = "vendor-b"
 )
 
 type Route string
 
 const (
-	ClaudeReview          Route = "claude"
-	CodexReview           Route = "codex"
+	ReviewA               Route = "vendor-a"
+	ReviewB               Route = "vendor-b"
 	IndependentSameVendor Route = "independent-same-vendor"
 )
 
@@ -86,14 +89,14 @@ type Decision struct {
 
 func eligible(f Facts) bool {
 	return f.Fresh && f.Ready && f.SameRepository && f.Binding.Head != "" &&
-		f.Binding.Revision > 0 && (f.Binding.Vendor == Claude || f.Binding.Vendor == OpenAI)
+		f.Binding.Revision > 0 && (f.Binding.Vendor == VendorA || f.Binding.Vendor == VendorB)
 }
 
 func primary(b Binding) Route {
-	if b.Vendor == Claude {
-		return CodexReview
+	if b.Vendor == VendorA {
+		return ReviewB
 	}
-	return ClaudeReview
+	return ReviewA
 }
 
 // ReduceRequest consumes an authorized normalized event. An outstanding or
@@ -103,7 +106,7 @@ func primary(b Binding) Route {
 func ReduceRequest(s State, f Facts, r Request) (State, Decision) {
 	if !eligible(f) || r.Binding != f.Binding || r.ID == "" ||
 		(r.Event != Ready && r.Event != ControlledRerequest) ||
-		(primary(r.Binding) == ClaudeReview && !f.SecretAvailable) {
+		(primary(r.Binding) == ReviewA && !f.SecretAvailable) {
 		return s, Decision{Reason: "ineligible request facts or event"}
 	}
 	for _, prior := range s.Suppressed {
@@ -150,7 +153,7 @@ func ReduceRequest(s State, f Facts, r Request) (State, Decision) {
 // caller; arbitrary errors are Failed, never QuotaExhausted.
 func ReduceResult(s State, f Facts, result Receipt) (State, Decision) {
 	if !eligible(f) || result.Request.Binding != f.Binding ||
-		(result.Route == ClaudeReview && !f.SecretAvailable) ||
+		(result.Route == ReviewA && !f.SecretAvailable) ||
 		(result.Outcome != Succeeded && result.Outcome != Failed && result.Outcome != QuotaExhausted) {
 		return s, Decision{Reason: "ineligible or stale result"}
 	}
