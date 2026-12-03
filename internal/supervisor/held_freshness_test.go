@@ -58,6 +58,22 @@ func TestHeldFreshnessFacts(t *testing.T) {
 			r.DisplayedHash = s.Current.DisplayedHash
 			o.Hash = s.Current.DisplayedHash
 		}, heldContentRefused},
+		{"short equal hashes", func(s *heldFreshnessState, r *heldContentRequest, o *heldContentObservation) {
+			s.Current.DisplayedHash = strings.Repeat("a", 62)
+			r.DisplayedHash = s.Current.DisplayedHash
+			o.Hash = s.Current.DisplayedHash
+		}, heldContentRefused},
+		{"long equal hashes", func(s *heldFreshnessState, r *heldContentRequest, o *heldContentObservation) {
+			s.Current.DisplayedHash = strings.Repeat("a", 66)
+			r.DisplayedHash = s.Current.DisplayedHash
+			o.Hash = s.Current.DisplayedHash
+		}, heldContentRefused},
+		{"replay ignores later observation", func(s *heldFreshnessState, r *heldContentRequest, o *heldContentObservation) {
+			s.Consumed = []heldContentRequest{*r}
+			o.Scope = "other"
+			o.Path = "notes/other"
+			o.Hash = ""
+		}, heldContentReplay},
 		{"empty scope", func(s *heldFreshnessState, r *heldContentRequest, o *heldContentObservation) {
 			s.Current.Scope = ""
 			r.Scope = ""
@@ -140,8 +156,8 @@ func TestHeldFreshnessRetainedHistory(t *testing.T) {
 		t.Fatal("output aliases prior history")
 	}
 	// Returning to old bytes cannot revive a superseded unconsumed revision.
-	old := first
-	old.ID = "unconsumed"
+	old := second
+	old.DisplayedHash = first.DisplayedHash
 	reloaded.Current = heldContentRequest{"third", 3, first.Scope, first.Path, first.DisplayedHash}
 	if _, result := reduceHeldFreshness(reloaded, old, heldContentObservation{first.Scope, first.Path, first.DisplayedHash}); result != heldContentRefused {
 		t.Fatal("superseded content revived")
@@ -174,5 +190,19 @@ func TestHeldFreshnessInvalidHistory(t *testing.T) {
 				t.Fatal("invalid supplied history accepted or changed")
 			}
 		})
+	}
+}
+
+func TestHeldFreshnessRevisionIdentity(t *testing.T) {
+	first := heldContentRequest{"request", 1, "scope", "notes/file", versionOf("text")}
+	current := first
+	current.Revision = 2
+	state := heldFreshnessState{Current: current, Consumed: []heldContentRequest{first}}
+	observed := heldContentObservation{current.Scope, current.Path, current.DisplayedHash}
+	if _, result := reduceHeldFreshness(state, first, observed); result != heldContentReplay {
+		t.Fatal("old press was not replay")
+	}
+	if next, result := reduceHeldFreshness(state, current, observed); result != heldContentFresh || len(next.Consumed) != 2 {
+		t.Fatal("new revision was not independent")
 	}
 }

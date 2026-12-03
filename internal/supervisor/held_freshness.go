@@ -7,7 +7,8 @@ import (
 
 // heldContentRequest describes the exact content shown by one request. Revision
 // increases for every replacement request for this scope/path, even if the bytes
-// return to a previous version. IDs and revisions come from the caller.
+// return to a previous version. Identity is the (ID, Revision) pair. A press
+// must carry both displayed values; never fill its revision from current state.
 type heldContentRequest struct {
 	ID            string
 	Revision      uint64
@@ -48,6 +49,7 @@ const (
 // release a file, clear a mark or attest that content remains current afterward.
 // The caller must authenticate and authorize the person, prove complete literal
 // display, and serialize observation/consumption with any eventual operation.
+// Replay describes consumed identity regardless of the later observation.
 // All non-fresh results return the supplied state unchanged. A fresh result
 // owns its history slice so later reductions cannot mutate an earlier state.
 func reduceHeldFreshness(state heldFreshnessState, request heldContentRequest, observed heldContentObservation) (heldFreshnessState, heldFreshnessResult) {
