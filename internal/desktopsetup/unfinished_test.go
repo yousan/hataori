@@ -14,7 +14,12 @@ import (
 // instances directory and the default root inside it.
 func unfinishedFixture(t *testing.T) (instances, root string) {
 	t.Helper()
-	instances = filepath.Join(fixture(t), "instances")
+	// macOS reports /tmp as /private/tmp; compare against the resolved path.
+	base, err := filepath.EvalSymlinks(fixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	instances = filepath.Join(base, "instances")
 	root = filepath.Join(instances, "default")
 	for _, dir := range []string{instances, root, filepath.Join(root, "config"), filepath.Join(root, "state")} {
 		if err := os.Mkdir(dir, 0o700); err != nil {
