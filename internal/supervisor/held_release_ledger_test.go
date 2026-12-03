@@ -404,7 +404,7 @@ func TestHeldReleaseLedgerMissingJournalWithWitnessesCannotInitialize(t *testing
 	if result, err := l.consume(context.Background(), r, heldReleaseObservation(r)); err != nil || result != heldContentFresh {
 		t.Fatal(result, err)
 	}
-	saved := filepath.Join(dir, "saved-journal")
+	saved := filepath.Join(t.TempDir(), "saved-journal")
 	if err := os.Rename(filepath.Join(dir, heldReleaseHistoryName), saved); err != nil {
 		t.Fatal(err)
 	}
