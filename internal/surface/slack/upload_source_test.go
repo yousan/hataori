@@ -179,7 +179,7 @@ func TestUploadSource(t *testing.T) {
 				t.Fatalf("leaked source or downstream detail: %v", err)
 			}
 			if tt.want == nil && dst.String() != tt.content {
-				t.Fatalf("incomplete content %q", dst.String())
+				t.Errorf("incomplete content %q", dst.String())
 			}
 			if tt.expected >= 0 && int64(dst.Len()) > tt.expected {
 				t.Fatalf("copied beyond expected size: %d", dst.Len())
