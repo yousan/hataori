@@ -258,3 +258,14 @@ func TestHeldHistoryReloadRejectsCorruption(t *testing.T) {
 		t.Fatal("invalid history summarized")
 	}
 }
+
+func TestHeldHistoryRequiresOriginalOnFirstWrite(t *testing.T) {
+	for _, digest := range []string{"", "not a snapshot digest"} {
+		o := historyOriginal("")
+		o.Digest = digest
+		got, err := reduceHeldHistory(heldHistory{}, o, historyWrite("first", "", versionOf("first")))
+		if err == nil || !reflect.DeepEqual(got, heldHistory{}) {
+			t.Fatal("first write accepted without original snapshot identity")
+		}
+	}
+}
