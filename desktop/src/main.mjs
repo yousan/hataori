@@ -166,7 +166,7 @@ function action(fn) {
   return async () => {
     if (busy || quitting) return;
     busy = true; menu();
-    try { await fn(); } catch (error) { unavailable(error); }
+    try { await fn(); } catch (error) { if (error?.message !== 'Registration cancelled') unavailable(error); }
     finally { busy = false; menu(); }
   };
 }

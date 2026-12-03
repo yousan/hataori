@@ -78,7 +78,13 @@ func SetAsideUnfinished(path string, now time.Time) (string, error) {
 	if !unfinished(abs) {
 		return "", nil
 	}
+	// The name must still be the directory that was checked and locked.
 	base := filepath.Base(abs)
+	named, err := parent.Lstat(base)
+	held, heldErr := root.Stat(".")
+	if err != nil || heldErr != nil || !os.SameFile(named, held) {
+		return "", nil
+	}
 	stamp := now.UTC().Format(unfinishedStamp)
 	for n := 1; n < 1000; n++ {
 		name := base + ".unfinished-" + stamp
