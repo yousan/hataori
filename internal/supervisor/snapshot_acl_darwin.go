@@ -8,15 +8,27 @@ package supervisor
 #include <sys/stat.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <unistd.h>
 
 // fstatx_np retrieves security information from the pinned object, including
 // the distinction between no ACL and a failure to retrieve its ACL.
-// https://github.com/apple-oss-distributions/Libc/blob/main/sys/statx_np.c
-static int snapshot_acl_check(int fd) {
+// See Apple's libc statx_np implementation and filesec API contract.
+static int snapshot_acl_check_with(int fd,
+    int (*statx)(int, struct stat *, filesec_t)) {
     filesec_t security = filesec_init();
     if (security == NULL) return -1;
     struct stat info;
-    if (fstatx_np(fd, &info, security) != 0) {
+    if (statx(fd, &info, security) != 0) {
+        filesec_free(security);
+        return -1;
+    }
+    // Confirm that libc populated the result. In particular, its ACL buffer
+    // allocation failure must not be mistaken for a successful absent ACL.
+    uid_t owner;
+    mode_t mode;
+    if (filesec_get_property(security, FILESEC_OWNER, &owner) != 0 ||
+        filesec_get_property(security, FILESEC_MODE, &mode) != 0 ||
+        owner != info.st_uid || mode != info.st_mode) {
         filesec_free(security);
         return -1;
     }
@@ -58,6 +70,10 @@ static int snapshot_acl_check(int fd) {
         }
     }
 }
+
+static int snapshot_acl_check(int fd) {
+    return snapshot_acl_check_with(fd, fstatx_np);
+}
 */
 import "C"
 
@@ -89,6 +105,13 @@ func snapshotDarwinPrivate(f *os.File, directory bool) error {
 			!snapshotDarwinPrivateFacts(st, fs, directory, uint32(os.Geteuid())) {
 			return
 		}
+		// XNU can report no ACL when the filesystem cannot supply one. Require
+		// extended security and local authorization, not opaque server access.
+		if !snapshotDarwinACLAccessModel(
+			int64(C.fpathconf(C.int(fd), C._PC_EXTENDED_SECURITY_NP)),
+			int64(C.fpathconf(C.int(fd), C._PC_AUTH_OPAQUE_NP))) {
+			return
+		}
 		if C.snapshot_acl_check(C.int(fd)) == 0 {
 			accepted = true
 		}
@@ -99,11 +122,16 @@ func snapshotDarwinPrivate(f *os.File, directory bool) error {
 	return nil
 }
 
+func snapshotDarwinACLAccessModel(extended, opaque int64) bool {
+	return extended == 1 && opaque == 0
+}
+
 func snapshotDarwinPrivateFacts(st unix.Stat_t, fs unix.Statfs_t, directory bool, uid uint32) bool {
 	kind := uint16(unix.S_IFREG)
 	if directory {
 		kind = unix.S_IFDIR
 	}
 	return st.Mode&unix.S_IFMT == kind && st.Uid == uid && st.Mode&0o077 == 0 &&
-		fs.Flags&unix.MNT_IGNORE_OWNERSHIP == 0
+		fs.Flags&unix.MNT_IGNORE_OWNERSHIP == 0 && fs.Flags&unix.MNT_LOCAL != 0 &&
+		(unix.ByteSliceToString(fs.Fstypename[:]) == "apfs" || unix.ByteSliceToString(fs.Fstypename[:]) == "hfs")
 }
