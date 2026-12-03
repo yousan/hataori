@@ -12,12 +12,29 @@ import (
 )
 
 func TestConfinedAstraCapturedStartAndFreshResume(t *testing.T) {
-	data, err := os.ReadFile("testdata/0.163.0/supervisor_astra_actual_incomplete/handshake-responses.jsonl")
+	testConfinedCapturedStartAndResume(t, "testdata/0.163.0/supervisor_astra_actual_incomplete", "gpt-6-astra")
+}
+
+func TestConfinedCurrentCapturedStartAndFreshResume(t *testing.T) {
+	for _, model := range []string{confinedModel, "gpt-6-astra"} {
+		t.Run(model, func(t *testing.T) {
+			name := "supervisor_luna_actual"
+			if model == "gpt-6-astra" {
+				name = "supervisor_astra_actual"
+			}
+			testConfinedCapturedStartAndResume(t, "testdata/0.173.0/"+name, model)
+		})
+	}
+}
+
+func testConfinedCapturedStartAndResume(t *testing.T, capture, model string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(capture, "handshake-responses.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	responses := strings.Split(strings.TrimSpace(string(data)), "\n")
-	if len(responses) != 2 {
+	if len(responses) < 2 {
 		t.Fatal("missing actual initial and fresh-process resume responses")
 	}
 	state := t.TempDir()
@@ -31,14 +48,14 @@ func TestConfinedAstraCapturedStartAndFreshResume(t *testing.T) {
 		if err := json.Unmarshal([]byte(line), &response); err != nil || response.Result.Thread == nil {
 			t.Fatal("invalid captured handshake", err)
 		}
-		spec := agent.Spec{Model: "gpt-6-astra", Effort: "low", StateDir: state, Confine: &agent.Confinement{}}
-		if index == 1 {
+		spec := agent.Spec{Model: model, Effort: "low", StateDir: state, Confine: &agent.Confinement{}}
+		if index > 0 {
 			spec.ResumeID = response.Result.Thread.ID
 		}
 		codec := a.NewCodec(spec)
 		opened := codec.Open()
 		request := parse(t, opened.Write[2])
-		if index == 1 && request.Method != "thread/resume" {
+		if index > 0 && request.Method != "thread/resume" {
 			t.Fatal("not a fresh process resume")
 		}
 		if request.Params["model"] != spec.Model || request.Params["config"].(map[string]any)["model_reasoning_effort"] != spec.Effort {
@@ -55,6 +72,9 @@ func TestConfinedAstraCapturedStartAndFreshResume(t *testing.T) {
 		}
 		if len(ready.Write) != 1 || parse(t, ready.Write[0]).Params["effort"] != spec.Effort {
 			t.Fatal("following turn lost configured effort", ready)
+		}
+		if environments, ok := parse(t, ready.Write[0]).Params["environments"].([]any); !ok || len(environments) != 0 {
+			t.Fatal("following turn lost empty native environments")
 		}
 	}
 }
@@ -152,10 +172,11 @@ func TestConfinedAstraCatalogMatchesCapture(t *testing.T) {
 		t.Fatal("wrong source capture")
 	}
 	model["tool_mode"] = "direct"
+	model["apply_patch_tool_type"] = nil
 	want, _ := json.Marshal(source)
 	got, _ := json.Marshal(embedded)
 	if !bytes.Equal(got, want) {
-		t.Fatal("catalog changed beyond verified tool-mode restriction")
+		t.Fatal("catalog changed beyond verified tool-mode/native-patch restrictions")
 	}
 }
 
