@@ -2,11 +2,13 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"golang.org/x/sys/unix"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -14,8 +16,12 @@ import (
 // Read-only evidence, never cleanup authority. Only enumerate descendants of
 // the still-unreaped creator record, and preserve the kernel birth counter.
 func firstWorkerBirth(pid int) (string, bool, error) {
-	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
-	if os.IsNotExist(err) {
+	return firstWorkerBirthIn("/proc", pid)
+}
+
+func firstWorkerBirthIn(root string, pid int) (string, bool, error) {
+	b, err := os.ReadFile(root + "/" + strconv.Itoa(pid) + "/stat")
+	if firstWorkerProcDisappeared(err) {
 		return "", true, nil
 	}
 	if err != nil {
@@ -31,6 +37,11 @@ func firstWorkerBirth(pid int) (string, bool, error) {
 	}
 	return fields[19], fields[0] == "Z" || fields[0] == "X", nil
 }
+
+func firstWorkerProcDisappeared(err error) bool {
+	return os.IsNotExist(err) || errors.Is(err, syscall.ESRCH)
+}
+
 func firstWorkerChildren(pid, group int) ([]int, error) {
 	return firstWorkerChildrenIn("/proc", pid)
 }
@@ -85,7 +96,7 @@ func firstWorkerScanChildren(root string, parent int) ([]int, error) {
 			continue
 		}
 		actualParent, err := firstWorkerParentIn(root, pid)
-		if os.IsNotExist(err) {
+		if firstWorkerProcDisappeared(err) {
 			continue
 		}
 		if err != nil {

@@ -320,6 +320,13 @@ func TestEveryOperationChecksTheCaller(t *testing.T) {
 		"Limits": func(a control.API) error { _, err := a.Limits(ctx); return err },
 		// Clients needs OpRead and no scope, as Limits.
 		"Clients": func(a control.API) error { _, err := a.Clients(ctx); return err },
+		// Plugin views are the current owner's alone, whatever the caller's
+		// operations and scopes, and a view must be exactly granted.
+		"PluginViews": func(a control.API) error { _, err := a.PluginViews(ctx); return err },
+		"PluginView": func(a control.API) error {
+			_, err := a.PluginView(ctx, control.PluginViewRequest{Plugin: "p", View: "v"})
+			return err
+		},
 		"Link": func(a control.API) error {
 			_, err := a.Link(ctx, id, control.LinkRef{Client: "chat", Channel: "s", Thread: "c2"})
 			return err

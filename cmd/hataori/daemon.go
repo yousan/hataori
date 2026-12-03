@@ -80,6 +80,10 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		return err
 	}
 
+	desktopLocal, err := desktopConfigureDefaults(ctx, abs, cfg)
+	if err != nil {
+		return err
+	}
 	adapters := map[string]agent.Adapter{}
 	for name, settings := range cfg.Adapters {
 		f, ok := agent.Lookup(name)
@@ -92,7 +96,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		}
 		adapters[name] = ad
 	}
-	if len(adapters) == 0 {
+	if len(adapters) == 0 && !desktopLocal {
 		return fmt.Errorf("config: key %q: name at least one agent adapter", "adapters")
 	}
 	agentName := cfg.Agent
@@ -174,6 +178,11 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	if err := st.LinkThreads(ctx, scopeClients, lg); err != nil {
 		return err
 	}
+	// Input revocation depends only on the loaded config, even if a
+	// destination's driver is absent or can never verify its identity.
+	if err := revokeUnservedInputs(ctx, st, cfg); err != nil {
+		return err
+	}
 
 	exe, err := os.Executable()
 	if err != nil {
@@ -187,7 +196,13 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	r := &runner.Runner{Store: st, Machine: m, Adapters: adapters,
 		Host: host.Command{Path: exe, Args: []string{"host"}}, Root: abs, Log: lg, IdlePeriod: cfg.Idle,
 		ContextBytes: cfg.ContextBytes, Cols: uint16(cfg.TerminalCols), Rows: uint16(cfg.TerminalRows)}
-	defer r.Close()
+	var closeLocal func()
+	defer func() {
+		r.Close()
+		if closeLocal != nil {
+			closeLocal()
+		}
+	}()
 	connections, err := startMachineConnections(ctx, abs, cfg, st, r)
 	if err != nil {
 		return err
@@ -260,6 +275,12 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	}
 	if err := configurePlacement(ctx, abs, cfg, c, r, grants, adapters); err != nil {
 		return err
+	}
+	if desktopLocal {
+		closeLocal, err = configureDesktopLocalTasks(ctx, abs, c, r)
+		if err != nil {
+			return err
+		}
 	}
 	// Also for threads a supervisor started that the config no longer names.
 	c.SupervisorOf = supervisor.StartedBy
@@ -481,6 +502,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	// dispatcher of its hooks knows its connections by that binding, and
 	// tells it plugin_started when it connects.
 	hooks := plugin.NewDispatcher(grants, lg)
+	c.PluginDashboard = hooks
 	// The core runs the input hook points through it (#351), before any
 	// input can come: nothing has served or recovered yet. Without plugins
 	// it has none, and input goes as it did before hooks.
@@ -548,9 +570,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			fe.CheckCall = func(scope, from string) error {
 				return c.CheckConversationCall(control.Caller{From: from, Scopes: []string{scope}, May: control.OpStart}, scope)
 			}
-			fe.Retry = func(ctx context.Context, scope string, id control.ThreadID, key, from string, in control.Input) error {
-				return c.RetryConversation(ctx, control.Caller{From: from, Scopes: []string{scope}, May: control.OpRead | control.OpStart}, id, key, in)
-			}
+			fe.Retry = sv.Retry
 			fe.Converse = func(ctx context.Context, scope, thread, key, from, text string, at time.Time) (control.ThreadID, error) {
 				return sv.Converse(ctx, supervisor.Call{Scope: scope, Thread: thread, Key: key, From: from, Text: text, Time: at})
 			}
@@ -566,6 +586,8 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			}
 		}
 	}
+	stopVersionNotices := startVersionNotices(ctx, r, fronts, 30*time.Second)
+	defer stopVersionNotices()
 	if err := r.Reconnect(ctx); err != nil {
 		return err
 	}
@@ -1090,6 +1112,9 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 		if cfg.ReportOffers {
 			fe.ReportDraft = func(ctx context.Context, id int64, pos uint64) (report.Draft, uint64, error) {
 				return report.LoadFailure(ctx, st.DB, id, pos, reportIdentity, reportIssueURL)
+			}
+			fe.ReportSummary = func(ctx context.Context, id int64, pos uint64) (report.Draft, error) {
+				return requestedReportSummary(ctx, root, cfg, st.DB, id, pos)
 			}
 		}
 		configureDashboardChat(fe, cfg)
