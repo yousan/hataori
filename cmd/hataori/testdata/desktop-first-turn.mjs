@@ -13,7 +13,7 @@ const { app, protocol } = electron;
 const mode = process.env.FIRST_LOCAL_MODE;
 if (process.platform !== 'darwin' || process.getuid() === 0 || process.env.GITHUB_ACTIONS !== 'true' || process.env.RUNNER_ENVIRONMENT !== 'github-hosted' || !['ready', 'blocked'].includes(mode)) throw Error('Disposable ordinary-user macOS proof required');
 let child, childDone, window, transport, scratch, ending = false, aborted = false, fatalReject, fatalError;
-let diagnosticBytes = 0;
+let diagnosticBytes = 0, errorBytes = 0;
 let childLog = '', childStderr = '', outputRefused = false, childExit;
 // Only the isolated fake fixture's bounded diagnostics may reach the CI log.
 // Protocol records contain private bindings/drafts and are never printed.
@@ -27,15 +27,25 @@ function diagnostic(value) {
     return text;
   } catch { return '[unformattable private proof error]'; }
 }
-function report(label, value) {
+function report(label, value, fixture = false) {
   try {
-    // Errors/rejections are not subject to the child's capture limit. Bound the
-    // aggregate diagnostic log too, including repeated error callbacks.
-    const remaining = Math.max(0, 256 * 1024 - diagnosticBytes);
+    // Reserve separate 64 KiB slots for status, stdout and stderr. Repeated
+    // errors share the remaining slot and cannot suppress the fixture summary.
+    const budget = fixture ? 64 * 1024 : Math.max(0, 64 * 1024 - errorBytes);
+    const remaining = Math.min(budget, Math.max(0, 256 * 1024 - diagnosticBytes));
     if (!remaining) return;
     const bytes = Buffer.from(label + ': ' + diagnostic(value).replaceAll('\n', '\n  '));
-    console.error(bytes.subarray(0, remaining).toString('utf8'));
+    let output = bytes.subarray(0, remaining);
+    const marker = Buffer.from('\n  [private proof diagnostic truncated]\n');
+    if (bytes.length > remaining && remaining > marker.length) {
+      // Go writes t.Fatal/FAIL at the end; preserve both the heading/context
+      // and the failure tail when a diagnostic exceeds its reserved slot.
+      const half = Math.floor((remaining - marker.length) / 2);
+      output = Buffer.concat([bytes.subarray(0, half), marker, bytes.subarray(bytes.length - half)]);
+    }
+    console.error(output.toString('utf8'));
     diagnosticBytes += Math.min(bytes.length, remaining);
+    if (!fixture) errorBytes += Math.min(bytes.length, remaining);
     if (bytes.length > remaining) console.error('Private proof diagnostic log limit');
   } catch { /* Reporting must never interrupt owned cleanup. */ }
 }
@@ -208,9 +218,9 @@ async function finish(error) {
   if (clean) console.log('PASS first-local-1194 owned-cleanup-joined; named-Go-test-PASS; no-skip');
   else { code = 2; console.error('First-screen owned cleanup or named Go test refused'); }
   if ((error && !expectedRegression(error)) || !clean) {
-    report('Private fixture status', childExit || 'no close status received');
-    report('Private fixture stdout', childLog);
-    report('Private fixture stderr', childStderr);
+    report('Private fixture status', childExit || 'no close status received', true);
+    report('Private fixture stdout', childLog, true);
+    report('Private fixture stderr', childStderr, true);
     if (fatalError) report('Private fixture failure', fatalError);
   }
   // The expected regression marker is valid only after successful cleanup.

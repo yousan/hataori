@@ -65,6 +65,13 @@ async function fixture(kind) {
   } else if (kind === 'exit') {
     stdout(freshStdout); stderr(freshStderr); stderr('stderr retained separately /private-fixture/scratch/error\n');
     child.emit('close', 17, null);
+  } else if (kind === 'stdout-tail' || kind === 'stderr-tail') {
+    // Stay below the capture limit, with short lines/chunks that the real
+    // protocol reader accepts. Go reports its failure after earlier output.
+    const write = kind === 'stdout-tail' ? stdout : stderr;
+    for (let i = 0; i < 8; i++) write('fixture context\n'.repeat(700));
+    stdout(freshStdout); stderr(freshStderr);
+    child.emit('close', 1, null);
   } else if (kind === 'signal') {
     stdout('signal stdout without newline'); stderr('signal stderr without newline');
     child.emit('close', null, 'SIGTERM');
@@ -92,6 +99,7 @@ async function fixture(kind) {
   } else if (kind === 'long-error' || kind === 'long-rejection') {
     const reason = 'long useful reason ' + 'x'.repeat(400 * 1024);
     for (let i = 0; i < 4; i++) process.emit(kind === 'long-error' ? 'uncaughtException' : 'unhandledRejection', kind === 'long-error' ? Error(reason) : reason);
+    stdout(freshStdout); stderr(freshStderr);
     child.emit('close', 1, null);
   } else if (kind === 'input') {
     child.stdin.emit('error', Error('input useful EPIPE')); child.emit('close', 1, null);
@@ -105,13 +113,13 @@ async function fixture(kind) {
   assert.equal(exitCode, kind === 'clean' ? 0 : kind === 'regression' ? 1 : 2);
   assert.doesNotMatch(log, /PRIVATE_BINDING|PRIVATE_DRAFT|PRIVATE_ECHO|PRIVATE_ACTUAL|PRIVATE_EXPECTED|PRIVATE_AFTER_SEPARATOR|PRIVATE_LAST|\/private-fixture|\/private-home|\/private-bin/u);
   if (kind === 'clean' || kind === 'regression') assert.match(log, /PASS first-local-1194 owned-cleanup-joined; named-Go-test-PASS; no-skip/u);
-  else if (!kind.startsWith('long-')) {
+  else {
     assert.match(log, /Private fixture stdout:/u); assert.match(log, /Private fixture stderr:/u);
     assert.doesNotMatch(log, /PASS first-local-1194 owned-cleanup-joined/u);
   }
   return log;
 }
-for (const kind of ['exit', 'signal', 'spawn', 'limit', 'uncaught', 'rejection', 'rejection-null', 'rejection-object', 'input', 'long-error', 'long-rejection', 'assertion', 'hostile-error', 'hostile-proxy', 'stderr-limit', 'regression', 'clean']) {
+for (const kind of ['exit', 'stdout-tail', 'stderr-tail', 'signal', 'spawn', 'limit', 'uncaught', 'rejection', 'rejection-null', 'rejection-object', 'input', 'long-error', 'long-rejection', 'assertion', 'hostile-error', 'hostile-proxy', 'stderr-limit', 'regression', 'clean']) {
   const log = await fixture(kind);
   if (kind === 'exit') {
     assert.match(log, /exit code=17; signal=none/u);
@@ -124,13 +132,28 @@ for (const kind of ['exit', 'signal', 'spawn', 'limit', 'uncaught', 'rejection',
     console.log(log);
   }
   if (kind === 'signal') { assert.match(log, /exit code=null; signal=SIGTERM/u); assert.match(log, /signal stdout without newline/u); assert.match(log, /signal stderr without newline/u); }
+  if (kind.endsWith('-tail')) {
+    assert.ok(Buffer.byteLength(log) < 257 * 1024);
+    assert.match(log, /fixture context/u);
+    assert.match(log, /INJECTED_FIXTURE_FAILURE_1389/u);
+    assert.match(log, /--- FAIL: TestDesktopFixtureDiagnostics1389/u);
+    assert.match(log, /fixture stderr before injected failure/u);
+  }
   if (kind === 'spawn') assert.match(log, /spawn .* ENOENT/u);
   if (kind === 'limit') { assert.match(log, /Private fixture output limit/u); assert.ok(log.length < 140 * 1024); assert.match(log, /bounded stderr/u); }
   if (kind === 'uncaught') assert.match(log, /uncaught useful detail/u);
   if (kind === 'rejection') assert.match(log, /rejected string detail/u);
   if (kind === 'rejection-null') assert.match(log, /Unhandled private proof failure: null/u);
   if (kind === 'rejection-object') assert.match(log, /rejected object detail/u);
-  if (kind.startsWith('long-')) { assert.ok(Buffer.byteLength(log) < 257 * 1024); assert.match(log, /long useful reason/u); assert.match(log, /Private proof diagnostic log limit/u); }
+  if (kind.startsWith('long-')) {
+    assert.ok(Buffer.byteLength(log) < 257 * 1024);
+    assert.match(log, /long useful reason/u);
+    assert.match(log, /Private proof diagnostic log limit/u);
+    assert.match(log, /exit code=1; signal=none/u);
+    assert.match(log, /INJECTED_FIXTURE_FAILURE_1389/u);
+    assert.match(log, /fixture stdout before injected failure/u);
+    assert.match(log, /fixture stderr before injected failure/u);
+  }
   if (kind.startsWith('hostile-')) assert.match(log, /unformattable private proof error/u);
   if (kind === 'stderr-limit') { assert.match(log, /Private fixture output limit/u); assert.ok(Buffer.byteLength(log) < 140*1024); }
   if (kind === 'clean' || kind === 'regression') assert.doesNotMatch(log, /Private fixture stdout:/u);
