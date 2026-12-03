@@ -269,3 +269,18 @@ func TestHeldHistoryRequiresOriginalOnFirstWrite(t *testing.T) {
 		}
 	}
 }
+
+func TestHeldHistoryRejectsPartialOriginal(t *testing.T) {
+	o := historyOriginal("")
+	h := heldHistory{Original: o}
+	if _, err := reduceHeldHistory(h, o, historyWrite("first", "", versionOf("first"))); err == nil {
+		t.Fatal("partial original accepted")
+	}
+	raw, _ := json.Marshal(h)
+	if _, err := unmarshalHeldHistory(raw); err == nil {
+		t.Fatal("partial original reloaded")
+	}
+	if _, err := marshalHeldHistory(h); err == nil {
+		t.Fatal("partial original serialized")
+	}
+}

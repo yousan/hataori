@@ -76,9 +76,7 @@ func reduceHeldHistory(prior heldHistory, original heldOriginal, event heldHisto
 }
 
 func appendHeldEvent(prior heldHistory, original heldOriginal, event heldHistoryEvent) (heldHistory, error) {
-	if !original.valid() || event.Scope != original.Binding.Scope || event.Path != original.Binding.Path ||
-		event.ID == "" || !utf8.ValidString(event.ID) || strings.TrimSpace(event.ID) != event.ID || len(event.ID) > 1024 ||
-		!heldHash(event.Expected, true) || !heldHash(event.Version, true) {
+	if !heldEventShapeValid(original, event) {
 		return prior, errHeldHistory
 	}
 	if prior.Original != (heldOriginal{}) && prior.Original != original {
@@ -98,27 +96,7 @@ func appendHeldEvent(prior heldHistory, original heldOriginal, event heldHistory
 	} else if event.Kind != heldWrite {
 		return prior, errHeldHistory
 	}
-	if event.Expected != current {
-		return prior, errHeldHistory
-	}
-	switch event.Kind {
-	case heldWrite:
-		if event.Version == "" || event.Writer <= 0 || event.Turn <= 0 {
-			return prior, errHeldHistory
-		}
-	case heldReleaseContent:
-		if event.Version == "" || event.Version != current || event.Writer != 0 || event.Turn != 0 {
-			return prior, errHeldHistory
-		}
-	case heldPutBack:
-		if event.Version != original.Binding.Version || event.Writer != 0 || event.Turn != 0 {
-			return prior, errHeldHistory
-		}
-	case heldMissing:
-		if event.Version != "" || event.Writer != 0 || event.Turn != 0 {
-			return prior, errHeldHistory
-		}
-	default:
+	if !heldTransitionValid(original, current, event) {
 		return prior, errHeldHistory
 	}
 	out := heldHistory{original, slices.Clone(prior.Events)}
@@ -126,19 +104,62 @@ func appendHeldEvent(prior heldHistory, original heldOriginal, event heldHistory
 	return out, nil
 }
 
-// Revalidate the chain on reload and before accepting another event. An empty
+func heldEventShapeValid(original heldOriginal, event heldHistoryEvent) bool {
+	if !original.valid() || event.Scope != original.Binding.Scope || event.Path != original.Binding.Path ||
+		event.ID == "" || !utf8.ValidString(event.ID) || strings.TrimSpace(event.ID) != event.ID || len(event.ID) > 1024 ||
+		!heldHash(event.Expected, true) || !heldHash(event.Version, true) {
+		return false
+	}
+	return true
+}
+
+func heldTransitionValid(original heldOriginal, current string, event heldHistoryEvent) bool {
+	if event.Expected != current {
+		return false
+	}
+	switch event.Kind {
+	case heldWrite:
+		if event.Version == "" || event.Writer <= 0 || event.Turn <= 0 {
+			return false
+		}
+	case heldReleaseContent:
+		if event.Version == "" || event.Version != current || event.Writer != 0 || event.Turn != 0 {
+			return false
+		}
+	case heldPutBack:
+		if event.Version != original.Binding.Version || event.Writer != 0 || event.Turn != 0 {
+			return false
+		}
+	case heldMissing:
+		if event.Version != "" || event.Writer != 0 || event.Turn != 0 {
+			return false
+		}
+	default:
+		return false
+	}
+	return true
+}
+
+// Revalidate the chain in one pass on reload and before another event.
+// Validation never rebuilds/clones each prefix; the returned immutable history
+// is copied only once when an event is accepted. An empty
 // history is only the zero value; a binding without its first write is partial.
 func validHeldHistory(h heldHistory) bool {
 	if len(h.Events) == 0 {
 		return h.Original == (heldOriginal{})
 	}
-	var rebuilt heldHistory
-	for _, event := range h.Events {
-		next, err := appendHeldEvent(rebuilt, h.Original, event)
-		if err != nil || len(next.Events) != len(rebuilt.Events)+1 {
+	if !h.Original.valid() {
+		return false
+	}
+	seen := make(map[string]bool, len(h.Events))
+	current := h.Original.Binding.Version
+	for i, event := range h.Events {
+		if seen[event.ID] || !heldEventShapeValid(h.Original, event) || i == 0 && event.Kind != heldWrite ||
+			!heldTransitionValid(h.Original, current, event) {
 			return false
 		}
-		rebuilt = next
+		seen[event.ID] = true
+		current = event.Version
 	}
 	return true
 }
@@ -152,9 +173,11 @@ func heldWriteVersions(h heldHistory) ([]string, error) {
 		return nil, errHeldHistory
 	}
 	var versions []string
+	seen := make(map[string]bool)
 	for _, event := range h.Events {
-		if event.Kind == heldWrite && !slices.Contains(versions, event.Version) {
+		if event.Kind == heldWrite && !seen[event.Version] {
 			versions = append(versions, event.Version)
+			seen[event.Version] = true
 		}
 	}
 	return versions, nil
