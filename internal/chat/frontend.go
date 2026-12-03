@@ -441,7 +441,7 @@ func (f *FrontEnd) start(ctx context.Context, r request, o order, n int64) (cont
 	case errors.Is(startErr, control.ErrStopped):
 		return 0, f.refuseStopped(ctx, r, n, startErr)
 	}
-	if id == 0 && o.Machine != "" && errors.Is(startErr, session.ErrRefused) {
+	if id == 0 && o.Machine != "" && (errors.Is(startErr, session.ErrRefused) || errors.Is(startErr, surface.ErrRefused)) {
 		err := f.Outbox.Write(ctx, Row{Event: 0, Part: int(n), Conv: r.conv, Message: surface.Message{Text: "Nothing was started: " + startErr.Error(), ReplyTo: r.reply}})
 		return 0, err
 	}

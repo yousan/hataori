@@ -130,3 +130,21 @@ func TestMachineStartPlacementRefusalIsHandledOnce(t *testing.T) {
 		})
 	}
 }
+
+func TestMachineStartServiceRefusalIsHandledOnce(t *testing.T) {
+	f := newFront(t, workspaces{})
+	f.driver.Fail(fake.OpOpenThread, 1, surface.ErrRefused)
+	in := f.deliver(chanConv, fake.Person(owner), "!go machine:local repo:https://example.com/r.git do it")
+	f.fe.catchUp(context.Background(), chanConv)
+	if f.fe.inboundState().isBehind(chanConv) || f.storedCursor(chanConv) != in.Cursor {
+		t.Fatal("permanent service refusal was left unhandled")
+	}
+	f.settled(t, chanConv)
+	posts := postsIn(f.driver, chanConv)
+	if len(posts) != 2 || !strings.HasPrefix(posts[0], "Nothing was started: ") || posts[1] != "marker" {
+		t.Fatalf("service refusal posts %q, want one refusal and marker", posts)
+	}
+	if len(f.threads()) != 0 || len(f.runner.all()) != 0 {
+		t.Fatal("replayed service refusal started work")
+	}
+}
