@@ -23,11 +23,6 @@ go run internal/report/testdata/capture.go > internal/report/testdata/missing-re
 The helper leaves its newly created disposable directory for inspection; it
 does not recursively remove any directory.
 
-The synthetic adversarial strings in `scrub_test.go` supplement these real
-captures; they are not presented as captured agent or service output.
-
-## Clone failure that ended with a signal
-
 `clone-exit.txt` is the normalized real failure from
 [issue #1350](https://github.com/yousan/hataori/issues/1350)'s recorded-reason
 table (`start: workspace: git clone <url> failed: signal: terminated`, produced
@@ -37,3 +32,6 @@ production access or new capture was performed for #1360. The other signal
 names, the `exit status` forms, other repository shapes and every rejected tail
 in `clone_exit_test.go` are generated invariants and adversarial controls, not
 additional real captures.
+
+The synthetic adversarial strings in `scrub_test.go` supplement these real
+captures; they are not presented as captured agent or service output.
