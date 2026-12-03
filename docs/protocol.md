@@ -19,7 +19,7 @@ Programs outside the daemon (the `hataori` command, a supervisor, a dashboard, p
 
 ## Versions
 
-The protocol version is `major.minor`, now **4.6**. Both hellos carry it.
+The protocol version is `major.minor`, now **4.7**. Both hellos carry it.
 
 - A client and a daemon whose **major** numbers differ refuse each other. The refusal names both versions, for example `protocol version mismatch: client speaks 2.0, daemon speaks 3.0`.
 - With the same major number and different minor numbers they work together.
@@ -934,7 +934,10 @@ A field left empty matches everything the caller may see. A `thread`, or the thr
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
 | `text` | string | required | what is given to the agent |
+| `scope_files` | [string] | optional | relative paths resolved only on a daemon-bound supervisor connection; since 4.7 |
 | `link` | `LinkRef` | optional | the conversation it came through, a link of the thread; the daemon keeps it only when it is one, and the `input` event names it; since 3.6 |
+
+`scope_files` is an optional array of relative paths consumed only on a daemon-bound supervisor connection (since 4.7). Ordinary callers are refused. The provider validates all files before a start/send, snapshots authorized files into private attachment storage, and passes only daemon-owned copy references to the core. No client-supplied path is accepted as an already delivered copy. Scope-file inputs currently require an ordinary local worker; remote requests refuse.
 
 ### Type `Answer`
 
@@ -1772,7 +1775,7 @@ Since 3.35. The chat service, or its driver, refused a row of the chat front end
 | `before` | string | optional | text the plugins' `before_prompt_build` handlers added before the input, which the agent got on lines of their own before `text`; absent when none did; since 3.18 |
 | `after` | string | optional | the same, after it; since 3.18 |
 | `via` | string | optional | the way of the daemon's own it came through when it came through no link: `dashboard` for input given in the dashboard; `terminal` for the prompt of a turn typed at the agent's terminal, when the agent reports it, written right after that turn's `turn_started` with the owner as `principal` and no `from` or `link` (since 3.24); `proposal` for the supervisor's input that a person approved as its proposal, with the supervisor as `principal` and `from` (since 3.26); absent for input through a link, from the control socket and from the supervisor's own sends; since 3.23 |
-| `files` | array | optional | attachment results, in service order: each has `name` and either `path` (only the generated copy name, no filesystem directory) or `reason` (skipped); no source URL; text, omitted for a reader without text access; since 4.5 |
+| `files` | array | optional | attachment results, in service order: each has `name` and either `path` (only the generated copy name, no filesystem directory) or `reason` (skipped); no source URL; scope-file copies also carry optional `size` (bytes, zero when absent) and `sha256` (lowercase SHA-256) since 4.7; text, omitted for a reader without text access; since 4.5 |
 
 ### Event `input_failed`
 
@@ -1823,7 +1826,7 @@ Since 3.39. Input of a conversation with the supervisor waits for others (`Send`
 | `link` | object | optional | the link it came through, as in `input`; since 3.6 |
 | `request` | string | optional | the request it answers, as in `request`; since 3.9 |
 | `via` | string | optional | as in `input`; since 3.23 |
-| `files` | array | optional | attachment results, in service order: each has `name` and either `path` (only the generated copy name, no filesystem directory) or `reason` (skipped); no source URL; text, omitted for a reader without text access; since 4.5 |
+| `files` | array | optional | attachment results, in service order: each has `name` and either `path` (only the generated copy name, no filesystem directory) or `reason` (skipped); no source URL; scope-file copies also carry optional `size` (bytes, zero when absent) and `sha256` (lowercase SHA-256) since 4.7; text, omitted for a reader without text access; since 4.5 |
 
 ### Event `stop`
 

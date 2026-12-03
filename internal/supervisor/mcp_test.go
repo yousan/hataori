@@ -127,6 +127,14 @@ func TestClaudeCodeToolsList(t *testing.T) {
 			// other captured fields still match, including the original wording.
 			for _, tool := range r["result"].(map[string]any)["tools"].([]any) {
 				x := tool.(map[string]any)
+				if x["name"] == ToolStart || x["name"] == ToolSend {
+					props := x["inputSchema"].(map[string]any)["properties"].(map[string]any)
+					files, ok := props["files"].(map[string]any)
+					if !ok || files["type"] != "array" || files["maxItems"] != float64(10) {
+						t.Fatal("worker input lacks bounded files option")
+					}
+					delete(props, "files") // additive option; preserve the real capture
+				}
 				if x["name"] == ToolStart {
 					props := x["inputSchema"].(map[string]any)["properties"].(map[string]any)
 					machine, ok := props["machine"].(map[string]any)

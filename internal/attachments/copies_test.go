@@ -1,0 +1,69 @@
+package attachments
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/yousan/hataori/internal/control"
+)
+
+func TestPreparedCopiesSurviveRestartAndRefuseTampering(t *testing.T) {
+	m, _ := fixture(t)
+	ctx := context.Background()
+	refs, metadata, err := m.Prepare(ctx, 1, "snapshot", []LocalFile{{Name: "notes/brief.md", Data: []byte("original")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh := &Manager{Root: m.Root, Store: m.Store}
+	files, err := fresh.Resolve(ctx, 1, "", "delivery", refs)
+	if err != nil || len(files) != 1 || files[0].SHA256 != hash([]byte("original")) || files[0].Size != 8 {
+		t.Fatalf("restored copy: %+v %v", files, err)
+	}
+	// Same key retains the original bytes and metadata, not new source data.
+	_, again, err := fresh.Prepare(ctx, 1, "snapshot", []LocalFile{{Name: "changed", Data: []byte("changed")}})
+	if err != nil || again[0].SHA256 != metadata[0].SHA256 || again[0].Name != metadata[0].Name {
+		t.Fatalf("snapshot changed: %+v %v", again, err)
+	}
+	if err := os.Chmod(metadata[0].Path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fresh.Resolve(ctx, 1, "", "writable", refs); err == nil {
+		t.Fatal("writable source accepted")
+	}
+	if err := os.WriteFile(metadata[0].Path, []byte("tampered"), 0400); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(metadata[0].Path, 0400); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fresh.Resolve(ctx, 1, "", "tampered", refs); err == nil {
+		t.Fatal("changed source accepted")
+	}
+}
+
+func TestPreparedCopiesFailClosedOnStorageAndInvalidReference(t *testing.T) {
+	m, _ := fixture(t)
+	ctx := context.Background()
+	refs, _, err := m.Prepare(ctx, 1, "snapshot", []LocalFile{{Name: "brief.md", Data: []byte("original")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := append([]control.IncomingFile(nil), refs...)
+	bad[0].Name = "other"
+	if _, err := m.Resolve(ctx, 1, "", "wrong-name", bad); err == nil {
+		t.Fatal("reference name substitution accepted")
+	}
+	missing := &Manager{Root: filepath.Join(m.Root, "missing"), Store: m.Store}
+	if _, err := missing.Resolve(ctx, 1, "", "unavailable", refs); err == nil {
+		t.Fatal("unavailable storage skipped required copies")
+	}
+	m.sessionLimit = 1
+	if _, _, err := m.Prepare(ctx, 1, "full", []LocalFile{{Name: "brief.md", Data: []byte("more")}}); err == nil {
+		t.Fatal("storage cap did not refuse")
+	}
+	if _, err := os.Stat(filepath.Join(m.Root, "state", "sessions", "1", "attachments", filename("snapshot", 0, "brief.md"))); err != nil {
+		t.Fatal("unconfirmed snapshot was pruned", err)
+	}
+}

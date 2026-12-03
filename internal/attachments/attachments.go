@@ -46,7 +46,22 @@ type Manager struct {
 }
 
 func (m *Manager) Resolve(ctx context.Context, sid int64, client, message string, files []control.IncomingFile) ([]control.InputFile, error) {
+	strict := false
+	for _, f := range files {
+		strict = strict || f.Copy != nil
+	}
+	var reader surface.AttachmentReader
+	if m.Driver != nil {
+		reader, _ = m.Driver(client).(surface.AttachmentReader)
+	}
+	return m.resolve(ctx, sid, message, files, reader, strict)
+}
+
+func (m *Manager) resolve(ctx context.Context, sid int64, message string, files []control.IncomingFile, reader surface.AttachmentReader, strict bool) ([]control.InputFile, error) {
 	if message == "" {
+		if strict {
+			return nil, errCopy
+		}
 		return skipped(files, "attachment message identity is missing"), nil
 	}
 	v, _ := m.locks.LoadOrStore(sid, &sync.Mutex{})
@@ -57,13 +72,12 @@ func (m *Manager) Resolve(ctx context.Context, sid int64, client, message string
 	defer cancel()
 	root, err := m.directory(sid)
 	if err != nil {
+		if strict {
+			return nil, errCopy
+		}
 		return skipped(files, "attachment storage is unavailable"), nil
 	}
 	defer root.Close()
-	var reader surface.AttachmentReader
-	if m.Driver != nil {
-		reader, _ = m.Driver(client).(surface.AttachmentReader)
-	}
 	var out []control.InputFile
 	var total int64
 	for i, f := range files {
@@ -78,6 +92,20 @@ func (m *Manager) Resolve(ctx context.Context, sid int64, client, message string
 					result.Reason = "the saved copy changed or is unavailable"
 				}
 			}
+			if strict || f.Copy != nil {
+				if result.Reason != "" || result.Path == "" {
+					return nil, errCopy
+				}
+				st, statErr := root.Lstat(filepath.Base(result.Path))
+				if statErr != nil || st.Mode().Perm()&0222 != 0 {
+					return nil, errCopy
+				}
+				var digest string
+				if err := m.Store.DB.QueryRowContext(ctx, `SELECT digest FROM input_attachments WHERE session_id=? AND message=? AND ordinal=?`, sid, message, i).Scan(&digest); err != nil {
+					return nil, err
+				}
+				result.Size, result.SHA256 = size, digest
+			}
 			out = append(out, result)
 			continue
 		}
@@ -88,6 +116,10 @@ func (m *Manager) Resolve(ctx context.Context, sid int64, client, message string
 		switch {
 		case i >= CountLimit:
 			result.Reason = "too many files (limit 10)"
+		case f.Copy != nil:
+			data, result.Reason = m.copyData(ctx, f)
+			size = int64(len(data))
+			total += size
 		case reader == nil:
 			result.Reason = "the chat service cannot fetch attachments"
 		case total >= MessageLimit:
@@ -102,6 +134,9 @@ func (m *Manager) Resolve(ctx context.Context, sid int64, client, message string
 			if result.Reason == "" && total > MessageLimit {
 				result.Reason = "message byte limit (20 MB)"
 			}
+		}
+		if (strict || f.Copy != nil) && (result.Reason != "" || total > MessageLimit) {
+			return nil, errCopy
 		}
 		var digest, identity string
 		if result.Reason == "" {
@@ -128,6 +163,9 @@ func (m *Manager) Resolve(ctx context.Context, sid int64, client, message string
 					result.Reason = "a new attachment file could not be created"
 				} else {
 					_, err = dst.Write(data)
+					if err == nil && (strict || f.Copy != nil) {
+						err = dst.Chmod(0400)
+					}
 					if err == nil {
 						err = dst.Sync()
 					}
@@ -142,6 +180,12 @@ func (m *Manager) Resolve(ctx context.Context, sid int64, client, message string
 					}
 				}
 			}
+		}
+		if strict || f.Copy != nil {
+			if result.Reason != "" || result.Path == "" {
+				return nil, errCopy
+			}
+			result.Size, result.SHA256 = size, digest
 		}
 		// Never delete an unrecorded or half-written file: there is no durable
 		// ownership proof for it. Directory accounting still counts its bytes.

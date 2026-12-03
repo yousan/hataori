@@ -1480,6 +1480,9 @@ func (c *Core) ModelOf(scope, agent, model, effort string) (string, string) {
 // start is Start, and StartConfined in what in returns when kind is a
 // confined one.
 func (a *api) start(ctx context.Context, r control.StartRequest, kind control.ThreadKind, in Dir) (control.ThreadID, error) {
+	if len(r.Input.ScopeFiles) != 0 {
+		return 0, ErrForbidden
+	}
 	confined := kind.Confined()
 	if confined && r.Machine != "" && r.Machine != store.LocalMachine {
 		return 0, fmt.Errorf("core: confined threads stay local: %w", session.ErrRefused)
@@ -2468,6 +2471,9 @@ var errPromptBuild = errors.New("ordinary input still needs prompt-build hooks")
 var errAttachments = errors.New("input still needs attachment copies")
 
 func (a *api) send(ctx context.Context, id control.ThreadID, key string, in control.Input, busy control.Busy, guard *sendGuard) error {
+	if len(in.ScopeFiles) != 0 {
+		return ErrForbidden
+	}
 	scope, err := a.actThread(ctx, control.OpSend, "Send", id)
 	if err != nil {
 		return err

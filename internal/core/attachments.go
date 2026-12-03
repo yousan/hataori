@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/people"
@@ -27,6 +28,11 @@ func (c *Core) resolveAttachments(ctx context.Context, sid int64, from, key stri
 	}
 	if reason != "" {
 		for _, f := range in.Attachments {
+			if f.Copy != nil {
+				return in, fmt.Errorf("%s; nothing was sent", reason)
+			}
+		}
+		for _, f := range in.Attachments {
 			in.Files = append(in.Files, control.InputFile{Name: f.Name, Reason: reason})
 		}
 		in.Attachments = nil
@@ -39,6 +45,9 @@ func (c *Core) resolveAttachments(ctx context.Context, sid int64, from, key stri
 		files, err = c.Attachments.Resolve(ctx, sid, client, key, in.Attachments)
 	} else {
 		for _, f := range in.Attachments {
+			if f.Copy != nil {
+				return in, fmt.Errorf("attachment storage is unavailable; nothing was sent")
+			}
 			files = append(files, control.InputFile{Name: f.Name, Reason: "attachment storage is unavailable"})
 		}
 	}
