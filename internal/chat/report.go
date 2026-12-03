@@ -154,7 +154,7 @@ func (f *FrontEnd) runReportOffers(ctx context.Context) {
 	defer ticker.Stop()
 	for {
 		if err := f.flushReportOffers(ctx); err != nil && ctx.Err() == nil {
-			f.Log.Warn("report offer delivery incomplete")
+			f.Log.Warn("report offer delivery incomplete", "err", err)
 		}
 		select {
 		case <-ctx.Done():

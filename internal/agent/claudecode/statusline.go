@@ -44,8 +44,8 @@ const (
 	statusLineLast = "claude-statusline-last.json"
 )
 
-// userLineTimeout bounds the user's status line command, and everything it
-// started: on the deadline its process group is killed.
+// userLineTimeout bounds the user's status line command. Its process group
+// is killed when the command finishes or reaches this deadline.
 var userLineTimeout = 10 * time.Second
 
 // statusLine is the statusLine setting.
@@ -133,8 +133,9 @@ Claude Code's status line in a hataori session. Reads the status line's
 input on stdin, hands its rate_limits to the session host named by
 $` + host.HookEnvVar + ` when they change (FILE keeps what was handed on
 last). Unchanged cached values do not renew the report's age. Runs COMMAND
-with sh and the same input, and prints what it printed. Exit status 0, or
-64 for bad arguments.
+with sh and the same input, and prints what it printed. Descendants remaining
+in its process group are killed when COMMAND ends or times out. Exit status
+0, or 64 for bad arguments.
 `
 
 // StatusLineMain is `hataori statusline`. Nothing it fails to do stops
@@ -158,21 +159,51 @@ func StatusLineMain(args []string, stdin io.Reader, stdout, stderr io.Writer, ge
 	return 0
 }
 
-// userLine runs the user's status line command with input and returns
-// what it printed.
+// userLine runs the user's status line command with input, cleans up its
+// process group on completion or timeout, and returns what it printed.
 func userLine(command string, input []byte) []byte {
 	if command == "" {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), userLineTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "sh", "-c", command)
+	finishedR, finishedW, err := os.Pipe()
+	if err != nil {
+		return nil
+	}
+	defer finishedR.Close()
+	defer finishedW.Close()
+	// The outer shell reports command completion separately from stdout, which
+	// descendants may keep open. Only it inherits the completion descriptor.
+	cmd := exec.Command("sh", "-c", `sh -c "$1" 3>&-; printf . >&3`, "statusline", command)
+	cmd.ExtraFiles = []*os.File{finishedW}
 	cmd.Stdin = bytes.NewReader(input)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	cmd.WaitDelay = time.Second // a descendant that keeps stdout open
-	out, _ := cmd.Output()
-	return out
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.WaitDelay = time.Second // bound pipes even if a command leaves its group
+	if err := cmd.Start(); err != nil {
+		return nil
+	}
+	finishedW.Close()
+	finished := make(chan struct{})
+	go func() {
+		var b [1]byte
+		finishedR.Read(b[:])
+		close(finished)
+	}()
+	select {
+	case <-finished:
+	case <-ctx.Done():
+	}
+	// Never Wait before this kill: the unreaped group leader reserves its PID
+	// even if it has already exited. No cancellation callback or delayed signal
+	// may target the group after Wait makes that identity reusable.
+	syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	finishedR.Close()
+	<-finished
+	cmd.Wait()
+	return out.Bytes()
 }
 
 // lastHandedOn is the content of the --last file.
