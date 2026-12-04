@@ -182,7 +182,7 @@ jobs:
   # committed, so this builds them again and fails when they differ.
   web:
     # Temporary off-host build collection; restored with the generated page.
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: web
