@@ -101,7 +101,7 @@ func TestFallbackSelectionLimitAndReopen(t *testing.T) {
 		{"window still exhausted", windowAt(mainWindowExhausted, clock.now), fallbackUnchanged, fallbackRoleFallback, 2, fallbackNoticeNone},
 		{"reopened, reported before the limit", windowAt(mainWindowReopened, limited.Add(-time.Minute)), fallbackUnchanged, fallbackRoleFallback, 2, fallbackNoticeNone},
 		{"reopened, reported at the limit", windowAt(mainWindowReopened, limited), fallbackUnchanged, fallbackRoleFallback, 2, fallbackNoticeNone},
-		{"reopened", windowAt(mainWindowReopened, clock.now), fallbackSwitched, fallbackRoleMain, 3, fallbackNoticeToMain},
+		{"reopened", windowAt(mainWindowReopened, clock.advance(time.Minute)), fallbackSwitched, fallbackRoleMain, 3, fallbackNoticeToMain},
 		{"reopened again", windowAt(mainWindowReopened, clock.advance(time.Minute)), fallbackUnchanged, fallbackRoleMain, 3, fallbackNoticeNone},
 	})
 	w = planOrFail(t, state, cfg, state.decision(fallbackNoticeNone))
@@ -139,6 +139,10 @@ func TestFallbackSelectionFallbackLimited(t *testing.T) {
 		{"main limit", limitAt(1, fallbackRoleMain, clock.now), fallbackSwitched, fallbackRoleFallback, 2, fallbackNoticeToFallback},
 		{"fallback limit", limitAt(2, fallbackRoleFallback, clock.advance(time.Hour)), fallbackUnchanged, fallbackRoleFallback, 2, fallbackNoticeNone},
 		{"fallback limit again", limitAt(2, fallbackRoleFallback, clock.advance(time.Hour)), fallbackUnchanged, fallbackRoleFallback, 2, fallbackNoticeNone},
+		{"exhausted, newer", windowAt(mainWindowExhausted, clock.advance(time.Hour)), fallbackUnchanged, fallbackRoleFallback, 2, fallbackNoticeNone},
+		{"reopened, older than the exhausted report", windowAt(mainWindowReopened, clock.now.Add(-time.Minute)), fallbackUnchanged, fallbackRoleFallback, 2, fallbackNoticeNone},
+		{"exhausted, older", windowAt(mainWindowExhausted, clock.now.Add(-2*time.Hour)), fallbackUnchanged, fallbackRoleFallback, 2, fallbackNoticeNone},
+		{"reopened, still older than the newest exhausted report", windowAt(mainWindowReopened, clock.now.Add(-time.Minute)), fallbackUnchanged, fallbackRoleFallback, 2, fallbackNoticeNone},
 		{"main limit reported as the fallback's", limitAt(2, fallbackRoleMain, clock.now), fallbackInvalid, fallbackRoleFallback, 2, fallbackNoticeNone},
 		{"window unknown", windowAt(mainWindowUnknown, clock.advance(time.Hour)), fallbackUnchanged, fallbackRoleFallback, 2, fallbackNoticeNone},
 		{"reopened", windowAt(mainWindowReopened, clock.advance(time.Hour)), fallbackSwitched, fallbackRoleMain, 3, fallbackNoticeToMain},
@@ -180,6 +184,8 @@ func TestFallbackSelectionRefusedSwitch(t *testing.T) {
 			refused := state.RefusedAt
 			runFallbackSteps(t, state, cfg, now, []fallbackStep{
 				{"reopened before the refusal", windowAt(mainWindowReopened, refused), fallbackUnchanged, fallbackRoleMain, 1, fallbackNoticeNone},
+				{"exhausted after the refusal", windowAt(mainWindowExhausted, clock.advance(time.Hour)), fallbackUnchanged, fallbackRoleMain, 1, fallbackNoticeNone},
+				{"reopened, older than the exhausted report", windowAt(mainWindowReopened, clock.now.Add(-time.Minute)), fallbackUnchanged, fallbackRoleMain, 1, fallbackNoticeNone},
 				{"reopened", windowAt(mainWindowReopened, clock.advance(time.Hour)), fallbackRearmed, fallbackRoleMain, 2, fallbackNoticeNone},
 				{"reopened again", windowAt(mainWindowReopened, clock.advance(time.Minute)), fallbackUnchanged, fallbackRoleMain, 2, fallbackNoticeNone},
 				{"replayed refused limit", limitAt(1, fallbackRoleMain, refused), fallbackStale, fallbackRoleMain, 2, fallbackNoticeNone},

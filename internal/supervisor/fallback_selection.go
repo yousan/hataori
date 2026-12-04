@@ -85,12 +85,14 @@ type fallbackObservation struct {
 // fallbackSelectionState is what the caller retains for one supervisor
 // thread and serializes reductions over. Thread and Directory are its
 // identity, which no selection changes. Role is the agent for the next wake;
-// MainLimitedAt, set while Role is the fallback, is when the main agent's
-// limit failure was observed. Generation increases with every switch and
-// every re-arm, so a decision or an observation made under an older one is
-// stale. RefusedAt, set while Role is the main, is when a refused switch was
-// noticed, so that further limit failures do not notice it again until the
-// main reopens.
+// MainLimitedAt, set while Role is the fallback, is the latest time the main
+// agent was known used up: its limit failure, or a later exhausted report.
+// Generation increases with every switch and every re-arm, so a decision or
+// an observation made under an older one is stale. RefusedAt, set while Role
+// is the main, is when a refused switch was noticed (or a later exhausted
+// report), so that further limit failures do not notice it again until the
+// main reopens after it. A reopened report is evidence only when it is newer
+// than these.
 type fallbackSelectionState struct {
 	Thread        control.ThreadID
 	Directory     string
@@ -176,6 +178,18 @@ func reduceFallbackSelection(state fallbackSelectionState, cfg fallbackConfig, o
 		next.RefusedAt = time.Time{}
 		return next, next.decision(fallbackNoticeToFallback), fallbackSwitched
 	case fallbackObservedMainWindow:
+		if obs.Window == mainWindowExhausted {
+			// Newer evidence that the main is used up supersedes any
+			// earlier report that it reopened.
+			next := state
+			switch {
+			case state.Role == fallbackRoleFallback && obs.At.After(state.MainLimitedAt):
+				next.MainLimitedAt = obs.At
+			case state.Role == fallbackRoleMain && !state.RefusedAt.IsZero() && obs.At.After(state.RefusedAt):
+				next.RefusedAt = obs.At
+			}
+			return next, next.decision(fallbackNoticeNone), fallbackUnchanged
+		}
 		if obs.Window != mainWindowReopened {
 			return state, state.decision(fallbackNoticeNone), fallbackUnchanged
 		}
