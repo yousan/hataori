@@ -79,6 +79,29 @@ test("overlapping successes after unmount cannot apply a snapshot", async (t) =>
   assert.equal(d.stream.closed, true);
 });
 
+test("401 from A prevents pending B success from applying after signout", async (t) => {
+  const d = await dashboard(t);
+  const a = d.defer(); d.event(); await d.tick(150);
+  const b = d.defer(); d.event(); await d.tick(150);
+  a.reject(new d.SignedOut()); await settle();
+  assert.equal(d.state.signedOut, true);
+  assert.equal(d.stream.closed, true);
+  const starts = d.counts.starts;
+  b.resolve(snapshot(3)); await settle(); await d.tick(60000);
+  assertSnapshot(d, 1);
+  assert.equal(d.counts.starts, starts);
+});
+
+
+test("401 from B prevents older pending A success from applying after signout", async (t) => {
+  const d = await dashboard(t);
+  const a = d.defer(); d.event(); await d.tick(150);
+  d.fail(new d.SignedOut()); d.event(); await d.tick(150);
+  assert.equal(d.state.signedOut, true);
+  a.resolve(snapshot(2)); await settle(); await d.tick(60000);
+  assertSnapshot(d, 1);
+});
+
 test("obsolete failure after B succeeds preserves last good and cannot start retry", async (t) => {
   const d = await dashboard(t);
   const a = d.defer(); d.event(); await d.tick(150);

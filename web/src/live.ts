@@ -189,7 +189,7 @@ export function useDashboard(): Dashboard {
             }),
           ),
         );
-        if (closed || n < kept) return;
+        if (closed || out || n < kept) return; // unmounted, signed out, or a newer read is kept
         kept = n;
         const attention = new Map<number, Attention>();
         for (const d of details) {
