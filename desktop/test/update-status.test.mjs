@@ -4,10 +4,13 @@ import { projectUpdateStatus } from '../src/update-status.mjs';
 
 // Normalized policy facts, not invented provider output or a live UI fixture.
 function fixture(phase = 'running', outcome = 'confirmed') {
+  const binding = { instanceIdentity: 'instance-a', attemptIdentity: 'attempt-a', revision: 'observation-1' };
   return {
+    ...binding,
     phase, intent: 'running', currentVersion: '1.2.3',
     target: { identity: 'release-a', version: '1.2.3' },
     observation: {
+      ...binding, phase,
       candidateIdentity: 'release-a', version: '1.2.3', outcome,
       verifiedIdentity: 'release-a', compatibleIdentity: 'release-a',
       selectedIdentity: 'release-a', runningIdentity: 'release-a',
@@ -58,15 +61,15 @@ test('stale mismatched or missing candidate and version facts cannot invent prog
     input.observation.version = '1.2.2';
     assert.equal(projectUpdateStatus(input).reason, 'version_mismatch');
   }
-  const input = fixture(); delete input.observation; assert.equal(projectUpdateStatus(input).reason, 'candidate_unknown');
-  input.observation = {}; delete input.target.identity;
-  assert.equal(projectUpdateStatus(input).reason, 'candidate_unknown');
+  const input = fixture(); delete input.observation; assert.equal(projectUpdateStatus(input).reason, 'observation_unknown');
+  const missingCandidate = fixture(); delete missingCandidate.target.identity;
+  assert.equal(projectUpdateStatus(missingCandidate).reason, 'candidate_unknown');
 });
 
 test('stage and selection require explicit candidate-bound prerequisite observations', () => {
   const input = fixture('stage'); delete input.observation.verifiedIdentity;
   assert.equal(projectUpdateStatus(input).reason, 'verification_unconfirmed');
-  input.phase = 'selection'; input.observation.verifiedIdentity = input.target.identity;
+  input.phase = input.observation.phase = 'selection'; input.observation.verifiedIdentity = input.target.identity;
   delete input.observation.compatibleIdentity;
   assert.equal(projectUpdateStatus(input).reason, 'compatibility_unconfirmed');
   input.observation.compatibleIdentity = input.target.identity; delete input.observation.selectedIdentity;
@@ -137,4 +140,19 @@ test('unknown phase intent and absent normalized facts produce fixed output with
   const answer = projectUpdateStatus(input);
   assert.equal(answer.reason, 'intent_unknown'); assert.equal(answer.intent, 'unknown');
   assert.deepEqual(input, before);
+});
+
+test('same-release stale observations from another instance attempt revision or phase cannot show progress', () => {
+  for (const phase of ['check', 'download', 'stage', 'selection', 'running']) {
+    for (const key of ['instanceIdentity', 'attemptIdentity', 'revision']) {
+      const input = fixture(phase); input[key] = 'new-current-value';
+      assert.equal(projectUpdateStatus(input).reason, 'observation_mismatch', `${phase}: ${key}`);
+      for (const value of [undefined, '', null, 42]) {
+        const absent = fixture(phase); absent[key] = absent.observation[key] = value;
+        assert.equal(projectUpdateStatus(absent).reason, 'observation_unknown', `${phase}: ${key}`);
+      }
+    }
+    const wrongPhase = fixture(phase); wrongPhase.observation.phase = phase === 'running' ? 'download' : 'running';
+    assert.equal(projectUpdateStatus(wrongPhase).reason, 'observation_mismatch');
+  }
 });

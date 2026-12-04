@@ -8,7 +8,10 @@ const version = value => typeof value === 'string' && value.length <= 27 && rele
 
 // Pure normalized status projection; no provider payload/error is interpreted.
 // The caller supplies an authoritative target and a fresh observation bound to
-// its identity/version. The *Identity proof fields mean confirmed verification,
+// its identity/version AND the exact instance, attempt, phase and observation
+// revision. The revision must change whenever relevant facts become stale,
+// including restarts within one attempt; it is not a version or settings digest.
+// The *Identity proof fields mean confirmed verification,
 // compatibility, selection and running observations for that exact candidate;
 // they are never inferred from a version string or used as mutation authority.
 // This consumes compatibility decisions, without deciding compatibility itself.
@@ -27,6 +30,9 @@ export function projectUpdateStatus(input = {}) {
   if (intent === 'unknown') return unknown('intent_unknown');
   const target = facts.target;
   const observed = facts.observation;
+  const binding = ['instanceIdentity', 'attemptIdentity', 'revision'];
+  if (!binding.every(key => identity(facts[key]) && identity(observed?.[key]))) return unknown('observation_unknown');
+  if (!binding.every(key => facts[key] === observed[key]) || phase !== observed.phase) return unknown('observation_mismatch');
   if (!identity(target.identity) || !identity(observed?.candidateIdentity)) return unknown('candidate_unknown');
   if (target.identity !== observed.candidateIdentity) return unknown('candidate_mismatch');
   if (observed.version !== targetVersion) return unknown('version_mismatch');
