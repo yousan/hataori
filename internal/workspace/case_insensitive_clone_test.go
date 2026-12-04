@@ -38,6 +38,7 @@ func cloneCollisionFilesystem(t *testing.T) (bool, string) {
 		dir = mount
 	}
 	t.Setenv("TMPDIR", dir)
+	t.Setenv("GOTMPDIR", dir)
 	caseAliases := false
 	for i, pair := range [][2]string{{"Case", "case"}, {"caf\u00e9", "cafe\u0301"}} {
 		path := filepath.Join(dir, pair[0])
