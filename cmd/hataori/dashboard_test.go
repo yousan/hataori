@@ -346,7 +346,6 @@ func next(t *testing.T, ch <-chan sseEvent, timeout time.Duration) sseEvent {
 // event once, also when the daemon restarted in between; a live event
 // reaches the stream within 2 seconds of being written.
 func TestDashboardEventStreamResumesAcrossARestart(t *testing.T) {
-	t.Parallel()
 	root := newRoot(t)
 	withDashboard(t, root, map[string]any{"listen": heldPort(t)})
 	stop := runDaemon(t, root)
