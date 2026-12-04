@@ -9,7 +9,9 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/yousan/hataori/internal/agent"
@@ -332,4 +334,122 @@ func TestDesktopURLFreeRequestUsesOrdinaryCoreAndVerifiedFolder(t *testing.T) {
 	if _, _, err := w.Adopt(ctx, got.Thread, proof); err == nil || delegate.calls != 1 {
 		t.Fatal("invalid local proof fell through to Git", err)
 	}
+}
+
+// openFolder asks the way the main process does after the renderer's "open
+// folder" request: by task number only. It returns the path the main process
+// would open.
+func openFolder(t *testing.T, ctx context.Context, root string, thread control.ThreadID) (string, error) {
+	t.Helper()
+	b, _ := json.Marshal(desktopTaskRequest{Action: "open", Thread: thread})
+	var out bytes.Buffer
+	err := desktopTaskRequestMain(ctx, root, bytes.NewReader(b), &out, func(string) (control.API, func(), error) {
+		return nil, nil, errors.New("open must not dial")
+	}, func() bool { return true })
+	var result struct {
+		Path   string `json:"path"`
+		Device string `json:"device"`
+		Inode  string `json:"inode"`
+	}
+	if err == nil {
+		err = json.Unmarshal(out.Bytes(), &result)
+	}
+	if err == nil {
+		st, statErr := os.Stat(result.Path)
+		if statErr != nil {
+			t.Fatal(statErr)
+		}
+		raw := st.Sys().(*syscall.Stat_t)
+		if result.Device != strconv.FormatUint(uint64(raw.Dev), 10) || result.Inode != strconv.FormatUint(uint64(raw.Ino), 10) {
+			t.Fatal("main process did not receive the verified folder identity")
+		}
+	}
+	return result.Path, err
+}
+
+func TestDesktopOpenFolderResolvesOnlyTheBoundTasksRecordedFolder(t *testing.T) {
+	ctx, root, s := localTaskFixture(t)
+	d, _, _ := taskCall(t, ctx, root, desktopTaskRequest{Action: "load"}, true, nil, nil)
+	chosen := filepath.Join(filepath.Dir(root), "chosen")
+	if err := os.Mkdir(chosen, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	key, err := s.ChooseLocalFolder(ctx, chosen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, _, err = taskCall(t, ctx, root, desktopTaskRequest{Action: "save", Key: d.Key, Text: "Use my folder", Folder: key}, true, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openFolder(t, ctx, root, 7); err == nil {
+		t.Fatal("a folder opened before any task started")
+	}
+	d, status, err := taskCall(t, ctx, root, desktopTaskRequest{Action: "start", Key: d.Key}, true, &localTaskAPI{id: 7}, nil)
+	if err != nil || status != "started" {
+		t.Fatal(status, err)
+	}
+	want, err := filepath.EvalSymlinks(chosen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := openFolder(t, ctx, root, 7); err != nil || got != want {
+		t.Fatalf("selected folder: got %q, %v; want %q", got, err, want)
+	}
+	for _, other := range []control.ThreadID{0, 6, 8} {
+		if got, err := openFolder(t, ctx, root, other); err == nil || got != "" {
+			t.Fatalf("thread %d is not bound to the folder: %q", other, got)
+		}
+	}
+	// A folder replaced after the task started is refused and kept.
+	if err := os.Rename(chosen, chosen+"-moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(chosen, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := openFolder(t, ctx, root, 7); err == nil || got != "" {
+		t.Fatalf("a replaced folder opened: %q", got)
+	}
+	if _, err := os.Stat(chosen + "-moved"); err != nil {
+		t.Fatal("the original folder was touched", err)
+	}
+	// A new draft takes over the binding; the earlier task is no longer openable.
+	if _, _, err := taskCall(t, ctx, root, desktopTaskRequest{Action: "new"}, true, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := openFolder(t, ctx, root, 7); err == nil || got != "" {
+		t.Fatalf("a replaced draft's task opened: %q", got)
+	}
+}
+
+func TestDesktopOpenFolderOpensThePrivateWorkspaceButNeverARepository(t *testing.T) {
+	ctx, root, _ := localTaskFixture(t)
+	d, _, _ := taskCall(t, ctx, root, desktopTaskRequest{Action: "load"}, true, nil, nil)
+	d, _, _ = taskCall(t, ctx, root, desktopTaskRequest{Action: "save", Key: d.Key, Text: "No folder chosen"}, true, nil, nil)
+	if _, status, err := taskCall(t, ctx, root, desktopTaskRequest{Action: "start", Key: d.Key}, true, &localTaskAPI{id: 4}, nil); err != nil || status != "started" {
+		t.Fatal(status, err)
+	}
+	got, err := openFolder(t, ctx, root, 4)
+	if err != nil || !strings.HasPrefix(got, root) && !strings.HasPrefix(got, mustReal(t, root)) {
+		t.Fatalf("private workspace: %q, %v", got, err)
+	}
+	// A repository task has no local folder to open, whatever its number.
+	d, _, _ = taskCall(t, ctx, root, desktopTaskRequest{Action: "new"}, true, nil, nil)
+	d, _, _ = taskCall(t, ctx, root, desktopTaskRequest{Action: "save", Key: d.Key, Text: "Clone", Repository: "https://example.test/synthetic.git"}, true, nil, nil)
+	if _, status, err := taskCall(t, ctx, root, desktopTaskRequest{Action: "start", Key: d.Key}, true, &localTaskAPI{id: 5}, nil); err != nil || status != "started" {
+		t.Fatal(status, err)
+	}
+	if got, err := openFolder(t, ctx, root, 5); err == nil || got != "" {
+		t.Fatalf("a repository task opened a folder: %q", got)
+	}
+}
+
+func mustReal(t *testing.T, p string) string {
+	t.Helper()
+	r, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
 }

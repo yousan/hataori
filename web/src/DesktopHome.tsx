@@ -3,7 +3,9 @@ import { App } from "./App";
 import { DesktopDiscord } from "./DesktopDiscord";
 import { DesktopBrand } from "./DesktopBrand";
 import { t } from "./catalog";
+import { DesktopActionsContext } from "./desktopDoneHook";
 import { desktopRequest, loadDesktopDraft, openDesktopThread, desktopText, desktopExamples, desktopExamplesVisible, applyDesktopExample, DesktopDraftWriter, type DesktopDraft } from "./desktop-home";
+import { bindDesktopTask, forgetDesktopTasks } from "./desktop-work";
 import desktopStyles from "./desktop.css?inline";
 
 export function DesktopExamples({ draft, disabled, pick }: { draft: DesktopDraft | null; disabled: boolean; pick: (text: string) => void }) {
@@ -39,6 +41,11 @@ export function DesktopHome() {
     active.current = done;
     return () => { finish(); if (active.current === done) active.current = undefined; };
   };
+  // The task view names the working folder only of the thread this draft started.
+  useEffect(() => {
+    if (draft?.thread !== undefined) bindDesktopTask(draft.thread, draft.folder);
+  }, [draft?.thread, draft?.folder]);
+  useEffect(() => forgetDesktopTasks, []);
   const changeDraft = (value: DesktopDraft) => { latest.current = value; setDraft(value); };
   const writer = useRef(new DesktopDraftWriter(desktopRequest));
   useEffect(() => window.hataoriNative?.onQuit?.(async phase => {
@@ -100,7 +107,14 @@ export function DesktopHome() {
     catch { setFailed(true); }
     finally { setBusy(false); finish(); }
   };
-  return <div className="desktop-shell" inert={closing}>
+  // From a task's view: go to the composer. A draft that was not sent stays
+  // as it is, and is not replaced; a request that was sent stays in its task.
+  const newRequest = async () => {
+    if (busy || active.current || closingRef.current) return;
+    if (draft?.thread) await fresh();
+    setActivity(false);
+  };
+  return <DesktopActionsContext.Provider value={{ newRequest: () => void newRequest(), folderThread: draft?.thread }}><div className="desktop-shell" inert={closing}>
     <style>{desktopStyles}</style>
     <header className="desktop-header">
       <DesktopBrand />
@@ -143,5 +157,5 @@ export function DesktopHome() {
     <div className="desktop-activity" style={{ display: activity ? "block" : "none" }}>
       {hasActivity && <App />}
     </div>
-  </div>;
+  </div></DesktopActionsContext.Provider>;
 }

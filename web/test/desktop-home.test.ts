@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DesktopDraftWriter, openDesktopThread, desktopText, applyDesktopExample, desktopExamples, desktopExamplesVisible, type DesktopDraft, type DesktopRequest } from "../src/desktop-home.ts";
+import { DesktopDraftWriter, openDesktopFolder, openDesktopThread, desktopText, applyDesktopExample, desktopExamples, desktopExamplesVisible, type DesktopDraft, type DesktopRequest } from "../src/desktop-home.ts";
 
 const draft: DesktopDraft = { key: "a".repeat(32), text: "first", folder: "", repository: "" };
 
@@ -65,6 +65,26 @@ test("StrictMode initial reads share one IPC and browser pages have no desktop c
   assert.equal(a, b); await Promise.all([a, b]); assert.equal(calls, 1);
   Object.defineProperty(globalThis, "location", { configurable: true, value: { origin: "https://example.test" } });
   await assert.rejects(home.desktopRequest({ action: "load" })); assert.equal(calls, 1);
+});
+
+test("opening a folder sends only the task number and refuses anything but an opened reply", async t => {
+  const sent: unknown[] = [];
+  let reply: unknown = { opened: true };
+  const before = new Map<string, PropertyDescriptor | undefined>();
+  const location = { origin: "hataori-desktop://instance" };
+  for (const [key, value] of Object.entries({ location, window: { hataoriNative: { desktop: async (request: unknown) => { sent.push(request); if (reply instanceof Error) throw reply; return reply; } } } })) {
+    before.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+  }
+  t.after(() => { for (const [key, old] of before) { if (old) Object.defineProperty(globalThis, key, old); else Reflect.deleteProperty(globalThis, key); } });
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { location, hataoriNative: { desktop: async (request: unknown) => { sent.push(request); if (reply instanceof Error) throw reply; return reply; } } } });
+  await openDesktopFolder(7);
+  assert.deepEqual(sent, [{ action: "open-folder", thread: 7 }]); // no path, URL or command
+  for (const bad of [0, -1, 1.5, Number.NaN]) await assert.rejects(openDesktopFolder(bad)); // refused before the bridge
+  assert.equal(sent.length, 1);
+  reply = {}; await assert.rejects(openDesktopFolder(7)); // not opened is not success
+  reply = { opened: false }; await assert.rejects(openDesktopFolder(7));
+  reply = new Error("Refused"); await assert.rejects(openDesktopFolder(7)); // a refusal by the app is visible to the caller
 });
 
 test("an example fills only an empty editable draft and never replaces a retained one", () => {

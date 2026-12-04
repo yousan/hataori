@@ -123,11 +123,12 @@ interface ThreadProps {
   mayAct: boolean; // the server lets this person give the thread input
   now: number;
   onOpen: (n: number) => void; // opens another thread
+  offline?: boolean; // true: the recorded list may be stale; false: refreshed on the current stream
 }
 
 // NarrowThread is one thread opened from the list: what it waits on, its
 // terminal or its rebuilt output, then the details panel, and a way back.
-export function NarrowThread({ x, attention, workspace, subscribe, opens, scopes, layout, onBack, view, onView, mayAct, now, onOpen }: ThreadProps) {
+export function NarrowThread({ x, attention, workspace, subscribe, opens, scopes, layout, onBack, view, onView, mayAct, now, onOpen, offline }: ThreadProps) {
   return (
     <div className="narrow-thread" data-narrow-thread={x.id}>
       <div className="narrow-bar">
@@ -140,7 +141,7 @@ export function NarrowThread({ x, attention, workspace, subscribe, opens, scopes
       </div>
       {attention && <Waiting a={attention} />}
       <div className="narrow-pane">
-        <ThreadPane x={x} now={now} subscribe={subscribe} opens={opens} view={view} onView={onView} mayAct={mayAct} narrow onOpen={onOpen} />
+        <ThreadPane x={x} now={now} subscribe={subscribe} opens={opens} view={view} onView={onView} mayAct={mayAct} narrow onOpen={onOpen} offline={offline} />
       </div>
       <Details x={x} attention={attention} workspace={workspace} subscribe={subscribe} opens={opens} scopes={scopes} layout={layout} withWaiting={false} />
     </div>

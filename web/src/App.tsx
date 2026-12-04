@@ -341,6 +341,7 @@ export function App() {
               mayAct={mayAct}
               now={now}
               onOpen={openNarrow}
+              offline={d.offline}
             />
           ) : (
             <ChannelNarrowList
@@ -464,6 +465,7 @@ export function App() {
                         attach={switchFor(k, paneThread(k)!.id)}
                         mayAct={mayAct}
                         onOpen={openWorkThread}
+                        offline={d.offline}
                       />
                     ) : (
                       <p className="empty">{t("pane.later")}</p>

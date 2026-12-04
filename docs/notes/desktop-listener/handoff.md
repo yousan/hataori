@@ -239,3 +239,44 @@ runtime gates and do not establish complete daemon/HTTP/page acceptance.
 #1072. Real-Mac/device acceptance, Windows/WSL, signing/spending and public
 packaging gates remain with their later steps. No unsigned installer is
 published here.
+
+## Native working view: folder display data (#1333)
+
+The native task view names a working folder only from data that already exists:
+the task's own `repo` (text, never opened or turned into a directory), or the
+draft's opaque folder key while the draft's `thread` is this task (shown as the
+first eight characters of the key, or as the app's private workspace when the
+key is empty). Any other task, a malformed key, or no binding shows that the
+folder is unavailable. No path crosses to the renderer and no IPC, control or
+protocol field is added. A human-readable folder name needs a new display field
+approved by the IPC/native owner first; this change does not add one.
+
+## Native done view and Open folder (#1334)
+
+The completed-turn card is driven only by the thread's newest recorded
+`turn_ended` with outcome `completion` and `background` exactly 0, while the
+server state is idle and no input, question or answer is recorded after it. Its
+result is the final `text` of that same turn; a withheld or missing text is
+described as such. Failure, blocked, idle without an end record, disconnect and
+a later turn never produce it. It claims the recorded end only, not that the
+work or any effect outside the thread was checked. No event or protocol field is
+added.
+
+Open folder is a new native capability that needs the IPC/native owner's
+authority review: the renderer sends `{ action: "open-folder", thread }` and
+nothing else. The main process asks the Go helper (`hataori desktop tasks`,
+action `open`) which resolves the folder from the latest draft record only when
+that draft is bound to this thread, is not a repository, and its recorded
+folder still verifies against the device and inode it recorded. The helper
+returns the path to the main process alone, which opens it with
+`shell.openPath`; the page gets `{ opened: true }` or a refusal, never a path.
+Unknown, replaced and other tasks' folders are refused, and nothing opens
+automatically, runs a command or launches a URL. Real file-manager acceptance
+on a Mac stays with the separately authorized operator.
+
+For #1334, the helper returns the verified device and inode as decimal strings
+to the main process only. Electron rechecks both with bigint `lstat`, then checks
+the IPC generation and current window immediately before `shell.openPath`. No
+identity or path is returned to the renderer. This bounds the pre-open checks;
+the OS file manager still receives a pathname, so atomicity after dispatch is
+not claimed and remains part of separately authorized macOS acceptance.

@@ -10,6 +10,7 @@ export interface DesktopReply {
   draft?: DesktopDraft;
   folder?: string;
   cancelled?: boolean;
+  opened?: boolean;
   status?: "started" | "needs_agent" | "execution_unavailable";
 }
 
@@ -51,7 +52,18 @@ export function desktopText(input: string): string {
 }
 export type DesktopRequest = { action: "load" | "new" | "choose-folder" } |
   { action: "start"; key: string } |
-  { action: "save"; key: string; text: string; folder: string; repository: string };
+  { action: "save"; key: string; text: string; folder: string; repository: string } |
+  { action: "open-folder"; thread: number };
+
+// openDesktopFolder asks the app to open the folder of task thread in the
+// system's file manager. The page names only the task; the app resolves the
+// folder from its own records, checks that it is still the one it recorded and
+// refuses (the promise rejects) for any other task. No path comes back.
+export async function openDesktopFolder(thread: number): Promise<void> {
+  if (!Number.isSafeInteger(thread) || thread < 1) throw new Error("Invalid desktop task");
+  const r = await desktopRequest({ action: "open-folder", thread });
+  if (r.opened !== true) throw new Error("The folder was not opened");
+}
 
 export async function desktopRequest(request: DesktopRequest): Promise<DesktopReply> {
   const bridge = window.hataoriNative;

@@ -11,6 +11,8 @@ import { InputBox } from "./InputBox";
 import { Answers, useOpenRequests } from "./Answers";
 import { StopButton } from "./StopButton";
 import { TerminalView, type Typing } from "./TerminalView";
+import { DesktopDone } from "./DesktopDone";
+import { isNativeDesktop } from "./desktop-work";
 import { WorkSummary } from "./WorkSummary";
 
 // probeRetry is how long a pane waits before it asks again whether its
@@ -111,8 +113,9 @@ export function ThreadPane(props: {
   mayAct?: boolean; // the server lets this person give the thread input
   narrow?: boolean; // the narrow layout, where every thread has the input box
   onOpen?: (id: ThreadID) => void; // opens another thread
+  offline?: boolean; // true: the recorded list may be stale; false: refreshed on the current stream; absent: not known
 }) {
-  const { x, now, subscribe, opens, fit, onView, typing, attach, mayAct, narrow, onOpen } = props;
+  const { x, now, subscribe, opens, fit, onView, typing, attach, mayAct, narrow, onOpen, offline } = props;
   const [terminal, setTerminal] = useState<boolean | null>(null);
   const id = x.id;
   // Each open question's and approval's buttons, for a person who may act;
@@ -145,8 +148,17 @@ export function ThreadPane(props: {
     };
   }, [id]);
 
+  // Follow-up goes into the thread's own input box: the same session, with
+  // the rules of any input. It only moves the cursor there.
+  const followUp = () => {
+    const box = document.querySelector<HTMLTextAreaElement>(`[data-input-box="${id}"] textarea`);
+    box?.focus();
+    box?.scrollIntoView?.({ block: "nearest" });
+  };
+
   if (terminal === null) return null;
   const view: View = terminal ? (props.view ?? defaultView(x)) : "conversation";
+  const hasInput = narrow || !terminal || isNativeDesktop();
   return (
     <div className="thread-pane" data-view={view}>
       <div className="pane-head">
@@ -165,7 +177,8 @@ export function ThreadPane(props: {
           {mayAct && <StopButton x={x} subscribe={subscribe} opens={opens} />}
         </div>
       </div>
-      <WorkSummary x={x} requests={requests} />
+      <WorkSummary x={x} requests={requests} offline={offline} />
+      <DesktopDone x={x} subscribe={subscribe} opens={opens} offline={offline} onFollowUp={mayAct && hasInput ? followUp : undefined} />
       {start.failed && <FailedStartView key={`${x.id}/${start.failed.session}`} x={x} f={start.failed} mayAct={mayAct === true} onOpen={onOpen} />}
       {view === "terminal" && start.chosen && (
         <p className="start-chosen" role="status" data-start-chosen="">
@@ -189,14 +202,14 @@ export function ThreadPane(props: {
       )}
       {mayAct &&
         requests.map((r) => (
-          <Answers key={r.id} r={r} field={r === question && !(narrow || !terminal)} onRefused={(reason) => setRefused({ request: r.id, reason })} />
+          <Answers key={r.id} r={r} field={r === question && !hasInput} onRefused={(reason) => setRefused({ request: r.id, reason })} />
         ))}
       {mayAct && refused && (
         <p className="box-refused" role="status" data-answer-refused="">
           {t("answers.refused", { reason: refused.reason })}
         </p>
       )}
-      {mayAct && (narrow || !terminal) && <InputBox key={x.id} x={x} question={question} />}
+      {mayAct && hasInput && <InputBox key={x.id} x={x} question={question} />}
     </div>
   );
 }
