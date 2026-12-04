@@ -17,7 +17,7 @@ type researchOwner struct {
 	calls int
 }
 
-func (o *researchOwner) NewThread(ctx context.Context, scope, key, title string) (control.LinkRef, error) {
+func (o *researchOwner) NewThread(ctx context.Context, scope, key, title string) (control.LinkRef, bool, error) {
 	o.calls++
 	return o.fakeOwner.NewThread(ctx, scope, key, title)
 }

@@ -10,12 +10,11 @@ import (
 func TestAccessDecisionMigrationPreservesLegacyRequestsWithoutGranting(t *testing.T) {
 	ctx := context.Background()
 	root := newRoot(t)
-	// Exercise this exact boundary even after later migrations are added.
-	step := slices.IndexFunc(migrations, func(m Migration) bool { return m.Name == dashboardDecisionMigration.Name })
-	if step < 0 {
+	boundary := slices.IndexFunc(migrations, func(m Migration) bool { return m.Name == dashboardDecisionMigration.Name })
+	if boundary < 0 {
 		t.Fatal("decision migration is not registered")
 	}
-	st, e := open(ctx, filepath.Join(root, File), migrations[:step])
+	st, e := open(ctx, filepath.Join(root, File), migrations[:boundary])
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -27,7 +26,7 @@ func TestAccessDecisionMigrationPreservesLegacyRequestsWithoutGranting(t *testin
 	if e := st.Close(); e != nil {
 		t.Fatal(e)
 	}
-	st, e = open(ctx, filepath.Join(root, File), migrations[:step+1])
+	st, e = open(ctx, filepath.Join(root, File), migrations[:boundary+1])
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -52,13 +51,13 @@ func TestAccessDecisionMigrationPreservesLegacyRequestsWithoutGranting(t *testin
 	if e := st.Close(); e != nil {
 		t.Fatal(e)
 	}
-	latest, e := Open(ctx, root)
+	st, e = Open(ctx, root)
 	if e != nil {
 		t.Fatal(e)
 	}
-	defer latest.Close()
-	p, e = latest.AccessRequest(ctx, p.Reference)
-	if e != nil || p.Decision != "approved" || p.DecisionBy != "owner" || p.AuthorityVersion != "authority-fixture" || p.Scope != "scope-fixture" || p.Identity != "chat:member-fixture" {
-		t.Fatal("later migrations changed the exact owner decision or original intent")
+	defer st.Close()
+	p, e = st.AccessRequest(ctx, "legacy-request")
+	if e != nil || p.Decision != "approved" || p.DecisionBy != "owner" || p.AuthorityVersion != "authority-fixture" || p.Scope != "scope-fixture" || p.Identity != "chat:member-fixture" || p.State != "pending" {
+		t.Fatal("later migrations lost the exact owner decision or original intent")
 	}
 }

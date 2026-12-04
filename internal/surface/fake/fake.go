@@ -542,6 +542,7 @@ func (d *Driver) record(conv surface.Conversation, c Call) {
 // what was recorded, and a test changing a recorded call changes nothing.
 func clone(m surface.Message) surface.Message {
 	m.Files = append([]surface.File(nil), m.Files...)
+	m.Links = append([]surface.Link(nil), m.Links...)
 	m.Choices = append([]surface.Choice(nil), m.Choices...)
 	m.Notify = append([]string(nil), m.Notify...)
 	if m.ReplyTo != nil {
@@ -555,19 +556,19 @@ func clone(m surface.Message) surface.Message {
 // parent.Thread names when it is set. The call is recorded in the channel,
 // with the message in From. A message that has a thread already gets that
 // thread back, and nothing is recorded.
-func (d *Driver) OpenThread(_ context.Context, parent surface.Conversation, title string) (surface.Conversation, error) {
+func (d *Driver) OpenThread(_ context.Context, parent surface.Conversation, title string) (surface.Conversation, bool, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	before, after := d.failing(OpOpenThread)
 	if before != nil {
-		return surface.Conversation{}, before
+		return surface.Conversation{}, false, before
 	}
 	from := MessageRef{Conv: surface.Conversation{Channel: parent.Channel}, ID: parent.Thread}
 	if conv, ok := d.fromMessage[from]; ok && parent.Thread != "" {
 		if after != nil {
-			return surface.Conversation{}, after
+			return surface.Conversation{}, false, after
 		}
-		return conv, nil
+		return conv, true, nil
 	}
 	conv := surface.Conversation{Channel: parent.Channel, Thread: d.id("thread")}
 	if parent.Thread != "" {
@@ -575,9 +576,9 @@ func (d *Driver) OpenThread(_ context.Context, parent surface.Conversation, titl
 	}
 	d.record(surface.Conversation{Channel: parent.Channel}, Call{Op: OpOpenThread, Opened: conv, Title: title, From: parent.Thread})
 	if after != nil {
-		return surface.Conversation{}, after
+		return surface.Conversation{}, false, after
 	}
-	return conv, nil
+	return conv, true, nil
 }
 
 // OpenDirect returns the private conversation with who, the same one each time.
@@ -597,6 +598,7 @@ func (d *Driver) OpenDirect(_ context.Context, who string) (surface.Conversation
 
 // Post records m in conv and returns its reference.
 func (d *Driver) Post(_ context.Context, conv surface.Conversation, key string, m surface.Message) (MessageRef, error) {
+	m = renderLinks(m)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	before, after := d.failing(OpPost)
@@ -620,6 +622,7 @@ func (d *Driver) Post(_ context.Context, conv surface.Conversation, key string, 
 
 // Edit records the new content of ref.
 func (d *Driver) Edit(_ context.Context, ref MessageRef, m surface.Message) error {
+	m = renderLinks(m)
 	return d.change(OpEdit, ref, Call{Op: OpEdit, Ref: ref, Message: m})
 }
 
@@ -772,4 +775,12 @@ func (d *Driver) PrivateThread(_ context.Context, conv surface.Conversation) (bo
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.private[conv], nil
+}
+
+func renderLinks(m surface.Message) surface.Message {
+	for _, link := range m.Links {
+		m.Text += "\n" + link.Label + ": " + link.URL
+	}
+	m.Links = nil
+	return m
 }

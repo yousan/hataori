@@ -269,7 +269,7 @@ func TestDeferredRecovery(t *testing.T) {
 			r.RevalidatePending = c.RevalidatePending
 			r.RevalidateInitial = c.RevalidateInitial
 			for _, q := range []string{
-				`UPDATE threads SET state='idle',repo='repo' WHERE id=1`,
+				`UPDATE threads SET state='idle',repo='repo',workspace='fixture-worker' WHERE id=1`,
 				`UPDATE sessions SET state='idle' WHERE id=1`,
 				`INSERT INTO workspaces(id,thread_id,path,remote,state) VALUES(1,1,'fixture-worker','repo','ready')`,
 				`INSERT INTO threads(id,scope,key,started_by,state,confined,kind,created_at,updated_at) VALUES(2,'s','sv','owner','running',1,'supervisor',0,0)`,

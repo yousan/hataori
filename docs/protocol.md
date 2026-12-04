@@ -19,7 +19,7 @@ Programs outside the daemon (the `hataori` command, a supervisor, a dashboard, p
 
 ## Versions
 
-The protocol version is `major.minor`, now **4.4**. Both hellos carry it.
+The protocol version is `major.minor`, now **4.8**. Both hellos carry it.
 
 - A client and a daemon whose **major** numbers differ refuse each other. The refusal names both versions, for example `protocol version mismatch: client speaks 2.0, daemon speaks 3.0`.
 - With the same major number and different minor numbers they work together.
@@ -336,7 +336,9 @@ inspect/cancel; the caller still needs current scope/read access.
 
 ### Operation `AskInterrupt`
 
-Since 3.10. Asks a person in the scope to approve interrupting the running turn. The request is shown in the thread the daemon bound the caller to, the supervisor's own thread or a conversation of its. The caller must have been given asking: a supervisor's connection has it; the owner's connection without such a thread is `forbidden`. Nothing is interrupted until approval. Once approved, the daemon takes the reason as the target's input, as `Send` with busy 2 would, as the asker, only if the turn that ran when asked still runs. The interrupt names that turn, and the daemon checks it in the same step as the interrupt. So when the turn ends after the approval took the reason and before the interrupt, nothing is interrupted, the turn after it neither, and the outcome is `ended`; the reason, taken while the turn ran, reaches the agent as any message sent into a turn that ended first does. When an answer that approves fails after it took the reason (its interrupt failed, or recording the outcome did), the approval stays open; approved again, it is decided again: the reason is not taken or given again, the turn that ran when asked is interrupted only if it still runs, checked in the same step, and otherwise the outcome is `ended`. A repeated key returns the same request; an empty key makes no repeat check. An open request for the same running turn, asked in the same thread, is returned instead of a second one; one asked in another thread is that thread's. The caller's own approval thread cannot be the target (`forbidden`). A thread without a running turn is `refused`; send instead.
+Since 3.10. Asks a person in the scope to approve interrupting the running turn. The request is shown in the thread the daemon bound the caller to, the supervisor's own thread or a conversation of its. The caller must have been given asking: a supervisor's connection has it; the owner's connection without such a thread is `forbidden`. Nothing is interrupted until approval. Once approved, the daemon takes the reason as the target's input, as `Send` with busy 2 would, as the asker, only if the turn that ran when asked still runs. The interrupt names that turn, and the daemon checks it in the same step as the interrupt. So when the turn ends after the approval took the reason and before the interrupt, nothing is interrupted, the turn after it neither, and the outcome is `ended`; the reason, taken while the turn ran, reaches the agent as any message sent into a turn that ended first does. Since 4.6, an interrupt that the window did not take closes the approval with the outcome `not_interrupted` and `allow` true, while `Answer` reports the interrupt error; its accepted reason waits for the turn to end. When an answer that approves otherwise fails after it took the reason (its interrupt failed, or recording the outcome did), the approval stays open. Once its reason was accepted, a later refusal returns `error` with a message explaining that reapproval is required, and records no decision; the request remains open for reapproval and the reason remains queued. Approved again, it is decided again: the reason is not taken or given again, the turn that ran when asked is interrupted only if it still runs, checked in the same step, and otherwise the outcome is `ended`. A repeated key returns the same request; an empty key makes no repeat check. An open request for the same running turn, asked in the same thread, is returned instead of a second one; one asked in another thread is that thread's. The caller's own approval thread cannot be the target (`forbidden`). A thread without a running turn is `refused`; send instead.
+
+Since 4.6, an approval uses its own acceptance receipt: an ordinary `Send` with the same input key cannot impersonate that acceptance or prevent a person from refusing the approval. During upgrade, an open approval with a matching old receipt is kept as an ambiguous legacy case, because the receipt cannot prove how the reason was accepted. Refusing such a case reports that uncertainty and leaves it open; explicit reapproval rechecks its turn without taking the reason again. Receipts for another target or session do not qualify, and later sends cannot add legacy cases.
 
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
@@ -816,6 +818,14 @@ Since 3.32. Sets a reminder of the caller's scope, a wake of its supervisor at a
 
 Result: `RemindAnswer`
 
+### Operation `HostStatus`
+
+Since 4.8. Read the local host's current resources through a supervisor's token connection (its own thread, a conversation or a lookup), in every autonomy mode. The daemon binds the collector and root when it binds the token; the request cannot choose a root, scope or machine. Other connections return `not_supported`. A caller whose bound scope is no longer readable or configured, or whose bound confined thread is missing, closed or removed, is refused. No external command is run and no observation is stored.
+
+No arguments.
+
+Result: `HostStatus`
+
 ### Operation `Files`
 
 Since 3.41. Lists, reads or writes files of the directory of the caller's scope's supervisor (design, section 7.1, "No write is lost"). The scope and the thread are the connection's: nothing in the request names them, and no connection reaches another scope's directory. Only the daemon answers it, on a supervisor's token connection, in every autonomy, and it counts as nothing of the budget. Every other connection reaches the core, which answers `not_supported`, as a daemon before 3.41 does.
@@ -840,9 +850,60 @@ A write or an edit that does not fit what is there now changes nothing and is an
 
 Result: `FilesAnswer`
 
+### Operation `PluginViews`
+
+Since 4.7. Owner-only dashboard view discovery. Requires `OpRead`, the current nonempty
+owner principal and a text-capable caller. The core's central check rechecks
+each exact plugin/view against the effective enabled config grant; refusals
+are logged. Only manifest-declared `audience: "owner"` views explicitly listed
+in `plugins[].dashboard_views` appear. Omission/empty grant means none. Neither
+this operation nor `PluginView` can be granted to plugin callers. No arguments.
+
+Result: [`PluginView`]
+
+### Operation `PluginView`
+
+Since 4.7. Read structured data for one exact granted view, checked by the same central
+function before and after the request. A changed owner or revoked grant
+discards an in-flight answer with `forbidden`. No worker, scope, conversation,
+model, budget or existing operation grant changes. The deadline is at most
+15 seconds (or the caller's earlier deadline). A stopped, disconnected, slow,
+unsupported or invalid plugin response is a sanitized `error`, not raw plugin
+text. Other dashboard operations remain available. Invalid queries are `error`.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `plugin` | string | required | exact enabled plugin ID |
+| `view` | string | required | exact explicitly granted view ID |
+| `query` | `PluginViewQuery` | required | bounded time-series query |
+
+Result: `PluginViewData`
+
 ## Requests the daemon sends
 
 Since 3.16. The daemon sends these to a plugin, on a connection made with the plugin's token that is not a stream: the oldest such connection that is still open. A connection that becomes a stream takes none from then on, so a plugin keeps one connection for requests, as the project's client does, and follows events on others. Until the daemon has read a connection's first request, it does not know that the connection will be a stream, and may send a request on it: a client skips such a line, unanswered, on its stream, and the daemon counts the request as failed once the stream starts. A plugin that does not know one answers `not_supported`, as for any request.
+
+### Request `plugin_view`
+
+Since 4.7. Owner-authorized view data request on the plugin's existing oldest non-stream
+token-bound connection. It carries no principal, input, conversation, terminal
+output or credentials. No new listener or executable page is introduced.
+The plugin returns data; the dashboard renders escaped labels and its own
+charts. Plugin HTML, scripts and supplied resource URLs are never executed.
+
+View-capable plugin peers opt into a maximum inbound newline-delimited wire
+record of 1 MiB + 64 KiB, enforced before JSON allocation, including unknown
+and error envelopes. The result itself is bounded to 1 MiB encoded JSON.
+Existing peers without view grants retain their established framing contract;
+outbound plugin operation results and event streams are unchanged.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `view` | string | required | granted view ID |
+| `query` | `PluginViewQuery` | required | bounded time-series query |
+| `left` | integer | required | remaining milliseconds, at most 15000 |
+
+Result: `PluginViewData`
 
 ### Request `hook`
 
@@ -895,6 +956,112 @@ Tells the plugin that hataori is about to stop it. The daemon waits for the answ
 Result: none
 
 ## Types
+
+### Type `HostStatus`
+
+Since 4.8. A fresh observation of the daemon's local host; `observed_at` is the UTC start of sequential collection, not an atomic snapshot or history. Each missing metric is unknown, never an implied zero; measured zero is retained. No remote machine or filesystem path is accepted. Memory uses Linux `MemAvailable`, not `MemFree`; unsupported platform metrics remain unknown.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `observed_at` | time | required | collection start, UTC RFC3339 |
+| `load_1m` | float64 | optional | absolute 1-minute average runnable/uninterruptible tasks, not divided by CPUs |
+| `load_5m` | float64 | optional | absolute 5-minute average tasks |
+| `load_15m` | float64 | optional | absolute 15-minute average tasks |
+| `cpus` | integer | optional | count of logical CPUs available to the daemon at startup (`runtime.NumCPU`, subject to process CPU affinity); not the total host CPU count, and later CPU allocation changes are not reflected |
+| `memory_available_bytes` | integer | optional | available memory, bytes |
+| `memory_total_bytes` | integer | optional | total memory, bytes |
+| `disk_available_bytes` | integer | optional | bytes available to an unprivileged user on the configured hataori root's filesystem |
+
+### Type `PluginView`
+
+Since 4.7. At most 8 declared views per plugin. Plugin/view IDs use the existing registry
+identifier rules. The plugin ID comes from the effective grant, not its view.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `plugin` | string | required | enabled plugin ID |
+| `id` | string | required | view ID |
+| `title` | `PluginViewTitle` | required | localized plain-text title |
+| `audience` | string | required | only `owner` |
+| `metrics` | [`PluginViewMetric`] | optional | at most 32 selectable metrics |
+
+### Type `PluginViewTitle`
+
+Since 4.7. Both titles are nonempty plain text, at most 256 UTF-8 bytes, without control
+characters. The dashboard chooses the current catalog language.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `en` | string | required | English title |
+| `ja` | string | required | Japanese title |
+
+### Type `PluginViewMetric`
+
+Since 4.7.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `id` | string | required | metric identifier |
+| `title` | `PluginViewTitle` | required | localized plain-text title |
+
+### Type `PluginViewQuery`
+
+Since 4.7. UTC Unix seconds, inclusive endpoints; `0 <= from <= to`, range at most 7 days,
+positive integral step, at most 1024 grid points. Larger ranges require an
+explicit larger step (7 days at 600 seconds fits); storage capacity is separate.
+An empty metric requests the plugin's default. Otherwise metric IDs match
+`[a-z][a-z0-9_.-]*`, at most 64 ASCII bytes. Optional host is at most 128 UTF-8
+bytes without controls. No query language, path or URL is interpreted.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `metric` | string | required | exact metric ID, or empty for the default |
+| `from` | integer | required | inclusive start |
+| `to` | integer | required | inclusive end |
+| `step` | integer | required | grid spacing in seconds |
+| `host` | string | optional | exact host label filter |
+
+### Type `PluginViewData`
+
+Since 4.7. At most 8 unique hosts and 8192 points total. Response metric must match a
+nonempty requested metric; every returned host must match an explicit filter.
+Unit is at most 32 UTF-8 bytes without controls. Reasons are fixed safe codes
+`[a-z0-9_]*`, at most 64 bytes, never raw upstream errors, paths, URLs or secrets.
+No response, query or series content is logged or persisted by the dashboard.
+Owner/session change, sign-out or a forbidden/revoked view clears displayed
+data and invalidates pending responses. A 15-second in-memory lease clears
+stale data even if a refresh never answers.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `metric` | string | required | metric ID |
+| `unit` | string | required | plain-text unit |
+| `series` | [`PluginViewSeries`] | required | bounded host series |
+| `status` | string | required | `ok`, `partial`, `unsupported`, `unavailable` |
+| `reason` | string | optional | safe reason code |
+
+### Type `PluginViewSeries`
+
+Since 4.7.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `host` | string | required | nonempty safe host label |
+| `points` | [`PluginViewPoint`] | required | ordered unique grid observations |
+
+### Type `PluginViewPoint`
+
+Since 4.7. Only observations exactly at requested grid timestamps qualify. An unaligned,
+missed or unsupported sample stays a null gap, never zero-filled, interpolated
+or silently bucketed. Absent timestamps also break chart paths. A real zero
+is a finite numeric `ok` value. The JSON value is required and nullable.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `at` | integer | required | UTC Unix seconds on the requested grid |
+| `value` | float64 | required | finite number for `ok`, JSON null otherwise |
+| `status` | string | required | `ok`, `missing`, `unsupported`, `unavailable` |
+| `reason` | string | optional | safe reason code |
 
 ### Type `LinkRef`
 
@@ -1770,6 +1937,7 @@ Since 3.35. The chat service, or its driver, refused a row of the chat front end
 | `before` | string | optional | text the plugins' `before_prompt_build` handlers added before the input, which the agent got on lines of their own before `text`; absent when none did; since 3.18 |
 | `after` | string | optional | the same, after it; since 3.18 |
 | `via` | string | optional | the way of the daemon's own it came through when it came through no link: `dashboard` for input given in the dashboard; `terminal` for the prompt of a turn typed at the agent's terminal, when the agent reports it, written right after that turn's `turn_started` with the owner as `principal` and no `from` or `link` (since 3.24); `proposal` for the supervisor's input that a person approved as its proposal, with the supervisor as `principal` and `from` (since 3.26); absent for input through a link, from the control socket and from the supervisor's own sends; since 3.23 |
+| `files` | array | optional | attachment results, in service order: each has `name` and either `path` (only the generated copy name, no filesystem directory) or `reason` (skipped); no source URL; text, omitted for a reader without text access; since 4.5 |
 
 ### Event `input_failed`
 
@@ -1820,6 +1988,7 @@ Since 3.39. Input of a conversation with the supervisor waits for others (`Send`
 | `link` | object | optional | the link it came through, as in `input`; since 3.6 |
 | `request` | string | optional | the request it answers, as in `request`; since 3.9 |
 | `via` | string | optional | as in `input`; since 3.23 |
+| `files` | array | optional | attachment results, in service order: each has `name` and either `path` (only the generated copy name, no filesystem directory) or `reason` (skipped); no source URL; text, omitted for a reader without text access; since 4.5 |
 
 ### Event `stop`
 
@@ -1899,12 +2068,14 @@ The decision in the asker's thread, since 3.10.
 |---|---|---|---|
 | `request` | string | required | what `Answer` names |
 | `allow` | boolean | required | whether approved |
-| `outcome` | string | required | `interrupted`, `ended`, or `refused` |
+| `outcome` | string | required | `interrupted`, `ended`, `refused`, or, since 4.6, `not_interrupted` |
 | `target` | integer | required | the target thread |
 | `principal` | string | optional | the person who answered |
 | `from` | string | optional | the `<client>:<id>` it came from, as in `thread_created` |
 | `link` | object | optional | the conversation where answered |
 | `via` | string | optional | as in `input`; since 3.23 |
+
+Since 4.6, `not_interrupted` records an approval whose reason was accepted but whose interrupt the agent's window did not take. The turn continues and the reason waits for its end, as for a `Send` with busy 2 whose interrupt the window did not take. `allow` is true, the approval is closed, and `Answer` still reports the interrupt error. A later answer cannot replace this decision with a refusal.
 
 ### Event `proposal_made`
 

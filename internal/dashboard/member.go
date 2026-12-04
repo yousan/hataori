@@ -129,7 +129,7 @@ func (s *Server) memberExchange(w http.ResponseWriter, r *http.Request, l *liste
 }
 func memberReadRoute(path string) bool {
 	switch path {
-	case ThreadsPath, ThreadPath, ThreadEventsPath, EventsPath, TerminalPath, ScopesPath, LayoutPath, WorkspacePath, LimitsPath, ClientsPath, MePath, ActMayPath, OperateMayPath, DashboardAccessPath:
+	case ThreadsPath, ThreadPath, ThreadEventsPath, EventsPath, TerminalPath, ScopesPath, LayoutPath, WorkspacePath, LimitsPath, ClientsPath, MePath, ActMayPath, OperateMayPath, DashboardAccessPath, PluginViewsPath, PluginViewPath:
 		return true
 	}
 	return false

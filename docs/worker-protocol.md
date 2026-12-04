@@ -164,7 +164,10 @@ prove whether a CLI is missing or its probe failed. Telemetry adds optional
 60-second validity period. Main checks sample age, boot and limits; stale,
 missing, future-dated or unknown observations never prove room for new work.
 Readiness is false until identity, owned hosts, pending receipts and waiting
-hooks are reconciled. Inventory reports `reserved`, `running`, `ended`, `gone`
+hooks are reconciled. An inventory that cannot check a running host makes it
+false until a later complete inventory verifies every host; a host end that it
+cannot commit to the journal keeps it false until the resident's next start.
+Inventory reports `reserved`, `running`, `ended`, `gone`
 or `unknown`, plus original turn/hook IDs. Only a complete inventory can prove
 absence, and only for that boot. A timeout never proves a host is gone.
 Main calls `CheckInventory` against its own durable target set before using

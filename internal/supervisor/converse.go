@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/core"
@@ -30,11 +32,33 @@ type Call struct {
 	// taken out by the front end, which alone knows how its service writes
 	// one. Its first line is the thread's title.
 	Text string
+	// Time is the service's message timestamp. A call redirected to a
+	// conversation linked meanwhile must still respect that link's input
+	// boundary. A missing timestamp cannot admit pre-link input.
+	Time time.Time
 }
 
 // ErrNoConversations is returned by Converse for a scope in which none
 // starts: one that names no supervisor, or has "conversations": false.
 var ErrNoConversations = errors.New("no conversation with a supervisor starts in this scope")
+
+// firstConversationInput makes an empty first call explicit for a new or
+// replacement session. Calls currently carry no earlier chat messages.
+// The short first line is also the title when a chat thread is opened.
+func firstConversationInput(text string) string {
+	if strings.TrimSpace(text) == "" {
+		return "Conversation without context\nThe calling message has no text, and no earlier messages from this chat thread were supplied."
+	}
+	return text
+}
+
+// Retry is the chat front end's failed-conversation launch callback. The
+// replacement gets the new call as its first input, with the same caller
+// checks as Core.RetryConversation.
+func (s *Sessions) Retry(ctx context.Context, scope string, id control.ThreadID, key, from string, in control.Input) error {
+	in.Text = firstConversationInput(in.Text)
+	return s.Core.RetryConversation(ctx, control.Caller{From: from, Scopes: []string{scope}, May: control.OpRead | control.OpStart}, id, key, in)
+}
 
 // Converse starts a conversation with the supervisor of c.Scope: a thread
 // of the kind control.KindConversation, in the scope's directory, with what
@@ -79,6 +103,14 @@ func (s *Sessions) Converse(ctx context.Context, c Call) (control.ThreadID, erro
 			if t.Kind != control.KindConversation {
 				return t.ID, core.ErrKindKey
 			}
+			var since int64
+			if err := s.Core.Store.DB.QueryRowContext(ctx, `SELECT since FROM links WHERE thread_id = ? AND client = ? AND channel = ? AND thread = ?`,
+				int64(t.ID), link.Client, link.Channel, link.Thread).Scan(&since); err != nil {
+				return 0, err
+			}
+			if since > 0 && c.Time.UnixMilli() < since {
+				return t.ID, nil
+			}
 			var retried int
 			if err := s.Core.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM inbox WHERE key = ?`, "retry:"+c.Scope+"\x00"+c.Key).Scan(&retried); err != nil {
 				return 0, err
@@ -87,13 +119,13 @@ func (s *Sessions) Converse(ctx context.Context, c Call) (control.ThreadID, erro
 				return t.ID, nil
 			}
 			if t.State == control.Failed {
-				return t.ID, s.Core.RetryConversation(ctx, caller, t.ID, c.Key, control.Input{Text: c.Text, Link: &link})
+				return t.ID, s.Retry(ctx, c.Scope, t.ID, c.Key, c.From, control.Input{Text: c.Text, Link: &link})
 			}
 			return t.ID, s.Core.As(control.Caller{From: c.From, Scopes: []string{c.Scope}, May: control.OpRead | control.OpSend}).Send(ctx, t.ID, c.Key, control.Input{Text: c.Text, Link: &link}, control.Deliver)
 		}
 	}
 	dir := func(ctx context.Context) (string, error) { return s.Dir(ctx, c.Scope) }
 	return s.Core.StartConfined(ctx, caller, control.StartRequest{Key: c.Key, Scope: c.Scope, Thread: c.Thread, Agent: sv.Agent,
-		Input: control.Input{Text: c.Text}, Model: sv.Model, Effort: cmp.Or(sv.Effort, DefaultEffort)},
+		Input: control.Input{Text: firstConversationInput(c.Text)}, Model: sv.Model, Effort: cmp.Or(sv.Effort, DefaultEffort), Since: c.Time},
 		control.KindConversation, core.Dir(dir))
 }

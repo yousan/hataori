@@ -100,7 +100,7 @@ func (f *FrontEnd) call(in surface.Inbound) error {
 		}
 		o, _ = parseTrigger(f.Trigger, text)
 		ref := in.Ref
-		_, err = f.start(f.context(), request{author: in.Author, conv: conv, thread: conv.Thread, key: in.Ref.ID, reply: &ref}, f.newWords(o), n)
+		_, err = f.start(f.context(), request{author: in.Author, conv: conv, thread: conv.Thread, key: in.Ref.ID, at: in.Time, reply: &ref, files: attachmentsOf(in)}, f.newWords(o), n)
 		return err
 	}
 	if conv.Thread != "" {
@@ -119,7 +119,7 @@ func (f *FrontEnd) call(in surface.Inbound) error {
 	if err := f.rememberSender(ctx, in.Ref.ID, sender{lamp: "message", msg: in.Ref, ping: pingOf(in.Author)}); err != nil {
 		return err
 	}
-	id, err := f.Converse(ctx, conv.Channel, conv.Thread, in.Ref.ID, f.from(in.Author), text)
+	id, err := f.Converse(ctx, conv.Channel, conv.Thread, in.Ref.ID, f.from(in.Author), text, in.Time)
 	if errors.Is(err, control.ErrForbidden) {
 		return nil
 	}

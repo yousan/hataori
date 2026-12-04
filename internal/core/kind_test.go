@@ -142,12 +142,12 @@ type slowOwner struct {
 	asked, goo chan struct{}
 }
 
-func (o *slowOwner) NewThread(_ context.Context, scope, key, _ string) (control.LinkRef, error) {
+func (o *slowOwner) NewThread(_ context.Context, scope, key, _ string) (control.LinkRef, bool, error) {
 	if key == o.slow {
 		close(o.asked)
 		<-o.goo
 	}
-	return control.LinkRef{Client: "chat", Channel: scope, Thread: "of " + key}, nil
+	return control.LinkRef{Client: "chat", Channel: scope, Thread: "of " + key}, true, nil
 }
 
 // An own thread's reopen waits for the start of another of the scope, and is
