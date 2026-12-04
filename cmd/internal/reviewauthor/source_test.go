@@ -98,7 +98,7 @@ func TestSourceRefusesRemoteAndUnplacedThreads(t *testing.T) {
 			t.Fatal(err)
 		}
 		if _, err := s.DB.Exec(`INSERT INTO threads(id,scope,key,repo,workspace,started_by,state,kind,machine,created_at,updated_at)
-		 VALUES(2,'private-scope','other-key','https://github.com/example/project','/private/workspace','private-person','idle','ordinary',?,1,1)`, machine); err != nil {
+		 VALUES(2,'private-scope','other-key','https://github.com/example/project','/private/remote-workspace','private-person','idle','ordinary',?,1,1)`, machine); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := s.DB.Exec(`INSERT INTO sessions(thread_id,agent,state,created_at,updated_at) VALUES(2,'claude-code','idle',1,1)`); err != nil {
