@@ -1383,7 +1383,7 @@ func (c *checker) commits(g *reader, rp repo) error {
 	if err := c.objects(objects); err != nil {
 		return err
 	}
-	tips, scratch, rewritten, err := c.ask(g, rp, urls)
+	tips, scratch, rewritten, err := c.ask(rp, urls)
 	if scratch != "" {
 		defer os.RemoveAll(scratch)
 	}
@@ -2037,18 +2037,11 @@ func (c *checker) emptyTree() (string, error) {
 }
 
 // ask fetches every ref of each remote into a scratch repository of its
-// own, under the instance's state, that borrows the repository's objects
-// so that only what it lacks is downloaded. It returns one "^<object>" line
-// per object a remote ref names, and the scratch repository, which the
-// caller removes.
-func (c *checker) ask(g *reader, rp repo, urls []string) (tips, scratch string, rewritten *Refusal, err error) {
-	objects, err := g.gitPath(c.ctx, "objects")
-	if err != nil {
-		return "", "", nil, err
-	}
-	if objects, err = filepath.Abs(objects); err != nil {
-		return "", "", nil, err
-	}
+// own, under the instance's state. It must obtain the objects independently:
+// borrowing workspace objects would let a remote that only advertises them
+// count as a backup. It returns one "^<object>" line per object a remote ref
+// names, and the scratch repository, which the caller removes.
+func (c *checker) ask(rp repo, urls []string) (tips, scratch string, rewritten *Refusal, err error) {
 	base, err := c.scratchBase()
 	if err != nil {
 		return "", "", nil, err
@@ -2063,10 +2056,8 @@ func (c *checker) ask(g *reader, rp repo, urls []string) (tips, scratch string, 
 		"GIT_GRAFT_FILE="+os.DevNull,
 		"GIT_CEILING_DIRECTORIES="+base,
 		"LC_ALL=C")}
-	if _, _, err := (reader{dir: base, env: s.env}).run(c.ctx, "init", "--quiet", "--bare", "--", scratch); err != nil {
-		return "", scratch, nil, err
-	}
-	if err := os.WriteFile(filepath.Join(scratch, "objects", "info", "alternates"), []byte(objects+"\n"), 0o600); err != nil {
+	// Templates must not seed the proof with objects or alternates either.
+	if _, _, err := (reader{dir: base, env: s.env}).run(c.ctx, "init", "--quiet", "--bare", "--template=", "--", scratch); err != nil {
 		return "", scratch, nil, err
 	}
 	if c.r.AuthorizeProof != nil {
@@ -2852,11 +2843,16 @@ func (i inside) all() bool { return i.dir || i.names >= i.links }
 // openFile is a file that lsof reports, with the fields as it prints them.
 type openFile struct{ pid, thread, fd, kind, dev, ino, name string }
 
-// vanished is a Linux descriptor that closed while lsof read its link.
-// It permits a new proof, never accepting the incomplete one.
+// vanished recognizes a missing Linux procfs lookup.
+// It requests a new complete process proof, not a process-exit finding.
 func (f openFile) vanished() bool {
 	if runtime.GOOS != "linux" {
 		return false
+	}
+	if pid, err := strconv.ParseUint(f.pid, 10, 64); err == nil && pid > 0 &&
+		strconv.FormatUint(pid, 10) == f.pid && f.thread == "" &&
+		f.name == "/proc/"+f.pid+"/exe (readlink: No such file or directory)" {
+		return true
 	}
 	if _, err := strconv.ParseUint(f.fd, 10, 64); err != nil {
 		return false

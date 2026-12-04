@@ -76,6 +76,9 @@ func (f *FrontEnd) dashboardSetup(ctx context.Context, c surface.Command, action
 	if s.Reference != "" {
 		text = fmt.Sprintf("Local dashboard setup %s\nState: %s\nListen: %s\nVersion: %s\n%s", s.Reference, s.State, s.Listen, s.Version, s.Message)
 	}
+	if action == "help" {
+		text += "\n\n" + dashboardPrivateRouteHelp()
+	}
 	route := "this bot's dashboard command with action, reference and version options"
 	if !f.Driver.Limits().Commands {
 		route = f.Trigger + " dashboard <action> [reference] [version]"

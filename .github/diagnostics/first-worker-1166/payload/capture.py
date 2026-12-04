@@ -183,7 +183,7 @@ def capture(workspace, output, manifest_digest):
         # its output is processed by the same fixed-value filter as test output.
         env = {key: os.environ[key] for key in
                ("PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "TZ", "TERM") if key in os.environ}
-        env.update({"CI": "true", "GOMAXPROCS": "1", "GOTOOLCHAIN": "local",
+        env.update({"CI": "true", "GOMAXPROCS": "2", "GOTOOLCHAIN": "local",
                "GOPROXY": "https://proxy.golang.org", "GOSUMDB": "sum.golang.org",
                "GOPRIVATE": "", "GONOPROXY": "", "GONOSUMDB": "", "GOINSECURE": "",
                "GOFLAGS": "", "GOWORK": "off", "GIT_TERMINAL_PROMPT": "0"})
