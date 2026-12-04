@@ -101,13 +101,15 @@ jobs:
       - name: isolated worker SSH scenarios
         run: go test -v -count=1 -timeout 2m ./internal/workerssh
       # cmd/hataori runs the daemon, session hosts and a browser for each
-      # end-to-end test, and takes close to 30 minutes on macOS (#625, #1520).
+      # end-to-end test (#625, #1520). Most of its parallel tests wait on
+      # timers and processes, not on the CPU, so more of them run at once
+      # than the runner has cores (#1655).
       - name: go test in a private process namespace
         run: |
           sudo --preserve-env=HOME,CI unshare --pid --fork --mount-proc \
             setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups \
             env "PATH=$PATH" "LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}" \
-            tini -- go test -p 1 -timeout 45m ./...
+            tini -- go test -p 1 -parallel 8 -timeout 45m ./...
 
   # The same code runs on macOS (design, section 6.4).
   test-macos:
@@ -148,8 +150,17 @@ jobs:
         run: go test -v -count=1 -timeout 2m ./internal/workerssh
       - name: build without cgo
         run: CGO_ENABLED=0 go build ./...
+      # cmd/hataori first and alone, then the other packages: beside
+      # internal/workspace and internal/runner on the runner's three cores,
+      # its browser tests took several times as long (#1655). Its tests run
+      # at the default parallelism here: with more at once they only waited
+      # longer for the CPU.
       - name: go test
-        run: go test -timeout 45m ./... # as in the test job (#625, #1520)
+        run: |
+          status=0
+          go test -timeout 45m ./cmd/hataori || status=$?
+          go test -timeout 45m $(go list ./... | grep -v '/cmd/hataori$') || status=$?
+          exit $status
       - name: let the copy of Chrome be removed
         if: always()
         run: chmod -R u+w "$RUNNER_TEMP/chrome" 2>/dev/null || true
