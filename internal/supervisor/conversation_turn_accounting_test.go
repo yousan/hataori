@@ -126,7 +126,7 @@ func TestConversationTurnAccountingScopeKindAndIdentity(t *testing.T) {
 			other := start
 			mutate(&other)
 			wrong := conversationTurnOriginFact{other, conversationOriginPersonMessage}
-			right := conversationTurnOriginFact{start, conversationOriginWake}
+			right := conversationTurnOriginFact{start, conversationOriginPersonMessage}
 			for _, facts := range [][]conversationTurnOriginFact{{wrong}, {right, wrong}, {wrong, right}} {
 				got, err := classifyConversationTurn("scope-a", start, facts)
 				if err == nil || got != (conversationTurnAccounting{conversationHourlyUnresolved, true}) {
