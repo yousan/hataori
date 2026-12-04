@@ -2,6 +2,7 @@ package codex
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/yousan/hataori/internal/agent"
@@ -61,7 +62,7 @@ func TestSelectionConfinedReusesAdmissionWithoutWidening(t *testing.T) {
 	a := &Adapter{}
 	for _, model := range []string{"gpt-6-luna", "gpt-6-astra", "alias", ""} {
 		for _, effort := range []string{"", "low", "medium", "high", "xhigh", "max", "ultra", "unknown"} {
-			request := agent.SelectionRequest{Mode: agent.SelectionConfined, Selection: agent.Selection{Model: model, Effort: effort}, Version: "0.163.0", Platform: "linux"}
+			request := agent.SelectionRequest{Mode: agent.SelectionConfined, Selection: agent.Selection{Model: model, Effort: effort}, Version: strings.TrimPrefix(confinedVersion, "codex-cli "), Platform: "linux"}
 			_, err := confinedModelCatalog(model, effort)
 			got := agent.ValidateSelection(a, request)
 			if (got.State == agent.SelectionSupported) != (err == nil) {
@@ -71,5 +72,9 @@ func TestSelectionConfinedReusesAdmissionWithoutWidening(t *testing.T) {
 				t.Fatalf("selection substituted a value: %+v", got)
 			}
 		}
+	}
+	old := agent.SelectionRequest{Mode: agent.SelectionConfined, Selection: agent.Selection{Model: "gpt-6-luna", Effort: "low"}, Version: "0.163.0", Platform: "linux"}
+	if got := agent.ValidateSelection(a, old); got.State != agent.SelectionUnknown {
+		t.Fatalf("confined selection admitted for a version other than the verified one: %+v", got)
 	}
 }

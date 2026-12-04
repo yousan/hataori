@@ -9,6 +9,10 @@ import (
 	"github.com/yousan/hataori/internal/agent"
 )
 
+// ordinaryCaptureVersion is the CLI version of the retained ordinary launch
+// capture; it moves only with a new capture, not with the confined version.
+const ordinaryCaptureVersion = "0.163.0"
+
 // ValidateSelection reports only captured compatibility. It does not probe,
 // launch, read native configuration, or establish account/model availability.
 // Confined support is exactly the existing admission check; ordinary support
@@ -17,11 +21,15 @@ func (a *Adapter) ValidateSelection(r agent.SelectionRequest) agent.SelectionRes
 	unknown := func(reason string) agent.SelectionResult {
 		return agent.SelectionResult{State: agent.SelectionUnknown, Reason: reason}
 	}
-	if r.Version != strings.TrimPrefix(confinedVersion, "codex-cli ") || r.Platform != "linux" {
+	if r.Platform != "linux" {
 		return unknown("model selection is not verified for this CLI version and platform")
 	}
+	confined := strings.TrimPrefix(confinedVersion, "codex-cli ")
 	switch r.Mode {
 	case agent.SelectionOrdinary:
+		if r.Version != ordinaryCaptureVersion {
+			return unknown("model selection is not verified for this CLI version and platform")
+		}
 		// testdata/0.163.0/start records this exact ordinary launch and
 		// matching model/effort response. Confined catalogs do not prove
 		// other ordinary combinations, aliases or native defaults.
@@ -31,6 +39,9 @@ func (a *Adapter) ValidateSelection(r agent.SelectionRequest) agent.SelectionRes
 		return agent.SelectionResult{State: agent.SelectionSupported, Selection: r.Selection,
 			Revision: "codex-0.163.0-linux-ordinary-start-luna-low-v1"}
 	case agent.SelectionConfined:
+		if r.Version != confined {
+			return unknown("model selection is not verified for this CLI version and platform")
+		}
 		data, err := confinedModelCatalog(r.Selection.Model, r.Selection.Effort)
 		if err != nil {
 			return agent.SelectionResult{State: agent.SelectionUnsupported, Reason: err.Error()}
@@ -49,7 +60,7 @@ func (a *Adapter) ValidateSelection(r agent.SelectionRequest) agent.SelectionRes
 		}
 		sum := sha256.Sum256(data)
 		return agent.SelectionResult{State: agent.SelectionSupported, Selection: selection,
-			Revision: "codex-0.163.0-linux-confined-" + hex.EncodeToString(sum[:])}
+			Revision: "codex-" + confined + "-linux-confined-" + hex.EncodeToString(sum[:])}
 	case agent.SelectionExisting:
 		return unknown("changing a running or existing session is not a verified adapter capability")
 	default:
