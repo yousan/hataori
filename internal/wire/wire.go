@@ -27,7 +27,7 @@ import (
 
 // Version is the protocol version this build speaks: major.minor. Two
 // sides work together when their major numbers are equal (docs/protocol.md).
-const Version = "4.7"
+const Version = "4.8"
 
 type hello struct {
 	Version string `json:"version"`
@@ -213,6 +213,16 @@ var operations = map[string]operation{
 			return nil, err
 		}
 		return api.ThreadEvents(ctx, a.ID, a.Before, a.Limit)
+	}},
+	"HostStatus": {struct{}{}, control.HostStatus{}, func(ctx context.Context, api control.API, args func(any) error) (any, error) {
+		var fields map[string]json.RawMessage
+		if err := args(&fields); err != nil {
+			return nil, err
+		}
+		if len(fields) != 0 {
+			return nil, errors.New("HostStatus accepts no arguments")
+		}
+		return api.HostStatus(ctx)
 	}},
 	"Scopes": {scopesArgs{}, []control.ScopeInfo{}, func(ctx context.Context, api control.API, args func(any) error) (any, error) {
 		return api.Scopes(ctx)
