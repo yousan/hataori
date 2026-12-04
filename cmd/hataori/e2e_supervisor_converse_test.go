@@ -239,8 +239,10 @@ func TestConversationIsStartedByAPerson(t *testing.T) {
 // reaches its scope only, as its thread; a restart binds it again; it is
 // revoked when the thread is closed, and the launch after a reopen binds
 // it again (#871).
+//
+// Serial: in parallel with other tests, the supervisor's own token was
+// once refused after the restart (#1677).
 func TestConversationIsConfinedWithATokenOfItsOwn(t *testing.T) {
-	t.Parallel()
 	record := t.TempDir()
 	f := newSvTalks(t, "", recordIn(record))
 	ctx := context.Background()
