@@ -683,13 +683,13 @@ func group(t *testing.T, env, arg string) (int, int, <-chan struct{}) {
 	}
 	gone := make(chan struct{})
 	go func() { cmd.Wait(); close(gone) }()
+	t.Cleanup(func() { syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); <-gone })
 	var child int
 	eventually(t, "the child", 10*time.Second, func() bool {
 		b, err := os.ReadFile(filepath.Join(dir, "child"))
 		child, _ = strconv.Atoi(strings.TrimSpace(string(b)))
 		return err == nil && child > 0
 	})
-	t.Cleanup(func() { syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); <-gone })
 	return cmd.Process.Pid, child, gone
 }
 
@@ -900,24 +900,84 @@ func TestLeftoversStopWithTheDaemon(t *testing.T) {
 // A process of the run that the first listing did not show, as one forked
 // meanwhile, is found by the next pass.
 func TestLeftoversLookAgain(t *testing.T) {
+	unobservable := os.Getenv("HATAORI_TEST_LOOK_AGAIN_UNOBSERVABLE") == "1"
+	var leader, child int
+	if unobservable {
+		// Registered before group so this proves its cleanup ran after Fatalf.
+		t.Cleanup(func() {
+			eventually(t, "fixture processes stopped", 5*time.Second, func() bool {
+				return !running(leader) && !running(child)
+			})
+			fmt.Println("look-again fixture: cleanup complete")
+		})
+	}
 	run := testRun(t)
-	boot, _ := bootID()
+	boot, err := bootID()
+	if err != nil {
+		t.Fatal(err)
+	}
 	leader, child, ended := group(t, EnvRun+"="+run, "")
+	wait := 5 * time.Second
+	if unobservable {
+		wait = 100 * time.Millisecond
+		// A reverted wait fix must fail the regression without leaking the
+		// fixture's group. This fallback is later than the expected diagnostic.
+		watchdog := time.AfterFunc(3*time.Second, func() {
+			fmt.Println("look-again fixture: watchdog expired")
+			syscall.Kill(-leader, syscall.SIGKILL)
+		})
+		t.Cleanup(func() { watchdog.Stop() })
+	}
 	calls := 0
-	r := &Runner{State: t.TempDir(), Log: slog.New(slog.DiscardHandler), processes: func() ([]int, error) {
+	r := leftoverRunner(t, leader, child)
+	r.processes = func() ([]int, error) {
 		calls++
+		if unobservable {
+			return nil, nil // deliberately hide the marked processes on every OS
+		}
 		if calls == 1 {
 			return []int{leader}, nil // the child came after this listing
 		}
 		return []int{leader, child}, nil
-	}}
+	}
 	g := Grant{ID: "scan"}
 	os.MkdirAll(filepath.Dir(r.recordPath(g, run)), 0o700)
 	b, _ := json.Marshal(runRecord{Run: run, Boot: boot})
 	os.WriteFile(r.recordPath(g, run), b, 0o600)
 	r.leftovers(context.Background(), g)
-	<-ended
+	select {
+	case <-ended:
+	case <-time.After(wait):
+		t.Fatalf("timed out after %s waiting for look-again leader %d to end (child %d, listings %d); marked processes may not be observable", wait, leader, child, calls)
+	}
 	if !gone(t, child) {
 		t.Fatal("a process the first listing did not show is left")
+	}
+}
+
+// Run the failure path in a subprocess so the expected Fatalf cannot fail
+// this test, and require both its own diagnostic and process cleanup.
+func TestLeftoversLookAgainUnobservable(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestLeftoversLookAgain$", "-test.v", "-test.timeout=20s")
+	cmd.Env = append(os.Environ(), "HATAORI_TEST_LOOK_AGAIN_UNOBSERVABLE=1")
+	out, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		t.Fatalf("unobservable fixture exceeded its deadline: %v\n%s", ctx.Err(), out)
+	}
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		t.Fatalf("unobservable fixture must fail with its bounded diagnostic: %v\n%s", err, out)
+	}
+	for _, want := range []string{"timed out after 100ms waiting for look-again leader", "listings 1", "marked processes may not be observable", "look-again fixture: cleanup complete"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("unobservable fixture missing %q:\n%s", want, out)
+		}
+	}
+	for _, unwanted := range []string{"watchdog expired", "test timed out"} {
+		if strings.Contains(string(out), unwanted) {
+			t.Errorf("unobservable fixture reached %q instead of its own deadline:\n%s", unwanted, out)
+		}
 	}
 }
