@@ -196,7 +196,14 @@ func (r *waking) tellStop(ctx context.Context, pos uint64, thread control.Thread
 	if !r.stopStep() {
 		r.stopAt = r.w.clock().After(0)
 	}
-	return r.tell(ctx, pos, thread, LimitStopped(until.In(r.w.clock().Now().Location()), known))
+	now := r.w.clock().Now()
+	text := LimitStopped(until.In(now.Location()), known)
+	if !until.After(now) {
+		// As after a restart between storing a stop that had already ended
+		// and posting its notice.
+		text = LimitPassed(until.In(now.Location()), known)
+	}
+	return r.tell(ctx, pos, thread, text)
 }
 
 // tell posts text, the notice of the stop made by the turn end at pos, in
