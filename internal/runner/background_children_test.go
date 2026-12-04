@@ -234,3 +234,53 @@ func TestBackgroundChildrenIntegrated1407(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A child spawned by a listed child after the root ended is not in the root's
+// list; its committed start must keep the session's background work nonzero
+// until its own end is committed.
+func TestBackgroundChildrenStartedAfterRoot1407(t *testing.T) {
+	ctx := context.Background()
+	st, _, m := childStore1407(t)
+	m.Now = nil
+	r := &Runner{Store: st}
+	check := func(want int) {
+		t.Helper()
+		err := st.Update(ctx, func(tx *store.Tx) error {
+			got, _, err := r.background(ctx, tx, 1)
+			if err == nil && got != want {
+				t.Errorf("background %d, want %d", got, want)
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := m.Apply(ctx, 1, session.Input{Kind: session.Send, Key: "root"}); err != nil {
+		t.Fatal(err)
+	}
+	seq := uint64(0)
+	emit := func(e agent.Event) {
+		t.Helper()
+		seq++
+		e.Seq = seq
+		if err := m.Apply(ctx, 1, session.Input{Kind: session.AgentEvent, Agent: e}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	emit(agent.Event{Kind: agent.SubagentStarted, ID: "a"})
+	emit(agent.Event{Kind: agent.TurnEnded, Status: agent.Failed, Reason: agent.APIError, Background: 1, Subagents: []string{"a"}})
+	check(1)
+	emit(agent.Event{Kind: agent.SubagentStarted, ID: "b"}) // Spawned by a.
+	check(2)
+	emit(agent.Event{Kind: agent.SubagentEnded, ID: "a"})
+	check(1) // b still runs.
+	emit(agent.Event{Kind: agent.SubagentEnded, ID: "a"})
+	check(1)
+	emit(agent.Event{Kind: agent.SubagentEnded, ID: "b"})
+	check(0)
+	emit(agent.Event{Kind: agent.SubagentStarted, ID: "b"})
+	check(1)
+	emit(agent.Event{Kind: agent.SubagentEnded, ID: "b"})
+	check(0)
+}

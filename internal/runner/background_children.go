@@ -11,9 +11,12 @@ import (
 )
 
 // remainingBackground subtracts only positively ended children listed by the
-// selected latest turn. It reads committed events without rewriting that turn's
-// historical outcome/count or starting work. The caller retains its process
-// boundary and timeout policy; missing legacy evidence preserves the count.
+// selected latest turn. A child that starts after that turn ended (for example
+// one spawned by a listed child) is absent from the list, so it adds one until
+// its own end is committed. It reads committed events without rewriting that
+// turn's historical outcome/count or starting work. The caller retains its
+// process boundary and timeout policy; missing legacy evidence preserves the
+// count.
 func remainingBackground(ctx context.Context, tx *store.Tx, sessionID int64, count int) (int, error) {
 	if count <= 0 {
 		return count, nil
@@ -56,6 +59,7 @@ func remainingBackground(ctx context.Context, tx *store.Tx, sessionID int64, cou
 		return count, err
 	}
 	defer rows.Close()
+	later := map[string]bool{}
 	for rows.Next() {
 		var kind string
 		var data []byte
@@ -70,6 +74,8 @@ func remainingBackground(ctx context.Context, tx *store.Tx, sessionID int64, cou
 		}
 		if _, known := active[child.ID]; known {
 			active[child.ID] = kind == "subagent_started"
+		} else if child.ID != "" {
+			later[child.ID] = kind == "subagent_started"
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -78,6 +84,11 @@ func remainingBackground(ctx context.Context, tx *store.Tx, sessionID int64, cou
 	for _, running := range active {
 		if !running {
 			count--
+		}
+	}
+	for _, running := range later {
+		if running {
+			count++
 		}
 	}
 	return count, nil
