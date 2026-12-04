@@ -9,14 +9,14 @@ import (
 // These fixtures are normalized policy facts, not captured service output.
 func selectionGuardFixture(t *testing.T) (UpdateSelectionGuard, UpdateSelectionSnapshot, UpdateSelectionCandidate, *UpdateSelectionSnapshot, *int) {
 	t.Helper()
-	expected := UpdateSelectionSnapshot{Instance: "instance-a", Revision: "revision-1", Selection: Selection{Intent: Running, Version: "v1", Binary: "/versions/v1/hataori"}}
+	expected := UpdateSelectionSnapshot{Instance: "instance-a", Revision: "revision-1", Selection: Selection{Intent: Running, Version: "v1", Binary: "/versions/v1/hataori", Revision: "integration-1"}}
 	candidate := UpdateSelectionCandidate{Identity: "release-v2", Version: "v2", Binary: "/versions/v2/hataori"}
 	current, commits, inside := expected, 0, false
 	g := UpdateSelectionGuard{
-		Serialize: func(ctx context.Context, f func(context.Context) error) error {
+		Serialize: func(ctx context.Context, f func() error) error {
 			inside = true
 			defer func() { inside = false }()
-			return f(ctx)
+			return f()
 		},
 		Read: func(context.Context) (UpdateSelectionSnapshot, error) {
 			if !inside {
@@ -34,7 +34,7 @@ func selectionGuardFixture(t *testing.T) (UpdateSelectionGuard, UpdateSelectionS
 			if !inside || s != current || c != candidate {
 				t.Fatal("commit outside exact boundary")
 			}
-			if next.Intent != current.Selection.Intent || next.Version != candidate.Version || next.Binary != candidate.Binary {
+			if next.Revision != current.Selection.Revision || next.Intent != current.Selection.Intent || next.Version != candidate.Version || next.Binary != candidate.Binary {
 				t.Fatalf("wrong selection: %+v", next)
 			}
 			commits++
@@ -173,10 +173,49 @@ func TestUpdateSelectionRequiresBoundaryAndValidInputs(t *testing.T) {
 			case "cancel":
 				cancel()
 			case "skipped":
-				g.Serialize = func(context.Context, func(context.Context) error) error { return nil }
+				g.Serialize = func(context.Context, func() error) error { return nil }
 			}
 			if err := g.Select(ctx, expected, candidate); err == nil || *commits != 0 {
 				t.Fatalf("accepted invalid contract: %v, %d", err, *commits)
+			}
+		})
+	}
+}
+
+func TestUpdateSelectionPreservesCommitCancellation(t *testing.T) {
+	g, expected, candidate, current, _ := selectionGuardFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// The boundary cannot substitute a detached context for the action.
+	g.Commit = func(commitContext context.Context, _ UpdateSelectionSnapshot, _ UpdateSelectionCandidate, _ Selection) error {
+		cancel() // cancellation after entering Commit, before mutation
+		if commitContext.Err() == nil {
+			t.Fatal("commit lost caller cancellation")
+		}
+		return commitContext.Err()
+	}
+	if err := g.Select(ctx, expected, candidate); !errors.Is(err, context.Canceled) || *current != expected {
+		t.Fatalf("cancellation: %v, state %+v", err, current)
+	}
+}
+
+func TestUpdateSelectionRetainsCallbackFailure(t *testing.T) {
+	for _, stage := range []string{"verification", "commit"} {
+		t.Run(stage, func(t *testing.T) {
+			g, expected, candidate, _, _ := selectionGuardFixture(t)
+			serialize := g.Serialize
+			g.Serialize = func(ctx context.Context, f func() error) error { _ = serialize(ctx, f); return nil }
+			if stage == "verification" {
+				g.Verify = func(context.Context, UpdateSelectionSnapshot, UpdateSelectionCandidate) (UpdateSelectionProof, error) {
+					return UpdateSelectionProof{}, errors.New("unknown")
+				}
+			} else {
+				g.Commit = func(context.Context, UpdateSelectionSnapshot, UpdateSelectionCandidate, Selection) error {
+					return errors.New("uncertain")
+				}
+			}
+			if err := g.Select(context.Background(), expected, candidate); err == nil {
+				t.Fatal("callback failure reported success")
 			}
 		})
 	}

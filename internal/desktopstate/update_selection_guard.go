@@ -37,12 +37,14 @@ type UpdateSelectionProof struct {
 // call its function once while excluding all changes to the instance, intent,
 // selection, candidate bytes and compatibility facts until Commit returns.
 // Read and Verify must obtain fresh authoritative facts in that same boundary.
+// All action callbacks receive the original caller context, so serialization
+// cannot detach cancellation. Serialize must return callback errors too.
 // Commit atomically compares expected and changes only the versioned selection,
 // preserving its supplied intent. It must retain old data and binaries, perform
 // no Start/Stop, rollback or process kill, and honor cancellation before mutation.
 // A commit error may have an uncertain outcome; callers must reconcile, not retry.
 type UpdateSelectionGuard struct {
-	Serialize func(context.Context, func(context.Context) error) error
+	Serialize func(context.Context, func() error) error
 	Read      func(context.Context) (UpdateSelectionSnapshot, error)
 	Verify    func(context.Context, UpdateSelectionSnapshot, UpdateSelectionCandidate) (UpdateSelectionProof, error)
 	Commit    func(context.Context, UpdateSelectionSnapshot, UpdateSelectionCandidate, Selection) error
@@ -62,29 +64,36 @@ func (g UpdateSelectionGuard) Select(ctx context.Context, expected UpdateSelecti
 		return err
 	}
 	entered := false
-	err := g.Serialize(ctx, func(locked context.Context) error {
+	var actionErr error
+	err := g.Serialize(ctx, func() (result error) {
+		defer func() { actionErr = result }()
 		if entered {
 			return ErrUpdateSelectionRefused
 		}
 		entered = true
-		if ctx.Err() != nil || locked.Err() != nil {
+		if ctx.Err() != nil {
 			return ErrUpdateSelectionRefused
 		}
-		current, err := g.Read(locked)
+		current, err := g.Read(ctx)
 		if err != nil || current != expected {
 			return ErrUpdateSelectionRefused
 		}
-		proof, err := g.Verify(locked, current, candidate)
+		proof, err := g.Verify(ctx, current, candidate)
 		if err != nil || proof.Snapshot != current || proof.Candidate != candidate || !proof.Verified || !proof.Database || !proof.Hosts {
 			return ErrUpdateSelectionRefused
 		}
 		// Also catch a changed read or a verifier that observed a replacement.
-		latest, err := g.Read(locked)
-		if err != nil || latest != current || ctx.Err() != nil || locked.Err() != nil {
+		latest, err := g.Read(ctx)
+		if err != nil || latest != current || ctx.Err() != nil {
 			return ErrUpdateSelectionRefused
 		}
-		return g.Commit(locked, current, candidate, Selection{Intent: current.Selection.Intent, Version: candidate.Version, Binary: candidate.Binary})
+		next := current.Selection
+		next.Version, next.Binary = candidate.Version, candidate.Binary
+		return g.Commit(ctx, current, candidate, next)
 	})
+	if actionErr != nil {
+		return actionErr
+	}
 	if err == nil && !entered {
 		return ErrUpdateSelectionRefused
 	}
