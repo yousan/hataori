@@ -153,3 +153,23 @@ func TestCapacityResetAndDeliveryAtSameInstant(t *testing.T) {
 	observed.Now = observed.Now.Add(observed.Quiet)
 	capacityCheck(t, state, observed, false)
 }
+
+func TestCapacityRecoveryAtDeliveryInstant(t *testing.T) {
+	_, observed := capacityFixture()
+	state := capacityCheck(t, capacityState{}, observed, false)
+	observed.Now = observed.Now.Add(observed.Quiet)
+	observed.AcceptedDelivery = observed.Now
+	state = capacityCheck(t, state, observed, false)
+	observed.Running = observed.Target
+	state = capacityCheck(t, state, observed, false)
+	observed.Running = 1
+	state = capacityCheck(t, state, observed, false)
+	observed.Now = observed.Now.Add(observed.Quiet)
+	// The repeated delivery belongs to the previous deficit, even though
+	// the recovery and new deficit were observed at its exact timestamp.
+	state = capacityCheck(t, state, observed, true)
+	observed.AcceptedDelivery = observed.Now
+	state = capacityCheck(t, state, observed, false)
+	observed.Now = observed.Now.Add(observed.Quiet)
+	capacityCheck(t, state, observed, false)
+}

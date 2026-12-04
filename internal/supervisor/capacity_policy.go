@@ -9,6 +9,9 @@ type capacityState struct {
 	LastWake     time.Time
 	LastReset    time.Time
 	LastAccepted time.Time
+	// DeficitAccepted is cleared on recovery; LastAccepted remains a
+	// watermark so replay cannot charge an old delivery to a new deficit.
+	DeficitAccepted time.Time
 }
 
 // capacityObservation contains scalar facts, not events to consume. Wake is the
@@ -35,6 +38,7 @@ type capacityObservation struct {
 // If a reset and accepted delivery have the same timestamp, delivery wins;
 // scalar timestamps cannot establish an order within that instant.
 func reduceCapacity(state capacityState, observed capacityObservation) (capacityState, bool) {
+	newAcceptance := observed.AcceptedDelivery.After(state.LastAccepted)
 	state.LastAccepted = laterCapacityTime(state.LastAccepted, observed.AcceptedDelivery)
 	state.LastWake = laterCapacityTime(state.LastWake, observed.Wake)
 	state.LastWake = laterCapacityTime(state.LastWake, state.LastAccepted)
@@ -42,17 +46,21 @@ func reduceCapacity(state capacityState, observed capacityObservation) (capacity
 	state.LastReset = laterCapacityTime(state.LastReset, observed.WorkerStart)
 	if observed.Target <= 0 || observed.Running >= observed.Target {
 		state.DeficitSince = time.Time{}
+		state.DeficitAccepted = time.Time{}
 		return state, false
 	}
 	if state.DeficitSince.IsZero() {
 		state.DeficitSince = observed.Now
 	}
+	if newAcceptance && !state.LastAccepted.Before(state.DeficitSince) {
+		state.DeficitAccepted = state.LastAccepted
+	}
 	quietSince := laterCapacityTime(state.DeficitSince, state.LastWake)
 	if observed.Now.Before(quietSince.Add(observed.Quiet)) {
 		return state, false
 	}
-	if !state.LastAccepted.IsZero() && !state.LastAccepted.Before(state.DeficitSince) &&
-		!state.LastReset.After(state.LastAccepted) && observed.Now.Before(state.LastAccepted.Add(time.Hour)) {
+	if !state.DeficitAccepted.IsZero() && !state.LastReset.After(state.DeficitAccepted) &&
+		observed.Now.Before(state.DeficitAccepted.Add(time.Hour)) {
 		return state, false
 	}
 	return state, true
