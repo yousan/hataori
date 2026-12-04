@@ -839,6 +839,7 @@ var migrations = []Migration{
 	reportOffersMigration,
 	versionOutagesMigration,
 	reportSummaryMigration,
+	conversationLimits,
 	// The accepted input's confined origin, at the event-log boundary before
 	// it was taken. Keeping the history routes old turn ends consistently.
 	{Name: "thread_homes", Up: execAll(

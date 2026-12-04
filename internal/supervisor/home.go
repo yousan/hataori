@@ -37,7 +37,7 @@ func (w *Waker) homes(ctx context.Context) error {
 		child := &Waker{Core: w.Core, Scope: w.Scope, Owner: w.Owner, Quiet: w.Quiet,
 			OutputMax: w.OutputMax, ThreadsMax: w.ThreadsMax, Gates: w.Gates, Clock: w.Clock,
 			Log: w.Log, Budget: w.Budget, Tell: w.Tell, Before: w.Before,
-			Hook: w.Hook, Sleep: w.Sleep, target: id}
+			Hook: w.Hook, Sleep: w.Sleep, inputHeld: w.inputHeld, target: id}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()

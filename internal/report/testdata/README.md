@@ -4,6 +4,10 @@ These files contain no deployment data or configuration.
 
 - `confined-refusal.txt`: the exact real failure published in issue #1200,
   copied from that issue's code block, including the resume/runner prefixes.
+- `confined-version-refusal.txt`: the message of `agent.UnverifiedVersionError`
+  for an installed CLI at another version, exactly as that type's `Error()`
+  formats it (issue #1213) behind the resume/runner prefixes. It is produced
+  from the real formatter, not copied from a deployment.
 - `subscription-unavailable.txt`: `last_assistant_message` extracted verbatim
   from the existing capture
   `internal/agent/claudecode/testdata/2.1.332/subscription_unavailable/StopFailure.json`.
@@ -25,3 +29,15 @@ does not recursively remove any directory.
 
 The synthetic adversarial strings in `scrub_test.go` supplement these real
 captures; they are not presented as captured agent or service output.
+
+## Host-still-running resume failure
+
+`host-timeout.txt` is the normalized real failure from
+[issue #1350](https://github.com/yousan/hataori/issues/1350)'s recorded-reason
+table (`resume: runner: session <n>: its host is still running after <duration>`,
+produced by `internal/runner`). The issue recorded the number and duration as
+placeholders; here they are the stand-ins `1` and `10s`, the runner's default
+wait for the host to end. No production access or new capture was performed for
+#1359. The other durations, the `start` variant, and every rejected form in
+`host_timeout_test.go` are generated invariants and adversarial controls, not
+additional real captures.
