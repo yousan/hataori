@@ -17,6 +17,8 @@ func TestTrackerPreservesOfferedFactsAcrossUpgrade(t *testing.T) {
 			version := "1.0.0"
 			f.fe.ReportDraft = func(ctx context.Context, id int64, pos uint64) (report.Draft, uint64, error) {
 				d, at, err := load(ctx, id, pos)
+				d.Markdown = strings.Replace(d.Markdown, "- Hataori: "+d.Version, "- Hataori: "+version, 1)
+				d.Markdown = strings.Replace(d.Markdown, "- CLI version: "+d.CLIVersion, "- CLI version: "+version, 1)
 				d.Version, d.CLIVersion = version, version
 				return d, at, err
 			}
@@ -34,6 +36,9 @@ func TestTrackerPreservesOfferedFactsAcrossUpgrade(t *testing.T) {
 				if _, err := f.fe.Outbox.Store.DB.Exec(`UPDATE report_failures SET draft=''`); err != nil {
 					t.Fatal(err)
 				}
+				if _, err := f.fe.Outbox.Store.DB.Exec(`UPDATE report_offers SET message=json_remove(message,'$.Draft.OS','$.Draft.Architecture','$.Draft.CLIVersion','$.Draft.Operation','$.Draft.State','$.Draft.Date','$.Draft.Summary')`); err != nil {
+					t.Fatal(err)
+				}
 			}
 			restartConsentFront(t, f, f.fe.People, "chat")
 			version = "2.0.0"
@@ -48,6 +53,40 @@ func TestTrackerPreservesOfferedFactsAcrossUpgrade(t *testing.T) {
 			}
 			if event.Tags.Version != expected.Version || event.Tags.CLIVersion != expected.CLIVersion || event.Message != expected.Title+"\n"+expected.Reason || len(event.Fingerprint) != 1 || event.Fingerprint[0] != fingerprint {
 				t.Fatalf("upgrade replaced offered facts: %s", events[0])
+			}
+		})
+	}
+}
+
+func TestTrackerConfigurationPreservesReceipt(t *testing.T) {
+	for _, mode := range []string{"disable", "replace"} {
+		t.Run(mode, func(t *testing.T) {
+			f, capture, calls := trackerFront(t)
+			host := f.fe.ReportTracker.Host()
+			offer(t, f, reportFailure(t, f, "first", "crashed"))
+			pressTracker(t, f, trackerChoice(t, f, 0, "Summarize and send (always)"))
+			events := capture.events()
+			if len(events) != 1 {
+				t.Fatal("initial event missing")
+			}
+			restartConsentFront(t, f, f.fe.People, "chat")
+			f.fe.ReportTracker = nil
+			if mode == "replace" {
+				var err error
+				f.fe.ReportTracker, err = report.NewTracker("https://other-key@different.invalid/2")
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			flushTracker(t, f)
+			// A subsequent count edit must preserve the historical receipt too.
+			offer(t, f, reportFailure(t, f, "second", "crashed"))
+			_, m := recipientOffer(t, f, owner)
+			if !strings.Contains(m.Text, "Sent to "+host) || !strings.Contains(m.Text, events[0]) || len(m.Choices) != 0 {
+				t.Fatalf("historical receipt lost: choices=%d text=%s", len(m.Choices), m.Text)
+			}
+			if calls.Load() != 1 || len(capture.events()) != 1 {
+				t.Fatal("configuration change repeated a completed report")
 			}
 		})
 	}

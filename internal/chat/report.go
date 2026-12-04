@@ -224,7 +224,11 @@ func (f *FrontEnd) deliverReportOffer(ctx context.Context, o reportOffer) error 
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	m := o.notice.message()
-	if f.ReportTracker != nil {
+	var handled bool
+	if err := f.Outbox.Store.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM report_sends WHERE offer=?)`, o.id).Scan(&handled); err != nil {
+		return err
+	}
+	if f.ReportTracker != nil || handled {
 		var err error
 		m, err = f.trackerMessage(ctx, o)
 		if err != nil {

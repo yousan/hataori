@@ -27,4 +27,5 @@ var reportConsentMigration = Migration{Name: "report_consent_provenance", Up: ex
 var reportContextMigration = Migration{Name: "report_tracker_context", Up: execAll(
 	`ALTER TABLE report_failures ADD COLUMN draft TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE report_offers ADD COLUMN report_presentation TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE report_sends ADD COLUMN host TEXT NOT NULL DEFAULT ''`,
 )}

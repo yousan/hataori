@@ -18,23 +18,33 @@ import (
 const reportSendToken = "report-send:"
 
 type reportSend struct {
-	state, payload, destination string
-	automatic                   bool
+	state, payload, destination, host string
+	automatic                         bool
 }
 
 func (f *FrontEnd) trackerMessage(ctx context.Context, o reportOffer) (surface.Message, error) {
 	var send reportSend
-	err := f.Outbox.Store.DB.QueryRowContext(ctx, `SELECT state,payload,destination,automatic FROM report_sends WHERE offer=?`, o.id).Scan(&send.state, &send.payload, &send.destination, &send.automatic)
+	err := f.Outbox.Store.DB.QueryRowContext(ctx, `SELECT state,payload,destination,automatic,host FROM report_sends WHERE offer=?`, o.id).Scan(&send.state, &send.payload, &send.destination, &send.automatic, &send.host)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return surface.Message{}, err
 	}
-	notice := "Destination: " + f.ReportTracker.Host() + ". Summarizing uses your configured agent and agent quota."
+	notice := "Tracker sending is disabled."
+	var sharing, afterOffer int64
+	if f.ReportTracker != nil {
+		notice = "Destination: " + f.ReportTracker.Host() + ". Summarizing uses your configured agent and agent quota."
+		sharing, afterOffer, err = f.reportConsent(ctx, f.Outbox.Store.DB)
+		if err != nil {
+			return surface.Message{}, err
+		}
+		if send.host == "" && send.destination == f.ReportTracker.Identity() {
+			send.host = f.ReportTracker.Host()
+		}
+	}
+	if send.host == "" {
+		send.host = "the previous destination (host unavailable)"
+	}
 	if f.ReportPrivacyNote != "" {
 		notice += "\n" + f.ReportPrivacyNote
-	}
-	sharing, afterOffer, err := f.reportConsent(ctx, f.Outbox.Store.DB)
-	if err != nil {
-		return surface.Message{}, err
 	}
 	brief := fmt.Sprintf("Failure report available (%d failures).", o.count)
 	m := surface.Message{Text: notice + fmt.Sprintf("\n\nFailure report available (%d failures). Latest thread: %s\n\n", o.count, o.notice.Thread)}
@@ -59,13 +69,13 @@ func (f *FrontEnd) trackerMessage(ctx context.Context, o reportOffer) (surface.M
 			"unconfirmed":    "Tracker delivery failed or is unconfirmed. Not retried.",
 			"stopped":        "Automatic sending was stopped. Nothing was sent.",
 		}[send.state]
-		if send.destination != f.ReportTracker.Identity() {
-			status = "This offer was already handled for a previous destination. It will not be sent again."
-		} else if send.state == "sent" {
+		if send.state == "sent" {
 			if send.automatic {
 				status = "Sent automatically"
 			}
-			status += " to " + f.ReportTracker.Host() + "."
+			status += " to " + send.host + "."
+		} else {
+			status += " Attempt destination: " + send.host + "."
 		}
 		brief = status
 		m.Text += status
@@ -180,7 +190,7 @@ func (f *FrontEnd) chooseReportSend(ctx context.Context, id int64, action string
 		if action == "no" {
 			state = "no"
 		}
-		res, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO report_sends(offer,destination,state,automatic) VALUES(?,?,?,?)`, id, destination, state, action == "auto")
+		res, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO report_sends(offer,destination,state,automatic,host) VALUES(?,?,?,?,?)`, id, destination, state, action == "auto", f.ReportTracker.Host())
 		if err != nil {
 			return err
 		}
@@ -245,8 +255,25 @@ func (f *FrontEnd) chooseReportSend(ctx context.Context, id int64, action string
 		// Older offers have no per-failure snapshot. Reload event facts, but
 		// retain the offered identity instead of attributing an old failure
 		// to today's binary or CLI. The grouping identity stays unchanged.
-		current.Version, current.Adapter, current.CLIVersion = facts.Version, facts.Adapter, facts.CLIVersion
-		current.OS, current.Architecture = facts.OS, facts.Architecture
+		current.Version, current.Adapter, current.Reason = facts.Version, facts.Adapter, facts.Reason
+		// Before tracker support, these identity fields existed only in our
+		// fixed Markdown header. Never search the diagnostic body for them.
+		headers := strings.SplitN(facts.Markdown, "\n", 9)
+		for _, field := range []struct {
+			value, prefix string
+			target        *string
+		}{{facts.OS, "- OS: ", &current.OS}, {facts.Architecture, "- Architecture: ", &current.Architecture}, {facts.CLIVersion, "- CLI version: ", &current.CLIVersion}} {
+			if field.value != "" {
+				*field.target = field.value
+				continue
+			}
+			for _, line := range headers[:min(8, len(headers))] {
+				if value, ok := strings.CutPrefix(line, field.prefix); ok && value != "" {
+					*field.target = value
+					break
+				}
+			}
+		}
 		facts = current
 	}
 	facts.Summary = report.TrackerSummary(facts, d.Summary)
