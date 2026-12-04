@@ -16,9 +16,10 @@ import (
 // Client is the control API of a daemon, reached over its socket. It is
 // safe for concurrent use.
 type Client struct {
-	path    string
-	version string // the version it says it speaks; Version unless a test changes it
-	token   string // presented in every hello; empty for the owner
+	path     string
+	version  string        // the version it says it speaks; Version unless a test changes it
+	token    string        // presented in every hello; empty for the owner
+	dialWait time.Duration // opt-in restart grace period; requests are never retried
 
 	mu      sync.Mutex
 	conn    net.Conn
@@ -111,8 +112,12 @@ func (c *Client) open(ctx context.Context) error {
 // connect opens a connection and exchanges hellos, and returns the
 // version the daemon speaks.
 func (c *Client) connect(ctx context.Context) (net.Conn, *json.Decoder, string, error) {
-	var d net.Dialer
-	conn, err := d.DialContext(ctx, "unix", c.path)
+	if c.dialWait > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, c.dialWait)
+		defer cancel()
+	}
+	conn, err := c.dialConnection(ctx)
 	if err != nil {
 		return nil, nil, "", fmt.Errorf("wire: connect to %s: %w", c.path, err)
 	}
@@ -605,5 +610,12 @@ func (c *Client) AttachWorker(ctx context.Context, id control.ThreadID) (control
 func (c *Client) DeferredSend(ctx context.Context, r control.DeferredSendRequest) (control.DeferredSend, error) {
 	var out control.DeferredSend
 	err := c.callSince(ctx, "3.48", "durable deferred input", "DeferredSend", r, &out)
+	return out, err
+}
+
+// HostStatus is control.API.HostStatus. A daemon before 4.8 answers not_supported.
+func (c *Client) HostStatus(ctx context.Context) (control.HostStatus, error) {
+	var out control.HostStatus
+	err := c.call(ctx, "HostStatus", struct{}{}, &out)
 	return out, err
 }
