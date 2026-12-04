@@ -667,6 +667,14 @@ func TestPluginOfWhileStarting(t *testing.T) {
 // the leader is gone. The test ends both.
 func group(t *testing.T, env, arg string) (int, int, <-chan struct{}) {
 	t.Helper()
+	leader, child, ended, _ := groupWithStop(t, env, arg)
+	return leader, child, ended
+}
+
+// groupWithStop also exposes the group's cleanup for a fixture watchdog.
+// Every caller shares one stop so cleanup cannot signal the group twice.
+func groupWithStop(t *testing.T, env, arg string) (int, int, <-chan struct{}, func()) {
+	t.Helper()
 	dir := t.TempDir()
 	args := []string{"-c", `sh -c 'echo $$ > "$1/child.tmp"; mv "$1/child.tmp" "$1/child"; exec sleep 600' sh "$0"; while :; do sleep 1; done`, dir}
 	if arg != "" {
@@ -683,14 +691,15 @@ func group(t *testing.T, env, arg string) (int, int, <-chan struct{}) {
 	}
 	gone := make(chan struct{})
 	go func() { cmd.Wait(); close(gone) }()
-	t.Cleanup(func() { syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); <-gone })
+	stop := sync.OnceFunc(func() { syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); <-gone })
+	t.Cleanup(stop)
 	var child int
 	eventually(t, "the child", 10*time.Second, func() bool {
 		b, err := os.ReadFile(filepath.Join(dir, "child"))
 		child, _ = strconv.Atoi(strings.TrimSpace(string(b)))
 		return err == nil && child > 0
 	})
-	return cmd.Process.Pid, child, gone
+	return cmd.Process.Pid, child, gone, stop
 }
 
 // testRun is unique to one fixture, including simultaneous test binaries.
@@ -916,7 +925,7 @@ func TestLeftoversLookAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	leader, child, ended := group(t, EnvRun+"="+run, "")
+	leader, child, ended, stop := groupWithStop(t, EnvRun+"="+run, "")
 	wait := 5 * time.Second
 	if unobservable {
 		wait = 100 * time.Millisecond
@@ -924,7 +933,7 @@ func TestLeftoversLookAgain(t *testing.T) {
 		// fixture's group. This fallback is later than the expected diagnostic.
 		watchdog := time.AfterFunc(3*time.Second, func() {
 			fmt.Println("look-again fixture: watchdog expired")
-			syscall.Kill(-leader, syscall.SIGKILL)
+			stop()
 		})
 		t.Cleanup(func() { watchdog.Stop() })
 	}
