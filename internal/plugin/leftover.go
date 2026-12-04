@@ -3,6 +3,9 @@ package plugin
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,40 +45,49 @@ func markPath(recPath string) string {
 // fileID is a file's device and inode.
 type fileID struct{ dev, ino uint64 }
 
-// markOf is the mark at path, or false when there is none, as for a run
-// recorded before runs had a mark.
-func markOf(path string) (fileID, bool) {
+// markOf is the mark at path; the zero fileID when there is none, as for
+// a run recorded before runs had a mark, or of a start that died before
+// it made one. A mark that cannot be read is an error.
+func markOf(path string) (fileID, error) {
 	fi, err := os.Lstat(path)
-	if err != nil || !fi.Mode().IsRegular() {
-		return fileID{}, false
+	if errors.Is(err, fs.ErrNotExist) {
+		return fileID{}, nil
 	}
-	return idOf(fi)
+	if err != nil {
+		return fileID{}, err
+	}
+	id, ok := idOf(fi)
+	if !fi.Mode().IsRegular() || !ok {
+		return fileID{}, fmt.Errorf("the run's mark is not a regular file: %v", fi.Mode())
+	}
+	return id, nil
 }
 
-// record writes rec, the record of a start of g, and makes its mark first.
-// It returns the mark, open, for the plugin to inherit.
+// record writes rec, the record of a start of g, then makes its mark. It
+// returns the mark, open, for the plugin to inherit. A record never lacks
+// its mark once the plugin starts, and a mark never outlives its record:
+// forget removes the mark first.
 func (r *Runner) record(g Grant, rec runRecord) (*os.File, error) {
 	path := r.recordPath(g, rec.Run)
 	b, err := json.Marshal(rec)
 	if err != nil {
 		return nil, err
 	}
-	mark, err := os.OpenFile(markPath(path), os.O_RDONLY|os.O_CREATE|os.O_EXCL, 0)
-	if err != nil {
+	if err := writeNew(path, b, 0o600); err != nil {
 		return nil, err
 	}
-	if err := writeNew(path, b, 0o600); err != nil {
-		mark.Close()
-		os.Remove(mark.Name())
+	mark, err := os.OpenFile(markPath(path), os.O_RDONLY|os.O_CREATE|os.O_EXCL, 0)
+	if err != nil {
+		os.Remove(path)
 		return nil, err
 	}
 	return mark, nil
 }
 
-// forget removes the record at path and its run's mark.
+// forget removes the run's mark, then the record at path.
 func forget(path string) {
-	os.Remove(path)
 	os.Remove(markPath(path))
+	os.Remove(path)
 }
 
 // leftovers kills what earlier runs of g left, when the daemon died
@@ -134,7 +146,11 @@ func (r *Runner) sweep(ctx context.Context, g Grant, run string) (int, bool) {
 		list = r.processes
 	}
 	marker := EnvRun + "=" + run
-	mark, _ := markOf(markPath(r.recordPath(g, run))) // none: by the environment only
+	mark, err := markOf(markPath(r.recordPath(g, run))) // none: by the environment only
+	if err != nil {
+		r.Log.Warn("plugin: a run's mark cannot be read; what it left is looked for at the next start", "plugin", g.ID, "err", err)
+		return 0, false
+	}
 	total := 0
 	for pass := 0; pass < 5; pass++ {
 		pids, err := list()

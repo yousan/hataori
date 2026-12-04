@@ -885,9 +885,9 @@ mv "$HATAORI_PLUGIN_STATE/held.tmp" "$HATAORI_PLUGIN_STATE/held"; exec sleep 600
 	if len(marks) != 1 {
 		t.Fatalf("marks: %v", marks)
 	}
-	mark, ok := markOf(marks[0])
-	if !ok {
-		t.Fatal("the mark cannot be read")
+	mark, err := markOf(marks[0])
+	if err != nil || mark == (fileID{}) {
+		t.Fatalf("the mark cannot be read: %v", err)
 	}
 	if fi, _ := os.Lstat(marks[0]); fi.Mode().Perm() != 0 {
 		t.Fatalf("the mark can be opened again: %v", fi.Mode())
@@ -988,6 +988,23 @@ func leftoversOf(t *testing.T, grants []Grant) {
 	}
 	cancel()
 	r.Wait()
+}
+
+// A record whose mark cannot be read is kept: without the mark a process of
+// the run whose environment is not shown cannot be told.
+func TestLeftoversKeepARecordWhoseMarkCannotBeRead(t *testing.T) {
+	run := testRun(t)
+	boot, _ := bootID()
+	r := leftoverRunner(t)
+	g := Grant{ID: "scan"}
+	recordRun(t, r, g, run, boot, nil)
+	if err := os.Symlink("elsewhere", markPath(r.recordPath(g, run))); err != nil {
+		t.Fatal(err)
+	}
+	r.leftovers(context.Background(), g)
+	if _, err := os.Stat(r.recordPath(g, run)); err != nil {
+		t.Fatal("a record whose mark cannot be read is dropped")
+	}
 }
 
 // A look that the daemon's stop ends keeps its record.
