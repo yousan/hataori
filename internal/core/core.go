@@ -234,6 +234,8 @@ type FirstInput struct {
 	Wake        bool              `json:"wake,omitempty"`         // the session was asleep: its agent resumes
 	NoInput     bool              `json:"no_input,omitempty"`     // woken with no input, as for an attach: the agent is only started
 	Dir         string            `json:"dir,omitempty"`          // the workspace, once it is made; a confined thread's from its start
+
+	WrittenCommand [][]byte `json:"written_command,omitempty"` // opaque request correlation; never replay authority
 	// Link is the link the input came through, if any (design, section 5.2).
 	Link *control.LinkRef `json:"link,omitempty"`
 	// Via is the way of the daemon's own the input came through

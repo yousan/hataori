@@ -1295,36 +1295,34 @@ func (r *Runner) handOverPending(lv *live) {
 // written to the agent and not reported yet: the first input and pending
 // input marked written. The codec records them and writes nothing.
 func (r *Runner) handOverWritten(lv *live) {
-	var fi string
-	r.Store.DB.QueryRow(`SELECT first_input FROM sessions WHERE id = ?`, lv.id).Scan(&fi)
-	var f firstInput
-	if fi != "" && json.Unmarshal([]byte(fi), &f) == nil && f.Sent && f.Written {
-		r.restoreWrittenInput(lv, agent.Input{ID: firstInputID, Text: f.Context + f.Input().ForAgent(), Written: true, WrittenAt: r.writtenClock(lv, f.WrittenAt), WrittenText: f.WrittenText, Earlier: !f.Current})
-		lv.resend = false
-	}
-	rows, err := r.Store.DB.Query(`SELECT id, data, context, written, written_text, written_at FROM pending_inputs
-		WHERE session_id = ? AND request = '' AND written != 0 ORDER BY id`, lv.id)
+	ins, err := r.writtenInputs(lv)
 	if err != nil {
-		r.Log.Error("written input", "session", lv.id, "err", err)
+		r.writtenRecoveryFailed(lv, err)
 		return
 	}
-	var ins []agent.Input
-	for rows.Next() {
-		var id, written, writtenAt int64
-		var data, earlier string
-		var writtenText *string
-		var in control.Input
-		if rows.Scan(&id, &data, &earlier, &written, &writtenText, &writtenAt) == nil && json.Unmarshal([]byte(data), &in) == nil {
-			// One that a runner from before agent.Input.Earlier wrote, maybe
-			// to this agent, also one that it wrote to an agent before and
-			// marked stale; this runner removes those at a launch (newAgent).
-			ins = append(ins, agent.Input{ID: strconv.FormatInt(id, 10), Text: earlier + in.Text, Written: true, WrittenAt: time.UnixMilli(writtenAt), WrittenText: writtenText, Earlier: written != writtenNow})
-		}
-	}
-	rows.Close()
+	var correlated []agent.Input
+	recovery, supports := lv.codec.(agent.WrittenInputRecovery)
 	for _, in := range ins {
 		in.WrittenAt = r.writtenClock(lv, in.WrittenAt.UnixMilli())
-		r.restoreWrittenInput(lv, in)
+		if supports && len(in.Command) > 0 {
+			correlated = append(correlated, in)
+		} else {
+			r.restoreWrittenInput(lv, in)
+		}
+		if in.ID == firstInputID {
+			lv.resend = false
+		}
+	}
+	if supports {
+		a, err := recovery.RestoreWrittenInputs(correlated)
+		if err == nil {
+			// Restored ACKs must commit before normal I/O can resume. On
+			// failure rebuild from retained output and the unchanged rows.
+			err = r.commitDeferredRestore(lv, a)
+		}
+		if err != nil {
+			r.writtenRecoveryFailed(lv, err)
+		}
 	}
 }
 
@@ -1354,7 +1352,7 @@ const writtenNow = 2
 
 func (r *Runner) setWritten(lv *live, ids []string, written bool, text map[string]string) error {
 	err := r.Store.Update(context.Background(), func(tx *store.Tx) error {
-		return r.setWrittenTx(context.Background(), tx, lv, ids, written, text)
+		return r.setWrittenTx(context.Background(), tx, lv, ids, written, text, nil)
 	})
 	if err != nil {
 		r.Log.Error("marking input written", "session", lv.id, "err", err)
@@ -1362,8 +1360,17 @@ func (r *Runner) setWritten(lv *live, ids []string, written bool, text map[strin
 	return err
 }
 
-func (r *Runner) setWrittenTx(ctx context.Context, tx *store.Tx, lv *live, ids []string, written bool, text map[string]string) error {
+func (r *Runner) setWrittenTx(ctx context.Context, tx *store.Tx, lv *live, ids []string, written bool, text map[string]string, commands map[string][][]byte) error {
 	for _, id := range ids {
+		var command *string
+		if parts := commands[id]; written && len(parts) > 0 {
+			b, err := json.Marshal(parts)
+			if err != nil {
+				return err
+			}
+			s := string(b)
+			command = &s
+		}
 		var writtenText *string
 		if t, ok := text[id]; written && ok {
 			writtenText = &t
@@ -1377,8 +1384,13 @@ func (r *Runner) setWrittenTx(ctx context.Context, tx *store.Tx, lv *live, ids [
 			if fi == "" || json.Unmarshal([]byte(fi), &f) != nil {
 				continue
 			}
+			changedCommand := !slices.EqualFunc(f.WrittenCommand, commands[id], bytes.Equal)
 			f.Written, f.Current, f.WrittenText = written, written, writtenText
-			if written && f.WrittenAt == 0 {
+			f.WrittenCommand = nil
+			if command != nil {
+				f.WrittenCommand = commands[id]
+			}
+			if written && (f.WrittenAt == 0 || changedCommand) {
 				f.WrittenAt = time.Now().UnixMilli()
 			}
 			if !written {
@@ -1398,7 +1410,7 @@ func (r *Runner) setWrittenTx(ctx context.Context, tx *store.Tx, lv *live, ids [
 		if written {
 			mark = writtenNow
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE pending_inputs SET written = ?, written_text = ?, written_at=CASE WHEN ?=0 THEN 0 WHEN written_at=0 THEN ? ELSE written_at END WHERE id = ? AND session_id = ?`, mark, writtenText, mark, time.Now().UnixMilli(), row, lv.id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE pending_inputs SET written = ?, written_text = ?, written_command = ?, written_at=CASE WHEN ?=0 THEN 0 WHEN written_at=0 OR written_command IS NOT ? THEN ? ELSE written_at END WHERE id = ? AND session_id = ?`, mark, writtenText, command, mark, command, time.Now().UnixMilli(), row, lv.id); err != nil {
 			return err
 		}
 	}
@@ -1825,6 +1837,9 @@ func (r *Runner) stepLocked(lv *live) (following bool) {
 		lv.warmPending = false
 		lv.resend = true
 		r.handOverWritten(lv)
+		if lv.readErr != nil {
+			return true
+		}
 	}
 	if ready, err := r.beforeDeferredRead(lv); err != nil || !ready {
 		if err != nil {
@@ -2496,7 +2511,7 @@ func (r *Runner) act(lv *live, a agent.Actions) error {
 		}
 	}
 	if len(a.Inputs) > 0 {
-		if err := r.markWritten(lv, a.Inputs, a.InputText); err != nil {
+		if err := r.markWrittenActions(lv, a); err != nil {
 			// Not written: a codec that is not told so, which counts it
 			// written, fails its turn as "not delivered" when no report comes.
 			failed(true)

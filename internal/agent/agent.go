@@ -213,6 +213,18 @@ type HookReconciler interface {
 	ReconcileHooks(waiting []string) Actions
 }
 
+// WrittenInputRecovery reconstructs correlated ordinary writes around retained
+// output replay. Prepare receives written inputs on a fresh codec before Decode;
+// Restore receives the complete correlated subset (nonempty Command) after
+// replay. Legacy writes use Input as before. Neither method may write input.
+// Restore may acknowledge a proven accepted write or queue a proven rejection
+// for a later normal Tick. Missing evidence never authorizes a resend.
+// IdleOnly input retains its separate deferred delivery contract.
+type WrittenInputRecovery interface {
+	PrepareWrittenInputs([]Input) error
+	RestoreWrittenInputs([]Input) (Actions, error)
+}
+
 // Actions is what the caller of a Codec does next.
 type Actions struct {
 	Events []Event // for the core
@@ -233,6 +245,10 @@ type Actions struct {
 	// stores it with Inputs before writing, and returns it as WrittenText.
 	// A missing entry leaves recognition to the codec's compatibility rules.
 	InputText map[string]string
+	// InputCommands records exact pipe commands by input ID for correlation
+	// with retained responses after reconnect. These bytes are evidence only:
+	// recording them never authorizes retrying an uncertain write.
+	InputCommands map[string][][]byte
 	// KeysFailed, if set, is called at once when Keys could not be handed
 	// over, before any other call of the codec: nothing of them reached the
 	// terminal (nothing), or part of them may have. The codec then does not
@@ -371,7 +387,7 @@ type Input struct {
 	// IdleOnly forbids delivery into an existing native turn. It is used
 	// only by explicitly deferred management input, not immediate sends.
 	IdleOnly bool
-	// Command is the exact frozen pipe action, with Written and IdleOnly.
+	// Command is the exact recorded pipe action, with Written.
 	// A supporting codec restores its request correlation from these bytes;
 	// it must not infer delivery from equal text or an unrelated turn.
 	Command [][]byte
@@ -382,7 +398,8 @@ type Input struct {
 	Text string
 	// Written says the input was written to the agent before the caller
 	// restarted, and its report has not been read. The codec records it as
-	// written and waiting for its report, and never writes its text again.
+	// written and waiting for its report. It never retries an uncertain write;
+	// WrittenInputRecovery may queue a fallback only after proven rejection.
 	Written bool
 	// WrittenAt is the original write in the same active clock as Tick.
 	// Zero preserves compatibility with an older runner without a timestamp.

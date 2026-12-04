@@ -388,7 +388,7 @@ func (r *Runner) recordActionResolution(lv *live, action int64, raw, state strin
 				unsent = append(unsent, in)
 			}
 		}
-		return r.setWrittenTx(ctx, tx, lv, unsent, false, nil)
+		return r.setWrittenTx(ctx, tx, lv, unsent, false, nil, nil)
 	})
 	if err != nil {
 		return err

@@ -81,7 +81,8 @@ type codec struct {
 	requestState
 	toolState
 	usageState
-	held *string // latest agent text that may be final
+	writtenRecovery map[int]*writtenSteer // pending identities only; never evicted during replay
+	held            *string               // latest agent text that may be final
 }
 
 // NewCodec returns a translator for one app-server process.
@@ -116,6 +117,11 @@ func (c *codec) write(a *agent.Actions, method string, p any, request bool) int 
 	m := map[string]any{"method": method, "params": p}
 	id := 0
 	if request {
+		// Pending steers are absent from replayed output. Reserve their IDs
+		// without renumbering earlier handshake or instruction requests.
+		for c.writtenRecovery[c.next] != nil {
+			c.next++
+		}
 		id = c.next
 		c.next++
 		m["id"] = id
@@ -398,6 +404,9 @@ func (c *codec) response(a *agent.Actions, m message, line []byte) {
 	if id >= c.next {
 		c.next = id + 1
 	}
+	if c.rememberWrittenResponse(id, m) {
+		return
+	}
 	method := c.requests[id]
 	delete(c.requests, id)
 	if m.Error != nil {
@@ -573,8 +582,8 @@ func (c *codec) item(a *agent.Actions, p params, method string, line []byte) {
 			}
 			text := normalize(strings.Join(parts, ""))
 			for i, s := range c.sent {
-				if s.input.IdleOnly {
-					continue // only the frozen turn/start response confirms this input
+				if s.input.IdleOnly || len(s.input.Command) > 0 {
+					continue // only its exact recorded request response confirms this input
 				}
 				if normalize(c.inputText(s.input.Text)) == text {
 					c.reportStart(a, agent.ByCaller, i)

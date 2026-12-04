@@ -839,6 +839,9 @@ var migrations = []Migration{
 	reportOffersMigration,
 	versionOutagesMigration,
 	reportSummaryMigration,
+	{Name: "pending_inputs.written_command", Up: execAll(
+		`ALTER TABLE pending_inputs ADD COLUMN written_command TEXT`,
+	)},
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {
