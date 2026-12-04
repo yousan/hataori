@@ -29,7 +29,7 @@ func TestDiscordDriverInTheBinary(t *testing.T) {
 	cfg := map[string]any{
 		"owner": "owner", "trigger": "!go", "idle": "1h",
 		"scopes": []map[string]any{
-			{"key": "1000000000000000002", "client": discord.Name, "enabled": true},
+			{"key": "1000000000000000002", "client": discord.Name, "enabled": true, "repo": "https://example.com/r.git"},
 			{"key": "other", "client": "chat", "enabled": true},
 		},
 		"drivers":  map[string]any{discord.Name: discord.Settings{BotID: "1000000000000000001", TokenFile: "discord-token"}},
@@ -68,6 +68,9 @@ func TestDiscordDriverInTheBinary(t *testing.T) {
 	}
 	if _, ok := fe.Scopes["1000000000000000002"]; !ok || len(fe.Scopes) != 1 {
 		t.Fatalf("scopes %v, want only the discord one", fe.Scopes)
+	}
+	if sc := fe.Scopes["1000000000000000002"]; sc.Calls != "worker" || sc.Repo != "https://example.com/r.git" {
+		t.Fatalf("worker call config was not passed to the front end: %+v", sc)
 	}
 	if c.Owners[discord.Name] != fe {
 		t.Fatal("the front end does not own the discord scopes")
