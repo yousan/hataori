@@ -565,6 +565,8 @@ const (
 	// OpTrust may let the files a start-up dialog named through for a
 	// scope's repository, and withdraw that (Trust, Untrust). The core
 	// honours it only for the owner. Since 3.28.
+	// The in-process owner dashboard also uses this grant for explicit scoped
+	// conversation-limit configuration; socket operations are unchanged.
 	OpTrust
 	// OpReopen may reopen a closed or removed thread (ReopenThread). The
 	// core honours it only for the owner: the owner's connection on the
