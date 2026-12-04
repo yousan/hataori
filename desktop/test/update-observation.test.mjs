@@ -104,3 +104,27 @@ test('pre-cancelled and empty complete inventory', async () => {
   assert.equal((await collectUpdateObservation(options)).eligible, true);
   assert.equal((await collectUpdateObservation()).eligible, false);
 });
+
+
+test('equivalent object keys, host enumeration and capability ordering remain eligible', async () => {
+  const { state, options } = fixture();
+  state.hosts.entries[0].capabilities.push('extra-capability');
+  const reverseKeys = value => Object.fromEntries(Object.entries(value).reverse());
+  let candidates = 0, currents = 0, hosts = 0;
+  options.readCandidate = () => {
+    if (++candidates === 1) return state.candidate;
+    const candidate = structuredClone(state.candidate);
+    candidate.manifest.files = reverseKeys(candidate.manifest.files);
+    candidate.manifest = reverseKeys(candidate.manifest);
+    return reverseKeys(candidate);
+  };
+  options.readCurrent = () => ++currents === 1 ? state.current : reverseKeys(state.current);
+  options.readHosts = () => {
+    if (++hosts === 1) return state.hosts;
+    const inventory = structuredClone(state.hosts);
+    inventory.entries.reverse();
+    for (const host of inventory.entries) host.capabilities.reverse();
+    return inventory;
+  };
+  assert.equal((await collectUpdateObservation(options)).eligible, true);
+});

@@ -1,9 +1,15 @@
+import { isDeepStrictEqual } from 'node:util';
 import { decideUpdateCompatibility, updateReleaseIdentity } from './update-compatibility.mjs';
 
 const generation = value => Number.isSafeInteger(value) && value >= 0;
 const text = value => typeof value === 'string' && value.length > 0;
 const refuse = reason => Object.freeze({ eligible: false, reason, observation: null });
-const same = (left, right) => JSON.stringify(left) === JSON.stringify(right);
+const same = isDeepStrictEqual;
+// Enumeration and capability order carry no identity. Compare by run identity;
+// duplicate/unknown runs are still rejected by the compatibility reducer.
+const orderedHosts = inventory => ({ ...inventory, entries: inventory.entries.map(host => ({ ...host,
+  capabilities: Array.isArray(host?.capabilities) ? [...host.capabilities].sort() : host?.capabilities,
+})).sort((left, right) => String(left.runIdentity).localeCompare(String(right.runIdentity))) });
 function freeze(value) {
   if (value && typeof value === 'object') {
     for (const child of Object.values(value)) freeze(child);
@@ -78,7 +84,7 @@ export async function collectUpdateObservation({ readGeneration, readCandidate, 
     if (!generation(after) || before !== after) return refuse('generation_changed');
     if (!same(candidate, finalCandidate)) return refuse('candidate_changed');
     if (!same(current, finalCurrent)) return refuse('selection_changed');
-    if (!complete(finalInventory) || !same(inventory, finalInventory)) return refuse('hosts_changed');
+    if (!complete(finalInventory) || !same(orderedHosts(inventory), orderedHosts(finalInventory))) return refuse('hosts_changed');
     if (signal?.aborted) return refuse('cancelled');
     const observation = freeze({ generation: before, observedGeneration: after, candidate,
       current: { ...current, database: { ...current.database, compatibility }, hosts: { complete: true, entries } } });
