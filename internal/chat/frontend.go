@@ -828,6 +828,21 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 	if errors.Is(err, control.ErrStopped) {
 		return f.refusedNotice(ctx, in, "Not sent to the agent: "+StoppedLine(err)) // the core logged it
 	}
+	if errors.Is(err, control.ErrWakeRunning) {
+		// Keep the retry and cursor unchanged. The durable marker only
+		// suppresses repeated logs, including after a daemon restart.
+		first, logErr := f.once(ctx, conv.Channel, "wake-wait:"+conv.Thread+"\x00"+in.Ref.ID, true)
+		if logErr != nil {
+			f.Log.Error("follow-up: recording turn wait", "scope", conv.Channel, "thread", conv.Thread,
+				"message", in.Ref.ID, "err", logErr)
+			return logErr
+		}
+		if first {
+			f.Log.Info("follow-up: waiting for the wake's turn to end", "scope", conv.Channel,
+				"thread", conv.Thread, "message", in.Ref.ID)
+		}
+		return err
+	}
 	if errors.Is(err, session.ErrRefused) {
 		now, ok, terr := f.threadIn(ctx, api, conv)
 		if terr != nil {

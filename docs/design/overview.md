@@ -1981,6 +1981,12 @@ All numbers are `yousan/c-lord` issues.
 
 Declared in `internal/control`, `internal/surface` and `internal/agent`; the packages hold the types this appendix leaves out. Names will move during phase 1; the split between the three packages should not. A pull request that changes one of the packages changes this appendix with it.
 
+`control.ErrWakeRunning` distinguishes an in-process `Send` refusal while a
+fresh wake's conversation runs. The input remains unaccepted and retryable;
+the error also matches `core.ErrBusy`, with unchanged socket code and text.
+The chat front end records one INFO wait log per message in its existing
+durable notice markers, without posting a notice or advancing its cursor.
+
 ### Owner-only plugin dashboard data
 
 `internal/control/plugin_views.go` defines `PluginView` (plugin/id, EN/JA
