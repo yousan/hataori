@@ -1765,6 +1765,7 @@ type batch struct {
 	offset            int64
 	files             map[string]int64
 	reads             []readRange // what was given to the codec, in order
+	more              bool        // a bounded source prefix still needs draining
 	err               error
 	screenOffset      uint64
 }
@@ -1778,6 +1779,7 @@ type readRange struct {
 	start, end int64
 	source     machineio.Source
 	digest     string
+	more       bool // transient: unread bytes remain beyond this bounded prefix
 }
 
 // step reads what is new, commits it, and carries out the codec's actions.
@@ -1845,7 +1847,9 @@ func (r *Runner) stepLocked(lv *live) (following bool) {
 		lv.warmPending = true
 		return true
 	}
-	r.watchScreen(lv, &b)
+	if !b.more {
+		r.watchScreen(lv, &b)
+	}
 	if b.err != nil {
 		r.pauseIO(lv, b.err)
 		lv.warmPending = true
@@ -1879,7 +1883,7 @@ func (r *Runner) stepLocked(lv *live) (following bool) {
 	if lv.deferredDrain {
 		// Final native ACKs were committed above. No actions, replies or
 		// first/pending inputs may run against this ended receiver.
-		if len(b.events) != 0 {
+		if b.more || len(b.events) != 0 {
 			return true
 		}
 		if err := r.exit(lv); err != nil {
@@ -1905,6 +1909,12 @@ func (r *Runner) stepLocked(lv *live) (following bool) {
 		}
 	}
 	if lv.catchingUp {
+		if b.more {
+			for _, a := range b.actions {
+				lv.replayReplies = append(lv.replayReplies, a.Reply...)
+			}
+			return true
+		}
 		if err := r.reconcileMachineActions(lv); err != nil {
 			r.pauseIO(lv, err)
 			return true
@@ -1931,6 +1941,9 @@ func (r *Runner) stepLocked(lv *live) (following bool) {
 	}
 	if len(lv.replayReplies) > 0 {
 		r.replayReplies(lv)
+	}
+	if b.more {
+		return true
 	}
 	if first != nil {
 		a, err := r.codecInput(lv, agent.Input{ID: firstInputID, Text: first.Context + first.Input().ForAgent()})
@@ -2000,6 +2013,10 @@ func (r *Runner) read(lv *live) batch {
 					r.decode(lv, &b, agent.File, l)
 				}
 				b.files[p] = end
+				if proof.more {
+					b.more = true
+					return
+				}
 			}
 			if !found {
 				break
@@ -2012,7 +2029,7 @@ func (r *Runner) read(lv *live) batch {
 		return b
 	}
 	readFiles()
-	if b.err != nil {
+	if b.err != nil || b.more {
 		return b
 	}
 	if end > lv.offset {
@@ -2023,6 +2040,7 @@ func (r *Runner) read(lv *live) batch {
 		b.offset = end
 	}
 	readFiles()
+	b.more = b.more || proof.more
 	return b
 }
 
@@ -2261,7 +2279,7 @@ func (r *Runner) firstInputStep(ctx context.Context, tx *store.Tx, lv *live, b b
 	if err := json.Unmarshal([]byte(fi), &f); err != nil {
 		return err
 	}
-	if lv.catchingUp && !(f.Sent && (reported(b.events, firstInputID) || notDelivered(b.events, firstInputID))) {
+	if (lv.catchingUp || b.more) && !(f.Sent && (reported(b.events, firstInputID) || notDelivered(b.events, firstInputID))) {
 		return nil
 	}
 	willHandOver := !f.NoInput && !f.Written && ((!f.Sent && control.State(state) == control.Idle) || (f.Sent && lv.resend && !reported(b.events, firstInputID) && !notDelivered(b.events, firstInputID)))
