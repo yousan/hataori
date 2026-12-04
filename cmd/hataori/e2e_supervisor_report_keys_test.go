@@ -197,7 +197,9 @@ func TestQuietHoursAcrossMidnightInAnotherZone(t *testing.T) {
 	rt.wake(t, owner, sv, "@boss one")
 	rt.wake(t, owner, sv, "@boss and @dispatch, two")
 	failing := rt.r.driver.Inject(conv, fakesurface.Person(e2eOwner), "fail api_error")
-	eventually(t, "the failed turn's lamp", 15*time.Second, lampsAre(rt.r.driver, failing.Ref, working, failed))
+	quietHoursLampAssertion(t, 15*time.Second, lampsAre(rt.r.driver, failing.Ref, working, failed), func() string {
+		return quietHoursLampObservation(rt, sv.ID, failing.Ref)
+	})
 	rt.r.posted(t, conv, "@boss and @dispatch, two")
 	time.Sleep(300 * time.Millisecond)
 	if anyPings(rt.r.driver, conv) {
