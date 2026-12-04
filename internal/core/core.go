@@ -379,6 +379,9 @@ type Core struct {
 	// section 7.3) inside Start and Send, before the input is accepted.
 	// Nil: there are none, and input is not held up.
 	Hooks control.Hooks
+	// PluginDashboard is structured owner-view data on existing plugin peers.
+	// It supplies current effective grants; core.check owns authorization.
+	PluginDashboard control.PluginDashboard
 	// Preface, when set, is what the agent of an asleep thread is given
 	// before the input of a Send that wakes it (FirstInput.Context), read
 	// in the Send's transaction, unless the Send is a fresh caller's
@@ -400,6 +403,7 @@ type Core struct {
 	places  places
 	hostOps hostOpSet
 	layouts layouts
+	held    heldInputs
 }
 
 // keyedMutex serializes work per key.
@@ -507,9 +511,17 @@ type api struct {
 // and the operation name when the caller is limited (granted), and scope,
 // when it is not empty, must be one of the caller's. A refusal writes one
 // log line.
-func (a *api) check(op control.Ops, name, scope string) error {
+func (a *api) check(op control.Ops, name, scope string, view ...pluginViewKey) error {
 	if err := a.granted(name, scope); err != nil {
 		return err
+	}
+	if name == "PluginViews" || name == "PluginView" {
+		if a.caller.Principal == "" || string(a.caller.Principal) != a.c.People.Owner() || a.caller.NoText {
+			return a.refused(name, scope, "plugin views require the current owner")
+		}
+		if name == "PluginView" && (len(view) != 1 || a.c.PluginDashboard == nil || !a.c.PluginDashboard.Granted(view[0].plugin, view[0].view)) {
+			return a.refused(name, scope, "the exact plugin dashboard view is not granted")
+		}
 	}
 	if a.caller.May.Has(op) && (scope == "" || slices.Contains(a.caller.Scopes, scope)) {
 		if op == control.OpRead && scope != "" && !a.personSees(scope) {
@@ -1692,10 +1704,16 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 		// The first link, with the thread. A conversation links to one
 		// thread at most, so a second thread in it is refused here.
 		// Only a conversation confirmed as made by the owner includes earlier
-		// messages. An existing or unknown creator starts at this link.
+		// messages. An existing or unknown creator starts at the message that
+		// asked for the start, by the service's clock, so that what was
+		// written after it and before this commit is input (#1414); without
+		// one, at this link.
 		var since int64
 		if !opened {
 			since = now
+			if !r.Since.IsZero() && r.Since.UnixMilli() > 0 {
+				since = r.Since.UnixMilli()
+			}
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO links (thread_id, client, channel, thread, made_by, created_at, since, opened) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 			thread, link.Client, link.Channel, link.Thread, string(a.caller.Principal), now, since, opened); err != nil {
@@ -2614,6 +2632,7 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 				return fmt.Errorf("core: send to %v: %w", id, err)
 			}
 			if aside.Valid {
+				a.c.held.refused(id)
 				return fmt.Errorf("core: send to %v: a wake's conversation runs: %w", id, ErrBusy)
 			}
 		}
@@ -2721,6 +2740,9 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 	}
 	if err != nil || !accepted {
 		return err
+	}
+	if !a.fresh && (guard == nil || guard.held || guard.deferred != 0) {
+		a.c.held.taken(id)
 	}
 	if waits {
 		a.c.places.tell()
@@ -3130,10 +3152,14 @@ func (a *api) checkHost(name string) error {
 	return fmt.Errorf("core: %s: %w", name, ErrForbidden)
 }
 
-// hostPIDs includes session hosts and connected attach clients. The stored
-// launch is written before the host starts, its PID only afterward.
+// hostPIDs includes local session hosts and connected attach clients. The
+// stored launch is written before the host starts, its PID only afterward.
+// Worker process identities belong to another machine and must not be used
+// to exclude local terminals. Unknown machine ownership still refuses access.
 func (c *Core) hostPIDs(ctx context.Context) ([]int, error) {
-	rows, err := c.Store.DB.QueryContext(ctx, `SELECT id, host_pid FROM sessions WHERE (host_pid > 0 OR spec != '') AND state NOT IN (?, ?, ?)`,
+	rows, err := c.Store.DB.QueryContext(ctx, `SELECT s.id, s.host_pid, t.machine FROM sessions s
+		LEFT JOIN threads t ON t.id = s.thread_id
+		WHERE (s.host_pid > 0 OR s.spec != '') AND s.state NOT IN (?, ?, ?)`,
 		string(control.Asleep), string(control.Closed), string(control.Removed))
 	if err != nil {
 		return nil, fmt.Errorf("core: %w", err)
@@ -3145,9 +3171,13 @@ func (c *Core) hostPIDs(ctx context.Context) ([]int, error) {
 	var hosts []runningHost
 	for rows.Next() {
 		var h runningHost
-		if err := rows.Scan(&h.id, &h.pid); err != nil {
+		var machine string
+		if err := rows.Scan(&h.id, &h.pid, &machine); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("core: %w", err)
+		}
+		if machine != store.LocalMachine {
+			continue
 		}
 		hosts = append(hosts, h)
 	}

@@ -21,6 +21,7 @@ import (
 	"github.com/yousan/hataori/internal/activity"
 	"github.com/yousan/hataori/internal/people"
 	"github.com/yousan/hataori/internal/registry"
+	"github.com/yousan/hataori/internal/workspace"
 )
 
 // ConfigFile is the config's path relative to the root.
@@ -56,6 +57,8 @@ type Config struct {
 	// command for the owner (section 4.7); "login_relay": false switches it
 	// off, and the alert stays.
 	LoginRelay bool
+	// ReportOffers sends private failure draft offers; default true.
+	ReportOffers bool
 	// ProgressLogs publishes detailed per-turn tool activity; default true.
 	ProgressLogs    bool
 	ProgressLogMode activity.Mode
@@ -125,6 +128,8 @@ type Scope struct {
 	Agent   string   // "agent": the adapter of threads started here; empty for Config.Agent
 	Model   string   // default model; empty for the agent's own default
 	Effort  string   // default effort; empty for the agent's own default
+	Calls   string   // channel calls: "worker" or "conversation"
+	Repo    string   // default repository for channel calls that start workers
 	People  []string // names of the people who may act here besides the owner
 	// Machines restricts ordinary starts. Nil permits all configured machines;
 	// a non-nil empty list permits none. Confined threads stay local.
@@ -212,6 +217,9 @@ type Supervisor struct {
 	// section 7.1, "Its directory and its notes"). Each is absolute, and no
 	// two have the same base name, also when told apart by case only.
 	Files []string
+	// Workers is the scoped running-worker target; zero disables capacity wakes.
+	// Parsing stores the target only; wake delivery is wired separately.
+	Workers int
 }
 
 // Repo is one entry of a supervisor's repos.
@@ -339,6 +347,7 @@ type fileSupervisor struct {
 		To   string `json:"to"`
 		Zone string `json:"zone"`
 	} `json:"quiet_hours"`
+	Workers json.RawMessage `json:"workers"`
 }
 
 // Dashboard is the "dashboard" section of the config: a loopback listener,
@@ -427,6 +436,7 @@ type fileConfig struct {
 	Model            string                     `json:"model"`
 	Effort           string                     `json:"effort"`
 	Context          *int                       `json:"context_bytes"`
+	ReportOffers     *bool                      `json:"report_offers"`
 	LoginRelay       *bool                      `json:"login_relay"`
 	HostTerms        bool                       `json:"host_terminals"`
 	HostInput        bool                       `json:"host_input"`
@@ -466,6 +476,8 @@ type fileScope struct {
 	Agent      string          `json:"agent"`
 	Model      string          `json:"model"`
 	Effort     string          `json:"effort"`
+	Calls      string          `json:"calls"`
+	Repo       string          `json:"repo"`
 	People     []string        `json:"people"`
 	Posters    []string        `json:"posters"`
 	Supervisor *fileSupervisor `json:"supervisor"`
@@ -503,6 +515,7 @@ func ParseConfig(data []byte) (*Config, error) {
 	}
 	c := &Config{
 		LoginRelay:      f.LoginRelay == nil || *f.LoginRelay,
+		ReportOffers:    f.ReportOffers == nil || *f.ReportOffers,
 		ProgressLogs:    mode != activity.Off,
 		ProgressLogMode: mode,
 		HostTerminals:   f.HostTerms,
@@ -654,6 +667,23 @@ func ParseConfig(data []byte) (*Config, error) {
 			ArchiveWhenAsleep: s.ArchiveWhenAsleep,
 			Model:             strings.TrimSpace(s.Model),
 			Effort:            strings.TrimSpace(s.Effort),
+			Calls:             strings.TrimSpace(s.Calls),
+			Repo:              strings.TrimSpace(s.Repo),
+		}
+		if sc.Repo != "" {
+			if err := workspace.CheckAddress(sc.Repo); err != nil {
+				return nil, fmt.Errorf("config: key %q: %v", key+".repo", err)
+			}
+		}
+		switch sc.Calls {
+		case "":
+			sc.Calls = "conversation"
+			if sc.Repo != "" {
+				sc.Calls = "worker"
+			}
+		case "worker", "conversation":
+		default:
+			return nil, fmt.Errorf("config: key %q: expected \"worker\" or \"conversation\"", key+".calls")
 		}
 		sc.ProgressLogMode, err = activity.ResolveMode(s.ProgressLogMode, s.ProgressLogs, c.ProgressLogMode)
 		if err != nil {
@@ -782,6 +812,11 @@ func ParseConfig(data []byte) (*Config, error) {
 			}
 			if err := sc.Supervisor.posts(sv, key+".supervisor"); err != nil {
 				return nil, err
+			}
+			if len(sv.Workers) != 0 {
+				if err := json.Unmarshal(sv.Workers, &sc.Supervisor.Workers); err != nil || sc.Supervisor.Workers < 0 {
+					return nil, fmt.Errorf("config: key %q must be a non-negative integer", key+".supervisor.workers")
+				}
 			}
 			bases := map[string]int{}
 			for j, f := range sv.Files {
