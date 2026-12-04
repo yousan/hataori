@@ -110,6 +110,7 @@ func examples(t *testing.T) map[string]any {
 		"Threads":      threadsArgs{Filter: control.Filter{Scope: "C0123", Link: &exampleLink}},
 		"Thread":       threadArgs{ID: exampleID, Recent: 2000, Events: 5},
 		"ThreadEvents": threadEventsArgs{ID: exampleID, Before: 42, Limit: 100},
+		"HostStatus":   struct{}{},
 		"Scopes":       scopesArgs{},
 		"SetName":      setNameArgs{Link: control.LinkRef{Client: "discord", Channel: "C0123"}, Name: "#builds"},
 		"Layout":       layoutArgs{},
@@ -170,7 +171,8 @@ func examples(t *testing.T) map[string]any {
 				Data: raw(`{"final":false,"session":3,"text":"Running the tests..."}`)}}},
 		"ThreadEvents": []control.Event{{Pos: 41, Thread: exampleID, Scope: "C0123", Time: exampleTime, Kind: "input",
 			Data: raw(`{"from":"discord:U0456","principal":"alice","session":3,"text":"Fix the build.","turn":1}`)}},
-		"Scopes": []control.ScopeInfo{{Key: "C0123", Name: "#builds"}, {Key: "C0456"}},
+		"HostStatus": control.HostStatus{ObservedAt: exampleTime, Load1: new(1.25), Load5: new(2.5), Load15: new(3.75), CPUs: new(8), MemoryAvailableBytes: new(uint64(4096)), MemoryTotalBytes: new(uint64(8192)), DiskAvailableBytes: new(uint64(16384))},
+		"Scopes":     []control.ScopeInfo{{Key: "C0123", Name: "#builds"}, {Key: "C0456"}},
 		"Layout": []control.ChatLayout{{Client: "discord", Groups: []control.LayoutGroup{
 			{Channels: []control.LayoutChannel{{ID: "C0100", Name: "#welcome", URL: "https://chat.example.com/C0100", Threads: []control.LayoutThread{}}}},
 			{ID: "G0200", Name: "Work", Channels: []control.LayoutChannel{{ID: "C0123", Name: "#builds", URL: "https://chat.example.com/C0123", Scope: "C0123",
@@ -237,6 +239,8 @@ func examples(t *testing.T) map[string]any {
 	ex["request-Forge-deployed.json"] = request{ID: 1, Op: "Forge", Args: mustJSON(control.ForgeRequest{Repo: "acme/widgets", Read: control.ForgeReadDeployed, Number: 42})}
 	ex["response-Forge-deployed.json"] = response{ID: 1, Result: mustJSON(control.ForgeAnswer{Repo: "acme/widgets", Deployed: &control.ForgeDeployed{
 		Build: "1f2e3d4c5b6a79880706f5e4d3c2b1a098765432", Pull: 42, Merged: &merged, Commit: "9fceb02d0ae598e95dc970b74767f19372d61af8", In: &in}})}
+	ex["response-HostStatus-unknown.json"] = response{ID: 1, Result: mustJSON(control.HostStatus{ObservedAt: exampleTime})}
+
 	// Files listed, one read, a passage replaced, and a write that did not
 	// fit. Since 3.41.
 	ex["request-Files-list.json"] = request{ID: 1, Op: "Files", Args: mustJSON(control.FilesRequest{Op: control.FilesList})}

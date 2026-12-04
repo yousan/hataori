@@ -79,7 +79,8 @@ Not built yet:
      "idle": "30m",
      "terminal_size": {"cols": 160, "rows": 60},
      "scopes": [
-       {"key": "<channel id>", "client": "discord", "enabled": true}
+       {"key": "<channel id>", "client": "discord", "enabled": true,
+        "repo": "https://github.com/<owner>/<repo>.git"}
      ],
      "drivers": {
        "discord": {"bot_id": "<the bot's user id>", "token_file": "discord-token"}
@@ -98,14 +99,15 @@ Not built yet:
    ./hataori run
    ```
 
-6. In the channel, post an order:
+6. In the channel, mention the bot to start work:
 
    ```
-   !hataori repo:https://github.com/<owner>/<repo>.git
-   Read the README and summarise what this project does.
+   @hataori Read the README and summarise what this project does.
    ```
 
-   hataori opens a thread on the message and the agent's replies appear there. Post into the thread to continue. From another terminal, `./hataori threads` lists the threads and `./hataori events --follow` shows the turns as they start and end.
+   With the scope's `repo` set, a call starts a worker in that repository. hataori opens a thread on the message and the agent's replies appear there. Post into the thread to continue. From another terminal, `./hataori threads` lists the threads and `./hataori events --follow` shows the turns as they start and end.
+
+The trigger-word order still works: `!hataori repo:https://github.com/<owner>/<repo>.git <request>`. A call can override the default with `@hataori repo:<other> <request>`; leading `agent:`, `model:` and `effort:` options work as in an order. Set `calls: "conversation"` to keep channel calls as supervisor conversations. Calls in existing non-worker threads still go to the supervisor.
 
 ### The dashboard from your own machine
 
