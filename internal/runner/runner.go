@@ -68,6 +68,9 @@ type Runner struct {
 	Host     host.Command             // how to run `hataori host`
 	Root     string                   // the instance root
 	Log      *slog.Logger
+	// PrepareSpec may narrow local launch permissions and revalidate an
+	// explicitly selected working directory before any adapter launch.
+	PrepareSpec func(context.Context, int64, agent.Spec) (agent.Spec, error)
 	// IO resolves only a remotely placed session's durable machine/run. Local
 	// sessions use the existing holder and a Local session I/O implementation.
 	IO            func(context.Context, int64) (machineio.Session, error)
@@ -376,6 +379,12 @@ func (r *Runner) launch(ctx context.Context, id int64, agentName string, ad agen
 	thread, scope, confined, err := r.confinement(ctx, id)
 	if err != nil {
 		return agent.Spec{}, err
+	}
+	if r.PrepareSpec != nil {
+		spec, err = r.PrepareSpec(ctx, id, spec)
+		if err != nil {
+			return agent.Spec{}, err
+		}
 	}
 	if confined && spec.Confine == nil {
 		spec.Confine = &agent.Confinement{}
@@ -997,6 +1006,9 @@ func (r *Runner) Reconnect(ctx context.Context) error {
 	if err := r.stopSleepers(ctx); err != nil {
 		return err
 	}
+	if err := r.refuseUnstartedTakeIns(ctx); err != nil {
+		return err
+	}
 	// Only completed launches (zero) can reconnect. A canceled placement
 	// intent keeps a distinct durable phase, including across later restarts.
 	rows, err := r.Store.DB.QueryContext(ctx, `SELECT id, spec FROM sessions
@@ -1126,7 +1138,26 @@ func (r *Runner) follow(id int64, ad agent.Adapter, spec agent.Spec, m mode) err
 		return err
 	}
 	if !lv.remote {
-		if t, ok := takenOf(lv.dir); ok {
+		if spec.TakenIn {
+			if err := r.checkTakenRouting(lv); err != nil {
+				if resumed {
+					return r.refuseTakenRouting(id, err)
+				}
+				return fmt.Errorf("runner: session %d: incomplete take-in: %w", id, err)
+			}
+			// A later preflight can still fail; only a registered follower
+			// retains the verified relay connection.
+			defer func() {
+				if lv.client != nil && lv.taken != nil {
+					r.mu.Lock()
+					registered := r.live[id] == lv
+					r.mu.Unlock()
+					if !registered {
+						lv.client.Close()
+					}
+				}
+			}()
+		} else if t, ok := takenOf(lv.dir); ok {
 			lv.taken = &t
 		}
 	}
@@ -1176,7 +1207,7 @@ func (r *Runner) follow(id int64, ad agent.Adapter, spec agent.Spec, m mode) err
 			r.handOverWritten(lv)
 		}
 	}
-	if !lv.remote {
+	if !lv.remote && lv.client == nil {
 		if c, err := host.Dial(lv.dir); err == nil {
 			lv.client = c
 		}

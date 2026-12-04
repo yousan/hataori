@@ -104,10 +104,13 @@ func examples(t *testing.T) map[string]any {
 			Message: `wire: operation "Unheard": not supported`}},
 	}
 	args := map[string]any{
+		"PluginViews":  struct{}{},
+		"PluginView":   control.PluginViewRequest{Plugin: "metrics", View: "status", Query: exampleViewQuery},
 		"DeferredSend": control.DeferredSendRequest{Action: "queue", Number: 9, Target: exampleID, Key: "stable-instruction", Text: "Run focused checks after the turn."},
 		"Threads":      threadsArgs{Filter: control.Filter{Scope: "C0123", Link: &exampleLink}},
 		"Thread":       threadArgs{ID: exampleID, Recent: 2000, Events: 5},
 		"ThreadEvents": threadEventsArgs{ID: exampleID, Before: 42, Limit: 100},
+		"HostStatus":   struct{}{},
 		"Scopes":       scopesArgs{},
 		"SetName":      setNameArgs{Link: control.LinkRef{Client: "discord", Channel: "C0123"}, Name: "#builds"},
 		"Layout":       layoutArgs{},
@@ -168,7 +171,8 @@ func examples(t *testing.T) map[string]any {
 				Data: raw(`{"final":false,"session":3,"text":"Running the tests..."}`)}}},
 		"ThreadEvents": []control.Event{{Pos: 41, Thread: exampleID, Scope: "C0123", Time: exampleTime, Kind: "input",
 			Data: raw(`{"from":"discord:U0456","principal":"alice","session":3,"text":"Fix the build.","turn":1}`)}},
-		"Scopes": []control.ScopeInfo{{Key: "C0123", Name: "#builds"}, {Key: "C0456"}},
+		"HostStatus": control.HostStatus{ObservedAt: exampleTime, Load1: new(1.25), Load5: new(2.5), Load15: new(3.75), CPUs: new(8), MemoryAvailableBytes: new(uint64(4096)), MemoryTotalBytes: new(uint64(8192)), DiskAvailableBytes: new(uint64(16384))},
+		"Scopes":     []control.ScopeInfo{{Key: "C0123", Name: "#builds"}, {Key: "C0456"}},
 		"Layout": []control.ChatLayout{{Client: "discord", Groups: []control.LayoutGroup{
 			{Channels: []control.LayoutChannel{{ID: "C0100", Name: "#welcome", URL: "https://chat.example.com/C0100", Threads: []control.LayoutThread{}}}},
 			{ID: "G0200", Name: "Work", Channels: []control.LayoutChannel{{ID: "C0123", Name: "#builds", URL: "https://chat.example.com/C0123", Scope: "C0123",
@@ -224,6 +228,8 @@ func examples(t *testing.T) map[string]any {
 			{Name: "five_hour", Minutes: 300, Used: 4, Resets: &exampleTime},
 			{Name: "seven_day", Minutes: 10080, Used: 21, Resets: &exampleTime}}}},
 	}
+	results["PluginViews"] = []control.PluginView{exampleView}
+	results["PluginView"] = exampleViewData
 	ex["terminal.json"] = response{ID: 1, Terminal: &control.TerminalChunk{Run: "5f0c9a1e7b3d4c2a8e6f1b0d9c7a5e3f",
 		Pos: 1046, Reset: false, Cols: 120, Rows: 40, Data: []byte("\x1b[32mok\x1b[0m tests pass\r\n")}}
 	ex["operate-ended.json"] = response{ID: 1, Ended: control.HostIdle}
@@ -233,6 +239,8 @@ func examples(t *testing.T) map[string]any {
 	ex["request-Forge-deployed.json"] = request{ID: 1, Op: "Forge", Args: mustJSON(control.ForgeRequest{Repo: "acme/widgets", Read: control.ForgeReadDeployed, Number: 42})}
 	ex["response-Forge-deployed.json"] = response{ID: 1, Result: mustJSON(control.ForgeAnswer{Repo: "acme/widgets", Deployed: &control.ForgeDeployed{
 		Build: "1f2e3d4c5b6a79880706f5e4d3c2b1a098765432", Pull: 42, Merged: &merged, Commit: "9fceb02d0ae598e95dc970b74767f19372d61af8", In: &in}})}
+	ex["response-HostStatus-unknown.json"] = response{ID: 1, Result: mustJSON(control.HostStatus{ObservedAt: exampleTime})}
+
 	// Files listed, one read, a passage replaced, and a write that did not
 	// fit. Since 3.41.
 	ex["request-Files-list.json"] = request{ID: 1, Op: "Files", Args: mustJSON(control.FilesRequest{Op: control.FilesList})}
@@ -334,14 +342,16 @@ func examples(t *testing.T) map[string]any {
 	// The requests the daemon sends a client, and their answers. Since 3.16.
 	changed := "Run the tests, then fix the build."
 	daemonArgs := map[string]any{
-		control.OpHook: control.HookRequest{Point: "before_agent_run", Thread: exampleID, Scope: "C0123", Text: "Run the tests.", Left: 15000},
+		control.OpPluginView: control.PluginViewCall{View: "status", Query: exampleViewQuery, Left: 15000},
+		control.OpHook:       control.HookRequest{Point: "before_agent_run", Thread: exampleID, Scope: "C0123", Text: "Run the tests.", Left: 15000},
 		control.OpPluginStarted: control.PluginStarted{Plugin: "secret-scan", Scopes: []string{"C0123"}, Operations: []string{"Threads"},
 			Events: []string{"turn_ended"}, Hooks: []control.GrantedHook{{Point: "message_sending", Priority: 100, Timeout: 5000, OnFailure: "block"}},
 			Conversation: true},
 		control.OpPluginStopping: control.PluginStopping{Plugin: "secret-scan", Left: 10000},
 	}
 	daemonResults := map[string]any{
-		control.OpHook: control.HookAnswer{Action: control.HookContinue, Text: &changed},
+		control.OpPluginView: exampleViewData,
+		control.OpHook:       control.HookAnswer{Action: control.HookContinue, Text: &changed},
 	}
 	for op := range requests {
 		a, ok := daemonArgs[op]
