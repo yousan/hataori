@@ -13,7 +13,7 @@ import (
 // Normalized association/provenance policy inputs, not service/agent captures.
 func listProvenanceFixture() (threadListProvenanceSource, control.ThreadInfo) {
 	source := threadListProvenanceSource{
-		Snapshot:   threadListSnapshot{Scope: "scope", Thread: 42, Kind: control.KindConversation, Revision: 7},
+		Snapshot:   threadListSnapshot{Scope: "scope", Thread: 42, Kind: control.KindConversation, Revision: 7, ProvenanceRevision: 11},
 		Current:    threadListProducer{Scope: "scope", Thread: 42, Conversation: "new-incarnation"},
 		LastTurn:   threadListProducer{Scope: "scope", Thread: 42, Conversation: "new-incarnation", Turn: 12},
 		LastOutput: threadListProducer{Scope: "scope", Thread: 42, Conversation: "old-incarnation", Turn: 4},
@@ -120,7 +120,7 @@ func TestResolveThreadListReplacementAndLaterCleanTurn(t *testing.T) {
 }
 
 func TestResolveThreadListInvalidAssociations(t *testing.T) {
-	cases := []string{"scope", "thread", "revision", "current-missing", "current-scope", "current-thread", "current-turn", "last-turn-missing", "last-turn-scope", "last-turn-thread", "last-turn-zero", "output-missing", "output-scope", "output-thread", "output-zero", "title-missing", "title-scope", "title-zero", "missing-reader", "cancel-before"}
+	cases := []string{"scope", "thread", "revision", "provenance-revision", "current-missing", "current-scope", "current-thread", "current-turn", "last-turn-missing", "last-turn-scope", "last-turn-thread", "last-turn-zero", "output-missing", "output-scope", "output-thread", "output-zero", "title-missing", "title-scope", "title-zero", "missing-reader", "cancel-before"}
 	for _, name := range cases {
 		t.Run(name, func(t *testing.T) {
 			source, info := listProvenanceFixture()
@@ -133,6 +133,8 @@ func TestResolveThreadListInvalidAssociations(t *testing.T) {
 				source.Snapshot.Thread = 0
 			case "revision":
 				source.Snapshot.Revision = 0
+			case "provenance-revision":
+				source.Snapshot.ProvenanceRevision = 0
 			case "current-missing":
 				source.Current.Conversation = ""
 			case "current-scope":
@@ -185,7 +187,7 @@ func TestResolveThreadListInvalidAssociations(t *testing.T) {
 
 func TestResolveThreadListUnknownStaleOrConflictingEvidence(t *testing.T) {
 	for _, role := range []threadListProvenanceRole{threadListCurrent, threadListLastTurn, threadListLastOutput, threadListTitle} {
-		for _, mode := range []string{"error", "missing", "stale-revision", "wrong-target", "wrong-kind", "wrong-role", "cross-scope", "wrong-turn", "substitute-current", "cancel"} {
+		for _, mode := range []string{"error", "missing", "stale-revision", "stale-provenance-revision", "wrong-target", "wrong-kind", "wrong-role", "cross-scope", "wrong-turn", "substitute-current", "cancel"} {
 			t.Run(fmt.Sprintf("%s/%s", role, mode), func(t *testing.T) {
 				source, info := listProvenanceFixture()
 				ctx, cancel := context.WithCancel(context.Background())
@@ -202,6 +204,8 @@ func TestResolveThreadListUnknownStaleOrConflictingEvidence(t *testing.T) {
 						return threadListProvenanceRecord{}, nil
 					case "stale-revision":
 						r.Query.Snapshot.Revision--
+					case "stale-provenance-revision":
+						r.Query.Snapshot.ProvenanceRevision--
 					case "wrong-target":
 						r.Query.Snapshot.Thread++
 					case "wrong-kind":
@@ -258,4 +262,56 @@ func TestResolveThreadListUnknownStaleOrConflictingEvidence(t *testing.T) {
 		return threadListProvenanceRecord{q, clearListProducerMarks()}, nil
 	})
 	assertRestrictedThreadList(t, projectThreadList(info, facts), info.Kind, info.Last)
+}
+
+func TestResolveThreadListPolicyOnlyTransition(t *testing.T) {
+	for _, change := range []string{"own-mark", "inherited-mark", "scope-held-mark", "evidence-availability"} {
+		t.Run(change, func(t *testing.T) {
+			source, info := listProvenanceFixture()
+			original := source
+			livePolicy := source.Snapshot.ProvenanceRevision
+			currentMarks := clearListProducerMarks()
+			titleAvailable := change != "evidence-availability"
+			calls := 0
+			read := func(_ context.Context, q threadListProvenanceQuery) (threadListProvenanceRecord, error) {
+				calls++
+				marks := clearListProducerMarks()
+				if q.Role == threadListCurrent {
+					marks = currentMarks
+				}
+				if q.Role == threadListTitle && !titleAvailable {
+					marks.Own = listProvenanceUnknown
+				}
+				receipt := q
+				// Reader reports the actual coherent policy version; an old requested
+				// snapshot cannot silently acquire clear facts from the new policy.
+				receipt.Snapshot.ProvenanceRevision = livePolicy
+				r := threadListProvenanceRecord{receipt, marks}
+				if calls == 1 {
+					// No producer, listing revision or ThreadInfo association changes.
+					// Only policy/evidence changes between the first and second receipt.
+					switch change {
+					case "own-mark":
+						currentMarks.Own = listProvenanceRestricted
+					case "inherited-mark":
+						currentMarks.Inherited = listProvenanceRestricted
+					case "scope-held-mark":
+						currentMarks.ScopeHeld = listProvenanceRestricted
+					case "evidence-availability":
+						// Initially the older title lacks evidence. When it becomes available,
+						// a scope hold begins, so there was never an all-clear policy snapshot.
+						currentMarks.ScopeHeld = listProvenanceRestricted
+						titleAvailable = true
+					}
+					livePolicy++
+				}
+				return r, nil
+			}
+			facts := resolveThreadListFacts(context.Background(), source, read)
+			if facts != (threadListFacts{}) || calls != 2 || source != original {
+				t.Fatalf("mixed policy snapshots: %+v, calls %d", facts, calls)
+			}
+			assertRestrictedThreadList(t, projectThreadList(info, facts), info.Kind, info.Last)
+		})
+	}
 }

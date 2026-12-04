@@ -8,12 +8,18 @@ import (
 
 // Revision identifies the authoritative listing snapshot, and changes whenever
 // its current conversation, last turn, retained output or title association
-// changes. The caller captures ThreadInfo and these associations together.
+// changes. ProvenanceRevision independently identifies one coherent policy
+// snapshot covering ALL referenced producers: own/inherited/scope-held marks
+// and the availability/completeness of their evidence. Every such change must
+// advance it, even when no producer or listing association changes. Neither
+// revision may be a timestamp or a provider conversation ID. The caller captures
+// ThreadInfo, associations and policy versions together.
 type threadListSnapshot struct {
-	Scope    string
-	Thread   control.ThreadID
-	Kind     control.ThreadKind
-	Revision uint64
+	Scope              string
+	Thread             control.ThreadID
+	Kind               control.ThreadKind
+	Revision           uint64
+	ProvenanceRevision uint64
 }
 
 // Conversation is a stable daemon-owned incarnation key, not a provider's
@@ -65,7 +71,9 @@ type threadListProvenanceRecord struct {
 }
 
 // The reader must atomically verify the exact snapshot and producer association
-// for this role, refusing stale snapshots or missing evidence. It must never
+// for this role, including the shared provenance revision, refusing stale
+// policy versions or missing evidence. All four roles must use that one policy
+// snapshot, not independently current mark reads. It must never
 // substitute a current conversation for a retained producer. The resolver checks
 // the receipt too, but cannot establish authority if its reader invents facts.
 type threadListProvenanceReader func(context.Context, threadListProvenanceQuery) (threadListProvenanceRecord, error)
@@ -76,7 +84,7 @@ type threadListProvenanceReader func(context.Context, threadListProvenanceQuery)
 // It neither stores marks nor duplicates the existing projection's rendering.
 func resolveThreadListFacts(ctx context.Context, source threadListProvenanceSource, read threadListProvenanceReader) threadListFacts {
 	s := source.Snapshot
-	if ctx.Err() != nil || read == nil || s.Scope == "" || s.Thread <= 0 || s.Revision == 0 {
+	if ctx.Err() != nil || read == nil || s.Scope == "" || s.Thread <= 0 || s.Revision == 0 || s.ProvenanceRevision == 0 {
 		return threadListFacts{}
 	}
 	queries := []threadListProvenanceQuery{
