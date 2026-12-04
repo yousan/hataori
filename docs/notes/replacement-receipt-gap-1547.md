@@ -1,8 +1,35 @@
 # Cannot-resume replacement attribution (#1561)
 
 Parent: [#1547](https://github.com/yousan/hataori/issues/1547).
-This bounded investigation does not repair runtime behavior or complete the
-parent's root-cause and repeated Linux/macOS acceptance.
+The harness below was the bounded investigation (#1561). The cause it pointed
+at, the old-end boundary, is now identified and repaired; see the next section.
+
+## Cause and repair (#1547)
+
+The hosted job's log, after the retained snapshots, holds the replacement's
+start error: `worker protocol: unavailable: owned host cannot be checked`.
+Only the worker's `end` returns that message for `end_host`, and only before
+it records an intent, which matches the trace: no `end_host` receipt for the
+old run, which stays `running` in the worker journal. The replacement's start
+(`inheritWorkspace`) passes the refusal up, so its run stays `new` with no
+workspace and the session fails.
+
+`end` first asks whether the host has ended (final status present and socket
+gone), and otherwise connects to it. A host whose command ended on its own
+closes and removes its socket, then writes `status.json`, and only then
+releases its state-directory lock. An end request between those steps finds
+neither: the agent here exits right after its cannot-resume report, and the
+main asks to end it as soon as it reads that report, so the request can land
+in that window. It is short, so the failure is rare and timing-dependent.
+
+The repair: when the owned host cannot be reached, `end` waits, while that
+host still holds its lock and for at most two seconds (inside the main's
+five-second request timeout), for the recorded end. A host that holds no lock
+and left no status still proves nothing and is still refused.
+`TestEndWaitsForExitingHostStatus` (internal/worker) holds the real exited
+host's status and lock to reproduce the window: without the repair the end
+is refused with the exact CI message; with it the end completes and the
+replacement inherits the workspace. Its `lost` case keeps the refusal.
 
 ## Starting evidence
 
