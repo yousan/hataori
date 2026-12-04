@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/yousan/hataori/internal/core"
+	"github.com/yousan/hataori/internal/instance"
 )
 
 // What a launch of a scope's supervisor is given names what differs: the
@@ -52,6 +53,30 @@ func TestConfigNamesWhatChanged(t *testing.T) {
 	}
 	if _, ok := made(func(*Sessions, *Scope) {}).Config("c2", "a"); ok {
 		t.Error("a scope that names no supervisor has a config")
+	}
+}
+
+func TestSupervisorFallbackModelAndEffort(t *testing.T) {
+	var log bytes.Buffer
+	s, _ := layerSessions(t, &log)
+	s.Core.Agent = "main"
+	s.Core.Agents = map[string]core.AgentDefaults{"second": {Model: "second-default"}}
+	sv := s.Scopes["c1"]
+	sv.Model, sv.Effort = "main-choice", "main-effort"
+	sv.Fallback = &instance.SupervisorFallback{Agent: "second", Model: "second-choice", Effort: "second-effort"}
+	s.Scopes["c1"] = sv
+	main, _ := s.Config("c1", "main")
+	second, _ := s.Config("c1", "second")
+	if main.Model != "main-choice" || main.Effort != "main-effort" || second.Model != "second-choice" || second.Effort != "second-effort" {
+		t.Fatalf("main %+v, fallback %+v", main, second)
+	}
+	if changes := second.Changed(main); !slices.Equal(changes, []string{"model", "effort"}) {
+		t.Fatalf("launch differences %v", changes)
+	}
+	sv.Fallback.Model, sv.Fallback.Effort = "", ""
+	second, _ = s.Config("c1", "second")
+	if second.Model != "second-default" || second.Effort != DefaultEffort {
+		t.Fatalf("fallback defaults %+v", second)
 	}
 }
 
