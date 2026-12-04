@@ -144,13 +144,34 @@ func firstWorkerSSH(t *testing.T) (string, *firstWorkerSSHOwner) {
 	return filepath.Join(dir, "bin"), owner
 }
 
+// newFirstWorker starts the fixture. The SSH wrapper's PATH and the git
+// settings are in the environment of the main process and of the fake
+// agents only, not in the test process's, so a test that uses it can run
+// in parallel.
 func newFirstWorker(t *testing.T, configure ...func(*fake.Config)) *firstWorker {
 	t.Helper()
+	return startFirstWorker(t, false, configure)
+}
+
+// newFirstWorkerHere is newFirstWorker for a test that also runs ssh in
+// the test process, such as workerssh or `hataori attach`: it sets the
+// same variables in the test process first, so that test stays serial.
+func newFirstWorkerHere(t *testing.T, configure ...func(*fake.Config)) *firstWorker {
+	t.Helper()
+	return startFirstWorker(t, true, configure)
+}
+
+func startFirstWorker(t *testing.T, here bool, configure []func(*fake.Config)) *firstWorker {
+	t.Helper()
 	bin, ssh := firstWorkerSSH(t)
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	t.Setenv("GIT_TERMINAL_PROMPT", "0")
+	search := bin + string(os.PathListSeparator) + os.Getenv("PATH")
+	env := []string{"PATH=" + search, "GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0"}
+	if here {
+		for _, kv := range env {
+			k, v, _ := strings.Cut(kv, "=")
+			t.Setenv(k, v)
+		}
+	}
 	f := &firstWorker{t: t, ssh: ssh, root: filepath.Join(shortDir(t), "worker"), repo: bareRepo(t)}
 	f.boot.Store(1)
 	ssh.remote = worker.SocketPath(f.root)
@@ -160,7 +181,7 @@ func newFirstWorker(t *testing.T, configure ...func(*fake.Config)) *firstWorker 
 		cfg["people"] = []map[string]any{{"name": "owner", "ids": []string{remoteSurface + ":" + e2eOwner}}, {"name": "dispatch", "ids": []string{remoteSurface + ":" + e2eHook}}}
 		delete(cfg["scopes"].([]map[string]any)[0], "posters")
 		cfg["scopes"].([]map[string]any)[0]["people"] = []string{"dispatch"}
-		cfg["adapters"] = map[string]any{"fake": fake.Config{Command: []string{os.Args[0], "fake"}, Hataori: os.Args[0], Terminal: true, Env: []string{"PATH=" + os.Getenv("PATH")}}}
+		cfg["adapters"] = map[string]any{"fake": fake.Config{Command: []string{os.Args[0], "fake"}, Hataori: os.Args[0], Terminal: true, Env: []string{"PATH=" + search}}}
 		cfg["scopes"].([]map[string]any)[0]["machines"] = []string{"build"}
 		cfg["scopes"] = append(cfg["scopes"].([]map[string]any), map[string]any{"key": "excluded", "client": remoteSurface, "enabled": true, "machines": []string{}})
 		cfg["machines"] = []map[string]any{
@@ -169,6 +190,7 @@ func newFirstWorker(t *testing.T, configure ...func(*fake.Config)) *firstWorker 
 		}
 	})
 	f.main.afterStart = func(cmd *exec.Cmd) { ssh.setMain(cmd.Process.Pid) }
+	f.main.env = env
 	limits := fakesurface.DefaultLimits
 	limits.Commands = true
 	f.main.driver.SetLimits(limits)
@@ -204,7 +226,7 @@ func newFirstWorker(t *testing.T, configure ...func(*fake.Config)) *firstWorker 
 			t.Fatal(err)
 		}
 	}
-	workerAgent := fake.Config{Command: []string{os.Args[0], "fake"}, Hataori: os.Args[0], Terminal: true, Record: filepath.Join(f.root, "records"), Conversations: filepath.Join(f.root, "conversations"), Env: []string{"PATH=" + os.Getenv("PATH")}}
+	workerAgent := fake.Config{Command: []string{os.Args[0], "fake"}, Hataori: os.Args[0], Terminal: true, Record: filepath.Join(f.root, "records"), Conversations: filepath.Join(f.root, "conversations"), Env: []string{"PATH=" + search}}
 	for _, change := range configure {
 		change(&workerAgent)
 	}
@@ -290,6 +312,7 @@ func (f *firstWorker) stopResident() {
 }
 
 func TestFirstWorkerPlacementChatAndDirectoryOwnership(t *testing.T) {
+	t.Parallel()
 	f := newFirstWorker(t)
 	p := f.main
 	owner := fakesurface.Person(e2eOwner)
