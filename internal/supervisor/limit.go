@@ -50,6 +50,17 @@ func LimitStopped(until time.Time, known bool) string {
 		". The events of this channel, and messages written here, wait until then and are given to it in its first wake."
 }
 
+// LimitPassed is the notice of a stop that ended before the waker read the
+// turn end that made it, as one read after a restart: until is its end.
+func LimitPassed(until time.Time, known bool) string {
+	when := "its usage window reset at " + dueTime(until)
+	if !known {
+		when = fmt.Sprintf("the wait of %s after it, as it did not say when its usage window resets, ended at %s", span(LimitWait), dueTime(until))
+	}
+	return "The supervisor's agent reached its usage limit, and " + when +
+		", before hataori read the failure. It is woken again with what waited."
+}
+
 // HeldMessage is a message a person wrote in one of the supervisor's
 // threads while its agent's usage limit stopped it.
 type HeldMessage struct {
@@ -167,7 +178,12 @@ func (r *waking) limited(ctx context.Context, e control.Event) error {
 	r.w.Log.Info("the supervisor's agent reached its usage limit; it is not woken until its window resets",
 		"scope", r.w.Scope, "thread", int64(e.Thread), "until", end, "reported", ok)
 	if !end.After(now) {
-		return r.endStop(ctx) // nothing to tell
+		// Its one notice says so, before the stop ends: a restart in between
+		// finds the stop active and its notice posted.
+		if err := r.tell(ctx, e.Pos, e.Thread, LimitPassed(end.In(now.Location()), ok)); err != nil {
+			return err
+		}
+		return r.endStop(ctx)
 	}
 	return r.tellStop(ctx, e.Pos, e.Thread, end, ok)
 }
@@ -180,7 +196,12 @@ func (r *waking) tellStop(ctx context.Context, pos uint64, thread control.Thread
 	if !r.stopStep() {
 		r.stopAt = r.w.clock().After(0)
 	}
-	text := LimitStopped(until.In(r.w.clock().Now().Location()), known)
+	return r.tell(ctx, pos, thread, LimitStopped(until.In(r.w.clock().Now().Location()), known))
+}
+
+// tell posts text, the notice of the stop made by the turn end at pos, in
+// thread, once.
+func (r *waking) tell(ctx context.Context, pos uint64, thread control.ThreadID, text string) error {
 	if r.w.Tell == nil {
 		r.w.Log.Warn(text, "scope", r.w.Scope, "thread", int64(thread))
 		return nil

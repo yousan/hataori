@@ -260,7 +260,7 @@ func (wt *wakeTest) stopEnd(t *testing.T) time.Time {
 //
 // When the stop's end passed while the daemon was down, which counts from
 // the failure, not from when the waker read it, the wake comes at once
-// after the restart, with no notice (#1422).
+// after the restart, and the one notice says that the stop ended (#1422).
 func TestSupervisorLimitBeforeTheWakerReadIt(t *testing.T) {
 	t.Run("stop", func(t *testing.T) { limitUnread(t, false) })
 	t.Run("ended while down", func(t *testing.T) { limitUnread(t, true) })
@@ -322,8 +322,12 @@ func limitUnread(t *testing.T, down bool) {
 	if got := wt.wakes(t, sv.ID); len(got) != wakes+1 {
 		t.Errorf("%d wakes, want %d", len(got), wakes+1)
 	}
-	if posts, want := wt.limitPosts(sv), map[bool]int{false: 1}[down]; len(posts) != want {
-		t.Errorf("the posts of the usage limit: %q, want %d", posts, want)
+	want := "The supervisor's agent reached its usage limit. It is not woken "
+	if down {
+		want = "The supervisor's agent reached its usage limit, and the wait of 1 hour after it, as it did not say when its usage window resets, ended at "
+	}
+	if posts := wt.limitPosts(sv); len(posts) != 1 || !strings.HasPrefix(posts[0], want) {
+		t.Errorf("the posts of the usage limit: %q, want one that begins %q", posts, want)
 	}
 }
 
