@@ -839,6 +839,7 @@ var migrations = []Migration{
 	reportOffersMigration,
 	versionOutagesMigration,
 	reportSummaryMigration,
+	conversationLimits,
 	supervisorStopMigration,
 }
 
