@@ -175,7 +175,7 @@ func (r *Resident) Dispatch(ctx context.Context, c *workerproto.Connection, data
 		}
 		return finish(prior.Receipt)
 	}
-	if !r.ready {
+	if !r.usable() {
 		return deny("not_ready", "owned hosts have not been reconciled")
 	}
 	var refusal *workerproto.Refusal
@@ -472,7 +472,11 @@ func (r *Resident) end(m workerproto.Message) *workerproto.Refusal {
 		return failure("wrong_target", "run is not registered")
 	}
 	if run.State == "ended" || run.State == "gone" || r.ended(run) {
-		run.State = "ended"
+		// Confirmed boot loss has no final host status. Keep that proof
+		// distinct from an owned exit when cleanup precedes workspace transfer.
+		if run.State != "gone" {
+			run.State = "ended"
+		}
 		rec, err := r.intent(m)
 		if err != nil {
 			return failure("unavailable", "end intent could not be committed")

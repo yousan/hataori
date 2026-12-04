@@ -52,6 +52,7 @@ type pendingInput struct {
 	request int
 	turn    string
 	steer   bool
+	refused bool   // rejected steer retained in arrival order until all replies arrive
 	thread  string // frozen native thread for IdleOnly acknowledgement
 }
 

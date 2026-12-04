@@ -1,0 +1,414 @@
+package worker
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/yousan/hataori/internal/host"
+	"github.com/yousan/hataori/internal/instance"
+	"github.com/yousan/hataori/internal/workerproto"
+)
+
+// On Darwin every fixture lives on our disposable, case-insensitive HFS+
+// image, not on the checkout or an operator's workspace. Linux still exercises
+// the logical identity guards; it cannot supply the macOS collision proof.
+func identityFilesystem(t *testing.T) bool {
+	t.Helper()
+	dir := t.TempDir()
+	if runtime.GOOS == "darwin" {
+		image := filepath.Join(dir, "identity.sparseimage")
+		mount := filepath.Join(dir, "volume")
+		if err := os.Mkdir(mount, 0700); err != nil {
+			t.Fatal(err)
+		}
+		run := func(args ...string) {
+			t.Helper()
+			out, err := exec.Command("/usr/bin/hdiutil", args...).CombinedOutput()
+			if err != nil {
+				t.Fatalf("hdiutil %s: %v: %s", args[0], err, out)
+			}
+		}
+		run("create", "-size", "64m", "-type", "SPARSE", "-fs", "HFS+", "-volname", "identity-fixture", image)
+		run("attach", "-nobrowse", "-owners", "on", "-mountpoint", mount, image)
+		// Registered before fixture creation, so their open roots close first.
+		t.Cleanup(func() { run("detach", mount) })
+		dir = mount
+	}
+	t.Setenv("TMPDIR", dir)
+	t.Setenv("GOTMPDIR", dir)
+	caseAliases := false
+	for i, pair := range [][2]string{{"Case", "case"}, {"caf\u00e9", "cafe\u0301"}} {
+		path := filepath.Join(dir, pair[0])
+		if err := os.WriteFile(path, []byte("capability"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		a, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.Stat(filepath.Join(dir, pair[1]))
+		aliases := err == nil && os.SameFile(a, b)
+		if i == 0 {
+			caseAliases = aliases
+		}
+		t.Logf("filesystem capability %q / %q: aliases=%t", pair[0], pair[1], aliases)
+		if runtime.GOOS == "darwin" && !aliases {
+			t.Fatal("required case/Unicode-insensitive filesystem capability missing")
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+	}
+	return caseAliases
+}
+
+// Keep an actual numeric workspace with an unpushed commit and an untracked
+// file alongside the worker fixtures. Compare identity as well as contents.
+func identityPreservation(t *testing.T, f *workspaceFixture) func() {
+	t.Helper()
+	dir := filepath.Join(f.root, "workspaces", "240")
+	f.git(f.root, "clone", "-q", f.repository, dir)
+	tracked := filepath.Join(dir, "file.txt")
+	if err := os.WriteFile(tracked, []byte("unpushed fixture work\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f.git(dir, "commit", "-qam", "fixture work retained locally")
+	untracked := filepath.Join(dir, "untracked.txt")
+	sentinel := filepath.Join(f.root, "unrelated-sentinel")
+	for _, path := range []string{untracked, sentinel} {
+		if err := os.WriteFile(path, []byte("must survive\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	head, status := f.git(dir, "rev-parse", "HEAD"), f.git(dir, "status", "--porcelain=v1")
+	if f.git(dir, "rev-list", "--count", "origin/main..HEAD") != "1\n" || !strings.Contains(status, "?? untracked.txt") {
+		t.Fatal("fixture lacks unpushed/untracked work")
+	}
+	paths := []string{dir, tracked, untracked, sentinel, filepath.Join(f.root, registrationFile)}
+	infos := make([]os.FileInfo, len(paths))
+	contents := make([][]byte, len(paths))
+	for i, path := range paths {
+		var err error
+		infos[i], err = os.Lstat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !infos[i].IsDir() {
+			contents[i], err = os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	device, inode, ok := directoryIdentity(infos[0])
+	if !ok {
+		t.Fatal("numeric fixture identity unknown")
+	}
+	return func() {
+		t := f.t
+		t.Helper()
+		for i, path := range paths {
+			info, err := os.Lstat(path)
+			if err != nil || !os.SameFile(infos[i], info) {
+				t.Fatalf("protected fixture identity changed: %s: %v", filepath.Base(path), err)
+			}
+			if !info.IsDir() {
+				data, err := os.ReadFile(path)
+				if err != nil || string(data) != string(contents[i]) {
+					t.Fatalf("protected fixture contents changed: %s: %v", filepath.Base(path), err)
+				}
+			}
+		}
+		if f.git(dir, "rev-parse", "HEAD") != head || f.git(dir, "status", "--porcelain=v1") != status {
+			t.Fatal("numeric workspace or untracked/unpushed work changed")
+		}
+		for _, w := range f.r.state.Workspaces {
+			if w.Handle == "240" || w.Device == device && w.Inode == inode {
+				t.Fatal("unregistered numeric workspace acquired worker authority")
+			}
+		}
+	}
+}
+
+func TestWorkerCaseInsensitiveIdentity(t *testing.T) {
+	collisions := identityFilesystem(t)
+	// testing.T caches its temporary parent. Use a fresh T after setting the
+	// volume, so fixtures cannot reuse the parent's pre-mount temp directory.
+	t.Run("OnVolume", func(t *testing.T) { workerIdentityCases(t, collisions) })
+}
+
+func workerIdentityCases(t *testing.T, collisions bool) {
+	f := newWorkspaceFixture(t)
+	volume, err := filepath.EvalSymlinks(os.Getenv("TMPDIR"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	volumeInfo, err := os.Stat(volume)
+	if err != nil {
+		t.Fatal(err)
+	}
+	volumeDevice, _, ok := fileIdentity(volumeInfo)
+	if !ok {
+		t.Fatal("test volume device unknown")
+	}
+	for _, path := range []string{f.root, f.seed, f.repository} {
+		physical, err := filepath.EvalSymlinks(path)
+		if err != nil || !inside(physical, volume) {
+			t.Fatal("identity fixture escaped the test volume", err)
+		}
+		info, err := os.Stat(physical)
+		if err != nil {
+			t.Fatal(err)
+		}
+		device, _, ok := fileIdentity(info)
+		if !ok || device != volumeDevice {
+			t.Fatal("identity fixture is on another filesystem")
+		}
+	}
+	t.Log("resident, workspace and Git fixtures verified on the capability-probed volume")
+	protected := identityPreservation(t, f)
+	run := func(name string, test func(*testing.T)) {
+		t.Run(name, func(t *testing.T) {
+			previous := f.t
+			f.t = t
+			defer func() { f.t = previous }()
+			test(t)
+		})
+	}
+
+	run("Machine", func(t *testing.T) {
+		// Configured machine keys have the stricter lowercase registry contract.
+		for _, key := range []string{"build", "Build", "caf\u00e9", "cafe\u0301"} {
+			data := testJSON(t, map[string]any{"owner": "fixture", "trigger": "!go", "idle": "1m", "machines": []map[string]string{{"key": key, "ssh": "offline-fixture", "root": "/fixture"}}})
+			_, err := instance.ParseConfig(data)
+			if (err == nil) != (key == "build") {
+				t.Fatalf("machine canonical-key contract for %q: %v", key, err)
+			}
+			if err != nil && !strings.Contains(err.Error(), "machines[0].key") {
+				t.Fatalf("machine rejected for an unrelated reason: %v", err)
+			}
+			protected()
+		}
+		for _, main := range []string{"MAIN-TEST", "caf\u00e9", "cafe\u0301"} {
+			if _, err := Initialize(f.root, main); !errors.Is(err, ErrBinding) {
+				t.Fatalf("machine root rebound to %q", main)
+			}
+			protected()
+		}
+		for _, field := range []string{"main", "worker"} {
+			binding := f.binding
+			if field == "main" {
+				binding.Main = strings.ToUpper(binding.Main)
+			} else {
+				// Valid opaque spelling, but never another installation's identity.
+				binding.Worker = "Other-Worker"
+			}
+			if r, err := Open(f.root, binding, f.options); !errors.Is(err, ErrBinding) {
+				if r != nil {
+					r.Close()
+				}
+				t.Fatalf("foreign installation binding not refused as binding: %v", err)
+			}
+			protected()
+		}
+		for _, pair := range [][2]string{{"Worker", "worker"}, {"caf\u00e9", "cafe\u0301"}} {
+			parent := t.TempDir()
+			path := filepath.Join(parent, pair[0])
+			binding, err := Initialize(path, "main-original")
+			if err != nil {
+				t.Fatal(err)
+			}
+			before, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			other, err := Initialize(filepath.Join(parent, pair[1]), "main-other")
+			if collisions && !errors.Is(err, ErrBinding) || !collisions && (err != nil || other == binding) {
+				t.Fatalf("root alias replaced/adopted another installation: %v", err)
+			}
+			after, err := os.Stat(path)
+			if err != nil || !os.SameFile(before, after) {
+				t.Fatal("machine root replaced", err)
+			}
+			if got, err := Initialize(path, "main-original"); err != nil || got != binding {
+				t.Fatal("original registration changed", err)
+			}
+			protected()
+		}
+	})
+
+	run("Session", func(t *testing.T) {
+		// Opaque ASCII case is significant; the hashed physical paths stay
+		// distinct even when the filesystem would fold the original spelling.
+		first := workerproto.Target{Thread: 81, Session: "Case", Run: "Run"}
+		second := workerproto.Target{Thread: 82, Session: "case", Run: "run"}
+		for _, alias := range []workerproto.Target{
+			{Thread: first.Thread, Session: "case", Run: first.Run},
+			{Thread: first.Thread, Session: first.Session, Run: "run"},
+		} {
+			firstPath, aliasPath := f.r.runDir(first), f.r.runDir(alias)
+			if strings.IndexFunc(firstPath+aliasPath, func(c rune) bool { return c > 127 }) >= 0 {
+				t.Fatal("physical session keys must stay ASCII")
+			}
+			if strings.EqualFold(firstPath, aliasPath) {
+				t.Fatal("case-distinct targets of the same thread share a physical key")
+			}
+			if workerproto.CheckTarget(first, alias) == nil {
+				t.Fatal("case alias acquired authority over another target")
+			}
+			protected()
+		}
+		for _, target := range []workerproto.Target{first, second} {
+			if rec := f.receipt(f.request("prepare", "case-prepare", &target, workerproto.Prepare{Policy: []string{}})); rec.State != "complete" {
+				t.Fatal(rec)
+			}
+			protected()
+		}
+		a, err := f.r.root.Stat(f.r.runDir(first))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := f.r.root.Stat(f.r.runDir(second))
+		if err != nil || os.SameFile(a, b) || f.r.checkMarker(f.r.state.Runs[targetKey(first)]) != nil || f.r.checkMarker(f.r.state.Runs[targetKey(second)]) != nil {
+			t.Fatal("case-distinct session records or directories mixed", err)
+		}
+		for _, name := range []string{"caf\u00e9", "cafe\u0301"} {
+			target := workerproto.Target{Thread: 83, Session: name, Run: "run"}
+			m := f.request("prepare", "unicode-prepare", &target, workerproto.Prepare{Policy: []string{}})
+			// The fixture's normal reply decoder also rejects this invalid target.
+			refused(t, f.r.Dispatch(context.Background(), f.connection, testFrame(t, m)), "wrong_target")
+			protected()
+		}
+		// Transfer must not case-fold a handle into authority over a workspace.
+		handle := f.clone()
+		// Keep the existing inode but choose deterministic case-bearing fixture
+		// spelling; random generated handles could contain only digits.
+		w := f.r.state.Workspaces[workspaceKey(f.target, handle)]
+		if err := f.r.root.Rename(filepath.Join("workspaces", handle), "workspaces/workspace-case"); err != nil {
+			t.Fatal(err)
+		}
+		delete(f.r.state.Workspaces, workspaceKey(f.target, handle))
+		handle = "workspace-case"
+		w.Handle = handle
+		f.r.state.Workspaces[workspaceKey(f.target, handle)] = w
+		if err := f.r.save(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.r.ownedWorkspace(f.target, handle); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.r.ownedWorkspace(f.target, strings.ToUpper(handle)); err == nil {
+			t.Fatal("case alias acquired workspace authority")
+		}
+		protected()
+	})
+
+	fileHandleRan := false
+	run("FileHandle", func(t *testing.T) {
+		fileHandleRan = true
+		original := []byte("original session attachment")
+		m := f.request("upload", "case-file", &f.target, workerproto.Upload{Handle: "Case", Digest: fileDigest(original), Size: uint64(len(original)), Data: original, Final: true})
+		if rec := f.receipt(m); rec.State != "complete" {
+			t.Fatal(rec)
+		}
+		path := filepath.Join(f.root, f.r.filePath(f.target, "Case"))
+		before, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"case", "caf\u00e9", "cafe\u0301"} {
+			data := []byte("different incoming bytes")
+			m := f.request("upload", "alias-upload", &f.target, workerproto.Upload{Handle: name, Digest: fileDigest(data), Size: uint64(len(data)), Data: data, Final: true})
+			reply := f.call(m)
+			if name != "case" {
+				refused(t, reply, "invalid_message")
+			} else if collisions {
+				if f.r.state.Files[workspaceKey(f.target, "case")] != nil {
+					t.Fatal("refused alias acquired a file record")
+				}
+				refused(t, reply, "unavailable")
+			} else {
+				var rec workerproto.Receipt
+				if reply.Kind != "reply" || json.Unmarshal(reply.Body, &rec) != nil || rec.State != "complete" {
+					t.Fatalf("case collision did not refuse/remain distinct: %s", reply.Body)
+				}
+			}
+			after, err := os.Stat(path)
+			if err != nil || !os.SameFile(before, after) {
+				t.Fatal("original file identity replaced", err)
+			}
+			got, err := os.ReadFile(path)
+			if err != nil || string(got) != string(original) {
+				t.Fatal("original file overwritten", err)
+			}
+			protected()
+		}
+	})
+
+	run("Source", func(t *testing.T) {
+		// Empty fixture files supply no invented service/agent payload to parse.
+		path := filepath.Join(f.r.hostDir(f.target), host.EventsFile)
+		if err := os.WriteFile(path, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		source, refusal := f.r.followSource(f.target, "events")
+		if refusal != nil {
+			t.Fatal(refusal)
+		}
+		// Choose a deterministic case-bearing opaque handle for the fixture.
+		record := f.r.state.Sources[targetKey(f.target)+"-events"]
+		oldHistory := f.r.historyPath(record)
+		source.Handle = "source-case"
+		record.Source = source
+		if err := f.r.root.Rename(oldHistory, f.r.historyPath(record)); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.r.save(); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"Events", "caf\u00e9", "cafe\u0301"} {
+			if _, refusal := f.r.followSource(f.target, name); refusal == nil {
+				t.Fatalf("unreported source %q accepted", name)
+			}
+			protected()
+		}
+		for _, handle := range []string{strings.ToUpper(source.Handle), "caf\u00e9", "cafe\u0301"} {
+			alias := source
+			alias.Handle = handle
+			if alias == source {
+				t.Fatal("fixture source needs a case-distinct alias")
+			}
+			if _, refusal := f.r.readSource(f.target, workerproto.Read{Source: alias, Order: 1, Limit: 1}); refusal == nil {
+				t.Fatal("source alias acquired read authority")
+			}
+			protected()
+		}
+		if got, refusal := f.r.readSource(f.target, workerproto.Read{Source: source, Order: 1, Limit: 1}); refusal != nil || got.State != "empty" {
+			t.Fatal("original source stopped working", got, refusal)
+		}
+		if len(f.r.state.Sources) != 1 {
+			t.Fatal("source aliases changed journal records")
+		}
+		protected()
+	})
+	// Persisted identity checks remain valid after closing the resident.
+	f.restart()
+	// An exclusive-create collision retains an unknown receipt, never adopts
+	// the existing file or silently replays the upload after restart.
+	if collisions && fileHandleRan {
+		rec := f.r.state.Receipts[receiptKey(f.target, "upload", "alias-upload")]
+		if rec == nil || rec.Receipt.State != "unknown" || rec.Receipt.Result != nil || f.r.state.Files[workspaceKey(f.target, "case")] != nil {
+			t.Fatal("collision recovery adopted or replayed an existing file")
+		}
+	} else if !f.r.ready {
+		t.Fatal("identity checks prevented restart reconciliation")
+	}
+	protected()
+}

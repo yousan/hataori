@@ -138,3 +138,19 @@ func TestReportRejectsStaleFailureAndMalformedMetadata(t *testing.T) {
 func testIssueURL(title, body string) string {
 	return "https://github.com/yousan/hataori/issues/new?" + url.Values{"title": {title}, "body": {body}}.Encode()
 }
+
+func TestLoadFailureUsesExactHistoricalSession(t *testing.T) {
+	s := reportStore(t)
+	first := stateEvent(t, s, map[string]any{"session": 1, "from": "creating", "to": "failed", "reason": "crashed"})
+	stateEvent(t, s, map[string]any{"session": 1, "from": "failed", "to": "idle", "reason": "recovered"})
+	if _, err := s.DB.Exec(`UPDATE threads SET state='idle' WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
+	d, pos, err := LoadFailure(context.Background(), s.DB, 1, first, nil, testIssueURL)
+	if err != nil || pos != first || d.Reason != "crashed" {
+		t.Fatalf("historical failure: %+v %d %v", d, pos, err)
+	}
+	if _, _, err := Load(context.Background(), s.DB, 1, nil, testIssueURL); err != ErrNothing {
+		t.Fatalf("offline current-state semantics changed: %v", err)
+	}
+}
