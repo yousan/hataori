@@ -314,6 +314,7 @@ func lastInput(evs []control.Event) uint64 {
 // conversation, which starts at the end and reads older entries as it is
 // scrolled to the top, until the thread's first input, each entry once.
 func TestDashboardConversationLongThread(t *testing.T) {
+	t.Parallel()
 	root := newRoot(t) // the fake agent on pipes: no terminal
 	withDashboard(t, root, map[string]any{"listen": "127.0.0.1:0"})
 	runDaemon(t, root)
@@ -459,6 +460,7 @@ func (b *browser) paused(what string) string {
 // (here, 240 of a subagent with no tool, before its last entries) is read
 // back to its first input all the same, without scrolling.
 func TestDashboardConversationSkipsWhatItDoesNotShow(t *testing.T) {
+	t.Parallel()
 	root := newRoot(t)
 	withDashboard(t, root, map[string]any{"listen": "127.0.0.1:0"})
 	runDaemon(t, root)

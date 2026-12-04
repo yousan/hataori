@@ -46,6 +46,7 @@ func withDashboard(t *testing.T, root string, section map[string]any) {
 
 // `hataori signin` prints a link that signs in once.
 func TestSignInThroughTheDaemon(t *testing.T) {
+	t.Parallel()
 	root := newRoot(t)
 	withDashboard(t, root, map[string]any{"listen": "127.0.0.1:0"})
 	startDaemon(t, root)
@@ -75,6 +76,7 @@ func TestSignInThroughTheDaemon(t *testing.T) {
 // Without a dashboard, signin says so; with an address the dashboard
 // refuses, the daemon does not start and says why.
 func TestSignInWithoutADashboard(t *testing.T) {
+	t.Parallel()
 	root := newRoot(t)
 	startDaemon(t, root)
 	if code, _, errOut := cli(t, "signin", "--root", root); code != exitError || !strings.Contains(errOut, "no dashboard") {
@@ -83,6 +85,7 @@ func TestSignInWithoutADashboard(t *testing.T) {
 }
 
 func TestDaemonRefusesAnOpenDashboard(t *testing.T) {
+	t.Parallel()
 	root := newRoot(t)
 	withDashboard(t, root, map[string]any{"listen": "0.0.0.0:0"})
 	code, _, errOut := cli(t, "run", "--root", root)
@@ -343,6 +346,7 @@ func next(t *testing.T, ch <-chan sseEvent, timeout time.Duration) sseEvent {
 // event once, also when the daemon restarted in between; a live event
 // reaches the stream within 2 seconds of being written.
 func TestDashboardEventStreamResumesAcrossARestart(t *testing.T) {
+	t.Parallel()
 	root := newRoot(t)
 	withDashboard(t, root, map[string]any{"listen": heldPort(t)})
 	stop := runDaemon(t, root)
@@ -510,6 +514,7 @@ func TestDashboardSendsOnlyWhatTheCallerMayRead(t *testing.T) {
 // A session key that other users may read is refused: whoever reads it can
 // make sessions.
 func TestDaemonRefusesAReadableSessionKey(t *testing.T) {
+	t.Parallel()
 	root := newRoot(t)
 	withDashboard(t, root, map[string]any{"listen": "127.0.0.1:0"})
 	runDaemon(t, root)() // makes the key, then stops
@@ -721,6 +726,7 @@ func TestDashboardTerminalStream(t *testing.T) {
 // answers, stops (#606), attaches a terminal (#607) and chooses for a blocked
 // start (#680); none signs in.
 func TestDashboardCallerOfAPerson(t *testing.T) {
+	t.Parallel()
 	dir := people.New([]people.Person{{Name: "ada"}, {Name: "grace"}}, "ada", map[string][]string{"x": {"grace"}})
 	scopes := []string{"s", "x"}
 	for _, terms := range []bool{false, true} {

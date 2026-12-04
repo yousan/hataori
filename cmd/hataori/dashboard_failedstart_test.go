@@ -82,6 +82,7 @@ func (b *browser) showView(view string) {
 // does: once one is taken, the pane and the chat say who chose what, and
 // the chat's buttons go.
 func TestDashboardChoosesForABlockedStart(t *testing.T) {
+	t.Parallel()
 	r := blockedRoot(t)
 	startDaemon(t, r.root)
 	r.connected(t)

@@ -54,6 +54,7 @@ func stoppedShown(t *testing.T, r *chatRoot, th surface.Conversation, msg surfac
 // reason: the first is shown as stopped by ada, the second still gets the
 // error lamp and one ping.
 func TestATurnStoppedByTheStopCommandIsShownAsStopped(t *testing.T) {
+	t.Parallel()
 	r := stoppedRoot(t)
 	startDaemon(t, r.root)
 	r.connected(t)
@@ -100,6 +101,7 @@ func TestATurnStoppedByTheStopButtonIsShownAsStopped(t *testing.T) {
 // hataori stop: the owner's command, so the turn is shown as stopped by
 // the owner.
 func TestATurnStoppedByHataoriStopIsShownAsStopped(t *testing.T) {
+	t.Parallel()
 	r := stoppedRoot(t)
 	startDaemon(t, r.root)
 	r.connected(t)

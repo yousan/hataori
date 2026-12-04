@@ -157,6 +157,7 @@ func TestLayoutReachesTheControlAPI(t *testing.T) {
 // records no layout: Layout and the dashboard's route answer none, and the
 // page keeps today's tree.
 func TestNoLayoutWithoutTheCall(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, func(cfg map[string]any) {
 		cfg["dashboard"] = map[string]any{"listen": "127.0.0.1:0"}
 	})

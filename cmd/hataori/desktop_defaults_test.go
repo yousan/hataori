@@ -22,6 +22,7 @@ import (
 )
 
 func TestDesktopDefaultsUnsafeRootKeepsNativeContext(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	if err := os.Chmod(root, 0o755); err != nil {
 		t.Fatal(err)
@@ -47,6 +48,7 @@ func TestDesktopDefaultsUnsafeRootKeepsNativeContext(t *testing.T) {
 }
 
 func TestDesktopPrepareReopensRunningRootAndPreservesStoppedIntentAndConfiguration(t *testing.T) {
+	t.Parallel()
 	ctx, root, s := localTaskFixture(t)
 	old := version.Version
 	version.Version = "1.0.0"
@@ -152,6 +154,7 @@ func unfinishedDefault1193(t *testing.T) (instances, root string) {
 }
 
 func TestDesktopPrepareSetsAsideAnEarlierBuildsUnfinishedDefaultAndStartsFresh(t *testing.T) {
+	t.Parallel()
 	old := version.Version
 	version.Version = "1.0.0"
 	t.Cleanup(func() { version.Version = old })
@@ -190,6 +193,7 @@ func TestDesktopPrepareSetsAsideAnEarlierBuildsUnfinishedDefaultAndStartsFresh(t
 }
 
 func TestDesktopPrepareRefusesAnUnfinishedLookingDefaultThatHoldsConfiguration(t *testing.T) {
+	t.Parallel()
 	old := version.Version
 	version.Version = "1.0.0"
 	t.Cleanup(func() { version.Version = old })
