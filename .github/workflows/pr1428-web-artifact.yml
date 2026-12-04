@@ -1,0 +1,27 @@
+name: PR 1428 combined web artifact
+on:
+  push:
+    branches: [ci/pr1428-web-20261205]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: web/.nvmrc
+      - run: npm ci --ignore-scripts
+        working-directory: web
+      - run: npm run check
+        working-directory: web
+      - run: npm run build
+        working-directory: web
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pr1428-combined-page
+          path: internal/dashboard/page/
+          if-no-files-found: error
