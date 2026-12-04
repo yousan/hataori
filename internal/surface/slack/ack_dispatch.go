@@ -28,9 +28,9 @@ type ackDispatchOutcome struct {
 // Unadmitted means ACK failed or cancellation prevented queue admission;
 // undelivered means ACK succeeded but the queue refused admission. Admitted
 // is not delivery: result reports completion or cancellation by dispatchQueue.
-// Context cancellation is checked before ACK and immediately before admission;
-// cancellation racing the final check and admission may still admit the call.
-// Once admitted, ctx does not revoke work; the queue owns its lifecycle.
+// Context cancellation is checked before ACK and at the admission decision
+// under the queue lock. Once admitted, ctx does not revoke work; the queue owns
+// its lifecycle, including when cancellation races that decision.
 func acknowledgeAndDispatch(ctx context.Context, q *dispatchQueue, conv surface.Conversation, ack func(context.Context) error, callback func()) (ackDispatchOutcome, error) {
 	if err := ctx.Err(); err != nil {
 		return ackDispatchOutcome{}, err
@@ -41,12 +41,43 @@ func acknowledgeAndDispatch(ctx context.Context, q *dispatchQueue, conv surface.
 	if err := ack(ctx); err != nil {
 		return ackDispatchOutcome{}, err
 	}
+	return q.admitAcknowledged(ctx, conv, callback)
+}
+
+// admitAcknowledged uses the dispatch queue's existing capacity, lanes, workers
+// and completion results. Its admission decision also checks ctx while holding
+// the queue lock, so cancellation during lock contention cannot invoke a sink.
+// Keep queue invariants aligned with admit; the ordinary admission entry point
+// has no context and cannot make this decision on the caller's behalf.
+func (q *dispatchQueue) admitAcknowledged(ctx context.Context, conv surface.Conversation, callback func()) (ackDispatchOutcome, error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return ackDispatchOutcome{}, err
 	}
-	result, err := q.admit(conv, callback)
-	if err != nil {
-		return ackDispatchOutcome{state: ackUndelivered}, err
+	refused := ackDispatchOutcome{state: ackUndelivered}
+	if q.closed {
+		return refused, errDispatchClosed
 	}
-	return ackDispatchOutcome{state: ackAdmitted, result: result}, nil
+	if conv.Channel == "" || callback == nil {
+		return refused, errDispatchInvalid
+	}
+	if q.pending == q.capacity {
+		return refused, errDispatchFull
+	}
+	call := &dispatchCall{callback: callback, result: make(chan error, 1)}
+	lane := q.lanes[conv]
+	if lane == nil {
+		lane = &dispatchLane{}
+		q.lanes[conv] = lane
+		go q.run(conv, lane)
+	}
+	if lane.last == nil {
+		lane.first = call
+	} else {
+		lane.last.next = call
+	}
+	lane.last = call
+	q.pending++
+	return ackDispatchOutcome{state: ackAdmitted, result: call.result}, nil
 }

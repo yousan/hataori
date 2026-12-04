@@ -143,3 +143,62 @@ func TestACKDispatchRejectsInvalidInputBeforeACK(t *testing.T) {
 		}
 	}
 }
+
+func TestACKDispatchCancellationWhileAdmissionWaits(t *testing.T) {
+	q := newDispatchQueue(1)
+	defer q.cancel()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	acked := make(chan struct{})
+	type response struct {
+		outcome ackDispatchOutcome
+		err     error
+	}
+	done := make(chan response, 1)
+	q.mu.Lock()
+	go func() {
+		outcome, err := acknowledgeAndDispatch(ctx, q, surface.Conversation{Channel: "channel"}, func(context.Context) error {
+			close(acked)
+			return nil
+		}, func() { t.Error("sink invoked after cancellation during admission wait") })
+		done <- response{outcome, err}
+	}()
+	<-acked
+	cancel()
+	q.mu.Unlock()
+	got := <-done
+	if got.outcome.state != ackUnadmitted || got.outcome.result != nil || !errors.Is(got.err, context.Canceled) {
+		t.Fatalf("outcome = %+v, error = %v", got.outcome, got.err)
+	}
+}
+
+// This controlled context cancels at the final cancellation check and verifies
+// that the queue lock protects that check. It does not model a service payload.
+type ackAdmissionContext struct {
+	context.Context
+	q      *dispatchQueue
+	t      *testing.T
+	checks int
+}
+
+func (ctx *ackAdmissionContext) Err() error {
+	ctx.checks++
+	if ctx.checks == 1 {
+		return nil
+	}
+	if ctx.q.mu.TryLock() {
+		ctx.q.mu.Unlock()
+		ctx.t.Error("admission cancellation checked outside queue lock")
+	}
+	return context.Canceled
+}
+
+func TestACKDispatchCancellationDecisionHoldsQueueLock(t *testing.T) {
+	q := newDispatchQueue(1)
+	defer q.cancel()
+	ctx := &ackAdmissionContext{Context: context.Background(), q: q, t: t}
+	outcome, err := acknowledgeAndDispatch(ctx, q, surface.Conversation{Channel: "channel"}, func(context.Context) error { return nil }, func() { t.Error("canceled sink invoked") })
+	if outcome.state != ackUnadmitted || outcome.result != nil || !errors.Is(err, context.Canceled) || ctx.checks != 2 {
+		t.Fatalf("outcome = %+v, error = %v, checks = %d", outcome, err, ctx.checks)
+	}
+}
