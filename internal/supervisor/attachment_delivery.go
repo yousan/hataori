@@ -48,7 +48,10 @@ type ResolvedAttachmentDelivery struct {
 // Publish is the first operation allowed to expose a path, bytes or descriptor
 // to the agent. It must bind exposure atomically to the supplied target (or hold
 // the caller's target lock across this entire call), refusing a concurrent target
-// change. Snapshot checks here alone cannot close that integration race.
+// change. At that same first-exposure commit it must retain or revalidate the
+// verified read-only capability and refuse cancellation that precedes the commit.
+// A lock must protect capability changes as well as target changes. Snapshot
+// checks here alone cannot close those integration races.
 type AttachmentDeliveryCallbacks struct {
 	Current func(context.Context) (AttachmentDeliveryState, error)
 	Mark    func(context.Context, AttachmentDeliveryTarget) error

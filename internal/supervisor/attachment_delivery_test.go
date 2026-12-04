@@ -259,3 +259,54 @@ func TestAttachmentDeliveryMarkerOutcomes(t *testing.T) {
 		})
 	}
 }
+
+func TestAttachmentDeliveryPublishGuardRefusalKeepsMark(t *testing.T) {
+	for _, change := range []string{"target", "capability", "cancellation"} {
+		t.Run(change, func(t *testing.T) {
+			target, resolved := attachmentDeliveryFixture()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			state := AttachmentDeliveryState{Target: target, ReadOnly: true}
+			marked, exposed, publishes := false, false, 0
+			guardErr := errors.New("publication guard refused changed facts")
+			cb := AttachmentDeliveryCallbacks{
+				Current: func(context.Context) (AttachmentDeliveryState, error) { return state, nil },
+				Mark:    func(context.Context, AttachmentDeliveryTarget) error { marked = true; return nil },
+				Publish: func(gotCtx context.Context, got AttachmentDeliveryTarget, _ control.InputFile) error {
+					publishes++
+					if !marked {
+						t.Fatal("publish guard entered without durable mark")
+					}
+					// Model a change after the last observation. The trusted caller
+					// must guard its commit; the sequencer cannot make it atomic.
+					switch change {
+					case "target":
+						state.Target.Conversation = "replacement"
+					case "capability":
+						state.ReadOnly = false
+					case "cancellation":
+						cancel()
+					}
+					if err := gotCtx.Err(); err != nil {
+						return err
+					}
+					if state.Target != got || !state.ReadOnly {
+						return guardErr
+					}
+					exposed = true
+					return nil
+				},
+			}
+			want := guardErr
+			if change == "cancellation" {
+				want = context.Canceled
+			}
+			if err := DeliverResolvedAttachment(ctx, target, resolved, cb); err != want {
+				t.Fatalf("got %v, want %v", err, want)
+			}
+			if !marked || exposed || publishes != 1 {
+				t.Fatalf("marked=%t exposed=%t publishes=%d", marked, exposed, publishes)
+			}
+		})
+	}
+}
