@@ -4,15 +4,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yousan/hataori/internal/agent"
 	"github.com/yousan/hataori/internal/host"
 	"github.com/yousan/hataori/internal/machineio"
 	"github.com/yousan/hataori/internal/session"
+	"github.com/yousan/hataori/internal/store"
 )
 
 // Repeat an actual captured, ignored metadata record, padding only JSON
@@ -199,7 +202,11 @@ func TestSourceBatchLineBoundaries(t *testing.T) {
 			if err == nil || end != off || !strings.Contains(err.Error(), "line exceeding the 64 MiB") {
 				t.Fatalf("end=%d err=%v", end, err)
 			}
-			x.r.pauseIO(x.lv, err)
+			x.lv.offset, x.lv.ready = off, true
+			x.r.step(x.lv)
+			if !errors.Is(x.lv.readErr, errSourceLineTooLong) {
+				t.Fatalf("step lost framing error: %v", x.lv.readErr)
+			}
 			var visible string
 			if err := x.r.Store.DB.QueryRow(`SELECT io_error FROM sessions WHERE id=1`).Scan(&visible); err != nil {
 				t.Fatal(err)
@@ -240,5 +247,143 @@ func TestSourceReadRetainsIncompleteSuffix(t *testing.T) {
 	ls, end, _, err = x.r.readLines(x.lv, "", end)
 	if err != nil || len(ls) != 0 || end != 64<<20 {
 		t.Fatalf("incomplete suffix: lines=%d end=%d err=%v", len(ls), end, err)
+	}
+}
+
+func TestLargeSourcePreservesFirstInputRecovery(t *testing.T) {
+	x := storedReader(t, claudeCodec(t))
+	x.r.Machine = &session.Machine{Store: x.r.Store}
+	first, _ := json.Marshal(firstInput{Principal: "owner", Key: "initial", Text: "unacknowledged", Sent: true})
+	if _, err := x.r.Store.DB.Exec(`UPDATE sessions SET first_input=? WHERE id=1`, string(first)); err != nil {
+		t.Fatal(err)
+	}
+	x.lv.resend = true // local restart or warmPending reconstruction
+	largeCapturedSource(t, filepath.Join(x.lv.dir, host.EventsFile))
+	for i := 0; i < 2; i++ {
+		b := x.r.read(x.lv)
+		if b.err != nil {
+			t.Fatal(b.err)
+		}
+		f, err := x.r.commit(x.lv, b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		x.lv.offset, x.lv.files = b.offset, b.files
+		if i == 0 {
+			if !b.more || f != nil || !x.lv.resend {
+				t.Fatalf("prefix consumed first-input recovery: more=%v first=%+v resend=%v", b.more, f, x.lv.resend)
+			}
+		} else if b.more || f == nil || f.Text != "unacknowledged" || !f.Sent || f.Written {
+			t.Fatalf("drained recovery did not rehand the intact first input: more=%v first=%+v", b.more, f)
+		}
+	}
+}
+
+// The callback is a domain fake, while the large source uses captured bytes.
+type sourceBatchTicker struct {
+	agent.Codec
+	ticks int
+}
+
+func (c *sourceBatchTicker) Tick(time.Time) agent.Actions {
+	c.ticks++
+	return agent.Actions{Events: []agent.Event{{Kind: agent.TurnEnded, Reason: agent.NotDelivered}}}
+}
+
+func TestLargeSourceDefersLiveDecisions(t *testing.T) {
+	x := storedReader(t, claudeCodec(t))
+	x.r.Machine = &session.Machine{Store: x.r.Store}
+	x.r.StartTimeout = time.Second
+	x.lv.started = time.Now().Add(-time.Hour)
+	if _, err := x.r.Store.DB.Exec(`UPDATE sessions SET state='creating' WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
+	largeCapturedSource(t, filepath.Join(x.lv.dir, host.EventsFile))
+	x.hooks(hookLine("start", captured(t, "plain/hooks/01-SessionStart.json", nil)))
+	ticker := &sourceBatchTicker{Codec: x.lv.codec}
+	x.lv.codec = ticker
+	x.r.step(x.lv)
+	var state string
+	if err := x.r.Store.DB.QueryRow(`SELECT state FROM sessions WHERE id=1`).Scan(&state); err != nil {
+		t.Fatal(err)
+	}
+	if state != "creating" || !x.lv.readMore {
+		t.Fatalf("startup deadline overtook retained ready: state=%s more=%v", state, x.lv.readMore)
+	}
+	if a := x.r.tickCodec(x.lv); len(a.Events) != 0 || ticker.ticks != 0 {
+		t.Fatal("codec deadline overtook retained output")
+	}
+	x.r.checkIdle(x.lv)
+	x.r.step(x.lv)
+	if err := x.r.Store.DB.QueryRow(`SELECT state FROM sessions WHERE id=1`).Scan(&state); err != nil {
+		t.Fatal(err)
+	}
+	if state != "idle" || x.lv.readMore {
+		t.Fatalf("ready not drained: state=%s more=%v", state, x.lv.readMore)
+	}
+	x.r.tickCodec(x.lv)
+	if ticker.ticks != 1 {
+		t.Fatal("codec clock did not resume after draining")
+	}
+}
+
+func TestSourceOversizedRemoteLineStaysSessionLocal(t *testing.T) {
+	for _, gone := range []bool{false, true} {
+		t.Run(map[bool]string{false: "running", true: "gone"}[gone], func(t *testing.T) {
+			x := storedReader(t, claudeCodec(t))
+			x.r.Machine = &session.Machine{Store: x.r.Store}
+			ctx := context.Background()
+			if err := x.r.Store.SyncMachines(ctx, []store.MachineBinding{{Key: "build", SSH: "fixture", Root: "/fixture"}}); err != nil {
+				t.Fatal(err)
+			}
+			x.lv.id = 2
+			for _, q := range []string{`INSERT INTO threads(id,scope,key,started_by,state,created_at,updated_at,machine) VALUES(2,'s','remote','owner','running',1,1,'build')`, `INSERT INTO sessions(id,thread_id,agent,state,created_at,updated_at) VALUES(2,2,'test','running',1,1)`, `INSERT INTO session_machine_runs(session_id,machine,run,workspace,agent_config,phase) VALUES(2,'build','original','handle','default','running')`, `INSERT INTO machine_inventory(machine,thread_id,session,run,state) VALUES('build',2,'s-2','original','running')`} {
+				if _, err := x.r.Store.DB.Exec(q); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if gone {
+				if _, err := x.r.Store.DB.Exec(`UPDATE machine_inventory SET state='gone'`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			failures := 0
+			x.r.AwayEnabled = true
+			x.r.Remotes = map[string]RemoteMachine{"build": {Connection: func() Connection { return Connection{Connected: true, Token: "verified"} }, Failed: func(error) { failures++ }}}
+			x.lv.remote, x.lv.ready = true, true
+			// This stand-in uses only this test's files, never a worker pathname.
+			x.lv.io = &machineio.Local{Dir: x.lv.dir}
+			x.lv.sources = map[string]machineio.Source{}
+			if err := os.WriteFile(filepath.Join(x.lv.dir, host.EventsFile), bytes.Repeat([]byte("x"), (64<<20)+1), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if !x.r.step(x.lv) {
+				t.Fatal("framing refusal silently exited the session")
+			}
+			var visible string
+			if err := x.r.Store.DB.QueryRow(`SELECT io_error FROM sessions WHERE id=2`).Scan(&visible); err != nil {
+				t.Fatal(err)
+			}
+			if !errors.Is(x.lv.readErr, errSourceLineTooLong) || visible == "" || failures != 0 {
+				t.Fatalf("error=%v visible=%q transport failures=%d", x.lv.readErr, visible, failures)
+			}
+		})
+	}
+}
+
+func TestLargeSourceDefersAbsentReceiptReplay(t *testing.T) {
+	f := newDeferredProgress(t, "approval_accept", agent.AllowAll)
+	f.queueCrash("deferred frozen")
+	largeCapturedSource(t, filepath.Join(f.x.lv.dir, host.EventsFile))
+	f.append(nativeApproval(t, "approval_accept"))
+	if !f.x.r.step(f.x.lv) || !f.x.lv.readMore {
+		t.Fatal("expected a retained prefix")
+	}
+	if f.p.count() != 0 || f.p.ordinaryCount() != 0 {
+		t.Fatal("absent deferred write overtook unread native progress", f.p.count(), f.p.ordinaryCount())
+	}
+	f.x.r.step(f.x.lv)
+	if f.p.count() != 0 || f.p.ordinaryCount() != 1 {
+		t.Fatal("draining lost ordinary progress or replayed a stale deferred write", f.p.count(), f.p.ordinaryCount())
 	}
 }

@@ -196,6 +196,7 @@ type live struct {
 	io            machineio.Session
 	sources       map[string]machineio.Source
 	readErr       error
+	readMore      bool // complete retained source lines still precede live work
 	warmPending   bool
 	remote        bool
 	replayReplies []agent.HookReply
@@ -1738,7 +1739,7 @@ func (r *Runner) loop(lv *live) {
 			r.mu.Unlock()
 			return
 		}
-		if time.Since(lastTick) >= time.Second && lv.readErr == nil {
+		if time.Since(lastTick) >= time.Second && lv.readErr == nil && !lv.readMore {
 			if !r.sessionChecked(lv.id) || lv.catchingUp {
 				continue
 			}
@@ -1837,16 +1838,20 @@ func (r *Runner) stepLocked(lv *live) (following bool) {
 	exited := r.polled(lv.dir).Ended() // looked at before reading, so nothing written before the exit is missed
 	b := r.read(lv)
 	if b.err != nil {
-		if r.confirmedGone(lv) {
+		lineTooLong := errors.Is(b.err, errSourceLineTooLong)
+		if !lineTooLong && r.confirmedGone(lv) {
 			r.exit(lv)
 			r.finishSessionCatchup(lv)
 			return false
 		}
 		r.pauseIO(lv, b.err)
-		r.noteRemoteReadFailure(lv)
+		if !lineTooLong {
+			r.noteRemoteReadFailure(lv)
+		}
 		lv.warmPending = true
 		return true
 	}
+	lv.readMore = b.more
 	if !b.more {
 		r.watchScreen(lv, &b)
 	}
@@ -1941,9 +1946,6 @@ func (r *Runner) stepLocked(lv *live) (following bool) {
 	}
 	if len(lv.replayReplies) > 0 {
 		r.replayReplies(lv)
-	}
-	if b.more {
-		return true
 	}
 	if first != nil {
 		a, err := r.codecInput(lv, agent.Input{ID: firstInputID, Text: first.Context + first.Input().ForAgent()})
@@ -2246,7 +2248,7 @@ func (r *Runner) commit(lv *live, b batch) (*firstInput, error) {
 			codecAttribution.RestoreTurnAttribution(attribution)
 		}
 		lv.seq = seq
-		if !lv.catchingUp {
+		if !lv.catchingUp && !b.more {
 			lv.resend = false
 		}
 		if slept {
@@ -2619,7 +2621,7 @@ func (r *Runner) exit(lv *live) error {
 func (r *Runner) checkIdle(lv *live) {
 	lv.mu.Lock()
 	defer lv.mu.Unlock()
-	if !r.sessionChecked(lv.id) || lv.catchingUp || lv.asleep || lv.failed || lv.taken != nil { // a window taken in runs as its person keeps it
+	if !r.sessionChecked(lv.id) || lv.catchingUp || lv.readMore || lv.asleep || lv.failed || lv.taken != nil { // a window taken in runs as its person keeps it
 		return
 	}
 	ctx := context.Background()
@@ -3027,6 +3029,9 @@ const KindSessionReplaced control.EventKind = "session_replaced"
 // checkStart fails a session that has not reported its start in time,
 // with the end of its terminal log for a person, and stops its processes.
 func (r *Runner) checkStart(lv *live) {
+	if lv.readMore && lv.readErr == nil && !lv.startCommitError {
+		return // retained startup reports must be drained before their deadline
+	}
 	if !r.sessionChecked(lv.id) || lv.catchingUp || lv.ready || r.activeAge(context.Background(), r.Store.DB, lv.id, lv.started) < r.startTimeout() {
 		return
 	}

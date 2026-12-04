@@ -14,6 +14,8 @@ import (
 	"github.com/yousan/hataori/internal/store"
 )
 
+var errSourceLineTooLong = errors.New("runner: source has a line exceeding the 64 MiB retained read limit")
+
 func (r *Runner) openIO(lv *live) (result error) {
 	defer func() {
 		if result != nil {
@@ -126,7 +128,7 @@ func (r *Runner) readLines(lv *live, path string, off int64) ([][]byte, int64, r
 	}
 	end := complete(data[:min(len(data), maxSourceBatch)], 0)
 	if len(data) > maxSourceBatch && end == 0 {
-		return nil, off, readRange{}, fmt.Errorf("runner: source %q has a line exceeding the 64 MiB retained read limit at offset %d", path, off)
+		return nil, off, readRange{}, fmt.Errorf("%w: source %q at offset %d", errSourceLineTooLong, path, off)
 	}
 	proof := readRange{path: path, start: off, end: off + end, source: s, digest: digestRead(data[:end]), more: len(data) > maxSourceBatch}
 	return lines(data, 0, end), off + end, proof, nil
