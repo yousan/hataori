@@ -83,6 +83,9 @@ func readHistory(ctx context.Context, conv surface.Conversation, after string, m
 			if err != nil {
 				return historyReadResult{}, err
 			}
+			if err := ctx.Err(); err != nil {
+				return historyReadResult{}, err
+			}
 			return historyReadResult{Messages: messages, Complete: true}, nil
 		}
 		if seen[page.Next] {

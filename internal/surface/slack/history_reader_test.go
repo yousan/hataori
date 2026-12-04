@@ -182,6 +182,37 @@ func TestReadHistoryCancellationAndReaderError(t *testing.T) {
 	}
 }
 
+// A context probe snapshots its error; cancellation can happen immediately
+// after that snapshot. Model this interleaving without timing or sleeps.
+type historyCancelAfterProbe struct {
+	context.Context
+	afterProbe func()
+}
+
+func (c *historyCancelAfterProbe) Err() error {
+	err := c.Context.Err()
+	if c.afterProbe != nil {
+		f := c.afterProbe
+		c.afterProbe = nil
+		f()
+	}
+	return err
+}
+
+func TestReadHistoryCancellationBeforeCompletion(t *testing.T) {
+	parent, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ctx := &historyCancelAfterProbe{Context: parent}
+	conv := surface.Conversation{Channel: "channel"}
+	got, err := readHistory(ctx, conv, "", 1, 1, func(context.Context, historyReadRequest) (historyReadPage, error) {
+		ctx.afterProbe = cancel
+		return historyReadPage{Messages: []surface.Inbound{historyInput(conv, "1.0")}}, nil
+	})
+	if !errors.Is(err, context.Canceled) || got.Complete || got.Messages != nil {
+		t.Fatalf("cancellation before completion = %+v, %v", got, err)
+	}
+}
+
 func TestReadHistoryValidationAndEmptyCompletion(t *testing.T) {
 	conv := surface.Conversation{Channel: "channel"}
 	for _, tc := range []struct {
