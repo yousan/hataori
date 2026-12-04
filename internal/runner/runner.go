@@ -546,6 +546,12 @@ func (r *Runner) launch(ctx context.Context, id int64, agentName string, ad agen
 // later agent; written messages cannot be reported by the new process.
 // It also records the last preceding turn: background tasks of those
 // earlier turns ended with the old agent process.
+//
+// A relaunch after a daemon died mid-launch (launch = 2) may keep the
+// host it finds running instead of starting another. That host's turns
+// are still above the boundary because no turn of it is decoded before
+// launch returns; a change that decodes a host's output earlier must move
+// this boundary with it, or it hides a live process's background tasks.
 func (r *Runner) newAgent(ctx context.Context, id int64) error {
 	err := r.Store.Update(ctx, func(tx *store.Tx) error {
 		if _, err := tx.ExecContext(ctx, `UPDATE pending_inputs SET stale = 1, context = '' WHERE session_id = ?`, id); err != nil {
