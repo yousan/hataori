@@ -131,6 +131,12 @@ func procInfo(call, pid, flavor int, arg uint64, buf []byte) (int, error) {
 // error: where its environment is not shown either, nothing else tells
 // whether it is of the run, so its run's record is kept.
 func holds(pid int, mark fileID) (bool, error) {
+	return holdsWithProcInfo(pid, mark, procInfo)
+}
+
+// holdsWithProcInfo permits deterministic descriptor-table churn tests
+// without replacing the process-wide syscall dependency.
+func holdsWithProcInfo(pid int, mark fileID, procInfo func(int, int, int, uint64, []byte) (int, error)) (bool, error) {
 	if mark == (fileID{}) {
 		return false, nil
 	}
@@ -141,38 +147,57 @@ func holds(pid int, mark fileID) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("descriptors: %w", err)
 	}
-	list := make([]byte, size)
-	n, err := procInfo(procInfoCallPidinfo, pid, procPidListFDs, 0, list)
-	if errors.Is(err, syscall.ESRCH) {
-		return false, nil
+	if size < 0 {
+		return false, fmt.Errorf("descriptors: invalid size %d", size)
 	}
-	if err != nil {
-		return false, fmt.Errorf("descriptors: %w", err)
-	}
+	list := make([]byte, max(size, sizeofProcFDInfo))
 	info := make([]byte, sizeofVnodeFDInfo)
-	for b := list[:n-n%sizeofProcFDInfo]; len(b) > 0; b = b[sizeofProcFDInfo:] {
-		if binary.NativeEndian.Uint32(b[4:]) != proxFDTypeVnode {
-			continue
-		}
-		fd := int32(binary.NativeEndian.Uint32(b))
-		got, err := procInfo(procInfoCallPidfdinfo, pid, procPidFDVnodeInfo, uint64(fd), info)
-		switch {
-		case errors.Is(err, syscall.ESRCH):
+	// A full buffer may omit the mark; EBADF may mean it moved to an
+	// unlisted slot. Neither is a complete negative ownership check.
+	for range 4 {
+		n, err := procInfo(procInfoCallPidinfo, pid, procPidListFDs, 0, list)
+		if errors.Is(err, syscall.ESRCH) {
 			return false, nil
-		case errors.Is(err, syscall.EBADF):
-			continue // closed meanwhile
-		case err != nil:
-			return false, fmt.Errorf("descriptor %d: %w", fd, err)
-		case got != sizeofVnodeFDInfo:
-			return false, fmt.Errorf("descriptor %d: %d bytes of vnode_fdinfo", fd, got)
 		}
-		flags := binary.NativeEndian.Uint32(info[offsetOpenFlags:])
-		if uint64(binary.NativeEndian.Uint32(info[offsetVstDev:])) == mark.dev && binary.NativeEndian.Uint64(info[offsetVstIno:]) == mark.ino &&
-			flags&fRead != 0 && flags&unix.O_EVTONLY == 0 {
-			return true, nil
+		if err != nil {
+			return false, fmt.Errorf("descriptors: %w", err)
+		}
+		if n < 0 || n > len(list) || n%sizeofProcFDInfo != 0 {
+			return false, fmt.Errorf("descriptors: invalid list size %d", n)
+		}
+		full := n > len(list)-sizeofProcFDInfo
+		changed := false
+		for b := list[:n]; len(b) > 0; b = b[sizeofProcFDInfo:] {
+			if binary.NativeEndian.Uint32(b[4:]) != proxFDTypeVnode {
+				continue
+			}
+			fd := int32(binary.NativeEndian.Uint32(b))
+			got, err := procInfo(procInfoCallPidfdinfo, pid, procPidFDVnodeInfo, uint64(fd), info)
+			switch {
+			case errors.Is(err, syscall.ESRCH):
+				return false, nil
+			case errors.Is(err, syscall.EBADF):
+				changed = true
+				continue // closed meanwhile; re-list if no match is found
+			case err != nil:
+				return false, fmt.Errorf("descriptor %d: %w", fd, err)
+			case got != sizeofVnodeFDInfo:
+				return false, fmt.Errorf("descriptor %d: %d bytes of vnode_fdinfo", fd, got)
+			}
+			flags := binary.NativeEndian.Uint32(info[offsetOpenFlags:])
+			if uint64(binary.NativeEndian.Uint32(info[offsetVstDev:])) == mark.dev && binary.NativeEndian.Uint64(info[offsetVstIno:]) == mark.ino &&
+				flags&fRead != 0 && flags&unix.O_EVTONLY == 0 {
+				return true, nil
+			}
+		}
+		if !full && !changed {
+			return false, nil
+		}
+		if full {
+			list = make([]byte, 2*len(list))
 		}
 	}
-	return false, nil
+	return false, fmt.Errorf("descriptors: the list kept changing")
 }
 
 // killIfOfRun kills process pid with SIGKILL when it is of this OS user and
