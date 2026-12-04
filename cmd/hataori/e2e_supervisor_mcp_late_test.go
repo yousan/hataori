@@ -157,6 +157,7 @@ func standinTools(file string) (int, error) {
 // turn, the turn of a wake, which is a launch of its own (#676), and a
 // person's turn each have hataori's tools (#704).
 func TestSupervisorTurnsWaitForTheirTools(t *testing.T) {
+	t.Parallel()
 	wrapper := filepath.Join(t.TempDir(), "claude")
 	if err := os.WriteFile(wrapper, []byte("#!/bin/sh\nHATAORI_TEST_MCP_DELAY=3s exec '"+os.Args[0]+"' claude-standin \"$@\"\n"), 0o700); err != nil {
 		t.Fatal(err)

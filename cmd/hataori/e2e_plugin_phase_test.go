@@ -305,12 +305,12 @@ var startedPID = regexp.MustCompile(`msg="plugin started" plugin=marker pid=([0-
 // A plugin killed during a turn is started again, the turn finishes, and
 // the plugin reads each event it missed exactly once.
 func TestPluginKilledDuringATurn(t *testing.T) {
+	t.Parallel()
 	exe, sum := exampleAs(t, "marker", nil)
 	r := withPlugins(t, entry("marker", exe, sum, map[string]any{"record": true}, nil))
 	// Down longer than the turn takes: the turn ends while the plugin is
 	// not running.
-	runnerHook = func(pr *plugin.Runner) { pr.Backoff = 4 * time.Second }
-	t.Cleanup(func() { runnerHook = nil })
+	hooksAt(t, r.root).runner = func(pr *plugin.Runner) { pr.Backoff = 4 * time.Second }
 	logged := startDaemonLog(t, r.root)
 	r.connected(t)
 	started(t, logged, "marker")
@@ -472,11 +472,11 @@ func TestPluginTimeoutPolicies(t *testing.T) {
 // message text: a marker in the input, the agent's text and a post never
 // reaches it, in a hook call or an event, while it is sent both.
 func TestPluginWithoutConversationGetsNoText(t *testing.T) {
+	t.Parallel()
 	const marker = "MARKER-9f31"
 	exe, sum := exampleAs(t, "marker", nil)
 	r := withPlugins(t, entry("marker", exe, sum, map[string]any{"record": true}, map[string]any{"conversation": false}))
-	runnerHook = func(pr *plugin.Runner) { pr.Backoff = 100 * time.Millisecond }
-	t.Cleanup(func() { runnerHook = nil })
+	hooksAt(t, r.root).runner = func(pr *plugin.Runner) { pr.Backoff = 100 * time.Millisecond }
 	logged := startDaemonLog(t, r.root)
 	r.connected(t)
 	started(t, logged, "marker")

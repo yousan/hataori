@@ -75,8 +75,8 @@ func heldRoot(t *testing.T, holderName string, server []string) (*chatRoot, stri
 			Env: []string{"PATH=" + os.Getenv("PATH"), "HATAORI_TEST_MARKER=" + heldMarker}, Terminal: true, Hataori: os.Args[0],
 			Dialog: "Do you trust the files in this folder? Enter to go on", Record: record}}
 	})
-	tmuxServerHook = func() []string { return server }
-	hostTermsHook = func(l *hostterm.Lister) { l.Tmux = server }
+	hooksAt(t, r.root).tmuxServer = func() []string { return server }
+	hooksAt(t, r.root).hostTerms = func(l *hostterm.Lister) { l.Tmux = server }
 	// Every tmux command the holder runs, short-lived ones included, goes
 	// through a program that writes its arguments down first.
 	real, err := exec.LookPath("tmux")
@@ -87,9 +87,8 @@ func heldRoot(t *testing.T, holderName string, server []string) (*chatRoot, stri
 	if err := os.WriteFile(wrapper, []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" >> "+strconvQuote(args)+"\nexec "+strconvQuote(real)+" \"$@\"\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	tmuxProgramHook = func() string { return wrapper }
+	hooksAt(t, r.root).tmuxProgram = func() string { return wrapper }
 	tmuxArgs = args
-	t.Cleanup(func() { tmuxServerHook, hostTermsHook, tmuxProgramHook = nil, nil, nil })
 	startDaemon(t, r.root)
 	r.connected(t)
 	return r, record

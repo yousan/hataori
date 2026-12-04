@@ -432,6 +432,7 @@ func TestDashboardEventStreamResumesAcrossARestart(t *testing.T) {
 // A thread outside the dashboard caller's scopes, and its events, are never
 // sent, and neither are text fields a caller that may not read text gets.
 func TestDashboardSendsOnlyWhatTheCallerMayRead(t *testing.T) {
+	t.Parallel()
 	root := newRoot(t)
 	withDashboard(t, root, map[string]any{"listen": "127.0.0.1:0"})
 	p := filepath.Join(root, instance.ConfigFile)
@@ -441,8 +442,7 @@ func TestDashboardSendsOnlyWhatTheCallerMayRead(t *testing.T) {
 	cfg["scopes"] = []map[string]any{{"key": "s", "client": "chat", "enabled": true}, {"key": "x", "client": "chat", "enabled": true}}
 	b, _ = json.Marshal(cfg)
 	os.WriteFile(p, b, 0o600)
-	dashboardHook = func(c *control.Caller) { c.Scopes, c.NoText = []string{"s"}, true }
-	t.Cleanup(func() { dashboardHook = nil })
+	hooksAt(t, root).dashboard = func(c *control.Caller) { c.Scopes, c.NoText = []string{"s"}, true }
 	runDaemon(t, root)
 	base, cookie := dashSignIn(t, root)
 
@@ -551,8 +551,7 @@ func terminalRoot(t *testing.T) string {
 	cfg["dashboard"] = map[string]any{"listen": "127.0.0.1:0"}
 	b, _ = json.Marshal(cfg)
 	os.WriteFile(p, b, 0o600)
-	dashboardHook = func(c *control.Caller) { c.Scopes = []string{"s"} }
-	t.Cleanup(func() { dashboardHook = nil })
+	hooksAt(t, root).dashboard = func(c *control.Caller) { c.Scopes = []string{"s"} }
 	return root
 }
 
@@ -596,6 +595,7 @@ func readTo(t *testing.T, ch <-chan sseEvent, run string, pos uint64, want strin
 // from the page's last position, takes no input, and answers a thread
 // outside the caller's scopes as one that does not exist.
 func TestDashboardTerminalStream(t *testing.T) {
+	t.Parallel()
 	root := terminalRoot(t)
 	_, logged := runDaemonLog(t, root)
 	base, cookie := dashSignIn(t, root)
@@ -733,7 +733,7 @@ func TestDashboardCallerOfAPerson(t *testing.T) {
 			if input && !terms {
 				continue // refused at start (instance.TestHostInputConfig)
 			}
-			owner := dashboardCaller(dir, scopes, terms, input, "ada")
+			owner := dashboardCaller("", dir, scopes, terms, input, "ada")
 			if owner.Principal != "ada" || !slices.Equal(owner.Scopes, scopes) || owner.May.Has(control.OpHost) != terms ||
 				owner.May.Has(control.OpHostInput) != input ||
 				!owner.May.Has(control.OpRead) || !owner.May.Has(control.OpSend|control.OpAnswer|control.OpStop|control.OpAttach) || owner.May.Has(control.OpSignIn) ||
@@ -741,7 +741,7 @@ func TestDashboardCallerOfAPerson(t *testing.T) {
 				owner.Via != "dashboard" {
 				t.Fatalf("host_terminals %v, host_input %v: the owner's dashboard caller %+v", terms, input, owner)
 			}
-			other := dashboardCaller(dir, scopes, terms, input, "grace")
+			other := dashboardCaller("", dir, scopes, terms, input, "grace")
 			if other.Principal != "grace" || !slices.Equal(other.Scopes, []string{"x"}) || other.May != control.OpRead {
 				t.Fatalf("host_terminals %v, host_input %v: grace's dashboard caller %+v", terms, input, other)
 			}

@@ -269,6 +269,7 @@ func TestDashboardAttachEndsWhenIdle(t *testing.T) {
 // Refused: a person who is not the owner, a thread whose agent runs on
 // pipes, a closed thread, and a handshake without the page's Origin.
 func TestDashboardAttachRefusals(t *testing.T) {
+	t.Parallel()
 	// A thread on pipes.
 	root := newRoot(t)
 	withDashboard(t, root, map[string]any{"listen": "127.0.0.1:0"})
@@ -292,11 +293,11 @@ func TestDashboardAttachRefusals(t *testing.T) {
 		t.Errorf("a handshake without Origin: %v %v", resp, err)
 	}
 	// Another person, whose Caller the daemon gives no OpAttach.
-	dashboardHook = func(cl *control.Caller) { cl.Principal, cl.May = "grace", control.OpRead }
+	hooksAt(t, root).dashboard = func(cl *control.Caller) { cl.Principal, cl.May = "grace", control.OpRead }
 	if _, m := startAttach(t, base, s, id); m.Attached != nil || !strings.Contains(m.Refused, "only the owner") {
 		t.Errorf("another person: %+v", m)
 	}
-	dashboardHook = nil
+	hooksAt(t, root).dashboard = nil
 	// A closed thread.
 	if code, _, errOut := cli(t, "close", "--root", root, fmt.Sprint(int64(id))); code != 0 {
 		t.Fatalf("hataori close: %d %s", code, errOut)

@@ -33,6 +33,7 @@ func grouped(n int64) string {
 // selects its thread's tab; a state change in the event stream shows in
 // its row within two seconds.
 func TestDashboardAllThreadsTable(t *testing.T) {
+	t.Parallel()
 	root := terminalRoot(t)
 	runDaemon(t, root)
 	c, err := wire.Dial(root)

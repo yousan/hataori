@@ -77,6 +77,7 @@ func (wt *wakeTest) failed(t *testing.T, id control.ThreadID) {
 // after a sleep, without the project's hook; an ordinary start of its there
 // is blocked. Nobody else's start is made so.
 func TestResearchThreadStartsWithoutTheSettings(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t, budget(0, 0, 0), autonomy("act"), settingsDialog)
 	stop, owner, sv := wt.start(t)
 	defer stop()
@@ -111,6 +112,7 @@ func TestResearchThreadStartsWithoutTheSettings(t *testing.T) {
 // Under propose the approver is shown that the thread is research, without
 // the repository's settings, and the approved start is made so.
 func TestResearchThreadProposed(t *testing.T) {
+	t.Parallel()
 	f := newSvAutonomy(t, "propose", settingsDialog)
 	n := f.propose(t, supervisor.ToolStart, map[string]any{"repo": f.wt.repo, "text": "reply looked it up", "research": true})
 	shown := f.shown(t, n)
@@ -154,6 +156,7 @@ func (f *svAutonomy) requests(t *testing.T) []string {
 // An approved proposal whose thread failed: the failure wakes the
 // supervisor, and the decision does not say that the thread runs.
 func TestApprovedProposalThatFails(t *testing.T) {
+	t.Parallel()
 	f := newSvAutonomy(t, "propose", settingsDialog)
 	n := f.propose(t, supervisor.ToolStart, map[string]any{"repo": f.wt.repo, "text": "reply changed it"})
 	f.press(t, f.shown(t, n), e2eHook, "Approve")
@@ -174,6 +177,7 @@ func TestApprovedProposalThatFails(t *testing.T) {
 // An agent that cannot leave the project's settings out is not started for
 // a research thread: the call refuses before any worker artifact is made.
 func TestResearchThreadOfAnAgentThatKeepsTheSettings(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t, budget(0, 0, 0), autonomy("act"), func(cfg map[string]any) {
 		ads := cfg["adapters"].(map[string]any)
 		c := ads[fake.Name].(fake.Config)
@@ -203,6 +207,7 @@ func TestResearchThreadOfAnAgentThatKeepsTheSettings(t *testing.T) {
 // again: the failure's wake gives the turn end and its output with it, and
 // the next hour, also after a restart, neither again.
 func TestFailedThreadWithATurnEndHeld(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t, budget(2, 0, 0), autonomy("act"))
 	stop, owner, sv := wt.start(t)
 	defer func() { stop() }()
@@ -241,6 +246,7 @@ func TestFailedThreadWithATurnEndHeld(t *testing.T) {
 // A failure not given yet, as the supervisor's own turn runs, is not given
 // once a person closed the thread.
 func TestFailedThreadThatIsClosed(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t, budget(0, 0, 0), autonomy("act"), settingsDialog)
 	stop, owner, sv := wt.start(t)
 	defer stop()
@@ -268,6 +274,7 @@ func TestFailedThreadThatIsClosed(t *testing.T) {
 // does a research thread that fails, across a restart too. What the budget
 // holds comes in the next hour, without them.
 func TestFailedThreadWakesTheSupervisorOnce(t *testing.T) {
+	t.Parallel()
 	missing := "file:///nonexistent/" + t.Name() + ".git"
 	wt := newWakeTest(t, budget(2, 0, 0), autonomy("act"), settingsDialog, func(cfg map[string]any) {
 		sv := cfg["scopes"].([]map[string]any)[0]["supervisor"].(map[string]any)
@@ -309,6 +316,7 @@ func TestFailedThreadWakesTheSupervisorOnce(t *testing.T) {
 // alone, and after a restart and the hour the held one comes without it. A
 // thread started in a wake's turn, which no person asked for, is told too.
 func TestFailedThreadPastAHold(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t, budget(2, 0, 0), autonomy("act"), settingsDialog, func(cfg map[string]any) {
 		cfg["scopes"].([]map[string]any)[0]["supervisor"].(map[string]any)["instructions"] = "wake-script"
 	})
@@ -361,6 +369,7 @@ func TestFailedThreadPastAHold(t *testing.T) {
 // A failed start's wake that the daemon had stored, or sent, when it died is
 // given once.
 func TestFailedThreadOnceAcrossARestart(t *testing.T) {
+	t.Parallel()
 	for _, step := range []string{"stored", "sent"} {
 		t.Run(step, func(t *testing.T) {
 			wt := newWakeTest(t, budget(0, 0, 0), autonomy("act"), settingsDialog)
@@ -408,6 +417,7 @@ func (wt *wakeTest) withoutSettings(t *testing.T, owner *wire.Client, id control
 // A thread that failed to start and that a person starts after all still is
 // the one that person asked for: the failure's wake leaves #677's mark.
 func TestAskedThreadThatFailedFirst(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t, budget(2, 0, 0), autonomy("act"), settingsDialog)
 	stop, owner, sv := wt.start(t)
 	defer stop()
@@ -426,6 +436,7 @@ func TestAskedThreadThatFailedFirst(t *testing.T) {
 // A failure not given yet, as the supervisor's own turn runs, is not given
 // once the thread runs after all.
 func TestFailedThreadThatRunsAfterAll(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t, budget(0, 0, 0), autonomy("act"), settingsDialog)
 	stop, owner, sv := wt.start(t)
 	defer stop()
@@ -451,6 +462,7 @@ func TestFailedThreadThatRunsAfterAll(t *testing.T) {
 // Nothing else that fails wakes it: a thread a person started, and a session
 // that could not resume, which another replaced.
 func TestOtherFailuresDoNotWakeTheSupervisor(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t, budget(0, 0, 0), autonomy("act"), settingsDialog)
 	stop, owner, sv := wt.start(t)
 	defer stop()

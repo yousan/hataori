@@ -111,9 +111,8 @@ func (b *browser) untilFilled(what, selector string, cols, rows int) fitted {
 // nothing; the scrollback still scrolls; the narrow list is as before.
 func TestDashboardTerminalFillsPane(t *testing.T) {
 	rig := newHostTerminalRig(t)
-	hostTermsHook = func(l *hostterm.Lister) { l.Tmux = rig.socket }
-	t.Cleanup(func() { hostTermsHook = nil })
 	root := terminalRoot(t)
+	hooksAt(t, root).hostTerms = func(l *hostterm.Lister) { l.Tmux = rig.socket }
 	setConfig(t, root, func(cfg map[string]any) { cfg["host_terminals"] = true })
 	runDaemon(t, root)
 	c, err := wire.Dial(root)
