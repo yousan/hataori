@@ -9,7 +9,10 @@ const same = isDeepStrictEqual;
 // duplicate/unknown runs are still rejected by the compatibility reducer.
 const orderedHosts = inventory => ({ ...inventory, entries: inventory.entries.map(host => ({ ...host,
   capabilities: Array.isArray(host?.capabilities) ? [...host.capabilities].sort() : host?.capabilities,
-})).sort((left, right) => String(left.runIdentity).localeCompare(String(right.runIdentity))) });
+})).sort((left, right) => {
+  const a = String(left.runIdentity), b = String(right.runIdentity);
+  return a < b ? -1 : a > b ? 1 : 0;
+}) });
 function freeze(value) {
   if (value && typeof value === 'object') {
     for (const child of Object.values(value)) freeze(child);

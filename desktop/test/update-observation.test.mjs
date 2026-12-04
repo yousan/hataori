@@ -109,6 +109,9 @@ test('pre-cancelled and empty complete inventory', async () => {
 test('equivalent object keys, host enumeration and capability ordering remain eligible', async () => {
   const { state, options } = fixture();
   state.hosts.entries[0].capabilities.push('extra-capability');
+  // Opaque identities remain distinct even when locale collation equates them.
+  state.hosts.entries[0].runIdentity = 'caf\u00e9';
+  state.hosts.entries[1].runIdentity = 'cafe\u0301';
   const reverseKeys = value => Object.fromEntries(Object.entries(value).reverse());
   let candidates = 0, currents = 0, hosts = 0;
   options.readCandidate = () => {
