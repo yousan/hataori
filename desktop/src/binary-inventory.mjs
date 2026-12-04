@@ -29,7 +29,7 @@ export async function collectBinaryInventory({ readGeneration, readSelection, re
   const facts = { complete: false, releases: [], hosts: [], hooks: [] };
   const fail = reason => Object.freeze({ ...planBinaryRetention(facts), complete: false,
     reason, unreferenced: Object.freeze([]) });
-  async function read(callback, context = {}) {
+  async function read(callback, context = {}, validate = () => {}) {
     if (signal?.aborted) throw new Error('cancelled');
     let onAbort;
     try {
@@ -43,6 +43,8 @@ export async function collectBinaryInventory({ readGeneration, readSelection, re
         }),
       ]);
       if (signal?.aborted) throw new Error('cancelled');
+      // Check collection bounds before copying any callback-owned page data.
+      validate(result);
       // Readers may reuse their objects. Keep each page/selection as observed.
       return structuredClone(result);
     } finally {
@@ -72,8 +74,10 @@ export async function collectBinaryInventory({ readGeneration, readSelection, re
       for (let index = 0; index < maxPages; index++) {
         const limit = Math.min(pageSize, maxEntries - facts[key].length);
         if (limit < 1) throw new Error('entry bound');
-        const page = await read(callback, { generation: facts.generation, cursor, limit });
-        if (!Array.isArray(page?.entries) || page.entries.length > limit || typeof page.complete !== 'boolean') throw new Error('invalid page');
+        const page = await read(callback, { generation: facts.generation, cursor, limit }, value => {
+          if (!Array.isArray(value?.entries) || value.entries.length > limit || typeof value.complete !== 'boolean') throw new Error('invalid page');
+          if (value.nextCursor !== null && (!text(value.nextCursor) || value.nextCursor.length > 1024)) throw new Error('invalid cursor');
+        });
         facts[key].push(...page.entries);
         if (page.complete === true && page.nextCursor === null) return;
         if (page.complete !== false || !text(page.nextCursor) || page.nextCursor.length > 1024 || cursors.has(page.nextCursor)) throw new Error('incomplete page');

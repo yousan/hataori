@@ -152,3 +152,15 @@ test('a reference created after the final hook page invalidates an otherwise com
   assert.equal(result.complete, false);
   assert.deepEqual(result.unreferenced, []);
 });
+
+
+test('rejects oversized pages before copying their entries', async () => {
+  const { state, options } = fixture();
+  let copied = 0;
+  const entry = { ...state.hosts[0], get copySentinel() { copied++; return true; } };
+  options.readHosts = () => ({ entries: [entry, entry], complete: true, nextCursor: null });
+  const result = await collectBinaryInventory(options);
+  assert.equal(result.complete, false);
+  assert.deepEqual(result.unreferenced, []);
+  assert.equal(copied, 0);
+});
