@@ -31,13 +31,10 @@ func (c *checker) remoteReferences(reads []string) (Reason, error) {
 		if !fi.IsDir() {
 			continue // A bundle or gitfile has no refs directory of its own.
 		}
-		// gitReads also lists a non-bare remote's working tree, where refs or
-		// reftable are only project files. Git takes no directory without a
-		// HEAD as a repository, so only a directory with one holds references.
-		if _, err := os.Lstat(filepath.Join(r, "HEAD")); errors.Is(err, fs.ErrNotExist) {
-			continue
-		} else if err != nil {
+		if repository, err := gitMayTake(r); err != nil {
 			return "", err
+		} else if !repository {
+			continue
 		}
 		for _, name := range []string{"refs", "packed-refs", "reftable"} {
 			p := filepath.Join(r, name)
@@ -54,6 +51,30 @@ func (c *checker) remoteReferences(reads []string) (Reason, error) {
 		}
 	}
 	return "", nil
+}
+
+// gitMayTake reports whether git could take the directory r as a repository.
+// gitReads also lists a non-bare remote's working tree, where refs or reftable
+// are only project files. Git takes a directory as a repository only when it
+// has HEAD, and objects and refs in its common directory (is_git_directory).
+// A linked worktree's common directory is in the reads on its own, so only
+// HEAD is required of one with a commondir file. Every entry that exists in
+// any form counts, so a dangling or unreadable one is still examined.
+func gitMayTake(r string) (bool, error) {
+	names := []string{"HEAD", "objects", "refs"}
+	if _, err := os.Lstat(filepath.Join(r, "commondir")); err == nil {
+		names = names[:1]
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return false, err
+	}
+	for _, name := range names {
+		if _, err := os.Lstat(filepath.Join(r, name)); errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		} else if err != nil {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 func (c *checker) remoteReferencePath(p string, directory bool, depth int, budget *int, seen map[string]bool) (Reason, error) {

@@ -158,7 +158,7 @@ func TestRemoteWorkingTreeFilesAreNotReferences(t *testing.T) {
 	x.git(x.clone, "push", "origin", "main")
 	remote := filepath.Join(x.tmp, "non-bare")
 	x.git(x.tmp, "clone", "-q", x.bare, remote)
-	for _, name := range []string{"refs", "reftable", "packed-refs"} {
+	for _, name := range []string{"HEAD", "refs", "reftable", "packed-refs"} {
 		if err := os.WriteFile(filepath.Join(remote, name), []byte("project file\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
