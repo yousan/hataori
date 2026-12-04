@@ -750,7 +750,7 @@ func room(ctx context.Context, root *os.Root, more bool, grown int64) error {
 		return nil
 	})
 	var why refusal
-	if errors.As(err, &why) {
+	if errors.As(err, &why) && retained > 0 {
 		// The quota walk stops at its limit. These are observed counts, not
 		// an inventory or proof that any retained inode is safe to delete.
 		return refusal(fmt.Sprintf("retained recovery: %d entries, %d bytes observed before quota scan stopped; .files-replaced-* beside replaced files (hidden from Files); no automatic cleanup; ask the file manager to reconcile; %s", retained, retainedBytes, why))
@@ -1082,9 +1082,11 @@ func (s *ScopeFiles) settle(ctx context.Context, dir string, root *os.Root) erro
 }
 
 // clear removes the daemon's own file of w, where w's path leads to it, and
-// reports whether w was made, by what is there. That file is gone once w
-// replaced a file, and a second name of the new one once w made it; without
-// it, w was made unless what it was to replace is still there. That tells
+// reports whether w was made, by what is there. Immediately after placement,
+// that file is a second name of the placed file, whether w made a new file or
+// replaced one; after a replacement, a retained predecessor that is another
+// file than it also shows that w was placed. Without it, w was made unless
+// what it was to replace is still there. That tells
 // nothing of a write whose file someone changed since, and as little does
 // its own file beside another where there was none: it counts as made, so
 // that one of the user's files is named once too often rather than not at

@@ -51,8 +51,10 @@ ordinary `work_record` updates eventually stop. The refusal leaves the current
 record unchanged and reports the quota and observed retention count, bytes and
 location; it does not silently record a successful update.
 
-Quota refusal reports entries and bytes observed before the bounded quota scan
-stopped, not a complete inventory. Recovery names are `.files-replaced-*` beside
+When the bounded quota scan observed retained entries before it stopped, the
+quota refusal reports those entries and bytes; this is not a complete
+inventory. A refusal in a directory where the scan saw none names only the
+limit. Recovery names are `.files-replaced-*` beside
 the replaced file, including inside `notes/` for work records. Bytes count
 non-directory entries, including those below a retained directory, once per
 directory entry; hard links may count the same inode more than once. These

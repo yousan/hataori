@@ -139,6 +139,24 @@ func TestFilesReplacementQuotaExplainsRetainedContent(t *testing.T) {
 	}
 }
 
+// A quota refusal in a directory with no retained predecessor names only the
+// limit: it must not point at retained recovery files that are not there.
+func TestFilesQuotaWithoutRetention(t *testing.T) {
+	f := newFilesFixture(t)
+	put(t, f.dir, "plan.md", "base")
+	sized(t, f.dir, "full", dirBytes)
+	_, err := f.own.Files(context.Background(), writeOf("plan.md", "new", versionOf("base")))
+	if err == nil {
+		t.Fatal("over-quota write was accepted")
+	}
+	if msg := err.Error(); !strings.Contains(msg, "more than 20 MB") || strings.Contains(msg, "retained recovery") || strings.Contains(msg, replacedPrefix) {
+		t.Errorf("quota refusal without retained entries: %s", msg)
+	}
+	if holds(t, f.dir, "plan.md") != "base" {
+		t.Fatal("quota refusal changed existing content")
+	}
+}
+
 func TestFilesReplacementCrashAccountsForInstalledWrite(t *testing.T) {
 	const rootEnv = "HATAORI_TEST_INSTALLED_CRASH_ROOT"
 	const pathEnv = "HATAORI_TEST_INSTALLED_CRASH_PATH"
