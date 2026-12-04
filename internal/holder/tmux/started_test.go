@@ -1001,7 +1001,6 @@ func TestStopLeavesAnotherChildOfTheServerAlone(t *testing.T) {
 // Stop ends the agent beside a dead pane whose program had the same number,
 // and one tmux takes for alive also without ps, from tmux 3.3 on.
 func TestStopEndsAnAgentTmuxTellsOf(t *testing.T) {
-	path := os.Getenv("PATH")
 	for _, c := range []struct {
 		name, agent string
 		stale       bool
@@ -1042,21 +1041,10 @@ func TestStopEndsAnAgentTmuxTellsOf(t *testing.T) {
 				t.Setenv("PATH", "/nowhere")
 			}
 			res, err := h.Stop(t.Context(), w, time.Second, time.Second)
-			gone := groupGone(w.Process)
-			if err != nil || !gone {
-				// Diagnose only this fixture's group, after restoring ps for
-				// observation; Stop and the original liveness check ran without it.
-				t.Setenv("PATH", path)
-				members, listErr := group(t.Context(), w.Process)
-				t.Logf("fixture group after Stop: %+v; inspection: %v", members, listErr)
-				r, _ := parseRef(w)
-				end, endErr := h.endOf(t.Context(), r, w.Process)
-				t.Logf("fixture pane after Stop: %+v; inspection: %v", end, endErr)
-			}
 			if err != nil || res.Already || res.Left != "" || res.Signals == "" {
 				t.Errorf("Stop: %+v %v", res, err)
 			}
-			if !gone {
+			if !groupGone(w.Process) {
 				t.Error("the agent runs on")
 			}
 		})

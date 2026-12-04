@@ -78,6 +78,11 @@ jobs:
       matrix:
         version: ['3.2', '3.2a', '3.4', '3.8']
         include:
+          # Distributions build tmux with utempter, which ignores SIGCHLD
+          # while it updates utmp as a pane closes: tmux may miss the end of
+          # the pane's process then (#933).
+          - version: '3.4'
+            utempter: true
           # Start requires >=3.2; these release families exercise the exact
           # pipe command directly, including versions before that minimum.
           - version: '3.0a'
@@ -94,6 +99,7 @@ jobs:
             tests: '^TestPipeCommandPreservesLiteralPaths$'
     env:
       TMUX_VERSION: ${{ matrix.version }}
+      UTEMPTER: ${{ matrix.utempter && 'true' || 'false' }}
       TEST_COUNT: ${{ inputs.count || '1' }}
       TEST_NAMES: ${{ matrix.version == '3.3a' && inputs.full_holder_3_3a && '.' || matrix.tests || inputs.tests || '.' }}
     steps:
@@ -107,16 +113,30 @@ jobs:
         id: tmux-build
         run: |
           set -eu
+          packages=
           if ! pkg-config --exists libevent ncurses || ! command -v bison >/dev/null; then
+            packages="libevent-dev libncurses-dev bison"
+          fi
+          if [ "$UTEMPTER" = true ] && [ ! -e /usr/include/utempter.h ]; then
+            packages="$packages libutempter-dev"
+          fi
+          if [ -n "$packages" ]; then
             sudo apt-get -o Dir::Etc::sourcelist="sources.list.d/ubuntu.sources" -o Dir::Etc::sourceparts="-" update
-            sudo apt-get install -y libevent-dev libncurses-dev bison
+            sudo apt-get install -y $packages
           fi
           curl -fsSL "https://github.com/tmux/tmux/releases/download/$TMUX_VERSION/tmux-$TMUX_VERSION.tar.gz" -o "$RUNNER_TEMP/tmux.tar.gz"
           tar -xzf "$RUNNER_TEMP/tmux.tar.gz" -C "$RUNNER_TEMP"
           cd "$RUNNER_TEMP/tmux-$TMUX_VERSION"
-          ./configure --prefix="$RUNNER_TEMP/tmux-install"
+          configure=
+          if [ "$UTEMPTER" = true ]; then
+            configure=--enable-utempter
+          fi
+          ./configure --prefix="$RUNNER_TEMP/tmux-install" $configure
           make -j2
           make install
+          if [ "$UTEMPTER" = true ]; then
+            ldd "$RUNNER_TEMP/tmux-install/bin/tmux" | grep -q libutempter
+          fi
           echo "$RUNNER_TEMP/tmux-install/bin" >> "$GITHUB_PATH"
       - name: Test the holder
         run: |
@@ -126,7 +146,7 @@ jobs:
           go test -timeout 150m -count="$TEST_COUNT" -run "$TEST_NAMES" ./internal/holder/tmux
       - name: Repeat the no-ps stop regression on tmux 3.4
         if: ${{ !cancelled() && steps.tmux-build.outcome == 'success' && matrix.version == '3.4' }}
-        run: go test -v -timeout 15m -count=50 -run '^TestStopEndsAnAgentTmuxTellsOf$' ./internal/holder/tmux
+        run: go test -timeout 15m -count=50 -run '^TestStopEndsAnAgentTmuxTellsOf$' ./internal/holder/tmux
       - name: Test closed-terminal ownership through the runner
         if: ${{ !cancelled() && steps.tmux-build.outcome == 'success' && !matrix.tests }}
         run: go test -timeout 5m -count="$TEST_COUNT" -run '^TestClosedTerminal' ./internal/runner
