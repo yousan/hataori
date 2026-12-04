@@ -383,7 +383,7 @@ func (h *Holder) findEnded(ctx context.Context, r ref, process int) (pane, error
 			if time.Now().After(deadline) {
 				break
 			}
-			h.tmux(ctx, r, nil, ifPane(r.Pane, "run-shell -b -t "+r.Pane+" true", fmt.Sprintf("#{==:#{pid},%d}", r.Server))...)
+			h.reap(ctx, r)
 			time.Sleep(50 * time.Millisecond)
 		}
 		p, err = h.findStarted(ctx, r, process) // also when tmux saw it since
@@ -392,6 +392,12 @@ func (h *Holder) findEnded(ctx context.Context, r ref, process int) (pane, error
 		}
 	}
 	return p, err
+}
+
+// reap has tmux look at its children, and reap those that ended: the end
+// of the job it runs makes it look at all of them.
+func (h *Holder) reap(ctx context.Context, r ref) {
+	h.tmux(ctx, r, nil, ifPane(r.Pane, "run-shell -b -t "+r.Pane+" true", fmt.Sprintf("#{==:#{pid},%d}", r.Server))...)
 }
 
 // runsExec reports whether a pane's start command, as tmux prints it, is
@@ -602,7 +608,7 @@ func (h *Holder) stopStarted(ctx context.Context, r ref, process int, interrupt,
 				break
 			}
 			sent = append(sent, s.name)
-			if waitGone(pgid, s.grace) {
+			if waitGone(pgid, s.grace, func() { h.reap(ctx, r) }) {
 				break
 			}
 		}
@@ -815,30 +821,47 @@ func groupGone(pgid int) bool { return noGroup(pgid) || onlyZombies(pgid) }
 
 func noGroup(pgid int) bool { return errors.Is(syscall.Kill(-pgid, 0), syscall.ESRCH) }
 
-// onlyZombies looks twice: ps reads one process after the other, and may miss
-// one started meanwhile by one that it then reads as ended.
 func onlyZombies(pgid int) bool {
-	for range 2 {
-		ps, err := group(context.Background(), pgid)
-		if err != nil || slices.ContainsFunc(ps, func(p member) bool { return !p.zombie }) {
-			return false
-		}
-		if len(ps) == 0 {
-			return noGroup(pgid) // reaped since
-		}
-	}
-	return true
+	only, _ := zombiesOnly(pgid)
+	return only
 }
 
-func waitGone(pgid int, d time.Duration) bool {
+// zombiesOnly is onlyZombies, with the error when ps cannot tell. It looks
+// twice: ps reads one process after the other, and may miss one started
+// meanwhile by one that it then reads as ended.
+func zombiesOnly(pgid int) (bool, error) {
+	for range 2 {
+		ps, err := group(context.Background(), pgid)
+		if err != nil {
+			return false, err
+		}
+		if slices.ContainsFunc(ps, func(p member) bool { return !p.zombie }) {
+			return false, nil
+		}
+		if len(ps) == 0 {
+			return noGroup(pgid), nil // reaped since
+		}
+	}
+	return true, nil
+}
+
+// waitGone waits up to d for no process of the group to run. tmux may miss
+// the end of its child (see findEnded), which then stays unreaped in the
+// group; without ps it cannot be told from one that runs, so reap, when ps
+// cannot tell, has tmux reap it.
+func waitGone(pgid int, d time.Duration, reap func()) bool {
 	look := time.Now().Add(100 * time.Millisecond) // mostly it is reaped by then
 	for deadline := time.Now().Add(d); ; time.Sleep(5 * time.Millisecond) {
 		if noGroup(pgid) {
 			return true
 		}
 		if now := time.Now(); now.After(look) {
-			if onlyZombies(pgid) {
+			only, err := zombiesOnly(pgid)
+			if only {
 				return true
+			}
+			if err != nil {
+				reap()
 			}
 			look = time.Now().Add(100 * time.Millisecond)
 		}
