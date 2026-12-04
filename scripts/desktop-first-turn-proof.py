@@ -5,11 +5,13 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 import tarfile
 
-DESKTOP = "9bd7db3289e213ebe300c7774ca8b0758739f42d"
+# Reviewed desktop integration on main, including conversation provenance.
+DESKTOP = "b1e040c0cbe8e1ff746d531334ccac2cb17b7155"
 MAIN = "3dde8ec77e8b3a5cc2fec9a7b750c4dfc0a06df1"
 TIMEOUT = "22d8cfcc86c73b00e74c80c7631b0e4499f7140a"
 RUNNER = "internal/runner/runner.go"
@@ -28,9 +30,17 @@ def compose(candidate, companion, output, head):
 
     def git(*args, data=None, index=None, repo=candidate):
         extra = {"GIT_INDEX_FILE": str(index)} if index else {}
-        return subprocess.run(["git", "-C", str(repo), *args], input=data,
-                              env=env | extra, stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, check=True, timeout=60).stdout
+        command = ["git", "-C", str(repo), *args]
+        try:
+            return subprocess.run(command, input=data, env=env | extra,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  check=True, timeout=60).stdout
+        except subprocess.CalledProcessError as exc:
+            print("Git command failed: " + shlex.join(command), file=sys.stderr)
+            for label, stream in [("stdout", exc.stdout), ("stderr", exc.stderr)]:
+                print(label + ":", file=sys.stderr)
+                print((stream or b"").decode("utf-8", errors="replace"), file=sys.stderr)
+            raise
 
     for repo, expected in [(candidate, head), (companion, DESKTOP)]:
         if git("rev-parse", "HEAD", repo=repo).decode().strip() != expected:
