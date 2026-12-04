@@ -2,13 +2,87 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
 
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/host"
+	"github.com/yousan/hataori/internal/store"
 )
+
+func TestResidentCapWaitsForCandidateRecovery(t *testing.T) {
+	for _, barrier := range []string{"catching up", "read error", "unchecked machine"} {
+		t.Run(barrier, func(t *testing.T) {
+			// Records only: the healthy follower can enforce the cap while
+			// another candidate has stale idle state. No hosts or tmux run.
+			f := newFixture(t, options{})
+			r := f.run
+			r.MaxResidentAgents = 1
+			machine := store.LocalMachine
+			if barrier == "unchecked machine" {
+				machine = "build"
+				if err := f.st.SyncMachines(context.Background(), []store.MachineBinding{{Key: machine, SSH: "worker", Root: "fixture"}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := f.st.DB.Exec(`INSERT INTO threads(id,scope,key,started_by,state,created_at,updated_at,machine) VALUES(1,'s','candidate','owner','idle',0,1,?)`, machine); err != nil {
+				t.Fatal(err)
+			}
+			for _, q := range []string{
+				`INSERT INTO threads(id,scope,key,started_by,state,created_at,updated_at) VALUES(2,'s','healthy','owner','running',0,1)`,
+				`INSERT INTO sessions(id,thread_id,agent,state,created_at,updated_at) VALUES(1,1,'fake','idle',0,1),(2,2,'fake','running',0,1)`,
+			} {
+				if _, err := f.st.DB.Exec(q); err != nil {
+					t.Fatal(err)
+				}
+			}
+			candidate := &live{id: 1, dir: t.TempDir()}
+			r.live = map[int64]*live{1: candidate, 2: {id: 2}}
+			// These records have no follower goroutines for Close to join.
+			t.Cleanup(func() { r.live = nil })
+			clear := func() {
+				candidate.catchingUp = false
+				candidate.readErr = nil
+			}
+			switch barrier {
+			case "catching up":
+				candidate.catchingUp = true
+			case "read error":
+				candidate.readErr = errors.New("retained output unavailable")
+			case "unchecked machine":
+				r.AwayEnabled = true
+				connected := false
+				r.Remotes = map[string]RemoteMachine{"build": {Connection: func() Connection {
+					return Connection{Connected: connected, Token: "generation"}
+				}}}
+				clear = func() { connected = true }
+			}
+			// This is the follower's ordinary asynchronous entry point.
+			r.checkResidentCap()
+			r.residentMu.Lock()
+			r.residentMu.Unlock()
+			if got := sessionState(t, f.st, 1); got != "idle" || !candidate.drain.IsZero() {
+				t.Fatalf("unreconciled candidate: state %s, drain %v", got, candidate.drain)
+			}
+			if got := counts(t, f.st)["state"]; got != 0 {
+				t.Fatalf("unreconciled candidate recorded %d idle transitions", got)
+			}
+			clear()
+			r.enforceResidentCap()
+			if got := sessionState(t, f.st, 1); got != "asleep" || candidate.drain.IsZero() {
+				t.Fatalf("reconciled candidate: state %s, drain %v", got, candidate.drain)
+			}
+			if got := counts(t, f.st)["state"]; got != 1 {
+				t.Fatalf("reconciled candidate recorded %d state transitions, want one", got)
+			}
+			if got := sessionState(t, f.st, 2); got != "running" {
+				t.Fatalf("healthy follower changed state: %s", got)
+			}
+		})
+	}
+}
 
 // Hold the cap while the fake agents and their known idle order are set
 // up. Followers skip a cap pass in progress; their next pass exercises the
