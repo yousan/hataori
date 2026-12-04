@@ -67,14 +67,20 @@ func endInExitWindow(t *testing.T, outcome string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		t.Fatal(err)
-	}
+	released := false
 	release := func() {
-		unix.Flock(int(lock.Fd()), unix.LOCK_UN)
-		lock.Close()
+		if !released {
+			released = true
+			unix.Flock(int(lock.Fd()), unix.LOCK_UN)
+			lock.Close()
+		}
 	}
 	t.Cleanup(release)
+	// The status precedes the real host's unlock; take the lock once it is
+	// released, as the host held it a moment before.
+	eventually(t, "the exited host's lock", func() bool {
+		return unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB) == nil
+	})
 	if f.r.ended(run) || !host.Running(hostDir) {
 		t.Fatal("did not establish the exit window")
 	}
