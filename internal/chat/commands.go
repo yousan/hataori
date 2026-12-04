@@ -183,6 +183,12 @@ func (f *FrontEnd) textCommand(in surface.Inbound) (surface.Command, bool) {
 	if parsed, yes := textModelArgs(o.Prompt); yes {
 		o.Prompt = modelCommand
 		args = parsed
+		if o.Machine != "" || o.Agent != "" || o.Repo != "" || o.Model != "" || o.Effort != "" {
+			// A model command that carries start options is malformed. Keep it a
+			// command, which refuses it, so it is never read as a Start order.
+			args = []surface.Arg{{Name: "invalid"}}
+			o.Machine, o.Agent, o.Repo, o.Model, o.Effort = "", "", "", "", ""
+		}
 	}
 	if !ok || o.Machine != "" || o.Agent != "" || o.Repo != "" || o.Model != "" || o.Effort != "" || (o.Prompt != stopCommand && o.Prompt != statusCommand && o.Prompt != dashboardCommand && o.Prompt != modelCommand) {
 		return surface.Command{}, false
