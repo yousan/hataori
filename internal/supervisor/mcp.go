@@ -58,10 +58,12 @@ const Instructions = "Tools of this channel's supervisor, its development manage
 	"You can list, read, start and send to threads; a send or a start may become a proposal that a person approves. You can ask a person to approve interrupting a running turn: it always needs one. " +
 	"Your messages reach a thread marked as the supervisor's, but for an answer to its question. You can read the issues, pull requests and checks of this channel's repositories, read only: " +
 	"check there before you call a thing done, and take a thread's answer as its claim. You can set a reminder to be woken at a time, rather than wait for a turn end that may not come. " +
+	hostStatusInstruction +
 	"No tool here writes to a forge, destroys work, runs a command or deploys. What you may do is the config's, and hataori enforces it here."
 
 // The tools, in the order tools/list gives them.
 const (
+	ToolHostStatus     = "host_status"
 	ToolList           = "list_threads"
 	ToolRead           = "read_thread"
 	ToolSend           = "send_to_thread"
@@ -168,6 +170,7 @@ const researchCapabilityNote = ". Available only when the loaded configuration r
 
 // tools is what tools/list returns.
 var tools = []tool{
+	{ToolHostStatus, "Read the local daemon host: absolute 1-, 5- and 15-minute load averages, CPU count, available and total memory, available disk at the configured hataori root, and the observation start time; unavailable values are unknown. No arguments or remote hosts.", object(map[string]any{})},
 	{ToolList, "List the threads of this channel: number, state, title, who started it, and the last line of output. " +
 		"Closed and removed threads, and those asleep for a day or more, are only counted, by state, unless state is all. The other tools take any thread's number, listed or not.",
 		object(map[string]any{"state": map[string]any{"type": "string", "description": "which to list: open, the default, or all", "enum": []string{listOpen, listAll}}})},
@@ -338,6 +341,9 @@ func (m *MCP) connect() (control.API, error) {
 // call runs one tool and returns its answer, or an error whose text names
 // the reason for the model.
 func (m *MCP) call(ctx context.Context, name string, raw json.RawMessage) (string, error) {
+	if name == ToolHostStatus {
+		return m.hostStatus(ctx, raw)
+	}
 	if name == ToolWork {
 		return m.work(ctx, raw)
 	}

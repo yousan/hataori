@@ -103,6 +103,9 @@ var Efforts = []string{"low", "medium", "high", "xhigh", "max"}
 // API is the core's single entry point. Implementations are bound to one
 // Caller and refuse any call the Caller may not make.
 type API interface {
+	// HostStatus reads the local daemon host through a supervisor-bound
+	// connection, with no caller-selected path or machine. Since 4.8.
+	HostStatus(ctx context.Context) (HostStatus, error)
 	// Threads lists the threads the caller may see that match f.
 	Threads(ctx context.Context, f Filter) ([]ThreadInfo, error)
 	// Thread returns state, open requests and the last output, capped at
