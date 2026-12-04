@@ -50,27 +50,29 @@ func idOf(fi os.FileInfo) (fileID, bool) {
 	return fileID{st.Dev, st.Ino}, true
 }
 
-// holds reports whether process pid has the file mark open: false also
-// when its descriptors cannot be read.
-func holds(pid int, mark fileID) bool {
+// holds reports whether process pid has the file mark open. A process
+// whose descriptors cannot be read is not of the run, as one whose
+// environment cannot be: Linux shows both or neither, and one that shows
+// neither, as a process that is not dumpable, stays so.
+func holds(pid int, mark fileID) (bool, error) {
 	if mark == (fileID{}) {
-		return false
+		return false, nil
 	}
 	dir := fmt.Sprintf("/proc/%d/fd", pid)
 	fds, err := os.ReadDir(dir)
 	if err != nil {
-		return false
+		return false, nil // gone, or not readable
 	}
 	for _, fd := range fds {
 		fi, err := os.Stat(filepath.Join(dir, fd.Name())) // the file it has open
 		if err != nil {
-			continue
+			continue // closed meanwhile
 		}
 		if id, ok := idOf(fi); ok && id == mark {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 // killIfOfRun kills process pid with SIGKILL when it is of this OS user and
@@ -95,8 +97,10 @@ func killIfOfRun(pid int, marker string, mark fileID) (bool, error) {
 		return false, nil
 	}
 	env, err := os.ReadFile(fmt.Sprintf("/proc/%d/environ", pid))
-	if (err != nil || !hasEnv(env, marker)) && !holds(pid, mark) {
-		return false, nil
+	if err != nil || !hasEnv(env, marker) {
+		if held, _ := holds(pid, mark); !held {
+			return false, nil
+		}
 	}
 	if err := unix.PidfdSendSignal(fd, unix.SIGKILL, nil, 0); err != nil {
 		if errors.Is(err, syscall.ESRCH) {

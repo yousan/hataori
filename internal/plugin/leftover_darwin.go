@@ -116,20 +116,28 @@ func procInfo(call, pid, flavor int, arg uint64, buf []byte) (int, error) {
 	return int(n), nil
 }
 
-// holds reports whether process pid has the file mark open: false also
-// when its descriptors cannot be read.
-func holds(pid int, mark fileID) bool {
+// holds reports whether process pid has the file mark open; false when
+// the process is gone. A process whose descriptors cannot be read is an
+// error: where its environment is not shown either, nothing else tells
+// whether it is of the run, so its run's record is kept.
+func holds(pid int, mark fileID) (bool, error) {
 	if mark == (fileID{}) {
-		return false
+		return false, nil
 	}
 	size, err := procInfo(procInfoCallPidinfo, pid, procPidListFDs, 0, nil) // the room the list needs
-	if err != nil || size <= 0 {
-		return false
+	if errors.Is(err, syscall.ESRCH) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("descriptors: %w", err)
 	}
 	list := make([]byte, size)
 	n, err := procInfo(procInfoCallPidinfo, pid, procPidListFDs, 0, list)
+	if errors.Is(err, syscall.ESRCH) {
+		return false, nil
+	}
 	if err != nil {
-		return false
+		return false, fmt.Errorf("descriptors: %w", err)
 	}
 	info := make([]byte, sizeofVnodeFDInfo)
 	for b := list[:n-n%sizeofProcFDInfo]; len(b) > 0; b = b[sizeofProcFDInfo:] {
@@ -137,14 +145,22 @@ func holds(pid int, mark fileID) bool {
 			continue
 		}
 		fd := int32(binary.NativeEndian.Uint32(b))
-		if got, err := procInfo(procInfoCallPidfdinfo, pid, procPidFDVnodeInfo, uint64(fd), info); err != nil || got != sizeofVnodeFDInfo {
+		got, err := procInfo(procInfoCallPidfdinfo, pid, procPidFDVnodeInfo, uint64(fd), info)
+		switch {
+		case errors.Is(err, syscall.ESRCH):
+			return false, nil
+		case errors.Is(err, syscall.EBADF):
 			continue // closed meanwhile
+		case err != nil:
+			return false, fmt.Errorf("descriptor %d: %w", fd, err)
+		case got != sizeofVnodeFDInfo:
+			return false, fmt.Errorf("descriptor %d: %d bytes of vnode_fdinfo", fd, got)
 		}
 		if uint64(binary.NativeEndian.Uint32(info[offsetVstDev:])) == mark.dev && binary.NativeEndian.Uint64(info[offsetVstIno:]) == mark.ino {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 // killIfOfRun kills process pid with SIGKILL when it is of this OS user and
@@ -165,8 +181,11 @@ func killIfOfRun(pid int, marker string, mark fileID) (bool, error) {
 		env, ok := environ(args)
 		of = ok && hasEnv(env, marker)
 	}
-	if !of && !holds(pid, mark) {
-		return false, nil
+	if !of {
+		held, err := holds(pid, mark)
+		if err != nil || !held {
+			return false, err
+		}
 	}
 	if again, _, ok := procOf(pid); !ok || again != start {
 		return false, nil

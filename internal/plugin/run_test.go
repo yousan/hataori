@@ -892,8 +892,8 @@ mv "$HATAORI_PLUGIN_STATE/held.tmp" "$HATAORI_PLUGIN_STATE/held"; exec sleep 600
 	if fi, _ := os.Lstat(marks[0]); fi.Mode().Perm() != 0 {
 		t.Fatalf("the mark can be opened again: %v", fi.Mode())
 	}
-	if holds(os.Getpid(), mark) {
-		t.Fatal("the daemon keeps the mark open")
+	if held, err := holds(os.Getpid(), mark); err != nil || held {
+		t.Fatalf("the daemon keeps the mark open: %v", err)
 	}
 }
 
