@@ -196,6 +196,7 @@ type live struct {
 	io            machineio.Session
 	sources       map[string]machineio.Source
 	readErr       error
+	readMore      bool // complete retained source lines still precede live work
 	warmPending   bool
 	remote        bool
 	replayReplies []agent.HookReply
@@ -1738,7 +1739,7 @@ func (r *Runner) loop(lv *live) {
 			r.mu.Unlock()
 			return
 		}
-		if time.Since(lastTick) >= time.Second && lv.readErr == nil {
+		if time.Since(lastTick) >= time.Second && lv.readErr == nil && !lv.readMore {
 			if !r.sessionChecked(lv.id) || lv.catchingUp {
 				continue
 			}
@@ -1765,6 +1766,7 @@ type batch struct {
 	offset            int64
 	files             map[string]int64
 	reads             []readRange // what was given to the codec, in order
+	more              bool        // a bounded source prefix still needs draining
 	err               error
 	screenOffset      uint64
 }
@@ -1778,6 +1780,7 @@ type readRange struct {
 	start, end int64
 	source     machineio.Source
 	digest     string
+	more       bool // transient: unread bytes remain beyond this bounded prefix
 }
 
 // step reads what is new, commits it, and carries out the codec's actions.
@@ -1835,17 +1838,23 @@ func (r *Runner) stepLocked(lv *live) (following bool) {
 	exited := r.polled(lv.dir).Ended() // looked at before reading, so nothing written before the exit is missed
 	b := r.read(lv)
 	if b.err != nil {
-		if r.confirmedGone(lv) {
+		lineTooLong := errors.Is(b.err, errSourceLineTooLong)
+		if !lineTooLong && r.confirmedGone(lv) {
 			r.exit(lv)
 			r.finishSessionCatchup(lv)
 			return false
 		}
 		r.pauseIO(lv, b.err)
-		r.noteRemoteReadFailure(lv)
+		if !lineTooLong {
+			r.noteRemoteReadFailure(lv)
+		}
 		lv.warmPending = true
 		return true
 	}
-	r.watchScreen(lv, &b)
+	lv.readMore = b.more
+	if !b.more {
+		r.watchScreen(lv, &b)
+	}
 	if b.err != nil {
 		r.pauseIO(lv, b.err)
 		lv.warmPending = true
@@ -1879,7 +1888,7 @@ func (r *Runner) stepLocked(lv *live) (following bool) {
 	if lv.deferredDrain {
 		// Final native ACKs were committed above. No actions, replies or
 		// first/pending inputs may run against this ended receiver.
-		if len(b.events) != 0 {
+		if b.more || len(b.events) != 0 {
 			return true
 		}
 		if err := r.exit(lv); err != nil {
@@ -1905,6 +1914,12 @@ func (r *Runner) stepLocked(lv *live) (following bool) {
 		}
 	}
 	if lv.catchingUp {
+		if b.more {
+			for _, a := range b.actions {
+				lv.replayReplies = append(lv.replayReplies, a.Reply...)
+			}
+			return true
+		}
 		if err := r.reconcileMachineActions(lv); err != nil {
 			r.pauseIO(lv, err)
 			return true
@@ -2000,6 +2015,10 @@ func (r *Runner) read(lv *live) batch {
 					r.decode(lv, &b, agent.File, l)
 				}
 				b.files[p] = end
+				if proof.more {
+					b.more = true
+					return
+				}
 			}
 			if !found {
 				break
@@ -2012,7 +2031,7 @@ func (r *Runner) read(lv *live) batch {
 		return b
 	}
 	readFiles()
-	if b.err != nil {
+	if b.err != nil || b.more {
 		return b
 	}
 	if end > lv.offset {
@@ -2023,6 +2042,7 @@ func (r *Runner) read(lv *live) batch {
 		b.offset = end
 	}
 	readFiles()
+	b.more = b.more || proof.more
 	return b
 }
 
@@ -2228,7 +2248,7 @@ func (r *Runner) commit(lv *live, b batch) (*firstInput, error) {
 			codecAttribution.RestoreTurnAttribution(attribution)
 		}
 		lv.seq = seq
-		if !lv.catchingUp {
+		if !lv.catchingUp && !b.more {
 			lv.resend = false
 		}
 		if slept {
@@ -2261,7 +2281,7 @@ func (r *Runner) firstInputStep(ctx context.Context, tx *store.Tx, lv *live, b b
 	if err := json.Unmarshal([]byte(fi), &f); err != nil {
 		return err
 	}
-	if lv.catchingUp && !(f.Sent && (reported(b.events, firstInputID) || notDelivered(b.events, firstInputID))) {
+	if (lv.catchingUp || b.more) && !(f.Sent && (reported(b.events, firstInputID) || notDelivered(b.events, firstInputID))) {
 		return nil
 	}
 	willHandOver := !f.NoInput && !f.Written && ((!f.Sent && control.State(state) == control.Idle) || (f.Sent && lv.resend && !reported(b.events, firstInputID) && !notDelivered(b.events, firstInputID)))
@@ -2601,7 +2621,7 @@ func (r *Runner) exit(lv *live) error {
 func (r *Runner) checkIdle(lv *live) {
 	lv.mu.Lock()
 	defer lv.mu.Unlock()
-	if !r.sessionChecked(lv.id) || lv.catchingUp || lv.asleep || lv.failed || lv.taken != nil { // a window taken in runs as its person keeps it
+	if !r.sessionChecked(lv.id) || lv.catchingUp || lv.readMore || lv.asleep || lv.failed || lv.taken != nil { // a window taken in runs as its person keeps it
 		return
 	}
 	ctx := context.Background()
@@ -3009,6 +3029,9 @@ const KindSessionReplaced control.EventKind = "session_replaced"
 // checkStart fails a session that has not reported its start in time,
 // with the end of its terminal log for a person, and stops its processes.
 func (r *Runner) checkStart(lv *live) {
+	if lv.readMore && lv.readErr == nil && !lv.startCommitError {
+		return // retained startup reports must be drained before their deadline
+	}
 	if !r.sessionChecked(lv.id) || lv.catchingUp || lv.ready || r.activeAge(context.Background(), r.Store.DB, lv.id, lv.started) < r.startTimeout() {
 		return
 	}
