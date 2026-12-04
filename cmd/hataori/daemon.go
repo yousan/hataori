@@ -553,6 +553,16 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	// The login relay (section 4.7). It starts flows only once a client of
 	// the owner takes its updates: the chat front end sets Notify.
 	lr := &relay.Relay{Store: st, Adapters: adapters, People: cfg.People, Off: !cfg.LoginRelay, Log: lg, Guard: []string{exe, "login-guard"}}
+	var consentTracker *report.Tracker
+	if cfg.ReportOffers {
+		consentTracker, err = report.NewTracker(cfg.ReportDSN)
+		if err != nil {
+			return err
+		}
+	}
+	if err := chat.ReconcileReportConsent(ctx, st, cfg.People, consentTracker); err != nil {
+		return err
+	}
 	var fronts []*chat.FrontEnd
 	if len(cfg.Drivers) > 0 {
 		confDir, err := in.Root.OpenRoot("config")

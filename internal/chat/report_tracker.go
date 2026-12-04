@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -126,6 +127,8 @@ func (f *FrontEnd) chooseReportSend(ctx context.Context, id int64, action string
 	var thread int64
 	var fingerprint string
 	var sharingGeneration int64
+	var facts report.Draft
+	var legacy bool
 	err := f.Outbox.Store.Update(ctx, func(tx *store.Tx) error {
 		var owner, client, recipient string
 		if err := tx.QueryRowContext(ctx, `SELECT owner,client,recipient,fingerprint FROM report_offers WHERE id=? AND dm_ref<>''`, id).Scan(&owner, &client, &recipient, &fingerprint); err != nil {
@@ -206,7 +209,22 @@ func (f *FrontEnd) chooseReportSend(ctx context.Context, id int64, action string
 			return nil
 		}
 		// The first recorded failure in a group owns its sole summary turn.
-		if err = tx.QueryRowContext(ctx, `SELECT f.pos,e.thread_id FROM report_failures f JOIN events e ON e.pos=f.pos WHERE f.offer=? ORDER BY f.pos LIMIT 1`, id).Scan(&pos, &thread); err != nil {
+		var snapshot string
+		if err = tx.QueryRowContext(ctx, `SELECT f.pos,e.thread_id,f.draft FROM report_failures f JOIN events e ON e.pos=f.pos WHERE f.offer=? ORDER BY f.pos LIMIT 1`, id).Scan(&pos, &thread, &snapshot); err != nil {
+			return err
+		}
+		legacy = snapshot == ""
+		if legacy {
+			var message string
+			if err := tx.QueryRowContext(ctx, `SELECT message FROM report_offers WHERE id=?`, id).Scan(&message); err != nil {
+				return err
+			}
+			var notice reportNotice
+			if err := json.Unmarshal([]byte(message), &notice); err != nil {
+				return err
+			}
+			facts = notice.Draft
+		} else if err := json.Unmarshal([]byte(snapshot), &facts); err != nil {
 			return err
 		}
 		claimed = true
@@ -219,9 +237,17 @@ func (f *FrontEnd) chooseReportSend(ctx context.Context, id int64, action string
 	if err != nil {
 		return f.finishReportSend(ctx, id, "summary_failed")
 	}
-	facts, factPos, err := f.ReportDraft(ctx, thread, pos)
+	current, factPos, err := f.ReportDraft(ctx, thread, pos)
 	if err != nil || factPos != pos {
 		return f.finishReportSend(ctx, id, "summary_failed")
+	}
+	if legacy {
+		// Older offers have no per-failure snapshot. Reload event facts, but
+		// retain the offered identity instead of attributing an old failure
+		// to today's binary or CLI. The grouping identity stays unchanged.
+		current.Version, current.Adapter, current.CLIVersion = facts.Version, facts.Adapter, facts.CLIVersion
+		current.OS, current.Architecture = facts.OS, facts.Architecture
+		facts = current
 	}
 	facts.Summary = report.TrackerSummary(facts, d.Summary)
 	payload, err := report.Event(facts, fingerprint)

@@ -204,3 +204,51 @@ func TestTrackerConsentRecheckedBeforeReservation(t *testing.T) {
 		})
 	}
 }
+
+func TestTrackerConsentConfigurationRoundTrip(t *testing.T) {
+	for _, mode := range []string{"owner", "destination", "empty-destination", "offers-off", "no-front-end"} {
+		t.Run(mode, func(t *testing.T) {
+			f, capture, calls := trackerFront(t)
+			originalPeople, originalTracker, originalDraft := f.fe.People, f.fe.ReportTracker, f.fe.ReportDraft
+			offer(t, f, reportFailure(t, f, "first", "crashed"))
+			pressTracker(t, f, trackerChoice(t, f, 0, "Summarize and send (always)"))
+			restartConsentFront(t, f, originalPeople, "chat")
+			switch mode {
+			case "owner":
+				f.fe.People = people.New([]people.Person{{Name: "replacement", IDs: []string{"chat:replacement-owner"}}}, "replacement", nil)
+			case "destination":
+				var err error
+				f.fe.ReportTracker, err = report.NewTracker("https://different-key@tracker.invalid/2")
+				if err != nil {
+					t.Fatal(err)
+				}
+			case "empty-destination":
+				f.fe.ReportTracker = nil
+			case "offers-off", "no-front-end":
+				f.fe.ReportTracker, f.fe.ReportDraft = nil, nil
+			}
+			if mode == "no-front-end" {
+				if err := ReconcileReportConsent(context.Background(), f.fe.Outbox.Store, f.fe.People, nil); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				flushTracker(t, f)
+			}
+			if calls.Load() != 1 || len(capture.events()) != 1 {
+				t.Fatal("changed configuration spent quota or sent without consent")
+			}
+			restartConsentFront(t, f, originalPeople, "chat")
+			f.fe.ReportTracker, f.fe.ReportDraft = originalTracker, originalDraft
+			offer(t, f, reportFailure(t, f, "restored", "login"))
+			flushTracker(t, f)
+			_, m := recipientOffer(t, f, owner)
+			if len(m.Choices) != 3 || calls.Load() != 1 || len(capture.events()) != 1 {
+				t.Fatalf("restored configuration revived consent: choices=%d summaries=%d sends=%d", len(m.Choices), calls.Load(), len(capture.events()))
+			}
+			pressTracker(t, f, trackerChoice(t, f, 1, "Summarize and send (always)"))
+			if calls.Load() != 2 || len(capture.events()) != 2 {
+				t.Fatal("fresh consent was not honored after restoring configuration")
+			}
+		})
+	}
+}

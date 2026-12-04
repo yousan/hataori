@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	"github.com/yousan/hataori/internal/people"
+	"github.com/yousan/hataori/internal/report"
 	"github.com/yousan/hataori/internal/store"
 )
 
@@ -49,18 +50,41 @@ func (f *FrontEnd) reportConsent(ctx context.Context, q reportConsentReader) (ge
 
 func reportGrantor(client, recipient string) string { return people.Join(client, recipient) }
 
+// ReconcileReportConsent applies the active instance configuration even when
+// no chat front end runs. A nil tracker retires all previous automatic grants.
+func ReconcileReportConsent(ctx context.Context, st *store.Store, directory *people.Directory, tracker *report.Tracker) error {
+	f := &FrontEnd{Outbox: &Outbox{Store: st}, People: directory, ReportTracker: tracker}
+	return f.expireReportConsent(ctx)
+}
+
+func (f *FrontEnd) refreshReportPresentation(ctx context.Context) error {
+	destination, note := "", ""
+	if f.ReportTracker != nil {
+		destination, note = f.ReportTracker.Identity(), f.ReportPrivacyNote
+	}
+	configuration, _ := json.Marshal([]any{destination, note, f.ReportSummary != nil, f.ReportFileLabel})
+	key := fmt.Sprintf("%x", sha256.Sum256(configuration))
+	_, err := f.Outbox.Store.DB.ExecContext(ctx, `UPDATE report_offers SET report_revision=report_revision+1,report_presentation=? WHERE client=? AND report_presentation<>?`, key, f.Name, key)
+	return err
+}
+
 // Observing an invalid mapping durably retires consent and refreshes notices;
 // restoring an old configuration later must not silently reactivate the grant.
 func (f *FrontEnd) expireReportConsent(ctx context.Context) error {
-	if f.ReportTracker == nil {
-		return nil
-	}
 	return f.Outbox.Store.Update(ctx, func(tx *store.Tx) error {
-		generation, _, err := f.reportConsent(ctx, tx)
-		if err != nil || generation != 0 {
-			return err
+		var generation int64
+		destination := ""
+		if f.ReportTracker != nil {
+			destination = f.ReportTracker.Identity()
+			var err error
+			generation, _, err = f.reportConsent(ctx, tx)
+			if err != nil {
+				return err
+			}
 		}
-		res, err := tx.ExecContext(ctx, `UPDATE report_sharing SET revoked=1 WHERE owner=? AND destination=? AND revoked=0`, f.People.Owner(), f.ReportTracker.Identity())
+		// Retire grants outside the active configuration too: switching back
+		// must not restore authority that was absent in the intervening run.
+		res, err := tx.ExecContext(ctx, `UPDATE report_sharing SET revoked=1 WHERE revoked=0 AND (owner<>? OR destination<>? OR ?=0)`, f.People.Owner(), destination, generation)
 		if err != nil {
 			return err
 		}
@@ -68,7 +92,7 @@ func (f *FrontEnd) expireReportConsent(ctx context.Context) error {
 		if err != nil || n == 0 {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE report_offers SET report_revision=report_revision+1 WHERE owner=?`, f.People.Owner())
+		_, err = tx.ExecContext(ctx, `UPDATE report_offers SET report_revision=report_revision+1`)
 		return err
 	})
 }

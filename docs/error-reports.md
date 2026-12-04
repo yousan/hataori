@@ -75,7 +75,11 @@ With a destination, the owner has three choices:
   The same mapping shares consent across front ends. Display, automatic claim
   and send reservation validate provenance. Unverifiable older grants are
   inactive; observing an invalid grant durably retires it, so restoring a prior
-  mapping cannot silently revive it.
+  mapping cannot silently revive it. Changing the owner or destination, clearing
+  the destination or disabling report offers also retires old grants at startup,
+  even without a configured chat front end. Restoring configuration requires
+  fresh consent. Existing offers refresh their choices and privacy notice when
+  the destination or notice changes.
 - **Don't send** records that nothing was sent. Later clicks cannot reverse or
   repeat that group's decision.
 
@@ -108,8 +112,12 @@ fact-dependent fallback, not a claim about attempts or remedies absent from the
 draft. The summary bounds the displayed cause to 350 characters with an explicit
 truncation marker; the event's full draft reason remains unchanged.
 
-Immediately before building the event, draft facts are independently reloaded;
-a summary callback cannot replace title, reason, tags or other metadata. The
+Each failure's draft facts are saved when its offer is recorded, so a later
+binary or adapter upgrade cannot replace the offered version or other metadata.
+Before sending, the original failure position is checked and the saved facts
+are used independently of the summary callback. Older offers without a snapshot
+reload the failure facts while retaining their offered binary/adapter identity.
+A summary callback cannot replace title, reason, tags or other metadata. The
 event encoder also accepts only the canonical fact-derived summaries. The
 human-reviewed CLI/no-destination summary still uses its existing readable
 scrubber and recent context, without automatic tracker submission. The tracker

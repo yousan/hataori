@@ -120,7 +120,11 @@ func (f *FrontEnd) reportEvent(ctx context.Context, e control.Event) error {
 				return err
 			}
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO report_failures(pos,offer) VALUES(?,?)`, pos, id)
+		facts, err := json.Marshal(d)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO report_failures(pos,offer,draft) VALUES(?,?,?)`, pos, id, string(facts))
 		return err
 	})
 }
@@ -166,10 +170,13 @@ func (f *FrontEnd) runReportOffers(ctx context.Context) {
 }
 
 func (f *FrontEnd) flushReportOffers(ctx context.Context) error {
+	if err := f.expireReportConsent(ctx); err != nil {
+		return err
+	}
 	if f.ReportDraft == nil {
 		return nil
 	}
-	if err := f.expireReportConsent(ctx); err != nil {
+	if err := f.refreshReportPresentation(ctx); err != nil {
 		return err
 	}
 	ids := f.People.IDs(f.People.Owner(), f.Name)

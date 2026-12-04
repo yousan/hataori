@@ -841,6 +841,7 @@ var migrations = []Migration{
 	reportSummaryMigration,
 	reportTrackerMigration,
 	reportConsentMigration,
+	reportContextMigration,
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {
