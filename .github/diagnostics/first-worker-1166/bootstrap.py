@@ -13,8 +13,8 @@ import sys
 
 TARGET = "8a81b7b26108aa8b538497383ebbe13c3170b5a1"
 TREE = "288bda14f91e8e9a0bacf143a027f65a180f8679"
-MANIFEST_SHA256 = "914a5caa54b6399ca4bf464aabeec1b6f984b009984455e219079cc033a20787"
-CAPSULE_SHA256 = "b2bd7d35aa593f53a2628f7f2319f218877ba0a5d5ceea56ff8f07b83a346fa7"
+MANIFEST_SHA256 = "04e2c95b9c776f6d395f9827ed8bffab68e0aa5bb6db5d5e404a39a655d337aa"
+CAPSULE_SHA256 = "db17e759a4a60b4e657fc70b832fa0e652e0471d12da1a01db1c7e4c27723a45"
 NAMES = frozenset((
     "manifest.json", "capture.py", "README.md",
     "overlays/internal/workspace/workspace.go",

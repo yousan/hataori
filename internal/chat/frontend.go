@@ -27,6 +27,8 @@ import (
 // against the people config (design, section 5.1).
 type Scope struct {
 	Enabled bool
+	Calls   string
+	Repo    string
 	// Conversations allows new conversations; existing ones keep accepting input.
 	Conversations bool
 }
@@ -288,6 +290,7 @@ func (f *FrontEnd) handle(in surface.Inbound) error {
 		if in.Call {
 			text = stripOwnMentions(in)
 		}
+		text = f.workerCallOrder(in, text)
 	}
 	o, ok := parseTrigger(f.Trigger, text)
 	if !ok {
