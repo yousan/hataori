@@ -203,3 +203,111 @@ func TestPacedCallRateLimitDelaysSharedMethodBeforeRetry(t *testing.T) {
 		}
 	})
 }
+
+func TestPacedCallLastRateLimitStillDelaysOtherCalls(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newPacer(time.Second)
+		start := time.Now()
+		result, err := callPaced(context.Background(), p, "a", "post", pacedWrite, 1, func(context.Context) (pacedAttempt, error) {
+			return pacedAttempt{state: pacedRateLimited, retryAfter: 3 * time.Second}, nil
+		})
+		if err != errPacedRateLimited || result.attempts != 1 {
+			t.Fatalf("exhausted rate limit = %+v, %v", result, err)
+		}
+		_, err = callPaced(context.Background(), p, "b", "post", pacedWrite, 1, func(context.Context) (pacedAttempt, error) {
+			if time.Since(start) != 3*time.Second {
+				t.Error("another caller bypassed the final attempt's method delay")
+			}
+			return pacedAttempt{state: pacedSucceeded}, nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestPacedCallCancellationAndAdmissionFailureInvokeNoCallback(t *testing.T) {
+	for _, mode := range []string{"before admission", "admission error", "after admission"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			p := &recordingAdmission{}
+			admissionErr := errors.New("admission refused")
+			wantErr := error(context.Canceled)
+			switch mode {
+			case "before admission":
+				cancel()
+			case "admission error":
+				p.waitError = admissionErr
+				wantErr = admissionErr
+			case "after admission":
+				p.afterWait = cancel
+			}
+			result, err := callPaced(ctx, p, "channel", "post", pacedWrite, 3, func(context.Context) (pacedAttempt, error) {
+				t.Error("callback invoked without uncanceled successful admission")
+				return pacedAttempt{state: pacedSucceeded}, nil
+			})
+			if !errors.Is(err, wantErr) || result.attempts != 0 || (mode == "before admission" && len(p.records) != 0) {
+				t.Fatalf("result=%+v error=%v admissions=%v", result, err, p.records)
+			}
+		})
+	}
+}
+
+func TestPacedCallCancellationWhileWaitingStopsRetryLoop(t *testing.T) {
+	for _, mode := range []string{"initial admission", "retry admission"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p := newPacer(time.Second)
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				if mode == "initial admission" {
+					p.retryAfter("post", 5*time.Second)
+				}
+				var result pacedCallResult
+				var err error
+				calls := 0
+				finished := false
+				go func() {
+					result, err = callPaced(ctx, p, "channel", "post", pacedWrite, 3, func(context.Context) (pacedAttempt, error) {
+						calls++
+						return pacedAttempt{state: pacedNotApplied}, nil
+					})
+					finished = true
+				}()
+				synctest.Wait()
+				wantCalls := 0
+				if mode == "retry admission" {
+					wantCalls = 1
+				}
+				if finished || calls != wantCalls {
+					t.Fatalf("did not wait: finished=%v calls=%d", finished, calls)
+				}
+				cancel()
+				synctest.Wait()
+				if !finished || !errors.Is(err, context.Canceled) || result.attempts != wantCalls || calls != wantCalls {
+					t.Fatalf("canceled wait: finished=%v result=%+v error=%v calls=%d", finished, result, err, calls)
+				}
+				time.Sleep(10 * time.Second)
+				synctest.Wait()
+				if calls != wantCalls {
+					t.Fatal("retry loop survived return")
+				}
+			})
+		})
+	}
+}
+
+func TestPacedCallRejectsInvalidOutcomesWithoutRetry(t *testing.T) {
+	for _, attempt := range []pacedAttempt{{state: pacedCallState(255)}, {state: pacedRateLimited}, {state: pacedRateLimited, retryAfter: -time.Second}} {
+		p := &recordingAdmission{}
+		calls := 0
+		result, err := callPaced(context.Background(), p, "channel", "post", pacedWrite, 3, func(context.Context) (pacedAttempt, error) {
+			calls++
+			return attempt, nil
+		})
+		if err != errPacedInvalid || result.attempts != 1 || calls != 1 || len(p.records) != 1 {
+			t.Fatalf("invalid outcome: result=%+v error=%v calls=%d admissions=%+v", result, err, calls, p.records)
+		}
+	}
+}
