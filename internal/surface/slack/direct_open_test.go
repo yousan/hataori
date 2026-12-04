@@ -183,7 +183,7 @@ func TestDirectOpenConcurrentIdentities(t *testing.T) {
 	var wg sync.WaitGroup
 	for _, workspace := range []string{"workspace-a", "workspace-b"} {
 		o, err := newDirectOpener(workspace, func(_ context.Context, id directOpenIdentity) (directOpenResult, error) {
-			return confirmedDirect(id, id.Person), nil
+			return confirmedDirect(id, id.Workspace+"/"+id.Person), nil
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -193,7 +193,7 @@ func TestDirectOpenConcurrentIdentities(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				got, err := o.open(context.Background(), person)
-				if err != nil || got.Channel != person || got.Thread != "" {
+				if err != nil || got.Channel != workspace+"/"+person || got.Thread != "" {
 					t.Errorf("identity crossed: %s/%s: %+v, %v", workspace, person, got, err)
 				}
 			}()
