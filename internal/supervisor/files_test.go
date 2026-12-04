@@ -1731,7 +1731,9 @@ func TestFilesMadeKeepsItsDirectories(t *testing.T) {
 
 // What someone puts at the name that the daemon's own file had until it got
 // its place is theirs; and a replaced program can be run before the
-// directory is synced.
+// directory is synced. Once placed, the daemon's own name is still a second
+// name of the placed file, for a new file and for a replaced one alike, so
+// someone has to take that name away before they can put theirs there.
 func TestFilesPlaced(t *testing.T) {
 	for _, was := range []string{"", "#!/bin/sh\necho old\n"} {
 		t.Run(fmt.Sprintf("%q", was), func(t *testing.T) {
@@ -1749,10 +1751,15 @@ func TestFilesPlaced(t *testing.T) {
 				case "written":
 					own = ownFiles(t, f.dir)[0]
 				case "placed":
-					if was == "" {
-						if err := os.Remove(own); err != nil {
-							t.Error(err)
-						}
+					tmp, err := os.Lstat(own)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if dst, err := os.Lstat(at); err != nil || !os.SameFile(tmp, dst) {
+						t.Errorf("the daemon's own file is not a second name of the placed file: %v", err)
+					}
+					if err := os.Remove(own); err != nil {
+						t.Error(err)
 					}
 					put(t, filepath.Dir(own), filepath.Base(own), "a person's")
 				case "dropped":
