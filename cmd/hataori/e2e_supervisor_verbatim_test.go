@@ -55,6 +55,18 @@ func TestInterruptReasonIsShownWholeAndVerbatim(t *testing.T) {
 	}
 }
 
+func TestInterruptRefusedReasonIsNotReportedAsNotBusy(t *testing.T) {
+	f := newSvAutonomy(t, "propose")
+	target := f.running(t, "refused-interrupt")
+	out := mcpCall(t, f.m, supervisor.ToolInterrupt, map[string]any{"number": int64(target), "reason": "stop\u200bnow"})
+	if !out.IsError || strings.HasPrefix(out.Text, "not busy") || !strings.Contains(out.Text, "U+200B") || !strings.Contains(out.Text, "byte 5") {
+		t.Fatalf("refused reason on a running thread: %+v", out)
+	}
+	if n := len(threadEvents(t, f.owner, f.sv.ID, "approval_asked")); n != 0 {
+		t.Fatalf("refused reason stored %d requests", n)
+	}
+}
+
 func TestProposalMetadataIsOutsidePayloadAndLiteral(t *testing.T) {
 	f := newSvAutonomy(t, "propose")
 	model := "[a model](https://example.com/)"
