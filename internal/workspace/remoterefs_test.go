@@ -150,6 +150,24 @@ func TestRemoteReferenceUnresolved(t *testing.T) {
 	}
 }
 
+// A non-bare remote's working tree is not reference storage, whatever its
+// project files are called.
+func TestRemoteWorkingTreeFilesAreNotReferences(t *testing.T) {
+	x := newRemoval(t)
+	x.commit(x.clone, "retained-work")
+	x.git(x.clone, "push", "origin", "main")
+	remote := filepath.Join(x.tmp, "non-bare")
+	x.git(x.tmp, "clone", "-q", x.bare, remote)
+	for _, name := range []string{"refs", "reftable", "packed-refs"} {
+		if err := os.WriteFile(filepath.Join(remote, name), []byte("project file\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, reason := remoteReferenceChecker(x).localRemote(remote, x.clone); reason != "" {
+		t.Fatalf("non-bare remote with project files named like references: %s", reason)
+	}
+}
+
 // A real reftable remote supplies the fixture layout, including tables.list
 // and the table retaining the pushed tip. No table bytes are invented here.
 func remoteReftableFixture(t *testing.T) (*removal, string) {

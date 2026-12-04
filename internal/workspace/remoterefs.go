@@ -31,6 +31,14 @@ func (c *checker) remoteReferences(reads []string) (Reason, error) {
 		if !fi.IsDir() {
 			continue // A bundle or gitfile has no refs directory of its own.
 		}
+		// gitReads also lists a non-bare remote's working tree, where refs or
+		// reftable are only project files. Git takes no directory without a
+		// HEAD as a repository, so only a directory with one holds references.
+		if _, err := os.Lstat(filepath.Join(r, "HEAD")); errors.Is(err, fs.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return "", err
+		}
 		for _, name := range []string{"refs", "packed-refs", "reftable"} {
 			p := filepath.Join(r, name)
 			// Only a genuinely absent entry is optional. A dangling symlink,
