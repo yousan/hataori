@@ -155,10 +155,10 @@ jobs:
         run: CGO_ENABLED=0 go build ./...
       - name: go test
         run: |
-          set -u
-          go test -json -timeout 45m ./cmd/hataori > "$RUNNER_TEMP/test.jsonl"; a=$?
-          go test -json -timeout 45m $(go list ./... | grep -v '/cmd/hataori$') >> "$RUNNER_TEMP/test.jsonl"; b=$?
-          [ $a -eq 0 ] && [ $b -eq 0 ]
+          status=0
+          go test -json -timeout 45m ./cmd/hataori > "$RUNNER_TEMP/test.jsonl" || status=$?
+          go test -json -timeout 45m $(go list ./... | grep -v '/cmd/hataori$') >> "$RUNNER_TEMP/test.jsonl" || status=$?
+          exit $status
       - uses: actions/upload-artifact@v4
         if: always()
         with:
