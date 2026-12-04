@@ -27,6 +27,8 @@ const (
 // due wake; given and cancelled reminders are excluded. Conversations counts
 // the subset owned by ALL conversations together, including closed/replaced
 // conversations whose reminders remain open, not just the requesting one.
+// OwnThread describes current presence; an absent own thread may still have
+// reminders in Open from before it disappeared.
 // The caller must establish scope membership and ownership before counting.
 type reminderQuotaOccupancy struct {
 	OwnThread     reminderQuotaOwnThread
@@ -51,7 +53,7 @@ func checkReminderQuota(max int, owner reminderQuotaOwner, occupancy reminderQuo
 	if owner != reminderQuotaOwn && owner != reminderQuotaConversation {
 		return errors.New("reminder quota: unknown caller ownership")
 	}
-	if occupancy.OwnThread == reminderQuotaOwnThreadAbsent && (owner == reminderQuotaOwn || occupancy.Conversations != occupancy.Open) {
+	if occupancy.OwnThread == reminderQuotaOwnThreadAbsent && owner == reminderQuotaOwn {
 		return errors.New("reminder quota: ownership contradicts absent own thread")
 	}
 	if occupancy.Open >= max {

@@ -17,10 +17,10 @@ func TestReminderQuotaLimits(t *testing.T) {
 						t.Run(name, func(t *testing.T) {
 							occupancy := reminderQuotaOccupancy{presence, true, open, conversations}
 							// Independent post-insert specification: the new total and
-							// conversation total must fit, with absent-scope consistency.
+							// conversation total must fit, with consistent caller ownership.
 							want := open+1 <= max
 							if presence == reminderQuotaOwnThreadAbsent {
-								want = want && owner == reminderQuotaConversation && conversations == open
+								want = want && owner == reminderQuotaConversation
 							} else if owner == reminderQuotaConversation {
 								want = want && 2*(conversations+1) <= max
 							}
@@ -56,7 +56,6 @@ func TestReminderQuotaInvalidFacts(t *testing.T) {
 		{"both counts negative", 10, reminderQuotaOwn, reminderQuotaOccupancy{reminderQuotaOwnThreadPresent, true, -1, -1}},
 		{"subset exceeds total", 10, reminderQuotaOwn, reminderQuotaOccupancy{reminderQuotaOwnThreadPresent, true, 1, 2}},
 		{"own caller in absent scope", 10, reminderQuotaOwn, reminderQuotaOccupancy{reminderQuotaOwnThreadAbsent, true, 0, 0}},
-		{"own occupancy in absent scope", 10, reminderQuotaConversation, reminderQuotaOccupancy{reminderQuotaOwnThreadAbsent, true, 2, 1}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -64,6 +63,20 @@ func TestReminderQuotaInvalidFacts(t *testing.T) {
 				t.Fatal("incomplete or inconsistent facts admitted a reminder")
 			}
 		})
+	}
+}
+
+func TestReminderQuotaAbsentOwnThreadRetainsOpenReminders(t *testing.T) {
+	// Current absence does not erase reminders owned by the former own thread
+	// or impose a conversation share. Only the shared total limits this caller.
+	occupancy := reminderQuotaOccupancy{reminderQuotaOwnThreadAbsent, true, 2, 1}
+	if err := checkReminderQuota(3, reminderQuotaConversation, occupancy); err != nil {
+		t.Fatalf("shared capacity refused after own thread disappeared: %v", err)
+	}
+	occupancy.Open++
+	occupancy.Conversations++
+	if err := checkReminderQuota(3, reminderQuotaConversation, occupancy); err == nil {
+		t.Fatal("former own-thread reminder was excluded from shared capacity")
 	}
 }
 
