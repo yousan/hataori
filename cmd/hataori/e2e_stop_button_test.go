@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -12,28 +13,26 @@ import (
 	fakesurface "github.com/yousan/hataori/internal/surface/fake"
 )
 
-// The acceptance criteria of #453: a Stop button on a quiet turn's
-// progress line.
+// The Stop button of #453 now belongs to the per-turn status card (#1439).
 
-// quickLines makes the daemon's front ends show a progress line after a
-// short quiet stretch, and returns the front end it last made.
+// quickLines polls cards promptly and returns the front end it last made.
 func quickLines(t *testing.T) func() *chat.FrontEnd {
 	var fe *chat.FrontEnd
 	frontEndHook = func(f *chat.FrontEnd) {
-		f.QuietAfter, f.EditEvery, f.Tick = 300*time.Millisecond, time.Hour, 20*time.Millisecond
+		f.Tick = 20 * time.Millisecond
 		fe = f
 	}
 	t.Cleanup(func() { frontEndHook = nil })
 	return func() *chat.FrontEnd { return fe }
 }
 
-// stopLine waits for the progress line in th with its Stop choice.
+// stopLine waits for the status card in th with its Stop choice.
 func stopLine(t *testing.T, d *fakesurface.Driver, th surface.Conversation) (fakesurface.Call, string) {
 	t.Helper()
 	var line fakesurface.Call
-	eventually(t, "the progress line with its Stop button", 15*time.Second, func() bool {
+	eventually(t, "the status card with its Stop button", 15*time.Second, func() bool {
 		for _, c := range d.Calls(th) {
-			if c.Op == fakesurface.OpPost && len(c.Message.Choices) == 1 && c.Message.Choices[0].Label == "Stop" {
+			if isStatusCardPost(c) && len(c.Message.Choices) == 1 && c.Message.Choices[0].Label == "Stop" {
 				line = c
 				return true
 			}
@@ -65,10 +64,8 @@ func TestStopButtonStopsAQuietTurn(t *testing.T) {
 	r := newChatRoot(t, nil)
 	startDaemon(t, r.root)
 	r.connected(t)
-	// The agent stops a second after the interrupt, so the turn still runs
-	// when the front end next looks at the line: an agent that stops at
-	// once can end the turn first, and the line then goes with no edit
-	// (#492).
+	// Retain the delayed interrupt fixture, but assert the durable final
+	// card rather than requiring an intermediate render within its edit gate.
 	r.driver.Inject(c1, fakesurface.Webhook(e2eHook), "!go repo:"+bareRepo(t)+" interrupt-delay 1s\ntool wait 60s\nreply never")
 	th := r.thread(t, 0)
 	line, token := stopLine(t, r.driver, th)
@@ -82,10 +79,11 @@ func TestStopButtonStopsAQuietTurn(t *testing.T) {
 	if took := time.Since(start); took > 10*time.Second {
 		t.Fatalf("the turn ended %v after the press", took)
 	}
-	// The line lost its button, then went with the turn.
-	eventually(t, "the line deleted", 15*time.Second, func() bool {
+	// The same message becomes one final outcome line, without buttons.
+	final := regexp.MustCompile(`^stopped · [0-9]+ steps · [0-9]+m [0-9]{2}s$`)
+	eventually(t, "the final stopped card without buttons", 15*time.Second, func() bool {
 		for _, c := range r.driver.Calls(th) {
-			if c.Op == fakesurface.OpDelete && c.Ref == line.Ref {
+			if c.Op == fakesurface.OpEdit && c.Ref == line.Ref && final.MatchString(c.Message.Text) && len(c.Message.Choices) == 0 && len(c.Message.Links) == 0 {
 				return true
 			}
 		}
@@ -93,12 +91,15 @@ func TestStopButtonStopsAQuietTurn(t *testing.T) {
 	})
 	var edits []fakesurface.Call
 	for _, c := range r.driver.Calls(th) {
+		if c.Op == fakesurface.OpDelete && c.Ref == line.Ref {
+			t.Fatal("the finished card was deleted")
+		}
 		if c.Op == fakesurface.OpEdit && c.Ref == line.Ref {
 			edits = append(edits, c)
 		}
 	}
-	if len(edits) == 0 || len(edits[len(edits)-1].Message.Choices) != 0 || !strings.Contains(edits[len(edits)-1].Message.Text, "Stopping") {
-		t.Fatalf("the line's edits %+v, want the last one without the button", edits)
+	if len(edits) == 0 || len(edits[len(edits)-1].Message.Choices) != 0 || !final.MatchString(edits[len(edits)-1].Message.Text) {
+		t.Fatalf("the card's edits %+v, want the final stopped outcome without buttons", edits)
 	}
 }
 
@@ -121,8 +122,15 @@ func TestStopButtonOfAGuestOrAnOutsiderStopsNothing(t *testing.T) {
 		if n := strings.Count(startDaemonLog(), "id="+who) - before; n != 1 {
 			t.Fatalf("%s: %d log lines with the id, want 1", who, n)
 		}
-		if n := len(r.driver.Calls(th)); n != calls {
-			t.Fatalf("%s's press changed the thread: %+v", who, r.driver.Calls(th)[calls:])
+		var accepted int
+		key := "stopbtn:" + strings.TrimPrefix(token, "stopturn:")
+		if err := r.db(t).QueryRow(`SELECT count(*) FROM chat_notices WHERE channel='' AND message=?`, key).Scan(&accepted); err != nil || accepted != 0 {
+			t.Fatalf("%s's press created a stop record: %d, %v", who, accepted, err)
+		}
+		for _, c := range r.driver.Calls(th)[calls:] {
+			if !sameRunningCardEdit(c, line) {
+				t.Fatalf("%s's press changed more than the timed card: %+v", who, c)
+			}
 		}
 	}
 }
@@ -184,7 +192,7 @@ func TestStopButtonOfATurnThatEndsBeforeTheCallStopsNothing(t *testing.T) {
 	called, go_ := make(chan int64, 1), make(chan struct{})
 	var fe *chat.FrontEnd
 	frontEndHook = func(f *chat.FrontEnd) {
-		f.QuietAfter, f.EditEvery, f.Tick = 300*time.Millisecond, time.Hour, 20*time.Millisecond
+		f.Tick = 20 * time.Millisecond
 		api := f.API
 		f.API = func(c control.Caller) control.API { return stopAfter{API: api(c), called: called, go_: go_} }
 		fe = f

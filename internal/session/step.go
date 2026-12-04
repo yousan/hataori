@@ -473,6 +473,7 @@ func stepAgent(s Snapshot, in Input, r *Result,
 var agentKinds = map[agent.Kind]control.EventKind{
 	agent.InputWaiting:     "input_waiting",
 	agent.Text:             "text",
+	agent.PlanUpdated:      "plan_updated",
 	agent.ToolStarted:      "tool_started",
 	agent.ToolEnded:        "tool_ended",
 	agent.SubagentStarted:  "subagent_started",
@@ -491,8 +492,13 @@ func agentOut(e agent.Event) Out {
 		d["input"], d["reason"] = e.Input, string(e.Reason)
 	case agent.Text:
 		d["text"], d["final"] = e.Text, e.Final
+	case agent.PlanUpdated:
+		d["text"] = activity.Text(e.Text)
 	case agent.ToolStarted, agent.ToolEnded:
 		d["id"], d["tool"] = e.ID, e.Tool
+		if e.Kind == agent.ToolStarted && e.Summary != "" {
+			d["summary"] = activity.Limit(activity.Text(e.Summary), 180)
+		}
 		if e.Activity != "" {
 			d["activity"] = activity.Text(e.Activity)
 		}

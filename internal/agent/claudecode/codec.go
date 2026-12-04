@@ -1274,7 +1274,7 @@ func (c *codec) decodeHook(k call, p payload) Actions {
 		}
 		// agent_id is set in the hooks of a subagent's own tools, as in
 		// its SubagentStart, and absent for the main agent's.
-		return c.events(agent.Event{Kind: agent.ToolStarted, ID: p.ToolUseID, Tool: p.ToolName, Parent: p.AgentID, Activity: visibleActivity(p)})
+		return c.toolEvents(agent.ToolStarted, p)
 	case "PostToolUse", "PostToolUseFailure":
 		if p.ToolName == askTool {
 			if t := c.turns[p.PromptID]; t != nil && t.asking == p.ToolUseID {
@@ -1287,7 +1287,7 @@ func (c *codec) decodeHook(k call, p payload) Actions {
 			// while a subagent runs, it is counted itself.
 			c.tasks.tool(p.ToolName, p.ToolResponse)
 		}
-		return c.events(agent.Event{Kind: agent.ToolEnded, ID: p.ToolUseID, Tool: p.ToolName, Parent: p.AgentID, Activity: visibleActivity(p)})
+		return c.toolEvents(agent.ToolEnded, p)
 	case "PermissionRequest":
 		if c.spec.Confine != nil && k.Wait {
 			if path, ok := protectedWrite(c.spec.Dir, p, c.resolve); ok {

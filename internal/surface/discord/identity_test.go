@@ -46,14 +46,19 @@ func TestNoCallIsMadeAsAnotherBot(t *testing.T) {
 			_, err := d.Post(ctx, conv, "1.0", surface.Message{Text: "a pending row of the outbox"})
 			return err
 		},
-		"Edit":       func(d *Driver) error { return d.Edit(ctx, ref, surface.Message{Text: "edited"}) },
-		"Delete":     func(d *Driver) error { return d.Delete(ctx, ref) },
-		"SetStatus":  func(d *Driver) error { return d.SetStatus(ctx, ref, surface.Working) },
-		"SetThread":  func(d *Driver) error { return d.SetThread(ctx, thread, surface.ThreadMeta{Archived: true}) },
-		"OpenThread": func(d *Driver) error { _, _, err := d.OpenThread(ctx, conv, "a title"); return err },
-		"OpenDirect": func(d *Driver) error { _, err := d.OpenDirect(ctx, "1000000000000000001"); return err },
-		"Since":      func(d *Driver) error { _, err := d.Since(ctx, conv, "1"); return err },
-		"Name":       func(d *Driver) error { _, err := d.Name(ctx, conv); return err },
+		"Edit": func(d *Driver) error { return d.Edit(ctx, ref, surface.Message{Text: "edited"}) },
+		"PostDecoration": func(d *Driver) error {
+			_, err := d.PostDecoration(ctx, conv, "1.0", surface.Message{Text: "status", Quiet: true})
+			return err
+		},
+		"EditDecoration": func(d *Driver) error { return d.EditDecoration(ctx, ref, surface.Message{Text: "status", Quiet: true}) },
+		"Delete":         func(d *Driver) error { return d.Delete(ctx, ref) },
+		"SetStatus":      func(d *Driver) error { return d.SetStatus(ctx, ref, surface.Working) },
+		"SetThread":      func(d *Driver) error { return d.SetThread(ctx, thread, surface.ThreadMeta{Archived: true}) },
+		"OpenThread":     func(d *Driver) error { _, _, err := d.OpenThread(ctx, conv, "a title"); return err },
+		"OpenDirect":     func(d *Driver) error { _, err := d.OpenDirect(ctx, "1000000000000000001"); return err },
+		"Since":          func(d *Driver) error { _, err := d.Since(ctx, conv, "1"); return err },
+		"Name":           func(d *Driver) error { _, err := d.Name(ctx, conv); return err },
 	}
 	for name, call := range calls {
 		for _, ran := range []bool{false, true} {

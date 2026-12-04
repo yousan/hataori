@@ -20,13 +20,9 @@ func (p *procRoot) question(t *testing.T, th surface.Conversation, n int) fakesu
 	t.Helper()
 	var q fakesurface.Call
 	eventually(t, "the question with its choices", 15*time.Second, func() bool {
-		for _, c := range p.driver.Calls(th) {
-			if c.Op == fakesurface.OpPost && len(c.Message.Choices) > 0 {
-				q = c
-				return true
-			}
-		}
-		return false
+		var ok bool
+		q, ok = questionPost(p.driver.Calls(th))
+		return ok
 	})
 	if len(q.Message.Choices) != n {
 		t.Fatalf("the question has the choices %+v, want %d", q.Message.Choices, n)

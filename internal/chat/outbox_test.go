@@ -77,7 +77,7 @@ func run(t *testing.T, o *Outbox) (stop func()) {
 func postsIn(d *fake.Driver, conv surface.Conversation) []string {
 	var out []string
 	for _, c := range d.Calls(conv) {
-		if c.Op == fake.OpPost {
+		if c.Op == fake.OpPost && !statusPost(c) {
 			out = append(out, c.Message.Text)
 		}
 	}
