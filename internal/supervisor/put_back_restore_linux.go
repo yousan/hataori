@@ -56,8 +56,22 @@ func (r *putBackRestore) restoreLocked(source *os.Root, ref putBackRef, original
 		if !errors.Is(err, os.ErrNotExist) {
 			return
 		}
-	} else if err != nil || !r.currentLive(parent, leaf, live, current, 1) {
-		return
+	} else {
+		if err != nil {
+			return
+		}
+		st, statErr := live.Stat()
+		if statErr == nil && r.preparations.owned(live, false) {
+			if sys, ok := st.Sys().(*syscall.Stat_t); ok && sys.Nlink > 1 {
+				// Never adopt unknown aliases or hide a preceding retained-link
+				// refusal behind a fresh preparation and a generic refusal.
+				result.Status = putBackRestoreRecoveryRequired
+				return
+			}
+		}
+		if !r.currentLive(parent, leaf, live, current, 1) {
+			return
+		}
 	}
 	var liveAccess access
 	if live != nil {
@@ -156,9 +170,13 @@ func (r *putBackRestore) restoreLocked(source *os.Root, ref putBackRef, original
 		if link == nil {
 			link = unix.Linkat
 		}
+		// Even an error may follow a completed link on a remote filesystem.
+		// Do not claim the live inode was unaffected or authorize cleanup.
+		result.Status = putBackRestoreRecoveryRequired
 		if link(int(parent.Fd()), leaf, int(attempt.Fd()), "retained-displaced", 0) != nil {
 			return
 		}
+		result.RetentionLinked = true
 		if r.step("displaced-linked") != nil {
 			return
 		}

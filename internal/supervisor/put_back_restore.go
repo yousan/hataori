@@ -8,19 +8,26 @@ const putBackRestoreDirectory = "supervisor-put-back-restores"
 type putBackRestoreStatus string
 
 const (
-	putBackRestoreRefused   putBackRestoreStatus = "refused"
-	putBackRestoreRestored  putBackRestoreStatus = "restored"
-	putBackRestoreUncertain putBackRestoreStatus = "uncertain"
+	putBackRestoreRefused          putBackRestoreStatus = "refused"
+	putBackRestoreRestored         putBackRestoreStatus = "restored"
+	putBackRestoreUncertain        putBackRestoreStatus = "uncertain"
+	putBackRestoreRecoveryRequired putBackRestoreStatus = "recovery-required"
 )
 
 // Attempt is a private recovery directory name, never a cleanup instruction.
 // Uncertain means a namespace mutation was attempted but its final state or
 // durability could not be certified. Never retry, roll back or discard evidence
 // by guess, including when the syscall returned an error.
+// Recovery-required means a retention link may have been created, or extra
+// live links were observed. Automatic retries (even after re-preparation) stay
+// blocked: operator reconciliation is required, not link removal or adoption
+// by this primitive. Attempt identifies this call's evidence when available;
+// a retry may have no Attempt and must retain the preceding recovery identity.
 type putBackRestoreResult struct {
-	Status  putBackRestoreStatus
-	Attempt string
-	Mutated bool // a successful syscall was observed; false does not prove non-execution
+	Status          putBackRestoreStatus
+	Attempt         string
+	Mutated         bool // a successful syscall was observed; false does not prove non-execution
+	RetentionLinked bool // this call observed successful link creation, separate from rename
 }
 
 // putBackRestore is an unwired Linux primitive, not an approval operation.
@@ -34,6 +41,8 @@ type putBackRestoreResult struct {
 // Both prepared snapshots and every attempt are retained. The primitive never
 // unlinks, truncates, rolls back or garbage-collects recovery evidence. Live
 // release/Put back, human authorization and all parent gates remain unwired.
+// Existing source parents are required. Restoring bytes into absence creates
+// daemon-owned 0600 access; snapshots do not preserve the original file's mode.
 type putBackRestore struct {
 	preparations *putBackPreparations
 	serialize    func(func() error) error
@@ -61,7 +70,7 @@ func (r *putBackRestore) restore(source *os.Root, ref putBackRef, original snaps
 	if calls != 1 || err != nil || operationErr != nil {
 		if result.Mutated || result.Status == putBackRestoreUncertain {
 			result.Status = putBackRestoreUncertain
-		} else {
+		} else if result.Status != putBackRestoreRecoveryRequired {
 			result.Status = putBackRestoreRefused
 		}
 		return result, errPutBackRestore

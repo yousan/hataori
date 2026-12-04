@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -93,6 +95,107 @@ func TestPutBackRestoreBytesAbsenceAndEmpty(t *testing.T) {
 	}
 }
 
+func TestPutBackRestoreRetainedRefusalRequiresRecoveryOnRetry(t *testing.T) {
+	for _, originalAbsent := range []bool{false, true} {
+		for _, boundary := range []string{"displaced-linked", "displaced-retained", "before-mutation", "live-sync"} {
+			t.Run(boundary+fmt.Sprint(originalAbsent), func(t *testing.T) {
+				f := newPutBackRestoreFixture(t, []byte("original"), originalAbsent, []byte("current"), false)
+				ref := f.prepare(t)
+				before := putBackStateBytes(t, f.stateDir)
+				live, err := os.Open(filepath.Join(f.sourceDir, f.w.path))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer live.Close()
+				identity, err := live.Stat()
+				if err != nil {
+					t.Fatal(err)
+				}
+				r := putBackTestRestorer(f)
+				r.hook = func(at string) error {
+					if at == boundary {
+						return unix.EIO
+					}
+					return nil
+				}
+				if boundary == "live-sync" {
+					r.syncFn = func(file *os.File) error {
+						if file.Name() == "held" {
+							return unix.EIO
+						}
+						return file.Sync()
+					}
+				}
+				first, err := r.restore(f.source, ref, f.original, "scope", f.w, f.current)
+				if err == nil || first.Status != putBackRestoreStatus("recovery-required") || first.Mutated || first.Attempt == "" || !first.RetentionLinked {
+					t.Fatalf("retention side effect hidden: %+v, %v", first, err)
+				}
+				retainedPath := filepath.Join(f.stateDir, putBackRestoreDirectory, first.Attempt, "retained-displaced")
+				retained, err := os.Stat(retainedPath)
+				if err != nil || !os.SameFile(identity, retained) {
+					t.Fatal("retained inode lost")
+				}
+				if st, err := live.Stat(); err != nil || st.Sys().(*syscall.Stat_t).Nlink != 2 {
+					t.Fatal("test did not exercise a retained live hardlink")
+				}
+				afterFirst := putBackStateBytes(t, f.stateDir)
+				r.hook, r.syncFn = nil, nil
+				for i := 0; i < 2; i++ {
+					if i == 1 {
+						ref = f.prepare(t)
+					}
+					retry, err := r.restore(f.source, ref, f.original, "scope", f.w, f.current)
+					if err == nil || retry.Status != putBackRestoreStatus("recovery-required") || retry.Mutated || retry.Attempt != "" || retry.RetentionLinked {
+						t.Fatalf("retry silently refused or adopted links: %+v, %v", retry, err)
+					}
+				}
+				if !reflect.DeepEqual(afterFirst, putBackStateBytes(t, f.stateDir)) {
+					t.Fatal("retry modified recovery history")
+				}
+				if raw, err := os.ReadFile(filepath.Join(f.sourceDir, f.w.path)); err != nil || string(raw) != "current" {
+					t.Fatal("refusal changed public bytes")
+				}
+				assertPutBackRestoreEvidence(t, f, ref, before)
+			})
+		}
+	}
+}
+
+func TestPutBackRestoreAmbiguousRetentionErrorRequiresRecovery(t *testing.T) {
+	f := newPutBackRestoreFixture(t, []byte("original"), false, []byte("current"), false)
+	ref := f.prepare(t)
+	r := putBackTestRestorer(f)
+	r.linkFn = func(oldfd int, old string, newfd int, name string, flags int) error {
+		if err := unix.Linkat(oldfd, old, newfd, name, flags); err != nil {
+			t.Fatal(err)
+		}
+		return unix.EIO // The retention inode changed despite the error response.
+	}
+	before := putBackStateBytes(t, f.stateDir)
+	result, err := r.restore(f.source, ref, f.original, "scope", f.w, f.current)
+	if err == nil || result.Status != putBackRestoreRecoveryRequired || result.RetentionLinked || result.Mutated || result.Attempt == "" {
+		t.Fatalf("ambiguous link reported safe: %+v, %v", result, err)
+	}
+	public, err := os.Stat(filepath.Join(f.sourceDir, f.w.path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	private, err := os.Stat(filepath.Join(f.stateDir, putBackRestoreDirectory, result.Attempt, "retained-displaced"))
+	if err != nil || !os.SameFile(public, private) {
+		t.Fatal("ambiguous retention evidence lost")
+	}
+	r.linkFn = nil
+	after := putBackStateBytes(t, f.stateDir)
+	retry, err := r.restore(f.source, ref, f.original, "scope", f.w, f.current)
+	if err == nil || retry.Status != putBackRestoreRecoveryRequired || retry.Attempt != "" || retry.RetentionLinked || retry.Mutated {
+		t.Fatalf("ambiguous retention retried: %+v, %v", retry, err)
+	}
+	if !reflect.DeepEqual(after, putBackStateBytes(t, f.stateDir)) {
+		t.Fatal("retry changed ambiguous evidence")
+	}
+	assertPutBackRestoreEvidence(t, f, ref, before)
+}
+
 func TestPutBackRestoreRequiresExactBindingAndBoundary(t *testing.T) {
 	for _, kind := range []string{"scope", "path", "current", "original", "preparation", "missing-boundary", "uncalled-boundary", "swallowed-error", "hardlink", "symlink", "stale"} {
 		t.Run(kind, func(t *testing.T) {
@@ -141,7 +244,11 @@ func TestPutBackRestoreRequiresExactBindingAndBoundary(t *testing.T) {
 			}
 			sourceBefore, stateBefore := putBackStateBytes(t, f.sourceDir), putBackStateBytes(t, f.stateDir)
 			result, err := r.restore(f.source, preparation, original, scope, w, current)
-			if err == nil || result.Status != putBackRestoreRefused || result.Mutated {
+			wantStatus := putBackRestoreRefused
+			if kind == "hardlink" {
+				wantStatus = putBackRestoreRecoveryRequired
+			}
+			if err == nil || result.Status != wantStatus || result.Mutated || result.RetentionLinked {
 				t.Fatalf("unsafe restoration: %+v, %v", result, err)
 			}
 			if !reflect.DeepEqual(sourceBefore, putBackStateBytes(t, f.sourceDir)) || !reflect.DeepEqual(stateBefore, putBackStateBytes(t, f.stateDir)) {
@@ -221,7 +328,7 @@ func TestPutBackRestoreMutationBoundaryChangesRefuse(t *testing.T) {
 				return nil
 			}
 			result, err := r.restore(f.source, ref, f.original, "scope", f.w, f.current)
-			if sourceAfterInjection == nil || err == nil || result.Status != putBackRestoreRefused || result.Mutated {
+			if sourceAfterInjection == nil || err == nil || result.Status != putBackRestoreRecoveryRequired || !result.RetentionLinked || result.Mutated {
 				t.Fatalf("changed mutation boundary accepted: %+v, %v", result, err)
 			}
 			if !reflect.DeepEqual(sourceAfterInjection, putBackStateBytes(t, f.sourceDir)) {
