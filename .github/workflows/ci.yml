@@ -74,7 +74,7 @@ jobs:
   # cheap checks above plus a local run of its merge result (docs/testing.md).
   test:
     needs: [changes, check]
-    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -107,13 +107,18 @@ jobs:
           sudo --preserve-env=HOME,CI unshare --pid --fork --mount-proc \
             setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups \
             env "PATH=$PATH" "LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}" \
-            tini -- go test -p 1 -timeout 45m ./...
+            tini -- go test -json -p 1 -timeout 45m ./... > "$RUNNER_TEMP/test.jsonl"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-json-linux
+          path: ${{ runner.temp }}/test.jsonl
 
   # The same code runs on macOS (design, section 6.4).
   test-macos:
     needs: [changes, check]
     # As test: main and train/** pushes only; a skipped check keeps its name on PRs.
-    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
+    if: needs.changes.outputs.code == 'true'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -149,7 +154,12 @@ jobs:
       - name: build without cgo
         run: CGO_ENABLED=0 go build ./...
       - name: go test
-        run: go test -timeout 45m ./... # as in the test job (#625, #1520)
+        run: go test -json -timeout 45m ./... > "$RUNNER_TEMP/test.jsonl" # as in the test job (#625, #1520)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-json-macos
+          path: ${{ runner.temp }}/test.jsonl
       - name: let the copy of Chrome be removed
         if: always()
         run: chmod -R u+w "$RUNNER_TEMP/chrome" 2>/dev/null || true
