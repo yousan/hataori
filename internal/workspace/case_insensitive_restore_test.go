@@ -206,10 +206,15 @@ func TestRestoreCollisionCaseInsensitive(t *testing.T) {
 func TestRestoreCollisionRegisteredUnicode(t *testing.T) {
 	// Registered handles are ASCII opaque names; neither canonical Unicode
 	// spelling is accepted, even with an otherwise vacant destination.
-	for _, name := range []string{"caf\u00e9", "cafe\u0301"} {
-		t.Run(name, func(t *testing.T) {
+	// Subtests are named by form, not by the handle: both spellings print the
+	// same, so raw names would make failure logs and -run ambiguous.
+	for _, handle := range []struct{ form, name string }{
+		{"nfc", "caf\u00e9"},
+		{"nfd", "cafe\u0301"},
+	} {
+		t.Run(handle.form, func(t *testing.T) {
 			x, entry := restoreCollisionFixture(t, true)
-			p := restoreCollisionPlacement(t, entry, filepath.Join(x.root, Dir, name))
+			p := restoreCollisionPlacement(t, entry, filepath.Join(x.root, Dir, handle.name))
 			before := treeSnapshot(t, x.root)
 			if err := x.r.RestoreRegistered(context.Background(), entry, p); err == nil {
 				t.Error("RESTORE_UNICODE_HANDLE_ACCEPTED: registered restore accepted a noncanonical Unicode handle")
