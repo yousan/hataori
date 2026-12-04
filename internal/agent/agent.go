@@ -176,6 +176,22 @@ type Codec interface {
 	Tick(now time.Time) Actions
 }
 
+// TurnAttributor correlates native lifecycle segments with durable machine
+// turns. Restoration changes metadata only: it must not produce actions,
+// acknowledge input, or restore terminal editor state. This is internal to
+// the runner and codec, not part of the control protocol.
+type TurnAttributor interface {
+	TurnAttribution() TurnAttribution
+	RestoreTurnAttribution(TurnAttribution)
+}
+
+type TurnAttribution struct {
+	Current int64            `json:"current"`
+	Waiting bool             `json:"waiting,omitempty"`
+	Native  string           `json:"native,omitempty"`
+	Turns   map[string]int64 `json:"turns,omitempty"`
+}
+
 // InputRefuser releases a codec's attempted inputs when the machine proves
 // that their encoded actions cannot be sent. Remote codecs implement it so a
 // transport limit fails those inputs visibly without waiting for a response
@@ -459,6 +475,12 @@ const (
 type Event struct {
 	Seq  uint64
 	Kind Kind
+
+	// NativeTurn and Turn are internal lifecycle correlation, never wire
+	// fields. Turn is the expected machine turn of a completion; zero is
+	// unbound (a native start in the same uncommitted batch).
+	NativeTurn string `json:"-"`
+	Turn       int64  `json:"-"`
 
 	SessionID string // SessionReady, SessionEnded: the agent's own session id
 	Model     string // SessionReady: the model the agent reports
