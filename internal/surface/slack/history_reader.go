@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/yousan/hataori/internal/surface"
 )
@@ -12,7 +13,7 @@ type historyReadRequest struct {
 	Conv         surface.Conversation
 	After        string
 	Continuation string
-	Limit        int
+	Limit        int // remaining total message budget, including overlaps
 }
 
 // historyReadPage contains normalized facts, not a service payload. An empty
@@ -25,6 +26,8 @@ type historyReadPage struct {
 
 // historyPageReader must honor ctx and Limit. Continuations are opaque and
 // scoped to the unchanged Conv/After request; no timestamp is inferred from one.
+// A reader may reuse its page buffers on the next call; readHistory snapshots
+// the returned messages before calling it again.
 type historyPageReader func(context.Context, historyReadRequest) (historyReadPage, error)
 
 type historyReadResult struct {
@@ -64,7 +67,16 @@ func readHistory(ctx context.Context, conv surface.Conversation, after string, m
 		if _, err := reduceHistoryPages(conv, after, [][]surface.Inbound{page.Messages}); err != nil {
 			return historyReadResult{}, err
 		}
-		pages = append(pages, page.Messages)
+		messages := slices.Clone(page.Messages)
+		for i := range messages {
+			messages[i].Files = slices.Clone(messages[i].Files)
+			messages[i].OwnMentions = slices.Clone(messages[i].OwnMentions)
+			if messages[i].ReplyTo != nil {
+				ref := *messages[i].ReplyTo
+				messages[i].ReplyTo = &ref
+			}
+		}
+		pages = append(pages, messages)
 		remaining -= len(page.Messages)
 		if page.Next == "" {
 			messages, err := reduceHistoryPages(conv, after, pages)

@@ -109,6 +109,43 @@ func TestReadHistoryConversationGuard(t *testing.T) {
 	}
 }
 
+func TestReadHistorySnapshotsReaderBuffers(t *testing.T) {
+	conv := surface.Conversation{Channel: "channel"}
+	a, b := historyInput(conv, "1.0"), historyInput(conv, "2.0")
+	buffer := []surface.Inbound{a}
+	calls := 0
+	got, err := readHistory(context.Background(), conv, "", 2, 2, func(context.Context, historyReadRequest) (historyReadPage, error) {
+		calls++
+		if calls == 1 {
+			return historyReadPage{Messages: buffer, Next: "next"}, nil
+		}
+		buffer[0] = b
+		return historyReadPage{Messages: buffer}, nil
+	})
+	if err != nil || !got.Complete || !reflect.DeepEqual(got.Messages, []surface.Inbound{a, b}) {
+		t.Fatalf("buffer reuse lost history: %+v, %v", got, err)
+	}
+	for _, mutate := range []func(*surface.Inbound){
+		func(m *surface.Inbound) { m.Files[0].Name = "changed" },
+		func(m *surface.Inbound) { m.OwnMentions[0].End = 99 },
+		func(m *surface.Inbound) { m.ReplyTo.ID = "changed" },
+	} {
+		buffer := []surface.Inbound{historyInput(conv, "1.0")}
+		calls := 0
+		got, err := readHistory(context.Background(), conv, "", 2, 2, func(context.Context, historyReadRequest) (historyReadPage, error) {
+			calls++
+			if calls == 1 {
+				return historyReadPage{Messages: buffer, Next: "next"}, nil
+			}
+			mutate(&buffer[0])
+			return historyReadPage{Messages: buffer}, nil
+		})
+		if err == nil || got.Complete || got.Messages != nil {
+			t.Fatalf("buffer reuse hid conflicting copy: %+v, %v", got, err)
+		}
+	}
+}
+
 func TestReadHistoryCancellationAndReaderError(t *testing.T) {
 	conv := surface.Conversation{Channel: "channel"}
 	for _, when := range []string{"before", "during", "between", "error"} {
