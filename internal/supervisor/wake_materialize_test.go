@@ -76,7 +76,7 @@ func TestMaterializeWakeGroupOrdering(t *testing.T) {
 }
 
 func TestMaterializeWakeGroupRefusesWithoutText(t *testing.T) {
-	cases := []string{"unknown", "mixed", "target", "origin", "conflicting-event", "empty", "bad-destination", "missing-authorize", "missing-mark", "missing-read", "authorize-error", "mark-error", "mark-receipt", "read-error", "read-receipt", "read-item", "replacement-before-mark", "replacement-after-mark", "replacement-during-read", "cancel-before", "cancel-mark", "cancel-read", "later-read-error"}
+	cases := []string{"unknown", "mixed", "target", "origin", "conflicting-event", "empty", "bad-destination", "missing-authorize", "missing-mark", "missing-read", "authorize-error", "mark-error", "mark-receipt", "read-error", "read-receipt", "read-item", "replacement-before-mark", "replacement-after-mark", "replacement-during-read", "replacement-final-read", "cancel-before", "cancel-mark", "cancel-read", "later-read-error"}
 	for _, name := range cases {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
@@ -113,7 +113,7 @@ func TestMaterializeWakeGroupRefusesWithoutText(t *testing.T) {
 				},
 				Read: func(_ context.Context, b wakeDestination, item WakeItem) (wakeDestination, wakeItemText, error) {
 					reads++
-					if name == "replacement-during-read" {
+					if name == "replacement-during-read" || name == "replacement-final-read" && reads == len(g.Items) {
 						live.Generation++
 					}
 					if name == "read-receipt" {
