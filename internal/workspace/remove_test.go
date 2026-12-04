@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -3084,6 +3085,271 @@ func TestRetryProcessProofAfterADescriptorVanishes(t *testing.T) {
 			}
 			if got := bytes.Count(data, []byte{'\n'}); got != tc.wantCalls {
 				t.Fatalf("lsof called %d times, want %d", got, tc.wantCalls)
+			}
+		})
+	}
+}
+
+// These are synthetic policy inputs, not captured lsof output or a
+// reproduction of a CI failure. FD and type values deliberately vary.
+func TestSyntheticExecutableLookupEligibility(t *testing.T) {
+	base := openFile{pid: "12345", fd: "synthetic", kind: "unknown", name: "/proc/12345/exe (readlink: No such file or directory)"}
+	for _, tc := range []struct {
+		name, pid, thread, path string
+		eligible                bool
+	}{
+		{"exact", "12345", "", base.name, true},
+		{"zero", "0", "", "/proc/0/exe (readlink: No such file or directory)", false},
+		{"leading zero", "012345", "", "/proc/012345/exe (readlink: No such file or directory)", false},
+		{"plus", "+12345", "", "/proc/+12345/exe (readlink: No such file or directory)", false},
+		{"negative", "-1", "", "/proc/-1/exe (readlink: No such file or directory)", false},
+		{"invalid", "invalid", "", "/proc/invalid/exe (readlink: No such file or directory)", false},
+		{"empty", "", "", "/proc//exe (readlink: No such file or directory)", false},
+		{"overflow", "18446744073709551616", "", "/proc/18446744073709551616/exe (readlink: No such file or directory)", false},
+		{"mismatch", "12345", "", "/proc/54321/exe (readlink: No such file or directory)", false},
+		{"thread context", "12345", "23456", base.name, false},
+		{"task path", "12345", "23456", "/proc/12345/task/23456/exe (readlink: No such file or directory)", false},
+		{"permission", "12345", "", "/proc/12345/exe (readlink: Permission denied)", false},
+		{"other errno", "12345", "", "/proc/12345/exe (readlink: No such process)", false},
+		{"other path", "12345", "", "/proc/12345/cwd (readlink: No such file or directory)", false},
+		{"suffix", "12345", "", base.name + " extra", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, fd := range []string{"synthetic", "txt", "NOFD", "8", ""} {
+				f := base
+				f.pid, f.thread, f.name, f.fd = tc.pid, tc.thread, tc.path, fd
+				if got, want := f.vanished(), tc.eligible && runtime.GOOS == "linux"; got != want {
+					t.Fatalf("fd %q: eligibility %v, want %v", fd, got, want)
+				}
+			}
+		})
+	}
+}
+
+type syntheticProcessProof struct {
+	Top, Calls, FaultCalls, Scenario string
+	PID, Thread, FD, Kind, Name      string
+}
+
+// A private test-binary subprocess models the policy boundary. It reads only
+// its owning test process's proc entries to model the held-FD/thread markers.
+// Every emitted record is synthetic, including deliberately unreadable ones.
+func TestSyntheticProcessProofLsofHelper(t *testing.T) {
+	config := os.Getenv("HATAORI_SYNTHETIC_PROCESS_PROOF")
+	if config == "" {
+		return
+	}
+	fail := func() { fmt.Fprintln(os.Stderr, "synthetic process-proof helper failed"); os.Exit(91) }
+	if runtime.GOOS != "linux" || len(os.Args) < 4 || strings.Join(os.Args[len(os.Args)-3:], " ") != "-n -P -F0pKftDin" {
+		fail()
+	}
+	b, err := os.ReadFile(config)
+	if err != nil {
+		fail()
+	}
+	var cfg syntheticProcessProof
+	if json.Unmarshal(b, &cfg) != nil {
+		fail()
+	}
+	previous, err := os.ReadFile(cfg.Calls)
+	if err != nil && !os.IsNotExist(err) {
+		fail()
+	}
+	call := bytes.Count(previous, []byte{'\n'}) + 1
+	if call > 6 {
+		fail()
+	}
+	f, err := os.OpenFile(cfg.Calls, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+	if err != nil {
+		fail()
+	}
+	if _, err = f.WriteString("call\n"); err != nil {
+		fail()
+	}
+	if f.Close() != nil {
+		fail()
+	}
+	active := slices.Contains(strings.Split(cfg.FaultCalls, ","), strconv.Itoa(call))
+	if (cfg.Scenario == "command failure before" && call == 1) || (cfg.Scenario == "command failure after" && call == 2) {
+		fmt.Fprintln(os.Stderr, "synthetic lsof command failure")
+		os.Exit(1)
+	}
+	parent := strconv.Itoa(os.Getppid())
+	entries, err := os.ReadDir("/proc/" + parent + "/fd")
+	if err != nil {
+		fail()
+	}
+	held := ""
+	for _, e := range entries {
+		name, err := os.Readlink("/proc/" + parent + "/fd/" + e.Name())
+		if err == nil && name == cfg.Top {
+			if held != "" {
+				fail()
+			}
+			held = e.Name()
+		}
+	}
+	if held == "" {
+		fail()
+	}
+	st, err := os.Stat(cfg.Top)
+	if err != nil {
+		fail()
+	}
+	id, _ := fileIDOf(st)
+	tasks, err := os.ReadDir("/proc/" + parent + "/task")
+	if err != nil {
+		fail()
+	}
+	thread := ""
+	for _, e := range tasks {
+		if e.Name() != parent {
+			thread = e.Name()
+			break
+		}
+	}
+	if thread == "" {
+		fail()
+	}
+	var out strings.Builder
+	process := func(pid, tid string) {
+		fmt.Fprintf(&out, "p%s\x00", pid)
+		if tid != "" {
+			fmt.Fprintf(&out, "K%s\x00", tid)
+		}
+		out.WriteByte('\n')
+	}
+	file := func(fd, kind, dev, ino, name string) {
+		fmt.Fprintf(&out, "f%s\x00", fd)
+		for _, v := range []struct {
+			k byte
+			v string
+		}{{'t', kind}, {'D', dev}, {'i', ino}, {'n', name}} {
+			if v.v != "" {
+				fmt.Fprintf(&out, "%c%s\x00", v.k, v.v)
+			}
+		}
+		out.WriteByte('\n')
+	}
+	if active {
+		process(cfg.PID, cfg.Thread)
+		file(cfg.FD, cfg.Kind, "", "", cfg.Name)
+	}
+	dev, ino := fmt.Sprintf("0x%x", id.dev), strconv.FormatUint(id.ino, 10)
+	if active && cfg.Scenario == "mismatched inode" {
+		ino = strconv.FormatUint(id.ino+1, 10)
+	}
+	if active && cfg.Scenario == "missing inode" {
+		dev, ino = "", ""
+	}
+	if !(active && cfg.Scenario == "missing held FD") {
+		process(parent, "")
+		file(held, "DIR", dev, ino, cfg.Top)
+	}
+	if !(active && cfg.Scenario == "missing thread") {
+		process(parent, thread)
+		file(held, "DIR", dev, ino, cfg.Top)
+	}
+	if active && cfg.Scenario == "in use" {
+		process("54321", "")
+		file("cwd", "DIR", dev, ino, cfg.Top)
+	}
+	if active && cfg.Scenario == "unidentified file" {
+		process("54321", "")
+		file("9", "REG", "", "", "/synthetic/outside")
+	}
+	if _, err := os.Stdout.WriteString(out.String()); err != nil {
+		os.Exit(92)
+	}
+	os.Exit(0)
+}
+
+func TestSyntheticExecutableLookupProof(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("synthetic Linux procfs policy")
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	eligible := openFile{pid: "12345", fd: "synthetic", kind: "unknown", name: "/proc/12345/exe (readlink: No such file or directory)"}
+	for _, tc := range []struct {
+		name, calls, scenario string
+		fault                 openFile
+		reason                Reason
+		detail                string
+		wantCalls             int
+	}{
+		{"before", "1", "", eligible, "", "", 4},
+		{"after", "2", "", eligible, "", "", 4},
+		{"persistent before", "1,3,5", "", eligible, UnknownUse, "lsof cannot inspect", 6},
+		{"persistent after", "2,4,6", "", eligible, UnknownUse, "lsof cannot inspect", 6},
+		{"NOFD gate", "1", "", openFile{pid: "12345", fd: "NOFD", name: eligible.name}, "", "", 4},
+		{"in use before", "1", "in use", eligible, InUse, "", 2},
+		{"in use after", "2", "in use", eligible, InUse, "", 2},
+		{"missing held FD", "1", "missing held FD", eligible, UnknownUse, "does not report the workspace", 2},
+		{"missing held FD after", "2", "missing held FD", eligible, UnknownUse, "does not report the workspace", 2},
+		{"missing thread", "1", "missing thread", eligible, UnknownUse, "each thread", 2},
+		{"missing inode", "1", "missing inode", eligible, UnknownUse, "which file it is that this check holds open", 2},
+		{"mismatched inode", "1", "mismatched inode", eligible, UnknownUse, "which file it is that this check holds open", 2},
+		{"unidentified file", "1", "unidentified file", eligible, UnknownUse, "does not say which file", 2},
+		{"command failure before", "1", "command failure before", eligible, UnknownUse, "synthetic lsof command failure", 1},
+		{"command failure after", "1", "command failure after", eligible, UnknownUse, "synthetic lsof command failure", 2},
+		{"known type gate", "1", "", openFile{pid: "12345", fd: "txt", kind: "REG", name: eligible.name}, UnknownUse, "does not say which file", 2},
+		{"thread context", "1", "", openFile{pid: "12345", thread: "23456", fd: "txt", kind: "unknown", name: eligible.name}, UnknownUse, "lsof cannot inspect", 2},
+		{"permission", "1", "", openFile{pid: "12345", fd: "txt", kind: "unknown", name: "/proc/12345/exe (readlink: Permission denied)"}, UnknownUse, "Permission denied", 2},
+		{"other errno", "1", "", openFile{pid: "12345", fd: "txt", kind: "unknown", name: "/proc/12345/exe (readlink: No such process)"}, UnknownUse, "No such process", 2},
+		{"other path", "1", "", openFile{pid: "12345", fd: "txt", kind: "unknown", name: "/proc/12345/cwd (readlink: No such file or directory)"}, UnknownUse, "lsof cannot inspect", 2},
+		{"thread exe", "1", "", openFile{pid: "12345", thread: "23456", fd: "txt", kind: "unknown", name: "/proc/12345/task/23456/exe (readlink: No such file or directory)"}, UnknownUse, "lsof cannot inspect", 2},
+		{"mismatch", "1", "", openFile{pid: "54321", fd: "txt", kind: "unknown", name: eligible.name}, UnknownUse, "lsof cannot inspect", 2},
+		{"noncanonical", "1", "", openFile{pid: "012345", fd: "txt", kind: "unknown", name: "/proc/012345/exe (readlink: No such file or directory)"}, UnknownUse, "lsof cannot inspect", 2},
+		{"zero", "1", "", openFile{pid: "0", fd: "txt", kind: "unknown", name: "/proc/0/exe (readlink: No such file or directory)"}, UnknownUse, "lsof cannot inspect", 2},
+		{"invalid", "1", "", openFile{pid: "invalid", fd: "txt", kind: "unknown", name: "/proc/invalid/exe (readlink: No such file or directory)"}, UnknownUse, "lsof cannot inspect", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			top := filepath.Join(tmp, "workspace")
+			bin := filepath.Join(tmp, "bin")
+			for _, d := range []string{top, bin} {
+				if err := os.Mkdir(d, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cfg := syntheticProcessProof{Top: top, Calls: filepath.Join(tmp, "calls"), FaultCalls: tc.calls, Scenario: tc.scenario, PID: tc.fault.pid, Thread: tc.fault.thread, FD: tc.fault.fd, Kind: tc.fault.kind, Name: tc.fault.name}
+			data, err := json.Marshal(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			config := filepath.Join(tmp, "synthetic-policy.json")
+			if err := os.WriteFile(config, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			quoted := "'" + strings.ReplaceAll(exe, "'", "'\\''") + "'"
+			script := "#!/bin/sh\nexec " + quoted + " -test.run=^TestSyntheticProcessProofLsofHelper$ -- \"$@\"\n"
+			if err := os.WriteFile(filepath.Join(bin, "lsof"), []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", bin+string(filepath.ListSeparator)+os.Getenv("PATH"))
+			t.Setenv("HATAORI_SYNTHETIC_PROCESS_PROOF", config)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			err = (&checker{ctx: ctx, top: top}).processes()
+			if tc.reason == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				wantRefusal(t, err, tc.reason, "")
+				if !strings.Contains(err.(*Refusal).Detail, tc.detail) {
+					t.Fatalf("wrong refusal: %v", err)
+				}
+			}
+			calls, err := os.ReadFile(cfg.Calls)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := bytes.Count(calls, []byte{'\n'}); got != tc.wantCalls {
+				t.Fatalf("lsof calls %d, want %d", got, tc.wantCalls)
 			}
 		})
 	}

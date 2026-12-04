@@ -1,0 +1,20 @@
+[
+  {
+    "mutation": "native-patch-admission-guard-removed",
+    "test": "^TestConfinedCatalogRejectsCapturedNativePatch$",
+    "failed_without_fix": true,
+    "diagnostic": "--- FAIL: TestConfinedCatalogRejectsCapturedNativePatch (0.00s)\n    --- FAIL: TestConfinedCatalogRejectsCapturedNativePatch/gpt-6-luna (0.00s)\n        confined_release_test.go:67: catalog admission accepted the rejected native patch configuration\n    --- FAIL: TestConfinedCatalogRejectsCapturedNativePatch/gpt-6-astra (0.00s)\n        confined_release_test.go:67: catalog admission accepted the rejected native patch configuration\nFAIL\nFAIL\tgithub.com/yousan/hataori/internal/agent/codex\t0.010s\nFAIL\n"
+  },
+  {
+    "mutation": "previous-generated-state-refused",
+    "test": "^TestConfinedLaunchIsolationAndRefusals$",
+    "failed_without_fix": true,
+    "diagnostic": "--- FAIL: TestConfinedLaunchIsolationAndRefusals (0.07s)\n    --- FAIL: TestConfinedLaunchIsolationAndRefusals/gpt-6-luna (0.03s)\n        confine_test.go:396: previous generated catalog was not replaced by the restricted catalog codex: confined launch refused: refusing to overwrite an unrecognized model catalog\n    --- FAIL: TestConfinedLaunchIsolationAndRefusals/gpt-6-astra (0.03s)\n        confine_test.go:396: previous generated catalog was not replaced by the restricted catalog codex: confined launch refused: refusing to overwrite an unrecognized model catalog\nFAIL\nFAIL\tgithub.com/yousan/hataori/internal/agent/codex\t0.072s\nFAIL\n"
+  },
+  {
+    "mutation": "version-update-reverted",
+    "test": "^TestConfinedCurrentCatalogsMatchCandidateCaptures$",
+    "failed_without_fix": true,
+    "diagnostic": "--- FAIL: TestConfinedCurrentCatalogsMatchCandidateCaptures (0.00s)\n    confined_release_test.go:100: verified version differs from the captured candidate\nFAIL\nFAIL\tgithub.com/yousan/hataori/internal/agent/codex\t0.010s\nFAIL\n"
+  }
+]

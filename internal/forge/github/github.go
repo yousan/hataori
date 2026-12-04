@@ -615,7 +615,10 @@ type status struct {
 	URL            string `json:"target_url"`
 }
 
-// Checks reads check runs and commit statuses for a ref.
+var commitSHA = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
+
+// Checks resolves a ref through its combined status, then reads every check-run
+// page at that immutable commit. Neither read requires a check or status to exist.
 func (c *client) Checks(ctx context.Context, r forge.Repo, ref string) (forge.Checks, error) {
 	var out forge.Checks
 	p, e := repoPath(r)
@@ -626,7 +629,22 @@ func (c *client) Checks(ctx context.Context, r forge.Repo, ref string) (forge.Ch
 	if e != nil {
 		return out, e
 	}
-	p += "/commits/" + ref
+	p += "/commits/"
+	var s struct {
+		SHA, State string
+		Statuses   []status `json:"statuses"`
+	}
+	// Commit statuses take one page of at most 100. Resolve even when no
+	// statuses exist; a check-run list may be empty and cannot identify its ref.
+	statusNext, e := c.get(ctx, p+ref+"/status", page(1, c.pageSize), &s)
+	if e != nil {
+		return out, e
+	}
+	if !commitSHA.MatchString(s.SHA) || (commitSHA.MatchString(ref) && !strings.EqualFold(ref, s.SHA)) {
+		return forge.Checks{}, errors.New("github: inconsistent checks commit")
+	}
+	out.Commit = s.SHA
+	p += s.SHA
 	for n := 1; n <= c.pages; n++ {
 		var a struct {
 			Total int        `json:"total_count"`
@@ -634,14 +652,16 @@ func (c *client) Checks(ctx context.Context, r forge.Repo, ref string) (forge.Ch
 		}
 		next, e := c.get(ctx, p+"/check-runs", page(n, c.pageSize), &a)
 		if e != nil {
-			return out, e
+			return forge.Checks{}, e
 		}
 		for _, v := range a.Runs {
+			if !strings.EqualFold(v.Head, out.Commit) {
+				return forge.Checks{}, errors.New("github: inconsistent checks commit")
+			}
 			if len(out.Items.Items) >= c.detailLimit {
 				out.Items.More = true
 				break
 			}
-			out.Commit = v.Head
 			out.Items.Items = append(out.Items.Items, forge.Check{Kind: forge.CheckRun, Name: v.Name, State: v.Status, Conclusion: v.Conclusion, URL: v.URL})
 		}
 		if len(out.Items.Items) >= c.detailLimit || n == c.pages {
@@ -652,24 +672,12 @@ func (c *client) Checks(ctx context.Context, r forge.Repo, ref string) (forge.Ch
 			break
 		}
 	}
-	var s struct {
-		SHA, State string
-		Statuses   []status `json:"statuses"`
-	}
-	// Commit statuses take one page of at most 100.
-	next, e := c.get(ctx, p+"/status", page(1, c.pageSize), &s)
-	if e != nil {
-		return out, e
-	}
-	if out.Commit == "" {
-		out.Commit = s.SHA
-	}
 	if len(s.Statuses) > 0 {
 		out.State = s.State
 	}
 	for _, v := range s.Statuses {
 		out.Items.Items = append(out.Items.Items, forge.Check{Kind: forge.CommitStatus, Name: v.Context, State: v.State, URL: v.URL})
 	}
-	out.Items.More = out.Items.More || next
+	out.Items.More = out.Items.More || statusNext
 	return out, nil
 }

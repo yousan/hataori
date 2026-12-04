@@ -320,6 +320,13 @@ func TestEveryOperationChecksTheCaller(t *testing.T) {
 		"Limits": func(a control.API) error { _, err := a.Limits(ctx); return err },
 		// Clients needs OpRead and no scope, as Limits.
 		"Clients": func(a control.API) error { _, err := a.Clients(ctx); return err },
+		// Plugin views are the current owner's alone, whatever the caller's
+		// operations and scopes, and a view must be exactly granted.
+		"PluginViews": func(a control.API) error { _, err := a.PluginViews(ctx); return err },
+		"PluginView": func(a control.API) error {
+			_, err := a.PluginView(ctx, control.PluginViewRequest{Plugin: "p", View: "v"})
+			return err
+		},
 		"Link": func(a control.API) error {
 			_, err := a.Link(ctx, id, control.LinkRef{Client: "chat", Channel: "s", Thread: "c2"})
 			return err
@@ -342,6 +349,7 @@ func TestEveryOperationChecksTheCaller(t *testing.T) {
 			_, err := a.Forge(ctx, control.ForgeRequest{Repo: "acme/widgets", Read: control.ForgeReadIssues})
 			return err
 		},
+		"HostStatus": func(a control.API) error { _, err := a.HostStatus(ctx); return err },
 		// Nor does the core keep a supervisor's directory (#868).
 		"Files": func(a control.API) error {
 			_, err := a.Files(ctx, control.FilesRequest{Op: control.FilesList})
@@ -373,7 +381,7 @@ func TestEveryOperationChecksTheCaller(t *testing.T) {
 			if cname == "other scope" && slices.Contains(namesThread, name) {
 				want = ErrNotFound
 			}
-			if name == "Forge" || name == "Remind" || name == "Files" || name == "DeferredSend" {
+			if name == "Forge" || name == "Remind" || name == "Files" || name == "DeferredSend" || name == "HostStatus" {
 				want = control.ErrNotSupported
 			}
 			f.log.Reset()
