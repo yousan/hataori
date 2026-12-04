@@ -134,6 +134,11 @@ func TestTrashCollisionCasePurgeIdentity(t *testing.T) {
 
 // Unicode handles are outside the existing opaque-name contract. Even a
 // matching inode must not make a canonically equivalent spelling admissible.
+//
+// This tests the canonical-name location contract, not inode identity: the
+// placement carries the entry's own inode, so without the opaque-name guard
+// the purge would reach the right directory under a second spelling. The
+// identity check against a different inode is TestTrashCollisionCasePurgeIdentity.
 func TestTrashCollisionUnicodePurgeLocation(t *testing.T) {
 	for _, pair := range [][2]string{{"worker-caf\u00e9", "worker-cafe\u0301"}, {"worker-cafe\u0301", "worker-caf\u00e9"}} {
 		t.Run(pair[0], func(t *testing.T) {
