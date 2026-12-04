@@ -114,6 +114,7 @@ type Resident struct {
 	configs         map[workerproto.AgentConfig]Configuration
 	adapters        map[workerproto.AgentConfig]agent.Adapter
 	ready           bool
+	unverified      bool // see usable
 	closed          bool
 	listener        *net.UnixListener
 	socket          string
@@ -534,7 +535,7 @@ func (r *Resident) probe(ctx context.Context, key workerproto.AgentConfig) worke
 func (r *Resident) health(ctx context.Context) workerproto.Health {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	h := workerproto.Health{Boot: r.boot, Ready: r.ready && !r.closed, Agents: []workerproto.AgentHealth{}}
+	h := workerproto.Health{Boot: r.boot, Ready: r.usable(), Agents: []workerproto.AgentHealth{}}
 	keys := make([]workerproto.AgentConfig, 0, len(r.adapters))
 	for key := range r.adapters {
 		keys = append(keys, key)
@@ -578,9 +579,14 @@ func (r *Resident) inventory() workerproto.Inventory {
 				} else {
 					rec.State = "unknown"
 				}
-				if rec.State == "unknown" {
+				if run.State == "ended" && rec.State == "unknown" {
+					// The host's end is not durable: only recovery at Open
+					// reconciles the journal with it.
 					i.Complete = false
 					r.ready = false
+				} else if rec.State == "unknown" {
+					i.Complete = false
+					r.unverified = true
 				}
 			} else {
 				calls, err := c.Waiting()
@@ -588,7 +594,7 @@ func (r *Resident) inventory() workerproto.Inventory {
 				if err != nil {
 					rec.State = "unknown"
 					i.Complete = false
-					r.ready = false
+					r.unverified = true
 				} else {
 					for _, call := range calls {
 						rec.Hooks = append(rec.Hooks, call.ID)
@@ -602,8 +608,18 @@ func (r *Resident) inventory() workerproto.Inventory {
 		i.Hosts = append(i.Hosts, rec)
 	}
 	sort.Slice(i.Hosts, func(a, b int) bool { return targetKey(i.Hosts[a].Target) < targetKey(i.Hosts[b].Target) })
+	if i.Complete {
+		r.unverified = false
+	}
 	return i
 }
+
+// usable reports whether the resident takes new work: recovery reconciled
+// what it owns, the last inventory verified its running hosts, and it is open.
+// unverified is set when an inventory could not check a running host it owns.
+// Unlike !ready, which only recovery at Open lifts, the next complete
+// inventory clears it: that inventory verified every host.
+func (r *Resident) usable() bool { return r.ready && !r.unverified && !r.closed }
 
 func failure(code, message string) *workerproto.Refusal {
 	return &workerproto.Refusal{Code: code, Message: message}

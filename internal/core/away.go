@@ -30,11 +30,40 @@ type heldAction struct {
 	Input  control.Input  `json:"input,omitempty"`
 	Answer control.Answer `json:"answer,omitempty"`
 	Busy   control.Busy   `json:"busy,omitempty"`
+	// Private durable metadata: control.Input deliberately omits both on wire.
+	Attachments []control.IncomingFile `json:"attachments,omitempty"`
+	Files       []control.InputFile    `json:"files,omitempty"`
 }
 
 // RevalidateInitial runs inside the read commit before unwritten initial
 // input. A ready event may have changed creating to idle during catch-up.
 func (c *Core) RevalidateInitial(ctx context.Context, tx *store.Tx, sid int64) error {
+	if c.Deferred != nil {
+		if err := c.Deferred.RevalidateTx(ctx, tx, sid, "first"); err != nil {
+			if !errors.Is(err, ErrForbidden) {
+				return err
+			}
+
+			var raw string
+			if e := tx.QueryRowContext(ctx, `SELECT first_input FROM sessions WHERE id=?`, sid).Scan(&raw); e != nil {
+				return e
+			}
+			var f FirstInput
+			if raw != "" && json.Unmarshal([]byte(raw), &f) == nil && f.Sent {
+				var seq uint64
+				if e := tx.QueryRowContext(ctx, `SELECT last_seq+1 FROM sessions WHERE id=?`, sid).Scan(&seq); e != nil {
+					return e
+				}
+				if e := c.Machine.ApplyTx(ctx, tx, sid, session.Input{Kind: session.AgentEvent, Agent: agent.Event{Kind: agent.TurnEnded, Seq: seq, Input: "first", Status: agent.Failed, Reason: agent.NotDelivered}}); e != nil {
+					return e
+				}
+			}
+			if _, e := tx.ExecContext(ctx, `UPDATE sessions SET first_input='' WHERE id=?`, sid); e != nil {
+				return e
+			}
+			return ErrForbidden
+		}
+	}
 	if c.Away == nil {
 		return nil
 	}
@@ -137,6 +166,22 @@ func (c *Core) keepPendingAuthority(ctx context.Context, tx *store.Tx, pending i
 // RevalidatePending covers accepted-before-disconnection inputs, including the
 // race between a successful API readiness check and the first transport write.
 func (c *Core) RevalidatePending(ctx context.Context, sid, pending int64) error {
+	if c.Deferred != nil {
+		var refused error
+		err := c.Store.Update(ctx, func(tx *store.Tx) error {
+			refused = c.Deferred.RevalidateTx(ctx, tx, sid, fmt.Sprint(pending))
+			if errors.Is(refused, ErrForbidden) {
+				return nil
+			}
+			return refused
+		})
+		if err != nil {
+			return err
+		}
+		if refused != nil {
+			return refused
+		}
+	}
 	if c.Away == nil {
 		return nil
 	}
@@ -277,6 +322,13 @@ func (a *api) hold(ctx context.Context, id control.ThreadID, kind, key, request 
 		body.Caller = a.caller
 		body.Caller.May = 0
 		body.Caller.Scopes = nil
+		body.Files = body.Input.Files
+		body.Attachments = append([]control.IncomingFile(nil), body.Input.Attachments...)
+		for i := range body.Attachments {
+			// Held actions belong to remote workers, which get named skips.
+			// Their retained receipt needs the name, never a signed URL.
+			body.Attachments[i].URL = ""
+		}
 		data, err := json.Marshal(body)
 		if err != nil {
 			return err
@@ -350,6 +402,7 @@ func (c *Core) DispatchHeld(ctx context.Context) error {
 		if err = json.Unmarshal([]byte(v.data), &body); err != nil {
 			return err
 		}
+		body.Input.Attachments, body.Input.Files = body.Attachments, body.Files
 		var scope, repo, run string
 		var sid int64
 		if err = c.Store.DB.QueryRowContext(ctx, `SELECT t.scope,t.repo,s.id,x.run FROM threads t JOIN sessions s ON s.id=(SELECT max(v.id) FROM sessions v WHERE v.thread_id=t.id) JOIN session_machine_runs x ON x.session_id=s.id WHERE t.id=?`, v.thread).Scan(&scope, &repo, &sid, &run); err != nil {

@@ -20,8 +20,9 @@ import (
 // reader is what the front end remembers about threads while it reads
 // events. It is rebuilt from the threads' events when it is missing.
 type reader struct {
-	api   control.API
-	first map[control.ThreadID]uint64 // position of each thread's first event
+	activity map[control.ThreadID]*activityStream
+	api      control.API
+	first    map[control.ThreadID]uint64 // position of each thread's first event
 	// session is each thread's first session, with first.
 	session map[control.ThreadID]int64
 	turn    map[control.ThreadID]string               // key of the call that started the open turn
@@ -108,6 +109,7 @@ func (f *FrontEnd) show(ctx context.Context) error {
 			if err := r.catchUp(ctx, t.ID, after+1); err != nil {
 				return err
 			}
+			f.restoreActivity(ctx, r, t.ID, t.Scope, after)
 		}
 	}
 	evs, err := r.api.Events(ctx, control.Filter{}, after)
@@ -131,7 +133,7 @@ func (f *FrontEnd) show(ctx context.Context) error {
 			if !caughtUp {
 				continue
 			}
-			if rows := f.tick(ctx, r, f.now()); len(rows) > 0 {
+			if rows := append(f.tick(ctx, r, f.now()), f.streamTick(ctx, r, f.now())...); len(rows) > 0 {
 				if err := f.Outbox.Write(ctx, rows...); err != nil {
 					return err
 				}
@@ -170,6 +172,8 @@ func (f *FrontEnd) show(ctx context.Context) error {
 			if err := r.catchUp(ctx, e.Thread, e.Pos); err != nil {
 				return err
 			}
+			rows = append(rows, f.streamEvent(ctx, r, e, convs[0])...)
+			rows = append(rows, f.activityRows(ctx, r, e, convs[0])...)
 			rows = everyLink(append(append(r.track(e), rows...), r.subagents(e)...), convs)
 			rows = append(rows, f.mirrorRows(e, convs)...)
 			ar, err := f.archiveRows(ctx, e, convs)
@@ -186,6 +190,9 @@ func (f *FrontEnd) show(ctx context.Context) error {
 				return err
 			}
 			rows = append(append(rows, wr...), lr...)
+		}
+		if err := f.reportEvent(ctx, e); err != nil {
+			return err
 		}
 		lr, err := f.loginEvent(ctx, e, linked)
 		if err != nil {
@@ -241,6 +248,7 @@ type eventData struct {
 	Multi   bool   `json:"multi"` // request: several choices at once, since 3.8
 	// proposal_made, proposal_answered: since 3.26
 	Number   int64  `json:"number"`
+	Deferred int64  `json:"deferred"`
 	Action   string `json:"action"`
 	Repo     string `json:"repo"`
 	Model    string `json:"model"`
@@ -268,6 +276,9 @@ func proposalText(d eventData) string {
 	}
 	if d.Action == "send" {
 		what = fmt.Sprintf("send to thread %d", d.Target)
+		if d.Deferred != 0 {
+			what = fmt.Sprintf("queue deferred instruction %d for the same worker of thread %d", d.Deferred, d.Target)
+		}
 		if d.Question != "" {
 			what += ", as the answer to its open question"
 		}
@@ -281,6 +292,12 @@ func proposalText(d eventData) string {
 // proposalDone is the line that says how a proposal was decided, and what
 // came of it.
 func proposalDone(d eventData) string {
+	if d.Deferred != 0 {
+		if d.Outcome == "run" {
+			return fmt.Sprintf("Approved by %s: deferred instruction %d is queued for the same worker of thread %d; delivery is not yet confirmed.", d.Principal, d.Deferred, d.Target)
+		}
+		return fmt.Sprintf("Deferred instruction %d was not queued: proposal %d outcome %s. %s", d.Deferred, d.Number, d.Outcome, d.Reason)
+	}
 	not := "was not started"
 	if d.Action == "send" {
 		not = "was not sent"
@@ -409,6 +426,8 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 			text = fmt.Sprintf("Approved by %s: thread %d's turn was interrupted, and it got the reason.", d.Principal, d.Target)
 		case "ended":
 			text = fmt.Sprintf("Approved by %s, but thread %d's turn had already ended: nothing was interrupted.", d.Principal, d.Target)
+		case "not_interrupted":
+			text = fmt.Sprintf("Approved by %s, but thread %d's window did not take the interrupt: the reason was accepted and waits for the turn to end.", d.Principal, d.Target)
 		case "refused":
 			text = fmt.Sprintf("Refused by %s: thread %d was not interrupted.", d.Principal, d.Target)
 		}

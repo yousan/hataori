@@ -1,0 +1,168 @@
+name: Mirror process-refusal diagnostic
+run-name: Mirror process-refusal diagnostic (inconclusive evidence)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  observe:
+    if: github.repository == 'yousan/hataori' && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Stage A publishes the payload only. Stage B binds that actual immutable
+      # commit and requires final entry review before separate registration.
+      PAYLOAD_REVISION: 24cc80c82edc628e4402e751551524870a9f9d01
+      PAYLOAD_MANIFEST_SHA256: a8f5ac3163a124c329a47dc4eef129042d2ffc548936dbfb0eb1c1afbc63b174
+    steps:
+      - name: Refuse an unassigned transport before any observation
+        run: |
+          if [[ ! "$PAYLOAD_REVISION" =~ ^[0-9a-f]{40}$ || "$PAYLOAD_REVISION" =~ ^0+$ ]]; then
+            printf 'DIAG1180 transport-unassigned\n'
+            exit 2
+          fi
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.x'
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: '1.27.4'
+          cache: false
+          check-latest: false
+      - name: Existing Linux dependencies
+        run: |
+          if ! command -v tmux >/dev/null || ! command -v tini >/dev/null; then
+            sudo apt-get update >/dev/null 2>&1
+            sudo apt-get install -y tmux tini >/dev/null 2>&1
+          fi
+          if ! test -x /usr/sbin/sshd; then
+            sudo apt-get update >/dev/null 2>&1
+            sudo apt-get install -y openssh-server >/dev/null 2>&1
+          fi
+          command -v lsof >/dev/null
+          command -v unshare >/dev/null
+          command -v setpriv >/dev/null
+          command -v tini >/dev/null
+      - name: One fixed observation with memory-only raw output
+        id: capture
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import ssl
+          import subprocess
+          import sys
+          import urllib.request
+
+          class Refusal(Exception):
+              pass
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  raise Refusal()
+
+          def require(value):
+              if not value:
+                  raise Refusal()
+
+          def assigned(value):
+              return re.fullmatch(r'[0-9a-f]{40}', value) is not None and set(value) != {'0'}
+
+          def main():
+              revision = os.environ['PAYLOAD_REVISION']
+              require(assigned(revision))
+              require(os.environ.get('RUNNER_OS') == 'Linux')
+              require(os.environ.get('GITHUB_REPOSITORY') == 'yousan/hataori')
+              require(os.environ.get('GITHUB_REF') == 'refs/heads/main')
+              require(os.environ.get('GITHUB_EVENT_NAME') == 'workflow_dispatch')
+              require(os.environ.get('GITHUB_RUN_ATTEMPT') == '1')
+              root = Path(os.environ['RUNNER_TEMP']).resolve(strict=True) / 'mirror-process-refusal-1180'
+              root.mkdir(mode=0o700, exist_ok=False)
+              opener = urllib.request.build_opener(
+                  urllib.request.ProxyHandler({}),
+                  urllib.request.HTTPSHandler(context=ssl.create_default_context()), NoRedirect())
+              files = (
+                  ('bootstrap.py', '7d849fa37c0bd051401dc4b98e69170ee1425e6c765da51a1ca159140522380d', 32768),
+                  ('capsule.json', '29440c241835afe41c3ac38cdd2250395190aef9d4ba390509c2938dc549bd2f', 262144),
+              )
+              fetched = {}
+              for name, digest, maximum in files:
+                  url = ('https://raw.githubusercontent.com/yousan/hataori/' + revision +
+                         '/ci/diagnostics/mirror-process-refusal/' + name)
+                  request = urllib.request.Request(url, headers={'User-Agent': 'hataori-refusal-diagnostic'})
+                  with opener.open(request, timeout=30) as response:
+                      require(response.status == 200 and response.geturl() == url)
+                      data = response.read(maximum + 1)
+                  require(len(data) <= maximum and hashlib.sha256(data).hexdigest() == digest)
+                  fetched[name] = data
+              for name, data in fetched.items():
+                  with (root / name).open('xb') as stream:
+                      stream.write(data)
+              capsule = json.loads(fetched['capsule.json'])
+              require(capsule['manifestSHA256'] == os.environ['PAYLOAD_MANIFEST_SHA256'])
+              env = {key: os.environ[key] for key in
+                     ('PATH', 'HOME', 'CI', 'LANG', 'LC_ALL', 'TZ', 'TERM', 'LD_LIBRARY_PATH', 'RUNNER_TEMP',
+                      'GITHUB_ACTIONS', 'RUNNER_OS', 'GITHUB_REPOSITORY', 'GITHUB_REF', 'GITHUB_EVENT_NAME',
+                      'GITHUB_RUN_ATTEMPT') if key in os.environ}
+              process = subprocess.Popen([sys.executable, str(root / 'bootstrap.py')],
+                                         env=env, stdin=subprocess.DEVNULL,
+                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+              buffer = bytearray()
+              discard = False
+              validated = False
+              total = 0
+              limited = False
+              while True:
+                  chunk = os.read(process.stdout.fileno(), 4096)
+                  if not chunk:
+                      break
+                  total += len(chunk)
+                  if total > 32768:
+                      limited = True
+                      buffer.clear()
+                      continue
+                  for value in chunk:
+                      if value == 10:
+                          if not discard and buffer == b'DIAG1180 artifacts-validated':
+                              validated = True
+                          buffer.clear()
+                          discard = False
+                      elif not discard:
+                          if len(buffer) < 128:
+                              buffer.append(value)
+                          else:
+                              buffer.clear()
+                              discard = True
+                              limited = True
+              code = process.wait()
+              require(validated and not limited and not buffer and not discard and code in (0, 1, 2))
+              with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='ascii') as stream:
+                  stream.write('safe_artifacts=true\n')
+              print('DIAG1180 observation-finished')
+              return code
+
+          try:
+              result = main()
+          except BaseException:
+              print('DIAG1180 observation-incomplete')
+              result = 2
+          sys.exit(result)
+          PY
+      - name: Retain only the validated fixed-enum summary
+        if: always() && steps.capture.outputs.safe_artifacts == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: mirror-process-refusal-summary
+          path: ${{ runner.temp }}/mirror-process-refusal-1180/output/summary.txt
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 9

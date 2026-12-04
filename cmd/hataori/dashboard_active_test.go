@@ -286,9 +286,10 @@ func TestDashboardActiveThreadsOnly(t *testing.T) {
 	nIdle := num(idle)
 	b.click(fmt.Sprintf(`[data-section=threads] .row[data-thread="%d"]`, nIdle))
 	b.until("the idle thread's tab", fmt.Sprintf(`!!document.querySelector('.pane.active[data-tab="thread:%d"] .thread-pane')`, nIdle))
-	// Two panes: the thread's, and the All threads table viewed before it.
+	// Two Work panes: the thread and an empty slot. Overview stays mounted
+	// outside the thread tabs while the same data continues to update.
 	b.click(`[data-tool=split]`)
-	b.until("the table beside the thread", `!!document.querySelector('.pane[data-pane="1"][data-tab=all] .all-threads')`)
+	b.until("the empty Work slot and independent Overview", `!!document.querySelector('.pane[data-pane="1"][data-tab=all] .empty') && !!document.querySelector('[data-app-panel=overview] .all-threads')`)
 	if err := c.Send(ctx, idle, "k-sleep", control.Input{Text: "exit"}, control.Refuse); err != nil {
 		t.Fatal(err)
 	}

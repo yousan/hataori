@@ -2,8 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'train/**']
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
 
 permissions:
   contents: read
@@ -21,23 +22,59 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      code: ${{ steps.filter.outputs.code }}
+      code: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/train/')) || steps.filter.outputs.code == 'true' || steps.filter.outputs.policy == 'true' }}
     steps:
       - uses: actions/checkout@v4
+      - name: Require complete diff base
+        if: (github.event_name == 'pull_request' || github.event_name == 'push') && !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/train/'))
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: '[[ "$BASE_SHA" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ && "$BASE_SHA" =~ [1-9a-f] ]]'
       - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3
+        # Train pushes always run full gates, including new branches whose
+        # before SHA is zero and cannot serve as a diff base.
+        if: github.event_name != 'push' || !startsWith(github.ref, 'refs/heads/train/')
         id: filter
         with:
-          # PRs use their complete diff; pushes use the entire pushed range.
-          base: ${{ github.event.before || github.ref }}
+          # The PR files API truncates at 3,000 entries. Use Git for every
+          # event; compare PRs to their frozen base, pushes to the full range.
+          token: ''
+          base: ${{ github.event.pull_request.base.sha || github.event.before || github.ref }}
           predicate-quantifier: every
-          filters: |
-            code:
-              - '!**/*.{md,markdown,MD,MARKDOWN}'
-              - '!docs/**'
-              - '!site/**'
-              - '!LICENSE'
+          filters: .github/filters.yml
 
+  # Development feedback includes test compilation and the source-only
+  # architecture guard. A green check here is not a full-suite result.
+  check:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "These files need gofmt:"
+            echo "$unformatted"
+            exit 1
+          fi
+      - run: go vet ./...
+      - name: build without cgo
+        run: CGO_ENABLED=0 go build ./...
+      - name: compile tests without running them
+        run: go test -exec /bin/true ./...
+      - name: core and adapter boundary
+        run: go test ./cmd/hataori -run '^TestAdaptersOnlyUnderCmd$' -count=1
+
+  # The full suites run on pushes to main and train/**. A pull request gates on the
+  # cheap checks above plus a local run of its merge result (docs/testing.md).
   test:
+    needs: [changes, check]
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -49,35 +86,34 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.x"
-      # The host terminal tests start a tmux server of their own.
-      - name: install tmux
-        run: command -v tmux >/dev/null || { sudo apt-get update && sudo apt-get install -y tmux; }
+      # The host terminal tests start a tmux server of their own. The
+      # removal tests need a process namespace with a reaper, so unrelated
+      # protected processes and orphaned zombies cannot block their proof.
+      - name: install tmux and tini
+        run: |
+          if ! command -v tmux >/dev/null || ! command -v tini >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y tmux tini
+          fi
       # The hataori connect tests start an sshd of their own, as this user.
       - name: install sshd
         run: test -x /usr/sbin/sshd || { sudo apt-get update && sudo apt-get install -y openssh-server; }
-      - name: gofmt
-        run: |
-          unformatted="$(gofmt -l .)"
-          if [ -n "$unformatted" ]; then
-            echo "These files need gofmt:"
-            echo "$unformatted"
-            exit 1
-          fi
-      - run: go vet ./...
       - name: isolated worker SSH scenarios
         run: go test -v -count=1 -timeout 2m ./internal/workerssh
-      - name: build without cgo
-        run: CGO_ENABLED=0 go build ./...
       # cmd/hataori runs the daemon, session hosts and a browser for each
-      # end-to-end test, and takes close to go test's default of ten minutes
-      # per package on macOS (#625).
-      - run: go test -timeout 30m ./...
+      # end-to-end test, and takes close to 30 minutes on macOS (#625, #1520).
+      - name: go test in a private process namespace
+        run: |
+          sudo --preserve-env=HOME,CI unshare --pid --fork --mount-proc \
+            setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups \
+            env "PATH=$PATH" "LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}" \
+            tini -- go test -p 1 -timeout 45m ./...
 
   # The same code runs on macOS (design, section 6.4).
   test-macos:
-    needs: changes
-    # Keep the check name present even when no macOS runner is needed.
-    if: needs.changes.outputs.code == 'true'
+    needs: [changes, check]
+    # As test: main and train/** pushes only; a skipped check keeps its name on PRs.
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -113,7 +149,7 @@ jobs:
       - name: build without cgo
         run: CGO_ENABLED=0 go build ./...
       - name: go test
-        run: go test -timeout 30m ./... # as in the test job (#625)
+        run: go test -timeout 45m ./... # as in the test job (#625, #1520)
       - name: let the copy of Chrome be removed
         if: always()
         run: chmod -R u+w "$RUNNER_TEMP/chrome" 2>/dev/null || true
@@ -121,6 +157,8 @@ jobs:
   # hataori for macOS, where `hataori connect` runs on the person's
   # machine: both architectures, kept as artifacts of the run.
   build-macos:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -143,6 +181,8 @@ jobs:
   # The dashboard's page (design, section 7.2): its built files are
   # committed, so this builds them again and fails when they differ.
   web:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:

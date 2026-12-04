@@ -1,0 +1,20 @@
+{
+  "id": "admin-metrics",
+  "version": "0.1.0",
+  "protocol": "4.6",
+  "operations": ["Threads"],
+  "events": [],
+  "hooks": [],
+  "conversation": false,
+  "config": {
+    "type": "object",
+    "properties": {
+      "source": {"type": "string", "enum": ["builtin"], "default": "builtin"},
+      "sampling_interval_seconds": {"type": "integer", "default": 60},
+      "retention_seconds": {"type": "integer", "default": 604800},
+      "data_directory": {"type": "string", "description": "Hataori data directory; only its filesystem statistics are read"}
+    },
+    "required": ["data_directory"],
+    "additionalProperties": false
+  }
+}
