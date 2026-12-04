@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -40,12 +41,44 @@ func ownProcesses() ([]int, error) {
 	return pids, nil
 }
 
+// idOf is the device and inode of the file fi describes.
+func idOf(fi os.FileInfo) (fileID, bool) {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return fileID{}, false
+	}
+	return fileID{st.Dev, st.Ino}, true
+}
+
+// holds reports whether process pid has the file mark open: false also
+// when its descriptors cannot be read.
+func holds(pid int, mark fileID) bool {
+	if mark == (fileID{}) {
+		return false
+	}
+	dir := fmt.Sprintf("/proc/%d/fd", pid)
+	fds, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, fd := range fds {
+		fi, err := os.Stat(filepath.Join(dir, fd.Name())) // the file it has open
+		if err != nil {
+			continue
+		}
+		if id, ok := idOf(fi); ok && id == mark {
+			return true
+		}
+	}
+	return false
+}
+
 // killIfOfRun kills process pid with SIGKILL when it is of this OS user and
-// its environment holds marker. The process is held by a pidfd opened
+// its environment holds marker, or it holds the file mark open. The process is held by a pidfd opened
 // before it is checked: if pid is given to another process meanwhile, the
 // check may read that one, but the signal goes to the process the pidfd
 // holds, which is then gone, and reaches nobody.
-func killIfOfRun(pid int, marker string) (bool, error) {
+func killIfOfRun(pid int, marker string, mark fileID) (bool, error) {
 	fd, err := unix.PidfdOpen(pid, 0)
 	if errors.Is(err, syscall.ESRCH) {
 		return false, nil
@@ -62,7 +95,7 @@ func killIfOfRun(pid int, marker string) (bool, error) {
 		return false, nil
 	}
 	env, err := os.ReadFile(fmt.Sprintf("/proc/%d/environ", pid))
-	if err != nil || !hasEnv(env, marker) {
+	if (err != nil || !hasEnv(env, marker)) && !holds(pid, mark) {
 		return false, nil
 	}
 	if err := unix.PidfdSendSignal(fd, unix.SIGKILL, nil, 0); err != nil {

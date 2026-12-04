@@ -8,6 +8,7 @@ import (
 	"os"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
@@ -77,22 +78,94 @@ func procOf(pid int) (start unix.Timeval, uid uint32, ok bool) {
 	return procs[0].Proc.P_starttime, procs[0].Eproc.Pcred.P_ruid, true
 }
 
+// idOf is the device and inode of the file fi describes.
+func idOf(fi os.FileInfo) (fileID, bool) {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return fileID{}, false
+	}
+	return fileID{uint64(uint32(st.Dev)), st.Ino}, true
+}
+
+// What proc_info(2), behind libproc's proc_pidinfo and proc_pidfdinfo,
+// takes and gives (sys/proc_info.h).
+const (
+	procInfoCallPidinfo   = 2 // PROC_INFO_CALL_PIDINFO
+	procInfoCallPidfdinfo = 3 // PROC_INFO_CALL_PIDFDINFO
+	procPidListFDs        = 1 // PROC_PIDLISTFDS: struct proc_fdinfo each
+	procPidFDVnodeInfo    = 1 // PROC_PIDFDVNODEINFO: struct vnode_fdinfo
+	proxFDTypeVnode       = 1 // PROX_FDTYPE_VNODE
+	sizeofProcFDInfo      = 8 // int32 proc_fd, uint32 proc_fdtype
+	// struct vnode_fdinfo: struct proc_fileinfo (24 bytes), then struct
+	// vnode_info, which begins with struct vinfo_stat: uint32 vst_dev,
+	// uint16 vst_mode, uint16 vst_nlink, uint64 vst_ino.
+	sizeofVnodeFDInfo = 176
+	offsetVstDev      = 24
+	offsetVstIno      = 32
+)
+
+func procInfo(call, pid, flavor int, arg uint64, buf []byte) (int, error) {
+	var p unsafe.Pointer
+	if len(buf) > 0 {
+		p = unsafe.Pointer(&buf[0])
+	}
+	n, _, errno := unix.Syscall6(unix.SYS_PROC_INFO, uintptr(call), uintptr(pid), uintptr(flavor), uintptr(arg), uintptr(p), uintptr(len(buf)))
+	if errno != 0 {
+		return 0, errno
+	}
+	return int(n), nil
+}
+
+// holds reports whether process pid has the file mark open: false also
+// when its descriptors cannot be read.
+func holds(pid int, mark fileID) bool {
+	if mark == (fileID{}) {
+		return false
+	}
+	size, err := procInfo(procInfoCallPidinfo, pid, procPidListFDs, 0, nil) // the room the list needs
+	if err != nil || size <= 0 {
+		return false
+	}
+	list := make([]byte, size)
+	n, err := procInfo(procInfoCallPidinfo, pid, procPidListFDs, 0, list)
+	if err != nil {
+		return false
+	}
+	info := make([]byte, sizeofVnodeFDInfo)
+	for b := list[:n-n%sizeofProcFDInfo]; len(b) > 0; b = b[sizeofProcFDInfo:] {
+		if binary.NativeEndian.Uint32(b[4:]) != proxFDTypeVnode {
+			continue
+		}
+		fd := int32(binary.NativeEndian.Uint32(b))
+		if got, err := procInfo(procInfoCallPidfdinfo, pid, procPidFDVnodeInfo, uint64(fd), info); err != nil || got != sizeofVnodeFDInfo {
+			continue // closed meanwhile
+		}
+		if uint64(binary.NativeEndian.Uint32(info[offsetVstDev:])) == mark.dev && binary.NativeEndian.Uint64(info[offsetVstIno:]) == mark.ino {
+			return true
+		}
+	}
+	return false
+}
+
 // killIfOfRun kills process pid with SIGKILL when it is of this OS user and
-// its environment (kern.procargs2) holds marker. macOS has no pidfd: the
-// process's start time is read before its environment and again just
-// before the signal, and a pid given to another process between the two
-// reads changes it, so that process is not signalled. Only the moment
-// between the second read and the signal is left.
-func killIfOfRun(pid int, marker string) (bool, error) {
+// its environment (kern.procargs2) holds marker, or it holds the file mark
+// open. macOS 26 shows no environment of a process that runs a system
+// executable, as /bin/sh, so such a process is told by mark only. macOS
+// has no pidfd: the process's start time is read before it is checked and
+// again just before the signal, and a pid given to another process between
+// the two reads changes it, so that process is not signalled. Only the
+// moment between the second read and the signal is left.
+func killIfOfRun(pid int, marker string, mark fileID) (bool, error) {
 	start, uid, ok := procOf(pid)
 	if !ok || uid != uint32(os.Getuid()) {
 		return false, nil
 	}
-	args, err := unix.SysctlRaw("kern.procargs2", pid)
-	if err != nil {
-		return false, nil // gone, or not readable
+	of := false
+	if args, err := unix.SysctlRaw("kern.procargs2", pid); err == nil { // else gone, or not readable
+		env, ok := environ(args)
+		of = ok && hasEnv(env, marker)
 	}
-	if env, ok := environ(args); !ok || !hasEnv(env, marker) {
+	if !of && !holds(pid, mark) {
 		return false, nil
 	}
 	if again, _, ok := procOf(pid); !ok || again != start {
