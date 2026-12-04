@@ -53,10 +53,13 @@ func idOf(fi os.FileInfo) (fileID, bool) {
 // holds reports whether process pid has the file mark open for reading,
 // which only a process that inherited it can: the mark's mode lets no
 // process open it so again. One opened with O_PATH, which needs no
-// permission, does not count. A process whose descriptors cannot be read
-// is not of the run, as one whose environment cannot be: Linux shows both
-// or neither, and one that shows neither, as a process that is not
-// dumpable, stays so.
+// permission, does not count. The flags and the inode of a descriptor are
+// read at once from its fdinfo, so they are of one open file even when the
+// descriptor is closed and reused meanwhile; a kernel whose fdinfo shows
+// no inode (before Linux 5.14) is not looked at. A process whose
+// descriptors cannot be read is not of the run, as one whose environment
+// cannot be: Linux shows both or neither, and one that shows neither, as a
+// process that is not dumpable, stays so.
 func holds(pid int, mark fileID) (bool, error) {
 	if mark == (fileID{}) {
 		return false, nil
@@ -67,33 +70,40 @@ func holds(pid int, mark fileID) (bool, error) {
 		return false, nil // gone, or not readable
 	}
 	for _, fd := range fds {
-		fi, err := os.Stat(filepath.Join(dir, fd.Name())) // the file it has open
-		if err != nil {
-			continue // closed meanwhile
-		}
-		if id, ok := idOf(fi); !ok || id != mark {
-			continue
-		}
 		info, err := os.ReadFile(fmt.Sprintf("/proc/%d/fdinfo/%s", pid, fd.Name()))
 		if err != nil {
 			continue // closed meanwhile
 		}
-		if flags, ok := fdFlags(info); ok && flags&unix.O_PATH == 0 {
+		flags, ino, ok := fdInfo(info)
+		if !ok || ino != mark.ino || flags&unix.O_PATH != 0 {
+			continue
+		}
+		// The device: a file of another one with the same inode number
+		// taking the descriptor meanwhile is not the mark either.
+		fi, err := os.Stat(filepath.Join(dir, fd.Name()))
+		if err != nil {
+			continue // closed meanwhile
+		}
+		if id, ok := idOf(fi); ok && id == mark {
 			return true, nil
 		}
 	}
 	return false, nil
 }
 
-// fdFlags reads the flags line of /proc/<pid>/fdinfo/<fd>, in octal.
-func fdFlags(info []byte) (int, bool) {
+// fdInfo reads the flags, in octal, and the inode of /proc/<pid>/fdinfo/<fd>.
+func fdInfo(info []byte) (flags int, ino uint64, ok bool) {
+	var haveFlags, haveIno bool
 	for _, l := range strings.Split(string(info), "\n") {
-		if v, ok := strings.CutPrefix(l, "flags:"); ok {
-			flags, err := strconv.ParseInt(strings.TrimSpace(v), 8, 64)
-			return int(flags), err == nil
+		if v, found := strings.CutPrefix(l, "flags:"); found {
+			f, err := strconv.ParseInt(strings.TrimSpace(v), 8, 64)
+			flags, haveFlags = int(f), err == nil
+		} else if v, found := strings.CutPrefix(l, "ino:"); found {
+			i, err := strconv.ParseUint(strings.TrimSpace(v), 10, 64)
+			ino, haveIno = i, err == nil
 		}
 	}
-	return 0, false
+	return flags, ino, haveFlags && haveIno
 }
 
 // killIfOfRun kills process pid with SIGKILL when it is of this OS user and
