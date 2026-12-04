@@ -38,6 +38,17 @@ class CompositionDiagnosticsTest(unittest.TestCase):
                 self.assertIn("stdout:\n" + stdout.decode("utf-8", errors="replace"), log.getvalue())
                 self.assertIn("stderr:\n" + stderr.decode("utf-8", errors="replace"), log.getvalue())
 
+    def test_reviewed_pin_matches_workflow_and_integrated_confinement(self):
+        repo = Path(__file__).resolve().parents[1]
+        workflow = (repo / ".github/workflows/desktop-first-turn.yml").read_text()
+        self.assertEqual(workflow.count("ref: " + proof.DESKTOP), 2)
+        for path in ["cmd/hataori/desktop_workspaces.go", "cmd/hataori/desktop_tasks.go"]:
+            with self.subTest(path=path):
+                reviewed = subprocess.run(["git", "-C", str(repo), "show", proof.DESKTOP + ":" + path],
+                                          check=True, capture_output=True).stdout
+                self.assertEqual((repo / path).read_bytes(), reviewed,
+                                 "update the reviewed desktop pin before native proof")
+
     def test_real_merge_conflict_and_successful_composition(self):
         for conflict in [True, False]:
             with self.subTest(conflict=conflict), tempfile.TemporaryDirectory() as tmp:
@@ -119,6 +130,34 @@ class CompositionDiagnosticsTest(unittest.TestCase):
                 self.assertEqual(git("status", "--porcelain"), "")
                 self.assertEqual(git("rev-parse", "HEAD", repo=companion), desktop)
                 self.assertEqual(git("status", "--porcelain", repo=companion), "")
+
+                if not conflict:
+                    # Integration changed the confinement contract after the old
+                    # companion. Reproduce the failure, then advance to reviewed
+                    # integrated sources without weakening the byte check.
+                    git("fetch", str(companion), desktop)
+                    git("merge", "--no-edit", desktop)
+                    write("cmd/hataori/desktop_workspaces.go", "integrated desktop fixture\n")
+                    integrated = commit("integrated confinement contract")
+                    with patch.multiple(proof, MAIN=main, TIMEOUT=timeout, DESKTOP=desktop), \
+                            contextlib.redirect_stdout(io.StringIO()):
+                        with self.assertRaisesRegex(ValueError, "desktop workspace confinement changed"):
+                            proof.compose(candidate, companion, root / "stale-output", integrated)
+                    self.assertFalse((root / "stale-output/composition.json").exists())
+                    git("fetch", str(candidate), integrated, repo=companion)
+                    git("checkout", "--detach", integrated, repo=companion)
+                    with patch.multiple(proof, MAIN=main, TIMEOUT=timeout, DESKTOP=integrated), \
+                            contextlib.redirect_stdout(io.StringIO()):
+                        updated = proof.compose(candidate, companion, root / "integrated-output", integrated)
+                    self.assertEqual(git("rev-parse", "HEAD"), integrated)
+                    self.assertEqual(git("status", "--porcelain"), "")
+                    self.assertEqual(git("rev-parse", "HEAD", repo=companion), integrated)
+                    self.assertEqual(git("status", "--porcelain", repo=companion), "")
+                    self.assertEqual(updated["desktop_companion"], integrated)
+                    self.assertEqual(updated["tree"], git("rev-parse", integrated + "^{tree}"))
+                    self.assertEqual((root / "integrated-output/source/cmd/hataori/desktop_workspaces.go").read_text(),
+                                     "integrated desktop fixture\n")
+                    self.assertNotIn("startCommitError", (root / "integrated-output/baseline-runner.go").read_text())
 
 
 if __name__ == "__main__":
