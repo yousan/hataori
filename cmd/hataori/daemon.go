@@ -369,6 +369,13 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		}
 		defer dash.Close()
 		c.SignIn = dash
+		if h := hooksFor(abs).dashboardServer; h != nil {
+			local := ""
+			if dc.Local != nil {
+				local = dc.Local.Listen
+			}
+			h(dash, local)
+		}
 	}
 
 	configureDashboardMembers(c, dash)

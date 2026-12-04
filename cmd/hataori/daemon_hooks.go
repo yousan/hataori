@@ -8,6 +8,7 @@ import (
 	"github.com/yousan/hataori/internal/chat"
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/core"
+	"github.com/yousan/hataori/internal/dashboard"
 	"github.com/yousan/hataori/internal/hostterm"
 	"github.com/yousan/hataori/internal/plugin"
 	"github.com/yousan/hataori/internal/supervisor"
@@ -41,6 +42,10 @@ type daemonHooks struct {
 	runner func(*plugin.Runner)
 	// dashboard changes the dashboard's Caller.
 	dashboard func(*control.Caller)
+	// dashboardServer sees the dashboard server once it listens, with the
+	// address of its loopback listener ("" when it has none), before the
+	// control socket serves.
+	dashboardServer func(s *dashboard.Server, local string)
 	// dashboardNow is the dashboard server's clock.
 	dashboardNow func() time.Time
 	// hostTerms changes how the daemon lists the host's terminals, such as

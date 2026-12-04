@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -119,6 +120,7 @@ func runDaemonLog(t *testing.T, root string) (stop func(), logged func() string)
 	var log bytes.Buffer
 	var mu sync.Mutex
 	logged = func() string { mu.Lock(); defer mu.Unlock(); return log.String() }
+	serves := dashboardServes(t, root)
 	go func() {
 		code = runCtx(ctx, []string{"run", "--root", root}, io.Discard, lockedWriter{&mu, &log})
 		close(done)
@@ -136,7 +138,10 @@ func runDaemonLog(t *testing.T, root string) (stop func(), logged func() string)
 		c, err := wire.Dial(root)
 		if err == nil {
 			c.Close()
-			return stop, logged
+			if serves() {
+				return stop, logged
+			}
+			err = errors.New("the dashboard does not accept on its loopback listener yet")
 		}
 		select {
 		case <-done:
