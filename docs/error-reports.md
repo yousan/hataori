@@ -83,7 +83,10 @@ With a destination, the owner has three choices:
 - **Don't send** records that nothing was sent. Later clicks cannot reverse or
   repeat that group's decision.
 
-The GitHub draft remains a secondary **File on GitHub yourself** text link.
+Tracker offers never include a GitHub issue link: before a choice, after a
+decision, during automatic sending, or after a failure or rate-limit refusal.
+With no destination, the original **Review issue draft** link remains unchanged.
+The read-only `hataori report` command still prints the draft and its URL.
 Every sent notice includes the exact JSON event. Oversized notices retain the
 host, quota/privacy notice and delivery status above a complete text attachment.
 That private attachment includes the offer's private thread context; it is not

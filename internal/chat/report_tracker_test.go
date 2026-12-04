@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -113,6 +114,99 @@ func TestTrackerOfferDefaultHasNoSendChoice(t *testing.T) {
 	_, m := f.dmPosts()
 	if len(m.Choices) != 1 || m.Choices[0].Label != "Request agent summary" || !strings.Contains(m.Text, "Nothing is submitted automatically.") || !strings.Contains(m.Text, "Review issue draft") {
 		t.Fatalf("default changed: %+v", m)
+	}
+}
+
+// Exercise every persisted delivery state, including interrupted attempts, with
+// a real draft URL present in storage. Only the private no-destination offer
+// may expose that URL; removing it must not remove the draft or event receipt.
+func TestTrackerMessagesOmitIssueLink(t *testing.T) {
+	f, capture, summaries := trackerFront(t)
+	offer(t, f, reportFailure(t, f, "link-free", "crashed"))
+	var o reportOffer
+	var raw string
+	if err := f.fe.Outbox.Store.DB.QueryRow(`SELECT id,count,message FROM report_offers`).Scan(&o.id, &o.count, &raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(raw), &o.notice); err != nil {
+		t.Fatal(err)
+	}
+	if o.notice.Draft.URL == "" {
+		t.Fatal("missing draft URL fixture")
+	}
+	const receipt = `{"extra":{"summary":"The start operation failed."}}`
+	for _, state := range []string{"", "summarizing", "sending", "sent", "automatic", "no", "limited", "summary_failed", "unconfirmed", "stopped"} {
+		t.Run(state, func(t *testing.T) {
+			if state != "" {
+				stored := state
+				if state == "automatic" {
+					stored = "sent"
+				}
+				if _, err := f.fe.Outbox.Store.DB.Exec(`INSERT INTO report_sends(offer,destination,state,automatic,payload) VALUES(?,?,?,?,?) ON CONFLICT(offer) DO UPDATE SET state=excluded.state,automatic=excluded.automatic,payload=excluded.payload`, o.id, f.fe.ReportTracker.Identity(), stored, state == "automatic", receipt); err != nil {
+					t.Fatal(err)
+				}
+			}
+			m, err := f.fe.trackerMessage(context.Background(), o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(m.Links) != 0 {
+				t.Fatalf("unexpected issue links: %+v", m.Links)
+			}
+			for _, text := range []string{m.Text, m.AttachmentNotice} {
+				for _, forbidden := range []string{o.notice.Draft.URL, "File issue yourself", "File on GitHub yourself", "Review issue draft"} {
+					if strings.Contains(text, forbidden) {
+						t.Fatalf("%s exposes issue link: %s", state, text)
+					}
+				}
+				if !strings.Contains(text, "Destination:") || !strings.Contains(text, "agent quota") {
+					t.Fatalf("missing notice: %s", text)
+				}
+			}
+			if state == "" {
+				if len(m.Choices) != 3 || !strings.Contains(m.Text, o.notice.Draft.Markdown) {
+					t.Fatalf("lost draft or choices: %+v", m)
+				}
+			} else if !strings.Contains(m.Text, receipt) {
+				t.Fatalf("lost exact event: %+v", m)
+			}
+			if state == "automatic" && !strings.Contains(m.Text, "Sent automatically") {
+				t.Fatal("lost automatic status")
+			}
+		})
+	}
+	if summaries.Load() != 0 || len(capture.events()) != 0 {
+		t.Fatal("rendering sent a report")
+	}
+}
+
+func TestTrackerLinkRemovalRefreshesExistingOffer(t *testing.T) {
+	f, capture, summaries := trackerFront(t)
+	offer(t, f, reportFailure(t, f, "old-link", "crashed"))
+	ref, m := trackerMessageAt(t, f, 0)
+	m.Links = []surface.Link{{Label: "File on GitHub yourself", URL: "https://example.invalid/new"}}
+	if err := f.driver.Edit(context.Background(), ref, m); err != nil {
+		t.Fatal(err)
+	}
+	// The previous presentation key included the now-removed link label.
+	oldConfiguration, err := json.Marshal([]any{f.fe.ReportTracker.Identity(), f.fe.ReportPrivacyNote, true, "File on GitHub yourself"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldKey := fmt.Sprintf("%x", sha256.Sum256(oldConfiguration))
+	if _, err := f.fe.Outbox.Store.DB.Exec(`UPDATE report_offers SET report_presentation=?`, oldKey); err != nil {
+		t.Fatal(err)
+	}
+	flushTracker(t, f)
+	_, m = trackerMessageAt(t, f, 0)
+	if len(m.Links) != 0 || strings.Contains(m.Text, "File on GitHub yourself") || strings.Contains(m.Text, "https://example.invalid/new") {
+		t.Fatalf("old link survived upgrade: %+v", m)
+	}
+	if len(m.Choices) != 3 {
+		t.Fatal("upgrade lost choices")
+	}
+	if summaries.Load() != 0 || len(capture.events()) != 0 {
+		t.Fatal("presentation upgrade sent a report")
 	}
 }
 

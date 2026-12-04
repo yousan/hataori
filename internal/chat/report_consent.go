@@ -62,7 +62,7 @@ func (f *FrontEnd) refreshReportPresentation(ctx context.Context) error {
 	if f.ReportTracker != nil {
 		destination, note = f.ReportTracker.Identity(), f.ReportPrivacyNote
 	}
-	configuration, _ := json.Marshal([]any{destination, note, f.ReportSummary != nil, f.ReportFileLabel})
+	configuration, _ := json.Marshal([]any{destination, note, f.ReportSummary != nil})
 	key := fmt.Sprintf("%x", sha256.Sum256(configuration))
 	_, err := f.Outbox.Store.DB.ExecContext(ctx, `UPDATE report_offers SET report_revision=report_revision+1,report_presentation=? WHERE client=? AND report_presentation<>?`, key, f.Name, key)
 	return err

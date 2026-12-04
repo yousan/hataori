@@ -1022,7 +1022,9 @@ recipient, deduplication, delivery and new-front-end requirements.
 | `report_privacy_note` | string | `""` | Optional notice of up to 500 characters, shown beside the destination host and agent-quota disclosure. For retention and deletion information; never sent in an event. |
 
 A configured destination offers **Summarize and send**, **Summarize and send
-(always)** and **Don't send**, with a secondary GitHub link. Always applies to
+(always)** and **Don't send**. No tracker offer state includes a GitHub issue
+link. With no destination, the original **Review issue draft** link remains;
+`hataori report` still prints the draft and its URL. Always applies to
 new groups created after consent; **Stop sending automatically** clears it.
 Consent is durable and specific to the owner and exact destination. Changing
 the destination requires a fresh choice. `report_offers: false` also disables
