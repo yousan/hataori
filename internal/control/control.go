@@ -575,6 +575,9 @@ const (
 	OpDashboardRequest
 	// OpDashboardDecision reviews and decides exact member intents; current owner only.
 	OpDashboardDecision
+	// OpModelControl permits explicit owner model/effort preference writes.
+	// It is not implied by Read, Send, Start, or an agent/plugin token.
+	OpModelControl
 )
 
 // ViaProposal is the Via of the caller as which the core makes the call of
