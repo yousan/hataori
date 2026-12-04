@@ -108,6 +108,9 @@ type Scope struct {
 // inside the daemon: to the core the threads are ordinary threads started
 // confined, and the token's connection an ordinary limited Caller.
 type Sessions struct {
+	// hostSource replaces OS reads in tests; production binds the local host.
+	hostSource *hostStatusSource
+
 	Core    *core.Core
 	Tokens  Tokens
 	Root    string            // the instance root, for `hataori mcp --root`
@@ -336,7 +339,11 @@ func (s *Sessions) APIOf(scope string, thread control.ThreadID, autonomy string)
 	if autonomy == Watch {
 		api = &watching{API: api, scope: scope, log: s.Log}
 	}
-	return api
+	if _, ok := s.Scopes[scope]; !ok {
+		return api
+	}
+	return &hostStatusAPI{API: api, scope: scope, thread: thread,
+		root: s.Root, source: s.hostSource, store: s.Core.Store}
 }
 
 // writeToken writes token to file, readable by this user only, and syncs it.

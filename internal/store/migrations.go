@@ -839,6 +839,7 @@ var migrations = []Migration{
 	reportOffersMigration,
 	versionOutagesMigration,
 	reportSummaryMigration,
+	conversationLimits,
 	// Older binaries must not silently drop daemon-only copy capabilities
 	// from pending inputs or approved proposals stored by this version.
 	{Name: "scope file copy receipts", Up: execAll()},

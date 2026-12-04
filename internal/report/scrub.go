@@ -43,9 +43,13 @@ var fileFailure = regexp.MustCompile(`(?i)^(?:open|stat|lstat|mkdir|chdir) <path
 // Only complete known diagnostic forms become fixed summaries. All other
 // input becomes a redaction marker and the kinds of sensitive syntax removed.
 func Scrub(reason string) string {
+	original := reason
 	reason, markers := removeSensitive(reason, sensitive)
 	reason = strings.TrimSpace(reason)
 	if summary := settingsRefusal(reason); summary != "" {
+		return summary
+	}
+	if summary := hostTimeout(original, reason); summary != "" {
 		return summary
 	}
 	for _, known := range []string{
