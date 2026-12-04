@@ -1,0 +1,1506 @@
+[
+  {
+    "metric": "cpu_percent",
+    "unit": "percent",
+    "series": [
+      {
+        "host": "local",
+        "points": [
+          {
+            "at": 1800000060,
+            "value": null,
+            "status": "missing",
+            "reason": "cpu_warmup"
+          },
+          {
+            "at": 1800000120,
+            "value": 35,
+            "status": "ok"
+          },
+          {
+            "at": 1800000180,
+            "value": 35,
+            "status": "ok"
+          },
+          {
+            "at": 1800000240,
+            "value": 35,
+            "status": "ok"
+          },
+          {
+            "at": 1800000300,
+            "value": 35,
+            "status": "ok"
+          },
+          {
+            "at": 1800000360,
+            "value": 35,
+            "status": "ok"
+          },
+          {
+            "at": 1800000420,
+            "value": 35,
+            "status": "ok"
+          },
+          {
+            "at": 1800000480,
+            "value": 35,
+            "status": "ok"
+          },
+          {
+            "at": 1800000540,
+            "value": 35,
+            "status": "ok"
+          },
+          {
+            "at": 1800000600,
+            "value": 35,
+            "status": "ok"
+          },
+          {
+            "at": 1800000660,
+            "value": 35,
+            "status": "ok"
+          },
+          {
+            "at": 1800000720,
+            "value": 35,
+            "status": "ok"
+          },
+          {
+            "at": 1800000780,
+            "value": 35,
+            "status": "ok"
+          },
+          {
+            "at": 1800000840,
+            "value": 35,
+            "status": "ok"
+          },
+          {
+            "at": 1800000900,
+            "value": 35,
+            "status": "ok"
+          },
+          {
+            "at": 1800000960,
+            "value": 35,
+            "status": "ok"
+          },
+          {
+            "at": 1800001020,
+            "value": 35,
+            "status": "ok"
+          },
+          {
+            "at": 1800001080,
+            "value": 35,
+            "status": "ok"
+          },
+          {
+            "at": 1800001140,
+            "value": 35,
+            "status": "ok"
+          },
+          {
+            "at": 1800001200,
+            "value": 35,
+            "status": "ok"
+          },
+          {
+            "at": 1800001260,
+            "value": 35,
+            "status": "ok"
+          },
+          {
+            "at": 1800001320,
+            "value": 35,
+            "status": "ok"
+          },
+          {
+            "at": 1800001380,
+            "value": 35,
+            "status": "ok"
+          },
+          {
+            "at": 1800001440,
+            "value": 35,
+            "status": "ok"
+          },
+          {
+            "at": 1800001500,
+            "value": 35,
+            "status": "ok"
+          },
+          {
+            "at": 1800001560,
+            "value": 35,
+            "status": "ok"
+          },
+          {
+            "at": 1800001620,
+            "value": 35,
+            "status": "ok"
+          },
+          {
+            "at": 1800001680,
+            "value": 35,
+            "status": "ok"
+          },
+          {
+            "at": 1800001740,
+            "value": 35,
+            "status": "ok"
+          },
+          {
+            "at": 1800001800,
+            "value": 35,
+            "status": "ok"
+          },
+          {
+            "at": 1800001860,
+            "value": 35,
+            "status": "ok"
+          }
+        ]
+      }
+    ],
+    "status": "partial"
+  },
+  {
+    "metric": "memory_used_bytes",
+    "unit": "bytes",
+    "series": [
+      {
+        "host": "local",
+        "points": [
+          {
+            "at": 1800000060,
+            "value": 5120000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000120,
+            "value": 5120000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000180,
+            "value": 5120000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000240,
+            "value": 5120000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000300,
+            "value": 5120000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000360,
+            "value": 5120000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000420,
+            "value": 5120000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000480,
+            "value": 5120000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000540,
+            "value": 5120000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000600,
+            "value": 5120000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000660,
+            "value": 5120000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000720,
+            "value": 5120000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000780,
+            "value": 5120000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000840,
+            "value": 5120000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000900,
+            "value": 5120000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000960,
+            "value": 5120000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001020,
+            "value": 5120000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001080,
+            "value": 5120000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001140,
+            "value": 5120000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001200,
+            "value": 5120000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001260,
+            "value": 5120000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001320,
+            "value": 5120000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001380,
+            "value": 5120000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001440,
+            "value": 5120000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001500,
+            "value": 5120000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001560,
+            "value": 5120000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001620,
+            "value": 5120000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001680,
+            "value": 5120000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001740,
+            "value": 5120000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001800,
+            "value": 5120000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001860,
+            "value": 5120000000,
+            "status": "ok"
+          }
+        ]
+      }
+    ],
+    "status": "ok"
+  },
+  {
+    "metric": "memory_total_bytes",
+    "unit": "bytes",
+    "series": [
+      {
+        "host": "local",
+        "points": [
+          {
+            "at": 1800000060,
+            "value": 8192000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000120,
+            "value": 8192000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000180,
+            "value": 8192000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000240,
+            "value": 8192000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000300,
+            "value": 8192000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000360,
+            "value": 8192000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000420,
+            "value": 8192000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000480,
+            "value": 8192000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000540,
+            "value": 8192000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000600,
+            "value": 8192000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000660,
+            "value": 8192000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000720,
+            "value": 8192000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000780,
+            "value": 8192000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000840,
+            "value": 8192000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000900,
+            "value": 8192000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000960,
+            "value": 8192000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001020,
+            "value": 8192000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001080,
+            "value": 8192000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001140,
+            "value": 8192000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001200,
+            "value": 8192000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001260,
+            "value": 8192000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001320,
+            "value": 8192000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001380,
+            "value": 8192000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001440,
+            "value": 8192000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001500,
+            "value": 8192000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001560,
+            "value": 8192000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001620,
+            "value": 8192000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001680,
+            "value": 8192000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001740,
+            "value": 8192000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001800,
+            "value": 8192000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001860,
+            "value": 8192000000,
+            "status": "ok"
+          }
+        ]
+      }
+    ],
+    "status": "ok"
+  },
+  {
+    "metric": "swap_used_bytes",
+    "unit": "bytes",
+    "series": [
+      {
+        "host": "local",
+        "points": [
+          {
+            "at": 1800000060,
+            "value": 512000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000120,
+            "value": 512000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000180,
+            "value": 512000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000240,
+            "value": 512000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000300,
+            "value": 512000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000360,
+            "value": 512000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000420,
+            "value": 512000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000480,
+            "value": 512000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000540,
+            "value": 512000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000600,
+            "value": 512000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000660,
+            "value": 512000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000720,
+            "value": 512000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000780,
+            "value": 512000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000840,
+            "value": 512000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000900,
+            "value": 512000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000960,
+            "value": 512000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001020,
+            "value": 512000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001080,
+            "value": 512000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001140,
+            "value": 512000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001200,
+            "value": 512000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001260,
+            "value": 512000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001320,
+            "value": 512000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001380,
+            "value": 512000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001440,
+            "value": 512000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001500,
+            "value": 512000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001560,
+            "value": 512000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001620,
+            "value": 512000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001680,
+            "value": 512000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001740,
+            "value": 512000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001800,
+            "value": 512000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001860,
+            "value": 512000000,
+            "status": "ok"
+          }
+        ]
+      }
+    ],
+    "status": "ok"
+  },
+  {
+    "metric": "swap_total_bytes",
+    "unit": "bytes",
+    "series": [
+      {
+        "host": "local",
+        "points": [
+          {
+            "at": 1800000060,
+            "value": 2048000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000120,
+            "value": 2048000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000180,
+            "value": 2048000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000240,
+            "value": 2048000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000300,
+            "value": 2048000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000360,
+            "value": 2048000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000420,
+            "value": 2048000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000480,
+            "value": 2048000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000540,
+            "value": 2048000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000600,
+            "value": 2048000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000660,
+            "value": 2048000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000720,
+            "value": 2048000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000780,
+            "value": 2048000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000840,
+            "value": 2048000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000900,
+            "value": 2048000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000960,
+            "value": 2048000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001020,
+            "value": 2048000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001080,
+            "value": 2048000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001140,
+            "value": 2048000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001200,
+            "value": 2048000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001260,
+            "value": 2048000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001320,
+            "value": 2048000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001380,
+            "value": 2048000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001440,
+            "value": 2048000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001500,
+            "value": 2048000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001560,
+            "value": 2048000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001620,
+            "value": 2048000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001680,
+            "value": 2048000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001740,
+            "value": 2048000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001800,
+            "value": 2048000000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001860,
+            "value": 2048000000,
+            "status": "ok"
+          }
+        ]
+      }
+    ],
+    "status": "ok"
+  },
+  {
+    "metric": "disk_used_bytes",
+    "unit": "bytes",
+    "series": [
+      {
+        "host": "local",
+        "points": [
+          {
+            "at": 1800000060,
+            "value": 600000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000120,
+            "value": 600000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000180,
+            "value": 600000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000240,
+            "value": 600000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000300,
+            "value": 600000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000360,
+            "value": 600000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000420,
+            "value": 600000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000480,
+            "value": 600000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000540,
+            "value": 600000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000600,
+            "value": 600000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000660,
+            "value": 600000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000720,
+            "value": 600000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000780,
+            "value": 600000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000840,
+            "value": 600000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000900,
+            "value": 600000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000960,
+            "value": 600000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001020,
+            "value": 600000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001080,
+            "value": 600000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001140,
+            "value": 600000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001200,
+            "value": 600000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001260,
+            "value": 600000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001320,
+            "value": 600000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001380,
+            "value": 600000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001440,
+            "value": 600000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001500,
+            "value": 600000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001560,
+            "value": 600000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001620,
+            "value": 600000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001680,
+            "value": 600000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001740,
+            "value": 600000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001800,
+            "value": 600000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001860,
+            "value": 600000,
+            "status": "ok"
+          }
+        ]
+      }
+    ],
+    "status": "ok"
+  },
+  {
+    "metric": "disk_free_bytes",
+    "unit": "bytes",
+    "series": [
+      {
+        "host": "local",
+        "points": [
+          {
+            "at": 1800000060,
+            "value": 300000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000120,
+            "value": 300000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000180,
+            "value": 300000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000240,
+            "value": 300000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000300,
+            "value": 300000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000360,
+            "value": 300000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000420,
+            "value": 300000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000480,
+            "value": 300000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000540,
+            "value": 300000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000600,
+            "value": 300000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000660,
+            "value": 300000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000720,
+            "value": 300000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000780,
+            "value": 300000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000840,
+            "value": 300000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000900,
+            "value": 300000,
+            "status": "ok"
+          },
+          {
+            "at": 1800000960,
+            "value": 300000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001020,
+            "value": 300000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001080,
+            "value": 300000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001140,
+            "value": 300000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001200,
+            "value": 300000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001260,
+            "value": 300000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001320,
+            "value": 300000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001380,
+            "value": 300000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001440,
+            "value": 300000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001500,
+            "value": 300000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001560,
+            "value": 300000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001620,
+            "value": 300000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001680,
+            "value": 300000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001740,
+            "value": 300000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001800,
+            "value": 300000,
+            "status": "ok"
+          },
+          {
+            "at": 1800001860,
+            "value": 300000,
+            "status": "ok"
+          }
+        ]
+      }
+    ],
+    "status": "ok"
+  },
+  {
+    "metric": "load1",
+    "unit": "load",
+    "series": [
+      {
+        "host": "local",
+        "points": [
+          {
+            "at": 1800000060,
+            "value": 1.25,
+            "status": "ok"
+          },
+          {
+            "at": 1800000120,
+            "value": 1.25,
+            "status": "ok"
+          },
+          {
+            "at": 1800000180,
+            "value": 1.25,
+            "status": "ok"
+          },
+          {
+            "at": 1800000240,
+            "value": 1.25,
+            "status": "ok"
+          },
+          {
+            "at": 1800000300,
+            "value": 1.25,
+            "status": "ok"
+          },
+          {
+            "at": 1800000360,
+            "value": 1.25,
+            "status": "ok"
+          },
+          {
+            "at": 1800000420,
+            "value": 1.25,
+            "status": "ok"
+          },
+          {
+            "at": 1800000480,
+            "value": 1.25,
+            "status": "ok"
+          },
+          {
+            "at": 1800000540,
+            "value": 1.25,
+            "status": "ok"
+          },
+          {
+            "at": 1800000600,
+            "value": 1.25,
+            "status": "ok"
+          },
+          {
+            "at": 1800000660,
+            "value": 1.25,
+            "status": "ok"
+          },
+          {
+            "at": 1800000720,
+            "value": 1.25,
+            "status": "ok"
+          },
+          {
+            "at": 1800000780,
+            "value": 1.25,
+            "status": "ok"
+          },
+          {
+            "at": 1800000840,
+            "value": 1.25,
+            "status": "ok"
+          },
+          {
+            "at": 1800000900,
+            "value": 1.25,
+            "status": "ok"
+          },
+          {
+            "at": 1800000960,
+            "value": 1.25,
+            "status": "ok"
+          },
+          {
+            "at": 1800001020,
+            "value": 1.25,
+            "status": "ok"
+          },
+          {
+            "at": 1800001080,
+            "value": 1.25,
+            "status": "ok"
+          },
+          {
+            "at": 1800001140,
+            "value": 1.25,
+            "status": "ok"
+          },
+          {
+            "at": 1800001200,
+            "value": 1.25,
+            "status": "ok"
+          },
+          {
+            "at": 1800001260,
+            "value": 1.25,
+            "status": "ok"
+          },
+          {
+            "at": 1800001320,
+            "value": 1.25,
+            "status": "ok"
+          },
+          {
+            "at": 1800001380,
+            "value": 1.25,
+            "status": "ok"
+          },
+          {
+            "at": 1800001440,
+            "value": 1.25,
+            "status": "ok"
+          },
+          {
+            "at": 1800001500,
+            "value": 1.25,
+            "status": "ok"
+          },
+          {
+            "at": 1800001560,
+            "value": 1.25,
+            "status": "ok"
+          },
+          {
+            "at": 1800001620,
+            "value": 1.25,
+            "status": "ok"
+          },
+          {
+            "at": 1800001680,
+            "value": 1.25,
+            "status": "ok"
+          },
+          {
+            "at": 1800001740,
+            "value": 1.25,
+            "status": "ok"
+          },
+          {
+            "at": 1800001800,
+            "value": 1.25,
+            "status": "ok"
+          },
+          {
+            "at": 1800001860,
+            "value": 1.25,
+            "status": "ok"
+          }
+        ]
+      }
+    ],
+    "status": "ok"
+  },
+  {
+    "metric": "running_threads",
+    "unit": "threads",
+    "series": [
+      {
+        "host": "hataori",
+        "points": [
+          {
+            "at": 1800000060,
+            "value": 1,
+            "status": "ok"
+          },
+          {
+            "at": 1800000120,
+            "value": 1,
+            "status": "ok"
+          },
+          {
+            "at": 1800000180,
+            "value": 1,
+            "status": "ok"
+          },
+          {
+            "at": 1800000240,
+            "value": 1,
+            "status": "ok"
+          },
+          {
+            "at": 1800000300,
+            "value": 1,
+            "status": "ok"
+          },
+          {
+            "at": 1800000360,
+            "value": 1,
+            "status": "ok"
+          },
+          {
+            "at": 1800000420,
+            "value": 1,
+            "status": "ok"
+          },
+          {
+            "at": 1800000480,
+            "value": 1,
+            "status": "ok"
+          },
+          {
+            "at": 1800000540,
+            "value": 1,
+            "status": "ok"
+          },
+          {
+            "at": 1800000600,
+            "value": 1,
+            "status": "ok"
+          },
+          {
+            "at": 1800000660,
+            "value": 1,
+            "status": "ok"
+          },
+          {
+            "at": 1800000720,
+            "value": 1,
+            "status": "ok"
+          },
+          {
+            "at": 1800000780,
+            "value": 1,
+            "status": "ok"
+          },
+          {
+            "at": 1800000840,
+            "value": 1,
+            "status": "ok"
+          },
+          {
+            "at": 1800000900,
+            "value": 1,
+            "status": "ok"
+          },
+          {
+            "at": 1800000960,
+            "value": 1,
+            "status": "ok"
+          },
+          {
+            "at": 1800001020,
+            "value": 1,
+            "status": "ok"
+          },
+          {
+            "at": 1800001080,
+            "value": 1,
+            "status": "ok"
+          },
+          {
+            "at": 1800001140,
+            "value": 1,
+            "status": "ok"
+          },
+          {
+            "at": 1800001200,
+            "value": 1,
+            "status": "ok"
+          },
+          {
+            "at": 1800001260,
+            "value": 1,
+            "status": "ok"
+          },
+          {
+            "at": 1800001320,
+            "value": 1,
+            "status": "ok"
+          },
+          {
+            "at": 1800001380,
+            "value": 1,
+            "status": "ok"
+          },
+          {
+            "at": 1800001440,
+            "value": 1,
+            "status": "ok"
+          },
+          {
+            "at": 1800001500,
+            "value": 1,
+            "status": "ok"
+          },
+          {
+            "at": 1800001560,
+            "value": 1,
+            "status": "ok"
+          },
+          {
+            "at": 1800001620,
+            "value": 1,
+            "status": "ok"
+          },
+          {
+            "at": 1800001680,
+            "value": 1,
+            "status": "ok"
+          },
+          {
+            "at": 1800001740,
+            "value": 1,
+            "status": "ok"
+          },
+          {
+            "at": 1800001800,
+            "value": 1,
+            "status": "ok"
+          },
+          {
+            "at": 1800001860,
+            "value": 1,
+            "status": "ok"
+          }
+        ]
+      }
+    ],
+    "status": "ok"
+  }
+]

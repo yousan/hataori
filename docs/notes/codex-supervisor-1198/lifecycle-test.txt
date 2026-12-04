@@ -1,0 +1,14 @@
+=== RUN   TestRealCodexSupervisor
+    real_codex_supervisor_test.go:50: installed codex-cli 0.163.0; requested model gpt-6-astra effort low
+    real_codex_supervisor_test.go:104: actual confined launch, complete scope instructions and initial turn passed
+    real_codex_supervisor_test.go:126: allowed management result: ready
+    real_codex_supervisor_test.go:135: scope-bound MCP management and file write passed
+    real_codex_supervisor_test.go:152: daemon restart preserved actual CLI management and session
+    real_codex_supervisor_test.go:167: generated resume instructions contain the refreshed user layer
+    real_codex_supervisor_test.go:171: actual process sleep/resume and continued MCP management passed
+    real_codex_supervisor_test.go:217: two actual supervisor-started fake workers; completion wake, question answer and next stage passed
+    real_codex_supervisor_test.go:258: waiting for the actual five-minute reminder across daemon restart
+    real_codex_supervisor_test.go:287: actual reminder delivered once; restart preserved notes/history and did not duplicate workers/stages
+--- PASS: TestRealCodexSupervisor (1706.99s)
+PASS
+ok  	github.com/yousan/hataori/cmd/hataori	1707.009s

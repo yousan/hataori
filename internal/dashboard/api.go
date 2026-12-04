@@ -125,6 +125,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET "+WorkspacePath, s.workspace)
 	s.mux.HandleFunc("GET "+HostTerminalsPath, s.hostTerminals)
 	s.mux.HandleFunc("GET "+MePath, s.me)
+	s.pluginViewRoutes()
 }
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
@@ -399,6 +400,16 @@ func stream[T any](s *Server, w http.ResponseWriter, r *http.Request, open func(
 	if err != nil {
 		fail(w, err)
 		return
+	}
+	if listenerOfRequest(r).native != nil {
+		// Native shutdown joins this handler before closing its API/store.
+		// Cancellation alone does not join the producer behind a stream:
+		// it may still be finishing a store read or a host-screen request.
+		defer func() {
+			cancel()
+			for range ch {
+			}
+		}()
 	}
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream")

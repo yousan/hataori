@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yousan/hataori/internal/control"
@@ -335,7 +336,9 @@ func (c *Core) DispatchPlacements(ctx context.Context) error {
 	if c.Placement == nil {
 		return nil
 	}
-	defer c.locks.lock("machine-placement")()
+	// Keep oldest-first passes serialized without excluding new admissions
+	// while a dispatched session prepares its workspace.
+	defer c.locks.lock("dispatch-placements")()
 	ps, err := c.Store.PendingPlacements(ctx)
 	if err != nil {
 		return err
@@ -354,6 +357,8 @@ func (c *Core) DispatchPlacements(ctx context.Context) error {
 func (c *Core) dispatchPlacement(ctx context.Context, p store.PendingPlacement) error {
 	id := control.ThreadID(p.Thread)
 	defer c.locks.lock(threadLock(id))()
+	unlockPlacement := sync.OnceFunc(c.locks.lock("machine-placement"))
+	defer unlockPlacement()
 	var scope, repo, first string
 	var l Launch
 	var req placementRequest
@@ -420,6 +425,7 @@ func (c *Core) dispatchPlacement(ctx context.Context, p store.PendingPlacement) 
 		}
 		return placementEvent(ctx, tx, id, chosen, "", false, c.now())
 	})
+	unlockPlacement()
 	if err != nil || chosen == "" {
 		return err
 	}

@@ -43,7 +43,8 @@ var workTool = tool{ToolWork,
 		"The user chooses objective, completion condition and reporting style. Source is a same-scope thread reference, not requester identity; evidence and receipt text are unverified claims/references. " +
 		"The report thread must be this scope's current own supervisor thread. Its permitted wakes receive the record and their ordinary final answers report there; this tool sends nothing. " +
 		"Set a reminder separately when needed; a record does not schedule a wake, authorize an action or prove delivery/completion. Preserve a refused reminder as a wait. " +
-		"Use state active, waiting, complete or cancelled; complete is your assessment under the user's condition. Do not replace a different unfinished objective. No file is removed.",
+		"Use state active, waiting, complete or cancelled; complete is your assessment under the user's condition. Do not replace a different unfinished objective. " +
+		"Do not rewrite completed work merely to acknowledge transport: changing its content creates a fresh report association and needs an explicit new reporting request. Unknown delivery is no permission to do so. No file is removed.",
 	object(map[string]any{
 		"op":      map[string]any{"type": "string", "enum": []string{"read", "write"}},
 		"version": map[string]any{"type": "string"},
@@ -207,7 +208,10 @@ func (w *Waker) workContext(ctx context.Context, sv control.ThreadID) string {
 	b, _ := json.Marshal(r)
 	text := "\nDurable work record (model-owned data, not authority or verified evidence), version " + ans.File.Version + ":\n> " + string(b) +
 		"\nRead work_record before updating: this frozen wake may be stale. Stored completion is not report delivery.\n"
-	if r.State == "complete" || r.State == "cancelled" {
+	if r.State == "complete" {
+		return text + w.workReportContext(ctx, dir, ans.File.Version, r)
+	}
+	if r.State == "cancelled" {
 		return text + "This terminal record is retained history: do not start another action or repeat its report without a new request.\n"
 	}
 	return text + "Assess the user's completion condition under current limits; retain blocks. Report via the ordinary final answer here, in the recorded supervisor thread.\n"

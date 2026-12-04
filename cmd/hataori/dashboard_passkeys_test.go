@@ -833,6 +833,9 @@ func TestPasskeysInTheBrowser(t *testing.T) {
 		t.Fatalf("the sign-in is not recorded: %+v", keys)
 	}
 
+	b.press("[data-app-view=settings]")
+	b.press("[data-settings-category=account]")
+	b.until("own-person passkey read permits the list action", `!!document.querySelector('[data-settings-account] [data-tool=passkeys]')`)
 	b.press("[data-tool=passkeys]")
 	b.until("the passkey listed", `!!document.querySelector(`+js(`dialog.passkeys[open] [data-passkey-id="`+b64(keys[0].ID)+`"] [data-passkey=remove]`)+`)`)
 	b.press("dialog.passkeys [data-passkey=remove]")

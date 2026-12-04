@@ -186,7 +186,9 @@ func (a *Adapter) run(ctx context.Context, spec agent.Spec, args ...string) ([]b
 func (a *Adapter) NewCodec(spec agent.Spec) agent.Codec {
 	opts := Options{Sandbox: a.sandbox, ApprovalPolicy: a.approvalPolicy}
 	if spec.Confine != nil {
-		opts.confinedInstructions = readConfinedInstructions(spec.StateDir)
+		if _, err := confinedModelCatalog(spec.Model, spec.Effort); err == nil {
+			opts.confinedInstructions = readConfinedInstructions(spec.StateDir)
+		}
 	}
 	return NewCodec(spec, opts)
 }

@@ -19,10 +19,12 @@ Programs outside the daemon (the `hataori` command, a supervisor, a dashboard, p
 
 ## Versions
 
-The protocol version is `major.minor`, now **3.48**. Both hellos carry it.
+The protocol version is `major.minor`, now **4.7**. Both hellos carry it.
 
 - A client and a daemon whose **major** numbers differ refuse each other. The refusal names both versions, for example `protocol version mismatch: client speaks 2.0, daemon speaks 3.0`.
 - With the same major number and different minor numbers they work together.
+
+**A 3.x client and a 4.0 daemon.** 4.0 changes `Limits` from complete-report replacement to per-window merging. Omitted windows retain their value and age. `AgentLimits.at` is the oldest retained observation, and `every` is the shortest retained refresh interval. These meanings differ from 3.x, so the two refuse each other even though the JSON fields have the same shape. See `Limits`, `AgentLimits` and [the observation contract](design/limit-observations.md).
 
 **A 2.x client and a 3.0 daemon.** 3.0 names a thread by its number. Every operation that took a thread (`Thread`, `Send`, `Stop`, `Workspace`, `Terminal`, `AttachTerminal`, `CloseThread`, `RemoveThread`) takes the number as `id`, `Start` returns it, and every event carries it as `thread`, with the thread's `scope` beside it. The chat thread a thread is shown in is a link (`LinkRef`): `ThreadInfo` lists them in `links`, and `Filter.link` finds the thread linked to one conversation. `ThreadInfo.number` is gone, since `id` is the number; `login_restored` lists numbers in `threads`; `Start.thread` names the first link's conversation in the scope's own channel. The two refuse each other as below. Events written before 3.0 are read back with their thread's number and scope.
 
@@ -334,7 +336,9 @@ inspect/cancel; the caller still needs current scope/read access.
 
 ### Operation `AskInterrupt`
 
-Since 3.10. Asks a person in the scope to approve interrupting the running turn. The request is shown in the thread the daemon bound the caller to, the supervisor's own thread or a conversation of its. The caller must have been given asking: a supervisor's connection has it; the owner's connection without such a thread is `forbidden`. Nothing is interrupted until approval. Once approved, the daemon takes the reason as the target's input, as `Send` with busy 2 would, as the asker, only if the turn that ran when asked still runs. The interrupt names that turn, and the daemon checks it in the same step as the interrupt. So when the turn ends after the approval took the reason and before the interrupt, nothing is interrupted, the turn after it neither, and the outcome is `ended`; the reason, taken while the turn ran, reaches the agent as any message sent into a turn that ended first does. When an answer that approves fails after it took the reason (its interrupt failed, or recording the outcome did), the approval stays open; approved again, it is decided again: the reason is not taken or given again, the turn that ran when asked is interrupted only if it still runs, checked in the same step, and otherwise the outcome is `ended`. A repeated key returns the same request; an empty key makes no repeat check. An open request for the same running turn, asked in the same thread, is returned instead of a second one; one asked in another thread is that thread's. The caller's own approval thread cannot be the target (`forbidden`). A thread without a running turn is `refused`; send instead.
+Since 3.10. Asks a person in the scope to approve interrupting the running turn. The request is shown in the thread the daemon bound the caller to, the supervisor's own thread or a conversation of its. The caller must have been given asking: a supervisor's connection has it; the owner's connection without such a thread is `forbidden`. Nothing is interrupted until approval. Once approved, the daemon takes the reason as the target's input, as `Send` with busy 2 would, as the asker, only if the turn that ran when asked still runs. The interrupt names that turn, and the daemon checks it in the same step as the interrupt. So when the turn ends after the approval took the reason and before the interrupt, nothing is interrupted, the turn after it neither, and the outcome is `ended`; the reason, taken while the turn ran, reaches the agent as any message sent into a turn that ended first does. Since 4.6, an interrupt that the window did not take closes the approval with the outcome `not_interrupted` and `allow` true, while `Answer` reports the interrupt error; its accepted reason waits for the turn to end. When an answer that approves otherwise fails after it took the reason (its interrupt failed, or recording the outcome did), the approval stays open. Once its reason was accepted, a later refusal returns `error` with a message explaining that reapproval is required, and records no decision; the request remains open for reapproval and the reason remains queued. Approved again, it is decided again: the reason is not taken or given again, the turn that ran when asked is interrupted only if it still runs, checked in the same step, and otherwise the outcome is `ended`. A repeated key returns the same request; an empty key makes no repeat check. An open request for the same running turn, asked in the same thread, is returned instead of a second one; one asked in another thread is that thread's. The caller's own approval thread cannot be the target (`forbidden`). A thread without a running turn is `refused`; send instead.
+
+Since 4.6, an approval uses its own acceptance receipt: an ordinary `Send` with the same input key cannot impersonate that acceptance or prevent a person from refusing the approval. During upgrade, an open approval with a matching old receipt is kept as an ambiguous legacy case, because the receipt cannot prove how the reason was accepted. Refusing such a case reports that uncertainty and leaves it open; explicit reapproval rechecks its turn without taking the reason again. Receipts for another target or session do not qualify, and later sends cannot add legacy cases.
 
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
@@ -522,6 +526,127 @@ Since 3.2 the request may name the dashboard's listener the link is for: `local`
 
 Result: string
 
+### Operation `DashboardSetup`
+
+Owner-only local dashboard setup since 4.2 uses `OpSetup`. Chat, slash and the authenticated
+local CLI use this same operation and permission. Help returns instructions;
+plan records an inspectable loopback-only intent without changing settings.
+Apply requires its exact reference/version and the still-current owner. It
+saves a source-version-bound local setting in instance state, projected at the
+next daemon start; it never overwrites the source config file. Any source edit
+invalidates this setting. Existing ports and web/proxy/TLS settings are retained;
+a conflicting intent refuses. No listener or restart is started by a call.
+
+Status/resume without a reference returns this requester's latest intent.
+A reference binds instance, person and originating identity; it grants no
+permission. The authenticated local owner can resume a chat intent. Cancel
+requires the exact version and ends continuation, retaining settings already
+applied. Duplicate plan keys retain their first intent even if redelivered with
+edited arguments. Pending state stores no source config, credential, signed
+link or interaction token; clients must use a non-secret idempotency key.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `action` | string | required | owner: `help`, `plan`, `apply`, `status`, `resume`, `cancel`; member: `request`, `request-status`, `request-resume` since 4.3; owner decision: `request-review`, `approve`, `deny`, `revoke` since 4.4 |
+| `key` | string | optional | required for plan/request; bounded non-secret request key |
+| `reference` | string | optional | required for apply/cancel; optional for status/resume |
+| `version` | string | optional | exact intent version required for apply/cancel and owner approve/deny/revoke |
+| `listen` | string | optional | plan's loopback address; default existing local address or `127.0.0.1:7466` |
+| `scope` | string | optional | member's authorized scope; required for request; since 4.3 |
+| `route` | string | optional | member's local or web intent, default local; never a URL or permission; since 4.3 |
+
+Result: `DashboardSetupStatus`
+
+### Type `DashboardSetupStatus`
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `reference` | string | optional | durable non-bearer intent identifier |
+| `version` | string | optional | exact source/intent version |
+| `state` | string | required | `instructions_shown`, `requested`, `restart_required`, `ready`, `conflict` or `cancelled`; member: `pending`, `superseded`, `authorization_changed`, `not_recorded` since 4.3 |
+| `listen` | string | optional | selected loopback listen address |
+| `change` | boolean | required | plan adds the local listener setting |
+| `applied` | boolean | required | intent was explicitly applied, or matching config-file fallback is present |
+| `restart_required` | boolean | required | setting is present/applied but selected running listener is not verified |
+| `ready` | boolean | required | selected listener actually observed serving; configuration/approval alone is insufficient |
+| `message` | string | required | private instructions or remaining operator action |
+| `scope` | string | optional | this member's requested scope only; since 4.3 |
+| `route` | string | optional | this member's local/web intent; since 4.3 |
+| `notification` | string | optional | queued/deferred/delivered/delivery_unknown/retry_exhausted/queue_full/superseded; since 4.3 |
+| `notification_outcome` | string | optional | last sending/delivered/not_delivered/owner_unreachable/delivery_unknown result; never raw errors; since 4.3 |
+| `attempts` | integer | optional | durable attempted notice count; since 4.3 |
+| `retry_at` | integer | optional | earliest retry as Unix seconds; resume is explicit; since 4.3 |
+| `requester` | string | optional | this request's named person; since 4.4 |
+| `identity` | string | optional | this request's distinct surface identity; since 4.4 |
+| `grant` | `DashboardGrant` | optional | approved non-bearer descriptor; every use revalidates current authority; since 4.4 |
+| `granted` | boolean | optional | current explicit approval, separate from readiness; since 4.4 |
+
+This response never contains a URL. Chat resume rechecks authorization and the
+selected listener, then requests a personal short-lived single-use link through
+`SignInLink` and delivers it privately. A failed/busy/wrong listener yields no
+ready link. Local CLI users can inspect readiness and use `hataori signin`.
+
+Since 4.3, `request`, `request-status` and `request-resume` reuse this
+pending/status operation with a separate `OpDashboardRequest` class. They
+require a listed non-owner's distinct surface identity and current permission
+in the requested enabled scope on that client, including the bound caller's
+scope. They cannot set up a listener or grant sign-in: `change`, `applied`,
+`restart_required` remain false. Since 4.4 an explicitly approved member may
+report selected-listener readiness. Status sends nothing; request/resume
+can attempt an owner-private notice. Another identity cannot inspect a request
+by presenting its reference. Request keys retain their first intent; a new key
+with changed route or authorization creates a new version and supersedes the
+old one. Same-intent requests share the pending version. Notification never grants access or forwards an owner's sign-in link.
+
+Rate windows count attempts: one per distinct identity per ten minutes, one
+per owner per thirty seconds and twenty per owner/hour. At most three attempts
+per version are made, with at least five minutes times attempt count between
+retries. Known non-delivery can retry through authenticated resume. Ambiguous
+post/crash outcomes remain unconfirmed and are never automatically reposted.
+Capacity is eight active scopes per identity and 256 active requests per
+instance; overflow explicitly says not_recorded/queue_full and preserves
+existing intents. Pending records contain no source config, signed link,
+credential, interaction token or response handle.
+
+Since 4.4, `request-review`, `approve`, `deny` and `revoke` require the separate
+`OpDashboardDecision` class and the still-current owner. Decisions bind the exact
+instance/requester/identity/scope/route/version. Deny and revoke are terminal for
+that version; repeated exact decisions are idempotent. Approval adds no scope,
+identity link or owner operation. Listener configuration is separate from this
+scope's authorization fingerprint. Every use fails closed when the current
+scope, identity or owner is no longer authorized. Observed removal is committed
+as terminal revocation with a bounded write independent of read cancellation.
+If storage refuses that write, the running service quarantines the grant and
+retries before any reuse, including after configuration restoration. A failed
+write is not a confirmed durable revocation; only committed state survives
+restart.
+
+An approved requester resumes with their distinct identity. `SignInLink` checks
+the current grant and selected serving browser listener, and the exchange checks
+both again. Member sessions are signed in a separate format, scoped to that
+one grant and listener, and revalidated on every authenticated request and
+before each streamed event/chunk. They acquire no passkey proof, native, host,
+control, terminal input or owner decision authority. Expired/used links need a
+new explicit authenticated resume; cleanup retries never mint or resend.
+Owner chat/slash, authenticated local CLI and reachable browser settings invoke
+the same decision operation. The settings POST retains the existing Origin,
+Host and proxy checks and is refused on the native transport.
+
+### Type `DashboardGrant`
+
+Non-secret descriptor of one approved request; since 4.4. Possession grants
+no authority. Links map to it in server memory; sessions bind it with their signature.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `instance` | string | required | durable instance identifier |
+| `reference` | string | required | exact request identifier |
+| `version` | string | required | exact immutable request version |
+| `requester` | string | required | named non-owner |
+| `identity` | string | required | distinct surface identity |
+| `scope` | string | required | one approved existing scope |
+| `route` | string | required | selected local or web listener |
+
 ### Operation `Terminal`
 
 The terminal output of the thread's current session, then new output as the session writes it; since 1.9. It turns the connection into a stream, as `Events` does, and takes no input.
@@ -648,7 +773,7 @@ Result: `WorkerAttachment`
 
 ### Operation `Limits`
 
-Since 1.13. The remaining usage of each agent, as its sessions last reported it: one entry per agent that has reported, by its registered name. An agent that has not, because nothing it gives says so, has no entry. A later report replaces an earlier one, whichever of the agent's sessions made it; it changes no thread and writes no event. The usage is the agent's account's, so it needs the `Threads` permission and no scope. It takes no arguments.
+Since 1.13. The remaining usage of each agent, as its sessions last reported it: one entry per agent that has reported, by its registered name. An agent that has not, because nothing it gives says so, has no entry. Since 4.0, windows merge independently across the agent's sessions within one daemon-bound machine/agent/configuration-directory key; omission, including an empty report, removes nothing. Later observation evidence wins within a reset period, including genuine decreases; a known later reset wins over an older period. Cached repetitions cannot renew another window's age. The returned local configuration-directory view is selected by latest report receipt, independently of the retained windows' age. It changes no thread and writes no event. See [the provenance and merge rules](design/limit-observations.md). The usage is the agent's account's, so it needs the `Threads` permission and no scope. It takes no arguments.
 
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
@@ -717,9 +842,60 @@ A write or an edit that does not fit what is there now changes nothing and is an
 
 Result: `FilesAnswer`
 
+### Operation `PluginViews`
+
+Since 4.7. Owner-only dashboard view discovery. Requires `OpRead`, the current nonempty
+owner principal and a text-capable caller. The core's central check rechecks
+each exact plugin/view against the effective enabled config grant; refusals
+are logged. Only manifest-declared `audience: "owner"` views explicitly listed
+in `plugins[].dashboard_views` appear. Omission/empty grant means none. Neither
+this operation nor `PluginView` can be granted to plugin callers. No arguments.
+
+Result: [`PluginView`]
+
+### Operation `PluginView`
+
+Since 4.7. Read structured data for one exact granted view, checked by the same central
+function before and after the request. A changed owner or revoked grant
+discards an in-flight answer with `forbidden`. No worker, scope, conversation,
+model, budget or existing operation grant changes. The deadline is at most
+15 seconds (or the caller's earlier deadline). A stopped, disconnected, slow,
+unsupported or invalid plugin response is a sanitized `error`, not raw plugin
+text. Other dashboard operations remain available. Invalid queries are `error`.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `plugin` | string | required | exact enabled plugin ID |
+| `view` | string | required | exact explicitly granted view ID |
+| `query` | `PluginViewQuery` | required | bounded time-series query |
+
+Result: `PluginViewData`
+
 ## Requests the daemon sends
 
 Since 3.16. The daemon sends these to a plugin, on a connection made with the plugin's token that is not a stream: the oldest such connection that is still open. A connection that becomes a stream takes none from then on, so a plugin keeps one connection for requests, as the project's client does, and follows events on others. Until the daemon has read a connection's first request, it does not know that the connection will be a stream, and may send a request on it: a client skips such a line, unanswered, on its stream, and the daemon counts the request as failed once the stream starts. A plugin that does not know one answers `not_supported`, as for any request.
+
+### Request `plugin_view`
+
+Since 4.7. Owner-authorized view data request on the plugin's existing oldest non-stream
+token-bound connection. It carries no principal, input, conversation, terminal
+output or credentials. No new listener or executable page is introduced.
+The plugin returns data; the dashboard renders escaped labels and its own
+charts. Plugin HTML, scripts and supplied resource URLs are never executed.
+
+View-capable plugin peers opt into a maximum inbound newline-delimited wire
+record of 1 MiB + 64 KiB, enforced before JSON allocation, including unknown
+and error envelopes. The result itself is bounded to 1 MiB encoded JSON.
+Existing peers without view grants retain their established framing contract;
+outbound plugin operation results and event streams are unchanged.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `view` | string | required | granted view ID |
+| `query` | `PluginViewQuery` | required | bounded time-series query |
+| `left` | integer | required | remaining milliseconds, at most 15000 |
+
+Result: `PluginViewData`
 
 ### Request `hook`
 
@@ -772,6 +948,97 @@ Tells the plugin that hataori is about to stop it. The daemon waits for the answ
 Result: none
 
 ## Types
+
+### Type `PluginView`
+
+Since 4.7. At most 8 declared views per plugin. Plugin/view IDs use the existing registry
+identifier rules. The plugin ID comes from the effective grant, not its view.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `plugin` | string | required | enabled plugin ID |
+| `id` | string | required | view ID |
+| `title` | `PluginViewTitle` | required | localized plain-text title |
+| `audience` | string | required | only `owner` |
+| `metrics` | [`PluginViewMetric`] | optional | at most 32 selectable metrics |
+
+### Type `PluginViewTitle`
+
+Since 4.7. Both titles are nonempty plain text, at most 256 UTF-8 bytes, without control
+characters. The dashboard chooses the current catalog language.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `en` | string | required | English title |
+| `ja` | string | required | Japanese title |
+
+### Type `PluginViewMetric`
+
+Since 4.7.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `id` | string | required | metric identifier |
+| `title` | `PluginViewTitle` | required | localized plain-text title |
+
+### Type `PluginViewQuery`
+
+Since 4.7. UTC Unix seconds, inclusive endpoints; `0 <= from <= to`, range at most 7 days,
+positive integral step, at most 1024 grid points. Larger ranges require an
+explicit larger step (7 days at 600 seconds fits); storage capacity is separate.
+An empty metric requests the plugin's default. Otherwise metric IDs match
+`[a-z][a-z0-9_.-]*`, at most 64 ASCII bytes. Optional host is at most 128 UTF-8
+bytes without controls. No query language, path or URL is interpreted.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `metric` | string | required | exact metric ID, or empty for the default |
+| `from` | integer | required | inclusive start |
+| `to` | integer | required | inclusive end |
+| `step` | integer | required | grid spacing in seconds |
+| `host` | string | optional | exact host label filter |
+
+### Type `PluginViewData`
+
+Since 4.7. At most 8 unique hosts and 8192 points total. Response metric must match a
+nonempty requested metric; every returned host must match an explicit filter.
+Unit is at most 32 UTF-8 bytes without controls. Reasons are fixed safe codes
+`[a-z0-9_]*`, at most 64 bytes, never raw upstream errors, paths, URLs or secrets.
+No response, query or series content is logged or persisted by the dashboard.
+Owner/session change, sign-out or a forbidden/revoked view clears displayed
+data and invalidates pending responses. A 15-second in-memory lease clears
+stale data even if a refresh never answers.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `metric` | string | required | metric ID |
+| `unit` | string | required | plain-text unit |
+| `series` | [`PluginViewSeries`] | required | bounded host series |
+| `status` | string | required | `ok`, `partial`, `unsupported`, `unavailable` |
+| `reason` | string | optional | safe reason code |
+
+### Type `PluginViewSeries`
+
+Since 4.7.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `host` | string | required | nonempty safe host label |
+| `points` | [`PluginViewPoint`] | required | ordered unique grid observations |
+
+### Type `PluginViewPoint`
+
+Since 4.7. Only observations exactly at requested grid timestamps qualify. An unaligned,
+missed or unsupported sample stays a null gap, never zero-filled, interpolated
+or silently bucketed. Absent timestamps also break chart paths. A real zero
+is a finite numeric `ok` value. The JSON value is required and nullable.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `at` | integer | required | UTC Unix seconds on the requested grid |
+| `value` | float64 | required | finite number for `ok`, JSON null otherwise |
+| `status` | string | required | `ok`, `missing`, `unsupported`, `unavailable` |
+| `reason` | string | optional | safe reason code |
 
 ### Type `LinkRef`
 
@@ -1196,14 +1463,14 @@ Since 3.16. One hook point of a plugin's grant.
 
 ### Type `AgentLimits`
 
-Since 1.13. A report older than `every` seconds is not current: a reader shows it with its time, since the agent's sessions would have reported again by then if one ran.
+Since 1.13. Since 4.0, this is a merged set of observations, not one complete report. A set older than `every` seconds is not current: a reader shows it with its time. Its conservative age must not make any retained window appear fresh.
 
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
 | `agent` | string | required | the agent's registered name |
-| `at` | time | required | when the report was made |
-| `every` | integer | required | seconds: how often the agent's sessions report while one runs |
-| `windows` | [`LimitWindow`] | required | as the agent reports them, in its order; may be empty |
+| `at` | time | required | oldest retained window observation; latest accepted report receipt time when no window has ever been observed; since 4.0 |
+| `every` | integer | required | seconds: shortest retained expected refresh interval; latest accepted report interval for a never-populated set; since 4.0 |
+| `windows` | [`LimitWindow`] | required | retained observations in first-observed name order, new names appended; omission does not delete; may be empty; since 4.0 |
 
 ### Type `ClientState`
 
@@ -1647,6 +1914,7 @@ Since 3.35. The chat service, or its driver, refused a row of the chat front end
 | `before` | string | optional | text the plugins' `before_prompt_build` handlers added before the input, which the agent got on lines of their own before `text`; absent when none did; since 3.18 |
 | `after` | string | optional | the same, after it; since 3.18 |
 | `via` | string | optional | the way of the daemon's own it came through when it came through no link: `dashboard` for input given in the dashboard; `terminal` for the prompt of a turn typed at the agent's terminal, when the agent reports it, written right after that turn's `turn_started` with the owner as `principal` and no `from` or `link` (since 3.24); `proposal` for the supervisor's input that a person approved as its proposal, with the supervisor as `principal` and `from` (since 3.26); absent for input through a link, from the control socket and from the supervisor's own sends; since 3.23 |
+| `files` | array | optional | attachment results, in service order: each has `name` and either `path` (only the generated copy name, no filesystem directory) or `reason` (skipped); no source URL; text, omitted for a reader without text access; since 4.5 |
 
 ### Event `input_failed`
 
@@ -1697,6 +1965,7 @@ Since 3.39. Input of a conversation with the supervisor waits for others (`Send`
 | `link` | object | optional | the link it came through, as in `input`; since 3.6 |
 | `request` | string | optional | the request it answers, as in `request`; since 3.9 |
 | `via` | string | optional | as in `input`; since 3.23 |
+| `files` | array | optional | attachment results, in service order: each has `name` and either `path` (only the generated copy name, no filesystem directory) or `reason` (skipped); no source URL; text, omitted for a reader without text access; since 4.5 |
 
 ### Event `stop`
 
@@ -1725,6 +1994,7 @@ Since 3.23. A `Stop` interrupted the thread's running turn. It is written in the
 | `session` | integer | required | the session |
 | `id` | string | required | pairs it with its `tool_ended` |
 | `tool` | string | required | the tool's name |
+| `activity` | string | optional | bounded, scrubbed user-visible arguments/results selected by the adapter; text, omitted without text-read permission; since 4.1 |
 | `parent` | string | optional | the `id` of the subagent the tool runs in; absent for the agent's own tools; since 1.2 |
 
 ### Event `tool_ended`
@@ -1734,6 +2004,9 @@ Since 3.23. A `Stop` interrupted the thread's running turn. It is written in the
 | `session` | integer | required | the session |
 | `id` | string | required | as in `tool_started` |
 | `tool` | string | required | the tool's name |
+| `activity` | string | optional | bounded, scrubbed user-visible arguments/results selected by the adapter; text, omitted without text-read permission; since 4.1 |
+
+Activity is at most 16 KiB per event, with an explicit truncation marker. It is not a raw provider message, terminal screen, transcript or hidden reasoning. Known authentication tools, cross-session content readers, credential/environment/private-transcript operations and sensitive named fields are suppressed; pattern redaction is best effort and cannot guarantee arbitrary tool output contains no sensitive content. Missing activity is compatible with older adapters/events. Both events retain their existing lifecycle and identifiers.
 
 ### Event `subagent_started`
 
@@ -1772,12 +2045,14 @@ The decision in the asker's thread, since 3.10.
 |---|---|---|---|
 | `request` | string | required | what `Answer` names |
 | `allow` | boolean | required | whether approved |
-| `outcome` | string | required | `interrupted`, `ended`, or `refused` |
+| `outcome` | string | required | `interrupted`, `ended`, `refused`, or, since 4.6, `not_interrupted` |
 | `target` | integer | required | the target thread |
 | `principal` | string | optional | the person who answered |
 | `from` | string | optional | the `<client>:<id>` it came from, as in `thread_created` |
 | `link` | object | optional | the conversation where answered |
 | `via` | string | optional | as in `input`; since 3.23 |
+
+Since 4.6, `not_interrupted` records an approval whose reason was accepted but whose interrupt the agent's window did not take. The turn continues and the reason waits for its end, as for a `Send` with busy 2 whose interrupt the window did not take. `allow` is true, the approval is closed, and `Answer` still reports the interrupt error. A later answer cannot replace this decision with a refusal.
 
 ### Event `proposal_made`
 

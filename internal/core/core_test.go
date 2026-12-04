@@ -148,8 +148,8 @@ type fakeOwner struct {
 	err error
 }
 
-func (o fakeOwner) NewThread(_ context.Context, scope, _, _ string) (control.LinkRef, error) {
-	return control.LinkRef{Client: "chat", Channel: scope, Thread: o.key}, o.err
+func (o fakeOwner) NewThread(_ context.Context, scope, _, _ string) (control.LinkRef, bool, error) {
+	return control.LinkRef{Client: "chat", Channel: scope, Thread: o.key}, true, o.err
 }
 
 type fakeWorkspaces struct{}
@@ -303,7 +303,12 @@ func TestEveryOperationChecksTheCaller(t *testing.T) {
 		"Workspace":    func(a control.API) error { _, err := a.Workspace(ctx, id); return err },
 		// Every other operation is allowed to "other scope": only the
 		// socket's owner connection has OpSignIn.
-		"SignInLink":    func(a control.API) error { _, err := a.SignInLink(ctx, ""); return err },
+		"SignInLink": func(a control.API) error { _, err := a.SignInLink(ctx, ""); return err },
+		// Owner-only setup has a separate operation class, including help.
+		"DashboardSetup": func(a control.API) error {
+			_, err := a.DashboardSetup(ctx, control.DashboardSetupRequest{Action: "help"})
+			return err
+		},
 		"Terminal":      func(a control.API) error { _, err := a.Terminal(ctx, id, "", 0); return err },
 		"HostTerminals": func(a control.API) error { _, err := a.HostTerminals(ctx); return err },
 		"HostScreen":    func(a control.API) error { _, err := a.HostScreen(ctx, "%0"); return err },
@@ -315,6 +320,13 @@ func TestEveryOperationChecksTheCaller(t *testing.T) {
 		"Limits": func(a control.API) error { _, err := a.Limits(ctx); return err },
 		// Clients needs OpRead and no scope, as Limits.
 		"Clients": func(a control.API) error { _, err := a.Clients(ctx); return err },
+		// Plugin views are the current owner's alone, whatever the caller's
+		// operations and scopes, and a view must be exactly granted.
+		"PluginViews": func(a control.API) error { _, err := a.PluginViews(ctx); return err },
+		"PluginView": func(a control.API) error {
+			_, err := a.PluginView(ctx, control.PluginViewRequest{Plugin: "p", View: "v"})
+			return err
+		},
 		"Link": func(a control.API) error {
 			_, err := a.Link(ctx, id, control.LinkRef{Client: "chat", Channel: "s", Thread: "c2"})
 			return err
@@ -916,9 +928,9 @@ func TestTitleCutAtACharacter(t *testing.T) {
 // countingOwner counts the threads it is asked for.
 type countingOwner struct{ n int }
 
-func (o *countingOwner) NewThread(_ context.Context, scope, _, _ string) (control.LinkRef, error) {
+func (o *countingOwner) NewThread(_ context.Context, scope, _, _ string) (control.LinkRef, bool, error) {
 	o.n++
-	return control.LinkRef{Client: "chat", Channel: scope, Thread: fmt.Sprintf("new-%d", o.n)}, nil
+	return control.LinkRef{Client: "chat", Channel: scope, Thread: fmt.Sprintf("new-%d", o.n)}, true, nil
 }
 
 // Input reaches the agent only from the owner or one of the people of the
@@ -993,4 +1005,10 @@ func TestOnlyThePeopleOfTheScopeAct(t *testing.T) {
 	if owner.n != 1 {
 		t.Fatalf("the scope owner was asked for %d threads, want 1", owner.n)
 	}
+}
+
+func (fakeOwner) CheckLink(context.Context, control.LinkRef, control.ThreadKind) error { return nil }
+
+func (*countingOwner) CheckLink(context.Context, control.LinkRef, control.ThreadKind) error {
+	return nil
 }

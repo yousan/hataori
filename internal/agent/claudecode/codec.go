@@ -41,7 +41,9 @@ type Actions = agent.Actions
 // resolve, given to it, looks at the file system: the links in the path of
 // a confined session's write.
 type codec struct {
-	resolve func(string) (string, bool)
+	attribution agent.TurnAttribution
+	attributed  bool
+	resolve     func(string) (string, bool)
 
 	mu      sync.Mutex
 	spec    agent.Spec
@@ -307,16 +309,65 @@ const atSign = "(at)"
 const atSignNote = "In every message you are given, each at sign (@) is written as " + atSign + ", so that your program takes none for a mention. " +
 	"In everything you write, use @ itself: where you quote such a text, where you pass it on, and where you mention a person, also when the message says whom to mention."
 
-// pasteText is what is pasted for text: without the paste markers, and in
-// a confined session, without control characters, with no "@" and with
-// commandPrefix before anything that could be a command.
+// pasteText is what is pasted for text: without the paste markers or image
+// path interpretation, and in a confined session, without control
+// characters, with no "@" and with commandPrefix before anything that
+// could be a command.
 func (c *codec) pasteText(text string) string {
 	text = cleanPaste(text)
 	if c.spec.Confine == nil {
-		return text
+		first := strings.TrimLeftFunc(text, unicode.IsSpace)
+		shell := strings.HasPrefix(first, "!")
+		if shell || imageSlashCommand.MatchString(first) {
+			// Keep the opening native command line. Later absolute paths
+			// still attach, but relative shell continuations must stay valid.
+			end := strings.IndexAny(first, "\r\n")
+			if end < 0 {
+				return text
+			}
+			end += len(text) - len(first)
+			return text[:end] + noImagePaths(text[end:], shell)
+		}
+		return noImagePaths(text, false)
 	}
-	return noCommand(strings.ReplaceAll(noControls(text), "@", atSign))
+	return noImagePaths(noCommand(strings.ReplaceAll(noControls(text), "@", atSign)), false)
 }
+
+// Only an ordinary opening line may be a native slash command. Treat a
+// root name followed by arguments as command syntax; quote or escape an
+// ambiguous root image name with spaces. Confined inputs get no exemption.
+var imageSlashCommand = regexp.MustCompile(`^/[A-Za-z][A-Za-z0-9_:-]*(?:[ \t]|$)`)
+
+// noImagePaths keeps a line naming an image from becoming an attachment.
+// The CLI reads image paths at paste time, before it reports the prompt;
+// --restricted allows images inside the session's directory too (#915).
+// A word before the line makes it text. Check each line, including quoted
+// and escaped paths, without looking at any file or the clipboard. Lines
+// already quoted by a wake or reminder need no prefix. The CLI removes
+// terminal color sequences before recognizing paths, so classify without
+// those sequences, but keep the original line after any prefix. In shell
+// continuations only absolute paths are candidates: captured relative names
+// attach nothing, and prefixing them would change the shell's syntax.
+func noImagePaths(text string, shell bool) string {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		first := strings.TrimSpace(controlSequence.ReplaceAllString(line, ""))
+		if strings.HasPrefix(first, commandPrefix) || strings.HasPrefix(first, "> ") {
+			continue
+		}
+		path := strings.Trim(first, `"'`)
+		absolute := strings.HasPrefix(path, "/") || strings.HasPrefix(path, `\`) || len(path) > 2 && path[1] == ':'
+		if !absolute && (shell || strings.ContainsAny(path, `/\`) || strings.IndexFunc(path, unicode.IsSpace) >= 0) {
+			continue // relative shell names and words before paths stay text
+		}
+		if imagePathEnd.MatchString(strings.ReplaceAll(first, "\\", "")) {
+			lines[i] = commandPrefix + line
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+var imagePathEnd = regexp.MustCompile(`(?i)\.(png|jpe?g|gif|webp)["']?$`)
 
 // noControls is text without its control characters but line feeds and
 // tabs: nothing in it starts an escape sequence, which a terminal or the
@@ -734,6 +785,14 @@ func (c *codec) decode(src agent.Source, line []byte) Actions {
 	if err != nil {
 		return c.events(agent.Event{Kind: agent.Unknown, Text: string(line)})
 	}
+	if (p.Event == "Stop" || p.Event == "StopFailure") && c.stalePrompt(p.PromptID) {
+		return c.rejectCompletion(p.PromptID)
+	}
+	if p.Event == "UserPromptSubmit" {
+		// Establish only the new lifecycle metadata before releasing text
+		// that arrived ahead of its hook; input matching stays in decodeHook.
+		c.nativeStarted(p.PromptID)
+	}
 	var follow []string
 	if p.TranscriptPath != "" && p.TranscriptPath != c.transcript {
 		// A start, a resume, a clear or a compaction may name a new
@@ -797,13 +856,33 @@ func (c *codec) decode(src agent.Source, line []byte) Actions {
 // turn (an interrupt line read late) does not end the running one.
 func (c *codec) track(prompt string, a Actions) Actions {
 	var ended Actions
-	for _, e := range a.Events {
+	for i := range a.Events {
+		e := &a.Events[i]
 		switch e.Kind {
 		case agent.SessionReady:
 			c.ready = true
 		case agent.TurnStarted:
 			c.running, c.runningPrompt = true, prompt
+			if prompt != "" {
+				c.nativeStarted(prompt)
+				if c.attributed {
+					e.NativeTurn = prompt
+				}
+			}
+		case agent.RequestWithdrawn:
+			if c.attributed {
+				e.NativeTurn = prompt
+			}
+			if c.attribution.Waiting {
+				c.nativeStarted(prompt)
+			}
+		case agent.Request:
+			c.attribution.Waiting = true
 		case agent.TurnEnded:
+			if c.attributed && e.Input == "" {
+				e.NativeTurn = prompt
+				e.Turn = c.attribution.Turns[prompt]
+			}
 			if prompt == "" || c.runningPrompt == "" || prompt == c.runningPrompt {
 				c.running = false
 				if c.sent != nil {
@@ -822,14 +901,11 @@ func (c *codec) track(prompt string, a Actions) Actions {
 				// session ends: each such input ends as not delivered, naming
 				// it, so that the caller does not keep it, and is not known
 				// by a later prompt; a held input is among them (#914). An
-				// input's end ends the turn that runs, whatever it names, so
-				// they end in the order of the pastes: the first pasted ends
-				// first, which is the one waited for (c.sent), if any, whose
-				// turn it is. Any other turn that runs then (one typed at the
-				// terminal, say) ends with the first, as not delivered, since
-				// the session's end ended it. They end now, not after such a
-				// turn: what the codec keeps is lost at a restart, which
-				// would hold them again.
+				// input's durable origin lets the machine end only the turn
+				// that call opened; a joined input fails independently. They
+				// end now, in paste order, rather than waiting for a native
+				// completion: in-memory holds are lost at a restart, which
+				// would otherwise hold the same pending inputs again.
 				for _, q := range c.pasted {
 					ended = merge(ended, c.events(c.tasks.at(agent.Event{Kind: agent.TurnEnded, Status: agent.Failed, Reason: agent.NotDelivered, Input: q.id})))
 				}
@@ -1060,6 +1136,17 @@ func (c *codec) item(it textItem) Actions {
 // The latest text is held back until something follows it, because the
 // final answer arrives with Stop and is posted once, as final.
 func (c *codec) applyText(t *turnText, it textItem) Actions {
+	if c.staleText(t) {
+		if it.interrupt {
+			t.interrupted = true
+			for prompt, candidate := range c.turns {
+				if candidate == t {
+					return c.rejectCompletion(prompt)
+				}
+			}
+		}
+		return Actions{}
+	}
 	if it.interrupt {
 		if t.ended {
 			return Actions{}
@@ -1156,6 +1243,11 @@ func (c *codec) decodeHook(k call, p payload) Actions {
 		}
 		return c.events(started)
 	case "Stop":
+		if c.stalePrompt(p.PromptID) {
+			// Reject an unowned completion before withdrawing questions,
+			// replacing task counts or publishing its final answer.
+			return c.rejectCompletion(p.PromptID)
+		}
 		withdrawn := c.withdrawAll()
 		c.listed(p)
 		return merge(merge(withdrawn, c.end(p.PromptID, p.LastMessage)), c.events(
@@ -1163,6 +1255,9 @@ func (c *codec) decodeHook(k call, p payload) Actions {
 			c.tasks.at(agent.Event{Kind: agent.TurnEnded, Status: agent.Completed}),
 		))
 	case "StopFailure":
+		if c.stalePrompt(p.PromptID) {
+			return c.rejectCompletion(p.PromptID)
+		}
 		c.listed(p)
 		return merge(merge(c.withdrawAll(), c.end(p.PromptID, p.LastMessage)), c.events(
 			c.tasks.at(agent.Event{Kind: agent.TurnEnded, Status: agent.Failed, Reason: failureReason(p.Error), Text: p.LastMessage})))
@@ -1179,7 +1274,7 @@ func (c *codec) decodeHook(k call, p payload) Actions {
 		}
 		// agent_id is set in the hooks of a subagent's own tools, as in
 		// its SubagentStart, and absent for the main agent's.
-		return c.events(agent.Event{Kind: agent.ToolStarted, ID: p.ToolUseID, Tool: p.ToolName, Parent: p.AgentID})
+		return c.events(agent.Event{Kind: agent.ToolStarted, ID: p.ToolUseID, Tool: p.ToolName, Parent: p.AgentID, Activity: visibleActivity(p)})
 	case "PostToolUse", "PostToolUseFailure":
 		if p.ToolName == askTool {
 			if t := c.turns[p.PromptID]; t != nil && t.asking == p.ToolUseID {
@@ -1192,7 +1287,7 @@ func (c *codec) decodeHook(k call, p payload) Actions {
 			// while a subagent runs, it is counted itself.
 			c.tasks.tool(p.ToolName, p.ToolResponse)
 		}
-		return c.events(agent.Event{Kind: agent.ToolEnded, ID: p.ToolUseID, Tool: p.ToolName, Parent: p.AgentID})
+		return c.events(agent.Event{Kind: agent.ToolEnded, ID: p.ToolUseID, Tool: p.ToolName, Parent: p.AgentID, Activity: visibleActivity(p)})
 	case "PermissionRequest":
 		if c.spec.Confine != nil && k.Wait {
 			if path, ok := protectedWrite(c.spec.Dir, p, c.resolve); ok {
