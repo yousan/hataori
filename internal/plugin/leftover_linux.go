@@ -50,10 +50,13 @@ func idOf(fi os.FileInfo) (fileID, bool) {
 	return fileID{st.Dev, st.Ino}, true
 }
 
-// holds reports whether process pid has the file mark open. A process
-// whose descriptors cannot be read is not of the run, as one whose
-// environment cannot be: Linux shows both or neither, and one that shows
-// neither, as a process that is not dumpable, stays so.
+// holds reports whether process pid has the file mark open for reading,
+// which only a process that inherited it can: the mark's mode lets no
+// process open it so again. One opened with O_PATH, which needs no
+// permission, does not count. A process whose descriptors cannot be read
+// is not of the run, as one whose environment cannot be: Linux shows both
+// or neither, and one that shows neither, as a process that is not
+// dumpable, stays so.
 func holds(pid int, mark fileID) (bool, error) {
 	if mark == (fileID{}) {
 		return false, nil
@@ -68,18 +71,37 @@ func holds(pid int, mark fileID) (bool, error) {
 		if err != nil {
 			continue // closed meanwhile
 		}
-		if id, ok := idOf(fi); ok && id == mark {
+		if id, ok := idOf(fi); !ok || id != mark {
+			continue
+		}
+		info, err := os.ReadFile(fmt.Sprintf("/proc/%d/fdinfo/%s", pid, fd.Name()))
+		if err != nil {
+			continue // closed meanwhile
+		}
+		if flags, ok := fdFlags(info); ok && flags&unix.O_PATH == 0 {
 			return true, nil
 		}
 	}
 	return false, nil
 }
 
+// fdFlags reads the flags line of /proc/<pid>/fdinfo/<fd>, in octal.
+func fdFlags(info []byte) (int, bool) {
+	for _, l := range strings.Split(string(info), "\n") {
+		if v, ok := strings.CutPrefix(l, "flags:"); ok {
+			flags, err := strconv.ParseInt(strings.TrimSpace(v), 8, 64)
+			return int(flags), err == nil
+		}
+	}
+	return 0, false
+}
+
 // killIfOfRun kills process pid with SIGKILL when it is of this OS user and
-// its environment holds marker, or it holds the file mark open. The process is held by a pidfd opened
-// before it is checked: if pid is given to another process meanwhile, the
-// check may read that one, but the signal goes to the process the pidfd
-// holds, which is then gone, and reaches nobody.
+// its environment holds marker, or it holds the file mark open. The
+// process is held by a pidfd opened before it is checked: if pid is given
+// to another process meanwhile, the check may read that one, but the
+// signal goes to the process the pidfd holds, which is then gone, and
+// reaches nobody.
 func killIfOfRun(pid int, marker string, mark fileID) (bool, error) {
 	fd, err := unix.PidfdOpen(pid, 0)
 	if errors.Is(err, syscall.ESRCH) {

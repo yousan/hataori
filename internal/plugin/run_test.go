@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -773,13 +774,14 @@ func TestLeftovers(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		env, arg  string
-		holds     string // the run's "mark", "another" file or none
+		holds     string // the run's "mark", "another" file, the mark "not for reading", or none
 		boot      string // the record's
 		signalled bool
 	}{
 		{"the earlier run", EnvRun + "=" + run, "", "mark", boot, true},
 		{"the earlier run's mark alone", "", "", "mark", boot, true},
 		{"another run", EnvRun + "=" + testRun(t), "", "another", boot, false},
+		{"the run's mark not opened for reading", "", "", "not for reading", boot, false},
 		{"no run", "", "", "", boot, false},
 		{"the run's value in an argument", "", EnvRun + "=" + run, "", boot, false},
 		{"another boot", EnvRun + "=" + run, "", "mark", "an earlier boot", false},
@@ -792,6 +794,19 @@ func TestLeftovers(t *testing.T) {
 				files = append(files, mark)
 			case "another":
 				files = append(files, newMark(t))
+			case "not for reading":
+				// As any process of this user can open it, which it then
+				// did not inherit.
+				f, err := openNotForReading(mark.Name())
+				if errors.Is(err, fs.ErrPermission) {
+					t.Logf("the mark cannot be opened so here: %v", err)
+					return
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer f.Close()
+				files = append(files, f)
 			}
 			leader, child, ended := group(t, tc.env, tc.arg, files...)
 			mark.Close() // only the processes hold it, as after a start

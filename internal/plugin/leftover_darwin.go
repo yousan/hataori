@@ -96,12 +96,15 @@ const (
 	procPidFDVnodeInfo    = 1 // PROC_PIDFDVNODEINFO: struct vnode_fdinfo
 	proxFDTypeVnode       = 1 // PROX_FDTYPE_VNODE
 	sizeofProcFDInfo      = 8 // int32 proc_fd, uint32 proc_fdtype
-	// struct vnode_fdinfo: struct proc_fileinfo (24 bytes), then struct
-	// vnode_info, which begins with struct vinfo_stat: uint32 vst_dev,
-	// uint16 vst_mode, uint16 vst_nlink, uint64 vst_ino.
+	// struct vnode_fdinfo: struct proc_fileinfo (24 bytes), which begins
+	// with uint32 fi_openflags, then struct vnode_info, which begins with
+	// struct vinfo_stat: uint32 vst_dev, uint16 vst_mode, uint16
+	// vst_nlink, uint64 vst_ino.
 	sizeofVnodeFDInfo = 176
+	offsetOpenFlags   = 0
 	offsetVstDev      = 24
 	offsetVstIno      = 32
+	fRead             = 0x1 // FREAD, in fi_openflags
 )
 
 func procInfo(call, pid, flavor int, arg uint64, buf []byte) (int, error) {
@@ -116,8 +119,10 @@ func procInfo(call, pid, flavor int, arg uint64, buf []byte) (int, error) {
 	return int(n), nil
 }
 
-// holds reports whether process pid has the file mark open; false when
-// the process is gone. A process whose descriptors cannot be read is an
+// holds reports whether process pid has the file mark open for reading,
+// which only a process that inherited it can: the mark's mode lets no
+// process open it so again. One opened with O_EVTONLY, for events only,
+// does not count. It is false when the process is gone. A process whose descriptors cannot be read is an
 // error: where its environment is not shown either, nothing else tells
 // whether it is of the run, so its run's record is kept.
 func holds(pid int, mark fileID) (bool, error) {
@@ -156,7 +161,9 @@ func holds(pid int, mark fileID) (bool, error) {
 		case got != sizeofVnodeFDInfo:
 			return false, fmt.Errorf("descriptor %d: %d bytes of vnode_fdinfo", fd, got)
 		}
-		if uint64(binary.NativeEndian.Uint32(info[offsetVstDev:])) == mark.dev && binary.NativeEndian.Uint64(info[offsetVstIno:]) == mark.ino {
+		flags := binary.NativeEndian.Uint32(info[offsetOpenFlags:])
+		if uint64(binary.NativeEndian.Uint32(info[offsetVstDev:])) == mark.dev && binary.NativeEndian.Uint64(info[offsetVstIno:]) == mark.ino &&
+			flags&fRead != 0 && flags&unix.O_EVTONLY == 0 {
 			return true, nil
 		}
 	}
