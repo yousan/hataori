@@ -111,7 +111,7 @@ func meminfoBytes(text, key string) *uint64 {
 func hostStatusText(r control.HostStatus) string {
 	return fmt.Sprintf("Local host (daemon); observation started at %s (UTC, RFC3339).\n"+
 		"Load average (absolute tasks): 1 minute %s; 5 minutes %s; 15 minutes %s.\n"+
-		"CPU count: %s CPUs.\nMemory available: %s bytes; total: %s bytes.\n"+
+		"CPUs available to the daemon at startup: %s CPUs.\nMemory available: %s bytes; total: %s bytes.\n"+
 		"Disk available at the configured hataori root: %s bytes.\n",
 		r.ObservedAt.UTC().Format(time.RFC3339Nano), hostValue(r.Load1), hostValue(r.Load5), hostValue(r.Load15),
 		hostValue(r.CPUs), hostValue(r.MemoryAvailableBytes), hostValue(r.MemoryTotalBytes), hostValue(r.DiskAvailableBytes))

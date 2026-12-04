@@ -170,7 +170,7 @@ const researchCapabilityNote = ". Available only when the loaded configuration r
 
 // tools is what tools/list returns.
 var tools = []tool{
-	{ToolHostStatus, "Read the local daemon host: absolute 1-, 5- and 15-minute load averages, CPU count, available and total memory, available disk at the configured hataori root, and the observation start time; unavailable values are unknown. No arguments or remote hosts.", object(map[string]any{})},
+	{ToolHostStatus, "Read the local daemon host: absolute 1-, 5- and 15-minute load averages, count of logical CPUs available to the daemon at startup, available and total memory, available disk at the configured hataori root, and the observation start time; unavailable values are unknown. No arguments or remote hosts.", object(map[string]any{})},
 	{ToolList, "List the threads of this channel: number, state, title, who started it, and the last line of output. " +
 		"Closed and removed threads, and those asleep for a day or more, are only counted, by state, unless state is all. The other tools take any thread's number, listed or not.",
 		object(map[string]any{"state": map[string]any{"type": "string", "description": "which to list: open, the default, or all", "enum": []string{listOpen, listAll}}})},

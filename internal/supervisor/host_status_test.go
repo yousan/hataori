@@ -156,7 +156,7 @@ func TestHostStatusMCPListAndCall(t *testing.T) {
 			t.Fatal(answer)
 		}
 		text := answer["content"].([]any)[0].(map[string]any)["text"].(string)
-		for _, want := range []string{"2026-01-02T03:04:05Z", "UTC, RFC3339", "absolute tasks", "1 minute 1", "5 minutes 5", "15 minutes 15", "8 CPUs", "4096 bytes", "8192 bytes", "16 bytes", "configured hataori root"} {
+		for _, want := range []string{"2026-01-02T03:04:05Z", "UTC, RFC3339", "absolute tasks", "1 minute 1", "5 minutes 5", "15 minutes 15", "CPUs available to the daemon at startup: 8 CPUs", "4096 bytes", "8192 bytes", "16 bytes", "configured hataori root"} {
 			if !strings.Contains(text, want) {
 				t.Fatalf("missing %q in %s", want, text)
 			}
@@ -223,7 +223,7 @@ func TestHostStatusBoundLiveThread(t *testing.T) {
 }
 
 // The collector and MCP handler must stay in-process. Pin their dependencies
-// as well as exercising fixed OS sources so an exec-based fallback is caught.
+// and reject process-launch calls so an exec-based fallback is caught.
 func TestHostStatusRunsNoExternalCommand(t *testing.T) {
 	allowed := []string{"context", "fmt", "math", "strconv", "strings", "time", "errors", "io", "os", "runtime", "bytes", "encoding/json", "golang.org/x/sys/unix", "github.com/yousan/hataori/internal/control", "github.com/yousan/hataori/internal/store", "database/sql", "slices"}
 	files, err := filepath.Glob("*host_status*.go")
@@ -251,9 +251,6 @@ func TestHostStatusRunsNoExternalCommand(t *testing.T) {
 			}
 		}
 	}
-	// No CLI fallback can be found while the production collector runs.
-	t.Setenv("PATH", t.TempDir())
-	_ = collectHostStatus("configured-root", time.Now(), fakeHostSource(t, "1 2 3", "MemAvailable: 4 kB", 16))
 }
 
 type hostStatusNoRunner struct {

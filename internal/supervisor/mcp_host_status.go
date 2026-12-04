@@ -7,7 +7,7 @@ import (
 	"errors"
 )
 
-const hostStatusInstruction = "Use host_status to read the local host's load, CPU count, available and total memory, available disk at the hataori root, and observation time. "
+const hostStatusInstruction = "Use host_status to read the local host's load, count of CPUs available to the daemon, available and total memory, available disk at the hataori root, and observation time. "
 
 func (m *MCP) hostStatus(ctx context.Context, raw json.RawMessage) (string, error) {
 	raw = bytes.TrimSpace(raw)

@@ -967,7 +967,7 @@ Since 4.8. A fresh observation of the daemon's local host; `observed_at` is the 
 | `load_1m` | float64 | optional | absolute 1-minute average runnable/uninterruptible tasks, not divided by CPUs |
 | `load_5m` | float64 | optional | absolute 5-minute average tasks |
 | `load_15m` | float64 | optional | absolute 15-minute average tasks |
-| `cpus` | integer | optional | CPU count |
+| `cpus` | integer | optional | count of logical CPUs available to the daemon at startup (`runtime.NumCPU`, subject to process CPU affinity); not the total host CPU count, and later CPU allocation changes are not reflected |
 | `memory_available_bytes` | integer | optional | available memory, bytes |
 | `memory_total_bytes` | integer | optional | total memory, bytes |
 | `disk_available_bytes` | integer | optional | bytes available to an unprivileged user on the configured hataori root's filesystem |
