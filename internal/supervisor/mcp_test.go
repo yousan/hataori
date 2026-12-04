@@ -114,11 +114,11 @@ func TestClaudeCodeToolsList(t *testing.T) {
 			if v := r["result"].(map[string]any)["protocolVersion"]; v != asked {
 				t.Fatalf("initialize answered %v, Claude Code asked for %v", v, asked)
 			}
-			if got, was := r["result"].(map[string]any)["instructions"], want[string(id)]["result"].(map[string]any)["instructions"]; got != was || got != Instructions {
+			if got, was := r["result"].(map[string]any)["instructions"], want[string(id)]["result"].(map[string]any)["instructions"]; got != Instructions || strings.Replace(Instructions, hostStatusInstruction, "", 1) != was {
 				t.Fatalf("the instructions changed since the capture:\n%v\n%v", got, was)
 			}
 		case "tools/list":
-			current := []string{ToolList, ToolRead, ToolSend, ToolDefer, ToolDeferred, ToolCancelDeferred, ToolInterrupt, ToolStart, ToolIssues, ToolIssue, ToolPulls, ToolPull, ToolChecks, ToolDeployed, ToolRemind, ToolCancelRemind, ToolFiles, ToolFile, ToolWrite, ToolEdit, ToolWork}
+			current := []string{ToolHostStatus, ToolList, ToolRead, ToolSend, ToolDefer, ToolDeferred, ToolCancelDeferred, ToolInterrupt, ToolStart, ToolIssues, ToolIssue, ToolPulls, ToolPull, ToolChecks, ToolDeployed, ToolRemind, ToolCancelRemind, ToolFiles, ToolFile, ToolWrite, ToolEdit, ToolWork}
 			if names := toolNames(t, r["result"]); !slices.Equal(names, current) {
 				t.Fatalf("tools/list gives %v, want the current tools %v", names, current)
 			}
@@ -148,7 +148,7 @@ func TestClaudeCodeToolsList(t *testing.T) {
 			ts := r["result"].(map[string]any)["tools"].([]any)
 			ts = slices.DeleteFunc(ts, func(v any) bool {
 				n := v.(map[string]any)["name"]
-				return n == ToolDefer || n == ToolDeferred || n == ToolCancelDeferred || n == ToolWork
+				return n == ToolHostStatus || n == ToolDefer || n == ToolDeferred || n == ToolCancelDeferred || n == ToolWork
 			})
 			r["result"].(map[string]any)["tools"] = ts
 			a, _ := json.Marshal(r["result"])
@@ -175,7 +175,7 @@ func TestClaudeCodeToolsList(t *testing.T) {
 	}
 	var prefixed []string
 	for _, x := range tools {
-		if x.Name == ToolDefer || x.Name == ToolDeferred || x.Name == ToolCancelDeferred || x.Name == ToolWork {
+		if x.Name == ToolHostStatus || x.Name == ToolDefer || x.Name == ToolDeferred || x.Name == ToolCancelDeferred || x.Name == ToolWork {
 			continue
 		}
 		prefixed = append(prefixed, "mcp__hataori__"+x.Name)
