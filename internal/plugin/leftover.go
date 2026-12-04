@@ -42,8 +42,9 @@ func markPath(recPath string) string {
 	return strings.TrimSuffix(recPath, ".json") + ".mark"
 }
 
-// fileID is a file's device and inode.
-type fileID struct{ dev, ino uint64 }
+// fileID is a file's device and inode, and on Linux the mount it was
+// found through.
+type fileID struct{ dev, ino, mnt uint64 }
 
 // markOf is the mark at path; the zero fileID when there is none, as for
 // a run recorded before runs had a mark, or of a start that died before
@@ -60,7 +61,7 @@ func markOf(path string) (fileID, error) {
 	if !fi.Mode().IsRegular() || !ok {
 		return fileID{}, fmt.Errorf("the run's mark is not a regular file: %v", fi.Mode())
 	}
-	return id, nil
+	return mountOf(path, id)
 }
 
 // record writes rec, the record of a start of g, then makes its mark. It

@@ -84,7 +84,12 @@ func idOf(fi os.FileInfo) (fileID, bool) {
 	if !ok {
 		return fileID{}, false
 	}
-	return fileID{uint64(uint32(st.Dev)), st.Ino}, true
+	return fileID{dev: uint64(uint32(st.Dev)), ino: st.Ino}, true
+}
+
+// mountOf is id: macOS shows a descriptor's device itself.
+func mountOf(_ string, id fileID) (fileID, error) {
+	return id, nil
 }
 
 // What proc_info(2), behind libproc's proc_pidinfo and proc_pidfdinfo,
