@@ -126,6 +126,6 @@ func (s *Sessions) Converse(ctx context.Context, c Call) (control.ThreadID, erro
 	}
 	dir := func(ctx context.Context) (string, error) { return s.Dir(ctx, c.Scope) }
 	return s.Core.StartConfined(ctx, caller, control.StartRequest{Key: c.Key, Scope: c.Scope, Thread: c.Thread, Agent: sv.Agent,
-		Input: control.Input{Text: firstConversationInput(c.Text)}, Model: sv.Model, Effort: cmp.Or(sv.Effort, DefaultEffort)},
+		Input: control.Input{Text: firstConversationInput(c.Text)}, Model: sv.Model, Effort: cmp.Or(sv.Effort, DefaultEffort), Since: c.Time},
 		control.KindConversation, core.Dir(dir))
 }
