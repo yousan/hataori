@@ -83,7 +83,7 @@ func newTakeRigWith(t *testing.T, root string, inShell bool, extra string) *take
 		}
 		t.Skip("no tmux")
 	}
-	g := &takeRig{sock: takeSocket()}
+	g := &takeRig{sock: takeSocket(root)}
 	// The cleanup comes first: only this test's own server, and its socket.
 	t.Cleanup(func() {
 		path := exec.Command("tmux", append(append([]string{}, g.sock...), "display-message", "-p", "#{socket_path}")...)
@@ -167,8 +167,10 @@ func (g *takeRig) shellPID() int {
 
 // takeSocket is what comes before every tmux command for the test's own
 // server: known before the daemon starts, which lists that server's panes.
-func takeSocket() []string {
-	return []string{"-L", fmt.Sprintf("hataori-take-test-%d", os.Getpid()), "-f", "/dev/null"}
+// It is named after the instance at root, so tests that run at the same
+// time have servers of their own.
+func takeSocket(root string) []string {
+	return []string{"-L", fmt.Sprintf("hataori-take-test-%d-%s", os.Getpid(), instanceTag(root)), "-f", "/dev/null"}
 }
 
 // state is what a take-in and a release must leave as it is: the pane's
@@ -212,13 +214,14 @@ func (g *takeRig) settled(t *testing.T) string {
 // removes the window's record and the relay host, the window's hooks report
 // again, and the pane is as it was.
 func TestTakeInAWindowAndReleaseIt(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, func(cfg map[string]any) {
 		cfg["host_terminals"] = true
 		cfg["adapters"] = map[string]any{fake.Name: fake.Config{Command: []string{os.Args[0], "fake"},
 			Env: []string{"PATH=" + os.Getenv("PATH")}, Terminal: true, Hataori: os.Args[0]}}
 	})
 	g := &takeRig{}
-	hooksAt(t, r.root).hostTerms = func(l *hostterm.Lister) { l.Tmux = takeSocket() }
+	hooksAt(t, r.root).hostTerms = func(l *hostterm.Lister) { l.Tmux = takeSocket(r.root) }
 	startDaemon(t, r.root)
 	r.connected(t)
 	*g = *newTakeRig(t, r.root)
@@ -358,13 +361,14 @@ func TestTakeInAWindowAndReleaseIt(t *testing.T) {
 // it is suspended and its person's shell has the terminal back, input from
 // chat goes nowhere: the shell would run it as a command.
 func TestTakeInSendsNothingToTheShell(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, func(cfg map[string]any) {
 		cfg["host_terminals"] = true
 		cfg["adapters"] = map[string]any{fake.Name: fake.Config{Command: []string{os.Args[0], "fake"},
 			Env: []string{"PATH=" + os.Getenv("PATH")}, Terminal: true, Hataori: os.Args[0]}}
 	})
 	g := &takeRig{}
-	hooksAt(t, r.root).hostTerms = func(l *hostterm.Lister) { l.Tmux = takeSocket() }
+	hooksAt(t, r.root).hostTerms = func(l *hostterm.Lister) { l.Tmux = takeSocket(r.root) }
 	startDaemon(t, r.root)
 	r.connected(t)
 	*g = *newTakeRigIn(t, r.root, true)

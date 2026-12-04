@@ -130,6 +130,7 @@ func newLayoutRig(t *testing.T, change func(cfg map[string]any), before func(roo
 // host terminals stay one folded node at the bottom. A surface without the
 // call keeps today's tree (TestDashboardTreeChannels).
 func TestDashboardTreeMirrorsTheChat(t *testing.T) {
+	t.Parallel()
 	hrig := newHostTerminalRig(t)
 	_, rig := newLayoutRig(t, func(cfg map[string]any) { cfg["host_terminals"] = true }, func(root string) {
 		hooksAt(t, root).hostTerms = func(l *hostterm.Lister) { l.Tmux = hrig.socket }

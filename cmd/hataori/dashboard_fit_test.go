@@ -110,6 +110,7 @@ func (b *browser) untilFilled(what, selector string, cols, rows int) fitted {
 // session's size changes; the session's terminal keeps its size and gets
 // nothing; the scrollback still scrolls; the narrow list is as before.
 func TestDashboardTerminalFillsPane(t *testing.T) {
+	t.Parallel()
 	rig := newHostTerminalRig(t)
 	root := terminalRoot(t)
 	hooksAt(t, root).hostTerms = func(l *hostterm.Lister) { l.Tmux = rig.socket }

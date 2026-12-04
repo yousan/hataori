@@ -71,6 +71,7 @@ func (b *browser) noStateFor(device, what string) {
 // metadata only; the page sends nothing to these terminals; and on a
 // phone the same sections are in the list, without sideways scroll.
 func TestDashboardHostTerminalsInThePage(t *testing.T) {
+	t.Parallel()
 	rig := newHostTerminalRig(t)
 
 	t.Run("off", func(t *testing.T) {
