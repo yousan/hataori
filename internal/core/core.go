@@ -2575,16 +2575,6 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 				return err // a repeated key is ignored, whatever Busy says
 			}
 		}
-		if guard == nil {
-			// Kept for the supervisor's next wake while its usage limit
-			// stops it: nothing more is accepted.
-			if held, err := a.c.limitHeldTx(ctx, tx, scope, id, a.caller.Principal, in); err != nil || held {
-				if held {
-					a.c.Log.Info("a message to the supervisor kept for its next wake: its agent's usage limit stops it", "scope", scope, "thread", int64(id))
-				}
-				return err
-			}
-		}
 		if guard != nil && guard.held {
 			var run string
 			if err := tx.QueryRowContext(ctx, `SELECT run FROM session_machine_runs WHERE session_id=?`, sid).Scan(&run); err != nil {
@@ -2666,6 +2656,16 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 				return fmt.Errorf("core: send to %v: %w", id, ErrBusy)
 			}
 			return errAttachments
+		}
+		if guard == nil {
+			// Kept for the supervisor's next wake while its usage limit
+			// stops it, with its files: nothing more is accepted.
+			if held, err := a.c.limitHeldTx(ctx, tx, scope, id, a.caller, in); err != nil || held {
+				if held {
+					a.c.Log.Info("a message to the supervisor kept for its next wake: its agent's usage limit stops it", "scope", scope, "thread", int64(id))
+				}
+				return err
+			}
 		}
 		marked := FirstInput{Principal: a.caller.Principal, From: a.caller.From, Key: key, Text: in.Text, Link: in.Link,
 			Before: in.Before, After: in.After, Via: a.caller.Via, Files: in.Files}

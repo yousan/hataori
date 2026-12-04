@@ -1,6 +1,8 @@
 package main
 
 import (
+	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -237,5 +239,94 @@ func TestSupervisorLimitHeldMessageWaitsForAGateAfterARestart(t *testing.T) {
 	wt.noTurn(t, sv.ID, turns+1, "after the wake that gave the person's message")
 	if got := wt.wakes(t, sv.ID); len(got) != wakes+1 {
 		t.Errorf("%d wakes, want %d: the person's message given once", len(got), wakes+1)
+	}
+}
+
+// stopEnd returns the end of the supervisor's stop that the waker stored.
+func (wt *wakeTest) stopEnd(t *testing.T) time.Time {
+	t.Helper()
+	var ms int64
+	eventually(t, "the waker to store the stop", 10*time.Second, func() bool {
+		return wt.db.QueryRow(`SELECT until FROM supervisor_stops WHERE scope = 'c1' AND active = 1`).Scan(&ms) == nil
+	})
+	return time.UnixMilli(ms)
+}
+
+// The daemon stops after storing a wake and before sending it; the
+// supervisor's turn fails for its agent's usage limit, and a person writes
+// to it, before the waker read that turn end. Neither the person's message
+// nor the stored wake, sent again after the restart, starts a turn before
+// the stop ends; then one wake gives both, once (#1422).
+func TestSupervisorLimitBeforeTheWakerReadIt(t *testing.T) {
+	wt := newWakeTest(t)
+	stopped := errors.New("stopped here")
+	h := func(at string) error {
+		if at == "stored" {
+			return stopped
+		}
+		return nil
+	}
+	wt.hook.Store(&h)
+	stop, owner, sv := wt.start(t)
+	a, pos := wt.worker(t, owner, "c1", "a", "reply alpha")
+	wt.read(t, pos)
+	wt.quiet(t)
+	eventually(t, "the wake to be stored", 10*time.Second, func() bool {
+		var to sql.NullInt64
+		return wt.db.QueryRow(`SELECT send_to FROM supervisor_wakes WHERE scope = 'c1'`).Scan(&to) == nil && to.Valid
+	})
+	wakes := len(wt.wakes(t, sv.ID))
+	sendAndRead(t, owner, sv.ID, "limit", "fail limit")
+	turns := wt.turns(t, sv.ID)
+	wt.r.driver.Inject(surface.Conversation{Channel: sv.Links[0].Channel, Thread: sv.Links[0].Thread},
+		fakesurface.Person(e2eOwner), "reply held hello")
+	eventually(t, "the person's message to be kept or to start a turn", 10*time.Second, func() bool {
+		return wt.heldCount() == 1 || wt.turns(t, sv.ID) != turns
+	})
+	wt.noTurn(t, sv.ID, turns, "after a person's message before the waker read the failure")
+	stop()
+
+	stop, owner, _ = wt.start(t)
+	defer stop()
+	end := wt.stopEnd(t)
+	wt.noTurn(t, sv.ID, turns, "after the restart, before the stop's end")
+	if n := wt.heldCount(); n != 1 {
+		t.Fatalf("%d messages kept during the stop, want 1", n)
+	}
+	wt.until(t, end)
+	got := wt.woken(t, owner, sv.ID, wakes+1)[wakes]
+	if !strings.Contains(got, fmt.Sprintf("\nThread %d: reply alpha\n", a)) || !strings.Contains(got, "\n> reply held hello\n") {
+		t.Fatalf("the wake after the stop does not give the turn end and the person's message:\n%s", got)
+	}
+	if n := wt.heldCount(); n != 0 {
+		t.Errorf("%d messages still kept after the wake that gave them", n)
+	}
+	wt.clock().advance(2 * time.Hour)
+	wt.noTurn(t, sv.ID, turns+1, "after the wake")
+	if got := wt.wakes(t, sv.ID); len(got) != wakes+1 {
+		t.Errorf("%d wakes, want %d", len(got), wakes+1)
+	}
+}
+
+// A person's message with files, written during a stop, keeps the lines of
+// its files, as the agent would have been given them (#1422).
+func TestSupervisorLimitHeldMessageKeepsItsFiles(t *testing.T) {
+	wt := newWakeTest(t)
+	stop, owner, sv := wt.start(t)
+	defer stop()
+	sendAndRead(t, owner, sv.ID, "limit", "fail limit")
+	wt.read(t, wt.ended(t, sv.ID, 2))
+	end := wt.stopEnd(t)
+	turns, wakes := wt.turns(t, sv.ID), len(wt.wakes(t, sv.ID))
+	wt.r.driver.InjectWith(surface.Conversation{Channel: sv.Links[0].Channel, Thread: sv.Links[0].Thread},
+		fakesurface.Person(e2eOwner), "reply held hello", func(in *surface.Inbound) {
+			in.Files = []surface.File{{Name: "input.txt", URL: "https://cdn.example.invalid/input"}}
+		})
+	eventually(t, "the person's message to be kept", 10*time.Second, func() bool { return wt.heldCount() == 1 })
+	wt.noTurn(t, sv.ID, turns, "after a person's message during the stop")
+	wt.until(t, end)
+	got := wt.woken(t, owner, sv.ID, wakes+1)[wakes]
+	if !strings.Contains(got, "\n> reply held hello\n> Attachment \"input.txt\" skipped: ") {
+		t.Fatalf("the wake after the stop does not give the person's message with its file's line:\n%s", got)
 	}
 }
