@@ -123,16 +123,21 @@ func TestDaemonChannelWorkerCalls(t *testing.T) {
 
 // postedAtOnce fails unless the posted row with text took no retry. A
 // conversation's answer has no prompt to reply to, and waiting for one
-// held it back for two of the outbox's retry ticks (#1671).
+// held it back for two of the outbox's retry ticks (#1671). The row is
+// marked sent only after the post, so it waits for that first; a failed
+// post is counted before the post that goes through.
 func postedAtOnce(t *testing.T, r *chatRoot, text string) {
 	t.Helper()
 	var state string
 	var failures int
-	if err := r.db(t).QueryRow(`SELECT state, failures FROM chat_outbox WHERE json_extract(message, '$.text') = ?`, text).Scan(&state, &failures); err != nil {
-		t.Fatalf("the row of %q: %v", text, err)
-	}
-	if state != "sent" || failures != 0 {
-		t.Fatalf("the row of %q is %s after %d failed posts, want sent at once", text, state, failures)
+	eventually(t, "the row of "+text+" marked sent", 15*time.Second, func() bool {
+		if err := r.db(t).QueryRow(`SELECT state, failures FROM chat_outbox WHERE json_extract(message, '$.text') = ?`, text).Scan(&state, &failures); err != nil {
+			t.Fatalf("the row of %q: %v", text, err)
+		}
+		return state == "sent"
+	})
+	if failures != 0 {
+		t.Fatalf("the row of %q was sent after %d failed posts, want sent at once", text, failures)
 	}
 }
 
