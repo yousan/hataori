@@ -124,8 +124,10 @@ func TestFallbackSelectionWithoutFallback(t *testing.T) {
 		{"main limit again", limitAt(1, fallbackRoleMain, clock.advance(time.Minute)), fallbackUnchanged, fallbackRoleMain, 1, fallbackNoticeNone},
 		{"reopened", windowAt(mainWindowReopened, clock.advance(time.Hour)), fallbackUnchanged, fallbackRoleMain, 1, fallbackNoticeNone},
 	})
-	if state != fallbackTestState() {
-		t.Fatalf("state changed without a fallback: %+v", state)
+	// Only the time the main was known used up is kept; the selection is
+	// as before.
+	if want := fallbackTestState(); state.Role != want.Role || state.Generation != want.Generation || state.Refused {
+		t.Fatalf("selection changed without a fallback: %+v", state)
 	}
 	if w := planOrFail(t, state, cfg, state.decision(fallbackNoticeNone)); w.Agent != fallbackTestMain {
 		t.Fatalf("wake without a fallback: %+v", w)
@@ -170,6 +172,7 @@ func TestFallbackSelectionRefusedSwitch(t *testing.T) {
 			cfg := fallbackTestConfig()
 			tc.edit(&cfg)
 			now := func() time.Time { return clock.now }
+			refused := clock.now
 			state := runFallbackSteps(t, fallbackTestState(), cfg, now, []fallbackStep{
 				{"main limit", limitAt(1, fallbackRoleMain, clock.now), fallbackSwitchRefused, fallbackRoleMain, 1, fallbackNoticeRefused},
 				{"main limit again", limitAt(1, fallbackRoleMain, clock.advance(time.Minute)), fallbackSwitchRefused, fallbackRoleMain, 1, fallbackNoticeNone},
@@ -181,9 +184,9 @@ func TestFallbackSelectionRefusedSwitch(t *testing.T) {
 			}
 			// Once the main reopened, the next refusal is noticed again,
 			// but a replay of the refused failure is not.
-			refused := state.RefusedAt
 			runFallbackSteps(t, state, cfg, now, []fallbackStep{
-				{"reopened before the refusal", windowAt(mainWindowReopened, refused), fallbackUnchanged, fallbackRoleMain, 1, fallbackNoticeNone},
+				{"reopened at the refusal", windowAt(mainWindowReopened, refused), fallbackUnchanged, fallbackRoleMain, 1, fallbackNoticeNone},
+				{"reopened before the latest limit", windowAt(mainWindowReopened, refused.Add(30*time.Minute)), fallbackUnchanged, fallbackRoleMain, 1, fallbackNoticeNone},
 				{"exhausted after the refusal", windowAt(mainWindowExhausted, clock.advance(time.Hour)), fallbackUnchanged, fallbackRoleMain, 1, fallbackNoticeNone},
 				{"reopened, older than the exhausted report", windowAt(mainWindowReopened, clock.now.Add(-time.Minute)), fallbackUnchanged, fallbackRoleMain, 1, fallbackNoticeNone},
 				{"reopened", windowAt(mainWindowReopened, clock.advance(time.Hour)), fallbackRearmed, fallbackRoleMain, 2, fallbackNoticeNone},
@@ -194,6 +197,22 @@ func TestFallbackSelectionRefusedSwitch(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestFallbackSelectionExhaustedBeforeDelayedLimit(t *testing.T) {
+	clock := newFallbackClock()
+	cfg := fallbackTestConfig()
+	t1 := clock.now
+	t2 := clock.advance(time.Hour)
+	t3 := clock.advance(time.Hour)
+	clock.advance(time.Minute)
+	runFallbackSteps(t, fallbackTestState(), cfg, func() time.Time { return clock.now }, []fallbackStep{
+		{"exhausted while on the main", windowAt(mainWindowExhausted, t3), fallbackUnchanged, fallbackRoleMain, 1, fallbackNoticeNone},
+		{"delayed main limit", limitAt(1, fallbackRoleMain, t1), fallbackSwitched, fallbackRoleFallback, 2, fallbackNoticeToFallback},
+		{"reopened, older than the exhausted report", windowAt(mainWindowReopened, t2), fallbackUnchanged, fallbackRoleFallback, 2, fallbackNoticeNone},
+		{"reopened", windowAt(mainWindowReopened, clock.now), fallbackSwitched, fallbackRoleMain, 3, fallbackNoticeToMain},
+		{"reopened, replayed", windowAt(mainWindowReopened, t2), fallbackUnchanged, fallbackRoleMain, 3, fallbackNoticeNone},
+	})
 }
 
 func TestFallbackSelectionStaleApplication(t *testing.T) {
@@ -247,7 +266,7 @@ func TestFallbackSelectionInvalidInput(t *testing.T) {
 	state := fallbackTestState()
 	limited := state
 	limited.Role = fallbackRoleFallback
-	limited.MainLimitedAt = clock.now
+	limited.MainUsedUpAt = clock.now
 	for _, tc := range []struct {
 		name  string
 		state fallbackSelectionState
