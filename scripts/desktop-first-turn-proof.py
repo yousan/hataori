@@ -10,7 +10,8 @@ import subprocess
 import sys
 import tarfile
 
-DESKTOP = "9bd7db3289e213ebe300c7774ca8b0758739f42d"
+# Reviewed desktop integration on main, including conversation provenance.
+DESKTOP = "b1e040c0cbe8e1ff746d531334ccac2cb17b7155"
 MAIN = "3dde8ec77e8b3a5cc2fec9a7b750c4dfc0a06df1"
 TIMEOUT = "22d8cfcc86c73b00e74c80c7631b0e4499f7140a"
 RUNNER = "internal/runner/runner.go"
