@@ -82,7 +82,10 @@ func (c *Core) mustWait(ctx context.Context, tx *store.Tx, scope string, id cont
 // noPlace reports whether a conversation of scope that would start a turn now
 // has to wait: no place is free, or another that may have it waits longer.
 func (c *Core) noPlace(ctx context.Context, tx *store.Tx, scope string) (bool, error) {
-	limit := c.Scopes[scope].ConversationsAtOnce
+	limit, err := c.effectiveConversationLimit(ctx, tx, scope)
+	if err != nil {
+		return true, err
+	}
 	if limit <= 0 {
 		return false, nil
 	}
@@ -381,7 +384,11 @@ func (c *Core) giveNext(ctx context.Context, scope string, not []control.ThreadI
 		if len(next) == 0 {
 			return nil
 		}
-		if len(taken) < c.Scopes[scope].ConversationsAtOnce {
+		limit, err := c.effectiveConversationLimit(ctx, tx, scope)
+		if err != nil {
+			return err
+		}
+		if len(taken) < limit {
 			id = next[0].thread
 			hand, err = c.give(ctx, tx, next[0])
 			return err

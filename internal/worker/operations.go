@@ -175,7 +175,7 @@ func (r *Resident) Dispatch(ctx context.Context, c *workerproto.Connection, data
 		}
 		return finish(prior.Receipt)
 	}
-	if !r.ready {
+	if !r.usable() {
 		return deny("not_ready", "owned hosts have not been reconciled")
 	}
 	var refusal *workerproto.Refusal
