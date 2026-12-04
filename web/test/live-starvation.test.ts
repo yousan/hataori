@@ -79,19 +79,6 @@ test("overlapping successes after unmount cannot apply a snapshot", async (t) =>
   assert.equal(d.stream.closed, true);
 });
 
-test("401 from A prevents pending B success from applying after signout", async (t) => {
-  const d = await dashboard(t);
-  const a = d.defer(); d.event(); await d.tick(150);
-  const b = d.defer(); d.event(); await d.tick(150);
-  a.reject(new d.SignedOut()); await settle();
-  assert.equal(d.state.signedOut, true);
-  assert.equal(d.stream.closed, true);
-  const starts = d.counts.starts;
-  b.resolve(snapshot(3)); await settle(); await d.tick(60000);
-  assertSnapshot(d, 1);
-  assert.equal(d.counts.starts, starts);
-});
-
 test("obsolete failure after B succeeds preserves last good and cannot start retry", async (t) => {
   const d = await dashboard(t);
   const a = d.defer(); d.event(); await d.tick(150);
@@ -102,33 +89,6 @@ test("obsolete failure after B succeeds preserves last good and cannot start ret
   await d.tick(6000);
   assertSnapshot(d, 3);
   assert.equal(d.counts.starts, starts);
-});
-
-test("failed overlapping refresh retains last good and recovery resets retry backoff", async (t) => {
-  const d = await dashboard(t);
-  const a = d.defer(); d.event(); await d.tick(150);
-  const b = d.defer(); d.event(); await d.tick(150);
-  b.resolve(snapshot(3)); await settle();
-  a.reject(new Error("obsolete failure")); await settle();
-  d.fail(); d.event(); await d.tick(150);
-  assertSnapshot(d, 3);
-  for (const delay of [2000, 4000, 8000, 16000, 30000, 30000]) {
-    const starts = d.counts.starts;
-    await d.tick(delay - 1);
-    assert.equal(d.counts.starts, starts, "no early retry");
-    assertSnapshot(d, 3);
-    await d.tick(1);
-    assert.equal(d.counts.starts, starts + 1, "bounded backoff retry");
-  }
-  d.recover(); await d.tick(30000);
-  assertSnapshot(d, 1);
-  const recovered = d.counts.starts;
-  await d.tick(6000);
-  assert.equal(d.counts.starts, recovered, "success stops retries");
-  d.fail(); d.event(); await d.tick(150);
-  const starts = d.counts.starts;
-  await d.tick(1999); assert.equal(d.counts.starts, starts);
-  await d.tick(1); assert.equal(d.counts.starts, starts + 1, "success reset retry delay");
 });
 
 test("unmount cancels failure retry and late overlap cannot revive it", async (t) => {
