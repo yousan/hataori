@@ -2659,7 +2659,10 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 		}
 		if guard == nil {
 			// Kept for the supervisor's next wake while its usage limit
-			// stops it, with its files: nothing more is accepted.
+			// stops it, with its files: nothing more is accepted. A guarded
+			// send never reaches a supervisor's thread: proposals and
+			// deferred inputs are OrdinaryOnly, and a machine's held actions
+			// are for remote runs, while confined threads stay local.
 			if held, err := a.c.limitHeldTx(ctx, tx, scope, id, a.caller, in); err != nil || held {
 				if held {
 					a.c.Log.Info("a message to the supervisor kept for its next wake: its agent's usage limit stops it", "scope", scope, "thread", int64(id))

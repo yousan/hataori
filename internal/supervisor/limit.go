@@ -140,13 +140,20 @@ func (r *waking) limited(ctx context.Context, e control.Event) error {
 		}
 		return r.tellStop(ctx, e.Pos, control.ThreadID(thread), time.UnixMilli(until), known == 1)
 	}
+	// From when the turn failed, which the waker may read much later, as
+	// after a restart: a reset or a wait that passed since ends the stop at
+	// once.
 	now := r.w.clock().Now()
-	end, ok, err := r.resets(ctx, e, now)
+	at := e.Time
+	if at.IsZero() || at.After(now) {
+		at = now
+	}
+	end, ok, err := r.resets(ctx, e, at)
 	if err != nil {
 		return err
 	}
 	if !ok {
-		end = now.Add(LimitWait)
+		end = at.Add(LimitWait)
 	}
 	err = r.w.Core.Store.Update(ctx, func(tx *store.Tx) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO supervisor_stops (scope, thread, pos, until, known, active) VALUES (?, ?, ?, ?, ?, 1)
@@ -159,6 +166,9 @@ func (r *waking) limited(ctx context.Context, e control.Event) error {
 	}
 	r.w.Log.Info("the supervisor's agent reached its usage limit; it is not woken until its window resets",
 		"scope", r.w.Scope, "thread", int64(e.Thread), "until", end, "reported", ok)
+	if !end.After(now) {
+		return r.endStop(ctx) // nothing to tell
+	}
 	return r.tellStop(ctx, e.Pos, e.Thread, end, ok)
 }
 

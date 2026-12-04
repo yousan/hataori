@@ -48,7 +48,8 @@ func (c *Core) limitHeldTx(ctx context.Context, tx *store.Tx, scope string, id c
 
 // limitStoppedTx reports whether the usage limit stops thread id of scope:
 // the waker's stop is active, or the thread's last turn end failed for the
-// limit after the stop the waker stored last, which it has not read yet.
+// limit after the stop the waker stored last and after the waker's
+// position, so that it will read it and store its stop.
 func limitStoppedTx(ctx context.Context, tx *store.Tx, scope string, id control.ThreadID) (bool, error) {
 	var (
 		active int
@@ -74,6 +75,20 @@ func limitStoppedTx(ctx context.Context, tx *store.Tx, scope string, id control.
 	}
 	if pos <= stop {
 		return false, nil // the stop it made, or one after it, ended
+	}
+	// Only one the waker will read: it reads on from its position, and a
+	// failure before it, as one read before the waker kept stops, never makes
+	// a stop that could end.
+	var read int64
+	err = tx.QueryRowContext(ctx, `SELECT pos FROM supervisor_wakes WHERE scope = ?`, scope).Scan(&read)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("core: send to %v: the supervisor waker's position: %w", id, err)
+	}
+	if pos <= read {
+		return false, nil
 	}
 	var d struct {
 		Outcome string `json:"outcome"`

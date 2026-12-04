@@ -257,7 +257,16 @@ func (wt *wakeTest) stopEnd(t *testing.T) time.Time {
 // to it, before the waker read that turn end. Neither the person's message
 // nor the stored wake, sent again after the restart, starts a turn before
 // the stop ends; then one wake gives both, once (#1422).
+//
+// When the stop's end passed while the daemon was down, which counts from
+// the failure, not from when the waker read it, the wake comes at once
+// after the restart, with no notice (#1422).
 func TestSupervisorLimitBeforeTheWakerReadIt(t *testing.T) {
+	t.Run("stop", func(t *testing.T) { limitUnread(t, false) })
+	t.Run("ended while down", func(t *testing.T) { limitUnread(t, true) })
+}
+
+func limitUnread(t *testing.T, down bool) {
 	wt := newWakeTest(t)
 	stopped := errors.New("stopped here")
 	h := func(at string) error {
@@ -284,16 +293,23 @@ func TestSupervisorLimitBeforeTheWakerReadIt(t *testing.T) {
 		return wt.heldCount() == 1 || wt.turns(t, sv.ID) != turns
 	})
 	wt.noTurn(t, sv.ID, turns, "after a person's message before the waker read the failure")
+	if down {
+		wt.clock().advance(supervisor.LimitWait + time.Minute)
+	}
 	stop()
 
 	stop, owner, _ = wt.start(t)
 	defer stop()
-	end := wt.stopEnd(t)
-	wt.noTurn(t, sv.ID, turns, "after the restart, before the stop's end")
-	if n := wt.heldCount(); n != 1 {
-		t.Fatalf("%d messages kept during the stop, want 1", n)
+	if !down {
+		end := wt.stopEnd(t)
+		wt.noTurn(t, sv.ID, turns, "after the restart, before the stop's end")
+		if n := wt.heldCount(); n != 1 {
+			t.Fatalf("%d messages kept during the stop, want 1", n)
+		}
+		wt.until(t, end)
+	} else {
+		wt.quiet(t) // the turn end the dropped wake carried, read again
 	}
-	wt.until(t, end)
 	got := wt.woken(t, owner, sv.ID, wakes+1)[wakes]
 	if !strings.Contains(got, fmt.Sprintf("\nThread %d: reply alpha\n", a)) || !strings.Contains(got, "\n> reply held hello\n") {
 		t.Fatalf("the wake after the stop does not give the turn end and the person's message:\n%s", got)
@@ -305,6 +321,39 @@ func TestSupervisorLimitBeforeTheWakerReadIt(t *testing.T) {
 	wt.noTurn(t, sv.ID, turns+1, "after the wake")
 	if got := wt.wakes(t, sv.ID); len(got) != wakes+1 {
 		t.Errorf("%d wakes, want %d", len(got), wakes+1)
+	}
+	if posts, want := wt.limitPosts(sv), map[bool]int{false: 1}[down]; len(posts) != want {
+		t.Errorf("the posts of the usage limit: %q, want %d", posts, want)
+	}
+}
+
+// A turn end that failed for the usage limit before the waker's position,
+// which it never reads, as one a version that did not stop for it read,
+// stops nothing: a person's message starts a turn (#1422).
+func TestSupervisorLimitBeforeTheWakersPositionStopsNothing(t *testing.T) {
+	wt := newWakeTest(t)
+	stop, owner, sv := wt.start(t)
+	sendAndRead(t, owner, sv.ID, "limit", "fail limit")
+	pos := wt.ended(t, sv.ID, 2)
+	wt.read(t, pos)
+	stop()
+	// As that version left it: past the failure, with no stop.
+	db := wt.r.writableDB(t)
+	if _, err := db.Exec(`DELETE FROM supervisor_stops WHERE scope = 'c1'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE supervisor_wakes SET pos = ? WHERE scope = 'c1'`, int64(pos)); err != nil {
+		t.Fatal(err)
+	}
+
+	stop, _, _ = wt.start(t)
+	defer stop()
+	turns := wt.turns(t, sv.ID)
+	wt.r.driver.Inject(surface.Conversation{Channel: sv.Links[0].Channel, Thread: sv.Links[0].Thread},
+		fakesurface.Person(e2eOwner), "reply after the upgrade")
+	eventually(t, "the person's message to start a turn", 15*time.Second, func() bool { return wt.turns(t, sv.ID) > turns })
+	if n := wt.heldCount(); n != 0 {
+		t.Errorf("%d messages kept, want none", n)
 	}
 }
 
