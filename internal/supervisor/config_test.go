@@ -56,27 +56,29 @@ func TestConfigNamesWhatChanged(t *testing.T) {
 	}
 }
 
-func TestSupervisorFallbackModelAndEffort(t *testing.T) {
+// Config also serves separate conversations, including ones still using a
+// former main adapter. An own-thread fallback must not stale or retune them.
+func TestSupervisorFallbackDoesNotChangeExistingLaunchConfig(t *testing.T) {
 	var log bytes.Buffer
 	s, _ := layerSessions(t, &log)
 	s.Core.Agent = "main"
 	s.Core.Agents = map[string]core.AgentDefaults{"second": {Model: "second-default"}}
 	sv := s.Scopes["c1"]
 	sv.Model, sv.Effort = "main-choice", "main-effort"
+	s.Scopes["c1"] = sv
+	before, _ := s.Config("c1", "second")
 	sv.Fallback = &instance.SupervisorFallback{Agent: "second", Model: "second-choice", Effort: "second-effort"}
 	s.Scopes["c1"] = sv
 	main, _ := s.Config("c1", "main")
 	second, _ := s.Config("c1", "second")
-	if main.Model != "main-choice" || main.Effort != "main-effort" || second.Model != "second-choice" || second.Effort != "second-effort" {
-		t.Fatalf("main %+v, fallback %+v", main, second)
+	if main.Model != "main-choice" || main.Effort != "main-effort" {
+		t.Fatalf("main settings changed: %+v", main)
 	}
-	if changes := second.Changed(main); !slices.Equal(changes, []string{"model", "effort"}) {
-		t.Fatalf("launch differences %v", changes)
-	}
-	sv.Fallback.Model, sv.Fallback.Effort = "", ""
-	second, _ = s.Config("c1", "second")
 	if second.Model != "second-default" || second.Effort != DefaultEffort {
-		t.Fatalf("fallback defaults %+v", second)
+		t.Fatalf("fallback settings leaked into an existing conversation: %+v", second)
+	}
+	if changes := second.Changed(before); len(changes) != 0 {
+		t.Fatalf("adding fallback would mark an existing conversation stale: %v", changes)
 	}
 }
 

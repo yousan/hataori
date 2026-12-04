@@ -1,9 +1,12 @@
 package main
 
 import (
+	"context"
+	"os"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yousan/hataori/internal/agent"
 	"github.com/yousan/hataori/internal/agent/claudecode"
@@ -12,6 +15,23 @@ import (
 	"github.com/yousan/hataori/internal/core"
 	"github.com/yousan/hataori/internal/instance"
 )
+
+func TestSupervisorFallbackStartupRefusesUnsupported(t *testing.T) {
+	r, conversations := svRoot(t, true, func(cfg map[string]any) {
+		cfg["agent"] = fake.Name
+		cfg["adapters"].(map[string]any)[secondAgent] = fake.Config{Command: []string{os.Args[0], "fake"}}
+		cfg["scopes"].([]map[string]any)[0]["supervisor"].(map[string]any)["fallback"] = map[string]any{"agent": secondAgent}
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	err := daemon(ctx, r.root, &strings.Builder{})
+	if err == nil || !strings.Contains(err.Error(), "scopes[0].supervisor.fallback") {
+		t.Fatalf("daemon did not refuse unsupported fallback at startup: %v", err)
+	}
+	if entries, err := os.ReadDir(conversations); err != nil || len(entries) != 0 {
+		t.Fatalf("startup refusal launched a supervisor: %v, %v", entries, err)
+	}
+}
 
 func TestSupervisorFallbackConfinement(t *testing.T) {
 	newAdapter := func(factory agent.Factory, settings string) agent.Adapter {

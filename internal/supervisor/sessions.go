@@ -69,7 +69,7 @@ type Scope struct {
 	Agent        string                       // the selected adapter; the instance default when empty
 	Model        string                       // the model; when empty, what the selected agent's model order gives a thread of the scope
 	Effort       string                       // the effort; DefaultEffort when empty
-	Fallback     *instance.SupervisorFallback // optional adapter for an automatic wake after a main-agent limit
+	Fallback     *instance.SupervisorFallback // explicit alternative for its own thread; runtime selection is not yet wired
 	Instructions string                       // the config's instructions, last in the config's layer (ConfigLayer)
 	Repos        []Repo                       // the only repositories its Start may clone; none: it starts nothing
 	// WorkerResearch is derived from loaded ordinary-worker adapter metadata,
@@ -204,12 +204,9 @@ func (s *Sessions) Config(scope, agentName string) (runner.LaunchConfig, bool) {
 		return runner.LaunchConfig{}, false
 	}
 	sv = s.researchScope(scope, sv)
-	var model, effort string
-	switch {
-	case agentName == cmp.Or(sv.Agent, s.Core.Agent):
-		model, effort = sv.Model, sv.Effort
-	case sv.Fallback != nil && agentName == sv.Fallback.Agent:
-		model, effort = sv.Fallback.Model, sv.Fallback.Effort
+	model, effort := sv.Model, sv.Effort
+	if agentName != cmp.Or(sv.Agent, s.Core.Agent) {
+		model, effort = "", "" // section choices belong to the selected adapter
 	}
 	model, effort = s.Core.ModelOf(scope, agentName, model, cmp.Or(effort, DefaultEffort))
 	digest := func(parts ...string) string {
