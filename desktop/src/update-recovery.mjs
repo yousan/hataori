@@ -9,6 +9,8 @@ const result = (state, reason, intent) => Object.freeze({ state, reason, intent 
 // the exact instance/attempt/candidate tuple. "pending" means known not to have
 // completed; a lost response is "unknown", even if selected bytes match.
 // previousSelectionRevision is the exact pre-update selection, not a version.
+// These are caller-established update revisions, not State.Selection.Revision
+// (which is an integration-settings digest and does not track update attempts).
 // A confirmed switch supplies committedSelectionRevision; candidate selection
 // must carry that revision AND the attempt and candidate identities.
 // Confirmed settlement means the desired postcondition was verified: the exact

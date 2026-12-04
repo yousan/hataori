@@ -118,3 +118,23 @@ test('missing normalized facts reconcile', () => {
     assert.deepEqual(classifyUpdateRecovery(input), { state: 'reconciliation_required', reason: 'identity_unknown', intent: 'unknown' });
   }
 });
+
+test('unknown selection and missing previous revision have explicit uncertainty reasons', () => {
+  for (const selection of [undefined, null, {}, { state: 'unknown', revision: 'selection-2' }, { state: 'candidate', revision: '' }]) {
+    const input = fixture(); input.observation.selection = selection;
+    assert.deepEqual(classifyUpdateRecovery(input), { state: 'reconciliation_required', reason: 'selection_unknown', intent: 'running' });
+  }
+  for (const revision of [undefined, null, '', 42]) {
+    const input = fixture(); input.attempt.previousSelectionRevision = revision;
+    assert.deepEqual(classifyUpdateRecovery(input), { state: 'reconciliation_required', reason: 'identity_unknown', intent: 'running' });
+  }
+  for (const key of ['instanceIdentity', 'attemptIdentity', 'candidateIdentity']) {
+    for (const value of [undefined, null, '', 42]) {
+      const input = fixture(); input.attempt[key] = input.observation[key] = value;
+      // Matching absence on both sides is not a known identity. Also remove
+      // any matching selection proof so it cannot mask a missing tuple guard.
+      if (key !== 'instanceIdentity') input.observation.selection[key] = value;
+      assert.deepEqual(classifyUpdateRecovery(input), { state: 'reconciliation_required', reason: 'identity_unknown', intent: 'running' });
+    }
+  }
+});
