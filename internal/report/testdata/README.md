@@ -4,6 +4,10 @@ These files contain no deployment data or configuration.
 
 - `confined-refusal.txt`: the exact real failure published in issue #1200,
   copied from that issue's code block, including the resume/runner prefixes.
+- `confined-version-refusal.txt`: the message of `agent.UnverifiedVersionError`
+  for an installed CLI at another version, exactly as that type's `Error()`
+  formats it (issue #1213) behind the resume/runner prefixes. It is produced
+  from the real formatter, not copied from a deployment.
 - `subscription-unavailable.txt`: `last_assistant_message` extracted verbatim
   from the existing capture
   `internal/agent/claudecode/testdata/2.1.332/subscription_unavailable/StopFailure.json`.

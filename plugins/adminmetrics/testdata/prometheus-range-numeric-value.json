@@ -1,0 +1,1 @@
+{"status":"success","data":{"resultType":"matrix","result":[{"metric":{"instance":"node-a:9100"},"values":[[1000,1]]}]}}
