@@ -4,7 +4,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   push:
-    branches: [main]
+    branches: [main, 'train/**']
   workflow_dispatch:
     inputs:
       count:
@@ -42,17 +42,20 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      code: ${{ steps.filter.outputs.code == 'true' || steps.filter.outputs.policy == 'true' }}
-      tmux: ${{ steps.filter.outputs.tmux }}
+      code: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/train/')) || steps.filter.outputs.code == 'true' || steps.filter.outputs.policy == 'true' }}
+      tmux: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/train/')) || steps.filter.outputs.tmux == 'true' }}
       tmux_code: ${{ steps.filter.outputs.tmux_code }}
     steps:
       - uses: actions/checkout@v4
       - name: Require complete diff base
-        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        if: (github.event_name == 'pull_request' || github.event_name == 'push') && !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/train/'))
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: '[[ "$BASE_SHA" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ && "$BASE_SHA" =~ [1-9a-f] ]]'
       - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3
+        # Train pushes always run full gates, including new branches whose
+        # before SHA is zero and cannot serve as a diff base.
+        if: github.event_name != 'push' || !startsWith(github.ref, 'refs/heads/train/')
         id: filter
         with:
           # The PR files API truncates at 3,000 entries. Use Git for every
