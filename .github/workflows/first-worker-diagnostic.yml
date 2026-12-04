@@ -18,8 +18,8 @@ jobs:
     env:
       # Stage A must be published first. Binding its actual commit changes these
       # entry bytes and requires final review before Stage B registration.
-      PAYLOAD_REVISION: e5b184bcdc9a01594dadcbb5d4e9d54bce08c2e6
-      PAYLOAD_MANIFEST_SHA256: 914a5caa54b6399ca4bf464aabeec1b6f984b009984455e219079cc033a20787
+      PAYLOAD_REVISION: b6bd230542f186fc8b1550333c2187935ce87e47
+      PAYLOAD_MANIFEST_SHA256: 04e2c95b9c776f6d395f9827ed8bffab68e0aa5bb6db5d5e404a39a655d337aa
     steps:
       - name: Require the assigned immutable payload revision
         run: |
@@ -73,8 +73,8 @@ jobs:
                   urllib.request.ProxyHandler({}),
                   urllib.request.HTTPSHandler(context=ssl.create_default_context()), NoRedirect())
               files = (
-                  ('bootstrap.py', '8c1f485152664a85890f3107dbee78d0e878c13dab8082066ccf49bd34d2349c', 32768),
-                  ('capsule.json', 'b2bd7d35aa593f53a2628f7f2319f218877ba0a5d5ceea56ff8f07b83a346fa7', 262144),
+                  ('bootstrap.py', '9d7be8ecc0c1f11709e75f083866d70e2f7641448e640e5b7432099ad39fc43d', 32768),
+                  ('capsule.json', 'db17e759a4a60b4e657fc70b832fa0e652e0471d12da1a01db1c7e4c27723a45', 262144),
               )
               fetched = {}
               for name, digest, maximum in files:

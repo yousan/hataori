@@ -19,7 +19,7 @@ Programs outside the daemon (the `hataori` command, a supervisor, a dashboard, p
 
 ## Versions
 
-The protocol version is `major.minor`, now **4.8**. Both hellos carry it.
+The protocol version is `major.minor`, now **4.9**. Both hellos carry it.
 
 - A client and a daemon whose **major** numbers differ refuse each other. The refusal names both versions, for example `protocol version mismatch: client speaks 2.0, daemon speaks 3.0`.
 - With the same major number and different minor numbers they work together.
@@ -818,6 +818,14 @@ Since 3.32. Sets a reminder of the caller's scope, a wake of its supervisor at a
 
 Result: `RemindAnswer`
 
+### Operation `HostStatus`
+
+Since 4.8. Read the local host's current resources through a supervisor's token connection (its own thread, a conversation or a lookup), in every autonomy mode. The daemon binds the collector and root when it binds the token; the request cannot choose a root, scope or machine. Other connections return `not_supported`. A caller whose bound scope is no longer readable or configured, or whose bound confined thread is missing, closed or removed, is refused. No external command is run and no observation is stored.
+
+No arguments.
+
+Result: `HostStatus`
+
 ### Operation `Files`
 
 Since 3.41. Lists, reads or writes files of the directory of the caller's scope's supervisor (design, section 7.1, "No write is lost"). The scope and the thread are the connection's: nothing in the request names them, and no connection reaches another scope's directory. Only the daemon answers it, on a supervisor's token connection, in every autonomy, and it counts as nothing of the budget. Every other connection reaches the core, which answers `not_supported`, as a daemon before 3.41 does.
@@ -948,6 +956,21 @@ Tells the plugin that hataori is about to stop it. The daemon waits for the answ
 Result: none
 
 ## Types
+
+### Type `HostStatus`
+
+Since 4.8. A fresh observation of the daemon's local host; `observed_at` is the UTC start of sequential collection, not an atomic snapshot or history. Each missing metric is unknown, never an implied zero; measured zero is retained. No remote machine or filesystem path is accepted. Memory uses Linux `MemAvailable`, not `MemFree`; unsupported platform metrics remain unknown.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `observed_at` | time | required | collection start, UTC RFC3339 |
+| `load_1m` | float64 | optional | absolute 1-minute average runnable/uninterruptible tasks, not divided by CPUs |
+| `load_5m` | float64 | optional | absolute 5-minute average tasks |
+| `load_15m` | float64 | optional | absolute 15-minute average tasks |
+| `cpus` | integer | optional | count of logical CPUs available to the daemon at startup (`runtime.NumCPU`, subject to process CPU affinity); not the total host CPU count, and later CPU allocation changes are not reflected |
+| `memory_available_bytes` | integer | optional | available memory, bytes |
+| `memory_total_bytes` | integer | optional | total memory, bytes |
+| `disk_available_bytes` | integer | optional | bytes available to an unprivileged user on the configured hataori root's filesystem |
 
 ### Type `PluginView`
 
@@ -1321,7 +1344,7 @@ Since 1.4.
 | `uncommitted` | integer | required | files modified, staged or untracked, each once; ignored files are not counted, and untracked files add no lines |
 | `unpushed` | integer | required | commits reachable from the checked-out commit or a local branch and from no remote-tracking ref |
 | `fetched` | time | optional | when the remote-tracking refs were last updated, by a fetch, a push or the clone; absent when the repository does not say |
-| `filters_disabled` | boolean | optional | configured Git filters were disabled for this read; file and line counts compare raw bytes, so an unchanged filter-managed file may appear modified when its cached file times change; since 4.8 |
+| `filters_disabled` | boolean | optional | configured Git filters were disabled for this read; file and line counts compare raw bytes, so an unchanged filter-managed file may appear modified when its cached file times change; since 4.9 |
 
 ### Type `Reopened`
 
