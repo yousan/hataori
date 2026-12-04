@@ -33,6 +33,9 @@ type procRoot struct {
 	log        *bytes.Buffer
 	logMu      *sync.Mutex
 	afterStart func(*exec.Cmd)
+	// env is added to the daemon's environment, so that a test can give
+	// its daemon variables without setting them for the whole test process.
+	env []string
 }
 
 // newProcRoot is newChatRoot, with the chat service behind the bridge.
@@ -68,6 +71,9 @@ func newProcRoot(t *testing.T, change func(cfg map[string]any)) *procRoot {
 func (p *procRoot) start(t *testing.T) {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "daemon", p.root)
+	if p.env != nil {
+		cmd.Env = append(os.Environ(), p.env...)
+	}
 	w := lockedWriter{p.logMu, p.log}
 	cmd.Stdout, cmd.Stderr = w, w
 	if err := cmd.Start(); err != nil {
