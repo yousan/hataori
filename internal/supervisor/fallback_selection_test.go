@@ -215,6 +215,29 @@ func TestFallbackSelectionExhaustedBeforeDelayedLimit(t *testing.T) {
 	})
 }
 
+func TestFallbackSelectionReopenedBeforeDelayedLimit(t *testing.T) {
+	clock := newFallbackClock()
+	cfg := fallbackTestConfig()
+	t1 := clock.now
+	t2 := clock.advance(time.Hour)
+	clock.advance(time.Minute)
+	runFallbackSteps(t, fallbackTestState(), cfg, func() time.Time { return clock.now }, []fallbackStep{
+		{"reopened while on the main", windowAt(mainWindowReopened, t2), fallbackUnchanged, fallbackRoleMain, 1, fallbackNoticeNone},
+		{"older reopen, delayed", windowAt(mainWindowReopened, t1), fallbackUnchanged, fallbackRoleMain, 1, fallbackNoticeNone},
+		{"delayed main limit, between the reopens", limitAt(1, fallbackRoleMain, t1.Add(30*time.Minute)), fallbackUnchanged, fallbackRoleMain, 1, fallbackNoticeNone},
+		{"delayed main limit, older than the reopen", limitAt(1, fallbackRoleMain, t1), fallbackUnchanged, fallbackRoleMain, 1, fallbackNoticeNone},
+		{"main limit after the reopen", limitAt(1, fallbackRoleMain, clock.now), fallbackSwitched, fallbackRoleFallback, 2, fallbackNoticeToFallback},
+		{"reopened, replayed", windowAt(mainWindowReopened, t2), fallbackUnchanged, fallbackRoleFallback, 2, fallbackNoticeNone},
+	})
+	// Without an eligible fallback, the delayed failure is not refused either.
+	cfg.Available = fallbackNo
+	runFallbackSteps(t, fallbackTestState(), cfg, func() time.Time { return clock.now }, []fallbackStep{
+		{"reopened while on the main", windowAt(mainWindowReopened, t2), fallbackUnchanged, fallbackRoleMain, 1, fallbackNoticeNone},
+		{"delayed main limit, older than the reopen", limitAt(1, fallbackRoleMain, t1), fallbackUnchanged, fallbackRoleMain, 1, fallbackNoticeNone},
+		{"main limit after the reopen", limitAt(1, fallbackRoleMain, clock.now), fallbackSwitchRefused, fallbackRoleMain, 1, fallbackNoticeRefused},
+	})
+}
+
 func TestFallbackSelectionStaleApplication(t *testing.T) {
 	clock := newFallbackClock()
 	cfg := fallbackTestConfig()

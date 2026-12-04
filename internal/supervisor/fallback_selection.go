@@ -88,17 +88,20 @@ type fallbackObservation struct {
 // Generation increases with every switch and every re-arm, so a decision or
 // an observation made under an older one is stale. MainUsedUpAt is the
 // latest time the main agent was known used up, from a limit failure of the
-// main or an exhausted report, whatever the role; it only moves forward, and
-// a reopened report is evidence only when it is newer. Refused records that
-// a refused switch was noticed, so that further limit failures do not notice
-// it again until the main reopens.
+// main or an exhausted report; MainReopenedAt the latest time it was
+// reported reopened. Both are kept whatever the role and only move forward,
+// so the newer evidence decides whatever order it arrives in: the main is
+// used up only while MainUsedUpAt is set and no reopen is newer. Refused
+// records that a refused switch was noticed, so that further limit failures
+// do not notice it again until the main reopens.
 type fallbackSelectionState struct {
-	Thread       control.ThreadID
-	Directory    string
-	Generation   uint64
-	Role         fallbackRole
-	MainUsedUpAt time.Time
-	Refused      bool
+	Thread         control.ThreadID
+	Directory      string
+	Generation     uint64
+	Role           fallbackRole
+	MainUsedUpAt   time.Time
+	MainReopenedAt time.Time
+	Refused        bool
 }
 
 // fallbackNotice is the one transition notice a decision asks the thread to
@@ -161,6 +164,10 @@ func reduceFallbackSelection(state fallbackSelectionState, cfg fallbackConfig, o
 			return state, state.decision(fallbackNoticeNone), fallbackUnchanged
 		}
 		next := state.usedUp(obs.At)
+		if !next.mainUsedUp() {
+			// The main reopened after this failure; it is not used up.
+			return next, next.decision(fallbackNoticeNone), fallbackUnchanged
+		}
 		if cfg.Fallback == nil {
 			return next, next.decision(fallbackNoticeNone), fallbackUnchanged
 		}
@@ -182,10 +189,15 @@ func reduceFallbackSelection(state fallbackSelectionState, cfg fallbackConfig, o
 			// earlier report that it reopened.
 			next := state.usedUp(obs.At)
 			return next, next.decision(fallbackNoticeNone), fallbackUnchanged
-		case obs.Window != mainWindowReopened || !obs.At.After(state.MainUsedUpAt):
+		case obs.Window != mainWindowReopened:
 			return state, state.decision(fallbackNoticeNone), fallbackUnchanged
+		}
+		next := state.reopened(obs.At)
+		switch {
+		case next.mainUsedUp():
+			// Not newer than the latest evidence that the main is used up.
+			return next, next.decision(fallbackNoticeNone), fallbackUnchanged
 		case state.Role == fallbackRoleFallback:
-			next := state
 			next.Generation++
 			next.Role = fallbackRoleMain
 			return next, next.decision(fallbackNoticeToMain), fallbackSwitched
@@ -193,12 +205,11 @@ func reduceFallbackSelection(state fallbackSelectionState, cfg fallbackConfig, o
 			// A main that reopened after a refused switch may notice the
 			// next refusal again; it was never switched away from. The
 			// generation moves, so a replay of the refused failure is stale.
-			next := state
 			next.Generation++
 			next.Refused = false
 			return next, next.decision(fallbackNoticeNone), fallbackRearmed
 		}
-		return state, state.decision(fallbackNoticeNone), fallbackUnchanged
+		return next, next.decision(fallbackNoticeNone), fallbackUnchanged
 	}
 	return state, state.decision(fallbackNoticeNone), fallbackInvalid
 }
@@ -248,17 +259,31 @@ func (s fallbackSelectionState) valid() bool {
 	}
 	switch s.Role {
 	case fallbackRoleMain:
-		return !s.Refused || !s.MainUsedUpAt.IsZero()
+		return !s.Refused || s.mainUsedUp()
 	case fallbackRoleFallback:
-		return !s.MainUsedUpAt.IsZero() && !s.Refused
+		return s.mainUsedUp() && !s.Refused
 	}
 	return false
+}
+
+// mainUsedUp says whether the latest evidence about the main is that it is
+// used up: a reopen counts only when it is newer.
+func (s fallbackSelectionState) mainUsedUp() bool {
+	return !s.MainUsedUpAt.IsZero() && !s.MainReopenedAt.After(s.MainUsedUpAt)
 }
 
 // usedUp moves MainUsedUpAt forward to at, never back.
 func (s fallbackSelectionState) usedUp(at time.Time) fallbackSelectionState {
 	if at.After(s.MainUsedUpAt) {
 		s.MainUsedUpAt = at
+	}
+	return s
+}
+
+// reopened moves MainReopenedAt forward to at, never back.
+func (s fallbackSelectionState) reopened(at time.Time) fallbackSelectionState {
+	if at.After(s.MainReopenedAt) {
+		s.MainReopenedAt = at
 	}
 	return s
 }
