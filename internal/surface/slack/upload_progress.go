@@ -49,6 +49,16 @@ const (
 	uploadProgressIncompleteReason uploadProgressReason = "incomplete_transfer"
 )
 
+// Uncertain means completion may have occurred and needs reconciliation. A
+// refused history containing a matching confirmed completion is also uncertain:
+// contradictions prevent a delivery claim, but cannot establish non-delivery.
+// Unknown allocation/transfer alone does not imply delivery uncertainty.
+//
+// Invalid_facts with Uncertain=false means no well-formed possible completion
+// was recognized for this identity in the supplied history. It permits diagnosis
+// only, never a blind retry. Neither false flag proves non-delivery or complete
+// evidence; integration must independently reconcile prior attempts and own any
+// retry decision. No advice from this reducer grants retry permission.
 type uploadProgressAdvice struct {
 	Delivered      bool
 	Uncertain      bool
@@ -68,22 +78,27 @@ type uploadProgressAdvice struct {
 // this is neither a wire decoder nor an upload driver.
 func reduceUploadProgress(id uploadProgressIdentity, expected int64, facts []uploadProgressFact) uploadProgressAdvice {
 	advice := uploadProgressAdvice{PreserveSource: true, Reason: uploadProgressPendingReason}
+	possibleCompletion := false
 	refuse := func() uploadProgressAdvice {
 		advice.Delivered = false
+		advice.Uncertain = advice.Uncertain || possibleCompletion
 		advice.Reason = uploadProgressInvalidReason
 		return advice
 	}
-	if id.Workspace == "" || id.Target.Channel == "" || id.Attempt == "" || id.File == "" || expected < 0 {
+	if id.Workspace == "" || id.Target.Channel == "" || id.Attempt == "" || id.File == "" {
 		return refuse()
 	}
-	// Refusal must not hide a lost completion response later in the history.
-	// Only well-formed completion uncertainty for this identity contributes;
-	// foreign facts cannot attach uncertainty to a different attempt.
+	// A refusal anywhere in the history must preserve possible completion,
+	// including confirmed completion before/after a conflict or out of order.
+	// A valid successful history still reports Delivered=true, Uncertain=false.
 	for _, fact := range facts {
 		if fact.Identity == id && fact.Step == uploadProgressComplete && fact.Bytes == 0 &&
-			(fact.Outcome == uploadProgressUnknown || fact.Outcome == uploadProgressCancelled) {
-			advice.Uncertain = true
+			(fact.Outcome == uploadProgressSucceeded || fact.Outcome == uploadProgressUnknown || fact.Outcome == uploadProgressCancelled) {
+			possibleCompletion = true
 		}
+	}
+	if expected < 0 {
+		return refuse()
 	}
 	var seen [3]uploadProgressFact
 	next := uploadProgressAllocate
@@ -113,7 +128,7 @@ func reduceUploadProgress(id uploadProgressIdentity, expected int64, facts []upl
 				advice.Reason = uploadProgressFailedReason
 			case uploadProgressUnknown:
 				advice.Reason = uploadProgressUnknownReason
-				advice.Uncertain = true
+				advice.Uncertain = fact.Step == uploadProgressComplete
 			case uploadProgressCancelled:
 				advice.Reason = uploadProgressCancelledReason
 				// Cancellation while completing cannot prove non-delivery.

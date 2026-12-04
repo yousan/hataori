@@ -79,7 +79,7 @@ func TestUploadProgressFailureAndUncertaintyCannotBecomeDelivery(t *testing.T) {
 			id, facts := uploadProgressFixture()
 			facts[index].Outcome = outcome
 			got := reduceUploadProgress(id, 12, facts[:index+1])
-			uncertain := outcome == uploadProgressUnknown || (index == 2 && outcome == uploadProgressCancelled)
+			uncertain := index == 2 && (outcome == uploadProgressUnknown || outcome == uploadProgressCancelled)
 			want := map[uploadProgressOutcome]uploadProgressReason{
 				uploadProgressFailed: uploadProgressFailedReason, uploadProgressUnknown: uploadProgressUnknownReason,
 				uploadProgressCancelled: uploadProgressCancelledReason,
@@ -97,11 +97,15 @@ func TestUploadProgressFailureAndUncertaintyCannotBecomeDelivery(t *testing.T) {
 			conflict := append(duplicate, success)
 			refused := reduceUploadProgress(id, 12, conflict)
 			assertUploadProgressRefused(t, refused)
-			if refused.Uncertain != uncertain {
+			if refused.Uncertain != (uncertain || index == 2) {
 				t.Fatalf("conflict erased uncertainty: %+v", refused)
 			}
 			if index < 2 {
-				assertUploadProgressRefused(t, reduceUploadProgress(id, 12, facts))
+				refused := reduceUploadProgress(id, 12, facts)
+				assertUploadProgressRefused(t, refused)
+				if !refused.Uncertain {
+					t.Fatalf("later confirmed completion lost after terminal step: %+v", refused)
+				}
 			}
 		}
 	}
@@ -151,10 +155,54 @@ func TestUploadProgressRefusalPreservesLaterCompletionUncertainty(t *testing.T) 
 			}
 		}
 		lost.Identity.Attempt = "other"
-		got := reduceUploadProgress(id, 12, append(facts, lost))
+		got := reduceUploadProgress(id, 12, append(facts[:2], lost))
 		assertUploadProgressRefused(t, got)
 		if got.Uncertain {
 			t.Fatalf("foreign completion attached uncertainty: %+v", got)
+		}
+	}
+}
+
+func TestUploadProgressRefusalPreservesConfirmedCompletion(t *testing.T) {
+	id, facts := uploadProgressFixture()
+	foreign := facts[0]
+	foreign.Identity.File = "other-file"
+	conflict := facts[1]
+	conflict.Bytes = 4
+	failed := facts[2]
+	failed.Outcome = uploadProgressFailed
+	for name, history := range map[string][]uploadProgressFact{
+		"later transfer conflict": {facts[0], facts[1], facts[2], conflict},
+		"later foreign fact":      {facts[0], facts[1], facts[2], foreign},
+		"out of order completion": {facts[2], facts[0], facts[1]},
+		"earlier foreign fact":    {foreign, facts[0], facts[1], facts[2]},
+		"earlier partial copy":    {facts[0], conflict, facts[2]},
+		"conflicting completion":  {facts[0], facts[1], facts[2], failed},
+		"failed then confirmed":   {facts[0], facts[1], failed, facts[2]},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := reduceUploadProgress(id, 12, history)
+			assertUploadProgressRefused(t, got)
+			if !got.Uncertain {
+				t.Fatalf("refusal hid confirmed completion: %+v", got)
+			}
+		})
+	}
+	got := reduceUploadProgress(id, -1, facts)
+	assertUploadProgressRefused(t, got)
+	if !got.Uncertain {
+		t.Fatalf("invalid length hid confirmed completion: %+v", got)
+	}
+	// A foreign or malformed completion cannot supply evidence for this file.
+	for _, completion := range []uploadProgressFact{
+		{foreign.Identity, uploadProgressComplete, uploadProgressSucceeded, 0},
+		{id, uploadProgressComplete, uploadProgressSucceeded, 1},
+		{id, uploadProgressComplete, 99, 0},
+	} {
+		got := reduceUploadProgress(id, 12, append(facts[:2:2], completion))
+		assertUploadProgressRefused(t, got)
+		if got.Uncertain {
+			t.Fatalf("unrecognized completion supplied uncertainty: %+v", got)
 		}
 	}
 }
