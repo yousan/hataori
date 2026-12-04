@@ -95,6 +95,20 @@ func TestReadHistoryRejectsWrongConversationAndConflicts(t *testing.T) {
 	}
 }
 
+func TestReadHistoryConversationGuard(t *testing.T) {
+	conv := surface.Conversation{Channel: "channel", Thread: "root"}
+	for _, other := range []surface.Conversation{{Channel: "other", Thread: "root"}, {Channel: "channel", Thread: "other"}} {
+		for _, stamp := range []string{"1.0", "3.0"} {
+			got, err := readHistory(context.Background(), conv, "2.0", 1, 1, func(context.Context, historyReadRequest) (historyReadPage, error) {
+				return historyReadPage{Messages: []surface.Inbound{historyInput(other, stamp)}}, nil
+			})
+			if err == nil || got.Complete || got.Messages != nil {
+				t.Fatalf("foreign conversation accepted: %+v, %v", got, err)
+			}
+		}
+	}
+}
+
 func TestReadHistoryCancellationAndReaderError(t *testing.T) {
 	conv := surface.Conversation{Channel: "channel"}
 	for _, when := range []string{"before", "during", "between", "error"} {
