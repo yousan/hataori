@@ -29,6 +29,12 @@ var sensitive = []struct {
 // Recognize whole diagnostic forms, never vocabulary words inside arbitrary
 // prose: a hostname or password can itself be a word such as "runner" or "login".
 var confinedRefusal = regexp.MustCompile(`(?i)^(?:(?:start|resume): )?(?:runner: )?(?:[a-z][a-z0-9-]{0,22}: )?confined launch refused: requires the verified CLI [a-z][a-z0-9-]{0,22} <host>$`)
+
+// The version-mismatch form of the same refusal. Both quoted and unquoted
+// values must be one CLI name and one version (already rewritten to <host>),
+// and the two names must agree, so no free text fits. Anything else, including
+// "unrecognized output", falls through to redaction.
+var confinedVersionRefusal = regexp.MustCompile(`(?i)^(?:(?:start|resume): )?(?:runner: )?(?:[a-z][a-z0-9-]{0,22}: )?confined launch refused: installed CLI "([a-z][a-z0-9-]{0,22}) <host>"; requires the verified CLI ([a-z][a-z0-9-]{0,22}) <host>$`)
 var fileFailure = regexp.MustCompile(`(?i)^(?:open|stat|lstat|mkdir|chdir) <path>: (?:permission denied|no such file or directory)$`)
 
 // Scrub removes sensitive syntax and all unrecognized free text. It neither
@@ -38,13 +44,7 @@ var fileFailure = regexp.MustCompile(`(?i)^(?:open|stat|lstat|mkdir|chdir) <path
 // input becomes a redaction marker and the kinds of sensitive syntax removed.
 func Scrub(reason string) string {
 	original := reason
-	var markers []string
-	for _, rule := range sensitive {
-		if rule.re.MatchString(reason) {
-			markers = append(markers, rule.marker)
-			reason = rule.re.ReplaceAllString(reason, rule.marker)
-		}
-	}
+	reason, markers := removeSensitive(reason, sensitive)
 	reason = strings.TrimSpace(reason)
 	if summary := settingsRefusal(reason); summary != "" {
 		return summary
@@ -64,6 +64,9 @@ func Scrub(reason string) string {
 	if confinedRefusal.MatchString(reason) {
 		return "confined launch refused: requires the verified CLI <redacted>"
 	}
+	if m := confinedVersionRefusal.FindStringSubmatch(reason); m != nil && strings.EqualFold(m[1], m[2]) {
+		return "confined launch refused: unverified CLI version: installed CLI <redacted>; requires the verified CLI <redacted>"
+	}
 	if fileFailure.MatchString(reason) {
 		if strings.HasSuffix(strings.ToLower(reason), "permission denied") {
 			return "file operation <path>: permission denied"
@@ -78,6 +81,22 @@ func Scrub(reason string) string {
 		result += " " + strings.Join(markers, " ")
 	}
 	return cut(result, reasonLimit)
+}
+
+// removeSensitive replaces every match of the rules and reports which kinds
+// of syntax it removed, in rule order.
+func removeSensitive(s string, rules []struct {
+	re     *regexp.Regexp
+	marker string
+}) (string, []string) {
+	var markers []string
+	for _, rule := range rules {
+		if rule.re.MatchString(s) {
+			markers = append(markers, rule.marker)
+			s = rule.re.ReplaceAllString(s, rule.marker)
+		}
+	}
+	return s, markers
 }
 
 func cut(s string, limit int) string {
