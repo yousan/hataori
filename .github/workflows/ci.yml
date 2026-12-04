@@ -107,7 +107,7 @@ jobs:
           sudo --preserve-env=HOME,CI unshare --pid --fork --mount-proc \
             setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups \
             env "PATH=$PATH" "LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}" \
-            tini -- go test -json -p 1 -timeout 45m ./... > "$RUNNER_TEMP/test.jsonl"
+            tini -- go test -json -p 1 -parallel 8 -timeout 45m ./... > "$RUNNER_TEMP/test.jsonl"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -154,7 +154,7 @@ jobs:
       - name: build without cgo
         run: CGO_ENABLED=0 go build ./...
       - name: go test
-        run: go test -json -timeout 45m ./... > "$RUNNER_TEMP/test.jsonl" # as in the test job (#625, #1520)
+        run: go test -json -parallel 8 -timeout 45m ./... > "$RUNNER_TEMP/test.jsonl" # as in the test job (#625, #1520)
       - uses: actions/upload-artifact@v4
         if: always()
         with:
