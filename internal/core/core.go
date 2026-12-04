@@ -403,6 +403,7 @@ type Core struct {
 	places  places
 	hostOps hostOpSet
 	layouts layouts
+	held    heldInputs
 }
 
 // keyedMutex serializes work per key.
@@ -1703,10 +1704,16 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 		// The first link, with the thread. A conversation links to one
 		// thread at most, so a second thread in it is refused here.
 		// Only a conversation confirmed as made by the owner includes earlier
-		// messages. An existing or unknown creator starts at this link.
+		// messages. An existing or unknown creator starts at the message that
+		// asked for the start, by the service's clock, so that what was
+		// written after it and before this commit is input (#1414); without
+		// one, at this link.
 		var since int64
 		if !opened {
 			since = now
+			if !r.Since.IsZero() && r.Since.UnixMilli() > 0 {
+				since = r.Since.UnixMilli()
+			}
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO links (thread_id, client, channel, thread, made_by, created_at, since, opened) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 			thread, link.Client, link.Channel, link.Thread, string(a.caller.Principal), now, since, opened); err != nil {
@@ -2137,6 +2144,9 @@ func (c *Core) wakeLocked(ctx context.Context, sid int64, principal control.Prin
 // and answers for running agents are handed over by the runner when it
 // reconnects. Call it after the runner has reconnected.
 func (c *Core) Recover(ctx context.Context) error {
+	if err := c.retireConversationLimits(ctx); err != nil {
+		return fmt.Errorf("core: retire conversation limits: %w", err)
+	}
 	rows, err := c.Store.DB.QueryContext(ctx, `SELECT s.id, t.id
 		FROM sessions s JOIN threads t ON t.id = s.thread_id WHERE s.state = ? AND s.launch IN (1, 2) AND NOT EXISTS(SELECT 1 FROM pending_placements p WHERE p.thread_id=t.id) ORDER BY s.id`, string(control.Creating))
 	if err != nil {
@@ -2625,6 +2635,7 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 				return fmt.Errorf("core: send to %v: %w", id, err)
 			}
 			if aside.Valid {
+				a.c.held.refused(id)
 				return fmt.Errorf("core: send to %v: a wake's conversation runs: %w", id, ErrBusy)
 			}
 		}
@@ -2732,6 +2743,9 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 	}
 	if err != nil || !accepted {
 		return err
+	}
+	if !a.fresh && (guard == nil || guard.held || guard.deferred != 0) {
+		a.c.held.taken(id)
 	}
 	if waits {
 		a.c.places.tell()
@@ -3141,10 +3155,14 @@ func (a *api) checkHost(name string) error {
 	return fmt.Errorf("core: %s: %w", name, ErrForbidden)
 }
 
-// hostPIDs includes session hosts and connected attach clients. The stored
-// launch is written before the host starts, its PID only afterward.
+// hostPIDs includes local session hosts and connected attach clients. The
+// stored launch is written before the host starts, its PID only afterward.
+// Worker process identities belong to another machine and must not be used
+// to exclude local terminals. Unknown machine ownership still refuses access.
 func (c *Core) hostPIDs(ctx context.Context) ([]int, error) {
-	rows, err := c.Store.DB.QueryContext(ctx, `SELECT id, host_pid FROM sessions WHERE (host_pid > 0 OR spec != '') AND state NOT IN (?, ?, ?)`,
+	rows, err := c.Store.DB.QueryContext(ctx, `SELECT s.id, s.host_pid, t.machine FROM sessions s
+		LEFT JOIN threads t ON t.id = s.thread_id
+		WHERE (s.host_pid > 0 OR s.spec != '') AND s.state NOT IN (?, ?, ?)`,
 		string(control.Asleep), string(control.Closed), string(control.Removed))
 	if err != nil {
 		return nil, fmt.Errorf("core: %w", err)
@@ -3156,9 +3174,13 @@ func (c *Core) hostPIDs(ctx context.Context) ([]int, error) {
 	var hosts []runningHost
 	for rows.Next() {
 		var h runningHost
-		if err := rows.Scan(&h.id, &h.pid); err != nil {
+		var machine string
+		if err := rows.Scan(&h.id, &h.pid, &machine); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("core: %w", err)
+		}
+		if machine != store.LocalMachine {
+			continue
 		}
 		hosts = append(hosts, h)
 	}

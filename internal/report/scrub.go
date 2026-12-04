@@ -43,15 +43,13 @@ var fileFailure = regexp.MustCompile(`(?i)^(?:open|stat|lstat|mkdir|chdir) <path
 // Only complete known diagnostic forms become fixed summaries. All other
 // input becomes a redaction marker and the kinds of sensitive syntax removed.
 func Scrub(reason string) string {
-	var markers []string
-	for _, rule := range sensitive {
-		if rule.re.MatchString(reason) {
-			markers = append(markers, rule.marker)
-			reason = rule.re.ReplaceAllString(reason, rule.marker)
-		}
-	}
+	original := reason
+	reason, markers := removeSensitive(reason, sensitive)
 	reason = strings.TrimSpace(reason)
 	if summary := settingsRefusal(reason); summary != "" {
+		return summary
+	}
+	if summary := hostTimeout(original, reason); summary != "" {
 		return summary
 	}
 	for _, known := range []string{
@@ -80,6 +78,22 @@ func Scrub(reason string) string {
 		result += " " + strings.Join(markers, " ")
 	}
 	return cut(result, reasonLimit)
+}
+
+// removeSensitive replaces every match of the rules and reports which kinds
+// of syntax it removed, in rule order.
+func removeSensitive(s string, rules []struct {
+	re     *regexp.Regexp
+	marker string
+}) (string, []string) {
+	var markers []string
+	for _, rule := range rules {
+		if rule.re.MatchString(s) {
+			markers = append(markers, rule.marker)
+			s = rule.re.ReplaceAllString(s, rule.marker)
+		}
+	}
+	return s, markers
 }
 
 func cut(s string, limit int) string {
