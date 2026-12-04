@@ -612,3 +612,10 @@ func (c *Client) DeferredSend(ctx context.Context, r control.DeferredSendRequest
 	err := c.callSince(ctx, "3.48", "durable deferred input", "DeferredSend", r, &out)
 	return out, err
 }
+
+// HostStatus is control.API.HostStatus. A daemon before 4.8 answers not_supported.
+func (c *Client) HostStatus(ctx context.Context) (control.HostStatus, error) {
+	var out control.HostStatus
+	err := c.call(ctx, "HostStatus", struct{}{}, &out)
+	return out, err
+}
