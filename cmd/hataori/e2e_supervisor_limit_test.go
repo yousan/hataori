@@ -157,3 +157,85 @@ func TestSupervisorLimitWithoutAResetWaitsTheFixedInterval(t *testing.T) {
 		t.Fatalf("the wake after the wait does not give the turn end:\n%s", got)
 	}
 }
+
+// limitHeld makes the supervisor's turn fail for its agent's usage limit,
+// keeps a person's message written to it during the stop, and stops the
+// daemon as it would stop between ending the stop and storing the wake that
+// gives the message: the stop is ended, and no wake carries the message.
+// It returns the supervisor's turns and wakes so far.
+func (wt *wakeTest) limitHeld(t *testing.T) (turns, wakes int) {
+	t.Helper()
+	stop, owner, sv := wt.start(t)
+	sendAndRead(t, owner, sv.ID, "limit", "fail limit")
+	wt.read(t, wt.ended(t, sv.ID, 2))
+	turns, wakes = wt.turns(t, sv.ID), len(wt.wakes(t, sv.ID))
+	wt.r.driver.Inject(surface.Conversation{Channel: sv.Links[0].Channel, Thread: sv.Links[0].Thread},
+		fakesurface.Person(e2eOwner), "reply held hello")
+	eventually(t, "the person's message to be kept", 10*time.Second, func() bool { return wt.heldCount() == 1 })
+	stop()
+	if _, err := wt.r.writableDB(t).Exec(`UPDATE supervisor_stops SET active = 0 WHERE scope = 'c1'`); err != nil {
+		t.Fatal(err)
+	}
+	if n := wt.turns(t, sv.ID); n != turns {
+		t.Fatalf("%d supervisor turns during the stop, want %d", n, turns)
+	}
+	return turns, wakes
+}
+
+func (wt *wakeTest) heldCount() (n int) {
+	wt.db.QueryRow(`SELECT count(*) FROM supervisor_held WHERE scope = 'c1'`).Scan(&n)
+	return n
+}
+
+// A person's message kept during a stop that ended before a wake carried
+// it is given once by the first wake after a restart, with no event or
+// reminder after the restart to make that wake, and no more wakes after it
+// (#1422).
+func TestSupervisorLimitHeldMessageAfterARestart(t *testing.T) {
+	wt := newWakeTest(t)
+	turns, wakes := wt.limitHeld(t)
+
+	stop, owner, sv := wt.start(t)
+	defer stop()
+	got := wt.woken(t, owner, sv.ID, wakes+1)[wakes]
+	if !strings.Contains(got, "\nWritten in your threads while your agent's usage limit stopped you:\n") || !strings.Contains(got, "\n> reply held hello\n") {
+		t.Fatalf("the wake after the restart does not give the person's message:\n%s", got)
+	}
+	if n := wt.heldCount(); n != 0 {
+		t.Errorf("%d messages still kept after the wake that gave them", n)
+	}
+	wt.clock().advance(2 * time.Hour)
+	wt.noTurn(t, sv.ID, turns+1, "after the wake that gave the person's message")
+	if got := wt.wakes(t, sv.ID); len(got) != wakes+1 {
+		t.Errorf("%d wakes, want %d: the person's message given once", len(got), wakes+1)
+	}
+}
+
+// Such a message waits for a gate's hold that holds after the restart, as
+// the budget's, which the gate keeps by itself, and is given once when the
+// hold ends (#1422).
+func TestSupervisorLimitHeldMessageWaitsForAGateAfterARestart(t *testing.T) {
+	wt := newWakeTest(t, budget(2, 0, 0))
+	turns, wakes := wt.limitHeld(t)
+
+	stop, owner, sv := wt.start(t)
+	defer stop()
+	wt.noticed(t, sv, 1)
+	wt.noTurn(t, sv.ID, turns, "while the budget's hold holds")
+	if n := wt.heldCount(); n != 1 {
+		t.Fatalf("%d messages kept while the budget's hold holds, want 1", n)
+	}
+	wt.until(t, wakeBase.Add(time.Hour))
+	got := wt.woken(t, owner, sv.ID, wakes+1)[wakes]
+	if !strings.Contains(got, "\n> reply held hello\n") {
+		t.Fatalf("the wake after the budget's hold does not give the person's message:\n%s", got)
+	}
+	if n := wt.heldCount(); n != 0 {
+		t.Errorf("%d messages still kept after the wake that gave them", n)
+	}
+	wt.clock().advance(2 * time.Hour)
+	wt.noTurn(t, sv.ID, turns+1, "after the wake that gave the person's message")
+	if got := wt.wakes(t, sv.ID); len(got) != wakes+1 {
+		t.Errorf("%d wakes, want %d: the person's message given once", len(got), wakes+1)
+	}
+}

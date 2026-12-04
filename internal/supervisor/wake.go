@@ -490,6 +490,12 @@ func (r *waking) event(ctx context.Context, e control.Event) error {
 				return err
 			}
 		}
+		// Messages held for a usage limit whose stop ended, and that no
+		// stored wake carries, as after a restart between the two: no event
+		// is left to make their wake, so it is made now (#1422).
+		if r.people > 0 && !r.stopped() && r.sending == nil && r.quiet == nil && r.later == nil && r.retry == nil {
+			return r.attempt(ctx)
+		}
 		// Nothing waits: the events read so far need not be read again.
 		if r.empty() && r.sending == nil && r.read > r.pos {
 			return r.advance(ctx, r.read)
