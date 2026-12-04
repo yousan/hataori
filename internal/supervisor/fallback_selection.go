@@ -86,10 +86,11 @@ type fallbackObservation struct {
 // thread and serializes reductions over. Thread and Directory are its
 // identity, which no selection changes. Role is the agent for the next wake;
 // MainLimitedAt, set while Role is the fallback, is when the main agent's
-// limit failure was observed. Generation increases with every switch, so a
-// decision or an observation made under an older one is stale. RefusedAt,
-// set while Role is the main, is when a refused switch was noticed, so that
-// further limit failures do not notice it again until the main reopens.
+// limit failure was observed. Generation increases with every switch and
+// every re-arm, so a decision or an observation made under an older one is
+// stale. RefusedAt, set while Role is the main, is when a refused switch was
+// noticed, so that further limit failures do not notice it again until the
+// main reopens.
 type fallbackSelectionState struct {
 	Thread        control.ThreadID
 	Directory     string
@@ -123,6 +124,9 @@ const (
 	fallbackSwitched fallbackReduction = "switched"
 	// A switch to the fallback was wanted but refused; the main stays.
 	fallbackSwitchRefused fallbackReduction = "switch_refused"
+	// The main reopened after a refused switch: the next refusal is noticed
+	// again, and the failures before it are of an older generation.
+	fallbackRearmed fallbackReduction = "rearmed"
 )
 
 // fallbackDecision is the selection after a reduction: the generation and
@@ -177,13 +181,15 @@ func reduceFallbackSelection(state fallbackSelectionState, cfg fallbackConfig, o
 		}
 		if state.Role == fallbackRoleMain {
 			// A main that reopened after a refused switch may notice the
-			// next refusal again; it was never switched away from.
+			// next refusal again; it was never switched away from. The
+			// generation moves, so a replay of the refused failure is stale.
 			if state.RefusedAt.IsZero() || !obs.At.After(state.RefusedAt) {
 				return state, state.decision(fallbackNoticeNone), fallbackUnchanged
 			}
 			next := state
+			next.Generation++
 			next.RefusedAt = time.Time{}
-			return next, next.decision(fallbackNoticeNone), fallbackUnchanged
+			return next, next.decision(fallbackNoticeNone), fallbackRearmed
 		}
 		if !obs.At.After(state.MainLimitedAt) {
 			return state, state.decision(fallbackNoticeNone), fallbackUnchanged

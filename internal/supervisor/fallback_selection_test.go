@@ -175,10 +175,16 @@ func TestFallbackSelectionRefusedSwitch(t *testing.T) {
 			if w := planOrFail(t, state, cfg, state.decision(fallbackNoticeNone)); w.Agent != fallbackTestMain {
 				t.Fatalf("wake after a refused switch: %+v", w)
 			}
-			// Once the main reopened, the next refusal is noticed again.
+			// Once the main reopened, the next refusal is noticed again,
+			// but a replay of the refused failure is not.
+			refused := state.RefusedAt
 			runFallbackSteps(t, state, cfg, now, []fallbackStep{
-				{"reopened", windowAt(mainWindowReopened, clock.advance(time.Hour)), fallbackUnchanged, fallbackRoleMain, 1, fallbackNoticeNone},
-				{"main limit", limitAt(1, fallbackRoleMain, clock.advance(time.Hour)), fallbackSwitchRefused, fallbackRoleMain, 1, fallbackNoticeRefused},
+				{"reopened before the refusal", windowAt(mainWindowReopened, refused), fallbackUnchanged, fallbackRoleMain, 1, fallbackNoticeNone},
+				{"reopened", windowAt(mainWindowReopened, clock.advance(time.Hour)), fallbackRearmed, fallbackRoleMain, 2, fallbackNoticeNone},
+				{"reopened again", windowAt(mainWindowReopened, clock.advance(time.Minute)), fallbackUnchanged, fallbackRoleMain, 2, fallbackNoticeNone},
+				{"replayed refused limit", limitAt(1, fallbackRoleMain, refused), fallbackStale, fallbackRoleMain, 2, fallbackNoticeNone},
+				{"main limit", limitAt(2, fallbackRoleMain, clock.advance(time.Hour)), fallbackSwitchRefused, fallbackRoleMain, 2, fallbackNoticeRefused},
+				{"main limit again", limitAt(2, fallbackRoleMain, clock.advance(time.Minute)), fallbackSwitchRefused, fallbackRoleMain, 2, fallbackNoticeNone},
 			})
 		})
 	}
