@@ -229,7 +229,9 @@ func TestDeliveryExecutorTicketsExecuteOnce(t *testing.T) {
 		reads, posts := 0, 0
 		read := func(context.Context, surface.Conversation, string) (deliveryHistory, error) {
 			reads++
-			<-release
+			if reads == 1 {
+				<-release
+			}
 			return executorHistory(conv, "key", surface.MessageRef{}), nil
 		}
 		var readErr error
@@ -256,7 +258,9 @@ func TestDeliveryExecutorTicketsExecuteOnce(t *testing.T) {
 		ref := surface.MessageRef{Conv: conv, ID: "message"}
 		post := func(context.Context, surface.Conversation, string) (deliveryResult, error) {
 			posts++
-			<-release
+			if posts == 1 {
+				<-release
+			}
 			return deliveryResult{Accepted: true, Key: "key", Ref: ref}, nil
 		}
 		var postErr error
@@ -319,5 +323,40 @@ func TestDeliveryExecutorQueueRefusalAndCancellation(t *testing.T) {
 		release <- struct{}{}
 		synctest.Wait()
 		dispatchResult(t, first, nil)
+	})
+}
+
+func TestDeliveryExecutorCancellationReleasesIssuedTicket(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		q := newDispatchQueue(2)
+		defer q.cancel()
+		e := &deliveryExecutor{queue: q}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		conv := surface.Conversation{Channel: "channel"}
+		ref := surface.MessageRef{Conv: conv, ID: "recovered"}
+		reads := 0
+		callbacks := deliveryCallbacks{
+			history: func(context.Context, surface.Conversation, string) (deliveryHistory, error) {
+				reads++
+				if reads == 1 {
+					cancel()
+					return executorHistory(conv, "key", surface.MessageRef{}), nil
+				}
+				return executorHistory(conv, "key", ref), nil
+			},
+			post: func(context.Context, surface.Conversation, string) (deliveryResult, error) {
+				t.Error("post invoked after cancellation")
+				return deliveryResult{}, nil
+			},
+		}
+		if got, err := e.deliver(ctx, conv, "key", callbacks); got != (surface.MessageRef{}) || !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled delivery = %+v, %v", got, err)
+		}
+		synctest.Wait()
+		got, err := e.deliver(context.Background(), conv, "key", callbacks)
+		if err != nil || got != ref || reads != 2 || len(e.running) != 0 {
+			t.Fatalf("recovery = %+v, %v; reads = %d", got, err, reads)
+		}
 	})
 }
