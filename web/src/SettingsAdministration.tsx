@@ -39,6 +39,6 @@ export function SettingsAdministration(props: {
       <p>{t("settings.permissionsNote")}</p>
       {!signedOut && me && <SettingsAction key={me.person} check={trusts}><Trusts /></SettingsAction>}
     </>}
-    <p className="muted">{t(category === "limits" ? "conversationLimit.otherLimits" : "settings.noEditor")}</p>
+    <p className="muted">{t(category === "permissions" ? "trustWithdrawal.noOtherEditor" : category === "limits" ? "conversationLimit.otherLimits" : "settings.noEditor")}</p>
   </fieldset>;
 }
