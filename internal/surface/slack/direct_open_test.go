@@ -257,8 +257,9 @@ func TestDirectOpenCancellationAndValidation(t *testing.T) {
 	if got, err := o.open(context.Background(), ""); err == nil || got != (surface.Conversation{}) {
 		t.Fatalf("missing person = %+v, %v", got, err)
 	}
-	var zero directOpener
-	if got, err := zero.open(context.Background(), "person"); err == nil || got != (surface.Conversation{}) {
-		t.Fatalf("unconfigured opener = %+v, %v", got, err)
+	for _, unconfigured := range []*directOpener{{callback: callback}, {workspace: "workspace"}, {}} {
+		if got, err := unconfigured.open(context.Background(), "person"); err == nil || got != (surface.Conversation{}) {
+			t.Fatalf("unconfigured opener = %+v, %v", got, err)
+		}
 	}
 }
