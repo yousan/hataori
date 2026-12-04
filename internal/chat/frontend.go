@@ -40,12 +40,14 @@ type FrontEnd struct {
 	// private report metadata, never conversation contents.
 	ReportDraft func(context.Context, int64, uint64) (report.Draft, uint64, error)
 	// ReportSummary runs only for an authenticated owner choice on its offer.
-	ReportSummary func(context.Context, int64, uint64) (report.Draft, error)
-	Name          string // the client's name, as scopes name their owner
-	Driver        surface.Driver
-	Outbox        *Outbox
-	API           func(control.Caller) control.API // the core, as one caller
-	Trigger       string                           // the word that starts a thread
+	ReportSummary     func(context.Context, int64, uint64) (report.Draft, error)
+	ReportTracker     *report.Tracker
+	ReportPrivacyNote string
+	Name              string // the client's name, as scopes name their owner
+	Driver            surface.Driver
+	Outbox            *Outbox
+	API               func(control.Caller) control.API // the core, as one caller
+	Trigger           string                           // the word that starts a thread
 	// People is the instance's people config. The front end uses it only
 	// to find the owner: whether a direct message is the owner's, the
 	// owner's id on this service to send the login alert to, and whose

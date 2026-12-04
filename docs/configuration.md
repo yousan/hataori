@@ -1012,9 +1012,32 @@ They do not establish actual macOS worker sleep/login-session runtime support.
 `report_offers` is an instance-level boolean, default `true`. A failure that
 has a report draft offers it privately to the instance owner through a linked
 chat front end. Set `"report_offers": false` to disable these notices; the
-read-only `hataori report THREAD --root DIR` command still works. No report is
+read-only `hataori report THREAD --root DIR` command still works. With the default empty tracker destination, no report is
 submitted automatically. See [owner report offers](report-offers.md) for
 recipient, deduplication, delivery and new-front-end requirements.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `report_dsn` | string | `""` | HTTPS Sentry-compatible DSN, supplied by the operator. Empty means no tracker, no new sending buttons, and no sending. There is no built-in destination. Invalid DSNs stop configuration loading without echoing the value. |
+| `report_privacy_note` | string | `""` | Optional notice of up to 500 characters, shown beside the destination host and agent-quota disclosure. For retention and deletion information; never sent in an event. |
+
+A configured destination offers **Summarize and send**, **Summarize and send
+(always)** and **Don't send**. No tracker offer state includes a GitHub issue
+link. With no destination, the original **Review issue draft** link remains;
+`hataori report` still prints the draft and its URL. Always applies to
+new groups created after consent; **Stop sending automatically** clears it.
+Consent is durable and specific to the owner and exact destination. Changing
+the destination requires a fresh choice. `report_offers: false` also disables
+tracker choices and automatic sending; the CLI never submits to a tracker.
+
+Events contain only draft title/reason, version/OS/architecture/adapter/CLI
+version/operation tags, state/date, a validated fact-derived summary, the existing grouping
+fingerprint and a random event ID. They omit private thread/chat/user identities,
+links, repositories, paths, raw conversation, configuration and credentials.
+Twenty attempts per rolling hour are allowed across the instance. HTTPS sends
+have a ten-second timeout and no redirects or retries; uncertain deliveries
+remain claimed across restart. See [sending failure reports](error-reports.md#optional-tracker-delivery)
+for the complete field list, summary privacy boundary and receipt behavior.
 
 ## Optional chat history reads
 

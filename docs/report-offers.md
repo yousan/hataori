@@ -82,3 +82,14 @@ absence of an action token, and preservation of the full fallback text on
 both POST and PATCH. Oversized tests inspect the exact limit notice and every
 byte of the complete downloadable attachment while replaying the same captured
 responses. No synthetic response is represented as a new capture.
+
+When `report_dsn` is configured, tracker choices replace the optional summary
+button. Grouping and private-message delivery remain shared front-end policy.
+The first failure owns the group's sole summary/send, and later failures only
+update its count. See [tracker delivery](error-reports.md#optional-tracker-delivery)
+for consent, exact-event receipts and replay behavior. With no destination the
+original summary choice, notice and **Review issue draft** link are unchanged,
+as is the draft and URL printed by `hataori report`. Tracker offers contain no
+GitHub issue link in any state: pending, sent once, declined, automatic, failed
+or rate-limited. Their notice, choices (or automatic receipt and Stop choice),
+and exact attempted event remain available, including in oversized attachments.
