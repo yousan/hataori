@@ -26,7 +26,11 @@ export async function retryHdiutil(args, {
       return run(...(force ? ['detach', '-force', ...args.slice(1)] : args));
     } catch (error) {
       const busy = error.status === 16 || /resource busy/iu.test(`${error.stderr ?? ''}\n${error.stdout ?? ''}`);
-      if (!['create', 'convert', 'detach'].includes(command) || !busy) throw error;
+      // Hosted convert can return exit 1 with this exact captured diagnostic.
+      // Do not generalize exit 1, EAGAIN text, or other commands to busy.
+      const convertUnavailable = command === 'convert' && error.status === 1 &&
+        error.stderr?.trim() === 'hdiutil: convert failed - Resource temporarily unavailable';
+      if (!['create', 'convert', 'detach'].includes(command) || !(busy || convertUnavailable)) throw error;
       if (await onBusy()) return;
       if (attempt === 4) throw error;
       const delay = attempt * 1000;

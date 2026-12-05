@@ -489,8 +489,9 @@ type fileScope struct {
 }
 
 type filePerson struct {
-	Name string   `json:"name"`
-	IDs  []string `json:"ids"`
+	Automation bool     `json:"automation"`
+	Name       string   `json:"name"`
+	IDs        []string `json:"ids"`
 }
 
 // ParseConfig parses a config. Every error is one line that names the key.
@@ -931,7 +932,7 @@ func (c *Config) people(list []filePerson, scopes []fileScope) error {
 	names, owners := map[string]bool{}, map[string]string{} // id → name
 	for i, fp := range list {
 		key := fmt.Sprintf("people[%d]", i)
-		p := people.Person{Name: strings.TrimSpace(fp.Name)}
+		p := people.Person{Name: strings.TrimSpace(fp.Name), Automation: fp.Automation}
 		switch {
 		case p.Name == "":
 			return missing(key + ".name")

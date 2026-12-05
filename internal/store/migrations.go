@@ -879,6 +879,16 @@ var migrations = []Migration{
 	{Name: "sessions.agent_after_turn", Up: execAll(
 		`ALTER TABLE sessions ADD COLUMN agent_after_turn INTEGER NOT NULL DEFAULT 0`,
 	)},
+	{Name: "chat_call_retries", Up: execAll(
+		`CREATE TABLE chat_call_retries (
+			client TEXT NOT NULL,
+			channel TEXT NOT NULL,
+			thread TEXT NOT NULL,
+			message TEXT NOT NULL,
+			at INTEGER NOT NULL,
+			PRIMARY KEY (client, channel, thread, message)
+		)`,
+	)},
 	// Older binaries must not silently drop daemon-only copy capabilities
 	// from pending inputs or approved proposals stored by this version.
 	{Name: "scope file copy receipts", Up: execAll()},
