@@ -85,8 +85,10 @@ merged when all of these hold for its exact current head:
    that head, with no blocking finding.
 
 A merged train is verified by its train run plus the newest `main` run
-that contains its merges.
-If it fails, find the PR that broke it, revert or fix it, and merge nothing
+that contains its merges. Keep the train's full-suite evidence: a later
+docs-only main push can cancel a code run and skip those jobs, so the newest
+main run alone does not prove full-suite coverage of earlier merges.
+If the newest main run fails, find the PR that broke it, revert or fix it, and merge nothing
 else until main is green again.
 
 ## Draft and filtered checks
@@ -108,8 +110,9 @@ dependencies, generated assets and unknown paths remain code. Existing
 skipped job keeps its check name; a skipped matrix has the aggregate `tmux`
 check, not ten executed version checks. On main, compatibility is selected
 from its complete path/dependency/policy diff; manual tmux dispatch retains
-its explicit revision/test inputs. Newer main pushes cancel superseded runs of workflows with macOS jobs;
-train pushes keep a separate concurrency group per run. Pages is unchanged.
+its explicit revision/test inputs. Newer main pushes cancel superseded runs
+of workflows with macOS jobs; train pushes keep a separate concurrency group
+per run. Pages is unchanged.
 
 ## CI when no macOS runner is available
 
