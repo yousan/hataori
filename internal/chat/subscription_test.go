@@ -132,3 +132,31 @@ func TestSubscriptionQuestionButtonAndReplyRefused(t *testing.T) {
 		t.Fatalf("question state=%s", state)
 	}
 }
+
+// A failed outbox write must not mark the changed set as notified.
+func TestSubscriptionStartupNoticeRollsBackWithOutbox(t *testing.T) {
+	f := newFront(t, workspaces{})
+	ctx := context.Background()
+	if _, err := f.core.Store.DB.Exec(`CREATE TRIGGER reject_subscription_notice BEFORE INSERT ON chat_outbox BEGIN SELECT RAISE(FAIL,'unavailable'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.fe.SubscriptionStartupNotice(ctx, "restriction A"); err == nil {
+		t.Fatal("failed outbox accepted")
+	}
+	var n int
+	if err := f.core.Store.DB.QueryRow(`SELECT count(*) FROM chat_notices WHERE message LIKE 'subscription-start-set:%'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("retained failed receipt: %d %v", n, err)
+	}
+	if _, err := f.core.Store.DB.Exec(`DROP TRIGGER reject_subscription_notice`); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.fe.SubscriptionStartupNotice(ctx, "restriction A"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.fe.SubscriptionStartupNotice(ctx, "restriction A"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.core.Store.DB.QueryRow(`SELECT count(*) FROM chat_outbox WHERE message LIKE '%restriction A%'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("retry notice: %d %v", n, err)
+	}
+}
