@@ -187,14 +187,14 @@ func TestDashboardChoosesForABlockedStart(t *testing.T) {
 
 // A person who is not the owner reads the statement and sees no choices.
 func TestDashboardBlockedStartOfANonOwner(t *testing.T) {
+	t.Parallel()
 	r := blockedRoot(t)
 	startDaemon(t, r.root)
 	r.connected(t)
 	r.driver.Inject(c1, fakesurface.Webhook(e2eHook), "!go repo:"+bareRepo(t)+" reply never")
 	th := r.thread(t, 0)
 	r.blockedMessage(t, th)
-	dashboardHook = func(c *control.Caller) { c.Principal, c.Scopes, c.May = "dispatch", []string{"c1"}, control.OpRead }
-	t.Cleanup(func() { dashboardHook = nil })
+	hooksAt(t, r.root).dashboard = func(c *control.Caller) { c.Principal, c.Scopes, c.May = "dispatch", []string{"c1"}, control.OpRead }
 	b := newBrowser(t)
 	b.call("Page.enable", map[string]any{})
 	b.call("Page.navigate", map[string]any{"url": signinLink(t, r.root)})
@@ -210,6 +210,7 @@ func TestDashboardBlockedStartOfANonOwner(t *testing.T) {
 // opens the supervisor's thread; one whose agent could not be started says
 // that, and offers no choices.
 func TestDashboardFailedStartBySupervisor(t *testing.T) {
+	t.Parallel()
 	flag := filepath.Join(t.TempDir(), "fail")
 	repo := bareRepo(t)
 	r, _ := svRoot(t, true, autonomy("act"), func(cfg map[string]any) {
@@ -220,8 +221,7 @@ func TestDashboardFailedStartBySupervisor(t *testing.T) {
 		cfg["adapters"] = map[string]any{fake.Name: ad}
 	})
 	issued := make(chan func(string) (string, error), 1)
-	supervisorHook = func(i func(string) (string, error), _ func(string)) { issued <- i }
-	t.Cleanup(func() { supervisorHook = nil })
+	hooksAt(t, r.root).supervisor = func(i func(string) (string, error), _ func(string)) { issued <- i }
 	startDaemon(t, r.root)
 	r.connected(t)
 	owner, err := wire.Dial(r.root)
@@ -266,8 +266,10 @@ func TestDashboardFailedStartBySupervisor(t *testing.T) {
 // choice that the thread does not wait for, or of an unknown kind, changes
 // nothing.
 func TestDashboardChooseRoute(t *testing.T) {
-	clock := useClock(t)
+	t.Parallel()
+	clock := newClock()
 	d := newPasskeyDash(t)
+	hooksAt(t, d.root).dashboardNow = clock.now
 	setConfig(t, d.root, func(cfg map[string]any) { cfg["adapters"] = blockedAdapters() })
 	logged := startDaemonLog(t, d.root)
 	t.Cleanup(func() {
@@ -356,8 +358,7 @@ func TestDashboardChooseRoute(t *testing.T) {
 	still("after the refused requests on the web listener", id)
 
 	// Not the owner: refused by the core, and logged.
-	dashboardHook = func(c *control.Caller) { c.Principal, c.Scopes, c.May = "grace", []string{"s"}, control.OpRead }
-	t.Cleanup(func() { dashboardHook = nil })
+	hooksAt(t, d.root).dashboard = func(c *control.Caller) { c.Principal, c.Scopes, c.May = "grace", []string{"s"}, control.OpRead }
 	for choice, op := range map[string]string{"without project settings": "StartWithoutSettings", "trusted": "Trust", "closed": "CloseThread"} {
 		if code, b := r.act(base, dashboard.ChoosePath, s, body(id, f, choice)); code != http.StatusForbidden {
 			t.Errorf("%s by grace: %d %s", choice, code, b)
@@ -367,7 +368,7 @@ func TestDashboardChooseRoute(t *testing.T) {
 		}
 	}
 	still("after a person who is not the owner", id)
-	dashboardHook = nil
+	hooksAt(t, d.root).dashboard = nil
 
 	// A fresh sign-in on the web listener takes one; then none is open.
 	web, _ = r.webLink()

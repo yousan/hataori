@@ -178,6 +178,7 @@ func toolScript(t *testing.T, tool string, args map[string]any) string {
 // recording that; a turn that writes none gets no line, whatever changed
 // on the host meanwhile, and neither does a write that did not fit.
 func TestSupervisorUserFileChanges(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t)
 	dir := userFiles(t, wt.r.root, map[string]string{"USER.md": "The people here read Japanese.\n"})
 	stop, owner, sv := wt.start(t)
@@ -281,6 +282,7 @@ func TestSupervisorUserFileChanges(t *testing.T) {
 // call that an interrupted turn left running does, is named with the next
 // one's, or when the conversation is closed.
 func TestConversationsUserFileChanges(t *testing.T) {
+	t.Parallel()
 	f := newSvTalks(t, "")
 	a, b := f.talk(t, "a"), f.talk(t, "b")
 	writes(t, f.owner, a, "wa", toolScript(t, supervisor.ToolWrite, map[string]any{"path": "AGENTS.md", "text": "One issue per thread.\n"}))

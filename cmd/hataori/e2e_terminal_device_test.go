@@ -81,9 +81,10 @@ func commandTTY(t *testing.T, root string) string {
 // host opened, in Threads and Thread, also to a caller that may not read
 // text; HostTerminals still leaves that terminal out.
 func TestThreadTerminalIsTheSessionHostsPty(t *testing.T) {
+	t.Parallel()
 	root := terminalRoot(t)
 	setConfig(t, root, func(cfg map[string]any) { cfg["host_terminals"] = true })
-	dashboardHook = func(c *control.Caller) { c.Scopes, c.NoText = []string{"s"}, true }
+	hooksAt(t, root).dashboard = func(c *control.Caller) { c.Scopes, c.NoText = []string{"s"}, true }
 	runDaemon(t, root)
 	c, err := wire.Dial(root)
 	if err != nil {
@@ -133,6 +134,7 @@ func TestThreadTerminalIsTheSessionHostsPty(t *testing.T) {
 
 // An asleep thread has no terminal.
 func TestAsleepThreadHasNoTerminal(t *testing.T) {
+	t.Parallel()
 	root := terminalRoot(t)
 	setConfig(t, root, func(cfg map[string]any) { cfg["idle"] = "1s" })
 	runDaemon(t, root)
