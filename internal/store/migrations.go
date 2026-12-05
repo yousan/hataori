@@ -871,6 +871,7 @@ var migrations = []Migration{
 		)`,
 	)},
 	supervisorStopMigration,
+	callScanMigration,
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {
