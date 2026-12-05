@@ -530,6 +530,13 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 			rows[0].Message.ReplyTo = &surface.MessageRef{Conv: conv, ID: key}
 			return rows, nil
 		}
+		if sv.sv {
+			// A confined thread, such as a conversation a call opened, is
+			// never started with a prompt row (FrontEnd.start), so the
+			// answer replies to nothing; waiting for that row would only
+			// hold it back for the outbox's retries (#1671).
+			return rows, nil
+		}
 		// The trigger is in the channel; in the thread its prompt stands
 		// for it.
 		first, err := r.firstPos(ctx, e.Thread)

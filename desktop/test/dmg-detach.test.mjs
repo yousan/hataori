@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { detach, isMounted } from '../scripts/dmg-detach.mjs';
 
-const busy = new Error('fake detach failure');
+const busy = Object.assign(new Error('fake detach failure'), { status: 16 });
 
 test('a missing mount point or an ordinary directory is already detached', async t => {
   const root = await mkdtemp(path.join(tmpdir(), 'hataori-dmg-detach-'));
@@ -40,9 +40,9 @@ test('a mount still attached after every retry and force detach fails', async ()
     mounted: async () => true,
     sleep: async ms => { delays.push(ms); },
   }), error => error === busy);
-  assert.deepEqual(delays, [1000, 2000, 3000, 4000, 5000]);
+  assert.deepEqual(delays, [1000, 2000, 3000]);
   assert.deepEqual(calls, [
-    ...Array.from({ length: 5 }, () => ['detach', '/fixture/mount']),
+    ...Array.from({ length: 3 }, () => ['detach', '/fixture/mount']),
     ['detach', '-force', '/fixture/mount'],
   ]);
 });
@@ -51,10 +51,10 @@ test('force detach may report failure after the mount has disappeared', async ()
   let checks = 0;
   await detach('/fixture/mount', {
     hdiutil: () => { throw busy; },
-    mounted: async () => ++checks <= 5,
+    mounted: async () => ++checks <= 3,
     sleep: async () => {},
   });
-  assert.equal(checks, 6);
+  assert.equal(checks, 4);
 });
 
 test('mount inspection distinguishes device IDs and refuses unknown state', async () => {
@@ -74,4 +74,15 @@ test('successful detach needs no retry or mount inspection', async () => {
     mounted: () => assert.fail('successful detach needs no inspection'),
     sleep: () => assert.fail('successful detach needs no retry'),
   });
+});
+
+test('a non-busy detach failure is immediate even if the mount disappeared', async () => {
+  const denied = Object.assign(new Error('permission denied'), { status: 1 });
+  let calls = 0;
+  await assert.rejects(detach('/fixture/mount', {
+    hdiutil: () => { calls++; throw denied; },
+    mounted: () => assert.fail('non-busy failure must propagate without inspection'),
+    sleep: () => assert.fail('non-busy failure must not retry'),
+  }), error => error === denied);
+  assert.equal(calls, 1);
 });

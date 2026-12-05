@@ -339,6 +339,7 @@ func (a *Adapter) Probe(ctx context.Context, spec agent.Spec) (agent.Health, err
 		h.Detail = "auth status: " + err.Error()
 		return h, nil
 	}
+	h.SharedLogin = err == nil && SharedLogin(out)
 	h.LoggedIn = loggedIn
 	h.Unknown = ctx.Err() != nil
 	if !loggedIn {
