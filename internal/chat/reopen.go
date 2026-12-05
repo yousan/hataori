@@ -239,7 +239,7 @@ func (f *FrontEnd) pressReopen(s surface.Selection, rest string) {
 	}
 	scopes := f.scopesIn(s.Ref.Conv.Channel)
 	if t.State == control.Closed || t.State == control.Removed {
-		api := f.API(control.Caller{From: f.from(s.Author), Scopes: scopes, May: control.OpRead | control.OpReopen})
+		api := f.API(control.Caller{Webhook: s.Author.Kind == surface.Webhook, From: f.from(s.Author), Scopes: scopes, May: control.OpRead | control.OpReopen})
 		_, err := api.ReopenThread(ctx, thread)
 		var refusal *control.ReopenRefused
 		switch {
@@ -263,7 +263,7 @@ func (f *FrontEnd) pressReopen(s surface.Selection, rest string) {
 		ignored("not sent", err)
 		return
 	}
-	api := f.API(control.Caller{From: f.from(h.author), Scopes: scopes, May: control.OpRead | control.OpSend})
+	api := f.API(control.Caller{Webhook: h.author.Kind == surface.Webhook, From: f.from(h.author), Scopes: scopes, May: control.OpRead | control.OpSend})
 	for deadline := time.Now().Add(startWait); ; {
 		err = api.Send(ctx, thread, message, control.Input{Text: h.text,
 			Link: &control.LinkRef{Client: f.Name, Channel: h.conv.Channel, Thread: h.conv.Thread}}, control.Deliver)

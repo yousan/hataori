@@ -29,6 +29,8 @@ import (
 // RemoteMachine is configured authority, never populated from worker output.
 // Open verifies the pinned binding independently on each new connection.
 type RemoteMachine struct {
+	SharedLogin func(context.Context, string, string) bool
+
 	Failed            func(error)
 	Connection        func() Connection
 	Status            func() control.MachineAvailability

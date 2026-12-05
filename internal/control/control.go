@@ -103,6 +103,9 @@ var Efforts = []string{"low", "medium", "high", "xhigh", "max"}
 // API is the core's single entry point. Implementations are bound to one
 // Caller and refuse any call the Caller may not make.
 type API interface {
+	// HostStatus reads the local daemon host through a supervisor-bound
+	// connection, with no caller-selected path or machine. Since 4.8.
+	HostStatus(ctx context.Context) (HostStatus, error)
 	// Threads lists the threads the caller may see that match f.
 	Threads(ctx context.Context, f Filter) ([]ThreadInfo, error)
 	// Thread returns state, open requests and the last output, capped at
@@ -411,6 +414,10 @@ type API interface {
 // Start, Send, Answer, Stop, Close and Remove are refused unless the
 // Principal is the owner or one of the people of the thread's scope.
 type Caller struct {
+	// Webhook is authenticated by the chat adapter, never by a wire request.
+	// Durable caller records retain it; it does not replace person/scope grants.
+	Webhook bool
+
 	// DashboardGrant binds a member link request to one approved non-bearer intent.
 	// A browser session and a plugin never acquire sign-in permission from it.
 	DashboardGrant *DashboardGrant
@@ -562,6 +569,8 @@ const (
 	// OpTrust may let the files a start-up dialog named through for a
 	// scope's repository, and withdraw that (Trust, Untrust). The core
 	// honours it only for the owner. Since 3.28.
+	// The in-process owner dashboard also uses this grant for explicit scoped
+	// conversation-limit configuration; socket operations are unchanged.
 	OpTrust
 	// OpReopen may reopen a closed or removed thread (ReopenThread). The
 	// core honours it only for the owner: the owner's connection on the
