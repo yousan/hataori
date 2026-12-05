@@ -36,7 +36,7 @@ func takeInRoot(t *testing.T) (*chatRoot, string) {
 		cfg["adapters"] = map[string]any{fake.Name: fake.Config{Command: []string{os.Args[0], "fake"},
 			Env: []string{"PATH=" + os.Getenv("PATH")}, Terminal: true, Hataori: os.Args[0], Record: record}}
 	})
-	hooksAt(t, r.root).hostTerms = func(l *hostterm.Lister) { l.Tmux = takeSocket() }
+	hooksAt(t, r.root).hostTerms = func(l *hostterm.Lister) { l.Tmux = takeSocket(r.root) }
 	startDaemon(t, r.root)
 	r.connected(t)
 	return r, record
@@ -257,6 +257,7 @@ func TestTakenInWindowClosesAndTheThreadGoesOn(t *testing.T) {
 // holder's Alive says gone, and the thread goes asleep with reason "window
 // closed", its relay host ended.
 func TestTakenInWindowKilled(t *testing.T) {
+	t.Parallel()
 	r, _ := takeInRoot(t)
 	g := newTakeRigWith(t, r.root, false, "")
 	g.tmux(t, "new-window", "-d", "-t", "work", "sleep 600")

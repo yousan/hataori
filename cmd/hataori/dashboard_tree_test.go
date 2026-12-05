@@ -35,6 +35,7 @@ func (b *browser) unfoldHosts() {
 // each; the host terminals last, folded at first; a node's fold kept
 // across a reload; and the tree driven from the keyboard.
 func TestDashboardTreeChannels(t *testing.T) {
+	t.Parallel()
 	rig := newHostTerminalRig(t)
 	r := newChatRoot(t, func(cfg map[string]any) {
 		cfg["scopes"] = []map[string]any{

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -67,6 +68,16 @@ type hostTerminalRig struct {
 	input   string   // a file holding every byte the pane's command gets as input
 }
 
+// tmuxServers numbers the tmux servers the tests start.
+var tmuxServers atomic.Int64
+
+// ownTmuxServer is the socket name of a tmux server of one test's own: tests
+// that run at the same time never share a server, so none lists, types into
+// or kills another's panes.
+func ownTmuxServer(prefix string) string {
+	return fmt.Sprintf("%s-%d-%d", prefix, os.Getpid(), tmuxServers.Add(1))
+}
+
 func newHostTerminalRig(t *testing.T) hostTerminalRig {
 	t.Helper()
 	if _, err := exec.LookPath("tmux"); err != nil {
@@ -75,7 +86,7 @@ func newHostTerminalRig(t *testing.T) hostTerminalRig {
 		}
 		t.Skip("no tmux")
 	}
-	r := hostTerminalRig{socket: []string{"-L", fmt.Sprintf("hataori-dash-test-%d", os.Getpid()), "-f", "/dev/null"}}
+	r := hostTerminalRig{socket: []string{"-L", ownTmuxServer("hataori-dash-test"), "-f", "/dev/null"}}
 	tmux := func(args ...string) string {
 		t.Helper()
 		cmd := exec.Command("tmux", append(append([]string{}, r.socket...), args...)...)
@@ -209,6 +220,7 @@ func TestDaemonKnowsTheNamesOfItsBinary(t *testing.T) {
 // is off or the caller is not the owner; 401 signed out; a foreign Host or
 // Origin refused; nothing but GET or HEAD.
 func TestDashboardHostTerminalsRoute(t *testing.T) {
+	t.Parallel()
 	rig := newHostTerminalRig(t)
 	root := terminalRoot(t)
 	hooksAt(t, root).hostTerms = func(l *hostterm.Lister) { l.Tmux = rig.socket }
