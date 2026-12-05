@@ -1,0 +1,11 @@
+#!/usr/bin/env node
+// A process-level hdiutil stub; no disk images or mounts are touched.
+import fs from 'node:fs';
+const calls = JSON.parse(fs.readFileSync(process.env.HDIUTIL_CALLS, 'utf8'));
+calls.push(process.argv.slice(2));
+fs.writeFileSync(process.env.HDIUTIL_CALLS, JSON.stringify(calls));
+if (calls.length <= Number(process.env.HDIUTIL_FAILURES)) {
+  process.stderr.write(process.env.HDIUTIL_MESSAGE + '\n');
+  process.exit(Number(process.env.HDIUTIL_STATUS));
+}
+console.log('stub hdiutil succeeded');
