@@ -191,6 +191,7 @@ func versionIn(t *testing.T, answer string) (version, text string) {
 // two changes nothing and its answer gives the other's content, and after it
 // wrote again both changes are in the file. So are all when both go on.
 func TestConversationsWriteOneFileAtOnce(t *testing.T) {
+	t.Parallel()
 	f := newSvTalks(t, "")
 	ids := map[string]control.ThreadID{"a": f.talk(t, "a"), "b": f.talk(t, "b")}
 	m := map[string]*supervisor.MCP{"a": f.tools(t, ids["a"]), "b": f.tools(t, ids["b"])}
