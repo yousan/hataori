@@ -28,12 +28,12 @@ func reportSummaryHostMain(args []string, stderr io.Writer) int {
 	return 0
 }
 
-func requestedReportSummary(ctx context.Context, root string, cfg *instance.Config, db *sql.DB, thread int64, pos uint64) (report.Draft, error) {
+func requestedReportSummary(ctx context.Context, root string, cfg *instance.Config, db *sql.DB, thread int64, pos uint64, identity func(string) agent.ReportIdentity) (report.Draft, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
 		return report.Draft{}, err
 	}
-	return report.Summarize(ctx, db, thread, pos, reportIdentity, reportIssueURL, func(ctx context.Context, name, scope, prompt string) (string, error) {
+	return report.Summarize(ctx, db, thread, pos, identity, reportIssueURL, func(ctx context.Context, name, scope, prompt string) (string, error) {
 		settings, ok := cfg.Adapters[name]
 		if !ok {
 			return "", errors.New("failed thread's agent is no longer configured")
