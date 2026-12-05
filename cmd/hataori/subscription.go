@@ -58,7 +58,7 @@ func startSubscriptionNotices(ctx context.Context, c *core.Core, fronts []*chat.
 	go func() {
 		defer close(done)
 		waitSubscriptionMachines(nctx, r)
-		subscriptionStartupNotice(nctx, c, fronts, epoch)
+		subscriptionStartupNotice(nctx, c, fronts)
 		for {
 			select {
 			case <-nctx.Done():
@@ -84,7 +84,7 @@ func startSubscriptionNotices(ctx context.Context, c *core.Core, fronts []*chat.
 	return func() { cancel(); <-done }
 }
 
-func subscriptionStartupNotice(ctx context.Context, c *core.Core, fronts []*chat.FrontEnd, epoch string) {
+func subscriptionStartupNotice(ctx context.Context, c *core.Core, fronts []*chat.FrontEnd) {
 	var lines []string
 	scopes := make([]string, 0, len(c.Scopes))
 	for s := range c.Scopes {
@@ -94,11 +94,11 @@ func subscriptionStartupNotice(ctx context.Context, c *core.Core, fronts []*chat
 	for _, scope := range scopes {
 		var names []string
 		for _, name := range c.People.Of(scope) {
-			if name == c.People.Owner() {
+			if name == c.People.Owner() || c.People.Automation(name) {
 				continue
 			}
-			// Automation-only built-in identities are not human seats. A person with
-			// any chat identity may act as a human, so list that person in the warning.
+			// Without an explicit automation annotation, a chat identity may be
+			// human. Neither a numeric ID nor missing human activity proves a webhook.
 			human := false
 			for _, f := range fronts {
 				human = human || len(c.People.IDs(name, f.Name)) > 0
@@ -128,13 +128,13 @@ func subscriptionStartupNotice(ctx context.Context, c *core.Core, fronts []*chat
 		c.Log.Warn("subscription login restricts scope people", "scope", scope, "people", strings.Join(names, ", "), "agent", name)
 		lines = append(lines, scope+": "+strings.Join(names, ", "))
 	}
-	if len(lines) == 0 {
-		return
+	text := ""
+	if len(lines) > 0 {
+		text = "On destinations with subscription or unverified logins, the listed non-owner people cannot start threads, send input, answer requests or stop work as humans; configured webhook and built-in automation callers retain their existing permissions.\nYou can accept this owner-and-automation-only access or use an API-billed login on the affected scope destinations to allow these people.\nPotentially restricted people (unclassified chat IDs are included):\n" + strings.Join(lines, "\n")
 	}
-	text := "Subscription or unverified logins restrict these scopes to the owner and configured automations on the affected destinations. Restricted people:\n" + strings.Join(lines, "\n")
 	for _, f := range fronts {
 		if len(c.People.IDs(c.People.Owner(), f.Name)) > 0 {
-			if err := f.TellOwner(ctx, "subscription-start:"+epoch, text); err != nil && ctx.Err() == nil {
+			if err := f.SubscriptionStartupNotice(ctx, text); err != nil && ctx.Err() == nil {
 				c.Log.Warn("subscription owner notice failed", "err", err)
 			}
 			return
