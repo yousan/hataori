@@ -10,10 +10,10 @@ permissions:
   contents: read
 
 concurrency:
-  # A PR identifies its source branch, including PRs from forks. Every
-  # non-PR run gets its own group, so even pending main/tag runs survive.
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Superseded PR and main push runs cancel within their workflow.
+  # Other events keep a separate group per run, including train/tag pushes.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
 jobs:
   changes:
@@ -67,8 +67,8 @@ jobs:
         run: CGO_ENABLED=0 go build ./...
       - name: compile tests without running them
         run: go test -exec /bin/true ./...
-      - name: core and adapter boundary
-        run: go test ./cmd/hataori -run '^TestAdaptersOnlyUnderCmd$' -count=1
+      - name: core and adapter boundary and removal allow-list
+        run: go test ./cmd/hataori -run '^(TestAdaptersOnlyUnderCmd|TestRemovalsAreAllowListed)$' -count=1
 
   # The full suites run on pushes to main and train/**. A pull request gates on the
   # cheap checks above plus a local run of its merge result (docs/testing.md).
