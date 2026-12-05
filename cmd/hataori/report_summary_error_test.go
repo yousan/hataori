@@ -17,6 +17,7 @@ import (
 
 // This is an isolated command-policy test, with no real CLI or agent output.
 func TestReportCommandSummaryFailureShowsCause(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	for _, dir := range []string{"state", "config"} {
