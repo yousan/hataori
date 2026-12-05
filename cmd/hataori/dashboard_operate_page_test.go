@@ -344,6 +344,7 @@ func TestDashboardOperateEndsInThePage(t *testing.T) {
 // With host input off, a host pane's tab shows no switch: the server says
 // the person may not operate.
 func TestDashboardOperateSwitchNeedsHostInput(t *testing.T) {
+	t.Parallel()
 	r := newOperateRigWith(t, "5m", false, nil)
 	startThread(t, r.root, "t1", "reply from a thread")
 	b := r.operatePage(t, signinLink(t, r.root))
@@ -362,6 +363,7 @@ func TestDashboardOperateSwitchNeedsHostInput(t *testing.T) {
 // more than five minutes old is told to sign in again, and a fresh sign-in
 // starts at once.
 func TestDashboardOperateOnTheWebInThePage(t *testing.T) {
+	t.Parallel()
 	t.Run("a passkey", func(t *testing.T) {
 		r := newOperateRig(t, "5m", nil)
 		startThread(t, r.root, "t1", "reply from a thread")
