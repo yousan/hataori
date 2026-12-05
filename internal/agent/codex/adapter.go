@@ -153,6 +153,7 @@ func (a *Adapter) Probe(ctx context.Context, spec agent.Spec) (agent.Health, err
 	_, stderr, err := a.run(ctx, spec, "login", "status")
 	if err == nil {
 		h.LoggedIn = true
+		h.SharedLogin = SharedLogin(stderr)
 	} else {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
