@@ -793,7 +793,7 @@ Result: [`ClientState`]
 
 ### Operation `Forge`
 
-Since 3.27. One read of a forge, read only, for a repository of the caller's scope (design, section 7.1): its issues, one issue with its comments, its pull requests, one pull request with its reviews, comments, changed files, merge state, merge commit and the checks of its head, or the checks and commit statuses of a branch, a tag or a commit. Only the daemon answers it, on a supervisor's token connection, for a repository its scope lists under `supervisor.repos`, named as listed there or by its forge name (`<owner>/<name>`, of any case), that has a forge name and a forge of the instance (`forges`) that serves its address; any other repository is `forbidden`, and nothing is read. Every other connection reaches the core, which answers `not_supported`. The daemon makes the request with the forge's token, which no message carries. Text written by an author without write access to the repository (a title, a pull request's branch, a body, a comment, a review) is left out unless the scope's `supervisor.trusted_authors` lists that login; the item then has `withheld` and still names its author. In a pull request so withheld, the paths of its changed files and of the comments on them, and the names of its head's checks, are left out too. A `checks` read leaves out the names of the checks of a ref that is a commit (4 to 40 hexadecimal digits) or a pull request's ref (one with a part `pull`), since whoever wrote that commit may have named them; a branch or a tag has them. The answer is the daemon's: the text left out never goes on the socket. No CI log is read. A forge's refusal or rate limit is `error`, with the forge's reason in its message. A daemon before 3.27 answers `not_supported`.
+Since 3.27. One read of a forge, read only, for a repository of the caller's scope (design, section 7.1): its issues, one issue with its comments, its pull requests, one pull request with its reviews, comments, changed files, merge state, merge commit and the checks of its head, or the checks and commit statuses of a branch, a tag or a commit. Only the daemon answers it, on a supervisor's token connection, for a repository its scope lists under `supervisor.repos`, named as listed there or by its forge name (`<owner>/<name>`, of any case), that has a forge name and a forge of the instance (`forges`) that serves its address; any other repository is `forbidden`, and nothing is read. Every other connection reaches the core, which answers `not_supported`. The daemon makes the request with the forge's token, which no message carries. Text written by an author without verified write access to the repository (a title, a pull request's branch, a body, a comment, a review) is left out unless the scope's `supervisor.trusted_authors` lists that login; the item then has `withheld` and still names its author. In a pull request so withheld, the paths of its changed files and of the comments on them, and the names of its head's checks, are left out too. A `checks` read leaves out the names of the checks of a ref that is a commit (4 to 40 hexadecimal digits) or a pull request's ref (one with a part `pull`), since whoever wrote that commit may have named them; a branch or a tag has them. The answer is the daemon's: the text left out never goes on the socket. No CI log is read. A forge's content-read refusal or rate limit is `error`, with the forge's reason in its message. A failed auxiliary author-permission lookup instead leaves that author unverified without failing the content read. A daemon before 3.27 answers `not_supported`.
 
 Since 3.29, the read `deployed` tells whether a commit, or a pull request's merge commit, is in the running daemon's build: the commit its build info records (`vcs.revision`, as `hataori version` shows it, and `vcs.modified`), and whether the commit asked about is that commit or an ancestor of it, as the forge compares the two. An unmerged pull request is answered `merged` false, with no comparison. When the build info records no commit, or the forge cannot tell (it does not know one of the commits, or refuses), `in` is absent and `reason` says why; only a refusal of the pull request's read is an `error`. A daemon before 3.29 answers it `error`, as a read it does not know.
 
@@ -1583,7 +1583,7 @@ Who wrote an item's text, as the forge says. Since 3.27.
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
 | `login` | string | required | the author's login on the forge |
-| `write` | boolean | optional | the author has write access to the repository |
+| `write` | boolean | optional | the forge verified the author has write access to the repository; false or absent means unverified |
 
 ### Type `ForgeIssue`
 
@@ -1599,7 +1599,7 @@ One issue of a list. Since 3.27.
 | `assignees` | [string] | optional | the logins it is assigned to |
 | `updated` | time | required | its last change |
 | `url` | string | required | the page a person opens |
-| `withheld` | boolean | optional | its author has no write access and the scope does not trust them: its title and body are left out |
+| `withheld` | boolean | optional | its author has no verified write access and the scope does not trust them: its title and body are left out |
 
 ### Type `ForgeIssueList`
 
@@ -1665,7 +1665,7 @@ One pull request of a list. Since 3.27.
 | `author` | `ForgeAuthor` | required | who opened it |
 | `updated` | time | required | its last change |
 | `url` | string | required | the page a person opens |
-| `withheld` | boolean | optional | its author has no write access and the scope does not trust them: its title, branch and body are left out |
+| `withheld` | boolean | optional | its author has no verified write access and the scope does not trust them: its title, branch and body are left out |
 
 ### Type `ForgePullList`
 
