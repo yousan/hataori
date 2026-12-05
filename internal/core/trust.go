@@ -362,6 +362,10 @@ func (c *Core) again(ctx context.Context, tx *store.Tx, id control.ThreadID, sco
 	if l.Session, err = res.LastInsertId(); err != nil {
 		return l, false, err
 	}
+	l.Session, err = c.newAttachmentSession(ctx, tx, l.Session)
+	if err != nil {
+		return l, false, err
+	}
 	if _, err := tx.ExecContext(ctx, `UPDATE threads SET state = ?, updated_at = ? WHERE id = ?`,
 		string(state), now, int64(id)); err != nil {
 		return l, false, err

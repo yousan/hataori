@@ -21,6 +21,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/yousan/hataori/internal/attachments"
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/store"
 )
@@ -49,8 +50,9 @@ const (
 // the daemon's own files, which it recorded before it made them
 // (supervisor_writes), are ever removed.
 type ScopeFiles struct {
-	Store *store.Store
-	Log   *slog.Logger
+	Copies *attachments.Manager
+	Store  *store.Store
+	Log    *slog.Logger
 	// Hook, when a test sets it, is called between two steps that something
 	// may come between: "entering" a directory and "opening" a file, once it
 	// was looked at; "making" a directory on the way; "made", once the

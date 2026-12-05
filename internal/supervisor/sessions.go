@@ -333,11 +333,11 @@ func (s *Sessions) APIOf(scope string, thread control.ThreadID, autonomy string)
 	api = Repos(api, scope, s.Scopes[scope].Repos, s.Log)
 	api = &asking{API: api, core: s.Core, scope: scope, thread: thread, keys: &s.starts, log: s.Log}
 	api = Reads(api, scope, s.Scopes[scope].Repos, s.Forges, s.Scopes[scope].Trusted, s.Build, s.Log)
-	if autonomy == Watch {
-		api = &watching{API: api, scope: scope, log: s.Log}
-	}
 	if s.Files != nil {
 		api = s.Files.API(api, scope, thread)
+	}
+	if autonomy == Watch {
+		api = &watching{API: api, scope: scope, log: s.Log}
 	}
 	if _, ok := s.Scopes[scope]; !ok {
 		return api
