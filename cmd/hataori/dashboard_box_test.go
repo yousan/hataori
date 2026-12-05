@@ -61,6 +61,7 @@ func inputsOf(t *testing.T, c *wire.Client, id control.ThreadID) []map[string]an
 // a turn runs the box says how a message is delivered; in the narrow
 // layout the box has a button that sends.
 func TestDashboardInputBoxSends(t *testing.T) {
+	t.Parallel()
 	r := boxRoot(t)
 	startDaemon(t, r.root)
 	r.connected(t)
@@ -212,6 +213,7 @@ func TestDashboardInputBoxWhereThereIsOne(t *testing.T) {
 // On the web listener the first send asks for the passkey check, then
 // sends.
 func TestDashboardInputBoxOnTheWeb(t *testing.T) {
+	t.Parallel()
 	d := newPasskeyDash(t)
 	startDaemon(t, d.root)
 	startThread(t, d.root, "t1", "reply first")

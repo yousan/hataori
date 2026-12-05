@@ -60,6 +60,7 @@ func opened(d *fakesurface.Driver, conv surface.Conversation) []surface.Conversa
 // nothing; a conversation that shows a thread is not linked to another.
 // The text form works on the second surface too.
 func TestAttachAThreadOnASecondSurface(t *testing.T) {
+	t.Parallel()
 	var two *fakesurface.Driver
 	r := newChatRoot(t, func(cfg map[string]any) {
 		root := cfg["drivers"].(map[string]any)[fakeSurface].(map[string]any)["id"].(string)

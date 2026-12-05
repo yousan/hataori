@@ -871,6 +871,7 @@ var migrations = []Migration{
 		)`,
 	)},
 	supervisorStopMigration,
+	callScanMigration,
 	{Name: "chat_call_retries", Up: execAll(
 		`CREATE TABLE chat_call_retries (
 			client TEXT NOT NULL,

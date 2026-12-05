@@ -44,6 +44,7 @@ func titlesRig(t *testing.T, r *chatRoot, inputs ...string) (*wire.Client, []con
 // the All threads table, with the whole title in the tooltip; the details
 // panel writes it short too, whole in its tooltip (#631).
 func TestDashboardThreadTitles(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, func(cfg map[string]any) { cfg["dashboard"] = map[string]any{"listen": "127.0.0.1:0"} })
 	const (
 		issue  = "Do https://github.com/acme/widgets/issues/12 (fix the login)"

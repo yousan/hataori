@@ -194,6 +194,7 @@ func handledOnce(t *testing.T, root, id string, owner control.API, th control.Th
 // twice and missing none. A call to an operation its grant lacks is
 // refused and logged.
 func TestPluginReadsFromItsPositionAndIsRefusedWhatItsGrantLacks(t *testing.T) {
+	t.Parallel()
 	exe, sum := exampleAs(t, "marker", nil)
 	nexe, nsum := exampleAs(t, "narrow", nil)
 	r := withPlugins(t, entry("marker", exe, sum, map[string]any{"record": true}, nil),
@@ -267,6 +268,7 @@ func TestPluginReadsFromItsPositionAndIsRefusedWhatItsGrantLacks(t *testing.T) {
 // config, and it is refused when its protocol major version differs; each
 // log line names both values.
 func TestPluginNotStartedForItsHashOrItsProtocol(t *testing.T) {
+	t.Parallel()
 	exe, sum := exampleAs(t, "badhash", nil)
 	pexe, psum := exampleAs(t, "oldproto", func(m map[string]any) { m["protocol"] = "2.0" })
 	wrong := strings.Repeat("0", 64)
@@ -347,6 +349,7 @@ func TestPluginKilledDuringATurn(t *testing.T) {
 // before_agent_run handler stops an input before it reaches the agent; the
 // thread names the plugin and the reason.
 func TestPluginRewritesCancelsAndStops(t *testing.T) {
+	t.Parallel()
 	exe, sum := exampleAs(t, "marker", nil)
 	r := withPlugins(t, entry("marker", exe, sum, nil, nil))
 	logged := startDaemonLog(t, r.root)
@@ -381,6 +384,7 @@ func TestPluginRewritesCancelsAndStops(t *testing.T) {
 // rewrites ORDER and puts its own tag after it, so the post shows the
 // order, the last one's tag first.
 func TestPluginHandlersRunByPriorityThenConfigOrder(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name               string
 		firstPri, otherPri float64
@@ -416,6 +420,7 @@ func TestPluginHandlersRunByPriorityThenConfigOrder(t *testing.T) {
 // unless the override skips, message_sending skips unless it blocks. The
 // gate's plugin is slow for SLOWIN, the outbox's for SLOWOUT.
 func TestPluginTimeoutPolicies(t *testing.T) {
+	t.Parallel()
 	for _, override := range []bool{false, true} {
 		t.Run(map[bool]string{false: "default", true: "override"}[override], func(t *testing.T) {
 			gexe, gsum := exampleAs(t, "gate", func(m map[string]any) {
