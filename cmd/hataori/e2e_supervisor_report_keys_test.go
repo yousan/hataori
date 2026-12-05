@@ -35,8 +35,7 @@ func newReportTest(t *testing.T, keys map[string]any) *reportTest {
 			sv[k] = v
 		}
 	})
-	frontEndHook = func(fe *chat.FrontEnd) { fe.Now, fe.Tick = wt.clk.Now, 10*time.Millisecond }
-	t.Cleanup(func() { frontEndHook = nil })
+	hooksAt(t, wt.r.root).frontEnd = func(fe *chat.FrontEnd) { fe.Now, fe.Tick = wt.clk.Now, 10*time.Millisecond }
 	return &reportTest{wakeTest: wt}
 }
 
@@ -82,6 +81,7 @@ func texts(d *fakesurface.Driver, conv surface.Conversation) []string {
 // Under "needed", a wake's answer that names nobody is not posted and one
 // that names a person is; a person's turn is posted.
 func TestReportNeeded(t *testing.T) {
+	t.Parallel()
 	rt := newReportTest(t, map[string]any{"report": "needed"})
 	stop, owner, sv, conv := rt.started(t)
 	defer stop()
@@ -103,6 +103,7 @@ func TestReportNeeded(t *testing.T) {
 // that name nobody, in one period, are posted together as one message at
 // its end, once, also with a restart during the period and one after.
 func TestReportDigestAcrossARestart(t *testing.T) {
+	t.Parallel()
 	rt := newReportTest(t, map[string]any{"report": "digest", "report_every": "1h"})
 	stop, owner, sv, conv := rt.started(t)
 	before := len(postsIn(rt.r.driver, conv))
@@ -154,6 +155,7 @@ func TestReportDigestAcrossARestart(t *testing.T) {
 // Under mention "never", no post in the thread mentions anyone: not an
 // answer that names a person, and not the ping of a failed turn.
 func TestMentionNever(t *testing.T) {
+	t.Parallel()
 	rt := newReportTest(t, map[string]any{"mention": "never"})
 	stop, owner, sv, conv := rt.started(t)
 	defer stop()
@@ -172,6 +174,7 @@ func TestMentionNever(t *testing.T) {
 // each person named during them, with how many times; after it, a name
 // mentions again.
 func TestQuietHoursAcrossMidnightInAnotherZone(t *testing.T) {
+	t.Parallel()
 	// A zone where the clock's start is 23:00, or 01:00 if that is the
 	// daemon's own offset: the span 22:00 to 01:00, or 23:00 to 02:00,
 	// holds it, across midnight, and ends two hours after it.

@@ -20,6 +20,7 @@ import (
 // channels of the scopes they may read. A change (here a thread archived,
 // so no longer in the layout) reaches it again, after a layout event.
 func TestLayoutReachesTheControlAPI(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, func(cfg map[string]any) {
 		cfg["scopes"] = []map[string]any{
 			{"key": "c1", "client": fakeSurface, "enabled": true},
@@ -30,8 +31,7 @@ func TestLayoutReachesTheControlAPI(t *testing.T) {
 	ld := r.driver.WithLayout()
 	drivers.Store(r.root, ld)
 	// The dashboard's person is not the owner, and may read c1 only.
-	dashboardHook = func(c *control.Caller) { c.Principal, c.Scopes = "grace", []string{"c1"} }
-	t.Cleanup(func() { dashboardHook = nil })
+	hooksAt(t, r.root).dashboard = func(c *control.Caller) { c.Principal, c.Scopes = "grace", []string{"c1"} }
 	runDaemon(t, r.root)
 	r.connected(t)
 	c, err := wire.Dial(r.root)
