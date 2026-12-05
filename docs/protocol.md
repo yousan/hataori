@@ -19,7 +19,7 @@ Programs outside the daemon (the `hataori` command, a supervisor, a dashboard, p
 
 ## Versions
 
-The protocol version is `major.minor`, now **4.8**. Both hellos carry it.
+The protocol version is `major.minor`, now **4.9**. Both hellos carry it.
 
 - A client and a daemon whose **major** numbers differ refuse each other. The refusal names both versions, for example `protocol version mismatch: client speaks 2.0, daemon speaks 3.0`.
 - With the same major number and different minor numbers they work together.
@@ -49,6 +49,8 @@ Events are stored, and a reader reads them from a position, possibly long after 
 **Golden files.** `internal/wire/testdata/protocol/<version>/` holds one encoded example of every message, of every operation's request and response, and of every event kind, exactly as they go over the socket. `internal/wire/testdata/protocol/SUMS` holds the checksum of each version's directory. A test fails when an encoding differs from its golden file, and when a version's golden files differ from the checksum recorded for that version. To change an encoding: change the version by the rules above, then run `go test ./internal/wire -run Golden -update`, which writes the new version's directory and its line in `SUMS`. The directories of earlier versions stay as they are.
 
 **Text is optional.** Every field that holds text written by a person or an agent (prompts, answers, questions, terminal output) is optional, so it can be left out for a reader that may not read it.
+
+**Approval text validation.** A proposed `Start` or `Send`, and `AskInterrupt`'s reason, is refused before its request/event is stored if its text exceeds 32 KiB, is not UTF-8, or contains characters that do not show. These are controls other than line feed/tab, format and default-ignorable characters, blank letters, Unicode line/paragraph separators, private-use characters and noncharacters. U+200D and U+FE0F are allowed only inside listed Unicode 18.0 emoji sequences; extra selectors/joiners and tag characters are refused. The existing `refused` response names the refused character and its one-based UTF-8 byte position. This validation and literal chat presentation add no message, field, event or error code and change no encoding or protocol version.
 
 ## Messages
 
@@ -1346,6 +1348,7 @@ Since 1.4.
 | `uncommitted` | integer | required | files modified, staged or untracked, each once; ignored files are not counted, and untracked files add no lines |
 | `unpushed` | integer | required | commits reachable from the checked-out commit or a local branch and from no remote-tracking ref |
 | `fetched` | time | optional | when the remote-tracking refs were last updated, by a fetch, a push or the clone; absent when the repository does not say |
+| `filters_disabled` | boolean | optional | configured Git filters were disabled for this read; file and line counts compare raw bytes, so an unchanged filter-managed file may appear modified when its cached file times change; since 4.9 |
 
 ### Type `Reopened`
 

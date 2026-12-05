@@ -14,6 +14,7 @@ import (
 // the last turn's total and the sum of both, its context the last reported,
 // and the figures are the same after the daemon restarts.
 func TestTokensFromTheFakeAgentSurviveARestart(t *testing.T) {
+	t.Parallel()
 	root := newRoot(t)
 	ctx, stop := context.WithCancel(context.Background())
 	done := make(chan int, 1)

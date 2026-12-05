@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -67,6 +68,16 @@ type hostTerminalRig struct {
 	input   string   // a file holding every byte the pane's command gets as input
 }
 
+// tmuxServers numbers the tmux servers the tests start.
+var tmuxServers atomic.Int64
+
+// ownTmuxServer is the socket name of a tmux server of one test's own: tests
+// that run at the same time never share a server, so none lists, types into
+// or kills another's panes.
+func ownTmuxServer(prefix string) string {
+	return fmt.Sprintf("%s-%d-%d", prefix, os.Getpid(), tmuxServers.Add(1))
+}
+
 func newHostTerminalRig(t *testing.T) hostTerminalRig {
 	t.Helper()
 	if _, err := exec.LookPath("tmux"); err != nil {
@@ -75,7 +86,7 @@ func newHostTerminalRig(t *testing.T) hostTerminalRig {
 		}
 		t.Skip("no tmux")
 	}
-	r := hostTerminalRig{socket: []string{"-L", fmt.Sprintf("hataori-dash-test-%d", os.Getpid()), "-f", "/dev/null"}}
+	r := hostTerminalRig{socket: []string{"-L", ownTmuxServer("hataori-dash-test"), "-f", "/dev/null"}}
 	tmux := func(args ...string) string {
 		t.Helper()
 		cmd := exec.Command("tmux", append(append([]string{}, r.socket...), args...)...)
@@ -186,9 +197,8 @@ func TestDaemonKnowsTheNamesOfItsBinary(t *testing.T) {
 	os.Args[0] = as
 	t.Cleanup(func() { os.Args[0] = arg })
 	got := make(chan []string, 1)
-	hostTermsHook = func(l *hostterm.Lister) { got <- l.Own }
-	t.Cleanup(func() { hostTermsHook = nil })
 	root := terminalRoot(t)
+	hooksAt(t, root).hostTerms = func(l *hostterm.Lister) { got <- l.Own }
 	setConfig(t, root, func(cfg map[string]any) { cfg["host_terminals"] = true })
 	runDaemon(t, root)
 	var own []string
@@ -210,10 +220,10 @@ func TestDaemonKnowsTheNamesOfItsBinary(t *testing.T) {
 // is off or the caller is not the owner; 401 signed out; a foreign Host or
 // Origin refused; nothing but GET or HEAD.
 func TestDashboardHostTerminalsRoute(t *testing.T) {
+	t.Parallel()
 	rig := newHostTerminalRig(t)
-	hostTermsHook = func(l *hostterm.Lister) { l.Tmux = rig.socket }
-	t.Cleanup(func() { hostTermsHook = nil })
 	root := terminalRoot(t)
+	hooksAt(t, root).hostTerms = func(l *hostterm.Lister) { l.Tmux = rig.socket }
 	setConfig(t, root, func(cfg map[string]any) { cfg["host_terminals"] = true })
 	stop := runDaemon(t, root)
 	c, err := wire.Dial(root)
@@ -303,13 +313,12 @@ func TestDashboardHostTerminalsRoute(t *testing.T) {
 	}
 
 	// 2. Not the owner: one fixed 403.
-	dashboardHook = func(cl *control.Caller) { cl.Scopes, cl.Principal = []string{"s"}, "grace" }
-	t.Cleanup(func() { dashboardHook = nil })
+	hooksAt(t, root).dashboard = func(cl *control.Caller) { cl.Scopes, cl.Principal = []string{"s"}, "grace" }
 	codeOther, bodyOther, _ := hostTerminalsOf(t, base, cookie)
 	if codeOther != http.StatusForbidden || bodyOther != http.StatusText(http.StatusForbidden)+"\n" {
 		t.Fatalf("not the owner: %d %q, want a fixed 403", codeOther, bodyOther)
 	}
-	dashboardHook = func(cl *control.Caller) { cl.Scopes = []string{"s"} }
+	hooksAt(t, root).dashboard = func(cl *control.Caller) { cl.Scopes = []string{"s"} }
 
 	// Off: the same 403.
 	c.Close()

@@ -106,6 +106,7 @@ func stateOf(c *wire.Client, id control.ThreadID) control.ThreadDetail {
 // button and with the browser's Back. The same address serves the wide
 // page to a wide window.
 func TestDashboardNarrowList(t *testing.T) {
+	t.Parallel()
 	root := terminalRoot(t)
 	once := filepath.Join(t.TempDir(), "fail-once")
 	os.WriteFile(once, nil, 0o600)
@@ -266,6 +267,7 @@ func TestDashboardNarrowList(t *testing.T) {
 // A session without a terminal, opened from the narrow list, shows its
 // rebuilt output, with no sideways scroll, and a way back.
 func TestDashboardNarrowRebuiltOutput(t *testing.T) {
+	t.Parallel()
 	root := newRoot(t) // the fake agent on pipes: no terminal
 	withDashboard(t, root, map[string]any{"listen": "127.0.0.1:0"})
 	c, ids, b := narrowRig(t, root, []string{"tool quick 10ms\nreply a line long enough to wrap on a phone held upright, which is the point of this line"},

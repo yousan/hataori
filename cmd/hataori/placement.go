@@ -132,7 +132,7 @@ func configurePlacement(ctx context.Context, root string, cfg *instance.Config, 
 			return refuse()
 		}
 		if old.Via == "dashboard" && cfg.Dashboard != nil {
-			return dashboardCaller(cfg.People, []string{scope}, cfg.HostTerminals, cfg.HostInput, string(old.Principal)), nil
+			return dashboardCaller(root, cfg.People, []string{scope}, cfg.HostTerminals, cfg.HostInput, string(old.Principal)), nil
 		}
 		if old.Principal == control.Principal(cfg.People.Owner()) && old.Via == "" {
 			return control.Caller{Principal: old.Principal, Scopes: []string{scope}, May: control.OpStart | control.OpSend | control.OpAttach | control.OpStop | control.OpAnswer}, nil

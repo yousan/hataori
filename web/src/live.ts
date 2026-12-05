@@ -173,7 +173,13 @@ export function useDashboard(): Dashboard {
     };
 
     // read reads the list, and what each thread that needs attention waits
-    // on. Only the newest read is kept.
+    // on. Reads may overlap, as events come faster than a read finishes. A
+    // read that finishes is kept unless a newer one has been kept already:
+    // a read is never dropped only because a newer one has started, or a
+    // steady flow of events would drop every read and the page would never
+    // change; and an older read never replaces a newer one.
+    let kept = 0; // the number of the newest read kept
+    let staleBefore = 0; // reads started before this connection cannot apply
     const read = async (retrying = false) => {
       if (closed || out) return;
       clearTimeout(timer);
@@ -196,7 +202,10 @@ export function useDashboard(): Dashboard {
             }),
           ),
         );
-        if (closed || out || n !== reads.current) return;
+        // Keep completion ordering within this connection, but never apply
+        // a snapshot read before it opened.
+        if (closed || out || n < staleBefore || n < kept) return;
+        kept = n;
         const attention = new Map<number, Attention>();
         for (const d of details) {
           const a = d && attentionOf(d);
@@ -265,7 +274,7 @@ export function useDashboard(): Dashboard {
       source.onopen = () => {
         // A read started before this connection cannot prove what changed
         // while it was down. Only a new successful list clears the warning.
-        ++reads.current;
+        staleBefore = ++reads.current;
         setState((s) => ({ ...s, live: { ...s.live, connected: true }, opens: s.opens + 1, offline: true }));
         later(); // what changed while the stream was down
       };

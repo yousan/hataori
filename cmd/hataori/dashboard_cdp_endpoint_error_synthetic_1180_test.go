@@ -17,6 +17,7 @@ const endpointPrivate1180 = "SYNTHETIC_PRIVATE_ENDPOINT_1180"
 
 // These fixtures contain no real endpoint, process, error, or browser output.
 func TestBrowserEndpointErrorCategory1180(t *testing.T) {
+	t.Parallel()
 	wrapped := func(err error) error {
 		return &url.Error{Op: endpointPrivate1180, URL: endpointPrivate1180,
 			Err: &net.OpError{Op: endpointPrivate1180, Net: endpointPrivate1180, Err: err}}
@@ -55,6 +56,7 @@ func TestBrowserEndpointErrorCategory1180(t *testing.T) {
 }
 
 func TestBrowserEndpointFailurePrivacy1180(t *testing.T) {
+	t.Parallel()
 	// The unmatched bracket fails URL parsing before any network request.
 	d := &browserDiagnostics{endpoint: "http://[" + endpointPrivate1180}
 	got := d.snapshot()
@@ -68,6 +70,7 @@ func TestBrowserEndpointFailurePrivacy1180(t *testing.T) {
 }
 
 func TestBrowserEndpointFailureStillFatal1180(t *testing.T) {
+	t.Parallel()
 	recorder := &endpointFatalRecorder1180{}
 	b := &browser{t: recorder,
 		diagnostics: &browserDiagnostics{endpoint: "http://[" + endpointPrivate1180}}
