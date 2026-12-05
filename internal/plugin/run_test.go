@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -662,18 +663,19 @@ func TestPluginOfWhileStarting(t *testing.T) {
 
 // group starts a process group as a plugin's start would leave it: a
 // leader and a child, each running until killed. env is put in their
-// environment and arg among the leader's arguments, each when not empty.
-// It returns the leader's and the child's pids, and a channel closed when
-// the leader is gone. The test ends both.
-func group(t *testing.T, env, arg string) (int, int, <-chan struct{}) {
+// environment and arg among the leader's arguments, each when not empty;
+// files are inherited from descriptor 3 on, as a run's mark is. It returns
+// the leader's and the child's pids, and a channel closed when the leader
+// is gone. The test ends both.
+func group(t *testing.T, env, arg string, files ...*os.File) (int, int, <-chan struct{}) {
 	t.Helper()
-	leader, child, ended, _ := groupWithStop(t, env, arg)
+	leader, child, ended, _ := groupWithStop(t, env, arg, files...)
 	return leader, child, ended
 }
 
 // groupWithStop also exposes the group's cleanup for a fixture watchdog.
 // Every caller shares one stop so cleanup cannot signal the group twice.
-func groupWithStop(t *testing.T, env, arg string) (int, int, <-chan struct{}, func()) {
+func groupWithStop(t *testing.T, env, arg string, files ...*os.File) (int, int, <-chan struct{}, func()) {
 	t.Helper()
 	dir := t.TempDir()
 	args := []string{"-c", `sh -c 'echo $$ > "$1/child.tmp"; mv "$1/child.tmp" "$1/child"; exec sleep 600' sh "$0"; while :; do sleep 1; done`, dir}
@@ -686,6 +688,7 @@ func groupWithStop(t *testing.T, env, arg string) (int, int, <-chan struct{}, fu
 		cmd.Env = append(cmd.Env, env)
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.ExtraFiles = files
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -710,6 +713,37 @@ func testRun(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return hex.EncodeToString(id[:])
+}
+
+// newMark makes a run's mark as a start does, before the run's processes
+// start so that they can inherit it; recordRun puts it in place.
+func newMark(t *testing.T) *os.File {
+	t.Helper()
+	f, err := os.OpenFile(filepath.Join(t.TempDir(), "run.mark"), os.O_RDONLY|os.O_CREATE|os.O_EXCL, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.Close() })
+	return f
+}
+
+// recordRun records run of g in boot as a start does, with mark as the
+// run's mark when it is not nil.
+func recordRun(t *testing.T, r *Runner, g Grant, run, boot string, mark *os.File) {
+	t.Helper()
+	path := r.recordPath(g, run)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if mark != nil {
+		if err := os.Rename(mark.Name(), markPath(path)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b, _ := json.Marshal(runRecord{Run: run, Boot: boot})
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // leftoverRunner checks only processes this fixture started, so unrelated
@@ -737,7 +771,9 @@ func leftoverRunner(t *testing.T, pids ...int) *Runner {
 // What an earlier run left is killed before the plugin starts again, and
 // only that: processes of another run, of none, with the run's value in an
 // argument instead of the environment, and of a run recorded in another
-// boot, are not signalled.
+// boot, are not signalled. A process of the run is told by its environment
+// or by the run's mark it holds; on macOS 26 the environment of these
+// processes, of /bin/sh and sleep, cannot be read, so there the mark does.
 func TestLeftovers(t *testing.T) {
 	run := testRun(t)
 	boot, err := bootID()
@@ -747,24 +783,45 @@ func TestLeftovers(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		env, arg  string
+		holds     string // the run's "mark", "another" file, the mark "not for reading", or none
 		boot      string // the record's
 		signalled bool
 	}{
-		{"the earlier run", EnvRun + "=" + run, "", boot, true},
-		{"another run", EnvRun + "=" + testRun(t), "", boot, false},
-		{"no run", "", "", boot, false},
-		{"the run's value in an argument", "", EnvRun + "=" + run, boot, false},
-		{"another boot", EnvRun + "=" + run, "", "an earlier boot", false},
+		{"the earlier run", EnvRun + "=" + run, "", "mark", boot, true},
+		{"the earlier run's mark alone", "", "", "mark", boot, true},
+		{"another run", EnvRun + "=" + testRun(t), "", "another", boot, false},
+		{"the run's mark not opened for reading", "", "", "not for reading", boot, false},
+		{"no run", "", "", "", boot, false},
+		{"the run's value in an argument", "", EnvRun + "=" + run, "", boot, false},
+		{"another boot", EnvRun + "=" + run, "", "mark", "an earlier boot", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			leader, child, ended := group(t, tc.env, tc.arg)
+			mark := newMark(t)
+			var files []*os.File
+			switch tc.holds {
+			case "mark":
+				files = append(files, mark)
+			case "another":
+				files = append(files, newMark(t))
+			case "not for reading":
+				// As any process of this user can open it, which it then
+				// did not inherit.
+				f, err := openNotForReading(mark.Name())
+				if errors.Is(err, fs.ErrPermission) {
+					t.Logf("the mark cannot be opened so here: %v", err)
+					return
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer f.Close()
+				files = append(files, f)
+			}
+			leader, child, ended := group(t, tc.env, tc.arg, files...)
+			mark.Close() // only the processes hold it, as after a start
 			r := leftoverRunner(t, leader, child)
 			g := Grant{ID: "scan"}
-			os.MkdirAll(filepath.Dir(r.recordPath(g, run)), 0o700)
-			b, _ := json.Marshal(runRecord{Run: run, Boot: tc.boot})
-			if err := os.WriteFile(r.recordPath(g, run), b, 0o600); err != nil {
-				t.Fatal(err)
-			}
+			recordRun(t, r, g, run, tc.boot, mark)
 			r.leftovers(context.Background(), g)
 			if tc.signalled {
 				select {
@@ -789,7 +846,78 @@ func TestLeftovers(t *testing.T) {
 			if _, err := os.Stat(r.recordPath(g, run)); err == nil {
 				t.Fatal("the record is kept")
 			}
+			if _, err := os.Lstat(markPath(r.recordPath(g, run))); err == nil {
+				t.Fatal("the mark is kept")
+			}
 		})
+	}
+}
+
+// A process of an earlier run that closed the run's mark is still told by
+// its environment, as is one of a run recorded before runs had a mark.
+// It runs this test binary, whose environment macOS 26 still shows.
+func TestLeftoversByEnvironment(t *testing.T) {
+	if os.Getenv("HATAORI_TEST_SLEEP") != "" {
+		time.Sleep(10 * time.Minute)
+		return
+	}
+	run := testRun(t)
+	boot, err := bootID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		marked bool
+	}{{"its mark closed", true}, {"recorded without a mark", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := exec.Command(os.Args[0], "-test.run=^TestLeftoversByEnvironment$")
+			cmd.Env = []string{"HATAORI_TEST_SLEEP=1", EnvRun + "=" + run}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			ended := make(chan struct{})
+			go func() { cmd.Wait(); close(ended) }()
+			t.Cleanup(func() { cmd.Process.Kill(); <-ended })
+			r := leftoverRunner(t, cmd.Process.Pid)
+			g := Grant{ID: "scan"}
+			var mark *os.File
+			if tc.marked {
+				mark = newMark(t)
+			}
+			recordRun(t, r, g, run, boot, mark)
+			r.leftovers(context.Background(), g)
+			select {
+			case <-ended:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the earlier run's process is left")
+			}
+		})
+	}
+}
+
+// A start hands the plugin its run's mark, and what the plugin starts
+// inherits it; the daemon does not keep it open.
+func TestRunHandsOutItsMark(t *testing.T) {
+	path, sum := script(t, `ls -l /dev/fd/3 > /dev/null 2>&1 && echo yes > "$HATAORI_PLUGIN_STATE/held.tmp" || echo no > "$HATAORI_PLUGIN_STATE/held.tmp"
+mv "$HATAORI_PLUGIN_STATE/held.tmp" "$HATAORI_PLUGIN_STATE/held"; exec sleep 600`)
+	f := newRunner(t, Grant{Path: path, SHA256: sum}, nil)
+	if got := f.file(t, "held"); got != "yes" {
+		t.Fatalf("the plugin has no descriptor 3: %s", got)
+	}
+	marks, _ := filepath.Glob(filepath.Join(f.state, "plugin-run", "scan", "run-*.mark"))
+	if len(marks) != 1 {
+		t.Fatalf("marks: %v", marks)
+	}
+	mark, err := markOf(marks[0])
+	if err != nil || mark == (fileID{}) {
+		t.Fatalf("the mark cannot be read: %v", err)
+	}
+	if fi, _ := os.Lstat(marks[0]); fi.Mode().Perm() != 0 {
+		t.Fatalf("the mark can be opened again: %v", fi.Mode())
+	}
+	if held, err := holds(os.Getpid(), mark); err != nil || held {
+		t.Fatalf("the daemon keeps the mark open: %v", err)
 	}
 }
 
@@ -829,14 +957,13 @@ while [ ! -e "$HATAORI_PLUGIN_STATE/away" ]; do sleep 0.05; done; exit 3`)
 func TestLeftoversTriedAgain(t *testing.T) {
 	run := testRun(t)
 	boot, _ := bootID()
-	leader, child, ended := group(t, EnvRun+"="+run, "")
+	mark := newMark(t)
+	leader, child, ended := group(t, EnvRun+"="+run, "", mark)
 	r := leftoverRunner(t, leader, child)
 	list := r.processes
 	r.processes = func() ([]int, error) { return nil, errors.New("cannot list") }
 	g := Grant{ID: "scan"}
-	os.MkdirAll(filepath.Dir(r.recordPath(g, run)), 0o700)
-	b, _ := json.Marshal(runRecord{Run: run, Boot: boot})
-	os.WriteFile(r.recordPath(g, run), b, 0o600)
+	recordRun(t, r, g, run, boot, mark)
 	r.leftovers(context.Background(), g)
 	if _, err := os.Stat(r.recordPath(g, run)); err != nil {
 		t.Fatal("a record that could not be done is dropped")
@@ -865,16 +992,14 @@ func TestLeftoversOfAPluginNoLongerConfigured(t *testing.T) {
 func leftoversOf(t *testing.T, grants []Grant) {
 	run := testRun(t)
 	boot, _ := bootID()
-	leader, child, ended := group(t, EnvRun+"="+run, "")
+	mark := newMark(t)
+	leader, child, ended := group(t, EnvRun+"="+run, "", mark)
 	r := leftoverRunner(t, leader, child)
 	r.Grants = grants
 	r.Tokens = &fakeTokens{live: map[string]bool{}}
 	r.As = func(control.Caller) control.API { return nil }
 	r.ReadToken = func(string) ([]byte, error) { return []byte("tok"), nil }
-	old := Grant{ID: "removed"}
-	os.MkdirAll(filepath.Dir(r.recordPath(old, run)), 0o700)
-	b, _ := json.Marshal(runRecord{Run: run, Boot: boot})
-	os.WriteFile(r.recordPath(old, run), b, 0o600)
+	recordRun(t, r, Grant{ID: "removed"}, run, boot, mark)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	if err := r.Start(ctx); err != nil {
@@ -887,6 +1012,23 @@ func leftoversOf(t *testing.T, grants []Grant) {
 	}
 	cancel()
 	r.Wait()
+}
+
+// A record whose mark cannot be read is kept: without the mark a process of
+// the run whose environment is not shown cannot be told.
+func TestLeftoversKeepARecordWhoseMarkCannotBeRead(t *testing.T) {
+	run := testRun(t)
+	boot, _ := bootID()
+	r := leftoverRunner(t)
+	g := Grant{ID: "scan"}
+	recordRun(t, r, g, run, boot, nil)
+	if err := os.Symlink("elsewhere", markPath(r.recordPath(g, run))); err != nil {
+		t.Fatal(err)
+	}
+	r.leftovers(context.Background(), g)
+	if _, err := os.Stat(r.recordPath(g, run)); err != nil {
+		t.Fatal("a record whose mark cannot be read is dropped")
+	}
 }
 
 // A look that the daemon's stop ends keeps its record.
@@ -925,7 +1067,8 @@ func TestLeftoversLookAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	leader, child, ended, stop := groupWithStop(t, EnvRun+"="+run, "")
+	mark := newMark(t)
+	leader, child, ended, stop := groupWithStop(t, EnvRun+"="+run, "", mark)
 	wait := 5 * time.Second
 	if unobservable {
 		wait = 100 * time.Millisecond
@@ -950,9 +1093,7 @@ func TestLeftoversLookAgain(t *testing.T) {
 		return []int{leader, child}, nil
 	}
 	g := Grant{ID: "scan"}
-	os.MkdirAll(filepath.Dir(r.recordPath(g, run)), 0o700)
-	b, _ := json.Marshal(runRecord{Run: run, Boot: boot})
-	os.WriteFile(r.recordPath(g, run), b, 0o600)
+	recordRun(t, r, g, run, boot, mark)
 	r.leftovers(context.Background(), g)
 	select {
 	case <-ended:
