@@ -140,7 +140,6 @@ func codexCriteriaRoot(t *testing.T, scenario string, extra map[string]string) (
 	if err := os.Mkdir(home, 0700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("CODEX_HOME", home)
 	if err := os.WriteFile(filepath.Join(home, codexLoggedFile), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -154,17 +153,23 @@ func codexCriteriaRoot(t *testing.T, scenario string, extra map[string]string) (
 		env[k] = v
 	}
 	var names []string
+	vars := []string{"CODEX_HOME=" + home}
 	for k, v := range env {
-		t.Setenv(k, v)
+		vars = append(vars, k+"="+v)
 		names = append(names, k)
 	}
 	p := newProcRoot(t, func(cfg map[string]any) {
 		cfg["adapters"] = map[string]any{"codex": map[string]any{"command": os.Args[0], "pass_env": names}}
 	})
+	// The daemon runs as a process of its own, so its environment carries
+	// the variables and the test process keeps its own: these tests can run
+	// beside others.
+	p.env = vars
 	return p, wire
 }
 
 func TestCodexInterruptLeavesNoCommand(t *testing.T) {
+	t.Parallel()
 	pidFile := filepath.Join(t.TempDir(), "command-pid")
 	p, wire := codexCriteriaRoot(t, "interrupt", map[string]string{"HATAORI_TEST_CODEX_COMMAND_PID": pidFile})
 	p.start(t)
@@ -197,6 +202,7 @@ func TestCodexInterruptLeavesNoCommand(t *testing.T) {
 }
 
 func TestCodexDaemonKilledDuringATurnFinishesIt(t *testing.T) {
+	t.Parallel()
 	// The captured command starts over three seconds before turn completion.
 	// Four times the captured timing leaves a window of at least ten seconds.
 	p, wire := codexCriteriaRoot(t, "usage", map[string]string{"HATAORI_TEST_CODEX_PACE": "4"})
