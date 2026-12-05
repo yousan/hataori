@@ -173,8 +173,9 @@ func TestDashboardNarrowList(t *testing.T) {
 	// the question's buttons and nothing else, and back with the page's
 	// button.
 	// Waiting's question comes from live.ts's attention read, whereas
-	// Answers reads the open requests separately (events=40). Hold only
-	// that response to reproduce the question appearing before its buttons.
+	// Answers reads the open requests separately (events=40). Hold this
+	// thread's pane detail responses (also used by start/stop controls),
+	// leaving attention and terminal reads free to finish first.
 	b.eval(fmt.Sprintf(`(() => {
 		const real = window.fetch;
 		let release;
@@ -196,7 +197,11 @@ func TestDashboardNarrowList(t *testing.T) {
 		` && JSON.stringify([...document.querySelectorAll('[data-narrow-thread="%d"] [data-block=question] [data-field=choices] li')].map(li => li.textContent)) === '["red","green","blue"]'`+
 		` && !!document.querySelector('[data-narrow-thread="%d"] .narrow-pane .xterm')`, num[2], num[2], num[2])
 	questionReady := questionAndTerminal + fmt.Sprintf(` && JSON.stringify([...document.querySelectorAll('[data-narrow-thread="%d"] .answers button[data-choice]')].map(b => b.dataset.choice)) === '["red","green","blue"]'`, num[2])
-	b.until("the question and terminal while the answer read is held", questionAndTerminal+` && window.__answerReadsHeld > 0`)
+	// The permission probe is independent too: wait for the owner's input
+	// box so the held response, not a pending permission check, explains
+	// the missing buttons.
+	b.until("the question, terminal and input box while the answer read is held", questionAndTerminal+
+		` && window.__answerReadsHeld > 0 && document.querySelectorAll('.narrow-thread .input-box textarea, .narrow-thread .input-box .box-send').length === 2`)
 	var ready bool
 	b.eval(questionReady, &ready)
 	if ready {
