@@ -16,6 +16,7 @@ import (
 // Synthetic same-origin UI evidence only; actual scheduler and HTTP authority tests
 // live in core/dashboard. No daemon, real configuration or provider is used.
 func TestDashboardConversationLimitSettings(t *testing.T) {
+	t.Parallel()
 	for _, lang := range []string{"en", "ja"} {
 		t.Run(lang, func(t *testing.T) {
 			var mu sync.Mutex

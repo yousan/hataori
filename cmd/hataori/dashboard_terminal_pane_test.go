@@ -359,6 +359,7 @@ func TestDashboardTerminalPaneResetAndAsleep(t *testing.T) {
 // A session without a terminal shows only its conversation (#336): its
 // entries in order, those before the tab opened and those after.
 func TestDashboardEventsPane(t *testing.T) {
+	t.Parallel()
 	root := newRoot(t) // the fake agent on pipes: no terminal
 	withDashboard(t, root, map[string]any{"listen": "127.0.0.1:0"})
 	r := newPaneRig(t, root, "tool quick 50ms\nreply alpha", func(x control.ThreadInfo) bool { return x.State == control.Idle && x.Turns == 1 })

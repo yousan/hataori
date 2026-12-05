@@ -14,6 +14,7 @@ import (
 // Isolate the density test's navigation transition using the shipped page and
 // browser fixture. All API data is synthetic; no daemon or service is started.
 func TestDashboardNarrowOverviewToWork(t *testing.T) {
+	t.Parallel()
 	for _, lang := range []string{"en", "ja"} {
 		t.Run(lang, func(t *testing.T) {
 			for _, scheme := range []string{"light", "dark"} {
@@ -191,6 +192,7 @@ func narrowWorkFailure(t browserTest, b *browser, what string) {
 }
 
 func TestDashboardNarrowOverviewToWorkBrokenNavigation(t *testing.T) {
+	t.Parallel()
 	output := dashboardNarrowWorkRepro(t, "en", "light", true)
 	for _, want := range []string{"the page never showed narrow first row selects thread 1 and shows Work summary", "NARROW_WORK_DIAGNOSTICS", `"expectedThread":1`, `"historyThread":null`, `"view":"overview"`, `"viewport":{"width":390,"height":844,"narrow":true}`, `"overviewVisible":true`, `"workVisible":false`, `"summaryVisible":false`} {
 		if !strings.Contains(output, want) {
