@@ -15,6 +15,7 @@ import (
 
 	"github.com/yousan/hataori/internal/activity"
 	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/core"
 	"github.com/yousan/hataori/internal/people"
 	"github.com/yousan/hataori/internal/session"
 	"github.com/yousan/hataori/internal/store"
@@ -734,7 +735,8 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 	if len(scopes) == 0 {
 		return nil
 	}
-	api := f.API(control.Caller{From: f.from(in.Author), Scopes: scopes, May: control.OpRead | control.OpSend | control.OpAnswer})
+	caller := control.Caller{From: f.from(in.Author), Scopes: scopes, May: control.OpRead | control.OpSend | control.OpAnswer}
+	api := f.API(caller)
 	t, ok, err := f.threadIn(ctx, api, conv)
 	if err != nil {
 		return err // not known yet whether it is one of ours: try again
@@ -743,6 +745,7 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 		return f.call(in)
 	}
 	var replied questionReply
+	var historicalInput bool
 	if t.Kind == control.KindConversation {
 		if in.Author.Kind != surface.Person {
 			return f.refuseCall(in, "the author is not a person")
@@ -764,6 +767,7 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 			return err
 		}
 		replied = reply
+		historicalInput = reply.request != "" && !reply.open && !reply.bound && f.answerPolicy(t.Scope).accepts(in, false, opened, false)
 		if !f.answerPolicy(t.Scope).accepts(in, false, opened, reply.request != "") {
 			return nil
 		}
@@ -778,7 +782,7 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 			}
 			return err
 		}
-		if in.Call && replied.request == "" && t.State == control.Failed {
+		if in.Call && (replied.request == "" || historicalInput) && t.State == control.Failed {
 			return f.retryCall(in, t)
 		}
 		in.Text = stripOwnMentions(in)
@@ -790,6 +794,7 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 			return err
 		}
 		replied = reply
+		historicalInput = reply.request != "" && !reply.open && !reply.bound && f.answerPolicy(t.Scope).accepts(in, true, true, false)
 		if !f.answerPolicy(t.Scope).accepts(in, true, true, reply.request != "") {
 			return nil
 		}
@@ -806,25 +811,41 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 	// A reply names one question, including adapter-synthesized calls. Never
 	// reinterpret it as input to a replacement question or turn after a
 	// concurrent answer/withdrawal.
-	if replied.request != "" {
+	if replied.request != "" && !historicalInput {
 		answerer, ok := api.(control.QuestionInputAnswerer)
 		if !ok {
 			return fmt.Errorf("chat: question input gate unavailable: %w", control.ErrForbidden)
+		}
+		if _, err := f.once(ctx, conv.Channel, questionInputKey(in), true); err != nil {
+			return err
 		}
 		err := f.answerQuestionInput(ctx, answerer, t.ID, replied, in)
 		if errors.Is(err, control.ErrStopped) {
 			return f.refusedNotice(ctx, in, "Not sent to the agent: "+StoppedLine(err))
 		}
-		if errors.Is(err, control.ErrNotOpen) || errors.Is(err, control.ErrForbidden) || errors.Is(err, session.ErrRefused) {
+		if errors.Is(err, control.ErrNotOpen) {
+			return f.refusedNotice(ctx, in, "That question was already answered or withdrawn: nothing was sent.")
+		}
+		if errors.Is(err, control.ErrForbidden) || errors.Is(err, session.ErrRefused) {
 			return nil
 		}
 		return err
+	}
+	if historicalInput {
+		// Independent follow-up eligibility restores the default routing, but
+		// cannot authorize answering a different question. NoAnswer is checked
+		// atomically at Send admission and retained through held replay.
+		caller.NoAnswer = true
+		api = f.API(caller)
 	}
 	if err := f.rememberSender(ctx, in.Ref.ID, sender{lamp: "message", msg: in.Ref, ping: pingOf(in.Author)}); err != nil {
 		return err
 	}
 	err = api.Send(ctx, id, in.Ref.ID, control.Input{Text: in.Text, Attachments: attachmentsOf(in),
 		Link: &control.LinkRef{Client: f.Name, Channel: conv.Channel, Thread: conv.Thread}}, control.Deliver)
+	if historicalInput && errors.Is(err, core.ErrBusy) {
+		return f.refusedNotice(ctx, in, "A different question is waiting: nothing was sent.")
+	}
 	if errors.Is(err, control.ErrForbidden) {
 		return nil // the core logged it
 	}

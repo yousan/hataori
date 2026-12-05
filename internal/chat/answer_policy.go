@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/surface"
@@ -41,12 +42,14 @@ func (p AnswerPolicy) accepts(in surface.Inbound, own, opened, questionReply boo
 	return in.Call || questionReply || !need
 }
 
-// questionReply identifies one posted occurrence, including an ended question:
-// stale reply intent must not fall through to Send, even if the adapter calls it
-// a call. The core refuses an ended or replaced occurrence before its hook.
+// questionReply identifies one posted occurrence. Only a still-open occurrence
+// grants admission as an answer; historical replies may instead be ordinary
+// input when the message independently satisfies the scope policy.
 type questionReply struct {
 	request  control.RequestID
 	position int64
+	open     bool
+	bound    bool
 }
 
 func (f *FrontEnd) repliedQuestion(ctx context.Context, in surface.Inbound, id control.ThreadID) (questionReply, error) {
@@ -54,14 +57,33 @@ func (f *FrontEnd) repliedQuestion(ctx context.Context, in surface.Inbound, id c
 	if in.ReplyTo == nil || in.ReplyTo.Conv != in.Ref.Conv {
 		return found, nil
 	}
-	err := f.Outbox.Store.DB.QueryRowContext(ctx, `SELECT json_extract(e.data,'$.request'),e.pos FROM chat_outbox o
+	err := f.Outbox.Store.DB.QueryRowContext(ctx, `SELECT json_extract(e.data,'$.request'),e.pos,
+ EXISTS(SELECT 1 FROM requests r WHERE r.handle=json_extract(e.data,'$.request')
+ AND r.state='open' AND r.approval=0 AND e.pos=(SELECT max(latest.pos) FROM events latest
+ WHERE latest.thread_id=e.thread_id AND latest.kind='request'
+ AND json_extract(latest.data,'$.request')=r.handle)) FROM chat_outbox o
  JOIN events e ON e.pos=o.event
  WHERE o.client=? AND o.channel=? AND o.thread=? AND o.ref=? AND o.state='sent'
- AND e.kind='request' AND e.thread_id=? AND coalesce(json_extract(e.data,'$.approval'),0)=0 LIMIT 1`, f.Name, in.Ref.Conv.Channel, in.Ref.Conv.Thread, in.ReplyTo.ID, int64(id)).Scan(&found.request, &found.position)
+ AND e.kind='request' AND e.thread_id=? AND coalesce(json_extract(e.data,'$.approval'),0)=0 LIMIT 1`, f.Name, in.Ref.Conv.Channel, in.Ref.Conv.Thread, in.ReplyTo.ID, int64(id)).Scan(&found.request, &found.position, &found.open)
 	if errors.Is(err, sql.ErrNoRows) {
 		return questionReply{}, nil
 	}
+	if err != nil || found.open {
+		return found, err
+	}
+	// A previously bound answer stays an answer on redelivery, even after it
+	// ended or its rejected sender reservation was replaced by another reply.
+	err = f.Outbox.Store.DB.QueryRowContext(ctx, `SELECT
+ EXISTS(SELECT 1 FROM chat_notices WHERE client=? AND channel=? AND message=?)
+ OR EXISTS(SELECT 1 FROM chat_senders WHERE client=? AND key=? AND channel=? AND thread=? AND message=?)`,
+		f.Name, in.Ref.Conv.Channel, questionInputKey(in), f.Name,
+		fmt.Sprintf("answer:%s:question:%d", found.request, found.position),
+		in.Ref.Conv.Channel, in.Ref.Conv.Thread, in.Ref.ID).Scan(&found.bound)
 	return found, err
+}
+
+func questionInputKey(in surface.Inbound) string {
+	return "question-input:" + in.Ref.Conv.Thread + "\x00" + in.Ref.ID
 }
 
 // PrivateLink reports privacy, independently of whether the scope permits it.
