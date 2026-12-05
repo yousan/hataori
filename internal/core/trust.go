@@ -325,7 +325,7 @@ func (c *Core) again(ctx context.Context, tx *store.Tx, id control.ThreadID, sco
 	if dir == "" {
 		dir = workspace.String
 	}
-	first := FirstInput{AcceptedOperation: old.AcceptedOperation, Principal: old.Principal, From: old.From, Key: old.Key, Text: old.Text, Link: old.Link,
+	first := FirstInput{Webhook: old.Webhook, AcceptedOperation: old.AcceptedOperation, Principal: old.Principal, From: old.From, Key: old.Key, Text: old.Text, Link: old.Link,
 		Before: old.Before, After: old.After, Via: old.Via, Files: old.Files, Attachments: old.Attachments, Context: old.Context, Dir: dir, NoInput: old.NoInput}
 	if old.Wake {
 		// A woken session's agent would have resumed the conversation; the
@@ -380,6 +380,7 @@ func (c *Core) again(ctx context.Context, tx *store.Tx, id control.ThreadID, sco
 		}
 	}
 	l.AcceptedOperation = first.AcceptedOperation
+	l.Webhook = first.Webhook
 	l.Dir, l.Principal, l.From, l.Key, l.Context, l.NoInput = first.Dir, first.Principal, first.From, first.Key, first.Context, first.NoInput
 	l.Input = first.Input()
 	return l, waits, nil

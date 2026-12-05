@@ -48,7 +48,7 @@ func textDashboardArgs(prompt string) ([]surface.Arg, bool) {
 }
 
 func (f *FrontEnd) dashboardSetup(ctx context.Context, c surface.Command, action string) error {
-	api := f.API(control.Caller{From: f.from(c.Author), May: control.OpSetup})
+	api := f.API(control.Caller{Webhook: c.Author.Kind == surface.Webhook, From: f.from(c.Author), May: control.OpSetup})
 	r := control.DashboardSetupRequest{Action: action, Key: c.Conv.Channel + ":" + c.ID, Reference: argOf(c, "reference"), Version: argOf(c, "version"), Listen: argOf(c, "listen")}
 	s, err := api.DashboardSetup(ctx, r)
 	if errors.Is(err, control.ErrForbidden) {

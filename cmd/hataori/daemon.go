@@ -250,6 +250,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		cs := core.Scope{Name: s.Name, Enabled: s.Enabled, Owner: s.Client, Agent: s.Agent, Model: s.Model, Effort: s.Effort, ShowIn: s.ShowIn, Machines: s.Machines}
 		if s.Supervisor != nil {
 			cs.ConversationsAtOnce = s.Supervisor.ConversationsAtOnce
+			cs.ConversationAgent = s.Supervisor.Agent
 		}
 		scopes[s.Key] = cs
 		keys = append(keys, s.Key)
@@ -487,6 +488,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	c.Deferred = &core.DeferredInputs{Core: c, Policy: sv.DeferredPolicy, Transport: r.DeferredTransport}
 	r.Deferred = c.Deferred
 	r.RevalidatePending = c.RevalidatePending
+	r.PrepareInitial = c.PrepareInitial
 	r.RevalidateInitial = c.RevalidateInitial
 	// A test's token: of the scope's autonomy, or, for a scope that names no
 	// supervisor, one that acts, as every token did before autonomy (#650).
@@ -588,6 +590,10 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			}
 		}
 	}
+	configureSubscriptions(c, r, adapters)
+	stopSubscriptionNotices := startSubscriptionNotices(ctx, c, fronts, r)
+	defer stopSubscriptionNotices()
+
 	stopVersionNotices := startVersionNotices(ctx, r, fronts, 30*time.Second)
 	defer stopVersionNotices()
 	if err := r.Reconnect(ctx); err != nil {
