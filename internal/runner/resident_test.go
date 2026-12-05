@@ -13,7 +13,7 @@ import (
 )
 
 func TestResidentCapWaitsForCandidateRecovery(t *testing.T) {
-	for _, barrier := range []string{"catching up", "read error", "unchecked machine"} {
+	for _, barrier := range []string{"catching up", "read error", "unchecked machine", "read more"} {
 		t.Run(barrier, func(t *testing.T) {
 			// Records only: the healthy follower can enforce the cap while
 			// another candidate has stale idle state. No hosts or tmux run.
@@ -44,11 +44,14 @@ func TestResidentCapWaitsForCandidateRecovery(t *testing.T) {
 			t.Cleanup(func() { r.live = nil })
 			clear := func() {
 				candidate.catchingUp = false
+				candidate.readMore = false
 				candidate.readErr = nil
 			}
 			switch barrier {
 			case "catching up":
 				candidate.catchingUp = true
+			case "read more":
+				candidate.readMore = true
 			case "read error":
 				candidate.readErr = errors.New("retained output unavailable")
 			case "unchecked machine":

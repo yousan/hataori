@@ -2810,7 +2810,7 @@ func (r *Runner) sleepIfIdleAt(ctx context.Context, lv *live, idleAt int64) (boo
 	// Another follower can invoke the cap while this candidate is still
 	// reconciling retained output. Its persisted idle state is not yet proof
 	// that no turn, question or background work needs the agent.
-	if idleAt != 0 && (!r.sessionChecked(lv.id) || lv.catchingUp || lv.readErr != nil) {
+	if idleAt != 0 && (!r.sessionChecked(lv.id) || lv.catchingUp || lv.readMore || lv.readErr != nil) {
 		return false, nil
 	}
 	if blocked, err := r.deferredSleepBlocked(lv); blocked || err != nil {
