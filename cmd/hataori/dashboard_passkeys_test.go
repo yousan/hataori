@@ -48,12 +48,14 @@ func (c *testClock) add(d time.Duration) {
 	c.at = c.at.Add(d)
 }
 
-// useClock makes the dashboard server of daemons started from now on read
-// a clock of the test's own, and returns it.
-func useClock(t *testing.T) *testClock {
-	c := &testClock{at: time.Now()}
-	dashboardNow = c.now
-	t.Cleanup(func() { dashboardNow = nil })
+// newClock is a clock of the test's own, at the time it is made.
+func newClock() *testClock { return &testClock{at: time.Now()} }
+
+// useClock makes the dashboard server of daemons started from now on at
+// root read a clock of the test's own, and returns it.
+func useClock(t *testing.T, root string) *testClock {
+	c := newClock()
+	hooksAt(t, root).dashboardNow = c.now
 	return c
 }
 
@@ -312,8 +314,10 @@ func (d *passkeyDash) threadsWith(s dashSession) int {
 // file in the state directory holds its id, public key, counter, person,
 // and when it was made and last used, and only the owner may open it.
 func TestPasskeyRegisteredRightAfterAFreshLinkSignsIn(t *testing.T) {
-	clock := useClock(t)
+	t.Parallel()
+	clock := newClock()
 	d := newPasskeyDash(t)
+	hooksAt(t, d.root).dashboardNow = clock.now
 	startDaemon(t, d.root)
 	k := &softKey{rpID: webName, origin: d.web}
 
@@ -372,8 +376,10 @@ func TestPasskeyRegisteredRightAfterAFreshLinkSignsIn(t *testing.T) {
 // authenticator that does not verify the user. A passkey checked just now
 // gives a proof of its own.
 func TestPasskeyRegistrationNeedsAProofMadeForIt(t *testing.T) {
-	clock := useClock(t)
+	t.Parallel()
+	clock := newClock()
 	d := newPasskeyDash(t)
+	hooksAt(t, d.root).dashboardNow = clock.now
 	startDaemon(t, d.root)
 	k := &softKey{rpID: webName, origin: d.web}
 	refused := func(what string, code int, body string) {
@@ -468,8 +474,9 @@ func TestPasskeyRegistrationNeedsAProofMadeForIt(t *testing.T) {
 // counter, and the refusal is logged; a passkey that keeps no counter
 // signs in each time.
 func TestPasskeyCounterGoingBackIsRefusedAndLogged(t *testing.T) {
-	useClock(t)
+	t.Parallel()
 	d := newPasskeyDash(t)
+	useClock(t, d.root)
 	logged := startDaemonLog(t, d.root)
 	k := &softKey{rpID: webName, origin: d.web}
 	s, reg := d.webLink()
@@ -541,8 +548,9 @@ func setOwner(t *testing.T, root, owner string) {
 // A passkey of a person who may no longer sign in opens nothing, and that
 // is logged.
 func TestPasskeyOfAPersonWhoMayNoLongerSignIn(t *testing.T) {
-	useClock(t)
+	t.Parallel()
 	d := newPasskeyDash(t)
+	useClock(t, d.root)
 	setOwner(t, d.root, "ada")
 	stop := runDaemon(t, d.root)
 	k := &softKey{rpID: webName, origin: d.web}
@@ -587,8 +595,9 @@ func TestPasskeyOfAPersonWhoMayNoLongerSignIn(t *testing.T) {
 // removes them all at the next start, and a file others may open stops
 // the daemon.
 func TestPasskeysListedAndRemovedOnEitherListener(t *testing.T) {
-	useClock(t)
+	t.Parallel()
 	d := newPasskeyDash(t)
+	useClock(t, d.root)
 	stop, logged := runDaemonLog(t, d.root)
 	keys := []*softKey{{rpID: webName, origin: d.web}, {rpID: webName, origin: d.web}} // two devices
 	var creds []*softCred
@@ -703,8 +712,9 @@ func TestPasskeysListedAndRemovedOnEitherListener(t *testing.T) {
 // that take a request other than GET or HEAD, and each refuses one whose
 // Origin is missing, null or not exactly the listener's.
 func TestPasskeyRoutesNeedTheirListenersOrigin(t *testing.T) {
-	useClock(t)
+	t.Parallel()
 	d := newPasskeyDash(t)
+	useClock(t, d.root)
 	startDaemon(t, d.root)
 	s, _ := d.webLink()
 	local := signinLink(t, d.root)
@@ -859,8 +869,10 @@ func TestPasskeysInTheBrowser(t *testing.T) {
 // answered before a restart is not answered again after it. A person's
 // passkeys share one user handle.
 func TestPasskeyCeremoniesAreUsedOnceInTimeAndByTheirSession(t *testing.T) {
-	clock := useClock(t)
+	t.Parallel()
+	clock := newClock()
 	d := newPasskeyDash(t)
+	hooksAt(t, d.root).dashboardNow = clock.now
 	stop := runDaemon(t, d.root)
 	fresh := func() *softKey { return &softKey{rpID: webName, origin: d.web} }
 
@@ -1018,8 +1030,9 @@ func TestPasskeyCeremoniesAreUsedOnceInTimeAndByTheirSession(t *testing.T) {
 // A proof from a passkey stops working when that passkey is removed. One
 // person has at most MaxPasskeys.
 func TestPasskeyCheckIsOfTheSignedInPersonsOwn(t *testing.T) {
-	useClock(t)
+	t.Parallel()
 	d := newPasskeyDash(t)
+	useClock(t, d.root)
 	setOwner(t, d.root, "ada")
 	stop := runDaemon(t, d.root)
 	ka := &softKey{rpID: webName, origin: d.web}

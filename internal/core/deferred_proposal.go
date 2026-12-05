@@ -5,11 +5,16 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/yousan/hataori/internal/approvaltext"
 	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/session"
 	"github.com/yousan/hataori/internal/store"
 )
 
 func (d *DeferredInputs) proposeTx(ctx context.Context, tx *store.Tx, r *deferredRecord) error {
+	if err := approvaltext.Validate(r.Text); err != nil {
+		return fmt.Errorf("core: deferred proposal text: %v: %w", err, session.ErrRefused)
+	}
 	if r.Target == r.issuer {
 		return ErrForbidden
 	}

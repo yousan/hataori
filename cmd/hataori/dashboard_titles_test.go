@@ -127,9 +127,9 @@ func TestDashboardThreadTitles(t *testing.T) {
 // A caller that may not read text gets neither a thread's first line nor
 // its chat thread's name.
 func TestDashboardThreadNameWithheld(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, func(cfg map[string]any) { cfg["dashboard"] = map[string]any{"listen": "127.0.0.1:0"} })
-	dashboardHook = func(c *control.Caller) { c.NoText = true }
-	t.Cleanup(func() { dashboardHook = nil })
+	hooksAt(t, r.root).dashboard = func(c *control.Caller) { c.NoText = true }
 	c, ids := titlesRig(t, r, "reply secret-first-line")
 	ctx := context.Background()
 	d, err := c.Thread(ctx, ids[0], 0, 0)

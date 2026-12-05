@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/yousan/hataori/internal/approvaltext"
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/core"
 	"github.com/yousan/hataori/internal/session"
@@ -512,6 +513,11 @@ func (m *MCP) call(ctx context.Context, name string, raw json.RawMessage) (strin
 	if name == ToolInterrupt {
 		if strings.TrimSpace(a.Reason) == "" {
 			return "", errors.New("bad arguments: reason is required")
+		}
+		// Checked here too so that a refused reason is not reported as
+		// "not busy" below; core still checks it as the authority.
+		if err := approvaltext.Validate(a.Reason); err != nil {
+			return "", fmt.Errorf("bad arguments: reason: %v", err)
 		}
 		if _, err := api.AskInterrupt(ctx, id, newKey(), a.Reason); err != nil {
 			if errors.Is(err, session.ErrRefused) {

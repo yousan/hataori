@@ -872,6 +872,13 @@ var migrations = []Migration{
 	)},
 	supervisorStopMigration,
 	callScanMigration,
+	// Only turns after this id belong to the session's current agent
+	// process. A daemon reconnect keeps it; a new agent launch advances it.
+	// Zero keeps existing sessions' background counts until their next
+	// launch, without changing the historical turns (#810).
+	{Name: "sessions.agent_after_turn", Up: execAll(
+		`ALTER TABLE sessions ADD COLUMN agent_after_turn INTEGER NOT NULL DEFAULT 0`,
+	)},
 	// Older binaries must not silently drop daemon-only copy capabilities
 	// from pending inputs or approved proposals stored by this version.
 	{Name: "scope file copy receipts", Up: execAll()},

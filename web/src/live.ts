@@ -170,7 +170,12 @@ export function useDashboard(): Dashboard {
     };
 
     // read reads the list, and what each thread that needs attention waits
-    // on. Only the newest read is kept.
+    // on. Reads may overlap, as events come faster than a read finishes. A
+    // read that finishes is kept unless a newer one has been kept already:
+    // a read is never dropped only because a newer one has started, or a
+    // steady flow of events would drop every read and the page would never
+    // change; and an older read never replaces a newer one.
+    let kept = 0; // the number of the newest read kept
     const read = async (retrying = false) => {
       if (closed || out) return;
       clearTimeout(timer);
@@ -193,7 +198,8 @@ export function useDashboard(): Dashboard {
             }),
           ),
         );
-        if (closed || out || n !== reads.current) return;
+        if (closed || out || n < kept) return; // unmounted, signed out, or a newer read is kept
+        kept = n;
         const attention = new Map<number, Attention>();
         for (const d of details) {
           const a = d && attentionOf(d);
