@@ -70,7 +70,7 @@ func TestSubscriptionNoticeClassificationRestartAndChanges(t *testing.T) {
 			if !strings.HasSuffix(message, expected) {
 				t.Fatalf("classification: %s", message)
 			}
-			if !strings.Contains(message, "start threads, send input, answer requests or stop work") || !strings.Contains(message, "API-billed") {
+			if !strings.Contains(message, "cannot perform human thread actions (for example start threads, send input, answer requests, stop work, close or remove threads, attach terminals or workers, or link threads)") || !strings.Contains(message, "API-billed") {
 				t.Fatalf("not actionable: %s", message)
 			}
 			// The notification annotation cannot supply webhook provenance to core.

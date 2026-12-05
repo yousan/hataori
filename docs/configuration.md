@@ -399,7 +399,6 @@ A supervisor is one more thread of the scope, started by the daemon (design, sec
 |---|---|---|---|
 | `name` | string | required | The person's name, as `owner` and `scopes[].people` write it. Any word without a colon. Each name may be listed once. |
 | `ids` | array of strings | empty | The ids by which chat services know the person, each `<client>:<id>`: the driver's name, a colon and the service's own id of the author. For Discord, `discord:<user id>`, or `discord:<webhook id>` for posts made through a webhook. One id may be listed once, under one person. Empty strings are ignored. |
-
 | `automation` | boolean | `false` | Operator assertion that every identity of this person is used only by automation (for example webhook-only accounts). Excludes the person from the subscription startup warning only; never grants access or marks a caller as a verified webhook. Leave false for mixed human/automation identities or unknown provenance. |
 
 ### People

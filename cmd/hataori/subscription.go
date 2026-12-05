@@ -130,7 +130,7 @@ func subscriptionStartupNotice(ctx context.Context, c *core.Core, fronts []*chat
 	}
 	text := ""
 	if len(lines) > 0 {
-		text = "On destinations with subscription or unverified logins, the listed non-owner people cannot start threads, send input, answer requests or stop work as humans; configured webhook and built-in automation callers retain their existing permissions.\nYou can accept this owner-and-automation-only access or use an API-billed login on the affected scope destinations to allow these people.\nPotentially restricted people (unclassified chat IDs are included):\n" + strings.Join(lines, "\n")
+		text = "On destinations with subscription or unverified logins, the listed non-owner people cannot perform human thread actions (for example start threads, send input, answer requests, stop work, close or remove threads, attach terminals or workers, or link threads); configured webhook and built-in automation callers retain their existing permissions.\nYou can accept this owner-and-automation-only access or use an API-billed login on the affected scope destinations to allow these people.\nPotentially restricted people (unclassified chat IDs are included):\n" + strings.Join(lines, "\n")
 	}
 	for _, f := range fronts {
 		if len(c.People.IDs(c.People.Owner(), f.Name)) > 0 {
