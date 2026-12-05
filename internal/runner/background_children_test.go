@@ -284,3 +284,119 @@ func TestBackgroundChildrenStartedAfterRoot1407(t *testing.T) {
 	emit(agent.Event{Kind: agent.SubagentEnded, ID: "b"})
 	check(0)
 }
+
+// These are decoded machine transitions, not a new agent wire capture. A known
+// child can reactivate after a root snapshot with no listed children, whether
+// that snapshot counted no work or only unidentified background work.
+func TestBackgroundChildrenEmptySnapshotReactivation1407(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		count int
+	}{
+		{"zero", 0},
+		{"unidentified", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			st, _, m := childStore1407(t)
+			m.Now = nil
+			r := &Runner{Store: st}
+			seq := uint64(0)
+			emit := func(e agent.Event) {
+				t.Helper()
+				seq++
+				e.Seq = seq
+				if err := m.Apply(ctx, 1, session.Input{Kind: session.AgentEvent, Agent: e}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			check := func(want int) {
+				t.Helper()
+				if err := st.Update(ctx, func(tx *store.Tx) error {
+					got, _, err := r.background(ctx, tx, 1)
+					if err == nil && got != want {
+						t.Errorf("background %d, want %d", got, want)
+					}
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := m.Apply(ctx, 1, session.Input{Kind: session.Send, Key: "root"}); err != nil {
+				t.Fatal(err)
+			}
+			emit(agent.Event{Kind: agent.SubagentStarted, ID: "a"})
+			emit(agent.Event{Kind: agent.SubagentEnded, ID: "a"})
+			emit(agent.Event{Kind: agent.TurnEnded, Status: agent.Failed, Reason: agent.APIError, Background: tc.count})
+			check(tc.count)
+			// Another session in the same thread cannot add or end this work.
+			if err := m.Apply(ctx, 2, session.Input{Kind: session.AgentEvent, Agent: agent.Event{Seq: 1, Kind: agent.SubagentStarted, ID: "a"}}); err != nil {
+				t.Fatal(err)
+			}
+			check(tc.count)
+			emit(agent.Event{Kind: agent.SubagentEnded, ID: "unknown"})
+			check(tc.count)
+			emit(agent.Event{Kind: agent.SubagentStarted, ID: "a"})
+			check(tc.count + 1)
+			emit(agent.Event{Kind: agent.SubagentStarted, ID: "a"})
+			check(tc.count + 1)
+			if err := m.Apply(ctx, 2, session.Input{Kind: session.AgentEvent, Agent: agent.Event{Seq: 2, Kind: agent.SubagentEnded, ID: "a"}}); err != nil {
+				t.Fatal(err)
+			}
+			check(tc.count + 1)
+			emit(agent.Event{Kind: agent.SubagentEnded, ID: "a"})
+			check(tc.count)
+			emit(agent.Event{Kind: agent.SubagentEnded, ID: "a"})
+			check(tc.count)
+			emit(agent.Event{Kind: agent.SubagentStarted, ID: "a"})
+			check(tc.count + 1)
+			emit(agent.Event{Kind: agent.SubagentEnded, ID: "a"})
+			check(tc.count)
+		})
+	}
+}
+
+func TestBackgroundChildrenEmptySnapshotEvidence1407(t *testing.T) {
+	for _, tc := range []struct {
+		name, evidence string
+		count          int
+		wantErr        bool
+	}{
+		{"missing-zero", "", 0, false},
+		{"missing-positive", "", 1, false},
+		{"inconsistent-zero", `{"background":1}`, 0, true},
+		{"invalid-zero", `{"background":0,"subagents":["a"]}`, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			st, _, _ := childStore1407(t)
+			if _, err := st.DB.Exec(`INSERT INTO turns(id,session_id,started_by,started_at,ended_at,status,background) VALUES(1,1,'caller',0,1,'completion',?)`, tc.count); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.Update(ctx, func(tx *store.Tx) error {
+				if tc.evidence != "" {
+					var data map[string]any
+					if err := json.Unmarshal([]byte(tc.evidence), &data); err != nil {
+						return err
+					}
+					data["session"], data["turn"] = 1, 1
+					data["by"], data["outcome"] = "caller", "completion"
+					raw, _ := json.Marshal(data)
+					if _, err := tx.Append(ctx, control.Event{Thread: 1, Kind: "turn_ended", Data: raw}); err != nil {
+						return err
+					}
+				}
+				if _, err := tx.Append(ctx, control.Event{Thread: 1, Kind: "subagent_started", Data: json.RawMessage(`{"session":1,"id":"a"}`)}); err != nil {
+					return err
+				}
+				got, err := remainingBackground(ctx, tx, 1, tc.count)
+				if (err != nil) != tc.wantErr || got != tc.count {
+					t.Errorf("background %d, %v; want %d, error=%v", got, err, tc.count, tc.wantErr)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
