@@ -29,7 +29,7 @@ import (
 const FileMax = 256 << 10
 
 // The most that a supervisor's directory holds besides docs/ after a write,
-// unless the write makes it no larger.
+// including the retained predecessor of an existing-file replacement.
 const (
 	dirBytes = 20 << 20
 	dirFiles = 500
@@ -45,7 +45,8 @@ const (
 // "No write is lost"). Everything is done inside the directory of the
 // caller's scope, part by part of the path and through no link of any kind.
 // The writes of a directory are made one after another, each whole or not
-// at all, and each only where it fits what is there at that moment. Only
+// at all. Existing destinations stay recoverable if an external writer
+// races the final check; see docs/development/supervisor-file-recovery.md. Only
 // the daemon's own files, which it recorded before it made them
 // (supervisor_writes), are ever removed.
 type ScopeFiles struct {
@@ -57,6 +58,7 @@ type ScopeFiles struct {
 	// daemon's own file of a write is there, empty; "written", once it holds
 	// the whole new content and before what is there is looked at for the
 	// last time; "placing", after that and before it takes the file's name;
+	// "exchanged", once the old inode has a durable retained name;
 	// "placed", once it has it; and "dropped", once it has no other name and
 	// before the directory is synced.
 	Hook func(step string)
@@ -569,14 +571,15 @@ func (s *ScopeFiles) write(ctx context.Context, scope string, thread control.Thr
 		as = &cur.access
 	}
 	left, err := s.place(ctx, id, dir, root, &w, next, as)
-	if err == nil {
+	made := err == nil || errors.Is(err, errFileInstalled)
+	if made {
 		w.name = userFile(root, path)
 	}
 	if left == nil {
-		left = s.finish(ctx, root, id, w, err == nil)
+		left = s.finish(ctx, root, id, w, made)
 	}
 	if left != nil { // the next write does it, or the next start
-		w.made = sql.NullBool{Bool: err == nil, Valid: true}
+		w.made = sql.NullBool{Bool: made, Valid: true}
 		left = errors.Join(left, s.amend(ctx, id, w))
 		s.Log.Error("a supervisor's write is not settled", "scope", scope, "err", left)
 	}
@@ -664,14 +667,14 @@ func (s *ScopeFiles) allowed(ctx context.Context, root *os.Root, parts []string,
 			}
 		}
 	}
-	var size int64
 	if cur != nil {
-		size = cur.Size
 		if err := s.writable(root, parts); err != nil {
 			return err
 		}
 	}
-	return room(ctx, root, cur == nil, int64(len(next))-size)
+	// A replacement retains the displaced inode, so it adds one file and
+	// the entire new content, just as creation does.
+	return room(ctx, root, true, int64(len(next)))
 }
 
 // writable says that the daemon may not write the file at parts, though it
@@ -703,10 +706,12 @@ func room(ctx context.Context, root *os.Root, more bool, grown int64) error {
 		return nil
 	}
 	var (
-		files int
-		bytes int64
+		files         int
+		bytes         int64
+		retained      int
+		retainedBytes int64
 	)
-	return fs.WalkDir(root.FS(), ".", func(path string, d fs.DirEntry, err error) error {
+	err := fs.WalkDir(root.FS(), ".", func(path string, d fs.DirEntry, err error) error {
 		switch {
 		case errors.Is(err, fs.ErrNotExist), errors.Is(err, fs.ErrPermission):
 			return nil // gone meanwhile, or not for the daemon to count
@@ -726,6 +731,15 @@ func room(ctx context.Context, root *os.Root, more bool, grown int64) error {
 			}
 			files++
 			bytes += st.Size()
+			for _, part := range strings.Split(path, "/") {
+				if strings.HasPrefix(part, replacedPrefix) {
+					retainedBytes += st.Size()
+					break
+				}
+			}
+		}
+		if strings.HasPrefix(d.Name(), replacedPrefix) {
+			retained++
 		}
 		if more && files >= dirFiles {
 			return refusal(fmt.Sprintf("more than %d files in the directory", dirFiles))
@@ -735,6 +749,13 @@ func room(ctx context.Context, root *os.Root, more bool, grown int64) error {
 		}
 		return nil
 	})
+	var why refusal
+	if errors.As(err, &why) && retained > 0 {
+		// The quota walk stops at its limit. These are observed counts, not
+		// an inventory or proof that any retained inode is safe to delete.
+		return refusal(fmt.Sprintf("retained recovery: %d entries, %d bytes observed before quota scan stopped; .files-replaced-* beside replaced files (hidden from Files); no automatic cleanup; ask the file manager to reconcile; %s", retained, retainedBytes, why))
+	}
+	return err
 }
 
 // placing is a write as supervisor_writes records it before it is made.
@@ -772,7 +793,7 @@ func (s *ScopeFiles) there(root *os.Root, parts []string) (int, error) {
 
 // place puts text where w says, whole and with the access of the file that
 // it replaces (as; nil for a new one): it is written beside the file and
-// takes its name only where what stands there is still what w replaces. It
+// exchanges an existing destination into a retained recovery name. It
 // leaves no file of the daemon's own, or left says why one. A directory that
 // someone else made on the way meanwhile counts in w, the write id, as one
 // that was there.
@@ -889,8 +910,8 @@ func (s *ScopeFiles) name(dir string, root, parent *os.Root, w placing, own *os.
 			return errMeanwhile
 		}
 		s.step("placing")
-		if err := parent.Rename(w.tmp, parts[last]); err != nil {
-			return fault("putting the file in its place", err)
+		if err := s.replace(parent, w, as); err != nil {
+			return err
 		}
 	}
 	s.step("placed")
@@ -1061,9 +1082,11 @@ func (s *ScopeFiles) settle(ctx context.Context, dir string, root *os.Root) erro
 }
 
 // clear removes the daemon's own file of w, where w's path leads to it, and
-// reports whether w was made, by what is there. That file is gone once w
-// replaced a file, and a second name of the new one once w made it; without
-// it, w was made unless what it was to replace is still there. That tells
+// reports whether w was made, by what is there. Immediately after placement,
+// that file is a second name of the placed file, whether w made a new file or
+// replaced one; after a replacement, a retained predecessor that is another
+// file than it also shows that w was placed. Without it, w was made unless
+// what it was to replace is still there. That tells
 // nothing of a write whose file someone changed since, and as little does
 // its own file beside another where there was none: it counts as made, so
 // that one of the user's files is named once too often rather than not at
@@ -1092,11 +1115,20 @@ func (s *ScopeFiles) clear(root *os.Root, w placing) (made bool, err error) {
 			s.Log.Warn(notItsOwn, "path", w.own())
 			break
 		}
+		// After exchange, an editor may replace the destination again while
+		// our proposal scratch still exists. A distinct retained inode is
+		// evidence of placement even when the destination is no longer its
+		// hard link. Inspect that name only; cleanup never owns it.
+		exchanged := false
+		if w.was != "" {
+			kept, err := parent.Lstat(replacementName(w.tmp))
+			exchanged = err == nil && !os.SameFile(tmp, kept)
+		}
 		if err := parent.Remove(w.tmp); err != nil {
 			return false, fault("removing the daemon's own file", err)
 		}
 		replaced := w.was == "" && err == nil && tmp.Mode().Perm() != 0
-		return placed || replaced, nil
+		return placed || replaced || exchanged, nil
 	case !errors.Is(err, fs.ErrNotExist):
 		return false, fault("looking at the daemon's own file", err)
 	}
