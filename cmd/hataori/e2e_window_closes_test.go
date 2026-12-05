@@ -36,8 +36,7 @@ func takeInRoot(t *testing.T) (*chatRoot, string) {
 		cfg["adapters"] = map[string]any{fake.Name: fake.Config{Command: []string{os.Args[0], "fake"},
 			Env: []string{"PATH=" + os.Getenv("PATH")}, Terminal: true, Hataori: os.Args[0], Record: record}}
 	})
-	hostTermsHook = func(l *hostterm.Lister) { l.Tmux = takeSocket() }
-	t.Cleanup(func() { hostTermsHook = nil })
+	hooksAt(t, r.root).hostTerms = func(l *hostterm.Lister) { l.Tmux = takeSocket() }
 	startDaemon(t, r.root)
 	r.connected(t)
 	return r, record

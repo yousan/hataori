@@ -139,7 +139,7 @@ func TestDashboardCallerOfScopesThatLeft(t *testing.T) {
 	t.Parallel()
 	dir := people.New([]people.Person{{Name: "ada"}, {Name: "grace"}}, "ada", map[string][]string{"x": {"grace"}})
 	for person, want := range map[string][]string{"ada": {"s", "x", "gone"}, "grace": {"x"}} {
-		if c := dashboardCaller(dir, []string{"s", "x", "gone"}, false, false, person); !slices.Equal(c.Scopes, want) {
+		if c := dashboardCaller("", dir, []string{"s", "x", "gone"}, false, false, person); !slices.Equal(c.Scopes, want) {
 			t.Errorf("%s: %v, want %v", person, c.Scopes, want)
 		}
 	}

@@ -109,6 +109,7 @@ func getNativeFixture(t *testing.T, c *http.Client, path string) (int, []byte) {
 }
 
 func TestNativeDaemonLifecycle(t *testing.T) {
+	t.Parallel()
 	root := nativeFixtureRoot(t)
 	stopBrowserless := runDaemon(t, root)
 	if _, err := os.Stat(filepath.Join(root, "state", nativehttp.DiscoveryFile)); !os.IsNotExist(err) {
@@ -116,8 +117,7 @@ func TestNativeDaemonLifecycle(t *testing.T) {
 	}
 	stopBrowserless()
 	callers := make(chan control.Caller, 4)
-	dashboardHook = func(c *control.Caller) { callers <- *c }
-	t.Cleanup(func() { dashboardHook = nil })
+	hooksAt(t, root).dashboard = func(c *control.Caller) { callers <- *c }
 	c, cfg, stop := runNativeFixture(t, root)
 	caller := <-callers
 	if code, b := getNativeFixture(t, c, dashboard.MePath); code != 200 || !bytes.Contains(b, []byte(`"person":"owner"`)) || !bytes.Contains(b, []byte(`"way":"native"`)) {

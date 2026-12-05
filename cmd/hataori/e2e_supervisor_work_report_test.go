@@ -18,10 +18,12 @@ import (
 // The fake exits after the assessment's durable MCP write, before rendering
 // any final answer. Only an already accepted reminder supplies the later wake.
 func TestSupervisorWorkReportInterruptedBeforeRendering(t *testing.T) {
+	t.Parallel()
 	testWorkReportInterruption(t, 0)
 }
 
 func TestSupervisorWorkReportRetainsBudgetWait(t *testing.T) {
+	t.Parallel()
 	testWorkReportInterruption(t, 1)
 }
 

@@ -22,9 +22,8 @@ import (
 // requests and any Content-Security-Policy violation.
 func hostPage(t *testing.T, rig hostTerminalRig, on bool) (*browser, *wire.Client, string, func() string) {
 	t.Helper()
-	hostTermsHook = func(l *hostterm.Lister) { l.Tmux = rig.socket }
-	t.Cleanup(func() { hostTermsHook = nil })
 	root := terminalRoot(t)
+	hooksAt(t, root).hostTerms = func(l *hostterm.Lister) { l.Tmux = rig.socket }
 	setConfig(t, root, func(cfg map[string]any) { cfg["host_terminals"] = on })
 	_, logged := runDaemonLog(t, root)
 	c, err := wire.Dial(root)
