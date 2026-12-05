@@ -1,0 +1,153 @@
+name: First-worker clone diagnostic
+run-name: First-worker clone diagnostic (partial evidence)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  observe:
+    if: github.repository == 'yousan/hataori' && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: macos-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Stage A must be published first. Binding its actual commit changes these
+      # entry bytes and requires final review before Stage B registration.
+      PAYLOAD_REVISION: b6bd230542f186fc8b1550333c2187935ce87e47
+      PAYLOAD_MANIFEST_SHA256: 04e2c95b9c776f6d395f9827ed8bffab68e0aa5bb6db5d5e404a39a655d337aa
+    steps:
+      - name: Require the assigned immutable payload revision
+        run: |
+          if [[ ! "$PAYLOAD_REVISION" =~ ^[0-9a-f]{40}$ || "$PAYLOAD_REVISION" =~ ^0+$ ]]; then
+            printf 'Diagnostic payload revision is unassigned.\n'
+            exit 2
+          fi
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.x'
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: '1.27.4'
+          cache: false
+          check-latest: false
+      - name: One fixed sanitized observation
+        id: capture
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import ssl
+          import subprocess
+          import sys
+          import urllib.request
+
+          class Refusal(Exception):
+              pass
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  raise Refusal()
+
+          def require(value):
+              if not value:
+                  raise Refusal()
+
+          def main():
+              revision = os.environ['PAYLOAD_REVISION']
+              require(re.fullmatch(r'[0-9a-f]{40}', revision) is not None and set(revision) != {'0'})
+              require(os.environ.get('RUNNER_OS') == 'macOS')
+              require(os.environ.get('GITHUB_EVENT_NAME') == 'workflow_dispatch')
+              require(os.environ.get('GITHUB_RUN_ATTEMPT') == '1')
+              parent = Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+              root = parent / 'first-worker-diagnostic'
+              root.mkdir(mode=0o700, exist_ok=False)
+              opener = urllib.request.build_opener(
+                  urllib.request.ProxyHandler({}),
+                  urllib.request.HTTPSHandler(context=ssl.create_default_context()), NoRedirect())
+              files = (
+                  ('bootstrap.py', '9d7be8ecc0c1f11709e75f083866d70e2f7641448e640e5b7432099ad39fc43d', 32768),
+                  ('capsule.json', 'db17e759a4a60b4e657fc70b832fa0e652e0471d12da1a01db1c7e4c27723a45', 262144),
+              )
+              fetched = {}
+              for name, digest, maximum in files:
+                  url = ('https://raw.githubusercontent.com/yousan/hataori/' + revision +
+                         '/.github/diagnostics/first-worker-1166/' + name)
+                  request = urllib.request.Request(url, headers={'User-Agent': 'hataori-clone-diagnostic'})
+                  with opener.open(request, timeout=30) as response:
+                      require(response.status == 200 and response.geturl() == url)
+                      data = response.read(maximum + 1)
+                  require(len(data) <= maximum and hashlib.sha256(data).hexdigest() == digest)
+                  fetched[name] = data
+              for name, data in fetched.items():
+                  with (root / name).open('xb') as stream:
+                      stream.write(data)
+              capsule = json.loads(fetched['capsule.json'])
+              require(capsule['manifestSHA256'] == os.environ['PAYLOAD_MANIFEST_SHA256'])
+              env = {key: os.environ[key] for key in
+                     ('PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'TZ', 'TERM', 'RUNNER_TEMP',
+                      'GITHUB_ACTIONS', 'RUNNER_OS', 'GITHUB_EVENT_NAME', 'GITHUB_RUN_ATTEMPT') if key in os.environ}
+              process = subprocess.Popen([sys.executable, str(root / 'bootstrap.py'), '--root', str(root)],
+                                         env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+              # The reviewed bootstrap emits one fixed marker only after strict
+              # artifact validation. All other bytes are discarded in bounded chunks.
+              buffer = bytearray()
+              discard = False
+              validated = False
+              total = 0
+              limited = False
+              while True:
+                  chunk = os.read(process.stdout.fileno(), 4096)
+                  if not chunk:
+                      break
+                  total += len(chunk)
+                  if total > 32768:
+                      limited = True
+                      buffer.clear()
+                      continue
+                  for value in chunk:
+                      if value == 10:
+                          if not discard and buffer == b'DIAG1166 artifacts-validated':
+                              validated = True
+                          buffer.clear()
+                          discard = False
+                      elif not discard:
+                          if len(buffer) < 128:
+                              buffer.append(value)
+                          else:
+                              buffer.clear()
+                              discard = True
+                              limited = True
+              code = process.wait()
+              if validated and not limited and code in (0, 1):
+                  with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='ascii') as stream:
+                      stream.write('safe_artifacts=true\n')
+              require(validated and not limited and code in (0, 1))
+              print('DIAG1166 observation-complete')
+              return code
+
+          try:
+              result = main()
+          except BaseException:
+              print('DIAG1166 observation-incomplete')
+              result = 2
+          sys.exit(result)
+          PY
+      - name: Retain only validated bounded diagnostic evidence
+        if: always() && steps.capture.outputs.safe_artifacts == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: first-worker-clone-diagnostic
+          path: |
+            ${{ runner.temp }}/first-worker-diagnostic/output/sanitized.log
+            ${{ runner.temp }}/first-worker-diagnostic/output/summary.json
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 9

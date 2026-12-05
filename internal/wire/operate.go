@@ -149,12 +149,12 @@ type clientOp struct {
 	enc  *json.Encoder
 	idle time.Duration
 
-	wmu     sync.Mutex
-	mu      sync.Mutex
-	next    uint64
-	pending map[uint64]chan response
-	reason  string
-	done    chan struct{}
+	writeSlot chan struct{} // initialized under mu; held only while writing
+	mu        sync.Mutex
+	next      uint64
+	pending   map[uint64]chan response
+	reason    string
+	done      chan struct{}
 }
 
 // read delivers the daemon's answers until its last message or until the
@@ -191,12 +191,19 @@ func (o *clientOp) read(dec *json.Decoder, stop func() bool) {
 
 // request sends op and waits for its answer.
 func (o *clientOp) request(ctx context.Context, op string, args any) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	raw, err := json.Marshal(args)
 	if err != nil {
 		return err
 	}
 	ch := make(chan response, 1)
 	o.mu.Lock()
+	if o.writeSlot == nil {
+		o.writeSlot = make(chan struct{}, 1)
+	}
+	slot := o.writeSlot
 	select {
 	case <-o.done:
 		o.mu.Unlock()
@@ -212,11 +219,9 @@ func (o *clientOp) request(ctx context.Context, op string, args any) error {
 		delete(o.pending, id)
 		o.mu.Unlock()
 	}()
-	o.wmu.Lock()
-	err = o.enc.Encode(request{ID: id, Op: op, Args: raw})
-	o.wmu.Unlock()
+	err = o.writeRequest(ctx, slot, request{ID: id, Op: op, Args: raw})
 	if err != nil {
-		return fmt.Errorf("wire: %s: %w", op, control.ErrEnded)
+		return err
 	}
 	select {
 	case resp := <-ch:
@@ -226,6 +231,48 @@ func (o *clientOp) request(ctx context.Context, op string, args any) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+// writeRequest serializes complete records without trapping canceled callers
+// behind a blocked writer. Canceling an active write closes the stream: a
+// partially written JSON record must never be followed by another request.
+func (o *clientOp) writeRequest(ctx context.Context, slot chan struct{}, req request) error {
+	select {
+	case slot <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-o.done:
+		return fmt.Errorf("wire: %s: %w", req.Op, control.ErrEnded)
+	}
+	defer func() { <-slot }()
+	// A canceled context and a free slot may both be ready.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case <-o.done:
+		return fmt.Errorf("wire: %s: %w", req.Op, control.ErrEnded)
+	default:
+	}
+	closed := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		o.conn.Close()
+		close(closed)
+	})
+	err := o.enc.Encode(req)
+	if !stop() {
+		<-closed // finish cancellation before handing the slot to another writer
+	}
+	if err != nil {
+		o.conn.Close()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err != nil {
+		return fmt.Errorf("wire: %s: %w", req.Op, control.ErrEnded)
+	}
+	return nil
 }
 
 func (o *clientOp) Send(ctx context.Context, keys []control.HostKey) error {

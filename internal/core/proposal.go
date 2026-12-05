@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yousan/hataori/internal/approvaltext"
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/session"
 	"github.com/yousan/hataori/internal/store"
@@ -20,12 +21,13 @@ import (
 // send's text, or a start's repository, agent, model, effort and first
 // text. The model and the effort are those the proposal showed.
 type proposalCall struct {
-	Machine string `json:"machine,omitempty"`
-	Text    string `json:"text"`
-	Repo    string `json:"repo,omitempty"`
-	Agent   string `json:"agent,omitempty"`
-	Model   string `json:"model,omitempty"`
-	Effort  string `json:"effort,omitempty"`
+	Deferred int64  `json:"deferred,omitempty"`
+	Machine  string `json:"machine,omitempty"`
+	Text     string `json:"text"`
+	Repo     string `json:"repo,omitempty"`
+	Agent    string `json:"agent,omitempty"`
+	Model    string `json:"model,omitempty"`
+	Effort   string `json:"effort,omitempty"`
 	// Research is the start's (control.StartRequest.Research), kept from a
 	// caller that may ask for it.
 	Research bool `json:"research,omitempty"`
@@ -129,6 +131,9 @@ func (a *api) proposeSend(ctx context.Context, scope string, id control.ThreadID
 // of action.
 func (a *api) propose(ctx context.Context, action, key string, call proposalCall,
 	what func(tx *store.Tx, d map[string]any) (control.ThreadID, string, error)) error {
+	if err := approvaltext.Validate(call.Text); err != nil {
+		return fmt.Errorf("core: proposal text: %v: %w", err, session.ErrRefused)
+	}
 	var askKey any
 	if key != "" {
 		askKey = action + ":" + key
@@ -148,6 +153,13 @@ func (a *api) propose(ctx context.Context, action, key string, call proposalCall
 		target, question, err := what(tx, d)
 		if err != nil {
 			return err
+		}
+		for _, name := range []string{"repo", "agent", "model", "effort", "machine"} {
+			if text, ok := d[name].(string); ok {
+				if err := approvaltext.Validate(text); err != nil {
+					return fmt.Errorf("core: proposal %s: %v: %w", name, err, session.ErrRefused)
+				}
+			}
 		}
 		for k, v := range d {
 			if s, ok := v.(string); ok && s == "" && k != "text" {
@@ -222,7 +234,10 @@ func (a *api) answerProposal(ctx context.Context, req control.RequestID, ans con
 		a.hidden("Answer", "request", string(req), scope)
 		return noRequestErr(req)
 	}
-	if err := a.act(control.OpAnswer, "Answer", scope); err != nil {
+	if err := a.act(ctx, control.OpAnswer, "Answer", scope); err != nil {
+		return err
+	}
+	if err := a.subscriptionThread(ctx, "Answer", scope, thread); err != nil {
 		return err
 	}
 	if err := a.ordinaryOnly(ctx, "Answer", scope, thread); err != nil {
@@ -234,6 +249,21 @@ func (a *api) answerProposal(ctx context.Context, req control.RequestID, ans con
 	var call proposalCall
 	if err := json.Unmarshal([]byte(callJSON), &call); err != nil {
 		return fmt.Errorf("core: proposal %d: %w", number, err)
+	}
+	if target.Valid {
+		if err := a.subscriptionThread(ctx, "Answer", scope, control.ThreadID(target.Int64)); err != nil {
+			return err
+		}
+	} else if action == "start" {
+		if err := a.subscriptionStart(ctx, "Answer", scope, cmp.Or(call.Agent, a.c.Scopes[scope].Agent, a.c.Agent), call.Machine); err != nil {
+			return err
+		}
+	}
+	if call.Deferred != 0 {
+		if a.c.Deferred == nil {
+			return control.ErrNotSupported
+		}
+		return a.c.Deferred.answerProposal(ctx, a, req, ans, number, thread, call.Deferred)
 	}
 	// The outcome is written whatever the caller's context says by now.
 	record := func(outcome, reason string, allow bool, by decider, was string) error {
@@ -334,7 +364,7 @@ func (a *api) answerProposal(ctx context.Context, req control.RequestID, ans con
 	// ordinary thread only.
 	sender := a.c.As(control.Caller{From: from, Principal: control.Principal(principal), Scopes: []string{scope},
 		May: control.OpStart | control.OpSend, RefuseBusy: true, NoAnswer: question == "", OrdinaryOnly: true, Mark: mark,
-		Via: control.ViaProposal, Research: call.Research}).(*api)
+		Via: control.ViaProposal, Research: call.Research, AsksIn: thread}).(*api)
 	switch action {
 	case "send":
 		err = sender.send(ctx, control.ThreadID(target.Int64), key, control.Input{Text: call.Text}, control.Refuse,
@@ -374,6 +404,9 @@ const ProposalKeyPrefix = "proposal:"
 // proposalKey refuses key, a Start's or a Send's, when it is kept for the
 // calls of approved proposals and the caller is not making one.
 func (a *api) proposalKey(name, scope, key string) error {
+	if strings.HasPrefix(key, DeferredKeyPrefix) && (a.deferredID == 0 || key != fmt.Sprintf("%s%d", DeferredKeyPrefix, a.deferredID)) {
+		return a.refused(name, scope, "the key is kept for deferred instructions")
+	}
 	if strings.HasPrefix(key, ProposalKeyPrefix) && a.caller.Via != control.ViaProposal {
 		return a.refused(name, scope, "the key is kept for approved proposals")
 	}
@@ -479,6 +512,8 @@ func (c *Core) openProposals(ctx context.Context, id control.ThreadID, reqs []co
 					what = "a read-only research thread, without the repository's settings,"
 				}
 				r.Text = fmt.Sprintf("Proposal %d: start %s in %s? %s", number, what, repo, p.Text)
+			} else if p.Deferred != 0 {
+				r.Text = fmt.Sprintf("Proposal %d: queue deferred instruction %d for the same worker of thread %d? %s", number, p.Deferred, target.Int64, p.Text)
 			} else {
 				r.Text = fmt.Sprintf("Proposal %d: send to thread %d? %s", number, target.Int64, p.Text)
 			}

@@ -228,7 +228,7 @@ func TestConfinedInstructionAckReplayOrdering(t *testing.T) {
 		t.Fatal("missing captured failure")
 	}
 	for _, bad := range rejected {
-		c := NewCodec(agent.Spec{Confine: &agent.Confinement{}}, Options{confinedInstructions: "current-composed-instructions"}).(*codec)
+		c := NewCodec(agent.Spec{Model: confinedModel, Confine: &agent.Confinement{}}, Options{confinedInstructions: "current-composed-instructions"}).(*codec)
 		c.Decode(agent.Output, thread)
 		c.Input(agent.Input{ID: "queued", Text: "literal"})
 		a := c.Decode(agent.Output, bad)
@@ -240,7 +240,7 @@ func TestConfinedInstructionAckReplayOrdering(t *testing.T) {
 		}
 	}
 	// An unopened replay must refuse the same missing trusted state as Open.
-	missing := NewCodec(agent.Spec{Confine: &agent.Confinement{}}, Options{})
+	missing := NewCodec(agent.Spec{Model: confinedModel, Confine: &agent.Confinement{}}, Options{})
 	refused := missing.Decode(agent.Output, thread)
 	if len(refused.Write) != 0 || len(refused.Events) != 1 || refused.Events[0].Reason != agent.BlockedAtStart || len(missing.Tick(time.Now()).Write) != 0 {
 		t.Fatal("recovery injected missing trusted instructions")
@@ -259,7 +259,7 @@ func TestConfinedRepeatedInjectionAcknowledgements(t *testing.T) {
 	if err != nil || thread == nil {
 		t.Fatal("missing real repeated-injection capture", err)
 	}
-	c := NewCodec(agent.Spec{Confine: &agent.Confinement{}}, Options{confinedInstructions: "current-recovery-instructions"})
+	c := NewCodec(agent.Spec{Model: confinedModel, Confine: &agent.Confinement{}}, Options{confinedInstructions: "current-recovery-instructions"})
 	c.Decode(agent.Output, thread)
 	c.Input(agent.Input{ID: "queued", Text: "one-input"})
 	if len(c.Tick(time.Now()).Write) != 1 {
@@ -287,6 +287,12 @@ func TestConfinedRepeatedInjectionAcknowledgements(t *testing.T) {
 }
 
 func TestConfinedLaunchIsolationAndRefusals(t *testing.T) {
+	for _, model := range []string{confinedModel, "gpt-6-astra"} {
+		t.Run(model, func(t *testing.T) { testConfinedLaunchIsolationAndRefusals(t, model) })
+	}
+}
+
+func testConfinedLaunchIsolationAndRefusals(t *testing.T, model string) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Linux launch only")
 	}
@@ -302,7 +308,7 @@ func TestConfinedLaunchIsolationAndRefusals(t *testing.T) {
 	auth := filepath.Join(login, "auth.json")
 	os.WriteFile(auth, []byte("synthetic-auth-do-not-overwrite"), 0600)
 	cli := filepath.Join(root, "codex")
-	os.WriteFile(cli, []byte("#!/bin/sh\nif [ \"$1\" = --version ]; then printf 'codex-cli 0.163.0\\n'; else printf 'Logged in using ChatGPT\\n' >&2; fi\n"), 0700)
+	os.WriteFile(cli, []byte("#!/bin/sh\nif [ \"$1\" = --version ]; then printf 'codex-cli 0.173.0\\n'; else printf 'Logged in using ChatGPT\\n' >&2; fi\n"), 0700)
 	// No bubblewrap is executed by this contract test.
 	os.WriteFile(filepath.Join(root, "bwrap"), []byte("#!/bin/sh\nexit 99\n"), 0700)
 	t.Setenv("PATH", root+":"+os.Getenv("PATH"))
@@ -312,7 +318,7 @@ func TestConfinedLaunchIsolationAndRefusals(t *testing.T) {
 	a.environ = func() []string {
 		return []string{"HOME=" + root, "CODEX_HOME=" + login, "OPENAI_API_KEY=must-not-pass", "CODEX_API_KEY=must-not-pass"}
 	}
-	spec := agent.Spec{Dir: work, StateDir: state, Model: confinedModel, Instructions: "SCOPE-INSTRUCTIONS-MARKER", Confine: &agent.Confinement{MCP: []agent.MCPServer{{Name: "sv", Argv: []string{cli}, Env: []string{"FIXTURE_CREDENTIAL=fixture-only"}}}}}
+	spec := agent.Spec{Dir: work, StateDir: state, Model: model, Instructions: "SCOPE-INSTRUCTIONS-MARKER", Confine: &agent.Confinement{MCP: []agent.MCPServer{{Name: "sv", Argv: []string{cli}, Env: []string{"FIXTURE_CREDENTIAL=fixture-only"}}}}}
 	launch, err := a.Launch(spec)
 	if err != nil {
 		t.Fatal(err)
@@ -321,13 +327,16 @@ func TestConfinedLaunchIsolationAndRefusals(t *testing.T) {
 		t.Fatal("no confinement attestations")
 	}
 	config := string(launch.Files[confinedHome+"/config.toml"])
+	if !strings.Contains(config, "multi_agent_v2={enabled=false,disable_native_tools=true}") {
+		t.Fatal("catalog-selected native collaboration tools are not disabled")
+	}
 	var catalog struct {
 		Models []struct {
 			Slug string `json:"slug"`
 			Mode string `json:"tool_mode"`
 		} `json:"models"`
 	}
-	if err := json.Unmarshal(launch.Files[confinedCatalogFile], &catalog); err != nil || len(catalog.Models) != 1 || catalog.Models[0].Slug != confinedModel || catalog.Models[0].Mode != "direct" || !strings.Contains(config, "model_catalog_json=") {
+	if err := json.Unmarshal(launch.Files[confinedCatalogFile], &catalog); err != nil || len(catalog.Models) != 1 || catalog.Models[0].Slug != model || catalog.Models[0].Mode != "direct" || !strings.Contains(config, "model_catalog_json=") {
 		t.Fatal("launch could retain unsafe code-mode executors", err)
 	}
 	if !strings.Contains(string(launch.Files[confinedInstructions]), "SCOPE-INSTRUCTIONS-MARKER") {
@@ -346,12 +355,55 @@ func TestConfinedLaunchIsolationAndRefusals(t *testing.T) {
 	if !strings.Contains(argv, "--ro-bind "+auth+" "+filepath.Join(state, confinedHome, "auth.json")) {
 		t.Fatal("authentication is not mounted read-only")
 	}
-	for _, change := range []func(*agent.Spec){func(s *agent.Spec) { s.Model = "unverified" }, func(s *agent.Spec) { s.StateDir = s.Dir }, func(s *agent.Spec) { s.Confine = &agent.Confinement{MCP: []agent.MCPServer{{Name: "sv"}}} }} {
+	for _, change := range []func(*agent.Spec){func(s *agent.Spec) { s.Model = "unverified" }, func(s *agent.Spec) { s.Effort = "unverified" }, func(s *agent.Spec) { s.Effort = "none" }, func(s *agent.Spec) { s.Effort = "minimal" }, func(s *agent.Spec) { s.StateDir = s.Dir }, func(s *agent.Spec) { s.Confine = &agent.Confinement{MCP: []agent.MCPServer{{Name: "sv"}}} }} {
 		bad := spec
 		change(&bad)
 		if l, err := a.Launch(bad); err == nil || l.Confined {
 			t.Fatal("unsafe launch accepted")
 		}
+	}
+	// Model configuration changes reuse the session state on sleep/resume.
+	// Replace only a byte-identical catalog from a previously verified model.
+	changed := spec
+	changed.StateDir = t.TempDir()
+	if err := os.Mkdir(filepath.Join(changed.StateDir, confinedHome), 0700); err != nil {
+		t.Fatal(err)
+	}
+	previous := filepath.Join(changed.StateDir, confinedCatalogFile)
+	if err := os.WriteFile(previous, launch.Files[confinedCatalogFile], 0600); err != nil {
+		t.Fatal(err)
+	}
+	if model == confinedModel {
+		changed.Model = "gpt-6-astra"
+	} else {
+		changed.Model = confinedModel
+	}
+	changed.ResumeID = "fixture-existing-conversation"
+	replacement, err := a.Launch(changed)
+	if err != nil {
+		t.Fatal("verified model switch refused", err)
+	}
+	want, _ := confinedModelCatalog(changed.Model, changed.Effort)
+	if !bytes.Equal(replacement.Files[confinedCatalogFile], want) {
+		t.Fatal("model switch retained previous catalog")
+	}
+	legacy := bytes.Replace(launch.Files[confinedCatalogFile], []byte(`"apply_patch_tool_type": null`), []byte(`"apply_patch_tool_type": "freeform"`), 1)
+	if err := os.WriteFile(previous, legacy, 0600); err != nil {
+		t.Fatal(err)
+	}
+	upgraded, err := a.Launch(changed)
+	if err != nil || !bytes.Equal(upgraded.Files[confinedCatalogFile], want) {
+		t.Fatal("previous generated catalog was not replaced by the restricted catalog", err)
+	}
+	if err := os.WriteFile(previous, []byte("unrecognized catalog"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if l, err := a.Launch(changed); err == nil || l.Confined {
+		t.Fatal("model switch overwrote unknown catalog")
+	}
+	preserved, _ := os.ReadFile(previous)
+	if string(preserved) != "unrecognized catalog" {
+		t.Fatal("refusal modified existing state")
 	}
 	home := filepath.Join(state, confinedHome)
 	if err := os.Symlink(login, home); err != nil {
@@ -399,7 +451,7 @@ func TestConfinedAsyncAnswerUsesLiteralText(t *testing.T) {
 func TestConfinedInstructionsFailClosed(t *testing.T) {
 	root := t.TempDir()
 	a, _ := New(nil)
-	spec := agent.Spec{StateDir: root, Confine: &agent.Confinement{}}
+	spec := agent.Spec{StateDir: root, Model: confinedModel, Confine: &agent.Confinement{}}
 	assertBlocked := func() {
 		t.Helper()
 		replayed := a.NewCodec(spec).Decode(agent.Output, instructionAck(t, 4))

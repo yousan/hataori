@@ -1,17 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { t } from "./catalog";
+import { lang, t } from "./catalog";
 import { useLayout } from "./layout";
-import { linkRefused } from "./session";
-import { SignInNotice } from "./Passkeys";
+import { linkRefused, watchProof } from "./session";
 import { useDashboard, useNow } from "./live";
 import { StatusBar } from "./StatusBar";
 import { TabBar, tabID } from "./TabBar";
 import { type AttachSwitch, defaultView, ThreadPane, type View } from "./ThreadPane";
 import type { Typing } from "./TerminalView";
 import { type AttachState, Attachment, useMayAct, web } from "./attach";
-import { AllThreads } from "./AllThreads";
 import { Details } from "./Details";
-import { NarrowHost, NarrowList, NarrowThread, useNarrow } from "./Narrow";
+import { NarrowHost, NarrowThread, useNarrow } from "./Narrow";
 import { useWorkspaces } from "./workspaces";
 import { hostID, hostLabel, useHostTerminals } from "./hostTerminals";
 import { HostDetails, HostPane } from "./HostViews";
@@ -24,6 +22,13 @@ import { hiddenCount, showsHost, useShow } from "./show";
 import { openInChat } from "./chatTree";
 import { type Density, Tree } from "./Tree";
 import { type Me, me as readMe } from "./api";
+import { useChannelFilter } from "./useChannelFilter";
+import { ChannelNarrowList } from "./ChannelNarrowList";
+import { ApplicationFrame, type ApplicationView } from "./ApplicationFrame";
+import { DashboardOverview } from "./DashboardOverview";
+import { DashboardSettings } from "./DashboardSettings";
+import { PluginDashboard, usePluginViews } from "./PluginDashboard";
+import { pluginViewKey } from "./pluginViews";
 
 const densityKey = "hataori.density";
 
@@ -35,16 +40,21 @@ function savedDensity(): Density {
   }
 }
 
-// App is the page: the tree on the left, the tab bar over the panes, the
-// details panel on the right, the status bar at the bottom. What a pane and
-// the details panel show comes with their own issues.
+// App owns the shared session, tabs and Work panes. ApplicationFrame keeps
+// those panes mounted while Overview and Settings are in front.
 export function App() {
   const [theme, setTheme] = useTheme();
+  const [appView, setAppView] = useState<ApplicationView>("work");
   const d = useDashboard();
+  const pluginViews = usePluginViews(d.signedOut);
+  const plugins = pluginViews.views.map((item) => ({ key: pluginViewKey(item), label: item.title[lang],
+    panel: <PluginDashboard view={item} active={!d.signedOut && appView === pluginViewKey(item)} revision={pluginViews.revision} onRefused={pluginViews.clear} /> }));
   const now = useNow(1000);
   const [filter, setFilter] = useState("");
   const [density, setDensity] = useState<Density>(savedDensity);
   const [tabs, setTabs] = useState<Tabs>(initialTabs);
+  // Clock renders must not reset TabBar's deliberate overflow scroll.
+  const openTabs = useMemo(() => tabs.open.filter((k) => k !== allTab), [tabs.open]);
   // views is what each open thread's tab shows: the view it opened on, then
   // the person's choice, kept while the tab is open.
   const [views, setViews] = useState<ReadonlyMap<TabKey, View>>(new Map());
@@ -55,13 +65,22 @@ export function App() {
   // threads of a scope it covers are those the chat shows (show.tsx).
   const open = useMemo(() => openInChat(d.layout, d.threads ?? []), [d.layout, d.threads]);
   const hiddenThreads = hiddenCount(showing, d.threads, open);
-  // Who signed in and how, for the tree's bottom bar: read once a session
-  // is there.
+  // Read the actual account again when the existing proof/session observer
+  // announces adoption, including passkey checks within the Settings dialog.
   const [me, setMe] = useState<Me | null>(null);
   useEffect(() => {
-    if (d.signedOut) return;
-    readMe().then(setMe, () => setMe(null));
+    if (d.signedOut) { setMe(null); return; }
+    let closed = false;
+    let revision = 0;
+    const read = () => {
+      const n = ++revision;
+      readMe().then((value) => { if (!closed && n === revision) setMe(value); }, () => { if (!closed && n === revision) setMe(null); });
+    };
+    const off = watchProof(read);
+    read();
+    return () => { closed = true; off(); };
   }, [d.signedOut]);
+  const channels = useChannelFilter(d.signedOut ? null : me, d.layout, d.scopes, d.threads);
 
   const pickDensity = (x: Density) => {
     setDensity(x);
@@ -71,6 +90,7 @@ export function App() {
       // Not kept; the page still switches.
     }
   };
+  const openWorkThread = (n: number) => { setAppView("work"); setTabs((s) => view(s, threadTab(n))); };
   const thread = (n: number) => d.threads?.find((x) => x.id === n);
   // A thread's tab opens on the view its state gives at that moment; a
   // closed tab forgets its view.
@@ -98,8 +118,8 @@ export function App() {
   const hiddenHosts = (hosts?.length ?? 0) - (shownHosts?.length ?? 0);
   const host = (id: string) => hosts?.find((h) => hostID(h) === id);
   const currentHost = hostOf(active(tabs));
-  const openHost = (device: string) => setTabs((s) => view(s, hostTab(device)));
-  const workspaces = useWorkspaces(d.threads, panes(tabs, split).includes(allTab) || layout.details, current);
+  const openHost = (device: string) => { setAppView("work"); setTabs((s) => view(s, hostTab(device))); };
+  const workspaces = useWorkspaces(d.threads, appView === "overview" || panes(tabs, split).includes(allTab) || layout.details, current);
 
   // Operating host tmux panes: the server says whether this person may;
   // each host pane's tab has its own operation, off when the tab opens and
@@ -212,7 +232,7 @@ export function App() {
       const h = host(device);
       return h ? hostLabel(h) : device;
     }
-    if (n === null) return t("tabs.all");
+    if (n === null) return t("nav.work");
     const x = thread(n);
     return x ? t("pane.thread", { n, title: displayTitle(x) }) : t("thread.number", { n });
   };
@@ -234,7 +254,7 @@ export function App() {
   const [openedHost, setOpenedHost] = useState<string | null>(entryHost);
   const show = (n: number | null) => {
     setOpened(n);
-    if (n !== null) setTabs((s) => view(s, threadTab(n)));
+    if (n !== null) openWorkThread(n);
   };
   useEffect(() => {
     if (opened !== null) setTabs((s) => view(s, threadTab(opened)));
@@ -277,12 +297,32 @@ export function App() {
     }
   }, [opened, d.threads]);
 
+  const overview = <DashboardOverview threads={d.threads} workspaces={workspaces} now={now} selected={current}
+    attention={d.attention} onOpen={(n) => {
+      if (narrow) { setOpenedHost(null); openNarrow(n); }
+      else openWorkThread(n);
+      setAppView("work");
+    }} show={showing} open={open} onShow={setShowing} scopes={d.scopes} />;
+  const settings = <DashboardSettings theme={theme} onTheme={setTheme} density={density}
+    onDensity={pickDensity} layout={layout} onLayout={setLayout} me={me} signedOut={d.signedOut}
+    clients={d.clients} scopes={d.scopes} threads={d.threads} limits={d.limits} now={now} />;
+
   if (narrow) {
     const x = opened === null ? undefined : thread(opened);
     const loading = opened !== null && d.threads === null;
     return (
-      <div className="shell narrow" data-layout="narrow">
-        <SignInNotice signedOut={d.signedOut} refused={linkRefused()} />
+      <ApplicationFrame narrow view={appView} onView={setAppView} signedOut={d.signedOut} plugins={plugins}
+        refused={linkRefused()} overview={overview} settings={settings} status={
+        <StatusBar
+          selected={openedHost !== null ? undefined : x}
+          live={d.live}
+          limits={d.limits}
+          clients={d.clients}
+          now={now}
+          signedIn={!d.signedOut}
+          operating={operating}
+        />
+      }>
         <div className="narrow-body">
           {openedHost !== null ? (
             <NarrowHost h={host(openedHost)} device={openedHost} now={now} onBack={backNarrow} />
@@ -303,8 +343,9 @@ export function App() {
               onOpen={openNarrow}
             />
           ) : (
-            <NarrowList
+            <ChannelNarrowList
               threads={d.threads}
+              channels={channels}
               attention={d.attention}
               now={now}
               onOpen={openNarrow}
@@ -318,25 +359,28 @@ export function App() {
             />
           )}
         </div>
-        <StatusBar
-          selected={openedHost !== null ? undefined : x}
-          live={d.live}
-          limits={d.limits}
-          clients={d.clients}
-          now={now}
-          signedIn={!d.signedOut}
-          operating={operating}
-        />
-      </div>
+      </ApplicationFrame>
     );
   }
 
   return (
-    <div className="shell" data-layout="wide">
-      <SignInNotice signedOut={d.signedOut} refused={linkRefused()} />
+    <ApplicationFrame narrow={false} view={appView} onView={setAppView} signedOut={d.signedOut} plugins={plugins}
+      refused={linkRefused()} overview={overview} settings={settings} status={
+      <StatusBar
+        selected={current === null ? undefined : thread(current)}
+        live={d.live}
+        limits={d.limits}
+        clients={d.clients}
+        now={now}
+        signedIn={!d.signedOut}
+        operating={operating}
+        attached={attached}
+      />
+    }>
       <div className="body">
         {layout.tree && (
           <Tree
+            channels={channels}
             threads={d.threads}
             scopes={d.scopes}
             layout={d.layout}
@@ -348,7 +392,7 @@ export function App() {
             density={density}
             onDensity={pickDensity}
             selected={current}
-            onSelect={(n) => setTabs((s) => view(s, threadTab(n)))}
+            onSelect={openWorkThread}
             show={showing}
             hidden={hiddenThreads}
             hosts={shownHosts}
@@ -361,14 +405,14 @@ export function App() {
         )}
         <div className="center">
           <TabBar
-            open={tabs.open}
+            open={openTabs}
             active={active(tabs)}
             thread={thread}
             host={host}
             op={opOf}
             att={attOf}
             now={now}
-            onView={(k) => setTabs((s) => view(s, k))}
+            onView={(k) => { setAppView("work"); setTabs((s) => view(s, k)); }}
             onClose={closeTab}
             split={split}
             onSplit={setSplit}
@@ -389,23 +433,13 @@ export function App() {
                 data-pane={i}
                 data-tab={k ?? ""}
                 role={i === 0 ? "tabpanel" : undefined}
-                aria-labelledby={i === 0 && k ? tabID(k) : undefined}
+                aria-labelledby={i === 0 && k && k !== allTab ? tabID(k) : undefined}
               >
                 {k ? (
                   <>
                     <h2 className="pane-name">{paneName(k)}</h2>
                     {k === allTab ? (
-                      <AllThreads
-                        threads={d.threads}
-                        workspaces={workspaces}
-                        now={now}
-                        selected={current}
-                        onOpen={(n) => setTabs((s) => view(s, threadTab(n)))}
-                        show={showing}
-                        open={open}
-                        onShow={setShowing}
-                        scopes={d.scopes}
-                      />
+                      <p className="empty">{t("nav.openThread")}</p>
                     ) : hostOf(k) !== null ? (
                       <HostPane
                         h={host(hostOf(k)!)}
@@ -429,7 +463,7 @@ export function App() {
                         typing={typingFor(k, paneThread(k)!.id)}
                         attach={switchFor(k, paneThread(k)!.id)}
                         mayAct={mayAct}
-                        onOpen={(n) => setTabs((s) => view(s, threadTab(n)))}
+                        onOpen={openWorkThread}
                       />
                     ) : (
                       <p className="empty">{t("pane.later")}</p>
@@ -463,17 +497,7 @@ export function App() {
           </aside>
         )}
       </div>
-      <StatusBar
-        selected={current === null ? undefined : thread(current)}
-        live={d.live}
-        limits={d.limits}
-        clients={d.clients}
-        now={now}
-        signedIn={!d.signedOut}
-        operating={operating}
-        attached={attached}
-      />
-    </div>
+    </ApplicationFrame>
   );
 }
 

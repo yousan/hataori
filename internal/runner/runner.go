@@ -34,6 +34,7 @@ import (
 	"time"
 
 	"github.com/yousan/hataori/internal/agent"
+	"github.com/yousan/hataori/internal/attachments"
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/core"
 	"github.com/yousan/hataori/internal/holder"
@@ -46,6 +47,8 @@ import (
 
 // Runner runs the sessions of one instance. It implements core.Runner.
 type Runner struct {
+	Deferred          *core.DeferredInputs
+	PrepareInitial    func(context.Context, int64) context.Context
 	RevalidateInitial func(context.Context, *store.Tx, int64) error
 	RevalidatePending func(context.Context, int64, int64) error
 	AwayEnabled       bool
@@ -66,6 +69,9 @@ type Runner struct {
 	Host     host.Command             // how to run `hataori host`
 	Root     string                   // the instance root
 	Log      *slog.Logger
+	// PrepareSpec may narrow local launch permissions and revalidate an
+	// explicitly selected working directory before any adapter launch.
+	PrepareSpec func(context.Context, int64, agent.Spec) (agent.Spec, error)
 	// IO resolves only a remotely placed session's durable machine/run. Local
 	// sessions use the existing holder and a Local session I/O implementation.
 	IO            func(context.Context, int64) (machineio.Session, error)
@@ -95,6 +101,10 @@ type Runner struct {
 	// fails, the launch fails: a confined session is never started
 	// unconfined, and never with what another launch was given.
 	Confine func(ctx context.Context, l ConfinedLaunch) (Confined, error)
+	// TellOwner queues a durable direct notice, once per key, on the owner's
+	// chat services, honoring ctx and bounding each service's attempt separately.
+	// VersionNotices retries it outside the launch path.
+	TellOwner func(ctx context.Context, key, text string) error
 	// Unconfine, when set, takes back what Confine gave the launches of a
 	// session of a thread and of those it replaced, such as a token: Shut
 	// calls it once the session is closed, before its agent is stopped. It
@@ -138,20 +148,27 @@ var _ core.Runner = (*Runner)(nil)
 
 // live is a session the runner follows.
 type live struct {
-	catchingUp   bool
-	catchupToken string
-	id           int64
-	dir          string
-	adapter      agent.Adapter
-	spec         agent.Spec
-	codec        agent.Codec
-	client       *host.Client // to the session host: the relay of hook calls, and the first sign that it answers
-	started      time.Time
-	ready        bool  // the session left creating; no start check any more
-	resend       bool  // after a reconnect: send a first input that was not confirmed
-	pending      bool  // after a reconnect: hand over pending input once the logs are read
-	held         bool  // lv.mu is held from follow until the loop's first step has handed over the pending input
-	upTo         int64 // the last pending input there was at the reconnect; later ones are handed over by their call
+	deferredBlocked  bool
+	deferredDrain    bool // verified ended receiver: commit final evidence, never perform effects
+	deferredProgress bool // current committed batch has ordinary I/O before any absent first attempt
+	catchingUp       bool
+	catchupToken     string
+	id               int64
+	dir              string
+	adapter          agent.Adapter
+	spec             agent.Spec
+	codec            agent.Codec
+	client           *host.Client // to the session host: the relay of hook calls, and the first sign that it answers
+	started          time.Time
+	ready            bool  // the session left creating; no start check any more
+	startCommitError bool  // the last read transaction failed before startup completed
+	resend           bool  // after a reconnect: send a first input that was not confirmed
+	pending          bool  // after a reconnect: hand over pending input once the logs are read
+	held             bool  // lv.mu is held from follow until the loop's first step has handed over the pending input
+	upTo             int64 // highest pending row handed over or included in recovery
+
+	subscriptionRecovery bool
+	handed               map[int64]bool // pending rows already held by this codec, under mu
 	// drain is until when the agent, its session asleep, is still read
 	// before it is stopped: an agent may record a turn's last usage after
 	// the turn's end (agent.Event.Late). Zero: not asleep by hataori's hand.
@@ -183,6 +200,7 @@ type live struct {
 	io            machineio.Session
 	sources       map[string]machineio.Source
 	readErr       error
+	readMore      bool // complete retained source lines still precede live work
 	warmPending   bool
 	remote        bool
 	replayReplies []agent.HookReply
@@ -221,20 +239,24 @@ func (r *Runner) backgroundWait() time.Duration {
 	return session.BackgroundWait
 }
 
-// background returns how many background tasks the session's last turn left
-// running, 0 without a turn. The count of a turn that
-// completed holds until the next turn ends. That of a turn that failed, was
-// stopped or met a usage limit holds only until the session reported nothing
-// for backgroundWait: whether its tasks still run may never be learned, as
-// when the turn that would say so fails too. stopped says that somebody
-// stopped the turn (Stop), and that it ended by that.
+// background returns how many background tasks the session's last turn in
+// its current agent process left running, 0 without such a turn. The count
+// of a turn that completed holds until the next turn ends. That of a turn
+// that failed, was stopped or met a usage limit holds only until the
+// session reported nothing for backgroundWait: whether its tasks still run
+// may never be learned, as when the turn that would say so fails too.
+// stopped says that somebody stopped the turn (Stop), and that it ended by that.
 func (r *Runner) background(ctx context.Context, tx *store.Tx, id int64) (n int, stopped bool, err error) {
 	var outcome, reason, by string
 	var updated int64
 	err = tx.QueryRowContext(ctx, `SELECT t.background, t.status, t.reason, t.stopped_by, s.updated_at FROM turns t
-		JOIN sessions s ON s.id = t.session_id WHERE t.session_id = ? ORDER BY t.id DESC LIMIT 1`, id).Scan(&n, &outcome, &reason, &by, &updated)
+		JOIN sessions s ON s.id = t.session_id WHERE t.session_id = ? AND t.id > s.agent_after_turn
+		ORDER BY t.id DESC LIMIT 1`, id).Scan(&n, &outcome, &reason, &by, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, false, nil
+	}
+	if err == nil {
+		n, err = remainingBackground(ctx, tx, id, n)
 	}
 	if err == nil && outcome == session.Failure && r.activeAge(ctx, tx, id, time.UnixMilli(updated)) >= r.backgroundWait() {
 		n = 0
@@ -335,8 +357,8 @@ func (r *Runner) Start(ctx context.Context, l core.Launch) (result error) {
 	}
 	spec := agent.Spec{Dir: l.Dir, StateDir: StateDir(r.Root, l.Session), Model: l.Model, Effort: l.Effort,
 		Instructions: r.Instructions, Approvals: agent.AllowAll}
-	first := firstInput{AcceptedOperation: cmp.Or(l.AcceptedOperation, control.OpStart), Principal: l.Principal, From: l.From, Key: l.Key, Text: l.Input.Text, Context: l.Context, Link: l.Input.Link,
-		Before: l.Input.Before, After: l.Input.After, Via: l.Input.Via, NoInput: l.NoInput}
+	first := firstInput{Webhook: l.Webhook, AcceptedOperation: cmp.Or(l.AcceptedOperation, control.OpStart), Principal: l.Principal, From: l.From, Key: l.Key, Text: l.Input.Text, Context: l.Context, Link: l.Input.Link,
+		Before: l.Input.Before, After: l.Input.After, Via: l.Input.Via, NoInput: l.NoInput, Files: l.Input.Files}
 	if remote, err := r.isRemote(ctx, l.Session); err != nil {
 		return err
 	} else if remote {
@@ -366,6 +388,12 @@ func (r *Runner) launch(ctx context.Context, id int64, agentName string, ad agen
 	thread, scope, confined, err := r.confinement(ctx, id)
 	if err != nil {
 		return agent.Spec{}, err
+	}
+	if r.PrepareSpec != nil {
+		spec, err = r.PrepareSpec(ctx, id, spec)
+		if err != nil {
+			return agent.Spec{}, err
+		}
 	}
 	if confined && spec.Confine == nil {
 		spec.Confine = &agent.Confinement{}
@@ -412,6 +440,9 @@ func (r *Runner) launch(ctx context.Context, id int64, agentName string, ad agen
 		}
 	}
 	launch, err := ad.Launch(run)
+	if run.Confine != nil {
+		r.recordVersionResult(ctx, agentName, launch, err)
+	}
 	if err != nil {
 		return agent.Spec{}, fmt.Errorf("runner: %w", err)
 	}
@@ -521,6 +552,14 @@ func (r *Runner) launch(ctx context.Context, id int64, agentName string, ad agen
 // newAgent retires input belonging to the previous agent before a new
 // host can start. Unwritten messages fail visibly instead of reaching a
 // later agent; written messages cannot be reported by the new process.
+// It also records the last preceding turn: background tasks of those
+// earlier turns ended with the old agent process.
+//
+// A relaunch after a daemon died mid-launch (launch = 2) may keep the
+// host it finds running instead of starting another. That host's turns
+// are still above the boundary because no turn of it is decoded before
+// launch returns; a change that decodes a host's output earlier must move
+// this boundary with it, or it hides a live process's background tasks.
 func (r *Runner) newAgent(ctx context.Context, id int64) error {
 	err := r.Store.Update(ctx, func(tx *store.Tx) error {
 		if _, err := tx.ExecContext(ctx, `UPDATE pending_inputs SET stale = 1, context = '' WHERE session_id = ?`, id); err != nil {
@@ -529,7 +568,11 @@ func (r *Runner) newAgent(ctx context.Context, id int64) error {
 		if err := r.failStaleInput(ctx, tx, id); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM pending_inputs WHERE session_id = ? AND request = '' AND written != 0`, id)
+		if _, err := tx.ExecContext(ctx, `DELETE FROM pending_inputs WHERE session_id = ? AND request = '' AND written != 0`, id); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE sessions SET agent_after_turn =
+			(SELECT coalesce(max(id), 0) FROM turns WHERE session_id = ?) WHERE id = ?`, id, id)
 		return err
 	})
 	if err != nil {
@@ -799,6 +842,9 @@ func (r *Runner) endEarlier(ctx context.Context, id int64, dir string) error {
 }
 
 func (r *Runner) resume(ctx context.Context, id int64, first firstInput) error {
+	if err := r.deferredResume(ctx, id, first, nil); err != nil {
+		return err
+	}
 	lock, _ := r.resumeLocks.LoadOrStore(id, &sync.Mutex{})
 	mu := lock.(*sync.Mutex)
 	mu.Lock()
@@ -919,6 +965,9 @@ func (r *Runner) resume(ctx context.Context, id int64, first firstInput) error {
 	// take-in stored it; the options the person started it with are not
 	// known, and are not reused.
 	spec.TakenIn = false // resumed, it is launched by hataori's own host
+	if err := r.deferredResume(ctx, id, first, &resumeID); err != nil {
+		return err
+	}
 	spec, err := r.launch(ctx, id, s.Agent, ad, spec, first)
 	if err != nil {
 		return err
@@ -976,6 +1025,9 @@ func (r *Runner) Reconnect(ctx context.Context) error {
 	}
 	r.startRemoteCleanup()
 	if err := r.stopSleepers(ctx); err != nil {
+		return err
+	}
+	if err := r.refuseUnstartedTakeIns(ctx); err != nil {
 		return err
 	}
 	// Only completed launches (zero) can reconnect. A canceled placement
@@ -1107,7 +1159,26 @@ func (r *Runner) follow(id int64, ad agent.Adapter, spec agent.Spec, m mode) err
 		return err
 	}
 	if !lv.remote {
-		if t, ok := takenOf(lv.dir); ok {
+		if spec.TakenIn {
+			if err := r.checkTakenRouting(lv); err != nil {
+				if resumed {
+					return r.refuseTakenRouting(id, err)
+				}
+				return fmt.Errorf("runner: session %d: incomplete take-in: %w", id, err)
+			}
+			// A later preflight can still fail; only a registered follower
+			// retains the verified relay connection.
+			defer func() {
+				if lv.client != nil && lv.taken != nil {
+					r.mu.Lock()
+					registered := r.live[id] == lv
+					r.mu.Unlock()
+					if !registered {
+						lv.client.Close()
+					}
+				}
+			}()
+		} else if t, ok := takenOf(lv.dir); ok {
 			lv.taken = &t
 		}
 	}
@@ -1157,7 +1228,7 @@ func (r *Runner) follow(id int64, ad agent.Adapter, spec agent.Spec, m mode) err
 			r.handOverWritten(lv)
 		}
 	}
-	if !lv.remote {
+	if !lv.remote && lv.client == nil {
 		if c, err := host.Dial(lv.dir); err == nil {
 			lv.client = c
 		}
@@ -1231,7 +1302,7 @@ func (r *Runner) handOverPending(lv *live) {
 			var in control.Input
 			if err = json.Unmarshal([]byte(x.data), &in); err == nil {
 				err = r.handOver(lv, x.id, false, func() (agent.Actions, error) {
-					return lv.codec.Input(agent.Input{ID: strconv.FormatInt(x.id, 10), Text: x.earlier + in.Text})
+					return r.codecInput(lv, agent.Input{ID: strconv.FormatInt(x.id, 10), Text: x.earlier + in.Text})
 				})
 			}
 		}
@@ -1249,7 +1320,7 @@ func (r *Runner) handOverWritten(lv *live) {
 	r.Store.DB.QueryRow(`SELECT first_input FROM sessions WHERE id = ?`, lv.id).Scan(&fi)
 	var f firstInput
 	if fi != "" && json.Unmarshal([]byte(fi), &f) == nil && f.Sent && f.Written {
-		r.do(lv, r.inputActions(lv, agent.Input{ID: firstInputID, Text: f.Context + f.Input().ForAgent(), Written: true, WrittenAt: r.writtenClock(lv, f.WrittenAt), WrittenText: f.WrittenText, Earlier: !f.Current}))
+		r.restoreWrittenInput(lv, agent.Input{ID: firstInputID, Text: f.Context + f.Input().ForAgent(), Written: true, WrittenAt: r.writtenClock(lv, f.WrittenAt), WrittenText: f.WrittenText, Earlier: !f.Current})
 		lv.resend = false
 	}
 	rows, err := r.Store.DB.Query(`SELECT id, data, context, written, written_text, written_at FROM pending_inputs
@@ -1274,13 +1345,13 @@ func (r *Runner) handOverWritten(lv *live) {
 	rows.Close()
 	for _, in := range ins {
 		in.WrittenAt = r.writtenClock(lv, in.WrittenAt.UnixMilli())
-		r.do(lv, r.inputActions(lv, in))
+		r.restoreWrittenInput(lv, in)
 	}
 }
 
 // inputActions is what the codec makes of in; an error is logged.
 func (r *Runner) inputActions(lv *live, in agent.Input) agent.Actions {
-	a, err := lv.codec.Input(in)
+	a, err := r.codecInput(lv, in)
 	if err != nil {
 		r.Log.Error("input", "session", lv.id, "input", in.ID, "err", err)
 	}
@@ -1363,8 +1434,70 @@ func (r *Runner) setWrittenTx(ctx context.Context, tx *store.Tx, lv *live, ids [
 // host has taken it. One the codec refuses is removed, and its error
 // returned. lv.mu is held.
 func (r *Runner) handOver(lv *live, pending int64, answer bool, f func() (agent.Actions, error)) error {
+	// Recovery may pick up a row whose original Deliver call is still waiting
+	// for mu. Do not give the same unwritten row to this codec twice.
+	lv.upTo = max(lv.upTo, pending)
+	if lv.handed[pending] {
+		return nil
+	}
+	if err := r.revalidatePending(lv, pending, answer); err != nil {
+		return err
+	}
+
+	if lv.warmPending || lv.deferredBlocked {
+		// Do not give an unwritten later row to a codec that could hold it
+		// without emitting an action. Recovery will hand that durable row
+		// over once, after reconciling the original receiver receipt.
+		lv.warmPending, lv.pending = true, true
+		return core.ErrMachineUnchecked
+	}
+	a, err := f()
+	if err != nil && answer {
+		recordErr := r.refusePendingAnswer(lv.id, pending)
+		if recordErr == nil {
+			recordErr = r.Store.DB.QueryRow(`SELECT last_seq FROM sessions WHERE id=?`, lv.id).Scan(&lv.seq)
+		}
+		return errors.Join(err, recordErr)
+	}
+	if err == nil {
+		if lv.handed == nil {
+			lv.handed = map[int64]bool{}
+		}
+		lv.handed[pending] = true
+		if answer {
+			lv.answerPending = pending
+			defer func() { lv.answerPending = 0 }()
+		}
+		if err = r.do(lv, a); err != nil && !answer && a.KeysFailed != nil {
+			return nil
+		}
+		if err != nil || !answer {
+			if answer && localAnswerPreSendRefusal(a, err) {
+				delete(lv.handed, pending)
+			}
+			return err
+		}
+	}
+	if err == nil && answer {
+		err = r.answerGiven(lv.id, pending)
+		if err == nil {
+			delete(lv.handed, pending)
+		}
+		return err
+	}
+	if r.dropPending(pending) {
+		delete(lv.handed, pending)
+	}
+	return err
+}
+
+// revalidatePending also runs after a codec releases an input it held while busy.
+func (r *Runner) revalidatePending(lv *live, pending int64, answer bool) error {
 	if r.RevalidatePending != nil {
 		if err := r.RevalidatePending(context.Background(), lv.id, pending); err != nil {
+			if errors.Is(err, core.ErrMachineUnchecked) {
+				return err
+			}
 			data, _ := json.Marshal(map[string]any{"action": "pending input", "state": "refused", "reason": "authorization or scope changed; queued delivery was withdrawn"})
 			recordErr := r.Store.Update(context.Background(), func(tx *store.Tx) error {
 				if answer {
@@ -1390,39 +1523,47 @@ func (r *Runner) handOver(lv *live, pending int64, answer bool, f func() (agent.
 				return errors.Join(err, recordErr)
 			}
 			r.Store.DB.QueryRow(`SELECT last_seq FROM sessions WHERE id=?`, lv.id).Scan(&lv.seq)
-			r.dropPending(pending)
+			if r.dropPending(pending) {
+				delete(lv.handed, pending)
+			}
 			return err
 		}
 	}
-	a, err := f()
-	if err != nil && answer {
-		recordErr := r.refusePendingAnswer(lv.id, pending)
-		if recordErr == nil {
-			recordErr = r.Store.DB.QueryRow(`SELECT last_seq FROM sessions WHERE id=?`, lv.id).Scan(&lv.seq)
-		}
-		return errors.Join(err, recordErr)
-	}
-	if err == nil {
-		if answer {
-			lv.answerPending = pending
-			defer func() { lv.answerPending = 0 }()
-		}
-		if err = r.do(lv, a); err != nil && !answer && a.KeysFailed != nil {
+	return nil
+}
+
+// answerGiven records attachment delivery and removes the answer together,
+// both for immediate dispatch and replay after daemon recovery.
+func (r *Runner) answerGiven(sid, pending int64) error {
+	ctx := context.Background()
+	return r.Store.Update(ctx, func(tx *store.Tx) error {
+		var data string
+		err := tx.QueryRowContext(ctx, `SELECT data FROM pending_inputs WHERE id=? AND session_id=? AND request!=''`, pending, sid).Scan(&data)
+		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
-		if err != nil || !answer {
+		if err != nil {
 			return err
 		}
-	}
-	r.dropPending(pending)
-	return err
+		var p session.PendingAnswer
+		if err = json.Unmarshal([]byte(data), &p); err != nil {
+			return err
+		}
+		if err = attachments.GivenTx(ctx, tx, sid, p.Files); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `DELETE FROM pending_inputs WHERE id=? AND session_id=?`, pending, sid)
+		return err
+	})
 }
 
 // dropPending removes a pending input that cannot be handed over.
-func (r *Runner) dropPending(pending int64) {
+func (r *Runner) dropPending(pending int64) bool {
 	if _, err := r.Store.DB.Exec(`DELETE FROM pending_inputs WHERE id = ?`, pending); err != nil {
 		r.Log.Error("pending input", "pending", pending, "err", err)
+		return false
 	}
+	return true
 }
 
 // saveRead stores how far a step read, and the ranges it read after the
@@ -1441,6 +1582,12 @@ func saveRead(ctx context.Context, tx *store.Tx, session int64, b batch) error {
 		}
 	}
 	reads := b.reads
+	if b.attributionBefore != nil {
+		reads = append([]readRange{attributionRead(*b.attributionBefore)}, reads...)
+	}
+	if b.attributionAfter != nil {
+		reads = append(reads, attributionRead(*b.attributionAfter))
+	}
 	if len(reads) == 0 {
 		return nil
 	}
@@ -1471,6 +1618,8 @@ func saveRead(ctx context.Context, tx *store.Tx, session int64, b batch) error {
 // It returns the replies to hook calls it produced: one that was never sent
 // because the daemon died first still has its call waiting at the host.
 func (r *Runner) warm(lv *live) []agent.HookReply {
+	lv.subscriptionRecovery = false
+	lv.handed = nil // the rebuilt codec has not been given durable pending rows
 	replies, err := r.warmIO(lv)
 	if err != nil {
 		r.pauseIO(lv, err)
@@ -1512,6 +1661,12 @@ func (r *Runner) storedReads(lv *live) (map[string]int64, []readRange, error) {
 			return starts, nil, err
 		}
 		rd.source.Name = rd.path
+		if a, err := readAttribution(rd); err != nil {
+			return starts, nil, err
+		} else if a != nil {
+			out = append(out, rd)
+			continue
+		}
 		limit, ok := lv.offset, rd.path == ""
 		if rd.path == "@screen" {
 			limit, ok = int64(lv.seenTo), true
@@ -1635,7 +1790,7 @@ func (r *Runner) loop(lv *live) {
 			r.mu.Unlock()
 			return
 		}
-		if time.Since(lastTick) >= time.Second && lv.readErr == nil {
+		if time.Since(lastTick) >= time.Second && lv.readErr == nil && !lv.readMore {
 			if !r.sessionChecked(lv.id) || lv.catchingUp {
 				continue
 			}
@@ -1654,13 +1809,17 @@ func (r *Runner) loop(lv *live) {
 
 // batch is what one read of the logs produced.
 type batch struct {
-	events       []agent.Event
-	actions      []agent.Actions
-	offset       int64
-	files        map[string]int64
-	reads        []readRange // what was given to the codec, in order
-	err          error
-	screenOffset uint64
+	attributionBefore *agent.TurnAttribution
+	attributionAfter  *agent.TurnAttribution
+	deferredFailure   *deferredFailure // receipt failure and input cleanup commit atomically
+	events            []agent.Event
+	actions           []agent.Actions
+	offset            int64
+	files             map[string]int64
+	reads             []readRange // what was given to the codec, in order
+	more              bool        // a bounded source prefix still needs draining
+	err               error
+	screenOffset      uint64
 }
 
 // readRange is complete lines of the host's log (path "") or of a followed
@@ -1672,6 +1831,7 @@ type readRange struct {
 	start, end int64
 	source     machineio.Source
 	digest     string
+	more       bool // transient: unread bytes remain beyond this bounded prefix
 }
 
 // step reads what is new, commits it, and carries out the codec's actions.
@@ -1696,6 +1856,9 @@ func (r *Runner) stepLocked(lv *live) (following bool) {
 	if lv.asleep {
 		return !r.polled(lv.dir).Ended()
 	}
+	// Read, replay and transaction failures must not bypass the existing
+	// startup deadline. The check still refuses unchecked/catching-up runs.
+	defer r.checkStart(lv)
 	if lv.warmPending {
 		lv.codec = lv.adapter.NewCodec(lv.spec)
 		lv.replayReplies = r.warm(lv)
@@ -1717,20 +1880,32 @@ func (r *Runner) stepLocked(lv *live) (following bool) {
 		lv.resend = true
 		r.handOverWritten(lv)
 	}
+	if ready, err := r.beforeDeferredRead(lv); err != nil || !ready {
+		if err != nil {
+			r.Log.Warn("deferred receiver probe waits", "session", lv.id, "err", err)
+		}
+		return true
+	}
 	exited := r.polled(lv.dir).Ended() // looked at before reading, so nothing written before the exit is missed
 	b := r.read(lv)
 	if b.err != nil {
-		if r.confirmedGone(lv) {
+		lineTooLong := errors.Is(b.err, errSourceLineTooLong)
+		if !lineTooLong && r.confirmedGone(lv) {
 			r.exit(lv)
 			r.finishSessionCatchup(lv)
 			return false
 		}
 		r.pauseIO(lv, b.err)
-		r.noteRemoteReadFailure(lv)
+		if !lineTooLong {
+			r.noteRemoteReadFailure(lv)
+		}
 		lv.warmPending = true
 		return true
 	}
-	r.watchScreen(lv, &b)
+	lv.readMore = b.more
+	if !b.more {
+		r.watchScreen(lv, &b)
+	}
 	if b.err != nil {
 		r.pauseIO(lv, b.err)
 		lv.warmPending = true
@@ -1738,6 +1913,7 @@ func (r *Runner) stepLocked(lv *live) (following bool) {
 	}
 	first, err := r.commit(lv, b)
 	if err != nil {
+		lv.startCommitError = true
 		// The codec has read lines whose results were not stored: build it
 		// again from what was, so the lines are read once more by a codec
 		// that has not seen them.
@@ -1753,11 +1929,24 @@ func (r *Runner) stepLocked(lv *live) (following bool) {
 		r.Store.DB.QueryRow(`SELECT coalesce(max(id), 0) FROM pending_inputs WHERE session_id = ?`, lv.id).Scan(&lv.upTo)
 		return true
 	}
+	lv.startCommitError = false
 	lv.offset = b.offset
 	lv.seenTo = b.screenOffset
 	r.pauseIO(lv, nil)
 	for p, o := range b.files {
 		lv.files[p] = o
+	}
+	if lv.deferredDrain {
+		// Final native ACKs were committed above. No actions, replies or
+		// first/pending inputs may run against this ended receiver.
+		if b.more || len(b.events) != 0 {
+			return true
+		}
+		if err := r.exit(lv); err != nil {
+			return true // retain the drain/follower until terminal state is durable
+		}
+		r.finishSessionCatchup(lv)
+		return false
 	}
 	for _, e := range b.events {
 		if e.Kind == agent.SessionEnded && lv.taken != nil && e.Reason != agent.WrongSession && e.Reason != clearReason {
@@ -1776,6 +1965,12 @@ func (r *Runner) stepLocked(lv *live) (following bool) {
 		}
 	}
 	if lv.catchingUp {
+		if b.more {
+			for _, a := range b.actions {
+				lv.replayReplies = append(lv.replayReplies, a.Reply...)
+			}
+			return true
+		}
 		if err := r.reconcileMachineActions(lv); err != nil {
 			r.pauseIO(lv, err)
 			return true
@@ -1797,14 +1992,14 @@ func (r *Runner) stepLocked(lv *live) (following bool) {
 		r.Store.DB.QueryRow(`SELECT coalesce(max(id),0) FROM pending_inputs WHERE session_id=?`, lv.id).Scan(&lv.upTo)
 		return true
 	}
-	for _, a := range b.actions {
-		r.act(lv, a)
+	if !r.runReadActions(lv, b.actions) {
+		return true
 	}
 	if len(lv.replayReplies) > 0 {
 		r.replayReplies(lv)
 	}
 	if first != nil {
-		a, err := lv.codec.Input(agent.Input{ID: firstInputID, Text: first.Context + first.Input().ForAgent()})
+		a, err := r.codecInput(lv, agent.Input{ID: firstInputID, Text: first.Context + first.Input().ForAgent()})
 		if err != nil {
 			r.Log.Error("first input", "session", lv.id, "err", err)
 		}
@@ -1823,7 +2018,6 @@ func (r *Runner) stepLocked(lv *live) (following bool) {
 	if lv.failed && lv.client == nil && !lv.remote {
 		return false // never had a host: nothing more will come
 	}
-	r.checkStart(lv)
 	r.checkStale(lv, len(b.events) > 0)
 	if !lv.drain.IsZero() && !lv.asleep {
 		// Its agent was put to sleep and is still read: stop it now, or
@@ -1858,7 +2052,7 @@ func (r *Runner) read(lv *live) batch {
 		for i := 0; i < len(b.files)+1; i++ { // a followed file may name another
 			found := false
 			for p, off := range b.files {
-				ls, end, proof, err := r.readLines(lv, p, off)
+				ls, end, proof, err := r.readFollowedLines(lv, p, off)
 				if err != nil {
 					b.err = err
 					return
@@ -1872,6 +2066,10 @@ func (r *Runner) read(lv *live) batch {
 					r.decode(lv, &b, agent.File, l)
 				}
 				b.files[p] = end
+				if proof.more {
+					b.more = true
+					return
+				}
 			}
 			if !found {
 				break
@@ -1884,7 +2082,7 @@ func (r *Runner) read(lv *live) batch {
 		return b
 	}
 	readFiles()
-	if b.err != nil {
+	if b.err != nil || b.more {
 		return b
 	}
 	if end > lv.offset {
@@ -1895,6 +2093,7 @@ func (r *Runner) read(lv *live) batch {
 		b.offset = end
 	}
 	readFiles()
+	b.more = b.more || proof.more
 	return b
 }
 
@@ -1945,6 +2144,10 @@ func (r *Runner) watchScreen(lv *live, b *batch) {
 
 // decode runs one line through the codec and keeps what it gave.
 func (r *Runner) decode(lv *live, b *batch, src agent.Source, l []byte) {
+	if err := r.prepareAttribution(lv, b); err != nil {
+		b.err = err
+		return
+	}
 	a := lv.codec.Decode(src, l)
 	if a.StopScreen {
 		lv.screen = false
@@ -1978,16 +2181,57 @@ func truncate(s string, n int) string {
 // transaction, and the first input once the agent is ready.
 func (r *Runner) commit(lv *live, b batch) (*firstInput, error) {
 	var (
-		first *firstInput
-		rep   *replacement
-		slept bool
+		first       *firstInput
+		rep         *replacement
+		slept       bool
+		initialHeld bool
 	)
 	seq := lv.seq
-	err := r.Store.Update(context.Background(), func(tx *store.Tx) error {
-		ctx := context.Background()
+	codecAttribution, attributable := lv.codec.(agent.TurnAttributor)
+	var attribution agent.TurnAttribution
+	var appliedEvents []agent.Event
+	ctx := r.prepareInitial(lv.id)
+	err := r.Store.Update(ctx, func(tx *store.Tx) error {
 		seq = lv.seq
-		first, rep, slept = nil, nil, false
-		for _, e := range b.events {
+		first, rep, slept, initialHeld = nil, nil, false, false
+		if attributable {
+			attribution = codecAttribution.TurnAttribution()
+			if err := commitAttributionAnswer(ctx, tx, lv.id, b.attributionBefore, &attribution); err != nil {
+				return err
+			}
+		}
+		if f := b.deferredFailure; f != nil {
+			input, bound, err := r.Deferred.CodecSlot(ctx, tx, lv.id, f.codecID)
+			if err != nil {
+				return err
+			}
+			if bound {
+				if err := r.Deferred.FailTx(ctx, tx, lv.id, input, f.reason); err != nil {
+					return err
+				}
+			}
+		}
+
+		noReplacement := lv.deferredDrain
+		if r.Deferred != nil && !lv.deferredDrain && cannotResume(b.events) {
+			bound, e := r.Deferred.PreventReplacementTx(ctx, tx, lv.id)
+			noReplacement = noReplacement || bound
+			if e != nil {
+				return e
+			}
+		}
+		applied, err := r.deferredEvents(ctx, tx, lv.id, b.events)
+		if err != nil {
+			return err
+		}
+		appliedEvents = applied
+		for _, e := range applied {
+			if attributable && e.Kind == agent.RequestWithdrawn && e.NativeTurn == "" && attribution.Waiting {
+				e.NativeTurn = attribution.Native
+			}
+			if attributable && e.Kind == agent.TurnEnded && e.Input == "" && e.NativeTurn != "" && e.Turn == 0 {
+				e.Turn = attribution.Turns[e.NativeTurn]
+			}
 			seq++
 			e.Seq = seq
 			if err := r.Machine.ApplyTx(ctx, tx, lv.id, session.Input{Kind: session.AgentEvent, Agent: e}); err != nil {
@@ -1998,27 +2242,60 @@ func (r *Runner) commit(lv *live, b batch) (*firstInput, error) {
 				if _, err := tx.ExecContext(ctx, `UPDATE sessions SET last_seq = ? WHERE id = ?`, seq, lv.id); err != nil {
 					return err
 				}
+				continue
+			}
+			if attributable {
+				turn, err := openAttributionTurn(ctx, tx, lv.id)
+				if err != nil {
+					return err
+				}
+				attribution.Current = turn
+				if err := tx.QueryRowContext(ctx, `SELECT state='waiting' FROM sessions WHERE id=?`, lv.id).Scan(&attribution.Waiting); err != nil {
+					return err
+				}
+				if e.Kind == agent.TurnStarted || e.Kind == agent.RequestWithdrawn {
+					bindAttribution(&attribution, e.NativeTurn, turn)
+				}
 			}
 		}
 		// A session whose agent no longer has the conversation is replaced
 		// in the transaction that stores its failure, so a daemon that stops
 		// after it still replaces it once (#527). A window taken in is not:
 		// its agent ending means the window closed.
-		if lv.taken == nil && cannotResume(b.events) {
+		if lv.taken == nil && cannotResume(b.events) && !noReplacement {
 			var err error
 			if rep, err = r.replaceTx(ctx, tx, lv); err != nil {
 				return fmt.Errorf("replacing a session that cannot resume: %w", err)
 			}
 		}
 		rb := b
+		if attributable && (b.attributionBefore != nil || len(b.events) != 0) {
+			attribution = compactAttribution(attribution)
+			rb.attributionAfter = &attribution
+		}
 		if !lv.drain.IsZero() {
 			rb.files = nil // the rows of the conversation that ended are gone
 		}
 		if err := saveRead(ctx, tx, lv.id, rb); err != nil {
 			return err
 		}
-		if err := r.firstInputStep(ctx, tx, lv, b, &first); err != nil {
-			return err
+		appliedBatch := b
+		appliedBatch.events = applied
+		if lv.deferredDrain {
+			// Clear only reported inputs; do not accept a new first input
+			// while draining an ended original receiver.
+			if err := clearReported(ctx, tx, lv.id, applied); err != nil {
+				return err
+			}
+		} else {
+			if err := r.firstInputStep(ctx, tx, lv, appliedBatch, &first); err != nil {
+				// Only this exact no-effect hold may commit unrelated events.
+				// A wrapped/joined hold or an ordinary failure still rolls back.
+				if err != core.ErrInitialEvidenceUnavailable {
+					return err
+				}
+				initialHeld = true
+			}
 		}
 		if err := r.endAside(ctx, tx, lv, b, &slept); err != nil {
 			return err
@@ -2026,8 +2303,18 @@ func (r *Runner) commit(lv *live, b batch) (*firstInput, error) {
 		return tx.QueryRowContext(ctx, `SELECT last_seq FROM sessions WHERE id=?`, lv.id).Scan(&seq)
 	})
 	if err == nil {
+		for _, e := range appliedEvents {
+			if e.Kind == agent.TurnStarted || e.Kind == agent.InputTaken || unreported(e) {
+				if id, err := strconv.ParseInt(e.Input, 10, 64); err == nil {
+					delete(lv.handed, id)
+				}
+			}
+		}
+		if attributable {
+			codecAttribution.RestoreTurnAttribution(attribution)
+		}
 		lv.seq = seq
-		if !lv.catchingUp {
+		if !lv.catchingUp && !b.more && !initialHeld {
 			lv.resend = false
 		}
 		if slept {
@@ -2039,7 +2326,10 @@ func (r *Runner) commit(lv *live, b batch) (*firstInput, error) {
 			go r.launchReplacement(*rep)
 		}
 	}
-	return first, err
+	if err != nil {
+		return nil, err
+	}
+	return first, nil
 }
 
 // firstInputStep hands over the session's first input once its agent is
@@ -2060,12 +2350,17 @@ func (r *Runner) firstInputStep(ctx context.Context, tx *store.Tx, lv *live, b b
 	if err := json.Unmarshal([]byte(fi), &f); err != nil {
 		return err
 	}
-	if lv.catchingUp && !(f.Sent && (reported(b.events, firstInputID) || notDelivered(b.events, firstInputID))) {
+	if (lv.catchingUp || b.more) && !(f.Sent && (reported(b.events, firstInputID) || notDelivered(b.events, firstInputID))) {
 		return nil
 	}
 	willHandOver := !f.NoInput && !f.Written && ((!f.Sent && control.State(state) == control.Idle) || (f.Sent && lv.resend && !reported(b.events, firstInputID) && !notDelivered(b.events, firstInputID)))
 	if willHandOver && r.RevalidateInitial != nil {
 		if err := r.RevalidateInitial(ctx, tx, lv.id); err != nil {
+			// Preserve the exact hold/error contract even when a joined failure
+			// also contains a refusal; commit alone decides whether it may hold.
+			if errors.Is(err, core.ErrInitialEvidenceUnavailable) {
+				return err
+			}
 			if errors.Is(err, core.ErrForbidden) {
 				return nil
 			}
@@ -2087,7 +2382,7 @@ func (r *Runner) firstInputStep(ctx context.Context, tx *store.Tx, lv *live, b b
 		return nil
 	case !f.Sent && control.State(state) == control.Idle:
 		if err := r.Machine.ApplyTx(ctx, tx, lv.id, session.Input{Kind: session.Send, Principal: f.Principal, From: f.From, Key: f.Key, Text: f.Text, Link: f.Link,
-			Before: f.Before, After: f.After, Via: f.Via}); err != nil {
+			Before: f.Before, After: f.After, Via: f.Via, Files: f.Files}); err != nil {
 			return err
 		}
 		f.Sent = true
@@ -2096,6 +2391,9 @@ func (r *Runner) firstInputStep(ctx context.Context, tx *store.Tx, lv *live, b b
 		}
 		*first = &f
 	case f.Sent && reported(b.events, firstInputID):
+		if err := attachments.GivenTx(ctx, tx, lv.id, f.Files); err != nil {
+			return err
+		}
 		// The agent reported the turn: delivered, and with it what the
 		// agent was still to be told, except by an input that has a
 		// conversation of its own.
@@ -2184,6 +2482,20 @@ func clearReported(ctx context.Context, tx *store.Tx, id int64, evs []agent.Even
 			continue // not one of ours
 		}
 		if e.Kind != agent.TurnEnded {
+			var data string
+			err := tx.QueryRowContext(ctx, `SELECT data FROM pending_inputs WHERE id=? AND session_id=? AND request=''`, row, id).Scan(&data)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			if err == nil {
+				var p session.PendingInput
+				if err = json.Unmarshal([]byte(data), &p); err != nil {
+					return err
+				}
+				if err = attachments.GivenTx(ctx, tx, id, p.Files); err != nil {
+					return err
+				}
+			}
 			// The agent got what it was given before its text, if anything.
 			if _, err := tx.ExecContext(ctx, `UPDATE sessions SET context = '' WHERE id = ?1
 				AND EXISTS (SELECT 1 FROM pending_inputs WHERE id = ?2 AND session_id = ?1 AND context != '')`, id, row); err != nil {
@@ -2258,6 +2570,35 @@ func (r *Runner) do(lv *live, a agent.Actions) error {
 // act hands input to the agent through its holder and answers waiting hook
 // calls. It returns the first error, which it has logged.
 func (r *Runner) act(lv *live, a agent.Actions) error {
+	if err := r.revalidateActions(lv, a); err != nil {
+		if a.KeysFailed != nil {
+			a.KeysFailed(true)
+		}
+		if errors.Is(err, core.ErrForbidden) {
+			if refuser, ok := lv.codec.(agent.InputRefuser); ok {
+				// The core already recorded the refused input's outcome. Do not
+				// commit codec outcomes for other inputs in this unsent batch:
+				// their durable rows must survive for ordered recovery.
+				refuser.RefuseInput(a.Inputs, agent.NotDelivered)
+			}
+		}
+		// A codec without KeysFailed can otherwise wait forever for a reply
+		// to an unsent request. Rebuild its remaining inputs from durable rows;
+		// new handoffs wait so they cannot overtake those inputs.
+		lv.subscriptionRecovery = true
+		lv.warmPending, lv.pending = true, true
+		return err
+	}
+	if lv.subscriptionRecovery && len(a.Inputs) > 0 {
+		return core.ErrMachineUnchecked // do not overtake an earlier unsent batch
+	}
+	if lv.deferredBlocked && (len(a.Keys) > 0 || len(a.Write) > 0 || len(a.Reply) > 0) {
+		r.holdDeferredActions(lv, []agent.Actions{a})
+		return core.ErrMachineUnchecked
+	}
+	if handled, err := r.actDeferred(lv, a); handled {
+		return err
+	}
 	if len(a.Keys) == 0 && len(a.Write) == 0 && len(a.Reply) == 0 {
 		return nil
 	}
@@ -2335,7 +2676,7 @@ func (r *Runner) act(lv *live, a agent.Actions) error {
 }
 
 // exit records that the agent's process ended.
-func (r *Runner) exit(lv *live) {
+func (r *Runner) exit(lv *live) error {
 	if lv.taken != nil {
 		// The relay host ended: nothing points at the window any more.
 		if err := r.letGo(context.Background(), lv.id, lv.dir, *lv.taken, nil); err != nil {
@@ -2365,7 +2706,9 @@ func (r *Runner) exit(lv *live) {
 	}
 	if err := r.Machine.Apply(context.Background(), lv.id, in); err != nil && !errors.Is(err, session.ErrRefused) {
 		r.Log.Error("exit", "session", lv.id, "err", err)
+		return err
 	}
+	return nil
 }
 
 // checkIdle puts the session to sleep when it has been idle for the idle
@@ -2374,7 +2717,7 @@ func (r *Runner) exit(lv *live) {
 func (r *Runner) checkIdle(lv *live) {
 	lv.mu.Lock()
 	defer lv.mu.Unlock()
-	if !r.sessionChecked(lv.id) || lv.catchingUp || lv.asleep || lv.failed || lv.taken != nil { // a window taken in runs as its person keeps it
+	if !r.sessionChecked(lv.id) || lv.catchingUp || lv.readMore || lv.asleep || lv.failed || lv.taken != nil { // a window taken in runs as its person keeps it
 		return
 	}
 	ctx := context.Background()
@@ -2382,6 +2725,9 @@ func (r *Runner) checkIdle(lv *live) {
 	var updated int64
 	if err := r.Store.DB.QueryRowContext(ctx, `SELECT state, updated_at FROM sessions WHERE id = ?`, lv.id).Scan(&state, &updated); err != nil ||
 		control.State(state) != control.Idle || r.activeAge(ctx, r.Store.DB, lv.id, time.UnixMilli(updated)) < r.idlePeriod() {
+		return
+	}
+	if blocked, err := r.deferredSleepBlocked(lv); blocked || err != nil {
 		return
 	}
 	if r.attached(lv) {
@@ -2421,6 +2767,7 @@ func (r *Runner) checkIdle(lv *live) {
 	}
 	if slept {
 		lv.asleep = true
+		r.at("before idle stop")
 		go r.stop(lv.dir, time.Second, 2*time.Second)
 	}
 }
@@ -2451,7 +2798,13 @@ func (r *Runner) Sleep(ctx context.Context, thread control.ThreadID) (bool, erro
 // sleep is Sleep of lv, with lv.mu held.
 func (r *Runner) sleep(ctx context.Context, lv *live) (bool, error) {
 	id := lv.id
-	if lv.asleep || lv.failed || lv.taken != nil || r.attached(lv) {
+	if lv.asleep || lv.failed || lv.taken != nil {
+		return false, nil
+	}
+	if blocked, err := r.deferredSleepBlocked(lv); blocked || err != nil {
+		return false, err
+	}
+	if r.attached(lv) {
 		return false, nil
 	}
 	slept := false
@@ -2722,8 +3075,8 @@ func (r *Runner) replaceTx(ctx context.Context, tx *store.Tx, lv *live) (*replac
 			return nil, err
 		}
 	}
-	first := firstInput{AcceptedOperation: old.AcceptedOperation, Principal: old.Principal, From: old.From, Key: old.Key, Text: old.Text, Link: old.Link,
-		Before: old.Before, After: old.After, Via: old.Via, Context: earlier, Dir: dir, NoInput: old.NoInput}
+	first := firstInput{Webhook: old.Webhook, AcceptedOperation: old.AcceptedOperation, Principal: old.Principal, From: old.From, Key: old.Key, Text: old.Text, Link: old.Link,
+		Before: old.Before, After: old.After, Via: old.Via, Files: old.Files, Attachments: old.Attachments, Context: earlier, Dir: dir, NoInput: old.NoInput}
 	fb, _ := json.Marshal(first)
 	now := time.Now().UnixMilli()
 	res, err := tx.ExecContext(ctx, `INSERT INTO sessions (thread_id, agent, state, model, effort, first_input, launch, created_at, updated_at)
@@ -2751,6 +3104,7 @@ func (r *Runner) launchReplacement(rep replacement) {
 	l, first := rep.l, rep.first
 	r.at("after replace")
 	l.AcceptedOperation = first.AcceptedOperation
+	l.Webhook = first.Webhook
 	l.Dir, l.Principal, l.From, l.Key, l.Context = first.Dir, first.Principal, first.From, first.Key, first.Context
 	l.Input, l.NoInput = first.Input(), first.NoInput
 	if err := r.Start(ctx, l); err != nil {
@@ -2772,6 +3126,9 @@ const KindSessionReplaced control.EventKind = "session_replaced"
 // checkStart fails a session that has not reported its start in time,
 // with the end of its terminal log for a person, and stops its processes.
 func (r *Runner) checkStart(lv *live) {
+	if lv.readMore && lv.readErr == nil && !lv.startCommitError {
+		return // retained startup reports must be drained before their deadline
+	}
 	if !r.sessionChecked(lv.id) || lv.catchingUp || lv.ready || r.activeAge(context.Background(), r.Store.DB, lv.id, lv.started) < r.startTimeout() {
 		return
 	}
@@ -2786,13 +3143,21 @@ func (r *Runner) checkStart(lv *live) {
 		lv.ready = true
 		return
 	}
-	var tail []byte
-	if _, ok := heldOf(lv.dir); ok {
-		tail = heldTail(lv.dir, 4000)
-	} else if lv.client != nil {
-		tail, _ = r.own().Tail(context.Background(), r.window(lv.dir), 4000)
+	var detail string
+	if lv.readErr != nil || lv.startCommitError {
+		// Raw storage/transport errors may contain private paths or data.
+		// The dashboard needs a reason, not those internal diagnostics.
+		detail = "The daemon could not read or accept the session startup reports before the startup deadline. Recorded output and the original request were retained."
+	} else {
+		var tail []byte
+		if _, ok := heldOf(lv.dir); ok {
+			tail = heldTail(lv.dir, 4000)
+		} else if lv.client != nil {
+			tail, _ = r.own().Tail(context.Background(), r.window(lv.dir), 4000)
+		}
+		detail = string(tail)
 	}
-	if err := r.Machine.Apply(context.Background(), lv.id, session.Input{Kind: session.StartTimeout, Detail: string(tail)}); err != nil {
+	if err := r.Machine.Apply(context.Background(), lv.id, session.Input{Kind: session.StartTimeout, Detail: detail}); err != nil {
 		r.Log.Error("start timeout", "session", lv.id, "err", err)
 		return
 	}
@@ -2804,6 +3169,15 @@ func (r *Runner) checkStart(lv *live) {
 func (r *Runner) Deliver(ctx context.Context, id, pending int64, in control.Input) error {
 	lv, err := r.get(id)
 	if err != nil {
+		if r.Deferred != nil {
+			_, bound, e := r.Deferred.Input(ctx, id, strconv.FormatInt(pending, 10))
+			if e != nil {
+				return e
+			}
+			if bound {
+				return err
+			}
+		}
 		r.dropPending(pending)
 		return err
 	}
@@ -2822,7 +3196,7 @@ func (r *Runner) Deliver(ctx context.Context, id, pending int64, in control.Inpu
 		return err
 	}
 	return r.handOver(lv, pending, false, func() (agent.Actions, error) {
-		return lv.codec.Input(agent.Input{ID: strconv.FormatInt(pending, 10), Text: in.Text})
+		return r.codecInput(lv, agent.Input{ID: strconv.FormatInt(pending, 10), Text: in.Text})
 	})
 }
 
