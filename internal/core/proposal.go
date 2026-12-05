@@ -223,7 +223,10 @@ func (a *api) answerProposal(ctx context.Context, req control.RequestID, ans con
 		a.hidden("Answer", "request", string(req), scope)
 		return noRequestErr(req)
 	}
-	if err := a.act(control.OpAnswer, "Answer", scope); err != nil {
+	if err := a.act(ctx, control.OpAnswer, "Answer", scope); err != nil {
+		return err
+	}
+	if err := a.subscriptionThread(ctx, "Answer", scope, thread); err != nil {
 		return err
 	}
 	if err := a.ordinaryOnly(ctx, "Answer", scope, thread); err != nil {
@@ -235,6 +238,15 @@ func (a *api) answerProposal(ctx context.Context, req control.RequestID, ans con
 	var call proposalCall
 	if err := json.Unmarshal([]byte(callJSON), &call); err != nil {
 		return fmt.Errorf("core: proposal %d: %w", number, err)
+	}
+	if target.Valid {
+		if err := a.subscriptionThread(ctx, "Answer", scope, control.ThreadID(target.Int64)); err != nil {
+			return err
+		}
+	} else if action == "start" {
+		if err := a.subscriptionStart(ctx, "Answer", scope, cmp.Or(call.Agent, a.c.Scopes[scope].Agent, a.c.Agent), call.Machine); err != nil {
+			return err
+		}
 	}
 	if call.Deferred != 0 {
 		if a.c.Deferred == nil {
@@ -341,7 +353,7 @@ func (a *api) answerProposal(ctx context.Context, req control.RequestID, ans con
 	// ordinary thread only.
 	sender := a.c.As(control.Caller{From: from, Principal: control.Principal(principal), Scopes: []string{scope},
 		May: control.OpStart | control.OpSend, RefuseBusy: true, NoAnswer: question == "", OrdinaryOnly: true, Mark: mark,
-		Via: control.ViaProposal, Research: call.Research}).(*api)
+		Via: control.ViaProposal, Research: call.Research, AsksIn: thread}).(*api)
 	switch action {
 	case "send":
 		err = sender.send(ctx, control.ThreadID(target.Int64), key, control.Input{Text: call.Text}, control.Refuse,

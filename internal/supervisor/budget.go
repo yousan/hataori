@@ -28,7 +28,7 @@ type Used struct {
 	Now    time.Time // when it was counted
 	Hour   time.Time // the start of the current hour, in the zone
 	Day    time.Time // the start of the current day, in the zone
-	Turns  int       // turn_started events of the scope's supervisor's own threads this hour
+	Turns  int       // own-thread turns and automatic conversation-wake turns this hour
 	Sends  int       // sends and starts of the supervisor's caller this hour
 	Tokens int64     // tokens of the scope's supervisor threads today, weighted
 }
@@ -37,8 +37,8 @@ type Used struct {
 // event log, so a restart keeps the counts:
 //
 //   - turns: the turn_started events of the scope's supervisor's own
-//     threads in the current hour, whoever started the turn; no wake goes
-//     to another confined thread of the scope;
+//     threads in the current hour, whoever started the turn, plus automatic
+//     conversation-wake turns; person-driven conversation turns are unchanged;
 //   - sends and starts: the input and answer events whose from is the
 //     supervisor's id, in the current hour, each send's and each start's
 //     (its first input); and a thread_created of its own whose thread has
@@ -110,6 +110,30 @@ func (b *Budget) Used(ctx context.Context) (Used, error) {
 		hourMs, nextHourMs, b.Scope, string(control.KindSupervisor)).Scan(&u.Turns)
 	if err != nil {
 		return u, fmt.Errorf("supervisor: budget: turns: %w", err)
+	}
+	// Only automatic home wakes extend the existing own-thread turn count.
+	rows, err := db.QueryContext(ctx, `SELECT e.thread_id, json_extract(e.data, '$.key') FROM events e
+		JOIN threads t ON t.id = e.thread_id WHERE e.kind = 'turn_started' AND e.time >= ? AND e.time < ?
+		AND t.scope = ? AND t.kind = ? AND substr(json_extract(e.data, '$.key'), 1, ?) = ?`,
+		hourMs, nextHourMs, b.Scope, string(control.KindConversation), len(WakeKeyPrefix), WakeKeyPrefix)
+	if err != nil {
+		return u, fmt.Errorf("supervisor: budget: conversation turns: %w", err)
+	}
+	for rows.Next() {
+		var thread control.ThreadID
+		var key string
+		if err := rows.Scan(&thread, &key); err != nil {
+			rows.Close()
+			return u, err
+		}
+		if _, recipient, ok := ParseWakeKey(key); ok && recipient == thread && sameReader(key, thread) {
+			u.Turns++
+		}
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return u, fmt.Errorf("supervisor: budget: conversation turns: %w", err)
 	}
 	from := ID(b.Scope)
 	// A proposal counts once, when it is made: what its approval runs is
