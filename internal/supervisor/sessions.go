@@ -163,10 +163,6 @@ func (s *Sessions) Confine(ctx context.Context, l runner.ConfinedLaunch) (runner
 		return runner.Confined{}, fmt.Errorf("scope %q names no supervisor", l.Scope)
 	}
 	sv = s.researchScope(l.Scope, sv)
-	kind, err := s.Core.Kind(ctx, l.Thread)
-	if err != nil {
-		return runner.Confined{}, err
-	}
 	token, err := s.bind(ctx, l.Session, l.Thread, l.Scope, l.StateDir, true)
 	if err != nil {
 		return runner.Confined{}, err
@@ -177,13 +173,10 @@ func (s *Sessions) Confine(ctx context.Context, l runner.ConfinedLaunch) (runner
 			s.Log.Warn("a user's file of the supervisor is not given", "scope", l.Scope, "session", l.Session, "file", f.Name, "reason", f.Skipped)
 		}
 	}
-	// The own thread's wakes name the files that changed since it was told
-	// them: what a conversation's launch is given, it was not told.
-	if kind == control.KindSupervisor {
-		if err := s.given(ctx, l.Scope, files); err != nil {
-			return runner.Confined{}, err
-		}
+	if err := s.given(ctx, l.Session, l.Dir, files); err != nil {
+		return runner.Confined{}, err
 	}
+
 	s.CopyDocs(ctx, l.Scope, l.Thread)
 	return runner.Confined{
 		MCP:          []agent.MCPServer{{Name: MCPName, Argv: s.mcp(l.Scope), Env: []string{TokenEnv + "=" + token}, Reports: true}},
@@ -247,7 +240,7 @@ func (s *Sessions) CopyDocs(ctx context.Context, scope string, thread control.Th
 // thread's newest session, which Unconfine revokes once the session is
 // closed, is the only one of the thread that is bound.
 func (s *Sessions) bind(ctx context.Context, session int64, thread control.ThreadID, scope, stateDir string, issue bool) (string, error) {
-	api := s.API(scope, thread)
+	api := s.apiOf(scope, thread, s.Scopes[scope].Autonomy, session)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// Read with the lock held: a session closed after this is unbound by
@@ -323,6 +316,10 @@ func (s *Sessions) API(scope string, thread control.ThreadID) control.API {
 
 // APIOf is API with autonomy instead of the scope's.
 func (s *Sessions) APIOf(scope string, thread control.ThreadID, autonomy string) control.API {
+	return s.apiOf(scope, thread, autonomy, 0)
+}
+
+func (s *Sessions) apiOf(scope string, thread control.ThreadID, autonomy string, session int64) control.API {
 	api := s.Core.As(Caller(scope, thread, autonomy))
 	if m := s.Reminders[scope]; m != nil {
 		api = m.API(api)
@@ -337,7 +334,7 @@ func (s *Sessions) APIOf(scope string, thread control.ThreadID, autonomy string)
 		api = &watching{API: api, scope: scope, log: s.Log}
 	}
 	if s.Files != nil {
-		api = s.Files.API(api, scope, thread)
+		api = s.Files.api(api, scope, thread, session)
 	}
 	if _, ok := s.Scopes[scope]; !ok {
 		return api

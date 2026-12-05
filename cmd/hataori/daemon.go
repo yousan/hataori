@@ -483,6 +483,8 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	// A start a person approved as a supervisor's proposal is checked
 	// against its scope's repos too, as they are now (#650).
 	c.ApprovedStart = sv.CheckStart
+	c.TurnContext = sv.TurnContext
+	r.TurnContext = sv.TurnContext
 	c.Deferred = &core.DeferredInputs{Core: c, Policy: sv.DeferredPolicy, Transport: r.DeferredTransport}
 	r.Deferred = c.Deferred
 	r.RevalidatePending = c.RevalidatePending
