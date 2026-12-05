@@ -157,6 +157,7 @@ func TestSupervisorConfigChangeReachesAPersonsMessage(t *testing.T) {
 // the same chat thread, also when the session was asleep at the restart;
 // the thread's own conversation, which a message resumes, is the one it was.
 func TestSupervisorConfigChangeReachesAWake(t *testing.T) {
+	t.Parallel()
 	record := t.TempDir()
 	wt := newWakeTest(t, recordIn(record))
 	stop, owner, sv := wt.start(t)

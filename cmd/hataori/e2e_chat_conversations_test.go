@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yousan/hataori/internal/chat"
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/surface"
 	fakesurface "github.com/yousan/hataori/internal/surface/fake"
@@ -14,8 +15,9 @@ import (
 // pipes. The fake service checks that each completed answer returns to its
 // own chat thread and that repeated delivery starts no second session.
 func TestChatCallsStartAndContinueIndependentConversations(t *testing.T) {
-	frontend := quickLines(t)
-	f := newSvTalks(t, "")
+	t.Parallel()
+	var frontend func() *chat.FrontEnd
+	f := newSvTalksBefore(t, "", func(root string) { frontend = quickLines(t, root) })
 	for _, name := range []string{"one", "two"} {
 		conv := surface.Conversation{Channel: "c1", Thread: "chat-" + name}
 		in := f.wt.r.driver.InjectWith(conv, fakesurface.Person(svCaller), "reply hello "+name, func(in *surface.Inbound) { in.Call = true })

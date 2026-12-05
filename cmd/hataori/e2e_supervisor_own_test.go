@@ -138,6 +138,7 @@ func (wt *wakeTest) asleepIn(t *testing.T, sv control.ThreadID, main string) {
 // launch; when its turn ends, the session is asleep with its conversation
 // back, and a person's message resumes that one.
 func TestSupervisorWakeInAConversationOfItsOwn(t *testing.T) {
+	t.Parallel()
 	record := t.TempDir()
 	wt := newWakeTest(t, recordIn(record))
 	stop, owner, sv := wt.start(t)
@@ -200,6 +201,7 @@ func TestSupervisorWakeInAConversationOfItsOwn(t *testing.T) {
 // wake; the next message, given to that conversation asleep again, begins
 // with none.
 func TestSupervisorPersonHearsOfTheWakesAnswered(t *testing.T) {
+	t.Parallel()
 	record := t.TempDir()
 	wt := newWakeTest(t, recordIn(record))
 	stop, owner, sv := wt.start(t)
@@ -254,6 +256,7 @@ func TestSupervisorPersonHearsOfTheWakesAnswered(t *testing.T) {
 // running, ends, and the session sleeps with its conversation back; no
 // second conversation is started for it, and it is not lost.
 func TestSupervisorWakeOnceAcrossARestartInItsConversation(t *testing.T) {
+	t.Parallel()
 	record := t.TempDir()
 	wt := newWakeTest(t, recordIn(record), func(cfg map[string]any) {
 		cfg["scopes"].([]map[string]any)[0]["supervisor"].(map[string]any)["instructions"] = "wake-script"
@@ -316,6 +319,7 @@ func TestSupervisorWakeOnceAcrossARestartInItsConversation(t *testing.T) {
 // not given to that turn: it waits for its end, and is answered in the
 // conversation the thread resumes then, after the line naming that wake.
 func TestSupervisorPersonsMessageDuringAWake(t *testing.T) {
+	t.Parallel()
 	record := t.TempDir()
 	wt := newWakeTest(t, recordIn(record), func(cfg map[string]any) {
 		cfg["scopes"].([]map[string]any)[0]["supervisor"].(map[string]any)["instructions"] = "wake-script"
@@ -376,6 +380,7 @@ func (wt *wakeTest) wakeRunning(t *testing.T, sv control.ThreadID) bool {
 // does (#675), counts as that turn's and in the thread's tokens of the day,
 // though the session sleeps when the turn ends.
 func TestSupervisorWakeLateUsage(t *testing.T) {
+	t.Parallel()
 	for _, then := range []string{"nothing", "a message at once"} {
 		t.Run(then, func(t *testing.T) { wakeLateUsage(t, then) })
 	}
@@ -421,6 +426,7 @@ func wakeLateUsage(t *testing.T, then string) {
 // and started again: the message, or the wake, that the start was for is
 // given once (#713).
 func TestSupervisorNextStartOnceAcrossARestart(t *testing.T) {
+	t.Parallel()
 	// stopAtNextStart stops the daemon as soon as sv's next start was
 	// accepted, while the agent put to sleep runs.
 	stopAtNextStart := func(t *testing.T, wt *wakeTest, sv control.ThreadID, stop func()) {
