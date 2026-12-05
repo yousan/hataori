@@ -41,7 +41,11 @@ func closePID(t *testing.T, dir, name string) int {
 func retainCloseProcesses(t *testing.T, root string, sid int64) closeProcesses {
 	t.Helper()
 	dir := runner.StateDir(root, sid)
-	return closeProcesses{dir, closePID(t, dir, host.PIDFile), closePID(t, dir, host.HostPIDFile)}
+	p := closeProcesses{dir, closePID(t, dir, host.PIDFile), closePID(t, dir, host.HostPIDFile)}
+	if syscall.Kill(p.command, 0) != nil || syscall.Kill(-p.command, 0) != nil || syscall.Kill(p.host, 0) != nil || host.Gone(dir) {
+		t.Fatal("the command, group and host must be live before Close")
+	}
+	return p
 }
 
 func (p closeProcesses) assertCommandEnded(t *testing.T) {
