@@ -184,7 +184,7 @@ func (f *FrontEnd) press(s surface.Selection, rest string) {
 		ignored("the press could not be recorded", err)
 		return
 	}
-	api := f.API(control.Caller{From: f.from(s.Author), Scopes: f.scopesIn(conv.Channel), May: control.OpRead | control.OpAnswer})
+	api := f.API(control.Caller{Webhook: s.Author.Kind == surface.Webhook, From: f.from(s.Author), Scopes: f.scopesIn(conv.Channel), May: control.OpRead | control.OpAnswer})
 	err = api.Answer(ctx, request, control.Answer{Text: strings.Join(chosen, ", "), Choices: chosen,
 		Link: &control.LinkRef{Client: f.Name, Channel: conv.Channel, Thread: conv.Thread}})
 	switch {
