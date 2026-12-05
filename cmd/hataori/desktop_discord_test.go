@@ -17,6 +17,7 @@ import (
 )
 
 func TestDesktopDiscordConfirmationCancellationExpiryReplayAndOwner(t *testing.T) {
+	t.Parallel()
 	for _, action := range []string{"confirm", "cancel-before", "cancel-after", "expired", "unverified", "wrong-account", "existing-owner", "changed-config"} {
 		t.Run(action, func(t *testing.T) {
 			ctx, root, state := localTaskFixture(t)

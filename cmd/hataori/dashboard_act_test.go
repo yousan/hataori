@@ -110,6 +110,7 @@ func (r *actRig) act(base, path string, s dashSession, body any) (int, string) {
 // and names the owner. Unknown threads and requests are 404; a request
 // without the page's Origin is refused, and a GET is not served.
 func TestDashboardActOnTheLoopbackListener(t *testing.T) {
+	t.Parallel()
 	r := newActRig(t)
 	base, s := r.local(t)
 	if code, b := r.do(http.MethodGet, base, dashboard.ActMayPath, s, "", nil); code != http.StatusOK || !strings.Contains(string(b), `"may":true`) {

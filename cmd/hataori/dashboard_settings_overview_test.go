@@ -15,6 +15,7 @@ import (
 // This is a disposable same-origin synthetic UI fixture, not a running daemon,
 // real account, provider transcript, host discovery or authority substitute.
 func TestDashboardSettingsOverview(t *testing.T) {
+	t.Parallel()
 	for _, lang := range []string{"en", "ja"} {
 		t.Run(lang, func(t *testing.T) { dashboardSettingsOverview(t, lang) })
 	}

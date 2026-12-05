@@ -371,6 +371,7 @@ while :; do sleep 1; done`)
 // An external plugin connects with the token from its file and gets its
 // grant; a wrong token is refused and logged without the token.
 func TestExternalPluginConnects(t *testing.T) {
+	t.Parallel()
 	path, _ := writePlugin(t, "ext", "exit 1")
 	const token = "ext-token-Zr7q2"
 	r := newChatRoot(t, func(cfg map[string]any) {
@@ -414,6 +415,7 @@ func TestExternalPluginConnects(t *testing.T) {
 // connection, and the log line names the plugin. The owner's own commands
 // work as before while the plugin runs.
 func TestPluginWithoutItsTokenIsNotTheOwner(t *testing.T) {
+	t.Parallel()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -461,6 +463,7 @@ exec sleep 600`)
 // started run, the next start of the daemon leaves no process of that
 // earlier run, and starts the plugin again.
 func TestPluginLeftoversOfADaemonThatDied(t *testing.T) {
+	t.Parallel()
 	path, sum := writePlugin(t, "keeper", `sh -c 'echo $$ > "$HATAORI_PLUGIN_STATE/child.tmp"; mv "$HATAORI_PLUGIN_STATE/child.tmp" "$HATAORI_PLUGIN_STATE/child"; exec sleep 600' &
 echo $$ > "$HATAORI_PLUGIN_STATE/pid.tmp"; mv "$HATAORI_PLUGIN_STATE/pid.tmp" "$HATAORI_PLUGIN_STATE/pid"; exec sleep 600`)
 	root := newRoot(t)
