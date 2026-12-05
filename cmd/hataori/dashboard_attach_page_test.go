@@ -69,6 +69,7 @@ func focusTerminal(b *browser) {
 // attachment, and the next key opens it again. How the session's terminal
 // takes the pane's size is TestDashboardTerminalTakesThePaneSize's.
 func TestDashboardTerminalTakesKeys(t *testing.T) {
+	t.Parallel()
 	r := attachRoot(t, "1h", "1h")
 	logged := startDaemonLog(t, r.root)
 	r.connected(t)
@@ -191,6 +192,7 @@ func TestDashboardTerminalTakesKeys(t *testing.T) {
 // goes to the attachment that ended, so the page is asked, not the daemon's
 // log (#807).
 func TestDashboardTerminalAttachesAgainAfterIdle(t *testing.T) {
+	t.Parallel()
 	r := attachRoot(t, "1h", "1s")
 	logged := startDaemonLog(t, r.root)
 	r.connected(t)
@@ -258,6 +260,7 @@ func TestDashboardTerminalOfAPersonWhoMayNotAct(t *testing.T) {
 // on; switched on, it asks for the passkey check and attaches; the tab and
 // the status bar show it, and switched off it is read-only again.
 func TestDashboardTerminalOnTheWebHasASwitch(t *testing.T) {
+	t.Parallel()
 	d := newPasskeyDash(t)
 	setConfig(t, d.root, func(cfg map[string]any) {
 		ad := cfg["adapters"].(map[string]any)[fake.Name].(map[string]any)

@@ -157,6 +157,7 @@ func TestAsleepThreadHasNoTerminal(t *testing.T) {
 // A thread whose session runs on pipes has no terminal, while its agent
 // runs.
 func TestThreadOnPipesHasNoTerminal(t *testing.T) {
+	t.Parallel()
 	root := newRoot(t)
 	runDaemon(t, root)
 	c, err := wire.Dial(root)

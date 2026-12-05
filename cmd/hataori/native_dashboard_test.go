@@ -177,6 +177,7 @@ func TestNativeDaemonLifecycle(t *testing.T) {
 }
 
 func TestNativeDaemonKeepsBrowserSignIn(t *testing.T) {
+	t.Parallel()
 	root := nativeFixtureRoot(t)
 	withDashboard(t, root, map[string]any{"listen": "127.0.0.1:0"})
 	c, _, stop := runNativeFixture(t, root)
@@ -202,6 +203,7 @@ func TestNativeDaemonKeepsBrowserSignIn(t *testing.T) {
 }
 
 func TestNativeFlagAndUnsafeRootRefuse(t *testing.T) {
+	t.Parallel()
 	root := nativeFixtureRoot(t)
 	if code, _, _ := cli(t, "threads", "--native", "--root", root); code != exitUsage {
 		t.Fatalf("--native accepted on another command: %d", code)

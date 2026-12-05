@@ -68,6 +68,7 @@ func rawCall(t *testing.T, root, token, op string, args map[string]any) (json.Ra
 // the request names besides, and no path of one scope's leads into
 // another's directory.
 func TestFilesAreTheTokensScopes(t *testing.T) {
+	t.Parallel()
 	plugin, _ := writePlugin(t, "ext", "exit 1")
 	const pluginToken = "ext-token-Zr7q2"
 	r, _ := svRoot(t, true, func(cfg map[string]any) {
@@ -248,6 +249,7 @@ func TestConversationsWriteOneFileAtOnce(t *testing.T) {
 // the file beside the old one, which is whole, and a directory made for a
 // new one, with one that nobody may read yet. What is not the daemon's stays.
 func TestDaemonsStartRemovesWhatAWriteLeft(t *testing.T) {
+	t.Parallel()
 	r, _ := svRoot(t, true)
 	stop := runDaemon(t, r.root)
 	owner, err := wire.Dial(r.root)
