@@ -99,6 +99,17 @@ func withHeld(digest string, held []HeldMessage, loc *time.Location) string {
 	return b.String()
 }
 
+// heldStopped describes a refused delivery without quoting the held input or
+// the plugin's reason, which could contain the input it refused.
+func heldStopped(held []HeldMessage, loc *time.Location) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%d held message(s) were not given to the supervisor because a plugin stopped the wake carrying them. They are kept and will not be given automatically. You may write them again.\n", len(held))
+	for _, m := range held {
+		fmt.Fprintf(&b, "\nBy %s at %s.", m.Principal, dueTime(m.At.In(loc)))
+	}
+	return b.String()
+}
+
 // stopped reports whether the supervisor's usage limit stops its wakes.
 func (r *waking) stopped() bool { return !r.stop.IsZero() }
 
@@ -297,7 +308,7 @@ func (r *waking) loadStop(ctx context.Context) error {
 // countHeld reads how many messages written during a stop no stored wake
 // carries yet.
 func (r *waking) countHeld(ctx context.Context) error {
-	err := r.w.Core.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM supervisor_held WHERE scope = ? AND wake IS NULL`, r.w.Scope).Scan(&r.people)
+	err := r.w.Core.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM supervisor_held WHERE scope = ? AND wake IS NULL AND stopped IS NULL`, r.w.Scope).Scan(&r.people)
 	if err != nil {
 		return fmt.Errorf("supervisor: the messages held for the usage limit: %w", err)
 	}
@@ -308,7 +319,7 @@ func (r *waking) countHeld(ctx context.Context) error {
 // wake carries yet, in order.
 func (r *waking) heldMessages(ctx context.Context) ([]HeldMessage, error) {
 	rows, err := r.w.Core.Store.DB.QueryContext(ctx, `SELECT id, thread, principal, text, at FROM supervisor_held
-		WHERE scope = ? AND wake IS NULL ORDER BY id`, r.w.Scope)
+		WHERE scope = ? AND wake IS NULL AND stopped IS NULL ORDER BY id`, r.w.Scope)
 	if err != nil {
 		return nil, fmt.Errorf("supervisor: the messages held for the usage limit: %w", err)
 	}
@@ -355,4 +366,49 @@ func (r *waking) dropsHeld(ctx context.Context) func(*store.Tx) error {
 		_, err := tx.ExecContext(ctx, `UPDATE supervisor_held SET wake = NULL WHERE scope = ? AND wake IS NOT NULL`, r.w.Scope)
 		return err
 	}
+}
+
+// stopsHeld posts a durable disposition before advancing the refused wake.
+// A restart before the advance repeats Tell with the same keys; it never
+// treats the retained payload as delivered or offers it to another wake.
+func (r *waking) stopsHeld(ctx context.Context, key string) error {
+	rows, err := r.w.Core.Store.DB.QueryContext(ctx, `SELECT thread, principal, at FROM supervisor_held
+		WHERE scope = ? AND wake = ? ORDER BY thread, id`, r.w.Scope, key)
+	if err != nil {
+		return err
+	}
+	var held []HeldMessage
+	for rows.Next() {
+		var m HeldMessage
+		var at int64
+		if err := rows.Scan(&m.Thread, &m.Principal, &at); err != nil {
+			rows.Close()
+			return err
+		}
+		m.At = time.UnixMilli(at)
+		held = append(held, m)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	for i := 0; i < len(held); {
+		j := i + 1
+		for j < len(held) && held[j].Thread == held[i].Thread {
+			j++
+		}
+		if r.w.Tell == nil {
+			return errors.New("supervisor: cannot report plugin-stopped held messages")
+		}
+		notice := "hataori-held-stopped-" + key + "-" + strconv.FormatInt(int64(held[i].Thread), 10)
+		if err := r.w.Tell(ctx, held[i].Thread, notice, heldStopped(held[i:j], r.w.clock().Now().Location())); err != nil {
+			return err
+		}
+		i = j
+	}
+	return r.deliveredHeld(ctx, func(tx *store.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE supervisor_held SET stopped = ?, wake = NULL WHERE scope = ? AND wake = ?`, key, r.w.Scope, key)
+		return err
+	})
 }

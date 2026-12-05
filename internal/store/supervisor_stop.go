@@ -20,7 +20,8 @@ var supervisorStopMigration = Migration{Name: "supervisor_stops", Up: execAll(
 		principal TEXT NOT NULL,
 		text      TEXT NOT NULL,
 		at        INTEGER NOT NULL, -- unix milliseconds
-		wake      TEXT -- the key of the stored wake that carries it; NULL while none does
+		wake      TEXT, -- the key of the stored wake that carries it; NULL while none does
+		stopped   TEXT -- the refused wake key; retained without automatic delivery
 	)`,
 	`CREATE INDEX supervisor_held_scope ON supervisor_held (scope, id)`,
 )}

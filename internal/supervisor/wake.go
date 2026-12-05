@@ -976,7 +976,13 @@ func (r *waking) attempt(ctx context.Context) error {
 		// ends it named wake no one. A handler that failed is not this
 		// case: the wake is tried again until the plugin is back.
 		r.w.Log.Warn("supervisor wake stopped by a plugin", "scope", r.w.Scope, "thread", int64(sv), "err", ErrText(err))
-		return r.next(ctx)
+		if err := r.stopsHeld(ctx, r.sending.key); err != nil {
+			return err
+		}
+		if !r.empty() && r.quiet == nil && r.free() {
+			r.quiet = r.w.clock().After(r.w.Quiet)
+		}
+		return nil
 	default:
 		r.w.Log.Warn("waking the supervisor; trying again", "scope", r.w.Scope, "thread", int64(sv), "err", ErrText(err))
 		r.retry = r.w.clock().After(max(r.w.Quiet, time.Second))
@@ -1273,13 +1279,19 @@ func (r *waking) prepare(ctx context.Context) (*wake, bool, error) {
 // it carries. A wake past a hold handled its own threads' turn
 // ends only: the position stays before what a gate holds.
 func (r *waking) delivered(ctx context.Context) error {
+	return r.deliveredHeld(ctx, r.clearsHeld(ctx))
+}
+
+// deliveredHeld keeps the wake's existing advancement semantics while giving
+// held human messages their successful or plugin-stopped disposition.
+func (r *waking) deliveredHeld(ctx context.Context, held func(*store.Tx) error) error {
 	w := r.sending
 	clear, given := r.clears(ctx, w.key, w.to), r.clearsReminders(ctx, w.key)
 	r.offered(w.stale)
 	r.sending, r.held = nil, false
 	only := WakeOnly(w.key)
 	if only == nil {
-		if err := r.advance(ctx, w.to, clear, given, r.clearsHeld(ctx)); err != nil {
+		if err := r.advance(ctx, w.to, clear, given, held); err != nil {
 			return err
 		}
 		if err := r.countHeld(ctx); err != nil {
@@ -1304,7 +1316,7 @@ func (r *waking) delivered(ctx context.Context) error {
 		}
 		return nil
 	}
-	if err := r.store(ctx, clear, given, upTo, r.clearsHeld(ctx)); err != nil {
+	if err := r.store(ctx, clear, given, upTo, held); err != nil {
 		return err
 	}
 	if err := r.countHeld(ctx); err != nil {

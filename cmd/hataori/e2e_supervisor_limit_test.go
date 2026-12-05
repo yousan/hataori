@@ -1,14 +1,17 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/core"
 	"github.com/yousan/hataori/internal/supervisor"
 	"github.com/yousan/hataori/internal/surface"
 	fakesurface "github.com/yousan/hataori/internal/surface/fake"
@@ -381,5 +384,157 @@ func TestSupervisorLimitHeldMessageKeepsItsFiles(t *testing.T) {
 	got := wt.woken(t, owner, sv.ID, wakes+1)[wakes]
 	if !strings.Contains(got, "\n> reply held hello\n> Attachment \"input.txt\" skipped: ") {
 		t.Fatalf("the wake after the stop does not give the person's message with its file's line:\n%s", got)
+	}
+}
+
+// A plugin veto of an unrelated digest item retains acknowledged human work,
+// reports its disposition once, and never silently delivers it on a later wake.
+func TestSupervisorLimitPluginStoppedHeldMessage(t *testing.T) {
+	for _, crash := range []bool{false, true} {
+		name := "committed"
+		if crash {
+			name = "restart after notice before disposition"
+		}
+		t.Run(name, func(t *testing.T) {
+			wt := newWakeTest(t)
+			prev := coreHook
+			var current atomic.Pointer[core.Core]
+			coreHook = func(c *core.Core) {
+				prev(c)
+				c.Hooks = stops{"Last output:\n> veto-digest-marker", func() {}}
+				current.Store(c)
+			}
+			posted := make(chan struct{}, 1)
+			var interrupted atomic.Bool
+			if crash {
+				before := wakerHook
+				wakerHook = func(w *supervisor.Waker) {
+					before(w)
+					tell := w.Tell
+					w.Tell = func(ctx context.Context, id control.ThreadID, key, text string) error {
+						if err := tell(ctx, id, key, text); err != nil {
+							return err
+						}
+						if strings.HasPrefix(key, "hataori-held-stopped-") && interrupted.CompareAndSwap(false, true) {
+							posted <- struct{}{}
+							return errors.New("test stops after the notice and before the disposition")
+						}
+						return nil
+					}
+				}
+			}
+			stop, owner, sv := wt.start(t)
+			sendAndRead(t, owner, sv.ID, "limit", "fail limit")
+			wt.read(t, wt.ended(t, sv.ID, 2))
+			end := wt.stopEnd(t)
+			turns, wakes := wt.turns(t, sv.ID), len(wt.wakes(t, sv.ID))
+			in := control.Input{Text: "reply private-held-payload", Files: []control.InputFile{{Name: "private-input.txt", Reason: "fixture attachment unavailable"}}}
+			send := func() error {
+				return current.Load().As(control.Caller{Principal: "boss", Scopes: []string{"c1"}, May: control.OpSend}).Send(context.Background(), sv.ID, "held-human-key", in, control.Refuse)
+			}
+			if err := send(); err != nil {
+				t.Fatal("held Send was not acknowledged", err)
+			}
+			if n := wt.heldCount(); n != 1 {
+				t.Fatalf("held rows = %d, want 1", n)
+			}
+			_, pos := wt.worker(t, owner, "c1", "veto-worker", "reply veto-digest-marker")
+			wt.read(t, pos)
+			wt.until(t, end)
+			if crash {
+				select {
+				case <-posted:
+				case <-time.After(15 * time.Second):
+					t.Fatal("no disposition notice before the simulated stop")
+				}
+				stop()
+				var wake sql.NullString
+				if err := wt.db.QueryRow(`SELECT wake FROM supervisor_held WHERE scope = 'c1'`).Scan(&wake); err != nil || !wake.Valid {
+					t.Fatal("notice committed without retaining the pending wake", wake, err)
+				}
+				stop, owner, _ = wt.start(t)
+			}
+			eventually(t, "the vetoed wake to advance", 15*time.Second, func() bool { return wt.heldCount() == 0 || wt.handled(t) >= pos })
+			// Check retention before reading the new column: on the old head this
+			// fails because the acknowledged row was deleted, not for a schema error.
+			if n := wt.heldCount(); n != 1 {
+				t.Fatalf("plugin veto deleted acknowledged payload: rows = %d, want 1", n)
+			}
+			type retained struct {
+				id, thread, at  int64
+				principal, text string
+				wake, stopped   sql.NullString
+			}
+			read := func() retained {
+				t.Helper()
+				var row retained
+				if err := wt.db.QueryRow(`SELECT id, thread, principal, text, at, wake, stopped FROM supervisor_held WHERE scope = 'c1'`).Scan(&row.id, &row.thread, &row.principal, &row.text, &row.at, &row.wake, &row.stopped); err != nil {
+					t.Fatal(err)
+				}
+				return row
+			}
+			row := read()
+			if row.text != in.Text+control.FileLines(in.Files) || row.principal != "boss" || row.thread != int64(sv.ID) || row.at == 0 || row.wake.Valid || !row.stopped.Valid || row.stopped.String == "" {
+				t.Fatalf("wrong retained disposition: %+v", row)
+			}
+			var undisposed int
+			if err := wt.db.QueryRow(`SELECT count(*) FROM supervisor_held WHERE scope = 'c1' AND wake IS NULL AND stopped IS NULL`).Scan(&undisposed); err != nil || undisposed != 0 {
+				t.Fatal("undisposed count", undisposed, err)
+			}
+			conv := surface.Conversation{Channel: sv.Links[0].Channel, Thread: sv.Links[0].Thread}
+			notices := func() []string {
+				var out []string
+				for _, c := range wt.r.driver.Calls(conv) {
+					if c.Op == fakesurface.OpPost && strings.Contains(c.Message.Text, "a plugin stopped the wake") {
+						out = append(out, c.Message.Text)
+					}
+				}
+				return out
+			}
+			eventually(t, "the disposition notice", 10*time.Second, func() bool { return len(notices()) > 0 })
+			checkNotice := func() {
+				t.Helper()
+				n := notices()
+				if len(n) != 1 {
+					t.Fatalf("disposition notices = %q, want exactly one", n)
+				}
+				for _, want := range []string{"1 held message", "By boss at " + time.UnixMilli(row.at).In(wt.clock().Now().Location()).Format("2006-01-02 15:04 MST"), "kept", "will not be given automatically", "write them again"} {
+					if !strings.Contains(n[0], want) {
+						t.Errorf("notice missing %q: %s", want, n[0])
+					}
+				}
+				for _, secret := range []string{in.Text, "private-input.txt", "veto-digest-marker"} {
+					if strings.Contains(n[0], secret) {
+						t.Errorf("notice quotes refused content %q", secret)
+					}
+				}
+			}
+			checkNotice()
+			wt.noTurn(t, sv.ID, turns, "after the plugin veto")
+			stop()
+			stop, owner, _ = wt.start(t)
+			defer stop()
+			if err := send(); err != nil {
+				t.Fatal("original key replay", err)
+			}
+			wt.clock().advance(time.Minute)
+			wt.noTurn(t, sv.ID, turns, "after restart and original key replay")
+			if n := wt.heldCount(); n != 1 || read() != row {
+				t.Fatal("restart/key replay changed retained payload", n, read())
+			}
+			checkNotice()
+			_, pos = wt.worker(t, owner, "c1", "later-worker", "reply unrelated-later-output")
+			wt.read(t, pos)
+			wt.quiet(t)
+			got := wt.woken(t, owner, sv.ID, wakes+1)[wakes]
+			if !strings.Contains(got, "unrelated-later-output") || strings.Contains(got, "private-held-payload") || strings.Contains(got, "private-input.txt") || strings.Contains(got, "veto-digest-marker") {
+				t.Fatalf("later wake reoffered refused content: %s", got)
+			}
+			if read() != row {
+				t.Fatal("later successful wake removed or changed the disposed row")
+			}
+			wt.noTurn(t, sv.ID, turns+1, "after the later unrelated wake")
+			checkNotice()
+		})
 	}
 }
