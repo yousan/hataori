@@ -165,7 +165,6 @@ func TestFirstWorkerCapacityScopeBindingAndOwnerAttach(t *testing.T) {
 func fmtThread(id control.ThreadID) string { return strconv.FormatInt(int64(id), 10) }
 
 func TestFirstWorkerMainRestartMidTurn(t *testing.T) {
-	t.Parallel()
 	f := newFirstWorker(t)
 	c := f.client()
 	id, conv := f.start(c, "restart-mid-turn", "tool wait 4s\nreply worker survived main", "build")
@@ -196,7 +195,6 @@ func TestFirstWorkerMainRestartMidTurn(t *testing.T) {
 }
 
 func TestFirstWorkerLostWriteReplyDedupAndCatchup(t *testing.T) {
-	t.Parallel()
 	f := newFirstWorker(t)
 	c := f.client()
 	ctx := context.Background()
@@ -255,7 +253,6 @@ func (f *firstWorker) away(c *wire.Client, id control.ThreadID) {
 }
 
 func TestFirstWorkerCutHeldInputAndStaleNamedStop(t *testing.T) {
-	t.Parallel()
 	f := newFirstWorker(t)
 	c := f.client()
 	ctx := context.Background()
@@ -319,7 +316,6 @@ func TestFirstWorkerCutHeldInputAndStaleNamedStop(t *testing.T) {
 }
 
 func TestFirstWorkerConfirmedBootLoss(t *testing.T) {
-	t.Parallel()
 	f := newFirstWorker(t)
 	c := f.client()
 	id, conv := f.start(c, "before-controlled-boot", "tool wait 30s\nreply must not survive boot", "build")
@@ -355,7 +351,6 @@ func TestFirstWorkerConfirmedBootLoss(t *testing.T) {
 }
 
 func TestFirstWorkerHeldChatRechecksPersonAndScope(t *testing.T) {
-	t.Parallel()
 	for _, mode := range []string{"person revoked", "scope disabled"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newFirstWorker(t)
@@ -409,7 +404,6 @@ func TestFirstWorkerHeldChatRechecksPersonAndScope(t *testing.T) {
 }
 
 func TestFirstWorkerExpiredHeldAnswer(t *testing.T) {
-	t.Parallel()
 	wrapper := filepath.Join(t.TempDir(), "short-hook")
 	script := "#!/bin/sh\nif [ \"$1\" = hook ]; then\n shift\n exec " + quoteSh(os.Args[0]) + " hook \"$@\" --timeout 6s\nfi\nexec " + quoteSh(os.Args[0]) + " \"$@\"\n"
 	if err := os.WriteFile(wrapper, []byte(script), 0700); err != nil {

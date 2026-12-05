@@ -144,13 +144,12 @@ func firstWorkerSSH(t *testing.T) (string, *firstWorkerSSHOwner) {
 	return filepath.Join(dir, "bin"), owner
 }
 
-// newFirstWorker starts the fixture. The SSH wrapper's PATH and the git
-// settings are in the environment of the main process and of the fake
-// agents only, not in the test process's, so a test that uses it can run
-// in parallel.
+// newFirstWorker starts a serial fixture. The resident runs in this test
+// process, so its repository operations need the isolated Git environment
+// here too, not only in the main process and the fake agents.
 func newFirstWorker(t *testing.T, configure ...func(*fake.Config)) *firstWorker {
 	t.Helper()
-	return startFirstWorker(t, false, configure)
+	return startFirstWorker(t, true, configure)
 }
 
 // newFirstWorkerHere is newFirstWorker for a test that also runs ssh in
@@ -312,7 +311,6 @@ func (f *firstWorker) stopResident() {
 }
 
 func TestFirstWorkerPlacementChatAndDirectoryOwnership(t *testing.T) {
-	t.Parallel()
 	f := newFirstWorker(t)
 	p := f.main
 	owner := fakesurface.Person(e2eOwner)
