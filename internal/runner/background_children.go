@@ -18,9 +18,6 @@ import (
 // process boundary and timeout policy; missing legacy evidence preserves the
 // count.
 func remainingBackground(ctx context.Context, tx *store.Tx, sessionID int64, count int) (int, error) {
-	if count <= 0 {
-		return count, nil
-	}
 	var thread, turn int64
 	if err := tx.QueryRowContext(ctx, `SELECT s.thread_id, t.id FROM sessions s JOIN turns t ON t.session_id=s.id WHERE s.id=? ORDER BY t.id DESC LIMIT 1`, sessionID).Scan(&thread, &turn); err != nil {
 		return count, err
@@ -51,9 +48,8 @@ func remainingBackground(ctx context.Context, tx *store.Tx, sessionID int64, cou
 		}
 		active[id] = true
 	}
-	if len(active) == 0 {
-		return count, nil
-	}
+	// Even an empty snapshot can be followed by a known child's reactivation.
+	// Only missing turn evidence prevents anchoring these later events.
 	rows, err := tx.QueryContext(ctx, `SELECT kind,data FROM events WHERE thread_id=? AND pos>? AND kind IN ('subagent_started','subagent_ended') AND json_extract(data,'$.session')=? ORDER BY pos`, thread, pos, sessionID)
 	if err != nil {
 		return count, err
