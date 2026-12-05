@@ -10,10 +10,10 @@ permissions:
   contents: read
 
 concurrency:
-  # A PR identifies its source branch, including PRs from forks. Every
-  # non-PR run gets its own group, so even pending main/tag runs survive.
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Superseded PR and main push runs cancel within their workflow.
+  # Other events keep a separate group per run, including train/tag pushes.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
 jobs:
   changes:
