@@ -17,13 +17,13 @@ func TestDashboardNarrowOverviewToWork(t *testing.T) {
 	for _, lang := range []string{"en", "ja"} {
 		t.Run(lang, func(t *testing.T) {
 			for _, scheme := range []string{"light", "dark"} {
-				t.Run(scheme, func(t *testing.T) { dashboardNarrowWorkRepro(t, lang, scheme, false) })
+				t.Run(scheme, func(t *testing.T) { dashboardNarrowWorkRepro(t, lang, scheme, "") })
 			}
 		})
 	}
 }
 
-func dashboardNarrowWorkRepro(t *testing.T, lang, scheme string, broken bool) string {
+func dashboardNarrowWorkRepro(t *testing.T, lang, scheme, broken string) string {
 	threads := make([]map[string]any, 24)
 	for i := range threads {
 		threads[i] = map[string]any{
@@ -86,29 +86,59 @@ func dashboardNarrowWorkRepro(t *testing.T, lang, scheme string, broken bool) st
 	t.Cleanup(s.Close)
 	b := newBrowser(t, "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1")
 	b.call("Page.enable", map[string]any{})
+	// Hold only the application's narrow-query notification. CSS still changes
+	// immediately, making the old CSS-only readiness check deterministic.
+	b.call("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": `(() => {
+		const original=window.matchMedia.bind(window);
+		window.matchMedia=query=>{
+			const media=original(query);
+			if(query!=='(max-width: 720px)')return media;
+			const add=media.addEventListener.bind(media);
+			media.addEventListener=(type,listener,options)=>add(type,type==='change'?event=>{
+				window.releaseNarrowChange=()=>listener(event);
+			}:listener,options);
+			return media;
+		};
+	})()`})
 	b.call("Emulation.setEmulatedMedia", map[string]any{"features": []map[string]string{{"name": "prefers-color-scheme", "value": scheme}}})
 	b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1280, "height": 800, "deviceScaleFactor": 1, "mobile": false})
 	b.call("Page.navigate", map[string]any{"url": s.URL + "/?lang=" + lang})
 	narrowWorkWait(t, b, "wide Overview entry in selected language and appearance", `document.documentElement.lang===`+js(lang)+` && matchMedia('(prefers-color-scheme: dark)').matches===`+js(scheme == "dark")+` && visible(document.querySelector('[data-app-view=overview]'))`)
 	narrowWorkClick(t, b, `[data-app-view=overview]`)
 	narrowWorkWait(t, b, "wide Overview with 24 fixture rows", `visible(document.querySelector('[data-app-panel=overview]')) && document.querySelectorAll('.dashboard-overview tr[data-thread]').length===24 && !document.querySelector('.shell.narrow')`)
+	// Preserve the density fixture's earlier keyboard-open/expand/return path:
+	// thread 1 is already selected when it is reopened after the resize.
+	b.eval(`document.querySelector('.dashboard-overview tr[data-thread="1"] .row-open').focus();true`, nil)
+	b.key("Enter", "Enter", 13, 0, "\r")
+	narrowWorkWait(t, b, "wide keyboard row opens thread 1", `visible(document.querySelector('[data-app-panel=work]')) && visible(document.querySelector('[data-work-summary="1"] .work-last'))`)
+	narrowWorkClick(t, b, `[data-work-summary="1"] .work-last summary`)
+	narrowWorkWait(t, b, "wide expanded full output", `document.querySelector('[data-work-summary="1"] .work-last[open] p')?.textContent==='Synthetic output for work 1'`)
+	narrowWorkClick(t, b, `[data-app-view=overview]`)
 	narrowWorkClick(t, b, `[data-overview-technical]`)
 	narrowWorkWait(t, b, "wide Detailed columns", `document.querySelector('.dashboard-overview')?.dataset.technical==='true' && !!document.querySelector('.dashboard-overview th[data-col=agent]')`)
 	b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 390, "height": 844, "deviceScaleFactor": 1, "mobile": true})
-	// Wait for React's media-query event as well as the CSS viewport, as the
-	// existing navigation fixture does. This is not a diagnosis of #1495.
-	narrowWorkWait(t, b, "narrow Overview and Detailed columns", `!!document.querySelector('.shell.narrow') && innerWidth===390 && visible(document.querySelector('[data-app-panel=overview]')) && document.querySelector('.dashboard-overview')?.dataset.technical==='true'`)
+	narrowWorkWait(t, b, "CSS resized before application notification", `innerWidth===390 && !document.querySelector('.shell.narrow') && typeof window.releaseNarrowChange==='function'`)
 	narrowWorkClick(t, b, `[data-overview-technical]`)
 	narrowWorkWait(t, b, "narrow default columns and first thread", `document.querySelector('.dashboard-overview')?.dataset.technical==='false' && document.querySelector('.dashboard-overview tbody tr[data-thread]')?.dataset.thread==='1' && visible(document.querySelector('.dashboard-overview tr[data-thread="1"] .row-open'))`)
-	if broken {
+	if broken != "layout" {
+		b.eval(`window.releaseNarrowChange();true`, nil)
+		// This is the synchronization added to the density fixture by #1399.
+		narrowWorkWait(t, b, "narrow application layout", `!!document.querySelector('.shell.narrow')`)
+	}
+	if broken == "click" {
 		// Test-only negative control: block the row click before React sees it.
 		b.eval(`document.addEventListener('click', e => {if(e.target.closest('.dashboard-overview .row-open')) {e.preventDefault();e.stopImmediatePropagation()}}, true); true`, nil)
 	}
 	checkTransition := func(reporter browserTest) {
 		narrowWorkClick(reporter, b, `.dashboard-overview tr[data-thread="1"] .row-open`)
+		if broken == "layout" {
+			narrowWorkWait(reporter, b, "early row click reaches wide Work", `visible(document.querySelector('[data-app-panel=work]'))`)
+			b.eval(`window.releaseNarrowChange();true`, nil)
+			narrowWorkWait(reporter, b, "application notification delivered after click", `!!document.querySelector('.shell.narrow')`)
+		}
 		narrowWorkWait(reporter, b, "narrow first row selects thread 1 and shows Work summary", `history.state?.hataoriThread===1 && document.querySelector('[data-app-panel=work]')?.dataset.active==='true' && visible(document.querySelector('[data-app-panel=work]')) && visible(document.querySelector('[data-narrow-thread="1"]')) && visible(document.querySelector('[data-work-summary="1"]')) && document.querySelector('[data-work-summary="1"] .work-last summary span')?.textContent==='Synthetic output for work 1' && document.querySelector('.dashboard-overview tr[aria-current=true]')?.dataset.thread==='1' && !visible(document.querySelector('[data-app-panel=overview]'))`)
 	}
-	if !broken {
+	if broken == "" {
 		checkTransition(t)
 		return ""
 	}
@@ -191,7 +221,7 @@ func narrowWorkFailure(t browserTest, b *browser, what string) {
 }
 
 func TestDashboardNarrowOverviewToWorkBrokenNavigation(t *testing.T) {
-	output := dashboardNarrowWorkRepro(t, "en", "light", true)
+	output := dashboardNarrowWorkRepro(t, "en", "light", "click")
 	for _, want := range []string{"the page never showed narrow first row selects thread 1 and shows Work summary", "NARROW_WORK_DIAGNOSTICS", `"expectedThread":1`, `"historyThread":null`, `"view":"overview"`, `"viewport":{"width":390,"height":844,"narrow":true}`, `"overviewVisible":true`, `"workVisible":false`, `"summaryVisible":false`} {
 		if !strings.Contains(output, want) {
 			t.Errorf("broken-navigation output lacks %s", want)
@@ -200,6 +230,15 @@ func TestDashboardNarrowOverviewToWorkBrokenNavigation(t *testing.T) {
 	for _, forbidden := range []string{"<div", "Synthetic work", "Synthetic output", "synthetic-person", "example.test"} {
 		if strings.Contains(output, forbidden) {
 			t.Error("broken-navigation diagnostic leaked fixture content or HTML")
+		}
+	}
+}
+
+func TestDashboardNarrowOverviewToWorkBeforeLayout(t *testing.T) {
+	output := dashboardNarrowWorkRepro(t, "ja", "light", "layout")
+	for _, want := range []string{"the page never showed narrow first row selects thread 1 and shows Work summary", `"historyThread":null`, `"selectedRow":1`, `"view":"work"`, `"narrowThread":null`, `"summaryPresent":false`, `"viewport":{"width":390,"height":844,"narrow":true}`} {
+		if !strings.Contains(output, want) {
+			t.Errorf("early-click output lacks %s: %s", want, output)
 		}
 	}
 }
