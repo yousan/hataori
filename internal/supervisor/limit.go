@@ -308,6 +308,10 @@ func (r *waking) loadStop(ctx context.Context) error {
 // countHeld reads how many messages written during a stop no stored wake
 // carries yet.
 func (r *waking) countHeld(ctx context.Context) error {
+	if r.w.target != 0 {
+		r.people = 0
+		return nil
+	}
 	err := r.w.Core.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM supervisor_held WHERE scope = ? AND wake IS NULL AND stopped IS NULL`, r.w.Scope).Scan(&r.people)
 	if err != nil {
 		return fmt.Errorf("supervisor: the messages held for the usage limit: %w", err)
@@ -318,6 +322,9 @@ func (r *waking) countHeld(ctx context.Context) error {
 // heldMessages returns the messages written during a stop that no stored
 // wake carries yet, in order.
 func (r *waking) heldMessages(ctx context.Context) ([]HeldMessage, error) {
+	if r.w.target != 0 {
+		return nil, nil
+	}
 	rows, err := r.w.Core.Store.DB.QueryContext(ctx, `SELECT id, thread, principal, text, at FROM supervisor_held
 		WHERE scope = ? AND wake IS NULL AND stopped IS NULL ORDER BY id`, r.w.Scope)
 	if err != nil {
@@ -343,6 +350,9 @@ func (r *waking) heldMessages(ctx context.Context) ([]HeldMessage, error) {
 // carriesHeld marks the held messages a wake about to be stored carries.
 func (r *waking) carriesHeld(ctx context.Context, key string, held []HeldMessage) func(*store.Tx) error {
 	return func(tx *store.Tx) error {
+		if r.w.target != 0 {
+			return nil
+		}
 		for _, m := range held {
 			if _, err := tx.ExecContext(ctx, `UPDATE supervisor_held SET wake = ? WHERE id = ?`, key, m.ID); err != nil {
 				return err
@@ -356,6 +366,9 @@ func (r *waking) carriesHeld(ctx context.Context, key string, held []HeldMessage
 // accepted; dropsHeld gives them back to the next wake, when it was not.
 func (r *waking) clearsHeld(ctx context.Context) func(*store.Tx) error {
 	return func(tx *store.Tx) error {
+		if r.w.target != 0 {
+			return nil
+		}
 		_, err := tx.ExecContext(ctx, `DELETE FROM supervisor_held WHERE scope = ? AND wake IS NOT NULL`, r.w.Scope)
 		return err
 	}
@@ -363,6 +376,9 @@ func (r *waking) clearsHeld(ctx context.Context) func(*store.Tx) error {
 
 func (r *waking) dropsHeld(ctx context.Context) func(*store.Tx) error {
 	return func(tx *store.Tx) error {
+		if r.w.target != 0 {
+			return nil
+		}
 		_, err := tx.ExecContext(ctx, `UPDATE supervisor_held SET wake = NULL WHERE scope = ? AND wake IS NOT NULL`, r.w.Scope)
 		return err
 	}
@@ -371,6 +387,9 @@ func (r *waking) dropsHeld(ctx context.Context) func(*store.Tx) error {
 // renamesHeld moves only the carried rows along with a retargeted stored wake.
 func (r *waking) renamesHeld(ctx context.Context, from, to string) func(*store.Tx) error {
 	return func(tx *store.Tx) error {
+		if r.w.target != 0 {
+			return nil
+		}
 		_, err := tx.ExecContext(ctx, `UPDATE supervisor_held SET wake = ? WHERE scope = ? AND wake = ?`, to, r.w.Scope, from)
 		return err
 	}
@@ -380,6 +399,10 @@ func (r *waking) renamesHeld(ctx context.Context, from, to string) func(*store.T
 // A restart before the advance repeats Tell with the same keys; it never
 // treats the retained payload as delivered or offers it to another wake.
 func (r *waking) stopsHeld(ctx context.Context, key string) error {
+	if r.w.target != 0 {
+		// Keep the conversation wake's normal advancement, without held rows.
+		return r.delivered(ctx)
+	}
 	rows, err := r.w.Core.Store.DB.QueryContext(ctx, `SELECT id, thread, principal, at FROM supervisor_held
 		WHERE scope = ? AND wake = ? ORDER BY thread, id`, r.w.Scope, key)
 	if err != nil {

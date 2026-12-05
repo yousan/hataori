@@ -840,6 +840,36 @@ var migrations = []Migration{
 	versionOutagesMigration,
 	reportSummaryMigration,
 	conversationLimits,
+	// The accepted input's confined origin, at the event-log boundary before
+	// it was taken. Keeping the history routes old turn ends consistently.
+	{Name: "thread_homes", Up: execAll(
+		`ALTER TABLE supervisor_asked ADD COLUMN woken_home INTEGER NOT NULL DEFAULT 0`,
+		`CREATE TABLE supervisor_conversation_given (
+			scope TEXT NOT NULL,
+			home INTEGER NOT NULL,
+			thread INTEGER NOT NULL,
+			upto INTEGER NOT NULL,
+			PRIMARY KEY (scope, home, thread)
+		)`,
+		`CREATE TABLE thread_homes (
+			thread INTEGER NOT NULL REFERENCES threads(id),
+			after INTEGER NOT NULL,
+			home INTEGER NOT NULL REFERENCES threads(id),
+			PRIMARY KEY (thread, after)
+		)`,
+		`CREATE TABLE supervisor_conversation_wakes (
+			scope TEXT NOT NULL,
+			thread INTEGER NOT NULL,
+			pos INTEGER NOT NULL,
+			since INTEGER NOT NULL,
+			retired INTEGER NOT NULL DEFAULT 0,
+			send_to INTEGER,
+			send_key TEXT,
+			send_text TEXT,
+			send_files TEXT,
+			PRIMARY KEY (scope, thread)
+		)`,
+	)},
 	supervisorStopMigration,
 }
 

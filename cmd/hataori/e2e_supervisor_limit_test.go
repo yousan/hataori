@@ -15,6 +15,7 @@ import (
 	"github.com/yousan/hataori/internal/supervisor"
 	"github.com/yousan/hataori/internal/surface"
 	fakesurface "github.com/yousan/hataori/internal/surface/fake"
+	"github.com/yousan/hataori/internal/wire"
 )
 
 // limitPosts returns the posts in the supervisor's thread that say its
@@ -775,4 +776,137 @@ func TestSupervisorLimitPluginStoppedRetargetedHeldMessage(t *testing.T) {
 			checkNotice()
 		})
 	}
+}
+
+// A conversation waker must neither inherit the own thread's usage-limit
+// stop nor consume its held messages, including while its wake is stored.
+func TestSupervisorLimitKeepsHeldMessagesOutOfConversationWakes(t *testing.T) {
+	f := newSvTalks(t, "act", budget(0, 0, 0))
+	ctx := context.Background()
+	talk := f.talk(t, "limit-home")
+	var entered, released atomic.Bool
+	resume := make(chan struct{})
+	unblock := func() {
+		if released.CompareAndSwap(false, true) {
+			close(resume)
+		}
+	}
+	// Unblock before any daemon cleanup, including one registered by restart.
+	defer unblock()
+	hook := func(step string) error {
+		if step == "stored" {
+			var key sql.NullString
+			if err := f.wt.db.QueryRow(`SELECT send_key FROM supervisor_wakes WHERE scope = 'c1'`).Scan(&key); err != nil {
+				return err
+			}
+			if key.Valid && entered.CompareAndSwap(false, true) {
+				<-resume
+			}
+		}
+		return nil
+	}
+	f.wt.hook.Store(&hook)
+	f.restart(t)
+	api, err := wire.DialToken(f.wt.r.root, tokenOf(t, f.wt.r.root, talk))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer api.Close()
+
+	sendAndRead(t, f.owner, f.sv.ID, "own-limit", "fail limit")
+	f.wt.read(t, f.wt.ended(t, f.sv.ID, 2))
+	end := f.wt.stopEnd(t)
+	const ownText = "reply held-own-only"
+	const conversationText = "reply conversation-person-only"
+	if err := f.owner.Send(ctx, f.sv.ID, "held-own-person", control.Input{Text: ownText}, control.Refuse); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.owner.Send(ctx, talk, "conversation-person", control.Input{Text: conversationText}, control.Refuse); err != nil {
+		t.Fatal(err)
+	}
+	f.wt.ended(t, talk, 2)
+	if got := f.wt.inputs(t, talk); !strings.Contains(strings.Join(got, "\n"), conversationText) {
+		t.Fatalf("conversation input was held instead of delivered: %q", got)
+	}
+	type heldRow struct {
+		id, thread, at  int64
+		principal, text string
+		wake, stopped   sql.NullString
+	}
+	readHeld := func() heldRow {
+		t.Helper()
+		if n := f.wt.heldCount(); n != 1 {
+			t.Fatalf("held rows = %d, want the one own-thread message", n)
+		}
+		var row heldRow
+		if err := f.wt.db.QueryRow(`SELECT id, thread, principal, text, at, wake, stopped FROM supervisor_held WHERE scope = 'c1'`).Scan(&row.id, &row.thread, &row.principal, &row.text, &row.at, &row.wake, &row.stopped); err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+	original := readHeld()
+	if original.thread != int64(f.sv.ID) || original.text != ownText || original.wake.Valid || original.stopped.Valid {
+		t.Fatalf("wrong held message: %+v", original)
+	}
+	homeWake := func(key string, n int) {
+		t.Helper()
+		w, err := api.Start(ctx, control.StartRequest{Scope: "c1", Key: key, Repo: f.wt.repo, Input: control.Input{Text: "reply " + key}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pos := f.wt.ended(t, w, 1)
+		eventually(t, "conversation wake independent of the own limit", 15*time.Second, func() bool {
+			// Do not accidentally expire the stop while checking independence.
+			if entered.Load() || f.wt.clock().Now().Before(end.Add(-time.Minute)) {
+				f.wt.clock().advance(30 * time.Second)
+			}
+			return len(f.wt.wakes(t, talk)) >= n
+		})
+		got := f.wt.woken(t, f.owner, talk, n)[n-1]
+		if !strings.Contains(got, "> "+key) || strings.Contains(got, ownText) || strings.Contains(got, conversationText) {
+			t.Fatalf("conversation wake carried the wrong input: %q", got)
+		}
+		// Wait for clearsHeld/advance, not just the accepted turn.
+		eventually(t, "conversation wake committed", 10*time.Second, func() bool {
+			var cursor uint64
+			var pending sql.NullString
+			return f.wt.db.QueryRow(`SELECT pos, send_key FROM supervisor_conversation_wakes WHERE scope = 'c1' AND thread = ?`, talk).Scan(&cursor, &pending) == nil && cursor >= pos && !pending.Valid
+		})
+	}
+	homeWake("during-own-stop", 1)
+	var active int
+	if err := f.wt.db.QueryRow(`SELECT active FROM supervisor_stops WHERE scope = 'c1'`).Scan(&active); err != nil || active != 1 {
+		t.Fatalf("conversation wake ended the own stop: active=%d, %v", active, err)
+	}
+	if got := readHeld(); got != original {
+		t.Fatalf("conversation wake changed the held row during the stop: got %+v, want %+v", got, original)
+	}
+	if f.wt.turns(t, f.sv.ID) != 2 {
+		t.Fatal("own thread ran before the stop ended")
+	}
+
+	f.wt.until(t, end)
+	f.wt.settle(t, "own wake stored before delivery", entered.Load)
+	carried := readHeld()
+	var ownKey string
+	if err := f.wt.db.QueryRow(`SELECT send_key FROM supervisor_wakes WHERE scope = 'c1'`).Scan(&ownKey); err != nil {
+		t.Fatal(err)
+	}
+	want := original
+	want.wake = sql.NullString{String: ownKey, Valid: true}
+	if carried != want {
+		t.Fatalf("own wake did not carry its held row: got %+v, want %+v", carried, want)
+	}
+	// The own waker is paused at its existing stored hook; conversation
+	// readers continue. Their successful advance must not clear its row.
+	homeWake("while-own-wake-stored", 2)
+	if got := readHeld(); got != carried {
+		t.Fatalf("conversation success consumed the own wake's held row: got %+v, want %+v", got, carried)
+	}
+	unblock()
+	got := f.wt.woken(t, f.owner, f.sv.ID, 1)[0]
+	if !strings.Contains(got, "> "+ownText) || strings.Contains(got, conversationText) || strings.Contains(got, "during-own-stop") || strings.Contains(got, "while-own-wake-stored") {
+		t.Fatalf("own wake mixed conversation work with held input: %q", got)
+	}
+	eventually(t, "only the own wake to clear its delivered row", 10*time.Second, func() bool { return f.wt.heldCount() == 0 })
 }

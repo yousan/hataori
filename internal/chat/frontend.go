@@ -422,7 +422,7 @@ func (f *FrontEnd) remember(ctx context.Context, ref surface.MessageRef, text st
 // started.
 func (f *FrontEnd) start(ctx context.Context, r request, o order, n int64) (control.ThreadID, error) {
 	channel := r.conv.Channel
-	api := f.API(control.Caller{From: f.from(r.author), Scopes: []string{channel},
+	api := f.API(control.Caller{Webhook: r.author.Kind == surface.Webhook, From: f.from(r.author), Scopes: []string{channel},
 		May: control.OpRead | control.OpStart})
 	// The trigger message gets the turn's lamp; a command has none, and
 	// its prompt stands for it.
@@ -744,7 +744,7 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 	if len(scopes) == 0 {
 		return nil
 	}
-	api := f.API(control.Caller{From: f.from(in.Author), Scopes: scopes, May: control.OpRead | control.OpSend})
+	api := f.API(control.Caller{Webhook: in.Author.Kind == surface.Webhook, From: f.from(in.Author), Scopes: scopes, May: control.OpRead | control.OpSend})
 	t, ok, err := f.threadIn(ctx, api, conv)
 	if err != nil {
 		return err // not known yet whether it is one of ours: try again

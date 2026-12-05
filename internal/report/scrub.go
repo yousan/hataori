@@ -73,6 +73,9 @@ func Scrub(reason string) string {
 		}
 		return "file operation <path>: no such file or directory"
 	}
+	if summary := cloneExit(reason); summary != "" {
+		return summary
+	}
 	result := "<redacted>"
 	if len(markers) > 0 {
 		result += " " + strings.Join(markers, " ")
