@@ -151,6 +151,7 @@ func inNoRow(t *testing.T, root, marker string) {
 // typed and erased is in no log line and no row; attaching to the asleep
 // thread wakes it.
 func TestDashboardAttachTypesIntoTheSession(t *testing.T) {
+	t.Parallel()
 	r := attachRoot(t, "2s", "1h")
 	logged := startDaemonLog(t, r.root)
 	r.connected(t)
@@ -309,6 +310,7 @@ func TestDashboardAttachRefusals(t *testing.T) {
 // acting needs; on loopback it starts at once (above). The daemon stopping
 // ends it, and the page is told.
 func TestDashboardAttachOnTheWebNeedsTheCheck(t *testing.T) {
+	t.Parallel()
 	d := newPasskeyDash(t)
 	conv := filepath.Join(t.TempDir(), "conversations")
 	os.MkdirAll(conv, 0o700)

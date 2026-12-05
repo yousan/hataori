@@ -211,6 +211,7 @@ func cli(t *testing.T, args ...string) (int, string, string) {
 }
 
 func TestRunFailsWithOneLine(t *testing.T) {
+	t.Parallel()
 	bad := t.TempDir()
 	os.MkdirAll(filepath.Join(bad, "config"), 0o700)
 	os.WriteFile(filepath.Join(bad, instance.ConfigFile), []byte(`{"owner": 1}`), 0o600)
@@ -234,6 +235,7 @@ func TestRunFailsWithOneLine(t *testing.T) {
 }
 
 func TestNoDaemon(t *testing.T) {
+	t.Parallel()
 	root := newRoot(t)
 	for _, args := range [][]string{{"threads"}, {"thread", "1"}, {"events"}, {"stop", "1"}} {
 		code, out, errOut := cli(t, append(args, "--root", root)...)
@@ -260,6 +262,7 @@ func lines(t *testing.T, out string) []map[string]any {
 }
 
 func TestCommands(t *testing.T) {
+	t.Parallel()
 	root := newRoot(t)
 	startDaemon(t, root)
 	c, err := wire.Dial(root)
@@ -360,6 +363,7 @@ func TestCommands(t *testing.T) {
 // Production code outside cmd/ and adapter, driver or client packages must
 // depend only on interfaces and must not name particular surfaces or agents.
 func TestAdaptersOnlyUnderCmd(t *testing.T) {
+	t.Parallel()
 	const module = "github.com/yousan/hataori/"
 	// The trailing slashes keep the interface packages themselves on the
 	// core side: internal/agent is core, internal/agent/fake an adapter.
@@ -441,6 +445,7 @@ func TestAdaptersOnlyUnderCmd(t *testing.T) {
 // hataori events prints each event exactly as the protocol's golden files
 // encode it.
 func TestEventsPrintTheDocumentedSchema(t *testing.T) {
+	t.Parallel()
 	files, _ := filepath.Glob(filepath.Join("..", "..", "internal", "wire", "testdata", "protocol", wire.Version, "event-*.json"))
 	if len(files) == 0 {
 		t.Fatal("no golden events")

@@ -61,6 +61,7 @@ func TestSupervisorDocsAtEachLaunchAndWake(t *testing.T) {
 // skipped with one log line each, and the supervisor's launch goes on.
 // Without files, its directory gets no docs/.
 func TestSupervisorDocsSkipWhatIsNoFile(t *testing.T) {
+	t.Parallel()
 	host := t.TempDir()
 	missing, dir, big := filepath.Join(host, "missing.md"), filepath.Join(host, "adir"), filepath.Join(host, "big.md")
 	os.Mkdir(dir, 0o700)

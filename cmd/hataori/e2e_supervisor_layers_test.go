@@ -79,6 +79,7 @@ func userFiles(t *testing.T, root string, files map[string]string) string {
 // order, each under its name; without any of the files, the first two
 // only.
 func TestSupervisorInstructionsInLayers(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name  string
 		files map[string]string

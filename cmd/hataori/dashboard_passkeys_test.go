@@ -783,6 +783,7 @@ type virtualCredential struct {
 // with it and asks for no name; the list shows it and removes it, and
 // then it signs nobody in.
 func TestPasskeysInTheBrowser(t *testing.T) {
+	t.Parallel()
 	d := newPasskeyDash(t)
 	startDaemon(t, d.root)
 	startThread(t, d.root, "t1", "reply with a passkey")

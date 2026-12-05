@@ -212,6 +212,7 @@ func TestSupervisorConfigChangeReachesAWake(t *testing.T) {
 // turn go on with the agent they run in; the session sleeps once they have
 // ended, without another message.
 func TestSupervisorConfigChangeInterruptsNothing(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		script string
 		busy   control.State // before the stop

@@ -37,6 +37,7 @@ func (c reportTestCodec) Input(in agent.Input) (agent.Actions, error) {
 }
 
 func TestReportCommandSummaryExplicitAndSeparate(t *testing.T) {
+	t.Parallel()
 	const name = "report-test-agent"
 	var calls atomic.Int32
 	if err := agent.Register(name, func(raw []byte) (agent.Adapter, error) {
