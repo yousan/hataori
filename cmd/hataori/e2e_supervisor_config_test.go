@@ -48,7 +48,6 @@ func changedLines(log string) []string {
 // the same chat thread, with the new model, effort and instructions. A
 // restart without such a change keeps the agent.
 func TestSupervisorConfigChangeReachesAPersonsMessage(t *testing.T) {
-	t.Parallel()
 	record := t.TempDir()
 	r, _ := svRoot(t, true, recordIn(record))
 	layer := supervisor.Layer
