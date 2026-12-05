@@ -3,6 +3,7 @@ package workspace
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,7 +35,41 @@ func cloneCollisionFilesystem(t *testing.T) (bool, string) {
 		}
 		run("create", "-size", "128m", "-type", "SPARSE", "-fs", "HFS+", "-volname", "clone-fixture", image)
 		run("attach", "-nobrowse", "-owners", "on", "-mountpoint", mount, image)
-		t.Cleanup(func() { run("detach", mount) })
+		t.Cleanup(func() {
+			// Reserve one second for closing output pipes within the minute limit.
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute-time.Second)
+			defer cancel()
+			var attempts []string
+			for attempt := 1; attempt <= 5; attempt++ {
+				cmd := exec.CommandContext(ctx, "/usr/bin/hdiutil", "detach", mount)
+				cmd.WaitDelay = time.Second
+				out, err := cmd.CombinedOutput()
+				exitCode := -1
+				if cmd.ProcessState != nil {
+					exitCode = cmd.ProcessState.ExitCode()
+				}
+				attempts = append(attempts, fmt.Sprintf("attempt %d: exit %d: %v: %s", attempt, exitCode, err, out))
+				if err == nil {
+					return
+				}
+				var exitErr *exec.ExitError
+				if !errors.As(err, &exitErr) || exitErr.ExitCode() != 16 || attempt == 5 || ctx.Err() != nil {
+					break
+				}
+				delay := time.Second << (attempt - 1)
+				t.Logf("hdiutil detach busy; retrying in %s (%s)", delay, attempts[len(attempts)-1])
+				timer := time.NewTimer(delay)
+				select {
+				case <-timer.C:
+				case <-ctx.Done():
+				}
+				timer.Stop()
+				if ctx.Err() != nil {
+					break
+				}
+			}
+			t.Fatalf("hdiutil detach failed (timeout: %v):\n%s", ctx.Err(), strings.Join(attempts, "\n"))
+		})
 		dir = mount
 	}
 	t.Setenv("TMPDIR", dir)
