@@ -4,7 +4,12 @@ import fs from 'node:fs';
 const calls = JSON.parse(fs.readFileSync(process.env.HDIUTIL_CALLS, 'utf8'));
 calls.push(process.argv.slice(2));
 fs.writeFileSync(process.env.HDIUTIL_CALLS, JSON.stringify(calls));
+if (process.env.HDIUTIL_PARTIAL_IMAGE && fs.existsSync(process.env.HDIUTIL_PARTIAL_IMAGE)) {
+  console.error('hdiutil: convert failed - File exists');
+  process.exit(1);
+}
 if (calls.length <= Number(process.env.HDIUTIL_FAILURES)) {
+  if (process.env.HDIUTIL_PARTIAL_IMAGE) fs.writeFileSync(process.env.HDIUTIL_PARTIAL_IMAGE, 'partial image sentinel', { flag: 'wx' });
   process.stderr.write(process.env.HDIUTIL_MESSAGE + '\n');
   process.exit(Number(process.env.HDIUTIL_STATUS));
 }
