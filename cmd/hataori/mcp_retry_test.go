@@ -16,6 +16,7 @@ import (
 )
 
 func TestMCPWaitsForDaemonRestart(t *testing.T) {
+	t.Parallel()
 	root, err := os.MkdirTemp("/tmp", "hmr-")
 	if err != nil {
 		t.Fatal(err)

@@ -18,6 +18,7 @@ import (
 // once. A worker thread of the same scope still pings when its turn
 // completes.
 func TestSupervisorThreadPingsOnlyWhenAPersonIsNeeded(t *testing.T) {
+	t.Parallel()
 	r, _ := svRoot(t, true)
 	stop := runDaemon(t, r.root)
 	defer stop()

@@ -62,6 +62,7 @@ func answersOf(t *testing.T, c *wire.Client, id control.ThreadID) []map[string]a
 // and answers with Answer; an answer to a question answered elsewhere just
 // before shows the server's refusal, and the buttons go.
 func TestDashboardAnswersAQuestion(t *testing.T) {
+	t.Parallel()
 	r := boxRoot(t)
 	startDaemon(t, r.root)
 	r.connected(t)
