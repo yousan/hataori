@@ -398,9 +398,9 @@ func TestSupervisorLimitPluginStoppedHeldMessage(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			wt := newWakeTest(t)
-			prev := coreHook
+			prev := hooksAt(t, wt.r.root).core
 			var current atomic.Pointer[core.Core]
-			coreHook = func(c *core.Core) {
+			hooksAt(t, wt.r.root).core = func(c *core.Core) {
 				prev(c)
 				c.Hooks = stops{"Last output:\n> veto-digest-marker", func() {}}
 				current.Store(c)
@@ -408,8 +408,8 @@ func TestSupervisorLimitPluginStoppedHeldMessage(t *testing.T) {
 			posted := make(chan struct{}, 1)
 			var interrupted atomic.Bool
 			if crash {
-				before := wakerHook
-				wakerHook = func(w *supervisor.Waker) {
+				before := hooksAt(t, wt.r.root).waker
+				hooksAt(t, wt.r.root).waker = func(w *supervisor.Waker) {
 					before(w)
 					tell := w.Tell
 					w.Tell = func(ctx context.Context, id control.ThreadID, key, text string) error {
@@ -574,16 +574,16 @@ func TestSupervisorLimitPluginStoppedRetargetedHeldMessage(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			wt := newWakeTest(t)
-			prev := coreHook
+			prev := hooksAt(t, wt.r.root).core
 			var current atomic.Pointer[core.Core]
-			coreHook = func(c *core.Core) {
+			hooksAt(t, wt.r.root).core = func(c *core.Core) {
 				prev(c)
 				c.Hooks = stops{"Last output:\n> retarget-veto-marker", func() {}}
 				current.Store(c)
 			}
 			tellErrors := make(chan error, 2)
-			previousWaker := wakerHook
-			wakerHook = func(w *supervisor.Waker) {
+			previousWaker := hooksAt(t, wt.r.root).waker
+			hooksAt(t, wt.r.root).waker = func(w *supervisor.Waker) {
 				previousWaker(w)
 				tell := w.Tell
 				w.Tell = func(ctx context.Context, id control.ThreadID, key, text string) error {
