@@ -1117,10 +1117,10 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 			}}
 		if cfg.ReportOffers {
 			fe.ReportDraft = func(ctx context.Context, id int64, pos uint64) (report.Draft, uint64, error) {
-				return report.LoadFailure(ctx, st.DB, id, pos, reportIdentity, reportIssueURL)
+				return report.LoadFailure(ctx, st.DB, id, pos, liveReportIdentity(c.Runner), reportIssueURL)
 			}
 			fe.ReportSummary = func(ctx context.Context, id int64, pos uint64) (report.Draft, error) {
-				return requestedReportSummary(ctx, root, cfg, st.DB, id, pos)
+				return requestedReportSummary(ctx, root, cfg, st.DB, id, pos, liveReportIdentity(c.Runner))
 			}
 		}
 		configureDashboardChat(fe, cfg)
