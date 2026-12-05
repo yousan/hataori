@@ -42,6 +42,8 @@ export interface Dashboard {
   threads: ThreadInfo[] | null; // null until the first list arrives
   attention: ReadonlyMap<number, Attention>; // by thread number
   live: Live;
+  // A reconnected stream is still stale until its list refresh succeeds.
+  offline?: boolean;
   signedOut: boolean;
   limits: AgentLimits[]; // each agent's remaining usage; none until read
   clients: ClientState[]; // whether each chat client is connected; none until read
@@ -163,10 +165,11 @@ export function useDashboard(): Dashboard {
 
     const signedOut = () => {
       out = true;
+      ++reads.current;
       clearTimeout(timer);
       clearTimeout(retry);
       source?.close();
-      if (!closed) setState((s) => ({ ...s, signedOut: true, live: { ...s.live, connected: false } }));
+      if (!closed) setState((s) => ({ ...s, signedOut: true, live: { ...s.live, connected: false }, offline: s.opens > 0 ? true : undefined }));
     };
 
     // read reads the list, and what each thread that needs attention waits
@@ -199,7 +202,7 @@ export function useDashboard(): Dashboard {
           const a = d && attentionOf(d);
           if (d && a) attention.set(d.id, a);
         }
-        setState((s) => ({ ...s, threads: ts, scopes: ss, layout: ls, attention }));
+        setState((s) => ({ ...s, threads: ts, scopes: ss, layout: ls, attention, offline: s.opens > 0 ? !s.live.connected : undefined }));
         retryWait = retryDelay;
       } catch (err) {
         if (err instanceof SignedOut) signedOut();
@@ -260,7 +263,10 @@ export function useDashboard(): Dashboard {
       last = after;
       source = new Stream(`${eventsPath}?after=${after}`);
       source.onopen = () => {
-        setState((s) => ({ ...s, live: { ...s.live, connected: true }, opens: s.opens + 1 }));
+        // A read started before this connection cannot prove what changed
+        // while it was down. Only a new successful list clears the warning.
+        ++reads.current;
+        setState((s) => ({ ...s, live: { ...s.live, connected: true }, opens: s.opens + 1, offline: true }));
         later(); // what changed while the stream was down
       };
       source.onmessage = (m) => {
@@ -279,7 +285,7 @@ export function useDashboard(): Dashboard {
         if (Number.isFinite(pos)) at(pos);
       });
       source.onerror = () => {
-        setState((s) => ({ ...s, live: { ...s.live, connected: false } }));
+        setState((s) => ({ ...s, live: { ...s.live, connected: false }, offline: s.opens > 0 ? true : undefined }));
         // A stream the server refused does not come back by itself: find
         // out whether the session ended, and open it again if not.
         if (source?.readyState === Stream.CLOSED) {
