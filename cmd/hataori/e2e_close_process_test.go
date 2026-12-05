@@ -115,7 +115,7 @@ func TestCloseCommandProofPrecedesHostExit(t *testing.T) {
 	defer releaseR.Close()
 	defer releaseW.Close()
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	t.Cleanup(cancel) // after the child cleanup below, including on failure
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestCloseHostExitFixture$", dir)
 	cmd.Env = []string{closeHostFixtureEnv + "=1"}
 	cmd.Stdin = releaseR
