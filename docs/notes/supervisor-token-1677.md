@@ -57,6 +57,13 @@ negative control: the original unconditional connection expectation fails
 with `unknown token`. This reproduces a supported causal path, without
 claiming that the original hosted failure recorded every intermediate state.
 
+The original conversation test also invokes the waker's existing `Sleep`
+callback before its short-idle restart. This fixes the own session's state
+at that boundary without changing a timeout. Removing only its resume-helper
+call then fails at the original own-token assertion with `unknown token`;
+with that call present, the same test passes. The separate lifecycle test
+proves the full stored-wake/replay sequence and the refusal before resume.
+
 ## Acceptance still required
 
 The original hosted Linux failure and the eight non-reproducing serial runs
@@ -65,8 +72,10 @@ in #1677 remain evidence. They are not replaced by this focused regression.
 consecutive actual parallel runs on each hosted OS runner** pass. Serial
 passes, skips, compilation, and a local full suite cannot satisfy that gate.
 
-The original test's edit must compose with #1669's per-root hook migration
-after that PR lands. Independent lifecycle-test evidence does not complete
-#1677: the original test adaptation, hosted parallel acceptance, required
-reviews, exact-head integration, applicable containing-main CI, merge, and
-issue closure are still required.
+The original test establishes the live-launch precondition before closing
+the conversation, preserving its check that closing one session does not
+revoke another's token. It retains #1669's landed per-root core-reset line
+and shared helpers. The new lifecycle test also uses per-root hooks.
+Independent lifecycle-test evidence does not complete #1677: hosted parallel
+acceptance, required reviews, exact-head integration, applicable
+containing-main CI, merge, and issue closure are still required.

@@ -326,6 +326,14 @@ func TestConversationIsConfinedWithATokenOfItsOwn(t *testing.T) {
 
 	// Asleep, then woken by a message. The idle period goes by the real
 	// clock, so the core does too from here on.
+	// Make the own session's asleep restart deterministic too: the waker
+	// uses this same Sleep before giving a wake its own conversation.
+	f.wt.mu.Lock()
+	sleep := f.wt.waker.Sleep
+	f.wt.mu.Unlock()
+	if slept, err := sleep(ctx, f.sv.ID); err != nil || !slept {
+		t.Fatalf("the own session before restart: slept %v, error %v; want asleep", slept, err)
+	}
 	f.owner.Close()
 	f.stop()
 	hooksAt(t, f.wt.r.root).core = nil
@@ -342,6 +350,12 @@ func TestConversationIsConfinedWithATokenOfItsOwn(t *testing.T) {
 		t.Fatalf("%d starts of the conversation; want another after it slept", len(conv))
 	}
 	confined("at its resume", conv[len(conv)-1])
+
+	// The own session was asleep at the restart. Its token is
+	// bound by its next confined launch, not by restoring an asleep one.
+	// Establish that launch before closing the conversation, so the check
+	// below proves that closing it leaves the own session's token alone.
+	resumeSupervisorForTokenCheck(t, f.owner, f.sv.ID)
 
 	// Closed, and not for a connection that was open either.
 	open, err := wire.DialToken(f.wt.r.root, token)

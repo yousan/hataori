@@ -29,6 +29,7 @@ func resumeSupervisorForTokenCheck(t *testing.T, owner *wire.Client, id control.
 // has not resumed the session. Hold the replay before Send after restart
 // so that scheduling and the idle timeout cannot decide the assertion.
 func TestSupervisorTokenAfterSleepRestart(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t)
 	stored := make(chan struct{})
 	var storedOnce sync.Once
@@ -63,10 +64,10 @@ func TestSupervisorTokenAfterSleepRestart(t *testing.T) {
 	stop()
 
 	replay := make(chan struct{})
-	release := make(chan struct{})
-	var replayOnce, releaseOnce sync.Once
-	previous := wakerHook
-	wakerHook = func(w *supervisor.Waker) {
+	var replayOnce sync.Once
+	h := hooksAt(t, wt.r.root)
+	previous := h.waker
+	h.waker = func(w *supervisor.Waker) {
 		previous(w)
 		before := w.Before
 		w.Before = func(ctx context.Context, id control.ThreadID) {
@@ -74,16 +75,9 @@ func TestSupervisorTokenAfterSleepRestart(t *testing.T) {
 				before(ctx, id)
 			}
 			replayOnce.Do(func() { close(replay) })
-			select {
-			case <-release:
-			case <-ctx.Done():
-			}
+			<-ctx.Done() // the daemon's cleanup releases the replay
 		}
 	}
-	t.Cleanup(func() {
-		releaseOnce.Do(func() { close(release) })
-		wakerHook = previous
-	})
 	stop, owner, _ = wt.start(t)
 	eventually(t, "the replay held before resume", 10*time.Second, func() bool {
 		select {
