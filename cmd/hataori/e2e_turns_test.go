@@ -71,6 +71,7 @@ func withClock(t *testing.T, c *clock) {
 }
 
 func TestFollowUpContinuesTheSameAgentSession(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, nil)
 	startDaemon(t, r.root)
 	r.connected(t)
@@ -117,6 +118,7 @@ func TestLongTurnEndsWithItsAnswerPostedOnce(t *testing.T) {
 }
 
 func TestTurnTheAgentStartsHasOneEndEvent(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, nil)
 	startDaemon(t, r.root)
 	r.connected(t)
@@ -136,6 +138,7 @@ func TestTurnTheAgentStartsHasOneEndEvent(t *testing.T) {
 }
 
 func TestQuestionIsShownBlocksAndTakesTheNextPost(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, nil)
 	startDaemon(t, r.root)
 	r.connected(t)
@@ -150,6 +153,7 @@ func TestQuestionIsShownBlocksAndTakesTheNextPost(t *testing.T) {
 }
 
 func TestLimitLoginAndCrashEachGiveOneLineAndOneFailure(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, func(cfg map[string]any) { cfg["login_relay"] = false })
 	startDaemon(t, r.root)
 	r.connected(t)
@@ -248,6 +252,7 @@ func TestProgressLineAppearsIsEditedAndRemoved(t *testing.T) {
 }
 
 func TestModelAndEffortReachTheAgentAndTheNextThreadGetsTheDefaults(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, func(cfg map[string]any) {
 		cfg["scopes"].([]map[string]any)[0]["model"] = "channel-model"
 		cfg["scopes"].([]map[string]any)[0]["effort"] = "medium"
@@ -262,6 +267,7 @@ func TestModelAndEffortReachTheAgentAndTheNextThreadGetsTheDefaults(t *testing.T
 }
 
 func TestLoginOutageWithTheFakes(t *testing.T) {
+	t.Parallel()
 	configDir := filepath.Join(t.TempDir(), "agent-config")
 	os.MkdirAll(configDir, 0o700)
 	const code = "CODE-7f3a"

@@ -18,6 +18,7 @@ import (
 // Run in CI: these cases start the complete daemon with a fake surface and
 // fake agent. The focused internal/chat tests exercise routing without hosts.
 func TestDaemonChannelWorkerCalls(t *testing.T) {
+	t.Parallel()
 	repo, other := bareRepo(t), bareRepo(t)
 	for _, tc := range []struct {
 		name, calls, repo, override string
@@ -141,6 +142,7 @@ func postedAtOnce(t *testing.T, r *chatRoot, text string) {
 }
 
 func TestDaemonRefusesInvalidCallRepository(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, func(cfg map[string]any) { cfg["scopes"].([]map[string]any)[0]["repo"] = "-invalid" })
 	err := daemon(context.Background(), r.root, &strings.Builder{})
 	if err == nil || !strings.Contains(err.Error(), "scopes[0].repo") || strings.ContainsAny(err.Error(), "\n\r") {

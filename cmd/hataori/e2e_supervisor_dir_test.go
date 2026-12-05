@@ -39,6 +39,7 @@ func closeThread(t *testing.T, root string, id control.ThreadID) {
 // starts in the scope's directory and finds the file the last one's
 // session wrote there.
 func TestSupervisorDirectoryOutlivesItsThreads(t *testing.T) {
+	t.Parallel()
 	r, _ := svRoot(t, true)
 	stop := runDaemon(t, r.root)
 	owner, err := wire.Dial(r.root)
@@ -77,6 +78,7 @@ func TestSupervisorDirectoryOutlivesItsThreads(t *testing.T) {
 // supervisor thread starts in it, and nothing in it, a file and a nested
 // directory, changes.
 func TestSupervisorKeepsTheDirectoryOfItsThreadFromBefore(t *testing.T) {
+	t.Parallel()
 	r, _ := svRoot(t, true)
 	stop := runDaemon(t, r.root)
 	owner, err := wire.Dial(r.root)

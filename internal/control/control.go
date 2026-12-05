@@ -683,7 +683,7 @@ type StartRequest struct {
 // Input is what a client gives an agent.
 type Input struct {
 	// ScopeFiles is consumed only by a daemon-bound scope-file provider.
-	// The core refuses unresolved paths. Since protocol 4.9.
+	// The core refuses unresolved paths. Since protocol 4.10.
 	ScopeFiles []string `json:"scope_files,omitempty"`
 	// Attachments and Files are daemon-only input metadata. Durable first and
 	// pending inputs store them explicitly; neither is accepted on the socket.
@@ -1012,6 +1012,10 @@ type WorkspaceState struct {
 	// Fetched is when the remote-tracking refs were last updated, by a
 	// fetch, a push or the clone; absent when the repository does not say.
 	Fetched *time.Time `json:"fetched,omitempty"`
+	// FiltersDisabled says configured Git filters were disabled for this
+	// read. The file/line counts compare raw bytes; even an unchanged
+	// filter-managed file may appear modified after its cached times change.
+	FiltersDisabled bool `json:"filters_disabled,omitempty"`
 }
 
 // TerminalChunk is one piece of a session's terminal output. Positions

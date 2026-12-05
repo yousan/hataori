@@ -233,6 +233,7 @@ func railProblem(l railLayout, items []string) string {
 // hold, the archived row, the attention block, and the bar with who signed
 // in at the bottom; in both themes.
 func TestDashboardSidebar(t *testing.T) {
+	t.Parallel()
 	rig := newSidebarRig(t)
 	b := rig.sidebar
 	thread := func(id control.ThreadID) string { return fmt.Sprintf("thread:%d", id) }

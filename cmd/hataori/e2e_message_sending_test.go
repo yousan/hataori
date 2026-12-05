@@ -117,6 +117,7 @@ func TestMessageSendingRewritesToNothing(t *testing.T) {
 // A post the chat service refuses for good does not hold back the ones
 // behind it, and `hataori thread` shows it with the reason.
 func TestARefusedPostIsShown(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, nil)
 	startDaemon(t, r.root)
 	r.connected(t)
