@@ -368,11 +368,19 @@ func (r *waking) dropsHeld(ctx context.Context) func(*store.Tx) error {
 	}
 }
 
+// renamesHeld moves only the carried rows along with a retargeted stored wake.
+func (r *waking) renamesHeld(ctx context.Context, from, to string) func(*store.Tx) error {
+	return func(tx *store.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE supervisor_held SET wake = ? WHERE scope = ? AND wake = ?`, to, r.w.Scope, from)
+		return err
+	}
+}
+
 // stopsHeld posts a durable disposition before advancing the refused wake.
 // A restart before the advance repeats Tell with the same keys; it never
 // treats the retained payload as delivered or offers it to another wake.
 func (r *waking) stopsHeld(ctx context.Context, key string) error {
-	rows, err := r.w.Core.Store.DB.QueryContext(ctx, `SELECT thread, principal, at FROM supervisor_held
+	rows, err := r.w.Core.Store.DB.QueryContext(ctx, `SELECT id, thread, principal, at FROM supervisor_held
 		WHERE scope = ? AND wake = ? ORDER BY thread, id`, r.w.Scope, key)
 	if err != nil {
 		return err
@@ -381,7 +389,7 @@ func (r *waking) stopsHeld(ctx context.Context, key string) error {
 	for rows.Next() {
 		var m HeldMessage
 		var at int64
-		if err := rows.Scan(&m.Thread, &m.Principal, &at); err != nil {
+		if err := rows.Scan(&m.ID, &m.Thread, &m.Principal, &at); err != nil {
 			rows.Close()
 			return err
 		}
@@ -401,11 +409,14 @@ func (r *waking) stopsHeld(ctx context.Context, key string) error {
 		if r.w.Tell == nil {
 			return errors.New("supervisor: cannot report plugin-stopped held messages")
 		}
-		notice := "hataori-held-stopped-" + key + "-" + strconv.FormatInt(int64(held[i].Thread), 10)
+		notice := "hataori-held-stopped-" + strconv.FormatInt(int64(held[i].Thread), 10) + "-" + strconv.FormatInt(held[i].ID, 10) + "-" + strconv.FormatInt(held[j-1].ID, 10)
 		if err := r.w.Tell(ctx, held[i].Thread, notice, heldStopped(held[i:j], r.w.clock().Now().Location())); err != nil {
 			return err
 		}
 		i = j
+	}
+	if err := r.hook("held told"); err != nil {
+		return err
 	}
 	return r.deliveredHeld(ctx, func(tx *store.Tx) error {
 		_, err := tx.ExecContext(ctx, `UPDATE supervisor_held SET stopped = ?, wake = NULL WHERE scope = ? AND wake = ?`, key, r.w.Scope, key)

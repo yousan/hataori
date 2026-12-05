@@ -932,7 +932,7 @@ func (r *waking) attempt(ctx context.Context) error {
 		from := r.sending.key
 		renames := r.renames(ctx, from, key)
 		r.sending.key = key
-		if err := r.store(ctx, renames, r.renamesReminders(ctx, from, key)); err != nil {
+		if err := r.store(ctx, renames, r.renamesReminders(ctx, from, key), r.renamesHeld(ctx, from, key)); err != nil {
 			return err
 		}
 	}

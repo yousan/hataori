@@ -442,11 +442,25 @@ func TestSupervisorLimitPluginStoppedHeldMessage(t *testing.T) {
 			wt.read(t, pos)
 			wt.until(t, end)
 			if crash {
-				select {
-				case <-posted:
-				case <-time.After(15 * time.Second):
-					t.Fatal("no disposition notice before the simulated stop")
+				// Ending the stop may create a quiet timer after the jump.
+				// Advance it too while keeping the same real-time deadline.
+				tick := time.NewTicker(50 * time.Millisecond)
+				deadline := time.NewTimer(15 * time.Second)
+				t.Cleanup(tick.Stop)
+				t.Cleanup(func() { deadline.Stop() })
+			waitNotice:
+				for {
+					select {
+					case <-posted:
+						break waitNotice
+					case <-tick.C:
+						wt.clock().advance(30 * time.Second)
+					case <-deadline.C:
+						t.Fatal("no disposition notice before the simulated stop")
+					}
 				}
+				tick.Stop()
+				deadline.Stop()
 				stop()
 				var wake sql.NullString
 				if err := wt.db.QueryRow(`SELECT wake FROM supervisor_held WHERE scope = 'c1'`).Scan(&wake); err != nil || !wake.Valid {
@@ -454,7 +468,17 @@ func TestSupervisorLimitPluginStoppedHeldMessage(t *testing.T) {
 				}
 				stop, owner, _ = wt.start(t)
 			}
-			eventually(t, "the vetoed wake to advance", 15*time.Second, func() bool { return wt.heldCount() == 0 || wt.handled(t) >= pos })
+			eventually(t, "the held message disposition to commit", 15*time.Second, func() bool {
+				if wt.heldCount() == 0 {
+					return true // the retention assertion below must fail
+				}
+				var disposed sql.NullString
+				if wt.db.QueryRow(`SELECT stopped FROM supervisor_held WHERE scope = 'c1'`).Scan(&disposed) == nil && disposed.Valid {
+					return true
+				}
+				wt.clock().advance(30 * time.Second) // a quiet timer created after the stop ended
+				return false
+			})
 			// Check retention before reading the new column: on the old head this
 			// fails because the acknowledged row was deleted, not for a schema error.
 			if n := wt.heldCount(); n != 1 {
@@ -534,6 +558,220 @@ func TestSupervisorLimitPluginStoppedHeldMessage(t *testing.T) {
 				t.Fatal("later successful wake removed or changed the disposed row")
 			}
 			wt.noTurn(t, sv.ID, turns+1, "after the later unrelated wake")
+			checkNotice()
+		})
+	}
+}
+
+// Retargeting a stored wake preserves its held rows and the identity of a
+// disposition already posted in the original, now closed, supervisor thread.
+func TestSupervisorLimitPluginStoppedRetargetedHeldMessage(t *testing.T) {
+	for _, afterNotice := range []bool{false, true} {
+		name, step := "retargeted", "stored"
+		if afterNotice {
+			name, step = "notice then retarget", "held told"
+		}
+		t.Run(name, func(t *testing.T) {
+			wt := newWakeTest(t)
+			prev := coreHook
+			var current atomic.Pointer[core.Core]
+			coreHook = func(c *core.Core) {
+				prev(c)
+				c.Hooks = stops{"Last output:\n> retarget-veto-marker", func() {}}
+				current.Store(c)
+			}
+			tellErrors := make(chan error, 2)
+			previousWaker := wakerHook
+			wakerHook = func(w *supervisor.Waker) {
+				previousWaker(w)
+				tell := w.Tell
+				w.Tell = func(ctx context.Context, id control.ThreadID, key, text string) error {
+					err := tell(ctx, id, key, text)
+					if err != nil && strings.HasPrefix(key, "hataori-held-stopped-") {
+						select {
+						case tellErrors <- err:
+						default:
+						}
+					}
+					return err
+				}
+			}
+			checkTell := func() {
+				t.Helper()
+				select {
+				case err := <-tellErrors:
+					t.Fatalf("STOP: original-thread Tell failed; owner decision required: %v", err)
+				default:
+				}
+			}
+			hooked := make(chan struct{}, 1)
+			h := func(at string) error {
+				if at == step {
+					hooked <- struct{}{}
+					return errors.New("test stops before held disposition commits")
+				}
+				return nil
+			}
+			wt.hook.Store(&h)
+			stop, owner, first := wt.start(t)
+			sendAndRead(t, owner, first.ID, "limit", "fail limit")
+			wt.read(t, wt.ended(t, first.ID, 2))
+			end := wt.stopEnd(t)
+			firstTurns := wt.turns(t, first.ID)
+			in := control.Input{Text: "reply retarget-private-payload", Files: []control.InputFile{{Name: "retarget-private-file.txt", Reason: "fixture attachment unavailable"}}}
+			send := func(id control.ThreadID) error {
+				return current.Load().As(control.Caller{Principal: "boss", Scopes: []string{"c1"}, May: control.OpSend}).Send(context.Background(), id, "retarget-human-key", in, control.Refuse)
+			}
+			if err := send(first.ID); err != nil {
+				t.Fatal("human Send was not acknowledged", err)
+			}
+			_, pos := wt.worker(t, owner, "c1", "retarget-worker", "reply retarget-veto-marker")
+			wt.read(t, pos)
+			wt.until(t, end)
+			// The end of the stop may schedule a new quiet timer after the
+			// clock jump. Drive that timer too, without extending the wait.
+			tick := time.NewTicker(50 * time.Millisecond)
+			deadline := time.NewTimer(15 * time.Second)
+			t.Cleanup(tick.Stop)
+			t.Cleanup(func() { deadline.Stop() })
+		waitHook:
+			for {
+				select {
+				case <-hooked:
+					break waitHook
+				case err := <-tellErrors:
+					t.Fatalf("STOP: original-thread Tell failed: %v", err)
+				case <-tick.C:
+					wt.clock().advance(30 * time.Second)
+				case <-deadline.C:
+					t.Fatalf("wake never reached %q", step)
+				}
+			}
+			tick.Stop()
+			deadline.Stop()
+			type retained struct {
+				id, thread, at  int64
+				principal, text string
+				wake, stopped   sql.NullString
+			}
+			read := func() retained {
+				t.Helper()
+				var row retained
+				if err := wt.db.QueryRow(`SELECT id, thread, principal, text, at, wake, stopped FROM supervisor_held WHERE scope = 'c1'`).Scan(&row.id, &row.thread, &row.principal, &row.text, &row.at, &row.wake, &row.stopped); err != nil {
+					t.Fatal("held payload disappeared", err)
+				}
+				return row
+			}
+			original := read()
+			var oldKey string
+			if err := wt.db.QueryRow(`SELECT send_key FROM supervisor_wakes WHERE scope = 'c1'`).Scan(&oldKey); err != nil || original.wake.String != oldKey || original.stopped.Valid {
+				t.Fatal("held rows did not bind to the original stored wake", original, oldKey, err)
+			}
+			if wt.turns(t, first.ID) != firstTurns {
+				t.Fatal("vetoed/stored wake started a turn in S1")
+			}
+			if err := owner.CloseThread(context.Background(), first.ID); err != nil {
+				t.Fatal(err)
+			}
+			stop()
+			// Match the existing replacement regression: the new own thread
+			// must exist before the restarted waker resolves its target.
+			before := func() {
+				for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+					var n int
+					if wt.db.QueryRow(`SELECT count(*) FROM threads WHERE scope = 'c1' AND confined = 1`).Scan(&n) == nil && n == 2 {
+						return
+					}
+				}
+				t.Error("replacement supervisor was not created")
+			}
+			wt.before.Store(&before)
+			stop, owner, second := wt.start(t)
+			if second.ID == first.ID {
+				t.Fatal("closed supervisor was not replaced")
+			}
+			eventually(t, "the retargeted wake to finish", 15*time.Second, func() bool {
+				checkTell()
+				var key sql.NullString
+				return wt.db.QueryRow(`SELECT send_key FROM supervisor_wakes WHERE scope = 'c1'`).Scan(&key) == nil && !key.Valid
+			})
+			conv := surface.Conversation{Channel: first.Links[0].Channel, Thread: first.Links[0].Thread}
+			notices := func() []string {
+				var out []string
+				for _, c := range wt.r.driver.Calls(conv) {
+					if c.Op == fakesurface.OpPost && strings.Contains(c.Message.Text, "a plugin stopped the wake") {
+						out = append(out, c.Message.Text)
+					}
+				}
+				return out
+			}
+			eventually(t, "one disposition notice in S1 after retarget", 10*time.Second, func() bool {
+				checkTell()
+				return len(notices()) > 0
+			})
+			checkNotice := func() {
+				t.Helper()
+				got := notices()
+				if len(got) != 1 {
+					t.Fatalf("retarget duplicated disposition notice: %q", got)
+				}
+				for _, text := range []string{in.Text, in.Files[0].Name, "retarget-veto-marker"} {
+					if strings.Contains(got[0], text) {
+						t.Errorf("disposition disclosed %q", text)
+					}
+				}
+				key := fmt.Sprintf("notice:hataori-held-stopped-%d-%d-%d", first.ID, original.id, original.id)
+				var n int
+				if err := wt.db.QueryRow(`SELECT count(*) FROM chat_notices WHERE message = ?`, key).Scan(&n); err != nil || n != 1 {
+					t.Fatal("notice identity did not survive retarget", n, err)
+				}
+			}
+			checkNotice()
+			row := read()
+			to, _, ok := supervisor.ParseWakeKey(oldKey)
+			wantKey := supervisor.WakeKey(second.ID, to, supervisor.WakeOnly(oldKey)...)
+			want := original
+			want.wake, want.stopped = sql.NullString{}, sql.NullString{String: wantKey, Valid: true}
+			if !ok || row != want || row.text != in.Text+control.FileLines(in.Files) {
+				t.Fatalf("retarget lost the payload or refused-key disposition: got %+v want %+v", row, want)
+			}
+			var undisposed int
+			if err := wt.db.QueryRow(`SELECT count(*) FROM supervisor_held WHERE scope = 'c1' AND wake IS NULL AND stopped IS NULL`).Scan(&undisposed); err != nil || undisposed != 0 {
+				t.Fatal("undisposed rows", undisposed, err)
+			}
+			// S2 has its initial greeting turn, but no turn from the refused wake.
+			wt.noTurn(t, second.ID, 1, "after the retargeted plugin veto")
+			if len(wt.wakes(t, second.ID)) != 0 || wt.turns(t, first.ID) != firstTurns {
+				t.Fatal("veto started a supervisor turn")
+			}
+			stop()
+			stop, owner, _ = wt.start(t)
+			defer stop()
+			// Closed S1 retains the ordinary ErrClosed rule; the same scoped
+			// key sent to S2 must also be deduplicated, never redelivered.
+			if err := send(first.ID); !errors.Is(err, core.ErrClosed) {
+				t.Fatal("closed original thread accepted a replay", err)
+			}
+			if err := send(second.ID); err != nil {
+				t.Fatal("original key replay to replacement", err)
+			}
+			wt.clock().advance(time.Minute)
+			wt.noTurn(t, second.ID, 1, "after restart and key replay")
+			if wt.heldCount() != 1 || read() != row {
+				t.Fatal("restart/key replay changed retained work")
+			}
+			_, pos = wt.worker(t, owner, "c1", "retarget-later-worker", "reply independent-later-output")
+			wt.read(t, pos)
+			wt.quiet(t)
+			got := wt.woken(t, owner, second.ID, 1)[0]
+			if !strings.Contains(got, "independent-later-output") || strings.Contains(got, "retarget-private") || strings.Contains(got, "retarget-veto-marker") {
+				t.Fatalf("later wake reoffered vetoed input: %s", got)
+			}
+			if wt.heldCount() != 1 || read() != row {
+				t.Fatal("later success deleted retained work")
+			}
+			wt.noTurn(t, second.ID, 2, "after the unrelated successful wake")
+			checkTell()
 			checkNotice()
 		})
 	}
