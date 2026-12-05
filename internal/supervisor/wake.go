@@ -352,6 +352,7 @@ type wake struct {
 	key, text string
 	threads   []Ended            // what the gates admitted; nil for a wake stored by an earlier run
 	reminders []Reminder         // due, given by it
+	held      []HeldMessage      // the messages written during a usage limit's stop it carries
 	files     []Change           // the user's files it names, told of once it is accepted
 	stale     []control.ThreadID // the stale turn ends offered to the gates for it
 }
@@ -390,6 +391,14 @@ type waking struct {
 	// remindAt is a step towards the next one (remind).
 	due      bool
 	remindAt <-chan time.Time
+	// stop is the end of the stop that the supervisor's agent's usage limit
+	// made, zero for none: no wake is sent before it, and what comes waits
+	// (#1422). stopAt is a step towards it; people counts the messages
+	// written in the supervisor's threads during it that no wake carries
+	// yet.
+	stop   time.Time
+	stopAt <-chan time.Time
+	people int
 }
 
 func (w *Waker) clock() Clock {
@@ -420,6 +429,11 @@ func (w *Waker) run(ctx context.Context) error {
 		return err
 	}
 	r.sv = sv
+	if w.target == 0 {
+		if err := r.loadStop(ctx); err != nil {
+			return err
+		}
+	}
 	if w.Files != nil && w.target == 0 { // what the last run did not finish
 		if err := r.tellFiles(ctx); err != nil {
 			return err
@@ -489,6 +503,12 @@ func (w *Waker) run(ctx context.Context) error {
 			}
 			r.until = time.Time{}
 			err = r.attempt(ctx)
+		case <-r.stopAt:
+			r.stopAt = nil
+			if r.stopStep() {
+				continue
+			}
+			err = r.endStop(ctx)
 		case <-r.bg:
 			r.bg = nil
 			r.background()
@@ -527,6 +547,12 @@ func (r *waking) event(ctx context.Context, e control.Event) error {
 			if err := r.reminded(ctx); err != nil {
 				return err
 			}
+		}
+		// Messages held for a usage limit whose stop ended, and that no
+		// stored wake carries, as after a restart between the two: no event
+		// is left to make their wake, so it is made now (#1422).
+		if r.people > 0 && !r.stopped() && r.sending == nil && r.quiet == nil && r.later == nil && r.retry == nil {
+			return r.attempt(ctx)
 		}
 		// Nothing waits: the events read so far need not be read again.
 		if r.empty() && r.sending == nil && len(r.waiting) == 0 && r.read > r.pos {
@@ -582,6 +608,17 @@ func (r *waking) event(ctx context.Context, e control.Event) error {
 	if r.w.Files != nil && r.w.target == 0 && (e.Kind == TurnEnded || closed(e)) {
 		if err := r.turned(ctx, e); err != nil {
 			return err
+		}
+	}
+	if e.Kind == TurnEnded {
+		kind, err := r.kind(ctx, e.Thread)
+		if err != nil {
+			return err
+		}
+		if r.w.target == 0 && kind == control.KindSupervisor {
+			if err := r.limited(ctx, e); err != nil {
+				return err
+			}
 		}
 	}
 	if e.Thread == r.sv && e.Kind == "state" {
@@ -680,7 +717,7 @@ func (r *waking) kind(ctx context.Context, id control.ThreadID) (control.ThreadK
 
 // empty reports whether nothing is folded.
 func (r *waking) empty() bool {
-	return len(r.ended) == 0 && len(r.decided) == 0 && len(r.stale) == 0 && !r.due
+	return len(r.ended) == 0 && len(r.decided) == 0 && len(r.stale) == 0 && !r.due && r.people == 0
 }
 
 // closed reports whether e is a thread's change of state to closed.
@@ -910,6 +947,9 @@ func (r *waking) toldStale(ctx context.Context, e control.Event) (bool, error) {
 // attempt sends the stored wake, or makes one of what is folded and sends
 // it, unless the supervisor's thread cannot take it now.
 func (r *waking) attempt(ctx context.Context) error {
+	if r.stopped() {
+		return nil // all of it waits for the stop's end (endStop)
+	}
 	if r.sending == nil && r.empty() {
 		r.held = false
 		return nil
@@ -966,7 +1006,7 @@ func (r *waking) attempt(ctx context.Context) error {
 			return err
 		}
 		r.sending = w
-		if err := r.store(ctx, carries, r.carriesReminders(ctx, w.key, w.reminders)); errors.Is(err, errReminder) {
+		if err := r.store(ctx, carries, r.carriesReminders(ctx, w.key, w.reminders), r.carriesHeld(ctx, w.key, w.held)); errors.Is(err, errReminder) {
 			r.sending = nil // made again, without it
 			return r.attempt(ctx)
 		} else if err != nil {
@@ -990,7 +1030,7 @@ func (r *waking) attempt(ctx context.Context) error {
 		from := r.sending.key
 		renames := r.renames(ctx, from, key)
 		r.sending.key = key
-		if err := r.store(ctx, renames, r.renamesReminders(ctx, from, key)); err != nil {
+		if err := r.store(ctx, renames, r.renamesReminders(ctx, from, key), r.renamesHeld(ctx, from, key)); err != nil {
 			return err
 		}
 	}
@@ -1036,7 +1076,10 @@ func (r *waking) attempt(ctx context.Context) error {
 		// Not accepted: a repeated key is ignored before a running turn is
 		// refused. The next wake is made again, with what came since.
 		r.sending, r.held = nil, true
-		if err := r.store(ctx, r.drops(ctx), r.dropsReminders(ctx)); err != nil {
+		if err := r.store(ctx, r.drops(ctx), r.dropsReminders(ctx), r.dropsHeld(ctx)); err != nil {
+			return err
+		}
+		if err := r.countHeld(ctx); err != nil {
 			return err
 		}
 		return r.remind(ctx) // what it carried is due again
@@ -1046,7 +1089,13 @@ func (r *waking) attempt(ctx context.Context) error {
 		// ends it named wake no one. A handler that failed is not this
 		// case: the wake is tried again until the plugin is back.
 		r.w.Log.Warn("supervisor wake stopped by a plugin", "scope", r.w.Scope, "thread", int64(sv), "err", ErrText(err))
-		return r.next(ctx)
+		if err := r.stopsHeld(ctx, r.sending.key); err != nil {
+			return err
+		}
+		if !r.empty() && r.quiet == nil && r.free() {
+			r.quiet = r.w.clock().After(r.w.Quiet)
+		}
+		return nil
 	default:
 		r.w.Log.Warn("waking the supervisor; trying again", "scope", r.w.Scope, "thread", int64(sv), "err", ErrText(err))
 		r.retry = r.w.clock().After(max(r.w.Quiet, time.Second))
@@ -1225,9 +1274,15 @@ func (r *waking) prepare(ctx context.Context) (*wake, bool, error) {
 		i := sort.Search(len(open), func(i int) bool { return open[i].Due.After(now) })
 		due, open = open[:i], open[i:]
 	}
+	// What people wrote during a usage limit's stop: not a gate's to drop,
+	// but a gate's hold holds it, as the decisions.
+	held, err := r.heldMessages(ctx)
+	if err != nil {
+		return nil, false, err
+	}
 	past := false // only what goes past a hold
 	for _, g := range r.w.Gates {
-		if len(threads) == 0 && len(decided) == 0 && len(due) == 0 {
+		if len(threads) == 0 && len(decided) == 0 && len(due) == 0 && len(held) == 0 {
 			break
 		}
 		var until time.Time
@@ -1244,7 +1299,7 @@ func (r *waking) prepare(ctx context.Context) (*wake, bool, error) {
 			if len(threads) == 0 {
 				return nil, false, nil
 			}
-			past, decided = true, nil
+			past, decided, held = true, nil, nil
 			due, open = nil, slices.Concat(due, open)
 		}
 	}
@@ -1263,7 +1318,7 @@ func (r *waking) prepare(ctx context.Context) (*wake, bool, error) {
 			}
 		}
 	}
-	if len(threads) == 0 && len(decided) == 0 && len(due) == 0 {
+	if len(threads) == 0 && len(decided) == 0 && len(due) == 0 && len(held) == 0 {
 		r.offered(stale) // dropped by a gate, as read
 		return nil, false, r.advance(ctx, r.read)
 	}
@@ -1294,8 +1349,9 @@ func (r *waking) prepare(ctx context.Context) (*wake, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	w := &wake{to: r.read, key: WakeKey(r.sv, r.read, only...), text: text, threads: threads, stale: stale, reminders: due}
-	if len(threads) == 0 && len(decided) == 0 {
+	text = withHeld(text, held, now.Location())
+	w := &wake{to: r.read, key: WakeKey(r.sv, r.read, only...), text: text, threads: threads, stale: stale, reminders: due, held: held}
+	if len(threads) == 0 && len(decided) == 0 && len(held) == 0 {
 		var numbers []int64
 		for _, d := range due {
 			numbers = append(numbers, d.Number)
@@ -1346,13 +1402,22 @@ func (r *waking) prepare(ctx context.Context) (*wake, bool, error) {
 // it carries. A wake past a hold handled its own threads' turn
 // ends only: the position stays before what a gate holds.
 func (r *waking) delivered(ctx context.Context) error {
+	return r.deliveredHeld(ctx, r.clearsHeld(ctx))
+}
+
+// deliveredHeld keeps the wake's existing advancement semantics while giving
+// held human messages their successful or plugin-stopped disposition.
+func (r *waking) deliveredHeld(ctx context.Context, held func(*store.Tx) error) error {
 	w := r.sending
 	clear, given := r.clears(ctx, w.key, w.to), r.clearsReminders(ctx, w.key)
 	r.offered(w.stale)
 	r.sending, r.held = nil, false
 	only := WakeOnly(w.key)
 	if only == nil {
-		if err := r.advance(ctx, w.to, clear, given); err != nil {
+		if err := r.advance(ctx, w.to, clear, given, held); err != nil {
+			return err
+		}
+		if err := r.countHeld(ctx); err != nil {
 			return err
 		}
 		return r.remind(ctx)
@@ -1381,7 +1446,10 @@ func (r *waking) delivered(ctx context.Context) error {
 		}
 		return nil
 	}
-	if err := r.store(ctx, clear, given, upTo); err != nil {
+	if err := r.store(ctx, clear, given, upTo, held); err != nil {
+		return err
+	}
+	if err := r.countHeld(ctx); err != nil {
 		return err
 	}
 	return r.remind(ctx)

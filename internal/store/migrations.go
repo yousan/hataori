@@ -870,6 +870,7 @@ var migrations = []Migration{
 			PRIMARY KEY (scope, thread)
 		)`,
 	)},
+	supervisorStopMigration,
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {
