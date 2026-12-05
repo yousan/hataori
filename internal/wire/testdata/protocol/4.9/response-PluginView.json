@@ -1,0 +1,1 @@
+{"id":1,"result":{"metric":"cpu_percent","unit":"percent","series":[{"host":"local","points":[{"at":1800000000,"value":0,"status":"ok"},{"at":1800000060,"value":null,"status":"missing","reason":"sample_missed"}]}],"status":"partial","reason":"sample_missed"}}
