@@ -872,6 +872,11 @@ var migrations = []Migration{
 	)},
 	supervisorStopMigration,
 	callScanMigration,
+	// The attach API precedes the terminal reaching its host. Protect that
+	// preparation for the idle period, also across daemon reconnects (#826).
+	{Name: "sessions.attach_requested_at", Up: execAll(
+		`ALTER TABLE sessions ADD COLUMN attach_requested_at INTEGER NOT NULL DEFAULT 0`,
+	)},
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {
