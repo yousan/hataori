@@ -126,8 +126,9 @@ func (r *paneRig) noViolations() {
 // carries a byte of them, every request is a GET or HEAD of the page's own
 // routes, no WebSocket is opened, and the session gets no input.
 func TestDashboardTerminalPaneIsReadOnly(t *testing.T) {
+	t.Parallel()
 	root := terminalRoot(t)
-	dashboardHook = func(c *control.Caller) { c.Scopes, c.Principal, c.May = []string{"s"}, "grace", control.OpRead }
+	hooksAt(t, root).dashboard = func(c *control.Caller) { c.Scopes, c.Principal, c.May = []string{"s"}, "grace", control.OpRead }
 	r := newPaneRig(t, root, "screen ready-marker\nscreen "+terminalQueries+"query-marker\nreply one",
 		func(x control.ThreadInfo) bool { return x.State == control.Idle && x.Turns == 1 })
 	b := r.b
@@ -322,6 +323,7 @@ func TestDashboardTerminalPaneIsReadOnly(t *testing.T) {
 // A reset chunk clears the terminal before it draws; an asleep session
 // shows its last screen and "no process".
 func TestDashboardTerminalPaneResetAndAsleep(t *testing.T) {
+	t.Parallel()
 	root := terminalRoot(t)
 	setConfig(t, root, func(cfg map[string]any) { cfg["idle"] = "2s" })
 	r := newPaneRig(t, root, "screen first-marker\nreply one", func(x control.ThreadInfo) bool { return x.Turns == 1 })

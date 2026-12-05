@@ -36,8 +36,6 @@ func (b *browser) unfoldHosts() {
 // across a reload; and the tree driven from the keyboard.
 func TestDashboardTreeChannels(t *testing.T) {
 	rig := newHostTerminalRig(t)
-	hostTermsHook = func(l *hostterm.Lister) { l.Tmux = rig.socket }
-	t.Cleanup(func() { hostTermsHook = nil })
 	r := newChatRoot(t, func(cfg map[string]any) {
 		cfg["scopes"] = []map[string]any{
 			{"key": "c1", "client": fakeSurface, "enabled": true},
@@ -48,6 +46,7 @@ func TestDashboardTreeChannels(t *testing.T) {
 		cfg["host_terminals"] = true
 		cfg["dashboard"] = map[string]any{"listen": "127.0.0.1:0"}
 	})
+	hooksAt(t, r.root).hostTerms = func(l *hostterm.Lister) { l.Tmux = rig.socket }
 	r.driver.SetName(surface.Conversation{Channel: "c1"}, "#builds")
 	r.driver.SetName(surface.Conversation{Channel: "c3"}, "#rel") // the config's name wins
 	runDaemon(t, r.root)
@@ -267,6 +266,7 @@ func TestDashboardTreeChannels(t *testing.T) {
 // A caller that may not read text gets no channel name from the chat
 // service, which people write, and still gets the config's name.
 func TestScopeNameWithheld(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, func(cfg map[string]any) {
 		cfg["scopes"] = []map[string]any{
 			{"key": "c1", "client": fakeSurface, "enabled": true},
@@ -275,8 +275,7 @@ func TestScopeNameWithheld(t *testing.T) {
 		cfg["dashboard"] = map[string]any{"listen": "127.0.0.1:0"}
 	})
 	r.driver.SetName(surface.Conversation{Channel: "c1"}, "#builds")
-	dashboardHook = func(c *control.Caller) { c.NoText = true }
-	t.Cleanup(func() { dashboardHook = nil })
+	hooksAt(t, r.root).dashboard = func(c *control.Caller) { c.NoText = true }
 	runDaemon(t, r.root)
 	r.connected(t)
 	c, err := wire.Dial(r.root)

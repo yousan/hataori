@@ -178,6 +178,7 @@ func TestDashboardInputBoxSends(t *testing.T) {
 // input, and has one in the narrow layout; a person who may not act sees
 // none in either.
 func TestDashboardInputBoxWhereThereIsOne(t *testing.T) {
+	t.Parallel()
 	r := attachRoot(t, "1h", "1h")
 	startDaemon(t, r.root)
 	r.connected(t)
@@ -186,8 +187,7 @@ func TestDashboardInputBoxWhereThereIsOne(t *testing.T) {
 	x := threadOf(t, r.root)
 	for _, may := range []bool{true, false} {
 		if !may {
-			dashboardHook = func(c *control.Caller) { c.Principal, c.May = "grace", control.OpRead }
-			t.Cleanup(func() { dashboardHook = nil })
+			hooksAt(t, r.root).dashboard = func(c *control.Caller) { c.Principal, c.May = "grace", control.OpRead }
 		}
 		b := newBrowser(t)
 		b.call("Page.enable", map[string]any{})

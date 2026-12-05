@@ -129,7 +129,7 @@ func (r *operateRig) ends() int { return strings.Count(r.logged(), `msg="host in
 // sends nothing else; switched off, the tab is read-only again within a
 // second and says so; closing the tab ends the operation.
 func TestDashboardOperateInThePage(t *testing.T) {
-	r := newOperateRig(t, "5m")
+	r := newOperateRig(t, "5m", nil)
 	startThread(t, r.root, "t1", "reply from a thread")
 	b := r.operatePage(t, signinLink(t, r.root))
 
@@ -322,7 +322,7 @@ func TestDashboardOperateInThePage(t *testing.T) {
 // An operation that ends by itself, after the idle period and when the
 // pane goes, makes the tab read-only again within a second, and says why.
 func TestDashboardOperateEndsInThePage(t *testing.T) {
-	r := newOperateRig(t, "2s")
+	r := newOperateRig(t, "2s", nil)
 	startThread(t, r.root, "t1", "reply from a thread")
 	b := r.operatePage(t, signinLink(t, r.root))
 	r.openPane(b)
@@ -344,7 +344,7 @@ func TestDashboardOperateEndsInThePage(t *testing.T) {
 // With host input off, a host pane's tab shows no switch: the server says
 // the person may not operate.
 func TestDashboardOperateSwitchNeedsHostInput(t *testing.T) {
-	r := newOperateRigWith(t, "5m", false)
+	r := newOperateRigWith(t, "5m", false, nil)
 	startThread(t, r.root, "t1", "reply from a thread")
 	b := r.operatePage(t, signinLink(t, r.root))
 	r.openPane(b)
@@ -363,7 +363,7 @@ func TestDashboardOperateSwitchNeedsHostInput(t *testing.T) {
 // starts at once.
 func TestDashboardOperateOnTheWebInThePage(t *testing.T) {
 	t.Run("a passkey", func(t *testing.T) {
-		r := newOperateRig(t, "5m")
+		r := newOperateRig(t, "5m", nil)
 		startThread(t, r.root, "t1", "reply from a thread")
 		b := r.operatePage(t, signinLink(t, r.root, "--web"), "--host-resolver-rules=MAP "+webName+" 127.0.0.1",
 			"--ignore-certificate-errors-spki-list="+base64.StdEncoding.EncodeToString(r.spki))
@@ -410,8 +410,8 @@ func TestDashboardOperateOnTheWebInThePage(t *testing.T) {
 	})
 
 	t.Run("no passkey", func(t *testing.T) {
-		clock := useClock(t)
-		r := newOperateRig(t, "5m")
+		clock := newClock()
+		r := newOperateRig(t, "5m", clock)
 		clock.add(2 * time.Second) // a sign-in in the second the server started counts as before it
 		startThread(t, r.root, "t1", "reply from a thread")
 		flags := []string{"--host-resolver-rules=MAP " + webName + " 127.0.0.1",

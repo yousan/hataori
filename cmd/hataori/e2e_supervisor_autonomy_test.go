@@ -45,6 +45,13 @@ const (
 
 func newSvAutonomy(t *testing.T, mode string, more ...func(cfg map[string]any)) *svAutonomy {
 	t.Helper()
+	return newSvAutonomyBefore(t, mode, nil, more...)
+}
+
+// newSvAutonomyBefore is newSvAutonomy that calls before, when it is not
+// nil, with the instance's root before its daemon starts.
+func newSvAutonomyBefore(t *testing.T, mode string, before func(root string), more ...func(cfg map[string]any)) *svAutonomy {
+	t.Helper()
 	opts := append([]func(cfg map[string]any){func(cfg map[string]any) {
 		cfg["people"].([]map[string]any)[2]["ids"] = []string{supervisor.ID("c1"), fakeSurface + ":" + svPerson}
 	}}, more...)
@@ -52,6 +59,9 @@ func newSvAutonomy(t *testing.T, mode string, more ...func(cfg map[string]any)) 
 		opts = append(opts, autonomy(mode))
 	}
 	f := &svAutonomy{wt: newWakeTest(t, opts...)}
+	if before != nil {
+		before(f.wt.r.root)
+	}
 	f.start(t)
 	t.Cleanup(func() {
 		f.owner.Close()
@@ -197,6 +207,7 @@ func (f *svAutonomy) threadsIn(t *testing.T) int {
 // Under watch the supervisor's start, send and interrupt request are
 // refused, with a reason that names the mode, and reach no thread (#650).
 func TestAutonomyWatchRefuses(t *testing.T) {
+	t.Parallel()
 	f := newSvAutonomy(t, "watch")
 	idle, _ := f.wt.worker(t, f.owner, "c1", "idle", "reply idle")
 	busy := f.running(t, "busy")
@@ -242,6 +253,7 @@ func TestAutonomyWatchRefuses(t *testing.T) {
 // across a restart; approved twice, and again after a restart, it runs
 // once (#650).
 func TestAutonomyProposedSend(t *testing.T) {
+	t.Parallel()
 	f := newSvAutonomy(t, "") // no autonomy key: propose
 	ctx := context.Background()
 	w, _ := f.wt.worker(t, f.owner, "c1", "w", "reply w")
@@ -306,6 +318,7 @@ func TestAutonomyProposedSend(t *testing.T) {
 // Under propose a start makes no thread until a person approved it; then
 // it makes one, once, with its first input marked (#650).
 func TestAutonomyProposedStart(t *testing.T) {
+	t.Parallel()
 	f := newSvAutonomy(t, "propose")
 	threads := f.threadsIn(t)
 	n := f.propose(t, supervisor.ToolStart, map[string]any{"repo": f.wt.repo, "text": "reply started"})
@@ -342,6 +355,7 @@ func TestAutonomyProposedStart(t *testing.T) {
 // it, and the outcome, in the supervisor's thread and in its next wake,
 // says it was busy (#650).
 func TestAutonomyProposedSendToABusyThread(t *testing.T) {
+	t.Parallel()
 	f := newSvAutonomy(t, "propose")
 	w, _ := f.wt.worker(t, f.owner, "c1", "w", "reply w")
 	n := f.propose(t, supervisor.ToolSend, map[string]any{"number": int64(w), "text": "reply late"})
@@ -371,6 +385,7 @@ func TestAutonomyProposedSendToABusyThread(t *testing.T) {
 // interrupt request, reaches the supervisor in its next wake, once, also
 // across a restart (#650).
 func TestAutonomyOutcomesWakeTheSupervisor(t *testing.T) {
+	t.Parallel()
 	f := newSvAutonomy(t, "propose")
 	w, _ := f.wt.worker(t, f.owner, "c1", "w", "reply w")
 	r := f.running(t, "r")
@@ -422,6 +437,7 @@ func TestAutonomyOutcomesWakeTheSupervisor(t *testing.T) {
 // interrupt only asks a person, and interrupts nothing by itself; under
 // watch it is refused (TestAutonomyWatchRefuses) (#650).
 func TestAutonomyActAndInterrupts(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"act", "propose"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newSvAutonomy(t, mode)
@@ -466,6 +482,7 @@ func TestAutonomyActAndInterrupts(t *testing.T) {
 // a person approved it is not counted again. The count is the event log's,
 // so a restart keeps it (#650).
 func TestBudgetCountsAProposalOnce(t *testing.T) {
+	t.Parallel()
 	f := newSvAutonomy(t, "propose", budget(0, 3, 0))
 	w, _ := f.wt.worker(t, f.owner, "c1", "w", "reply w")
 	for i, text := range []string{"reply one", "reply two"} {
@@ -487,6 +504,7 @@ func TestBudgetCountsAProposalOnce(t *testing.T) {
 // A person's decision of one of the supervisor's requests in its thread is
 // a person's answer there, so it resets the loop guard (#650).
 func TestLoopGuardResetByADecision(t *testing.T) {
+	t.Parallel()
 	f := newSvAutonomy(t, "act", budget(0, 0, 0), func(cfg map[string]any) {
 		cfg["scopes"].([]map[string]any)[0]["supervisor"].(map[string]any)["loop_cycles"] = 1
 	})
@@ -520,6 +538,7 @@ func TestLoopGuardResetByADecision(t *testing.T) {
 // it is made: a repository the scope no longer lists is not cloned, and
 // the outcome says so (#650, #646).
 func TestAutonomyApprovedStartOutsideTheRepos(t *testing.T) {
+	t.Parallel()
 	f := newSvAutonomy(t, "propose")
 	n := f.propose(t, supervisor.ToolStart, map[string]any{"repo": f.wt.repo, "text": "reply started"})
 	q := f.shown(t, n)

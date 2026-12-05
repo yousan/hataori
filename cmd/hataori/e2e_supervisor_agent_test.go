@@ -13,13 +13,14 @@ import (
 )
 
 func TestSupervisorAgentSelectionOwnConversationAndWake(t *testing.T) {
-	sessions := supervisors(t)
+	t.Parallel()
 	wt := newWakeTest(t, func(cfg map[string]any) {
 		cfg["agent"] = fake.Name
 		cfg["model"] = "worker-model"
 		cfg["adapters"].(map[string]any)[secondAgent] = map[string]any{"command": []string{os.Args[0], "fake"}, "env": []string{"PATH=" + os.Getenv("PATH")}, "confines": true, "model": "selected-model"}
 		cfg["scopes"].([]map[string]any)[0]["supervisor"].(map[string]any)["agent"] = secondAgent
 	})
+	sessions := supervisors(t, wt.r.root)
 	stop, owner, sv := wt.start(t)
 	defer stop()
 	if sv.Agent != secondAgent || sv.Model != "selected-model" {
@@ -60,6 +61,7 @@ func TestSupervisorAgentSelectionOwnConversationAndWake(t *testing.T) {
 // Switching closes the old coordinator, never its workers or directory. The
 // new session receives no old-provider resume id; old records stay readable.
 func TestSupervisorAgentSwitchPreservesScopeAndWorkers(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t, func(cfg map[string]any) {
 		cfg["agent"] = fake.Name
 		cfg["adapters"].(map[string]any)[secondAgent] = map[string]any{"command": []string{os.Args[0], "fake"}, "env": []string{"PATH=" + os.Getenv("PATH")}, "confines": true}
