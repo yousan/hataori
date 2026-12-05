@@ -11,6 +11,7 @@ designated slack-test.* files, never command arguments or inline environment.
 
 import argparse
 import datetime
+from decimal import Decimal, ROUND_CEILING
 import importlib.metadata
 import json
 import os
@@ -40,6 +41,13 @@ KEYS = {
     "SLACK_OPERATOR_USER_ID", "SLACK_OWNER_USER_ID", "SLACK_BOT_USER_ID",
     "SLACK_BOT_ID",
 }
+
+
+def history_oldest(start):
+    # API timestamps have microsecond precision; rounding down would admit
+    # pre-run history and fail the unchanged request boundary below.
+    return format(Decimal.from_float(start).quantize(
+        Decimal("0.000001"), rounding=ROUND_CEILING), "f")
 
 
 def config(path):
@@ -234,12 +242,12 @@ class Recorder:
             for embedded in (msg, event.get("previous_message", {})):
                 if embedded and float(embedded.get("ts", 0)) < self.start:
                     return False
+                if embedded.get("user") == self.operator and not embedded.get("text", "").startswith(PREFIX):
+                    return False
             if msg.get("thread_ts") and float(msg["thread_ts"]) < self.start:
                 return False
             user = msg.get("user")
             app = msg.get("app_id", msg.get("bot_profile", {}).get("app_id"))
-            if user == self.operator and not msg.get("text", "").startswith(PREFIX):
-                return False
             return (user in {self.operator, self.cfg["SLACK_BOT_USER_ID"]}
                     or app in {self.cfg["SLACK_APP_ID"], self.cfg["SLACK_OTHER_APP_ID"]}
                     or (msg.get("subtype") == "bot_message"
@@ -321,7 +329,7 @@ class Recorder:
 def pages(r, method, label, **body):
     cursor = None
     for n in range(1, 5):
-        args = dict(channel=r.channel, limit=2, oldest=f"{r.start:.6f}",
+        args = dict(channel=r.channel, limit=2, oldest=history_oldest(r.start),
                     include_all_metadata=True, **body)
         if cursor:
             args["cursor"] = cursor
@@ -349,9 +357,9 @@ def bot(r):
     pages(r, "conversations.replies", "replies", ts=root)
     pages(r, "conversations.history", "history")
     r.api("missing-thread", "conversations.replies", channel=r.channel,
-          ts=f"{int(r.start)+1}.000001", oldest=f"{r.start:.6f}", limit=2)
+          ts=f"{int(r.start)+1}.000001", oldest=history_oldest(r.start), limit=2)
     r.api("no-bot-history", "conversations.history", channel=r.no_bot,
-          oldest=f"{r.start:.6f}", limit=2)
+          oldest=history_oldest(r.start), limit=2)
     doomed = r.post("post-delete-target", "delete this run's bot post")
     for n in (1, 2):
         r.api(f"delete-{n}", "chat.delete", channel=r.channel, ts=doomed)

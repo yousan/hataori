@@ -3,9 +3,11 @@
 import copy
 from decimal import Decimal
 import json
+import math
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import Mock
 
 import capture
 import scrub
@@ -367,6 +369,79 @@ class CaptureTests(unittest.TestCase):
         e["previous_message"]["ts"] = e["message"]["ts"]
         e["message"]["ts"] = "1.000000"
         self.assertFalse(r.allowed(envelope))
+
+    def test_edit_cannot_collect_a_non_test_original(self):
+        envelope = copy.deepcopy(recordings("person-2026-11-28")[14]["body"])
+        event = envelope["payload"]["event"]
+        self.assertEqual(event["subtype"], "message_changed")
+        r = capture.Recorder.__new__(capture.Recorder)
+        r.channel, r.dm = event["channel"], None
+        r.start = 1000000000
+        r.operator = event["message"]["user"]
+        r.cfg = {"SLACK_TEAM_ID": envelope["payload"]["team_id"],
+                 "SLACK_BOT_USER_ID": "U0000000999", "SLACK_APP_ID": "A0000000998",
+                 "SLACK_OTHER_APP_ID": "A0000000999"}
+        r.expected_webhooks = set()
+        self.assertTrue(r.allowed(envelope))
+        original = event["previous_message"]["text"]
+        for text in (original.removeprefix(capture.PREFIX), ""):
+            with self.subTest(text=text):
+                event["previous_message"]["text"] = text
+                self.assertFalse(r.allowed(envelope))
+
+    def test_history_cutoff_does_not_round_before_start(self):
+        docs = recordings("bot-2026-11-28")
+        responses = {method: next(d for d in docs
+                     if d.get("request", {}).get("method") == method
+                     and not d["body"].get("response_metadata", {}).get("next_cursor"))
+                     for method in ("conversations.history", "conversations.replies",
+                                    "chat.update", "reactions.add", "reactions.remove")}
+        root = next(d["body"] for d in docs
+                    if d.get("request", {}).get("method") == "chat.postMessage")
+        for start in (1800000000.1234562, 1800000000.1234567, 1800000000.0,
+                      math.nextafter(1800000000.0, math.inf)):
+            with self.subTest(start=start):
+                r = capture.Recorder.__new__(capture.Recorder)
+                r.start, r.channel = start, root["channel"]
+                r.no_bot, r.dm = "C0000000999", None
+                r.created = {(r.channel, root["ts"])}
+                r.secrets = {"SLACK_BOT_TOKEN_FILE": "offline-test"}
+                calls = []
+
+                def http(label, url, data, headers, request):
+                    calls.append((label, request))
+                    response = responses[request["method"]]
+                    return response["status"], response["body"]
+
+                r.http = http
+                capture.pages(r, "conversations.history", "history")
+                capture.pages(r, "conversations.replies", "replies", ts=root["ts"])
+
+                class QueriesComplete(Exception):
+                    pass
+
+                def post(label, *args, **kwargs):
+                    if label == "post-delete-target":
+                        raise QueriesComplete
+                    return root["ts"]
+
+                r.post = post
+                with self.assertRaises(QueriesComplete):
+                    capture.bot(r)
+                queries = [(label, req["body"]) for label, req in calls
+                           if req["method"].startswith("conversations.")]
+                self.assertEqual({label for label, _ in queries},
+                                 {"history-1", "replies-1", "missing-thread", "no-bot-history"})
+                for _, body in queries:
+                    cutoff = Decimal(body["oldest"])
+                    self.assertGreaterEqual(cutoff, Decimal.from_float(start))
+                    self.assertLess(cutoff - Decimal.from_float(start), Decimal("0.000001"))
+                # The privacy guard must still reject an explicitly earlier cutoff.
+                r.http = Mock(side_effect=AssertionError("unexpected network boundary"))
+                with self.assertRaisesRegex(ValueError, "preexisting messages"):
+                    r.api("old", "conversations.history", channel=r.channel,
+                          oldest=str(Decimal.from_float(start) - 1))
+                r.http.assert_not_called()
 
     def test_api_boundary_before_network(self):
         docs = recordings("bot-2026-11-28")
