@@ -2703,6 +2703,19 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 			}
 			return errAttachments
 		}
+		if guard == nil {
+			// Kept for the supervisor's next wake while its usage limit
+			// stops it, with its files: nothing more is accepted. A guarded
+			// send never reaches a supervisor's thread: proposals and
+			// deferred inputs are OrdinaryOnly, and a machine's held actions
+			// are for remote runs, while confined threads stay local.
+			if held, err := a.c.limitHeldTx(ctx, tx, scope, id, a.caller, in); err != nil || held {
+				if held {
+					a.c.Log.Info("a message to the supervisor kept for its next wake: its agent's usage limit stops it", "scope", scope, "thread", int64(id))
+				}
+				return err
+			}
+		}
 		marked := FirstInput{Webhook: a.caller.Webhook, Principal: a.caller.Principal, From: a.caller.From, Key: key, Text: in.Text, Link: in.Link,
 			Before: in.Before, After: in.After, Via: a.caller.Via, Files: in.Files}
 		if guard == nil || guard.held || guard.deferred != 0 {

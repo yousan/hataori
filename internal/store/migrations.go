@@ -870,6 +870,7 @@ var migrations = []Migration{
 			PRIMARY KEY (scope, thread)
 		)`,
 	)},
+	supervisorStopMigration,
 	{Name: "supervisor_session_files", Up: execAll(
 		`CREATE TABLE supervisor_session_files (
    session_id INTEGER NOT NULL REFERENCES sessions(id),
