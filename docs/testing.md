@@ -88,8 +88,8 @@ A merged train is verified by its train run plus the newest `main` run
 that contains its merges. Keep the train's full-suite evidence: a later
 docs-only main push can cancel a code run and skip those jobs, so the newest
 main run alone does not prove full-suite coverage of earlier merges.
-If the newest main run fails, find the PR that broke it, revert or fix it, and merge nothing
-else until main is green again.
+If that run fails, find the PR that broke it, revert or fix it, and merge
+nothing else until main is green again.
 
 ## Draft and filtered checks
 
