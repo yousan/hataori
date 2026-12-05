@@ -84,7 +84,8 @@ merged when all of these hold for its exact current head:
 4. **Reviews.** Every review the PR's body or issue requires is present for
    that head, with no blocking finding.
 
-Merge in batches, then check the hosted CI run of main's newest merge commit.
+A merged train is verified by its train run plus the newest `main` run
+that contains its merges.
 If it fails, find the PR that broke it, revert or fix it, and merge nothing
 else until main is green again.
 
@@ -107,8 +108,8 @@ dependencies, generated assets and unknown paths remain code. Existing
 skipped job keeps its check name; a skipped matrix has the aggregate `tmux`
 check, not ten executed version checks. On main, compatibility is selected
 from its complete path/dependency/policy diff; manual tmux dispatch retains
-its explicit revision/test inputs. Every main run keeps a separate
-concurrency group; Pages is unchanged.
+its explicit revision/test inputs. Newer main pushes cancel superseded runs of workflows with macOS jobs;
+train pushes keep a separate concurrency group per run. Pages is unchanged.
 
 ## CI when no macOS runner is available
 
