@@ -101,13 +101,13 @@ func (c *Core) recoveryPlacementAuthority(ctx context.Context, scope, repo strin
 			op = control.OpAttach
 		}
 	}
-	old := control.Caller{From: f.From, Principal: f.Principal, Via: f.Via}
+	old := control.Caller{Webhook: f.Webhook, From: f.From, Principal: f.Principal, Via: f.Via}
 	var fresh control.Caller
 	var err error
 	if c.Placement.Caller != nil {
 		fresh, err = c.Placement.Caller(ctx, old, scope, repo)
 	} else {
-		fresh = control.Caller{From: old.From, Principal: old.Principal, Scopes: []string{scope}, May: op}
+		fresh = control.Caller{Webhook: old.Webhook, From: old.From, Principal: old.Principal, Scopes: []string{scope}, May: op}
 	}
 	if err != nil {
 		return err
@@ -119,7 +119,7 @@ func (c *Core) recoveryPlacementAuthority(ctx context.Context, scope, repo strin
 	case control.OpAttach:
 		name = "AttachTerminal"
 	}
-	return c.As(fresh).(*api).act(op, name, scope)
+	return c.As(fresh).(*api).act(ctx, op, name, scope)
 }
 
 func (c *Core) placementObservations(ctx context.Context, agent string) map[string]placement.Observation {
@@ -373,6 +373,7 @@ func (c *Core) dispatchPlacement(ctx context.Context, p store.PendingPlacement) 
 	if err := json.Unmarshal([]byte(first), &f); err != nil {
 		return err
 	}
+	l.Webhook = f.Webhook
 	l.AcceptedOperation = f.AcceptedOperation
 	l.Thread, l.Principal, l.From, l.Key, l.Input = id, f.Principal, f.From, f.Key, f.Input()
 	caller := req.Caller
@@ -383,7 +384,7 @@ func (c *Core) dispatchPlacement(ctx context.Context, p store.PendingPlacement) 
 		authErr = ErrForbidden // a fresh daemon grant is required for mediated work
 	}
 	if authErr == nil {
-		authErr = c.As(caller).(*api).act(control.OpStart, "Start", scope)
+		authErr = c.As(caller).(*api).act(ctx, control.OpStart, "Start", scope)
 	}
 	sc, configured := c.Scopes[scope]
 	_, agentConfigured := c.Agents[l.Agent]
@@ -394,7 +395,14 @@ func (c *Core) dispatchPlacement(ctx context.Context, p store.PendingPlacement) 
 		_, err := c.cancelUnplaced(ctx, id, l.Session, f.Principal, "placement canceled: authorization or scope configuration changed")
 		return err
 	}
+	admission := c.As(caller).(*api)
+	allowed, loginErr := admission.subscriptionDestinations(ctx, "Start", scope, l.Agent, p.Machine)
+	if loginErr != nil {
+		_, err = c.cancelUnplaced(ctx, id, l.Session, f.Principal, PlacementCanceledReason)
+		return err
+	}
 	observations := c.placementObservations(ctx, l.Agent)
+	filterSubscriptionMachines(observations, allowed)
 	var chosen string
 	err = c.Store.Update(ctx, func(tx *store.Tx) error {
 		var exists int

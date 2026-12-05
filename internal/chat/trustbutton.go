@@ -120,7 +120,7 @@ func (f *FrontEnd) pressBlocked(s surface.Selection, rest string) {
 		return
 	}
 	defer f.pressing.Delete(key)
-	caller := control.Caller{From: f.from(s.Author), Scopes: f.scopesIn(s.Ref.Conv.Channel), May: control.OpRead}
+	caller := control.Caller{Webhook: s.Author.Kind == surface.Webhook, From: f.from(s.Author), Scopes: f.scopesIn(s.Ref.Conv.Channel), May: control.OpRead}
 	switch choice {
 	case choiceWithout:
 		caller.May |= control.OpStart

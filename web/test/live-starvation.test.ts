@@ -138,3 +138,29 @@ test("401 from an overlap cancels a scheduled failure retry", async (t) => {
   assert.equal(d.counts.starts, starts);
   assertSnapshot(d, 1);
 });
+
+
+test("quiet retries back off to the cap, recover matching attention and reset the wait", async (t) => {
+  const d = await dashboard(t);
+  d.fail(); d.event(); await d.tick(150);
+  for (const delay of [2000, 4000, 8000, 16000, 30000, 30000]) {
+    const starts = d.counts.starts;
+    await d.tick(delay - 1);
+    assert.equal(d.counts.starts, starts, "no retry before the backoff delay");
+    await d.tick(1);
+    assert.equal(d.counts.starts, starts + 1, "one retry at the backoff delay");
+    assertSnapshot(d, 1);
+  }
+  d.recover(); d.latency(300);
+  await d.tick(30300);
+  assertSnapshot(d, 10);
+  const recovered = d.counts.starts;
+  await d.tick(30000);
+  assert.equal(d.counts.starts, recovered, "successful retry stops recovery");
+  d.fail(); d.event(); await d.tick(150);
+  const starts = d.counts.starts;
+  await d.tick(1999);
+  assert.equal(d.counts.starts, starts);
+  await d.tick(1);
+  assert.equal(d.counts.starts, starts + 1, "success resets the retry wait");
+});
