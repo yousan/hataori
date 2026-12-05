@@ -27,6 +27,7 @@ func lastText(t *testing.T, owner *wire.Client, id control.ThreadID) string {
 // content in docs/, and so does each wake: a file changed between two
 // wakes is new at the second.
 func TestSupervisorDocsAtEachLaunchAndWake(t *testing.T) {
+	t.Parallel()
 	host := t.TempDir()
 	design := filepath.Join(host, "design.md")
 	os.WriteFile(design, []byte("v1\n"), 0o644)

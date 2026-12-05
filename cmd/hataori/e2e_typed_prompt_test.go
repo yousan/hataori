@@ -25,8 +25,7 @@ func TestTypedPromptShowsInEveryLink(t *testing.T) {
 		cfg["scopes"].([]any)[0].(map[string]any)["show_in"] = []string{fakeSurface + ":c3"}
 	})
 	var c *core.Core
-	coreHook = func(got *core.Core) { c = got }
-	t.Cleanup(func() { coreHook = nil })
+	hooksAt(t, r.root).core = func(got *core.Core) { c = got }
 	startDaemon(t, r.root)
 	r.connected(t)
 	one := r.order(t, 0, "!go repo:"+bareRepo(t)+" screen on-the-screen")

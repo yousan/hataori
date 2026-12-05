@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"slices"
@@ -194,5 +195,69 @@ func TestEmptyTurnContextKeepsFailedLaunchInput(t *testing.T) {
 	}
 	if raw != `{"dir":"core-retained"}` {
 		t.Fatalf("empty hook replaced core's retained input: %s", raw)
+	}
+}
+
+// Context salvage and the process turn boundary must commit or roll back
+// together, including errors from the checked deletion and first-input write.
+func TestNewAgentContextAndTurnBoundaryAtomic(t *testing.T) {
+	for _, stage := range []string{"success", "delete", "boundary", "first_input"} {
+		t.Run(stage, func(t *testing.T) {
+			f := newFixture(t, options{})
+			for _, q := range []string{
+				`INSERT INTO threads(id,scope,key,started_by,state,created_at,updated_at) VALUES(1,'s','atomic','owner','idle',0,0)`,
+				`INSERT INTO sessions(id,thread_id,agent,state,created_at,updated_at,context,first_input) VALUES(1,1,'fake','idle',0,0,'A','{"context":"A"}')`,
+				`INSERT INTO turns(id,session_id,started_by,started_at,ended_at,status,background) VALUES(7,1,'caller',1,2,'completion',2)`,
+				`INSERT INTO pending_inputs(id,session_id,data,context,written) VALUES(42,1,'{"text":"x","new_context":"B"}','AB',1)`,
+			} {
+				if _, err := f.st.DB.Exec(q); err != nil {
+					t.Fatal(err)
+				}
+			}
+			trigger := map[string]string{
+				"delete":      `CREATE TRIGGER refuse_step BEFORE DELETE ON pending_inputs BEGIN SELECT RAISE(ABORT, 'refuse step'); END`,
+				"boundary":    `CREATE TRIGGER refuse_step BEFORE UPDATE OF agent_after_turn ON sessions BEGIN SELECT RAISE(ABORT, 'refuse step'); END`,
+				"first_input": `CREATE TRIGGER refuse_step BEFORE UPDATE OF first_input ON sessions BEGIN SELECT RAISE(ABORT, 'refuse step'); END`,
+			}[stage]
+			if trigger != "" {
+				if _, err := f.st.DB.Exec(trigger); err != nil {
+					t.Fatal(err)
+				}
+			}
+			first := firstInput{Context: "A"}
+			err := f.run.newAgent(context.Background(), 1, &first)
+			if (err == nil) != (stage == "success") {
+				t.Fatalf("newAgent: %v", err)
+			}
+			var owed, raw string
+			var boundary, pending int
+			if err := f.st.DB.QueryRow(`SELECT context,first_input,agent_after_turn FROM sessions WHERE id=1`).Scan(&owed, &raw, &boundary); err != nil {
+				t.Fatal(err)
+			}
+			var stored firstInput
+			if err := json.Unmarshal([]byte(raw), &stored); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.st.DB.QueryRow(`SELECT count(*) FROM pending_inputs WHERE id=42`).Scan(&pending); err != nil {
+				t.Fatal(err)
+			}
+			want, wantBoundary, wantPending := "AB", 7, 0
+			if stage != "success" {
+				want, wantBoundary, wantPending = "A", 0, 1
+			}
+			if owed != want || first.Context != want || stored.Context != want || boundary != wantBoundary || pending != wantPending {
+				t.Fatalf("owed=%q first=%q stored=%q boundary=%d pending=%d; want %q/%d/%d", owed, first.Context, stored.Context, boundary, pending, want, wantBoundary, wantPending)
+			}
+			if stage != "success" {
+				var context string
+				var stale int
+				if err := f.st.DB.QueryRow(`SELECT context,stale FROM pending_inputs WHERE id=42`).Scan(&context, &stale); err != nil {
+					t.Fatal(err)
+				}
+				if context != "AB" || stale != 0 {
+					t.Fatalf("pending rollback: context=%q stale=%d", context, stale)
+				}
+			}
+		})
 	}
 }

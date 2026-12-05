@@ -63,11 +63,10 @@ func (c *clock) add(d time.Duration) {
 	c.mu.Unlock()
 }
 
-// withClock gives the front ends of the daemons this test starts c as
-// their clock, checked often.
-func withClock(t *testing.T, c *clock) {
-	frontEndHook = func(fe *chat.FrontEnd) { fe.Now, fe.Tick, fe.Outbox.Now = c.now, 10*time.Millisecond, c.now }
-	t.Cleanup(func() { frontEndHook = nil })
+// withClock gives the front ends of the daemons this test starts at root c
+// as their clock, checked often.
+func withClock(t *testing.T, root string, c *clock) {
+	hooksAt(t, root).frontEnd = func(fe *chat.FrontEnd) { fe.Now, fe.Tick, fe.Outbox.Now = c.now, 10*time.Millisecond, c.now }
 }
 
 func TestFollowUpContinuesTheSameAgentSession(t *testing.T) {
@@ -91,9 +90,10 @@ func TestFollowUpContinuesTheSameAgentSession(t *testing.T) {
 }
 
 func TestLongTurnEndsWithItsAnswerPostedOnce(t *testing.T) {
+	t.Parallel()
 	c := &clock{}
-	withClock(t, c)
 	r := newChatRoot(t, nil)
+	withClock(t, r.root, c)
 	startDaemon(t, r.root)
 	r.connected(t)
 	th := r.order(t, 0, "!go repo:"+bareRepo(t)+" tool wait 8s\nreply done after a long time")
@@ -175,8 +175,8 @@ func TestLimitLoginAndCrashEachGiveOneLineAndOneFailure(t *testing.T) {
 }
 
 func TestProgressLineAppearsIsEditedAndRemoved(t *testing.T) {
+	t.Parallel()
 	c := &clock{}
-	withClock(t, c)
 	// The fake tool waits for the test instead of racing an eight-second
 	// sleep against scheduling, outbox commits, and clock changes.
 	bin := t.TempDir()
@@ -194,6 +194,7 @@ func TestProgressLineAppearsIsEditedAndRemoved(t *testing.T) {
 		adapter.Env = []string{"PATH=" + bin, "TOOL_RELEASE=" + release, "REAL_SLEEP=" + sleep}
 		adapters[fake.Name] = adapter
 	})
+	withClock(t, r.root, c)
 	startDaemon(t, r.root)
 	r.connected(t)
 	th := r.order(t, 0, "!go repo:"+bareRepo(t)+" tool wait 8s\nreply finished")
