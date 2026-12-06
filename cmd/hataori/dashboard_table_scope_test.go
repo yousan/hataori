@@ -17,6 +17,7 @@ import (
 // text, the config's name or the key. Driven by the real server with the
 // fake surface and the fake agent.
 func TestDashboardTableScopeNames(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		noText bool
@@ -37,8 +38,7 @@ func TestDashboardTableScopeNames(t *testing.T) {
 			r.driver.SetName(surface.Conversation{Channel: "c1"}, "#builds")
 			r.driver.SetName(surface.Conversation{Channel: "c3"}, "#rel")
 			if tc.noText {
-				dashboardHook = func(c *control.Caller) { c.NoText = true }
-				t.Cleanup(func() { dashboardHook = nil })
+				hooksAt(t, r.root).dashboard = func(c *control.Caller) { c.NoText = true }
 			}
 			runDaemon(t, r.root)
 			r.connected(t)

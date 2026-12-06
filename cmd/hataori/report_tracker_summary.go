@@ -16,12 +16,12 @@ import (
 )
 
 // Keep tracker input selection separate from the human-reviewed summary path.
-func requestedTrackerSummary(ctx context.Context, root string, cfg *instance.Config, db *sql.DB, thread int64, pos uint64) (report.Draft, error) {
+func requestedTrackerSummary(ctx context.Context, root string, cfg *instance.Config, db *sql.DB, thread int64, pos uint64, identity func(string) agent.ReportIdentity) (report.Draft, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
 		return report.Draft{}, err
 	}
-	return report.SummarizeTracker(ctx, db, thread, pos, reportIdentity, reportIssueURL, func(ctx context.Context, name, scope, prompt string) (string, error) {
+	return report.SummarizeTracker(ctx, db, thread, pos, identity, reportIssueURL, func(ctx context.Context, name, scope, prompt string) (string, error) {
 		settings, ok := cfg.Adapters[name]
 		if !ok {
 			return "", errors.New("failed thread's agent is no longer configured")

@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { verifyManifest } from '../src/manifest.mjs';
 import { stageDmgSource } from './dmg-source.mjs';
 import { detach } from './dmg-detach.mjs';
+import { retryHdiutil } from './hdiutil.mjs';
 import { dmgLayout, verifyFinderLayout, writeFinderLayout } from './dmg-layout.mjs';
 
 if (process.platform !== 'darwin' || process.env.CI !== 'true') throw new Error('Disposable hosted macOS CI required');
@@ -73,8 +74,8 @@ const attach = (file, mountpoint, ...mode) => execFileSync('/usr/bin/hdiutil',
 const work = await mkdtemp(path.join(desktop, 'out', 'dmg-layout-'));
 const writable = path.join(work, 'layout.dmg'), mountpoint = path.join(work, 'mount');
 const kilobytes = Number(execFileSync('/usr/bin/du', ['-sk', image.directory], { encoding: 'utf8' }).split(/\s/u)[0]);
-hdiutil('create', '-volname', dmgLayout.volumeName, '-srcfolder', image.directory, '-fs', 'HFS+', '-format', 'UDRW',
-  '-size', `${Math.ceil(kilobytes / 1024) + 32}m`, writable);
+await retryHdiutil(['create', '-volname', dmgLayout.volumeName, '-srcfolder', image.directory, '-fs', 'HFS+', '-format', 'UDRW',
+  '-size', `${Math.ceil(kilobytes / 1024) + 32}m`, writable]);
 await mkdir(mountpoint);
 attach(writable, mountpoint, '-readwrite');
 try {
@@ -83,7 +84,7 @@ try {
 } finally {
   await detach(mountpoint);
 }
-hdiutil('convert', writable, '-format', 'UDZO', '-o', dmg);
+await retryHdiutil(['convert', writable, '-format', 'UDZO', '-o', dmg]);
 hdiutil('verify', dmg);
 // The shipped image, not the writable one, must carry exactly the allowed members and layout.
 attach(dmg, mountpoint, '-readonly');

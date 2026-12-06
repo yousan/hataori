@@ -45,7 +45,7 @@ var commitID = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 func buildVersion() string {
 	v := version.Version
-	if v != "dev" && !cliVersion.MatchString(v) {
+	if !validBuildLabel(v) {
 		v = "unknown"
 	}
 	b := version.ReadBuild()

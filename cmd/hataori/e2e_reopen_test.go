@@ -159,6 +159,7 @@ func (r *reopenRoot) before(t *testing.T, th surface.Conversation, a, b string) 
 // directory: the agent remembers the earlier turn. A thread that is not
 // closed is refused.
 func TestHostReopenResumesTheConversation(t *testing.T) {
+	t.Parallel()
 	r := newReopenRoot(t, nil)
 	th, num, ws := r.closed(t, 0, "first")
 	other, _, _ := r.idleThread(t, 1, "open")
@@ -209,6 +210,7 @@ func TestHostReopenResumesTheConversation(t *testing.T) {
 // the thread and delivers the held message. Anyone else's message gets
 // the closed line alone.
 func TestReopenButtonDeliversTheHeldMessage(t *testing.T) {
+	t.Parallel()
 	r := newReopenRoot(t, nil)
 	th, _, _ := r.closed(t, 0, "first")
 
@@ -301,6 +303,7 @@ func TestReopenButtonDeliversTheHeldMessage(t *testing.T) {
 // line that says so, and no other; the new conversation's first prompt says that the
 // chat thread holds the earlier exchange.
 func TestReopenWhenTheConversationIsGone(t *testing.T) {
+	t.Parallel()
 	r := newReopenRoot(t, nil)
 	th, num, ws := r.closed(t, 0, "first")
 	files, _ := filepath.Glob(filepath.Join(r.conversations, "*"))
@@ -446,6 +449,7 @@ func TestReopenARemovedThreadAfterThePurge(t *testing.T) {
 // archived it. So is one that was there before its link, which only the
 // chat service archives (#870).
 func TestReopenUnarchivesTheChatThread(t *testing.T) {
+	t.Parallel()
 	for _, on := range []bool{true, false} {
 		r := newReopenRoot(t, func(cfg map[string]any) {
 			cfg["scopes"].([]map[string]any)[0]["archive_when_asleep"] = on
@@ -573,6 +577,7 @@ func TestReopenFindsAnUnrecordedTrashEntry(t *testing.T) {
 // Two held messages whose buttons are pressed right after each other are
 // both sent, though the thread is still starting for the first.
 func TestTwoHeldMessagesAreBothSent(t *testing.T) {
+	t.Parallel()
 	r := newReopenRoot(t, nil)
 	th, _, _ := r.closed(t, 0, "first")
 	r.driver.Inject(th, fakesurface.Person(e2eOwner), "reply one")
