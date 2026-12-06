@@ -410,7 +410,7 @@ func (d *Driver) EditDecoration(ctx context.Context, ref surface.MessageRef, m s
 }
 
 func (d *Driver) edit(ctx context.Context, ref surface.MessageRef, m surface.Message, client rest.Client) error {
-	hadLinks := len(m.Links) > 0
+	hadReport := len(m.Links) > 0 || m.AttachmentNotice != ""
 	var renderErr error
 	m, renderErr = d.renderLinks(m)
 	if renderErr != nil {
@@ -439,7 +439,7 @@ func (d *Driver) edit(ctx context.Context, ref surface.MessageRef, m surface.Mes
 	// An edit replaces the message: no choices remove its buttons and its
 	// menu.
 	body := map[string]any{"content": m.Text, "components": buttons}
-	if hadLinks {
+	if hadReport {
 		body["attachments"] = []any{}
 	} // Replace any previous downloadable report.
 	return wrap("edit", client.Do(rest.UpdateMessage.Compile(nil, ch, id), body, nil, rest.WithCtx(ctx)))

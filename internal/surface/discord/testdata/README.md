@@ -201,3 +201,14 @@ reviews, Linux/macOS CI, ordinary merge and exact actual-main CI gates.
 
 This remains driver capability, not an available supervisor history tool.
 Caller authorization, provenance and agent-tool wiring remain separate work.
+
+## Tracker offer expectations
+
+`report-tracker/*.expected.json` contains expected outgoing content and
+components for the tracker offer, automatic attachment receipt and declined
+notice. `TestTrackerChoicesAndReceiptCapturedResponses` compares these with
+requests while replaying the existing `v10/person/` DM response captures and
+checking button shape against `v10/choices/rest-post-buttons.json`. These are
+request expectations, not new service captures. No production payload or live
+tracker is used. Tracker messages and their complete attachments have no issue
+link; legacy no-destination link fixtures and boundary tests remain unchanged.

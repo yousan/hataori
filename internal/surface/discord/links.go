@@ -50,7 +50,7 @@ func (d *Driver) renderLinks(m surface.Message) (surface.Message, error) {
 			m.Text += "\n" + link.Label + ": <" + link.URL + ">"
 		}
 	}
-	if hadLinks && length(m.Text) > maxText {
+	if (hadLinks || m.AttachmentNotice != "") && length(m.Text) > maxText {
 		return surface.Message{}, &linkOverflow{message: original}
 	}
 	return m, nil
@@ -84,6 +84,9 @@ func (d *Driver) linkFile(ctx context.Context, conv surface.Conversation, key, e
 		"content":    "The complete draft and URL exceed Discord's 2000 UTF-16 code-unit message limit. Download report-draft.txt for the complete text. This download is private; review it before sharing. If you request a summary, recent thread events go to your configured agent and use your agent quota. Nothing is submitted automatically.",
 		"components": rows, "allowed_mentions": map[string]any{"parse": []string{}}, "flags": 4,
 		"attachments": []map[string]any{{"id": 0, "filename": "report-draft.txt"}},
+	}
+	if m.AttachmentNotice != "" {
+		body["content"] = m.AttachmentNotice + "\nDownload report-draft.txt for the complete report."
 	}
 	route := rest.CreateMessage.Compile(nil, ch)
 	if editID != "" {
