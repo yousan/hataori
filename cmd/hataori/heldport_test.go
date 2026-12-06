@@ -118,6 +118,7 @@ func (l *heldListener) Addr() net.Addr { return l.h.ln.Addr() }
 // daemon is restarted (#696): whoever tries gets none, and the daemon comes
 // up.
 func TestHeldPortsAreNotTaken(t *testing.T) {
+	t.Parallel()
 	d := newPasskeyDash(t)
 	for range 2 {
 		var taken []net.Listener
@@ -127,6 +128,11 @@ func TestHeldPortsAreNotTaken(t *testing.T) {
 			}
 		}
 		stop := runDaemon(t, d.root)
+		// The control socket can serve before the local HTTP accept loop.
+		// Observe this exact held listener without minting a link first.
+		if code, _ := d.do("HEAD", "http://"+d.local, "/", "", "", nil); code != 200 {
+			t.Fatalf("the local listener's page: %d", code)
+		}
 		if link := signinLink(t, d.root); openLink(t, link) == "" {
 			t.Fatal("no session on the loopback listener")
 		}

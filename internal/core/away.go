@@ -30,11 +30,17 @@ type heldAction struct {
 	Input  control.Input  `json:"input,omitempty"`
 	Answer control.Answer `json:"answer,omitempty"`
 	Busy   control.Busy   `json:"busy,omitempty"`
+	// Private durable metadata: control.Input deliberately omits both on wire.
+	Attachments []control.IncomingFile `json:"attachments,omitempty"`
+	Files       []control.InputFile    `json:"files,omitempty"`
 }
 
 // RevalidateInitial runs inside the read commit before unwritten initial
 // input. A ready event may have changed creating to idle during catch-up.
 func (c *Core) RevalidateInitial(ctx context.Context, tx *store.Tx, sid int64) error {
+	if err := c.revalidateSubscriptionInitial(ctx, tx, sid); err != nil {
+		return err
+	}
 	if c.Deferred != nil {
 		if err := c.Deferred.RevalidateTx(ctx, tx, sid, "first"); err != nil {
 			if !errors.Is(err, ErrForbidden) {
@@ -78,7 +84,7 @@ func (c *Core) RevalidateInitial(ctx context.Context, tx *store.Tx, sid int64) e
 	if f.NoInput || f.Written {
 		return nil
 	}
-	old := control.Caller{Principal: f.Principal, From: f.From, Via: f.Via}
+	old := control.Caller{Webhook: f.Webhook, Principal: f.Principal, From: f.From, Via: f.Via}
 	var fresh control.Caller
 	var err error
 	if c.Away.Caller == nil || !c.Scopes[scope].Enabled {
@@ -102,7 +108,7 @@ func (c *Core) RevalidateInitial(ctx context.Context, tx *store.Tx, sid int64) e
 		if api.caller.Principal != old.Principal {
 			err = ErrForbidden
 		} else {
-			err = api.act(op, name, scope)
+			err = api.act(ctx, op, name, scope)
 		}
 	}
 	if err == nil {
@@ -144,7 +150,7 @@ func (c *Core) RevalidateInitial(ctx context.Context, tx *store.Tx, sid int64) e
 }
 
 func (c *Core) keepPendingAuthority(ctx context.Context, tx *store.Tx, pending int64, caller control.Caller, op control.Ops) error {
-	if c.Away == nil {
+	if c.Away == nil && c.Subscriptions == nil {
 		return nil
 	}
 	caller.May = 0
@@ -163,6 +169,9 @@ func (c *Core) keepPendingAuthority(ctx context.Context, tx *store.Tx, pending i
 // RevalidatePending covers accepted-before-disconnection inputs, including the
 // race between a successful API readiness check and the first transport write.
 func (c *Core) RevalidatePending(ctx context.Context, sid, pending int64) error {
+	if err := c.revalidateSubscriptionPending(ctx, sid, pending); err != nil {
+		return err
+	}
 	if c.Deferred != nil {
 		var refused error
 		err := c.Store.Update(ctx, func(tx *store.Tx) error {
@@ -211,7 +220,9 @@ func (c *Core) RevalidatePending(ctx context.Context, sid, pending int64) error 
 	} else if a.Operation != control.OpSend {
 		return ErrForbidden
 	}
-	if _, err := api.actThread(ctx, a.Operation, name, id); err != nil {
+	// Billing was checked above, where refusals archive the accepted payload.
+	// A second probe here could withdraw work without preserving it.
+	if _, err := api.actThreadGrant(ctx, a.Operation, name, id); err != nil {
 		return err
 	}
 	return api.ordinaryOnly(ctx, name, scope, id)
@@ -319,6 +330,13 @@ func (a *api) hold(ctx context.Context, id control.ThreadID, kind, key, request 
 		body.Caller = a.caller
 		body.Caller.May = 0
 		body.Caller.Scopes = nil
+		body.Files = body.Input.Files
+		body.Attachments = append([]control.IncomingFile(nil), body.Input.Attachments...)
+		for i := range body.Attachments {
+			// Held actions belong to remote workers, which get named skips.
+			// Their retained receipt needs the name, never a signed URL.
+			body.Attachments[i].URL = ""
+		}
 		data, err := json.Marshal(body)
 		if err != nil {
 			return err
@@ -392,6 +410,7 @@ func (c *Core) DispatchHeld(ctx context.Context) error {
 		if err = json.Unmarshal([]byte(v.data), &body); err != nil {
 			return err
 		}
+		body.Input.Attachments, body.Input.Files = body.Attachments, body.Files
 		var scope, repo, run string
 		var sid int64
 		if err = c.Store.DB.QueryRowContext(ctx, `SELECT t.scope,t.repo,s.id,x.run FROM threads t JOIN sessions s ON s.id=(SELECT max(v.id) FROM sessions v WHERE v.thread_id=t.id) JOIN session_machine_runs x ON x.session_id=s.id WHERE t.id=?`, v.thread).Scan(&scope, &repo, &sid, &run); err != nil {

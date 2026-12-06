@@ -44,6 +44,7 @@ func titlesRig(t *testing.T, r *chatRoot, inputs ...string) (*wire.Client, []con
 // the All threads table, with the whole title in the tooltip; the details
 // panel writes it short too, whole in its tooltip (#631).
 func TestDashboardThreadTitles(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, func(cfg map[string]any) { cfg["dashboard"] = map[string]any{"listen": "127.0.0.1:0"} })
 	const (
 		issue  = "Do https://github.com/acme/widgets/issues/12 (fix the login)"
@@ -107,7 +108,7 @@ func TestDashboardThreadTitles(t *testing.T) {
 	})()`, "Do widgets#12 (fix the login)", issue))
 
 	// 3. The chat thread's own name, from the surface, and its rename.
-	b.click(`.tabbar .tab[data-tab=all] .tab-main`)
+	b.click(`[data-app-view=overview]`)
 	d, err := c.Thread(ctx, ids[3], 0, 0)
 	if err != nil || len(d.Links) == 0 || d.Links[0].Thread == "" {
 		t.Fatalf("the thread's link: %+v, %v", d.Links, err)
@@ -126,9 +127,9 @@ func TestDashboardThreadTitles(t *testing.T) {
 // A caller that may not read text gets neither a thread's first line nor
 // its chat thread's name.
 func TestDashboardThreadNameWithheld(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, func(cfg map[string]any) { cfg["dashboard"] = map[string]any{"listen": "127.0.0.1:0"} })
-	dashboardHook = func(c *control.Caller) { c.NoText = true }
-	t.Cleanup(func() { dashboardHook = nil })
+	hooksAt(t, r.root).dashboard = func(c *control.Caller) { c.NoText = true }
 	c, ids := titlesRig(t, r, "reply secret-first-line")
 	ctx := context.Background()
 	d, err := c.Thread(ctx, ids[0], 0, 0)

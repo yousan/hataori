@@ -54,7 +54,7 @@ func conversationOf(evs []control.Event) []string {
 func (b *browser) shownConversation(selector string) []string {
 	b.t.Helper()
 	var out []string
-	b.eval(fmt.Sprintf(`[...document.querySelectorAll('%s .conv-list > li')].map(l => l.dataset.kind + ':' + l.dataset.pos)`, selector), &out)
+	b.eval(fmt.Sprintf(`[...document.querySelectorAll('%s .conv-list li[data-kind]')].map(l => l.dataset.kind + ':' + l.dataset.pos)`, selector), &out)
 	return out
 }
 
@@ -83,6 +83,7 @@ func (b *browser) untilConversation(what, selector string, c *wire.Client, id co
 // turns with their times; it follows new events, and after the page's
 // stream is cut and comes back it has every event once.
 func TestDashboardConversation(t *testing.T) {
+	t.Parallel()
 	root := terminalRoot(t)
 	once := filepath.Join(t.TempDir(), "fail-once")
 	setConfig(t, root, func(cfg map[string]any) {
@@ -194,7 +195,7 @@ func TestDashboardConversation(t *testing.T) {
 		Kind, Head, Text, Rest string
 		Open                   bool
 	}
-	b.eval(fmt.Sprintf(`[...document.querySelectorAll('%s .conv-list > li')].map(l => ({
+	b.eval(fmt.Sprintf(`[...document.querySelectorAll('%s .conv-list li[data-kind]')].map(l => ({
 		kind: l.dataset.kind,
 		head: l.querySelector('.conv-head, summary')?.textContent ?? l.textContent,
 		text: l.querySelector('.conv-text')?.textContent ?? '',
@@ -231,10 +232,11 @@ func TestDashboardConversation(t *testing.T) {
 		t.Fatalf("no turn end with its outcome and when: %+v", entries)
 	}
 	var markup int
-	b.eval(fmt.Sprintf(`document.querySelectorAll('%s .conv-list :is(b, strong, a, h1, ul, li li)').length`, conv), &markup)
+	b.eval(fmt.Sprintf(`document.querySelectorAll('%s .conv-list :is(b, strong, a, h1, ul), .conv-text li').length`, conv), &markup)
 	if markup != 0 {
 		t.Fatal("text in the conversation was read as markup")
 	}
+	b.click(conv + ` .execution-group > details > summary`)
 	b.click(conv + ` .conv-tool summary`)
 	var detail string
 	b.eval(fmt.Sprintf(`(() => { const d = document.querySelector('%s .conv-tool details'); return d.open ? d.querySelector('.conv-tool-detail').textContent : ''; })()`, conv), &detail)
@@ -313,6 +315,7 @@ func lastInput(evs []control.Event) uint64 {
 // conversation, which starts at the end and reads older entries as it is
 // scrolled to the top, until the thread's first input, each entry once.
 func TestDashboardConversationLongThread(t *testing.T) {
+	t.Parallel()
 	root := newRoot(t) // the fake agent on pipes: no terminal
 	withDashboard(t, root, map[string]any{"listen": "127.0.0.1:0"})
 	runDaemon(t, root)
@@ -354,18 +357,22 @@ func TestDashboardConversationLongThread(t *testing.T) {
 	b.until("the thread in the tree", fmt.Sprintf(`!!document.querySelector('[data-section=threads] .row[data-thread="%d"]')`, id))
 	b.click(fmt.Sprintf(`[data-section=threads] .row[data-thread="%d"]`, id))
 	conv := fmt.Sprintf(`.pane[data-pane="0"] [data-conversation="%d"]`, id)
-	b.until("the conversation", fmt.Sprintf(`document.querySelectorAll('%s .conv-list > li').length > 0`, conv))
+	b.until("the conversation", fmt.Sprintf(`document.querySelectorAll('%s .conv-list li[data-kind]').length > 0`, conv))
 	var switches int
 	b.eval(`document.querySelectorAll('.pane[data-pane="0"] .view-switch').length`, &switches)
 	if switches != 0 {
 		t.Fatal("a session without a terminal offers a terminal view")
 	}
-	firstEntry := fmt.Sprintf(`%s .conv-list > li[data-kind=input][data-pos="%d"]`, conv, firstInput)
+	firstEntry := fmt.Sprintf(`%s .conv-list li[data-kind][data-kind=input][data-pos="%d"]`, conv, firstInput)
 	var shownFirst bool
 	b.eval(fmt.Sprintf(`!!document.querySelector('%s') || document.querySelector('%s').dataset.start === 'yes'`, firstEntry, conv), &shownFirst)
 	if shownFirst {
 		t.Fatal("the conversation starts at the thread's first input, not at its end")
 	}
+	// Expand execution groups before exercising the same held-read/scroll
+	// anchor assertions; semantic entries remain exact and inspectable.
+	b.eval(fmt.Sprintf(`document.querySelectorAll('%s .execution-group > details').forEach(e => {e.open=true});true`, conv), nil)
+	b.until("expanded execution history", fmt.Sprintf(`!!document.querySelector('%s .execution-group > details[open]')`, conv))
 
 	// Older entries keep the entry at the top where the person sees it when
 	// they come, even when the person scrolled and a new turn's entries came
@@ -380,14 +387,14 @@ func TestDashboardConversationLongThread(t *testing.T) {
 	}
 	topOf := func() top {
 		var x top
-		b.eval(fmt.Sprintf(`(() => { const c = document.querySelector('%s'); const l = c.querySelector('.conv-list > li');
-			return {pos: l.dataset.pos, offset: l.getBoundingClientRect().top - c.getBoundingClientRect().top, n: c.querySelectorAll('.conv-list > li').length}; })()`, conv), &x)
+		b.eval(fmt.Sprintf(`(() => { const c = document.querySelector('%s'); const l = c.querySelector('.conv-list li[data-kind]');
+			return {pos: l.dataset.pos, offset: l.getBoundingClientRect().top - c.getBoundingClientRect().top, n: c.querySelectorAll('.conv-list li[data-kind]').length}; })()`, conv), &x)
 		return x
 	}
 	before := topOf()
 	offsetOf := func(pos string) float64 {
 		var o float64
-		b.eval(fmt.Sprintf(`(() => { const c = document.querySelector('%s'); const l = c.querySelector('.conv-list > li[data-pos="%s"]');
+		b.eval(fmt.Sprintf(`(() => { const c = document.querySelector('%s'); const l = c.querySelector('.conv-list li[data-kind][data-pos="%s"]');
 			return l.getBoundingClientRect().top - c.getBoundingClientRect().top; })()`, conv, pos), &o)
 		return o
 	}
@@ -406,9 +413,9 @@ func TestDashboardConversationLongThread(t *testing.T) {
 		t.Fatalf("a new turn moved the view the person scrolled: the entry went from %v to %v px", before.Offset, o)
 	}
 	b.call("Fetch.continueRequest", map[string]any{"requestId": held})
-	b.until("the older entries", fmt.Sprintf(`document.querySelectorAll('%s .conv-list > li').length > %d && document.querySelector('%s .conv-list > li').dataset.pos !== %q`, conv, before.N+2, conv, before.Pos))
+	b.until("the older entries", fmt.Sprintf(`document.querySelectorAll('%s .conv-list li[data-kind]').length > %d && document.querySelector('%s .conv-list li[data-kind]').dataset.pos !== %q`, conv, before.N+2, conv, before.Pos))
 	var kept float64
-	b.eval(fmt.Sprintf(`(() => { const c = document.querySelector('%s'); const l = c.querySelector('.conv-list > li[data-pos="%s"]');
+	b.eval(fmt.Sprintf(`(() => { const c = document.querySelector('%s'); const l = c.querySelector('.conv-list li[data-kind][data-pos="%s"]');
 		return l.getBoundingClientRect().top - c.getBoundingClientRect().top; })()`, conv, before.Pos), &kept)
 	if kept < before.Offset-2 || kept > before.Offset+2 {
 		t.Fatalf("the entry at the top moved from %v to %v px when older entries came", before.Offset, kept)
@@ -454,6 +461,7 @@ func (b *browser) paused(what string) string {
 // (here, 240 of a subagent with no tool, before its last entries) is read
 // back to its first input all the same, without scrolling.
 func TestDashboardConversationSkipsWhatItDoesNotShow(t *testing.T) {
+	t.Parallel()
 	root := newRoot(t)
 	withDashboard(t, root, map[string]any{"listen": "127.0.0.1:0"})
 	runDaemon(t, root)
@@ -486,17 +494,17 @@ func TestDashboardConversationSkipsWhatItDoesNotShow(t *testing.T) {
 	b.until("the thread in the tree", fmt.Sprintf(`!!document.querySelector('[data-section=threads] .row[data-thread="%d"]')`, id))
 	b.click(fmt.Sprintf(`[data-section=threads] .row[data-thread="%d"]`, id))
 	conv := fmt.Sprintf(`.pane[data-pane="0"] [data-conversation="%d"]`, id)
-	b.until("the thread's start, without scrolling", fmt.Sprintf(`document.querySelector('%s')?.dataset.start === 'yes' && !!document.querySelector('%s .conv-list > li[data-kind=input]')`, conv, conv))
+	b.until("the thread's start, without scrolling", fmt.Sprintf(`document.querySelector('%s')?.dataset.start === 'yes' && !!document.querySelector('%s .conv-list li[data-kind][data-kind=input]')`, conv, conv))
 	b.untilConversation("the whole thread", conv, c, id)
 }
 
 // A caller that may not read text sees "text withheld" in place of every
 // input, question, answer and text of the agent, and none of the text.
 func TestDashboardConversationWithheld(t *testing.T) {
+	t.Parallel()
 	root := newRoot(t)
 	withDashboard(t, root, map[string]any{"listen": "127.0.0.1:0"})
-	dashboardHook = func(c *control.Caller) { c.Scopes, c.NoText = []string{"s"}, true }
-	t.Cleanup(func() { dashboardHook = nil })
+	hooksAt(t, root).dashboard = func(c *control.Caller) { c.Scopes, c.NoText = []string{"s"}, true }
 	runDaemon(t, root)
 	c, err := wire.Dial(root)
 	if err != nil {
@@ -535,7 +543,7 @@ func TestDashboardConversationWithheld(t *testing.T) {
 	var withheld map[string]int
 	b.eval(fmt.Sprintf(`(() => {
 		const n = {};
-		for (const l of document.querySelectorAll('%s .conv-list > li')) {
+		for (const l of document.querySelectorAll('%s .conv-list li[data-kind]')) {
 			const w = l.querySelector('.withheld');
 			if (w && w.textContent === 'text withheld') n[l.dataset.kind] = (n[l.dataset.kind] ?? 0) + 1;
 		}

@@ -28,6 +28,12 @@ type Row struct {
 	Part    int    // which of the event's messages this is
 	Conv    surface.Conversation
 	Message surface.Message
+	// From is the earliest event covered by the content, including the
+	// start of a summarized turn or subagent. Zero means Event. It gates
+	// restored links without changing the row's delivery identity.
+	From uint64
+	// activity is an internal delivery checkpoint, never sent to the surface.
+	activity *activityCheckpoint
 	// Decoration marks a message that may be lost: it is dropped after
 	// MaxFailures failed posts and never holds back the rows behind it. Any
 	// other post that fails holds them back until it is posted, or is given
@@ -150,7 +156,8 @@ type message struct {
 	Status   int     `json:"status,omitempty"`
 	// Lit names the message a lamp is on, the same for every lamp on it:
 	// "row:<event>.<part>" or "msg:<channel>/<thread>/<id>".
-	Lit string `json:"lit,omitempty"`
+	Lit      string              `json:"lit,omitempty"`
+	Activity *activityCheckpoint `json:"activity,omitempty"`
 }
 
 type ref struct {
@@ -162,7 +169,7 @@ type ref struct {
 func encode(r Row) ([]byte, error) {
 	m := r.Message
 	s := message{Text: m.Text, Files: m.Files, Choices: m.Choices, Multi: m.Multi, Notify: m.Notify, Quiet: m.Quiet,
-		ReplyRow: r.ReplyToRow, Op: r.Op, Target: r.Target}
+		ReplyRow: r.ReplyToRow, Op: r.Op, Target: r.Target, Activity: r.activity}
 	if r := m.ReplyTo; r != nil {
 		s.ReplyTo = &ref{Channel: r.Conv.Channel, Thread: r.Conv.Thread, ID: r.ID}
 	}
@@ -212,13 +219,22 @@ func (o *Outbox) WriteTx(ctx context.Context, tx *store.Tx, rows ...Row) error {
 		if err != nil {
 			return fmt.Errorf("chat: outbox: %w", err)
 		}
+		from := r.From
+		if from == 0 || (r.Event != 0 && from > r.Event) {
+			from = r.Event
+		}
 		// link: the link of the conversation, or 0 (design, section 5.2).
+		// Check the earliest covered event, not just the key: a new end
+		// event cannot authorize older activity or a subagent's name.
+		// A notice with no covered event is fresh, not replayed output.
 		_, err = tx.ExecContext(ctx, `INSERT INTO chat_outbox
-			(client, event, part, channel, thread, message, decoration, created_at, link) VALUES (?, ?, ?, ?, ?, ?, ?, ?,
-			coalesce((SELECT id FROM links WHERE client = ? AND channel = ? AND thread = ?), 0))
+			(client, event, part, channel, thread, message, decoration, created_at, link) SELECT ?, ?, ?, ?, ?, ?, ?, ?,
+			coalesce((SELECT id FROM links WHERE client = ? AND channel = ? AND thread = ?), 0)
+			WHERE ? = 0 OR NOT EXISTS (SELECT 1 FROM links WHERE client = ? AND channel = ? AND thread = ? AND output_after >= ?)
 			ON CONFLICT (client, event, link, part) DO NOTHING`,
 			o.Client, r.Event, r.Part, r.Conv.Channel, r.Conv.Thread, string(msg), r.Decoration, now,
-			o.Client, r.Conv.Channel, r.Conv.Thread)
+			o.Client, r.Conv.Channel, r.Conv.Thread,
+			from, o.Client, r.Conv.Channel, r.Conv.Thread, from)
 		if err != nil {
 			return fmt.Errorf("chat: outbox: write %s: %w", r.Key(), err)
 		}
@@ -492,12 +508,15 @@ func (o *Outbox) send(ctx context.Context, conv surface.Conversation, r pending)
 	if meta.Op == Archive || meta.Op == Unarchive {
 		return o.archive(ctx, conv, r, meta.Op)
 	}
+	if o.activityPredecessor(ctx, conv, r, meta) {
+		return failedPost
+	}
 	text, out, ok := o.hooked(ctx, conv, r, m.Text, len(m.Files) > 0, false)
 	if !ok {
 		return out
 	}
 	m.Text = text
-	ref, err := o.Driver.Post(ctx, conv, k, m)
+	ref, err := o.postActivity(ctx, conv, k, m, r.part)
 	if err == nil {
 		return o.sent(ctx, r, ref, m.Text)
 	}

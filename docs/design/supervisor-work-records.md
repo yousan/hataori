@@ -57,6 +57,8 @@ no accepted reminder/event there is no autonomous wake guarantee. Missing model
 budget or external evidence remains a wait; never mark it complete to escape a
 limit. Existing loop, autonomy, approval, repository and capability checks apply.
 
+A hold placed, accepted from a person or included in an order names an observable lift condition and a re-check time in the same message; retain both in notes and, when used, the existing record's `wait`/`next` text. Set a reminder separately, retaining its receipt or explicit scheduling refusal/uncertainty under the existing limits. At the re-check, read the fact and either lift the hold and tell its holder when authorized, renew it with a new time/reminder, or ask the person once outside quiet hours if the hold rests on their word or on a source worker that is no longer running. On observing that worker asleep, closed or stopped, re-check immediately; keep the hold while awaiting a person's answer and schedule the next permitted reminder during quiet hours. Elapsed time, worker state and stored policy never supply approval or waive provider/authority gates. This is a model instruction using existing records and reminders, not a schema change or automatic release mechanism.
+
 The user chooses the completion condition and report style. A reviewed merge
 plus exact-main CI and a sourced research answer use the same record machinery.
 Core recognizes neither as universal success. Next action text executes nothing;
@@ -94,3 +96,41 @@ A replacement supervisor thread requires explicit destination repair. Corrupt or
 unreadable data produces a blocked-record notice on the next permitted wake.
 Interruption, budget-boundary races, revocation after wake freezing and report
 crash windows require observation/follow-up; they are not claimed solved here.
+
+## Pending report recovery (#1125)
+
+This iteration follows the accepted initial slice; it does not reopen its trial.
+The existing scope-file write journal retains one settled canonical
+`notes/work.json` write per directory, with its actual writer, event boundary and
+content version. Settlement after restart retains that association too. No record
+schema, protocol or database migration is added. A byte-identical rewrite retains
+the association; changed content (including only evidence/receipt/next text)
+supersedes it and can request fresh rendering. Do not rewrite completed work just
+to acknowledge transport, or use unknown delivery to justify a new version/report;
+fresh reporting needs an explicit new request. This is a tool instruction, not a
+machine-enforced authorization for record edits. Preserve a pending report before
+replacing its work, just as unfinished work must be preserved.
+
+For a complete record, the next otherwise permitted own wake distinguishes a
+pending rendering from a final already prepared. The original writer's final
+counts only in its actual open turn and only if it is the recorded own thread.
+Recovery finals must belong to an own wake whose accepted input includes the
+exact journal/version marker. Unrelated conversation/person turns do not count.
+The model reads the current record before rendering its ordinary final answer;
+the recovered prompt grants no action, sender, reminder or budget exemption.
+
+Any associated final, including empty/quiet or policy-held output, stops further
+rendering requests. Existing ordinary outbox keys distinguish prepared without
+known enqueue, enqueued/unconfirmed, observed sent, refused/cancelled and unknown.
+These are observations, not a new delivery promise. Digest/suppressed output can
+remain prepared without a directly correlated ordinary receipt. Refused or
+unknown results never authorize a duplicate; existing transport owns retries.
+Report content/adequacy remains the model's assessment under the user policy.
+
+Legacy or externally edited records without a matching retained write, unreadable
+associations, and histories exceeding the bounded 1024-event correlation window
+remain visibly unknown and require explicit reconciliation. There is no new wake
+source: without an already accepted event/reminder, no autonomous recovery time
+is promised. Frozen-wake policy/revocation races and exactly-once transport remain
+outside this iteration. Operator deployment/trial and safety monitoring stay with
+their existing owner; this worker performs only isolated fake regressions.

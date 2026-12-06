@@ -27,6 +27,7 @@ import (
 // used is found in no file under the root, the database included, and in
 // nothing the daemon logged.
 func TestSignInLinkForAPersonInChat(t *testing.T) {
+	t.Parallel()
 	root := newRoot(t)
 	p := filepath.Join(root, instance.ConfigFile)
 	b, _ := os.ReadFile(p)
@@ -45,8 +46,7 @@ func TestSignInLinkForAPersonInChat(t *testing.T) {
 	b, _ = json.Marshal(cfg)
 	os.WriteFile(p, b, 0o600)
 	var c *core.Core
-	coreHook = func(got *core.Core) { c = got }
-	t.Cleanup(func() { coreHook = nil })
+	hooksAt(t, root).core = func(got *core.Core) { c = got }
 	stop, logged := runDaemonLog(t, root)
 
 	ctx := context.Background()
