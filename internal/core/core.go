@@ -407,6 +407,8 @@ type Core struct {
 	// state in a Send: sendHooks's and its transaction's.
 	stateRead func()
 
+	channelNames channelNameSources
+
 	locks   keyedMutex
 	places  places
 	hostOps hostOpSet
@@ -2718,7 +2720,7 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 			}
 			if aside.Valid {
 				a.c.held.refused(id)
-				return fmt.Errorf("core: send to %v: a wake's conversation runs: %w", id, ErrBusy)
+				return fmt.Errorf("core: send to %v: %w: %w", id, control.ErrWakeRunning, ErrBusy)
 			}
 		}
 		var question string

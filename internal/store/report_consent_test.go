@@ -38,3 +38,54 @@ func TestReportConsentUpgradeRequiresFreshGrant(t *testing.T) {
 		t.Fatal("migration fabricated provenance or lost historical grant")
 	}
 }
+
+// The deployed main schema ends at dashboard channel names. It must retain
+// every existing step and upgrade through all three appended tracker steps.
+func TestReportTrackerUpgradeFromCurrentMain(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "state.db")
+	mainSteps := slices.IndexFunc(migrations, func(m Migration) bool { return m.Name == "dashboard channel names" }) + 1
+	if mainSteps == 0 {
+		t.Fatal("missing main schema boundary")
+	}
+	for i, name := range []string{"report_tracker", "report_consent_provenance", "report_tracker_context"} {
+		if migrations[mainSteps+i].Name != name {
+			t.Fatalf("step %d: want %s", mainSteps+i+1, name)
+		}
+	}
+	st, err := open(ctx, path, migrations[:mainSteps])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(`INSERT INTO dashboard_channel_names(scope,binding,name,revision) VALUES('fixture','binding','name',1)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st, err = open(ctx, path, migrations)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if version, err := st.Version(ctx); err != nil || version != mainSteps+3 {
+		t.Fatalf("version %d: %v", version, err)
+	}
+	var name string
+	if err := st.DB.QueryRow(`SELECT name FROM dashboard_channel_names WHERE scope='fixture'`).Scan(&name); err != nil || name != "name" {
+		t.Fatalf("main data changed: %q %v", name, err)
+	}
+	for _, query := range []string{
+		`SELECT report_revision,report_shown_revision,report_presentation FROM report_offers`,
+		`SELECT owner_provenance,grantor,revoked FROM report_sharing`,
+		`SELECT host FROM report_sends`,
+		`SELECT draft FROM report_failures`,
+	} {
+		rows, err := st.DB.Query(query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows.Close()
+	}
+	t.Logf("main schema %d; tracker steps %d-%d", mainSteps, mainSteps+1, mainSteps+3)
+}
