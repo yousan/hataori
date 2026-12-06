@@ -35,9 +35,8 @@ func remindTest(t *testing.T, more ...func(cfg map[string]any)) (*wakeTest, func
 		mu    sync.Mutex
 		issue func(string) (string, error)
 	)
-	supervisorHook = func(i func(string) (string, error), _ func(string)) { mu.Lock(); issue = i; mu.Unlock() }
-	t.Cleanup(func() { supervisorHook = nil })
 	wt := newWakeTest(t, more...)
+	hooksAt(t, wt.r.root).supervisor = func(i func(string) (string, error), _ func(string)) { mu.Lock(); issue = i; mu.Unlock() }
 	return wt, func() *wire.Client {
 		mu.Lock()
 		defer mu.Unlock()
@@ -59,6 +58,7 @@ func remindIn(t *testing.T, c *wire.Client, d time.Duration, note string) contro
 // time and not before, with its note, under a key of its own, and lists it
 // as open in a wake before.
 func TestReminderWakesOnceAtItsTime(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t, budget(0, 0, 0))
 	stop, owner, sv := wt.start(t)
 	defer stop()
@@ -100,6 +100,7 @@ func TestReminderWakesOnceAtItsTime(t *testing.T) {
 // once after the start, saying how late. A daemon killed between storing
 // that wake and sending it, or storing its position, gives it once.
 func TestReminderOnceAcrossARestart(t *testing.T) {
+	t.Parallel()
 	for _, step := range []string{"down", "stored", "sent"} {
 		t.Run(step, func(t *testing.T) {
 			wt, conn := remindTest(t, budget(0, 0, 0))
@@ -149,6 +150,7 @@ func TestReminderOnceAcrossARestart(t *testing.T) {
 // wake, and one set by a thread that a person closed is given to the thread
 // that replaces it.
 func TestReminderIsFoldedAndOutlivesTheThread(t *testing.T) {
+	t.Parallel()
 	wt, conn := remindTest(t, budget(0, 0, 0))
 	stop, owner, first := wt.start(t)
 	remindIn(t, conn(), 10*time.Minute, "reply folded")
@@ -192,6 +194,7 @@ func TestReminderIsFoldedAndOutlivesTheThread(t *testing.T) {
 // With the budget used up a due reminder waits, and wakes the supervisor
 // once the budget allows it. A reminder that is set is one send of it.
 func TestReminderWaitsForTheBudget(t *testing.T) {
+	t.Parallel()
 	wt, conn := remindTest(t, budget(1, 3, 0))
 	stop, owner, sv := wt.start(t) // its first turn is the hour's
 	defer func() { stop() }()
@@ -225,6 +228,7 @@ func TestReminderWaitsForTheBudget(t *testing.T) {
 // and one reminder more than reminders_max are refused; one cancelled never
 // wakes, and is cancelled once. The core answers the owner not_supported.
 func TestReminderRefusedAndCancelled(t *testing.T) {
+	t.Parallel()
 	wt, conn := remindTest(t, budget(0, 0, 0), remindersMax(2))
 	stop, owner, sv := wt.start(t)
 	defer stop()
@@ -284,6 +288,7 @@ func TestReminderRefusedAndCancelled(t *testing.T) {
 // With no reminder set and no event the supervisor gets no input for an
 // hour, and the waker waits on no timer.
 func TestNoReminderNoInput(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t, budget(0, 0, 0))
 	stop, _, sv := wt.start(t)
 	defer stop()
@@ -322,6 +327,7 @@ func (wt *wakeTest) stopAt(t *testing.T, step string) {
 // A reminder whose stored wake is refused as busy, since a person's turn
 // started in between, is given after that turn.
 func TestReminderAfterABusyRefusal(t *testing.T) {
+	t.Parallel()
 	wt, conn := remindTest(t, budget(0, 0, 0))
 	stop, _, sv := wt.start(t)
 	remindIn(t, conn(), time.Hour, "reply looked again")
@@ -330,8 +336,8 @@ func TestReminderAfterABusyRefusal(t *testing.T) {
 	wt.stopAt(t, "stored")
 	// Right before the stored wake is sent, a person's message comes.
 	var once sync.Once
-	prev := wakerHook
-	wakerHook = func(w *supervisor.Waker) {
+	prev := hooksAt(t, wt.r.root).waker
+	hooksAt(t, wt.r.root).waker = func(w *supervisor.Waker) {
 		prev(w)
 		before := w.Before
 		w.Before = func(ctx context.Context, id control.ThreadID) {
@@ -366,6 +372,7 @@ func TestReminderAfterABusyRefusal(t *testing.T) {
 // person asked for (#677); that wake lists it as open, and it wakes when
 // the hold ends.
 func TestReminderStaysBehindAnAskedThread(t *testing.T) {
+	t.Parallel()
 	wt, conn := remindTest(t, budget(1, 0, 0), autonomy("act"))
 	stop, owner, sv := wt.start(t) // its first turn is the hour's
 	defer stop()
@@ -389,6 +396,7 @@ func TestReminderStaysBehindAnAskedThread(t *testing.T) {
 // A reminder's wake stored for a thread that a person then closed goes to
 // the thread that replaces it, once: no wake after gives it again.
 func TestReminderOfAStoredWakeGoesToANewThread(t *testing.T) {
+	t.Parallel()
 	wt, conn := remindTest(t, budget(0, 0, 0))
 	stop, _, first := wt.start(t)
 	remindIn(t, conn(), time.Hour, "reply looked again")
@@ -397,8 +405,8 @@ func TestReminderOfAStoredWakeGoesToANewThread(t *testing.T) {
 	wt.stopAt(t, "stored")
 	// Closed while the waker is stopped.
 	hold := make(chan struct{})
-	prev := wakerHook
-	wakerHook = func(w *supervisor.Waker) {
+	prev := hooksAt(t, wt.r.root).waker
+	hooksAt(t, wt.r.root).waker = func(w *supervisor.Waker) {
 		prev(w)
 		w.Before = func(context.Context, control.ThreadID) { <-hold }
 	}
@@ -411,7 +419,7 @@ func TestReminderOfAStoredWakeGoesToANewThread(t *testing.T) {
 	owner.Close()
 	close(hold)
 	s()
-	wakerHook = prev
+	hooksAt(t, wt.r.root).waker = prev
 	if n := wt.taken(t, first.ID); n != 0 {
 		t.Fatalf("the closed thread took %d wakes, want none", n)
 	}
@@ -440,11 +448,12 @@ func TestReminderOfAStoredWakeGoesToANewThread(t *testing.T) {
 // A reminder cancelled after its wake was made, and before that was stored,
 // is not given: the wake is made again without it.
 func TestReminderCancelledWhileItsWakeIsMade(t *testing.T) {
+	t.Parallel()
 	wt, conn := remindTest(t, budget(0, 0, 0))
 	var c *wire.Client
-	prev := wakerHook
+	prev := hooksAt(t, wt.r.root).waker
 	var once sync.Once
-	wakerHook = func(w *supervisor.Waker) {
+	hooksAt(t, wt.r.root).waker = func(w *supervisor.Waker) {
 		prev(w)
 		sleep := w.Sleep // between making a wake and storing it
 		w.Sleep = func(ctx context.Context, id control.ThreadID) (bool, error) {
@@ -495,10 +504,11 @@ func (s stops) Run(_ context.Context, c control.HookCall) control.HookResult {
 // A wake that a plugin stops takes its reminder with it, and leaves one
 // that came due meanwhile, which then wakes.
 func TestReminderAfterAWakeAPluginStopped(t *testing.T) {
+	t.Parallel()
 	wt, conn := remindTest(t, budget(0, 0, 0))
-	prev := coreHook
+	prev := hooksAt(t, wt.r.root).core
 	var once sync.Once
-	coreHook = func(c *core.Core) {
+	hooksAt(t, wt.r.root).core = func(c *core.Core) {
 		prev(c)
 		c.Hooks = stops{"stop this", func() { once.Do(func() { wt.clock().advance(time.Hour) }) }}
 	}

@@ -27,7 +27,7 @@ func listenNativeDashboard(root, identity string, cfg *instance.Config, c *core.
 	// This is a dashboard Caller of the configured owner, never the control
 	// socket's Caller. In particular, starting in an unlisted scope is not
 	// granted. Pending control-socket policy additions keep their zero value.
-	caller := dashboardCaller(cfg.People, scopes, cfg.HostTerminals, hostInput, cfg.Owner)
+	caller := dashboardCaller(root, cfg.People, scopes, cfg.HostTerminals, hostInput, cfg.Owner)
 	dc := dashboard.Config{
 		Native: &dashboard.Native{
 			Transport: nativehttp.Config{Root: root, Instance: identity, Version: version.String()},

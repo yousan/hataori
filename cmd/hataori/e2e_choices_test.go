@@ -16,6 +16,7 @@ import (
 // order; one without has none; answering with a choice ends the question,
 // and the agent's last text names the choice.
 func TestQuestionWithChoicesThroughTheCore(t *testing.T) {
+	t.Parallel()
 	for _, terminal := range []bool{false, true} {
 		t.Run(fmt.Sprint("terminal=", terminal), func(t *testing.T) {
 			root := newRoot(t)

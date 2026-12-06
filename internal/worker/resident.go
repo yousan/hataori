@@ -527,6 +527,7 @@ func (r *Resident) probe(ctx context.Context, key workerproto.AgentConfig) worke
 	h.Installation = "installed"
 	h.Login = "logged_out"
 	if state.LoggedIn {
+		h.SharedLogin = state.SharedLogin
 		h.Login = "logged_in"
 	}
 	return h
