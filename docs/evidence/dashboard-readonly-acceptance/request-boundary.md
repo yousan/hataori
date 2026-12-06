@@ -6,15 +6,17 @@ slice of [#190](https://github.com/yousan/hataori/issues/190).
 ## Tested revision and reproduction
 
 Recorded on 2026-12-06, on Linux amd64 with Go 1.27.4. The exact tested
-source revision is `d27bc14e912b6235038aea1919c30ddace669d7d` (main at
-checkout). This PR adds only this record; it changes no tested source,
-fixtures, assertions or timeouts. These results describe that revision,
+source revision is `4d26edc643ebd77521a9f0dc0f50e51b0148db24`, based on
+main `d27bc14e912b6235038aea1919c30ddace669d7d`. Besides this record, the PR
+adds one IPv6 Host/Origin row to the existing forwarded-port test matrix,
+using #1635's allowance for an essential missing regression. It changes
+no runtime behavior or timeouts. These results describe that revision,
 not an arbitrary future main or a deployed instance.
 
 In a disposable clone of `https://github.com/yousan/hataori`, run:
 
 ```sh
-git switch --detach d27bc14e912b6235038aea1919c30ddace669d7d
+git switch --detach 4d26edc643ebd77521a9f0dc0f50e51b0148db24
 go version
 GOMAXPROCS=4 go test -count=1 -v \
   -run '^(TestTheLoopbackListenersHostsAndOrigins|TestTheWebListenersHostAndOrigin|TestTheLoopbackListenerRefusesAProxy|TestTheWebListenerOverTLS|TestBehindAProxy)$' \
@@ -54,11 +56,15 @@ test, browser, real agent, provider login or external service is selected.
   [dashboard_listeners_test.go](../../../cmd/hataori/dashboard_listeners_test.go)
   and [dashboard_act_test.go](../../../cmd/hataori/dashboard_act_test.go)
   run a real daemon with disposable `t.TempDir()` instance roots, synthetic
-  owner/scope (`owner`, `s`), a fake chat surface and a subprocess fake
-  agent. `TestDashboardThroughAForwardedPort` exchanges a `hataori signin`
+  owner/scope (`owner`, `s`) and a subprocess fake agent. No chat driver
+  is configured; the tests start threads through the control socket.
+  `TestDashboardThroughAForwardedPort` exchanges a `hataori signin`
   link through a separate ephemeral TCP relay, asserts that its port
   differs from the daemon's, and reads the real thread API and event
-  stream through that relay. This proves forwarding behavior without SSH
+  stream (`/api/events`) through that relay. The action fixture reserves
+  ephemeral TCP ports with `heldPort`; its listener hook passes real
+  accepted connections to the daemon's HTTP server. This proves
+  listener/forwarding behavior without SSH
   infrastructure; it does not exercise SSH authentication or reconnect.
 - Cleanup belongs to the fixtures and covers their own listeners,
   daemon, session hosts and agents. No production root, service or config
@@ -93,13 +99,15 @@ ephemeral relay port, never a fixed configured port.
 
 | Case | Request/input through relay | Expected | Actual | Result |
 | --- | --- | --- | --- | --- |
-| F1 | Open the sign-in link with its authority changed to `localhost:FPORT`; read `/api/threads`, then `/events` with the resulting session | Thread list 200 containing the fake reply; a nonempty real event within existing timeouts | Both assertions satisfied (F) | PASS |
-| F2 | GET `/api/threads`; Host `localhost:FPORT`, Origin `http://localhost:FPORT`; or Host `127.0.0.1:FPORT` without Origin | 200 each | 200 each (F) | PASS |
+| F1 | Open the sign-in link with its authority changed to `localhost:FPORT`; read `/api/threads`, then `/api/events` with the resulting session | Thread list 200 containing the fake reply; SSE 200 with `text/event-stream`, then a message with id or kind within 10 seconds (`caught_up` also qualifies) | All assertions satisfied (F) | PASS |
+| F2 | GET `/api/threads`; Host `localhost:FPORT`, Origin `http://localhost:FPORT`; Host `127.0.0.1:FPORT` without Origin; Host `[::1]:FPORT`, Origin `http://[::1]:FPORT` | 200 each | 200 each (F) | PASS |
 | F3 | Same GET with Host `evil.example.com:FPORT` or `dash.localhost:FPORT`, no Origin | 403 each | 403 each (F) | PASS |
 | F4 | Same GET with Host `localhost:FPORT`; Origin `http://localhost:1`, `http://127.0.0.1:FPORT`, `http://evil.example.com`, `null` | 403 each | 403 each (F) | PASS |
 
-The full IPv6 header matrix is L, not F; no IPv6 relay connection is
-claimed. F proves a real changed-port relay, rather than inferring that
+F2 checks all three allowed Host forms with the actual changed relay
+port. Its new IPv6 row uses the same valid session and IPv4 TCP relay;
+no IPv6 transport connection is claimed. The broader IPv6 header matrix
+is L. F proves a real changed-port relay, rather than inferring that
 boundary from an in-process handler invocation.
 
 ## Web and proxy-header matrix
@@ -152,23 +160,72 @@ assertions in these tests, not from fabricated HTTP transcripts.
 
 ```text
 go version go1.27.4 linux/amd64
---- PASS: TestTheLoopbackListenersHostsAndOrigins (0.25s)
---- PASS: TestTheWebListenersHostAndOrigin (0.08s)
---- PASS: TestTheWebListenerOverTLS (0.03s)
---- PASS: TestBehindAProxy (0.03s)
---- PASS: TestTheLoopbackListenerRefusesAProxy (0.05s)
+--- PASS: TestTheLoopbackListenersHostsAndOrigins (0.11s)
+--- PASS: TestTheWebListenersHostAndOrigin (0.05s)
+--- PASS: TestTheWebListenerOverTLS (0.01s)
+--- PASS: TestBehindAProxy (0.01s)
+--- PASS: TestTheLoopbackListenerRefusesAProxy (0.03s)
 PASS
-ok  github.com/yousan/hataori/internal/dashboard  0.463s
---- PASS: TestDashboardThroughAForwardedPort (0.95s)
---- PASS: TestDashboardActOnTheLoopbackListener (3.64s)
+ok  github.com/yousan/hataori/internal/dashboard  0.222s
+--- PASS: TestDashboardThroughAForwardedPort (0.51s)
+--- PASS: TestDashboardActOnTheLoopbackListener (3.32s)
 PASS
-ok  github.com/yousan/hataori/cmd/hataori  3.673s
+ok  github.com/yousan/hataori/cmd/hataori  3.335s
 ```
 
 `gofmt -l .` and `GOMAXPROCS=4 go vet ./...` also exited 0 without output.
-No new regression check was necessary: existing live-listener tests cover
-this slice. No assertions or timeouts were weakened, and no implementation
-defect was encountered in these runs.
+No assertions or timeouts were weakened, and no implementation defect was
+encountered in these runs.
+
+## Focused regression sensitivity
+
+Review identified the missing IPv6 Host form through the actual changed
+relay port. The sole new assertion is F2's IPv6 row in the existing test.
+To prove it detects broken behavior, the following disposable Go overlay
+rejects bracketed IPv6 Hosts on loopback, without modifying tracked files:
+
+```sh
+python3 - <<'PY'
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+source = Path.cwd() / 'internal/dashboard/server.go'
+needle = 'return loopbackName(host)'
+replacement = 'return loopbackName(host) && !strings.HasPrefix(host, "[::1]:")'
+original = source.read_text()
+assert original.count(needle) == 1
+with tempfile.TemporaryDirectory(prefix='hataori-1635-mutation-') as tmp:
+    broken = Path(tmp) / 'server.go'
+    broken.write_text(original.replace(needle, replacement))
+    overlay = Path(tmp) / 'overlay.json'
+    overlay.write_text(json.dumps({'Replace': {str(source): str(broken)}}))
+    result = subprocess.run(
+        ['go', 'test', '-overlay', str(overlay), '-count=1', '-v', '-run',
+         '^TestDashboardThroughAForwardedPort$', './cmd/hataori'],
+        env={**os.environ, 'GOMAXPROCS': '4'}, text=True,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    print(result.stdout)
+    print('Mutation test exit:', result.returncode)
+    assert result.returncode == 1
+    assert 'Host [::1]:' in result.stdout and 'want 200' in result.stdout
+PY
+```
+
+Actual: the Go test failed on the added row, exit 1, as intended. Sanitized
+failure excerpt (the actual ephemeral port is replaced with `FPORT`):
+
+```text
+dashboard_listeners_test.go:153: Host [::1]:FPORT, Origin "http://[::1]:FPORT": 403 unknown host
+    , want 200
+--- FAIL: TestDashboardThroughAForwardedPort (0.44s)
+Mutation test exit: 1
+```
+
+Sensitivity result: **PASS** (the deliberately broken behavior was
+detected). Ordinary unmodified behavior passed F2 in the run above.
 
 ## Exact acceptance boundary and remaining work
 
