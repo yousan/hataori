@@ -394,7 +394,7 @@ func TestProgressHeadKeepsGitsOutputOutOfTheReason(t *testing.T) {
 // with it, and is failed.
 func TestProgressHeadTimesOut(t *testing.T) {
 	pidfile := filepath.Join(t.TempDir(), "pid")
-	dir, _ := fakeGit(t, `echo $$ > '`+pidfile+`'; sleep 60 & wait`)
+	dir, _ := fakeGit(t, `sleep 60 & echo $$ > '`+pidfile+`'; wait`)
 	old := progressHeadTimeout
 	// Long enough for a slow machine to start the fake and write its pid.
 	progressHeadTimeout = 2 * time.Second
@@ -411,9 +411,9 @@ func TestProgressHeadTimesOut(t *testing.T) {
 // The caller's cancellation stops the read and is reported as such.
 func TestProgressHeadIsInterrupted(t *testing.T) {
 	pidfile := filepath.Join(t.TempDir(), "pid")
-	dir, calls := fakeGit(t, `echo $$ > '`+pidfile+`'; sleep 60 & wait`)
+	dir, calls := fakeGit(t, `sleep 60 & echo $$ > '`+pidfile+`'; wait`)
 	ctx, cancel := context.WithCancel(context.Background())
-	go func() { // cancel once git has started what it would leave behind
+	go func() { // cancel once git has started what it would leave behind, not while it forks
 		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 			if b, err := os.ReadFile(pidfile); err == nil && strings.HasSuffix(string(b), "\n") {
 				break
