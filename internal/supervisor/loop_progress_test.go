@@ -3,6 +3,7 @@ package supervisor
 import (
 	"maps"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/yousan/hataori/internal/control"
@@ -146,24 +147,35 @@ func TestLoopProgressDuplicateCycleCountsOnce(t *testing.T) {
 	state := mustProgress(t, loopProgressState{Scope: progressScope}, cycle, cycle)
 	again := cycle
 	again.Position = 20 // the same turn's cycle, seen once more
-	state = mustProgress(t, state, again)
-	if state.count(1, 100) != 1 || len(state.Facts) != 1 {
-		t.Fatalf("count = %d with %d facts, want 1 and 1", state.count(1, 100), len(state.Facts))
+	state = mustProgress(t, state, again, again)
+	if state.count(1, 100) != 1 || len(state.Facts) != 2 {
+		t.Fatalf("count = %d with %d facts, want 1 and 2", state.count(1, 100), len(state.Facts))
+	}
+	state = mustProgress(t, state, progressCycle(30, 2, 100, 1, "b1", "b1"))
+	replayed, err := replayLoopProgress(progressScope, []loopProgressFact{cycle, again, cycle, state.Facts[2]})
+	if err != nil || !reflect.DeepEqual(replayed, state) {
+		t.Fatalf("replayed %+v (%v), live %+v", replayed, err, state)
 	}
 
-	// The same turn with other facts, another fact at a used position, or
-	// the same turn seen again at another fact's position conflicts and
-	// changes nothing.
+	// The same turn with other facts, another fact at a used position (also
+	// one only a repeated cycle holds), the same turn seen again at another
+	// fact's position, or a fact before the last one conflicts and changes
+	// nothing.
 	conflict := again
+	conflict.Position = 40
 	conflict.After.Head = "a2"
 	samePos := progressCycle(10, 1, 100, 2, "a1", "a1")
-	state = mustProgress(t, state, progressCycle(30, 2, 100, 1, "b1", "b1"))
 	takenPos := cycle
 	takenPos.Position = 30
-	for _, bad := range []loopProgressFact{conflict, samePos, takenPos} {
+	resetAtRepeat := loopProgressFact{Position: 20, Kind: loopProgressWorkerReset, Scope: progressScope, Worker: 1}
+	resetBefore := loopProgressFact{Position: 25, Kind: loopProgressWorkerReset, Scope: progressScope, Worker: 1}
+	for _, bad := range []loopProgressFact{conflict, samePos, takenPos, resetAtRepeat, resetBefore} {
 		next, err := reduceLoopProgress(state, bad)
 		if err == nil || !reflect.DeepEqual(next, state) {
 			t.Fatalf("conflicting %+v: err %v, state %+v", bad, err, next)
+		}
+		if _, err := replayLoopProgress(progressScope, append(slices.Clone(state.Facts), bad)); err == nil {
+			t.Fatalf("replay accepted conflicting %+v", bad)
 		}
 	}
 }

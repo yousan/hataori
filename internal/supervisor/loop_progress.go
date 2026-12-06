@@ -1,6 +1,7 @@
 package supervisor
 
 import (
+	"cmp"
 	"errors"
 	"maps"
 	"slices"
@@ -76,7 +77,8 @@ type loopProgressKey struct {
 }
 
 // The caller owns serialization and durable retention of this state. Facts
-// is the complete applied history, so that a reload can be checked; Counts
+// is the complete applied history, so that a reload can be checked and every
+// used position stays used; the caller must keep all of it. Counts
 // holds the cycles counted since the last reset or progress, per worker and
 // home, and leaves out zeros.
 type loopProgressState struct {
@@ -87,56 +89,123 @@ type loopProgressState struct {
 
 var errLoopProgress = errors.New("loop progress: unverified or conflicting facts")
 
-// reduceLoopProgress applies one fact. Facts advance in event order; an exact
-// replay of an applied fact, and a cycle fact for a turn already counted, are
-// no-ops. Invalid state, another scope or a conflicting fact refuses without
-// changing the caller's state.
+// reduceLoopProgress applies one fact. Facts advance in event order, and an
+// exact replay of an applied fact is a no-op. A cycle fact for a turn already
+// applied is kept, so that its position stays used, but counts once. Invalid
+// state, another scope or a conflicting fact refuses without changing the
+// caller's state.
 func reduceLoopProgress(state loopProgressState, fact loopProgressFact) (loopProgressState, error) {
-	if !state.valid() || !validLoopProgressFact(state.Scope, fact) {
+	r, ok := rebuildLoopProgress(state.Scope, state.Facts)
+	if !ok || !maps.Equal(r.counts, state.Counts) {
 		return state, errLoopProgress
 	}
-	// A used position is checked first, so that a turn seen again cannot
-	// hide that another fact holds its position.
-	for _, prior := range state.Facts {
-		if prior.Position == fact.Position {
-			if prior == fact {
-				return state, nil
-			}
-			return state, errLoopProgress
-		}
-	}
-	for _, prior := range state.Facts {
-		if fact.Kind == loopProgressCycle && prior.Kind == loopProgressCycle && sameLoopProgressTurn(prior, fact) {
-			if sameLoopProgressCycle(prior, fact) {
-				return state, nil // the same cycle seen again, at another position
-			}
-			return state, errLoopProgress
-		}
-	}
-	if len(state.Facts) > 0 && fact.Position <= state.Facts[len(state.Facts)-1].Position {
+	switch r.step(state.Facts, fact) {
+	case loopProgressReplayed:
+		return state, nil
+	case loopProgressRefused:
 		return state, errLoopProgress
 	}
-	next := loopProgressState{Scope: state.Scope, Facts: slices.Clone(state.Facts), Counts: maps.Clone(state.Counts)}
-	if next.Counts == nil {
-		next.Counts = make(map[loopProgressKey]int)
-	}
-	next.Facts = append(next.Facts, fact)
-	applyLoopProgress(next.Counts, fact)
-	return next, nil
+	return loopProgressState{Scope: state.Scope, Facts: append(slices.Clone(state.Facts), fact), Counts: r.counts}, nil
 }
 
 // replayLoopProgress rebuilds the state from retained facts in their order,
-// as after a restart.
+// as after a restart: the same as reducing them one by one.
 func replayLoopProgress(scope string, facts []loopProgressFact) (loopProgressState, error) {
-	state := loopProgressState{Scope: scope}
+	r := newLoopProgressReplay(scope)
+	var applied []loopProgressFact
 	for _, fact := range facts {
-		next, err := reduceLoopProgress(state, fact)
-		if err != nil {
-			return loopProgressState{Scope: scope}, err
+		switch r.step(applied, fact) {
+		case loopProgressRefused:
+			return loopProgressState{Scope: scope}, errLoopProgress
+		case loopProgressApplied:
+			applied = append(applied, fact)
 		}
-		state = next
 	}
-	return state, nil
+	if scope == "" {
+		return loopProgressState{}, errLoopProgress
+	}
+	return loopProgressState{Scope: scope, Facts: applied, Counts: r.counts}, nil
+}
+
+type loopProgressTurn struct {
+	Worker        control.ThreadID
+	Session, Turn int64
+}
+
+// loopProgressReplay is the projection of an applied history, built in one
+// pass.
+type loopProgressReplay struct {
+	scope    string
+	counts   map[loopProgressKey]int
+	cycles   map[loopProgressTurn]loopProgressFact // the first cycle fact of each turn
+	position uint64                                // the last applied fact's
+}
+
+func newLoopProgressReplay(scope string) *loopProgressReplay {
+	return &loopProgressReplay{scope: scope, counts: map[loopProgressKey]int{}, cycles: map[loopProgressTurn]loopProgressFact{}}
+}
+
+// rebuildLoopProgress projects a reloaded history, refusing one that the
+// reducer could not have built.
+func rebuildLoopProgress(scope string, facts []loopProgressFact) (*loopProgressReplay, bool) {
+	if scope == "" {
+		return nil, false
+	}
+	r := newLoopProgressReplay(scope)
+	for _, fact := range facts {
+		if !r.add(fact) {
+			return nil, false
+		}
+	}
+	return r, true
+}
+
+type loopProgressOutcome int
+
+const (
+	loopProgressApplied loopProgressOutcome = iota
+	loopProgressReplayed
+	loopProgressRefused
+)
+
+// step takes the next fact after the applied ones, which r projects. A used
+// position is checked first: only the same fact may come at it again.
+func (r *loopProgressReplay) step(applied []loopProgressFact, fact loopProgressFact) loopProgressOutcome {
+	if fact.Position <= r.position {
+		i, found := slices.BinarySearchFunc(applied, fact.Position, func(f loopProgressFact, p uint64) int {
+			return cmp.Compare(f.Position, p)
+		})
+		if found && applied[i] == fact {
+			return loopProgressReplayed
+		}
+		return loopProgressRefused
+	}
+	if !r.add(fact) {
+		return loopProgressRefused
+	}
+	return loopProgressApplied
+}
+
+// add applies fact after the facts added before. It changes r only when the
+// fact is valid and comes after them.
+func (r *loopProgressReplay) add(fact loopProgressFact) bool {
+	if !validLoopProgressFact(r.scope, fact) || fact.Position <= r.position {
+		return false
+	}
+	if fact.Kind == loopProgressCycle {
+		turn := loopProgressTurn{fact.Worker, fact.Session, fact.Turn}
+		if first, seen := r.cycles[turn]; seen {
+			if !sameLoopProgressCycle(first, fact) {
+				return false
+			}
+			r.position = fact.Position
+			return true // the same cycle seen again: it counted already
+		}
+		r.cycles[turn] = fact
+	}
+	applyLoopProgress(r.counts, fact)
+	r.position = fact.Position
+	return true
 }
 
 func applyLoopProgress(counts map[loopProgressKey]int, fact loopProgressFact) {
@@ -197,10 +266,6 @@ func validLoopProgressObservation(o loopProgressObservation) bool {
 	return false
 }
 
-func sameLoopProgressTurn(a, b loopProgressFact) bool {
-	return a.Scope == b.Scope && a.Worker == b.Worker && a.Session == b.Session && a.Turn == b.Turn
-}
-
 func sameLoopProgressCycle(a, b loopProgressFact) bool {
 	a.Position, b.Position = 0, 0
 	return a == b
@@ -215,27 +280,4 @@ func (state loopProgressState) count(worker, home control.ThreadID) int {
 // reached cycles. Cycles 0 or less is the guard turned off.
 func (state loopProgressState) stopped(worker, home control.ThreadID, cycles int) bool {
 	return cycles > 0 && state.count(worker, home) >= cycles
-}
-
-// valid rebuilds the projection to reject inconsistent reloaded state. The
-// caller must keep the complete history; this is not a persistent schema.
-func (state loopProgressState) valid() bool {
-	if state.Scope == "" {
-		return false
-	}
-	counts := make(map[loopProgressKey]int)
-	var position uint64
-	for i, fact := range state.Facts {
-		if !validLoopProgressFact(state.Scope, fact) || fact.Position <= position {
-			return false
-		}
-		for _, prior := range state.Facts[:i] {
-			if fact.Kind == loopProgressCycle && prior.Kind == loopProgressCycle && sameLoopProgressTurn(prior, fact) {
-				return false
-			}
-		}
-		applyLoopProgress(counts, fact)
-		position = fact.Position
-	}
-	return maps.Equal(counts, state.Counts)
 }
