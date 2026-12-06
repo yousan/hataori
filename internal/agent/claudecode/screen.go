@@ -956,7 +956,9 @@ func (c *codec) stillInBox(now time.Time) bool {
 		return false
 	}
 	screen, ok := renderScreen(s.seen)
-	return ok && boxHolds(lineTexts(screen), c.sent.typed)
+	// The invisible-character warning displays the cleaned paste before
+	// its confirming Enter; the original paste remains unchanged.
+	return ok && (boxHolds(lineTexts(screen), c.sent.typed) || boxHolds(lineTexts(screen), shown(c.sent.typed)))
 }
 
 // boxHolds reports whether the screen's input box, the last line that

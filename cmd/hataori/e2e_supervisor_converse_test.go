@@ -23,12 +23,11 @@ import (
 
 // supervisors gives the running daemon's supervisors, through which these
 // tests start conversations as a chat front end would. Call it before the
-// daemon starts.
-func supervisors(t *testing.T) *atomic.Pointer[supervisor.Sessions] {
+// daemon at root starts.
+func supervisors(t *testing.T, root string) *atomic.Pointer[supervisor.Sessions] {
 	t.Helper()
 	p := &atomic.Pointer[supervisor.Sessions]{}
-	sessionsHook = func(s *supervisor.Sessions) { p.Store(s) }
-	t.Cleanup(func() { sessionsHook = nil })
+	hooksAt(t, root).sessions = func(s *supervisor.Sessions) { p.Store(s) }
 	return p
 }
 
@@ -40,8 +39,21 @@ type svTalks struct {
 
 func newSvTalks(t *testing.T, mode string, more ...func(cfg map[string]any)) *svTalks {
 	t.Helper()
-	s := supervisors(t)
-	return &svTalks{newSvAutonomy(t, mode, append([]func(cfg map[string]any){caller}, more...)...), s}
+	return newSvTalksBefore(t, mode, nil, more...)
+}
+
+// newSvTalksBefore is newSvTalks that calls before, when it is not nil,
+// with the instance's root before its daemon starts.
+func newSvTalksBefore(t *testing.T, mode string, before func(root string), more ...func(cfg map[string]any)) *svTalks {
+	t.Helper()
+	var s *atomic.Pointer[supervisor.Sessions]
+	f := newSvAutonomyBefore(t, mode, func(root string) {
+		s = supervisors(t, root)
+		if before != nil {
+			before(root)
+		}
+	}, append([]func(cfg map[string]any){caller}, more...)...)
+	return &svTalks{f, s}
 }
 
 // svCaller is a person of each scope who calls the supervisor. The other
@@ -128,6 +140,7 @@ func (f *svTalks) made(t *testing.T) string {
 // restart, and a key that started a thread of another kind is refused
 // (#871).
 func TestConversationIsStartedByAPerson(t *testing.T) {
+	t.Parallel()
 	f := newSvTalks(t, "", func(cfg map[string]any) {
 		cfg["people"] = append(cfg["people"].([]map[string]any), map[string]any{"name": "eve", "ids": []string{fakeSurface + ":eve"}})
 		cfg["scopes"].([]map[string]any)[1]["people"] = []string{"dispatch", "eve"}
@@ -226,6 +239,9 @@ func TestConversationIsStartedByAPerson(t *testing.T) {
 // reaches its scope only, as its thread; a restart binds it again; it is
 // revoked when the thread is closed, and the launch after a reopen binds
 // it again (#871).
+//
+// Serial: in parallel with other tests, the supervisor's own token was
+// once refused after the restart (#1677).
 func TestConversationIsConfinedWithATokenOfItsOwn(t *testing.T) {
 	record := t.TempDir()
 	f := newSvTalks(t, "", recordIn(record))
@@ -312,7 +328,7 @@ func TestConversationIsConfinedWithATokenOfItsOwn(t *testing.T) {
 	// clock, so the core does too from here on.
 	f.owner.Close()
 	f.stop()
-	coreHook = nil
+	hooksAt(t, f.wt.r.root).core = nil
 	setConfig(t, f.wt.r.root, func(cfg map[string]any) { cfg["idle"] = "1s" })
 	f.start(t)
 	reaches("with a short idle period")
@@ -362,6 +378,7 @@ func TestConversationIsConfinedWithATokenOfItsOwn(t *testing.T) {
 // there. Nothing of it is shown in the supervisor's own thread or in
 // another conversation, and no button there decides it (#871).
 func TestConversationsProposalIsDecidedInItsOwnThread(t *testing.T) {
+	t.Parallel()
 	f := newSvTalks(t, "propose")
 	ctx := context.Background()
 	w, _ := f.wt.worker(t, f.owner, "c1", "w", "reply w")
@@ -443,6 +460,7 @@ func TestConversationsProposalIsDecidedInItsOwnThread(t *testing.T) {
 // thread, another conversation or itself are refused and reach nothing;
 // people reach each (#871).
 func TestSupervisorReachesNoThreadOfItsOwn(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{supervisor.Act, supervisor.Propose, supervisor.Watch} {
 		t.Run(mode, func(t *testing.T) {
 			f := newSvTalks(t, mode)
@@ -517,6 +535,7 @@ func TestSupervisorReachesNoThreadOfItsOwn(t *testing.T) {
 // the own thread: its idle session is put to sleep with one log line, and
 // the next message resumes it with the new model and instructions (#871).
 func TestConfigChangeReachesAConversation(t *testing.T) {
+	t.Parallel()
 	record := t.TempDir()
 	f := newSvTalks(t, "", recordIn(record))
 	id := f.talk(t, "a")
@@ -553,13 +572,14 @@ func TestConfigChangeReachesAConversation(t *testing.T) {
 // With "conversations": false no conversation starts in the scope, and one
 // that exists goes on; another scope's are as before (#871).
 func TestConversationsTurnedOffInOneScope(t *testing.T) {
-	s := supervisors(t)
+	t.Parallel()
 	r, _ := svRoot(t, true, func(cfg map[string]any) {
 		cfg["people"] = append(cfg["people"].([]map[string]any), map[string]any{"name": "sv2", "ids": []string{supervisor.ID("c2")}})
 		c2 := cfg["scopes"].([]map[string]any)[1]
 		c2["people"], c2["supervisor"] = []string{"dispatch", "sv2"}, map[string]any{}
 		caller(cfg)
 	})
+	s := supervisors(t, r.root)
 	ctx := context.Background()
 	var (
 		stop   func()

@@ -1,3 +1,5 @@
+import { ChannelNameSettings } from "./ChannelNameSettings";
+import { ConversationLimitSettings } from "./ConversationLimitSettings";
 import { trusts } from "./api";
 import { SettingsAction } from "./SettingsAction";
 import type { AgentLimits, ClientState, Me, ScopeInfo, ThreadInfo } from "./api";
@@ -23,6 +25,7 @@ export function SettingsAdministration(props: {
       <ul>{clients.map(c => <li key={c.client}>{t(c.connected ? "tree.chatUp" : "tree.chatDown", { client: c.client })}</li>)}</ul>
       <h2>{t("settings.visibleChannels")}</h2>
       {scopes === null ? <p>{t("settings.unavailable")}</p> : <ul>{scopes.map(s => <li key={s.key}>{s.name || s.key}</li>)}</ul>}
+      {!signedOut && me && scopes && <ChannelNameSettings key={me.person} scopes={scopes} />}
     </>}
     {category === "agents" && <><p>{t("settings.recordedAgents")}</p>{agents.length ? <ul>{agents.map(a => <li key={a}>{a}</li>)}</ul> : <p>{t("settings.unavailable")}</p>}</>}
     {category === "limits" && <>
@@ -33,10 +36,11 @@ export function SettingsAdministration(props: {
         <p data-stale={now - Date.parse(l.at) > l.every * 1000}>{t("limits.asOf", { time: when(l.at) })}</p>
       </li>)}</ul> : <p>{t("settings.unavailable")}</p>}
     </>}
+    {category === "limits" && !signedOut && me && scopes && <ConversationLimitSettings key={me.person} scopes={scopes} />}
     {category === "permissions" && <>
       <p>{t("settings.permissionsNote")}</p>
       {!signedOut && me && <SettingsAction key={me.person} check={trusts}><Trusts /></SettingsAction>}
     </>}
-    <p className="muted">{t("settings.noEditor")}</p>
+    <p className="muted">{t(category === "connections" ? "channelName.unsupported" : category === "limits" ? "conversationLimit.otherLimits" : "settings.noEditor")}</p>
   </fieldset>;
 }
