@@ -130,7 +130,12 @@ func startMachineConnections(ctx context.Context, root string, cfg *instance.Con
 		if err != nil {
 			return nil, err
 		}
-		r.Remotes[m.Key] = runner.RemoteMachine{Connection: func() runner.Connection {
+		r.Remotes[m.Key] = runner.RemoteMachine{SharedLogin: func(ctx context.Context, name, dir string) bool {
+			viewMu.RLock()
+			o, at := view, received
+			viewMu.RUnlock()
+			return sharedWorkerLogin(ctx, w.Status().Ready, o.Health, at, name, dir)
+		}, Connection: func() runner.Connection {
 			status := w.Status()
 			return runner.Connection{Connected: status.Ready, Token: fmt.Sprintf("%s:%d", connectionEpoch, status.Generation), Reason: string(status.Cause), Immediate: status.Cause == workerssh.Binding || status.Cause == workerssh.Protocol}
 		}, Failed: func(err error) {

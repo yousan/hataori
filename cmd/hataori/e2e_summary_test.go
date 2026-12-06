@@ -18,6 +18,7 @@ import (
 // fake agent reports instead of the ones asked for, and its turns, which go
 // up by one after a turn.
 func TestThreadsShowAgentModelEffortAndTurns(t *testing.T) {
+	t.Parallel()
 	root := newRoot(t)
 	cfg := map[string]any{
 		"owner": "owner", "trigger": "!go", "idle": "1h",

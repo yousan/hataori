@@ -93,6 +93,7 @@ func (p *procRoot) logged() string {
 }
 
 func TestQuestionWithButtonsIsAnsweredByAPress(t *testing.T) {
+	t.Parallel()
 	p := newProcRoot(t, nil)
 	p.start(t)
 	th, q := p.asked(t, "ask "+colours, 3)
@@ -105,6 +106,7 @@ func TestQuestionWithButtonsIsAnsweredByAPress(t *testing.T) {
 }
 
 func TestQuestionIsAnsweredByAPressAfterARestart(t *testing.T) {
+	t.Parallel()
 	p := newProcRoot(t, nil)
 	p.start(t)
 	th, q := p.asked(t, "ask "+colours, 3)
@@ -114,6 +116,7 @@ func TestQuestionIsAnsweredByAPressAfterARestart(t *testing.T) {
 }
 
 func TestMultiSelectQuestionDeliversTwoOptions(t *testing.T) {
+	t.Parallel()
 	p := newProcRoot(t, nil)
 	l := fakesurface.DefaultLimits
 	l.MultiSelect = true
@@ -129,6 +132,7 @@ func TestMultiSelectQuestionDeliversTwoOptions(t *testing.T) {
 
 // A guest, and a person allowed in no scope.
 func TestPressOfAGuestOrAnOutsiderDeliversNothing(t *testing.T) {
+	t.Parallel()
 	p := newProcRoot(t, func(cfg map[string]any) {
 		cfg["owner"] = "ada"
 		cfg["people"] = []map[string]any{
@@ -162,6 +166,7 @@ func TestPressOfAGuestOrAnOutsiderDeliversNothing(t *testing.T) {
 // A second press after the answer, and a press after the request closed,
 // deliver nothing.
 func TestPressAfterTheAnswerOrTheCloseDeliversNothing(t *testing.T) {
+	t.Parallel()
 	p := newProcRoot(t, nil)
 	p.start(t)
 	th, q := p.asked(t, "ask "+colours+"\nask Which shape? -- round | square", 3)
@@ -204,6 +209,7 @@ func TestPressAfterTheAnswerOrTheCloseDeliversNothing(t *testing.T) {
 }
 
 func TestTypedMessageStillAnswersAnOpenQuestion(t *testing.T) {
+	t.Parallel()
 	p := newProcRoot(t, nil)
 	p.start(t)
 	th, q := p.asked(t, "ask "+colours, 3)
