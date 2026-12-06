@@ -1,21 +1,24 @@
 # Dashboard access: request to usable private link
 
 Flow/decomposition for [tracker #1141](https://github.com/yousan/hataori/issues/1141).
-Owner **#149** owns this map and child-issue decomposition only. Existing owner
-**#175** retains [#1142 / PR #1145](https://github.com/yousan/hataori/pull/1145),
-including final-head review/CI, merge and actual-main CI. This document neither
-claims that fix has landed nor changes its reviewed head. #1141 stays open.
+Original owner **#149** produced this map and child-issue decomposition only.
+[#1142](https://github.com/yousan/hataori/issues/1142) is closed through merged
+[PR #1145](https://github.com/yousan/hataori/pull/1145). Its implementation and
+landing evidence remain with that PR; this map does not replace them. #1141 stays open.
 This map is not a design-only approval prerequisite for a small implementation.
 
 ## Baseline and shared operations
 
-Read against main `59a48296437f50e837fdd71924fb00862662e8c4` and the current
-tracker body. Existing [listener/sign-in rules](../configuration.md#dashboard)
+Status refreshed on 2026-12-06 against main
+`d27bc14e912b6235038aea1919c30ddace669d7d` and the linked issues/PRs. Existing
+[listener/sign-in rules](../configuration.md#dashboard)
 provide loopback and HTTPS listeners, personal single-use five-minute links,
 listener-bound sessions and existing access checks. An absent `dashboard`
 section serves no dashboard; an empty section selects loopback. The chat path
-requests a link and sends it privately, but does not yet provide the target
-setup/approval journey. #1142 alone owns deferred-command completion.
+requests a link and sends it privately; local setup, member requests and owner
+decisions now have merged implementations linked below. The map describes the
+target journey, not a claim that all remaining acceptance is complete. #1142
+alone owns deferred-command completion.
 
 Reuse existing SSH forwarding / `hataori connect` (#360), web listener checks
 (#359) and native owner listener (#1071); do not rebuild them. Desktop first-run
@@ -110,22 +113,28 @@ Actual host labels and links appear only in authorized private delivery.
 
 ## Small implementation children and order
 
-| Step | Child | Binary outcome / dependencies |
-|---|---|---|
-| Existing | #1142 / PR #1145, owner #175 | Private response ends on success/failure without duplicate links or DMs. Keep its reviews and exact-head/main CI gates; do not duplicate cleanup. |
-| A | [#1146](https://github.com/yousan/hataori/issues/1146) | Ready local owner gets a correctly labeled usable private link; missing setup gets a concrete next step. Depends on #1142. **Minimum first usable implementation child.** |
-| B | [#1147](https://github.com/yousan/hataori/issues/1147) | Owner can request a local setup plan, explicitly apply or follow config fallback, verify and resume from chat. Depends on A; establishes pending setup operations reused below. |
-| C | [#1148](https://github.com/yousan/hataori/issues/1148) | Durable member request, accurate private status and bounded private owner notification; never grants access. Depends on B. |
-| D | [#1149](https://github.com/yousan/hataori/issues/1149) | Owner privately approves/denies/revokes the exact request; current scoped access governs personal links and sessions. Depends on C. C+D form the first usable member-access milestone. |
-| E | [#1150](https://github.com/yousan/hataori/issues/1150) | Explicit private remote choice reaches a verified listener and resumes the same request. Depends on B and D for complete owner/member coverage; reuses #360/#359. |
+Status snapshot: 2026-12-06. Closed issues below are completed predecessors;
+open issues retain their own remaining acceptance even where implementation PRs
+have merged.
 
-Five new children separate read-only routing, setup mutation, notification
+| Step | Child | Status / implementation | Binary outcome / dependencies |
+|---|---|---|---|
+| Existing | [#1142](https://github.com/yousan/hataori/issues/1142) | Closed; [PR #1145](https://github.com/yousan/hataori/pull/1145) merged | Private response ends on success/failure without duplicate links or DMs. Retain its landing evidence; do not duplicate cleanup. |
+| A | [#1146](https://github.com/yousan/hataori/issues/1146) | Closed; [PR #1158](https://github.com/yousan/hataori/pull/1158) merged | Ready local owner gets a correctly labeled usable private link; missing setup gets a concrete next step. Depends on #1142. **Minimum first usable implementation child, completed.** |
+| B | [#1147](https://github.com/yousan/hataori/issues/1147) | Closed; [PR #1159](https://github.com/yousan/hataori/pull/1159) merged | Owner can request a local setup plan, explicitly apply or follow config fallback, verify and resume from chat. Depends on A; establishes pending setup operations reused below. |
+| C | [#1148](https://github.com/yousan/hataori/issues/1148) | Closed; [PR #1162](https://github.com/yousan/hataori/pull/1162) merged | Durable member request, accurate private status and bounded private owner notification; never grants access. Depends on B. |
+| D | [#1149](https://github.com/yousan/hataori/issues/1149) | Open; [PR #1163](https://github.com/yousan/hataori/pull/1163) merged, remaining acceptance stays in the issue | Owner privately approves/denies/revokes the exact request; current scoped access governs personal links and sessions. Depends on C. C+D form the first usable member-access milestone. |
+| E | [#1150](https://github.com/yousan/hataori/issues/1150) | Open; bounded follow-on cuts are linked in the issue | Explicit private remote choice reaches a verified listener and resumes the same request. Depends on B and D for complete owner/member coverage; reuses #360/#359. |
+
+The five children separate read-only routing, setup mutation, notification
 delivery, access authority and remote endpoint validation. Fewer would couple
 different authority/test boundaries; no extra wizard, generic identity merge,
-replacement SSH transport or duplicate #1142 issue is needed. Recommended order:
-**#1142 → A → B → C → D → E**. This is implementation order, not a documentation
-approval gate. #175 may resume A only after #1142 lands with its required CI and
-an exact current issue/PR/shared-hunk check clears; no child is started by this map.
+replacement SSH transport or duplicate #1142 issue is needed. Original order:
+**#1142 → A → B → C → D → E**; **D and E remain open**. Re-read those issues and
+their linked cuts/PRs before claiming remaining work and clear any exact current
+shared-hunk ownership. This map starts no implementation work, requires no
+completed child to be reopened, and is not a documentation approval gate or
+blocked on the remaining implementation children.
 
 Every implementation child needs focused fixture tests and negative controls
 that fail without the fix; captured service payloads where applicable; independent
