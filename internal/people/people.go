@@ -172,6 +172,15 @@ func (d *Directory) IDs(name, client string) []string {
 	return out
 }
 
+// Identities returns a copy of the person's fully qualified service identities.
+// Callers must not use the reusable configuration name as identity provenance.
+func (d *Directory) Identities(name string) []string {
+	if d == nil {
+		return nil
+	}
+	return slices.Clone(d.ids[name])
+}
+
 // Automation reports an explicit operator annotation, for notification classification only.
 // It never establishes webhook provenance or exempts a caller from authorization.
 func (d *Directory) Automation(name string) bool {

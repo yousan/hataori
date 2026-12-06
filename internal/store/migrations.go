@@ -898,6 +898,9 @@ var migrations = []Migration{
 	// from pending inputs or approved proposals stored by this version.
 	{Name: "scope file copy receipts", Up: execAll()},
 	channelNamesMigration,
+	reportTrackerMigration,
+	reportConsentMigration,
+	reportContextMigration,
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {
