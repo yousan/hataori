@@ -2696,8 +2696,9 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 			}
 		}
 		// The input answers the open question; a non-blocking one is open
-		// while the thread runs or is idle too (#1111). An answer is never
-		// busy and never waits.
+		// while the thread runs or is idle too (#1111). An answer never
+		// waits; into a running turn it goes only as busy allows, and it
+		// interrupts nothing.
 		var question string
 		if questionOpen(state) && !a.caller.NoAnswer {
 			err := tx.QueryRowContext(ctx, `SELECT request FROM requests WHERE session_id = ? AND state = 'open' ORDER BY id DESC LIMIT 1`, sid).Scan(&question)
@@ -2705,7 +2706,7 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 				return fmt.Errorf("core: request: %w", err)
 			}
 		}
-		if state == control.Running && question == "" {
+		if state == control.Running {
 			switch busy {
 			case control.Refuse:
 				if asked != control.Refuse {
@@ -2714,7 +2715,7 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 				}
 				return fmt.Errorf("core: send to %v: %w", id, ErrBusy)
 			case control.Interrupt:
-				interrupt = true
+				interrupt = question == ""
 			}
 		}
 		if a.fresh && state != control.Asleep {
