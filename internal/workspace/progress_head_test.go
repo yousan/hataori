@@ -348,6 +348,8 @@ func TestProgressHeadFetchesNothing(t *testing.T) {
 		{"core.repositoryformatversion", "1", "extensions.partialClone", "origin"},
 		{"remote.origin.promisor", "true"},
 		{"remote.origin.partialclonefilter", "blob:none"},
+		{"remote..promisor", "true"},
+		{"remote.promisor", "true"},
 	} {
 		f := newRepo(t)
 		work := filepath.Join(f.home, "work")

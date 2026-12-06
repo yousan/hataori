@@ -102,6 +102,11 @@ func observeProgressHead(ctx context.Context, dir string) progressHead {
 	case <-bounded.Done():
 		return fail(progressHeadGitFailed)
 	case r := <-read:
+		// The result may have come as the time ran out or the caller
+		// cancelled; it does not count then.
+		if bounded.Err() != nil {
+			return fail(progressHeadGitFailed)
+		}
 		return r
 	}
 }
@@ -218,8 +223,8 @@ var progressHeadLookup = func(dir string) progressHeadPath {
 
 // progressHeadPromisorKeys matches the configuration that gives a repository
 // a promisor remote, from which git fetches objects it lacks: git registers
-// one for each of these keys.
-const progressHeadPromisorKeys = `^(extensions\.partialclone|remote\..+\.(promisor|partialclonefilter))$`
+// one for each of these keys, also for an empty remote name and for none.
+const progressHeadPromisorKeys = `^(extensions\.partialclone|remote\.(.*\.)?(promisor|partialclonefilter))$`
 
 // progressHeadEnv is the whole environment of the observation's git
 // commands. Only PATH comes from the daemon, so that git is the one the
