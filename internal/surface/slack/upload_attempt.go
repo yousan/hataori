@@ -36,9 +36,10 @@ type uploadAttemptRequest struct {
 
 // uploadTransfer is the byte-transfer stage supplied by allocation. Write
 // carries the source bytes. Close finishes a complete transfer and returns nil
-// only when the receiver confirmed every byte. CloseWithError discards partial
-// output and releases the transfer's resources (an *io.PipeWriter qualifies).
-// The executor calls exactly one of Close and CloseWithError, once.
+// only after the receiver confirmed every byte: a bare *io.PipeWriter does not
+// qualify, a wrapper must wait for the receiver's result. CloseWithError
+// discards partial output and releases the transfer's resources. The executor
+// calls exactly one of Close and CloseWithError, once.
 type uploadTransfer interface {
 	io.Writer
 	Close() error

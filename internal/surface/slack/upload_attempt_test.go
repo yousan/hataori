@@ -86,6 +86,7 @@ func TestUploadAttempt(t *testing.T) {
 		{"source grew", "data", 4, 8, "grow", confirmed, "allocate write abort", errUploadSourceChanged, uploadAttemptResult{Stopped: uploadAttemptTransfer}},
 		{"source shrank", "data", 4, 4, "shrink", confirmed, "allocate write abort", errUploadSourceChanged, uploadAttemptResult{Stopped: uploadAttemptTransfer}},
 		{"source changed before open", "data!", 4, 8, "", confirmed, "allocate abort", errUploadSourceChanged, uploadAttemptResult{Stopped: uploadAttemptTransfer}},
+		{"source close fails", "data", 4, 4, "source close", confirmed, "allocate write abort", errUploadSourceClose, uploadAttemptResult{Stopped: uploadAttemptTransfer}},
 		{"transfer write fails", "data", 4, 4, "write", confirmed, "allocate write abort", errUploadSourceWrite, uploadAttemptResult{Stopped: uploadAttemptTransfer}},
 		{"transfer short write", "data", 4, 4, "short write", confirmed, "allocate write abort", errUploadSourceWrite, uploadAttemptResult{Stopped: uploadAttemptTransfer}},
 		{"cancel during transfer", "data", 4, 4, "cancel write", confirmed, "allocate write abort", context.Canceled, uploadAttemptResult{Stopped: uploadAttemptTransfer}},
@@ -139,6 +140,9 @@ func TestUploadAttempt(t *testing.T) {
 					return nil, err
 				}
 				tracked = &trackedUploadSource{File: raw.(*os.File)}
+				if tt.fault == "source close" {
+					tracked.closeErr = privateErr
+				}
 				tracked.stat = func() (os.FileInfo, error) {
 					st, err := tracked.File.Stat()
 					switch tt.fault {
