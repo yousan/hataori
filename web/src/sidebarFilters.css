@@ -1,7 +1,7 @@
 .sidebar-filters { flex: none; }
 .filter-trigger { position: relative; }
 .filter-badge {
-  position: absolute; right: -4px; top: -5px; min-width: 15px; padding: 0 3px;
+  position: absolute; right: 0; top: 0; min-width: 15px; padding: 0 3px;
   border-radius: 10px; background: var(--accent); color: var(--bg); font-size: 10px; line-height: 15px;
 }
 .filter-popover {
