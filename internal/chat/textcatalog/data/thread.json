@@ -1,0 +1,285 @@
+[
+  {
+    "id": "thread.failure.unavailable",
+    "en": "The turn failed: the provider is unavailable.",
+    "ja": "ターンが失敗しました。プロバイダーを利用できません。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "thread.failure.limit",
+    "en": "The turn failed: the usage limit was reached.",
+    "ja": "ターンが失敗しました。使用量の上限に達しました。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "thread.failure.login",
+    "en": "The turn failed: the agent is not logged in.",
+    "ja": "ターンが失敗しました。エージェントがログインしていません。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "thread.failure.crashed",
+    "en": "The turn failed: the agent crashed.",
+    "ja": "ターンが失敗しました。エージェントがクラッシュしました。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "thread.failure.error",
+    "en": "The turn failed: error.",
+    "ja": "ターンが失敗しました。エラーが発生しました。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "thread.failure.unknown",
+    "en": "The turn failed: error ({{.reason}}).",
+    "ja": "ターンが失敗しました。エラーが発生しました（{{.reason}}）。",
+    "params": [
+      "reason"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "thread.stopped",
+    "en": "Stopped by {{.who}}.",
+    "ja": "{{.who}} が停止しました。",
+    "params": [
+      "who"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "thread.typed_at_terminal",
+    "en": "(typed at the terminal)",
+    "ja": "（端末から入力）",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "thread.ping.done",
+    "en": "Done.",
+    "ja": "完了しました。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "thread.ping.failed",
+    "en": "The turn failed.",
+    "ja": "ターンが失敗しました。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "thread.ping.waiting",
+    "en": "Waiting for your answer.",
+    "ja": "回答を待っています。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "thread.start.failed",
+    "en": "This thread could not start: \n{{.reason}}",
+    "ja": "このスレッドを開始できませんでした。\n{{.reason}}",
+    "params": [
+      "reason"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "thread.start.detail_cut",
+    "en": "(The rest is cut: it is too long.)",
+    "ja": "（長すぎるため、以降を省略しました。）",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "thread.start.nothing_sent",
+    "en": "Nothing was sent to the agent.",
+    "ja": "エージェントには何も送信されていません。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "thread.start.new_thread",
+    "en": "What to do next: start the work in a new thread.",
+    "ja": "次の操作: 新しいスレッドで作業を開始してください。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "thread.closed",
+    "en": "This thread is closed: nothing was sent to the agent.",
+    "ja": "このスレッドは閉じています。エージェントには何も送信されていません。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "thread.reopen.hint",
+    "en": "Reopen it, and this message is sent to the agent.",
+    "ja": "開き直すと、このメッセージをエージェントに送信します。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "thread.reopen.done",
+    "en": "Reopened.",
+    "ja": "開き直しました。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "thread.reopen.restored",
+    "en": "Its directory was taken back from trash.",
+    "ja": "ディレクトリをゴミ箱から復元しました。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "thread.reopen.remade",
+    "en": "Its directory was gone and was made again: a new clone, or an empty directory for a supervisor's thread.",
+    "ja": "ディレクトリがなくなっていたため、作り直しました。通常のスレッドでは新しくクローンし、スーパーバイザーのスレッドでは空のディレクトリを作成しました。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "thread.reopen.new_conversation",
+    "en": "The earlier conversation is not there, so the next message starts a new one in the same directory; the agent is told that this chat thread holds the earlier exchange.",
+    "ja": "以前の会話がないため、次のメッセージから同じディレクトリで新しい会話を開始します。以前のやり取りはこのチャットスレッドにあることをエージェントに伝えます。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "thread.reopen.replaced_conversation",
+    "en": "The agent no longer has this thread's conversation, so a new one starts in the same directory; the agent is told that this chat thread holds the earlier exchange.",
+    "ja": "エージェントにこのスレッドの会話が残っていないため、同じディレクトリで新しい会話を開始します。以前のやり取りはこのチャットスレッドにあることをエージェントに伝えます。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "thread.reopen.started_again",
+    "en": "The thread starts again in a new conversation, in the same directory.",
+    "ja": "同じディレクトリで新しい会話を開始し、スレッドを再開します。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "thread.reopen.refused",
+    "en": "Not reopened: {{.reason}}",
+    "ja": "開き直しませんでした: {{.reason}}",
+    "params": [
+      "reason"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "thread.button.reopen",
+    "en": "Reopen",
+    "ja": "開き直す",
+    "params": [],
+    "kind": "button"
+  },
+  {
+    "id": "thread.button.stop",
+    "en": "Stop",
+    "ja": "停止",
+    "params": [],
+    "kind": "button"
+  },
+  {
+    "id": "thread.button.without",
+    "en": "Start without this repository's settings",
+    "ja": "このリポジトリの設定を使わずに開始",
+    "params": [],
+    "kind": "button"
+  },
+  {
+    "id": "thread.button.trust",
+    "en": "Trust and start",
+    "ja": "信頼して開始",
+    "params": [],
+    "kind": "button"
+  },
+  {
+    "id": "thread.button.close",
+    "en": "Do not start",
+    "ja": "開始しない",
+    "params": [],
+    "kind": "button"
+  },
+  {
+    "id": "thread.trust.config",
+    "en": "\nWhat to do next: list {{.files}} under \"trust_files\" of the scope \"{{.scope}}\" in hataori's config, and start again.",
+    "ja": "\n次の操作: hataori の設定で、スコープ \"{{.scope}}\" の \"trust_files\" に {{.files}} を指定してから、再度開始してください。",
+    "params": [
+      "files",
+      "scope"
+    ],
+    "kind": "description"
+  },
+  {
+    "id": "thread.trust.choices",
+    "en": "\nWhat to do next: choose below.\n- Start without this repository's settings: the thread runs without the repository's own settings files, so their hooks and commands never run; it still reads the code and its instructions. Every later start of this thread does the same.\n- Trust and start (the owner only): trust {{.files}} for this channel's threads on {{.repo}}, and start.\n- Do not start: close this thread.\nOr list {{.files}} under \"trust_files\" of the scope \"{{.scope}}\" in hataori's config, and start again.",
+    "ja": "\n次の操作: 以下から選んでください。\n- このリポジトリの設定を使わずに開始: リポジトリ独自の設定ファイルを使わずにスレッドを実行するため、そのフックやコマンドは実行されません。コードと指示は読み込みます。このスレッドは以降も同じ方法で開始します。\n- 信頼して開始（オーナーのみ）: {{.repo}} に対するこのチャンネルのスレッドで {{.files}} を信頼し、開始します。\n- 開始しない: このスレッドを閉じます。\nまたは、hataori の設定で、スコープ \"{{.scope}}\" の \"trust_files\" に {{.files}} を指定してから、再度開始してください。",
+    "params": [
+      "files",
+      "repo",
+      "scope"
+    ],
+    "kind": "description"
+  },
+  {
+    "id": "thread.trust.chosen_without",
+    "en": "Started without this repository's settings by {{.who}}.",
+    "ja": "{{.who}} がこのリポジトリの設定を使わずに開始しました。",
+    "params": [
+      "who"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "thread.trust.chosen_trusted",
+    "en": "Trusted by {{.who}} for this channel's threads on {{.repo}}: starting again.",
+    "ja": "{{.who}} が {{.repo}} に対するこのチャンネルのスレッドで信頼を許可しました。再度開始します。",
+    "params": [
+      "repo",
+      "who"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "thread.trust.chosen_closed",
+    "en": "Not started: closed by {{.who}}.",
+    "ja": "開始しませんでした。{{.who}} が閉じました。",
+    "params": [
+      "who"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "thread.trust.unknown_person",
+    "en": "a person",
+    "ja": "あるユーザー",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "thread.stop.stopping",
+    "en": "Stopping the turn.",
+    "ja": "ターンを停止しています。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "thread.stop.refused",
+    "en": "Nothing was stopped: {{.reason}}.",
+    "ja": "何も停止しませんでした: {{.reason}}。",
+    "params": [
+      "reason"
+    ],
+    "kind": "text"
+  }
+]
