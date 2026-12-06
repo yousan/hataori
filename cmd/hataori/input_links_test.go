@@ -22,6 +22,7 @@ import (
 // Configuration, rather than the available drivers or identity checks,
 // decides whether each stored link's input boundary must be closed.
 func TestRevokeUnservedInputsFromConfig(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, "state"), 0o700); err != nil {
@@ -82,6 +83,7 @@ func TestRevokeUnservedInputsFromConfig(t *testing.T) {
 // In particular, moving all of settleLinks before identity verification
 // would incorrectly drop the pending outbox row and fail this regression.
 func TestDaemonRevokesInputsBeforeDestinationStarts(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"absent", "identity unavailable", "wrong identity"} {
 		t.Run(mode, func(t *testing.T) {
 			r := newChatRoot(t, func(cfg map[string]any) {

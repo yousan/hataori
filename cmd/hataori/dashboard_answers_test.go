@@ -62,6 +62,7 @@ func answersOf(t *testing.T, c *wire.Client, id control.ThreadID) []map[string]a
 // and answers with Answer; an answer to a question answered elsewhere just
 // before shows the server's refusal, and the buttons go.
 func TestDashboardAnswersAQuestion(t *testing.T) {
+	t.Parallel()
 	r := boxRoot(t)
 	startDaemon(t, r.root)
 	r.connected(t)
@@ -157,6 +158,7 @@ func TestDashboardAnswersAQuestion(t *testing.T) {
 // answer goes through a field under the buttons. A person who may not act
 // sees no buttons and no field.
 func TestDashboardAnswersInATerminalThread(t *testing.T) {
+	t.Parallel()
 	r := attachRoot(t, "1h", "1h")
 	startDaemon(t, r.root)
 	r.connected(t)
@@ -174,8 +176,7 @@ func TestDashboardAnswersInATerminalThread(t *testing.T) {
 	b.key("Enter", "Enter", 13, 0, "\r")
 	r.posted(t, th, "answer: grace")
 
-	dashboardHook = func(c *control.Caller) { c.Principal, c.May = "grace", control.OpRead }
-	t.Cleanup(func() { dashboardHook = nil })
+	hooksAt(t, r.root).dashboard = func(c *control.Caller) { c.Principal, c.May = "grace", control.OpRead }
 	r.driver.Inject(th, fakesurface.Webhook(e2eHook), "ask again? -- yes | no")
 	eventually(t, "the second question", 20*time.Second, func() bool { return threadOf(t, r.root).State == control.Waiting })
 	b2 := newBrowser(t)
@@ -192,6 +193,7 @@ func TestDashboardAnswersInATerminalThread(t *testing.T) {
 // and Deny, all of them shown at once; each answers its own, with via
 // dashboard.
 func TestDashboardAnswersAnApproval(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, func(cfg map[string]any) {
 		cfg["dashboard"] = map[string]any{"listen": "127.0.0.1:0"}
 		cfg["owner"] = "ada"
@@ -203,8 +205,7 @@ func TestDashboardAnswersAnApproval(t *testing.T) {
 		cfg["scopes"] = []map[string]any{{"key": "c1", "client": fakeSurface, "enabled": true, "people": []string{"dispatch", "sv"}}}
 	})
 	var c *core.Core
-	coreHook = func(got *core.Core) { c = got }
-	t.Cleanup(func() { coreHook = nil })
+	hooksAt(t, r.root).core = func(got *core.Core) { c = got }
 	startDaemon(t, r.root)
 	r.connected(t)
 	repo := bareRepo(t)
