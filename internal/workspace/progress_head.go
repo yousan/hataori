@@ -20,10 +20,13 @@ import (
 // The read changes nothing and asks no remote. git runs with an environment
 // built here, not the daemon's: no system or global configuration, the
 // path's own .git as the repository and nothing that points it at another
-// one or another object store, no prompt. It runs show-ref, symbolic-ref and
-// cat-file -t only, which read refs and an object's type and run no hook,
-// filter, fsmonitor or maintenance. A partial clone's missing object is not
-// fetched, and transports are refused anyway.
+// one or another object store, no prompt. It runs config, show-ref,
+// symbolic-ref and cat-file -t only, which read configuration, refs and an
+// object's type and run no hook, filter, fsmonitor or maintenance.
+//
+// A partial clone is not read: show-ref and cat-file would fetch a missing
+// object from its promisor remote with git that does not know
+// GIT_NO_LAZY_FETCH. Transports are refused anyway.
 //
 // HEAD is read as the ref HEAD itself: rev-parse would fall back to a tag or
 // branch named HEAD when HEAD has no commit yet.
@@ -47,6 +50,7 @@ const (
 	progressHeadGitFailed    = "git failed"
 	progressHeadMalformed    = "unexpected git output"
 	progressHeadNotCommit    = "HEAD names no commit"
+	progressHeadPartialClone = "partial clone unsupported"
 	progressHeadUnreadable   = "workspace unreadable"
 )
 
@@ -98,6 +102,9 @@ func observeProgressHead(ctx context.Context, dir string) progressHead {
 	} else if err != nil {
 		return progressHead{State: progressHeadFailed, Reason: progressHeadUnreadable}
 	}
+	if ctx.Err() != nil { // cancelled while the path was looked up
+		return progressHead{State: progressHeadFailed, Reason: progressHeadInterrupted}
+	}
 
 	bounded, cancel := context.WithTimeout(ctx, progressHeadTimeout)
 	defer cancel()
@@ -112,9 +119,18 @@ func observeProgressHead(ctx context.Context, dir string) progressHead {
 		return progressHead{State: progressHeadFailed, Reason: reason}
 	}
 
+	// A repository with a promisor remote is a partial clone. Exit 1: none.
+	out, code, err := g.run(bounded, "config", "--name-only", "--get-regexp", progressHeadPromisorKeys)
+	switch {
+	case err == nil:
+		return fail(progressHeadPartialClone)
+	case code != 1:
+		return fail(progressHeadReason(err))
+	}
+
 	// Exit 1 with --quiet: HEAD names nothing. An ID whose object is not
 	// there exits 128.
-	out, code, err := g.run(bounded, "show-ref", "--verify", "--quiet", "HEAD")
+	out, code, err = g.run(bounded, "show-ref", "--verify", "--quiet", "HEAD")
 	switch {
 	case err == nil && len(out) > 0:
 		return fail(progressHeadMalformed)
@@ -154,6 +170,10 @@ func observeProgressHead(ctx context.Context, dir string) progressHead {
 	}
 	return progressHead{State: progressHeadKnown, Head: head}
 }
+
+// progressHeadPromisorKeys matches the configuration that gives a repository
+// a promisor remote, from which git fetches objects it lacks.
+const progressHeadPromisorKeys = `^(extensions\.partialclone|remote\..+\.promisor)$`
 
 // progressHeadEnv is the whole environment of the observation's git
 // commands. Only PATH comes from the daemon, so that git is the one the

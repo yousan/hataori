@@ -310,16 +310,12 @@ func TestProgressHeadChangesNothing(t *testing.T) {
 	f.write("a", "modified\n")
 	f.git(f.clone, "tag", "kept")
 	f.git(f.clone, "branch", "side")
-	// A partial clone would fetch a missing object from the remote, and a
-	// configured fsmonitor or hook would run, if the read went near them.
+	// A configured fsmonitor or hook would run if the read went near them.
 	marker := filepath.Join(f.home, "ran")
 	hook := filepath.Join(f.home, "hook")
 	if err := os.WriteFile(hook, []byte("#!/bin/sh\ntouch "+marker+"\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	f.git(f.clone, "config", "core.repositoryformatversion", "1")
-	f.git(f.clone, "config", "extensions.partialClone", "origin")
-	f.git(f.clone, "config", "remote.origin.promisor", "true")
 	f.git(f.clone, "config", "core.fsmonitor", hook)
 	for _, name := range []string{"post-checkout", "post-index-change", "reference-transaction", "pre-auto-gc"} {
 		os.Symlink(hook, filepath.Join(f.clone, ".git", "hooks", name))
@@ -344,34 +340,39 @@ func TestProgressHeadChangesNothing(t *testing.T) {
 	}
 }
 
-// A partial clone whose HEAD names an object it does not have reads as
-// failed and fetches nothing, even when its configuration allows the remote's
-// transport.
+// A partial clone is not read: with git that does not know GIT_NO_LAZY_FETCH,
+// reading a missing object would start a fetch from the promisor remote, even
+// with HEAD's own object missing and the remote's transport allowed.
 func TestProgressHeadFetchesNothing(t *testing.T) {
-	f := newRepo(t)
-	work := filepath.Join(f.home, "work")
-	if err := os.WriteFile(filepath.Join(work, "a"), []byte("only on the remote\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	f.git(work, "commit", "-q", "-am", "remote only")
-	f.git(work, "push", "-q", f.bare, "main")
-	head := f.git(work, "rev-parse", "HEAD")
-	f.git(f.clone, "config", "core.repositoryformatversion", "1")
-	f.git(f.clone, "config", "extensions.partialClone", "origin")
-	f.git(f.clone, "config", "remote.origin.promisor", "true")
-	f.git(f.clone, "config", "protocol.file.allow", "always")
-	if err := os.WriteFile(filepath.Join(f.clone, ".git", "HEAD"), []byte(head+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	before, remote := snapshot(t, f.clone), snapshot(t, f.bare)
+	for _, keys := range [][]string{
+		{"core.repositoryformatversion", "1", "extensions.partialClone", "origin"},
+		{"remote.origin.promisor", "true"},
+	} {
+		f := newRepo(t)
+		work := filepath.Join(f.home, "work")
+		if err := os.WriteFile(filepath.Join(work, "a"), []byte("only on the remote\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		f.git(work, "commit", "-q", "-am", "remote only")
+		f.git(work, "push", "-q", f.bare, "main")
+		head := f.git(work, "rev-parse", "HEAD")
+		for i := 0; i < len(keys); i += 2 {
+			f.git(f.clone, "config", keys[i], keys[i+1])
+		}
+		f.git(f.clone, "config", "protocol.file.allow", "always")
+		if err := os.WriteFile(filepath.Join(f.clone, ".git", "HEAD"), []byte(head+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		before, remote := snapshot(t, f.clone), snapshot(t, f.bare)
 
-	wantProgressHead(t, observeProgressHead(context.Background(), f.clone), progressHead{State: progressHeadFailed, Reason: progressHeadGitFailed})
+		wantProgressHead(t, observeProgressHead(context.Background(), f.clone), progressHead{State: progressHeadFailed, Reason: progressHeadPartialClone})
 
-	if after := snapshot(t, f.clone); !mapsEqual(before, after) {
-		t.Errorf("the workspace changed:\n%s", snapshotDiff(before, after))
-	}
-	if after := snapshot(t, f.bare); !mapsEqual(remote, after) {
-		t.Errorf("the remote changed:\n%s", snapshotDiff(remote, after))
+		if after := snapshot(t, f.clone); !mapsEqual(before, after) {
+			t.Errorf("%v: the workspace changed:\n%s", keys, snapshotDiff(before, after))
+		}
+		if after := snapshot(t, f.bare); !mapsEqual(remote, after) {
+			t.Errorf("%v: the remote changed:\n%s", keys, snapshotDiff(remote, after))
+		}
 	}
 }
 
@@ -404,13 +405,17 @@ func snapshotDiff(before, after map[string]string) string {
 }
 
 // fakeGit puts a git on PATH that records its arguments and environment and
-// then runs script. The real git stays reachable as $REAL_PATH.
+// then runs script. The real git stays reachable as $REAL_PATH. Unless script
+// handles config itself, config finds no promisor remote.
 func fakeGit(t *testing.T, script string) (dir, calls string) {
 	t.Helper()
 	f := newRepo(t)
 	bin := filepath.Join(f.home, "bin")
 	os.Mkdir(bin, 0o700)
 	calls = filepath.Join(f.home, "calls")
+	if !strings.Contains(script, "config") {
+		script = `case "$*" in *" config "*) exit 1 ;; esac` + "\n" + script
+	}
 	body := "#!/bin/sh\n" +
 		"REAL_PATH='" + os.Getenv("PATH") + "'\n" +
 		"{ echo \"ARGS $*\"; /usr/bin/env | while IFS= read -r l; do echo \"ENV $l\"; done; } >> '" + calls + "'\n" +
@@ -422,13 +427,14 @@ func fakeGit(t *testing.T, script string) (dir, calls string) {
 	return f.clone, calls
 }
 
-// Every git command is a read: show-ref, symbolic-ref or cat-file -t, with
+// Every git command is a read: config, show-ref, symbolic-ref or cat-file -t, with
 // the options that keep configured commands and transports off, and with an
 // environment of only the variables the observation sets.
 func TestProgressHeadRunsOnlyReadOnlyGit(t *testing.T) {
 	id := strings.TrimSuffix(string(progressHeadCapture(t, "show-ref-sha1-git-2.43.0.txt")), "\n")
 	t.Setenv("GIT_DIR", "/elsewhere")
 	t.Setenv("HATAORI_PROGRESS_HEAD_SECRET", "x")
+	cfg := "config --name-only --get-regexp " + progressHeadPromisorKeys
 	for _, c := range []struct {
 		name, script string
 		want         progressHead
@@ -436,10 +442,13 @@ func TestProgressHeadRunsOnlyReadOnlyGit(t *testing.T) {
 	}{
 		{"known", `case "$*" in *--quiet*) ;; *show-ref*) echo ` + id + ` ;; *cat-file*) echo commit ;; esac`,
 			progressHead{State: progressHeadKnown, Head: id},
-			[]string{"show-ref --verify --quiet HEAD", "show-ref --verify --hash HEAD", "cat-file -t " + id}},
+			[]string{cfg, "show-ref --verify --quiet HEAD", "show-ref --verify --hash HEAD", "cat-file -t " + id}},
 		{"no commit yet", `case "$*" in *show-ref*) exit 1 ;; *symbolic-ref*) echo refs/heads/main ;; esac`,
 			progressHead{State: progressHeadMissing, Reason: progressHeadNoCommit},
-			[]string{"show-ref --verify --quiet HEAD", "symbolic-ref --quiet HEAD"}},
+			[]string{cfg, "show-ref --verify --quiet HEAD", "symbolic-ref --quiet HEAD"}},
+		{"partial clone", `case "$*" in *" config "*) echo remote.origin.promisor ;; *) echo secret-in-workspace ;; esac`,
+			progressHead{State: progressHeadFailed, Reason: progressHeadPartialClone},
+			[]string{cfg}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir, calls := fakeGit(t, c.script)
@@ -508,6 +517,8 @@ func TestProgressHeadKeepsGitsOutputOutOfTheReason(t *testing.T) {
 		{"symbolic-ref fails", `case "$*" in *show-ref*) exit 1 ;; esac; echo secret-in-workspace >&2; exit 128`, progressHead{State: progressHeadFailed, Reason: progressHeadGitFailed}},
 		{"symbolic-ref prints garbage", `case "$*" in *show-ref*) exit 1 ;; esac; echo secret-in-workspace`, progressHead{State: progressHeadFailed, Reason: progressHeadMalformed}},
 		{"quiet show-ref prints", `case "$*" in *--quiet*) echo secret-in-workspace ;; *show-ref*) echo 846d28a3f50a517bed6bee21758d1c2673946b41 ;; *) echo commit ;; esac`, progressHead{State: progressHeadFailed, Reason: progressHeadMalformed}},
+		{"config fails", `case "$*" in *" config "*) echo secret-in-workspace >&2; exit 128 ;; esac`, progressHead{State: progressHeadFailed, Reason: progressHeadGitFailed}},
+		{"config prints too much", `case "$*" in *" config "*) yes secret-in-workspace | head -c 100000 ;; esac`, progressHead{State: progressHeadFailed, Reason: progressHeadMalformed}},
 		{"symbolic-ref prints too much", `case "$*" in *show-ref*) exit 1 ;; esac; yes refs/heads/x | head -c 100000`, progressHead{State: progressHeadFailed, Reason: progressHeadMalformed}},
 		{"cat-file prints garbage", `case "$*" in *--quiet*) ;; *show-ref*) echo 846d28a3f50a517bed6bee21758d1c2673946b41 ;; *) echo secret-in-workspace ;; esac`, progressHead{State: progressHeadFailed, Reason: progressHeadNotCommit}},
 		{"cat-file fails", `case "$*" in *--quiet*) ;; *show-ref*) echo 846d28a3f50a517bed6bee21758d1c2673946b41 ;; *) echo secret-in-workspace >&2; exit 128 ;; esac`, progressHead{State: progressHeadFailed, Reason: progressHeadGitFailed}},

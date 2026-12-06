@@ -34,6 +34,8 @@ transport and does not change these outputs.
 | `symbolic-ref-unborn-git-2.43.0.txt` | `git -C unborn symbolic-ref --quiet HEAD` | 0 |
 
 `git show-ref --verify --quiet HEAD` prints nothing; it exits 0 in `sha1` and
-1 in `unborn`.
+1 in `unborn`. `git config --name-only --get-regexp
+'^(extensions\.partialclone|remote\..+\.promisor)$'` exits 1 in all three;
+the observation reads only its exit code and whether it printed anything.
 
 When a git release prints something else, add its capture next to these.
