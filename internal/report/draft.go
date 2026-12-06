@@ -38,7 +38,7 @@ var commitID = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 func buildVersion() string {
 	v := version.Version
-	if v != "dev" && !cliVersion.MatchString(v) {
+	if !validBuildLabel(v) {
 		v = "unknown"
 	}
 	b := version.ReadBuild()
@@ -75,7 +75,7 @@ func Build(f Failure, a agent.ReportIdentity, issueURL func(title, body string) 
 	}
 	op := oneOf(f.Operation, "start", "resume", "turn", "input")
 	from := oneOf(f.From, "creating", "idle", "running", "waiting", "asleep", "failed", "closed", "removed")
-	d := Draft{Title: "Thread failure during " + op, Reason: Scrub(f.Reason), Version: buildVersion(), Adapter: name}
+	d := Draft{Title: "Thread failure during " + op, Reason: scrubSettingsRefusal(f.Reason, a.Name), Version: buildVersion(), Adapter: name}
 	body := func(reason string) string {
 		return fmt.Sprintf("- Hataori: %s\n- OS: %s\n- Architecture: %s\n- Agent adapter: %s\n- CLI version: %s\n- Operation: %s\n- State: %s → failed\n- Date (UTC): %s\n- Failure reason:\n\n```text\n%s\n```\n",
 			d.Version, runtime.GOOS, runtime.GOARCH, name, v, op, from, f.At.UTC().Format("2006-01-02"), reason)

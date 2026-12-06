@@ -114,6 +114,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET "+ChannelNamePath, s.channelName)
 	s.mux.HandleFunc("POST "+ChannelNamePath, s.channelName)
 	s.mux.HandleFunc("GET "+ThreadsPath, s.threads)
+	s.mux.HandleFunc("GET "+ConversationLimitPath, s.conversationLimit)
+	s.mux.HandleFunc("POST "+ConversationLimitPath, s.conversationLimit)
 	s.mux.HandleFunc("GET "+ScopesPath, s.scopes)
 	s.mux.HandleFunc("GET "+LayoutPath, s.layout)
 	s.mux.HandleFunc("GET "+ThreadPath, s.thread)
@@ -127,6 +129,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET "+WorkspacePath, s.workspace)
 	s.mux.HandleFunc("GET "+HostTerminalsPath, s.hostTerminals)
 	s.mux.HandleFunc("GET "+MePath, s.me)
+	s.pluginViewRoutes()
 }
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {

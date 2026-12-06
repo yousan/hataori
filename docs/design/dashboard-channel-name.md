@@ -65,15 +65,13 @@ source rotation must not revive the cached A override if the source returns
 from unrecorded B. This latch never gates ordinary worker recovery. Healthy
 unchanged-source restarts preserve saved labels.
 
-Unresolved design hold: if the source journal itself cannot record an
-intermediate startup, a later restart cannot distinguish that history from no
-intermediate startup. Lifetime disablement alone cannot prevent the old label
-from returning after the journal recovers. This candidate does not claim that
-case is solved. Normal-restart persistence and stale source/owner-return refusal
-remain required; neither restart expiry nor a weaker observation guarantee is
-accepted. The bounded independent-start design and its missing evidence are
-recorded in [channel-name-start-history.md](channel-name-start-history.md).
-No startup-fatal sweep is used to conceal the availability tradeoff.
+The maintainer selected option (a): refusal covers only intermediate source/owner
+starts successfully recorded in the journal. If B's startup observation cannot
+commit, ordinary recovery continues and that Core's editor remains unavailable.
+A subsequent fresh A may return the old label and version because B left no
+record. This is an accepted display-only availability tradeoff, not a guarantee
+of complete startup history. Healthy restarts retain labels; expiry on every
+restart is rejected. See [channel-name-start-history.md](channel-name-start-history.md).
 
 Settings renders an editor only after an explicit authorized read. It never
 writes on category/channel selection. Save feedback requires a successful

@@ -70,16 +70,15 @@ The lock test holds a real write lock on a second synthetic SQLite connection,
 checks observation returns within two seconds, releases the lock and checks
 ordinary storage remains usable. No provider, daemon or host service is used.
 
-This remains incomplete: an intermediate startup that cannot write its source
-journal followed by another restart can still revive an older override. Normal
-restart persistence and stale source/owner-return refusal remain required; expiry
-on every restart and a weaker guarantee are rejected. The independent-start
-design has an explicit missing-evidence/availability decision, recorded in the
-[bounded design](../../design/channel-name-start-history.md).
-Source reviews are provisional until that decision and final
-head evidence; draft CI skips are not full validation. The desktop owner was
-asked for the exact generated-page source composition and companion-pin ordering
-on the existing desktop PR. No desktop, workflow or pin changes are included.
+The earlier missing-history design hold was resolved by the maintainer on
+2026-12-06 with option (a), as documented in the
+[accepted history contract](../../design/channel-name-start-history.md).
+Only successfully recorded intermediate source/owner histories require
+retirement. An unrecorded intermediate start may allow the old label/version
+to return. Neither a startup-fatal witness nor restart expiry is adopted.
+Previous review receipts remain scoped to their recorded heads and contracts;
+final implementation/authority/privacy, mandatory Claude and train/landing
+evidence still apply.
 
 Additional compiling negative controls remove source-generation rotation,
 cached-Core generation comparison, cancellation-independent observation, or
@@ -89,7 +88,7 @@ None changes repository source. Focused serial core/dashboard/store tests pass;
 the focused concurrent-initialization/old-Core race run, serialized repository
 vet, formatting and diff checks pass. A separate synthetic overlay extends the
 journal-failure case to a returned A and reproduces the unresolved stale label;
-that failing acceptance assertion is evidence of the hold, not a passing gate.
+that historical failing assertion used the stronger, now superseded contract.
 
 A fresh implementation review additionally identified an optional scope-list
 latency regression after initialization: sequential label reads used immediate
@@ -107,7 +106,7 @@ cannot be adopted without a startup fence: a new regression proves a failed
 older Core must not re-acquire observation authority after a newer Core starts.
 Resetting the failure latch in a compiling overlay makes that assertion fail.
 The current behavior passes; it preserves fencing but does not solve the missing
-history, which remains the design hold.
+history, which is now explicitly permitted by option (a).
 
 Conditional source questions were checked: Scope has no separate physical
 channel identity beyond its key/client; ShowIn names aliases, not a new owning
@@ -117,7 +116,7 @@ nil-safe; daemon Store construction succeeds before Core/observation. The
 existing screenshot helper is present at the authored base. Adding this route
 to actPaths subjects its POST to changeRoute's existing required-Origin check;
 it creates no exemption. These inspections do not replace full CI or resolve the
-known durable-start contract.
+then-unresolved durable-start contract.
 
 The exact-head Claude follow-up found another independent ordering issue:
 request-driven lazy initialization let an unstarted older Core acquire a journal
@@ -132,3 +131,31 @@ The final lazy-initialization overlay compiles and fails the old-Core refusal.
 A second compiling control removes only the post-start rotation-failure latch
 and revives cached A after failed B within one Core; that assertion fails too.
 Keeping that conservative latch is deliberate and affects only label operations.
+
+## Option (a) continuation on current main
+
+The existing journal implementation already has the selected runtime semantics;
+this continuation changes its contract/evidence and composes current main without
+adding a startup dependency. `TestChannelNameRecordedAndUnrecordedStartupReturn`
+adds four synthetic cases (name/owner, recorded/unrecorded). A SQLite trigger
+fails only B's source write. All cases recover pending ordinary fake work; B's
+failed observation leaves no usable editor. Returning A rejects the old label/CAS
+when B was recorded and returns exactly the saved label/version otherwise.
+Existing healthy close/reopen persistence remains covered.
+
+Two compiling Go source overlays demonstrate causality without editing the source:
+removing generation retirement fails the recorded-history assertion; rotating
+generations on every startup fails the exact preserved label/version assertion
+in both unrecorded-history cases. These are deliberately failing controls, not
+product failures. The new contract regression passes on the existing runtime;
+it does not claim to fix a runtime defect that was already absent.
+
+Serial focused `TestChannelName*` core tests, channel-name HTTP/projection tests,
+store migration/open tests, repository vet and formatting pass. Pinned Node
+24.22.1 install, TypeScript/string checks, 243 web tests and build pass. Current
+main's conversation-limit Settings UI, migrations and Origin-protected action
+route are preserved alongside the display-name operation. Generated assets are
+rebuilt from the composed source; desktop authority/proof policy is unchanged.
+No local full-suite gate, tmux, provider or operator action was run. Final
+independent reviews, mandatory Claude receipt and coordinator exact GitHub train
+and containing-main evidence remain separate gates.

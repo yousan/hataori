@@ -1,4 +1,5 @@
 import { ChannelNameSettings } from "./ChannelNameSettings";
+import { ConversationLimitSettings } from "./ConversationLimitSettings";
 import { trusts } from "./api";
 import { SettingsAction } from "./SettingsAction";
 import type { AgentLimits, ClientState, Me, ScopeInfo, ThreadInfo } from "./api";
@@ -35,10 +36,11 @@ export function SettingsAdministration(props: {
         <p data-stale={now - Date.parse(l.at) > l.every * 1000}>{t("limits.asOf", { time: when(l.at) })}</p>
       </li>)}</ul> : <p>{t("settings.unavailable")}</p>}
     </>}
+    {category === "limits" && !signedOut && me && scopes && <ConversationLimitSettings key={me.person} scopes={scopes} />}
     {category === "permissions" && <>
       <p>{t("settings.permissionsNote")}</p>
       {!signedOut && me && <SettingsAction key={me.person} check={trusts}><Trusts /></SettingsAction>}
     </>}
-    <p className="muted">{t(category === "connections" ? "channelName.unsupported" : "settings.noEditor")}</p>
+    <p className="muted">{t(category === "connections" ? "channelName.unsupported" : category === "limits" ? "conversationLimit.otherLimits" : "settings.noEditor")}</p>
   </fieldset>;
 }

@@ -16,7 +16,8 @@ import (
 )
 
 // The binding prevents a stored label from transferring to a different
-// configured client, configured name or instance owner after a restart.
+// configured client, configured name or instance owner while that source is
+// current. Return protection depends on successfully recorded source history.
 func (c *Core) channelNameBinding(scope string) string {
 	_, exists := c.Scopes[scope]
 	b, _ := json.Marshal([]any{scope, exists, c.Scopes[scope].Owner, c.Scopes[scope].Name, c.People.Owner()})

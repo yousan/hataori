@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"maps"
 	"path/filepath"
 	"sync"
@@ -434,6 +435,71 @@ func TestChannelNameStoreFailureKeepsOrdinaryRecovery(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Option (a): only successfully recorded intermediate starts retire a label.
+// The same A-B-A history differs only in whether B's observation can commit.
+func TestChannelNameRecordedAndUnrecordedStartupReturn(t *testing.T) {
+	for _, change := range []string{"name", "owner"} {
+		for _, recorded := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/recorded=%t", change, recorded), func(t *testing.T) {
+				f := newFixture(t, fakeOwner{})
+				saved := saveChannelName(t, f.core)
+				if _, err := f.owner.Start(t.Context(), control.StartRequest{Key: "optional-witness", Scope: "s", Thread: "optional-witness", Input: control.Input{Text: "synthetic witness recovery"}}); err != nil {
+					t.Fatal(err)
+				}
+				before := f.runner.Calls()
+				if !recorded {
+					// Fail the source write while leaving reads and worker tables usable.
+					if _, err := f.core.Store.DB.Exec(`CREATE TRIGGER fail_source_witness BEFORE UPDATE ON dashboard_channel_name_sources BEGIN SELECT RAISE(ABORT, 'synthetic witness failure'); END`); err != nil {
+						t.Fatal(err)
+					}
+				}
+				changed := maps.Clone(f.core.Scopes)
+				owner := "owner"
+				if change == "name" {
+					sc := changed["s"]
+					sc.Name = "Intermediate configured name"
+					changed["s"] = sc
+				} else {
+					owner = "intermediate-owner"
+				}
+				b := channelNameRestart(f, changed, owner)
+				if b.channelNames.failed == recorded {
+					t.Fatal("unexpected intermediate observation result")
+				}
+				if err := b.Recover(t.Context()); err != nil {
+					t.Fatal("optional witness failure stopped ordinary recovery", err)
+				}
+				if after := f.runner.Calls(); after != before+"; start synthetic witness recovery" {
+					t.Fatal("ordinary pending work was not recovered", before, after)
+				}
+				if !recorded {
+					if value, err := channelNameOwner(b, owner).ChannelName(t.Context(), "s"); err == nil || value.Version != "" {
+						t.Fatal("failed observation exposed an editor", value, err)
+					}
+					if _, err := f.core.Store.DB.Exec(`DROP TRIGGER fail_source_witness`); err != nil {
+						t.Fatal(err)
+					}
+				}
+				a := channelNameOwner(channelNameRestart(f, f.core.Scopes, "owner"), "owner")
+				actual, err := a.ChannelName(t.Context(), "s")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if recorded {
+					if actual.Name != "" || actual.Version == saved.Version {
+						t.Fatal("recorded intermediate startup revived label/version", actual)
+					}
+					if _, err := a.SetChannelName(t.Context(), "s", saved.Version, "stale"); !errors.Is(err, control.ErrSettingConflict) {
+						t.Fatal("recorded intermediate startup accepted stale writer", err)
+					}
+				} else if actual != saved {
+					t.Fatal("unrecorded intermediate startup must permit the unchanged saved label/version", saved, actual)
+				}
+			})
+		}
 	}
 }
 

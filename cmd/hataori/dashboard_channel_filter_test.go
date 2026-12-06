@@ -18,12 +18,21 @@ import (
 // committed page with a recording API fixture: no daemon, agent, tmux, host
 // terminal discovery, real config or external service is started or read.
 func TestDashboardChannelSelector(t *testing.T) {
+	t.Parallel()
 	for _, lang := range []string{"en", "ja"} {
-		t.Run(lang, func(t *testing.T) { channelSelectorBrowser(t, lang) })
+		t.Run(lang, func(t *testing.T) {
+			for _, scheme := range []string{"light", "dark"} {
+				t.Run(scheme, func(t *testing.T) { channelSelectorBrowser(t, lang, scheme) })
+			}
+		})
 	}
 }
 
-func channelSelectorBrowser(t *testing.T, lang string) {
+func channelSelectorBrowser(t *testing.T, lang, scheme string) {
+	screenshotName := lang
+	if scheme == "dark" {
+		screenshotName += "-dark-start"
+	}
 	var mu sync.Mutex
 	var writes, unexpected []string
 	var sends []map[string]any
@@ -139,7 +148,7 @@ func channelSelectorBrowser(t *testing.T, lang string) {
 			answer(map[string]any{"may": false})
 		case "/api/dashboard-access":
 			answer(map[string]any{"may_decide": false})
-		case "/api/limits", "/api/clients", "/api/threadevents":
+		case "/api/limits", "/api/clients", "/api/threadevents", "/api/pluginviews":
 			answer([]any{})
 		case "/api/hostterminals":
 			w.WriteHeader(http.StatusForbidden)
@@ -164,6 +173,7 @@ func channelSelectorBrowser(t *testing.T, lang string) {
 	t.Cleanup(s.Close)
 	b := newBrowser(t, "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1")
 	b.call("Page.enable", map[string]any{})
+	b.call("Emulation.setEmulatedMedia", map[string]any{"features": []map[string]string{{"name": "prefers-color-scheme", "value": scheme}}})
 	b.call("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": `if (!localStorage.getItem('hataori-session')) localStorage.setItem('hataori-session', 'fixture-session-a');`})
 	navigate := func() {
 		b.call("Page.navigate", map[string]any{"url": s.URL + "/?lang=" + lang})
@@ -172,7 +182,7 @@ func channelSelectorBrowser(t *testing.T, lang string) {
 	navigate()
 	b.until("permitted identity", `document.querySelector('.me-name')?.textContent === 'fixture-a'`)
 	// Baseline is the delivered page with the selector collapsed/showing all.
-	channelScreenshot(t, b, "before-"+lang)
+	channelScreenshot(t, b, "before-"+screenshotName)
 	b.click(`.channel-filter summary`)
 	b.until("selector choices", `document.querySelectorAll('[data-channel-option]').length === 3`)
 	setSearch := func(query string) {
@@ -227,9 +237,13 @@ func channelSelectorBrowser(t *testing.T, lang string) {
 	b.filter("no-thread-matches")
 	b.until("thread search empty state", `!!document.querySelector('[data-section="threads"] .none')`)
 	b.filter("")
+	wantTheme := "dark"
+	if scheme == "dark" {
+		wantTheme = "light"
+	}
 	b.click(`[data-tool="theme"]`)
-	b.until("dark selector theme", `document.documentElement.dataset.theme === 'dark'`)
-	channelScreenshot(t, b, "after-"+lang)
+	b.until(wantTheme+" selector theme", `document.documentElement.dataset.theme === `+js(wantTheme))
+	channelScreenshot(t, b, "after-"+screenshotName)
 	// Reload the same identity restores favorites/preset without storing a bearer.
 	navigate()
 	b.click(`.channel-filter summary`)
@@ -263,7 +277,7 @@ func channelSelectorBrowser(t *testing.T, lang string) {
 	if !fits {
 		t.Fatal("selector overflows narrow viewport")
 	}
-	channelScreenshot(t, b, "narrow-"+lang)
+	channelScreenshot(t, b, "narrow-"+screenshotName)
 	b.click(`.channel-filter-heading button`)
 	b.until("reset shows all", `document.querySelector('.channel-filter summary').textContent.includes('3')`)
 	b.eval(`Object.keys(localStorage).some(k=>k.startsWith('hataori.channels.'))`, &safe)

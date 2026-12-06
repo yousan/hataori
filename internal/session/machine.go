@@ -90,6 +90,7 @@ func (m *Machine) ApplyTx(ctx context.Context, tx *store.Tx, sessionID int64, in
 		sessionID).Scan(&turnID, &t.By, &t.Principal, &t.From)
 	switch {
 	case err == nil:
+		t.ID = turnID
 		snap.Turn = &t
 	case !errors.Is(err, sql.ErrNoRows):
 		return fmt.Errorf("session: load turn: %w", err)
