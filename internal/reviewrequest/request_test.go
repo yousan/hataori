@@ -41,18 +41,29 @@ func TestRequestEligibility(t *testing.T) {
 			}
 		})
 	}
-	for _, v := range []Vendor{VendorB, VendorA} {
-		t.Run(string(v), func(t *testing.T) {
-			f := readyFacts()
-			f.Binding.Vendor = v
-			if v == VendorA {
-				f.SecretAvailable = false
-			}
-			s, d := ReduceRequest(State{}, f, requestFor(f))
-			if d.Intent == nil || d.Intent.Route != primary(f.Binding) || len(s.Receipts) != 1 {
-				t.Fatalf("eligible route: %+v %+v", s, d)
-			}
-		})
+	for _, tt := range []struct {
+		vendor Vendor
+		route  Route
+		secret bool
+	}{
+		{VendorA, ReviewB, false},
+		{VendorB, ReviewA, true},
+	} {
+		for _, event := range []Event{Ready, ControlledRerequest} {
+			t.Run(string(tt.vendor)+"/"+string(event), func(t *testing.T) {
+				f := readyFacts()
+				f.Binding.Vendor = tt.vendor
+				f.SecretAvailable = tt.secret
+				r := requestFor(f)
+				r.Event = event
+				s, d := ReduceRequest(State{}, f, r)
+				want := Receipt{Request: r, Route: tt.route, Outcome: Pending}
+				if d.Intent == nil || *d.Intent != want || d.Accepted || d.Replay ||
+					!reflect.DeepEqual(s.Receipts, []Receipt{want}) {
+					t.Fatalf("eligible route: %+v %+v; want %+v", s, d, want)
+				}
+			})
+		}
 	}
 }
 
@@ -174,5 +185,48 @@ func TestSuppressedRequestStaysConsumedAfterFailure(t *testing.T) {
 	f.Binding = conflicting.Binding
 	if _, d := ReduceRequest(failed, f, conflicting); d.Intent != nil || d.Replay || d.Reason == "" {
 		t.Fatal("suppressed ID reused for another head")
+	}
+}
+
+func TestChangedBindingRequiresItsOwnResult(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		change func(*Binding)
+		route  Route
+	}{
+		{"head", func(b *Binding) { b.Head = "head-b" }, ReviewA},
+		{"author", func(b *Binding) { b.Vendor = VendorA; b.Revision++ }, ReviewB},
+		{"revision", func(b *Binding) { b.Revision++ }, ReviewA},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := readyFacts()
+			s, _ := ReduceRequest(State{}, f, requestFor(f))
+			oldResult := s.Receipts[0]
+			oldResult.Outcome = Succeeded
+			tt.change(&f.Binding)
+			r := requestFor(f)
+			r.ID = "new-binding"
+			next, d := ReduceRequest(s, f, r)
+			if d.Intent == nil || d.Intent.Route != tt.route || len(next.Receipts) != 2 {
+				t.Fatalf("new binding suppressed: %+v %+v", next, d)
+			}
+			for _, rebind := range []bool{false, true} {
+				result := oldResult
+				if rebind {
+					result.Request.Binding = f.Binding
+					result.Route = tt.route
+				}
+				unchanged, d := ReduceResult(next, f, result)
+				if d.Accepted || d.Intent != nil || d.Replay || d.Reason == "" || !reflect.DeepEqual(unchanged, next) {
+					t.Fatalf("old result accepted (rebind=%t): %+v %+v", rebind, unchanged, d)
+				}
+			}
+			result := next.Receipts[1]
+			result.Outcome = Succeeded
+			done, d := ReduceResult(next, f, result)
+			if !d.Accepted || done.Receipts[0].Outcome != Pending || done.Receipts[1] != result {
+				t.Fatalf("current binding result refused: %+v %+v", done, d)
+			}
+		})
 	}
 }
