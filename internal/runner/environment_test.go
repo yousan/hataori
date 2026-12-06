@@ -190,6 +190,7 @@ func recordedRepositoryEnvironment(record, dir string) ([]string, int, error) {
 
 func TestRepositoryEnvironmentSkipsSupervisor(t *testing.T) {
 	f := newFixture(t, options{confines: true})
+	f.core.Owners["chat"].(publicThreads)["supervisor"] = true
 	f.run.RepositoryEnv = map[string]map[string]string{"": {"SHOULD_NOT_REACH_SUPERVISOR": "yes"}, "file:///unused": {"SHOULD_NOT_REACH_SUPERVISOR": "yes"}}
 	// StartConfined refuses repositories: a supervisor with a clone cannot
 	// exist through the core API. The confined guard is defense in depth.
