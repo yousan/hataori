@@ -4,6 +4,7 @@ import { t } from "./catalog";
 import { age, when } from "./format";
 import { unavailable } from "./machine";
 import { chosenLine } from "./chosen";
+import { conversationAnchor, ExecutionList, firstConversationAnchor } from "./ExecutionList";
 import { conversationKinds, type Entry, entries, merge } from "./conversation";
 
 // page is how many events one read asks for: the control API's most.
@@ -228,13 +229,13 @@ export function Conversation(props: { x: ThreadInfo; subscribe: (f: (e: Event) =
     if (!el || start || reading.current || oldest.current === 0) return;
     reading.current = true;
     setLoading(true);
-    const top = el.querySelector<HTMLElement>(".conv-list > li");
+    const top = firstConversationAnchor(el);
     anchor.current = top ? { pos: Number(top.dataset.pos), offset: offsetIn(el, top), done: false } : null;
     threadEvents(id, oldest.current, page)
       .then((evs) => {
         // Where the entry is now, as the person sees it, is where it stays.
         const a = anchor.current;
-        const li = a && el.querySelector<HTMLElement>(`.conv-list > li[data-pos="${a.pos}"]`);
+        const li = a && conversationAnchor(el, a.pos);
         if (a) {
           if (li) a.offset = offsetIn(el, li);
           a.done = true;
@@ -251,6 +252,8 @@ export function Conversation(props: { x: ThreadInfo; subscribe: (f: (e: Event) =
       });
   };
 
+  const list = useMemo(() => entries(events), [events]);
+
   // After a render: older entries keep what was on screen in place; new
   // ones are followed when the newest was shown; and a view not yet full
   // reads older entries until it is, or until the start.
@@ -259,14 +262,14 @@ export function Conversation(props: { x: ThreadInfo; subscribe: (f: (e: Event) =
     if (!el) return;
     const a = anchor.current;
     if (a?.done) {
-      const li = el.querySelector<HTMLElement>(`.conv-list > li[data-pos="${a.pos}"]`);
+      const li = conversationAnchor(el, a.pos);
       if (li) el.scrollTop += offsetIn(el, li) - a.offset;
       anchor.current = null;
     } else if (!a && atEnd.current) {
       el.scrollTop = el.scrollHeight;
     }
-    if (el.scrollTop < nearTop && !start && !reading.current) older();
-  }, [events, start, reads]);
+    if (el.scrollTop < nearTop && !start && !reading.current && (events.length < page || !list.some(e => e.kind === "tool"))) older();
+  }, [events, start, reads, list]);
 
   const onScroll = () => {
     const el = box.current;
@@ -275,7 +278,6 @@ export function Conversation(props: { x: ThreadInfo; subscribe: (f: (e: Event) =
     if (el.scrollTop < nearTop) older();
   };
 
-  const list = useMemo(() => entries(events), [events]);
   return (
     <div className="conversation" data-conversation={id} data-start={start ? "yes" : "no"} ref={box} onScroll={onScroll}>
       {(blocked || failed) && (
@@ -286,14 +288,14 @@ export function Conversation(props: { x: ThreadInfo; subscribe: (f: (e: Event) =
         </p>
       )}
       <p className={start ? "conv-top conv-start" : loading ? "conv-top conv-loading" : "conv-top"}>
-        {start ? t("conv.start") : loading ? t("conv.loading") : null}
+        {start ? t("conv.start") : loading ? t("conv.loading") : <button type="button" data-conversation-older="" onClick={older}>{t("conv.older")}</button>}
       </p>
       {start && list.length === 0 && <p className="conv-empty">{t("conv.empty")}</p>}
-      <ol className="conv-list">
+      <ExecutionList key={id} entries={list}>
         {list.map((e) => (
           <Line key={e.pos} e={e} blocked={blocked || failed} />
         ))}
-      </ol>
+      </ExecutionList>
     </div>
   );
 }

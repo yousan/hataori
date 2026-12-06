@@ -1,0 +1,611 @@
+// Package attachments keeps bounded copies of authorized chat input outside
+// workspaces. Its ledger records ownership and delivery before any pruning.
+package attachments
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+	"unicode/utf8"
+
+	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/store"
+	"github.com/yousan/hataori/internal/surface"
+)
+
+const (
+	FileLimit    = 8 * 1024 * 1024
+	MessageLimit = 20 * 1024 * 1024
+	SessionLimit = 100 * 1024 * 1024
+	CountLimit   = 10
+)
+
+type Manager struct {
+	Root             string
+	Store            *store.Store
+	Driver           func(string) surface.Driver
+	locks            sync.Map
+	recoveryMu       sync.Mutex
+	recoveryReserved map[int64]int64
+	// sessionLimit is overridden only by storage-pruning tests.
+	sessionLimit int64
+	beforePrune  func() // tests: a file changes after the eligibility check
+	beforeRemove func() // tests: the original name is replaced after isolation
+}
+
+func (m *Manager) Resolve(ctx context.Context, sid int64, client, message string, files []control.IncomingFile) ([]control.InputFile, error) {
+	strict := false
+	for _, f := range files {
+		strict = strict || f.Copy != nil
+	}
+	var reader surface.AttachmentReader
+	if m.Driver != nil {
+		reader, _ = m.Driver(client).(surface.AttachmentReader)
+	}
+	return m.resolve(ctx, m.Store.DB, sid, message, files, reader, strict, false, nil)
+}
+
+type ledger interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+// ResolveTx prepares required copies for a newly inserted session, before its
+// creation commits. It neither prunes nor uses a second database connection.
+// No other operation can know this uncommitted session, so no session lock is
+// taken while holding the store's single-connection transaction.
+func (m *Manager) ResolveTx(ctx context.Context, tx *store.Tx, sid int64, message string, files []control.IncomingFile) ([]control.InputFile, func(bool), error) {
+	created := &rollbackCopies{}
+	created.manager = m
+	for _, file := range files {
+		if file.Copy == nil || file.Copy.Session <= 0 || (created.origin != 0 && created.origin != file.Copy.Session) {
+			return nil, created.done, errCopy
+		}
+		created.origin = file.Copy.Session
+	}
+	out, err := m.resolve(ctx, tx, sid, message, files, nil, true, true, created)
+	return out, created.done, err
+}
+
+func (m *Manager) resolve(ctx context.Context, db ledger, sid int64, message string, files []control.IncomingFile, reader surface.AttachmentReader, strict, transactional bool, created *rollbackCopies) ([]control.InputFile, error) {
+	if message == "" {
+		if strict {
+			return nil, errCopy
+		}
+		return skipped(files, "attachment message identity is missing"), nil
+	}
+	if !transactional {
+		v, _ := m.locks.LoadOrStore(sid, &sync.Mutex{})
+		mu := v.(*sync.Mutex)
+		mu.Lock()
+		defer mu.Unlock()
+	}
+	fetchCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	root, err := m.directory(sid)
+	if err != nil {
+		if strict {
+			return nil, errCopy
+		}
+		return skipped(files, "attachment storage is unavailable"), nil
+	}
+	defer root.Close()
+	if created != nil {
+		created.root, err = root.OpenRoot(".")
+		if err != nil {
+			return nil, errCopy
+		}
+	}
+	// Bind the target's request too: a failed send may already have saved
+	// some copies, and another originating session can reuse its key.
+	for _, f := range files {
+		if f.Copy != nil {
+			digest, projected, err := m.copyManifest(ctx, db, files)
+			if err != nil {
+				return nil, err
+			}
+			if transactional {
+				created.release, err = m.reserveRecovery(created.origin, projected)
+				if err != nil {
+					return nil, err
+				}
+			}
+			if err := bindManifest(ctx, db, sid, message, digest); err != nil {
+				return nil, err
+			}
+			break
+		}
+	}
+	var out []control.InputFile
+	var total int64
+	for i, f := range files {
+		result := control.InputFile{Name: f.Name}
+		var size int64
+		err := db.QueryRowContext(ctx, `SELECT name, path, reason, size FROM input_attachments WHERE session_id=? AND message=? AND ordinal=?`, sid, message, i).Scan(&result.Name, &result.Path, &result.Reason, &size)
+		if err == nil {
+			total += size
+			if result.Path != "" {
+				if ok, _ := m.unchangedLedger(ctx, db, root, sid, filepath.Base(result.Path)); !ok {
+					result.Path = ""
+					result.Reason = "the saved copy changed or is unavailable"
+				}
+			}
+			if strict || f.Copy != nil {
+				if result.Reason != "" || result.Path == "" {
+					return nil, errCopy
+				}
+				st, statErr := root.Lstat(filepath.Base(result.Path))
+				if statErr != nil || st.Mode().Perm()&0222 != 0 {
+					return nil, errCopy
+				}
+				var digest string
+				if err := db.QueryRowContext(ctx, `SELECT digest FROM input_attachments WHERE session_id=? AND message=? AND ordinal=?`, sid, message, i).Scan(&digest); err != nil {
+					return nil, err
+				}
+				result.Size, result.SHA256 = size, digest
+				if f.Copy != nil {
+					data, reason := m.copyData(ctx, db, f)
+					if reason != "" || result.Name != f.Name || size != int64(len(data)) || digest != hash(data) {
+						return nil, errCopy
+					}
+				}
+			}
+			out = append(out, result)
+			continue
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		var data []byte
+		switch {
+		case i >= CountLimit:
+			result.Reason = "too many files (limit 10)"
+		case f.Copy != nil:
+			data, result.Reason = m.copyData(ctx, db, f)
+			size = int64(len(data))
+			total += size
+		case reader == nil:
+			result.Reason = "the chat service cannot fetch attachments"
+		case total >= MessageLimit:
+			result.Reason = "message byte limit (20 MB)"
+		default:
+			data, result.Reason = read(fetchCtx, reader, f.URL, MessageLimit-total)
+			size = int64(len(data))
+			total += size
+			if result.Reason == "" && !matchesName(f.Name, data) {
+				result.Reason = "file type does not match its name"
+			}
+			if result.Reason == "" && total > MessageLimit {
+				result.Reason = "message byte limit (20 MB)"
+			}
+		}
+		if (strict || f.Copy != nil) && (result.Reason != "" || total > MessageLimit) {
+			return nil, errCopy
+		}
+		var digest, identity string
+		var releaseRoom func()
+		if result.Reason == "" {
+			size = int64(len(data))
+			room := func() error {
+				if !transactional {
+					if err := m.makeRoom(ctx, root, sid, size); err != nil {
+						return err
+					}
+					var err error
+					releaseRoom, err = m.reserveRecovery(sid, size)
+					return err
+				}
+				n, err := used(root)
+				if err != nil {
+					return err
+				}
+				limit := int64(SessionLimit)
+				if m.sessionLimit > 0 {
+					limit = m.sessionLimit
+				}
+				if n+size > limit {
+					return errNoRoom
+				}
+				return nil
+			}
+			if err := room(); err != nil {
+				result.Reason = "attachment storage cannot be measured or prepared"
+				if errors.Is(err, errNoRoom) {
+					result.Reason = "session storage limit (100 MB), no safe copy to remove"
+				}
+			} else {
+				name := filename(message, i, f.Name)
+				// O_EXCL refuses symlinks, hard links and existing names alike.
+				dst, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+				if errors.Is(err, os.ErrExist) {
+					// A crash may have left an unrecorded copy. It is not ours to
+					// overwrite or remove: make a different new file on recovery.
+					var nonce [16]byte
+					if _, err = rand.Read(nonce[:]); err == nil {
+						name += "-" + hex.EncodeToString(nonce[:])
+						dst, err = root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+					}
+				}
+				if err != nil {
+					result.Reason = "a new attachment file could not be created"
+				} else {
+					if created != nil {
+						st, statErr := dst.Stat()
+						if statErr != nil {
+							dst.Close()
+							return nil, errCopy
+						}
+						created.files = append(created.files, rollbackCopy{name: name, identity: fileIdentity(st)})
+					}
+					_, err = dst.Write(data)
+					if err == nil && (strict || f.Copy != nil) {
+						err = dst.Chmod(0400)
+					}
+					if err == nil {
+						err = dst.Sync()
+					}
+					st, statErr := dst.Stat()
+					closeErr := dst.Close()
+					if err != nil || statErr != nil || closeErr != nil {
+						result.Reason = "the attachment copy could not be saved"
+					} else {
+						digest = hash(data)
+						identity = fileIdentity(st)
+						result.Path = filepath.Join(m.Root, "state", "sessions", strconv.FormatInt(sid, 10), "attachments", name)
+					}
+				}
+			}
+		}
+		if releaseRoom != nil {
+			releaseRoom()
+		}
+		if strict || f.Copy != nil {
+			if result.Reason != "" || result.Path == "" {
+				return nil, errCopy
+			}
+			result.Size, result.SHA256 = size, digest
+		}
+		// Never delete an unrecorded or half-written file: there is no durable
+		// ownership proof for it. Directory accounting still counts its bytes.
+		_, err = db.ExecContext(ctx, `INSERT INTO input_attachments (session_id,message,ordinal,name,path,digest,identity,size,reason) VALUES (?,?,?,?,?,?,?,?,?)`, sid, message, i, result.Name, result.Path, digest, identity, size, result.Reason)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, result)
+	}
+	return out, nil
+}
+
+func skipped(files []control.IncomingFile, reason string) []control.InputFile {
+	out := make([]control.InputFile, len(files))
+	for i, f := range files {
+		out[i] = control.InputFile{Name: f.Name, Reason: reason}
+	}
+	return out
+}
+
+func read(ctx context.Context, r surface.AttachmentReader, address string, remaining int64) ([]byte, string) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	src, err := r.OpenAttachment(ctx, address)
+	if err != nil {
+		return nil, "not fetched"
+	}
+	defer src.Close()
+	limit := int64(FileLimit + 1)
+	if remaining+1 < limit {
+		limit = remaining + 1
+	}
+	data, err := io.ReadAll(io.LimitReader(src, limit))
+	if err != nil {
+		return data, "not fetched"
+	}
+	if int64(len(data)) > remaining {
+		return data, "message byte limit (20 MB)"
+	}
+	if len(data) > FileLimit {
+		return data, "file byte limit (8 MB)"
+	}
+	if !allowed(data) {
+		return data, "unsupported file type"
+	}
+	return data, ""
+}
+
+func allowed(b []byte) bool {
+	// Binary signatures take precedence over extensions and reported MIME.
+	t := http.DetectContentType(b)
+	if strings.HasPrefix(t, "image/png") || strings.HasPrefix(t, "image/jpeg") || strings.HasPrefix(t, "image/gif") || strings.HasPrefix(t, "image/webp") || bytes.HasPrefix(b, []byte("%PDF-")) {
+		return true
+	}
+	// Avoid accepting archives whose headers happen to be valid UTF-8 (tar,
+	// zip with empty entries, gzip, 7z, RAR); never expand anything.
+	if strings.Contains(t, "zip") || strings.Contains(t, "rar") || strings.Contains(t, "gzip") ||
+		bytes.HasPrefix(b, []byte{'P', 'K', 3, 4}) || bytes.HasPrefix(b, []byte{'P', 'K', 5, 6}) || bytes.HasPrefix(b, []byte{'P', 'K', 7, 8}) ||
+		bytes.HasPrefix(b, []byte{'7', 'z', 0xbc, 0xaf, 0x27, 0x1c}) || bytes.HasPrefix(b, []byte("Rar!")) ||
+		(len(b) > 262 && string(b[257:262]) == "ustar") {
+		return false
+	}
+	if !utf8.Valid(b) {
+		return false
+	}
+	for _, c := range b {
+		if c < 32 && c != '\n' && c != '\r' && c != '\t' {
+			return false
+		}
+	}
+	return true
+}
+
+func hash(data []byte) string { h := sha256.Sum256(data); return hex.EncodeToString(h[:]) }
+func fileIdentity(st os.FileInfo) string {
+	if s, ok := st.Sys().(*syscall.Stat_t); ok {
+		return fmt.Sprintf("%d:%d", s.Dev, s.Ino)
+	}
+	return ""
+}
+func safe(s string, n int) string {
+	var b strings.Builder
+	for _, c := range s {
+		if b.Len() >= n {
+			break
+		}
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.' {
+			b.WriteByte(byte(c))
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	return strings.Trim(b.String(), ".")
+}
+func filename(message string, i int, name string) string {
+	return "m" + safe(message, 48) + "-" + hash([]byte(message))[:12] + "-" + strconv.Itoa(i) + "-" + safe(name, 100)
+}
+
+// directory opens every component without following a link. os.Root also
+// contains races where a component is replaced while it is being opened.
+func (m *Manager) directory(sid int64) (*os.Root, error) {
+	return m.openDirectories([]string{"state", "sessions", strconv.FormatInt(sid, 10), "attachments"})
+}
+
+func (m *Manager) openDirectories(parts []string) (*os.Root, error) {
+	r, err := os.OpenRoot(m.Root)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range parts {
+		if err = r.Mkdir(p, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+			r.Close()
+			return nil, err
+		}
+		st, e := r.Lstat(p)
+		if e != nil || !st.IsDir() {
+			r.Close()
+			return nil, fmt.Errorf("attachment directory is not a directory")
+		}
+		sub, e := r.OpenRoot(p)
+		if e != nil {
+			r.Close()
+			return nil, e
+		}
+		at, e := sub.Stat(".")
+		if e != nil || !os.SameFile(st, at) {
+			sub.Close()
+			r.Close()
+			return nil, fmt.Errorf("attachment directory changed")
+		}
+		r.Close()
+		r = sub
+	}
+	return r, nil
+}
+
+func (m *Manager) unchanged(ctx context.Context, r *os.Root, sid int64, name string) (bool, error) {
+	return m.unchangedLedger(ctx, m.Store.DB, r, sid, name)
+}
+
+func (m *Manager) unchangedLedger(ctx context.Context, db ledger, r *os.Root, sid int64, name string) (bool, error) {
+	var digest, identity string
+	err := db.QueryRowContext(ctx, `SELECT digest,identity FROM input_attachments WHERE session_id=? AND path=?`, sid, filepath.Join(m.Root, "state", "sessions", strconv.FormatInt(sid, 10), "attachments", name)).Scan(&digest, &identity)
+	if err != nil {
+		return false, err
+	}
+	st, err := r.Lstat(name)
+	if err != nil || !st.Mode().IsRegular() || identity == "" || fileIdentity(st) != identity || st.Size() > FileLimit {
+		return false, err
+	}
+	f, err := r.Open(name)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	at, err := f.Stat()
+	if err != nil || !os.SameFile(st, at) {
+		return false, err
+	}
+	b, err := io.ReadAll(io.LimitReader(f, FileLimit+1))
+	if err != nil {
+		return false, err
+	}
+	end, err := r.Lstat(name)
+	return err == nil && os.SameFile(at, end) && hash(b) == digest, nil
+}
+
+func used(r *os.Root) (int64, error) {
+	d, err := r.Open(".")
+	if err != nil {
+		return 0, err
+	}
+	defer d.Close()
+	entries, err := d.ReadDir(10001)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return 0, err
+	}
+	if len(entries) > 10000 {
+		return 0, errCopy
+	}
+	var total int64
+	for _, entry := range entries {
+		st, err := r.Lstat(entry.Name())
+		if err != nil {
+			return 0, err
+		}
+		if st.Mode().IsRegular() {
+			if st.Size() < 0 || st.Size() > math.MaxInt64-total {
+				return 0, errCopy
+			}
+			total += st.Size()
+		}
+	}
+	return total, nil
+}
+func (m *Manager) makeRoom(ctx context.Context, r *os.Root, sid int64, size int64) error {
+	limit := int64(SessionLimit)
+	if m.sessionLimit > 0 {
+		limit = m.sessionLimit
+	}
+	n, err := used(r)
+	if err != nil {
+		return err
+	}
+	if n+size <= limit {
+		return nil
+	}
+	rows, err := m.Store.DB.QueryContext(ctx, `SELECT id,path FROM input_attachments WHERE session_id=? AND given=1 AND path!='' ORDER BY id`, sid)
+	if err != nil {
+		return err
+	}
+	type copy struct {
+		id   int64
+		path string
+	}
+	var copies []copy
+	for rows.Next() {
+		var c copy
+		if err = rows.Scan(&c.id, &c.path); err != nil {
+			rows.Close()
+			return err
+		}
+		copies = append(copies, c)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, c := range copies {
+		name := filepath.Base(c.path)
+		ok, err := m.unchanged(ctx, r, sid, name)
+		if err != nil || !ok {
+			continue
+		}
+		if m.beforePrune != nil {
+			m.beforePrune()
+		}
+		if err = m.prune(ctx, r, sid, name); err != nil {
+			continue
+		}
+		if _, err = m.Store.DB.ExecContext(ctx, `UPDATE input_attachments SET path='',reason='copy expired at session storage limit' WHERE id=?`, c.id); err != nil {
+			return err
+		}
+		n, err = used(r)
+		if err != nil {
+			return err
+		}
+		if n+size <= limit {
+			return nil
+		}
+	}
+	return errNoRoom
+}
+
+var errNoRoom = errors.New("no safe attachment copy to remove")
+
+// GivenTx records only files whose input the adapter confirmed as delivered.
+// Merely accepting an input, writing it, or failing delivery is not enough.
+// A replacement may confirm an inherited copy from an older session of its
+// own thread. Ownership and the original copy path stay with that session.
+func GivenTx(ctx context.Context, tx *store.Tx, sid int64, files []control.InputFile) error {
+	for _, f := range files {
+		if f.Path != "" {
+			if _, err := tx.ExecContext(ctx, `UPDATE input_attachments SET given=1 WHERE path=? AND session_id IN (
+				SELECT source.id FROM sessions source JOIN sessions target ON source.thread_id=target.thread_id
+				WHERE target.id=? AND source.id<=target.id)`, f.Path, sid); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func matchesName(name string, b []byte) bool {
+	want := map[string]string{".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".pdf": "application/pdf"}[strings.ToLower(filepath.Ext(name))]
+	return want == "" || http.DetectContentType(b) == want
+}
+
+// prune moves the entry into a fresh private directory before verifying it
+// again. An entry replaced at the old name is never unlinked after a stale
+// check. Anything uncertain is kept, with an exclusive link back when the
+// original name is still free; it is never restored over another file.
+func (m *Manager) prune(ctx context.Context, r *os.Root, sid int64, name string) error {
+	parent, err := m.openDirectories([]string{"state", "sessions", strconv.FormatInt(sid, 10)})
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	at, err := parent.Lstat("attachments")
+	if err != nil {
+		return err
+	}
+	opened, err := r.Stat(".")
+	if err != nil || !os.SameFile(at, opened) {
+		return fmt.Errorf("attachment directory changed")
+	}
+	var nonce [16]byte
+	if _, err = rand.Read(nonce[:]); err != nil {
+		return err
+	}
+	dir := ".attachment-gc-" + hex.EncodeToString(nonce[:])
+	if err = parent.Mkdir(dir, 0700); err != nil {
+		return err
+	}
+	isolated, err := parent.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer isolated.Close()
+	if err = parent.Rename("attachments/"+name, dir+"/"+name); err != nil {
+		parent.Remove(dir)
+		return err
+	}
+	ok, err := m.unchanged(ctx, isolated, sid, name)
+	if err != nil || !ok {
+		// Keep the isolated link even when the public name could be restored:
+		// an open descriptor may still be writing the preserved file.
+		parent.Link(dir+"/"+name, "attachments/"+name)
+		return fmt.Errorf("changed attachment preserved in %s", dir)
+	}
+	if m.beforeRemove != nil {
+		m.beforeRemove()
+	}
+	if err = isolated.Remove(name); err != nil {
+		return err
+	}
+	parent.Remove(dir) // only our now-empty directory; refuses another entry
+	return nil
+}

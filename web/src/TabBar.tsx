@@ -236,7 +236,7 @@ export function TabBar(props: Props) {
 
   return (
     <div className="tabbar">
-      <div className="tabs" role="tablist" aria-label={t("tabs.label")} ref={bar}>
+      <div className="tabs" role={open.length ? "tablist" : undefined} aria-label={open.length ? t("tabs.label") : undefined} ref={bar}>
         {open.map((k) => {
           const n = threadOf(k);
           const device = hostOf(k);

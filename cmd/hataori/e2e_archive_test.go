@@ -141,6 +141,7 @@ func TestArchiveWhenAsleep(t *testing.T) {
 
 // A thread closed while it is idle has its chat thread archived.
 func TestArchiveWhenClosed(t *testing.T) {
+	t.Parallel()
 	r := archiveRoot(t, true, "1h")
 	startDaemon(t, r.root)
 	r.connected(t)
@@ -262,6 +263,7 @@ func TestArchiveLeavesAChatThreadThatWasThere(t *testing.T) {
 // that cannot set a thread's flags, an asleep thread's chat thread is left
 // open.
 func TestArchiveWhenAsleepLeftOpen(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		on       bool
@@ -297,6 +299,7 @@ func TestArchiveWhenAsleepLeftOpen(t *testing.T) {
 // An archive that fails is logged once, not tried again, and changes
 // nothing else: the thread is asleep, and the next message resumes it.
 func TestArchiveFailureIsLoggedOnce(t *testing.T) {
+	t.Parallel()
 	r := archiveRoot(t, true, "1s")
 	r.driver.Fail(fakesurface.OpSetThread, 1, nil) // a second try would succeed
 	logged := startDaemonLog(t, r.root)
@@ -321,6 +324,7 @@ func TestArchiveFailureIsLoggedOnce(t *testing.T) {
 // own client (show_in), has those chat threads archived too: the option is
 // the thread's scope's, whichever client shows it.
 func TestArchiveWhenAsleepOnASecondSurface(t *testing.T) {
+	t.Parallel()
 	var two *fakesurface.Driver
 	r := newChatRoot(t, func(cfg map[string]any) {
 		root := cfg["drivers"].(map[string]any)[fakeSurface].(map[string]any)["id"].(string)

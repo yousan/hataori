@@ -71,6 +71,9 @@ type Scope struct {
 	Effort       string // the effort; DefaultEffort when empty
 	Instructions string // the config's instructions, last in the config's layer (ConfigLayer)
 	Repos        []Repo // the only repositories its Start may clone; none: it starts nothing
+	// WorkerResearch is derived from loaded ordinary-worker adapter metadata,
+	// independently of Agent, before assembling instructions/config digests.
+	WorkerResearch ResearchCapability
 	// Autonomy is Watch, Propose or Act: what its token's connection may
 	// do on its own (Caller). It is read when the token is bound, at each
 	// launch and after a restart.
@@ -105,6 +108,9 @@ type Scope struct {
 // inside the daemon: to the core the threads are ordinary threads started
 // confined, and the token's connection an ordinary limited Caller.
 type Sessions struct {
+	// hostSource replaces OS reads in tests; production binds the local host.
+	hostSource *hostStatusSource
+
 	Core    *core.Core
 	Tokens  Tokens
 	Root    string            // the instance root, for `hataori mcp --root`
@@ -156,6 +162,7 @@ func (s *Sessions) Confine(ctx context.Context, l runner.ConfinedLaunch) (runner
 	if !ok {
 		return runner.Confined{}, fmt.Errorf("scope %q names no supervisor", l.Scope)
 	}
+	sv = s.researchScope(l.Scope, sv)
 	kind, err := s.Core.Kind(ctx, l.Thread)
 	if err != nil {
 		return runner.Confined{}, err
@@ -198,6 +205,7 @@ func (s *Sessions) Config(scope, agentName string) (runner.LaunchConfig, bool) {
 	if !ok {
 		return runner.LaunchConfig{}, false
 	}
+	sv = s.researchScope(scope, sv)
 	model, effort := sv.Model, sv.Effort
 	if agentName != cmp.Or(sv.Agent, s.Core.Agent) {
 		model, effort = "", "" // section choices belong to the selected adapter
@@ -325,13 +333,17 @@ func (s *Sessions) APIOf(scope string, thread control.ThreadID, autonomy string)
 	api = Repos(api, scope, s.Scopes[scope].Repos, s.Log)
 	api = &asking{API: api, core: s.Core, scope: scope, thread: thread, keys: &s.starts, log: s.Log}
 	api = Reads(api, scope, s.Scopes[scope].Repos, s.Forges, s.Scopes[scope].Trusted, s.Build, s.Log)
-	if autonomy == Watch {
-		api = &watching{API: api, scope: scope, log: s.Log}
-	}
 	if s.Files != nil {
 		api = s.Files.API(api, scope, thread)
 	}
-	return api
+	if autonomy == Watch {
+		api = &watching{API: api, scope: scope, log: s.Log}
+	}
+	if _, ok := s.Scopes[scope]; !ok {
+		return api
+	}
+	return &hostStatusAPI{API: api, scope: scope, thread: thread,
+		root: s.Root, source: s.hostSource, store: s.Core.Store}
 }
 
 // writeToken writes token to file, readable by this user only, and syncs it.
@@ -530,4 +542,18 @@ func (s *Sessions) Dir(ctx context.Context, scope string) (string, error) {
 		return "", fmt.Errorf("supervisor: the directory of %q: %w", scope, err)
 	}
 	return dir, nil
+}
+
+// DeferredPolicy returns current trusted policy without database I/O. The core
+// resolves the configured person again inside the eventual acceptance.
+func (s *Sessions) DeferredPolicy(scope string, thread control.ThreadID) (control.Caller, []string, error) {
+	sc, ok := s.Scopes[scope]
+	if !ok {
+		return control.Caller{}, nil, control.ErrForbidden
+	}
+	var repos []string
+	for _, r := range sc.Repos {
+		repos = append(repos, r.Address)
+	}
+	return Caller(scope, thread, sc.Autonomy), repos, nil
 }

@@ -46,10 +46,10 @@ var EventKinds = map[EventKind][]Field{
 	// proposal_made: a caller with Propose proposed a send or a start
 	// (Caller.Propose), in the thread it asks in. proposal_answered: a
 	// person decided it, and what came of it. Since 3.26.
-	"proposal_made": {req("request", String), req("number", Integer), req("action", String), opt("target", Integer),
+	"proposal_made": {opt("deferred", Integer), req("request", String), req("number", Integer), req("action", String), opt("target", Integer),
 		opt("question", String), opt("repo", String), opt("agent", String), opt("model", String), opt("effort", String),
 		text("text", String), opt("principal", String), opt("from", String), opt("research", Boolean), opt("machine", String)},
-	"proposal_answered": {req("request", String), req("number", Integer), req("action", String), req("allow", Boolean),
+	"proposal_answered": {opt("deferred", Integer), req("request", String), req("number", Integer), req("action", String), req("allow", Boolean),
 		req("outcome", String), opt("target", Integer), opt("reason", String), opt("principal", String), opt("from", String),
 		opt("link", Object), opt("via", String)},
 	// thread_created: kind is the thread's ThreadKind. Since 3.38.
@@ -71,8 +71,9 @@ var EventKinds = map[EventKind][]Field{
 	// post_refused: the chat service refused a row for good, so it was given
 	// up (#569). Since 3.35.
 	"post_refused": {req("link", Object), req("event", Integer), req("part", Integer), opt("message", String), text("reason", String)},
+	// input/answer: files contains generated copy names or skipped reasons. Since 4.5.
 	"input": {req("session", Integer), req("turn", Integer), text("text", String), opt("principal", String), opt("from", String),
-		opt("link", Object), text("before", String), text("after", String), opt("via", String)},
+		opt("link", Object), text("before", String), text("after", String), opt("via", String), text("files", Array)},
 	// input_failed: an accepted input never reached the agent, independently
 	// of any turn that happens to run. Since 3.42.
 	// input_waiting: a terminal handoff is delayed. Since 3.43.
@@ -80,14 +81,14 @@ var EventKinds = map[EventKind][]Field{
 	"input_failed": {req("session", Integer), req("input", String), req("reason", String), text("text", String),
 		opt("key", String), opt("principal", String), opt("from", String), opt("link", Object), opt("via", String)},
 	"answer": {req("session", Integer), req("turn", Integer), text("text", String), opt("principal", String), opt("from", String),
-		opt("link", Object), opt("request", String), opt("via", String)},
+		opt("link", Object), opt("request", String), opt("via", String), text("files", Array)},
 	// stop: a Stop interrupted the running turn, written in the step that
 	// interrupts it, once per such Stop: who asked, and the way of the
 	// daemon's own it came through (Caller.Via). Since 3.23.
 	"stop":              {req("session", Integer), req("turn", Integer), opt("principal", String), opt("from", String), opt("via", String)},
 	"text":              {req("session", Integer), text("text", String), req("final", Boolean)},
-	"tool_started":      {req("session", Integer), req("id", String), req("tool", String), opt("parent", String)},
-	"tool_ended":        {req("session", Integer), req("id", String), req("tool", String)},
+	"tool_started":      {req("session", Integer), req("id", String), req("tool", String), opt("parent", String), text("activity", String)},
+	"tool_ended":        {req("session", Integer), req("id", String), req("tool", String), text("activity", String)},
 	"subagent_started":  {req("session", Integer), req("id", String), opt("name", String)},
 	"subagent_ended":    {req("session", Integer), req("id", String)},
 	"request":           {req("session", Integer), req("request", String), req("approval", Boolean), text("text", String), text("choices", Array), opt("multi", Boolean)},

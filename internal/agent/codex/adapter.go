@@ -37,6 +37,7 @@ type Adapter struct {
 	command, sandbox, approvalPolicy string
 	passEnv                          []string
 	environ                          func() []string
+	reportVersion                    *agent.ObservedCLIVersion
 }
 
 // New constructs an adapter from its JSON configuration.
@@ -53,7 +54,7 @@ func New(settings []byte) (agent.Adapter, error) {
 			return nil, fmt.Errorf("%s: config: unexpected trailing value", Name)
 		}
 	}
-	a := &Adapter{command: strings.TrimSpace(c.Command), sandbox: strings.TrimSpace(c.Sandbox), approvalPolicy: strings.TrimSpace(c.ApprovalPolicy), passEnv: c.PassEnv, environ: os.Environ}
+	a := &Adapter{command: strings.TrimSpace(c.Command), sandbox: strings.TrimSpace(c.Sandbox), approvalPolicy: strings.TrimSpace(c.ApprovalPolicy), passEnv: c.PassEnv, environ: os.Environ, reportVersion: new(agent.ObservedCLIVersion)}
 	if a.command == "" {
 		a.command = "codex"
 	}
@@ -153,6 +154,7 @@ func (a *Adapter) Probe(ctx context.Context, spec agent.Spec) (agent.Health, err
 	_, stderr, err := a.run(ctx, spec, "login", "status")
 	if err == nil {
 		h.LoggedIn = true
+		h.SharedLogin = SharedLogin(stderr)
 	} else {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
@@ -179,6 +181,9 @@ func (a *Adapter) run(ctx context.Context, spec agent.Spec, args ...string) ([]b
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
+	if err == nil && len(args) == 1 && args[0] == "--version" {
+		a.reportVersion.Store(strings.TrimPrefix(strings.TrimSpace(string(out)), "codex-cli "))
+	}
 	return out, stderr.Bytes(), err
 }
 
@@ -186,7 +191,9 @@ func (a *Adapter) run(ctx context.Context, spec agent.Spec, args ...string) ([]b
 func (a *Adapter) NewCodec(spec agent.Spec) agent.Codec {
 	opts := Options{Sandbox: a.sandbox, ApprovalPolicy: a.approvalPolicy}
 	if spec.Confine != nil {
-		opts.confinedInstructions = readConfinedInstructions(spec.StateDir)
+		if _, err := confinedModelCatalog(spec.Model, spec.Effort); err == nil {
+			opts.confinedInstructions = readConfinedInstructions(spec.StateDir)
+		}
 	}
 	return NewCodec(spec, opts)
 }
