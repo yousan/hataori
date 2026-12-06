@@ -32,8 +32,8 @@ func (s *Server) channelName(w http.ResponseWriter, r *http.Request) {
 			Name    *string `json:"name"`
 		}
 		http.NewResponseController(w).SetReadDeadline(time.Now().Add(bodyTimeout))
-		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 2048))
-		if err != nil || !utf8.Valid(body) {
+		body, readErr := io.ReadAll(http.MaxBytesReader(w, r.Body, 2048))
+		if readErr != nil || !utf8.Valid(body) {
 			http.Error(w, "invalid setting request", http.StatusBadRequest)
 			return
 		}
