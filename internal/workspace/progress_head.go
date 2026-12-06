@@ -172,7 +172,7 @@ func (g progressHeadGit) run(ctx context.Context, args ...string) ([]byte, int, 
 	out := &boundedBuffer{max: progressHeadMaxOutput}
 	cmd.Stdout = out // stdin and stderr are the null device
 	err := cmd.Run()
-	if out.over {
+	if out.full {
 		return nil, -1, errProgressHeadOutput
 	}
 	if err != nil {
@@ -220,17 +220,17 @@ func parseProgressHeadRef(out []byte) bool {
 		!strings.ContainsAny(s, "\n\x00")
 }
 
-// boundedBuffer keeps what is written to it up to max bytes, and fails the
-// write that would go past it, so that the command writing is stopped.
+// boundedBuffer keeps what is written to it up to max bytes. The write that
+// would go past it fails, which closes the pipe, so git stops writing.
 type boundedBuffer struct {
 	max  int
 	buf  []byte
-	over bool
+	full bool
 }
 
 func (b *boundedBuffer) Write(p []byte) (int, error) {
 	if len(b.buf)+len(p) > b.max {
-		b.over = true
+		b.full = true
 		return 0, errProgressHeadOutput
 	}
 	b.buf = append(b.buf, p...)

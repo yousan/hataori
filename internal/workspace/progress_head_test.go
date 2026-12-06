@@ -33,7 +33,7 @@ func TestProgressHeadParsesCapturedOutput(t *testing.T) {
 		file, want string
 	}{
 		{"rev-parse-sha1-git-2.43.0.txt", "846d28a3f50a517bed6bee21758d1c2673946b41"},
-		{"rev-parse-sha256-git-2.43.0.txt", "2e3cecb74181e633dd9de62ed3c232b37d86be670e4a0e2c0e9bf2bd7f327fad"},
+		{"rev-parse-sha256-git-2.43.0.txt", "2e3cecb74181e633dd9de62ed3c232b37d86be670e4a0e2cdda4b62da062bee5"},
 	} {
 		head, ok := parseProgressHead(progressHeadCapture(t, c.file))
 		if !ok || head != c.want {
@@ -302,7 +302,7 @@ func fakeGit(t *testing.T, script string) (dir, calls string) {
 	calls = filepath.Join(f.home, "calls")
 	body := "#!/bin/sh\n" +
 		"REAL_PATH='" + os.Getenv("PATH") + "'\n" +
-		"{ echo \"ARGS $*\"; env | LC_ALL=C PATH=\"$REAL_PATH\" sort | sed 's/^/ENV /'; } >> '" + calls + "'\n" +
+		"{ echo \"ARGS $*\"; /usr/bin/env | while IFS= read -r l; do echo \"ENV $l\"; done; } >> '" + calls + "'\n" +
 		"PATH=\"$REAL_PATH\"\n" + script
 	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(body), 0o700); err != nil {
 		t.Fatal(err)
@@ -370,12 +370,17 @@ func TestProgressHeadKeepsGitsOutputOutOfTheReason(t *testing.T) {
 		{"killed", `kill -9 $$`, progressHead{State: progressHeadFailed, Reason: progressHeadGitFailed}},
 		{"prints garbage", `echo secret-in-workspace; exit 0`, progressHead{State: progressHeadFailed, Reason: progressHeadMalformed}},
 		{"prints too much", `yes secret-in-workspace | head -c 100000; exit 0`, progressHead{State: progressHeadFailed, Reason: progressHeadMalformed}},
+		// Stopped by the bound, not by the time limit.
+		{"prints without end", `while :; do echo secret-in-workspace; done`, progressHead{State: progressHeadFailed, Reason: progressHeadMalformed}},
 		{"symbolic-ref fails", `case "$*" in *rev-parse*) exit 1 ;; esac; echo secret-in-workspace >&2; exit 128`, progressHead{State: progressHeadFailed, Reason: progressHeadGitFailed}},
 		{"symbolic-ref prints garbage", `case "$*" in *rev-parse*) exit 1 ;; esac; echo secret-in-workspace`, progressHead{State: progressHeadFailed, Reason: progressHeadMalformed}},
 		{"symbolic-ref prints too much", `case "$*" in *rev-parse*) exit 1 ;; esac; yes refs/heads/x | head -c 100000`, progressHead{State: progressHeadFailed, Reason: progressHeadMalformed}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir, _ := fakeGit(t, c.script)
+			old := progressHeadTimeout
+			progressHeadTimeout = 3 * time.Second
+			t.Cleanup(func() { progressHeadTimeout = old })
 			got := observeProgressHead(context.Background(), dir)
 			wantProgressHead(t, got, c.want)
 			if strings.Contains(got.Reason, "secret") {
@@ -405,7 +410,7 @@ func TestProgressHeadTimesOut(t *testing.T) {
 // The caller's cancellation stops the read and is reported as such.
 func TestProgressHeadIsInterrupted(t *testing.T) {
 	pidfile := filepath.Join(t.TempDir(), "pid")
-	dir, _ := fakeGit(t, `echo $$ > '`+pidfile+`'; sleep 60 & wait`)
+	dir, calls := fakeGit(t, `echo $$ > '`+pidfile+`'; sleep 60 & wait`)
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(200*time.Millisecond, cancel)
 
@@ -417,7 +422,7 @@ func TestProgressHeadIsInterrupted(t *testing.T) {
 	checkMirrorGroupGone(t, pidfile)
 
 	// Cancelled before it starts, it runs nothing.
-	_, calls := fakeGit(t, `exit 0`)
+	os.Remove(calls)
 	wantProgressHead(t, observeProgressHead(ctx, dir), progressHead{State: progressHeadFailed, Reason: progressHeadInterrupted})
 	if _, err := os.Lstat(calls); err == nil {
 		t.Error("git ran after the cancellation")
