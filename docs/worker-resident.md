@@ -112,9 +112,12 @@ hataori worker run-selected --prefix "$WORKER_PREFIX" --root "$WORKER_ROOT" \
 
 `run-selected` replaces itself with the selected versioned executable running
 `worker run`, so the resident and every host or hook it starts use that exact
-file. A selection for another platform or an incompatible worker protocol major
-refuses. To move to an upgrade, the operator restarts the resident service;
-hosts that were already running are kept and reattached.
+file. A selection for another platform, or one whose signature or checksum no
+longer verifies, refuses. The launcher does not compare protocol majors: the
+resident it starts negotiates with the main. A service written before an
+upgrade, even to a new major, therefore starts the new selection. To move to an
+upgrade, the operator restarts the resident service; hosts that were already
+running are kept and reattached.
 
 `hataori worker service-template --prefix "$WORKER_PREFIX" --manager
 systemd-user|launch-agent --root ... --main ... --installation ...` prints a

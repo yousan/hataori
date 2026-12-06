@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -166,11 +167,32 @@ func TestWorkerInstallCommandRejectsMutableTrustSource(t *testing.T) {
 
 // A service manager starts run-selected from any retained version. It must
 // replace itself with the selected binary, so the resident's own executable,
-// which pins every future host and hook launch, is that versioned file.
+// which pins every future host and hook launch, is that versioned file. A
+// service written before an upgrade to a new protocol major still starts it:
+// the launcher speaks no protocol, and the resident negotiates with the main.
 func TestWorkerRunSelectedStartsResidentFromSelectedVersion(t *testing.T) {
+	for _, major := range []string{workerproto.Version, "99.0"} {
+		t.Run("protocol_"+major, func(t *testing.T) { runSelectedAfterUpgrade(t, major) })
+	}
+}
+
+func runSelectedAfterUpgrade(t *testing.T, protocol string) {
 	f := newWorkerReleaseFixture(t)
 	old := f.install(t, "v1")
 	current := f.run(t, "upgrade", "v2")
+	if protocol != workerproto.Version {
+		// The new major's own installer replaces the selection; this
+		// launcher's installer would refuse that manifest.
+		m := workerinstall.Manifest{Format: 1, Version: "v3", Protocol: protocol, Artifacts: []workerinstall.Artifact{{Platform: workerPlatform(), SHA256: fmt.Sprintf("%x", sha256.Sum256(f.binary)), Size: int64(len(f.binary))}}}
+		raw, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		current, err = workerinstall.Install(f.prefix, workerinstall.Request{Manifest: raw, Signature: ed25519.Sign(f.key, raw), Trusted: f.key.Public().(ed25519.PublicKey), Platform: workerPlatform(), Protocol: protocol, Binary: bytes.NewReader(f.binary)})
+		if err != nil || current.Version != "v3" {
+			t.Fatalf("cross-major install: %+v %v", current, err)
+		}
+	}
 	root := filepath.Join(shortDir(t), "worker")
 	binding, err := worker.Initialize(root, "main-A")
 	if err != nil {
@@ -226,5 +248,5 @@ func TestWorkerRunSelectedStartsResidentFromSelectedVersion(t *testing.T) {
 	if _, err := os.Stat(old.Path); err != nil {
 		t.Fatal("launcher version removed")
 	}
-	t.Log("ran: run-selected from the retained v1 file exec'd the selected v2 file as the resident; its executable pins future host launches")
+	t.Log("ran: run-selected from the retained v1 file exec'd the selected", current.Version, "file (manifest protocol", protocol+") as the resident; its executable pins future host launches")
 }

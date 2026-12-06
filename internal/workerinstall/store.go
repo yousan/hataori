@@ -450,3 +450,19 @@ func Selected(path string, platform Platform, protocol string) (Result, error) {
 	defer s.close()
 	return s.selected(platform, protocol)
 }
+
+// SelectedForLaunch resolves the selection for run-selected and the service
+// it is rendered into. It re-verifies the signature, platform and checksum
+// against the selection's own manifest but does not compare protocol majors:
+// the launcher never speaks the worker protocol, and the resident it starts
+// negotiates with the main, which shows a mismatch as away with both
+// versions. A service written before a cross-major upgrade therefore starts
+// the new selection after a restart.
+func SelectedForLaunch(path string, platform Platform) (Result, error) {
+	s, err := openStore(path, nil, false)
+	if err != nil {
+		return Result{}, err
+	}
+	defer s.close()
+	return s.selected(platform, "")
+}

@@ -113,7 +113,7 @@ func workerRunSelected(args []string, stderr io.Writer) int {
 	if fs.Parse(args) != nil || fs.NArg() != 0 || *prefix == "" || *root == "" || *main == "" || *installation == "" {
 		return exitUsage
 	}
-	selected, err := workerinstall.Selected(*prefix, workerPlatform(), workerproto.Version)
+	selected, err := workerinstall.SelectedForLaunch(*prefix, workerPlatform())
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return exitError
@@ -139,7 +139,7 @@ func workerServiceTemplateMain(args []string, stdout, stderr io.Writer) int {
 	if fs.Parse(args) != nil || fs.NArg() != 0 || *prefix == "" || *manager == "" || *root == "" || *main == "" || *installation == "" {
 		return exitUsage
 	}
-	selected, err := workerinstall.Selected(*prefix, workerPlatform(), workerproto.Version)
+	selected, err := workerinstall.SelectedForLaunch(*prefix, workerPlatform())
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return exitError
