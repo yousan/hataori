@@ -1,0 +1,5 @@
+# Status-card captures
+
+`claude-todos.jsonl` contains selected fields of real PreToolUse/PostToolUse hooks from Claude Code 2.1.335, captured on 2026-12-03 with claude-opus-5-5. It made a three-item TodoWrite checklist, ran `go test ./...` in an isolated Go fixture, then completed the checklist. `CLAUDE_CODE_ENABLE_TASKS=false` enabled the legacy TodoWrite tool. Only TodoWrite and that exact Bash command were permitted; no production or other repository data was read. Tool IDs are replaced consistently. Session metadata, local paths and tool responses were not captured.
+
+`internal/agent/codex/testdata/0.163.0/status-card-plan.jsonl` contains two real `turn/plan/updated` notifications from Codex CLI 0.163.0 with gpt-6-luna, captured on 2026-12-03 in an isolated ephemeral app-server session. `tools.update_plan.enabled=true` enabled the plan tool. The prompt requested only two checklist updates, with no commands, files, browsing or other tools. Thread and turn IDs are replaced consistently with the existing start fixture's IDs; timestamps are omitted. The captured status spelling is `inProgress`.

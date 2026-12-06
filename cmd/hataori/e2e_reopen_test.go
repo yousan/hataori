@@ -274,7 +274,7 @@ func TestReopenButtonDeliversTheHeldMessage(t *testing.T) {
 	var again fakesurface.Call
 	eventually(t, "the second Reopen button", r.within(15*time.Second), func() bool {
 		for _, c := range r.driver.Calls(th) {
-			if c.Op == fakesurface.OpPost && len(c.Message.Choices) == 1 && c.Ref != reply.Ref {
+			if c.Op == fakesurface.OpPost && !isStatusCardPost(c) && len(c.Message.Choices) == 1 && c.Message.Choices[0].Label == "Reopen" && c.Ref != reply.Ref {
 				again = c
 				return true
 			}
@@ -320,7 +320,7 @@ func TestReopenWhenTheConversationIsGone(t *testing.T) {
 	// All that the chat thread shows, with no line that says the thread could
 	// not start (#703).
 	var lines []string
-	for _, c := range r.driver.Calls(th) {
+	for _, c := range nonCardCalls(r.driver.Calls(th)) {
 		if c.Op == fakesurface.OpPost {
 			lines = append(lines, c.Message.Text)
 		}

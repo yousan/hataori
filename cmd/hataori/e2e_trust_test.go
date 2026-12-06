@@ -163,7 +163,7 @@ func (r *chatRoot) edited(t *testing.T, th surface.Conversation, msg fakesurface
 }
 
 func (r *chatRoot) hasButton(th surface.Conversation) bool {
-	for _, c := range r.driver.Calls(th) {
+	for _, c := range nonCardCalls(r.driver.Calls(th)) {
 		if len(c.Message.Choices) > 0 {
 			return true
 		}
