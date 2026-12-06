@@ -314,17 +314,26 @@ row("link exchange", "GET", "/api/session", 200, status,
     f"session in the JSON body: {bool(SESSION)}; Set-Cookie: {hdr.get('set-cookie', 'none')}; Location: {hdr.get('location', 'none')}",
     ok=status == 200 and bool(SESSION) and "set-cookie" not in hdr and "location" not in hdr)
 status, hdr, data = req("GET", "/api/threads", {"Authorization": "Bearer " + (SESSION or "")})
+try:
+    body = json.loads(data)
+except ValueError:
+    body = None
+READ = (bool(SESSION) and status == 200 and hdr.get("content-type", "").startswith("application/json")
+        and body == [] and "set-cookie" not in hdr)  # a fresh instance has no thread
 row("authorized read", "GET", "/api/threads", 200, status,
-    f"Content-Type: {hdr.get('content-type')}; Set-Cookie: {hdr.get('set-cookie', 'none')}; body: {data[:40]}",
-    ok=status == 200 and "set-cookie" not in hdr)
+    f"Content-Type: {hdr.get('content-type')}; Set-Cookie: {hdr.get('set-cookie', 'none')}; body: {data[:40]}", ok=READ)
+# The cases below mean something only once the session was shown to work: without it, each is a FAIL.
+PRE = "" if READ else "; FAIL: the exchange or the authorized read failed first"
 status, hdr, data = req("GET", "/api/session", {"Authorization": "Link " + LINK})
-row("link reused", "GET", "/api/session", 401, status, first_line(data), ok=status == 401 and '"session"' not in data)
+row("link reused", "GET", "/api/session", 401, status, first_line(data) + PRE,
+    ok=READ and status == 401 and '"session"' not in data)
 
 # 4. The session works only as a bearer header: not as a cookie, not in the address.
 status, _, data = req("GET", "/api/threads", {"Cookie": "hataori-session=" + (SESSION or "")})
-row("session as a cookie", "GET", "/api/threads", 401, status, first_line(data))
+row("session as a cookie", "GET", "/api/threads", 401, status, first_line(data) + PRE, ok=READ and status == 401)
 status, _, data = req("GET", "/api/threads?session=" + urllib.parse.quote(SESSION or "") + "&token=" + urllib.parse.quote(SESSION or ""))
-row("session in the address", "GET", "/api/threads?session=<session>&token=<session>", 401, status, first_line(data))
+row("session in the address", "GET", "/api/threads?session=<session>&token=<session>", 401, status, first_line(data) + PRE,
+    ok=READ and status == 401)
 
 print(f"Listener: {u.scheme}://<loopback>:<ephemeral port>")
 print()
@@ -452,6 +461,9 @@ What some of the answers said, the same on both listeners unless noted:
   no `Location`.
 - Authorized read (row 68): 200 `application/json`, body `[]` (no thread
   exists), no `Set-Cookie`.
+- Rows 69–71 count only after rows 67–68 passed: if the exchange or the
+  authorized read failed, the probe marks them FAIL, so a 401 there cannot
+  pass for want of a session.
 - Link reused (row 69): 401 `this sign-in link was used or has expired: ask
   for a new one`, no session in the answer.
 
