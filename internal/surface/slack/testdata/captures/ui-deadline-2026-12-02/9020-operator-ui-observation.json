@@ -1,0 +1,246 @@
+{
+  "source": "operator-browser-observer",
+  "method": "CDP Runtime.evaluate observer (setInterval 20 ms) + capture-phase DOM listeners; click via CDP Input.dispatchMouseEvent (trusted)",
+  "ready_seen_host_clock": {
+    "monotonic_ns": 511406978515789,
+    "unix_ns": 1000000002116870780,
+    "read_span_ns": 2665
+  },
+  "click_dispatch_host_before": {
+    "monotonic_ns": 511408823734983,
+    "unix_ns": 1000000003962089733,
+    "read_span_ns": 1002
+  },
+  "click_dispatch_host_after": {
+    "monotonic_ns": 511409025990443,
+    "unix_ns": 1000000004164345193,
+    "read_span_ns": 1001
+  },
+  "click_point": {
+    "x": 384.4921875,
+    "y": 257
+  },
+  "button_lookup": {
+    "n": 1,
+    "buttons": 1,
+    "x": 384.4921875,
+    "y": 257,
+    "disabled": false,
+    "vis": "visible",
+    "w": 148.984375,
+    "h": 28
+  },
+  "collector_exit_observed": true,
+  "observer": {
+    "installed": {
+      "perf": 155382.10000002384,
+      "date": 1000000000846,
+      "origin": 999999845464.6
+    },
+    "ts": "1000000000.948209",
+    "samples": 916,
+    "maxGap": 221.39999997615814,
+    "last": 174342.30000001192,
+    "firstSample": 155382.5,
+    "lastSample": 174342.30000001192,
+    "states": [
+      {
+        "perf": 155382.5,
+        "date": 1000000000847,
+        "state": {
+          "target": false,
+          "present": false
+        }
+      },
+      {
+        "perf": 156979.80000001192,
+        "date": 1000000002444,
+        "state": {
+          "target": true,
+          "present": true,
+          "buttonsInMessage": 2,
+          "found": true,
+          "disabled": false,
+          "ariaDisabled": null,
+          "ariaBusy": null,
+          "className": "c-button c-button--outline c-button--small p-block_kit_button_element",
+          "spinner": false,
+          "buttonText": "ACK after five seconds",
+          "inViewport": true,
+          "messageText": "name-3\nAPP  redacted-clock\n\nACK after five seconds"
+        }
+      },
+      {
+        "perf": 158526.80000001192,
+        "date": 1000000003992,
+        "state": {
+          "target": true,
+          "present": true,
+          "buttonsInMessage": 10,
+          "found": true,
+          "disabled": false,
+          "ariaDisabled": null,
+          "ariaBusy": null,
+          "className": "c-button c-button--outline c-button--small p-block_kit_button_element",
+          "spinner": false,
+          "buttonText": "ACK after five seconds",
+          "inViewport": true,
+          "messageText": "name-3\nAPP  redacted-clock\n\nACK after five seconds"
+        }
+      },
+      {
+        "perf": 158709.30000001192,
+        "date": 1000000004174,
+        "state": {
+          "target": true,
+          "present": true,
+          "buttonsInMessage": 10,
+          "found": true,
+          "disabled": true,
+          "ariaDisabled": null,
+          "ariaBusy": null,
+          "className": "c-button c-button--disabled c-button--outline c-button--small p-block_kit_button_element",
+          "spinner": false,
+          "buttonText": "ACK after five seconds",
+          "inViewport": true,
+          "messageText": "name-3\nAPP  redacted-clock\n\nACK after five seconds"
+        }
+      },
+      {
+        "perf": 159786.40000003576,
+        "date": 1000000005253,
+        "state": {
+          "target": true,
+          "present": true,
+          "buttonsInMessage": 10,
+          "found": true,
+          "disabled": false,
+          "ariaDisabled": null,
+          "ariaBusy": null,
+          "className": "c-button c-button--outline c-button--small p-block_kit_button_element",
+          "spinner": false,
+          "buttonText": "ACK after five seconds",
+          "inViewport": true,
+          "messageText": "name-3\nAPP  redacted-clock\n\nACK after five seconds"
+        }
+      }
+    ],
+    "notices": [
+      {
+        "perf": 155382.5,
+        "date": 1000000000848,
+        "regions": [
+          {
+            "role": "alert",
+            "qa": "sk_aria_live_region_assertive",
+            "live": "assertive",
+            "visible": true,
+            "text": "loading…"
+          },
+          {
+            "role": "log",
+            "qa": "sk_aria_live_region_polite",
+            "live": "polite",
+            "visible": true,
+            "text": ""
+          },
+          {
+            "role": null,
+            "qa": null,
+            "live": "assertive",
+            "visible": true,
+            "text": ""
+          }
+        ]
+      },
+      {
+        "perf": 159022.30000001192,
+        "date": 1000000004488,
+        "regions": [
+          {
+            "role": "alert",
+            "qa": "sk_aria_live_region_assertive",
+            "live": "assertive",
+            "visible": true,
+            "text": "loading…"
+          },
+          {
+            "role": "log",
+            "qa": "sk_aria_live_region_polite",
+            "live": "polite",
+            "visible": true,
+            "text": "loading…"
+          },
+          {
+            "role": null,
+            "qa": null,
+            "live": "assertive",
+            "visible": true,
+            "text": ""
+          }
+        ]
+      }
+    ],
+    "clicks": [
+      {
+        "type": "pointerdown",
+        "eventTimeStamp": 158498,
+        "perf": 158621.30000001192,
+        "date": 1000000004085,
+        "isTrusted": true,
+        "inButton": true,
+        "buttonText": "ACK after five seconds",
+        "msgTs": "1000000000.948209",
+        "targetMatches": true
+      },
+      {
+        "type": "mousedown",
+        "eventTimeStamp": 158498,
+        "perf": 158623.69999998808,
+        "date": 1000000004088,
+        "isTrusted": true,
+        "inButton": true,
+        "buttonText": "ACK after five seconds",
+        "msgTs": "1000000000.948209",
+        "targetMatches": true
+      },
+      {
+        "type": "pointerup",
+        "eventTimeStamp": 158647.19999998808,
+        "perf": 158670,
+        "date": 1000000004134,
+        "isTrusted": true,
+        "inButton": true,
+        "buttonText": "ACK after five seconds",
+        "msgTs": "1000000000.948209",
+        "targetMatches": true
+      },
+      {
+        "type": "mouseup",
+        "eventTimeStamp": 158647.19999998808,
+        "perf": 158670.80000001192,
+        "date": 1000000004135,
+        "isTrusted": true,
+        "inButton": true,
+        "buttonText": "ACK after five seconds",
+        "msgTs": "1000000000.948209",
+        "targetMatches": true
+      },
+      {
+        "type": "click",
+        "eventTimeStamp": 158647.19999998808,
+        "perf": 158672.60000002384,
+        "date": 1000000004137,
+        "isTrusted": true,
+        "inButton": true,
+        "buttonText": "ACK after five seconds",
+        "msgTs": "1000000000.948209",
+        "targetMatches": true
+      }
+    ],
+    "visibility": [],
+    "intervalMs": 20,
+    "stoppedPerf": 174359,
+    "stoppedDate": 1000000019823
+  }
+}
