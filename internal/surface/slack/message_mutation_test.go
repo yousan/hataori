@@ -18,16 +18,16 @@ var mutationRef = surface.MessageRef{Conv: surface.Conversation{Channel: "channe
 
 type mutationRecorder struct {
 	calls []messageMutationRequest
-	reply func(messageMutationRequest) (messageMutationResult, error)
+	reply func(context.Context, messageMutationRequest) (messageMutationResult, error)
 }
 
-func (r *mutationRecorder) call(_ context.Context, req messageMutationRequest) (messageMutationResult, error) {
+func (r *mutationRecorder) call(ctx context.Context, req messageMutationRequest) (messageMutationResult, error) {
 	r.calls = append(r.calls, req)
-	return r.reply(req)
+	return r.reply(ctx, req)
 }
 
-func confirm(state messageMutationState) func(messageMutationRequest) (messageMutationResult, error) {
-	return func(req messageMutationRequest) (messageMutationResult, error) {
+func confirm(state messageMutationState) func(context.Context, messageMutationRequest) (messageMutationResult, error) {
+	return func(_ context.Context, req messageMutationRequest) (messageMutationResult, error) {
 		return messageMutationResult{op: req.op, ref: req.ref, state: state}, nil
 	}
 }
@@ -64,8 +64,8 @@ func TestMutateMessageAlreadyGone(t *testing.T) {
 }
 
 func TestMutateMessageRejectsMismatchedResult(t *testing.T) {
-	other := func(change func(*messageMutationResult)) func(messageMutationRequest) (messageMutationResult, error) {
-		return func(req messageMutationRequest) (messageMutationResult, error) {
+	other := func(change func(*messageMutationResult)) func(context.Context, messageMutationRequest) (messageMutationResult, error) {
+		return func(_ context.Context, req messageMutationRequest) (messageMutationResult, error) {
 			result := messageMutationResult{op: req.op, ref: req.ref}
 			change(&result)
 			return result, nil
@@ -130,7 +130,7 @@ func TestMutateMessageCallbackErrorIsFailure(t *testing.T) {
 			{op: messageEdit, ref: mutationRef, text: "x"},
 			{op: messageDelete, ref: mutationRef},
 		} {
-			r := &mutationRecorder{reply: func(req messageMutationRequest) (messageMutationResult, error) {
+			r := &mutationRecorder{reply: func(_ context.Context, req messageMutationRequest) (messageMutationResult, error) {
 				return messageMutationResult{op: req.op, ref: req.ref, state: state}, failure
 			}}
 			if err := mutateMessage(context.Background(), req, r.call); err != failure {
@@ -162,9 +162,12 @@ func TestMutateMessageCancellation(t *testing.T) {
 	// Canceled while the callback runs: its error is the outcome, not success.
 	ctx, cancel = context.WithCancel(context.Background())
 	r = &mutationRecorder{}
-	r.reply = func(req messageMutationRequest) (messageMutationResult, error) {
+	r.reply = func(got context.Context, req messageMutationRequest) (messageMutationResult, error) {
 		cancel()
-		return messageMutationResult{op: req.op, ref: req.ref, state: messageMutationGone}, ctx.Err()
+		if got.Err() == nil {
+			t.Error("the callback's context does not carry the caller's cancellation")
+		}
+		return messageMutationResult{op: req.op, ref: req.ref, state: messageMutationGone}, got.Err()
 	}
 	if err := mutateMessage(ctx, messageMutationRequest{op: messageDelete, ref: mutationRef}, r.call); !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)
@@ -206,17 +209,17 @@ func TestMutateMessageDoesNotLogOrEchoResults(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
 
 	const marker = "provider-text-marker"
-	replies := []func(messageMutationRequest) (messageMutationResult, error){
-		func(req messageMutationRequest) (messageMutationResult, error) {
+	replies := []func(context.Context, messageMutationRequest) (messageMutationResult, error){
+		func(_ context.Context, req messageMutationRequest) (messageMutationResult, error) {
 			return messageMutationResult{op: req.op, ref: surface.MessageRef{Conv: req.ref.Conv, ID: marker}, state: messageMutationApplied}, nil
 		},
-		func(req messageMutationRequest) (messageMutationResult, error) {
+		func(_ context.Context, req messageMutationRequest) (messageMutationResult, error) {
 			return messageMutationResult{op: req.op, ref: req.ref, state: messageMutationGone}, nil
 		},
-		func(req messageMutationRequest) (messageMutationResult, error) {
+		func(_ context.Context, req messageMutationRequest) (messageMutationResult, error) {
 			return messageMutationResult{op: req.op, ref: req.ref}, nil
 		},
-		func(req messageMutationRequest) (messageMutationResult, error) {
+		func(_ context.Context, req messageMutationRequest) (messageMutationResult, error) {
 			return messageMutationResult{}, errors.New(marker)
 		},
 	}
