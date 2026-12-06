@@ -571,6 +571,8 @@ const (
 	// honours it only for the owner. Since 3.28.
 	// The in-process owner dashboard also uses this grant for explicit scoped
 	// conversation-limit configuration; socket operations are unchanged.
+	// Owner dashboard display-name writes also require it; this does not grant
+	// surface naming or configuration-file access.
 	OpTrust
 	// OpReopen may reopen a closed or removed thread (ReopenThread). The
 	// core honours it only for the owner: the owner's connection on the
