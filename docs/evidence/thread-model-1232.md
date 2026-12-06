@@ -69,6 +69,12 @@ its owner, rather than copying the donor branch or implementing another checker.
   A positively proved no-effect refusal may become failed. Revocation or a
   changed binding before dispatch invalidates pending work; after dispatch
   it retains unknown because native application cannot be assumed absent.
+  Exact readback bound to the attempt, taken on the current target and
+  capability, always ends unknown: the observed pair is recorded as actual,
+  the intent becomes applied when it equals the request and failed (naming
+  the observed pair) otherwise. If the current resolved pair or target has
+  moved since the request, the reason says so and a new intent is needed;
+  the fence does not stay.
 
 The transaction helpers do not perform authorization, adapter validation,
 confinement attestation or runner locking. Those are mandatory integration

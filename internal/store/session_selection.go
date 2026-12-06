@@ -457,7 +457,7 @@ func (tx *Tx) FinishSessionSelection(ctx context.Context, session, expected int6
 		i.OutcomeEvidence, i.ReconciledBy = proof.NoEffectEvidence, current.Binding
 		return s, tx.saveSelection(ctx, &s)
 	}
-	if err != nil || !sameIdentity || i.Requested != current.Pair || current.Binding.Target != i.Binding.Target {
+	if err != nil || !sameIdentity {
 		i.State, i.Reason = "unknown", "binding changed after application began; reconciliation required"
 		return s, tx.saveSelection(ctx, &s)
 	}
@@ -465,17 +465,31 @@ func (tx *Tx) FinishSessionSelection(ctx context.Context, session, expected int6
 		return s, ErrSelectionInvalid
 	}
 	actual := proof.Actual
-	if actual.Pair != i.Requested || actual.Native != i.Binding.Native || actual.Adapter != i.Binding.Agent ||
+	if actual.Pair.Model == "" || actual.Pair.Effort == "" || actual.Native != i.Binding.Native || actual.Adapter != i.Binding.Agent ||
 		actual.Capability != current.Binding.Capability || actual.Target != current.Binding.Target || actual.Generation == "" || actual.Source == "" || actual.Evidence == "" {
 		i.State, i.Reason = "unknown", "native identity or exact selected pair not verified"
 		return s, tx.saveSelection(ctx, &s)
 	}
+	// Exact readback bound to the attempt always ends the ambiguity: the
+	// native values are known, so the fence must not outlive them. A changed
+	// current resolution does not keep the fence either; the integration
+	// raises a new intent for it.
 	actual.Revision = s.Revision + 1
-	s.Actual, s.Overrides = &actual, i.Overrides
-	i.State, i.Reason = "applied", "verified by adapter readback"
+	s.Actual = &actual
 	i.OutcomeEvidence, i.ReconciledBy = actual.Evidence, current.Binding
-	if i.Binding != current.Binding {
-		i.Reason = "previous attempt reconciled under current authority; no new dispatch"
+	switch {
+	case actual.Pair != i.Requested:
+		i.State = "failed"
+		i.Reason = fmt.Sprintf("native conversation runs %s/%s, not the requested %s/%s", actual.Pair.Model, actual.Pair.Effort, i.Requested.Model, i.Requested.Effort)
+	case i.Binding != current.Binding:
+		s.Overrides = i.Overrides
+		i.State, i.Reason = "applied", "previous attempt reconciled under current authority; no new dispatch"
+	default:
+		s.Overrides = i.Overrides
+		i.State, i.Reason = "applied", "verified by adapter readback"
+	}
+	if i.Requested != current.Pair || current.Binding.Target != i.Binding.Target {
+		i.Reason += "; current resolution differs from the request, so a new intent is required"
 	}
 	return s, tx.saveSelection(ctx, &s)
 }

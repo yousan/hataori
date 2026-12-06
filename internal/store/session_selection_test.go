@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -271,7 +272,7 @@ func TestSessionSelectionExactReadback(t *testing.T) {
 			case "effort":
 				proof.Actual.Pair.Effort = ""
 			case "model":
-				proof.Actual.Pair.Model = "other"
+				proof.Actual.Pair.Model = ""
 			case "native":
 				proof.Actual.Native = "other"
 			case "adapter":
@@ -584,5 +585,51 @@ func TestSessionSelectionRechecksCurrentCapabilityDuringReconciliation(t *testin
 	})
 	if applied.Intent.State != "applied" || applied.Actual.Capability != "new-capture" || applied.Intent.Binding.Capability != "capture-1" {
 		t.Fatal("lost original or current capability")
+	}
+}
+
+// Exact readback bound to the attempt must end an ambiguous application even
+// when the current resolution moved on; otherwise the input fence never lifts.
+func TestSessionSelectionExactReadbackEndsUnknown(t *testing.T) {
+	for _, change := range []string{"none", "current pair", "current target", "other actual pair"} {
+		t.Run(change, func(t *testing.T) {
+			s, _ := selectionStore(t)
+			pending := selectionRequest(t, s)
+			_, r, b := selectionValues()
+			selectionUpdate(t, s, func(tx *Tx) (SessionSelection, error) {
+				return beginSelection(tx, selectionCtx, 1, pending.Revision, r, b, "attempt-1")
+			})
+			unknown := selectionUpdate(t, s, func(tx *Tx) (SessionSelection, error) { return tx.RecoverSessionSelection(selectionCtx, 1) })
+			proof := selectionProof()
+			want := "applied"
+			switch change {
+			case "current pair":
+				r.Pair.Model = "model-b"
+			case "current target":
+				r.Binding.Target = "local-platform-protocol-2"
+				proof.Actual.Target = r.Binding.Target
+			case "other actual pair":
+				proof.Actual.Pair = SelectionPair{"model-z", "low"}
+				want = "failed"
+			}
+			done := selectionUpdate(t, s, func(tx *Tx) (SessionSelection, error) {
+				return tx.FinishSessionSelection(selectionCtx, 1, unknown.Revision, r, proof)
+			})
+			if done.Intent.State != want || done.BlocksInput() || done.Actual == nil || done.Actual.Pair != proof.Actual.Pair {
+				t.Fatalf("exact readback did not end unknown: %+v %+v", done.Intent, done.Actual)
+			}
+			moved := change == "current pair" || change == "current target"
+			if moved != strings.Contains(done.Intent.Reason, "new intent is required") {
+				t.Fatalf("reason %q", done.Intent.Reason)
+			}
+			if want == "failed" && (done.Overrides != (SelectionOverride{}) || !strings.Contains(done.Intent.Reason, "model-z/low")) {
+				t.Fatalf("failed outcome adopted overrides or hid observed pair: %+v", done)
+			}
+			c, r2, b2 := selectionValues()
+			c.Key, c.Expected = "request-b", done.Revision
+			if err := s.Update(selectionCtx, func(tx *Tx) error { _, err := tx.RequestSessionSelection(selectionCtx, c, r2, b2); return err }); err != nil {
+				t.Fatal("ended intent still fences a new request:", err)
+			}
+		})
 	}
 }
