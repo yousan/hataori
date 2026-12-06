@@ -309,7 +309,10 @@ func Install(path string, req Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	if _, err = s.selected(req.Platform, req.Protocol); err != nil && !errors.Is(err, os.ErrNotExist) {
+	// The current selection must be intact and trusted, but it may be for
+	// another protocol major: replacing that older side is how an operator
+	// resolves a major mismatch.
+	if _, err = s.selected(req.Platform, ""); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return Result{}, err
 	}
 	temp := scratch()
@@ -413,6 +416,16 @@ func (s *store) selected(platform Platform, protocol string) (Result, error) {
 	if err = d.Decode(&sel); err != nil || d.Decode(new(any)) != io.EOF || sel.Platform != platform {
 		return Result{}, errors.New("worker install: invalid selection")
 	}
+	if protocol == "" {
+		// Integrity only: verify against the selection's own protocol.
+		var own struct {
+			Protocol string `json:"worker_protocol"`
+		}
+		if json.Unmarshal(sel.Manifest, &own) != nil {
+			return Result{}, errors.New("worker install: invalid selection")
+		}
+		protocol = own.Protocol
+	}
 	m, a, err := Verify(sel.Manifest, sel.Signature, s.key, platform, protocol)
 	if err != nil {
 		return Result{}, err
@@ -427,6 +440,9 @@ func (s *store) selected(platform Platform, protocol string) (Result, error) {
 // Selected resolves and re-verifies the immutable executable for an explicit
 // future launch. Existing hosts retain their original executable and hook paths.
 func Selected(path string, platform Platform, protocol string) (Result, error) {
+	if protocol == "" {
+		return Result{}, errors.New("worker install: missing protocol")
+	}
 	s, err := openStore(path, nil, false)
 	if err != nil {
 		return Result{}, err

@@ -69,16 +69,27 @@ func (w *Worker) Fail(err error) {
 		w.invalidate(typed.Cause, typed.Peer) // publishLocked keeps Peer only for Protocol
 		return
 	}
-	cause := Transport
 	var refusal *workerproto.Refusal
 	if errors.As(err, &refusal) {
 		if refusal.Code == "binding" {
-			cause = Binding
+			w.Invalidate(Binding)
+			return
 		} else if refusal.Code == "incompatible_major" || refusal.Code == "invalid_message" {
-			cause = Protocol
+			w.Invalidate(Protocol)
+			return
 		}
 	}
-	w.Invalidate(cause)
+	// An unclassified failure, including the runner's follow-up report of a
+	// read error it no longer has, does not replace a binding or protocol
+	// refusal already recorded: only the next verified probe clears that.
+	w.mu.Lock()
+	current := w.status
+	w.mu.Unlock()
+	if !current.Ready && (current.Cause == Binding || current.Cause == Protocol) {
+		w.invalidate(current.Cause, current.Peer)
+		return
+	}
+	w.Invalidate(Transport)
 }
 
 // WaitReady waits only when explicitly requested; Open itself never waits for

@@ -395,3 +395,27 @@ func TestSelectionIsAlwaysCompleteAndAlreadyPublished(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A major mismatch is resolved by upgrading the older side, so the next major's
+// installer replaces an intact selection made for the previous major. The old
+// version stays for running hosts, and launches check the new major.
+func TestInstallReplacesSelectionAcrossProtocolMajors(t *testing.T) {
+	f := newReleaseFixture(t)
+	prefix := filepath.Join(privateTestDir(t), "install")
+	old := mustInstall(t, prefix, f.request(t, "v1", nil))
+	next := f.request(t, "v2", func(m *Manifest) { m.Protocol = "2.0" })
+	next.Protocol = "2.0"
+	current := mustInstall(t, prefix, next)
+	if selected, err := Selected(prefix, f.platform, "2.0"); err != nil || selected.Path != current.Path {
+		t.Fatalf("selection: %+v %v", selected, err)
+	}
+	if _, err := Selected(prefix, f.platform, "1.3"); err == nil {
+		t.Fatal("previous major launched the next major's selection")
+	}
+	if _, err := os.Stat(old.Path); err != nil {
+		t.Fatal("major upgrade removed the running version")
+	}
+	if _, err := Selected(prefix, f.platform, ""); err == nil {
+		t.Fatal("launch skipped the protocol check")
+	}
+}

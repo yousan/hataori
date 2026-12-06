@@ -181,9 +181,19 @@ func TestReadinessRejectsUnverifiedPeer(t *testing.T) {
 			}
 			// The runner reports a failed open back to the worker. That must keep
 			// the specific cause and, for a major mismatch, both versions.
-			w.Fail(fmt.Errorf("remote run: %w", err))
-			if status := w.Status(); status.Ready || status.Cause != tc.cause || status.Peer != tc.peer {
-				t.Fatalf("runner failure replaced the refusal: %+v", status)
+			// It then reports the session's last read error, usually none.
+			// A binding or protocol refusal survives that; a reconciliation
+			// failure, which a retry may clear, becomes a transport failure.
+			for i, failure := range []error{fmt.Errorf("remote run: %w", err), nil, errors.New("remote read")} {
+				w.Fail(failure)
+				status := w.Status()
+				want := tc.cause
+				if i > 0 && tc.cause == Reconciliation {
+					want = Transport
+				}
+				if status.Ready || status.Cause != want || status.Peer != tc.peer {
+					t.Fatalf("runner failure %v replaced the refusal: %+v", failure, status)
+				}
 			}
 			t.Log("ran: real SSH forward; bounded", tc.name, "refusal before main reconciliation or agent launch")
 		})
