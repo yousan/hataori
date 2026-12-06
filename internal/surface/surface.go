@@ -339,6 +339,8 @@ type Arg struct {
 
 // Message says what to show, not how.
 type Message struct {
+	AttachmentNotice string // short notice to retain when complete text is attached
+
 	Text    string
 	Links   []Link // optional navigation, never a submitted action
 	Files   []File
