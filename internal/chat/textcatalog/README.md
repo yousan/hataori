@@ -24,13 +24,16 @@ Each UTF-8 file is a JSON array with rows like this in `example.json`:
 
 IDs start with the filename's family plus a dot and are unique. `kind` is
 `text`, `button`, or `description`. Both languages must be nonempty. `params`
-is an explicit array (use `[]` when there are none), containing unique Go
-field names. Both translations must use exactly that set of fields.
+is an explicit array (use `[]` when there are none), containing unique ASCII
+field names matching `[A-Za-z_][A-Za-z0-9_]*`. Both translations must use
+exactly that set of fields.
 
 Only literal text and single-field template actions such as `{{.thread}}`
 are supported. Functions, pipelines, nested fields, variables, definitions,
-and control flow are refused. Repeated fields are allowed. Keep the existing
-English punctuation, quoting, spaces and newlines byte-for-byte.
+comments, whitespace-trimming actions, and control flow are refused. ASCII
+spaces, tabs and newlines around a field are allowed. Repeated fields are
+allowed. Keep the existing English punctuation, quoting, spaces and newlines
+byte-for-byte.
 
 `catalog.Render(id, language, params)` requires `en` or `ja` and an exact
 `map[string]string` of already formatted values. Values are inserted once,
