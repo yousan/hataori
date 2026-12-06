@@ -14,9 +14,9 @@ import (
 // its delivery failure. An answer joining existing work must not end that work
 // when its hook expires, is replaced, or loses delivery authority.
 //
-// Answer calls it inside its permission, link, held-action and
-// pending-authority checks (#1111).
-func (c *Core) pendQuestionAnswer(ctx context.Context, tx *store.Tx, sid int64, in session.Input, answer control.Answer) (int64, error) {
+// Answer and a Send that answers call it inside their permission, link,
+// held-action and pending-authority checks (#1111).
+func (c *Core) pendQuestionAnswer(ctx context.Context, tx *store.Tx, sid int64, in session.Input, answer any) (int64, error) {
 	if in.Kind != session.Answer || in.Request == "" {
 		return 0, fmt.Errorf("core: expected a named question answer: %w", session.ErrRefused)
 	}
@@ -47,4 +47,11 @@ func (c *Core) pendQuestionAnswer(ctx context.Context, tx *store.Tx, sid int64, 
 		}
 	}
 	return pending, nil
+}
+
+// questionOpen reports whether a thread in state may have an open question
+// that input answers: a blocking one while it waits, a non-blocking one
+// while it runs or is idle (#1111).
+func questionOpen(state control.State) bool {
+	return state == control.Waiting || state == control.Running || state == control.Idle
 }
