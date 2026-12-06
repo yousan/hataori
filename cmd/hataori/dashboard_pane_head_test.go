@@ -63,6 +63,7 @@ func (b *browser) paneHead() paneHead {
 // also has Stop, an element apart from the state, labelled as an action
 // and in no state's colour; with no turn running there is no Stop.
 func TestDashboardPaneHeadStateAndStop(t *testing.T) {
+	t.Parallel()
 	r := boxRoot(t)
 	startDaemon(t, r.root)
 	r.connected(t)
@@ -111,6 +112,7 @@ func TestDashboardPaneHeadStateAndStop(t *testing.T) {
 // nothing, and makes no passkey check; the hint's button starts the check
 // and attaches.
 func TestDashboardTypeHintOnTheWeb(t *testing.T) {
+	t.Parallel()
 	d := newPasskeyDash(t)
 	setConfig(t, d.root, func(cfg map[string]any) {
 		ad := cfg["adapters"].(map[string]any)[fake.Name].(map[string]any)

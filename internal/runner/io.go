@@ -6,12 +6,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"sort"
 
 	"github.com/yousan/hataori/internal/agent"
 	"github.com/yousan/hataori/internal/machineio"
 	"github.com/yousan/hataori/internal/store"
 )
+
+var errSourceLineTooLong = errors.New("runner: source has a line exceeding the 64 MiB retained read limit")
 
 func (r *Runner) openIO(lv *live) (result error) {
 	defer func() {
@@ -109,8 +112,8 @@ func (r *Runner) readLines(lv *live, path string, off int64) ([][]byte, int64, r
 	}
 	var data []byte
 	// A protocol chunk is bounded, while an agent line can span chunks.
-	// Drain the available source before decoding later hooks, preserving usage
-	// and end ordering. Refuse an oversized batch without committing a prefix.
+	// Commit complete lines in bounded batches. A capped prefix must be
+	// drained before later hooks or terminal output can overtake it.
 	const maxSourceBatch = 64 << 20
 	for len(data) <= maxSourceBatch {
 		limit := min(machineio.MaxRead, maxSourceBatch+1-len(data))
@@ -119,16 +122,16 @@ func (r *Runner) readLines(lv *live, path string, off int64) ([][]byte, int64, r
 			return nil, off, readRange{}, err
 		}
 		data = append(data, b.Data...)
-		if len(data) > maxSourceBatch {
+		if len(data) > maxSourceBatch || len(b.Data) < limit {
 			break
 		}
-		end := complete(data, 0)
-		if len(b.Data) < limit {
-			proof := readRange{path: path, start: off, end: off + end, source: s, digest: digestRead(data[:end])}
-			return lines(data, 0, end), off + end, proof, nil
-		}
 	}
-	return nil, off, readRange{}, errors.New("runner: source batch exceeds the retained read limit")
+	end := complete(data[:min(len(data), maxSourceBatch)], 0)
+	if len(data) > maxSourceBatch && end == 0 {
+		return nil, off, readRange{}, fmt.Errorf("%w: source %q at offset %d", errSourceLineTooLong, path, off)
+	}
+	proof := readRange{path: path, start: off, end: off + end, source: s, digest: digestRead(data[:end]), more: len(data) > maxSourceBatch}
+	return lines(data, 0, end), off + end, proof, nil
 }
 
 func (r *Runner) pauseIO(lv *live, err error) {

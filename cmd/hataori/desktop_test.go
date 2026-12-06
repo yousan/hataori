@@ -8,6 +8,7 @@ import (
 )
 
 func TestDesktopChildLifetimePipeCancelsOnlyDaemonAndJoins(t *testing.T) {
+	t.Parallel()
 	input, launcher := io.Pipe()
 	started := make(chan struct{})
 	done := make(chan error, 1)
@@ -34,6 +35,7 @@ func TestDesktopChildLifetimePipeCancelsOnlyDaemonAndJoins(t *testing.T) {
 }
 
 func TestDesktopChildEarlyReturnJoinsParentReader(t *testing.T) {
+	t.Parallel()
 	input, launcher := io.Pipe()
 	defer launcher.Close()
 	done := make(chan error, 1)

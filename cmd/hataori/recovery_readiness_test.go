@@ -27,6 +27,7 @@ func (w *recoveryBarrierWorkspace) Make(ctx context.Context, _ control.ThreadID,
 }
 
 func TestRecoveryWorkspaceDoesNotBlockDaemonReadiness(t *testing.T) {
+	t.Parallel()
 	for _, placementMode := range []bool{false, true} {
 		name := "implicit-local"
 		if placementMode {
@@ -40,7 +41,7 @@ func TestRecoveryWorkspaceDoesNotBlockDaemonReadiness(t *testing.T) {
 			})
 			w := &recoveryBarrierWorkspace{entered: make(chan struct{}), exited: make(chan struct{})}
 			seeded := make(chan error, 1)
-			coreHook = func(c *core.Core) {
+			hooksAt(t, r.root).core = func(c *core.Core) {
 				w.Workspaces = c.Workspaces
 				c.Workspaces = w
 				if c.Placement != nil {
@@ -63,7 +64,6 @@ func TestRecoveryWorkspaceDoesNotBlockDaemonReadiness(t *testing.T) {
 				})
 				seeded <- err
 			}
-			t.Cleanup(func() { coreHook = nil })
 			ctx, cancel := context.WithCancel(context.Background())
 			done := make(chan error, 1)
 			var log syncBuffer
