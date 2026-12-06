@@ -47,9 +47,14 @@ func dashboardJSON(path string, v any) error {
 }
 
 var dashboardName = regexp.MustCompile(`^[a-z][A-Za-z0-9_]*$`)
+var dashboardFieldSyntax = regexp.MustCompile(`{{\.[a-z][A-Za-z0-9_]*}}`)
 var dashboardID = regexp.MustCompile(`^dashboard\.[a-z][a-z0-9_.]*$`)
 
 func dashboardTemplate(text string) (*template.Template, []string, error) {
+	residual := dashboardFieldSyntax.ReplaceAllString(text, "")
+	if strings.Contains(residual, "{{") || strings.Contains(residual, "}}") {
+		return nil, nil, fmt.Errorf("only exact {{.field}} substitutions are allowed")
+	}
 	tmpl, err := template.New("dashboard").Option("missingkey=error").Parse(text)
 	if err != nil {
 		return nil, nil, err
@@ -211,6 +216,8 @@ func TestDashboardDataRejectsInvalidAssets(t *testing.T) {
 		{"control flow", func(r *dashboardRow) { r.Ja = "{{if .reference}}はい{{end}}" }},
 		{"nested field", func(r *dashboardRow) { r.Ja = "{{.reference.value}}" }},
 		{"evaluation", func(r *dashboardRow) { r.Ja = "{{call .reference}}" }},
+		{"comment", func(r *dashboardRow) { r.Ja = "{{/* hidden */}}{{.reference}}" }},
+		{"trim marker", func(r *dashboardRow) { r.Ja = "\n{{- .reference}}" }},
 		{"bad kind", func(r *dashboardRow) { r.Kind = "unknown" }},
 		{"bad UTF8", func(r *dashboardRow) { r.Ja = string([]byte{0xff}) }},
 	} {
