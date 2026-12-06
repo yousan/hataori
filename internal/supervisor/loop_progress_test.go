@@ -77,6 +77,22 @@ func TestLoopProgressResetsOnlyItsWorkerAndHome(t *testing.T) {
 	}
 }
 
+// Home 0 is the scope's supervisor thread, LoopGuard's home for a worker
+// with no conversation home.
+func TestLoopProgressSupervisorThreadHome(t *testing.T) {
+	state := mustProgress(t, loopProgressState{Scope: progressScope},
+		progressCycle(10, 1, 0, 1, "a1", "a1"),
+		progressCycle(20, 1, 0, 2, "a1", "a1"),
+		progressCycle(21, 1, 100, 3, "a1", "a1"),
+		progressCycle(30, 1, 0, 4, "a1", "a1"),
+	)
+	if !state.stopped(1, 0, 3) {
+		t.Fatalf("count = %d, want stopped at 3", state.count(1, 0))
+	}
+	state = mustProgress(t, state, progressCycle(40, 1, 0, 5, "a1", "a2"))
+	wantProgressCounts(t, state, map[loopProgressKey]int{{1, 100}: 1})
+}
+
 func TestLoopProgressSameHeadReachesThreshold(t *testing.T) {
 	state := mustProgress(t, loopProgressState{Scope: progressScope},
 		progressCycle(10, 1, 100, 1, "a1", "a2"), // progress, then a loop
@@ -135,12 +151,16 @@ func TestLoopProgressDuplicateCycleCountsOnce(t *testing.T) {
 		t.Fatalf("count = %d with %d facts, want 1 and 1", state.count(1, 100), len(state.Facts))
 	}
 
-	// The same turn with other facts, or another fact at a used position,
-	// conflicts and changes nothing.
+	// The same turn with other facts, another fact at a used position, or
+	// the same turn seen again at another fact's position conflicts and
+	// changes nothing.
 	conflict := again
 	conflict.After.Head = "a2"
 	samePos := progressCycle(10, 1, 100, 2, "a1", "a1")
-	for _, bad := range []loopProgressFact{conflict, samePos} {
+	state = mustProgress(t, state, progressCycle(30, 2, 100, 1, "b1", "b1"))
+	takenPos := cycle
+	takenPos.Position = 30
+	for _, bad := range []loopProgressFact{conflict, samePos, takenPos} {
 		next, err := reduceLoopProgress(state, bad)
 		if err == nil || !reflect.DeepEqual(next, state) {
 			t.Fatalf("conflicting %+v: err %v, state %+v", bad, err, next)
@@ -211,7 +231,7 @@ func TestLoopProgressRefusesInvalidFacts(t *testing.T) {
 		"other scope":          func() loopProgressFact { f := progressCycle(30, 1, 100, 2, "a1", "a2"); f.Scope = "other"; return f }(),
 		"out of order":         progressCycle(10, 1, 100, 2, "a1", "a2"),
 		"no position":          progressCycle(0, 1, 100, 2, "a1", "a2"),
-		"no home":              progressCycle(30, 1, 0, 2, "a1", "a2"),
+		"negative home":        progressCycle(30, 1, -1, 2, "a1", "a2"),
 		"no turn":              progressCycle(30, 1, 100, 0, "a1", "a2"),
 		"no observation":       {Position: 30, Kind: loopProgressCycle, Scope: progressScope, Worker: 1, Home: 100, Session: 7, Turn: 2},
 		"unknown kind":         {Position: 30, Kind: "other", Scope: progressScope, Worker: 1},

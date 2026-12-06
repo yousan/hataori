@@ -55,7 +55,9 @@ type loopProgressObservation struct {
 
 // Position orders facts in one instance's event stream. A cycle fact names
 // the worker turn (Session, Turn) and the worker's effective home at event
-// time; a worker reset names only Worker; a scope reset names neither.
+// time, as LoopGuard resolves it: a conversation thread, or 0 for the scope's
+// supervisor thread. A worker reset names only Worker; a scope reset names
+// neither.
 type loopProgressFact struct {
 	Position uint64
 	Kind     loopProgressFactKind
@@ -93,6 +95,8 @@ func reduceLoopProgress(state loopProgressState, fact loopProgressFact) (loopPro
 	if !state.valid() || !validLoopProgressFact(state.Scope, fact) {
 		return state, errLoopProgress
 	}
+	// A used position is checked first, so that a turn seen again cannot
+	// hide that another fact holds its position.
 	for _, prior := range state.Facts {
 		if prior.Position == fact.Position {
 			if prior == fact {
@@ -100,6 +104,8 @@ func reduceLoopProgress(state loopProgressState, fact loopProgressFact) (loopPro
 			}
 			return state, errLoopProgress
 		}
+	}
+	for _, prior := range state.Facts {
 		if fact.Kind == loopProgressCycle && prior.Kind == loopProgressCycle && sameLoopProgressTurn(prior, fact) {
 			if sameLoopProgressCycle(prior, fact) {
 				return state, nil // the same cycle seen again, at another position
@@ -169,7 +175,7 @@ func validLoopProgressFact(scope string, fact loopProgressFact) bool {
 	var zero loopProgressObservation
 	switch fact.Kind {
 	case loopProgressCycle:
-		return fact.Worker > 0 && fact.Home > 0 && fact.Session > 0 && fact.Turn > 0 &&
+		return fact.Worker > 0 && fact.Home >= 0 && fact.Session > 0 && fact.Turn > 0 &&
 			validLoopProgressObservation(fact.Before) && validLoopProgressObservation(fact.After)
 	case loopProgressWorkerReset:
 		return fact.Worker > 0 && fact.Home == 0 && fact.Session == 0 && fact.Turn == 0 &&
