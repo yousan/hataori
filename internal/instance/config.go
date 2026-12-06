@@ -156,10 +156,11 @@ type Scope struct {
 
 // Supervisor is the "supervisor" section of a scope.
 type Supervisor struct {
-	Agent        string // "agent": the adapter that runs it; the instance's when empty
-	Model        string // "model": the selected agent's model order when empty
-	Effort       string // "effort": supervisor.DefaultEffort when empty
-	Instructions string // "instructions": the config's instructions, last in the config's layer of the supervisor's (#656)
+	Agent        string              // "agent": the adapter that runs it; the instance's when empty
+	Model        string              // "model": the selected agent's model order when empty
+	Effort       string              // "effort": supervisor.DefaultEffort when empty
+	Fallback     *SupervisorFallback // "fallback": explicit alternative while the main usage window is exhausted; nil disables it
+	Instructions string              // "instructions": the config's instructions, last in the config's layer of the supervisor's (#656)
 	// Quiet is how long the supervisor's waker waits after the first event
 	// that wakes it, folding the events until then into one message.
 	// "quiet"; 30 seconds when absent.
@@ -323,28 +324,37 @@ const (
 	DefaultConversationsAtOnce = 3
 )
 
+// SupervisorFallback selects an independently configured adapter for the
+// supervisor's own thread. It never changes ordinary worker selection.
+type SupervisorFallback struct {
+	Agent  string `json:"agent"`
+	Model  string `json:"model"`
+	Effort string `json:"effort"`
+}
+
 type fileSupervisor struct {
-	Agent          string   `json:"agent"`
-	Model          string   `json:"model"`
-	Effort         string   `json:"effort"`
-	Instructions   string   `json:"instructions"`
-	Quiet          string   `json:"quiet"`
-	OutputMax      *int     `json:"output_max"`
-	ThreadsMax     *int     `json:"threads_max"`
-	TurnsPerHour   *int     `json:"turns_per_hour"`
-	SendsPerHour   *int     `json:"sends_per_hour"`
-	TokensPerDay   *int64   `json:"tokens_per_day"`
-	LoopCycles     *int     `json:"loop_cycles"`
-	RemindersMax   *int     `json:"reminders_max"`
-	Conversations  *bool    `json:"conversations"`
-	AtOnce         *int     `json:"conversations_at_once"`
-	Repos          []string `json:"repos"`
-	Autonomy       string   `json:"autonomy"`
-	Report         string   `json:"report"`
-	ReportEvery    string   `json:"report_every"`
-	Mention        string   `json:"mention"`
-	TrustedAuthors []string `json:"trusted_authors"`
-	Files          []string `json:"files"`
+	Agent          string              `json:"agent"`
+	Model          string              `json:"model"`
+	Effort         string              `json:"effort"`
+	Fallback       *SupervisorFallback `json:"fallback"`
+	Instructions   string              `json:"instructions"`
+	Quiet          string              `json:"quiet"`
+	OutputMax      *int                `json:"output_max"`
+	ThreadsMax     *int                `json:"threads_max"`
+	TurnsPerHour   *int                `json:"turns_per_hour"`
+	SendsPerHour   *int                `json:"sends_per_hour"`
+	TokensPerDay   *int64              `json:"tokens_per_day"`
+	LoopCycles     *int                `json:"loop_cycles"`
+	RemindersMax   *int                `json:"reminders_max"`
+	Conversations  *bool               `json:"conversations"`
+	AtOnce         *int                `json:"conversations_at_once"`
+	Repos          []string            `json:"repos"`
+	Autonomy       string              `json:"autonomy"`
+	Report         string              `json:"report"`
+	ReportEvery    string              `json:"report_every"`
+	Mention        string              `json:"mention"`
+	TrustedAuthors []string            `json:"trusted_authors"`
+	Files          []string            `json:"files"`
 	QuietHours     *struct {
 		From string `json:"from"`
 		To   string `json:"to"`
@@ -738,6 +748,28 @@ func ParseConfig(data []byte) (*Config, error) {
 				if err := registry.ValidName(a); err != nil {
 					return nil, fmt.Errorf("config: key %q: %v", key+".supervisor.agent", err)
 				}
+			}
+			if f := sv.Fallback; f != nil {
+				fallback := &SupervisorFallback{Agent: strings.TrimSpace(f.Agent),
+					Model: strings.TrimSpace(f.Model), Effort: strings.TrimSpace(f.Effort)}
+				k := key + ".supervisor.fallback.agent"
+				if fallback.Agent == "" {
+					return nil, missing(k)
+				}
+				if err := registry.ValidName(fallback.Agent); err != nil {
+					return nil, fmt.Errorf("config: key %q: %v", k, err)
+				}
+				if _, ok := c.Adapters[fallback.Agent]; !ok {
+					return nil, fmt.Errorf("config: key %q: no configured agent adapter %q", k, fallback.Agent)
+				}
+				mainAgent := sc.Supervisor.Agent
+				if mainAgent == "" {
+					mainAgent = c.Agent
+				}
+				if fallback.Agent == mainAgent {
+					return nil, fmt.Errorf("config: key %q: must differ from the supervisor's main agent", k)
+				}
+				sc.Supervisor.Fallback = fallback
 			}
 			if q := strings.TrimSpace(sv.Quiet); q != "" {
 				d, err := time.ParseDuration(q)

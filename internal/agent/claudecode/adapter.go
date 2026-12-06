@@ -54,6 +54,10 @@ type Adapter struct {
 
 var _ agent.Adapter = (*Adapter)(nil)
 
+// CheckConfined accepts every model and effort: the CLI launch confines its
+// tools and inputs independently of these choices.
+func (*Adapter) CheckConfined(model, effort string) error { return nil }
+
 // New makes the adapter from its config section (JSON; may be empty).
 func New(settings []byte) (agent.Adapter, error) {
 	var c Config
