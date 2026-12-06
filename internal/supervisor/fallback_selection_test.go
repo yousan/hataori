@@ -189,14 +189,34 @@ func TestFallbackSelectionRefusedSwitch(t *testing.T) {
 				{"reopened before the latest limit", windowAt(mainWindowReopened, refused.Add(30*time.Minute)), fallbackUnchanged, fallbackRoleMain, 1, fallbackNoticeNone},
 				{"exhausted after the refusal", windowAt(mainWindowExhausted, clock.advance(time.Hour)), fallbackUnchanged, fallbackRoleMain, 1, fallbackNoticeNone},
 				{"reopened, older than the exhausted report", windowAt(mainWindowReopened, clock.now.Add(-time.Minute)), fallbackUnchanged, fallbackRoleMain, 1, fallbackNoticeNone},
-				{"reopened", windowAt(mainWindowReopened, clock.advance(time.Hour)), fallbackRearmed, fallbackRoleMain, 2, fallbackNoticeNone},
-				{"reopened again", windowAt(mainWindowReopened, clock.advance(time.Minute)), fallbackUnchanged, fallbackRoleMain, 2, fallbackNoticeNone},
-				{"replayed refused limit", limitAt(1, fallbackRoleMain, refused), fallbackStale, fallbackRoleMain, 2, fallbackNoticeNone},
-				{"main limit", limitAt(2, fallbackRoleMain, clock.advance(time.Hour)), fallbackSwitchRefused, fallbackRoleMain, 2, fallbackNoticeRefused},
-				{"main limit again", limitAt(2, fallbackRoleMain, clock.advance(time.Minute)), fallbackSwitchRefused, fallbackRoleMain, 2, fallbackNoticeNone},
+				{"reopened", windowAt(mainWindowReopened, clock.advance(time.Hour)), fallbackRearmed, fallbackRoleMain, 1, fallbackNoticeNone},
+				{"reopened again", windowAt(mainWindowReopened, clock.advance(time.Minute)), fallbackUnchanged, fallbackRoleMain, 1, fallbackNoticeNone},
+				{"replayed refused limit", limitAt(1, fallbackRoleMain, refused), fallbackUnchanged, fallbackRoleMain, 1, fallbackNoticeNone},
+				{"main limit", limitAt(1, fallbackRoleMain, clock.advance(time.Hour)), fallbackSwitchRefused, fallbackRoleMain, 1, fallbackNoticeRefused},
+				{"main limit again", limitAt(1, fallbackRoleMain, clock.advance(time.Minute)), fallbackSwitchRefused, fallbackRoleMain, 1, fallbackNoticeNone},
 			})
 		})
 	}
+}
+
+// A main turn launched before a re-arm may still be running when the main
+// reopens and the fallback becomes eligible. Its limit failure after the
+// reopen switches to the fallback; a replay of the refused failure does not.
+func TestFallbackSelectionLimitOfTurnRunningAcrossRearm(t *testing.T) {
+	clock := newFallbackClock()
+	cfg := fallbackTestConfig()
+	cfg.Available = fallbackNo
+	now := func() time.Time { return clock.now }
+	refused := clock.now
+	state := runFallbackSteps(t, fallbackTestState(), cfg, now, []fallbackStep{
+		{"main limit, fallback unavailable", limitAt(1, fallbackRoleMain, refused), fallbackSwitchRefused, fallbackRoleMain, 1, fallbackNoticeRefused},
+		{"reopened", windowAt(mainWindowReopened, clock.advance(time.Hour)), fallbackRearmed, fallbackRoleMain, 1, fallbackNoticeNone},
+	})
+	cfg.Available = fallbackYes
+	runFallbackSteps(t, state, cfg, now, []fallbackStep{
+		{"replayed refused limit", limitAt(1, fallbackRoleMain, refused), fallbackUnchanged, fallbackRoleMain, 1, fallbackNoticeNone},
+		{"limit of the turn still running", limitAt(1, fallbackRoleMain, clock.advance(time.Minute)), fallbackSwitched, fallbackRoleFallback, 2, fallbackNoticeToFallback},
+	})
 }
 
 func TestFallbackSelectionExhaustedBeforeDelayedLimit(t *testing.T) {

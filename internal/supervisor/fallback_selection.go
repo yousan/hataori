@@ -85,8 +85,8 @@ type fallbackObservation struct {
 // fallbackSelectionState is what the caller retains for one supervisor
 // thread and serializes reductions over. Thread and Directory are its
 // identity, which no selection changes. Role is the agent for the next wake.
-// Generation increases with every switch and every re-arm, so a decision or
-// an observation made under an older one is stale. MainUsedUpAt is the
+// Generation increases with every switch, so a decision or an observation
+// made under an older one is stale. MainUsedUpAt is the
 // latest time the main agent was known used up, from a limit failure of the
 // main or an exhausted report; MainReopenedAt the latest time it was
 // reported reopened. Both are kept whatever the role and only move forward,
@@ -129,7 +129,7 @@ const (
 	// A switch to the fallback was wanted but refused; the main stays.
 	fallbackSwitchRefused fallbackReduction = "switch_refused"
 	// The main reopened after a refused switch: the next refusal is noticed
-	// again, and the failures before it are of an older generation.
+	// again. The main was never switched away from, so the generation stays.
 	fallbackRearmed fallbackReduction = "rearmed"
 )
 
@@ -204,8 +204,10 @@ func reduceFallbackSelection(state fallbackSelectionState, cfg fallbackConfig, o
 		case state.Refused:
 			// A main that reopened after a refused switch may notice the
 			// next refusal again; it was never switched away from. The
-			// generation moves, so a replay of the refused failure is stale.
-			next.Generation++
+			// generation stays: a main turn launched before the reopen may
+			// still be running, and its limit failure after the reopen is
+			// authoritative. A replay of the refused failure is older than
+			// the reopen, so it changes nothing.
 			next.Refused = false
 			return next, next.decision(fallbackNoticeNone), fallbackRearmed
 		}
