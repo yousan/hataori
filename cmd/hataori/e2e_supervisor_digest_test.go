@@ -32,6 +32,7 @@ func (wt *wakeTest) again(t *testing.T, owner *wire.Client, id control.ThreadID,
 // Two turn ends of one thread, in two wakes: the second digest has only
 // the second turn's output. A turn end with no output since gets one line.
 func TestDigestGivesTheOutputSinceTheLast(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t, budget(0, 0, 0))
 	stop, owner, sv := wt.start(t)
 	defer stop()
@@ -67,6 +68,7 @@ func TestDigestGivesTheOutputSinceTheLast(t *testing.T) {
 // After a restart the next digest goes on from what was last given:
 // nothing given again, nothing left out, also output of two turns since.
 func TestDigestAcrossARestart(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t, budget(0, 0, 0))
 	stop, owner, sv := wt.start(t)
 	w, pos := wt.worker(t, owner, "c1", "w", "reply given before")
@@ -87,6 +89,7 @@ func TestDigestAcrossARestart(t *testing.T) {
 // A new session of the supervisor, here its new thread after a person
 // closed the last, gets the last output in its first digest, as before.
 func TestDigestOfANewSupervisorSession(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t, budget(0, 0, 0))
 	stop, owner, first := wt.start(t)
 	w, pos := wt.worker(t, owner, "c1", "w", "reply given to the first")
@@ -113,6 +116,7 @@ func TestDigestOfANewSupervisorSession(t *testing.T) {
 // resume, as when a person's message found its conversation lost, is new
 // too: the next digest gives the last output again.
 func TestDigestAfterASessionThatCouldNotResume(t *testing.T) {
+	t.Parallel()
 	// The real clock, which the idle period goes by, with a short idle
 	// period and quiet period.
 	repo := bareRepo(t)
@@ -122,8 +126,7 @@ func TestDigestAfterASessionThatCouldNotResume(t *testing.T) {
 		sv["quiet"], sv["repos"] = "1s", []string{repo}
 	})
 	wt := &wakeTest{r: r, conv: conv, repo: repo, clk: &wakeClock{}}
-	wakerHook = func(w *supervisor.Waker) { wt.mu.Lock(); wt.waker = w; wt.mu.Unlock() }
-	t.Cleanup(func() { wakerHook = nil })
+	hooksAt(t, r.root).waker = func(w *supervisor.Waker) { wt.mu.Lock(); wt.waker = w; wt.mu.Unlock() }
 	stop, owner, sv := wt.start(t)
 	defer stop()
 	w, pos := wt.worker(t, owner, "c1", "w", "reply one")
@@ -166,6 +169,7 @@ func TestDigestAfterASessionThatCouldNotResume(t *testing.T) {
 // to the thread that replaces it, as it was made: it was made for the old
 // session, so the next digest gives the new session the last output.
 func TestDigestAfterAStoredWakeGoesToANewThread(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t, budget(0, 0, 0))
 	stop, owner, first := wt.start(t)
 	w, pos := wt.worker(t, owner, "c1", "w", "reply one")
@@ -214,6 +218,7 @@ func TestDigestAfterAStoredWakeGoesToANewThread(t *testing.T) {
 // Output given by a wake whose turn failed is: its conversation is gone,
 // and nothing of it was kept.
 func TestDigestWithAConversationPerWake(t *testing.T) {
+	t.Parallel()
 	record := t.TempDir()
 	wt := newWakeTest(t, budget(0, 0, 0), recordIn(record), func(cfg map[string]any) {
 		cfg["scopes"].([]map[string]any)[0]["supervisor"].(map[string]any)["instructions"] = "wake-script"
