@@ -14,18 +14,24 @@ export GIT_AUTHOR_NAME=fixture GIT_AUTHOR_EMAIL=fixture@example.invalid \
 git init -q -b main sha1 && git -C sha1 commit -q --allow-empty -m fixture
 git init -q -b main --object-format=sha256 sha256 && git -C sha256 commit -q --allow-empty -m fixture
 git init -q -b main unborn
+echo fixture | git -C sha1 hash-object -w --stdin
 ```
 
 Each command ran as the observation runs it: with only `PATH`, `LC_ALL=C`,
-`GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_OPTIONAL_LOCKS=0`
-and `GIT_CEILING_DIRECTORIES` set, and with
+`GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_ATTR_NOSYSTEM=1`,
+`GIT_DIR=<repository>/.git`, `GIT_OPTIONAL_LOCKS=0`, `GIT_NO_LAZY_FETCH=1`,
+`GIT_NO_REPLACE_OBJECTS=1` and `GIT_TERMINAL_PROMPT=0` set, and with
 `-c core.fsmonitor=false -c core.hooksPath=/dev/null -c protocol.allow=never`.
 
 | File | Command | Exit |
 | --- | --- | --- |
-| `rev-parse-sha1-git-2.43.0.txt` | `git -C sha1 rev-parse --verify --quiet --end-of-options HEAD` | 0 |
-| `rev-parse-sha256-git-2.43.0.txt` | `git -C sha256 rev-parse --verify --quiet --end-of-options HEAD` | 0 |
-| `rev-parse-unborn-git-2.43.0.txt` | `git -C unborn rev-parse --verify --quiet --end-of-options HEAD` | 1 |
+| `show-ref-sha1-git-2.43.0.txt` | `git -C sha1 show-ref --verify --hash HEAD` | 0 |
+| `show-ref-sha256-git-2.43.0.txt` | `git -C sha256 show-ref --verify --hash HEAD` | 0 |
+| `cat-file-commit-git-2.43.0.txt` | `git -C sha1 cat-file -t <the ID above>` | 0 |
+| `cat-file-blob-git-2.43.0.txt` | `git -C sha1 cat-file -t <the fixture blob's ID>` | 0 |
 | `symbolic-ref-unborn-git-2.43.0.txt` | `git -C unborn symbolic-ref --quiet HEAD` | 0 |
+
+`git show-ref --verify --quiet HEAD` prints nothing; it exits 0 in `sha1` and
+1 in `unborn`.
 
 When a git release prints something else, add its capture next to these.

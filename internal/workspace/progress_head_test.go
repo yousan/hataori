@@ -32,16 +32,19 @@ func TestProgressHeadParsesCapturedOutput(t *testing.T) {
 	for _, c := range []struct {
 		file, want string
 	}{
-		{"rev-parse-sha1-git-2.43.0.txt", "846d28a3f50a517bed6bee21758d1c2673946b41"},
-		{"rev-parse-sha256-git-2.43.0.txt", "2e3cecb74181e633dd9de62ed3c232b37d86be670e4a0e2cdda4b62da062bee5"},
+		{"show-ref-sha1-git-2.43.0.txt", "846d28a3f50a517bed6bee21758d1c2673946b41"},
+		{"show-ref-sha256-git-2.43.0.txt", "2e3cecb74181e633dd9de62ed3c232b37d86be670e4a0e2cdda4b62da062bee5"},
 	} {
 		head, ok := parseProgressHead(progressHeadCapture(t, c.file))
 		if !ok || head != c.want {
 			t.Errorf("%s: got %q, %v; want %q", c.file, head, ok, c.want)
 		}
 	}
-	if head, ok := parseProgressHead(progressHeadCapture(t, "rev-parse-unborn-git-2.43.0.txt")); ok {
-		t.Errorf("an unborn branch's empty output parsed as %q", head)
+	if !parseProgressHeadType(progressHeadCapture(t, "cat-file-commit-git-2.43.0.txt")) {
+		t.Error("a commit's type did not parse as a commit")
+	}
+	if parseProgressHeadType(progressHeadCapture(t, "cat-file-blob-git-2.43.0.txt")) {
+		t.Error("a blob's type parsed as a commit")
 	}
 	if !parseProgressHeadRef(progressHeadCapture(t, "symbolic-ref-unborn-git-2.43.0.txt")) {
 		t.Error("an unborn branch's symbolic-ref output did not parse")
@@ -49,7 +52,7 @@ func TestProgressHeadParsesCapturedOutput(t *testing.T) {
 }
 
 func TestProgressHeadRefusesMalformedOutput(t *testing.T) {
-	sha1 := string(progressHeadCapture(t, "rev-parse-sha1-git-2.43.0.txt"))
+	sha1 := string(progressHeadCapture(t, "show-ref-sha1-git-2.43.0.txt"))
 	id := strings.TrimSuffix(sha1, "\n")
 	for _, out := range []string{
 		"",
@@ -74,6 +77,11 @@ func TestProgressHeadRefusesMalformedOutput(t *testing.T) {
 	for _, out := range []string{"", "refs/heads/main", "refs/heads/\n", "refs/tags/v1\n", "main\n", "refs/heads/a\nrefs/heads/b\n"} {
 		if parseProgressHeadRef([]byte(out)) {
 			t.Errorf("symbolic-ref output %q parsed", out)
+		}
+	}
+	for _, out := range []string{"", "commit", "commit\n\n", "Commit\n", "tag\n", "tree\n", "commit\ncommit\n"} {
+		if parseProgressHeadType([]byte(out)) {
+			t.Errorf("cat-file output %q parsed as a commit", out)
 		}
 	}
 }
@@ -129,9 +137,50 @@ func TestProgressHeadOfAnUnbornBranch(t *testing.T) {
 	f.git(f.home, "init", "-q", "-b", "main", dir)
 	wantProgressHead(t, observeProgressHead(context.Background(), dir), progressHead{State: progressHeadMissing, Reason: progressHeadNoCommit})
 
-	// An orphan branch in a repository with commits is the same.
+	// An orphan branch in a repository with commits is the same, even when a
+	// tag or a branch is named HEAD: that names a commit, but not HEAD's.
+	f.git(f.clone, "update-ref", "refs/tags/HEAD", "main")
+	f.git(f.clone, "update-ref", "refs/heads/HEAD", "main")
 	f.git(f.clone, "checkout", "-q", "--orphan", "fresh")
 	wantProgressHead(t, observeProgressHead(context.Background(), f.clone), progressHead{State: progressHeadMissing, Reason: progressHeadNoCommit})
+}
+
+// A linked worktree's .git is a file that points at its repository.
+func TestProgressHeadOfALinkedWorktree(t *testing.T) {
+	f := newRepo(t)
+	wt := filepath.Join(f.home, "linked")
+	f.git(f.clone, "worktree", "add", "-q", "--detach", wt)
+	f.write("a", "main moves on\n")
+	f.git(f.clone, "commit", "-q", "-am", "main")
+	head := f.git(wt, "rev-parse", "HEAD")
+	if f.git(f.clone, "rev-parse", "HEAD") == head {
+		t.Fatal("the worktree is at main's commit")
+	}
+	wantProgressHead(t, observeProgressHead(context.Background(), wt), progressHead{State: progressHeadKnown, Head: head})
+}
+
+// HEAD that names an object that is not a commit, or not there, names no
+// commit: failed, never known.
+func TestProgressHeadOfAHeadThatNamesNoCommit(t *testing.T) {
+	f := newRepo(t)
+	blob := f.git(f.clone, "hash-object", "-w", "a")
+	if err := os.WriteFile(filepath.Join(f.clone, ".git", "HEAD"), []byte(blob+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wantProgressHead(t, observeProgressHead(context.Background(), f.clone), progressHead{State: progressHeadFailed, Reason: progressHeadNotCommit})
+
+	g := newRepo(t)
+	blob = g.git(g.clone, "hash-object", "-w", "a")
+	if err := os.WriteFile(filepath.Join(g.clone, ".git", "refs", "heads", "main"), []byte(blob+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wantProgressHead(t, observeProgressHead(context.Background(), g.clone), progressHead{State: progressHeadFailed, Reason: progressHeadNotCommit})
+
+	h := newRepo(t)
+	if err := os.WriteFile(filepath.Join(h.clone, ".git", "HEAD"), []byte(strings.Repeat("1", 40)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wantProgressHead(t, observeProgressHead(context.Background(), h.clone), progressHead{State: progressHeadFailed, Reason: progressHeadGitFailed})
 }
 
 func TestProgressHeadWithoutARepository(t *testing.T) {
@@ -178,6 +227,17 @@ func TestProgressHeadOfABrokenRepository(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantProgressHead(t, observeProgressHead(context.Background(), h.clone), failed)
+
+	// An empty .git inside another repository is not that repository, even
+	// when the path holds the separator of git's path lists.
+	k := newRepo(t)
+	outer := filepath.Join(k.home, "repo:copy")
+	k.git(k.home, "clone", "-q", k.clone, outer)
+	inner := filepath.Join(outer, "inner")
+	if err := os.MkdirAll(filepath.Join(inner, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	wantProgressHead(t, observeProgressHead(context.Background(), inner), failed)
 }
 
 // The caller's environment does not reach git: a GIT_DIR, a work tree or
@@ -311,51 +371,70 @@ func fakeGit(t *testing.T, script string) (dir, calls string) {
 	return f.clone, calls
 }
 
-// Every git command is a read: rev-parse or symbolic-ref, with the options
-// that keep configured commands and transports off, and with an environment
-// of only the variables the observation sets.
+// Every git command is a read: show-ref, symbolic-ref or cat-file -t, with
+// the options that keep configured commands and transports off, and with an
+// environment of only the variables the observation sets.
 func TestProgressHeadRunsOnlyReadOnlyGit(t *testing.T) {
-	dir, calls := fakeGit(t, `case "$*" in *rev-parse*) exit 1 ;; *symbolic-ref*) echo refs/heads/main ;; esac`)
+	id := strings.TrimSuffix(string(progressHeadCapture(t, "show-ref-sha1-git-2.43.0.txt")), "\n")
 	t.Setenv("GIT_DIR", "/elsewhere")
 	t.Setenv("HATAORI_PROGRESS_HEAD_SECRET", "x")
-	wantProgressHead(t, observeProgressHead(context.Background(), dir), progressHead{State: progressHeadMissing, Reason: progressHeadNoCommit})
+	for _, c := range []struct {
+		name, script string
+		want         progressHead
+		args         []string
+	}{
+		{"known", `case "$*" in *--quiet*) ;; *show-ref*) echo ` + id + ` ;; *cat-file*) echo commit ;; esac`,
+			progressHead{State: progressHeadKnown, Head: id},
+			[]string{"show-ref --verify --quiet HEAD", "show-ref --verify --hash HEAD", "cat-file -t " + id}},
+		{"no commit yet", `case "$*" in *show-ref*) exit 1 ;; *symbolic-ref*) echo refs/heads/main ;; esac`,
+			progressHead{State: progressHeadMissing, Reason: progressHeadNoCommit},
+			[]string{"show-ref --verify --quiet HEAD", "symbolic-ref --quiet HEAD"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir, calls := fakeGit(t, c.script)
+			wantProgressHead(t, observeProgressHead(context.Background(), dir), c.want)
 
-	b, err := os.ReadFile(calls)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var args []string
-	env := map[string]bool{}
-	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
-		if a, ok := strings.CutPrefix(line, "ARGS "); ok {
-			args = append(args, a)
-		} else if kv, ok := strings.CutPrefix(line, "ENV "); ok {
-			k, _, _ := strings.Cut(kv, "=")
-			env[k] = true
-		}
-	}
-	prefix := "-C " + dir + " -c core.fsmonitor=false -c core.hooksPath=" + os.DevNull + " -c protocol.allow=never "
-	want := []string{
-		prefix + "rev-parse --verify --quiet --end-of-options HEAD",
-		prefix + "symbolic-ref --quiet HEAD",
-	}
-	if !slices.Equal(args, want) {
-		t.Errorf("git ran as\n%s\nwant\n%s", strings.Join(args, "\n"), strings.Join(want, "\n"))
-	}
-	// The shell that runs the fake adds variables of its own; any of git's
-	// or the caller's would be the daemon's.
-	allowed := map[string]bool{"GIT_CONFIG_NOSYSTEM": true, "GIT_CONFIG_GLOBAL": true, "GIT_ATTR_NOSYSTEM": true,
-		"GIT_CEILING_DIRECTORIES": true, "GIT_OPTIONAL_LOCKS": true, "GIT_NO_LAZY_FETCH": true,
-		"GIT_NO_REPLACE_OBJECTS": true, "GIT_TERMINAL_PROMPT": true}
-	for k := range env {
-		if strings.HasPrefix(k, "GIT_") && !allowed[k] || k == "HATAORI_PROGRESS_HEAD_SECRET" || k == "HOME" {
-			t.Errorf("git's environment has %s", k)
-		}
-	}
-	for _, k := range []string{"GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL", "GIT_CEILING_DIRECTORIES", "GIT_OPTIONAL_LOCKS", "GIT_TERMINAL_PROMPT"} {
-		if !env[k] {
-			t.Errorf("git's environment lacks %s", k)
-		}
+			b, err := os.ReadFile(calls)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var args []string
+			env := map[string]string{}
+			for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+				if a, ok := strings.CutPrefix(line, "ARGS "); ok {
+					args = append(args, a)
+				} else if kv, ok := strings.CutPrefix(line, "ENV "); ok {
+					k, v, _ := strings.Cut(kv, "=")
+					env[k] = v
+				}
+			}
+			prefix := "-C " + dir + " -c core.fsmonitor=false -c core.hooksPath=" + os.DevNull + " -c protocol.allow=never "
+			var want []string
+			for _, a := range c.args {
+				want = append(want, prefix+a)
+			}
+			if !slices.Equal(args, want) {
+				t.Errorf("git ran as\n%s\nwant\n%s", strings.Join(args, "\n"), strings.Join(want, "\n"))
+			}
+			// The shell that runs the fake adds variables of its own; any of
+			// git's or the caller's would be the daemon's.
+			allowed := map[string]bool{"GIT_CONFIG_NOSYSTEM": true, "GIT_CONFIG_GLOBAL": true, "GIT_ATTR_NOSYSTEM": true,
+				"GIT_DIR": true, "GIT_OPTIONAL_LOCKS": true, "GIT_NO_LAZY_FETCH": true,
+				"GIT_NO_REPLACE_OBJECTS": true, "GIT_TERMINAL_PROMPT": true}
+			for k := range env {
+				if strings.HasPrefix(k, "GIT_") && !allowed[k] || k == "HATAORI_PROGRESS_HEAD_SECRET" || k == "HOME" {
+					t.Errorf("git's environment has %s", k)
+				}
+			}
+			for _, k := range []string{"GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL", "GIT_OPTIONAL_LOCKS", "GIT_NO_LAZY_FETCH", "GIT_TERMINAL_PROMPT"} {
+				if _, ok := env[k]; !ok {
+					t.Errorf("git's environment lacks %s", k)
+				}
+			}
+			if got, want := env["GIT_DIR"], filepath.Join(dir, ".git"); got != want {
+				t.Errorf("git's GIT_DIR is %q, want %q", got, want)
+			}
+		})
 	}
 }
 
@@ -372,9 +451,11 @@ func TestProgressHeadKeepsGitsOutputOutOfTheReason(t *testing.T) {
 		{"prints too much", `yes secret-in-workspace | head -c 100000; exit 0`, progressHead{State: progressHeadFailed, Reason: progressHeadMalformed}},
 		// Stopped by the bound, not by the time limit.
 		{"prints without end", `while :; do echo secret-in-workspace; done`, progressHead{State: progressHeadFailed, Reason: progressHeadMalformed}},
-		{"symbolic-ref fails", `case "$*" in *rev-parse*) exit 1 ;; esac; echo secret-in-workspace >&2; exit 128`, progressHead{State: progressHeadFailed, Reason: progressHeadGitFailed}},
-		{"symbolic-ref prints garbage", `case "$*" in *rev-parse*) exit 1 ;; esac; echo secret-in-workspace`, progressHead{State: progressHeadFailed, Reason: progressHeadMalformed}},
-		{"symbolic-ref prints too much", `case "$*" in *rev-parse*) exit 1 ;; esac; yes refs/heads/x | head -c 100000`, progressHead{State: progressHeadFailed, Reason: progressHeadMalformed}},
+		{"symbolic-ref fails", `case "$*" in *show-ref*) exit 1 ;; esac; echo secret-in-workspace >&2; exit 128`, progressHead{State: progressHeadFailed, Reason: progressHeadGitFailed}},
+		{"symbolic-ref prints garbage", `case "$*" in *show-ref*) exit 1 ;; esac; echo secret-in-workspace`, progressHead{State: progressHeadFailed, Reason: progressHeadMalformed}},
+		{"symbolic-ref prints too much", `case "$*" in *show-ref*) exit 1 ;; esac; yes refs/heads/x | head -c 100000`, progressHead{State: progressHeadFailed, Reason: progressHeadMalformed}},
+		{"cat-file prints garbage", `case "$*" in *--quiet*) ;; *show-ref*) echo 846d28a3f50a517bed6bee21758d1c2673946b41 ;; *) echo secret-in-workspace ;; esac`, progressHead{State: progressHeadFailed, Reason: progressHeadNotCommit}},
+		{"cat-file fails", `case "$*" in *--quiet*) ;; *show-ref*) echo 846d28a3f50a517bed6bee21758d1c2673946b41 ;; *) echo secret-in-workspace >&2; exit 128 ;; esac`, progressHead{State: progressHeadFailed, Reason: progressHeadGitFailed}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir, _ := fakeGit(t, c.script)

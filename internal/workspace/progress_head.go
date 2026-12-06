@@ -18,11 +18,15 @@ import (
 // reads nothing else and is not wired to any caller yet.
 //
 // The read changes nothing and asks no remote. git runs with an environment
-// built here, not the daemon's: no system or global configuration, no
-// variable that points it at another repository or object store, no prompt.
-// It runs rev-parse and symbolic-ref only, which read refs and run no hook,
-// filter, fsmonitor or maintenance. HEAD is not peeled, so no object is read
-// and a partial clone has nothing to fetch; transports are refused anyway.
+// built here, not the daemon's: no system or global configuration, the
+// path's own .git as the repository and nothing that points it at another
+// one or another object store, no prompt. It runs show-ref, symbolic-ref and
+// cat-file -t only, which read refs and an object's type and run no hook,
+// filter, fsmonitor or maintenance. A partial clone's missing object is not
+// fetched, and transports are refused anyway.
+//
+// HEAD is read as the ref HEAD itself: rev-parse would fall back to a tag or
+// branch named HEAD when HEAD has no commit yet.
 
 type progressHeadState string
 
@@ -42,6 +46,7 @@ const (
 	progressHeadTimedOut     = "timed out"
 	progressHeadGitFailed    = "git failed"
 	progressHeadMalformed    = "unexpected git output"
+	progressHeadNotCommit    = "HEAD names no commit"
 	progressHeadUnreadable   = "workspace unreadable"
 )
 
@@ -100,29 +105,42 @@ func observeProgressHead(ctx context.Context, dir string) progressHead {
 		return progressHead{State: progressHeadFailed, Reason: reason}
 	}
 
-	// Exit 1 with --quiet: HEAD names no commit.
-	out, code, err := g.run(bounded, "rev-parse", "--verify", "--quiet", "--end-of-options", "HEAD")
+	// Exit 1 with --quiet: HEAD names nothing. An ID whose object is not
+	// there exits 128.
+	_, code, err := g.run(bounded, "show-ref", "--verify", "--quiet", "HEAD")
 	switch {
 	case err != nil && code == 1:
-	case err != nil:
-		return fail(progressHeadReason(err))
-	default:
-		head, ok := parseProgressHead(out)
-		if !ok {
+		// No commit yet only when HEAD is a branch that does not exist; a
+		// branch that exists but cannot be read makes symbolic-ref fail.
+		out, _, err := g.run(bounded, "symbolic-ref", "--quiet", "HEAD")
+		if err != nil {
+			return fail(progressHeadReason(err))
+		}
+		if !parseProgressHeadRef(out) {
 			return fail(progressHeadMalformed)
 		}
-		return progressHead{State: progressHeadKnown, Head: head}
+		return progressHead{State: progressHeadMissing, Reason: progressHeadNoCommit}
+	case err != nil:
+		return fail(progressHeadReason(err))
 	}
-	// No commit yet only when HEAD is a branch that does not exist; a branch
-	// that exists but cannot be read makes symbolic-ref fail.
-	out, _, err = g.run(bounded, "symbolic-ref", "--quiet", "HEAD")
+
+	out, _, err := g.run(bounded, "show-ref", "--verify", "--hash", "HEAD")
 	if err != nil {
 		return fail(progressHeadReason(err))
 	}
-	if !parseProgressHeadRef(out) {
+	head, ok := parseProgressHead(out)
+	if !ok {
 		return fail(progressHeadMalformed)
 	}
-	return progressHead{State: progressHeadMissing, Reason: progressHeadNoCommit}
+	// HEAD names an object, but only a commit is a HEAD to compare.
+	out, _, err = g.run(bounded, "cat-file", "-t", head)
+	if err != nil {
+		return fail(progressHeadReason(err))
+	}
+	if !parseProgressHeadType(out) {
+		return fail(progressHeadNotCommit)
+	}
+	return progressHead{State: progressHeadKnown, Head: head}
 }
 
 // progressHeadEnv is the whole environment of the observation's git
@@ -136,8 +154,9 @@ func progressHeadEnv(dir string) []string {
 		"GIT_CONFIG_NOSYSTEM=1",
 		"GIT_CONFIG_GLOBAL=" + os.DevNull,
 		"GIT_ATTR_NOSYSTEM=1",
-		// git looks for the repository in dir only, never in a directory above.
-		"GIT_CEILING_DIRECTORIES=" + filepath.Dir(dir),
+		// The repository is dir's own .git, a directory or a gitfile; git
+		// looks for none elsewhere, not in a directory above.
+		"GIT_DIR=" + filepath.Join(dir, ".git"),
 		"GIT_OPTIONAL_LOCKS=0",
 		"GIT_NO_LAZY_FETCH=1",
 		"GIT_NO_REPLACE_OBJECTS=1",
@@ -194,7 +213,7 @@ func progressHeadReason(err error) string {
 	return progressHeadGitFailed
 }
 
-// parseProgressHead reads rev-parse's output: one object ID, SHA-1 or
+// parseProgressHead reads show-ref --hash's output: one object ID, SHA-1 or
 // SHA-256, in lowercase hex, and a newline.
 func parseProgressHead(out []byte) (string, bool) {
 	s, ok := strings.CutSuffix(string(out), "\n")
@@ -218,6 +237,12 @@ func parseProgressHeadRef(out []byte) bool {
 	s, ok := strings.CutSuffix(string(out), "\n")
 	return ok && strings.HasPrefix(s, "refs/heads/") && len(s) > len("refs/heads/") &&
 		!strings.ContainsAny(s, "\n\x00")
+}
+
+// parseProgressHeadType reads cat-file -t's output and says whether it names
+// a commit.
+func parseProgressHeadType(out []byte) bool {
+	return string(out) == "commit\n"
 }
 
 // boundedBuffer keeps what is written to it up to max bytes. The write that
