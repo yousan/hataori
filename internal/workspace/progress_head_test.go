@@ -396,7 +396,8 @@ func TestProgressHeadTimesOut(t *testing.T) {
 	pidfile := filepath.Join(t.TempDir(), "pid")
 	dir, _ := fakeGit(t, `echo $$ > '`+pidfile+`'; sleep 60 & wait`)
 	old := progressHeadTimeout
-	progressHeadTimeout = 200 * time.Millisecond
+	// Long enough for a slow machine to start the fake and write its pid.
+	progressHeadTimeout = 2 * time.Second
 	t.Cleanup(func() { progressHeadTimeout = old })
 
 	start := time.Now()
@@ -412,7 +413,14 @@ func TestProgressHeadIsInterrupted(t *testing.T) {
 	pidfile := filepath.Join(t.TempDir(), "pid")
 	dir, calls := fakeGit(t, `echo $$ > '`+pidfile+`'; sleep 60 & wait`)
 	ctx, cancel := context.WithCancel(context.Background())
-	time.AfterFunc(200*time.Millisecond, cancel)
+	go func() { // cancel once git has started what it would leave behind
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if b, err := os.ReadFile(pidfile); err == nil && strings.HasSuffix(string(b), "\n") {
+				break
+			}
+		}
+		cancel()
+	}()
 
 	start := time.Now()
 	wantProgressHead(t, observeProgressHead(ctx, dir), progressHead{State: progressHeadFailed, Reason: progressHeadInterrupted})
