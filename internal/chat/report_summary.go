@@ -12,7 +12,7 @@ import (
 const reportSummaryToken = "report-summary:"
 
 func (f *FrontEnd) pressReportSummary(s surface.Selection, token string) {
-	if f.ReportDraft == nil || f.ReportSummary == nil || !f.owner(s.Author) {
+	if f.ReportTracker != nil || f.ReportDraft == nil || f.ReportSummary == nil || !f.owner(s.Author) {
 		return
 	}
 	a, b, ok := strings.Cut(token, ":")
@@ -53,7 +53,9 @@ func (f *FrontEnd) pressReportSummary(s surface.Selection, token string) {
 	// or an ambiguous result never spend quota again automatically.
 	d, err := f.ReportSummary(ctx, thread, pos)
 	m := surface.Message{Text: "The report summary could not be completed. Nothing was submitted. To explicitly try again, use hataori report THREAD --summary with the thread number from the offer."}
-	if err == nil {
+	if err != nil {
+		f.Log.Warn("requested report summary failed", "err", err)
+	} else {
 		m = surface.Message{Text: "Requested agent summary for " + fmt.Sprintf("#%d", thread) + ". Review before filing; nothing is submitted automatically.\n\n" + d.Markdown, Links: []surface.Link{{Label: "Review issue draft", URL: d.URL}}}
 	}
 	if !f.owner(s.Author) || ctx.Err() != nil {
@@ -61,6 +63,6 @@ func (f *FrontEnd) pressReportSummary(s surface.Selection, token string) {
 	}
 	// One reply attempt only; no automatic retry or another agent turn.
 	if _, err := f.Driver.Post(ctx, s.Ref.Conv, fmt.Sprintf("report-summary.%d.%d", id, pos), m); err != nil {
-		f.Log.Warn("requested report summary delivery failed")
+		f.Log.Warn("requested report summary delivery failed", "err", err)
 	}
 }

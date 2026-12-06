@@ -16,6 +16,7 @@ import (
 // This records an isolated synthetic browser's requests. It starts no daemon,
 // worker, terminal, device discovery or external service and reads no config.
 func TestDashboardApplicationNavigation(t *testing.T) {
+	t.Parallel()
 	for _, lang := range []string{"en", "ja"} {
 		t.Run(lang, func(t *testing.T) { dashboardNavigationBrowser(t, lang) })
 	}

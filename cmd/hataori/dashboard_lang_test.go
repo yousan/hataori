@@ -12,6 +12,7 @@ import (
 
 // TestDashboardLanguage checks browser preferences, saved choices, and unknown URL values.
 func TestDashboardLanguage(t *testing.T) {
+	t.Parallel()
 	root := terminalRoot(t)
 	runDaemon(t, root)
 	c, err := wire.Dial(root)

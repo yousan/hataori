@@ -13,6 +13,7 @@ import (
 
 // Only synthetic same-origin responses: no daemon, account, config or provider.
 func TestDashboardOverviewDensity(t *testing.T) {
+	t.Parallel()
 	for _, lang := range []string{"en", "ja"} {
 		t.Run(lang, func(t *testing.T) {
 			t.Run("with-output", func(t *testing.T) { dashboardOverviewDensity(t, lang, true) })
@@ -171,6 +172,11 @@ func dashboardOverviewDensity(t *testing.T, lang string, hasOutput bool) {
 	b.click(`[data-overview-technical]`)
 	b.until("narrow default columns and horizontal headings", `document.documentElement.scrollWidth<=390 && document.querySelector('.dashboard-overview .all-threads').dataset.columns==='state number title last age' && [...document.querySelectorAll('.dashboard-overview th[data-col]')].every(e=>getComputedStyle(e).whiteSpace==='nowrap')`)
 	channelScreenshot(t, b, "overview-density-narrow-"+lang)
+	// The page's narrow state follows the window through a media-query
+	// change event, later than the CSS the checks above read: open the row
+	// only once the page has switched to its narrow layout, as the
+	// navigation test does.
+	b.until("narrow layout", `!!document.querySelector('.shell.narrow')`)
 	b.click(`.dashboard-overview tr[data-thread="1"] .row-open`)
 	b.until("narrow row still opens Work", `document.querySelector('[data-app-panel=work]').dataset.active==='true' && !!document.querySelector('[data-work-summary="1"]')`)
 }

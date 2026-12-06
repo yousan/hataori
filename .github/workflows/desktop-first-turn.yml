@@ -6,6 +6,7 @@ on:
     paths:
       - .github/workflows/desktop-first-turn.yml
       - scripts/desktop-first-turn-proof.py
+      - scripts/test_desktop_first_turn_proof.py
       - cmd/**
       - internal/**
       - desktop/**
@@ -17,6 +18,7 @@ on:
     paths:
       - .github/workflows/desktop-first-turn.yml
       - scripts/desktop-first-turn-proof.py
+      - scripts/test_desktop_first_turn_proof.py
       - cmd/**
       - internal/**
       - desktop/**
@@ -28,16 +30,51 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
 jobs:
-  first-local-turn:
+  source-preflight:
     if: >-
       github.repository == 'yousan/hataori' &&
       (github.event_name == 'push' ||
-        (github.event.pull_request.number == 1195 && !github.event.pull_request.draft &&
+        ((github.event.pull_request.number == 1195 || github.event.pull_request.number == 1504) && !github.event.pull_request.draft &&
          github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: b1e040c0cbe8e1ff746d531334ccac2cb17b7155
+          path: desktop-companion
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - name: Offline composition regression tests
+        run: python3 -m unittest discover -s candidate/scripts -p test_desktop_first_turn_proof.py -v
+      - name: Check exact source composition before allocating macOS
+        env:
+          PROOF_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          python3 - <<'PYTHON'
+          import os, runpy
+          from pathlib import Path
+          # Source-only Git operations; native execution stays in the macOS job.
+          compose = runpy.run_path("candidate/scripts/desktop-first-turn-proof.py")["compose"]
+          compose(Path("candidate").resolve(), Path("desktop-companion").resolve(),
+                  Path(os.environ["RUNNER_TEMP"]) / "first-local-preflight", os.environ["PROOF_HEAD"])
+          PYTHON
+
+  first-local-turn:
+    needs: source-preflight
     runs-on: macos-15
     timeout-minutes: 20
     env:
@@ -53,7 +90,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 9bd7db3289e213ebe300c7774ca8b0758739f42d
+          ref: b1e040c0cbe8e1ff746d531334ccac2cb17b7155
           path: desktop-companion
           fetch-depth: 0
           persist-credentials: false

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/yousan/hataori/internal/approvaltext"
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/session"
 	"github.com/yousan/hataori/internal/store"
@@ -31,6 +32,9 @@ func (a *api) AskInterrupt(ctx context.Context, id control.ThreadID, key, reason
 	var askScope string
 	if err := a.c.Store.DB.QueryRowContext(ctx, `SELECT scope FROM threads WHERE id = ?`, a.caller.AsksIn).Scan(&askScope); err != nil || askScope != scope {
 		return "", a.refused("AskInterrupt", scope, "approval thread is not in the scope")
+	}
+	if err := approvaltext.Validate(reason); err != nil {
+		return "", fmt.Errorf("core: interrupt reason: %v: %w", err, session.ErrRefused)
 	}
 	var handle control.RequestID
 	err = a.c.Store.Update(ctx, func(tx *store.Tx) error {
@@ -140,10 +144,16 @@ func (a *api) answerApproval(ctx context.Context, req control.RequestID, ans con
 		a.hidden("Answer", "request", string(req), scope)
 		return noRequestErr(req)
 	}
-	if err := a.act(control.OpAnswer, "Answer", scope); err != nil {
+	if err := a.act(ctx, control.OpAnswer, "Answer", scope); err != nil {
+		return err
+	}
+	if err := a.subscriptionThread(ctx, "Answer", scope, thread); err != nil {
 		return err
 	}
 	if err := a.ordinaryOnly(ctx, "Answer", scope, thread); err != nil {
+		return err
+	}
+	if err := a.subscriptionThread(ctx, "Answer", scope, target); err != nil {
 		return err
 	}
 	if string(a.caller.Principal) == principal {
@@ -177,7 +187,7 @@ func (a *api) answerApproval(ctx context.Context, req control.RequestID, ans con
 		if interrupted {
 			outcome = "ended"
 		} else {
-			sender := a.c.As(control.Caller{From: from, Principal: control.Principal(principal), Scopes: []string{scope}, May: control.OpSend, OrdinaryOnly: true}).(*api)
+			sender := a.c.As(control.Caller{From: from, Principal: control.Principal(principal), Scopes: []string{scope}, May: control.OpSend, OrdinaryOnly: true, AsksIn: thread}).(*api)
 			err := sender.send(ctx, target, "approval:"+string(req), control.Input{Text: marked}, control.Interrupt, &guard)
 			switch {
 			case err == nil && guard.repeated:

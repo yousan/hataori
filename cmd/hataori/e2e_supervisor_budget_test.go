@@ -76,6 +76,7 @@ func (wt *wakeTest) held(t *testing.T, pos uint64) {
 // also after a restart, which keeps the count; the turn ends after it
 // start one turn when the next hour starts.
 func TestBudgetTurns(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t, budget(3, 0, 0))
 	stop, owner, sv := wt.start(t)
 	// Its first turn, and two wakes: three turns this hour.
@@ -127,6 +128,7 @@ func TestBudgetTurns(t *testing.T) {
 // At the token limit, counted from the agent's usage with a tenth of what
 // it read from the cache, no supervisor turn starts until the next day.
 func TestBudgetTokens(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t, budget(0, 0, 1000))
 	nextDay := time.Date(wakeBase.Year(), wakeBase.Month(), wakeBase.Day()+1, 0, 0, 0, 0, time.Local)
 	stop, owner, sv := wt.start(t)
@@ -171,6 +173,7 @@ func TestBudgetTokens(t *testing.T) {
 // What a turn reads from the cache counts a tenth: a wake that the thread's
 // tokens today would hold is made (#793).
 func TestBudgetTokensOfTheCache(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t, budget(0, 0, 1000))
 	stop, owner, sv := wt.start(t)
 	defer stop()
@@ -191,6 +194,7 @@ func TestBudgetTokensOfTheCache(t *testing.T) {
 // day's end with the reminders due before it. A person's message has no
 // such line (#794).
 func TestWakeSaysWhatOfTheBudgetIsUsed(t *testing.T) {
+	t.Parallel()
 	record := t.TempDir()
 	wt := newWakeTest(t, budget(50, 20, 1000), recordIn(record))
 	stop, owner, sv := wt.start(t)
@@ -256,6 +260,7 @@ func TestWakeSaysWhatOfTheBudgetIsUsed(t *testing.T) {
 
 // With the hour's turns off, the wake's line has no turns (#794).
 func TestWakeLeavesOutALimitThatIsOff(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t, budget(0, 20, 1000))
 	stop, owner, sv := wt.start(t)
 	defer stop()
@@ -271,6 +276,7 @@ func TestWakeLeavesOutALimitThatIsOff(t *testing.T) {
 // call, a start counting once; a person is told once; the count holds
 // across a restart; and they work again in the next hour.
 func TestBudgetSends(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t, budget(0, 2, 0), autonomy("act"))
 	stop, owner, sv := wt.start(t)
 	w, _ := wt.worker(t, owner, "c1", "w", "reply w")

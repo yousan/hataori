@@ -225,3 +225,44 @@ error, empty answer or malformed answer returns `unavailable` with a short
 allowlisted reason and no series, never zero. Nothing from errors, response
 bodies or headers is copied into a response, so credentials and server text
 cannot leak through it.
+
+## Prometheus preparation — not enabled
+
+The executable still accepts only `source: builtin`; selecting Prometheus from
+its settings file is not enabled. The source and its validated connection
+settings are available as library components, as described above.
+
+[`prometheus_settings.go`](prometheus_settings.go) defines `base_url`,
+`request_timeout_seconds` (1–300 whole seconds), and optional authentication
+fields `bearer_token_file`, `basic_username_file` and `basic_password_file`.
+Authentication values are file references relative to the trusted config
+directory, not literal credentials. References are slash-separated relative
+paths of at most 255 bytes, with no empty, `.` or `..` components, backslash,
+colon, whitespace or control characters. Bearer and basic authentication are
+mutually exclusive; basic username and password references must be supplied
+together. The integrating caller must supply a confined secret reader. Do not
+put credentials in the base URL or settings. Resolved credentials stay out of
+logs, errors, view data and unavailable reasons. These fields are not yet part
+of the executable's settings schema.
+
+[`prometheus_plan.go`](prometheus_plan.go) supplies these default expressions:
+
+| Metric | Default expression |
+|---|---|
+| CPU percent | `100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])))` |
+| Memory used | `node_memory_MemTotal_bytes - node_memory_MemAvailable_bytes` |
+| Memory total | `node_memory_MemTotal_bytes` |
+| Swap used | `node_memory_SwapTotal_bytes - node_memory_SwapFree_bytes` |
+| Swap total | `node_memory_SwapTotal_bytes` |
+| Disk used | `node_filesystem_size_bytes{mountpoint="MOUNT"} - node_filesystem_free_bytes{mountpoint="MOUNT"}` |
+| Disk free | `node_filesystem_avail_bytes{mountpoint="MOUNT"}` |
+| One-minute load | `node_load1` |
+
+`MOUNT` stands for the configured mount point, which the planner quotes and
+escapes as one PromQL string. Per-metric overrides in `PrometheusPlanSettings.Queries`
+replace the entire default expression for that metric; empty overrides are
+refused. Running-thread counts remain sourced from hataori. Range queries use
+a step sized to the requested window. Prometheus owns this source's history;
+there is no local retention. Unavailable results follow the source behavior
+above and are never replaced with zero. SNMP is outside this source's scope;
+these settings and queries do not guarantee live-service availability.

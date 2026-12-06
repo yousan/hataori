@@ -303,7 +303,7 @@ func (d *DeferredInputs) authorityTx(ctx context.Context, tx *store.Tx, r deferr
 		return refuse()
 	}
 	a := d.Core.As(c).(*api)
-	if a.caller.Principal != r.payload.Principal || a.act(control.OpSend, "DeferredSend", r.scope) != nil {
+	if a.caller.Principal != r.payload.Principal || a.act(ctx, control.OpSend, "DeferredSend", r.scope) != nil {
 		return refuse()
 	}
 	var sid int64

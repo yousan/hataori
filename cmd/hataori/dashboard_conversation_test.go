@@ -83,6 +83,7 @@ func (b *browser) untilConversation(what, selector string, c *wire.Client, id co
 // turns with their times; it follows new events, and after the page's
 // stream is cut and comes back it has every event once.
 func TestDashboardConversation(t *testing.T) {
+	t.Parallel()
 	root := terminalRoot(t)
 	once := filepath.Join(t.TempDir(), "fail-once")
 	setConfig(t, root, func(cfg map[string]any) {
@@ -314,6 +315,7 @@ func lastInput(evs []control.Event) uint64 {
 // conversation, which starts at the end and reads older entries as it is
 // scrolled to the top, until the thread's first input, each entry once.
 func TestDashboardConversationLongThread(t *testing.T) {
+	t.Parallel()
 	root := newRoot(t) // the fake agent on pipes: no terminal
 	withDashboard(t, root, map[string]any{"listen": "127.0.0.1:0"})
 	runDaemon(t, root)
@@ -459,6 +461,7 @@ func (b *browser) paused(what string) string {
 // (here, 240 of a subagent with no tool, before its last entries) is read
 // back to its first input all the same, without scrolling.
 func TestDashboardConversationSkipsWhatItDoesNotShow(t *testing.T) {
+	t.Parallel()
 	root := newRoot(t)
 	withDashboard(t, root, map[string]any{"listen": "127.0.0.1:0"})
 	runDaemon(t, root)
@@ -498,10 +501,10 @@ func TestDashboardConversationSkipsWhatItDoesNotShow(t *testing.T) {
 // A caller that may not read text sees "text withheld" in place of every
 // input, question, answer and text of the agent, and none of the text.
 func TestDashboardConversationWithheld(t *testing.T) {
+	t.Parallel()
 	root := newRoot(t)
 	withDashboard(t, root, map[string]any{"listen": "127.0.0.1:0"})
-	dashboardHook = func(c *control.Caller) { c.Scopes, c.NoText = []string{"s"}, true }
-	t.Cleanup(func() { dashboardHook = nil })
+	hooksAt(t, root).dashboard = func(c *control.Caller) { c.Scopes, c.NoText = []string{"s"}, true }
 	runDaemon(t, root)
 	c, err := wire.Dial(root)
 	if err != nil {

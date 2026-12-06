@@ -22,6 +22,7 @@ import (
 // Terminal, which the manifest asks for and the config does not grant, are
 // refused and logged with the operation and the scope.
 func TestPluginConnectionIsItsGrant(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "scan")
 	manifest := `{"id": "scan", "version": "0.1.0", "protocol": "` + wire.Version + `",
@@ -34,8 +35,7 @@ func TestPluginConnectionIsItsGrant(t *testing.T) {
 			"scopes": []string{"c1"}, "operations": []string{"Threads", "Events"}, "events": []string{"turn_started", "turn_ended"}}}
 	})
 	var issue func(string) (string, error)
-	pluginHook = func(i func(string) (string, error), _ func(string)) { issue = i }
-	t.Cleanup(func() { pluginHook = nil })
+	hooksAt(t, r.root).plugin = func(i func(string) (string, error), _ func(string)) { issue = i }
 	logged := startDaemonLog(t, r.root)
 	r.connected(t)
 
