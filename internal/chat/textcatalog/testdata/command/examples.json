@@ -1,0 +1,920 @@
+[
+  {
+    "name": "command.description.new",
+    "parts": [
+      {
+        "id": "command.description.new",
+        "values": {}
+      }
+    ],
+    "en": "Start a hataori thread",
+    "ja": "hataori のスレッドを開始"
+  },
+  {
+    "name": "command.description.new.repository",
+    "parts": [
+      {
+        "id": "command.description.new.repository",
+        "values": {}
+      }
+    ],
+    "en": "The repository to clone",
+    "ja": "クローンするリポジトリ"
+  },
+  {
+    "name": "command.description.new.prompt",
+    "parts": [
+      {
+        "id": "command.description.new.prompt",
+        "values": {}
+      }
+    ],
+    "en": "What the agent should do",
+    "ja": "エージェントに依頼する内容"
+  },
+  {
+    "name": "command.description.new.machine",
+    "parts": [
+      {
+        "id": "command.description.new.machine",
+        "values": {}
+      }
+    ],
+    "en": "The eligible machine; automatic when left out",
+    "ja": "利用可能なマシン（省略時は自動選択）"
+  },
+  {
+    "name": "command.description.new.model",
+    "parts": [
+      {
+        "id": "command.description.new.model",
+        "values": {}
+      }
+    ],
+    "en": "The model; the channel's default when left out",
+    "ja": "使用するモデル（省略時はチャンネルの既定値）"
+  },
+  {
+    "name": "command.description.new.effort",
+    "parts": [
+      {
+        "id": "command.description.new.effort",
+        "values": {
+          "efforts": "low, medium, high, xhigh, max"
+        }
+      }
+    ],
+    "en": "The effort: low, medium, high, xhigh, max",
+    "ja": "推論の強度: low, medium, high, xhigh, max"
+  },
+  {
+    "name": "command.description.stop",
+    "parts": [
+      {
+        "id": "command.description.stop",
+        "values": {}
+      }
+    ],
+    "en": "Stop the running turn of this hataori thread",
+    "ja": "この hataori スレッドの実行中のターンを停止"
+  },
+  {
+    "name": "command.description.status",
+    "parts": [
+      {
+        "id": "command.description.status",
+        "values": {}
+      }
+    ],
+    "en": "Show this hataori thread, or the threads of this channel",
+    "ja": "この hataori スレッド、またはチャンネル内のスレッドを表示"
+  },
+  {
+    "name": "command.description.dashboard",
+    "parts": [
+      {
+        "id": "command.description.dashboard",
+        "values": {}
+      }
+    ],
+    "en": "Get a dashboard sign-in link in a direct message",
+    "ja": "ダッシュボードのサインインリンクをダイレクトメッセージで取得"
+  },
+  {
+    "name": "command.description.dashboard.action",
+    "parts": [
+      {
+        "id": "command.description.dashboard.action",
+        "values": {}
+      }
+    ],
+    "en": "Setup/member request or owner request-review/approve/deny/revoke; omit for a link",
+    "ja": "セットアップ・参加申請、または所有者の request-review/approve/deny/revoke（省略時はリンク）"
+  },
+  {
+    "name": "command.description.dashboard.reference",
+    "parts": [
+      {
+        "id": "command.description.dashboard.reference",
+        "values": {}
+      }
+    ],
+    "en": "Your private pending request or setup reference",
+    "ja": "自分の非公開の保留中申請またはセットアップの参照値"
+  },
+  {
+    "name": "command.description.dashboard.version",
+    "parts": [
+      {
+        "id": "command.description.dashboard.version",
+        "values": {}
+      }
+    ],
+    "en": "The exact plan version for apply or cancel",
+    "ja": "apply または cancel の対象となる正確なプランバージョン"
+  },
+  {
+    "name": "command.description.dashboard.listen",
+    "parts": [
+      {
+        "id": "command.description.dashboard.listen",
+        "values": {}
+      }
+    ],
+    "en": "Explicit loopback address for a local plan",
+    "ja": "ローカルプラン用に明示するループバックアドレス"
+  },
+  {
+    "name": "command.description.dashboard.scope",
+    "parts": [
+      {
+        "id": "command.description.dashboard.scope",
+        "values": {}
+      }
+    ],
+    "en": "Requested scope where you already have permission",
+    "ja": "すでに権限を持つ範囲で申請するスコープ"
+  },
+  {
+    "name": "command.description.dashboard.route",
+    "parts": [
+      {
+        "id": "command.description.dashboard.route",
+        "values": {}
+      }
+    ],
+    "en": "Requested local or web route; grants no access",
+    "ja": "申請する local または web の経路（アクセス権は付与しません）"
+  },
+  {
+    "name": "command.description.attach",
+    "parts": [
+      {
+        "id": "command.description.attach",
+        "values": {}
+      }
+    ],
+    "en": "Show a hataori thread here too",
+    "ja": "hataori のスレッドをここにも表示"
+  },
+  {
+    "name": "command.description.attach.number",
+    "parts": [
+      {
+        "id": "command.description.attach.number",
+        "values": {}
+      }
+    ],
+    "en": "The thread's number",
+    "ja": "スレッドの番号"
+  },
+  {
+    "name": "command.not_served",
+    "parts": [
+      {
+        "id": "command.not_served",
+        "values": {}
+      }
+    ],
+    "en": "This hataori instance does not serve this channel: nothing was done. Use the command of the bot that serves it.",
+    "ja": "この hataori インスタンスはこのチャンネルを担当していないため、何も実行していません。担当するボットのコマンドを使用してください。"
+  },
+  {
+    "name": "command.new.started",
+    "parts": [
+      {
+        "id": "command.new.started",
+        "values": {
+          "thread": "42"
+        }
+      }
+    ],
+    "en": "Started thread #42.",
+    "ja": "スレッド #42 を開始しました。"
+  },
+  {
+    "name": "command.stop.not_thread",
+    "parts": [
+      {
+        "id": "command.stop.not_thread",
+        "values": {}
+      }
+    ],
+    "en": "This is no hataori thread: nothing was stopped.",
+    "ja": "ここは hataori のスレッドではないため、何も停止していません。"
+  },
+  {
+    "name": "command.stop.pending",
+    "parts": [
+      {
+        "id": "command.stop.pending",
+        "values": {
+          "thread": "42"
+        }
+      }
+    ],
+    "en": "Stop for thread #42 is pending machine reconciliation. Nothing has been stopped yet.",
+    "ja": "スレッド #42 の停止は、マシンの状態照合が済むまで保留中です。まだ何も停止していません。"
+  },
+  {
+    "name": "command.stop.not_interrupted",
+    "parts": [
+      {
+        "id": "command.stop.not_interrupted",
+        "values": {
+          "thread": "42"
+        }
+      }
+    ],
+    "en": "Not stopped: the window of thread #42's agent did not take the interrupt. The turn goes on.",
+    "ja": "停止していません。スレッド #42 のエージェントのウィンドウが割り込みを受け付けませんでした。ターンは継続中です。"
+  },
+  {
+    "name": "command.stop.error",
+    "parts": [
+      {
+        "id": "command.stop.error",
+        "values": {}
+      }
+    ],
+    "en": "Not stopped: an error, which is in the log.",
+    "ja": "停止していません。エラーの詳細はログに記録されています。"
+  },
+  {
+    "name": "command.stop.stopped",
+    "parts": [
+      {
+        "id": "command.stop.stopped",
+        "values": {
+          "thread": "42"
+        }
+      }
+    ],
+    "en": "Stopped the running turn of thread #42.",
+    "ja": "スレッド #42 の実行中のターンを停止しました。"
+  },
+  {
+    "name": "command.stop.not_running",
+    "parts": [
+      {
+        "id": "command.stop.not_running",
+        "values": {
+          "thread": "42",
+          "state": "running"
+        }
+      }
+    ],
+    "en": "Thread #42 has no running turn: it is running.",
+    "ja": "スレッド #42 に実行中のターンはありません。状態: running。"
+  },
+  {
+    "name": "command.status.not_thread",
+    "parts": [
+      {
+        "id": "command.status.not_thread",
+        "values": {}
+      }
+    ],
+    "en": "This is no hataori thread.",
+    "ja": "ここは hataori のスレッドではありません。"
+  },
+  {
+    "name": "command.status.no_scope_threads",
+    "parts": [
+      {
+        "id": "command.status.no_scope_threads",
+        "values": {}
+      }
+    ],
+    "en": "This channel has no hataori threads of its own.",
+    "ja": "このチャンネル自身の hataori スレッドはありません。"
+  },
+  {
+    "name": "command.status.thread",
+    "parts": [
+      {
+        "id": "command.status.thread",
+        "values": {
+          "thread": "42",
+          "state": "running"
+        }
+      }
+    ],
+    "en": "Thread #42: running",
+    "ja": "スレッド #42: running"
+  },
+  {
+    "name": "command.status.thread_unavailable",
+    "parts": [
+      {
+        "id": "command.status.thread_unavailable",
+        "values": {
+          "thread": "42",
+          "availability": "offline",
+          "since": "2026-01-02T03:04:05Z",
+          "state": "running"
+        }
+      }
+    ],
+    "en": "Thread #42: offline since 2026-01-02T03:04:05Z; last known running",
+    "ja": "スレッド #42: 2026-01-02T03:04:05Z 以降 offline。最後に確認した状態: running"
+  },
+  {
+    "name": "command.status.last_known_at",
+    "parts": [
+      {
+        "id": "command.status.last_known_at",
+        "values": {
+          "at": "2026-01-02T03:05:00Z"
+        }
+      }
+    ],
+    "en": " at 2026-01-02T03:05:00Z",
+    "ja": "（確認日時: 2026-01-02T03:05:00Z）"
+  },
+  {
+    "name": "command.status.placement",
+    "parts": [
+      {
+        "id": "command.status.placement",
+        "values": {
+          "reason": "example reason"
+        }
+      }
+    ],
+    "en": "\nWaiting for machine placement: example reason",
+    "ja": "\nマシンへの割り当て待ち: example reason"
+  },
+  {
+    "name": "command.status.machine",
+    "parts": [
+      {
+        "id": "command.status.machine",
+        "values": {
+          "machine": "worker-example"
+        }
+      }
+    ],
+    "en": "\nMachine: worker-example",
+    "ja": "\nマシン: worker-example"
+  },
+  {
+    "name": "command.status.unavailable",
+    "parts": [
+      {
+        "id": "command.status.unavailable",
+        "values": {
+          "reason": "example reason"
+        }
+      }
+    ],
+    "en": "\nMachine unavailable: example reason",
+    "ja": "\nマシンを利用できません: example reason"
+  },
+  {
+    "name": "command.status.model",
+    "parts": [
+      {
+        "id": "command.status.model",
+        "values": {
+          "model": "gpt-example"
+        }
+      }
+    ],
+    "en": "\nModel: gpt-example",
+    "ja": "\nモデル: gpt-example"
+  },
+  {
+    "name": "command.status.effort",
+    "parts": [
+      {
+        "id": "command.status.effort",
+        "values": {
+          "effort": "xhigh"
+        }
+      }
+    ],
+    "en": ", effort xhigh",
+    "ja": "、推論の強度 xhigh"
+  },
+  {
+    "name": "command.status.last",
+    "parts": [
+      {
+        "id": "command.status.last",
+        "values": {
+          "last": "answer\nnext line"
+        }
+      }
+    ],
+    "en": "\nLast: answer\nnext line",
+    "ja": "\n直近の出力: answer\nnext line"
+  },
+  {
+    "name": "command.status.no_open",
+    "parts": [
+      {
+        "id": "command.status.no_open",
+        "values": {}
+      }
+    ],
+    "en": "No open threads here.",
+    "ja": "ここに開いているスレッドはありません。"
+  },
+  {
+    "name": "command.status.heading",
+    "parts": [
+      {
+        "id": "command.status.heading",
+        "values": {}
+      }
+    ],
+    "en": "Threads here:",
+    "ja": "ここのスレッド:"
+  },
+  {
+    "name": "command.status.older",
+    "parts": [
+      {
+        "id": "command.status.older",
+        "values": {
+          "count": "3"
+        }
+      }
+    ],
+    "en": "\n(3 older ones not shown)",
+    "ja": "\n（古い 3 件は省略）"
+  },
+  {
+    "name": "command.status.row",
+    "parts": [
+      {
+        "id": "command.status.row",
+        "values": {
+          "thread": "42",
+          "state": "running"
+        }
+      }
+    ],
+    "en": "\n#42 running",
+    "ja": "\n#42 running"
+  },
+  {
+    "name": "command.status.row_unavailable",
+    "parts": [
+      {
+        "id": "command.status.row_unavailable",
+        "values": {
+          "thread": "42",
+          "availability": "offline",
+          "since": "2026-01-02T03:04:05Z",
+          "state": "running"
+        }
+      }
+    ],
+    "en": "\n#42 offline since 2026-01-02T03:04:05Z (last known running)",
+    "ja": "\n#42 2026-01-02T03:04:05Z 以降 offline（最後に確認した状態: running）"
+  },
+  {
+    "name": "command.status.row_placement",
+    "parts": [
+      {
+        "id": "command.status.row_placement",
+        "values": {}
+      }
+    ],
+    "en": " (waiting for placement)",
+    "ja": "（割り当て待ち）"
+  },
+  {
+    "name": "command.status.row_machine",
+    "parts": [
+      {
+        "id": "command.status.row_machine",
+        "values": {
+          "machine": "worker-example"
+        }
+      }
+    ],
+    "en": " on worker-example",
+    "ja": "、マシン worker-example"
+  },
+  {
+    "name": "command.status.row_machine_unavailable",
+    "parts": [
+      {
+        "id": "command.status.row_machine_unavailable",
+        "values": {}
+      }
+    ],
+    "en": " (machine unavailable)",
+    "ja": "（マシンを利用できません）"
+  },
+  {
+    "name": "command.status.row_title",
+    "parts": [
+      {
+        "id": "command.status.row_title",
+        "values": {
+          "title": "example thread"
+        }
+      }
+    ],
+    "en": ": example thread",
+    "ja": ": example thread"
+  },
+  {
+    "name": "command.status.closed",
+    "parts": [
+      {
+        "id": "command.status.closed",
+        "values": {
+          "count": "3"
+        }
+      }
+    ],
+    "en": "\nAnd 3 closed.",
+    "ja": "\nほかに終了済み 3 件。"
+  },
+  {
+    "name": "command.state.creating",
+    "parts": [
+      {
+        "id": "command.state.creating",
+        "values": {}
+      }
+    ],
+    "en": "creating",
+    "ja": "作成中"
+  },
+  {
+    "name": "command.state.idle",
+    "parts": [
+      {
+        "id": "command.state.idle",
+        "values": {}
+      }
+    ],
+    "en": "idle",
+    "ja": "待機中"
+  },
+  {
+    "name": "command.state.running",
+    "parts": [
+      {
+        "id": "command.state.running",
+        "values": {}
+      }
+    ],
+    "en": "running",
+    "ja": "実行中"
+  },
+  {
+    "name": "command.state.waiting",
+    "parts": [
+      {
+        "id": "command.state.waiting",
+        "values": {}
+      }
+    ],
+    "en": "waiting",
+    "ja": "回答待ち"
+  },
+  {
+    "name": "command.state.asleep",
+    "parts": [
+      {
+        "id": "command.state.asleep",
+        "values": {}
+      }
+    ],
+    "en": "asleep",
+    "ja": "休止中"
+  },
+  {
+    "name": "command.state.closed",
+    "parts": [
+      {
+        "id": "command.state.closed",
+        "values": {}
+      }
+    ],
+    "en": "closed",
+    "ja": "終了済み"
+  },
+  {
+    "name": "command.state.removed",
+    "parts": [
+      {
+        "id": "command.state.removed",
+        "values": {}
+      }
+    ],
+    "en": "removed",
+    "ja": "削除済み"
+  },
+  {
+    "name": "command.state.failed",
+    "parts": [
+      {
+        "id": "command.state.failed",
+        "values": {}
+      }
+    ],
+    "en": "failed",
+    "ja": "失敗"
+  },
+  {
+    "name": "command.attach.usage",
+    "parts": [
+      {
+        "id": "command.attach.usage",
+        "values": {}
+      }
+    ],
+    "en": "Usage: /attach <number>, the number of a hataori thread.",
+    "ja": "使い方: /attach <number>（hataori のスレッド番号を指定）。"
+  },
+  {
+    "name": "command.attach.forbidden",
+    "parts": [
+      {
+        "id": "command.attach.forbidden",
+        "values": {
+          "thread": "42"
+        }
+      }
+    ],
+    "en": "Not attached: thread #42 cannot be shown here by you.",
+    "ja": "接続していません。スレッド #42 をここに表示する権限がありません。"
+  },
+  {
+    "name": "command.attach.elsewhere",
+    "parts": [
+      {
+        "id": "command.attach.elsewhere",
+        "values": {}
+      }
+    ],
+    "en": "Not attached: this conversation shows another thread.",
+    "ja": "接続していません。この会話には別のスレッドが表示されています。"
+  },
+  {
+    "name": "command.attach.not_found",
+    "parts": [
+      {
+        "id": "command.attach.not_found",
+        "values": {
+          "thread": "42"
+        }
+      }
+    ],
+    "en": "Not attached: there is no thread #42.",
+    "ja": "接続していません。スレッド #42 は存在しません。"
+  },
+  {
+    "name": "command.attach.error",
+    "parts": [
+      {
+        "id": "command.attach.error",
+        "values": {}
+      }
+    ],
+    "en": "Not attached: an error, which is in the log.",
+    "ja": "接続していません。エラーの詳細はログに記録されています。"
+  },
+  {
+    "name": "command.attach.already",
+    "parts": [
+      {
+        "id": "command.attach.already",
+        "values": {
+          "thread": "42"
+        }
+      }
+    ],
+    "en": "Thread #42 is shown here already.",
+    "ja": "スレッド #42 はすでにここに表示されています。"
+  },
+  {
+    "name": "command.attach.too",
+    "parts": [
+      {
+        "id": "command.attach.too",
+        "values": {
+          "thread": "42"
+        }
+      }
+    ],
+    "en": "Thread #42 is shown here too.",
+    "ja": "スレッド #42 をここにも表示しました。"
+  },
+  {
+    "name": "command.attach.shown",
+    "parts": [
+      {
+        "id": "command.attach.shown",
+        "values": {
+          "thread": "42"
+        }
+      }
+    ],
+    "en": "Thread #42 is shown here.",
+    "ja": "スレッド #42 をここに表示しました。"
+  },
+  {
+    "name": "command.new.invalid_effort",
+    "parts": [
+      {
+        "id": "command.new.invalid_effort",
+        "values": {
+          "effort": "\"unsupported\"",
+          "efforts": "low, medium, high, xhigh, max"
+        }
+      }
+    ],
+    "en": "Nothing was started: effort \"unsupported\" is not one of low, medium, high, xhigh, max.",
+    "ja": "何も開始していません。推論の強度 \"unsupported\" は low, medium, high, xhigh, max のいずれでもありません。"
+  },
+  {
+    "name": "command.new.refused",
+    "parts": [
+      {
+        "id": "command.new.refused",
+        "values": {
+          "reason": "example reason"
+        }
+      }
+    ],
+    "en": "Nothing was started: example reason",
+    "ja": "何も開始していません: example reason"
+  },
+  {
+    "name": "thread_full",
+    "parts": [
+      {
+        "id": "command.status.thread",
+        "values": {
+          "thread": "42",
+          "state": "running"
+        }
+      },
+      {
+        "id": "command.status.machine",
+        "values": {
+          "machine": "worker-example"
+        }
+      },
+      {
+        "id": "command.status.model",
+        "values": {
+          "model": "gpt-example"
+        }
+      },
+      {
+        "id": "command.status.effort",
+        "values": {
+          "effort": "xhigh"
+        }
+      },
+      {
+        "id": "command.status.last",
+        "values": {
+          "last": "answer\nnext line"
+        }
+      }
+    ],
+    "en": "Thread #42: running\nMachine: worker-example\nModel: gpt-example, effort xhigh\nLast: answer\nnext line",
+    "ja": "スレッド #42: running\nマシン: worker-example\nモデル: gpt-example、推論の強度 xhigh\n直近の出力: answer\nnext line"
+  },
+  {
+    "name": "thread_unavailable_pending",
+    "parts": [
+      {
+        "id": "command.status.thread_unavailable",
+        "values": {
+          "thread": "42",
+          "availability": "offline",
+          "since": "2026-01-02T03:04:05Z",
+          "state": "running"
+        }
+      },
+      {
+        "id": "command.status.last_known_at",
+        "values": {
+          "at": "2026-01-02T03:05:00Z"
+        }
+      },
+      {
+        "id": "command.status.placement",
+        "values": {
+          "reason": "example reason"
+        }
+      },
+      {
+        "id": "command.status.unavailable",
+        "values": {
+          "reason": "example reason"
+        }
+      }
+    ],
+    "en": "Thread #42: offline since 2026-01-02T03:04:05Z; last known running at 2026-01-02T03:05:00Z\nWaiting for machine placement: example reason\nMachine unavailable: example reason",
+    "ja": "スレッド #42: 2026-01-02T03:04:05Z 以降 offline。最後に確認した状態: running（確認日時: 2026-01-02T03:05:00Z）\nマシンへの割り当て待ち: example reason\nマシンを利用できません: example reason"
+  },
+  {
+    "name": "channel_truncated",
+    "parts": [
+      {
+        "id": "command.status.heading",
+        "values": {}
+      },
+      {
+        "id": "command.status.older",
+        "values": {
+          "count": "3"
+        }
+      },
+      {
+        "id": "command.status.row",
+        "values": {
+          "thread": "42",
+          "state": "running"
+        }
+      },
+      {
+        "id": "command.status.row_machine",
+        "values": {
+          "machine": "worker-example"
+        }
+      },
+      {
+        "id": "command.status.row_title",
+        "values": {
+          "title": "example thread"
+        }
+      },
+      {
+        "id": "command.status.row_unavailable",
+        "values": {
+          "thread": "43",
+          "availability": "offline",
+          "since": "2026-01-02T03:04:05Z",
+          "state": "idle"
+        }
+      },
+      {
+        "id": "command.status.row_placement",
+        "values": {}
+      },
+      {
+        "id": "command.status.row_machine_unavailable",
+        "values": {}
+      },
+      {
+        "id": "command.status.closed",
+        "values": {
+          "count": "3"
+        }
+      }
+    ],
+    "en": "Threads here:\n(3 older ones not shown)\n#42 running on worker-example: example thread\n#43 offline since 2026-01-02T03:04:05Z (last known idle) (waiting for placement) (machine unavailable)\nAnd 3 closed.",
+    "ja": "ここのスレッド:\n（古い 3 件は省略）\n#42 running、マシン worker-example: example thread\n#43 2026-01-02T03:04:05Z 以降 offline（最後に確認した状態: idle）（割り当て待ち）（マシンを利用できません）\nほかに終了済み 3 件。"
+  },
+  {
+    "name": "channel_empty_closed",
+    "parts": [
+      {
+        "id": "command.status.no_open",
+        "values": {}
+      },
+      {
+        "id": "command.status.closed",
+        "values": {
+          "count": "3"
+        }
+      }
+    ],
+    "en": "No open threads here.\nAnd 3 closed.",
+    "ja": "ここに開いているスレッドはありません。\nほかに終了済み 3 件。"
+  }
+]
