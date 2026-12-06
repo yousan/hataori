@@ -330,14 +330,14 @@
         "id": "command.status.thread_unavailable",
         "values": {
           "thread": "42",
-          "availability": "offline",
+          "availability": "away",
           "since": "2026-01-02T03:04:05Z",
           "state": "running"
         }
       }
     ],
-    "en": "Thread #42: offline since 2026-01-02T03:04:05Z; last known running",
-    "ja": "スレッド #42: 2026-01-02T03:04:05Z 以降 offline。最後に確認した状態: running"
+    "en": "Thread #42: away since 2026-01-02T03:04:05Z; last known running",
+    "ja": "スレッド #42: 2026-01-02T03:04:05Z 以降 away。最後に確認した状態: running"
   },
   {
     "name": "command.status.last_known_at",
@@ -486,14 +486,14 @@
         "id": "command.status.row_unavailable",
         "values": {
           "thread": "42",
-          "availability": "offline",
+          "availability": "away",
           "since": "2026-01-02T03:04:05Z",
           "state": "running"
         }
       }
     ],
-    "en": "\n#42 offline since 2026-01-02T03:04:05Z (last known running)",
-    "ja": "\n#42 2026-01-02T03:04:05Z 以降 offline（最後に確認した状態: running）"
+    "en": "\n#42 away since 2026-01-02T03:04:05Z (last known running)",
+    "ja": "\n#42 2026-01-02T03:04:05Z 以降 away（最後に確認した状態: running）"
   },
   {
     "name": "command.status.row_placement",
@@ -598,7 +598,7 @@
       }
     ],
     "en": "waiting",
-    "ja": "回答待ち"
+    "ja": "応答待ち"
   },
   {
     "name": "command.state.asleep",
@@ -814,7 +814,7 @@
         "id": "command.status.thread_unavailable",
         "values": {
           "thread": "42",
-          "availability": "offline",
+          "availability": "away",
           "since": "2026-01-02T03:04:05Z",
           "state": "running"
         }
@@ -838,8 +838,8 @@
         }
       }
     ],
-    "en": "Thread #42: offline since 2026-01-02T03:04:05Z; last known running at 2026-01-02T03:05:00Z\nWaiting for machine placement: example reason\nMachine unavailable: example reason",
-    "ja": "スレッド #42: 2026-01-02T03:04:05Z 以降 offline。最後に確認した状態: running（確認日時: 2026-01-02T03:05:00Z）\nマシンへの割り当て待ち: example reason\nマシンを利用できません: example reason"
+    "en": "Thread #42: away since 2026-01-02T03:04:05Z; last known running at 2026-01-02T03:05:00Z\nWaiting for machine placement: example reason\nMachine unavailable: example reason",
+    "ja": "スレッド #42: 2026-01-02T03:04:05Z 以降 away。最後に確認した状態: running（確認日時: 2026-01-02T03:05:00Z）\nマシンへの割り当て待ち: example reason\nマシンを利用できません: example reason"
   },
   {
     "name": "channel_truncated",
@@ -877,7 +877,7 @@
         "id": "command.status.row_unavailable",
         "values": {
           "thread": "43",
-          "availability": "offline",
+          "availability": "away",
           "since": "2026-01-02T03:04:05Z",
           "state": "idle"
         }
@@ -891,14 +891,140 @@
         "values": {}
       },
       {
+        "id": "command.status.row",
+        "values": {
+          "thread": "44",
+          "state": "idle"
+        }
+      },
+      {
+        "id": "command.status.row",
+        "values": {
+          "thread": "45",
+          "state": "idle"
+        }
+      },
+      {
+        "id": "command.status.row",
+        "values": {
+          "thread": "46",
+          "state": "idle"
+        }
+      },
+      {
+        "id": "command.status.row",
+        "values": {
+          "thread": "47",
+          "state": "idle"
+        }
+      },
+      {
+        "id": "command.status.row",
+        "values": {
+          "thread": "48",
+          "state": "idle"
+        }
+      },
+      {
+        "id": "command.status.row",
+        "values": {
+          "thread": "49",
+          "state": "idle"
+        }
+      },
+      {
+        "id": "command.status.row",
+        "values": {
+          "thread": "50",
+          "state": "idle"
+        }
+      },
+      {
+        "id": "command.status.row",
+        "values": {
+          "thread": "51",
+          "state": "idle"
+        }
+      },
+      {
+        "id": "command.status.row",
+        "values": {
+          "thread": "52",
+          "state": "idle"
+        }
+      },
+      {
+        "id": "command.status.row",
+        "values": {
+          "thread": "53",
+          "state": "idle"
+        }
+      },
+      {
+        "id": "command.status.row",
+        "values": {
+          "thread": "54",
+          "state": "idle"
+        }
+      },
+      {
+        "id": "command.status.row",
+        "values": {
+          "thread": "55",
+          "state": "idle"
+        }
+      },
+      {
+        "id": "command.status.row",
+        "values": {
+          "thread": "56",
+          "state": "idle"
+        }
+      },
+      {
+        "id": "command.status.row",
+        "values": {
+          "thread": "57",
+          "state": "idle"
+        }
+      },
+      {
+        "id": "command.status.row",
+        "values": {
+          "thread": "58",
+          "state": "idle"
+        }
+      },
+      {
+        "id": "command.status.row",
+        "values": {
+          "thread": "59",
+          "state": "idle"
+        }
+      },
+      {
+        "id": "command.status.row",
+        "values": {
+          "thread": "60",
+          "state": "idle"
+        }
+      },
+      {
+        "id": "command.status.row",
+        "values": {
+          "thread": "61",
+          "state": "idle"
+        }
+      },
+      {
         "id": "command.status.closed",
         "values": {
           "count": "3"
         }
       }
     ],
-    "en": "Threads here:\n(3 older ones not shown)\n#42 running on worker-example: example thread\n#43 offline since 2026-01-02T03:04:05Z (last known idle) (waiting for placement) (machine unavailable)\nAnd 3 closed.",
-    "ja": "ここのスレッド:\n（古い 3 件は省略）\n#42 running、マシン worker-example: example thread\n#43 2026-01-02T03:04:05Z 以降 offline（最後に確認した状態: idle）（割り当て待ち）（マシンを利用できません）\nほかに終了済み 3 件。"
+    "en": "Threads here:\n(3 older ones not shown)\n#42 running on worker-example: example thread\n#43 away since 2026-01-02T03:04:05Z (last known idle) (waiting for placement) (machine unavailable)\n#44 idle\n#45 idle\n#46 idle\n#47 idle\n#48 idle\n#49 idle\n#50 idle\n#51 idle\n#52 idle\n#53 idle\n#54 idle\n#55 idle\n#56 idle\n#57 idle\n#58 idle\n#59 idle\n#60 idle\n#61 idle\nAnd 3 closed.",
+    "ja": "ここのスレッド:\n（古い 3 件は省略）\n#42 running、マシン worker-example: example thread\n#43 2026-01-02T03:04:05Z 以降 away（最後に確認した状態: idle）（割り当て待ち）（マシンを利用できません）\n#44 idle\n#45 idle\n#46 idle\n#47 idle\n#48 idle\n#49 idle\n#50 idle\n#51 idle\n#52 idle\n#53 idle\n#54 idle\n#55 idle\n#56 idle\n#57 idle\n#58 idle\n#59 idle\n#60 idle\n#61 idle\nほかに終了済み 3 件。"
   },
   {
     "name": "channel_empty_closed",

@@ -396,7 +396,7 @@
   {
     "id": "command.state.waiting",
     "en": "waiting",
-    "ja": "回答待ち",
+    "ja": "応答待ち",
     "params": [],
     "kind": "text"
   },
