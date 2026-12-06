@@ -22,7 +22,7 @@ export function SettingsAdministration(props: {
   return <section data-settings-admin={category}>
     <p className="muted">{t("settings.observations")}</p>
     {category === "connections" && <>
-      <SettingsRow label={t("clients.label")}><ul>{clients.map(c => <li key={c.client}>{t(c.connected ? "tree.chatUp" : "tree.chatDown", { client: c.client })}</li>)}</ul></SettingsRow>
+      <SettingsRow label={t("settings.chatClients")}><ul>{clients.map(c => <li key={c.client}>{t(c.connected ? "tree.chatUp" : "tree.chatDown", { client: c.client })}</li>)}</ul></SettingsRow>
       <SettingsRow label={t("settings.visibleChannels")}>{scopes === null ? <p className="muted">{t("settings.unavailable")}</p> : <ul>{scopes.map(s => <li key={s.key}>{s.name || s.key}</li>)}</ul>}</SettingsRow>
       {!signedOut && me && scopes && <ChannelNameSettings key={me.person} scopes={scopes} />}
     </>}

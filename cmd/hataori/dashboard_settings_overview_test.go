@@ -289,6 +289,13 @@ func dashboardSettingsOverview(t *testing.T, lang string) {
 		b.click(fmt.Sprintf(`[data-settings-category=%s]`, category))
 		b.until("supported observation "+category, fmt.Sprintf(`!!document.querySelector('[data-settings-admin=%s]') && !document.querySelector('[data-settings-admin] :is(input,textarea,form)') && [...document.querySelectorAll('[data-settings-admin] select')].every(e=>e.closest('[data-conversation-limit-settings],[data-channel-name-settings]'))`, category))
 		settingsRowsAligned(t, b)
+		if category == "connections" {
+			label := "Chat clients"
+			if lang == "ja" {
+				label = "チャットクライアント"
+			}
+			b.until("neutral client heading includes connected observations", fmt.Sprintf(`(()=>{const row=document.querySelector('[data-settings-admin=connections] .settings-row');return row.querySelector('.settings-label').textContent===%q && row.querySelector('.settings-value').textContent.includes('synthetic-chat')})()`, label))
+		}
 	}
 	b.until("trust-list read permits the existing action", `!!document.querySelector('[data-tool=trusts]')`)
 	b.click(`[data-tool=trusts]`)
