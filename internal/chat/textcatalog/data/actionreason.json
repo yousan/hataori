@@ -1,0 +1,100 @@
+[
+  {
+    "id": "actionreason.proposal.plugin_stopped",
+    "en": "the plugin {{.plugin}} stopped it at {{.point}}",
+    "ja": "プラグイン {{.plugin}} が {{.point}} で停止しました",
+    "params": ["plugin", "point"],
+    "kind": "text"
+  },
+  {
+    "id": "actionreason.proposal.not_allowed",
+    "en": "not allowed",
+    "ja": "許可されていません",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "actionreason.proposal.channel_disabled",
+    "en": "the channel is not enabled",
+    "ja": "チャンネルが有効になっていません",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "actionreason.proposal.no_thread",
+    "en": "no such thread",
+    "ja": "該当するスレッドがありません",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "actionreason.proposal.unknown_agent",
+    "en": "unknown agent",
+    "ja": "不明なエージェントです",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "actionreason.proposal.unknown_effort",
+    "en": "unknown effort",
+    "ja": "不明な推論の強度です",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "actionreason.proposal.input_copies",
+    "en": "the required file copies could not be verified or stored",
+    "ja": "必要なファイルのコピーを検証または保存できませんでした",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "actionreason.proposal.no_input",
+    "en": "the thread takes no input in its state",
+    "ja": "スレッドは現在の状態では入力を受け付けません",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "actionreason.proposal.deferred_changed",
+    "en": "deferred authorization or target changed",
+    "ja": "遅延指示の権限または宛先が変更されました",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "actionreason.held.unauthorized",
+    "en": "current person, scope or operation no longer authorizes this action",
+    "ja": "現在の人物・スコープ・操作では、この操作はもう許可されていません",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "actionreason.held.not_open",
+    "en": "the original request is no longer open",
+    "ja": "元のリクエストはすでに終了しています",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "actionreason.held.changed",
+    "en": "the original session, run, turn or request changed",
+    "ja": "元のセッション、実行、ターン、またはリクエストが変更されました",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "actionreason.held.unsafe",
+    "en": "the queued action could not safely target its original operation; it was not retried",
+    "ja": "キューに入っていた操作は元の操作を安全に対象にできなかったため、再試行していません",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "actionreason.held.refused_notice",
+    "en": "Queued machine action refused: {{.reason}}",
+    "ja": "キューに入っていたマシン操作は拒否されました: {{.reason}}",
+    "params": ["reason"],
+    "kind": "text"
+  }
+]
