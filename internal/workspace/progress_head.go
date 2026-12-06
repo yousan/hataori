@@ -91,16 +91,25 @@ func observeProgressHead(ctx context.Context, dir string) progressHead {
 		return progressHead{State: progressHeadFailed, Reason: reason}
 	}
 
-	// The path is looked up apart, so that a file system that stops
-	// answering cannot hold the observation past its time; the lookup is
-	// left to finish on its own.
-	found := make(chan progressHeadPath, 1)
-	go func() { found <- progressHeadLookup(dir) }()
-	var p progressHeadPath
+	// The reading runs apart, so that a file system that stops answering,
+	// where the path or git is looked up, cannot hold the observation past
+	// its time; the reading is left to end on its own, and starts no git
+	// once the time is up.
+	read := make(chan progressHead, 1)
+	lookup := progressHeadLookup
+	go func() { read <- readProgressHead(bounded, fail, lookup, dir) }()
 	select {
 	case <-bounded.Done():
-	case p = <-found:
+		return fail(progressHeadGitFailed)
+	case r := <-read:
+		return r
 	}
+}
+
+// readProgressHead is observeProgressHead's reading, within bounded; fail
+// makes its failed results.
+func readProgressHead(bounded context.Context, fail func(string) progressHead, lookup func(string) progressHeadPath, dir string) progressHead {
+	p := lookup(dir)
 	switch {
 	case bounded.Err() != nil: // wins over what the lookup found
 		return fail(progressHeadUnreadable)

@@ -589,7 +589,8 @@ func TestProgressHeadIsInterrupted(t *testing.T) {
 
 // A file system that stops answering while the path is looked up holds the
 // observation no longer than its time, or than the caller waits; a lookup
-// that ends after the cancellation does not count.
+// that ends after the cancellation does not count. Each lookup is replaced
+// before the observation that uses it starts.
 func TestProgressHeadOfAPathThatStopsAnswering(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
