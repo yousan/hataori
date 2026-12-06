@@ -21,14 +21,14 @@
 .settings-row p + p, .settings-row .settings-language + p { margin-top: 8px; }
 .settings-row ul { list-style: none; padding: 0; margin: 0; }
 .settings-row li + li { margin-top: 8px; }
-.settings-form :is(select, input[type="number"]) { width: 200px; max-width: 100%; font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 3px; padding: 5px 8px; }
+.settings-form :is(select, input[type="number"], input[data-channel-name="input"]) { width: 200px; max-width: 100%; font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 3px; padding: 5px 8px; }
 .settings-form input { accent-color: var(--accent); }
 .settings-language { display: flex; flex-wrap: wrap; gap: 8px 24px; }
 .settings-language label, .settings-confirm { display: flex; align-items: center; gap: 8px; min-height: 30px; }
 .settings-language input { margin: 0; }
 .settings-form .passkeys-open { margin: 0; }
 .settings-form [data-preference-result] { margin-top: 16px; color: var(--muted); font-size: 12px; }
-.settings-form [data-conversation-limit-settings], .settings-form [data-settings-admin] > .muted:last-child { margin-top: 24px; }
+.settings-form [data-conversation-limit-settings], .settings-form [data-channel-name-settings], .settings-form [data-settings-admin] > .muted:last-child { margin-top: 24px; }
 .settings-confirm { margin: 16px 0; }
 @media (max-width: 720px) {
   .dashboard-settings { flex-direction: column; overflow: auto; }

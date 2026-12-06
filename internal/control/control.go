@@ -26,6 +26,10 @@ var (
 	// ErrClosed: a Send to a thread that is closed or removed. Nothing was
 	// given to the agent, and a message does not wake the thread.
 	ErrClosed = errors.New("the thread is closed")
+	// ErrWakeRunning: Send waits for a fresh wake's conversation to end.
+	// The input was not accepted and may be retried. This is an in-process
+	// distinction only; it does not add a socket error code.
+	ErrWakeRunning = errors.New("a wake's conversation runs")
 	// ErrRemovalRefused: a RemoveThread whose proof did not hold (design, section
 	// 4.6). The thread stays closed and its workspace is unchanged; the
 	// error says why.
@@ -571,6 +575,8 @@ const (
 	// honours it only for the owner. Since 3.28.
 	// The in-process owner dashboard also uses this grant for explicit scoped
 	// conversation-limit configuration; socket operations are unchanged.
+	// Owner dashboard display-name writes also require it; this does not grant
+	// surface naming or configuration-file access.
 	OpTrust
 	// OpReopen may reopen a closed or removed thread (ReopenThread). The
 	// core honours it only for the owner: the owner's connection on the
