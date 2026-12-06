@@ -191,6 +191,7 @@ func pluginEntry(id, path, sum string) map[string]any {
 // refused on the socket. It is sent plugin_started when it connects, and
 // plugin_stopping when the daemon stops.
 func TestPluginStartsAndStartsAgain(t *testing.T) {
+	t.Parallel()
 	path, sum := writePlugin(t, "scan", testPluginScript(t))
 	r := newChatRoot(t, func(cfg map[string]any) {
 		cfg["plugins"] = []map[string]any{pluginEntry("scan", path, sum)}
@@ -199,8 +200,7 @@ func TestPluginStartsAndStartsAgain(t *testing.T) {
 			{"key": "c2", "client": fakeSurface, "enabled": true, "posters": []string{e2eHook}},
 		}
 	})
-	runnerHook = func(pr *plugin.Runner) { pr.Backoff = 10 * time.Millisecond }
-	t.Cleanup(func() { runnerHook = nil })
+	hooksAt(t, r.root).runner = func(pr *plugin.Runner) { pr.Backoff = 10 * time.Millisecond }
 	logged, stop := pluginDaemon(t, r.root)
 	ctx := context.Background()
 	owner, err := wire.Dial(r.root)
@@ -288,12 +288,12 @@ func (d *warningDuringShutdown) Post(ctx context.Context, conv surface.Conversat
 // and the owner is told once in the direct conversation of the login
 // alert: not again when the daemon restarts within the same outage.
 func TestPluginThatKeepsFailingIsToldOnce(t *testing.T) {
+	t.Parallel()
 	for _, duringPost := range []bool{false, true} {
 		t.Run(fmt.Sprintf("shutdown_during_post=%v", duringPost), func(t *testing.T) {
 			path, sum := writePlugin(t, "flaky", `echo started >> "$HATAORI_PLUGIN_STATE/starts"; exit 3`)
 			r := newChatRoot(t, func(cfg map[string]any) { cfg["plugins"] = []map[string]any{pluginEntry("flaky", path, sum)} })
-			runnerHook = func(pr *plugin.Runner) { pr.Backoff, pr.Failures = 10*time.Millisecond, 3 }
-			t.Cleanup(func() { runnerHook = nil })
+			hooksAt(t, r.root).runner = func(pr *plugin.Runner) { pr.Backoff, pr.Failures = 10*time.Millisecond, 3 }
 			if duringPost {
 				drivers.Store(r.root, &warningDuringShutdown{Driver: r.driver})
 			}
@@ -340,6 +340,7 @@ func TestPluginThatKeepsFailingIsToldOnce(t *testing.T) {
 // A daemon stop leaves no process of any plugin, also of one that ignores
 // SIGTERM, nor what it started.
 func TestDaemonStopLeavesNoPluginProcess(t *testing.T) {
+	t.Parallel()
 	stubborn, sum1 := writePlugin(t, "stubborn", `trap '' TERM
 sh -c 'trap "" TERM; echo $$ > "$HATAORI_PLUGIN_STATE/child.tmp"; mv "$HATAORI_PLUGIN_STATE/child.tmp" "$HATAORI_PLUGIN_STATE/child"; while :; do sleep 1; done' &
 echo $$ > "$HATAORI_PLUGIN_STATE/pid.tmp"; mv "$HATAORI_PLUGIN_STATE/pid.tmp" "$HATAORI_PLUGIN_STATE/pid"
@@ -348,8 +349,7 @@ while :; do sleep 1; done`)
 	r := newChatRoot(t, func(cfg map[string]any) {
 		cfg["plugins"] = []map[string]any{pluginEntry("stubborn", stubborn, sum1), pluginEntry("polite", polite, sum2)}
 	})
-	runnerHook = func(pr *plugin.Runner) { pr.Grace = 300 * time.Millisecond }
-	t.Cleanup(func() { runnerHook = nil })
+	hooksAt(t, r.root).runner = func(pr *plugin.Runner) { pr.Grace = 300 * time.Millisecond }
 	_, stop := pluginDaemon(t, r.root)
 	var pids []int
 	for _, f := range []string{"stubborn/pid", "stubborn/child", "polite/pid"} {
@@ -371,6 +371,7 @@ while :; do sleep 1; done`)
 // An external plugin connects with the token from its file and gets its
 // grant; a wrong token is refused and logged without the token.
 func TestExternalPluginConnects(t *testing.T) {
+	t.Parallel()
 	path, _ := writePlugin(t, "ext", "exit 1")
 	const token = "ext-token-Zr7q2"
 	r := newChatRoot(t, func(cfg map[string]any) {
@@ -414,6 +415,7 @@ func TestExternalPluginConnects(t *testing.T) {
 // connection, and the log line names the plugin. The owner's own commands
 // work as before while the plugin runs.
 func TestPluginWithoutItsTokenIsNotTheOwner(t *testing.T) {
+	t.Parallel()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -461,6 +463,7 @@ exec sleep 600`)
 // started run, the next start of the daemon leaves no process of that
 // earlier run, and starts the plugin again.
 func TestPluginLeftoversOfADaemonThatDied(t *testing.T) {
+	t.Parallel()
 	path, sum := writePlugin(t, "keeper", `sh -c 'echo $$ > "$HATAORI_PLUGIN_STATE/child.tmp"; mv "$HATAORI_PLUGIN_STATE/child.tmp" "$HATAORI_PLUGIN_STATE/child"; exec sleep 600' &
 echo $$ > "$HATAORI_PLUGIN_STATE/pid.tmp"; mv "$HATAORI_PLUGIN_STATE/pid.tmp" "$HATAORI_PLUGIN_STATE/pid"; exec sleep 600`)
 	root := newRoot(t)
