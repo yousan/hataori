@@ -16,6 +16,7 @@ import (
 // This records an isolated synthetic browser's requests. It starts no daemon,
 // worker, terminal, device discovery or external service and reads no config.
 func TestDashboardApplicationNavigation(t *testing.T) {
+	t.Parallel()
 	for _, lang := range []string{"en", "ja"} {
 		t.Run(lang, func(t *testing.T) { dashboardNavigationBrowser(t, lang) })
 	}
@@ -96,7 +97,7 @@ func dashboardNavigationBrowser(t *testing.T, lang string) {
 			answer(map[string]any{"may": false})
 		case "/api/dashboard-access":
 			answer(map[string]any{"may_decide": false})
-		case "/api/limits", "/api/clients":
+		case "/api/limits", "/api/clients", "/api/pluginviews":
 			answer([]any{})
 		case "/api/hostterminals":
 			w.WriteHeader(http.StatusForbidden)
@@ -182,7 +183,37 @@ func dashboardNavigationBrowser(t *testing.T, lang string) {
 	navigate("overview")
 	b.until("Overview scroll retained", `document.querySelector('.dashboard-overview').scrollTop===__overviewScroll && __overviewScroll>0`)
 	navigate("work")
+	retentionChecked := false
+	defer func() {
+		if retentionChecked || !t.Failed() {
+			return
+		}
+		// Observe only this failed assertion, before the browser's cleanup.
+		// Keep every action, predicate and polling deadline unchanged.
+		var diagnostic json.RawMessage
+		exception := b.evalException(`(() => {
+          const s=window.__snapshot??{},draft=document.querySelector('[data-input-box="2"] textarea');
+          const tree=window.__tree,conversation=window.__conversation;
+          const tabs=[...document.querySelectorAll('.tabbar .tab')].map(e=>[e.dataset.tab,e.className]);
+          const bar=document.querySelector('.tabbar'),split=document.querySelector('.panes')?.dataset.split,view=document.querySelector('.pane.active .thread-pane')?.dataset.view;
+          const text=x=>typeof x==='string'?x.slice(0,256):null;
+          return {
+            draft:{same:draft===window.__draft,expectedSame:true,present:!!draft,retainedPresent:!!window.__draft,actualValue:text(draft?.value),retainedValue:text(window.__draft?.value),expectedValue:'Synthetic unsent draft'},
+            tree:{actual:tree?.scrollTop??null,expected:s.tree??null,present:!!tree,matches:!!tree&&tree.scrollTop===s.tree,savedPositive:s.tree>0,expectedPositive:true},
+            conversation:{actual:conversation?.scrollTop??null,expected:s.conv??null,present:!!conversation,matches:!!conversation&&conversation.scrollTop===s.conv,savedPositive:s.conv>0,expectedPositive:true},
+            tabs:{actual:tabs.slice(0,8).map(row=>row.map(value=>typeof value==='string'?value.slice(0,128):null)),actualCount:tabs.length,expected:typeof s.tabs==='string'?s.tabs.slice(0,2048):null,matches:JSON.stringify(tabs)===s.tabs,truncated:tabs.length>8||tabs.some(row=>row.some(value=>typeof value==='string'&&value.length>128))||(typeof s.tabs==='string'&&s.tabs.length>2048)},
+            tabbar:{actual:bar?.getBoundingClientRect().height??null,expected:s.height??null,present:!!bar,matches:!!bar&&bar.getBoundingClientRect().height===s.height,savedBelowLimit:s.height<50,exclusiveLimit:50},
+            split:{actual:split??null,expected:'2'},view:{actual:view??null,expected:'conversation'}
+          };
+        })()`, &diagnostic)
+		if exception != "" {
+			t.Logf("NAVIGATION_RETENTION_DIAGNOSTICS unavailable: %.512s", exception)
+			return
+		}
+		t.Logf("NAVIGATION_RETENTION_DIAGNOSTICS %.8192s", diagnostic)
+	}()
 	b.until("Work draft, views, panes, tabs and scroll retained", `document.querySelector('[data-input-box="2"] textarea')===__draft && __draft.value==='Synthetic unsent draft' && __tree.scrollTop===__snapshot.tree && __conversation.scrollTop===__snapshot.conv && __snapshot.tree>0 && __snapshot.conv>0 && JSON.stringify([...document.querySelectorAll('.tabbar .tab')].map(e=>[e.dataset.tab,e.className]))===__snapshot.tabs && document.querySelector('.tabbar').getBoundingClientRect().height===__snapshot.height && __snapshot.height<50 && document.querySelector('.panes').dataset.split==='2' && document.querySelector('.pane.active .thread-pane').dataset.view==='conversation'`)
+	retentionChecked = true
 	b.until("channel choice unchanged across views", `JSON.stringify(Object.entries(localStorage).filter(([k])=>k.startsWith('hataori.channels.v1:')))===__channelPreference && document.querySelector('[data-preset=served]').getAttribute('aria-pressed')==='true'`)
 	b.until("inactive settings cannot receive focus", `(() => {const e=document.querySelector('[data-setting=tree]');e.focus();return document.activeElement!==e})()`)
 	navigate("overview")

@@ -27,6 +27,8 @@ import (
 // against the people config (design, section 5.1).
 type Scope struct {
 	Enabled bool
+	Calls   string
+	Repo    string
 	// Conversations allows new conversations; existing ones keep accepting input.
 	Conversations bool
 }
@@ -288,6 +290,7 @@ func (f *FrontEnd) handle(in surface.Inbound) error {
 		if in.Call {
 			text = stripOwnMentions(in)
 		}
+		text = f.workerCallOrder(in, text)
 	}
 	o, ok := parseTrigger(f.Trigger, text)
 	if !ok {
@@ -332,7 +335,7 @@ func (f *FrontEnd) handle(in surface.Inbound) error {
 		return nil // stored by a concurrent delivery of another text
 	}
 	ref := in.Ref
-	_, err = f.start(ctx, request{author: in.Author, conv: in.Ref.Conv, key: in.Ref.ID, reply: &ref, files: attachmentsOf(in)}, f.newWords(o), n)
+	_, err = f.start(ctx, request{author: in.Author, conv: in.Ref.Conv, key: in.Ref.ID, at: in.Time, reply: &ref, files: attachmentsOf(in)}, f.newWords(o), n)
 	return err
 }
 
@@ -342,6 +345,7 @@ type request struct {
 	conv   surface.Conversation // where it was asked; its channel is the scope
 	thread string               // an unlinked chat thread an order-call reuses; otherwise open one
 	key    string               // the Start's key, under which chat_triggers keeps it
+	at     time.Time            // the trigger message's service time; zero for a command
 	reply  *surface.MessageRef  // what an answer replies to
 	files  []control.IncomingFile
 }
@@ -418,7 +422,7 @@ func (f *FrontEnd) remember(ctx context.Context, ref surface.MessageRef, text st
 // started.
 func (f *FrontEnd) start(ctx context.Context, r request, o order, n int64) (control.ThreadID, error) {
 	channel := r.conv.Channel
-	api := f.API(control.Caller{From: f.from(r.author), Scopes: []string{channel},
+	api := f.API(control.Caller{Webhook: r.author.Kind == surface.Webhook, From: f.from(r.author), Scopes: []string{channel},
 		May: control.OpRead | control.OpStart})
 	// The trigger message gets the turn's lamp; a command has none, and
 	// its prompt stands for it.
@@ -432,7 +436,7 @@ func (f *FrontEnd) start(ctx context.Context, r request, o order, n int64) (cont
 	// In the channel, the core asks this front end to open a chat thread
 	// on the trigger. An existing unlinked chat thread is linked in place.
 	id, startErr := api.Start(ctx, control.StartRequest{Machine: o.Machine, Key: r.key, Scope: channel, Thread: r.thread, Repo: o.Repo,
-		Agent: o.Agent, Model: o.Model, Effort: o.Effort, Input: control.Input{Text: o.Prompt, Attachments: r.files}})
+		Agent: o.Agent, Model: o.Model, Effort: o.Effort, Input: control.Input{Text: o.Prompt, Attachments: r.files}, Since: r.at})
 	switch {
 	case errors.Is(startErr, control.ErrForbidden), errors.Is(startErr, control.ErrUnknownAgent):
 		return 0, nil // the core logged it; nothing is shown to the author
@@ -441,7 +445,7 @@ func (f *FrontEnd) start(ctx context.Context, r request, o order, n int64) (cont
 	case errors.Is(startErr, control.ErrStopped):
 		return 0, f.refuseStopped(ctx, r, n, startErr)
 	}
-	if id == 0 && o.Machine != "" && startErr != nil {
+	if id == 0 && o.Machine != "" && (errors.Is(startErr, session.ErrRefused) || errors.Is(startErr, surface.ErrRefused)) {
 		err := f.Outbox.Write(ctx, Row{Event: 0, Part: int(n), Conv: r.conv, Message: surface.Message{Text: "Nothing was started: " + startErr.Error(), ReplyTo: r.reply}})
 		return 0, err
 	}
@@ -740,7 +744,7 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 	if len(scopes) == 0 {
 		return nil
 	}
-	api := f.API(control.Caller{From: f.from(in.Author), Scopes: scopes, May: control.OpRead | control.OpSend})
+	api := f.API(control.Caller{Webhook: in.Author.Kind == surface.Webhook, From: f.from(in.Author), Scopes: scopes, May: control.OpRead | control.OpSend})
 	t, ok, err := f.threadIn(ctx, api, conv)
 	if err != nil {
 		return err // not known yet whether it is one of ours: try again
@@ -758,17 +762,22 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 	if since > 0 && in.Time.UnixMilli() < since {
 		return nil
 	}
+	// The message that started the thread, or started it again, was its
+	// input already. Its link counts from its own time (#1414), so a
+	// delivery of it read again, by a catch-up after a start that failed
+	// once it was committed, is not before the boundary: it is the key it
+	// started with that tells it, whatever the thread's kind.
+	var first int
+	if err := f.Outbox.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM inbox WHERE key = ? OR key = ?`,
+		"start:"+t.Scope+"\x00"+in.Ref.ID, "retry:"+t.Scope+"\x00"+in.Ref.ID).Scan(&first); err != nil {
+		return err
+	}
+	if first > 0 {
+		return nil
+	}
 	if t.Kind == control.KindConversation {
 		if in.Author.Kind != surface.Person {
 			return f.refuseCall(in, "the author is not a person")
-		}
-		var first int
-		if err := f.Outbox.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM inbox WHERE key = ? OR key = ?`,
-			"start:"+t.Scope+"\x00"+in.Ref.ID, "retry:"+t.Scope+"\x00"+in.Ref.ID).Scan(&first); err != nil {
-			return err
-		}
-		if first > 0 {
-			return nil
 		}
 		opened := f.openedHere(t, conv)
 		// An opened failed conversation retains #708 for a plain message.

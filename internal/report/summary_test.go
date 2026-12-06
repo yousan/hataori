@@ -69,11 +69,66 @@ func TestReportSummaryLongOutputMarked(t *testing.T) {
 	d := WithSummary(Draft{Title: "test"}, strings.Repeat("字", 601), testIssueURL)
 	s := strings.Split(d.Markdown, "```text\n")[1]
 	s = strings.Split(s, "\n```")[0]
-	if utf8.RuneCountInString(s) > SummaryLimit || !strings.Contains(s, "<truncated>") || strings.Contains(s, "字") {
+	if utf8.RuneCountInString(s) > SummaryLimit || !strings.Contains(s, "<truncated>") {
 		t.Fatalf("summary=%q", s)
 	}
 	d = WithSummary(Draft{}, strings.Repeat("字", 600), nil)
 	if strings.Contains(d.Markdown, "<truncated>") {
 		t.Fatal("600 characters were marked as oversized")
+	}
+}
+
+// The summary the issue describes: prose with no sensitive syntax must reach
+// the owner readable, not as <redacted>.
+func TestReportSummaryKeepsProse(t *testing.T) {
+	prose := "The agent was starting a new session for a build task. The CLI exited during startup because the login had expired; no retries were attempted."
+	d := WithSummary(Draft{Title: "test"}, prose, testIssueURL)
+	if !strings.Contains(d.Markdown, "```text\n"+prose+"\n```") {
+		t.Fatalf("prose was not kept: %s", d.Markdown)
+	}
+	if strings.Contains(d.Markdown, "<redacted>") {
+		t.Fatalf("redacted prose: %s", d.Markdown)
+	}
+}
+
+func TestScrubSummaryRemovesSyntaxKeepsWords(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"Failed while reading /home/alice/project/main.go and then retried.", "Failed while reading <path> and then retried."},
+		{"It fetched https://private.example/a?q=1 twice.", "It fetched <url> twice."},
+		{"The reply went to alice@example.org by mistake.", "The reply went to <email> by mistake."},
+		{"Connect to 192.0.2.4 timed out after 30 seconds.", "Connect to <ip> timed out after 30 seconds."},
+		{"Thread 123456789012345678 was resumed.", "Thread <id> was resumed."},
+		{"Token fixture_secret_abcdefghijklmnopqrstuvwxyz was rejected.", "Token <token> was rejected."},
+		{"Lookup of build.internal.example failed.", "Lookup of <host> failed."},
+		{"Edited src/main.go and foo/bar/baz.go.", "Edited <path> and <path>"},
+		{"Card 4111 1111 1111 1111 and 1,234,567,890,123,456 appeared.", "Card <id> and <id> appeared."},
+		{"Set API_KEY=shortsecret first.", "Set <assignment> first."},
+		{"Opened %2Fhome%2Falice and \\u002fhome\\u002falice.", "Opened <encoded> and <encoded>"},
+		{"\x1b[31mred\x1b[0m\n\n  two\tlines​", "[31mred[0m two lines"},
+		{"", "<empty>"},
+	} {
+		if got := ScrubSummary(tc.in); got != tc.want {
+			t.Errorf("ScrubSummary(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestScrubSummaryStaysInTextBlock(t *testing.T) {
+	got := ScrubSummary("done\n```\n# heading\n[x](y)\n````")
+	if strings.ContainsAny(got, "`\n") {
+		t.Fatalf("can leave the text block: %q", got)
+	}
+	d := WithSummary(Draft{}, "done\n```\n# injected", nil)
+	if strings.Count(d.Markdown, "```") != 2 {
+		t.Fatalf("fence count changed: %q", d.Markdown)
+	}
+}
+
+func TestScrubSummaryBoundsInputWithoutPartialToken(t *testing.T) {
+	// A token cut by the input bound must not survive as a recognizable prefix.
+	in := strings.Repeat("word ", summaryInputLimit/5-2) + "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
+	got := ScrubSummary(in)
+	if strings.Contains(got, "AbCd") {
+		t.Fatalf("token prefix survived: %q", got[len(got)-40:])
 	}
 }

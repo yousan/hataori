@@ -70,15 +70,15 @@ func svConn(t *testing.T, root string, issue func(string) (string, error)) *wire
 // thread lets it wake the supervisor again, and so does a person's
 // message in the supervisor's thread.
 func TestLoopGuard(t *testing.T) {
+	t.Parallel()
 	var (
 		mu    sync.Mutex
 		issue func(string) (string, error)
 	)
-	supervisorHook = func(i func(string) (string, error), _ func(string)) { mu.Lock(); issue = i; mu.Unlock() }
-	t.Cleanup(func() { supervisorHook = nil })
 	wt := newWakeTest(t, budget(0, 0, 0), autonomy("act"), func(cfg map[string]any) {
 		cfg["scopes"].([]map[string]any)[0]["supervisor"].(map[string]any)["instructions"] = "relay 2 3"
 	})
+	hooksAt(t, wt.r.root).supervisor = func(i func(string) (string, error), _ func(string)) { mu.Lock(); issue = i; mu.Unlock() }
 	stop, owner, sv := wt.start(t)
 	if sv.ID != 1 {
 		t.Fatalf("the supervisor's thread is %d; the relay is set up for 1", sv.ID)
@@ -196,13 +196,13 @@ func TestLoopGuard(t *testing.T) {
 // before any turn end of the thread is dropped; the next one is dropped
 // and tells nobody again.
 func TestLoopGuardTellsAtTheLastCycle(t *testing.T) {
+	t.Parallel()
 	var (
 		mu    sync.Mutex
 		issue func(string) (string, error)
 	)
-	supervisorHook = func(i func(string) (string, error), _ func(string)) { mu.Lock(); issue = i; mu.Unlock() }
-	t.Cleanup(func() { supervisorHook = nil })
 	wt := newWakeTest(t, budget(0, 0, 0), autonomy("act"))
+	hooksAt(t, wt.r.root).supervisor = func(i func(string) (string, error), _ func(string)) { mu.Lock(); issue = i; mu.Unlock() }
 	stop, owner, sv := wt.start(t)
 	defer stop()
 	ctx := context.Background()
@@ -247,13 +247,13 @@ func TestLoopGuardTellsAtTheLastCycle(t *testing.T) {
 // reset that takes that turn out of the count: the thread stops only after
 // three more cycles, not two (#454).
 func TestLoopGuardResetInsideATurn(t *testing.T) {
+	t.Parallel()
 	var (
 		mu    sync.Mutex
 		issue func(string) (string, error)
 	)
-	supervisorHook = func(i func(string) (string, error), _ func(string)) { mu.Lock(); issue = i; mu.Unlock() }
-	t.Cleanup(func() { supervisorHook = nil })
 	wt := newWakeTest(t, budget(0, 0, 0), autonomy("act"))
+	hooksAt(t, wt.r.root).supervisor = func(i func(string) (string, error), _ func(string)) { mu.Lock(); issue = i; mu.Unlock() }
 	stop, owner, sv := wt.start(t)
 	defer stop()
 	ctx := context.Background()

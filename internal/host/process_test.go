@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -67,6 +68,66 @@ func TestUnknownProcessInspectionDoesNotProveExit(t *testing.T) {
 // reached. Inspect real ps output on each CI OS, without changing a clock.
 func TestLiveHostWithoutSocketIgnoresPIDFileTimes(t *testing.T) {
 	dir := startHost(t, Spec{Argv: self("echo"), Env: []string{}})
+	checkLiveHostWithoutSocket(t, dir)
+}
+
+func TestLiveHostWithoutSocketWaitsForCommandPID(t *testing.T) {
+	dir := startHost(t, Spec{Argv: self("echo"), Env: []string{}})
+	path := filepath.Join(dir, PIDFile)
+	waitFor(t, "the original command PID", func() bool { _, ok := proctest.PID(path); return ok })
+	// Replay the publication boundary without relying on scheduler timing:
+	// the first ownership read gets no PID, then the host's original record
+	// (including its timestamp) becomes available for subsequent reads.
+	saved := path + ".saved"
+	if err := os.Rename(path, saved); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
+		os.Rename(saved, path)
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		f, err := os.OpenFile(path, os.O_WRONLY, 0)
+		if err != nil {
+			done <- err
+			return
+		}
+		err = os.Rename(saved, path)
+		f.Close() // the first reader sees EOF, never a made-up PID
+		done <- err
+	}()
+	t.Cleanup(func() {
+		// Also release the writer if an earlier assertion failed, before
+		// startHost's cleanup reads this fixture's PID file.
+		f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+		if err == nil {
+			defer f.Close()
+		}
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Error("timed out releasing the fixture PID publisher")
+		}
+		if err := os.Rename(saved, path); err != nil && !os.IsNotExist(err) {
+			t.Error(err)
+		}
+	})
+	checkLiveHostWithoutSocket(t, dir)
+}
+
+func checkLiveHostWithoutSocket(t *testing.T, dir string) {
+	t.Helper()
+	// Start returns when the socket listens, before command.pid is
+	// necessarily published. Kill deliberately does nothing without that
+	// ownership proof, so wait for it before making the socket unreachable.
+	waitFor(t, "the fixture command's PID", func() bool {
+		_, ok := proctest.PID(filepath.Join(dir, PIDFile))
+		return ok
+	})
 	path := filepath.Join(dir, HostPIDFile)
 	info, err := os.Stat(path)
 	if err != nil {
@@ -87,5 +148,11 @@ func TestLiveHostWithoutSocketIgnoresPIDFileTimes(t *testing.T) {
 	// With no socket, end only this fixture's command by its owned group;
 	// its host can then record the end and exit normally before cleanup.
 	proctest.Kill(filepath.Join(dir, PIDFile))
-	waitFor(t, "the fixture host's end", func() bool { _, ok, _ := ReadStatus(dir); return ok })
+	waitFor(t, "the fixture host's end", func() bool {
+		_, ok, err := ReadStatus(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	})
 }

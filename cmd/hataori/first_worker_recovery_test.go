@@ -91,7 +91,7 @@ func (f *firstWorker) turnCount(id control.ThreadID, want int) {
 }
 
 func TestFirstWorkerCapacityScopeBindingAndOwnerAttach(t *testing.T) {
-	f := newFirstWorker(t)
+	f := newFirstWorkerHere(t)
 	c := f.client()
 	ctx := context.Background()
 	first, a := f.start(c, "capacity-one", "reply first slot", "build")
@@ -448,7 +448,7 @@ func TestFirstWorkerExpiredHeldAnswer(t *testing.T) {
 }
 
 func TestFirstWorkerRemovalPreservesSoleCopy(t *testing.T) {
-	f := newFirstWorker(t)
+	f := newFirstWorkerHere(t)
 	c := f.client()
 	id, conv := f.start(c, "remove-worker", "reply before removal", "build")
 	f.main.posted(t, conv, "before removal")

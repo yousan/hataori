@@ -69,7 +69,7 @@ func (f *FrontEnd) reportEvent(ctx context.Context, e control.Event) error {
 		var id int64
 		var count int
 		var previous reportNotice
-		groups, err := tx.QueryContext(ctx, `SELECT id,count,client,recipient,message FROM report_offers WHERE owner=? AND fingerprint=? AND opened_at>? AND opened_at<=? ORDER BY id`, f.People.Owner(), key, now-int64(24*time.Hour/time.Millisecond), now)
+		groups, err := tx.QueryContext(ctx, `SELECT id,count,client,recipient,message FROM report_offers WHERE owner=? AND fingerprint=? AND stopped=0 AND (attempted=0 OR dm_ref<>'') AND opened_at>? AND opened_at<=? ORDER BY id`, f.People.Owner(), key, now-int64(24*time.Hour/time.Millisecond), now)
 		if err != nil {
 			return err
 		}
@@ -154,7 +154,7 @@ func (f *FrontEnd) runReportOffers(ctx context.Context) {
 	defer ticker.Stop()
 	for {
 		if err := f.flushReportOffers(ctx); err != nil && ctx.Err() == nil {
-			f.Log.Warn("report offer delivery incomplete")
+			f.Log.Warn("report offer delivery incomplete", "err", err)
 		}
 		select {
 		case <-ctx.Done():
