@@ -276,9 +276,9 @@ func (r *Resident) recoverWorkspaces() error {
 		}
 		w, ok := r.state.Workspaces[workspaceKey(tr.Target, tr.Workspace)]
 		// Terminal trash entries are history, never current workspace authority.
-		// A restored workspace can move to a new run, and a purged place can
-		// be remade with a new inode. Active trash still requires exact identity.
-		if tr.State != "restored" && tr.State != "purged" && (!ok || w.Target != tr.Target || w.Device != tr.Device || w.Inode != tr.Inode) {
+		// A refused or restored workspace can move to a new run, and a purged
+		// place can be remade with a new inode. Active trash still requires exact identity.
+		if tr.State != "refused" && tr.State != "restored" && tr.State != "purged" && (!ok || w.Target != tr.Target || w.Device != tr.Device || w.Inode != tr.Inode) {
 			return errors.New("worker: invalid trash workspace identity")
 		}
 		switch tr.State {

@@ -1,0 +1,4 @@
+{"status":"success","data":{"resultType":"matrix","result":[
+{"metric":{"instance":"node-a:9100"},"values":[[1000,"1"],[1120,"NaN"]]},
+{"metric":{"instance":"node-b:9100"},"values":[]}
+]}}

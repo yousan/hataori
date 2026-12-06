@@ -40,7 +40,7 @@ func liveDriver(t *testing.T) (*Driver, string) {
 func TestLivePosting(t *testing.T) {
 	d, ch := liveDriver(t)
 	ctx := context.Background()
-	conv, err := d.OpenThread(ctx, surface.Conversation{Channel: ch}, "[hataori test] live posting")
+	conv, _, err := d.OpenThread(ctx, surface.Conversation{Channel: ch}, "[hataori test] live posting")
 	if err != nil {
 		t.Fatal(err)
 	}

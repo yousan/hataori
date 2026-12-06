@@ -18,6 +18,9 @@ func (c *codec) flushSteers(a *agent.Actions) bool {
 	}
 	for len(c.queue) > 0 {
 		in := c.queue[0]
+		if in.IdleOnly {
+			return false
+		}
 		c.queue = c.queue[1:]
 		id := c.write(a, "turn/steer", map[string]any{"threadId": c.session, "expectedTurnId": c.turnID, "input": []any{c.textInput(in.Text)}}, true)
 		a.Inputs = append(a.Inputs, in.ID)
@@ -32,6 +35,7 @@ func (c *codec) inputSteerAccepted(a *agent.Actions, id int) {
 		if s.steer && s.request == id {
 			c.emit(a, agent.Event{Kind: agent.InputTaken, Input: s.input.ID})
 			c.sent = append(c.sent[:i], c.sent[i+1:]...)
+			c.requeueRefusedSteers()
 			return
 		}
 	}
@@ -39,13 +43,36 @@ func (c *codec) inputSteerAccepted(a *agent.Actions, id int) {
 
 // inputSteerFailed queues a refused input for a later turn.
 func (c *codec) inputSteerFailed(a *agent.Actions, id int) {
-	for i, s := range c.sent {
+	for _, s := range c.sent {
 		if s.steer && s.request == id {
 			c.steerBlocked = c.running
-			c.queue = append([]agent.Input{s.input}, c.queue...)
-			c.sent = append(c.sent[:i], c.sent[i+1:]...)
+			s.refused = true
+			c.requeueRefusedSteers()
 			return
 		}
+	}
+}
+
+// requeueRefusedSteers waits for outstanding replies so response order cannot
+// reorder refused inputs. The sent slice retains their original arrival order.
+func (c *codec) requeueRefusedSteers() {
+	for _, s := range c.sent {
+		if s.steer && !s.refused {
+			return
+		}
+	}
+	var refused []agent.Input
+	remaining := c.sent[:0]
+	for _, s := range c.sent {
+		if s.refused {
+			refused = append(refused, s.input)
+		} else {
+			remaining = append(remaining, s)
+		}
+	}
+	c.sent = remaining
+	if len(refused) > 0 {
+		c.queue = append(refused, c.queue...)
 	}
 }
 
@@ -56,7 +83,7 @@ func (c *codec) matchWrittenSteer(a *agent.Actions, p params) {
 		parts = append(parts, v.Text)
 	}
 	for i, s := range c.sent {
-		if s.input.Written && normalize(c.inputText(s.input.Text)) == normalize(strings.Join(parts, "")) {
+		if !s.input.IdleOnly && s.input.Written && normalize(c.inputText(s.input.Text)) == normalize(strings.Join(parts, "")) {
 			c.emit(a, agent.Event{Kind: agent.InputTaken, Input: s.input.ID})
 			c.sent = append(c.sent[:i], c.sent[i+1:]...)
 			return

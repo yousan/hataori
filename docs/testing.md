@@ -1,44 +1,118 @@
 # Testing
 
+On Linux, removal refuses when `lsof` cannot inspect any process it lists,
+including processes unrelated to hataori. Run the suite in a private PID
+namespace with its own `/proc` when the host has protected processes. CI
+does this with `unshare` and `tini`, dropping privileges to the runner's
+user before starting the reaper and tests. The reaper collects orphaned
+children so their zombies do not block later removal tests. Packages run
+serially so another package's protected helpers cannot block a removal. This
+isolates the tests; the application's removal check has no exception for tests.
+The manually dispatched integration-proof workflow uses the same isolation
+for its full Linux suite and targeted runtime feedback. This does not activate
+that route or change its frozen-control and authority requirements.
+
 The [CI policy and staged release design](design/ci-policy.md) distinguishes
-development feedback, integration sweeps and immutable release gates. Phase 1
-keeps full applicable ready-PR/main validation; later profiles and branch or
-operator migrations are explicitly gated proposals.
+development feedback, integration sweeps and immutable release gates. The
+merge gate below replaces its phase-1 rule that ready PRs run the full hosted
+suites; pushes to main still run them.
 
-## Draft, ready and merge checks
+## The merge gate
 
-Draft code PRs run `check` (format, vet, build, test compilation and the
-source-only core/adapter architecture test), `build-macos` and `web`.
-`test`, `test-macos` and the tmux matrix do not allocate runners while draft. Skips provide partial development
-feedback only: mark the PR ready before merging. `ready_for_review` triggers
-the applicable complete gates on that same head without another push;
-subsequent ready updates run them too. Returning to draft cancels superseded
-PR work. Batch fixes into reviewable pushes rather than repeatedly starting
-new runs for intermediate edits.
+Hosted `test`, `test-macos`, the tmux matrix and Desktop's `desktop-macos`
+do not run on pull requests. They run on every push to main, as the safety
+net. A pull request may be
+merged when all of these hold for its exact current head:
+
+1. **Cheap hosted checks.** `changes`, `check` (format, vet, build, test
+   compilation and the source-only core/adapter architecture test), `web` and
+   `build-macos` succeeded, or were skipped by the docs-only filters below.
+2. **A local run of the merge result.** Run the full Linux suite on `main`
+   with the PR head merged on top. Several ready PRs may be stacked into one
+   merge train and tested together; merge them all only if the run passes.
+
+   ```sh
+   git checkout --detach origin/main
+   git merge --no-ff <PR head> [<next PR head> ...]
+   go vet ./...
+   GOMAXPROCS=6 go test -p 3 -timeout 30m ./...
+   ```
+
+   Also build `web/` if the PR changed it. Run one gate at a time on a
+   machine, and do not start one on a machine that is already loaded. Tests
+   that need a tmux server stay CI-only.
+
+   Packages run in parallel here, unlike the hosted `test` job. A removal
+   test can then refuse because another package's test holds a process it
+   cannot inspect (see the start of this page). When a removal refuses for
+   that reason only, rerun the failing packages alone with `-p 1`, in a
+   private PID namespace where the machine allows one, and record that run.
+   Any other failure fails the gate.
+
+   A PR that changes darwin-specific code, `internal/host`, the terminal or
+   pty code, the dashboard's browser tests or the desktop app also needs a
+   macOS run: the same `go test` command, on a macOS machine, for the
+   affected packages and the packages that import them. A PR that changes
+   `desktop/` also runs there, as an ordinary user, the parts of
+   `desktop-macos` that need no disposable runner:
+
+   ```sh
+   go test -p 1 -count=1 ./internal/nativehttp ./internal/desktopstate \
+     ./internal/desktopsetup ./internal/desktopbridge
+   npm ci --ignore-scripts --prefix desktop
+   node desktop/node_modules/electron/install.js
+   npm test --prefix desktop
+   npm run make --prefix desktop
+   ```
+
+   `desktop/scripts/hosted-check.sh` itself, with its runtime fixture, runs
+   only on a GitHub-hosted runner: main's `desktop-macos` run covers it after
+   the merge. A PR that changes
+   `internal/holder/tmux`, `internal/hostterm` or
+   `internal/runner/closed_terminal_test.go` keeps the hosted tmux matrix:
+   pull requests still run it for those paths.
+3. **Record the result** on the PR head, as a commit status whose context is
+   `local/linux` or `local/macos`, `success` or `failure`, with the merge
+   base and the duration as its description:
+
+   ```sh
+   gh api repos/<owner>/<repo>/statuses/<head> -f state=success \
+     -f context=local/linux -f description="<merge base> <duration>"
+   ```
+
+   Add a short PR comment with the command, the base commit and the outcome.
+4. **Reviews.** Every review the PR's body or issue requires is present for
+   that head, with no blocking finding.
+
+A merged train is verified by its train run plus the newest `main` run
+that contains its merges. Keep the train's full-suite evidence: a later
+docs-only main push can cancel a code run and skip those jobs, so the newest
+main run alone does not prove full-suite coverage of earlier merges.
+If that run fails, find the PR that broke it, revert or fix it, and merge
+nothing else until main is green again.
+
+## Draft and filtered checks
+
+Draft code PRs run the same cheap checks. Batch fixes into reviewable pushes
+rather than repeatedly starting new runs for intermediate edits; a new push
+cancels the PR's superseded runs.
 
 The shared [filters](../.github/filters.yml) use the entire PR diff or pushed
 main range. Non-policy root Markdown, `docs/`, `site/` and `LICENSE` alone skip
 unrelated runtime/build jobs. Executable contracts `docs/protocol.md`,
-`docs/plugins.md` and `docs/configuration.md` retain full ready/main OS suites
+`docs/plugins.md` and `docs/configuration.md` retain the full main OS suites
 for their wire/plugin consistency tests. The four explicitly listed
 rate-limit/statusline captures and capture-metadata scrubber used by adapter
 tests also retain OS validation.
 Policy overrides, package Markdown, fixtures,
 dependencies, generated assets and unknown paths remain code. Existing
-`test`, `test-macos`, `build-macos`, `web` and `tmux` job IDs remain; a skipped
-matrix has the aggregate `tmux` check, not ten executed version checks.
-Compatibility is selected from its complete path/dependency/policy diff;
-manual tmux dispatch retains its explicit revision/test inputs.
-
-During this transition, ready main-targeted PRs and applicable main pushes
-still run full Linux/macOS suites and selected compatibility checks. Cheap
-static checks run once before the full suites. Confirm the **ready event's**
-current-head run actually executed every applicable heavy gate, obtain every
-mandatory provider/authority review, and verify the separate actual main
-merge-SHA run after merge. Never merge on a draft's skipped-green result.
-Every main run keeps a separate concurrency group; Pages is unchanged.
-Future partial integration lanes and profiles are planned in the design,
-not installed by these draft optimizations.
+`test`, `test-macos`, `build-macos`, `web` and `tmux` job IDs remain, so a
+skipped job keeps its check name; a skipped matrix has the aggregate `tmux`
+check, not ten executed version checks. On main, compatibility is selected
+from its complete path/dependency/policy diff; manual tmux dispatch retains
+its explicit revision/test inputs. Newer main pushes cancel superseded runs
+of workflows with macOS jobs; train pushes keep a separate concurrency group
+per run. Pages is unchanged.
 
 ## CI when no macOS runner is available
 
@@ -61,10 +135,9 @@ started needs investigation of its own; the capacity annotation does not
 explain a failed test.
 
 This is a manual policy: CI does not retry automatically. A longer test
-timeout does not address a runner that was never assigned. Before merging,
-check that CI passed on the pull request's current head; after merging,
-check the separate push run on main's merge commit and rerun failed jobs
-there too if the same runner availability failure occurs.
+timeout does not address a runner that was never assigned. `test-macos` runs
+on main's pushes only: after merging, check the push run on main's merge
+commit and rerun its failed jobs if this runner availability failure occurs.
 
 ## Phase 1 acceptance criteria and their tests
 
@@ -90,12 +163,49 @@ Every acceptance criterion of phase 1 ([design, section 8](design/overview.md#ph
 | Three posts into a thread while the daemon is down are run once each, in order, after it starts | e2e `TestThreePostsWhileTheDaemonIsDownRunOnceEachInOrder`; `internal/chat`: `TestThreeMessagesWhileDownRunOnceEachInOrder`, `TestCursorStaysWhenAFailureComesBetween` | |
 | After the idle period the agent process is gone; the next post resumes the same conversation. The same after all processes were killed | e2e `TestIdlePeriodEndsTheAgentAndTheNextPostResumes`, `TestEverySessionProcessKilledThenTheNextPostResumes`; `internal/runner`: `TestIdleSessionSleepsAndResumes`, `TestRebootThenResume` | |
 | When turns fail because the agent is logged out, the owner gets one direct message for the outage, also across a daemon restart, and threads that stop later are added to it | e2e `TestLoginOutageWithTheFakes`; `internal/chat`: `TestOneDirectMessagePerOutage`; `internal/session`: `TestLoginOutageSurvivesRestart` | |
+| An unverified confined CLI produces one owner DM per incident across retries, threads and reconstructed front ends; delivery retries and same-pair recurrence work even when an earlier service has no owner identity, permanently refuses direct messages or exhausts its attempt timeout | `cmd/hataori`: `TestConfinedVersionRefusalTellsOwnerOnce`; `internal/agent/codex`: `TestReportedCLIVersionFromCapture` | |
 | The owner's reply with the code, and nothing else, reaches the login command; on success the message says so and each stopped thread gets one line; no message is resent | e2e `TestLoginOutageWithTheFakes`; `internal/chat`: `TestDirectMessagesThatAreNoCode`; `internal/relay`: `TestLoginThroughTheRelay`, `TestCodeOnlyWhenAskedAndOneWord` | a real login: `TestRealLogin` below runs the real command with a wrong code only |
 | After a login through the relay, the sign-in link and the code are found nowhere in the database, the event log or the log files | e2e `TestLoginOutageWithTheFakes` (every table and every file under the root) | |
 | No code path in the binary removes or resets a working directory, except the removal of section 4.6, and that only through `Remove` | `cmd/hataori`: `TestRemovalsAreAllowListed` (its list names `Core.remove`, reached from `Remove` and the removal pass, as the only caller of the removal) | |
 | Two instances with different roots on one host each ignore the other's channels | e2e `TestTwoInstancesIgnoreEachOthersScopes` | |
 | No core package imports a driver, an agent adapter or a client, or contains the name of a surface or an agent (checked in CI) | `cmd/hataori`: `TestAdaptersOnlyUnderCmd`; `internal/chat`: `TestNoSurfaceOrAgentNames`; and the fakes stay out of the binary: e2e `TestTheBinaryHasNoFakes` | |
 | For one week, every order the deployment's manager sends runs on hataori and none on c-lord | | yes: it is the deployment itself |
+
+## Supervisor acceptance criteria (#275)
+
+These end-to-end tests run the daemon with a fake chat surface and fake
+agents. Time-sensitive cases advance the waker's clock; none needs a real
+agent CLI or tmux. `TestSupervisorTwoWorkersIdleThenSingleAndBurst` keeps
+the same two workers in one scope for the idle, single-turn and burst
+checks. The other tests below also cover restart and approval boundaries.
+
+| Criterion | Tests in `cmd/hataori` |
+|---|---|
+| An idle scope gives its supervisor no input for an hour | `TestSupervisorTwoWorkersIdleThenSingleAndBurst`, `TestWakeNotByItsOwnThreadOtherScopesOrAnIdleHour` |
+| One turn end starts one supervisor turn; ten within the quiet period start one | `TestSupervisorTwoWorkersIdleThenSingleAndBurst`; `TestWakeOncePerTurnEndAndPerBurst` also covers ten distinct workers |
+| A supervisor cannot send into a busy worker; interruption waits for a person's approval | `TestSupervisorSendIsRefusedWhenBusyAndMarked`, `TestInterruptAsksAPerson`, `TestInterruptApproved`, `TestInterruptRefused` |
+| At the budget limit no supervisor turn starts, and a person is told once | `TestBudgetTurns` (including a restart and release in the next hour) |
+| The loop guard stops a two-worker ping-pong at the configured count | `TestLoopGuard` (including restart, unaffected workers and reset by a person) |
+
+Manual mutation checks on 2026-11-27 ran each test above with the relevant
+behavior disabled, one edit at a time, restoring the implementation after
+each run. Every test failed with its mutation and passed without it:
+
+| Temporary mutation | Failing tests |
+|---|---|
+| Add an hourly input after a wake, even with no new worker event | `TestSupervisorTwoWorkersIdleThenSingleAndBurst`, `TestWakeNotByItsOwnThreadOtherScopesOrAnIdleHour` |
+| Discard worker turn ends before folding them into a wake | `TestSupervisorTwoWorkersIdleThenSingleAndBurst` |
+| Schedule the quiet timer with zero delay | `TestSupervisorTwoWorkersIdleThenSingleAndBurst`, `TestWakeOncePerTurnEndAndPerBurst` |
+| Stop forcing the supervisor's busy-send policy to refuse | `TestSupervisorSendIsRefusedWhenBusyAndMarked` |
+| Interrupt the requested turn immediately when asking for approval | `TestInterruptAsksAPerson`, `TestInterruptApproved`, `TestInterruptRefused` |
+| Let the budget admit every wake | `TestBudgetTurns` |
+| Keep admitting a worker after its cycle limit | `TestLoopGuard` |
+
+The quiet-period mutation initially passed the older burst test: a wake
+could be accepted before its agent received input. Both burst tests now
+check accepted wake keys before the deadline, as well as inputs and actual
+turn starts after it. These mutations are validation edits only; no
+production behavior changes are part of #275.
 
 # Testing against the real agent CLIs
 
