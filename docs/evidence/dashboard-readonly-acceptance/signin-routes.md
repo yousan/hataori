@@ -8,14 +8,15 @@ HTTP; it changes no code.
   `hataori` binary built from it with `go build ./cmd/hataori`.
 - **Run:** 2026-12-06, Linux, Go from `go.mod`, Python 3 standard library for
   the probe.
-- **Result:** 70 of 70 cases PASS on the loopback listener and 70 of 70 on the
+- **Result:** 71 of 71 cases PASS on the loopback listener and 71 of 71 on the
   web listener. No case FAILED, none was skipped or mocked. No implementation
   defect was found.
 
 ## What this proves, and what it does not
 
 It proves, for this revision, the first sentence of the first item of
-[Appendix E, "Dashboard, read-only"](../../design/overview.md#dashboard-read-only):
+[Appendix E, "Dashboard, read-only"](../../design/overview.md#dashboard-read-only)
+for every HTTP route the dashboard has, with the exception stated below:
 
 > Without a signed-in session every route but the sign-in routes and the
 > page's own files, including the event stream and the terminal streams,
@@ -35,8 +36,11 @@ session cookie", and the attach route's description) has them take the
 session as their first message and refuse there. The record checks exactly
 that: the handshake (with the listener's Origin) is accepted, and an empty
 session as the first message is answered `{"refused":"not signed in"}`
-before anything else. The Appendix E sentence above does not name these two
-routes among its exceptions; section 7.2 does.
+before anything else. So, read literally, the Appendix E sentence is **not**
+met by these two routes: it does not name them among its exceptions, while
+section 7.2 designs them this way. This record leaves that wording
+difference open for #190 and does not count it as proved; it is not an
+implementation defect, since the routes behave as section 7.2 says.
 
 It does **not** prove, and #190 keeps open:
 
@@ -117,8 +121,9 @@ Each link is fresh and used once, by its own probe run.
 ### The probe
 
 Python 3 standard library only. Every answer is read for at most 4096 bytes
-with a 5-second timeout, so a stream route that answered with data could not
-hold the probe; every stream route answered 401 instead. A request that
+with a 5-second timeout on each read, and the WebSocket reads are exact reads
+that fail on a closed connection, so a stream route that answered with data
+could not hold the probe, and a broken answer is a FAIL row; every stream route answered 401 instead. A request that
 changes something carries the listener's own `Origin`, as the page's would,
 so that it is refused by the session check and not earlier by the Origin
 check.
@@ -137,6 +142,7 @@ import base64
 import http.client
 import json
 import os
+import re
 import socket
 import ssl
 import sys
@@ -190,6 +196,17 @@ def first_line(s):
     return s.splitlines()[0] if s else ""
 
 
+def exact(s, n):
+    """Reads exactly n bytes, or raises: an EOF never loops, and the socket's timeout bounds each read."""
+    data = b""
+    while len(data) < n:
+        b = s.recv(n - len(data))
+        if not b:
+            raise EOFError(f"connection closed after {len(data)} of {n} bytes")
+        data += b
+    return data
+
+
 def ws(path, first):
     """A WebSocket handshake with the listener's Origin, then one text frame; returns the status and the first reply."""
     s = socket.create_connection((HOST, PORT), timeout=5)
@@ -200,21 +217,22 @@ def ws(path, first):
                f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
     head = b""
     while b"\r\n\r\n" not in head:
-        b = s.recv(1)
-        if not b:
-            break
-        head += b
+        if len(head) > LIMIT:
+            raise ValueError("handshake answer too long")
+        head += exact(s, 1)
     status, reply = int(head.split(b" ", 2)[1]), ""
     if status == 101:
         payload, mask = json.dumps(first).encode(), os.urandom(4)
         s.sendall(bytes([0x81, 0x80 | len(payload)]) + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload)))
-        n = s.recv(2)[1] & 0x7F
+        hdr = exact(s, 2)
+        if hdr[0] != 0x81:
+            raise ValueError(f"first frame is not one unfragmented text frame: {hdr[0]:#x}")
+        n = hdr[1] & 0x7F
         if n == 126:
-            n = int.from_bytes(s.recv(2), "big")
-        data = b""
-        while len(data) < n:
-            data += s.recv(n - len(data))
-        reply = data.decode("utf-8", "replace").strip()
+            n = int.from_bytes(exact(s, 2), "big")
+        if n > LIMIT:
+            raise ValueError("first message too long")
+        reply = exact(s, n).decode("utf-8", "replace").strip()
     s.close()
     return status, reply
 
@@ -242,14 +260,20 @@ row("no session", "DELETE", "/api/passkeys/x", 401, status, first_line(data))
 
 # 2. The exceptions: the page's own files, the sign-in ceremony, and the two
 # WebSockets, whose session is their first message.
-for p, want in (("/", 200), ("/signin", 200), ("/assets/no-such-file", 404)):
-    status, _, data = req("GET", p)
-    row("page file, no session", "GET", p, want, status, "the page's shell, no data" if '<div id="root">' in data else first_line(data))
+status, _, page = req("GET", "/")
+row("page file, no session", "GET", "/", 200, status, "the page's shell, no data", ok=status == 200 and '<div id="root">' in page)
+status, _, data = req("GET", "/signin")
+row("page file, no session", "GET", "/signin", 200, status, "the page's shell, no data", ok=status == 200 and '<div id="root">' in data)
+asset = (re.findall(r'(?:src|href)="(/assets/[^"?#]+)"', page) or ["/assets/<none in the page>"])[0]
+status, hdr, _ = req("GET", asset)
+row("page file, no session", "GET", "/assets/<the page's script or style>", 200, status, f"{asset.rsplit('.', 1)[-1]}: {hdr.get('content-type')}")
+status, _, data = req("GET", "/assets/no-such-file")
+row("page file, no session", "GET", "/assets/no-such-file", 404, status, first_line(data))
 if TLS:
     status, _, data = req("POST", "/api/passkeys/signin/begin", {"Origin": ORIGIN}, "{}")
     keys = sorted(json.loads(data)) if status == 200 else []
     row("passkey sign-in, no session", "POST", "/api/passkeys/signin/begin", 200, status, f"JSON keys: {keys}",
-        ok=status == 200 and "threads" not in data)
+        ok=status == 200 and keys == ["ceremony", "options"])
     status, _, data = req("POST", "/api/passkeys/signin/finish", {"Origin": ORIGIN}, "{}")
     row("passkey sign-in, no session", "POST", "/api/passkeys/signin/finish", 401, status, first_line(data))
 else:
@@ -257,8 +281,11 @@ else:
         status, _, data = req("POST", p, {"Origin": ORIGIN}, "{}")
         row("passkey sign-in, no session", "POST", p, 403, status, first_line(data))
 for p, first in (("/api/operate", {"session": ""}), ("/api/attach", {"session": "", "thread": 1})):
-    status, reply = ws(p, first)
-    refused = json.loads(reply or "{}").get("refused")
+    try:
+        status, reply = ws(p, first)
+        refused = json.loads(reply or "{}").get("refused")
+    except (OSError, ValueError, EOFError) as e:  # a transport or protocol failure is a FAIL, not a lost table
+        status, reply, refused = "error", f"{type(e).__name__}: {e}", None
     row("WebSocket, empty session as first message", "GET+Upgrade", p, "101 + not signed in", f"{status} + {refused}", reply,
         ok=status == 101 and refused == "not signed in")
 
@@ -300,7 +327,7 @@ No other package adds a route: `Server.Handle` has no caller outside tests.
 
 | Class | Routes | Without a session |
 |---|---|---|
-| Page's own files (`isPageFile`) | `GET /`, `GET /signin`, `GET /assets/…` | Served: the page holds no data; it reads its session from its own storage. |
+| Page's own files (`isPageFile`) | `GET /`, `GET /signin`, `GET /assets/…` | Served: the page holds no data; it reads its session from its own storage. The probe fetches the first asset the page names, and a missing one. |
 | Sign-in (`signInRoute`) | `GET /api/session` (trade a link, `Authorization: Link <token>`), `POST /api/passkeys/signin/begin`, `POST /api/passkeys/signin/finish` | Answered without a session: that is what they are for. |
 | WebSocket, session in the first message | `GET /api/operate`, `GET /api/attach` | Handshake accepted with the listener's Origin; refused in the first message. |
 | Read and stream routes (`api.go`, `conversation_limit.go`, `terminal.go`, `plugin_views.go`, `member.go`, `native.go`, `passkeys.go`, `act.go`, `operate.go`) | `GET` `/api/threads`, `/api/settings/conversation-limit`, `/api/scopes`, `/api/layout`, `/api/thread`, `/api/limits`, `/api/clients`, `/api/trusts`, `/api/workspace`, `/api/hostterminals`, `/api/me`, `/api/act/may`, `/api/operate/may`, `/api/dashboard-access`, `/api/passkeys`, `/api/pluginviews`, `/api/pluginview`, `/api/native`; streams `/api/threadevents`, `/api/events`, `/api/terminal`, `/api/hostscreen` | 401 |
@@ -381,44 +408,51 @@ is the handshake status and the first message's `refused` reason.
 | 58 | no session | DELETE | `/api/passkeys/x` | 401 → 401 | 401 → 401 | PASS |
 | 59 | page file, no session | GET | `/` | 200 → 200 | 200 → 200 | PASS |
 | 60 | page file, no session | GET | `/signin` | 200 → 200 | 200 → 200 | PASS |
-| 61 | page file, no session | GET | `/assets/no-such-file` | 404 → 404 | 404 → 404 | PASS |
-| 62 | passkey sign-in, no session | POST | `/api/passkeys/signin/begin` | 403 → 403 | 200 → 200 | PASS |
-| 63 | passkey sign-in, no session | POST | `/api/passkeys/signin/finish` | 403 → 403 | 401 → 401 | PASS |
-| 64 | WebSocket, empty session as first message | GET+Upgrade | `/api/operate` | 101 + not signed in → 101 + not signed in | 101 + not signed in → 101 + not signed in | PASS |
-| 65 | WebSocket, empty session as first message | GET+Upgrade | `/api/attach` | 101 + not signed in → 101 + not signed in | 101 + not signed in → 101 + not signed in | PASS |
-| 66 | link exchange | GET | `/api/session` | 200 → 200 | 200 → 200 | PASS |
-| 67 | authorized read | GET | `/api/threads` | 200 → 200 | 200 → 200 | PASS |
-| 68 | link reused | GET | `/api/session` | 401 → 401 | 401 → 401 | PASS |
-| 69 | session as a cookie | GET | `/api/threads` | 401 → 401 | 401 → 401 | PASS |
-| 70 | session in the address | GET | `/api/threads?session=<session>&token=<session>` | 401 → 401 | 401 → 401 | PASS |
+| 61 | page file, no session | GET | `/assets/<the page's script or style>` | 200 → 200 | 200 → 200 | PASS |
+| 62 | page file, no session | GET | `/assets/no-such-file` | 404 → 404 | 404 → 404 | PASS |
+| 63 | passkey sign-in, no session | POST | `/api/passkeys/signin/begin` | 403 → 403 | 200 → 200 | PASS |
+| 64 | passkey sign-in, no session | POST | `/api/passkeys/signin/finish` | 403 → 403 | 401 → 401 | PASS |
+| 65 | WebSocket, empty session as first message | GET+Upgrade | `/api/operate` | 101 + not signed in → 101 + not signed in | 101 + not signed in → 101 + not signed in | PASS |
+| 66 | WebSocket, empty session as first message | GET+Upgrade | `/api/attach` | 101 + not signed in → 101 + not signed in | 101 + not signed in → 101 + not signed in | PASS |
+| 67 | link exchange | GET | `/api/session` | 200 → 200 | 200 → 200 | PASS |
+| 68 | authorized read | GET | `/api/threads` | 200 → 200 | 200 → 200 | PASS |
+| 69 | link reused | GET | `/api/session` | 401 → 401 | 401 → 401 | PASS |
+| 70 | session as a cookie | GET | `/api/threads` | 401 → 401 | 401 → 401 | PASS |
+| 71 | session in the address | GET | `/api/threads?session=<session>&token=<session>` | 401 → 401 | 401 → 401 | PASS |
 
 What some of the answers said, the same on both listeners unless noted:
 
 - Every 401 of a guarded route: `not signed in` (a HEAD has no body).
-- Passkey sign-in on the loopback listener (rows 62–63): 403 `passkeys are
+- Passkey sign-in on the loopback listener (rows 63–64): 403 `passkeys are
   for the web listener: here, SSH or this machine is already the proof`. On
-  the web listener, `begin` answered 200 with only `ceremony` and `options`
-  (a WebAuthn challenge, no data), and `finish` with no ceremony answered 401
+  the web listener, `begin` answered 200 with exactly the keys `ceremony` and
+  `options` (a WebAuthn challenge, no data), and `finish` with no ceremony answered 401
   `this passkey sign-in has expired, was finished, or belongs to another
   sign-in: start again`.
-- WebSockets (rows 64–65): first message `{"refused":"not signed in"}`.
-- Link exchange (row 66): 200, the session in the JSON body, no `Set-Cookie`,
+- WebSockets (rows 65–66): first message `{"refused":"not signed in"}`.
+- Link exchange (row 67): 200, the session in the JSON body, no `Set-Cookie`,
   no `Location`.
-- Authorized read (row 67): 200 `application/json`, body `[]` (no thread
+- Authorized read (row 68): 200 `application/json`, body `[]` (no thread
   exists), no `Set-Cookie`.
-- Link reused (row 68): 401 `this sign-in link was used or has expired: ask
+- Link reused (row 69): 401 `this sign-in link was used or has expired: ask
   for a new one`, no session in the answer.
 
 The link is a page address whose token is in the fragment
 (`https://localhost:<port>/signin#t=<link>`): the probe sent the token only
 in the `Authorization: Link` header of the exchange, and the session only in
-`Authorization: Bearer`, except in rows 69–70, which send it as a cookie and
+`Authorization: Bearer`, except in rows 70–71, which send it as a cookie and
 in the address on purpose, and are refused.
 
 ## Existing checks this reuses
 
 The record repeats none of them; they cover what a single run cannot, and
-they passed at the tested revision (`go test -count=1 -run '<name>'`):
+they passed at the tested revision:
+
+```sh
+go test -count=1 ./internal/dashboard/ -run 'TestEveryDataRouteNeedsASession$|TestALinkWorksOnce$|TestOperateFirstMessage$'
+go test -count=1 ./cmd/hataori/ -run 'TestSignInThroughTheDaemon$|TestDashboardLinksAndSessionsStayOnTheirListener$|TestDashboardThroughAForwardedPort$|TestDaemonRefusesAnOpenDashboard$|TestDashboardAttachShutdownNotificationControl$'
+```
+
 
 | Check | What it proves |
 |---|---|
