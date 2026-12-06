@@ -122,10 +122,11 @@ Each link is fresh and used once, by its own probe run.
 
 Python 3 standard library only. Every answer is read for at most 4096 bytes
 with a 5-second timeout on each read, and the WebSocket reads are exact reads
-that fail on a closed connection, so a stream route that answered with data
-could not hold the probe, and a broken answer is a FAIL row; every stream route answered 401 instead. A request that
-changes something carries the listener's own `Origin`, as the page's would,
-so that it is refused by the session check and not earlier by the Origin
+that fail on a closed connection. A stream route that answered with data
+could not hold the probe, and a transport failure, a timeout or an answer
+that is not the expected JSON is recorded as a FAIL row, not lost. Every
+stream route answered 401 instead. A request that changes something
+carries the listener's own `Origin`, as the page's would, so that it is refused by the session check and not earlier by the Origin
 check.
 
 ```python
@@ -166,6 +167,23 @@ def redact(s):
 
 
 def req(method, path, headers=None, body=None):
+    """One request; a transport failure or timeout is answered as status "error", so its row is a FAIL."""
+    try:
+        return send(method, path, headers, body)
+    except (OSError, http.client.HTTPException) as e:
+        return "error", {}, f"{type(e).__name__}: {e}"
+
+
+def obj(data):
+    """data as a JSON object, or {} when it is not one."""
+    try:
+        v = json.loads(data)
+    except ValueError:
+        return {}
+    return v if isinstance(v, dict) else {}
+
+
+def send(method, path, headers, body):
     if TLS:
         c = http.client.HTTPSConnection(HOST, PORT, timeout=5, context=CTX)
     else:
@@ -241,7 +259,7 @@ def ws(path, first):
 # something carries this listener's Origin, as the page's would, so that it
 # reaches the session check.
 GET_ROUTES = ["/api/threads", "/api/settings/conversation-limit", "/api/scopes", "/api/layout", "/api/thread",
-              "/api/threadevents", "/api/events", "/api/terminal", "/api/hostscreen", "/api/limits",
+              "/api/threadevents", "/api/events", "/api/terminal", "/api/hostscreen", "/api/limits",  # streams: events, terminal, hostscreen
               "/api/clients", "/api/trusts", "/api/workspace", "/api/hostterminals", "/api/me",
               "/api/act/may", "/api/operate/may", "/api/dashboard-access", "/api/passkeys",
               "/api/pluginviews", "/api/pluginview", "/api/native", "/api/no-such-route"]
@@ -271,7 +289,7 @@ status, _, data = req("GET", "/assets/no-such-file")
 row("page file, no session", "GET", "/assets/no-such-file", 404, status, first_line(data))
 if TLS:
     status, _, data = req("POST", "/api/passkeys/signin/begin", {"Origin": ORIGIN}, "{}")
-    keys = sorted(json.loads(data)) if status == 200 else []
+    keys = sorted(obj(data)) if status == 200 else []
     row("passkey sign-in, no session", "POST", "/api/passkeys/signin/begin", 200, status, f"JSON keys: {keys}",
         ok=status == 200 and keys == ["ceremony", "options"])
     status, _, data = req("POST", "/api/passkeys/signin/finish", {"Origin": ORIGIN}, "{}")
@@ -283,7 +301,7 @@ else:
 for p, first in (("/api/operate", {"session": ""}), ("/api/attach", {"session": "", "thread": 1})):
     try:
         status, reply = ws(p, first)
-        refused = json.loads(reply or "{}").get("refused")
+        refused = obj(reply).get("refused")
     except (OSError, ValueError, EOFError) as e:  # a transport or protocol failure is a FAIL, not a lost table
         status, reply, refused = "error", f"{type(e).__name__}: {e}", None
     row("WebSocket, empty session as first message", "GET+Upgrade", p, "101 + not signed in", f"{status} + {refused}", reply,
@@ -291,7 +309,7 @@ for p, first in (("/api/operate", {"session": ""}), ("/api/attach", {"session": 
 
 # 3. The link: one exchange, one authorized read, the reuse refused.
 status, hdr, data = req("GET", "/api/session", {"Authorization": "Link " + LINK})
-SESSION = json.loads(data).get("session") if status == 200 else None
+SESSION = obj(data).get("session") if status == 200 else None
 row("link exchange", "GET", "/api/session", 200, status,
     f"session in the JSON body: {bool(SESSION)}; Set-Cookie: {hdr.get('set-cookie', 'none')}; Location: {hdr.get('location', 'none')}",
     ok=status == 200 and bool(SESSION) and "set-cookie" not in hdr and "location" not in hdr)
@@ -303,9 +321,9 @@ status, hdr, data = req("GET", "/api/session", {"Authorization": "Link " + LINK}
 row("link reused", "GET", "/api/session", 401, status, first_line(data), ok=status == 401 and '"session"' not in data)
 
 # 4. The session works only as a bearer header: not as a cookie, not in the address.
-status, _, data = req("GET", "/api/threads", {"Cookie": "hataori-session=" + SESSION})
+status, _, data = req("GET", "/api/threads", {"Cookie": "hataori-session=" + (SESSION or "")})
 row("session as a cookie", "GET", "/api/threads", 401, status, first_line(data))
-status, _, data = req("GET", "/api/threads?session=" + urllib.parse.quote(SESSION) + "&token=" + urllib.parse.quote(SESSION))
+status, _, data = req("GET", "/api/threads?session=" + urllib.parse.quote(SESSION or "") + "&token=" + urllib.parse.quote(SESSION or ""))
 row("session in the address", "GET", "/api/threads?session=<session>&token=<session>", 401, status, first_line(data))
 
 print(f"Listener: {u.scheme}://<loopback>:<ephemeral port>")
@@ -330,7 +348,7 @@ No other package adds a route: `Server.Handle` has no caller outside tests.
 | Page's own files (`isPageFile`) | `GET /`, `GET /signin`, `GET /assets/…` | Served: the page holds no data; it reads its session from its own storage. The probe fetches the first asset the page names, and a missing one. |
 | Sign-in (`signInRoute`) | `GET /api/session` (trade a link, `Authorization: Link <token>`), `POST /api/passkeys/signin/begin`, `POST /api/passkeys/signin/finish` | Answered without a session: that is what they are for. |
 | WebSocket, session in the first message | `GET /api/operate`, `GET /api/attach` | Handshake accepted with the listener's Origin; refused in the first message. |
-| Read and stream routes (`api.go`, `conversation_limit.go`, `terminal.go`, `plugin_views.go`, `member.go`, `native.go`, `passkeys.go`, `act.go`, `operate.go`) | `GET` `/api/threads`, `/api/settings/conversation-limit`, `/api/scopes`, `/api/layout`, `/api/thread`, `/api/limits`, `/api/clients`, `/api/trusts`, `/api/workspace`, `/api/hostterminals`, `/api/me`, `/api/act/may`, `/api/operate/may`, `/api/dashboard-access`, `/api/passkeys`, `/api/pluginviews`, `/api/pluginview`, `/api/native`; streams `/api/threadevents`, `/api/events`, `/api/terminal`, `/api/hostscreen` | 401 |
+| Read and stream routes (`api.go`, `conversation_limit.go`, `terminal.go`, `plugin_views.go`, `member.go`, `native.go`, `passkeys.go`, `act.go`, `operate.go`) | `GET` `/api/threads`, `/api/settings/conversation-limit`, `/api/scopes`, `/api/layout`, `/api/thread`, `/api/limits`, `/api/clients`, `/api/trusts`, `/api/workspace`, `/api/hostterminals`, `/api/me`, `/api/act/may`, `/api/operate/may`, `/api/dashboard-access`, `/api/passkeys`, `/api/pluginviews`, `/api/pluginview`, `/api/native`, `/api/threadevents` (a thread's past events, finite); Server-Sent Events streams `/api/events`, `/api/terminal`, `/api/hostscreen` | 401 |
 | Routes that change something (`changeRoute`, `conversation_limit.go`) | `POST` `/api/settings/conversation-limit`, `/api/act/check`, `/api/act/verify`, `/api/send`, `/api/answer`, `/api/stop`, `/api/start/choose`, `/api/operate/check`, `/api/dashboard-access`, `/api/passkeys/register/begin`, `/api/passkeys/register/finish`; `DELETE /api/passkeys/{id}` | 401 (after the Origin check) |
 | No such route | for example `/api/no-such-route` | 401: the session check comes before the router. |
 
@@ -466,7 +484,7 @@ go test -count=1 ./cmd/hataori/ -run 'TestSignInThroughTheDaemon$|TestDashboardL
 | `cmd/hataori/dashboard_attach_shutdown_control_test.go:TestDashboardAttachShutdownNotificationControl` | Among its steps, through a serving dashboard, the attach WebSocket refuses an invalid session in its first message. |
 
 The remaining boundary is the one this record adds: every route of the
-inventory, including all four stream routes, the change routes and an
+inventory, including all three stream routes, the change routes and an
 unregistered path, against a serving daemon on both listeners. The unit
 tests check a sample of paths; the session check itself is one place in
 `handler`, before the router, so a route added later is guarded unless it is
