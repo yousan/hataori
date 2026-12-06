@@ -249,11 +249,17 @@ func (c *Client) Start(ctx context.Context, r control.StartRequest) (control.Thr
 	if r.Machine != "" {
 		since, feature = "3.46", "machine placement"
 	}
+	if len(r.Input.ScopeFiles) > 0 {
+		since, feature = "4.10", "scope file copies"
+	}
 	err := c.callSince(ctx, since, feature, "Start", r, &out)
 	return out, err
 }
 
 func (c *Client) Send(ctx context.Context, id control.ThreadID, key string, in control.Input, busy control.Busy) error {
+	if len(in.ScopeFiles) > 0 {
+		return c.callSince(ctx, "4.10", "scope file copies", "Send", sendArgs{ID: id, Key: key, Input: in, Busy: busy}, nil)
+	}
 	return c.call(ctx, "Send", sendArgs{ID: id, Key: key, Input: in, Busy: busy}, nil)
 }
 
@@ -610,5 +616,12 @@ func (c *Client) AttachWorker(ctx context.Context, id control.ThreadID) (control
 func (c *Client) DeferredSend(ctx context.Context, r control.DeferredSendRequest) (control.DeferredSend, error) {
 	var out control.DeferredSend
 	err := c.callSince(ctx, "3.48", "durable deferred input", "DeferredSend", r, &out)
+	return out, err
+}
+
+// HostStatus is control.API.HostStatus. A daemon before 4.8 answers not_supported.
+func (c *Client) HostStatus(ctx context.Context) (control.HostStatus, error) {
+	var out control.HostStatus
+	err := c.call(ctx, "HostStatus", struct{}{}, &out)
 	return out, err
 }

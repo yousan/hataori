@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -15,12 +17,24 @@ import (
 // reads: otherwise that write fails, and the host drops the connection with
 // the keys it had not read (#691).
 func TestAttachmentClosesWhenTheHostHasRead(t *testing.T) {
-	sock := filepath.Join(t.TempDir(), "s")
-	ln, err := net.Listen("unix", sock)
-	if err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"temporary directory", "long temporary directory"} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			if name == "long temporary directory" {
+				dir = filepath.Join(dir, strings.Repeat("long-", 24))
+				if err := os.MkdirAll(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			attachmentClosesWhenTheHostHasRead(t, dir)
+		})
 	}
-	defer ln.Close()
+}
+
+func attachmentClosesWhenTheHostHasRead(t *testing.T, dir string) {
+	t.Helper()
+	ln := attachmentListener(t, dir)
+	sock := ln.Addr().String()
 	closing := make(chan struct{})
 	type result struct {
 		keys string
@@ -75,15 +89,34 @@ func TestAttachmentClosesWhenTheHostHasRead(t *testing.T) {
 	}
 }
 
-// A host that reads no more, as when its command takes no input, holds a
-// closing attachment for closeWait, no longer.
-func TestAttachmentCloseIsBounded(t *testing.T) {
-	sock := filepath.Join(t.TempDir(), "s")
+// Use the host's bounded path for a test-owned state directory too: a
+// testing.TempDir name can exceed the Unix socket limit under a long TMPDIR.
+func attachmentListener(t *testing.T, dir string) net.Listener {
+	t.Helper()
+	sock := defaultSocket(dir)
+	if parent := filepath.Dir(sock); parent != dir {
+		if err := os.Mkdir(parent, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := os.Remove(parent); err != nil {
+				t.Error(err)
+			}
+		})
+	}
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
+	t.Cleanup(func() { ln.Close() })
+	return ln
+}
+
+// A host that reads no more, as when its command takes no input, holds a
+// closing attachment for closeWait, no longer.
+func TestAttachmentCloseIsBounded(t *testing.T) {
+	ln := attachmentListener(t, t.TempDir())
+	sock := ln.Addr().String()
 	go func() {
 		c, err := ln.Accept()
 		if err != nil {

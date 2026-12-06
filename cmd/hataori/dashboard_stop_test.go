@@ -50,6 +50,7 @@ func stopsOf(t *testing.T, c *wire.Client, id control.ThreadID) []map[string]any
 // it stops no later turn and shows the refusal. A person who may not act
 // sees no Stop button.
 func TestDashboardStopButton(t *testing.T) {
+	t.Parallel()
 	r := boxRoot(t)
 	startDaemon(t, r.root)
 	r.connected(t)
@@ -191,8 +192,7 @@ func TestDashboardStopButton(t *testing.T) {
 	b.until("the Stop button in the narrow layout", fmt.Sprintf(`!!document.querySelector('[data-narrow-thread="%d"] [data-stop-button]')`, x.ID))
 
 	// A person who may not act.
-	dashboardHook = func(cl *control.Caller) { cl.Principal, cl.May = "grace", control.OpRead }
-	t.Cleanup(func() { dashboardHook = nil })
+	hooksAt(t, r.root).dashboard = func(cl *control.Caller) { cl.Principal, cl.May = "grace", control.OpRead }
 	b2 := newBrowser(t)
 	b2.call("Page.enable", map[string]any{})
 	b2.call("Page.navigate", map[string]any{"url": signinLink(t, r.root)})

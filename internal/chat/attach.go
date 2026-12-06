@@ -56,7 +56,7 @@ func (f *FrontEnd) attach(ctx context.Context, conv surface.Conversation, author
 		int64(id), f.Name, conv.Channel).Scan(&before); err != nil {
 		return err
 	}
-	api := f.API(control.Caller{From: f.from(author), Scopes: f.scopeList(), May: control.OpRead | control.OpSend})
+	api := f.API(control.Caller{Webhook: author.Kind == surface.Webhook, From: f.from(author), Scopes: f.scopeList(), May: control.OpRead | control.OpSend})
 	l, err := api.Link(ctx, id, control.LinkRef{Client: f.Name, Channel: conv.Channel, Thread: conv.Thread})
 	switch {
 	case errors.Is(err, control.ErrForbidden):

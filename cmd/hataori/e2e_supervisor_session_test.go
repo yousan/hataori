@@ -135,6 +135,7 @@ func dbOf(t *testing.T, root string) *sql.DB {
 // them; threads beside it are launched with the scope's model and effort,
 // or the config's, as before (#652).
 func TestSupervisorModelAndEffort(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct{ section, wantModel, wantEffort string }{
 		"neither in the section": {`{}`, "m-scope", "high"},
 		"both in the section":    {`{"model": "m-sv", "effort": "max"}`, "m-sv", "max"},
@@ -204,6 +205,7 @@ func TestSupervisorModelAndEffort(t *testing.T) {
 // channel, started by the daemon; after two restarts it is found again,
 // not started again. A scope that names none gets none.
 func TestSupervisorThreadOnceAcrossRestarts(t *testing.T) {
+	t.Parallel()
 	r, _ := svRoot(t, true)
 	stop, logged := runDaemonLog(t, r.root)
 	owner, err := wire.Dial(r.root)
@@ -320,6 +322,7 @@ func TestSupervisorDirectory(t *testing.T) {
 // An adapter that cannot start a confined session refuses: the supervisor's
 // thread fails with that reason, and no agent process was started for it.
 func TestSupervisorWithoutConfinementFails(t *testing.T) {
+	t.Parallel()
 	r, conversations := svRoot(t, false)
 	stop, logged := runDaemonLog(t, r.root)
 	defer stop()
@@ -412,6 +415,7 @@ func sendAndRead(t *testing.T, owner *wire.Client, id control.ThreadID, key, tex
 // the session slept and resumed, with a new MCP server, it does again. The
 // token is in no event, no stored spec and no log line.
 func TestSupervisorToolsAcrossRestartAndSleep(t *testing.T) {
+	t.Parallel()
 	r, _ := svRoot(t, true)
 	stop, logged := runDaemonLog(t, r.root)
 	owner, err := wire.Dial(r.root)
@@ -514,6 +518,7 @@ func TestSupervisorToolsAcrossRestartAndSleep(t *testing.T) {
 // third. The owner's has the Reopen button too. A message in an ordinary
 // closed thread of the same scope gets the closed line alone (#667).
 func TestClosedSupervisorThreadNamesTheCurrentOne(t *testing.T) {
+	t.Parallel()
 	r, _ := svRoot(t, true)
 	r.deadline = time.Now().Add(120 * time.Second)
 	conv := func(th control.ThreadInfo) surface.Conversation {
