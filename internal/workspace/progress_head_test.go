@@ -508,59 +508,75 @@ func TestProgressHeadRunsOnlyReadOnlyGit(t *testing.T) {
 			progressHead{State: progressHeadFailed, Reason: progressHeadPartialClone},
 			[]string{cfg}},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			dir, calls := fakeGit(t, c.script)
-			wantProgressHead(t, observeProgressHead(context.Background(), dir), c.want)
+		// git is given the repository's canonical path, whether the caller
+		// names it as it is or through a symbolic link, as the platform's
+		// temporary directory may be.
+		for _, through := range []string{"as given", "through a link"} {
+			t.Run(c.name+"/"+through, func(t *testing.T) {
+				dir, calls := fakeGit(t, c.script)
+				in := dir
+				if through == "through a link" {
+					in = filepath.Join(t.TempDir(), "link")
+					if err := os.Symlink(dir, in); err != nil {
+						t.Fatal(err)
+					}
+				}
+				wantProgressHead(t, observeProgressHead(context.Background(), in), c.want)
+				dir, err := filepath.EvalSymlinks(dir)
+				if err != nil {
+					t.Fatal(err)
+				}
 
-			b, err := os.ReadFile(calls)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var args []string
-			env := map[string]string{}
-			for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
-				if a, ok := strings.CutPrefix(line, "ARGS "); ok {
-					args = append(args, a)
-				} else if kv, ok := strings.CutPrefix(line, "ENV "); ok {
-					k, v, _ := strings.Cut(kv, "=")
-					env[k] = v
+				b, err := os.ReadFile(calls)
+				if err != nil {
+					t.Fatal(err)
 				}
-			}
-			prefix := "-C " + dir + " -c core.fsmonitor=false -c core.hooksPath=" + os.DevNull + " -c protocol.allow=never "
-			var want []string
-			for _, a := range c.args {
-				want = append(want, prefix+a)
-			}
-			if !slices.Equal(args, want) {
-				t.Errorf("git ran as\n%s\nwant\n%s", strings.Join(args, "\n"), strings.Join(want, "\n"))
-			}
-			// The shell that runs the fake adds variables of its own; any of
-			// git's or the caller's would be the daemon's.
-			allowed := map[string]bool{"GIT_EXEC_PATH": true, "GIT_CONFIG_NOSYSTEM": true, "GIT_CONFIG_GLOBAL": true, "GIT_ATTR_NOSYSTEM": true,
-				"GIT_DIR": true, "GIT_OPTIONAL_LOCKS": true, "GIT_NO_LAZY_FETCH": true, "GIT_ALLOW_PROTOCOL": true,
-				"GIT_NO_REPLACE_OBJECTS": true, "GIT_TERMINAL_PROMPT": true}
-			for k := range env {
-				if strings.HasPrefix(k, "GIT_") && !allowed[k] || k == "HATAORI_PROGRESS_HEAD_SECRET" || k == "HOME" {
-					t.Errorf("git's environment has %s", k)
+				var args []string
+				env := map[string]string{}
+				for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+					if a, ok := strings.CutPrefix(line, "ARGS "); ok {
+						args = append(args, a)
+					} else if kv, ok := strings.CutPrefix(line, "ENV "); ok {
+						k, v, _ := strings.Cut(kv, "=")
+						env[k] = v
+					}
 				}
-			}
-			for _, k := range []string{"GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL", "GIT_OPTIONAL_LOCKS", "GIT_NO_LAZY_FETCH", "GIT_TERMINAL_PROMPT"} {
-				if _, ok := env[k]; !ok {
-					t.Errorf("git's environment lacks %s", k)
+				prefix := "-C " + dir + " -c core.fsmonitor=false -c core.hooksPath=" + os.DevNull + " -c protocol.allow=never "
+				var want []string
+				for _, a := range c.args {
+					want = append(want, prefix+a)
 				}
-			}
-			for _, k := range []string{"GIT_EXEC_PATH", "PATH"} {
-				if v := env[k]; v != os.DevNull {
-					t.Errorf("git's %s is %q, want %s", k, v, os.DevNull)
+				if !slices.Equal(args, want) {
+					t.Errorf("git ran as\n%s\nwant\n%s", strings.Join(args, "\n"), strings.Join(want, "\n"))
 				}
-			}
-			if v, ok := env["GIT_ALLOW_PROTOCOL"]; !ok || v != "" {
-				t.Errorf("git's GIT_ALLOW_PROTOCOL is %q, %v; want it empty", v, ok)
-			}
-			if got, want := env["GIT_DIR"], filepath.Join(dir, ".git"); got != want {
-				t.Errorf("git's GIT_DIR is %q, want %q", got, want)
-			}
-		})
+				// The shell that runs the fake adds variables of its own; any of
+				// git's or the caller's would be the daemon's.
+				allowed := map[string]bool{"GIT_EXEC_PATH": true, "GIT_CONFIG_NOSYSTEM": true, "GIT_CONFIG_GLOBAL": true, "GIT_ATTR_NOSYSTEM": true,
+					"GIT_DIR": true, "GIT_OPTIONAL_LOCKS": true, "GIT_NO_LAZY_FETCH": true, "GIT_ALLOW_PROTOCOL": true,
+					"GIT_NO_REPLACE_OBJECTS": true, "GIT_TERMINAL_PROMPT": true}
+				for k := range env {
+					if strings.HasPrefix(k, "GIT_") && !allowed[k] || k == "HATAORI_PROGRESS_HEAD_SECRET" || k == "HOME" {
+						t.Errorf("git's environment has %s", k)
+					}
+				}
+				for _, k := range []string{"GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL", "GIT_OPTIONAL_LOCKS", "GIT_NO_LAZY_FETCH", "GIT_TERMINAL_PROMPT"} {
+					if _, ok := env[k]; !ok {
+						t.Errorf("git's environment lacks %s", k)
+					}
+				}
+				for _, k := range []string{"GIT_EXEC_PATH", "PATH"} {
+					if v := env[k]; v != os.DevNull {
+						t.Errorf("git's %s is %q, want %s", k, v, os.DevNull)
+					}
+				}
+				if v, ok := env["GIT_ALLOW_PROTOCOL"]; !ok || v != "" {
+					t.Errorf("git's GIT_ALLOW_PROTOCOL is %q, %v; want it empty", v, ok)
+				}
+				if got, want := env["GIT_DIR"], filepath.Join(dir, ".git"); got != want {
+					t.Errorf("git's GIT_DIR is %q, want %q", got, want)
+				}
+			})
+		}
 	}
 }
 
