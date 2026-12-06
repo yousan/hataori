@@ -3,6 +3,8 @@ package supervisor
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -83,7 +85,7 @@ func TestWorkRecordNormalAndRestart(t *testing.T) {
 			if got, bad := writeWork(t, m, r, versionOf(before)); bad || !strings.Contains(got, "No wake, action or report was sent") {
 				t.Fatalf("update: %s", got)
 			}
-			if got := w.workContext(ctx, filesOwn); !strings.Contains(got, `"state":"complete"`) || !strings.Contains(got, "not report delivery") || !strings.Contains(got, "do not start another action or repeat its report") {
+			if got := w.workContext(ctx, filesOwn); !strings.Contains(got, `"state":"complete"`) || !strings.Contains(got, "not report delivery") || !strings.Contains(got, "Pending work report") {
 				t.Fatalf("assessment context: %s", got)
 			}
 		})
@@ -130,8 +132,87 @@ func TestWorkRecordScopeAndInvalidData(t *testing.T) {
 			t.Fatalf("invalid record read: %s", got)
 		}
 		w := &Waker{Core: workCore(f), Scope: "c1", Owner: "p", Log: f.files.Log}
-		if got := w.workContext(context.Background(), filesOwn); !strings.Contains(got, "blocked") || holds(t, f.dir, WorkPath) != invalid {
+		if got := w.workContext(context.Background(), filesOwn); !strings.Contains(got, "work as unconfirmed") || holds(t, f.dir, WorkPath) != invalid {
 			t.Fatalf("invalid context was not held intact: %s", got)
+		}
+	}
+}
+
+func TestWorkContextInvalidReasons(t *testing.T) {
+	f := newFilesFixture(t)
+	r := WorkRecord{Schema: 1, Objective: "PRIVATE_OBJECTIVE", Completion: "PRIVATE_COMPLETION", SourceThread: filesOwn,
+		ReportThread: filesOwn, State: "active", Next: "PRIVATE_NEXT"}
+	encode := func(change func(*WorkRecord)) string {
+		v := r
+		change(&v)
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	valid := encode(func(*WorkRecord) {})
+	cases := []struct{ name, data, reason string }{
+		{"size", strings.Repeat("x", workMax+1), "over 8 KB"},
+		{"json", `{"PRIVATE_KEY":`, "not valid JSON"},
+		{"unknown field", strings.TrimSuffix(valid, "}") + `,"PRIVATE_FIELD":"PRIVATE_VALUE"}`, "unknown field"},
+		{"type", strings.Replace(valid, `"schema":1`, `"schema":"PRIVATE_TYPE"`, 1), "invalid field type"},
+		{"schema", encode(func(r *WorkRecord) { r.Schema = 99 }), "unsupported schema"},
+		{"state", encode(func(r *WorkRecord) { r.State = "blocked_PRIVATE_STATE" }), "unknown work state"},
+		{"wait", encode(func(r *WorkRecord) { r.State = "waiting" }), "waiting work needs a wait reason"},
+		{"missing", encode(func(r *WorkRecord) { r.Next = "" }), "missing or invalid required fields"},
+		{"destination", encode(func(r *WorkRecord) { r.ReportThread = filesConv }), "report thread is not this supervisor"},
+		{"scope", encode(func(r *WorkRecord) { r.SourceThread = filesOther }), "work thread is not in this scope"},
+		{"worker", encode(func(r *WorkRecord) { r.Worker = filesConv }), "work owner must be an ordinary worker"},
+		{"utf8", string([]byte{0xff}), "record unavailable"},
+		{"surrogate", strings.Replace(valid, "PRIVATE_NEXT", `\ud800`, 1), "invalid Unicode escape"},
+	}
+	w := &Waker{Core: workCore(f), Scope: "c1", Owner: "p", Log: f.files.Log}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			put(t, f.dir, WorkPath, tc.data)
+			got := w.workContext(context.Background(), filesOwn)
+			if !strings.Contains(got, tc.reason) || !strings.Contains(got, "work as unconfirmed") ||
+				!strings.Contains(got, "work_record") || !strings.Contains(got, "waiting") || strings.Contains(got, "blocked") {
+				t.Fatalf("missing safe reason/recovery wording: %s", got)
+			}
+			for _, secret := range []string{"PRIVATE_", f.dir, `"schema"`} {
+				if strings.Contains(got, secret) {
+					t.Fatalf("diagnostic leaked record data: %s", got)
+				}
+			}
+			if len(got) > 700 || holds(t, f.dir, WorkPath) != tc.data {
+				t.Fatal("unbounded notice or modified record")
+			}
+		})
+	}
+	r.State, r.Wait = "waiting", "external evidence"
+	b, _ := json.Marshal(r)
+	put(t, f.dir, WorkPath, string(b))
+	if got := w.workContext(context.Background(), filesOwn); !strings.Contains(got, `"state":"waiting"`) || strings.Contains(got, "unconfirmed") {
+		t.Fatalf("valid waiting record rejected: %s", got)
+	}
+}
+
+func TestWorkDiagnosticDoesNotQuoteBackendErrors(t *testing.T) {
+	for _, err := range []error{nil, errors.New("PRIVATE_BACKEND"), &os.PathError{Op: "read", Path: "/PRIVATE_PATH/work.json", Err: errors.New("PRIVATE_ERROR")}} {
+		got := workUnavailable(err)
+		if !strings.Contains(got, "record unavailable") || strings.Contains(got, "PRIVATE_") || len(got) > 700 {
+			t.Fatalf("unsafe backend diagnostic: %s", got)
+		}
+	}
+	var r WorkRecord
+	if err := decodeWork([]byte{0xff}, &r); err == nil || err.Error() != "work record is not valid UTF-8" {
+		t.Fatalf("invalid UTF-8: %v", err)
+	}
+}
+
+func TestWorkDecodeDiagnosticDoesNotQuoteInput(t *testing.T) {
+	for _, data := range []string{`{"PRIVATE_FIELD":"PRIVATE_VALUE"}`, `{"schema":"PRIVATE_VALUE"}`} {
+		var r WorkRecord
+		err := decodeWork([]byte(data), &r)
+		if err == nil || strings.Contains(err.Error(), "PRIVATE_") || len(err.Error()) > 100 {
+			t.Fatalf("unsafe decode diagnostic: %v", err)
 		}
 	}
 }

@@ -33,7 +33,8 @@ type deferredPayload struct {
 	SourceSession                                 int64
 	Principal                                     control.Principal
 	From, Mark, Text, Repo, Machine, Conversation string
-	Workspace                                     int64
+	WorkspaceDir                                  string
+	Workspace                                     int64 // legacy row identity, when present
 	QuestionPos                                   uint64
 	ApprovedBy                                    control.Principal
 	ApprovedFrom                                  string
@@ -230,13 +231,25 @@ func (d *DeferredInputs) enqueue(ctx context.Context, a *api, req control.Deferr
 		r.payload = deferredPayload{Principal: a.caller.Principal, From: a.caller.From, Mark: a.caller.Mark, Text: req.Text}
 		var sourceState string
 		if err := tx.QueryRowContext(ctx, `SELECT id,state FROM sessions WHERE thread_id=? ORDER BY id DESC LIMIT 1`, r.issuer).Scan(&r.payload.SourceSession, &sourceState); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("supervisor session metadata is unavailable; retry after its existing session is established: %w", ErrForbidden)
+			}
 			return err
 		}
-		if err := tx.QueryRowContext(ctx, `SELECT t.repo,t.machine,w.id,s.agent_session_id FROM threads t JOIN workspaces w ON w.thread_id=t.id JOIN sessions s ON s.id=? WHERE t.id=?`, sid, r.Target).Scan(&r.payload.Repo, &r.payload.Machine, &r.payload.Workspace, &r.payload.Conversation); err != nil {
+		// Ordinary launch records threads.workspace; it does not create a
+		// legacy workspaces row. Bind the canonical path and retain any old
+		// row identity as an additional guard, without manufacturing one.
+		if err := tx.QueryRowContext(ctx, `SELECT t.repo,t.machine,t.workspace,coalesce(w.id,0),s.agent_session_id FROM threads t JOIN sessions s ON s.id=? AND s.thread_id=t.id LEFT JOIN workspaces w ON w.thread_id=t.id WHERE t.id=?`, sid, r.Target).Scan(&r.payload.Repo, &r.payload.Machine, &r.payload.WorkspaceDir, &r.payload.Workspace, &r.payload.Conversation); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("worker metadata is unavailable; retry after the existing worker metadata is restored: %w", control.ErrNotSupported)
+			}
 			return err
 		}
-		if r.payload.Conversation == "" {
-			return fmt.Errorf("worker conversation identity is not established: %w", session.ErrRefused)
+		if strings.TrimSpace(r.payload.WorkspaceDir) == "" {
+			return fmt.Errorf("worker workspace metadata is unavailable; retry after the existing workspace metadata is restored: %w", control.ErrNotSupported)
+		}
+		if strings.TrimSpace(r.payload.Conversation) == "" {
+			return fmt.Errorf("worker conversation identity is not established; retry after the existing worker reports its identity: %w", control.ErrNotSupported)
 		}
 		if err := tx.QueryRowContext(ctx, `SELECT coalesce(max(pos),0) FROM events WHERE thread_id=? AND kind='request'`, r.Target).Scan(&r.payload.QuestionPos); err != nil {
 			return err
@@ -290,7 +303,7 @@ func (d *DeferredInputs) authorityTx(ctx context.Context, tx *store.Tx, r deferr
 		return refuse()
 	}
 	a := d.Core.As(c).(*api)
-	if a.caller.Principal != r.payload.Principal || a.act(control.OpSend, "DeferredSend", r.scope) != nil {
+	if a.caller.Principal != r.payload.Principal || a.act(ctx, control.OpSend, "DeferredSend", r.scope) != nil {
 		return refuse()
 	}
 	var sid int64
@@ -322,13 +335,21 @@ func (d *DeferredInputs) authorityTx(ctx context.Context, tx *store.Tx, r deferr
 func (d *DeferredInputs) targetTx(ctx context.Context, tx *store.Tx, r deferredRecord) (control.State, error) {
 	var sid, workspace int64
 	var state control.State
-	var conversation, repo, machine, scope string
+	var conversation, workspaceDir, repo, machine, scope string
 	var confined bool
-	err := tx.QueryRowContext(ctx, `SELECT s.id,s.state,s.agent_session_id,w.id,t.repo,t.machine,t.scope,t.confined FROM threads t JOIN sessions s ON s.thread_id=t.id JOIN workspaces w ON w.thread_id=t.id WHERE t.id=? ORDER BY s.id DESC LIMIT 1`, r.Target).Scan(&sid, &state, &conversation, &workspace, &repo, &machine, &scope, &confined)
+	err := tx.QueryRowContext(ctx, `SELECT s.id,s.state,s.agent_session_id,t.workspace,coalesce(w.id,0),t.repo,t.machine,t.scope,t.confined FROM threads t JOIN sessions s ON s.thread_id=t.id LEFT JOIN workspaces w ON w.thread_id=t.id WHERE t.id=? ORDER BY s.id DESC LIMIT 1`, r.Target).Scan(&sid, &state, &conversation, &workspaceDir, &workspace, &repo, &machine, &scope, &confined)
+	if errors.Is(err, sql.ErrNoRows) {
+		return state, fmt.Errorf("worker metadata is unavailable; retry after the existing worker metadata is restored: %w", control.ErrNotSupported)
+	}
 	if err != nil {
 		return state, err
 	}
-	if sid != r.Session || conversation != r.payload.Conversation || workspace != r.payload.Workspace || repo != r.payload.Repo || machine != r.payload.Machine || machine != store.LocalMachine || scope != r.scope || confined {
+	// Old receipts bind only a positive legacy row id. Keep that guard;
+	// never upgrade an unbound receipt from the target's current metadata.
+	if strings.TrimSpace(workspaceDir) == "" || strings.TrimSpace(conversation) == "" || r.payload.WorkspaceDir == "" && r.payload.Workspace <= 0 {
+		return state, fmt.Errorf("worker identity metadata is unavailable; inspect the receipt before retrying: %w", control.ErrNotSupported)
+	}
+	if sid != r.Session || conversation != r.payload.Conversation || r.payload.WorkspaceDir != "" && workspaceDir != r.payload.WorkspaceDir || workspace != r.payload.Workspace || repo != r.payload.Repo || machine != r.payload.Machine || machine != store.LocalMachine || scope != r.scope || confined {
 		return state, fmt.Errorf("deferred worker identity changed: %w", session.ErrRefused)
 	}
 	if state == control.Closed || state == control.Removed || state == control.Failed {

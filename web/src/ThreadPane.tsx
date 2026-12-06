@@ -11,6 +11,7 @@ import { InputBox } from "./InputBox";
 import { Answers, useOpenRequests } from "./Answers";
 import { StopButton } from "./StopButton";
 import { TerminalView, type Typing } from "./TerminalView";
+import { WorkSummary } from "./WorkSummary";
 
 // probeRetry is how long a pane waits before it asks again whether its
 // session has a terminal.
@@ -164,6 +165,7 @@ export function ThreadPane(props: {
           {mayAct && <StopButton x={x} subscribe={subscribe} opens={opens} />}
         </div>
       </div>
+      <WorkSummary x={x} requests={requests} />
       {start.failed && <FailedStartView key={`${x.id}/${start.failed.session}`} x={x} f={start.failed} mayAct={mayAct === true} onOpen={onOpen} />}
       {view === "terminal" && start.chosen && (
         <p className="start-chosen" role="status" data-start-chosen="">

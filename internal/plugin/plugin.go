@@ -42,11 +42,11 @@ var points = map[string]Failure{
 
 // operations are the operations of the control protocol, as
 // docs/protocol.md lists them; a test keeps the two equal.
-var operations = []string{"Answer", "AskInterrupt", "AttachTerminal", "AttachWorker", "Clients", "Close", "DeferredSend", "End", "Events", "Files", "Forge", "HostKeys", "HostScreen", "HostTerminals", "HostView", "Layout", "Limits", "Link",
-	"OperateHost", "Release", "Remind", "Remove", "Reopen", "Scopes", "Send", "SetLayout", "SetName", "SignInLink", "Start", "StartWithoutSettings", "Stop", "TakeIn", "Terminal", "Thread", "ThreadEvents", "Threads", "Trust", "Trusts", "Untrust", "Workspace"}
+var operations = []string{"Answer", "AskInterrupt", "AttachTerminal", "AttachWorker", "Clients", "Close", "DashboardSetup", "DeferredSend", "End", "Events", "Files", "Forge", "HostKeys", "HostScreen", "HostStatus", "HostTerminals", "HostView", "Layout", "Limits", "Link", "OperateHost", "PluginView", "PluginViews",
+	"Release", "Remind", "Remove", "Reopen", "Scopes", "Send", "SetLayout", "SetName", "SignInLink", "Start", "StartWithoutSettings", "Stop", "TakeIn", "Terminal", "Thread", "ThreadEvents", "Threads", "Trust", "Trusts", "Untrust", "Workspace"}
 
 // never are the operations no plugin is given, whatever its manifest and
-// its config say: the dashboard's sign-in; the terminals on the host, read
+// its config say: the dashboard's setup and sign-in; the terminals on the host, read
 // or typed into; a terminal attached to an agent, which reaches the agent
 // past the core's checks; closing, removing or reopening a thread, which
 // ends, deletes or brings back a person's work; taking in a window a person started, or
@@ -56,8 +56,8 @@ var operations = []string{"Answer", "AskInterrupt", "AttachTerminal", "AttachWor
 // directory, its alone too; trusting the files a start-up dialog
 // named, which lets a repository run commands, or withdrawing that; and
 // answering such a dialog otherwise, which a person does from chat.
-// Durable management sends also require the daemon's supervisor-only grant.
-var never = []string{"SignInLink", "HostTerminals", "HostScreen", "HostView", "OperateHost", "HostKeys", "End",
+// Durable management sends and local host status also require the daemon's supervisor-only grant.
+var never = []string{"HostStatus", "PluginViews", "PluginView", "DashboardSetup", "SignInLink", "HostTerminals", "HostScreen", "HostView", "OperateHost", "HostKeys", "End",
 	"AttachTerminal", "AttachWorker", "Close", "Remove", "Reopen", "TakeIn", "Release", "Forge", "Remind", "Files", "Trust", "Untrust", "StartWithoutSettings", "DeferredSend"}
 
 // classes are the classes of Caller.May that the operations a plugin may
@@ -126,9 +126,10 @@ type Grant struct {
 	Scopes    []string // the scopes it may see and act in
 	// Operations are the control operations it may call, Events the event
 	// kinds it may read, and Hooks the hook points it handles.
-	Operations []string
-	Events     []control.EventKind
-	Hooks      []Hook
+	Operations     []string
+	Events         []control.EventKind
+	Hooks          []Hook
+	DashboardViews []control.PluginView // explicit owner-view grants, independent of operations/text
 	// Conversation is whether it may read message text: the manifest asks
 	// for it and the config grants it.
 	Conversation bool
@@ -152,7 +153,7 @@ const prefix = "config: "
 
 var (
 	entryKeys = []string{"id", "path", "sha256", "external", "token_file", "scopes",
-		"operations", "events", "hooks", "conversation", "settings"}
+		"operations", "events", "hooks", "conversation", "settings", "dashboard_views"}
 	entryHookKeys = []string{"point", "timeout", "on_failure"}
 )
 
@@ -213,6 +214,9 @@ func load(key string, raw json.RawMessage, scopes []string, ids map[string]bool)
 		return g, o.fail("id", "%q, but the plugin's manifest says %q", g.ID, m.ID)
 	}
 	g.Version, g.Protocol, g.Schema = m.Version, m.Protocol, m.Config
+	if g.DashboardViews, err = grantViews(o, m.DashboardViews); err != nil {
+		return g, err
+	}
 
 	if g.Operations, err = narrow(o, "operations", m.Operations, checkOperation); err != nil {
 		return g, err

@@ -18,6 +18,7 @@ import (
 // daemon's start with one line that names the key, before the database
 // is opened.
 func TestRunRefusesAPluginWithoutAManifest(t *testing.T) {
+	t.Parallel()
 	root := newRoot(t)
 	file := filepath.Join(root, instance.ConfigFile)
 	b, err := os.ReadFile(file)

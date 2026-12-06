@@ -791,6 +791,112 @@ var migrations = []Migration{
 	awayMigration,
 	deferredMigration,
 	limitObservationsMigration,
+	dashboardSetupMigration,
+	dashboardAccessMigration,
+	dashboardDecisionMigration,
+	{Name: "input_attachments", Up: execAll(
+		`CREATE TABLE input_attachments (
+   id INTEGER PRIMARY KEY AUTOINCREMENT,
+   session_id INTEGER NOT NULL REFERENCES sessions(id),
+   message TEXT NOT NULL,
+   ordinal INTEGER NOT NULL,
+   name TEXT NOT NULL,
+   path TEXT NOT NULL DEFAULT '',
+   digest TEXT NOT NULL DEFAULT '',
+   identity TEXT NOT NULL DEFAULT '',
+   size INTEGER NOT NULL DEFAULT 0,
+   given INTEGER NOT NULL DEFAULT 0,
+   reason TEXT NOT NULL DEFAULT '',
+   UNIQUE(session_id, message, ordinal)
+  )`,
+	)},
+	approvalInputMigration,
+	// A restored chat link must not replay events produced while it was
+	// unserved, even if its client's event cursor never saw that scope.
+	// Zero preserves existing links; the front end sets the boundary when
+	// settling a revoked or restored link (#1036).
+	{Name: "links.output_after", Up: execAll(
+		`ALTER TABLE links ADD COLUMN output_after INTEGER NOT NULL DEFAULT 0`,
+		// Keep each naming event separately so a restored link can omit
+		// earlier names/counts before a quiet-hours summary is rendered.
+		// Existing rollups all precede any new restoration boundary.
+		`CREATE TABLE chat_named_events (
+			client TEXT NOT NULL,
+			thread INTEGER NOT NULL,
+			end_at INTEGER NOT NULL,
+			name   TEXT NOT NULL,
+			times  INTEGER NOT NULL,
+			pos    INTEGER NOT NULL,
+			PRIMARY KEY (client, thread, end_at, name, pos)
+		)`,
+		`INSERT INTO chat_named_events SELECT client, thread, end_at, name, times, pos FROM chat_named`,
+		`DROP TABLE chat_named`,
+		`ALTER TABLE chat_named_events RENAME TO chat_named`,
+	)},
+	{Name: "chat_triggers.opened", Up: execAll(
+		`ALTER TABLE chat_triggers ADD COLUMN opened INTEGER NOT NULL DEFAULT 0`,
+	)},
+	reportOffersMigration,
+	versionOutagesMigration,
+	reportSummaryMigration,
+	conversationLimits,
+	// The accepted input's confined origin, at the event-log boundary before
+	// it was taken. Keeping the history routes old turn ends consistently.
+	{Name: "thread_homes", Up: execAll(
+		`ALTER TABLE supervisor_asked ADD COLUMN woken_home INTEGER NOT NULL DEFAULT 0`,
+		`CREATE TABLE supervisor_conversation_given (
+			scope TEXT NOT NULL,
+			home INTEGER NOT NULL,
+			thread INTEGER NOT NULL,
+			upto INTEGER NOT NULL,
+			PRIMARY KEY (scope, home, thread)
+		)`,
+		`CREATE TABLE thread_homes (
+			thread INTEGER NOT NULL REFERENCES threads(id),
+			after INTEGER NOT NULL,
+			home INTEGER NOT NULL REFERENCES threads(id),
+			PRIMARY KEY (thread, after)
+		)`,
+		`CREATE TABLE supervisor_conversation_wakes (
+			scope TEXT NOT NULL,
+			thread INTEGER NOT NULL,
+			pos INTEGER NOT NULL,
+			since INTEGER NOT NULL,
+			retired INTEGER NOT NULL DEFAULT 0,
+			send_to INTEGER,
+			send_key TEXT,
+			send_text TEXT,
+			send_files TEXT,
+			PRIMARY KEY (scope, thread)
+		)`,
+	)},
+	supervisorStopMigration,
+	callScanMigration,
+	// Only turns after this id belong to the session's current agent
+	// process. A daemon reconnect keeps it; a new agent launch advances it.
+	// Zero keeps existing sessions' background counts until their next
+	// launch, without changing the historical turns (#810).
+	{Name: "sessions.agent_after_turn", Up: execAll(
+		`ALTER TABLE sessions ADD COLUMN agent_after_turn INTEGER NOT NULL DEFAULT 0`,
+	)},
+	{Name: "chat_call_retries", Up: execAll(
+		`CREATE TABLE chat_call_retries (
+			client TEXT NOT NULL,
+			channel TEXT NOT NULL,
+			thread TEXT NOT NULL,
+			message TEXT NOT NULL,
+			at INTEGER NOT NULL,
+			PRIMARY KEY (client, channel, thread, message)
+		)`,
+	)},
+	// The attach API precedes the terminal reaching its host. Protect that
+	// preparation for the idle period, also across daemon reconnects (#826).
+	{Name: "sessions.attach_requested_at", Up: execAll(
+		`ALTER TABLE sessions ADD COLUMN attach_requested_at INTEGER NOT NULL DEFAULT 0`,
+	)},
+	// Older binaries must not silently drop daemon-only copy capabilities
+	// from pending inputs or approved proposals stored by this version.
+	{Name: "scope file copy receipts", Up: execAll()},
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {

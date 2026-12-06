@@ -129,7 +129,7 @@ func (r *operateRig) ends() int { return strings.Count(r.logged(), `msg="host in
 // sends nothing else; switched off, the tab is read-only again within a
 // second and says so; closing the tab ends the operation.
 func TestDashboardOperateInThePage(t *testing.T) {
-	r := newOperateRig(t, "5m")
+	r := newOperateRig(t, "5m", nil)
 	startThread(t, r.root, "t1", "reply from a thread")
 	b := r.operatePage(t, signinLink(t, r.root))
 
@@ -245,11 +245,11 @@ func TestDashboardOperateInThePage(t *testing.T) {
 		t.Errorf("keys sent %q, want %q", keys, w)
 	}
 
-	// Away to another tab and back while on: the pane's terminal, made
-	// again, still takes keys.
+	// Away to Overview and back while on: the same mounted terminal
+	// retains its operation and still takes keys.
 	had, _ := os.ReadFile(r.got) // the pane's cat writes on after what it wrote
-	b.click(`.tab[data-tab=all] .tab-main`)
-	b.until("the All threads tab", `!!document.querySelector('.tab.active[data-tab=all]')`)
+	b.click(`[data-app-view=overview]`)
+	b.until("the All threads tab", `!!document.querySelector('[data-app-panel=overview][data-active=true]')`)
 	b.click(r.paneTab() + " .tab-main")
 	b.until("the pane's tab again, still on", fmt.Sprintf(`document.querySelector('.pane.active [data-operate]')?.dataset.operate === 'on' && !!document.querySelector(%q)`, active(fmt.Sprintf("[data-host-screen=%q] textarea", r.pane))))
 	r.focusPane(b)
@@ -322,7 +322,7 @@ func TestDashboardOperateInThePage(t *testing.T) {
 // An operation that ends by itself, after the idle period and when the
 // pane goes, makes the tab read-only again within a second, and says why.
 func TestDashboardOperateEndsInThePage(t *testing.T) {
-	r := newOperateRig(t, "2s")
+	r := newOperateRig(t, "2s", nil)
 	startThread(t, r.root, "t1", "reply from a thread")
 	b := r.operatePage(t, signinLink(t, r.root))
 	r.openPane(b)
@@ -344,7 +344,8 @@ func TestDashboardOperateEndsInThePage(t *testing.T) {
 // With host input off, a host pane's tab shows no switch: the server says
 // the person may not operate.
 func TestDashboardOperateSwitchNeedsHostInput(t *testing.T) {
-	r := newOperateRigWith(t, "5m", false)
+	t.Parallel()
+	r := newOperateRigWith(t, "5m", false, nil)
 	startThread(t, r.root, "t1", "reply from a thread")
 	b := r.operatePage(t, signinLink(t, r.root))
 	r.openPane(b)
@@ -362,8 +363,9 @@ func TestDashboardOperateSwitchNeedsHostInput(t *testing.T) {
 // more than five minutes old is told to sign in again, and a fresh sign-in
 // starts at once.
 func TestDashboardOperateOnTheWebInThePage(t *testing.T) {
+	t.Parallel()
 	t.Run("a passkey", func(t *testing.T) {
-		r := newOperateRig(t, "5m")
+		r := newOperateRig(t, "5m", nil)
 		startThread(t, r.root, "t1", "reply from a thread")
 		b := r.operatePage(t, signinLink(t, r.root, "--web"), "--host-resolver-rules=MAP "+webName+" 127.0.0.1",
 			"--ignore-certificate-errors-spki-list="+base64.StdEncoding.EncodeToString(r.spki))
@@ -410,8 +412,8 @@ func TestDashboardOperateOnTheWebInThePage(t *testing.T) {
 	})
 
 	t.Run("no passkey", func(t *testing.T) {
-		clock := useClock(t)
-		r := newOperateRig(t, "5m")
+		clock := newClock()
+		r := newOperateRig(t, "5m", clock)
 		clock.add(2 * time.Second) // a sign-in in the second the server started counts as before it
 		startThread(t, r.root, "t1", "reply from a thread")
 		flags := []string{"--host-resolver-rules=MAP " + webName + " 127.0.0.1",

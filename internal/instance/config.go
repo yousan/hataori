@@ -18,8 +18,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yousan/hataori/internal/activity"
 	"github.com/yousan/hataori/internal/people"
 	"github.com/yousan/hataori/internal/registry"
+	"github.com/yousan/hataori/internal/workspace"
 )
 
 // ConfigFile is the config's path relative to the root.
@@ -42,6 +44,9 @@ type Config struct {
 	Idle    time.Duration // idle period before a session is put to sleep
 	Model   string        // default model of a scope without one; empty for the agent's own default
 	Effort  string        // default effort of a scope without one; empty for the agent's own default
+	// MaxResidentAgents is "max_resident_agents": zero or absent leaves
+	// the managed agent count unlimited. Protected sessions may exceed it.
+	MaxResidentAgents int
 	// ContextBytes caps, in bytes, the thread's earlier inputs and final
 	// answers given to a session that replaces one whose conversation the
 	// agent no longer has (section 4.5). "context_bytes"; 8192 when absent.
@@ -55,6 +60,11 @@ type Config struct {
 	// command for the owner (section 4.7); "login_relay": false switches it
 	// off, and the alert stays.
 	LoginRelay bool
+	// ReportOffers sends private failure draft offers; default true.
+	ReportOffers bool
+	// ProgressLogs publishes detailed per-turn tool activity; default true.
+	ProgressLogs    bool
+	ProgressLogMode activity.Mode
 	// HostTerminals is whether the owner may list and read the terminals on
 	// the host that hataori does not own (section 7.2); "host_terminals",
 	// off when absent.
@@ -110,6 +120,10 @@ type AgentDefaults struct{ Model, Effort string }
 
 // Scope is the config of one scope.
 type Scope struct {
+	// ProgressLogs inherits the global value unless explicitly overridden.
+	ProgressLogs    bool
+	ProgressLogMode activity.Mode
+
 	Key     string   // opaque; for chat, a channel
 	Name    string   // what the dashboard calls it; empty for its channel's name, else its key
 	Client  string   // name of the client that owns the scope
@@ -117,6 +131,8 @@ type Scope struct {
 	Agent   string   // "agent": the adapter of threads started here; empty for Config.Agent
 	Model   string   // default model; empty for the agent's own default
 	Effort  string   // default effort; empty for the agent's own default
+	Calls   string   // channel calls: "worker" or "conversation"
+	Repo    string   // default repository for channel calls that start workers
 	People  []string // names of the people who may act here besides the owner
 	// Machines restricts ordinary starts. Nil permits all configured machines;
 	// a non-nil empty list permits none. Confined threads stay local.
@@ -204,6 +220,9 @@ type Supervisor struct {
 	// section 7.1, "Its directory and its notes"). Each is absolute, and no
 	// two have the same base name, also when told apart by case only.
 	Files []string
+	// Workers is the scoped running-worker target; zero disables capacity wakes.
+	// Parsing stores the target only; wake delivery is wired separately.
+	Workers int
 }
 
 // Repo is one entry of a supervisor's repos.
@@ -331,6 +350,7 @@ type fileSupervisor struct {
 		To   string `json:"to"`
 		Zone string `json:"zone"`
 	} `json:"quiet_hours"`
+	Workers json.RawMessage `json:"workers"`
 }
 
 // Dashboard is the "dashboard" section of the config: a loopback listener,
@@ -408,15 +428,19 @@ type fileWeb struct {
 
 // The config as written in the file.
 type fileConfig struct {
+	ProgressLogs     *bool                      `json:"progress_logs"`
+	ProgressLogMode  *string                    `json:"progress_log_mode"`
 	MachineAwayGrace string                     `json:"machine_away_grace"`
 	Owner            string                     `json:"owner"`
 	Agent            string                     `json:"agent"`
 	People           *[]filePerson              `json:"people"`
 	Trigger          string                     `json:"trigger"`
 	Idle             string                     `json:"idle"`
+	Resident         int                        `json:"max_resident_agents"`
 	Model            string                     `json:"model"`
 	Effort           string                     `json:"effort"`
 	Context          *int                       `json:"context_bytes"`
+	ReportOffers     *bool                      `json:"report_offers"`
 	LoginRelay       *bool                      `json:"login_relay"`
 	HostTerms        bool                       `json:"host_terminals"`
 	HostInput        bool                       `json:"host_input"`
@@ -446,6 +470,9 @@ const (
 )
 
 type fileScope struct {
+	ProgressLogs    *bool   `json:"progress_logs"`
+	ProgressLogMode *string `json:"progress_log_mode"`
+
 	Key        string          `json:"key"`
 	Name       string          `json:"name"`
 	Client     string          `json:"client"`
@@ -453,6 +480,8 @@ type fileScope struct {
 	Agent      string          `json:"agent"`
 	Model      string          `json:"model"`
 	Effort     string          `json:"effort"`
+	Calls      string          `json:"calls"`
+	Repo       string          `json:"repo"`
 	People     []string        `json:"people"`
 	Posters    []string        `json:"posters"`
 	Supervisor *fileSupervisor `json:"supervisor"`
@@ -464,8 +493,9 @@ type fileScope struct {
 }
 
 type filePerson struct {
-	Name string   `json:"name"`
-	IDs  []string `json:"ids"`
+	Automation bool     `json:"automation"`
+	Name       string   `json:"name"`
+	IDs        []string `json:"ids"`
 }
 
 // ParseConfig parses a config. Every error is one line that names the key.
@@ -484,20 +514,27 @@ func ParseConfig(data []byte) (*Config, error) {
 		return nil, errors.New("config: unexpected data after the top-level object")
 	}
 
+	mode, err := activity.ResolveMode(f.ProgressLogMode, f.ProgressLogs, activity.FinalOnly)
+	if err != nil {
+		return nil, fmt.Errorf("config: %w", err)
+	}
 	c := &Config{
-		LoginRelay:    f.LoginRelay == nil || *f.LoginRelay,
-		HostTerminals: f.HostTerms,
-		HostInput:     f.HostInput,
-		HostInputIdle: 5 * time.Minute,
-		Owner:         strings.TrimSpace(f.Owner),
-		Agent:         strings.TrimSpace(f.Agent),
-		Trigger:       strings.TrimSpace(f.Trigger),
-		Model:         strings.TrimSpace(f.Model),
-		Effort:        strings.TrimSpace(f.Effort),
-		Forges:        raw(f.Forges),
-		Drivers:       raw(f.Drivers),
-		Adapters:      raw(f.Adapters),
-		Plugins:       f.Plugins,
+		LoginRelay:      f.LoginRelay == nil || *f.LoginRelay,
+		ReportOffers:    f.ReportOffers == nil || *f.ReportOffers,
+		ProgressLogs:    mode != activity.Off,
+		ProgressLogMode: mode,
+		HostTerminals:   f.HostTerms,
+		HostInput:       f.HostInput,
+		HostInputIdle:   5 * time.Minute,
+		Owner:           strings.TrimSpace(f.Owner),
+		Agent:           strings.TrimSpace(f.Agent),
+		Trigger:         strings.TrimSpace(f.Trigger),
+		Model:           strings.TrimSpace(f.Model),
+		Effort:          strings.TrimSpace(f.Effort),
+		Forges:          raw(f.Forges),
+		Drivers:         raw(f.Drivers),
+		Adapters:        raw(f.Adapters),
+		Plugins:         f.Plugins,
 	}
 	if c.Agent == "" && len(c.Adapters) == 1 {
 		for name := range c.Adapters {
@@ -555,6 +592,10 @@ func ParseConfig(data []byte) (*Config, error) {
 		return nil, fmt.Errorf("config: key %q: %q is not a positive duration such as \"30m\"", "idle", idle)
 	}
 	c.Idle = d
+	if f.Resident < 0 {
+		return nil, fmt.Errorf("config: key %q: %d is not a non-negative process count", "max_resident_agents", f.Resident)
+	}
+	c.MaxResidentAgents = f.Resident
 	c.MachineAwayGrace = 30 * time.Second
 	if f.MachineAwayGrace != "" {
 		v, err := time.ParseDuration(f.MachineAwayGrace)
@@ -635,7 +676,29 @@ func ParseConfig(data []byte) (*Config, error) {
 			ArchiveWhenAsleep: s.ArchiveWhenAsleep,
 			Model:             strings.TrimSpace(s.Model),
 			Effort:            strings.TrimSpace(s.Effort),
+			Calls:             strings.TrimSpace(s.Calls),
+			Repo:              strings.TrimSpace(s.Repo),
 		}
+		if sc.Repo != "" {
+			if err := workspace.CheckAddress(sc.Repo); err != nil {
+				return nil, fmt.Errorf("config: key %q: %v", key+".repo", err)
+			}
+		}
+		switch sc.Calls {
+		case "":
+			sc.Calls = "conversation"
+			if sc.Repo != "" {
+				sc.Calls = "worker"
+			}
+		case "worker", "conversation":
+		default:
+			return nil, fmt.Errorf("config: key %q: expected \"worker\" or \"conversation\"", key+".calls")
+		}
+		sc.ProgressLogMode, err = activity.ResolveMode(s.ProgressLogMode, s.ProgressLogs, c.ProgressLogMode)
+		if err != nil {
+			return nil, fmt.Errorf("config: %s: %w", key, err)
+		}
+		sc.ProgressLogs = sc.ProgressLogMode != activity.Off
 		if sc.Machines, err = machineReferences(s.Machines, c.Machines, key+".machines"); err != nil {
 			return nil, err
 		}
@@ -759,6 +822,11 @@ func ParseConfig(data []byte) (*Config, error) {
 			if err := sc.Supervisor.posts(sv, key+".supervisor"); err != nil {
 				return nil, err
 			}
+			if len(sv.Workers) != 0 {
+				if err := json.Unmarshal(sv.Workers, &sc.Supervisor.Workers); err != nil || sc.Supervisor.Workers < 0 {
+					return nil, fmt.Errorf("config: key %q must be a non-negative integer", key+".supervisor.workers")
+				}
+			}
 			bases := map[string]int{}
 			for j, f := range sv.Files {
 				k := fmt.Sprintf("%s.supervisor.files[%d]", key, j)
@@ -872,7 +940,7 @@ func (c *Config) people(list []filePerson, scopes []fileScope) error {
 	names, owners := map[string]bool{}, map[string]string{} // id → name
 	for i, fp := range list {
 		key := fmt.Sprintf("people[%d]", i)
-		p := people.Person{Name: strings.TrimSpace(fp.Name)}
+		p := people.Person{Name: strings.TrimSpace(fp.Name), Automation: fp.Automation}
 		switch {
 		case p.Name == "":
 			return missing(key + ".name")

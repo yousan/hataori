@@ -340,7 +340,12 @@ func (s *Server) attach(w http.ResponseWriter, r *http.Request) {
 			end("stopping")
 			return
 		case <-ctx.Done():
-			end("session ended")
+			select {
+			case <-s.closing:
+				end("stopping")
+			default:
+				end("session ended")
+			}
 			return
 		case <-pings.C:
 			c.mu.Lock()
