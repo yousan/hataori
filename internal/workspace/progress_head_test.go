@@ -5,6 +5,7 @@ package workspace
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -343,6 +344,74 @@ func TestProgressHeadChangesNothing(t *testing.T) {
 // A partial clone is not read: with git that does not know GIT_NO_LAZY_FETCH,
 // reading a missing object would start a fetch from the promisor remote, even
 // with HEAD's own object missing and the remote's transport allowed.
+// newPartialCloneMissingHead makes a clone whose configuration has keys,
+// whose remote is reachable over file://, and whose HEAD names a commit that
+// only the remote has.
+func newPartialCloneMissingHead(t *testing.T, keys ...string) *repoFixture {
+	t.Helper()
+	f := newRepo(t)
+	work := filepath.Join(f.home, "work")
+	if err := os.WriteFile(filepath.Join(work, "a"), []byte("only on the remote\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.git(work, "commit", "-q", "-am", "remote only")
+	f.git(work, "push", "-q", f.bare, "main")
+	head := f.git(work, "rev-parse", "HEAD")
+	for i := 0; i < len(keys); i += 2 {
+		f.git(f.clone, "config", keys[i], keys[i+1])
+	}
+	f.git(f.clone, "config", "protocol.file.allow", "always")
+	if err := os.WriteFile(filepath.Join(f.clone, ".git", "HEAD"), []byte(head+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+// A promisor remote that appears after the partial-clone check, read by a
+// git that ignores GIT_NO_LAZY_FETCH, still starts no fetch: the git below
+// finds no promisor at the check, as if it were added later, and drops
+// GIT_NO_LAZY_FETCH, as git before 2.44 does.
+func TestProgressHeadStartsNoFetchForALatePromisor(t *testing.T) {
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newPartialCloneMissingHead(t, "remote.origin.promisor", "true")
+	trace := filepath.Join(f.home, "trace")
+	bin := filepath.Join(f.home, "bin")
+	os.Mkdir(bin, 0o700)
+	script := "#!/bin/sh\n" +
+		`case "$*" in *" config "*) exit 1 ;; esac` + "\n" +
+		"unset GIT_NO_LAZY_FETCH\n" +
+		"GIT_TRACE='" + trace + "' exec '" + real + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	before, remote := snapshot(t, f.clone), snapshot(t, f.bare)
+
+	got := observeProgressHead(context.Background(), f.clone)
+	if got.State == progressHeadKnown {
+		t.Errorf("got %+v, want no known HEAD", got)
+	}
+	b, err := os.ReadFile(trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "show-ref") {
+		t.Fatalf("git did not read HEAD:\n%s", b)
+	}
+	if strings.Contains(string(b), "built-in: git fetch") {
+		t.Errorf("git started a fetch:\n%s", b)
+	}
+	if after := snapshot(t, f.clone); !mapsEqual(before, after) {
+		t.Errorf("the workspace changed:\n%s", snapshotDiff(before, after))
+	}
+	if after := snapshot(t, f.bare); !mapsEqual(remote, after) {
+		t.Errorf("the remote changed:\n%s", snapshotDiff(remote, after))
+	}
+}
+
 func TestProgressHeadFetchesNothing(t *testing.T) {
 	for _, keys := range [][]string{
 		{"core.repositoryformatversion", "1", "extensions.partialClone", "origin"},
@@ -351,21 +420,7 @@ func TestProgressHeadFetchesNothing(t *testing.T) {
 		{"remote..promisor", "true"},
 		{"remote.promisor", "true"},
 	} {
-		f := newRepo(t)
-		work := filepath.Join(f.home, "work")
-		if err := os.WriteFile(filepath.Join(work, "a"), []byte("only on the remote\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		f.git(work, "commit", "-q", "-am", "remote only")
-		f.git(work, "push", "-q", f.bare, "main")
-		head := f.git(work, "rev-parse", "HEAD")
-		for i := 0; i < len(keys); i += 2 {
-			f.git(f.clone, "config", keys[i], keys[i+1])
-		}
-		f.git(f.clone, "config", "protocol.file.allow", "always")
-		if err := os.WriteFile(filepath.Join(f.clone, ".git", "HEAD"), []byte(head+"\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		f := newPartialCloneMissingHead(t, keys...)
 		before, remote := snapshot(t, f.clone), snapshot(t, f.bare)
 
 		wantProgressHead(t, observeProgressHead(context.Background(), f.clone), progressHead{State: progressHeadFailed, Reason: progressHeadPartialClone})
@@ -481,7 +536,7 @@ func TestProgressHeadRunsOnlyReadOnlyGit(t *testing.T) {
 			}
 			// The shell that runs the fake adds variables of its own; any of
 			// git's or the caller's would be the daemon's.
-			allowed := map[string]bool{"GIT_CONFIG_NOSYSTEM": true, "GIT_CONFIG_GLOBAL": true, "GIT_ATTR_NOSYSTEM": true,
+			allowed := map[string]bool{"GIT_EXEC_PATH": true, "GIT_CONFIG_NOSYSTEM": true, "GIT_CONFIG_GLOBAL": true, "GIT_ATTR_NOSYSTEM": true,
 				"GIT_DIR": true, "GIT_OPTIONAL_LOCKS": true, "GIT_NO_LAZY_FETCH": true, "GIT_ALLOW_PROTOCOL": true,
 				"GIT_NO_REPLACE_OBJECTS": true, "GIT_TERMINAL_PROMPT": true}
 			for k := range env {
@@ -492,6 +547,11 @@ func TestProgressHeadRunsOnlyReadOnlyGit(t *testing.T) {
 			for _, k := range []string{"GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL", "GIT_OPTIONAL_LOCKS", "GIT_NO_LAZY_FETCH", "GIT_TERMINAL_PROMPT"} {
 				if _, ok := env[k]; !ok {
 					t.Errorf("git's environment lacks %s", k)
+				}
+			}
+			for _, k := range []string{"GIT_EXEC_PATH", "PATH"} {
+				if v := env[k]; v != os.DevNull {
+					t.Errorf("git's %s is %q, want %s", k, v, os.DevNull)
 				}
 			}
 			if v, ok := env["GIT_ALLOW_PROTOCOL"]; !ok || v != "" {

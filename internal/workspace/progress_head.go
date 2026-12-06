@@ -129,9 +129,8 @@ func readProgressHead(bounded context.Context, fail func(string) progressHead, l
 
 	// A repository with a promisor remote is a partial clone. Exit 1: none.
 	// The commands below read the configuration again, so a promisor added
-	// in between is not seen here; GIT_NO_LAZY_FETCH then keeps git from
-	// fetching, and where git ignores it, protocol.allow=never and the empty
-	// GIT_ALLOW_PROTOCOL refuse the fetch every transport.
+	// in between is not seen here; git then cannot start the fetch (see
+	// progressHeadEnv), whether or not it knows GIT_NO_LAZY_FETCH.
 	out, code, err := g.run(bounded, "config", "--name-only", "--get-regexp", progressHeadPromisorKeys)
 	switch {
 	case err == nil:
@@ -227,8 +226,8 @@ var progressHeadLookup = func(dir string) progressHeadPath {
 const progressHeadPromisorKeys = `^(extensions\.partialclone|remote\.(.*\.)?(promisor|partialclonefilter))$`
 
 // progressHeadEnv is the whole environment of the observation's git
-// commands. Only PATH comes from the daemon, so that git is the one the
-// daemon would run.
+// commands. git itself is found on the daemon's PATH, but the commands get
+// none of the daemon's variables.
 func progressHeadEnv(dir string) []string {
 	env := []string{
 		"LC_ALL=C",
@@ -249,9 +248,12 @@ func progressHeadEnv(dir string) []string {
 		"GIT_ALLOW_PROTOCOL=",
 		"GIT_NO_REPLACE_OBJECTS=1",
 		"GIT_TERMINAL_PROMPT=0",
-	}
-	if path, ok := os.LookupEnv("PATH"); ok {
-		env = append(env, "PATH="+path)
+		// git finds the programs it starts, such as the fetch of a partial
+		// clone's missing object, in its exec path and on PATH. Neither
+		// holds any, so git starts none, whatever its version: it fails
+		// before it forks. The commands below are built in and start none.
+		"GIT_EXEC_PATH=" + os.DevNull,
+		"PATH=" + os.DevNull,
 	}
 	return env
 }

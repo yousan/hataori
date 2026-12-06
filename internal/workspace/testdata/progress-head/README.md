@@ -17,7 +17,8 @@ git init -q -b main unborn
 echo fixture | git -C sha1 hash-object -w --stdin
 ```
 
-Each command ran as the observation runs it: with only `PATH`, `LC_ALL=C`,
+Each command ran as the observation runs it: with only `PATH=/dev/null`,
+`GIT_EXEC_PATH=/dev/null`, `LC_ALL=C`,
 `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_ATTR_NOSYSTEM=1`,
 `GIT_DIR=<repository>/.git`, `GIT_OPTIONAL_LOCKS=0`, `GIT_NO_LAZY_FETCH=1`,
 `GIT_NO_REPLACE_OBJECTS=1` and `GIT_TERMINAL_PROMPT=0` set, and with
