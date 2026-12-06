@@ -18,6 +18,7 @@ import (
 // committed page with a recording API fixture: no daemon, agent, tmux, host
 // terminal discovery, real config or external service is started or read.
 func TestDashboardChannelSelector(t *testing.T) {
+	t.Parallel()
 	for _, lang := range []string{"en", "ja"} {
 		t.Run(lang, func(t *testing.T) {
 			for _, scheme := range []string{"light", "dark"} {

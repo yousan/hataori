@@ -15,6 +15,7 @@ import (
 // A page catches up without gaps or repeats after a cut mid-turn and a
 // daemon restart.
 func TestDashboardFollowsTurnsAcrossReconnectAndRestart(t *testing.T) {
+	t.Parallel()
 	root := newRoot(t)
 	withDashboard(t, root, map[string]any{"listen": heldPort(t)})
 	stopDaemon := runDaemon(t, root)
