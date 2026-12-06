@@ -75,10 +75,17 @@ func observeProgressHead(ctx context.Context, dir string) progressHead {
 	if ctx.Err() != nil {
 		return progressHead{State: progressHeadFailed, Reason: progressHeadInterrupted}
 	}
-	abs, err := filepath.Abs(dir)
-	if err == nil {
-		abs, err = filepath.EvalSymlinks(abs)
+	// Symbolic links resolve before "..", as they do when git opens the
+	// path; filepath.Abs would drop "link/.." without following link.
+	path := dir
+	if !filepath.IsAbs(path) {
+		wd, err := os.Getwd()
+		if err != nil {
+			return progressHead{State: progressHeadFailed, Reason: progressHeadUnreadable}
+		}
+		path = wd + string(filepath.Separator) + path
 	}
+	abs, err := filepath.EvalSymlinks(path)
 	if missing(err) {
 		return progressHead{State: progressHeadMissing, Reason: progressHeadNoRepository}
 	} else if err != nil {
@@ -107,8 +114,10 @@ func observeProgressHead(ctx context.Context, dir string) progressHead {
 
 	// Exit 1 with --quiet: HEAD names nothing. An ID whose object is not
 	// there exits 128.
-	_, code, err := g.run(bounded, "show-ref", "--verify", "--quiet", "HEAD")
+	out, code, err := g.run(bounded, "show-ref", "--verify", "--quiet", "HEAD")
 	switch {
+	case err == nil && len(out) > 0:
+		return fail(progressHeadMalformed)
 	case err != nil && code == 1:
 		// No commit yet only when HEAD is a branch that does not exist; a
 		// branch that exists but cannot be read makes symbolic-ref fail.
@@ -124,7 +133,7 @@ func observeProgressHead(ctx context.Context, dir string) progressHead {
 		return fail(progressHeadReason(err))
 	}
 
-	out, _, err := g.run(bounded, "show-ref", "--verify", "--hash", "HEAD")
+	out, _, err = g.run(bounded, "show-ref", "--verify", "--hash", "HEAD")
 	if err != nil {
 		return fail(progressHeadReason(err))
 	}
@@ -139,6 +148,9 @@ func observeProgressHead(ctx context.Context, dir string) progressHead {
 	}
 	if !parseProgressHeadType(out) {
 		return fail(progressHeadNotCommit)
+	}
+	if bounded.Err() != nil { // stopped after git finished: still no answer
+		return fail(progressHeadGitFailed)
 	}
 	return progressHead{State: progressHeadKnown, Head: head}
 }
@@ -158,7 +170,12 @@ func progressHeadEnv(dir string) []string {
 		// looks for none elsewhere, not in a directory above.
 		"GIT_DIR=" + filepath.Join(dir, ".git"),
 		"GIT_OPTIONAL_LOCKS=0",
+		// A partial clone's missing object is not fetched: git that knows
+		// GIT_NO_LAZY_FETCH does not try, and an empty GIT_ALLOW_PROTOCOL
+		// refuses every transport over the repository's protocol.*.allow
+		// for git that does not.
 		"GIT_NO_LAZY_FETCH=1",
+		"GIT_ALLOW_PROTOCOL=",
 		"GIT_NO_REPLACE_OBJECTS=1",
 		"GIT_TERMINAL_PROMPT=0",
 	}

@@ -22,6 +22,8 @@ Each command ran as the observation runs it: with only `PATH`, `LC_ALL=C`,
 `GIT_DIR=<repository>/.git`, `GIT_OPTIONAL_LOCKS=0`, `GIT_NO_LAZY_FETCH=1`,
 `GIT_NO_REPLACE_OBJECTS=1` and `GIT_TERMINAL_PROMPT=0` set, and with
 `-c core.fsmonitor=false -c core.hooksPath=/dev/null -c protocol.allow=never`.
+The observation also sets an empty `GIT_ALLOW_PROTOCOL`, which refuses every
+transport and does not change these outputs.
 
 | File | Command | Exit |
 | --- | --- | --- |
