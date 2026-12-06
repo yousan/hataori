@@ -49,8 +49,16 @@ func (w *Worker) Status() Status { w.mu.Lock(); defer w.mu.Unlock(); return w.st
 // probe must verify identity, versions and inventory before readiness returns.
 func (w *Worker) Invalidate(cause Cause) { w.invalidate(cause, "") }
 
-func (w *Worker) invalidate(cause Cause, peer string) {
+func (w *Worker) invalidate(cause Cause, peer string) { w.invalidateKeeping(cause, peer, false) }
+
+// invalidateKeeping publishes cause, or with keep a binding or protocol
+// refusal already recorded, deciding and publishing under one lock so a
+// probe cannot record a refusal in between.
+func (w *Worker) invalidateKeeping(cause Cause, peer string, keep bool) {
 	w.mu.Lock()
+	if current := w.status; keep && !current.Ready && (current.Cause == Binding || current.Cause == Protocol) {
+		cause, peer = current.Cause, current.Peer
+	}
 	w.publishLocked(w.current, false, cause, peer)
 	w.mu.Unlock()
 	select {
@@ -82,15 +90,7 @@ func (w *Worker) Fail(err error) {
 			cause = Protocol
 		}
 	}
-	if cause != Binding && cause != Protocol && cause != Closed {
-		w.mu.Lock()
-		current := w.status
-		w.mu.Unlock()
-		if !current.Ready && (current.Cause == Binding || current.Cause == Protocol) {
-			cause, peer = current.Cause, current.Peer
-		}
-	}
-	w.invalidate(cause, peer)
+	w.invalidateKeeping(cause, peer, cause != Binding && cause != Protocol && cause != Closed)
 }
 
 // WaitReady waits only when explicitly requested; Open itself never waits for
