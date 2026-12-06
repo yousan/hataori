@@ -76,16 +76,17 @@ func TestMaterializeWakeGroupOrdering(t *testing.T) {
 }
 
 func TestMaterializeWakeGroupRefusesWithoutText(t *testing.T) {
-	cases := []string{"unknown", "mixed", "target", "origin", "conflicting-event", "empty", "bad-destination", "missing-authorize", "missing-mark", "missing-read", "authorize-error", "mark-error", "mark-receipt", "read-error", "read-receipt", "read-item", "replacement-before-mark", "replacement-after-mark", "replacement-during-read", "replacement-final-read", "cancel-before", "cancel-mark", "cancel-read", "later-read-error"}
+	cases := []string{"unknown", "mixed", "target", "other-thread", "origin", "conflicting-event", "empty", "bad-destination", "missing-authorize", "missing-mark", "missing-read", "authorize-error", "mark-error", "mark-receipt", "read-error", "read-receipt", "read-item", "replacement-before-mark", "replacement-after-mark", "replacement-during-read", "replacement-final-read", "cancel-before", "cancel-mark", "cancel-read", "later-read-error"}
 	for _, name := range cases {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			d, g := materializeFixture()
 			live := d
-			reads, marks := 0, 0
+			authorizes, reads, marks := 0, 0, 0
 			cb := wakeMaterializer{
 				Authorize: func(_ context.Context, b wakeDestination) error {
+					authorizes++
 					if b != live || name == "authorize-error" {
 						return errors.New("OUTSIDE-MARKER")
 					}
@@ -139,6 +140,13 @@ func TestMaterializeWakeGroupRefusesWithoutText(t *testing.T) {
 				g.Items[1].Provenance = WakeClean
 			case "target":
 				g.Items[1].Target++
+			case "other-thread":
+				// A self-consistent group for another thread must not be
+				// authorized, marked or read for this destination.
+				g.Target++
+				for i := range g.Items {
+					g.Items[i].Target = g.Target
+				}
 			case "origin":
 				g.Items[1].Origin.Turn = 0
 			case "conflicting-event":
@@ -161,7 +169,13 @@ func TestMaterializeWakeGroupRefusesWithoutText(t *testing.T) {
 				t.Fatalf("did not fail closed: %+v %v", got, err)
 			}
 			switch name {
-			case "unknown", "mixed", "target", "origin", "conflicting-event", "empty", "bad-destination", "missing-authorize", "missing-mark", "missing-read", "authorize-error", "mark-error", "mark-receipt", "replacement-before-mark", "replacement-after-mark", "cancel-before", "cancel-mark":
+			case "unknown", "mixed", "target", "other-thread", "origin", "conflicting-event", "empty", "bad-destination", "missing-authorize", "missing-read", "cancel-before":
+				if authorizes != 0 || marks != 0 || reads != 0 {
+					t.Fatalf("called back on invalid input: %d authorizes, %d marks, %d reads", authorizes, marks, reads)
+				}
+			}
+			switch name {
+			case "unknown", "mixed", "target", "other-thread", "origin", "conflicting-event", "empty", "bad-destination", "missing-authorize", "missing-mark", "missing-read", "authorize-error", "mark-error", "mark-receipt", "replacement-before-mark", "replacement-after-mark", "cancel-before", "cancel-mark":
 				if reads != 0 {
 					t.Fatalf("read text on failed gate: %d reads, %d marks", reads, marks)
 				}
