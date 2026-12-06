@@ -195,7 +195,8 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		LoginDir: func(name string, spec agent.Spec) string { return agent.LoginDir(adapters[name], spec) }}
 	r := &runner.Runner{Store: st, Machine: m, Adapters: adapters,
 		Host: host.Command{Path: exe, Args: []string{"host"}}, Root: abs, Log: lg, IdlePeriod: cfg.Idle,
-		ContextBytes: cfg.ContextBytes, Cols: uint16(cfg.TerminalCols), Rows: uint16(cfg.TerminalRows)}
+		MaxResidentAgents: cfg.MaxResidentAgents,
+		ContextBytes:      cfg.ContextBytes, Cols: uint16(cfg.TerminalCols), Rows: uint16(cfg.TerminalRows)}
 	var closeLocal func()
 	defer func() {
 		r.Close()
@@ -217,11 +218,11 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	if cfg.Holder == instance.HolderTmux {
 		r.Holder = runner.HolderTmux
 	}
-	if tmuxServerHook != nil {
-		r.Tmux.Server = tmuxServerHook()
+	if h := hooksFor(abs).tmuxServer; h != nil {
+		r.Tmux.Server = h()
 	}
-	if tmuxProgramHook != nil {
-		r.Tmux.Tmux = tmuxProgramHook()
+	if h := hooksFor(abs).tmuxProgram; h != nil {
+		r.Tmux.Tmux = h()
 	}
 	trust := map[string][]string{}
 	for _, s := range cfg.Scopes {
@@ -250,6 +251,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		cs := core.Scope{Name: s.Name, Enabled: s.Enabled, Owner: s.Client, Agent: s.Agent, Model: s.Model, Effort: s.Effort, ShowIn: s.ShowIn, Machines: s.Machines}
 		if s.Supervisor != nil {
 			cs.ConversationsAtOnce = s.Supervisor.ConversationsAtOnce
+			cs.ConversationAgent = s.Supervisor.Agent
 		}
 		scopes[s.Key] = cs
 		keys = append(keys, s.Key)
@@ -293,9 +295,11 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			break
 		}
 	}
-	if coreHook != nil {
-		coreHook(c)
+	if h := hooksFor(abs).core; h != nil {
+		h(c)
 	}
+	// Optional label observation failure does not stop recovery or startup.
+	c.ObserveChannelNames(ctx)
 
 	// The names hataori's own processes are told by, whose panes are never
 	// typed into. Names that may be missing turn host input off.
@@ -329,9 +333,9 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	}
 	if d := cfg.Dashboard; d != nil {
 		dc := dashboard.Config{HostInput: hostInput, MayOperate: func(person string) bool {
-			return c.MaySignIn(person) && dashboardCaller(cfg.People, seen, cfg.HostTerminals, hostInput, person).May.Has(control.OpHostInput)
+			return c.MaySignIn(person) && dashboardCaller(abs, cfg.People, seen, cfg.HostTerminals, hostInput, person).May.Has(control.OpHostInput)
 		}, MayAct: func(person string) bool {
-			return c.MaySignIn(person) && dashboardCaller(cfg.People, seen, cfg.HostTerminals, hostInput, person).May.Has(control.OpSend)
+			return c.MaySignIn(person) && dashboardCaller(abs, cfg.People, seen, cfg.HostTerminals, hostInput, person).May.Has(control.OpSend)
 		}, AttachHost: attachHost, AttachIdle: cfg.HostInputIdle}
 		if l := d.Local; l != nil {
 			dc.Local = &dashboard.Local{Listen: l.Listen, URL: l.URL, Key: "dashboard."}
@@ -353,7 +357,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			return err
 		}
 		dc.Root = in.Root // the passkeys, next to the session key
-		dc.Now = dashboardNow
+		dc.Now = hooksFor(abs).dashboardNow
 		dc.Bind = dashboardBind
 		// A session's requests are made as its person, while the core still
 		// lets that person sign in.
@@ -361,7 +365,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			if !c.MaySignIn(person) {
 				return nil, false
 			}
-			return c.As(dashboardCaller(cfg.People, seen, cfg.HostTerminals, hostInput, person)), true
+			return c.As(dashboardCaller(abs, cfg.People, seen, cfg.HostTerminals, hostInput, person)), true
 		}
 		dash, err = dashboard.Listen(dc, forPerson, lg)
 		if err != nil {
@@ -369,6 +373,13 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		}
 		defer dash.Close()
 		c.SignIn = dash
+		if h := hooksFor(abs).dashboardServer; h != nil {
+			local := ""
+			if dc.Local != nil {
+				local = dc.Local.Listen
+			}
+			h(dash, local)
+		}
 	}
 
 	configureDashboardMembers(c, dash)
@@ -384,12 +395,12 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	owner |= control.OpSetup | control.OpDashboardDecision
 	if cfg.HostTerminals { // off unless the config turns it on; only the owner gets it
 		lister := &hostterm.Lister{Own: own}
-		if hostTermsHook != nil {
-			hostTermsHook(lister)
+		if h := hooksFor(abs).hostTerms; h != nil {
+			h(lister)
 		}
 		var terms window.HostTerms = lister
-		if hostTermsSource != nil {
-			terms = hostTermsSource
+		if h := hooksFor(abs).hostTermsSource; h != nil {
+			terms = h
 		}
 		// The hooks of the plugin a person installed (hataori plugin)
 		// report the sessions they started; the list of terminals shows
@@ -420,8 +431,8 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 				lg.Info("host input: deleted tmux buffers an earlier run left", "buffers", n)
 			}
 			c.HostInput, c.HostInputIdle, c.Stopping = lister, cfg.HostInputIdle, ctx.Done()
-			if hostInputSource != nil {
-				c.HostInput = hostInputSource
+			if h := hooksFor(abs).hostInputSource; h != nil {
+				c.HostInput = h
 			}
 			owner |= control.OpHostInput
 			defer c.StopHostInput(15 * time.Second) // each end logged and its buffer deleted before the daemon exits
@@ -476,15 +487,18 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			guards[s.Key] = &supervisor.LoopGuard{Core: c, Scope: s.Key, Cycles: sv.LoopCycles, Tell: tell, Log: lg}
 		}
 	}
+	inputCopies := &attachments.Manager{Root: abs, Store: st}
+	c.Attachments = inputCopies
 	sv := &supervisor.Sessions{Core: c, Tokens: srv, Root: abs, Hataori: exe, Scopes: supervisors,
 		Owner: control.Principal(cfg.Owner), Budgets: budgets, Reminders: reminders, Forges: forges, Log: lg,
-		Docs: &supervisor.Docs{DB: st.DB, Log: lg}, Files: &supervisor.ScopeFiles{Store: st, Log: lg}}
+		Docs: &supervisor.Docs{DB: st.DB, Log: lg}, Files: &supervisor.ScopeFiles{Store: st, Log: lg, Copies: inputCopies}}
 	// A start a person approved as a supervisor's proposal is checked
 	// against its scope's repos too, as they are now (#650).
 	c.ApprovedStart = sv.CheckStart
 	c.Deferred = &core.DeferredInputs{Core: c, Policy: sv.DeferredPolicy, Transport: r.DeferredTransport}
 	r.Deferred = c.Deferred
 	r.RevalidatePending = c.RevalidatePending
+	r.PrepareInitial = c.PrepareInitial
 	r.RevalidateInitial = c.RevalidateInitial
 	// A test's token: of the scope's autonomy, or, for a scope that names no
 	// supervisor, one that acts, as every token did before autonomy (#650).
@@ -494,8 +508,8 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		}
 		return srv.Issue(sv.API(scope, 0))
 	}
-	if supervisorHook != nil {
-		supervisorHook(issueSupervisor, srv.Revoke)
+	if h := hooksFor(abs).supervisor; h != nil {
+		h(issueSupervisor, srv.Revoke)
 	}
 	// A plugin's connection is bound by a token to the caller its grant
 	// makes (design, section 7.3), and to nothing it says itself. The
@@ -519,11 +533,11 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		}
 		return "", fmt.Errorf("no plugin %q in the config", id)
 	}
-	if pluginHook != nil {
-		pluginHook(issuePlugin, srv.Revoke)
+	if h := hooksFor(abs).plugin; h != nil {
+		h(issuePlugin, srv.Revoke)
 	}
-	if sessionsHook != nil {
-		sessionsHook(sv)
+	if h := hooksFor(abs).sessions; h != nil {
+		h(sv)
 	}
 	r.Confine, r.Unconfine, r.ConfinedConfig = sv.Confine, sv.Unconfine, sv.Config
 	for scope := range supervisors {
@@ -553,6 +567,16 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	// The login relay (section 4.7). It starts flows only once a client of
 	// the owner takes its updates: the chat front end sets Notify.
 	lr := &relay.Relay{Store: st, Adapters: adapters, People: cfg.People, Off: !cfg.LoginRelay, Log: lg, Guard: []string{exe, "login-guard"}}
+	var consentTracker *report.Tracker
+	if cfg.ReportOffers {
+		consentTracker, err = report.NewTracker(cfg.ReportDSN)
+		if err != nil {
+			return err
+		}
+	}
+	if err := chat.ReconcileReportConsent(ctx, st, cfg.People, consentTracker); err != nil {
+		return err
+	}
 	var fronts []*chat.FrontEnd
 	if len(cfg.Drivers) > 0 {
 		confDir, err := in.Root.OpenRoot("config")
@@ -586,6 +610,10 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			}
 		}
 	}
+	configureSubscriptions(c, r, adapters)
+	stopSubscriptionNotices := startSubscriptionNotices(ctx, c, fronts, r)
+	defer stopSubscriptionNotices()
+
 	stopVersionNotices := startVersionNotices(ctx, r, fronts, 30*time.Second)
 	defer stopVersionNotices()
 	if err := r.Reconnect(ctx); err != nil {
@@ -652,8 +680,8 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			// docs/ (#640).
 			scope := s.Key
 			w.Before = func(ctx context.Context, thread control.ThreadID) { sv.CopyDocs(ctx, scope, thread) }
-			if wakerHook != nil {
-				wakerHook(w)
+			if h := hooksFor(abs).waker; h != nil {
+				h(w)
 			}
 			b.Clock = w.Clock // a test's clock, when it set one
 			reminders[s.Key].Clock = w.Clock
@@ -734,8 +762,8 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			}
 			return errors.Join(errs...)
 		}}
-	if runnerHook != nil {
-		runnerHook(pr)
+	if h := hooksFor(abs).runner; h != nil {
+		h(pr)
 	}
 	// A plugin that forgot its token is refused, not made the owner: a
 	// guard against the mistake, not confinement (section 7.3).
@@ -825,8 +853,9 @@ var purgeEvery time.Duration
 // tab, decided 2026-11-23). Only the owner reads the host's terminals, and only when the config
 // turns them on; only the owner types into a host tmux pane, and only when
 // the config turns host input on (the dashboard asks for a passkey check
-// first on the web listener).
-func dashboardCaller(dir *people.Directory, scopes []string, hostTerminals, hostInput bool, person string) control.Caller {
+// first on the web listener). root is the instance's, whose test hooks
+// apply.
+func dashboardCaller(root string, dir *people.Directory, scopes []string, hostTerminals, hostInput bool, person string) control.Caller {
 	// Every call of a dashboard session says that it came through the
 	// dashboard (design, section 7.2).
 	caller := control.Caller{Principal: control.Principal(person), May: control.OpRead, Via: "dashboard"}
@@ -846,8 +875,8 @@ func dashboardCaller(dir *people.Directory, scopes []string, hostTerminals, host
 			caller.May |= control.OpHostInput
 		}
 	}
-	if dashboardHook != nil {
-		dashboardHook(&caller)
+	if h := hooksFor(root).dashboard; h != nil {
+		h(&caller)
 	}
 	return caller
 }
@@ -875,18 +904,9 @@ func (h hostAttachment) Wait() error {
 	}
 }
 
-// dashboardBind, when a test sets it, opens the dashboard's listeners.
+// dashboardBind, when the tests set it, opens the dashboard's listeners.
+// They set it once, for every instance.
 var dashboardBind func(network, address string) (net.Listener, error)
-
-// dashboardHook, when a test sets it, changes the dashboard's Caller.
-var dashboardHook func(*control.Caller)
-
-// dashboardNow, when a test sets it, is the dashboard server's clock.
-var dashboardNow func() time.Time
-
-// hostTermsHook, when a test sets it, changes how the daemon lists the
-// host's terminals, such as to read a tmux server of the test's own.
-var hostTermsHook func(*hostterm.Lister)
 
 // instanceTag is a short name of the instance at root, the same in each
 // run: the start of a hash of its absolute path.
@@ -894,46 +914,6 @@ func instanceTag(root string) string {
 	sum := sha256.Sum256([]byte(root))
 	return hex.EncodeToString(sum[:6])
 }
-
-// tmuxServerHook, when a test sets it, gives the arguments that name the
-// tmux server the windows hataori starts are made on, such as a server of
-// the test's own, instead of the default one.
-var tmuxServerHook func() []string
-
-// tmuxProgramHook, when a test sets it, is the tmux program the windows
-// hataori starts are made and run with, such as one that records its
-// arguments.
-var tmuxProgramHook func() string
-
-// hostInputSource, when a test sets it, is what the daemon types into
-// host panes with instead of tmux.
-var hostInputSource core.HostInput
-
-// hostTermsSource, when a test sets it, is what the daemon lists the
-// host's terminals from instead of tmux and the process table, such as a
-// list the test changes as it goes.
-var hostTermsSource core.HostTerms
-
-// supervisorHook, when a test sets it, is given what issues a supervisor's
-// token for a scope, and what revokes one.
-var supervisorHook func(issue func(scope string) (string, error), revoke func(token string))
-
-// pluginHook, when a test sets it, is given what issues a token for a
-// plugin of the config, by its id, and what revokes one, as the runner
-// issues one at each start.
-var pluginHook func(issue func(id string) (string, error), revoke func(token string))
-
-// runnerHook, when a test sets it, sees the plugin runner before it
-// starts, for limits of the test's own.
-var runnerHook func(*plugin.Runner)
-
-// wakerHook, when a test sets it, sees each supervisor's waker before it
-// runs, for a clock of the test's own.
-var wakerHook func(*supervisor.Waker)
-
-// sessionsHook, when a test sets it, is given the daemon's supervisors, so
-// that the test can start a conversation as a chat front end would.
-var sessionsHook func(*supervisor.Sessions)
 
 // handles reports whether one of grants has a handler on one of points:
 // without one, nothing calls the dispatcher, and nothing waits for it.
@@ -947,10 +927,6 @@ func handles(grants []plugin.Grant, points ...string) bool {
 	}
 	return false
 }
-
-// coreHook, when a test sets it, is given the daemon's core, so that the
-// test can call it as an in-process client such as a chat front end.
-var coreHook func(*core.Core)
 
 // sessionKeyFile holds the key that signs dashboard sessions, so that a
 // session outlives a restart. Removing it ends every session.
@@ -1030,15 +1006,15 @@ func supervisorPosts(sv *instance.Supervisor) chat.Posts {
 	return p
 }
 
-// frontEndHook, when a test sets it, sees each front end before it runs,
-// for a clock of the test's own.
-var frontEndHook func(*chat.FrontEnd)
-
 // frontEnds makes one chat front end for each surface driver the config
 // names, in the binary's registry, and makes it the owner of the scopes
 // whose client has the driver's name. Scopes of other clients keep no
 // owner here.
 func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.Store, c *core.Core, lr *relay.Relay, lg *slog.Logger) ([]*chat.FrontEnd, error) {
+	tracker, err := report.NewTracker(cfg.ReportDSN)
+	if err != nil {
+		return nil, err
+	}
 	var names []string
 	for name := range cfg.Drivers {
 		names = append(names, name)
@@ -1110,11 +1086,16 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 				return []string{dir, runner.StateDir(root, session)}, nil
 			}}
 		if cfg.ReportOffers {
+			fe.ReportTracker = tracker
+			fe.ReportPrivacyNote = cfg.ReportPrivacyNote
 			fe.ReportDraft = func(ctx context.Context, id int64, pos uint64) (report.Draft, uint64, error) {
-				return report.LoadFailure(ctx, st.DB, id, pos, reportIdentity, reportIssueURL)
+				return report.LoadFailure(ctx, st.DB, id, pos, liveReportIdentity(c.Runner), reportIssueURL)
 			}
 			fe.ReportSummary = func(ctx context.Context, id int64, pos uint64) (report.Draft, error) {
-				return requestedReportSummary(ctx, root, cfg, st.DB, id, pos)
+				if tracker != nil {
+					return requestedTrackerSummary(ctx, root, cfg, st.DB, id, pos, liveReportIdentity(c.Runner))
+				}
+				return requestedReportSummary(ctx, root, cfg, st.DB, id, pos, liveReportIdentity(c.Runner))
 			}
 		}
 		configureDashboardChat(fe, cfg)
@@ -1124,8 +1105,8 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 		if cfg.Dashboard != nil && cfg.Dashboard.Web != nil {
 			fe.SignInWay = control.WayWeb // a link asked for in chat (#259)
 		}
-		if frontEndHook != nil {
-			frontEndHook(fe)
+		if h := hooksFor(root).frontEnd; h != nil {
+			h(fe)
 		}
 		c.Owners[name] = fe
 		fronts = append(fronts, fe)
@@ -1138,7 +1119,11 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 			}
 		}
 	}
-	c.Attachments = &attachments.Manager{Root: root, Store: st, Driver: func(client string) surface.Driver { return drivers[client] }}
+	if copies, ok := c.Attachments.(*attachments.Manager); ok {
+		copies.Driver = func(client string) surface.Driver { return drivers[client] }
+	} else {
+		c.Attachments = &attachments.Manager{Root: root, Store: st, Driver: func(client string) surface.Driver { return drivers[client] }}
+	}
 	return fronts, nil
 }
 

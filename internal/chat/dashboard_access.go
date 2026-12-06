@@ -14,7 +14,7 @@ func (f *FrontEnd) dashboardAccess(ctx context.Context, c surface.Command, actio
 	if r.Scope == "" && (action == "request" || r.Reference == "") {
 		r.Scope = c.Conv.Channel
 	}
-	api := f.API(control.Caller{From: f.from(c.Author), Scopes: f.scopesIn(c.Conv.Channel), May: control.OpDashboardRequest})
+	api := f.API(control.Caller{Webhook: c.Author.Kind == surface.Webhook, From: f.from(c.Author), Scopes: f.scopesIn(c.Conv.Channel), May: control.OpDashboardRequest})
 	s, e := api.DashboardSetup(ctx, r)
 	if errors.Is(e, control.ErrForbidden) {
 		return f.dashboardAccessGuidance(ctx, c, "Only a named person already allowed in the requested scope may inspect their own pending request. A reference grants no permission. No dashboard access was granted.")

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/yousan/hataori/internal/forge"
@@ -18,6 +19,7 @@ import (
 
 func TestNewReadsOverHTTP1TLS(t *testing.T) {
 	fixtures := newFake(t)
+	permissionUnavailable := captureFile(t, "not-found")
 	negotiated := make(chan string, 32)
 	offered := make(chan []string, 32)
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -28,6 +30,10 @@ func TestNewReadsOverHTTP1TLS(t *testing.T) {
 			return
 		}
 		fixture, ok := fixtures.captures["GET "+r.URL.RequestURI()]
+		if !ok && strings.HasPrefix(r.URL.Path, "/repos/cli/cli/collaborators/") && strings.HasSuffix(r.URL.Path, "/permission") {
+			// This transport capture has no verified repository permissions.
+			fixture, ok = permissionUnavailable, true
+		}
 		if !ok {
 			t.Errorf("uncaptured request: %s", r.URL.RequestURI())
 			w.WriteHeader(http.StatusNotFound)
