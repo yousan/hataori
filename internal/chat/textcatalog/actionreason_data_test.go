@@ -689,11 +689,13 @@ func TestActionReasonCatalogRejectsChanges(t *testing.T) {
 // refusal reason in heldRefusalReason and one more machine_action text.
 func TestActionReasonCatalogDetectsNewSourceBranch(t *testing.T) {
 	d := actionreasonLoad(t)
+	// Every copy starts from the real source, so each case adds only its own branch.
+	pristine := actionreasonRoot
 	copyTree := func(edit func(path string, b []byte) []byte) string {
 		dir := t.TempDir()
 		for _, path := range []string{"internal/core/proposal.go", "internal/core/deferred_proposal.go", "internal/core/away.go",
 			"internal/core/attachments.go", "internal/chat/show.go"} {
-			b, err := os.ReadFile(filepath.Join(actionreasonRoot, path))
+			b, err := os.ReadFile(filepath.Join(pristine, path))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -706,7 +708,7 @@ func TestActionReasonCatalogDetectsNewSourceBranch(t *testing.T) {
 		}
 		return dir
 	}
-	defer func(root string) { actionreasonRoot = root }(actionreasonRoot)
+	defer func() { actionreasonRoot = pristine }()
 	actionreasonRoot = copyTree(func(_ string, b []byte) []byte { return b })
 	if err := actionreasonCheck(d); err != nil {
 		t.Fatalf("unchanged copy refused: %v", err)
@@ -726,7 +728,7 @@ func TestActionReasonCatalogDetectsNewSourceBranch(t *testing.T) {
 				}
 				return bytes.Replace(b, []byte(added.old), []byte(added.new), 1)
 			})
-			if err := actionreasonCheck(d); err == nil || !strings.Contains(err.Error(), "differs from current source") {
+			if err := actionreasonCheck(d); err == nil || !strings.Contains(err.Error(), added.path+" ") || !strings.Contains(err.Error(), "differs from current source") {
 				t.Fatalf("added source branch not detected: %v", err)
 			}
 		})
