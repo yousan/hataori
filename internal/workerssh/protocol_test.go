@@ -181,15 +181,20 @@ func TestReadinessRejectsUnverifiedPeer(t *testing.T) {
 			}
 			// The runner reports a failed open back to the worker. That must keep
 			// the specific cause and, for a major mismatch, both versions.
-			// It then reports the session's last read error, usually none.
-			// A binding or protocol refusal survives that; a reconciliation
-			// failure, which a retry may clear, becomes a transport failure.
-			for i, failure := range []error{fmt.Errorf("remote run: %w", err), nil, errors.New("remote read")} {
+			// It then reports the session's last read error, usually none, and
+			// an operation that failed before the refusal may report late. A
+			// binding or protocol refusal survives those; a reconciliation
+			// failure, which a retry may clear, takes the later cause.
+			for i, f := range []struct {
+				err   error
+				cause Cause
+			}{{fmt.Errorf("remote run: %w", err), tc.cause}, {nil, Transport}, {errors.New("remote read"), Transport}, {fmt.Errorf("remote run: %w", unavailable(Forward)), Forward}} {
+				failure := f.err
 				w.Fail(failure)
 				status := w.Status()
 				want := tc.cause
 				if i > 0 && tc.cause == Reconciliation {
-					want = Transport
+					want = f.cause
 				}
 				if status.Ready || status.Cause != want || status.Peer != tc.peer {
 					t.Fatalf("runner failure %v replaced the refusal: %+v", failure, status)

@@ -193,6 +193,15 @@ func runSelectedAfterUpgrade(t *testing.T, protocol string) {
 			t.Fatalf("cross-major install: %+v %v", current, err)
 		}
 	}
+	// This build's service-template renders the new selection as well.
+	manager := "systemd-user"
+	if workerPlatform().OS == "darwin" {
+		manager = "launch-agent"
+	}
+	var template, templateErr bytes.Buffer
+	if code := runCtx(context.Background(), []string{"worker", "service-template", "--prefix", f.prefix, "--manager", manager, "--root", "/worker-root", "--main", "main-A", "--installation", "worker-A"}, &template, &templateErr); code != 0 || !bytes.Contains(template.Bytes(), []byte(current.Path)) {
+		t.Fatalf("service template for %s: %d %s %s", current.Version, code, templateErr.String(), template.String())
+	}
 	root := filepath.Join(shortDir(t), "worker")
 	binding, err := worker.Initialize(root, "main-A")
 	if err != nil {

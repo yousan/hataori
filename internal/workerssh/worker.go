@@ -63,33 +63,34 @@ func (w *Worker) invalidate(cause Cause, peer string) {
 // failure says: a typed connection failure, such as Open meeting an
 // incompatible resident, keeps its cause and the worker's version; a worker
 // refusal is classified by its code; anything else is a transport failure.
+//
+// A failure that is not itself a binding or protocol refusal does not
+// replace one already recorded. The runner reports failures after the fact,
+// including a follow-up read error it may no longer have, and an operation
+// that failed earlier can report after a probe recorded the refusal; only
+// the next verified probe clears a refusal.
 func (w *Worker) Fail(err error) {
+	cause, peer := Transport, ""
 	var typed *Error
-	if errors.As(err, &typed) {
-		w.invalidate(typed.Cause, typed.Peer) // publishLocked keeps Peer only for Protocol
-		return
-	}
 	var refusal *workerproto.Refusal
-	if errors.As(err, &refusal) {
+	if errors.As(err, &typed) {
+		cause, peer = typed.Cause, typed.Peer // publishLocked keeps Peer only for Protocol
+	} else if errors.As(err, &refusal) {
 		if refusal.Code == "binding" {
-			w.Invalidate(Binding)
-			return
+			cause = Binding
 		} else if refusal.Code == "incompatible_major" || refusal.Code == "invalid_message" {
-			w.Invalidate(Protocol)
-			return
+			cause = Protocol
 		}
 	}
-	// An unclassified failure, including the runner's follow-up report of a
-	// read error it no longer has, does not replace a binding or protocol
-	// refusal already recorded: only the next verified probe clears that.
-	w.mu.Lock()
-	current := w.status
-	w.mu.Unlock()
-	if !current.Ready && (current.Cause == Binding || current.Cause == Protocol) {
-		w.invalidate(current.Cause, current.Peer)
-		return
+	if cause != Binding && cause != Protocol && cause != Closed {
+		w.mu.Lock()
+		current := w.status
+		w.mu.Unlock()
+		if !current.Ready && (current.Cause == Binding || current.Cause == Protocol) {
+			cause, peer = current.Cause, current.Peer
+		}
 	}
-	w.Invalidate(Transport)
+	w.invalidate(cause, peer)
 }
 
 // WaitReady waits only when explicitly requested; Open itself never waits for
