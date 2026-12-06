@@ -1209,7 +1209,9 @@ func (a *api) Thread(ctx context.Context, id control.ThreadID, recent, events in
 	ts := []control.ThreadInfo{t}
 	a.c.terminals(ctx, ts, []int64{sid})
 	d := control.ThreadDetail{ThreadInfo: ts[0]}
-	if t.State == control.Waiting {
+	// A non-blocking question stays open while its turn runs on or after the
+	// turn ended (#1111), so it is listed in those states too.
+	if t.State == control.Waiting || t.State == control.Running || t.State == control.Idle {
 		if r, ok, err := a.c.openRequest(ctx, a.c.Store.DB, id); err != nil {
 			return d, err
 		} else if ok {
@@ -3084,11 +3086,8 @@ func (a *api) Answer(ctx context.Context, req control.RequestID, ans control.Ans
 		if ans.Link, err = a.c.ownLink(ctx, tx, thread, ans.Link, a.caller.From); err != nil {
 			return err
 		}
-		if err := a.c.Machine.ApplyTx(ctx, tx, sid, session.Input{Kind: session.Answer, Principal: a.caller.Principal, From: a.caller.From,
-			Key: "answer:" + string(req), Text: ans.Text, Request: agentReq, Link: ans.Link, Via: a.caller.Via}); err != nil {
-			return err
-		}
-		pending, err = pend(ctx, tx, sid, agentReq, ans, "")
+		pending, err = a.c.pendQuestionAnswer(ctx, tx, sid, session.Input{Kind: session.Answer, Principal: a.caller.Principal, From: a.caller.From,
+			Key: "answer:" + string(req), Text: ans.Text, Request: agentReq, Link: ans.Link, Via: a.caller.Via}, ans)
 		if err == nil {
 			err = a.c.keepPendingAuthority(ctx, tx, pending, a.caller, control.OpAnswer)
 			if err == nil {

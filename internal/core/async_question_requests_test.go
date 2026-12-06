@@ -10,8 +10,8 @@ import (
 	"github.com/yousan/hataori/internal/session"
 )
 
-// This public-API regression intentionally fails until Thread's withheld
-// Waiting-only request enumeration is integrated. It uses the real session
+// Thread lists a non-blocking question while the thread runs or is idle
+// (#1111). It uses the real session
 // machine and store with the existing fake runner; no agent or host runs.
 func TestAsyncQuestionRequestsIntegration1111(t *testing.T) {
 	for _, completed := range []bool{false, true} {
