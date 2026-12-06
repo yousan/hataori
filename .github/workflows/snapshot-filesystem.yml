@@ -29,6 +29,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Live-kernel statx/statmount proof
+        shell: bash
         env:
           GOMAXPROCS: '4'
         run: |
