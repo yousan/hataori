@@ -20,9 +20,15 @@ import (
 	"github.com/yousan/hataori/internal/store"
 )
 
+type reportSummaryRequester func(context.Context, string, *instance.Config, *sql.DB, int64, uint64, func(string) agent.ReportIdentity) (report.Draft, error)
+
 // reportMain is offline and read-only unless --summary explicitly requests a
 // separate configured agent turn. Neither path changes the failed session.
 func reportMain(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	return reportMainWithSummary(ctx, args, stdout, stderr, requestedReportSummary)
+}
+
+func reportMainWithSummary(ctx context.Context, args []string, stdout, stderr io.Writer, requestSummary reportSummaryRequester) int {
 	fs := flag.NewFlagSet("report", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	root := fs.String("root", os.Getenv("HATAORI_ROOT"), "the instance root")
@@ -72,9 +78,9 @@ func reportMain(ctx context.Context, args []string, stdout, stderr io.Writer) in
 			return exitError
 		}
 		fmt.Fprintln(stderr, "Requested summary: recent thread events are sent to your configured agent and use your agent quota. Nothing is submitted to an issue tracker.")
-		draft, err = requestedReportSummary(ctx, *root, cfg, db, id, position)
+		draft, err = requestSummary(ctx, *root, cfg, db, id, position, reportIdentity)
 		if err != nil {
-			fmt.Fprintln(stderr, "hataori report: summary unavailable or failed; no report was submitted")
+			fmt.Fprintf(stderr, "hataori report: summary unavailable or failed; no report was submitted: %v\n", err)
 			return exitError
 		}
 	}

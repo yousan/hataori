@@ -44,8 +44,7 @@ func outboxRoot(t *testing.T, conversation bool, timeout, onFailure string) (*ch
 	}
 	r := newChatRoot(t, func(cfg map[string]any) { cfg["plugins"] = []map[string]any{entry} })
 	issue := new(func(string) (string, error))
-	pluginHook = func(i func(string) (string, error), _ func(string)) { *issue = i }
-	t.Cleanup(func() { pluginHook = nil })
+	hooksAt(t, r.root).plugin = func(i func(string) (string, error), _ func(string)) { *issue = i }
 	return r, issue
 }
 
@@ -86,6 +85,7 @@ func (r *chatRoot) refusedOf(t *testing.T, th surface.Conversation) []control.Re
 // A handler that rewrites a post to nothing is skipped, or blocks the post
 // by its policy, and the posts behind it go on.
 func TestMessageSendingRewritesToNothing(t *testing.T) {
+	t.Parallel()
 	for _, block := range []bool{false, true} {
 		t.Run(map[bool]string{false: "skip", true: "block"}[block], func(t *testing.T) {
 			r, issue := outboxRoot(t, true, "", map[bool]string{false: "", true: "block"}[block])
@@ -118,6 +118,7 @@ func TestMessageSendingRewritesToNothing(t *testing.T) {
 // A post the chat service refuses for good does not hold back the ones
 // behind it, and `hataori thread` shows it with the reason.
 func TestARefusedPostIsShown(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, nil)
 	startDaemon(t, r.root)
 	r.connected(t)
@@ -140,6 +141,7 @@ func TestARefusedPostIsShown(t *testing.T) {
 // on, and `hataori thread` shows the cancelled one with the plugin and the
 // reason.
 func TestMessageSendingRewritesAndCancels(t *testing.T) {
+	t.Parallel()
 	r, issue := outboxRoot(t, true, "", "")
 	startDaemon(t, r.root)
 	r.connected(t)
@@ -177,6 +179,7 @@ func TestMessageSendingRewritesAndCancels(t *testing.T) {
 // posted it again, and never for a cancelled row. The row posted again is
 // not hooked again.
 func TestPostSentOncePerRow(t *testing.T) {
+	t.Parallel()
 	r, issue := outboxRoot(t, true, "", "")
 	lost := &lostReplyAck{Driver: r.driver, text: "ONCE"}
 	drivers.Store(r.root, lost)
@@ -281,6 +284,7 @@ func TestLostReplyAckTargetsOnlyTheReply(t *testing.T) {
 // with on_failure block, the post is cancelled with a reason saying it
 // timed out.
 func TestMessageSendingTimeout(t *testing.T) {
+	t.Parallel()
 	for _, block := range []bool{false, true} {
 		t.Run(map[bool]string{false: "skip", true: "block"}[block], func(t *testing.T) {
 			onFailure := ""
@@ -323,6 +327,7 @@ func TestMessageSendingTimeout(t *testing.T) {
 // A handler without the conversation grant gets the call without the
 // text, and the post goes out as it was.
 func TestMessageSendingWithoutConversation(t *testing.T) {
+	t.Parallel()
 	const marker = "MARKER-7c2e"
 	r, issue := outboxRoot(t, false, "", "")
 	startDaemon(t, r.root)

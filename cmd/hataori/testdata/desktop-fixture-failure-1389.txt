@@ -1,0 +1,6 @@
+=== RUN   TestDesktopFixtureDiagnostics1389
+fixture stdout before injected failure
+fixture stderr before injected failure
+    desktop_fixture_diagnostics_test.go:19: INJECTED_FIXTURE_FAILURE_1389
+--- FAIL: TestDesktopFixtureDiagnostics1389 (0.00s)
+FAIL

@@ -63,14 +63,14 @@ func (c *clock) add(d time.Duration) {
 	c.mu.Unlock()
 }
 
-// withClock gives the front ends of the daemons this test starts c as
-// their clock, checked often.
-func withClock(t *testing.T, c *clock) {
-	frontEndHook = func(fe *chat.FrontEnd) { fe.Now, fe.Tick, fe.Outbox.Now = c.now, 10*time.Millisecond, c.now }
-	t.Cleanup(func() { frontEndHook = nil })
+// withClock gives the front ends of the daemons this test starts at root c
+// as their clock, checked often.
+func withClock(t *testing.T, root string, c *clock) {
+	hooksAt(t, root).frontEnd = func(fe *chat.FrontEnd) { fe.Now, fe.Tick, fe.Outbox.Now = c.now, 10*time.Millisecond, c.now }
 }
 
 func TestFollowUpContinuesTheSameAgentSession(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, nil)
 	startDaemon(t, r.root)
 	r.connected(t)
@@ -90,9 +90,10 @@ func TestFollowUpContinuesTheSameAgentSession(t *testing.T) {
 }
 
 func TestLongTurnEndsWithItsAnswerPostedOnce(t *testing.T) {
+	t.Parallel()
 	c := &clock{}
-	withClock(t, c)
 	r := newChatRoot(t, nil)
+	withClock(t, r.root, c)
 	startDaemon(t, r.root)
 	r.connected(t)
 	th := r.order(t, 0, "!go repo:"+bareRepo(t)+" tool wait 8s\nreply done after a long time")
@@ -117,6 +118,7 @@ func TestLongTurnEndsWithItsAnswerPostedOnce(t *testing.T) {
 }
 
 func TestTurnTheAgentStartsHasOneEndEvent(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, nil)
 	startDaemon(t, r.root)
 	r.connected(t)
@@ -136,6 +138,7 @@ func TestTurnTheAgentStartsHasOneEndEvent(t *testing.T) {
 }
 
 func TestQuestionIsShownBlocksAndTakesTheNextPost(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, nil)
 	startDaemon(t, r.root)
 	r.connected(t)
@@ -150,6 +153,7 @@ func TestQuestionIsShownBlocksAndTakesTheNextPost(t *testing.T) {
 }
 
 func TestLimitLoginAndCrashEachGiveOneLineAndOneFailure(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, func(cfg map[string]any) { cfg["login_relay"] = false })
 	startDaemon(t, r.root)
 	r.connected(t)
@@ -171,8 +175,8 @@ func TestLimitLoginAndCrashEachGiveOneLineAndOneFailure(t *testing.T) {
 }
 
 func TestStatusCardAppearsIsEditedAndFinishes(t *testing.T) {
+	t.Parallel()
 	c := &clock{}
-	withClock(t, c)
 	// The fake tool waits for the test instead of racing an eight-second
 	// sleep against scheduling, outbox commits, and clock changes.
 	bin := t.TempDir()
@@ -190,6 +194,7 @@ func TestStatusCardAppearsIsEditedAndFinishes(t *testing.T) {
 		adapter.Env = []string{"PATH=" + bin, "TOOL_RELEASE=" + release, "REAL_SLEEP=" + sleep}
 		adapters[fake.Name] = adapter
 	})
+	withClock(t, r.root, c)
 	startDaemon(t, r.root)
 	r.connected(t)
 	th := r.order(t, 0, "!go repo:"+bareRepo(t)+" tool wait 8s\nreply finished")
@@ -256,6 +261,7 @@ func TestStatusCardAppearsIsEditedAndFinishes(t *testing.T) {
 }
 
 func TestModelAndEffortReachTheAgentAndTheNextThreadGetsTheDefaults(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, func(cfg map[string]any) {
 		cfg["scopes"].([]map[string]any)[0]["model"] = "channel-model"
 		cfg["scopes"].([]map[string]any)[0]["effort"] = "medium"
@@ -270,6 +276,7 @@ func TestModelAndEffortReachTheAgentAndTheNextThreadGetsTheDefaults(t *testing.T
 }
 
 func TestLoginOutageWithTheFakes(t *testing.T) {
+	t.Parallel()
 	configDir := filepath.Join(t.TempDir(), "agent-config")
 	os.MkdirAll(configDir, 0o700)
 	const code = "CODE-7f3a"

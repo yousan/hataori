@@ -126,13 +126,13 @@ func configurePlacement(ctx context.Context, root string, cfg *instance.Config, 
 			}
 			for _, sc := range cfg.Scopes {
 				if sc.Key == scope && (sc.Client == client || slices.ContainsFunc(sc.ShowIn, func(s string) bool { return strings.HasPrefix(s, client+":") })) {
-					return control.Caller{From: old.From, Scopes: []string{scope}, May: control.OpStart | control.OpSend | control.OpAttach | control.OpStop | control.OpAnswer}, nil
+					return control.Caller{Webhook: old.Webhook, From: old.From, Scopes: []string{scope}, May: control.OpStart | control.OpSend | control.OpAttach | control.OpStop | control.OpAnswer}, nil
 				}
 			}
 			return refuse()
 		}
 		if old.Via == "dashboard" && cfg.Dashboard != nil {
-			return dashboardCaller(cfg.People, []string{scope}, cfg.HostTerminals, cfg.HostInput, string(old.Principal)), nil
+			return dashboardCaller(root, cfg.People, []string{scope}, cfg.HostTerminals, cfg.HostInput, string(old.Principal)), nil
 		}
 		if old.Principal == control.Principal(cfg.People.Owner()) && old.Via == "" {
 			return control.Caller{Principal: old.Principal, Scopes: []string{scope}, May: control.OpStart | control.OpSend | control.OpAttach | control.OpStop | control.OpAnswer}, nil
@@ -144,6 +144,7 @@ func configurePlacement(ctx context.Context, root string, cfg *instance.Config, 
 	r.AwayGrace = cfg.MachineAwayGrace
 	c.Away = &core.MachineAway{Status: r.MachineAvailability, Caller: p.Caller}
 	r.RevalidatePending = c.RevalidatePending
+	r.PrepareInitial = c.PrepareInitial
 	r.RevalidateInitial = c.RevalidateInitial
 	r.Admit = c.AdmitSession
 	r.RevalidateLaunch = c.RevalidatePlacementLaunch

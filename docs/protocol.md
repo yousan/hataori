@@ -19,7 +19,7 @@ Programs outside the daemon (the `hataori` command, a supervisor, a dashboard, p
 
 ## Versions
 
-The protocol version is `major.minor`, now **4.8**. Both hellos carry it.
+The protocol version is `major.minor`, now **4.11**. Both hellos carry it.
 
 - A client and a daemon whose **major** numbers differ refuse each other. The refusal names both versions, for example `protocol version mismatch: client speaks 2.0, daemon speaks 3.0`.
 - With the same major number and different minor numbers they work together.
@@ -49,6 +49,8 @@ Events are stored, and a reader reads them from a position, possibly long after 
 **Golden files.** `internal/wire/testdata/protocol/<version>/` holds one encoded example of every message, of every operation's request and response, and of every event kind, exactly as they go over the socket. `internal/wire/testdata/protocol/SUMS` holds the checksum of each version's directory. A test fails when an encoding differs from its golden file, and when a version's golden files differ from the checksum recorded for that version. To change an encoding: change the version by the rules above, then run `go test ./internal/wire -run Golden -update`, which writes the new version's directory and its line in `SUMS`. The directories of earlier versions stay as they are.
 
 **Text is optional.** Every field that holds text written by a person or an agent (prompts, answers, questions, terminal output) is optional, so it can be left out for a reader that may not read it.
+
+**Approval text validation.** A proposed `Start` or `Send`, and `AskInterrupt`'s reason, is refused before its request/event is stored if its text exceeds 32 KiB, is not UTF-8, or contains characters that do not show. These are controls other than line feed/tab, format and default-ignorable characters, blank letters, Unicode line/paragraph separators, private-use characters and noncharacters. U+200D and U+FE0F are allowed only inside listed Unicode 18.0 emoji sequences; extra selectors/joiners and tag characters are refused. The existing `refused` response names the refused character and its one-based UTF-8 byte position. This validation and literal chat presentation add no message, field, event or error code and change no encoding or protocol version.
 
 ## Messages
 
@@ -240,6 +242,8 @@ Gives input to a thread. A thread with an open question takes it as the answer; 
 Since 3.18 the input hook points run in the call, before the input is accepted, as for `Start`: a stopped input is `stopped`, takes nothing, and writes no event. An answer to an open question runs `before_agent_run` only, and reaches the agent as given, as the supervisor's mark does not go before it. A key accepted before, and a closed or removed thread, run no hook. The reason an approved `AskInterrupt` gives the thread is a `Send` too: a stopped one makes the approving `Answer` `stopped`, and the approval stays open.
 
 On a supervisor's connection (a token, since 2.2) `busy` is always taken as 0: a `Send` with 1 or 2 to a running thread is refused with `busy` and logged, nothing is queued and the turn goes on. There, and in `Start`, the daemon puts the line `From the supervisor of this channel:` before the input's text; the `input` event has the text with that line, and the thread's title is made without it. A `Send` that answers an open question is not marked: the agent gets the answer, and the `answer` event its text, as given.
+
+A worker's accepted `Start` or `Send` from a confined connection records that connection's thread as its home inside the daemon (#877); an approved proposal retains its original connection's thread. No request or event gains a field, and a client cannot choose the home. A deferred instruction retains its issuer and changes the home when dispatched and accepted; queueing alone changes none. Person input and repeated or refused calls leave it alone. Worker completions and startup failures wake that home; a closed, failed or missing home falls back to the scope's own supervisor thread. Conversation wakes resume the existing conversation, refuse an open question, and wait for a conversation place. Own-thread wakes retain the fresh-conversation behavior below. This changes no encoding or protocol version.
 
 A `Send` to a supervisor's thread whose session answers a wake in a conversation of its own (design, section 7.1) is answered `busy` whatever `busy` says, from when that conversation is started until it has ended and the session sleeps: the input is for the thread's own conversation, which the next `Send` then resumes. An answer to a question that the wake's conversation asked is taken as usual.
 
@@ -818,6 +822,14 @@ Since 3.32. Sets a reminder of the caller's scope, a wake of its supervisor at a
 
 Result: `RemindAnswer`
 
+### Operation `HostStatus`
+
+Since 4.8. Read the local host's current resources through a supervisor's token connection (its own thread, a conversation or a lookup), in every autonomy mode. The daemon binds the collector and root when it binds the token; the request cannot choose a root, scope or machine. Other connections return `not_supported`. A caller whose bound scope is no longer readable or configured, or whose bound confined thread is missing, closed or removed, is refused. No external command is run and no observation is stored.
+
+No arguments.
+
+Result: `HostStatus`
+
 ### Operation `Files`
 
 Since 3.41. Lists, reads or writes files of the directory of the caller's scope's supervisor (design, section 7.1, "No write is lost"). The scope and the thread are the connection's: nothing in the request names them, and no connection reaches another scope's directory. Only the daemon answers it, on a supervisor's token connection, in every autonomy, and it counts as nothing of the budget. Every other connection reaches the core, which answers `not_supported`, as a daemon before 3.41 does.
@@ -949,6 +961,21 @@ Result: none
 
 ## Types
 
+### Type `HostStatus`
+
+Since 4.8. A fresh observation of the daemon's local host; `observed_at` is the UTC start of sequential collection, not an atomic snapshot or history. Each missing metric is unknown, never an implied zero; measured zero is retained. No remote machine or filesystem path is accepted. Memory uses Linux `MemAvailable`, not `MemFree`; unsupported platform metrics remain unknown.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `observed_at` | time | required | collection start, UTC RFC3339 |
+| `load_1m` | float64 | optional | absolute 1-minute average runnable/uninterruptible tasks, not divided by CPUs |
+| `load_5m` | float64 | optional | absolute 5-minute average tasks |
+| `load_15m` | float64 | optional | absolute 15-minute average tasks |
+| `cpus` | integer | optional | count of logical CPUs available to the daemon at startup (`runtime.NumCPU`, subject to process CPU affinity); not the total host CPU count, and later CPU allocation changes are not reflected |
+| `memory_available_bytes` | integer | optional | available memory, bytes |
+| `memory_total_bytes` | integer | optional | total memory, bytes |
+| `disk_available_bytes` | integer | optional | bytes available to an unprivileged user on the configured hataori root's filesystem |
+
 ### Type `PluginView`
 
 Since 4.7. At most 8 declared views per plugin. Plugin/view IDs use the existing registry
@@ -1076,7 +1103,10 @@ A field left empty matches everything the caller may see. A `thread`, or the thr
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
 | `text` | string | required | what is given to the agent |
+| `scope_files` | [string] | optional | relative paths resolved only on a daemon-bound supervisor connection; since 4.10 |
 | `link` | `LinkRef` | optional | the conversation it came through, a link of the thread; the daemon keeps it only when it is one, and the `input` event names it; since 3.6 |
+
+`scope_files` is an optional array of relative paths consumed only on a daemon-bound supervisor connection (since 4.10). Ordinary callers are refused. The provider validates all files before a start/send, snapshots authorized files into private attachment storage, and passes only daemon-owned copy references to the core. No client-supplied path is accepted as an already delivered copy. Scope-file inputs currently require an ordinary local worker; remote requests refuse.
 
 ### Type `Answer`
 
@@ -1321,6 +1351,7 @@ Since 1.4.
 | `uncommitted` | integer | required | files modified, staged or untracked, each once; ignored files are not counted, and untracked files add no lines |
 | `unpushed` | integer | required | commits reachable from the checked-out commit or a local branch and from no remote-tracking ref |
 | `fetched` | time | optional | when the remote-tracking refs were last updated, by a fetch, a push or the clone; absent when the repository does not say |
+| `filters_disabled` | boolean | optional | configured Git filters were disabled for this read; file and line counts compare raw bytes, so an unchanged filter-managed file may appear modified when its cached file times change; since 4.9 |
 
 ### Type `Reopened`
 
@@ -1914,7 +1945,7 @@ Since 3.35. The chat service, or its driver, refused a row of the chat front end
 | `before` | string | optional | text the plugins' `before_prompt_build` handlers added before the input, which the agent got on lines of their own before `text`; absent when none did; since 3.18 |
 | `after` | string | optional | the same, after it; since 3.18 |
 | `via` | string | optional | the way of the daemon's own it came through when it came through no link: `dashboard` for input given in the dashboard; `terminal` for the prompt of a turn typed at the agent's terminal, when the agent reports it, written right after that turn's `turn_started` with the owner as `principal` and no `from` or `link` (since 3.24); `proposal` for the supervisor's input that a person approved as its proposal, with the supervisor as `principal` and `from` (since 3.26); absent for input through a link, from the control socket and from the supervisor's own sends; since 3.23 |
-| `files` | array | optional | attachment results, in service order: each has `name` and either `path` (only the generated copy name, no filesystem directory) or `reason` (skipped); no source URL; text, omitted for a reader without text access; since 4.5 |
+| `files` | array | optional | attachment results, in service order: each has `name` and either `path` (only the generated copy name, no filesystem directory) or `reason` (skipped); no source URL; scope-file copies also carry optional `size` (bytes, zero when absent) and `sha256` (lowercase SHA-256) since 4.10; text, omitted for a reader without text access; since 4.5 |
 
 ### Event `input_failed`
 
@@ -1965,7 +1996,7 @@ Since 3.39. Input of a conversation with the supervisor waits for others (`Send`
 | `link` | object | optional | the link it came through, as in `input`; since 3.6 |
 | `request` | string | optional | the request it answers, as in `request`; since 3.9 |
 | `via` | string | optional | as in `input`; since 3.23 |
-| `files` | array | optional | attachment results, in service order: each has `name` and either `path` (only the generated copy name, no filesystem directory) or `reason` (skipped); no source URL; text, omitted for a reader without text access; since 4.5 |
+| `files` | array | optional | attachment results, in service order: each has `name` and either `path` (only the generated copy name, no filesystem directory) or `reason` (skipped); no source URL; scope-file copies also carry optional `size` (bytes, zero when absent) and `sha256` (lowercase SHA-256) since 4.10; text, omitted for a reader without text access; since 4.5 |
 
 ### Event `stop`
 
@@ -1989,7 +2020,7 @@ Since 3.23. A `Stop` interrupted the thread's running turn. It is written in the
 
 ### Event `plan_updated`
 
-Since 4.8. Replaces the current turn's visible checklist, without starting a tool or changing session state. An empty checklist clears the plan.
+Since 4.11. Replaces the current turn's visible checklist, without starting a tool or changing session state. An empty checklist clears the plan.
 
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
@@ -2003,7 +2034,7 @@ Since 4.8. Replaces the current turn's visible checklist, without starting a too
 | `session` | integer | required | the session |
 | `id` | string | required | pairs it with its `tool_ended` |
 | `tool` | string | required | the tool's name |
-| `summary` | string | optional | adapter-normalized, bounded, scrubbed step label; file-step paths are workspace-relative, command previews retain selected command words; text, omitted without text-read permission; since 4.8 |
+| `summary` | string | optional | adapter-normalized, bounded, scrubbed step label; file-step paths are workspace-relative, command previews retain selected command words; text, omitted without text-read permission; since 4.11 |
 | `activity` | string | optional | bounded, scrubbed user-visible arguments/results selected by the adapter; text, omitted without text-read permission; since 4.1 |
 | `parent` | string | optional | the `id` of the subagent the tool runs in; absent for the agent's own tools; since 1.2 |
 

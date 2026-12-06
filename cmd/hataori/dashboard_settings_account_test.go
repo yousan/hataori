@@ -15,6 +15,7 @@ import (
 // Only invented credentials in a disposable HTTPS fixture. Mocking the browser
 // credential methods exercises unchanged ceremonies without using any device.
 func TestDashboardSettingsAccountRefresh(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"consumed", "expired", "native", "unknown"} {
 		t.Run(mode, func(t *testing.T) { settingsAccountRefresh(t, mode) })
 	}

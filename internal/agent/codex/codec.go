@@ -351,10 +351,12 @@ func (c *codec) Decode(src agent.Source, line []byte) agent.Actions {
 	if p.ThreadID != "" && c.session != "" && p.ThreadID != c.session {
 		if _, ok := c.subagents[p.ThreadID]; ok {
 			switch m.Method {
+			case "turn/started":
+				c.startChildTurn(&a, p.ThreadID, p.Turn.ID)
 			case "item/started", "item/completed":
 				c.toolItem(&a, p, m.Method, line)
 			case "turn/completed":
-				c.endSubagent(&a, p.ThreadID)
+				c.completeChildTurn(&a, p.ThreadID, p.Turn.ID)
 			}
 		}
 		return a
@@ -630,7 +632,8 @@ func (c *codec) turnCompleted(a *agent.Actions, p params) {
 		c.emit(a, agent.Event{Kind: agent.Text, Text: *c.held, Final: true})
 		c.held = nil
 	}
-	e := agent.Event{Kind: agent.TurnEnded}
+	children := c.backgroundSubagents()
+	e := agent.Event{Kind: agent.TurnEnded, Background: len(children), Subagents: children}
 	switch p.Turn.Status {
 	case "interrupted":
 		e.Status = agent.Interrupted

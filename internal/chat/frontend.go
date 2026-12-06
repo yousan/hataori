@@ -27,6 +27,8 @@ import (
 // against the people config (design, section 5.1).
 type Scope struct {
 	Enabled bool
+	Calls   string
+	Repo    string
 	// Conversations allows new conversations; existing ones keep accepting input.
 	Conversations bool
 }
@@ -289,6 +291,7 @@ func (f *FrontEnd) handle(in surface.Inbound) error {
 		if in.Call {
 			text = stripOwnMentions(in)
 		}
+		text = f.workerCallOrder(in, text)
 	}
 	o, ok := parseTrigger(f.Trigger, text)
 	if !ok {
@@ -420,7 +423,7 @@ func (f *FrontEnd) remember(ctx context.Context, ref surface.MessageRef, text st
 // started.
 func (f *FrontEnd) start(ctx context.Context, r request, o order, n int64) (control.ThreadID, error) {
 	channel := r.conv.Channel
-	api := f.API(control.Caller{From: f.from(r.author), Scopes: []string{channel},
+	api := f.API(control.Caller{Webhook: r.author.Kind == surface.Webhook, From: f.from(r.author), Scopes: []string{channel},
 		May: control.OpRead | control.OpStart})
 	// The trigger message gets the turn's lamp; a command has none, and
 	// its prompt stands for it.
@@ -443,7 +446,7 @@ func (f *FrontEnd) start(ctx context.Context, r request, o order, n int64) (cont
 	case errors.Is(startErr, control.ErrStopped):
 		return 0, f.refuseStopped(ctx, r, n, startErr)
 	}
-	if id == 0 && o.Machine != "" && startErr != nil {
+	if id == 0 && o.Machine != "" && (errors.Is(startErr, session.ErrRefused) || errors.Is(startErr, surface.ErrRefused)) {
 		err := f.Outbox.Write(ctx, Row{Event: 0, Part: int(n), Conv: r.conv, Message: surface.Message{Text: "Nothing was started: " + startErr.Error(), ReplyTo: r.reply}})
 		return 0, err
 	}
@@ -742,7 +745,7 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 	if len(scopes) == 0 {
 		return nil
 	}
-	api := f.API(control.Caller{From: f.from(in.Author), Scopes: scopes, May: control.OpRead | control.OpSend})
+	api := f.API(control.Caller{Webhook: in.Author.Kind == surface.Webhook, From: f.from(in.Author), Scopes: scopes, May: control.OpRead | control.OpSend})
 	t, ok, err := f.threadIn(ctx, api, conv)
 	if err != nil {
 		return err // not known yet whether it is one of ours: try again

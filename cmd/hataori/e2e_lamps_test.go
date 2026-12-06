@@ -56,6 +56,7 @@ var (
 )
 
 func TestLampsAndOnePingForACompletedAndAFailedTurn(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, nil)
 	startDaemon(t, r.root)
 	r.connected(t)
@@ -79,6 +80,7 @@ func TestLampsAndOnePingForACompletedAndAFailedTurn(t *testing.T) {
 }
 
 func TestATurnOfAWebhookPostGetsLampsAndPingsNobody(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, nil)
 	startDaemon(t, r.root)
 	r.connected(t)
@@ -93,6 +95,7 @@ func TestATurnOfAWebhookPostGetsLampsAndPingsNobody(t *testing.T) {
 }
 
 func TestLampAndPingAfterARestartDuringATurn(t *testing.T) {
+	t.Parallel()
 	p := newProcRoot(t, nil)
 	p.start(t)
 	trigger := p.driver.Inject(c1, fakesurface.Person(e2eOwner), "!go repo:"+bareRepo(t)+" tool wait 3s\nreply after")
@@ -113,6 +116,7 @@ func TestLampAndPingAfterARestartDuringATurn(t *testing.T) {
 }
 
 func TestEveryReplyInOrderWhenEveryLampFails(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, nil)
 	r.driver.Fail(fakesurface.OpSetStatus, 1<<20, nil)
 	startDaemon(t, r.root)
@@ -142,6 +146,7 @@ func TestEveryReplyInOrderWhenEveryLampFails(t *testing.T) {
 }
 
 func TestAMessageFromAGuestGetsNoLamp(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, nil)
 	startDaemon(t, r.root)
 	r.connected(t)

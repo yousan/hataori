@@ -18,6 +18,7 @@ import (
 // once. A worker thread of the same scope still pings when its turn
 // completes.
 func TestSupervisorThreadPingsOnlyWhenAPersonIsNeeded(t *testing.T) {
+	t.Parallel()
 	r, _ := svRoot(t, true)
 	stop := runDaemon(t, r.root)
 	defer stop()
@@ -79,6 +80,7 @@ func postsIn(d *fakesurface.Driver, conv surface.Conversation) []fakesurface.Cal
 // scope mentions them, and nothing else mentions anyone; a worker thread
 // is unchanged.
 func TestSupervisorWakePostsItsFinalAnswerOnly(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t, func(cfg map[string]any) {
 		cfg["people"] = append(cfg["people"].([]map[string]any),
 			map[string]any{"name": "outsider", "ids": []string{fakeSurface + ":out-1"}},
@@ -90,8 +92,7 @@ func TestSupervisorWakePostsItsFinalAnswerOnly(t *testing.T) {
 	// The chat front end goes by the clock of the events too: on its own,
 	// once the test has run past the clock's start, a turn looks long
 	// quiet and gets a progress line.
-	frontEndHook = func(fe *chat.FrontEnd) { fe.Now = wt.clk.Now }
-	t.Cleanup(func() { frontEndHook = nil })
+	hooksAt(t, wt.r.root).frontEnd = func(fe *chat.FrontEnd) { fe.Now = wt.clk.Now }
 	stop, owner, sv := wt.start(t)
 	defer stop()
 	conv := surface.Conversation{Channel: sv.Links[0].Channel, Thread: sv.Links[0].Thread}
