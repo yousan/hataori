@@ -48,14 +48,16 @@ func (f *FrontEnd) trackerMessage(ctx context.Context, o reportOffer) (surface.M
 	}
 	brief := fmt.Sprintf("Failure report available (%d failures).", o.count)
 	m := surface.Message{Text: notice + fmt.Sprintf("\n\nFailure report available (%d failures). Latest thread: %s\n\n", o.count, o.notice.Thread)}
+	var choicePosition uint64
 	token := func(action string) string {
-		return fmt.Sprintf("%s%s:%d:%s:0", reportSendToken, action, o.id, f.ReportTracker.Identity()[:32])
+		return fmt.Sprintf("%s%s:%d:%s:%d", reportSendToken, action, o.id, f.ReportTracker.Identity()[:32], choicePosition)
 	}
 	if send.state == "" {
-		d, err := f.trackerPreviewDraft(ctx, o)
+		d, position, err := f.trackerPreviewDraft(ctx, o)
 		if err != nil {
 			return surface.Message{}, err
 		}
+		choicePosition = position
 		m.Text += "Report for the first failure in this group:\n" + d.Markdown
 		m.Choices = []surface.Choice{{Label: "Summarize and send", Token: token("once")}, {Label: "Summarize and send (always)", Token: token("always")}, {Label: "Don't send", Token: token("no")}}
 		if sharing > 0 && o.id > afterOffer {
@@ -186,6 +188,17 @@ func (f *FrontEnd) chooseReportSend(ctx context.Context, id int64, action string
 				return nil
 			}
 			sharingGeneration = currentGeneration
+		}
+		if action == "once" || action == "always" {
+			var position uint64
+			if err := tx.QueryRowContext(ctx, `SELECT min(pos) FROM report_failures WHERE offer=?`, id).Scan(&position); err != nil {
+				return err
+			}
+			// Independent front ends can add older events after the preview.
+			// Refuse a stale choice before claiming or granting future sharing.
+			if consent <= 0 || uint64(consent) != position {
+				return nil
+			}
 		}
 		state := "summarizing"
 		if action == "no" {
@@ -360,37 +373,37 @@ func (f *FrontEnd) automaticReports(ctx context.Context) error {
 
 // The group count and latest thread are navigation; consent covers the first
 // failure's immutable facts, which also own the sole summary/send claim.
-func (f *FrontEnd) trackerPreviewDraft(ctx context.Context, o reportOffer) (report.Draft, error) {
+func (f *FrontEnd) trackerPreviewDraft(ctx context.Context, o reportOffer) (report.Draft, uint64, error) {
 	var pos uint64
 	var thread int64
 	var snapshot string
 	if err := f.Outbox.Store.DB.QueryRowContext(ctx, `SELECT f.pos,e.thread_id,f.draft FROM report_failures f JOIN events e ON e.pos=f.pos WHERE f.offer=? ORDER BY f.pos LIMIT 1`, o.id).Scan(&pos, &thread, &snapshot); err != nil {
-		return report.Draft{}, err
+		return report.Draft{}, 0, err
 	}
 	if snapshot == "" {
 		current, at, err := f.ReportDraft(ctx, thread, pos)
 		if err != nil {
-			return report.Draft{}, err
+			return report.Draft{}, 0, err
 		}
 		if at != pos {
-			return report.Draft{}, report.ErrNothing
+			return report.Draft{}, 0, report.ErrNothing
 		}
 		d := legacyTrackerDraft(current, o.notice.Draft, o.notice.Position == pos)
 		b, err := json.Marshal(d)
 		if err != nil {
-			return report.Draft{}, err
+			return report.Draft{}, 0, err
 		}
 		// Freeze recovered legacy facts before displaying them for consent.
 		if _, err := f.Outbox.Store.DB.ExecContext(ctx, `UPDATE report_failures SET draft=? WHERE pos=? AND draft=''`, string(b), pos); err != nil {
-			return report.Draft{}, err
+			return report.Draft{}, 0, err
 		}
 		if err := f.Outbox.Store.DB.QueryRowContext(ctx, `SELECT draft FROM report_failures WHERE pos=?`, pos).Scan(&snapshot); err != nil {
-			return report.Draft{}, err
+			return report.Draft{}, 0, err
 		}
 	}
 	var d report.Draft
 	err := json.Unmarshal([]byte(snapshot), &d)
-	return d, err
+	return d, pos, err
 }
 
 func legacyTrackerDraft(current, offered report.Draft, sameFailure bool) report.Draft {

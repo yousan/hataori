@@ -134,7 +134,10 @@ the fixed draft header only when that header belongs to the first failure;
 otherwise they are `unknown`. These recovered facts are saved before displaying
 choices. Tracker offers show that same first-failure draft even when the group
 count and latest-thread navigation change. Offers known to be undeliverable are
-excluded from automatic sends.
+excluded from automatic sends. Send choices are bound to the displayed failure;
+if another front end records an older failure before a choice is processed, the
+stale choice neither sends nor enables sharing. The refreshed offer requires a
+new choice.
 A summary callback cannot replace title, reason, tags or other metadata. The
 event encoder also accepts only the canonical fact-derived summaries. The
 human-reviewed CLI/no-destination summary still uses its existing readable

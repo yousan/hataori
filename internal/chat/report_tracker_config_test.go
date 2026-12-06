@@ -221,3 +221,28 @@ func TestTrackerAutomaticSkipsStoppedOffer(t *testing.T) {
 		t.Fatal("stopped automatic offer was summarized or sent")
 	}
 }
+
+func TestTrackerRejectsChoiceAfterOlderGroupedFailure(t *testing.T) {
+	f, capture, calls := trackerFront(t)
+	older := reportFailure(t, f, "older", "crashed")
+	newer := reportFailure(t, f, "newer", "crashed")
+	// Another front end can observe the newer event before its older peer.
+	offer(t, f, newer)
+	selection := trackerChoice(t, f, 0, "Summarize and send (always)")
+	if err := f.fe.reportEvent(context.Background(), older); err != nil {
+		t.Fatal(err)
+	}
+	pressTracker(t, f, selection)
+	if calls.Load() != 0 || len(capture.events()) != 0 {
+		t.Fatal("stale preview authorized a different failure")
+	}
+	var grants int
+	if err := f.fe.Outbox.Store.DB.QueryRow(`SELECT count(*) FROM report_sharing`).Scan(&grants); err != nil || grants != 0 {
+		t.Fatalf("stale preview granted automatic sharing: %d, %v", grants, err)
+	}
+	// A fresh choice for the now-displayed earlier failure can send normally.
+	pressTracker(t, f, trackerChoice(t, f, 0, "Summarize and send"))
+	if calls.Load() != 1 || len(capture.events()) != 1 {
+		t.Fatal("fresh preview could not authorize the report")
+	}
+}
