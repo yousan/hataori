@@ -46,7 +46,7 @@
   {
     "id": "thread.stopped",
     "en": "Stopped by {{.who}}.",
-    "ja": "{{.who}} が停止しました。",
+    "ja": "{{.who}} がターンを停止しました。",
     "params": [
       "who"
     ],

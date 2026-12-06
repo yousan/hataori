@@ -43,7 +43,7 @@
       "who": "sample-person"
     },
     "en": "Stopped by sample-person.",
-    "ja": "sample-person が停止しました。"
+    "ja": "sample-person がターンを停止しました。"
   },
   {
     "id": "thread.typed_at_terminal",
