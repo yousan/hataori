@@ -68,6 +68,7 @@ func modeCapture(t *testing.T, provider string) ([]agent.Event, []string) {
 // Actual committed provider records, decoded by each real adapter, run through
 // the real machine/store and the same publication policy. No provider runs.
 func TestCapturedActivityPublicationModes(t *testing.T) {
+	t.Parallel()
 	for _, provider := range []string{"codex", "claude"} {
 		for _, mode := range []activity.Mode{activity.Streaming, activity.FinalOnly, activity.Off} {
 			t.Run(provider+"/"+string(mode), func(t *testing.T) {

@@ -75,8 +75,6 @@ func newNamesRig(t *testing.T) namesRig {
 		terms.list = append(terms.list, control.HostTerminal{Device: fmt.Sprintf("/dev/pts/%d", 961+i), Process: "bash", Activity: ago(72 * time.Hour),
 			Tmux: &control.TmuxPane{Pane: fmt.Sprintf("%%%d", 61+i), Session: "work", Window: fmt.Sprint(i), WindowName: "w", Index: "0"}})
 	}
-	hostTermsSource = terms
-	t.Cleanup(func() { hostTermsSource = nil })
 	r := newChatRoot(t, func(cfg map[string]any) {
 		cfg["host_terminals"] = true
 		cfg["dashboard"] = map[string]any{"listen": "127.0.0.1:0"}
@@ -90,6 +88,7 @@ func newNamesRig(t *testing.T) namesRig {
 			{"key": "c2", "client": fakeSurface, "enabled": true, "people": []string{"bob"}},
 		}
 	})
+	hooksAt(t, r.root).hostTermsSource = terms
 	r.driver.SetName(surface.Conversation{Channel: "c2"}, "#deploys")
 	stop := runDaemon(t, r.root)
 	r.connected(t)
@@ -205,6 +204,7 @@ func newNamesRig(t *testing.T) namesRig {
 // id no person lists as it is), and the title written short as the tree
 // and the tabs write it, whole in its tooltip.
 func TestDashboardNamesAndWidths(t *testing.T) {
+	t.Parallel()
 	rig := newNamesRig(t)
 	b := newBrowser(t)
 	b.call("Page.enable", map[string]any{})
