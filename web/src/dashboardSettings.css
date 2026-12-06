@@ -9,6 +9,7 @@
 .settings-form { padding: 24px 32px; min-width: 0; flex: 1; overflow: auto; }
 .settings-form > h1 { margin: 0 0 24px; font-size: 18px; font-weight: 600; }
 .settings-form > section { max-width: 960px; }
+.settings-definitions, .settings-definitions dd { margin: 0; }
 .settings-form h2 { font-size: 13px; margin: 24px 0 8px; font-weight: 600; }
 .settings-form p { margin: 0 0 16px; line-height: 1.5; overflow-wrap: anywhere; }
 .settings-form .muted { color: var(--muted); font-size: 12px; }
