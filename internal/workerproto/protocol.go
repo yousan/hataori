@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-const Version = "1.3"
+const Version = "1.4"
 
 const (
 	MaxFrame = 1 << 20 // Includes the terminating newline.

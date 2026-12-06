@@ -29,6 +29,7 @@ import (
 //   - "Do not start": a guest's press changes nothing; one of the scope's
 //     people closes the thread.
 func TestTheChoicesOfABlockedStart(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, func(cfg map[string]any) {
 		cfg["idle"] = "2s"
 		cfg["adapters"] = map[string]any{fake.Name: fake.Config{Command: []string{os.Args[0], "fake"},
