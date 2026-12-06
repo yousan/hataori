@@ -195,7 +195,8 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		LoginDir: func(name string, spec agent.Spec) string { return agent.LoginDir(adapters[name], spec) }}
 	r := &runner.Runner{Store: st, Machine: m, Adapters: adapters,
 		Host: host.Command{Path: exe, Args: []string{"host"}}, Root: abs, Log: lg, IdlePeriod: cfg.Idle,
-		ContextBytes: cfg.ContextBytes, Cols: uint16(cfg.TerminalCols), Rows: uint16(cfg.TerminalRows)}
+		MaxResidentAgents: cfg.MaxResidentAgents,
+		ContextBytes:      cfg.ContextBytes, Cols: uint16(cfg.TerminalCols), Rows: uint16(cfg.TerminalRows)}
 	var closeLocal func()
 	defer func() {
 		r.Close()
@@ -484,9 +485,11 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			guards[s.Key] = &supervisor.LoopGuard{Core: c, Scope: s.Key, Cycles: sv.LoopCycles, Tell: tell, Log: lg}
 		}
 	}
+	inputCopies := &attachments.Manager{Root: abs, Store: st}
+	c.Attachments = inputCopies
 	sv := &supervisor.Sessions{Core: c, Tokens: srv, Root: abs, Hataori: exe, Scopes: supervisors,
 		Owner: control.Principal(cfg.Owner), Budgets: budgets, Reminders: reminders, Forges: forges, Log: lg,
-		Docs: &supervisor.Docs{DB: st.DB, Log: lg}, Files: &supervisor.ScopeFiles{Store: st, Log: lg}}
+		Docs: &supervisor.Docs{DB: st.DB, Log: lg}, Files: &supervisor.ScopeFiles{Store: st, Log: lg, Copies: inputCopies}}
 	// A start a person approved as a supervisor's proposal is checked
 	// against its scope's repos too, as they are now (#650).
 	c.ApprovedStart = sv.CheckStart
@@ -1097,7 +1100,11 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 			}
 		}
 	}
-	c.Attachments = &attachments.Manager{Root: root, Store: st, Driver: func(client string) surface.Driver { return drivers[client] }}
+	if copies, ok := c.Attachments.(*attachments.Manager); ok {
+		copies.Driver = func(client string) surface.Driver { return drivers[client] }
+	} else {
+		c.Attachments = &attachments.Manager{Root: root, Store: st, Driver: func(client string) surface.Driver { return drivers[client] }}
+	}
 	return fronts, nil
 }
 

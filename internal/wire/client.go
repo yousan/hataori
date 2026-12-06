@@ -249,11 +249,17 @@ func (c *Client) Start(ctx context.Context, r control.StartRequest) (control.Thr
 	if r.Machine != "" {
 		since, feature = "3.46", "machine placement"
 	}
+	if len(r.Input.ScopeFiles) > 0 {
+		since, feature = "4.10", "scope file copies"
+	}
 	err := c.callSince(ctx, since, feature, "Start", r, &out)
 	return out, err
 }
 
 func (c *Client) Send(ctx context.Context, id control.ThreadID, key string, in control.Input, busy control.Busy) error {
+	if len(in.ScopeFiles) > 0 {
+		return c.callSince(ctx, "4.10", "scope file copies", "Send", sendArgs{ID: id, Key: key, Input: in, Busy: busy}, nil)
+	}
 	return c.call(ctx, "Send", sendArgs{ID: id, Key: key, Input: in, Busy: busy}, nil)
 }
 

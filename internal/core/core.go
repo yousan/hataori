@@ -1514,6 +1514,9 @@ func (c *Core) ModelOf(scope, agent, model, effort string) (string, string) {
 // start is Start, and StartConfined in what in returns when kind is a
 // confined one.
 func (a *api) start(ctx context.Context, r control.StartRequest, kind control.ThreadKind, in Dir) (control.ThreadID, error) {
+	if len(r.Input.ScopeFiles) != 0 {
+		return 0, ErrForbidden
+	}
 	confined := kind.Confined()
 	if confined && r.Machine != "" && r.Machine != store.LocalMachine {
 		return 0, fmt.Errorf("core: confined threads stay local: %w", session.ErrRefused)
@@ -1595,6 +1598,7 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 	}
 	var observations map[string]placement.Observation
 	var unlockPlacement func()
+	var copiesDone func(bool)
 	if !confined && a.c.Placement != nil {
 		unlockPlacement = sync.OnceFunc(a.c.locks.lock("machine-placement"))
 		defer unlockPlacement()
@@ -1779,6 +1783,28 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 			return fmt.Errorf("core: create session: %w", err)
 		}
 		sessionID, _ = res.LastInsertId()
+		sessionID, err = a.c.newAttachmentSession(ctx, tx, sessionID)
+		if err != nil {
+			return err
+		}
+		if inputCopies(r.Input.Attachments) {
+			if confined || machine != store.LocalMachine {
+				return refusedInputCopies()
+			}
+			r.Input, copiesDone, err = a.c.prepareStartCopies(ctx, tx, sessionID, r.Key, r.Input)
+			if err != nil {
+				return err
+			}
+			first.Attachments, first.Files = nil, r.Input.Files
+			kept.Attachments, kept.Files = nil, r.Input.Files
+			fi, err = json.Marshal(first)
+			if err != nil {
+				return err
+			}
+			if _, err = tx.ExecContext(ctx, `UPDATE sessions SET first_input=? WHERE id=?`, string(fi), sessionID); err != nil {
+				return err
+			}
+		}
 		if !confined && a.c.Placement != nil {
 			if placementWait {
 				data, err := json.Marshal(placementRequest{Caller: a.caller})
@@ -1823,6 +1849,19 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 	// other scope needs to wait for this session's workspace or agent I/O.
 	if unlockPlacement != nil {
 		unlockPlacement()
+	}
+	if copiesDone != nil {
+		retain := err == nil
+		if !retain {
+			// A failed commit response is not proof that no receipt exists.
+			// Retain copies on any uncertainty (or session-number reuse).
+			check, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			var exists bool
+			qerr := a.c.Store.DB.QueryRowContext(check, `SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?)`, sessionID).Scan(&exists)
+			cancel()
+			retain = qerr != nil || exists
+		}
+		copiesDone(retain)
 	}
 	if errors.Is(err, errDup) { // a concurrent call with the same key won
 		id, _, err := a.c.started(ctx, inboxKey)
@@ -2526,6 +2565,9 @@ var errPromptBuild = errors.New("ordinary input still needs prompt-build hooks")
 var errAttachments = errors.New("input still needs attachment copies")
 
 func (a *api) send(ctx context.Context, id control.ThreadID, key string, in control.Input, busy control.Busy, guard *sendGuard) error {
+	if len(in.ScopeFiles) != 0 {
+		return ErrForbidden
+	}
 	scope, err := a.actThreadGrant(ctx, control.OpSend, "Send", id)
 	if err != nil {
 		return err
@@ -3452,7 +3494,9 @@ func (a *api) attachmentSession(ctx context.Context, id control.ThreadID, name s
 			// check also writes in: the session is not put to sleep between
 			// this answer and the terminal reaching its host, which then
 			// reports it attached.
-			_, err := tx.ExecContext(ctx, `UPDATE sessions SET updated_at = max(updated_at, ?) WHERE id = ?`, a.c.now().UnixMilli(), sid)
+			at := a.c.now().UnixMilli()
+			_, err := tx.ExecContext(ctx, `UPDATE sessions SET updated_at = max(updated_at, ?),
+				attach_requested_at = max(attach_requested_at, ?) WHERE id = ?`, at, at, sid)
 			return err
 		}
 		// A thread reopened with no conversation to resume is told what it
@@ -3471,7 +3515,8 @@ func (a *api) attachmentSession(ctx context.Context, id control.ThreadID, name s
 			return err
 		}
 		fi, _ := json.Marshal(FirstInput{Webhook: a.caller.Webhook, AcceptedOperation: control.OpAttach, Principal: a.caller.Principal, From: a.caller.From, Via: a.caller.Via, Wake: true, NoInput: true})
-		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET first_input = ?, launch = 1 WHERE id = ?`, string(fi), sid); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET first_input = ?, launch = 1,
+			attach_requested_at = max(attach_requested_at, ?) WHERE id = ?`, string(fi), a.c.now().UnixMilli(), sid); err != nil {
 			return fmt.Errorf("core: wake: %w", err)
 		}
 		return nil
