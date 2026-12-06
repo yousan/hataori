@@ -126,8 +126,9 @@ func (r *paneRig) noViolations() {
 // carries a byte of them, every request is a GET or HEAD of the page's own
 // routes, no WebSocket is opened, and the session gets no input.
 func TestDashboardTerminalPaneIsReadOnly(t *testing.T) {
+	t.Parallel()
 	root := terminalRoot(t)
-	dashboardHook = func(c *control.Caller) { c.Scopes, c.Principal, c.May = []string{"s"}, "grace", control.OpRead }
+	hooksAt(t, root).dashboard = func(c *control.Caller) { c.Scopes, c.Principal, c.May = []string{"s"}, "grace", control.OpRead }
 	r := newPaneRig(t, root, "screen ready-marker\nscreen "+terminalQueries+"query-marker\nreply one",
 		func(x control.ThreadInfo) bool { return x.State == control.Idle && x.Turns == 1 })
 	b := r.b
@@ -179,8 +180,8 @@ func TestDashboardTerminalPaneIsReadOnly(t *testing.T) {
 	// Every request of the page: a GET or HEAD of its own routes, with no
 	// body, and nothing typed in its address.
 	page, _ := url.Parse(r.base)
-	routes := []string{"/", "/signin", "/api/session", "/favicon.ico", "/api/threads", "/api/scopes", "/api/layout", "/api/threadevents", "/api/thread", "/api/events", "/api/terminal", "/api/limits", "/api/clients", "/api/me", "/api/workspace", "/api/hostterminals", "/api/hostscreen", "/api/operate/may", "/api/act/may"}
-	requests := 0
+	routes := []string{"/", "/signin", "/api/session", "/favicon.ico", "/api/threads", "/api/scopes", "/api/layout", "/api/threadevents", "/api/thread", "/api/events", "/api/terminal", "/api/limits", "/api/clients", "/api/pluginviews", "/api/me", "/api/workspace", "/api/hostterminals", "/api/hostscreen", "/api/operate/may", "/api/act/may", "/api/dashboard-access"}
+	requests, accessChecks := 0, 0
 	for _, e := range b.events {
 		switch e.Method {
 		case "Network.webSocketCreated":
@@ -212,6 +213,14 @@ func TestDashboardTerminalPaneIsReadOnly(t *testing.T) {
 			}
 			if !slices.Contains(routes, u.Path) && !strings.HasPrefix(u.Path, "/assets/") {
 				t.Fatalf("the page asked for %s", q.URL)
+			}
+			if u.Path == "/api/dashboard-access" {
+				// Settings permission discovery is a bodyless GET, never an
+				// owner decision or a request reference carried in the URL.
+				if q.Method != "GET" || u.RawQuery != "" {
+					t.Fatal("settings permission discovery was not a plain GET")
+				}
+				accessChecks++
 			}
 			// Nothing can ride in the address or a header: each route takes
 			// only its own parameters, with this thread's id or a number,
@@ -279,6 +288,9 @@ func TestDashboardTerminalPaneIsReadOnly(t *testing.T) {
 	if requests == 0 {
 		t.Fatal("no request of the page was seen: the check would test nothing")
 	}
+	if accessChecks == 0 {
+		t.Fatal("the page did not make its read-only settings permission check")
+	}
 
 	// The session got no input: two turns, both from the control socket,
 	// nothing interrupted, and the server dropped no input.
@@ -311,6 +323,7 @@ func TestDashboardTerminalPaneIsReadOnly(t *testing.T) {
 // A reset chunk clears the terminal before it draws; an asleep session
 // shows its last screen and "no process".
 func TestDashboardTerminalPaneResetAndAsleep(t *testing.T) {
+	t.Parallel()
 	root := terminalRoot(t)
 	setConfig(t, root, func(cfg map[string]any) { cfg["idle"] = "2s" })
 	r := newPaneRig(t, root, "screen first-marker\nreply one", func(x control.ThreadInfo) bool { return x.Turns == 1 })
@@ -348,6 +361,7 @@ func TestDashboardTerminalPaneResetAndAsleep(t *testing.T) {
 // A session without a terminal shows only its conversation (#336): its
 // entries in order, those before the tab opened and those after.
 func TestDashboardEventsPane(t *testing.T) {
+	t.Parallel()
 	root := newRoot(t) // the fake agent on pipes: no terminal
 	withDashboard(t, root, map[string]any{"listen": "127.0.0.1:0"})
 	r := newPaneRig(t, root, "tool quick 50ms\nreply alpha", func(x control.ThreadInfo) bool { return x.State == control.Idle && x.Turns == 1 })

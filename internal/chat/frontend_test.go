@@ -267,7 +267,7 @@ type failStart struct {
 }
 
 func (s failStart) Start(ctx context.Context, r control.StartRequest) (control.ThreadID, error) {
-	if _, err := s.fe.NewThread(ctx, r.Scope, r.Key, r.Input.Text); err != nil {
+	if _, _, err := s.fe.NewThread(ctx, r.Scope, r.Key, r.Input.Text); err != nil {
 		return 0, err
 	}
 	return 0, errors.New("stopped")
@@ -318,6 +318,11 @@ func TestTriggerAfterALostThreadAnswerOpensOneThread(t *testing.T) {
 	}
 	if l := f.runner.all(); len(l) != 1 || l[0].Thread != f.threadAt(t, ths[0].Opened) {
 		t.Fatalf("started %+v, want one start in %s", l, ths[0].Opened.Thread)
+	}
+	var opened bool
+	var since int64
+	if err := f.core.Store.DB.QueryRow(`SELECT opened, since FROM links WHERE thread = ?`, ths[0].Opened.Thread).Scan(&opened, &since); err != nil || !opened || since != 0 {
+		t.Fatalf("recovered client thread: opened %v, since %d, error %v", opened, since, err)
 	}
 }
 
@@ -396,6 +401,7 @@ func TestParseTrigger(t *testing.T) {
 		want order
 	}{
 		{"!go repo:u p", true, order{Repo: "u", Prompt: "p"}},
+		{"!go machine:build repo:u p", true, order{Machine: "build", Repo: "u", Prompt: "p"}},
 		{"  !go repo:u\r\nline one\nline two", true, order{Repo: "u", Prompt: "line one\nline two"}},
 		{"!go p repo:u", true, order{Prompt: "p repo:u"}},
 		{"!going repo:u p", false, order{}},

@@ -65,6 +65,7 @@
 //	                    turn by itself after DURATION
 //	fail REASON         end the turn as failed with REASON
 //	exit                exit at once, without ending the turn
+//	exit-after-turn     exit after reporting this turn's end and late usage
 //	interrupt-delay D   from now on, an interrupt takes effect D after it
 //	                    comes, as an agent that is slow to stop
 //	session-end [REASON] in a person's window (--window): report the session's

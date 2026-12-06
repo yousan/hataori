@@ -46,10 +46,17 @@ func openThreadTerminal(t *testing.T, b *browser, id control.ThreadID, want stri
 	b.until("the thread's terminal", fmt.Sprintf(`[...document.querySelectorAll('.pane.active [data-terminal="%d"] .xterm-rows > div')].some(d => d.textContent.includes(%q))`, id, want))
 }
 
-// focusTerminal puts the keyboard's focus in the active pane's terminal.
+// focusTerminal waits for xterm to mount its input, then focuses it.
+// data-typing describes permission to type, not whether xterm has mounted;
+// read-only terminals also have an input that these tests must focus.
 func focusTerminal(b *browser) {
 	b.t.Helper()
-	b.eval(`document.querySelector('.pane.active .terminal-view textarea').focus(), true`, nil)
+	b.until("the mounted terminal input focused", `(() => {
+		const input = document.querySelector('.pane.active .terminal-view textarea');
+		if (!input) return false;
+		input.focus();
+		return document.activeElement === input;
+	})()`)
 }
 
 // The acceptance criteria of #608 on the loopback listener, in the browser
@@ -62,6 +69,7 @@ func focusTerminal(b *browser) {
 // attachment, and the next key opens it again. How the session's terminal
 // takes the pane's size is TestDashboardTerminalTakesThePaneSize's.
 func TestDashboardTerminalTakesKeys(t *testing.T) {
+	t.Parallel()
 	r := attachRoot(t, "1h", "1h")
 	logged := startDaemonLog(t, r.root)
 	r.connected(t)
@@ -144,8 +152,9 @@ func TestDashboardTerminalTakesKeys(t *testing.T) {
 	focusTerminal(b)
 	b.call("Input.insertText", map[string]any{"text": "q"})
 	eventually(t, "a third attachment", 10*time.Second, func() bool { return strings.Count(logged(), `msg="dashboard: terminal attached"`) == 3 })
-	// Showing another tab ends it.
-	b.click(`.tab[data-tab="all"] .tab-main`)
+	// Keyboard focus leaving the terminal for Overview ends loopback typing.
+	b.eval(`document.querySelector('[data-app-view=overview]').focus(), true`, nil)
+	b.click(`[data-app-view=overview]`)
 	eventually(t, "the end when another tab was shown", 10*time.Second, func() bool { return strings.Count(logged(), `msg="dashboard: terminal detached"`) == 3 })
 	// Keys typed, and the terminal left before the attachment opened: they
 	// are sent all the same, then it ends.
@@ -183,6 +192,7 @@ func TestDashboardTerminalTakesKeys(t *testing.T) {
 // goes to the attachment that ended, so the page is asked, not the daemon's
 // log (#807).
 func TestDashboardTerminalAttachesAgainAfterIdle(t *testing.T) {
+	t.Parallel()
 	r := attachRoot(t, "1h", "1s")
 	logged := startDaemonLog(t, r.root)
 	r.connected(t)
@@ -215,14 +225,14 @@ func TestDashboardTerminalAttachesAgainAfterIdle(t *testing.T) {
 // A person who may not act: the terminal sends nothing, and no switch is
 // shown.
 func TestDashboardTerminalOfAPersonWhoMayNotAct(t *testing.T) {
+	t.Parallel()
 	r := attachRoot(t, "1h", "1h")
 	logged := startDaemonLog(t, r.root)
 	r.connected(t)
 	th := r.order(t, 0, "!go repo:"+bareRepo(t)+" screen ready-for-keys")
 	r.posted(t, th, "done")
 	x := threadOf(t, r.root)
-	dashboardHook = func(c *control.Caller) { c.Principal, c.May = "grace", control.OpRead }
-	t.Cleanup(func() { dashboardHook = nil })
+	hooksAt(t, r.root).dashboard = func(c *control.Caller) { c.Principal, c.May = "grace", control.OpRead }
 	b := newBrowser(t)
 	b.call("Page.enable", map[string]any{})
 	b.call("Network.enable", map[string]any{})
@@ -250,6 +260,7 @@ func TestDashboardTerminalOfAPersonWhoMayNotAct(t *testing.T) {
 // on; switched on, it asks for the passkey check and attaches; the tab and
 // the status bar show it, and switched off it is read-only again.
 func TestDashboardTerminalOnTheWebHasASwitch(t *testing.T) {
+	t.Parallel()
 	d := newPasskeyDash(t)
 	setConfig(t, d.root, func(cfg map[string]any) {
 		ad := cfg["adapters"].(map[string]any)[fake.Name].(map[string]any)

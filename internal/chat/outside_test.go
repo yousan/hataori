@@ -55,7 +55,7 @@ func TestOutsidePostMentionsOnlyTheLastPerson(t *testing.T) {
 func TestOutsideRequestsShowProvenance(t *testing.T) {
 	line := store.OutsideLine([]control.OutsideText{{Kind: "message", ID: "source-message"}})
 	text := proposalText(eventData{Number: 3, Action: "send", Target: 4, Text: "do it", Outside: []control.OutsideText{{Kind: "message", ID: "source-message"}}})
-	if !strings.HasPrefix(text, line+"\n") || !strings.Contains(text, "do it") {
+	if !strings.HasPrefix(text, line+"\n") || !strings.Contains(text, "send to thread 4") {
 		t.Fatalf("proposal omitted mark or text: %s", text)
 	}
 }
@@ -102,7 +102,7 @@ func TestOutsidePendingPostAndQuietMentionsAreRechecked(t *testing.T) {
 	limited, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
 	if err := f.core.Store.Update(limited, func(tx *store.Tx) error {
-		ends, err := f.fe.dueQuietEnds(limited, tx, 2)
+		ends, err := f.fe.dueQuietEnds(limited, tx, 2, 0)
 		if err != nil {
 			return err
 		}

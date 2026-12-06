@@ -28,10 +28,14 @@ import (
 
 type procRoot struct {
 	*chatRoot
-	svc    *service
-	daemon *exec.Cmd
-	log    *bytes.Buffer
-	logMu  *sync.Mutex
+	svc        *service
+	daemon     *exec.Cmd
+	log        *bytes.Buffer
+	logMu      *sync.Mutex
+	afterStart func(*exec.Cmd)
+	// env is added to the daemon's environment, so that a test can give
+	// its daemon variables without setting them for the whole test process.
+	env []string
 }
 
 // newProcRoot is newChatRoot, with the chat service behind the bridge.
@@ -67,12 +71,18 @@ func newProcRoot(t *testing.T, change func(cfg map[string]any)) *procRoot {
 func (p *procRoot) start(t *testing.T) {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "daemon", p.root)
+	if p.env != nil {
+		cmd.Env = append(os.Environ(), p.env...)
+	}
 	w := lockedWriter{p.logMu, p.log}
 	cmd.Stdout, cmd.Stderr = w, w
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	p.daemon = cmd
+	if p.afterStart != nil {
+		p.afterStart(cmd)
+	}
 	eventually(t, "the daemon to serve", 15*time.Second, func() bool {
 		c, err := wire.Dial(p.root)
 		if err == nil {
@@ -170,6 +180,7 @@ func (p *procRoot) agentPID(t *testing.T) int {
 func alive(pid int) bool { return pid > 1 && syscall.Kill(pid, 0) == nil }
 
 func TestDaemonKilledDuringATurnFinishesIt(t *testing.T) {
+	t.Parallel()
 	p := newProcRoot(t, nil)
 	p.start(t)
 	p.in(c1, "!go repo:"+bareRepo(t)+" tool wait 4s\nreply after the kill")
@@ -193,6 +204,7 @@ func TestDaemonKilledDuringATurnFinishesIt(t *testing.T) {
 }
 
 func TestEventsAfterNOnceTheDaemonWasRestarted(t *testing.T) {
+	t.Parallel()
 	p := newProcRoot(t, nil)
 	p.start(t)
 	p.in(c1, "!go repo:"+bareRepo(t)+" reply x")
@@ -211,6 +223,7 @@ func TestEventsAfterNOnceTheDaemonWasRestarted(t *testing.T) {
 }
 
 func TestThreePostsWhileTheDaemonIsDownRunOnceEachInOrder(t *testing.T) {
+	t.Parallel()
 	p := newProcRoot(t, nil)
 	p.start(t)
 	p.in(c1, "!go repo:"+bareRepo(t)+" reply first")
@@ -248,6 +261,7 @@ func TestThreePostsWhileTheDaemonIsDownRunOnceEachInOrder(t *testing.T) {
 }
 
 func TestIdlePeriodEndsTheAgentAndTheNextPostResumes(t *testing.T) {
+	t.Parallel()
 	conv := filepath.Join(t.TempDir(), "conversations")
 	os.MkdirAll(conv, 0o700)
 	p := newProcRoot(t, func(cfg map[string]any) {
@@ -274,6 +288,7 @@ func TestIdlePeriodEndsTheAgentAndTheNextPostResumes(t *testing.T) {
 }
 
 func TestEverySessionProcessKilledThenTheNextPostResumes(t *testing.T) {
+	t.Parallel()
 	conv := filepath.Join(t.TempDir(), "conversations")
 	os.MkdirAll(conv, 0o700)
 	p := newProcRoot(t, func(cfg map[string]any) {
@@ -331,6 +346,7 @@ func TestStopEndsARunningToolWithinTenSeconds(t *testing.T) {
 }
 
 func TestAThreadKeepsItsAgentAcrossSleepRestartAndAConfigChange(t *testing.T) {
+	t.Parallel()
 	conv := filepath.Join(t.TempDir(), "conversations")
 	if err := os.MkdirAll(conv, 0o700); err != nil {
 		t.Fatal(err)
@@ -472,6 +488,7 @@ func TestAThreadKeepsItsAgentAcrossSleepRestartAndAConfigChange(t *testing.T) {
 // that it got SIGTERM, so the turn ends as interrupted, as in a reboot
 // (design 4.5). An agent killed on its own while its host runs is a crash.
 func TestShutdownDuringATurnEndsItAsInterruptedAndACrashAsCrashed(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name   string
 		reason string

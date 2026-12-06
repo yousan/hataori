@@ -43,14 +43,39 @@ const (
 func threadLock(id control.ThreadID) string { return fmt.Sprintf("thread:%d", id) }
 
 func (a *api) CloseThread(ctx context.Context, id control.ThreadID) error {
+	return a.closeThread(ctx, id, nil)
+}
+
+// CloseBlockedStart closes only the failed start named by the choice. The
+// ordinary thread-wide CloseThread remains available to explicit close commands.
+func (a *api) CloseBlockedStart(ctx context.Context, id control.ThreadID, expected int64) error {
+	return a.closeThread(ctx, id, &expected)
+}
+
+func (a *api) closeThread(ctx context.Context, id control.ThreadID, expected *int64) error {
 	scope, err := a.actThread(ctx, control.OpClose, "CloseThread", id)
 	if err != nil {
 		return err
 	}
 	defer a.c.locks.lock(threadLock(id))()
+	if err := a.c.requireCheckedMachine(ctx, id); err != nil {
+		return err
+	}
 	sid, state, err := a.c.current(ctx, a.c.Store.DB, id)
 	if err != nil {
 		return err
+	}
+	// Refuse before cancellation or runner I/O. Retries take this same lock;
+	// the transaction callback below also checks changes made by the machine.
+	if expected != nil {
+		if _, err := a.blockedClose(ctx, a.c.Store.DB, id, *expected); err != nil {
+			return err
+		}
+	}
+	if expected == nil {
+		if canceled, err := a.c.cancelUnplaced(ctx, id, sid, a.caller.Principal, "waiting start canceled"); err != nil || canceled {
+			return err
+		}
 	}
 	// The runner applies the Close, so that nothing the agent reports after
 	// it is read. Which states may be closed is the machine's to decide, in
@@ -63,7 +88,15 @@ func (a *api) CloseThread(ctx context.Context, id control.ThreadID) error {
 	// had, and is recorded as one. Read under the thread's lock, which every
 	// choice takes.
 	var also []func(*store.Tx) error
-	if state == control.Failed {
+	if expected != nil {
+		also = append(also, func(tx *store.Tx) error {
+			pos, err := a.blockedClose(ctx, tx, id, *expected)
+			if err != nil {
+				return err
+			}
+			return a.startChosen(ctx, tx, id, scope, sid, pos, control.StartClosed, 0, a.c.now())
+		})
+	} else if state == control.Failed {
 		files, pos, err := blockedFiles(ctx, a.c.Store.DB, id, sid)
 		if err != nil {
 			return fmt.Errorf("core: close %v: %w", id, err)
@@ -93,6 +126,26 @@ func (a *api) CloseThread(ctx context.Context, id control.ThreadID) error {
 	return nil
 }
 
+// blockedClose checks both the session identity and the last state event:
+// a failed session that was not blocked by trust files offers no close choice.
+func (a *api) blockedClose(ctx context.Context, q interface {
+	querier
+	rowsQuerier
+}, id control.ThreadID, expected int64) (uint64, error) {
+	sid, state, err := a.c.current(ctx, q, id)
+	if err != nil {
+		return 0, err
+	}
+	files, pos, err := blockedFiles(ctx, q, id, sid)
+	if err != nil {
+		return 0, err
+	}
+	if expected <= 0 || sid != expected || state != control.Failed || len(files) == 0 {
+		return 0, fmt.Errorf("core: close blocked start of thread %d: its session is no longer blocked by files: %w", id, session.ErrRefused)
+	}
+	return pos, nil
+}
+
 func (a *api) RemoveThread(ctx context.Context, id control.ThreadID) error {
 	if _, err := a.actThread(ctx, control.OpRemove, "RemoveThread", id); err != nil {
 		return err
@@ -105,6 +158,16 @@ func (a *api) RemoveThread(ctx context.Context, id control.ThreadID) error {
 // the state change to removed, or removal_refused with the reason.
 func (c *Core) remove(ctx context.Context, id control.ThreadID, principal control.Principal, trigger string) error {
 	defer c.locks.lock(threadLock(id))()
+	if err := c.requireCheckedMachine(ctx, id); err != nil {
+		return err
+	}
+	machine, err := c.workspaceMachine(ctx, id)
+	if err != nil {
+		return err
+	}
+	if machine != store.LocalMachine {
+		return c.removeOnWorker(ctx, id, principal, trigger)
+	}
 	sid, state, err := c.current(ctx, c.Store.DB, id)
 	if err != nil {
 		return err
@@ -232,28 +295,53 @@ func (c *Core) RemoveClosed(ctx context.Context, age time.Duration) (int, error)
 	if age <= 0 {
 		return 0, errors.New("core: removal pass: no age set")
 	}
-	since := c.now().Add(-age).UnixMilli()
-	// A thread started confined has a directory of its own, which nothing
-	// removes, and one taken in a person's directory: the pass does not try.
-	rows, err := c.Store.DB.QueryContext(ctx, `SELECT t.id FROM threads t WHERE t.state = ? AND t.updated_at <= ? AND t.confined = 0 AND t.foreign_workspace = 0
-		AND NOT EXISTS (SELECT 1 FROM events e WHERE e.thread_id = t.id AND e.kind = ? AND e.time > ?
-			AND json_extract(CAST(e.data AS TEXT), '$.trigger') = ?)
-		ORDER BY t.id`, string(control.Closed), since, string(KindRemovalRefused), since, ByClosedAge)
+	now := c.now()
+	// Keep the closed-age and refusal retry budgets in active time. Real
+	// timestamps remain unchanged for history and external observers.
+	rows, err := c.Store.DB.QueryContext(ctx, `SELECT t.id,s.id,t.updated_at,
+		coalesce((SELECT max(e.time) FROM events e WHERE e.thread_id=t.id AND e.kind=? AND json_extract(CAST(e.data AS TEXT),'$.trigger')=?),0)
+		FROM threads t JOIN sessions s ON s.id=(SELECT max(v.id) FROM sessions v WHERE v.thread_id=t.id)
+		WHERE t.state=? AND t.confined=0 AND t.foreign_workspace=0 ORDER BY t.id`, string(KindRemovalRefused), ByClosedAge, string(control.Closed))
 	if err != nil {
 		return 0, fmt.Errorf("core: removal pass: %w", err)
 	}
-	var ids []control.ThreadID
-	for rows.Next() {
-		var id control.ThreadID
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return 0, fmt.Errorf("core: removal pass: %w", err)
-		}
-		ids = append(ids, id)
+	type candidate struct {
+		id                    control.ThreadID
+		sid, updated, refused int64
 	}
+	var candidates []candidate
+	for rows.Next() {
+		var v candidate
+		if err := rows.Scan(&v.id, &v.sid, &v.updated, &v.refused); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		candidates = append(candidates, v)
+	}
+	err = rows.Err()
 	rows.Close()
-	if err := rows.Err(); err != nil {
-		return 0, fmt.Errorf("core: removal pass: %w", err)
+	if err != nil {
+		return 0, err
+	}
+	var ids []control.ThreadID
+	for _, v := range candidates {
+		elapsed, err := store.ActiveAge(ctx, c.Store.DB, v.sid, time.UnixMilli(v.updated), now)
+		if err != nil {
+			return 0, err
+		}
+		if elapsed < age {
+			continue
+		}
+		if v.refused != 0 {
+			elapsed, err = store.ActiveAge(ctx, c.Store.DB, v.sid, time.UnixMilli(v.refused), now)
+			if err != nil {
+				return 0, err
+			}
+			if elapsed < age {
+				continue
+			}
+		}
+		ids = append(ids, v.id)
 	}
 	n := 0
 	for _, id := range ids {

@@ -96,6 +96,17 @@ func readConfig(r *os.Root) (*Config, error) {
 	return ParseConfig(data)
 }
 
+// ReadConfig reads the owner's configuration with the same file boundaries
+// and permissions as Open, without locking, migrating or starting an instance.
+func ReadConfig(root string) (*Config, error) {
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	return readConfig(r)
+}
+
 // Close releases the lock and the root.
 func (in *Instance) Close() error {
 	if in.lock != nil {

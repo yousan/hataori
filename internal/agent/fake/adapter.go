@@ -113,7 +113,7 @@ func New(settings []byte) (agent.Adapter, error) {
 // Probe reports the fake installed, and logged in unless it has a config
 // directory whose login has not succeeded.
 func (a *Adapter) Probe(_ context.Context, spec agent.Spec) (agent.Health, error) {
-	h := agent.Health{Installed: true, LoggedIn: loggedIn(cmp.Or(spec.ConfigDir, a.c.ConfigDir)), Version: "fake"}
+	h := agent.Health{SharedLogin: true, Installed: true, LoggedIn: loggedIn(cmp.Or(spec.ConfigDir, a.c.ConfigDir)), Version: "fake"}
 	if !h.LoggedIn {
 		h.Detail = "not logged in"
 	}
@@ -230,3 +230,6 @@ func (a *Adapter) NewCodec(spec agent.Spec) agent.Codec {
 	}
 	return c
 }
+
+// ForWorker has no ambient pass_env: Env is explicit fake configuration.
+func (a *Adapter) ForWorker() agent.Adapter { return a }

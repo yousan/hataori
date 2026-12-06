@@ -41,7 +41,7 @@ func (f *svTalks) long(t *testing.T, key string) control.ThreadID {
 
 // says posts text in the chat thread t-<key>, as a person of the scope.
 func (f *svTalks) says(key, text string) {
-	f.wt.r.driver.Inject(f.chat(key), fakesurface.Person(svCaller), text)
+	f.wt.r.driver.InjectWith(f.chat(key), fakesurface.Person(svCaller), text, func(in *surface.Inbound) { in.Call = true })
 }
 
 // waitsFor is the line of a message that waits for the conversations that
@@ -72,6 +72,7 @@ func (f *svTalks) waitLines(conv surface.Conversation) int {
 // from chat and from outside, the own thread's wake and a person's message
 // to it are given at once (#875).
 func TestConversationsAtOnce(t *testing.T) {
+	t.Parallel()
 	f := newSvTalks(t, "act", atOnce(2))
 	f.wt.r.deadline = time.Now().Add(120 * time.Second)
 	ctx := context.Background()
@@ -132,6 +133,7 @@ func TestConversationsAtOnce(t *testing.T) {
 // at once, although no place is free. What waits is given in the order it
 // came, and what waited in a conversation that was closed is dropped (#875).
 func TestAConversationGivesItsPlaceUp(t *testing.T) {
+	t.Parallel()
 	f := newSvTalks(t, "act", atOnce(1))
 	f.wt.r.deadline = time.Now().Add(150 * time.Second)
 	ctx := context.Background()

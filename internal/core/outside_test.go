@@ -141,7 +141,7 @@ func TestOutsideMarkSurvivesSleepReopenRestartAndReplacement(t *testing.T) {
 	k.core.Store, k.core.Machine.Store = st, st
 	check("restarted")
 	if err := st.Update(ctx, func(tx *store.Tx) error {
-		_, err := k.core.again(ctx, tx, id, "s", sid, time.Now(), "conversation lost")
+		_, _, err := k.core.again(ctx, tx, id, "s", sid, time.Now(), "conversation lost")
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -280,5 +280,69 @@ func TestOutsideConcurrentCallsShareTheLastAllowance(t *testing.T) {
 	}
 	if proposed != 1 || refused != 1 {
 		t.Fatalf("%d proposed and %d refused; want one of each", proposed, refused)
+	}
+}
+
+func TestOutsideDeferredProposalKeepsProvenanceAndApproval(t *testing.T) {
+	ctx := context.Background()
+	x := newDeferredFixture(t)
+	x.caller.ProposeOutside, x.caller.OutsideSends = true, 1
+	key := "marked-wake"
+	x.caller.ConversationKey = &key
+	markOutside(t, x.core, x.caller.AsksIn, key)
+	r := x.queue(t)
+	if r.State != "proposed" || r.Proposal == 0 {
+		t.Fatalf("marked deferred input escaped approval: %+v", r)
+	}
+	if ev := eventsOf(t, x.fixture, 10, "proposal_made"); len(ev) != 1 || !strings.Contains(ev[0], "outside-message") {
+		t.Fatalf("deferred proposal omitted provenance: %v", ev)
+	}
+	// Restoring the unmarked main conversation must not drop the wake's mark.
+	x.caller.ConversationKey = nil
+	x.reconstruct()
+	var handle control.RequestID
+	if err := x.core.Store.DB.QueryRow(`SELECT handle FROM proposals WHERE id=?`, r.Proposal).Scan(&handle); err != nil {
+		t.Fatal(err)
+	}
+	approveTwice(t, x.fixture, handle)
+	x.idle(t)
+	x.d.DispatchOnce(ctx)
+	if got := x.receipt(t, r.Number).State; got != "accepted" {
+		t.Fatalf("approved marked deferred input was not accepted: %s", got)
+	}
+	// Deferred proposals and immediate proposals consume the same allowance.
+	x.caller.ConversationKey = &key
+	if err := x.api().Send(ctx, x.target, "over-quota", control.Input{Text: "another"}, control.Refuse); !errors.Is(err, control.ErrForbidden) {
+		t.Fatalf("deferred proposal did not consume marked allowance: %v", err)
+	}
+}
+
+func TestOutsideDeferredMarkRecheckedBeforeDispatch(t *testing.T) {
+	ctx := context.Background()
+	x := newDeferredFixture(t)
+	x.caller.ProposeOutside = true
+	r := x.queue(t)
+	if r.State != "queued" {
+		t.Fatal(r)
+	}
+	markOutside(t, x.core, x.caller.AsksIn, "")
+	x.idle(t)
+	x.d.DispatchOnce(ctx)
+	if got := x.receipt(t, r.Number).State; got != "refused" || strings.Contains(x.runner.Calls(), "bounded deferred") {
+		t.Fatalf("newly marked deferred input escaped approval: %s, %s", got, x.runner.Calls())
+	}
+}
+
+func TestOutsideDeferredProposalRefusedAtMarkedQuota(t *testing.T) {
+	ctx := context.Background()
+	x := newDeferredFixture(t)
+	x.caller.ProposeOutside, x.caller.OutsideSends = true, -1
+	markOutside(t, x.core, x.caller.AsksIn, "")
+	_, err := x.api().DeferredSend(ctx, control.DeferredSendRequest{Action: "queue", Target: x.target, Key: "blocked", Text: "do it"})
+	if !errors.Is(err, control.ErrForbidden) {
+		t.Fatalf("marked deferred quota bypass: %v", err)
+	}
+	if count(t, x.core.Store, "deferred_sends") != 0 || count(t, x.core.Store, "proposals") != 0 {
+		t.Fatal("refused deferred proposal left artifacts")
 	}
 }

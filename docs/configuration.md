@@ -3,6 +3,15 @@
 This is everything hataori reads to configure itself: the instance root, the config file, the files the config points to, environment variables and command-line flags.
 It is written from the code. When the two disagree, the code is right and this file is a bug.
 
+## Worker protocol status
+
+The separately versioned [worker protocol](worker-protocol.md) connects the
+main to resident Linux workers through system SSH. The shipped machine,
+placement, workspace and away fields are documented below. Local-only operation
+remains the default. Follow [First Linux worker](first-worker.md) for compatible
+manual installation and an existing worker-local agent login. Actual macOS
+worker runtime support remains gated by #969; CI is separate evidence.
+
 ## The instance root
 
 One instance is one directory, its root. hataori reads and writes only under it.
@@ -16,15 +25,18 @@ One instance is one directory, its root. hataori reads and writes only under it.
                       the dashboard's session key and passkeys
   workspaces/         created by hataori: one clone per thread
   confined/           created by hataori: one directory per scope with a supervisor
-  mirrors/            created by hataori: one bare mirror per repository
+  mirrors/            created by hataori: bare mirrors and retained recovery generations
   trash/              created by hataori: removed workspaces, kept for the retention
 ```
 
 - The root is given by `--root DIR`, or by the environment variable `HATAORI_ROOT` when `--root` is not given. Every command except `version`, `host` and `hook` needs one.
 - `hataori run` creates `state/`, `workspaces/` and `mirrors/` (mode 0700) if they are missing, and holds a lock in `state/`. A second daemon on the same root refuses to start.
+
 - A supervisor's thread (`scopes[].supervisor`) has no clone: its working directory is its scope's directory in `confined/`, outside `workspaces/`, which every supervisor thread of the scope works in, one after another. A scope's first supervisor thread gets a new, empty one, named from the scope's key: `scope-<key>` for a key of lowercase letters, digits, `-` and `_`, `scopex-<the key in hex>` for any other, and `scopeh-<its SHA-256 in hex>` for a key over 100 bytes. A scope whose supervisor thread existed before hataori kept a directory per scope keeps that thread's directory, `confined/<number>/`, with everything in it. hataori makes the directory empty only when it makes it; one that is there is used as it is, never emptied, moved or written to by hataori. Nothing in hataori removes it, `hataori remove` of any of the scope's supervisor threads included: the removal is refused.
 - A thread's working directory is `workspaces/<number>/`, by the thread's number. A thread started before thread numbers keeps the directory it was made in, `workspaces/<client>/<scope>/<thread>/`; hataori reads each thread's directory from its database and never moves one.
 - Two instances with different roots on one host are independent. Give each its own config and its own bot; do not share or link one instance's `config/` into another.
+
+A mirror blocked by a Git lock is recovered into a new generation without deleting the lock or moving the old mirror. Previous generations and completed generations left by an interrupted publication are kept indefinitely at their original paths; retained objects may exist only there. This can increase storage use. There is no automatic generation cleanup. See [the mirror recovery design](design/overview.md#63-workspaces-and-mirrors).
 
 ## The config file
 
@@ -32,7 +44,7 @@ The config file is `<root>/config/hataori.json`. It is read once when the daemon
 
 - It must be a regular file that only its owner can read: a mode with any group or other bit set is refused (`chmod 600`).
 - It is one JSON object. Unknown keys are refused, a `null` value is refused, and anything after the object is refused.
-- Spaces around string values are ignored.
+- Spaces around string values are ignored, except canonical machine keys and agent/machine references, which must be written exactly.
 - Every error names the key it is about.
 
 A complete example for one Discord channel and Claude Code, with the owner, one more person and a webhook that posts orders:
@@ -64,15 +76,19 @@ A complete example for one Discord channel and Claude Code, with the owner, one 
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `owner` | string | required | The name of the person, under `people`, who owns the instance. The owner may start threads in every enabled scope and post into every thread, and gets the login alert by direct message. In the old form (no `people`), the owner's id itself; see [People](#people). |
+| `owner` | string | required | The name of the person, under `people`, who owns the instance. The owner may start threads in every enabled scope and post into every thread, and gets login and unverified confined-CLI alerts by direct message. A version alert names the agent and installed/verified versions. Each pair shares an incident across threads and daemon restarts until a confined CLI version check succeeds; recurrence is then reported again. Failed delivery is retried without blocking later incidents on reachable services. Services without an owner identity are skipped. See [keeping the verified Codex CLI installed](notes/codex-supervisor-1088/README.md#keeping-the-verified-cli-installed). In the old form (no `people`), the owner's id itself; see [People](#people). |
 | `people` | array | none | The people hataori knows, one object each (below). Without this key the config is read in the old form. |
 | `trigger` | string | required | The word that starts a thread. A message in an enabled channel that starts with this word, followed by a space or a line break, is an order (see [Orders](#orders)). |
 | `idle` | duration | required | How long a session may sit without a turn before its agent process is stopped. The next message resumes the same conversation. A positive Go duration, such as `"30m"` or `"2h"`. |
+| `max_resident_agents` | integer | `0` (unlimited) | Above this instance-wide count, sleep the longest-idle eligible agents first, without waiting for `idle`. Must be non-negative. Running turns, open requests, terminals prepared in the last `idle` period, attached or recently detached terminals, unreported pending input and background tasks that still hold a session awake are protected, so the count may remain above the cap. Windows taken in from people are excluded. Sleep preserves the session and its next message resumes it. |
 | `agent` | string | the only adapter | The agent of new threads whose order and scope name none: a name under `adapters`. Required when `adapters` names more than one; refused at start when it names an adapter `adapters` does not configure. |
 | `model` | string | empty | The model of a thread of the default agent (`agent`) whose order, scope and adapter section name none. Empty leaves it to the agent's own default. |
 | `effort` | string | empty | The effort of a thread of the default agent (`agent`) whose order, scope and adapter section name none. Empty leaves it to the agent's own default. |
 | `context_bytes` | integer | `8192` | When the agent no longer has a thread's conversation and a new session replaces it, the thread's earlier inputs and final answers are given to the new session, cut to this many bytes. Must be greater than 0. |
+| `progress_log_mode` | string | `"final-only"` | Publish detailed activity in `streaming`, `final-only`, or `off` mode; see [Detailed activity files](#detailed-activity-files). |
+| `progress_logs` | boolean | omitted | Legacy setting: `true` means `final-only`, `false` means `off`. Cannot be combined with `progress_log_mode` at the same level. |
 | `login_relay` | boolean | `true` | When turns fail because the agent is logged out, the owner gets one direct message about it. With `true`, hataori also runs the agent's login command, sends the owner the sign-in link, and passes the code the owner replies with back to it, or, for a login that takes no code back (Codex), shows the code to enter on the page. `false` keeps the alert and switches the relay off. |
+| `machines` | array | implicit `local` | Machine configuration, identity and deterministic admission (below). |
 | `scopes` | array | empty | The channels hataori serves, one object each (below). A channel that is not listed, or not enabled, starts nothing. When a scope is taken out, its threads stay: the owner still reads, stops, closes and removes them, with the `hataori` command and in the dashboard, and nothing starts in them until the scope is back. |
 | `drivers` | object | empty | One section per chat surface, by name. This binary has one: `discord` (below). A name it does not have is refused at start. |
 | `forges` | object | empty | One section per forge, by name. This binary has one: `github` (below). A name this binary does not have is refused at start. |
@@ -92,23 +108,211 @@ Model and effort are chosen in this order: the order's `model:` / `effort:`, the
 
 Names in `drivers`, `adapters` and `scopes[].client` start with a lowercase letter and contain only lowercase letters, digits and `-`.
 
+### `machines[]`
+
+The machine-core foundation (#958) validates machine configuration at startup
+and records stable machine bindings in SQLite. Without `machines`, the implicit
+`local` machine keeps the existing behavior. An entry with `key: "local"` may
+configure its allowed agents and admission limits; it cannot have `ssh` or
+`root`. Other entries describe worker installations:
+
+```json
+"machines": [
+  {"key": "local"},
+  {
+    "key": "build",
+    "ssh": "worker-alias",
+    "root": "/srv/hataori-worker",
+    "agents": ["codex"],
+    "max_resident": 8,
+    "max_starting": 2,
+    "max_load": 0.9,
+    "min_free_memory_bytes": 1073741824,
+    "min_free_disk_bytes": 5368709120
+  }
+]
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `key` | string | required | Stable, unique machine identity: starts with `a`–`z`, then only `a`–`z`, digits and `-`. Case changes and surrounding whitespace are refused. `local` is reserved for the main machine. |
+| `installation` | string | absent | Explicit worker installation ID from `worker init`, required for first contact. The verified handshake pins it durably. A different ID after pinning is refused; removing/re-adding a machine does not replace it. Never set on `local`. |
+| `ssh` | string | required for workers | System OpenSSH destination (`[user@]host` or an SSH configuration alias), without whitespace, options, slashes or port syntax. Configure the port through OpenSSH. Absent for `local`. The main connects through system OpenSSH to the registered private resident socket. |
+| `root` | string | required for workers | Canonical absolute POSIX directory on the worker, other than `/`; no `..`, redundant separators or control characters. Never opened or resolved as a path on the main. Absent for `local`. |
+| `agents` | array of strings | all configured adapters | Allowed agent names from `adapters`; unknown or duplicate names are refused. An explicit empty array permits no ordinary starts on the machine. |
+| `max_resident` | positive integer | unset | Resident slot admission limit, counting idle/waiting/running agents. Enforced before placement and immediately before resident launch. |
+| `max_starting` | positive integer | unset | Concurrent starting/reserved slot limit. Enforced before placement and immediately before resident launch. Zero is refused; omit for no limit. |
+| `max_load` | positive finite number | unset | Maximum one-minute load divided by logical CPUs for admitting work. Enforced before placement and immediately before resident launch. |
+| `min_free_memory_bytes` | nonnegative integer | `0` | Required free memory for admitting work. Enforced before placement and immediately before resident launch. |
+| `min_free_disk_bytes` | nonnegative integer | `0` | Required free disk room for admitting work. Enforced before placement and immediately before resident launch. |
+
+`scopes[].machines` restricts ordinary new threads: omitted permits all configured
+machines, `[]` permits none, and a list permits only its named machines. Unknown,
+duplicate or noncanonical references are refused. Ordinary placement requires
+ready, identity-verified, reconciled machines, fresh installed/logged-in agent
+health and known resource measurements. Reserved starts and live idle/waiting
+agents count as residents; unknown away hosts retain room until positive end
+proof. Order: largest remaining-slot fraction, lowest normalized load, most
+free memory, then machine key. Zero slot limits are unlimited. An explicit
+`Start.machine` or `/new machine` refuses with its reason when ineligible;
+automatic no-capacity starts wait durably and dispatch oldest first. A chosen
+machine never changes for sleep/wake, replacement, removal or reopen.
+
+The implicit single `local` with no resource/slot limits preserves existing
+single-machine behavior on roots that never enabled placement. Configuring
+another machine or a local limit durably enables admission and current-grant
+recovery checks. Removing the last worker or limit does not disable those
+checks for already accepted work. A mode-read failure refuses startup. Unknown resource telemetry refuses new admission (including the
+currently unsupported Darwin worker memory/load measurements); this is not a
+claim of macOS worker runtime support.
+
+Supervisors, conversations with them and look-ups stay local in their existing
+shared directories, independently of these ordinary-work restrictions. Machine
+configuration adds no person or scope permissions.
+
+The schema migration assigns every existing thread and login/usage record to
+`local`. It changes no workspace, session spec, recorded path, host identity or
+file, and never moves a directory. A thread awaiting its first future placement
+may have no machine yet; once set, its machine cannot change. Pending starts and
+reservations have durable records under the same thread number and operation
+key; they do not launch anything themselves.
+
+Removing a worker from configuration leaves its identity and threads recorded,
+unavailable for new reservations. Reusing its key with another SSH destination
+or root is refused at startup, including after removal/re-add. A verified worker
+handshake will pin an installation identity; a different installation is refused
+as well. Restore the original binding to reconnect; this foundation has no
+command to discard or adopt old bindings. No directory is deleted by config
+removal. A configured worker is not thereby reachable, healthy or reconciled.
+
+Health records are machine-keyed; unknown resource values remain unknown.
+Login outages and usage snapshots are keyed by machine, agent and configuration
+directory, so identical path spellings on two machines stay distinct. The current
+`Limits` API retains its local-only view: the newest local snapshot per agent,
+without summing account allowances. Remote login relay is unavailable; a remote
+outage cannot start a login command on the main.
+
+Isolation fixtures cover placement gates/order, durable waiting, reservations,
+bound worker execution and workspace identity guards. CI on Linux and macOS
+checks the code and fixtures; it does not establish real macOS worker runtime
+support. Durable away handling and the [first-worker guide](first-worker.md)
+describe the shipped recovery and combined integration path. Remote login,
+upgrades, dashboard machine views and full macOS worker conformance are later steps of #956. Configuration installs or restarts no
+service and increases no provider quota. A worker requires a compatible manual
+installation, configured repository grants and an existing agent login.
+
 ### `scopes[]`
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
+| `machines` | array of strings | all configured machines | Allowed machines for ordinary new threads; `[]` allows none. Confined threads remain local. See [Machines](#machines). |
 | `key` | string | required | The scope's id. For Discord, the channel id. Each key may be listed once. |
 | `client` | string | required | The driver that owns the scope: `"discord"`. It must also be configured under `drivers`. |
 | `name` | string | empty | What the dashboard calls the scope. Without it, the dashboard shows the channel's name as the chat service shows it (for Discord, `#name`, looked up each time the driver connects), else the key. |
-| `enabled` | boolean | `false` | Whether orders in this scope start threads. |
+| `progress_log_mode` | string | inherited | Override detailed activity publication for this source scope and its authorized links. |
+| `progress_logs` | boolean | inherited | Legacy scope override: `true` selects `final-only`, `false` selects `off`. Cannot be combined with the mode at the same level. |
+| `enabled` | boolean | `false` | Whether orders and worker calls in this scope start threads. |
+| `calls` | string | `"worker"` with `repo`, otherwise `"conversation"` | Where a channel call goes: `"worker"` starts ordinary work on the calling message; `"conversation"` starts a supervisor conversation. Existing worker threads and calls inside other chat threads keep their routing. |
+| `repo` | string | empty | Default repository for a channel call under `calls: "worker"`, in the same address form as an order's `repo:`. An address refused by an order is refused at daemon startup, naming this key. A leading `repo:` in the call overrides it; leading `agent:`, `model:` and `effort:` options work as in an order. Without a default or override, a worker call is refused like an order without `repo:`. |
 | `agent` | string | the default agent | The agent of new threads started here whose order names none: a name under `adapters`. Refused at start when it names an adapter `adapters` does not configure. |
 | `model` | string | empty | The model of threads started here that run the scope's agent and whose order names none. |
 | `effort` | string | empty | The effort of threads started here that run the scope's agent and whose order names none. |
 | `people` | array of strings | empty | Names of the people, under `people`, who may start threads here and post into them besides the owner. Empty strings are ignored. |
-| `show_in` | array of strings | empty | Other channels where this scope's threads may be shown, each as `<client>:<channel>`, such as `"discord:<channel id>"` (for another client, its name under `drivers`). A person allowed in this scope attaches a thread there with `/attach` (see "Showing a thread in another channel"). Without an entry, an attach in that channel makes no link, shows nothing there and writes one log line. The scope's own channel is never listed. Once the daemon runs without an entry, nothing more of the scope's threads is posted in that channel: what waited to be posted there is dropped, and one log line at start names the links. The links stay, and with the entry back the threads are shown there again. |
+| `show_in` | array of strings | empty | Other channels where this scope's threads may be shown, each as `<client>:<channel>`, such as `"discord:<channel id>"` (for another client, its name under `drivers`). A person allowed in this scope attaches a thread there with `/attach` (see "Showing a thread in another channel"). Without an entry, an attach in that channel makes no link, shows nothing there and writes one log line. The scope's own channel is never listed. Once the daemon runs without an entry, nothing more of the scope's threads is posted in that channel: what waited to be posted there is dropped, and one log line at start names the links. The links stay, and with the entry back the threads are shown there again. Their output resumes after the latest stored event when the links are settled at that start; output from the revoked period is not replayed, even for a scope owned by another client. Other links keep their pending output. A turn activity file or subagent summary that covers events before restoration is withheld from the restored link; subsequent turns and subagents are shown normally. |
 | `trust_files` | array of strings | empty | Files that the folder-trust dialog of a new workspace may say trusting the folder loads, as it writes them, such as `".claude/settings.json"`, `".claude/settings.local.json"` or `".mcp.json"`. hataori answers the dialog yes for this scope's threads only when the list holds every file the dialog names: a repository whose project settings run commands then runs them. Without an entry, such a thread fails at any start that shows that dialog (the first in a new workspace) as `blocked at start`, and the chat thread gets a "This thread could not start" message, which the dashboard also shows. It says in plain words why hataori stopped: it does not answer that dialog for a person when it names files, since trusting the folder lets the repository's settings run commands without asking, and it stops for any such file without judging the repository. It quotes the dialog as Claude Code drew it, with the files it names, and says what to do next: on a chat service with buttons it offers "Start without this repository's settings" (every launch of the thread leaves the project's and the local settings files out, so their hooks never run; anyone who may start a thread here may choose it), "Trust and start" (the owner only: it trusts exactly the files named for this scope's threads on that repository, kept in the instance's database, not in this file, and taken with this list at every later launch; `hataori trusts` and the dashboard list them, and `hataori untrust NUMBER` withdraws one) and "Do not start" (the thread is closed); it also names this list with its scope, which is all it says without buttons. The dialog that names no file is answered as before, and a supervisor's session, which ignores those files, gets it answered whatever it names (design, section 3.5). Each launch takes the list from the config the daemon loaded. |
 | `posters` | array of strings | empty | The old form only: ids, on this scope's client, of who may post here besides the owner. For Discord, user ids, or the id of a webhook for posts made through that webhook. Refused in a config with `people`. |
 | `supervisor` | object | absent | The scope's supervisor (below). Without it the scope has none, and nothing changes. |
 | `archive_when_asleep` | boolean | `false` | Whether the chat thread of each of this scope's threads is archived when the thread goes asleep or is closed, so that a long-running instance's chat client and the dashboard's tree, which mirrors it, show the threads that are awake. It applies on a chat service that can archive threads (Discord); on one that cannot, the threads stay open. Archiving never locks the chat thread and deletes nothing. A new message in it un-archives it, as the chat service does for any message, and resumes the thread as before, also when it was written while hataori was down. A thread woken from the dashboard or by `hataori attach` has its chat thread un-archived first. Only a chat thread that hataori opened for the thread is archived: one that was there before, as when `/attach` was used in it, is left as it is, also when the thread is closed or removed. Of the chat threads linked before hataori recorded who opened them, the thread's first one counts as opened by hataori and no other does; one that it had archived and that does not count stays archived until something is written in it or the thread is reopened. A reopen un-archives all of a thread's chat threads. An archive that fails is logged once, and nothing else changes. Only threads that go asleep or close after the option is on are archived. |
+
+A channel call that starts work has its own mention removed and uses the same authorization, logs, options and refusal rules as a trigger-word order. It runs the scope's worker agent without starting a supervisor conversation, even when the scope has no supervisor. The supervisor continues watching in the background when configured. Calls inside an existing non-worker chat thread still start or continue a supervisor conversation under either `calls` value; its `supervisor.conversations` gate still applies there.
+
+A trigger whose message already has a chat thread uses that thread. When the
+service identifies the configured client as its creator, including recovery of
+a lost thread-open reply, it counts as opened by hataori. Otherwise it is left
+unarchived by lifecycle changes, and messages written there before the trigger
+message are not agent input; what is written from the trigger message on and
+handled once the thread is linked is, also when hataori handles the trigger
+late. A link made by `/attach` counts from the daemon's clock when it is made,
+so keep the host's clock synchronized. Drivers that cannot determine the
+creator report unknown ownership and receive the same conservative behavior. Cached trigger results
+retain this decision across restarts; old cached results without creator
+evidence default to unknown. This adds no configuration key.
+
+### Detailed activity files
+
+Ordinary Codex and Claude Code coding-worker turns publish available user-visible tool arguments, commands,
+results/errors and lifecycle identifiers in an ordered UTF-8 `progress.txt`.
+Publication defaults to `final-only`. Set `"progress_log_mode": "streaming"`
+for incremental files, or `"progress_log_mode": "off"` for none. The global
+policy is inherited by each scope; either `scopes[].progress_log_mode` or its
+legacy boolean overrides that policy. Existing `progress_logs: true` selects
+`final-only`; `false` selects `off`. Setting both keys at the same level is
+rejected, even if equivalent. Unknown modes, wrong types and `null` are refused.
+
+Configuration is read once at daemon start, without hot reload. The selected
+policy applies to subsequently processed events, including an open turn on
+restart: streaming resumes its authorized unpublished suffix and preserves
+accepted chunk identities. Changing modes never withdraws already queued or
+sent files, or removes text-protected events. Unlinking stops new publication;
+existing outbox link/revocation rules still govern queued delivery. A blocked
+question ends this publication window without a terminal activity attachment.
+A subsequent turn starts its own sequence. Instance shutdown cancels the one
+shared timer and subscriptions; durable outbox rows and turn positions recover
+on restart. No user files are removed.
+
+Confined supervisor, conversation and lookup threads publish no automatic
+activity files or failure notices. Their existing quiet/needed/digest gates
+take precedence in every mode, including explicit streaming. Supporting
+detailed confined reports is deferred.
+Normal replies, questions,
+results, lamps and Stop keep their existing behavior.
+
+In `final-only`, files are attached only at completed, failed or stopped
+outcomes with available detail. In `streaming`, new detail is batched at most
+once per 60 seconds per linked turn, with no empty batches or per-tool messages.
+Each incremental filename identifies its turn, update sequence and event range.
+Completion, failure and stop flush any new tail (without waiting 60 seconds),
+then publish the clearly labeled final consolidated `progress.txt`. Incremental
+files contain only new visible detail; the final copy covers the bounded full
+turn. Lifecycle names alone do not produce a purported detailed log. Off
+suppresses both incremental and final files, preserving ordinary chat.
+
+Each entry is bounded to 16 KiB. Incremental file bytes total at most 256 KiB
+per turn, separately from the existing full-turn 256 KiB final copy. Each batch
+or final copy respects service byte/file limits and splits into at most eight
+UTF-8 files and eight messages, with explicit truncation markers. Only one
+incremental batch can remain outstanding per open turn; terminal processing
+may add one tail batch and one consolidated copy. The accumulator retains only
+bounded unpublished detail. Ticks consume it without reading the transcript;
+restart recovery seeks from the accepted outbox checkpoint, or the current
+turn start if none exists. Earlier turns are never reconstructed for streaming.
+
+Attachments use immutable retained files and existing outbox delivery keys,
+retry/refusal and link checks. A chunk checkpoint is accepted atomically with
+its outbox rows, not with a successful network upload. Later activity files
+wait for earlier files to settle; failed optional uploads allow ordinary replies
+past them. Each activity upload attempt has a ten-second context deadline,
+and the existing bounded decoration retry policy applies. Uploads do not run
+in the coding machine. An impossibly small service limit or local failure
+cannot fail the coding turn; the existing final-file failure notice remains.
+Retained copies stay in daemon chat storage like other outgoing files; this
+setting adds no event-store retention cleanup or disk quota.
+
+Only the authorized, already linked conversations of the source thread receive
+files. They are generated from that turn/session's text-authorized events;
+reconstruction resumes at the retained turn-start event position rather than
+rereading prior turns. Restart recovery restores that position through the
+existing event-reader catch-up before reconstructing the attachment.
+No provider transcript, credential file, environment or agent-supplied path is
+opened for this feature. Hidden model messages and unknown provider envelope
+fields are excluded. Known authentication tools, cross-session content readers and sensitive operations are
+omitted; sensitive JSON members and recognizable credential strings are
+redacted. These filters are conservative and may suppress legitimate details.
+Arbitrary tool output can still contain sensitive content that a pattern
+cannot recognize; use the opt-out for conversations where publishing visible
+tool output is inappropriate. A disposable Discord delivery check remains an
+operator acceptance step; fake/capture replay tests do not establish live
+service acceptance.
 
 ### `scopes[].supervisor`
 
@@ -116,8 +320,8 @@ A supervisor is one more thread of the scope, started by the daemon (design, sec
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `agent` | string | the default agent (`agent`) | The adapter that runs it. It must be the default agent (`agent`); the scope's `agent` does not apply. Only Claude Code can start a supervisor today: with another adapter its thread fails, with that reason, and no agent process starts. |
-| `model` | string | the scope's model | Its model. Without the key it is the one the default agent's model order above gives a thread of the scope: the scope's `model` when the scope runs the default agent, then the adapter section's, then the top-level key, then the agent's own default. A change takes effect as *When a change takes effect* below says. |
+| `agent` | string | the default agent (`agent`) | The configured adapter that runs it, independently of ordinary workers. The scope's `agent` does not apply. Claude Code and the verified Linux Codex launch support confinement; unsupported adapters fail before an agent process starts. Codex requires CLI 0.163.0, a verified model (`gpt-6-luna` or `gpt-6-astra`) and its supported effort, bubblewrap and existing file-based ChatGPT CLI authentication; other versions/models/platforms and unsupported efforts are refused. See [Astra model support](notes/codex-supervisor-1198/README.md) and [provider switching](notes/codex-supervisor-1088/README.md). |
+| `model` | string | the scope's model | Its model, belonging to the selected supervisor adapter. Without the key the model order uses the scope's `model` only when its worker adapter matches the selected adapter, then the selected adapter section, then top-level only for the instance default, then the CLI default. Codex requires the verified model explicitly or in its adapter defaults. A change takes effect as *When a change takes effect* below says. |
 | `effort` | string | `"high"` | Its effort. Without the key it is `high`, whatever effort the scope, the adapter section or the top-level key gives other threads. A change takes effect as *When a change takes effect* below says. |
 | `instructions` | string | empty | The config's instructions: given at each start of its session, a resume included, at the end of the config's layer of its instructions (below, *Its instructions*). A change takes effect as *When a change takes effect* below says. |
 | `quiet` | duration | `"30s"` | The quiet period: after the first turn end that wakes the supervisor, how long the waker waits, folding what comes until then into one message. |
@@ -160,6 +364,7 @@ A supervisor is one more thread of the scope, started by the daemon (design, sec
   - Claude Code's session is given each `@` of a message as `(at)`, a person's, a wake's and a reminder's alike, since an `@` can make Claude Code read what it names. Before the layers its instructions say so in two sentences, and ask for `@` itself in what it writes.
 - **Its docs.** `docs/` in its directory is hataori's. The copies there are made at each launch and each wake, so the supervisor reads a listed file as it was then; a change between two wakes reaches it at the next one. A listed path that is missing, not a regular file (a link to one is followed), or larger than 1 MB is skipped with one log line, and the launch or the wake goes on; a copy made of it before stays as it was. The daemon writes over or removes only a file there that it wrote itself and that has not changed since: it keeps each copy's name, size, SHA-256 and inode in its database, keeps a second link of its own to each copy in `docs/`, named `.hataori-` and some letters, so that no other file gets its inode, and moves a copy aside to check it again before it writes over or removes it. A daemon that dies while it copies, or a file it could not put back after it moved it aside (logged), can leave one more `.hataori-` file in `docs/`, which stays there. Any other file there, a file of the same content that someone else put there included, and a copy someone changed, made writable, or whose second link was removed, is left as it is, with one log line, and the listed file of that name is not copied; a copy whose path is no longer listed is removed under the same rule. So copies an operator put in `docs/` by hand stay, and keep the daemon's copies of the same names out: remove them once to let the daemon's copies in. The session may not write into `docs/`, with or without `files`: the daemon refuses that (above, "What it can write"), and its permission hook would too. The scope's `AGENTS.md` there can point at these files.
 - **How it is woken.** It never polls. When a thread of the scope, other than its own, ends a turn (completed, blocked on a question, or failed, a usage limit included), the daemon waits for the quiet period and then sends it one message: each such thread once, by number, with its title, how its turn ended, its background tasks and the end of its output since the last message that gave it (or one line saying there is none). The first message that names a thread, and the first one to a new session of the supervisor, give the end of its last output instead. Turn ends during the quiet period, and while its own turn runs, go into the next message; a message is never sent into its running turn. The daemon keeps its place in the event log, so a restart wakes it once for each turn end, not twice and not never. Turn ends from before the section was added wake nothing. A turn that completes with background tasks still running, such as a watch on CI, is not the end of the thread's work and wakes nothing: the thread's next turn end wakes it, and if the thread starts no turn within an hour, it is woken once for it, with a line saying that the background work has not come back. Such a turn end spends no turn of its budget and no round of its loop guard. A turn end that is blocked on a question or failed wakes it at once, background tasks or not. This is read from the event log, so a restart neither loses nor repeats such a wake.
+- **Its agent's usage limit.** When a turn of one of its threads fails because its agent reached its usage limit, it is not woken until the limit's end: the latest reset of the agent's usage windows that are used up, as the agent last reported them, or, when it reported none, one hour after the failure. Its thread gets one line saying until when, once, also across restarts (when the end had already passed before the daemon read the failure, as after a restart, the line says so and it is woken at once); the chat's own line of the failed turn is not posted there. Turn ends of other threads, reminders and decisions wait, and a person's message in one of its threads starts no turn, also one written after the failed turn ended and before the stop was stored: it is kept, with the lines of its attached files that the agent would have been given. The first wake after the end gives all of it at once: the turn ends folded as usual, and each kept message with its thread, its author and when it was written. A wake that cannot be sent then, because its session is busy, keeps the messages for the next one. If a plugin stops the wake, the messages stay kept without automatic delivery, and each affected thread gets one notice naming their authors and times so the person can write them again. A turn of its that completes before the end ends it at once. A turn end of a worker that reached its limit is not affected.
 - **Its budget.** Hours and days are those of the daemon's clock, in its time zone. Turns started by a person's message in its thread count too, but are never held back. When a limit is reached, the turn ends wait until the hour or the day is over, then wake it once. One kind does not wait for the hour: the first turn end of a thread it started with `start_thread` during a turn that a person's message started, under `propose` also when the proposal is approved later. That person is waiting for the answer, so it wakes the supervisor after the quiet period although `turns_per_hour` or `sends_per_hour` is used up, in a message of its own without what is held, and counts as a turn. The thread's later turn ends wait as any. `tokens_per_day` holds it too. Tokens are a turn's input, output and cache writes, and a tenth of its cache reads, whatever the agent: a cache read is the cheapest part of a turn, and nearly all of a long one. So the count is less than the thread's tokens today, as the dashboard shows them, which have the cache reads in full. The thread gets one line saying what is used up and until when, once, also across restarts. The counts are read from the event log, so a restart keeps them. Each wake ends with one line, after the open reminders, of what is used of each limit that is on: turns and sends this hour, tokens today. From 75% of the day's tokens on it also says so, when the day ends, and how many open reminders are due before then. After it comes one line for each agent that a thread of the channel used in the last 24 hours and that reported its limits: each usage window's name, how much of it is used in percent, and when it resets, with the report's age when it is older than the agent's interval. It is the account's usage, whoever used it; the supervisor is told to start fewer threads when a window will be used up before it resets, and nothing enforces that. A person's message has no such lines.
 - **Its reminders.** Its tool `set_reminder` asks for a wake at a time, from 5 minutes to 7 days ahead, with a note of at most 1 KB (1024 bytes), and returns the reminder's number; `cancel_reminder` takes an open one back. Anything else is refused with the reason. At its time a reminder goes into the wake being folded, or wakes the supervisor by itself, once, with its note and how late it is: at once when the supervisor is free, after its turn when it runs one, at the hour's or the day's end when its budget is used up, and after the start when the daemon was down. Setting one counts as one send in `sends_per_hour`, cancelling it as none; its wake is a turn like any other. Each wake ends with the scope's open reminders: number, time and note. They belong to the scope: a restart keeps them, and a new supervisor thread gets the open ones. A wake that a plugin stops is lost with its reminders, as with the turn ends it named, and so is the reminder of a wake whose agent could not start or whose turn failed. A scope that names no supervisor for a while keeps its reminders, and the overdue ones wake the next. A reminder does not repeat, and with none set and nothing happening the supervisor is not woken. It may set them in every `autonomy`.
 - **Its loop guard.** When the supervisor and a thread keep answering each other, the thread stops waking it at `loop_cycles`, and the supervisor's thread gets one line naming it. A person's message in that thread, a turn typed at its terminal, or a person's message in the supervisor's thread, a decision there of one of its proposals or interrupt requests included, lets it wake the supervisor again. Other threads are not affected.
@@ -173,6 +378,8 @@ A supervisor is one more thread of the scope, started by the daemon (design, sec
   - `"propose"`: a send or a start of its own runs only once a person approved it. Its tool answers at once with the proposal's number, and the supervisor's thread shows the proposal (the thread, or the repository; the text; the model and the effort) with Approve and Refuse. A person of the scope other than the supervisor's own person decides it there. Approved, the daemon makes the call as the supervisor, marked as its input, once, also when the button is pressed again or after a restart: a send is not given to a thread that is running a turn by then, nor, unless it was proposed as the answer to that question, to one waiting on a question. One line in the thread says what came of it. A send to a thread waiting on a question is proposed as its answer.
   - `"act"`: its sends and starts run at once, as before the key existed.
   - What came of each proposal and each interrupt request (run, refused and by whom, or not run, and why) wakes the supervisor as a turn end does, in its next wake. A person's decision in its own thread counts as a person's message there for the loop guard; one made in a conversation does not.
+- **What an approval shows.** Proposals and interrupt requests show the stored text whole and verbatim: Markdown links, spoilers, headings, fences and mentions remain text. The target, model and effort are outside the payload, also shown literally. Long requests use as many posts as needed, with Approve and Refuse only on the last. The original stored bytes are used when approved; the usual checks of the person and target still run at the press, also after a restart.
+  - The call is refused before storing a request or posting its event if the text exceeds 32 KiB, is not UTF-8, or contains a control or format character other than a line feed or tab, a Unicode default-ignorable character, a blank letter, a Unicode line/paragraph separator, a private-use character or a noncharacter. The error names the character and its one-based UTF-8 byte position. U+200D and U+FE0F are allowed only within a Unicode-listed emoji sequence (Unicode 18.0, pinned with checksums); an extra selector or joiner is refused. Tag characters are refused even in flag emoji. There is no new configuration key.
 - **Its tools need a person.** Its tools act as the id `supervisor:<scope key>`. List that id under a person of its own and that person in the scope's `people`; until then it may read the scope's threads but not start or send, and the daemon logs one line at start saying so. Removing the entry turns it off again.
 - **Its token.** Each of its sessions gets a token of its own for the control socket, kept in the session's state directory and in the agent's MCP config there, outside its working directory. The daemon binds it again after a restart, so a supervisor that keeps running keeps its tools. Closing the thread revokes it, also for a connection that is open; a reopened thread's next launch binds it again.
 - **Its conversations.** Beside its own thread, the supervisor can have conversations: threads of the kind `conversation`, each shown in the chat thread it was called in, as many as people call. A person who may start a thread in the scope starts one; a call of anyone else, such as a guest, or a bot or a webhook nobody is listed for, makes no thread, no chat thread and no directory, and the daemon logs one `control call refused` line. One call starts one conversation, also across a restart.
@@ -182,11 +389,12 @@ A supervisor is one more thread of the scope, started by the daemon (design, sec
   - Its tools give no supervisor's thread input: a `send_to_thread`, a proposal of one, the answer to a question or a request to interrupt for its own thread or a conversation of it, the one it is made in included, is refused as not allowed, under every `autonomy`, with one `control call refused` log line. People write to each as to any thread.
 
   - **Outside text.** A conversation given outside text keeps a permanent mark, including its sources. The daemon records the mark with the input, before delivery. Each wake of the own thread has its own mark, independent of the conversation it sets aside. A marked conversation's starts, sends and answers to workers require a person's approval under `"act"` too. Its writes to the user's instruction files are refused; with `"act"` configured, all its writes are refused. Its proposals and interrupt requests identify the sources, and its posts may mention only the person it last answered. Marked conversations together may use at most half of `sends_per_hour`; when that limit is disabled (`0`), their allowance uses half of the default (20). No session tool can remove or assign a mark.
-  - No wake goes to a conversation. A turn end of a worker it started, and a failed start, wake its own thread, as any other; what came of a proposal or an interrupt request made in a conversation is said there, in its chat thread, and wakes nobody, whatever its tools say. Reminders are the scope's, whichever of its threads sets one: a reminder wakes its own thread, with its note, and each of its threads lists and cancels them all.
+  - A worker's home is the confined thread that last gave it accepted input: its start, a send or an approved proposal of either (also the reason sent by an approved interrupt). A deferred instruction changes the home only when dispatched and accepted, not when queued. A person's message in the worker thread leaves its home unchanged. Its turn end and failure to start wake that home, with its output. A conversation resumes its existing agent conversation, including from sleep, and posts its wake's final answer in its own chat thread under the same `(quiet)`, `report` and mention rules as an own-thread wake. If the home is closed, failed or gone, or the worker has no home, the own thread receives the wake. Old turn ends, recorded before homes were tracked, still wake the own thread. Each home has its own durable wake position and pending digest; a busy or question-blocked home, or one waiting for a conversation place, holds back no other's wakes. A conversation reader begins no earlier than its creation; after closure it drains earlier pending work and stops, while later worker events go to the own thread until the home reopens. Existing stored own-thread positions and pending wakes are retained across the upgrade.
+  - Outcomes of proposals and interrupt requests made in a conversation still do not wake it here; reminder routing is a separate step. Reminders remain the scope's, whichever of its threads sets one: a reminder wakes its own thread, with its note, and each of its threads lists and cancels them all.
   - The chat front end starts none yet; a message of a bot or a webhook is not to be a call there, also when its id is listed.
 - Its session is kept from what it could write in its own directory for its next start: it loads no settings file, neither the project's and the local ones nor the user's own (Claude Code's `--restricted` ignores all three; seen on 2.1.328), only hataori's own settings and managed settings; it shows hataori's status line alone, not the user's; it loads no CLAUDE.md files, keeps no automatic memory and gets no claude.ai connectors; and git finds no repository there (`GIT_DIR=/dev/null`).
 - So nothing in the user's own settings reaches its session: not their `env`, hooks, plugins, model or status line. A variable the CLI needs to run, such as a proxy, comes from the daemon's environment through `pass_env` (see the Claude Code section below), which a supervisor's session gets like any other.
-- **Its wakes.** Each wake, a digest of turn ends or a due reminder, is answered in a new conversation of its session, started for that wake with the same instructions, directory, `docs/` and tools, and given the wake's text alone: it does not read the thread's conversation again, so a wake costs about the same late in the day as early. What it must remember it keeps in `notes/`. It posts in the supervisor's thread as before, and its session sleeps when its turn ends. A supervisor that is idle when a wake is due is put to sleep first, unless a person's terminal is attached to it or was within the idle period, or a background task of its last turn runs; the wake is then made later. A wake whose agent cannot start is not read, and one line in the supervisor's thread says so; the thread goes on. A person's message in the thread resumes the thread's own conversation, and begins with one line per wake answered since that conversation's last turn (when, which threads, and how its answer began), which the agent gets and the thread's events do not show. A message sent while a wake's turn runs waits until that turn has ended, and is answered in the thread's own conversation; a `Send` from another client is answered `busy` then. Its turns and tokens count in the budget as before.
+- **Its own thread's wakes.** Each wake there, a digest of turn ends or a due reminder, is answered in a new conversation of its session, started for that wake with the same instructions, directory, `docs/` and tools, and given the wake's text alone: it does not read the thread's conversation again, so a wake costs about the same late in the day as early. What it must remember it keeps in `notes/`. It posts in the supervisor's thread as before, and its session sleeps when its turn ends. A supervisor that is idle when a wake is due is put to sleep first, unless a person's terminal is attached to it or was within the idle period, or a background task of its last turn runs; the wake is then made later. A wake whose agent cannot start is not read, and one line in the supervisor's thread says so; the thread goes on. A person's message in the thread resumes the thread's own conversation, and begins with one line per wake answered since that conversation's last turn (when, which threads, and how its answer began), which the agent gets and the thread's events do not show. A message sent while a wake's turn runs waits until that turn has ended, and is answered in the thread's own conversation; a `Send` from another client is answered `busy` then. Its turns and tokens count in the budget as before.
 - **When a change takes effect.** The daemon reads the config when it starts. Every launch of the supervisor's session, a start, a resume and a wake's conversation alike, takes its model, its effort, its instructions (hataori's layer and the config's) and its MCP server from that config, not from what the session was first launched with. When the daemon starts, it compares what the live session was launched with to what a launch would give now. If they differ, it logs one line that names what changed and puts the session to sleep at its first idle moment, as the idle period would: no turn runs, no question or approval of its agent waits for an answer, no background task of its last turn runs, and no terminal is attached or was within the idle period. A running turn is not interrupted. The next message in its thread then resumes the same conversation with the new launch, and the next wake's conversation starts with it. Without a difference the session goes on as it is. A change of any key that the config's layer states, such as `autonomy` or `repos`, counts, and so does a new hataori whose own layer, or whose command of the MCP server, differs; so does a session launched by a hataori that did not record this yet, once. Its files (*Its files*) are not compared: a change to one is named in the next wake instead.
 - Its session sleeps and resumes like any other; every start and resume is confined. When a scope no longer names a supervisor, its thread stays, and a message to it fails the resume instead of starting it unconfined.
 
@@ -196,12 +404,17 @@ A supervisor is one more thread of the scope, started by the daemon (design, sec
 |---|---|---|---|
 | `name` | string | required | The person's name, as `owner` and `scopes[].people` write it. Any word without a colon. Each name may be listed once. |
 | `ids` | array of strings | empty | The ids by which chat services know the person, each `<client>:<id>`: the driver's name, a colon and the service's own id of the author. For Discord, `discord:<user id>`, or `discord:<webhook id>` for posts made through a webhook. One id may be listed once, under one person. Empty strings are ignored. |
+| `automation` | boolean | `false` | Operator assertion that every identity of this person is used only by automation (for example webhook-only accounts). Excludes the person from the subscription startup warning only; never grants access or marks a caller as a verified webhook. Leave false for mixed human/automation identities or unknown provenance. |
 
 ### People
 
 Who may act is written by person. A person has a name and ids, one per account on each chat service; a webhook or another automated poster is a person too, with the webhook's id.
 
-- The owner may act in every scope; anyone else only in the scopes whose `people` name them.
+- The owner may act in every scope, using any of their configured ids. With a personal subscription login (including a Team or Enterprise seat), only the owner, webhook posts whose ids belong to a listed person, and configured `supervisor:<scope key>` and `plugin:<id>` callers may act. A human listed in `people` cannot share that subscription. Existing scope and operation grants still apply to automations. With an API key or third-party provider, listed people may act as before.
+- Login kind is checked for the actual machine, agent and configuration directory. Missing, unreadable or unknown status counts as a subscription. Automatic placement only considers destinations with positive API-key or third-party evidence for a non-owner human; an older worker that cannot report that evidence fails closed.
+- Queued input is checked again before delivery; a failed login probe also refuses delivery, while preserving the accepted payload in the rejected-input archive. Legacy input with no recoverable caller is retained for operator recovery; older webhook inputs without stored webhook provenance are checked as human input.
+- Each refused action logs `control call refused`, `reason="subscription login: only the owner may act"`, the person, scope and agent. The person gets one explanation in the scope's channel at most once per person and scope per daemon start. At startup, affected scopes and people are logged, and the owner receives one combined direct message when the restricted set changes. The last set is retained across restarts, together with the durable outbox. A return to an earlier set notifies again; a clear set sends no message. Set `people[].automation` explicitly for webhook-only people: IDs alone do not establish that they are webhooks, and unknown chat identities remain in the warning. This annotation never changes subscription authorization.
+- This rule follows [Anthropic Consumer Terms](https://www.anthropic.com/legal/consumer-terms), [Claude Code legal and compliance](https://code.claude.com/docs/en/legal-and-compliance), and [OpenAI Terms of Use](https://openai.com/policies/row-terms-of-use/).
 - An author whose id no person lists is a **guest**. A guest's messages never reach the agent: a guest starts no thread, sends no input, answers nothing and stops nothing, and gets no reply. Each refusal writes one log line, `control call refused` with `reason="a guest"`, the client and the id; a person acting outside their scopes gets `reason="the person may not act in the scope"` and their name.
 - hataori decides this in one place, its core, for every chat service; a second service needs no list of its own, only its ids under the people.
 - Ids are linked to people only here, by whoever edits this file. Nothing said in chat changes who a person is.
@@ -324,7 +537,77 @@ The section may be empty (`{}`): the loopback listener then listens on `127.0.0.
 
 One of `tls_cert` and `proxy` is required.
 
-**Signing in.** `hataori signin` on the host prints a link for the loopback listener, and `hataori signin --web` one for the web listener. A link works once, within five minutes, and only on its own listener; the session it opens works only there too, and belongs to the person the link was made for: it shows only the scopes that person may act in, every scope for the owner. Only the owner may get a link, on the host or, once the chat command exists, in chat; a session ends early when its person may no longer get one. A session lasts seven days on the loopback listener and twelve hours on the web listener, across restarts of the daemon. Sessions are signed with a key the daemon keeps in `state/dashboard-session.key`; removing that file ends every session at the next start.
+**Local setup without a dashboard.** The current owner can use this bot's
+`dashboard` command with action `help` or `plan` (on text surfaces,
+`<trigger> dashboard help` or `<trigger> dashboard plan`). Inspect the private
+reference, version and loopback address before explicitly using `apply` with
+that reference and version. `status` and `resume` without a reference recover
+the owner's latest intent. `cancel` requires its reference and version and ends
+continuation; it retains any setting already applied. The same owner-only
+operations are available through `hataori dashboard-setup --root DIR ACTION
+[REFERENCE] [VERSION]`; put `--listen ADDRESS` before `plan` to propose a specific
+loopback address. No dashboard or settings page is needed.
+
+Help and plan do not change settings. Apply saves a non-secret local setting
+in instance state for the exact source-file version and current owner; the
+daemon projects it at the next start without rewriting `config/hataori.json`.
+Ask the operator to restart. Any edit of the source file invalidates this
+setting, preserving unrelated configuration. Alternatively the operator can
+merge the proposed `dashboard.listen` into that file, preserving all other
+settings, restart, and resume the same reference. No operation automatically
+changes an existing port, web/proxy/public-domain setting or paid service.
+Status distinguishes requested, applied/restart-required, conflict and an
+actually observed running selected listener. Only ready resume requests a
+private personal link; failed DM delivery can be retried with a new resume
+command. References and versions are not sign-in credentials. Named non-owner
+access and remote setup remain separate features.
+
+**Member access requests.** A named non-owner already allowed in an enabled
+scope can use this bot's dashboard command with action `request`, optionally
+naming a permitted scope and local/web route. Text syntax is
+`<trigger> dashboard request [scope] [local|web]`. This records a distinct
+surface identity, scope and intent/version only; sign-in defaults to owner-only.
+`request-status` and `request-resume` return private authenticated status; a
+reference grants no permission. Without a reference they recover the latest
+request in this command's scope. Editing a command preserves its first intent;
+a new request with changed intent supersedes the old version. The current owner privately inspects an exact request with `request-review`,
+then uses `approve`, `deny` or `revoke` with its reference/version. The local
+`dashboard-setup` CLI and the signed-in owner's Dashboard access settings invoke
+the same operation. Denied/revoked versions cannot be reactivated by replay.
+
+The owner is contacted on the request's configured chat client, at the first
+configured owner identity there. The private notice contains only requester,
+distinct identity, requested scope/route and reference/version. It has no link
+and names the private decision actions. Notification alone grants nothing.
+Notification attempts are limited to one per identity
+per ten minutes, one per owner per thirty seconds, and twenty per owner/hour.
+Each version permits at most three attempts with at least five minutes times
+the attempt count between known-failure retries. These durable windows survive
+restart. Status sends nothing; explicit resume retries after `retry_at`.
+Unknown delivery, including a crash after admission, is retained as unconfirmed
+and never automatically duplicated. An operator must check ambiguous delivery.
+Eight active scopes per identity and 256 requests per instance bound capacity;
+overflow explicitly reports that the request was not recorded, without
+removing an earlier request. Owner/requester DM failures retain private pending
+status; rejected requester DMs expose only a generic safe hint. No credential,
+signed link, interaction token or raw service error is stored in request state.
+
+An approved member uses `request-resume` for their own short-lived, single-use,
+listener-bound link. Approval adds no membership, ownership or host/native/control
+capability; the browser sees only the approved scope even if the named person
+belongs to others. Status sends no link. The service revalidates exact identity,
+grant and scope at mint, exchange and each authenticated request. Existing
+streams check again before forwarding data. Committed revocation or observed
+removal of scope/identity/owner invalidates pending links and current sessions
+across restart. A canceled read cannot cancel the bounded invalidation write.
+If storage fails, the running service denies that grant and retries its write
+before any reuse, even if configuration is restored. Failed persistence is not
+reported as a confirmed durable revocation.
+Member sessions cannot register a passkey or use owner terminal input. Missing or
+unserved listeners keep the approved request resumable, without a new application.
+Changing listener settings or unrelated scopes does not change access approval.
+
+**Signing in.** `hataori signin` on the host prints a link for the loopback listener, and `hataori signin --web` one for the web listener. A link works once, within five minutes, and only on its own listener; the session it opens works only there too, and belongs to the person the link was made for: it shows only the scopes that person may act in, every scope for the owner. By default only the owner may get a link; an explicitly approved member resumes their exact request in chat for their own scoped link; a session ends early when its person may no longer get one. A session lasts seven days on the loopback listener and twelve hours on the web listener, across restarts of the daemon. Sessions are signed with a key the daemon keeps in `state/dashboard-session.key`; removing that file ends every session at the next start.
 
 There is no session cookie: a browser sends a cookie to every port of its host, so another service on the same machine could receive it. The page keeps its session in its own origin's storage and sends it in a header with every request. Sessions made by an earlier version, one that used a cookie or one from before passkeys, are not recognised: sign in again. The page's own files and the sign-in routes (trading a link, and signing in with a passkey) are served without a session; every other route needs one. Only `GET` and `HEAD` are served, except on the passkey routes below, whose other requests must carry an `Origin` that is exactly the listener's address.
 
@@ -399,7 +682,11 @@ A workspace is removed only when its thread is closed: `hataori close NUMBER` cl
 
 `hataori reopen NUMBER` takes a closed or removed thread back, in the same chat thread: its next message wakes it. A closed thread resumes its conversation in its directory. A removed thread's directory is taken back from `trash/` while it is there, and its conversation resumes; once the trash pass has deleted it, the directory is cloned again at the same place and a new conversation starts, told that the chat thread holds the earlier exchange. Nothing at the directory's place is ever overwritten: a place that something else took refuses the reopen. In chat, the owner's message in a closed thread gets a Reopen button, which does the same and then sends the message; it does nothing for anyone else. A supervisor's thread is reopened only while no other supervisor thread of its scope is open.
 
-Processes are found with `lsof`, on Linux and on macOS alike; without `lsof`, or with one that does not report what is open, every removal is refused, and so is one of a workspace whose path has a control character. Unless hataori runs as root, `lsof` sees only the processes of the user hataori runs as. On Linux it is asked for every thread of each, which may have a working directory and open files of its own, and one that lists no threads refuses. A use is found under the workspace's path and, by device and inode number, under any other path, as through a bind mount. Under another path these are not found: a Unix socket; a deleted file; a file with a hard link outside the workspace; what is renamed, or made and not used before, while the check runs; on a file system where the kernel names another device for a mapping (btrfs, overlayfs), a file that is only mapped; and anything below a file system that gives the workspace's files other numbers (an overlayfs over it, bindfs, a virtual machine's share).
+Processes are found with `lsof`, on Linux and on macOS alike; without `lsof`, or with one that does not report what is open, every removal is refused, and so is one of a workspace whose path has a control character.
+
+An unreadable process refuses removal even when its reported paths are outside the workspace: its working directory or open files could be inside. The refusal identifies the process and the inspection failure. On Linux, a descriptor that closes during the scan causes the entire process check to restart, for at most three attempts. No incomplete scan permits removal; permission failures refuse without retrying. This can block cleanup on hosts with protected service managers, key agents or zombies. Root does not guarantee visibility: on Linux, a nondumpable process or a container without `CAP_SYS_PTRACE` can prevent inspection. On Linux `lsof` is asked for every process and thread, including other users' processes, because selecting a user omits some threads; any unreadable one refuses. On macOS it is asked for the current user's processes, or all users' processes when running as root. A thread may have a working directory and open files of its own, and an answer that lists no threads on Linux refuses.
+
+A use is found under the workspace's path and, by device and inode number, under any other path, as through a bind mount. Under another path these are not found: a Unix socket; a deleted file; a file with a hard link outside the workspace; what is renamed, or made and not used before, while the check runs; on a file system where the kernel names another device for a mapping (btrfs, overlayfs), a file that is only mapped; and anything below a file system that gives the workspace's files other numbers (an overlayfs over it, bindfs, a virtual machine's share).
 
 ### `plugins[]`
 
@@ -420,6 +707,7 @@ When the daemon starts, it reads each plugin's manifest, `hataori-plugin.json` i
 | `hooks` | array | the manifest's | The hook points it handles, one object each (below): some or all of its manifest's `hooks`. Without this key, every hook point of the manifest with its defaults. |
 | `conversation` | boolean | `false` | Whether it may read message text: inputs, the agent's text, posts and thread titles. Only for a manifest that asks for `conversation`; without this grant, what the plugin gets has the text left out. |
 | `settings` | object | `{}` | The plugin's own settings. hataori checks only that they are an object and gives them to the plugin as written, `null` values included. The manifest's `config` schema is not applied to them. |
+| `dashboard_views` | array of strings | empty | Explicit opt-in view IDs from this plugin's manifest. Omitted or empty grants no dashboard view. An undeclared ID is refused. This neither grants control operations nor changes `conversation`. |
 
 No plugin is given `SignInLink`, `HostTerminals`, `HostScreen`, `HostView`, `OperateHost` (with `HostKeys` and `End`), `AttachTerminal`, `Close`, `Remove`, `TakeIn` or `Release`: a manifest or an entry that names one is refused with one line naming the key. A plugin calls as the id `plugin:<id>`; to let it `Start`, `Send`, `Answer`, `Stop` or `Link`, list that id under a person and the person in the scope's `people`.
 
@@ -511,6 +799,34 @@ Flags may come before or after `NUMBER`. Exit codes: 0 success, 1 error (for exa
 
 Three more commands are internal, run by hataori itself, and not for people: `hataori host <state-dir>` runs one agent session, `hataori hook [--wait] [--timeout DURATION]` is the command Claude Code's hooks call, and `hataori mcp --scope SCOPE --root DIR` is a supervisor's MCP server, which its agent starts with its token in `HATAORI_TOKEN`.
 
+## Conversations with the supervisor
+
+In an enabled, listed channel with a supervisor and `conversations` enabled,
+a person who may act can call the bot to start a conversation. A call in the
+channel opens a chat thread on that message; a call in an existing chat thread
+answers there. Each chat thread has its own conversation and session.
+
+A channel or an existing chat thread needs a call for each input. A chat thread
+hataori opened for a conversation needs none. A message addressed only to
+somebody else is left alone, except in the supervisor's own thread, which keeps
+its existing listening rule. An order in the same message takes precedence;
+a call in a worker's linked thread goes to that worker.
+
+Private chat threads do not accept conversations or links to confined threads.
+A caller allowed to act gets one explanation; other authors get no reply.
+A driver that cannot determine whether an existing thread is private is treated
+as private. Messages ignored because they have no required call are not saved,
+logged or passed to plugins. Calls currently carry only their own text, without
+files, earlier messages or the message replied to.
+
+A call after a conversation fails to start retries it under the same thread
+number. The new call becomes the replacement session's first input; a failed
+resume also keeps the earlier discussion. This works through secondary links
+and when the retry waits for a conversation slot. A plain message in a failed
+conversation gets the existing failure explanation only where hataori opened
+the chat thread. In an existing chat thread whose conversation is closed,
+only a call gets the closed-thread reply.
+
 ## Orders
 
 An order is a message in an enabled channel (not in a thread):
@@ -559,3 +875,198 @@ A thread can be shown in more than one chat conversation, on one chat service or
 - The channel must be the scope's own or listed in the scope's `show_in`. The person must be the owner or one of the scope's `people`, as for posting into the thread.
 - Attaching a thread where it is shown already changes nothing. A chat thread that shows one hataori thread is not linked to another.
 - A refused attach links nothing, opens nothing and writes one log line.
+
+### Files attached to worker input
+
+Ordinary worker threads receive files attached to input from people who may act.
+The daemon keeps the copies in `state/sessions/<id>/attachments/`, outside the
+checkout. Limits are 8 MB per file, 10 files and 20 MB per message, and 100 MB
+per session. PNG, JPEG, GIF, WebP, PDF and UTF-8 text are accepted by content;
+archives are not opened. Skipped files are named with a reason in the input.
+Only service attachment hosts are fetched, over HTTPS without redirects;
+message links, embeds and previews are never fetched. At the session limit,
+only unchanged copies already given to the agent may be removed.
+
+Copies are created under generated flat names with exclusive creation, never
+through links. The daemon records each copy's hash and filesystem identity;
+accepting or writing an input does not make its files eligible for pruning.
+Only the adapter's delivery confirmation does. Before pruning, an eligible
+entry is isolated and verified again. A copy changed or replaced meanwhile is
+preserved, with an exclusive link back when its original name is still free;
+uncertain entries remain in `state/sessions/<id>/.attachment-gc-<random>/`.
+These preserved directories are not revisited or counted toward the automatic
+100 MB attachment-copy limit. A person must inspect and remove them manually;
+the daemon never treats them as disposable merely because a retry succeeded.
+An already open descriptor can still write to a delivered copy after its final
+pruning check; unlinking its isolated name does not close that descriptor.
+Untracked or partially saved files are counted but never removed automatically.
+Recorded copies whose input never reached the agent, including a refused retry
+after session replacement, also remain unprunable and count toward the limit.
+They require manual inspection rather than guessing that delivery occurred.
+If enough space cannot be reclaimed safely, subsequent files are skipped and
+the input still reaches the agent with the reasons. There are no new config
+keys. A replacement session of the same thread may receive the existing copy;
+its delivery confirmation marks that original copy, without changing ownership.
+Public input/answer events carry only the generated copy name; the agent's input
+carries its full local path. Remote workers receive a named skip without a fetch:
+daemon-local copies are not worker transfers. Confined sessions, earlier messages
+and quoted-message files are left for #891.
+Attachment annotations are free text. Answer an exact-choice question separately
+from attached files so its choice label is not combined with those annotations.
+
+
+## Worker resident configuration
+
+`hataori worker init|run` uses an explicit separate worker root and never loads
+this instance configuration or uses `HATAORI_ROOT`. Its private
+`config/worker.json` lists locally installed agent/configuration profiles;
+`settings`, optional `config_dir` and `no_project_settings` are local operator
+choices. Worker adapters ignore ambient `pass_env` for probes and launches.
+See [Worker resident](worker-resident.md) for the exact schema, explicit
+installation binding, user-service templates, recovery behavior and limits.
+Workspace registration and main routing use the worker workspace capability.
+See [First Linux worker](first-worker.md) for the combined setup. macOS worker
+support remains unavailable pending #969.
+
+## Worker SSH transport configuration
+
+The worker SSH library maps existing `machines[].ssh`, `machines[].root` and
+pinned installation bindings to a shared private Unix forward. The daemon
+configures it from those shipped fields; there is no separate transport CLI.
+The library requires an explicit private connection run directory, system
+OpenSSH and context-aware receiver-owned inventory/recovery callbacks. It uses
+operator keys/configuration for authentication, with strict host-key checks,
+noninteractive bounded connection attempts, agent/X11 forwarding disabled and
+no credential/config writes. It never launches an agent or service through SSH.
+See [Worker SSH transport](worker-ssh.md) for the exact API mapping, timing bounds,
+readiness/failure categories, tested isolated Linux/macOS scenarios and limits.
+Worker workspace operations and placement use this transport; actual macOS worker
+runtime support is still gated by #969.
+
+## Worker workspace and transfer configuration
+
+The optional worker-only `workspaces` object in `config/worker.json` contains
+`machine` and `main_machine` (canonical physical identities, independent of
+installation bindings), `repositories` (opaque IDs to worker-local addresses),
+`roots` (canonical
+machine/path catalog), `roots_complete`, exact `proof_destinations` declarations
+and `retention_seconds` (zero disables purge). It never belongs in the main
+instance configuration. Empty configuration refuses clone and independent
+removal proof; it does not discover or adopt directories.
+See [Worker workspaces and session files](worker-workspaces.md) for the schema,
+canonical identity/root trust boundary, independent-destination restrictions,
+crash/acknowledgment/retention behavior and tested file/journal limits. Transfers
+use session handles, 64 KiB chunks and an 8 MiB per-file maximum; retained receipt
+capacity can limit later uploads without blocking unrelated operations.
+Main routing/placement uses the same registered worker handles; macOS runtime
+support remains gated by #969.
+
+## Machine session I/O
+
+Worker protocol 1.2 adds resident reads, retained source handles, codec metadata,
+owner attachment and same-directory run rebinding. Public protocol 3.44 adds
+`AttachWorker` and the `machine` / `io_paused` summary fields. Local
+`Attachment.socket` and `Limits` semantics are unchanged: `Limits` remains the
+local agent summary, while worker windows stay separately sourced by machine,
+agent and login configuration in storage. They are never summed as quota.
+Remote login is optional and is not relayed by this implementation.
+
+Obtain the main's stable registration ID with
+`hataori worker main-id --root MAIN_ROOT` after initializing the main. This
+reads an existing database only. Initialize a separate worker root with that
+ID as described in [worker-resident.md](worker-resident.md), install compatible
+binaries manually, and enter the resulting worker ID in `machines[].installation`.
+The main uses the configured SSH alias and existing local OpenSSH authentication;
+no bot/forge/supervisor credential is copied to the resident.
+
+The combined setup and recovery path is documented in
+[First Linux worker](first-worker.md), with isolated acceptance evidence in
+[the first-worker gate](notes/first-worker/README.md). The isolated fixture
+also verifies [owned SSH cleanup](notes/first-worker/cleanup.md) across main
+SIGKILL/restart and failed tests; these checks add no configuration field or
+actual OS reboot/macOS worker runtime evidence.
+Retained history currently has a 64 MiB per-run budget and at most 128 sources;
+exhaustion pauses the session rather than discarding codec reconstruction bytes.
+A read step drains up to 64 MiB per source before decoding later hooks; an
+oversized batch pauses without committing a prefix.
+An owner attachment uses its own connection and ends visibly on loss; it never
+replays raw keys. Its connection checks only its pinned run; other sessions
+can start without invalidating it. One encoded worker input action is limited
+to 64 KiB including adapter/paste framing. An oversized accepted input reports
+an immediate size error and one visible `not delivered` outcome. Its codec
+explicitly retires that input, including steering input during another turn;
+restart never retries it. Actual macOS user-session, login/Keychain and sleep/wake support
+remains gated by #969; isolated fixture tests are not that runtime evidence.
+
+## Worker absence and held actions
+
+`machine_away_grace` is a positive duration up to `1h`, default `30s`.
+A transport failure blocks placement/dispatch immediately, even during this
+grace. The first failure time/reason persists across main restarts. Binding or
+protocol refusal records away immediately. Availability overlays last known
+session state; disconnected turns are not declared ended or currently running.
+
+Accepted worker input, named stops and original-request answers wait durably
+on the main in thread order, with one notice per thread/absence. A pending stop
+has stopped nothing. Recovery verifies identity/version/inventory, drains
+retained output, reconciles original receipts and current waiting hooks, then
+rechecks current person/scope/configuration before dispatch. Stale stops and
+expired/withdrawn answers refuse visibly. Close/reopen/removal/attachment refuse
+while unchecked. Unknown hosts retain their slots; work never moves machines.
+Main delivery/start/idle/background/cleanup deadlines exclude absence/catch-up;
+worker-side hook deadlines still run. Local-only defaults remain unchanged.
+
+These behaviors are tested with isolated resident/fake-agent fixtures and CI.
+They do not establish actual macOS worker sleep/login-session runtime support.
+
+## Error report offers
+
+`report_offers` is an instance-level boolean, default `true`. A failure that
+has a report draft offers it privately to the instance owner through a linked
+chat front end. Set `"report_offers": false` to disable these notices; the
+read-only `hataori report THREAD --root DIR` command still works. No report is
+submitted automatically. See [owner report offers](report-offers.md) for
+recipient, deduplication, delivery and new-front-end requirements.
+
+## Optional chat history reads
+
+The Discord driver implements `surface.ThreadLister` and `surface.MessageReader`
+(#886). These are driver capabilities and add no configuration keys. A driver
+without the corresponding interface cannot perform that read; the fake driver
+implements neither.
+
+Thread listing reads one channel's public active or public archived threads per
+query. Private threads never appear in those lists. Cursors for active threads
+are thread ids; archived cursors are archive timestamps. Treat both as opaque
+and reuse them only for the same channel and query kind. Archive continuation
+inherits [Discord's timestamp-only before filter](https://docs.discord.com/developers/resources/channel#list-public-archived-threads);
+it cannot distinguish equal archive timestamps across a page boundary.
+History reads accept
+before, after, or the last 1–100 messages, return them chronologically, and keep
+pagination moving past omitted system notices. Public thread type is reported
+on both paged and single-message reads. The Discord driver refuses private threads and
+unsupported conversation types before reading any messages, even when its bot
+account can see them. Supplying a private thread id directly does not grant access.
+Files and forwarded files are metadata only: no content is fetched. Own posts
+retain their conversation and message id so the caller can identify their link;
+the driver does not know work-thread numbers.
+
+Discord's type-21 thread-starter notice is omitted as a service notice. For a
+thread opened from a message, its opening post remains in the parent channel:
+read that individual message there, using the thread id as its message id.
+
+These capabilities grant no caller access and are not exposed by the control
+socket or supervisor tools in this step. Authorization and context delivery are
+separate work (#888, #889, #894). The control protocol remains unchanged.
+
+Reads use the same identity check and rate limiter as other Discord REST calls.
+Service errors retain their status, code and reason; a missing conversation
+matches `surface.ErrGone` and a permanent refusal matches `surface.ErrRefused`.
+History errors do not instruct consumers to discard their cursors.
+Discord silently returns an empty message list without Read Message History;
+an empty result is therefore checked with a
+single-message read. If a cursor's post was deleted, a different last-message id
+is probed once; a permission refusal never triggers that fallback. If no message
+can be named or the checks fail, the read returns an error rather than reporting
+an empty history. This also conservatively
+refuses a truly empty conversation whose history permission cannot be verified.

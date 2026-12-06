@@ -21,6 +21,8 @@ import (
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/instance"
 	"github.com/yousan/hataori/internal/plugin"
+	"github.com/yousan/hataori/internal/surface"
+	fakesurface "github.com/yousan/hataori/internal/surface/fake"
 	"github.com/yousan/hataori/internal/wire"
 )
 
@@ -122,7 +124,7 @@ func testPlugin() int {
 func writePlugin(t *testing.T, id, body string) (string, string) {
 	t.Helper()
 	dir := t.TempDir()
-	manifest := `{"id": "` + id + `", "version": "1", "protocol": "3.0", "operations": ["Threads", "Events"], "events": ["turn_ended"]}`
+	manifest := `{"id": "` + id + `", "version": "1", "protocol": "` + wire.Version + `", "operations": ["Threads", "Events"], "events": ["turn_ended"]}`
 	if err := os.WriteFile(filepath.Join(dir, plugin.ManifestFile), []byte(manifest), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -189,6 +191,7 @@ func pluginEntry(id, path, sum string) map[string]any {
 // refused on the socket. It is sent plugin_started when it connects, and
 // plugin_stopping when the daemon stops.
 func TestPluginStartsAndStartsAgain(t *testing.T) {
+	t.Parallel()
 	path, sum := writePlugin(t, "scan", testPluginScript(t))
 	r := newChatRoot(t, func(cfg map[string]any) {
 		cfg["plugins"] = []map[string]any{pluginEntry("scan", path, sum)}
@@ -197,8 +200,7 @@ func TestPluginStartsAndStartsAgain(t *testing.T) {
 			{"key": "c2", "client": fakeSurface, "enabled": true, "posters": []string{e2eHook}},
 		}
 	})
-	runnerHook = func(pr *plugin.Runner) { pr.Backoff = 10 * time.Millisecond }
-	t.Cleanup(func() { runnerHook = nil })
+	hooksAt(t, r.root).runner = func(pr *plugin.Runner) { pr.Backoff = 10 * time.Millisecond }
 	logged, stop := pluginDaemon(t, r.root)
 	ctx := context.Background()
 	owner, err := wire.Dial(r.root)
@@ -266,55 +268,79 @@ func TestPluginStartsAndStartsAgain(t *testing.T) {
 	}
 }
 
+// warningDuringShutdown models a successful service post returning just
+// as the daemon stops. The fake has recorded the message before the test
+// observes it; the outbox has not yet recorded the successful reply.
+type warningDuringShutdown struct {
+	*fakesurface.Driver
+	once sync.Once
+}
+
+func (d *warningDuringShutdown) Post(ctx context.Context, conv surface.Conversation, key string, m surface.Message) (surface.MessageRef, error) {
+	ref, err := d.Driver.Post(ctx, conv, key, m)
+	if err == nil && strings.Contains(m.Text, "plugin flaky is stopped") {
+		d.once.Do(func() { <-ctx.Done() })
+	}
+	return ref, err
+}
+
 // A plugin that keeps failing stays stopped after the set number of exits,
 // and the owner is told once in the direct conversation of the login
 // alert: not again when the daemon restarts within the same outage.
 func TestPluginThatKeepsFailingIsToldOnce(t *testing.T) {
-	path, sum := writePlugin(t, "flaky", `echo started >> "$HATAORI_PLUGIN_STATE/starts"; exit 3`)
-	r := newChatRoot(t, func(cfg map[string]any) { cfg["plugins"] = []map[string]any{pluginEntry("flaky", path, sum)} })
-	runnerHook = func(pr *plugin.Runner) { pr.Backoff, pr.Failures = 10*time.Millisecond, 3 }
-	t.Cleanup(func() { runnerHook = nil })
-	dm, _ := r.driver.OpenDirect(nil, e2eOwner)
-	toldIn := func() int {
-		n := 0
-		for _, c := range r.driver.Calls(dm) {
-			if strings.Contains(c.Message.Text, "plugin flaky is stopped") {
-				n++
+	t.Parallel()
+	for _, duringPost := range []bool{false, true} {
+		t.Run(fmt.Sprintf("shutdown_during_post=%v", duringPost), func(t *testing.T) {
+			path, sum := writePlugin(t, "flaky", `echo started >> "$HATAORI_PLUGIN_STATE/starts"; exit 3`)
+			r := newChatRoot(t, func(cfg map[string]any) { cfg["plugins"] = []map[string]any{pluginEntry("flaky", path, sum)} })
+			hooksAt(t, r.root).runner = func(pr *plugin.Runner) { pr.Backoff, pr.Failures = 10*time.Millisecond, 3 }
+			if duringPost {
+				drivers.Store(r.root, &warningDuringShutdown{Driver: r.driver})
 			}
-		}
-		return n
-	}
-	starts := func() int {
-		b, _ := os.ReadFile(filepath.Join(r.root, "state", "plugins", "flaky", "starts"))
-		return strings.Count(string(b), "started")
-	}
-	logged, stop := pluginDaemon(t, r.root)
-	r.connected(t)
-	eventually(t, "the owner told", 20*time.Second, func() bool { return toldIn() == 1 })
-	if n := starts(); n != 3 {
-		t.Fatalf("started %d times, want 3", n)
-	}
-	if !strings.Contains(logged(), "plugin stays stopped") {
-		t.Fatal("no log line")
-	}
-	stop()
+			dm, _ := r.driver.OpenDirect(nil, e2eOwner)
+			toldIn := func() int {
+				n := 0
+				for _, c := range r.driver.Calls(dm) {
+					if strings.Contains(c.Message.Text, "plugin flaky is stopped") {
+						n++
+					}
+				}
+				return n
+			}
+			starts := func() int {
+				b, _ := os.ReadFile(filepath.Join(r.root, "state", "plugins", "flaky", "starts"))
+				return strings.Count(string(b), "started")
+			}
+			logged, stop := pluginDaemon(t, r.root)
+			r.connected(t)
+			eventually(t, "the owner told", 20*time.Second, func() bool { return toldIn() == 1 })
+			if n := starts(); n != 3 {
+				t.Fatalf("started %d times, want 3", n)
+			}
+			if !strings.Contains(logged(), "plugin stays stopped") {
+				t.Fatal("no log line")
+			}
+			stop()
 
-	logged, stop = pluginDaemon(t, r.root)
-	r.connected(t)
-	eventually(t, "the plugin stopped again", 20*time.Second, func() bool { return strings.Contains(logged(), "plugin stays stopped") })
-	time.Sleep(500 * time.Millisecond) // a second message would be on its way
-	if n := toldIn(); n != 1 {
-		t.Fatalf("the owner was told %d times for one outage", n)
+			logged, stop = pluginDaemon(t, r.root)
+			r.connected(t)
+			eventually(t, "the plugin stopped again", 20*time.Second, func() bool { return strings.Contains(logged(), "plugin stays stopped") })
+			time.Sleep(500 * time.Millisecond) // a second message would be on its way
+			if n := toldIn(); n != 1 {
+				t.Fatalf("the owner was told %d times for one outage; calls: %+v", n, r.driver.Calls(dm))
+			}
+			if n := starts(); n != 6 {
+				t.Fatalf("started %d times over two runs of the daemon, want 6", n)
+			}
+			stop()
+		})
 	}
-	if n := starts(); n != 6 {
-		t.Fatalf("started %d times over two runs of the daemon, want 6", n)
-	}
-	stop()
 }
 
 // A daemon stop leaves no process of any plugin, also of one that ignores
 // SIGTERM, nor what it started.
 func TestDaemonStopLeavesNoPluginProcess(t *testing.T) {
+	t.Parallel()
 	stubborn, sum1 := writePlugin(t, "stubborn", `trap '' TERM
 sh -c 'trap "" TERM; echo $$ > "$HATAORI_PLUGIN_STATE/child.tmp"; mv "$HATAORI_PLUGIN_STATE/child.tmp" "$HATAORI_PLUGIN_STATE/child"; while :; do sleep 1; done' &
 echo $$ > "$HATAORI_PLUGIN_STATE/pid.tmp"; mv "$HATAORI_PLUGIN_STATE/pid.tmp" "$HATAORI_PLUGIN_STATE/pid"
@@ -323,8 +349,7 @@ while :; do sleep 1; done`)
 	r := newChatRoot(t, func(cfg map[string]any) {
 		cfg["plugins"] = []map[string]any{pluginEntry("stubborn", stubborn, sum1), pluginEntry("polite", polite, sum2)}
 	})
-	runnerHook = func(pr *plugin.Runner) { pr.Grace = 300 * time.Millisecond }
-	t.Cleanup(func() { runnerHook = nil })
+	hooksAt(t, r.root).runner = func(pr *plugin.Runner) { pr.Grace = 300 * time.Millisecond }
 	_, stop := pluginDaemon(t, r.root)
 	var pids []int
 	for _, f := range []string{"stubborn/pid", "stubborn/child", "polite/pid"} {
@@ -346,6 +371,7 @@ while :; do sleep 1; done`)
 // An external plugin connects with the token from its file and gets its
 // grant; a wrong token is refused and logged without the token.
 func TestExternalPluginConnects(t *testing.T) {
+	t.Parallel()
 	path, _ := writePlugin(t, "ext", "exit 1")
 	const token = "ext-token-Zr7q2"
 	r := newChatRoot(t, func(cfg map[string]any) {
@@ -389,6 +415,7 @@ func TestExternalPluginConnects(t *testing.T) {
 // connection, and the log line names the plugin. The owner's own commands
 // work as before while the plugin runs.
 func TestPluginWithoutItsTokenIsNotTheOwner(t *testing.T) {
+	t.Parallel()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -436,6 +463,7 @@ exec sleep 600`)
 // started run, the next start of the daemon leaves no process of that
 // earlier run, and starts the plugin again.
 func TestPluginLeftoversOfADaemonThatDied(t *testing.T) {
+	t.Parallel()
 	path, sum := writePlugin(t, "keeper", `sh -c 'echo $$ > "$HATAORI_PLUGIN_STATE/child.tmp"; mv "$HATAORI_PLUGIN_STATE/child.tmp" "$HATAORI_PLUGIN_STATE/child"; exec sleep 600' &
 echo $$ > "$HATAORI_PLUGIN_STATE/pid.tmp"; mv "$HATAORI_PLUGIN_STATE/pid.tmp" "$HATAORI_PLUGIN_STATE/pid"; exec sleep 600`)
 	root := newRoot(t)

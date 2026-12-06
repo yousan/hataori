@@ -37,7 +37,7 @@ func outsideRunner(t *testing.T) *Runner {
 			t.Fatal(err)
 		}
 	}
-	return &Runner{Store: st, Machine: &session.Machine{Store: st}, Log: slog.New(slog.DiscardHandler)}
+	return &Runner{Root: root, Store: st, Machine: &session.Machine{Store: st}, Log: slog.New(slog.DiscardHandler)}
 }
 
 func TestOutsideEarlierExchangeIsQuotedAndOmitsOwnWakes(t *testing.T) {
