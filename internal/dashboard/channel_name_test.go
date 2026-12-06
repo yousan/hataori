@@ -126,6 +126,18 @@ func TestChannelNameHTTPReadWriteRefusalAndRequestChecks(t *testing.T) {
 			t.Fatalf("invalid: %d", w.Code)
 		}
 	}
+	// encoding/json replaces malformed UTF-8 with U+FFFD; reject it before
+	// decoding so invalid bytes cannot become a successful different name.
+	invalidUTF8 := strings.Replace(body(initial.Version), "Synthetic garden", string([]byte{0xff}), 1)
+	w = f.request(ChannelNamePath, "POST", "Bearer", token, invalidUTF8, f.s.local)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("invalid UTF-8: %d %s", w.Code, w.Body)
+	}
+	w = f.request(path, "GET", "Bearer", token, "", f.s.local)
+	var afterInvalid control.ChannelName
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &afterInvalid) != nil || afterInvalid != initial {
+		t.Fatal("invalid UTF-8 changed the saved value/version", w.Code, w.Body)
+	}
 	w = f.request(ChannelNamePath, "POST", "Bearer", token, body(initial.Version), f.s.local)
 	var saved control.ChannelName
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &saved) != nil || saved.Name != "Synthetic garden" {

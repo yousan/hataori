@@ -159,3 +159,11 @@ rebuilt from the composed source; desktop authority/proof policy is unchanged.
 No local full-suite gate, tmux, provider or operator action was run. Final
 independent reviews, mandatory Claude receipt and coordinator exact GitHub train
 and containing-main evidence remain separate gates.
+
+The fresh independent implementation review found that Go's JSON decoder silently
+replaced malformed raw UTF-8 bytes in a name, allowing a successful different
+value. The actual HTTP regression fails before the fix with 200 and U+FFFD.
+This route now validates its bounded body before decoding; the regression
+requires 400 and unchanged saved value/version, retaining strict unknown-field
+and trailing-JSON checks, read deadline, 2 KiB limit and all existing authority
+checks. No other route or permission policy is changed.

@@ -1,12 +1,14 @@
 package dashboard
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"time"
+	"unicode/utf8"
 
 	"github.com/yousan/hataori/internal/control"
 )
@@ -30,7 +32,12 @@ func (s *Server) channelName(w http.ResponseWriter, r *http.Request) {
 			Name    *string `json:"name"`
 		}
 		http.NewResponseController(w).SetReadDeadline(time.Now().Add(bodyTimeout))
-		d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048))
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 2048))
+		if err != nil || !utf8.Valid(body) {
+			http.Error(w, "invalid setting request", http.StatusBadRequest)
+			return
+		}
+		d := json.NewDecoder(bytes.NewReader(body))
 		d.DisallowUnknownFields()
 		if d.Decode(&in) != nil || in.Name == nil || d.Decode(new(any)) != io.EOF {
 			http.Error(w, "invalid setting request", http.StatusBadRequest)
