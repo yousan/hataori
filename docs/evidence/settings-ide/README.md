@@ -8,7 +8,7 @@ terminal or provider is used. Images are 1280 × 800 at device scale 1.
 The before images use main `72fae50d9237a0a0cf4b9ba22281e5b94086731a`'s
 committed page, with a temporary capture-only addition that selects each theme
 through its existing control. The after images use this PR's rebuilt page composed with accepted main
-`f18bc4d4096024667acddec1865986ef07cf8187`, after #1174 integration.
+`d138826eb7b79171738dbc369c84d9c0665479ac`, after #1174 and #1227 integration.
 The channel-name selector/editor retain their existing state and authorization;
 only their label/value presentation is adapted.
 Both show Japanese Personal appearance with the same selected synthetic thread.
