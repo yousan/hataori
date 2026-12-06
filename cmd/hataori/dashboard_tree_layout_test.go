@@ -58,7 +58,9 @@ type layoutRig struct {
 	open, archived control.ThreadID
 }
 
-func newLayoutRig(t *testing.T, change func(cfg map[string]any)) (*chatRoot, layoutRig) {
+// newLayoutRig starts the rig's daemon, after calling before, when it is
+// not nil, with the instance's root.
+func newLayoutRig(t *testing.T, change func(cfg map[string]any), before func(root string)) (*chatRoot, layoutRig) {
 	t.Helper()
 	r := newChatRoot(t, func(cfg map[string]any) {
 		cfg["idle"] = "2s"
@@ -71,6 +73,9 @@ func newLayoutRig(t *testing.T, change func(cfg map[string]any)) (*chatRoot, lay
 	ld := r.driver.WithLayout()
 	drivers.Store(r.root, ld)
 	r.driver.SetName(surface.Conversation{Channel: "c1"}, "#builds")
+	if before != nil {
+		before(r.root)
+	}
 	runDaemon(t, r.root)
 	r.connected(t)
 	c, err := wire.Dial(r.root)
@@ -125,10 +130,11 @@ func newLayoutRig(t *testing.T, change func(cfg map[string]any)) (*chatRoot, lay
 // host terminals stay one folded node at the bottom. A surface without the
 // call keeps today's tree (TestDashboardTreeChannels).
 func TestDashboardTreeMirrorsTheChat(t *testing.T) {
+	t.Parallel()
 	hrig := newHostTerminalRig(t)
-	hostTermsHook = func(l *hostterm.Lister) { l.Tmux = hrig.socket }
-	t.Cleanup(func() { hostTermsHook = nil })
-	_, rig := newLayoutRig(t, func(cfg map[string]any) { cfg["host_terminals"] = true })
+	_, rig := newLayoutRig(t, func(cfg map[string]any) { cfg["host_terminals"] = true }, func(root string) {
+		hooksAt(t, root).hostTerms = func(l *hostterm.Lister) { l.Tmux = hrig.socket }
+	})
 	b := newBrowser(t)
 	link, err := rig.c.SignInLink(context.Background(), "")
 	if err != nil {
@@ -250,9 +256,10 @@ func TestDashboardTreeMirrorsTheChat(t *testing.T) {
 // A person other than the owner sees only the channels of the scopes they
 // may read, and the groups that hold them: not the unserved channel.
 func TestDashboardTreeMirrorsTheChatForAPerson(t *testing.T) {
-	dashboardHook = func(c *control.Caller) { c.Principal = "grace" }
-	t.Cleanup(func() { dashboardHook = nil })
-	_, rig := newLayoutRig(t, nil)
+	t.Parallel()
+	_, rig := newLayoutRig(t, nil, func(root string) {
+		hooksAt(t, root).dashboard = func(c *control.Caller) { c.Principal = "grace" }
+	})
 	b := newBrowser(t)
 	link, err := rig.c.SignInLink(context.Background(), "")
 	if err != nil {

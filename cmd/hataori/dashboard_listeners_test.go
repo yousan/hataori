@@ -103,6 +103,7 @@ func startThread(t *testing.T, root, key, text string) {
 // event stream answer through it, and a foreign Host or Origin is refused
 // there too.
 func TestDashboardThroughAForwardedPort(t *testing.T) {
+	t.Parallel()
 	root := newRoot(t)
 	withDashboard(t, root, map[string]any{"listen": "127.0.0.1:0"})
 	startDaemon(t, root)
@@ -192,6 +193,7 @@ var insecure = &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Con
 // other listener signs nobody in and is used up, and a session of one
 // listener is refused on the other.
 func TestDashboardLinksAndSessionsStayOnTheirListener(t *testing.T) {
+	t.Parallel()
 	root := newRoot(t)
 	writeCert(t, root)
 	withDashboard(t, root, map[string]any{"listen": "127.0.0.1:0",
@@ -261,6 +263,7 @@ func TestDashboardLinksAndSessionsStayOnTheirListener(t *testing.T) {
 // Each listener's link fails, naming its config key, when the instance has
 // no such listener.
 func TestSignInForAListenerThatIsNotThere(t *testing.T) {
+	t.Parallel()
 	root := newRoot(t)
 	withDashboard(t, root, map[string]any{"listen": "127.0.0.1:0"})
 	startDaemon(t, root)
@@ -288,6 +291,7 @@ func TestSignInForAListenerThatIsNotThere(t *testing.T) {
 // listener, whose links point at its "url". The daemon says once that the
 // config uses the old form.
 func TestDashboardOldOneListenerConfig(t *testing.T) {
+	t.Parallel()
 	root := newRoot(t)
 	listen := heldPort(t)
 	withDashboard(t, root, map[string]any{"listen": listen, "url": "https://dash.example.com", "proxy": "127.0.0.1"})
@@ -330,6 +334,7 @@ func TestDashboardOldOneListenerConfig(t *testing.T) {
 // the dashboard; and two instances on two ports of one machine keep their
 // sessions apart.
 func TestDashboardSessionsInTheBrowser(t *testing.T) {
+	t.Parallel()
 	roots := []string{newRoot(t), newRoot(t)}
 	var ports []string
 	for i, root := range roots {
@@ -423,6 +428,7 @@ func TestDashboardSessionsInTheBrowser(t *testing.T) {
 // A link that someone used first does not sign in, and the page says it
 // was already used, which a signed-out page does not.
 func TestDashboardSaysALinkWasAlreadyUsed(t *testing.T) {
+	t.Parallel()
 	root := newRoot(t)
 	withDashboard(t, root, map[string]any{"listen": "127.0.0.1:0"})
 	startDaemon(t, root)

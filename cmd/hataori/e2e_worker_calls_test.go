@@ -18,6 +18,7 @@ import (
 // Run in CI: these cases start the complete daemon with a fake surface and
 // fake agent. The focused internal/chat tests exercise routing without hosts.
 func TestDaemonChannelWorkerCalls(t *testing.T) {
+	t.Parallel()
 	repo, other := bareRepo(t), bareRepo(t)
 	for _, tc := range []struct {
 		name, calls, repo, override string
@@ -84,6 +85,8 @@ func TestDaemonChannelWorkerCalls(t *testing.T) {
 				}
 			} else if info.Kind != control.KindConversation || info.Repo != "" {
 				t.Fatalf("conversation: %+v", info)
+			} else {
+				postedAtOnce(t, r, "channel answer")
 			}
 			found := false
 			for _, c := range r.driver.Calls(c1) {
@@ -106,6 +109,7 @@ func TestDaemonChannelWorkerCalls(t *testing.T) {
 			existing := surface.Conversation{Channel: "c1", Thread: "existing"}
 			call(existing, e2eOwner, "reply existing answer")
 			r.posted(t, existing, "existing answer")
+			postedAtOnce(t, r, "existing answer")
 			existingID, _ := strconv.ParseInt(numberOf(t, r.root, existing), 10, 64)
 			info, err = api.Thread(context.Background(), control.ThreadID(existingID), 0, 0)
 			if err != nil || info.Kind != control.KindConversation {
@@ -117,7 +121,28 @@ func TestDaemonChannelWorkerCalls(t *testing.T) {
 	}
 }
 
+// postedAtOnce fails unless the posted row with text took no retry. A
+// conversation's answer has no prompt to reply to, and waiting for one
+// held it back for two of the outbox's retry ticks (#1671). The row is
+// marked sent only after the post, so it waits for that first; a failed
+// post is counted before the post that goes through.
+func postedAtOnce(t *testing.T, r *chatRoot, text string) {
+	t.Helper()
+	var state string
+	var failures int
+	eventually(t, "the row of "+text+" marked sent", 15*time.Second, func() bool {
+		if err := r.db(t).QueryRow(`SELECT state, failures FROM chat_outbox WHERE json_extract(message, '$.text') = ?`, text).Scan(&state, &failures); err != nil {
+			t.Fatalf("the row of %q: %v", text, err)
+		}
+		return state == "sent"
+	})
+	if failures != 0 {
+		t.Fatalf("the row of %q was sent after %d failed posts, want sent at once", text, failures)
+	}
+}
+
 func TestDaemonRefusesInvalidCallRepository(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, func(cfg map[string]any) { cfg["scopes"].([]map[string]any)[0]["repo"] = "-invalid" })
 	err := daemon(context.Background(), r.root, &strings.Builder{})
 	if err == nil || !strings.Contains(err.Error(), "scopes[0].repo") || strings.ContainsAny(err.Error(), "\n\r") {

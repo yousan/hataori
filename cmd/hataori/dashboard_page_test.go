@@ -354,6 +354,7 @@ func js(v any) string { b, _ := json.Marshal(v); return string(b) }
 // the normal density shows a thread row's second line; the live mark shows
 // the last event's position and turns off when the stream goes down.
 func TestDashboardTreeAndStatusBar(t *testing.T) {
+	t.Parallel()
 	root := terminalRoot(t) // the fake agent in terminals; the page's caller sees scope s
 	stop := runDaemon(t, root)
 	c, err := wire.Dial(root)

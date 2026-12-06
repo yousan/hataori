@@ -61,6 +61,7 @@ func ago(d time.Duration) *time.Time { at := time.Now().Add(-d); return &at }
 // server with the fake surface, the fake agent and a fake host terminal
 // list.
 func TestDashboardIdleShellPanes(t *testing.T) {
+	t.Parallel()
 	pane := func(device, id, process string, activity *time.Time) control.HostTerminal {
 		return control.HostTerminal{Device: device, Process: process, Activity: activity,
 			Tmux: &control.TmuxPane{Pane: id, Session: "work", Window: id[1:], WindowName: "w" + id[1:], Index: "0"}}
@@ -89,12 +90,11 @@ func TestDashboardIdleShellPanes(t *testing.T) {
 		others = append(others, dev)
 	}
 	all := func(devs ...string) []string { return slices.Concat(devs, others) }
-	hostTermsSource = terms
-	t.Cleanup(func() { hostTermsSource = nil })
 	r := newChatRoot(t, func(cfg map[string]any) {
 		cfg["host_terminals"] = true
 		cfg["dashboard"] = map[string]any{"listen": "127.0.0.1:0"}
 	})
+	hooksAt(t, r.root).hostTermsSource = terms
 	runDaemon(t, r.root)
 	r.connected(t)
 	c, err := wire.Dial(r.root)

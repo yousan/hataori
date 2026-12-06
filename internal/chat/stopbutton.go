@@ -94,7 +94,7 @@ func (f *FrontEnd) pressStop(s surface.Selection, rest string) {
 		ignored("the turn is being stopped", err)
 		return
 	}
-	api := f.API(control.Caller{From: f.from(s.Author), Scopes: f.scopesIn(s.Ref.Conv.Channel), May: control.OpRead | control.OpStop})
+	api := f.API(control.Caller{Webhook: s.Author.Kind == surface.Webhook, From: f.from(s.Author), Scopes: f.scopesIn(s.Ref.Conv.Channel), May: control.OpRead | control.OpStop})
 	// The turn may end, and the next start, between the lookup and this
 	// call: Stop names the turn, and the core then stops nothing.
 	if err := api.Stop(ctx, thread, number); err != nil {
