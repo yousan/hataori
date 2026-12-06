@@ -524,10 +524,15 @@ not claim that the CLI was observed emitting that variant.
 
 Pasting still uses the original
 rewrite: removing invisible characters before pasting would change #915's
-image-recognition stage. The existing unconfirmed-editor fence also applies
-to the warning: when submission cannot be proved, timeout reports failure
-and retains the input for reconnect; later input is refused until its prompt
-or session end. It is never appended as an attempted recovery.
+image-recognition stage. For a live paste, the existing bounded Enter retry
+also recognizes the cleaned text displayed by the invisible-character
+warning. The confirmed matrix report acknowledges that input before any
+following text is pasted. Reconnected or uncertain pastes/Enters remain
+fenced: timeout reports failure and retains the input; later input is refused
+until its prompt or session end. An unmatched editor or a late warning after
+expiry cannot release that fence. The safety tests deliberately alter a
+captured editor token to model another person's text; this is not an
+additional CLI observation. Text is never appended as an attempted recovery.
 
 The message rewrite retains conservative protection for standalone basenames,
 but leaves prose ending in a basename unchanged. Ordinary shell continuations

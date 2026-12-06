@@ -110,9 +110,9 @@ func TestInvisibleCharacterCaptures(t *testing.T) {
 	}
 }
 
-// The captured warning has consumed no prompt. Expiry is not evidence of
-// an empty editor: #837's fence must reject later text, also across another
-// reconnect, rather than append it to this invisible-character input.
+// A live paste can confirm the captured cleaned editor with another Enter.
+// A reconnected paste still has no authority to submit it: expiry retains
+// that editor and rejects later text rather than appending to it.
 func TestInvisibleConfirmationDoesNotCombineTheNextInput(t *testing.T) {
 	for _, name := range []string{"consecutive_ordinary_start", "consecutive_ordinary_resume", "consecutive_confined_start", "consecutive_confined_resume"} {
 		var mc struct {
@@ -135,8 +135,12 @@ func TestInvisibleConfirmationDoesNotCombineTheNextInput(t *testing.T) {
 		if combined.Prompt != shown(mc.Pasted)+mc.After {
 			t.Fatalf("%s: baseline report %q, want concatenation of %q and %q", name, combined.Prompt, shown(mc.Pasted), mc.After)
 		}
+		confirmed := invisibleWarning(t, strings.TrimPrefix(name, "consecutive_"))
+		if confirmed.Text != mc.Text || confirmed.Pasted != mc.Pasted {
+			t.Fatal("warning and confirmed captures have different pastes")
+		}
 		for _, reconnect := range []bool{false, true} {
-			c := invisibleCodec(name, mc.Reports[0])
+			c := invisibleCodec(name, confirmed.Reports[0])
 			paste := mc.Pasted
 			c.Input(agent.Input{ID: "held", Text: mc.Text, Written: reconnect, WrittenText: &paste})
 			c.watch = true
@@ -150,6 +154,31 @@ func TestInvisibleConfirmationDoesNotCombineTheNextInput(t *testing.T) {
 				t.Fatal("capture has no invisible-character confirmation warning")
 			}
 			c.Decode(agent.Screen, screen)
+			if !reconnect {
+				c.Tick(now.Add(time.Second))
+				a := c.Tick(now.Add(time.Second + screenSettle))
+				if len(a.Keys) != 1 || keysOf(a) != "enter" {
+					t.Fatalf("%s: normalized warning: %+v, want one Enter", name, a)
+				}
+				a = c.Decode(agent.Hook, envelope("confirmed", "", confirmed.Reports[0]))
+				if summary(a) != "turn(caller)" || a.Events[0].Input != "held" || c.sent != nil || c.holdsBox() || len(c.pasted) != 0 {
+					t.Fatalf("%s: confirmed report did not release its input: %+v", name, a)
+				}
+				if a, err := c.Input(agent.Input{ID: "next", Text: confirmed.After}); err != nil || len(a.Keys) != 0 {
+					t.Fatalf("following input during turn: %+v, %v", a, err)
+				}
+				// The matrix retains start hooks, not completions. Simulate
+				// the end at the internal lifecycle seam, not as a CLI payload.
+				a = c.track(c.runningPrompt, c.events(agent.Event{Kind: agent.TurnEnded, Status: agent.Completed}))
+				if len(a.Keys) != 1 || a.Keys[0].Paste != confirmed.After {
+					t.Fatalf("following paste was not independent: %+v", a)
+				}
+				a = c.Decode(agent.Hook, envelope("following", "", confirmed.FollowingReports[0]))
+				if summary(a) != "turn(caller)" || a.Events[0].Input != "next" {
+					t.Fatalf("following captured report: %+v", a)
+				}
+				continue
+			}
 			heldTurnEnds(t, c, now.Add(time.Second), 2*DefaultInputTimeout, name)
 			for _, again := range []bool{false, true} {
 				if again {
@@ -280,6 +309,68 @@ func TestAmbiguousInvisibleReportDoesNotReleaseALaterInput(t *testing.T) {
 			if len(a.Events) == 0 || a.Events[0].StartedBy != agent.ByTerminal || a.Events[0].Input != "" || len(c.unconfirmed) != 2 || len(c.pasted) != 2 || c.sent == nil {
 				t.Fatalf("%s: ambiguous report consumed a pending input: %+v, unconfirmed %q, pasted %+v", name, a, c.unconfirmed, c.pasted)
 			}
+		}
+	}
+}
+
+func invisibleWarning(t *testing.T, mode string) invisibleCase {
+	t.Helper()
+	for _, mc := range invisibleCases(t, mode) {
+		if mc.Case == "right_override" && mc.Confirmed {
+			return mc
+		}
+	}
+	t.Fatal("missing confirmed right-override capture")
+	return invisibleCase{}
+}
+
+// Deliberately altered state/screens model handoff uncertainty and another
+// person's edit; no variant below is a new observation of CLI behavior.
+func TestInvisibleWarningPreservesNativeHolds(t *testing.T) {
+	for _, mode := range []string{"ordinary_start", "ordinary_resume", "confined_start", "confined_resume"} {
+		for _, hold := range []string{"reconnect", "uncertain-paste", "uncertain-enter", "expired", "different-editor"} {
+			t.Run(mode+"/"+hold, func(t *testing.T) {
+				mc := invisibleWarning(t, mode)
+				c := invisibleCodec(mode, mc.Reports[0])
+				paste := mc.Pasted
+				a, err := c.Input(agent.Input{ID: "held", Text: mc.Text, Written: hold == "reconnect", WrittenText: &paste})
+				if err != nil {
+					t.Fatal(err)
+				}
+				c.watch = true
+				now := time.Now()
+				if hold == "uncertain-paste" {
+					a.KeysFailed(false)
+				}
+				c.Tick(now)
+				a = c.Tick(now.Add(pasteSettle))
+				if hold == "uncertain-enter" {
+					if a.KeysFailed == nil {
+						t.Fatal("no Enter handoff")
+					}
+					a.KeysFailed(false)
+				}
+				raw := readScreen(t, filepath.Join(invisibleDir, "consecutive_"+mode, "first.raw"))
+				if hold == "different-editor" {
+					raw = bytes.ReplaceAll(raw, []byte("right_override"), []byte("different_text"))
+				}
+				if hold == "expired" {
+					heldTurnEnds(t, c, now.Add(time.Second), 2*DefaultInputTimeout, "before late screen")
+				}
+				c.Decode(agent.Screen, raw)
+				if hold != "expired" {
+					c.Tick(now.Add(time.Second))
+				}
+				if hold == "expired" {
+					quiet(t, c, now.Add(3*DefaultInputTimeout+time.Second), 2*DefaultInputTimeout, "expired warning")
+				} else {
+					heldTurnEnds(t, c, now.Add(time.Second+100*time.Millisecond), 2*DefaultInputTimeout, "unconfirmed warning")
+				}
+				a, err = c.Input(agent.Input{ID: "following", Text: mc.After})
+				if err != nil || len(a.Keys) != 0 || len(a.Events) != 1 || a.Events[0].Reason != agent.NotDelivered || a.Events[0].Input != "following" {
+					t.Fatalf("held editor accepted following text: %+v %v", a, err)
+				}
+			})
 		}
 	}
 }
