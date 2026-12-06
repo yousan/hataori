@@ -23,6 +23,7 @@ import { openInChat } from "./chatTree";
 import { type Density, Tree } from "./Tree";
 import { type Me, me as readMe } from "./api";
 import { useChannelFilter } from "./useChannelFilter";
+import type { StateFilter } from "./stateFilter";
 import { ChannelNarrowList } from "./ChannelNarrowList";
 import { ApplicationFrame, type ApplicationView } from "./ApplicationFrame";
 import { DashboardOverview } from "./DashboardOverview";
@@ -51,6 +52,7 @@ export function App() {
     panel: <PluginDashboard view={item} active={!d.signedOut && appView === pluginViewKey(item)} revision={pluginViews.revision} onRefused={pluginViews.clear} /> }));
   const now = useNow(1000);
   const [filter, setFilter] = useState("");
+  const [stateFilter, setStateFilter] = useState<StateFilter[]>([]);
   const [density, setDensity] = useState<Density>(savedDensity);
   const [tabs, setTabs] = useState<Tabs>(initialTabs);
   // Clock renders must not reset TabBar's deliberate overflow scroll.
@@ -346,6 +348,10 @@ export function App() {
             <ChannelNarrowList
               threads={d.threads}
               channels={channels}
+              filter={filter}
+              onFilter={setFilter}
+              stateFilter={stateFilter}
+              onStateFilter={setStateFilter}
               attention={d.attention}
               now={now}
               onOpen={openNarrow}
@@ -395,6 +401,10 @@ export function App() {
             onSelect={openWorkThread}
             show={showing}
             hidden={hiddenThreads}
+            hiddenHosts={hiddenHosts}
+            onShow={setShowing}
+            stateFilter={stateFilter}
+            onStateFilter={setStateFilter}
             hosts={shownHosts}
             selectedHost={currentHost}
             onOpenHost={openHost}
@@ -420,10 +430,6 @@ export function App() {
             onLayout={setLayout}
             theme={theme}
             onTheme={setTheme}
-            show={showing}
-            onShow={setShowing}
-            hidden={hiddenThreads}
-            hiddenHosts={hiddenHosts}
           />
           <main className="panes" data-split={split}>
             {panes(tabs, split).map((k, i) => (

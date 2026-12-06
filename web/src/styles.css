@@ -706,6 +706,8 @@ body {
 }
 
 .tab {
+  /* Keep titles readable before the tab strip scrolls. */
+  min-width: 120px;
   flex: none;
   white-space: nowrap;
   display: flex;
