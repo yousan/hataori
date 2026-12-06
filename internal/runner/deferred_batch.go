@@ -10,7 +10,7 @@ import (
 // runReadActions finishes ordinary batch progress before a deferred handoff.
 // False requires a fresh read/reconstruction before any first/pending input.
 func (r *Runner) runReadActions(lv *live, actions []agent.Actions) bool {
-	lv.deferredProgress = actionsHaveIO(actions)
+	lv.deferredProgress = lv.readMore || actionsHaveIO(actions)
 	defer func() { lv.deferredProgress = false }()
 	var progressErr error
 	for i, a := range actions {
@@ -23,7 +23,7 @@ func (r *Runner) runReadActions(lv *live, actions []agent.Actions) bool {
 			lv.warmPending, lv.pending = true, true
 			continue
 		}
-		if deferredAction(a) && actionsHaveIO(actions[i+1:]) {
+		if deferredAction(a) && (lv.readMore || actionsHaveIO(actions[i+1:])) {
 			// Do not freeze around ordinary responses already consumed from
 			// this batch. Execute them, then reconstruct the still-unsent input.
 			lv.warmPending, lv.pending = true, true
@@ -36,6 +36,9 @@ func (r *Runner) runReadActions(lv *live, actions []agent.Actions) bool {
 			r.holdDeferredActions(lv, actions[i+1:])
 			return false
 		}
+	}
+	if lv.readMore {
+		return false // finish retained output before reconciling any absent write
 	}
 	// The pre-read probe proved no uncertain receiver write could fence this
 	// batch. Finish its ordinary responses before any absent first attempt;

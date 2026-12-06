@@ -44,6 +44,7 @@ func (b *browser) barLayout() barLayout {
 // other one is reached with the keys; every tool can be clicked. In a 1920
 // px window the tabs and the tools stand on one line.
 func TestDashboardTabBarNarrowWindow(t *testing.T) {
+	t.Parallel()
 	rig := newNamesRig(t)
 	b := newBrowser(t)
 	b.call("Page.enable", map[string]any{})
@@ -163,6 +164,7 @@ func TestDashboardTabBarNarrowWindow(t *testing.T) {
 // enough open tabs to overflow. Check both languages/themes, keyboard and
 // pointer access to the list, and the one-line status and icon tools.
 func TestDashboardCompactTabBar(t *testing.T) {
+	t.Parallel()
 	rig := newNamesRig(t)
 	var ids []control.ThreadID
 	for i, text := range []string{"tool long 10m", "ask Which sample color?"} {

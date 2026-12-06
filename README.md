@@ -17,7 +17,7 @@ What works today:
 - Model and effort per order, with defaults per channel and agent.
 - Replies in the thread: progress text, the final answer, a progress line while a tool runs long, subagent start and end lines, long replies split, and files the agent hands over.
 - Questions in the thread, answered by buttons or a message; message status reactions, completion and attention pings, and a Stop button on the progress line. Ordinary agent sessions allow permissions automatically by default.
-- Access for the owner and configured people or automated posters, checked per channel; guests are refused and logged.
+- Access is checked per channel. With a personal subscription login, only the owner and configured webhook, supervisor and plugin automations may act; API-key and third-party logins also allow the channel's configured people. See [Anthropic Consumer Terms](https://www.anthropic.com/legal/consumer-terms), [Claude Code legal and compliance](https://code.claude.com/docs/en/legal-and-compliance), and [OpenAI Terms of Use](https://openai.com/policies/row-terms-of-use/).
 - Agent sessions outlive the daemon: a restart does not stop running turns, and messages posted while the daemon was down are run once each, in order, after it starts.
 - Idle sessions sleep and resume on the next message.
 - When Claude Code is logged out, the owner gets a direct message and can relay the CLI's login code. Codex uses its existing CLI login; hataori does not run a Codex login.
