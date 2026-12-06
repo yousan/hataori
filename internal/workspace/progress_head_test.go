@@ -347,6 +347,7 @@ func TestProgressHeadFetchesNothing(t *testing.T) {
 	for _, keys := range [][]string{
 		{"core.repositoryformatversion", "1", "extensions.partialClone", "origin"},
 		{"remote.origin.promisor", "true"},
+		{"remote.origin.partialclonefilter", "blob:none"},
 	} {
 		f := newRepo(t)
 		work := filepath.Join(f.home, "work")
@@ -518,6 +519,8 @@ func TestProgressHeadKeepsGitsOutputOutOfTheReason(t *testing.T) {
 		{"symbolic-ref prints garbage", `case "$*" in *show-ref*) exit 1 ;; esac; echo secret-in-workspace`, progressHead{State: progressHeadFailed, Reason: progressHeadMalformed}},
 		{"quiet show-ref prints", `case "$*" in *--quiet*) echo secret-in-workspace ;; *show-ref*) echo 846d28a3f50a517bed6bee21758d1c2673946b41 ;; *) echo commit ;; esac`, progressHead{State: progressHeadFailed, Reason: progressHeadMalformed}},
 		{"config fails", `case "$*" in *" config "*) echo secret-in-workspace >&2; exit 128 ;; esac`, progressHead{State: progressHeadFailed, Reason: progressHeadGitFailed}},
+		{"config prints and finds nothing", `case "$*" in *" config "*) echo secret-in-workspace; exit 1 ;; *--quiet*) ;; *show-ref*) echo 846d28a3f50a517bed6bee21758d1c2673946b41 ;; *) echo commit ;; esac`, progressHead{State: progressHeadFailed, Reason: progressHeadMalformed}},
+		{"quiet show-ref prints and finds nothing", `case "$*" in *--quiet*) echo secret-in-workspace; exit 1 ;; *symbolic-ref*) echo refs/heads/main ;; esac`, progressHead{State: progressHeadFailed, Reason: progressHeadMalformed}},
 		{"config prints too much", `case "$*" in *" config "*) yes secret-in-workspace | head -c 100000 ;; esac`, progressHead{State: progressHeadFailed, Reason: progressHeadMalformed}},
 		{"symbolic-ref prints too much", `case "$*" in *show-ref*) exit 1 ;; esac; yes refs/heads/x | head -c 100000`, progressHead{State: progressHeadFailed, Reason: progressHeadMalformed}},
 		{"cat-file prints garbage", `case "$*" in *--quiet*) ;; *show-ref*) echo 846d28a3f50a517bed6bee21758d1c2673946b41 ;; *) echo secret-in-workspace ;; esac`, progressHead{State: progressHeadFailed, Reason: progressHeadNotCommit}},

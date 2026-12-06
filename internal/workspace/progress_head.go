@@ -89,16 +89,23 @@ func observeProgressHead(ctx context.Context, dir string) progressHead {
 		}
 		path = wd + string(filepath.Separator) + path
 	}
+	// A cancellation while the path was looked up wins over what was found.
+	noRepository := func() progressHead {
+		if ctx.Err() != nil {
+			return progressHead{State: progressHeadFailed, Reason: progressHeadInterrupted}
+		}
+		return progressHead{State: progressHeadMissing, Reason: progressHeadNoRepository}
+	}
 	abs, err := filepath.EvalSymlinks(path)
 	if missing(err) {
-		return progressHead{State: progressHeadMissing, Reason: progressHeadNoRepository}
+		return noRepository()
 	} else if err != nil {
 		return progressHead{State: progressHeadFailed, Reason: progressHeadUnreadable}
 	}
 	// git looks for the repository in dir only (below), so without .git in
 	// dir there is none to read. A bare repository is not a workspace.
 	if _, err := os.Lstat(filepath.Join(abs, ".git")); missing(err) {
-		return progressHead{State: progressHeadMissing, Reason: progressHeadNoRepository}
+		return noRepository()
 	} else if err != nil {
 		return progressHead{State: progressHeadFailed, Reason: progressHeadUnreadable}
 	}
@@ -126,13 +133,15 @@ func observeProgressHead(ctx context.Context, dir string) progressHead {
 		return fail(progressHeadPartialClone)
 	case code != 1:
 		return fail(progressHeadReason(err))
+	case len(out) > 0:
+		return fail(progressHeadMalformed)
 	}
 
 	// Exit 1 with --quiet: HEAD names nothing. An ID whose object is not
 	// there exits 128.
 	out, code, err = g.run(bounded, "show-ref", "--verify", "--quiet", "HEAD")
 	switch {
-	case err == nil && len(out) > 0:
+	case len(out) > 0: // --quiet prints nothing, whether it finds HEAD or not
 		return fail(progressHeadMalformed)
 	case err != nil && code == 1:
 		// No commit yet only when HEAD is a branch that does not exist; a
@@ -172,8 +181,9 @@ func observeProgressHead(ctx context.Context, dir string) progressHead {
 }
 
 // progressHeadPromisorKeys matches the configuration that gives a repository
-// a promisor remote, from which git fetches objects it lacks.
-const progressHeadPromisorKeys = `^(extensions\.partialclone|remote\..+\.promisor)$`
+// a promisor remote, from which git fetches objects it lacks: git registers
+// one for each of these keys.
+const progressHeadPromisorKeys = `^(extensions\.partialclone|remote\..+\.(promisor|partialclonefilter))$`
 
 // progressHeadEnv is the whole environment of the observation's git
 // commands. Only PATH comes from the daemon, so that git is the one the
@@ -214,9 +224,9 @@ type progressHeadGit struct {
 // observation can hold.
 var errProgressHeadOutput = errors.New("workspace: git printed too much")
 
-// run runs one read-only git command in g.dir. Its standard error is
-// discarded; the error says only how it ended, and the exit code is set when
-// git ran and failed.
+// run runs one read-only git command in g.dir and returns what it printed,
+// also when it failed. Its standard error is discarded; the error says only
+// how it ended, and the exit code is set when git ran and failed.
 func (g progressHeadGit) run(ctx context.Context, args ...string) ([]byte, int, error) {
 	full := append([]string{"-C", g.dir,
 		"-c", "core.fsmonitor=false",
@@ -237,7 +247,7 @@ func (g progressHeadGit) run(ctx context.Context, args ...string) ([]byte, int, 
 		if errors.As(err, &exit) {
 			code = exit.ExitCode()
 		}
-		return nil, code, err
+		return out.buf, code, err
 	}
 	return out.buf, 0, nil
 }

@@ -35,7 +35,8 @@ transport and does not change these outputs.
 
 `git show-ref --verify --quiet HEAD` prints nothing; it exits 0 in `sha1` and
 1 in `unborn`. `git config --name-only --get-regexp
-'^(extensions\.partialclone|remote\..+\.promisor)$'` exits 1 in all three;
+'^(extensions\.partialclone|remote\..+\.(promisor|partialclonefilter))$'`
+prints nothing and exits 1 in all three;
 the observation reads only its exit code and whether it printed anything.
 
 When a git release prints something else, add its capture next to these.
