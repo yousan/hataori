@@ -20,6 +20,7 @@ import (
 // socket, which came through no link and names no way, appears in none
 // (#605).
 func TestDashboardInputShowsInEveryLink(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, func(cfg map[string]any) {
 		cfg["owner"] = "ada"
 		cfg["people"] = []map[string]any{
@@ -31,8 +32,7 @@ func TestDashboardInputShowsInEveryLink(t *testing.T) {
 		}
 	})
 	var c *core.Core
-	coreHook = func(got *core.Core) { c = got }
-	t.Cleanup(func() { coreHook = nil })
+	hooksAt(t, r.root).core = func(got *core.Core) { c = got }
 	startDaemon(t, r.root)
 	r.connected(t)
 	one := r.order(t, 0, "!go repo:"+bareRepo(t)+" reply hello")

@@ -35,8 +35,7 @@ func supervisorRoot(t *testing.T) (*chatRoot, func() string, func(string) (strin
 	})
 	var issue func(string) (string, error)
 	var revoke func(string)
-	supervisorHook = func(i func(string) (string, error), rv func(string)) { issue, revoke = i, rv }
-	t.Cleanup(func() { supervisorHook = nil })
+	hooksAt(t, r.root).supervisor = func(i func(string) (string, error), rv func(string)) { issue, revoke = i, rv }
 	logged := startDaemonLog(t, r.root)
 	r.connected(t)
 	return r, logged, issue, revoke
@@ -77,6 +76,7 @@ func threadEvents(t *testing.T, api control.API, id control.ThreadID, kind strin
 // call naming the other scope is refused and logged with the operation and
 // the scope, and Answer and Stop are refused even in its own.
 func TestSupervisorConnectionIsLimitedToItsScope(t *testing.T) {
+	t.Parallel()
 	r, logged, issue, _ := supervisorRoot(t)
 	ctx := context.Background()
 	repo := bareRepo(t)
@@ -168,6 +168,7 @@ func TestSupervisorConnectionIsLimitedToItsScope(t *testing.T) {
 // stops working and its connections are closed; a connection with no token
 // is still the owner.
 func TestUnknownAndRevokedTokens(t *testing.T) {
+	t.Parallel()
 	r, logged, issue, revoke := supervisorRoot(t)
 	const bogus = "bogus-token-Zq81xk"
 	if _, err := wire.DialToken(r.root, bogus); err == nil || !strings.Contains(err.Error(), "unknown token") {
@@ -222,6 +223,7 @@ func TestUnknownAndRevokedTokens(t *testing.T) {
 // input event names its person. (Its start, marked the same way, is
 // TestSupervisorStartsOnlyInItsRepos: this scope lists no repos.)
 func TestSupervisorSendIsRefusedWhenBusyAndMarked(t *testing.T) {
+	t.Parallel()
 	r, logged, issue, _ := supervisorRoot(t)
 	ctx := context.Background()
 	token, err := issue("c1")
@@ -351,6 +353,7 @@ func mcpCall(t *testing.T, m *supervisor.MCP, name string, args map[string]any) 
 // A supervisor's send that answers a worker's open question reaches the
 // agent as given, without the mark, and the answer event names its person.
 func TestSupervisorAnswerIsNotMarked(t *testing.T) {
+	t.Parallel()
 	r, _, issue, _ := supervisorRoot(t)
 	ctx := context.Background()
 	owner, err := wire.Dial(r.root)
@@ -396,6 +399,7 @@ func TestSupervisorAnswerIsNotMarked(t *testing.T) {
 // thread's number answer that it is not in this scope, and reach no thread
 // of it (#570).
 func TestSupervisorNumberBelowOneNamesNoThread(t *testing.T) {
+	t.Parallel()
 	r, _, issue, _ := supervisorRoot(t)
 	ctx := context.Background()
 	owner, err := wire.Dial(r.root)

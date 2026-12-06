@@ -27,5 +27,37 @@ go run internal/report/testdata/capture.go > internal/report/testdata/missing-re
 The helper leaves its newly created disposable directory for inspection; it
 does not recursively remove any directory.
 
+`clone-exit.txt` is the normalized real failure from
+[issue #1350](https://github.com/yousan/hataori/issues/1350)'s recorded-reason
+table (`start: workspace: git clone <url> failed: signal: terminated`, produced
+by `internal/workspace`). The repository was recorded as the placeholder
+`<url>`; here it is the stand-in `https://example.com/owner/repo.git`. No
+production access or new capture was performed for #1360. The other signal
+names, the `exit status` forms, other repository shapes and every rejected tail
+in `clone_exit_test.go` are generated invariants and adversarial controls, not
+additional real captures.
+
 The synthetic adversarial strings in `scrub_test.go` supplement these real
 captures; they are not presented as captured agent or service output.
+
+## Host-still-running resume failure
+
+`host-timeout.txt` is the normalized real failure from
+[issue #1350](https://github.com/yousan/hataori/issues/1350)'s recorded-reason
+table (`resume: runner: session <n>: its host is still running after <duration>`,
+produced by `internal/runner`). The issue recorded the number and duration as
+placeholders; here they are the stand-ins `1` and `10s`, the runner's default
+wait for the host to end. No production access or new capture was performed for
+#1359. The other durations, the `start` variant, and every rejected form in
+`host_timeout_test.go` are generated invariants and adversarial controls, not
+additional real captures.
+
+## The six recorded forms
+
+`recorded_forms_test.go` reads one capture per start/resume failure form that
+[issue #1350](https://github.com/yousan/hataori/issues/1350) recorded on a real
+instance and checks that none of them becomes `<redacted>`. Besides the files
+described above (`confined-refusal.txt`, `settings-required.txt`,
+`host-timeout.txt`, `clone-exit.txt`), `blocked-at-start.txt` and
+`cannot-resume.txt` are the two plain reasons from the same table, copied as
+recorded. No production access or new capture was performed for #1350.
