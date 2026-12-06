@@ -1,0 +1,9 @@
+[
+  {
+    "id": "version.confined_launch_refused",
+    "en": "{{.agent}} confined launch refused: installed CLI {{.installed}}; verified CLI {{.verified}}. Pin the verified executable and apply any adapter command change using your normal operations procedure before closing and reopening the failed thread.",
+    "ja": "{{.agent}} の制限付き起動を拒否しました。インストール済み CLI: {{.installed}}、検証済み CLI: {{.verified}}。検証済みの実行ファイルに固定し、通常の運用手順でアダプターのコマンド変更を適用してから、失敗したスレッドを閉じて開き直してください。",
+    "params": ["agent", "installed", "verified"],
+    "kind": "text"
+  }
+]
