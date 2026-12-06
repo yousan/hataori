@@ -812,6 +812,8 @@ func renderScreen(b []byte) (screen []screenLine, ok bool) {
 		case c == '\t':
 			at.col = (at.col/8 + 1) * 8
 			i++
+		case c == 0x0f:
+			i++ // SI selects G0, which is ASCII: other character sets are refused above
 		case c == 0x07:
 			i++ // the bell
 		case c < 0x20 || c == 0x7f:
