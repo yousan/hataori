@@ -220,14 +220,5 @@
     },
     "en": "Quiet hours are over. Named during them: .",
     "ja": "通知休止時間が終了しました。その間に名前が挙がった人: 。"
-  },
-  {
-    "name": "supervision.unavailable_detail/empty",
-    "id": "supervision.unavailable_detail",
-    "values": {
-      "detail": ""
-    },
-    "en": "The supervisor is unavailable; worker management is unavailable.\n",
-    "ja": "スーパーバイザーが利用できないため、ワーカー管理を利用できません。\n"
   }
 ]
