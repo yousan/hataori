@@ -122,6 +122,13 @@ func TestCallScanReaderRefusalStopsAndDiscardsEarlierReferences(t *testing.T) {
 	}
 }
 
+func TestCallScanReaderMessageContinuationRequiresCurrentAuthorization(t *testing.T) {
+	steps := scanReaderPrefix()
+	steps[1].messagePage.Before = "more"
+	steps = append(steps, callScanStep{deny: true})
+	assertScanStatus(t, scanReaderScript(t, scanReaderOptions(), steps), "authorization", true)
+}
+
 func TestCallScanReaderUnsafeAndContradictoryPagesDiscardEverything(t *testing.T) {
 	for _, kind := range []string{"cross-channel-thread", "private-thread", "private-message", "cross-channel-message", "oversized-thread", "oversized-message"} {
 		t.Run(kind, func(t *testing.T) {
@@ -376,14 +383,21 @@ func TestCallScanReaderInvalidInputsNeverInvokeCallbacks(t *testing.T) {
 	}
 }
 
-func TestCallScanReaderCancelledReadErrorDiscardsEarlierReferences(t *testing.T) {
-	for _, kind := range []string{"thread", "message"} {
+func TestCallScanReaderCancelledReadDiscardsEarlierReferences(t *testing.T) {
+	for _, kind := range []string{"thread-error", "message-error", "thread-success", "message-success"} {
 		t.Run(kind, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			entered, release := make(chan struct{}), make(chan struct{})
 			threadReads, messageReads := 0, 0
-			fail := func() error { close(entered); <-release; return fmt.Errorf("secret read error: %w", ctx.Err()) }
+			complete := func() error {
+				close(entered)
+				<-release
+				if strings.HasSuffix(kind, "error") {
+					return fmt.Errorf("secret read error: %w", ctx.Err())
+				}
+				return nil
+			}
 			callbacks := callScanCallbacks{
 				Authorize: func(context.Context, callTraversalRead) error { return nil },
 				ListThreads: func(context.Context, string, surface.ThreadQuery) (surface.ThreadPage, error) {
@@ -391,26 +405,26 @@ func TestCallScanReaderCancelledReadErrorDiscardsEarlierReferences(t *testing.T)
 					if threadReads == 1 {
 						return surface.ThreadPage{Threads: []surface.ChatThread{traversalThread("a", false)}, Next: "more"}, nil
 					}
-					if threadReads != 2 || kind != "thread" {
+					if threadReads != 2 || !strings.HasPrefix(kind, "thread") {
 						t.Error("unexpected subsequent thread read")
 						return surface.ThreadPage{}, errors.New("unexpected")
 					}
-					return surface.ThreadPage{}, fail()
+					return surface.ThreadPage{Threads: []surface.ChatThread{traversalThread("b", false)}}, complete()
 				},
 				ReadMessages: func(context.Context, surface.Conversation, surface.MessageQuery) (surface.MessagePage, error) {
 					messageReads++
 					if messageReads == 1 {
 						page := scanReaderMessage("one")
-						if kind == "message" {
+						if strings.HasPrefix(kind, "message") {
 							page.Before = "more"
 						}
 						return page, nil
 					}
-					if messageReads != 2 || kind != "message" {
+					if messageReads != 2 || !strings.HasPrefix(kind, "message") {
 						t.Error("unexpected subsequent message read")
 						return surface.MessagePage{}, errors.New("unexpected")
 					}
-					return surface.MessagePage{}, fail()
+					return scanReaderMessage("two"), complete()
 				},
 			}
 			done := make(chan callScanResult, 1)
