@@ -1364,11 +1364,7 @@ func (r *waking) prepare(ctx context.Context) (*wake, bool, error) {
 			return nil, false, err
 		}
 		if len(changes) > 0 {
-			var names []string
-			for _, c := range changes {
-				names = append(names, c.Name)
-			}
-			w.text += "\n" + FilesChanged(names) + "\n"
+			w.text += "\n" + fileChangesText(changes) + "\n"
 			w.files = changes
 		}
 	}
