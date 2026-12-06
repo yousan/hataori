@@ -15,15 +15,14 @@ import (
 // The acceptance criteria of #453: a Stop button on a quiet turn's
 // progress line.
 
-// quickLines makes the daemon's front ends show a progress line after a
+// quickLines makes the front ends of the daemon at root show a progress line after a
 // short quiet stretch, and returns the front end it last made.
-func quickLines(t *testing.T) func() *chat.FrontEnd {
+func quickLines(t *testing.T, root string) func() *chat.FrontEnd {
 	var fe *chat.FrontEnd
-	frontEndHook = func(f *chat.FrontEnd) {
+	hooksAt(t, root).frontEnd = func(f *chat.FrontEnd) {
 		f.QuietAfter, f.EditEvery, f.Tick = 300*time.Millisecond, time.Hour, 20*time.Millisecond
 		fe = f
 	}
-	t.Cleanup(func() { frontEndHook = nil })
 	return func() *chat.FrontEnd { return fe }
 }
 
@@ -61,8 +60,8 @@ func (r *chatRoot) stillRunning(t *testing.T, th surface.Conversation, n int) {
 }
 
 func TestStopButtonStopsAQuietTurn(t *testing.T) {
-	quickLines(t)
 	r := newChatRoot(t, nil)
+	quickLines(t, r.root)
 	startDaemon(t, r.root)
 	r.connected(t)
 	// The agent stops a second after the interrupt, so the turn still runs
@@ -103,8 +102,8 @@ func TestStopButtonStopsAQuietTurn(t *testing.T) {
 }
 
 func TestStopButtonOfAGuestOrAnOutsiderStopsNothing(t *testing.T) {
-	quickLines(t)
 	r := linkRoot(t, false) // ada the owner, grace in the scope but not the hook
+	quickLines(t, r.root)
 	startDaemonLog := startDaemonLog(t, r.root)
 	r.connected(t)
 	r.driver.Inject(c1, fakesurface.Person(e2eOwner), "!go repo:"+bareRepo(t)+" tool wait 60s\nreply never")
@@ -128,8 +127,9 @@ func TestStopButtonOfAGuestOrAnOutsiderStopsNothing(t *testing.T) {
 }
 
 func TestStopButtonOfAnEndedTurnStopsNothing(t *testing.T) {
-	fe := quickLines(t)
+	t.Parallel()
 	r := newChatRoot(t, nil)
+	fe := quickLines(t, r.root)
 	startDaemon(t, r.root)
 	r.connected(t)
 	r.driver.Inject(c1, fakesurface.Webhook(e2eHook), "!go repo:"+bareRepo(t)+" tool wait 1500ms\nreply first")
@@ -145,8 +145,9 @@ func TestStopButtonOfAnEndedTurnStopsNothing(t *testing.T) {
 }
 
 func TestStopButtonShownBeforeARestartStopsItsTurn(t *testing.T) {
-	quickLines(t)
+	t.Parallel()
 	r := newChatRoot(t, nil)
+	quickLines(t, r.root)
 	stop, _ := runDaemonLog(t, r.root)
 	r.connected(t)
 	r.driver.Inject(c1, fakesurface.Webhook(e2eHook), "!go repo:"+bareRepo(t)+" tool wait 60s\nreply never")
@@ -181,16 +182,16 @@ func (a stopAfter) Stop(ctx context.Context, id control.ThreadID, turn int64) er
 // end looked the turn up and before its Stop reaches the core stops
 // nothing. The later turn keeps running.
 func TestStopButtonOfATurnThatEndsBeforeTheCallStopsNothing(t *testing.T) {
+	t.Parallel()
 	called, go_ := make(chan int64, 1), make(chan struct{})
 	var fe *chat.FrontEnd
-	frontEndHook = func(f *chat.FrontEnd) {
+	r := newChatRoot(t, nil)
+	hooksAt(t, r.root).frontEnd = func(f *chat.FrontEnd) {
 		f.QuietAfter, f.EditEvery, f.Tick = 300*time.Millisecond, time.Hour, 20*time.Millisecond
 		api := f.API
 		f.API = func(c control.Caller) control.API { return stopAfter{API: api(c), called: called, go_: go_} }
 		fe = f
 	}
-	t.Cleanup(func() { frontEndHook = nil })
-	r := newChatRoot(t, nil)
 	startDaemon(t, r.root)
 	r.connected(t)
 	r.driver.Inject(c1, fakesurface.Webhook(e2eHook), "!go repo:"+bareRepo(t)+" tool wait 2s\nreply first")

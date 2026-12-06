@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/store"
 	"github.com/yousan/hataori/internal/surface"
 )
 
@@ -19,9 +20,10 @@ import (
 // later; one that is handled twice (live and caught up) is one input,
 // because the core takes each message id once.
 type inbound struct {
-	mu     sync.Mutex
-	convs  map[surface.Conversation]*sync.Mutex // one message at a time per conversation
-	behind map[surface.Conversation]bool        // a message failed: only catch-up moves the cursor
+	mu        sync.Mutex
+	convs     map[surface.Conversation]*sync.Mutex // one message at a time per conversation
+	unwritten map[surface.MessageRef]int64         // live refs whose first durable write needs retry
+	behind    map[surface.Conversation]bool        // a message failed: only catch-up moves the cursor
 	// gone: the driver said the conversation no longer exists. It is not
 	// caught up again while the front end runs.
 	gone    map[surface.Conversation]bool
@@ -38,7 +40,7 @@ type inbound struct {
 
 func (f *FrontEnd) inboundState() *inbound {
 	f.inboundOnce.Do(func() {
-		f.in = &inbound{convs: map[surface.Conversation]*sync.Mutex{}, behind: map[surface.Conversation]bool{},
+		f.in = &inbound{unwritten: map[surface.MessageRef]int64{}, convs: map[surface.Conversation]*sync.Mutex{}, behind: map[surface.Conversation]bool{},
 			gone: map[surface.Conversation]bool{}, pending: make(chan struct{}, 1)}
 	})
 	return f.in
@@ -113,6 +115,13 @@ func (f *FrontEnd) receive(in surface.Inbound) {
 	s := f.inboundState()
 	conv := in.Ref.Conv
 	defer s.lock(conv)()
+	// Preserve live provenance before any lookup can fail or shutdown can
+	// cancel it, including calls queued behind an earlier failed call.
+	if err := f.recordLiveCall(f.context(), in); err != nil {
+		f.Log.Error("chat: recording a live call for retry", "err", err)
+		s.setBehind(conv, true)
+		return
+	}
 	s.mu.Lock()
 	unsure := s.unsure && conv.Thread != ""
 	s.mu.Unlock()
@@ -120,7 +129,24 @@ func (f *FrontEnd) receive(in surface.Inbound) {
 		s.setBehind(conv, true) // and catch up soon
 		return
 	}
-	if err := f.handle(in); err != nil {
+	before := false
+	if conv.Thread != "" {
+		since, err := f.linkSince(f.context(), conv)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			s.setBehind(conv, true)
+			return
+		}
+		before = err == nil && since > 0 && in.Time.UnixMilli() < since
+	}
+	// A service event queued behind a trigger or an attach can predate the
+	// link even though the thread is linked by the time it is delivered.
+	// Unlinked live calls still reach handle and can start conversations.
+	if !before {
+		if err := f.handlePrivacyRetry(f.context(), in); err != nil {
+			s.setBehind(conv, true)
+			return
+		}
+	} else if err := f.clearPrivacyRetry(f.context(), in.Ref); err != nil {
 		s.setBehind(conv, true)
 		return
 	}
@@ -208,6 +234,27 @@ func (f *FrontEnd) toCatchUp(ctx context.Context) ([]surface.Conversation, error
 			}
 		}
 	}
+	// Failed live calls can belong to threads with no link yet. They must
+	// be rediscovered after restart without replaying other old mentions.
+	rows, err := f.Outbox.Store.DB.QueryContext(ctx, `SELECT DISTINCT channel, thread FROM chat_call_retries WHERE client=?`, f.Name)
+	if err != nil {
+		return convs, err
+	}
+	for rows.Next() {
+		var c surface.Conversation
+		if err := rows.Scan(&c.Channel, &c.Thread); err != nil {
+			rows.Close()
+			return convs, err
+		}
+		if sc, ok := f.Scopes[c.Channel]; ok && sc.Enabled && sc.Conversations {
+			convs = append(convs, c)
+		}
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return convs, err
+	}
 	api := f.API(control.Caller{Principal: f.ownerPrincipal(), Scopes: f.scopeList(), May: control.OpRead})
 	threads, err := api.Threads(ctx, control.Filter{})
 	if err != nil {
@@ -235,6 +282,10 @@ func (f *FrontEnd) catchUp(ctx context.Context, conv surface.Conversation) {
 		s.setGone(conv)
 		return
 	}
+	if err := f.flushLiveCalls(ctx, conv); err != nil {
+		s.setBehind(conv, true)
+		return
+	}
 	cursor, since, ok, err := f.cursor(ctx, conv)
 	if err != nil {
 		f.Log.Error("chat: catch-up: reading the cursor", "channel", conv.Channel, "thread", conv.Thread, "err", err)
@@ -253,6 +304,10 @@ func (f *FrontEnd) catchUp(ctx context.Context, conv surface.Conversation) {
 	}
 	msgs, err := f.Driver.Since(ctx, conv, cursor)
 	if errors.Is(err, surface.ErrGone) {
+		if _, clearErr := f.Outbox.Store.DB.ExecContext(ctx, `DELETE FROM chat_call_retries WHERE client=? AND channel=? AND thread=?`, f.Name, conv.Channel, conv.Thread); clearErr != nil {
+			s.setBehind(conv, true)
+			return
+		}
 		if s.setGone(conv) {
 			f.Log.Warn("chat: catch-up: the conversation is gone; it is not caught up again", "channel", conv.Channel, "thread", conv.Thread, "err", err)
 		}
@@ -263,6 +318,7 @@ func (f *FrontEnd) catchUp(ctx context.Context, conv surface.Conversation) {
 		s.setBehind(conv, true)
 		return
 	}
+	var skippedAt int64
 	skipped := "" // the cursor of the last message passed over, until a later one is stored
 	for _, in := range msgs {
 		if in.Direct || (cursor == "" && since > 0 && in.Time.UnixMilli() < since) {
@@ -275,23 +331,29 @@ func (f *FrontEnd) catchUp(ctx context.Context, conv surface.Conversation) {
 		}
 		if before {
 			skipped = in.Cursor
+			skippedAt = in.Time.UnixMilli()
 			continue
 		}
 		skipped = ""
 		if in.Cursor != "" {
-			if err := f.setCursor(ctx, conv, in.Cursor); err != nil {
+			if err := f.setCaughtUpCursor(ctx, conv, in.Cursor, in.Time.UnixMilli()); err != nil {
 				s.setBehind(conv, true)
 				return
 			}
 		}
 	}
 	if skipped != "" {
-		if err := f.setCursor(ctx, conv, skipped); err != nil {
+		if err := f.setCaughtUpCursor(ctx, conv, skipped, skippedAt); err != nil {
 			s.setBehind(conv, true)
 			return
 		}
 	}
-	s.setBehind(conv, false)
+	var pending int
+	if err := f.Outbox.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM chat_call_retries WHERE client=? AND channel=? AND thread=?`, f.Name, conv.Channel, conv.Thread).Scan(&pending); err != nil {
+		s.setBehind(conv, true)
+		return
+	}
+	s.setBehind(conv, pending != 0)
 }
 
 // handleCaughtUp handles a message of a catch-up. before reports that it
@@ -305,23 +367,39 @@ func (f *FrontEnd) handleCaughtUp(ctx context.Context, in surface.Inbound) (befo
 	if conv.Thread == "" {
 		return false, f.handle(in)
 	}
-	var since int64
-	err = f.Outbox.Store.DB.QueryRowContext(ctx, `SELECT since FROM links WHERE client = ? AND channel = ? AND thread = ?`,
-		f.Name, conv.Channel, conv.Thread).Scan(&since)
+	since, err := f.linkSince(ctx, conv)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		if in.Service {
 			return false, nil
 		}
+		var pending int
+		if err := f.Outbox.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM chat_call_retries WHERE client=? AND channel=? AND thread=? AND message=?`,
+			f.Name, conv.Channel, conv.Thread, in.Ref.ID).Scan(&pending); err != nil {
+			return false, err
+		}
+		if pending != 0 {
+			return false, f.handlePrivacyRetry(ctx, in)
+		}
 		_, err := f.textCommandOnce(ctx, in)
 		return false, err
 	case err != nil:
-		f.Log.Error("chat: catch-up: reading the link", "channel", conv.Channel, "thread", conv.Thread, "err", err)
 		return false, err
 	case in.Time.UnixMilli() < since:
-		return true, nil
+		return true, f.clearPrivacyRetry(ctx, in.Ref)
 	}
-	return false, f.handle(in)
+	return false, f.handlePrivacyRetry(ctx, in)
+}
+
+// linkSince is the same input boundary for live delivery and catch-up.
+func (f *FrontEnd) linkSince(ctx context.Context, conv surface.Conversation) (int64, error) {
+	var since int64
+	err := f.Outbox.Store.DB.QueryRowContext(ctx, `SELECT since FROM links WHERE client = ? AND channel = ? AND thread = ?`,
+		f.Name, conv.Channel, conv.Thread).Scan(&since)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		f.Log.Error("chat: reading the link's input boundary", "channel", conv.Channel, "thread", conv.Thread, "err", err)
+	}
+	return since, err
 }
 
 // runCatchUp catches up again, every retry, on conversations where a
@@ -375,4 +453,16 @@ func (f *FrontEnd) setCursor(ctx context.Context, conv surface.Conversation, cur
 		f.Log.Error("chat: storing a cursor", "channel", conv.Channel, "thread", conv.Thread, "err", err)
 	}
 	return err
+}
+
+// Cursor progress and retirement of older, unseen live refs commit together.
+// Equal timestamps remain pending: an empty history is not proof of deletion.
+func (f *FrontEnd) setCaughtUpCursor(ctx context.Context, conv surface.Conversation, cursor string, at int64) error {
+	return f.Outbox.Store.Update(ctx, func(tx *store.Tx) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM chat_call_retries WHERE client=? AND channel=? AND thread=? AND at<?`, f.Name, conv.Channel, conv.Thread, at); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO chat_inbound(client,channel,thread,cursor) VALUES(?,?,?,?) ON CONFLICT(client,channel,thread) DO UPDATE SET cursor=excluded.cursor`, f.Name, conv.Channel, conv.Thread, cursor)
+		return err
+	})
 }

@@ -177,6 +177,7 @@ func (r *setupDaemon) waitAnswer(t *testing.T, id, want string) {
 	t.Fatal("private command answer absent")
 }
 func TestSetupFakeDaemonChatSlashRestartAndPrivateCompletion(t *testing.T) {
+	t.Parallel()
 	r := newSetupDaemon(t)
 	// Text and slash enter the same core operation, without an agent or socket.
 	r.f.Message(surface.Inbound{Ref: surface.MessageRef{Conv: surface.Conversation{Channel: "scope-fixture"}, ID: "text-plan"}, Author: fake.Person("owner-fixture"), Text: "!go dashboard plan"})
@@ -235,6 +236,7 @@ func TestSetupFakeDaemonChatSlashRestartAndPrivateCompletion(t *testing.T) {
 	}
 }
 func TestSetupFakeDaemonConfigFallbackDMFailureAndRevocation(t *testing.T) {
+	t.Parallel()
 	r := newSetupDaemon(t)
 	r.command("plan", "owner-fixture", "plan", control.DashboardSetupStatus{})
 	p := r.latest(t)
@@ -283,6 +285,7 @@ func TestSetupFakeDaemonConfigFallbackDMFailureAndRevocation(t *testing.T) {
 }
 
 func TestSetupCLIUsesTheSameAuthenticatedOperation(t *testing.T) {
+	t.Parallel()
 	r := newSetupDaemon(t)
 	var out, errs bytes.Buffer
 	calls := 0
@@ -331,6 +334,7 @@ func TestSetupCLIUsesTheSameAuthenticatedOperation(t *testing.T) {
 }
 
 func TestSetupFakeDaemonRechecksAccessAndListenerBeforeMint(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"owner", "listener"} {
 		t.Run(change, func(t *testing.T) {
 			r := newSetupDaemon(t)
@@ -365,6 +369,7 @@ func TestSetupFakeDaemonRechecksAccessAndListenerBeforeMint(t *testing.T) {
 }
 
 func TestSetupFakeDaemonDefaultLinkNeedsAnObservedLocalListener(t *testing.T) {
+	t.Parallel()
 	r := newSetupDaemon(t)
 	r.command("plan", "owner-fixture", "plan", control.DashboardSetupStatus{})
 	p := r.latest(t)

@@ -191,6 +191,9 @@ func (f *FrontEnd) show(ctx context.Context) error {
 			}
 			rows = append(append(rows, wr...), lr...)
 		}
+		if err := f.reportEvent(ctx, e); err != nil {
+			return err
+		}
 		lr, err := f.loginEvent(ctx, e, linked)
 		if err != nil {
 			return err
@@ -283,7 +286,7 @@ func proposalText(d eventData) string {
 	if len(with) > 0 {
 		what += " (" + strings.Join(with, ", ") + ")"
 	}
-	return strings.TrimSpace(fmt.Sprintf("Proposal %d of the supervisor: %s?\n%s", d.Number, what, d.Text))
+	return what + "?"
 }
 
 // proposalDone is the line that says how a proposal was decided, and what
@@ -410,12 +413,7 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 		}
 		return row(m), nil
 	case "approval_asked":
-		text := strings.TrimSpace(fmt.Sprintf("Interrupt thread %d? %s", d.Target, d.Reason))
-		choices := []string{"Approve", "Refuse"}
-		if !f.withButtons(choices, false) {
-			return row(surface.Message{Text: text + "\nThis chat service shows no buttons, so this cannot be approved here."}), nil
-		}
-		return row(f.questionMessage(d.Request, text, choices, false)), nil
+		return row(f.confirmationMessage(d.Request, fmt.Sprintf("Interrupt thread %d?", d.Target), d.Reason)), nil
 	case "approval_answered":
 		var text string
 		switch d.Outcome {
@@ -423,17 +421,14 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 			text = fmt.Sprintf("Approved by %s: thread %d's turn was interrupted, and it got the reason.", d.Principal, d.Target)
 		case "ended":
 			text = fmt.Sprintf("Approved by %s, but thread %d's turn had already ended: nothing was interrupted.", d.Principal, d.Target)
+		case "not_interrupted":
+			text = fmt.Sprintf("Approved by %s, but thread %d's window did not take the interrupt: the reason was accepted and waits for the turn to end.", d.Principal, d.Target)
 		case "refused":
 			text = fmt.Sprintf("Refused by %s: thread %d was not interrupted.", d.Principal, d.Target)
 		}
 		return row(surface.Message{Text: text}), nil
 	case "proposal_made":
-		text := proposalText(d)
-		choices := []string{"Approve", "Refuse"}
-		if !f.withButtons(choices, false) {
-			return row(surface.Message{Text: text + "\nThis chat service shows no buttons, so this cannot be approved here."}), nil
-		}
-		return row(f.questionMessage(d.Request, text, choices, false)), nil
+		return row(f.confirmationMessage(d.Request, fmt.Sprintf("Proposal %d of the supervisor:\n", d.Number)+f.verbatim(proposalText(d)), d.Text)), nil
 	case "proposal_answered":
 		return row(surface.Message{Text: proposalDone(d)}), nil
 	case "placement":
@@ -523,6 +518,13 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 		}
 		if !trigger {
 			rows[0].Message.ReplyTo = &surface.MessageRef{Conv: conv, ID: key}
+			return rows, nil
+		}
+		if sv.sv {
+			// A confined thread, such as a conversation a call opened, is
+			// never started with a prompt row (FrontEnd.start), so the
+			// answer replies to nothing; waiting for that row would only
+			// hold it back for the outbox's retries (#1671).
 			return rows, nil
 		}
 		// The trigger is in the channel; in the thread its prompt stands

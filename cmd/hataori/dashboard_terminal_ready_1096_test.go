@@ -10,6 +10,7 @@ import (
 // This controlled DOM fixture exposes that same gap. It is not a capture of React scheduling
 // and does not establish why the original mount had not finished.
 func TestDashboardTerminalFocusWaitsForInputMount1096(t *testing.T) {
+	t.Parallel()
 	b := newBrowser(t)
 	for _, typing := range []string{"on", "off"} {
 		t.Run(typing, func(t *testing.T) {

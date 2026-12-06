@@ -149,7 +149,7 @@ func (a *api) TakeIn(ctx context.Context, req control.TakeInRequest) (control.Th
 	if !ok {
 		return 0, fmt.Errorf("core: take in to %q: no owner %q", req.Scope, sc.Owner)
 	}
-	link, err := owner.NewThread(ctx, req.Scope, req.Key, title)
+	link, opened, err := owner.NewThread(ctx, req.Scope, req.Key, title)
 	if err != nil {
 		return 0, fmt.Errorf("core: take in to %q: owner: %w", req.Scope, err)
 	}
@@ -177,8 +177,12 @@ func (a *api) TakeIn(ctx context.Context, req control.TakeInRequest) (control.Th
 			}
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO links (thread_id, client, channel, thread, made_by, created_at, opened) VALUES (?, ?, ?, ?, ?, ?, 1)`,
-			thread, link.Client, link.Channel, link.Thread, string(a.caller.Principal), now); err != nil {
+		var since int64
+		if !opened {
+			since = now
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO links (thread_id, client, channel, thread, made_by, created_at, since, opened) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			thread, link.Client, link.Channel, link.Thread, string(a.caller.Principal), now, since, opened); err != nil {
 			return fmt.Errorf("core: create thread: link %s %s %s: %w", link.Client, link.Channel, link.Thread, err)
 		}
 		// launch 0: nothing is launched for it, now or after a restart.
@@ -190,6 +194,10 @@ func (a *api) TakeIn(ctx context.Context, req control.TakeInRequest) (control.Th
 			return fmt.Errorf("core: create session: %w", err)
 		}
 		sessionID, _ = res.LastInsertId()
+		sessionID, err = a.c.newAttachmentSession(ctx, tx, sessionID)
+		if err != nil {
+			return err
+		}
 		data, _ := json.Marshal(map[string]any{"thread": thread, "session": sessionID, "repo": "",
 			"principal": string(a.caller.Principal), "model": rep.Model, "effort": "", "kind": string(control.KindOrdinary)})
 		_, err = tx.Append(ctx, control.Event{Thread: id, Scope: req.Scope, Time: a.c.now(), Kind: "thread_created", Data: data})

@@ -47,6 +47,7 @@ type Server struct {
 	uid    int // the OS user allowed to connect
 	ln     *net.UnixListener
 	path   string
+	unlink sync.Once // removes path
 	mu     sync.Mutex
 	conns  map[net.Conn][32]byte // the hash of the token it presented; zero for none
 	peers  map[*Peer]struct{}
@@ -75,17 +76,56 @@ func Listen(root string, api control.API, log *slog.Logger) (*Server, error) {
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("wire: remove stale socket: %w", err)
 	}
-	old := syscall.Umask(0o177) // the socket is created 0600
-	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
-	syscall.Umask(old)
+	ln, err := listenPrivate(path)
+	if err != nil {
+		return nil, err
+	}
+	return &Server{API: api, Log: log, uid: os.Getuid(), ln: ln, path: path, conns: map[net.Conn][32]byte{}, peers: map[*Peer]struct{}{}, tokens: map[[32]byte]control.API{}}, nil
+}
+
+// listenPrivate listens on a Unix socket at path that nobody else can
+// reach at a mode wider than 0600. It binds the socket in a new private
+// directory next to path, sets its mode there and moves it into place.
+// The umask would do it too, but the umask is the whole process's: a
+// file another goroutine created meanwhile would get the socket's mode,
+// and two overlapping calls could leave it set (#1665). The listener
+// does not remove the socket when it closes; Close does.
+func listenPrivate(path string) (*net.UnixListener, error) {
+	dir := filepath.Dir(path)
+	// Not longer than path itself: "/.lXXXX/s" is shorter than "/" and
+	// the socket's file name, so MaxSocketPath still holds.
+	var tmp string
+	for i := 0; ; i++ {
+		var b [2]byte
+		if _, err := rand.Read(b[:]); err != nil {
+			return nil, fmt.Errorf("wire: %w", err)
+		}
+		tmp = filepath.Join(dir, fmt.Sprintf(".l%x", b))
+		err := os.Mkdir(tmp, 0o700)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, os.ErrExist) || i == 100 {
+			return nil, fmt.Errorf("wire: %w", err)
+		}
+	}
+	bound := filepath.Join(tmp, "s")
+	defer os.Remove(tmp)
+	defer os.Remove(bound) // gone once it is moved into place
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: bound, Net: "unix"})
 	if err != nil {
 		return nil, fmt.Errorf("wire: listen: %w", err)
 	}
-	if err := os.Chmod(path, 0o600); err != nil {
+	ln.SetUnlinkOnClose(false)
+	if err := os.Chmod(bound, 0o600); err != nil {
 		ln.Close()
 		return nil, fmt.Errorf("wire: %w", err)
 	}
-	return &Server{API: api, Log: log, uid: os.Getuid(), ln: ln, path: path, conns: map[net.Conn][32]byte{}, peers: map[*Peer]struct{}{}, tokens: map[[32]byte]control.API{}}, nil
+	if err := os.Rename(bound, path); err != nil {
+		ln.Close()
+		return nil, fmt.Errorf("wire: %w", err)
+	}
+	return ln, nil
 }
 
 // privateDir makes dir, owned by this user and closed to others.
@@ -136,6 +176,9 @@ func (s *Server) Serve(ctx context.Context) error {
 
 // Close stops listening, closes every connection and removes the socket.
 func (s *Server) Close() error {
+	// Once: a later call must not remove the socket of a daemon that
+	// listens on the same path by then.
+	s.unlink.Do(func() { os.Remove(s.path) })
 	err := s.ln.Close()
 	s.DropConns()
 	return err
@@ -169,7 +212,8 @@ func (s *Server) serveConn(ctx context.Context, c *net.UnixConn) {
 		return
 	}
 	// Whatever the hello's decoder read ahead belongs to the requests.
-	dec = json.NewDecoder(bufio.NewReader(io.MultiReader(dec.Buffered(), c)))
+	input := bufio.NewReader(io.MultiReader(dec.Buffered(), c))
+	dec = json.NewDecoder(input)
 	if major(h.Version) != major(Version) {
 		msg := versionError(h.Version, Version).Error()
 		s.Log.Warn("control connection refused", "reason", msg)
@@ -217,12 +261,16 @@ func (s *Server) serveConn(ctx context.Context, c *net.UnixConn) {
 	if s.Peered != nil {
 		s.Peered(api, p)
 	}
+	var peerDecoder interface{ Decode(any) error } = dec
+	if p.readLimit > 0 {
+		peerDecoder = newRecordDecoder(io.MultiReader(dec.Buffered(), input), p.readLimit)
+	}
 	defer func() {
 		s.mu.Lock()
 		delete(s.peers, p)
 		s.mu.Unlock()
 	}()
-	err = p.serve(ctx, dec, func(req request) bool {
+	err = p.serve(ctx, peerDecoder, func(req request) bool {
 		if req.Op != "Events" && req.Op != "Terminal" && req.Op != "OperateHost" {
 			return false
 		}

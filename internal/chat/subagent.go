@@ -37,8 +37,8 @@ func (r *reader) subagents(e control.Event) []Row {
 	}
 	json.Unmarshal(e.Data, &d)
 	open := r.subs[e.Thread]
-	line := func(part int, text string) Row {
-		return Row{Event: e.Pos, Part: part, Conv: r.conv(e.Thread), Message: surface.Message{Text: text, Quiet: true}}
+	line := func(from uint64, part int, text string) Row {
+		return Row{Event: e.Pos, From: from, Part: part, Conv: r.conv(e.Thread), Message: surface.Message{Text: text, Quiet: true}}
 	}
 	// closed ends the session's subagents that e does not say still run.
 	closed := func(how string) []Row {
@@ -52,7 +52,7 @@ func (r *reader) subagents(e control.Event) []Row {
 		sort.Slice(left, func(i, j int) bool { return left[i].pos < left[j].pos })
 		var rows []Row
 		for i, s := range left {
-			rows = append(rows, line(10+i, endLine(s, e.Time, how)))
+			rows = append(rows, line(s.pos, 10+i, endLine(s, e.Time, how)))
 		}
 		return rows
 	}
@@ -67,7 +67,7 @@ func (r *reader) subagents(e control.Event) []Row {
 			name = d.ID
 		}
 		open[d.ID] = &subagent{pos: e.Pos, of: d.Session, name: name, since: e.Time}
-		return []Row{line(0, "Subagent "+name+" started.")}
+		return []Row{line(e.Pos, 0, "Subagent "+name+" started.")}
 	case "tool_started":
 		if s := open[d.Parent]; d.Parent != "" && s != nil {
 			s.tools++
@@ -80,7 +80,7 @@ func (r *reader) subagents(e control.Event) []Row {
 			return nil
 		}
 		delete(open, d.ID)
-		return []Row{line(0, endLine(s, e.Time, ""))}
+		return []Row{line(s.pos, 0, endLine(s, e.Time, ""))}
 	case "turn_ended":
 		if d.Outcome != "blocked" {
 			return closed(" with its turn")
