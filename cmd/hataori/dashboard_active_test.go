@@ -59,6 +59,7 @@ func numbersOf(ns []int64) []int64 { ns = slices.Clone(ns); slices.Sort(ns); ret
 // and an open tab stays; the footer counts every thread; the filter works
 // on what is shown.
 func TestDashboardActiveThreadsOnly(t *testing.T) {
+	t.Parallel()
 	root := terminalRoot(t)
 	dir := t.TempDir()
 	once, slow := filepath.Join(dir, "fail-once"), filepath.Join(dir, "slow-once")

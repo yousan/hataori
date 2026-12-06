@@ -175,7 +175,7 @@ func (r *Resident) Dispatch(ctx context.Context, c *workerproto.Connection, data
 		}
 		return finish(prior.Receipt)
 	}
-	if !r.ready {
+	if !r.usable() {
 		return deny("not_ready", "owned hosts have not been reconciled")
 	}
 	var refusal *workerproto.Refusal
@@ -471,7 +471,20 @@ func (r *Resident) end(m workerproto.Message) *workerproto.Refusal {
 	if run == nil {
 		return failure("wrong_target", "run is not registered")
 	}
-	if run.State == "ended" || run.State == "gone" || r.ended(run) {
+	var c *host.Client
+	exited := run.State == "ended" || run.State == "gone" || r.ended(run)
+	if !exited {
+		var err error
+		if c, err = r.owned(run); err != nil {
+			// A host whose command has ended closes its socket before it
+			// records the final status: unreachable there, it is not lost.
+			if !r.exitRecorded(run) {
+				return failure("unavailable", "owned host cannot be checked")
+			}
+			exited = true
+		}
+	}
+	if exited {
 		// Confirmed boot loss has no final host status. Keep that proof
 		// distinct from an owned exit when cleanup precedes workspace transfer.
 		if run.State != "gone" {
@@ -482,10 +495,6 @@ func (r *Resident) end(m workerproto.Message) *workerproto.Refusal {
 			return failure("unavailable", "end intent could not be committed")
 		}
 		return r.complete(rec, workerproto.Effect{})
-	}
-	c, err := r.owned(run)
-	if err != nil {
-		return failure("unavailable", "owned host cannot be checked")
 	}
 	defer c.Close()
 	rec, err := r.intent(m)
@@ -513,6 +522,34 @@ func (r *Resident) end(m workerproto.Message) *workerproto.Refusal {
 	}
 	run.State = "ended"
 	return r.complete(rec, workerproto.Effect{})
+}
+
+// hostExitWait bounds how long an end request waits for an unreachable host
+// to record its end. It stays well inside the caller's request timeout.
+const hostExitWait = 2 * time.Second
+
+// exitRecorded reports whether an owned host that can no longer be reached
+// has recorded its end. host.Run closes and removes the socket, then writes
+// the final status, and only then releases the state directory's lock; a
+// request between those steps finds neither a host to ask nor its status.
+// While the host still holds the lock, wait for that status. A host that
+// holds no lock and left no status proves nothing.
+func (r *Resident) exitRecorded(run *runRecord) bool {
+	dir := r.hostDir(run.Target)
+	if _, err := os.Lstat(filepath.Join(dir, host.LockFile)); err != nil {
+		return r.ended(run) // no host ever ran here
+	}
+	deadline := time.Now().Add(hostExitWait)
+	for !r.ended(run) {
+		if !host.Running(dir) || time.Now().After(deadline) {
+			return r.ended(run)
+		}
+		if err := r.point("end_host_exit_wait"); err != nil {
+			return false
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	return true
 }
 
 func (r *Resident) ended(run *runRecord) bool {

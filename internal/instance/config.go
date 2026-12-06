@@ -21,6 +21,7 @@ import (
 	"github.com/yousan/hataori/internal/activity"
 	"github.com/yousan/hataori/internal/people"
 	"github.com/yousan/hataori/internal/registry"
+	"github.com/yousan/hataori/internal/workspace"
 )
 
 // ConfigFile is the config's path relative to the root.
@@ -43,6 +44,9 @@ type Config struct {
 	Idle    time.Duration // idle period before a session is put to sleep
 	Model   string        // default model of a scope without one; empty for the agent's own default
 	Effort  string        // default effort of a scope without one; empty for the agent's own default
+	// MaxResidentAgents is "max_resident_agents": zero or absent leaves
+	// the managed agent count unlimited. Protected sessions may exceed it.
+	MaxResidentAgents int
 	// ContextBytes caps, in bytes, the thread's earlier inputs and final
 	// answers given to a session that replaces one whose conversation the
 	// agent no longer has (section 4.5). "context_bytes"; 8192 when absent.
@@ -127,6 +131,8 @@ type Scope struct {
 	Agent   string   // "agent": the adapter of threads started here; empty for Config.Agent
 	Model   string   // default model; empty for the agent's own default
 	Effort  string   // default effort; empty for the agent's own default
+	Calls   string   // channel calls: "worker" or "conversation"
+	Repo    string   // default repository for channel calls that start workers
 	People  []string // names of the people who may act here besides the owner
 	// Machines restricts ordinary starts. Nil permits all configured machines;
 	// a non-nil empty list permits none. Confined threads stay local.
@@ -430,6 +436,7 @@ type fileConfig struct {
 	People           *[]filePerson              `json:"people"`
 	Trigger          string                     `json:"trigger"`
 	Idle             string                     `json:"idle"`
+	Resident         int                        `json:"max_resident_agents"`
 	Model            string                     `json:"model"`
 	Effort           string                     `json:"effort"`
 	Context          *int                       `json:"context_bytes"`
@@ -473,6 +480,8 @@ type fileScope struct {
 	Agent      string          `json:"agent"`
 	Model      string          `json:"model"`
 	Effort     string          `json:"effort"`
+	Calls      string          `json:"calls"`
+	Repo       string          `json:"repo"`
 	People     []string        `json:"people"`
 	Posters    []string        `json:"posters"`
 	Supervisor *fileSupervisor `json:"supervisor"`
@@ -484,8 +493,9 @@ type fileScope struct {
 }
 
 type filePerson struct {
-	Name string   `json:"name"`
-	IDs  []string `json:"ids"`
+	Automation bool     `json:"automation"`
+	Name       string   `json:"name"`
+	IDs        []string `json:"ids"`
 }
 
 // ParseConfig parses a config. Every error is one line that names the key.
@@ -582,6 +592,10 @@ func ParseConfig(data []byte) (*Config, error) {
 		return nil, fmt.Errorf("config: key %q: %q is not a positive duration such as \"30m\"", "idle", idle)
 	}
 	c.Idle = d
+	if f.Resident < 0 {
+		return nil, fmt.Errorf("config: key %q: %d is not a non-negative process count", "max_resident_agents", f.Resident)
+	}
+	c.MaxResidentAgents = f.Resident
 	c.MachineAwayGrace = 30 * time.Second
 	if f.MachineAwayGrace != "" {
 		v, err := time.ParseDuration(f.MachineAwayGrace)
@@ -662,6 +676,23 @@ func ParseConfig(data []byte) (*Config, error) {
 			ArchiveWhenAsleep: s.ArchiveWhenAsleep,
 			Model:             strings.TrimSpace(s.Model),
 			Effort:            strings.TrimSpace(s.Effort),
+			Calls:             strings.TrimSpace(s.Calls),
+			Repo:              strings.TrimSpace(s.Repo),
+		}
+		if sc.Repo != "" {
+			if err := workspace.CheckAddress(sc.Repo); err != nil {
+				return nil, fmt.Errorf("config: key %q: %v", key+".repo", err)
+			}
+		}
+		switch sc.Calls {
+		case "":
+			sc.Calls = "conversation"
+			if sc.Repo != "" {
+				sc.Calls = "worker"
+			}
+		case "worker", "conversation":
+		default:
+			return nil, fmt.Errorf("config: key %q: expected \"worker\" or \"conversation\"", key+".calls")
 		}
 		sc.ProgressLogMode, err = activity.ResolveMode(s.ProgressLogMode, s.ProgressLogs, c.ProgressLogMode)
 		if err != nil {
@@ -909,7 +940,7 @@ func (c *Config) people(list []filePerson, scopes []fileScope) error {
 	names, owners := map[string]bool{}, map[string]string{} // id → name
 	for i, fp := range list {
 		key := fmt.Sprintf("people[%d]", i)
-		p := people.Person{Name: strings.TrimSpace(fp.Name)}
+		p := people.Person{Name: strings.TrimSpace(fp.Name), Automation: fp.Automation}
 		switch {
 		case p.Name == "":
 			return missing(key + ".name")
