@@ -90,6 +90,8 @@ type AgentConfig struct {
 }
 
 type AgentHealth struct {
+	SharedLogin bool `json:"shared_login,omitempty"` // 1.4; absence is owner-only
+
 	AgentConfig
 	ConfigDir    string `json:"config_dir,omitempty"` // 1.2, metadata only
 	Installed    bool   `json:"installed"`

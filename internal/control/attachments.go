@@ -5,11 +5,20 @@ import (
 	"strconv"
 )
 
-// IncomingFile is an incoming service-listed file. Only the daemon's chat front
-// end sets these references; control socket input cannot supply them.
+// IncomingFile is an authorized input file. Only daemon input providers set
+// these references; control socket input cannot supply them.
 type IncomingFile struct {
-	Name string `json:"name"`
-	URL  string `json:"url"`
+	Name string     `json:"name"`
+	URL  string     `json:"url"`
+	Copy *InputCopy `json:"copy,omitempty"`
+}
+
+// InputCopy names an immutable, daemon-prepared attachment ledger entry.
+// It is private durable state, never a filesystem path or socket capability.
+type InputCopy struct {
+	Session int64  `json:"session"`
+	Message string `json:"message"`
+	Ordinal int    `json:"ordinal"`
 }
 
 // InputFile reports a delivered or skipped attachment, without its signed URL.
@@ -19,6 +28,8 @@ type InputFile struct {
 	Name   string `json:"name"`
 	Path   string `json:"path,omitempty"`
 	Reason string `json:"reason,omitempty"`
+	Size   int64  `json:"size,omitempty"`
+	SHA256 string `json:"sha256,omitempty"`
 }
 
 // EventFiles returns public metadata without exposing instance filesystem paths.

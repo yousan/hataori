@@ -171,6 +171,7 @@ func TestAttachTypeDetachAndTheSessionGoesOn(t *testing.T) {
 // A thread whose agent runs on pipes has no terminal: attaching is
 // refused with a message, and nothing changes.
 func TestAttachToAnAgentOnPipesIsRefused(t *testing.T) {
+	t.Parallel()
 	p := newProcRoot(t, nil)
 	p.start(t)
 	p.in(c1, "!go repo:"+bareRepo(t)+" reply a")

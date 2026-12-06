@@ -95,8 +95,11 @@ type FollowSources interface {
 
 // Health is the result of Probe.
 type Health struct {
-	Installed bool
-	LoggedIn  bool
+	// SharedLogin is positive evidence of API-key or third-party billing.
+	// False, including an unknown status, requires owner-only admission.
+	SharedLogin bool
+	Installed   bool
+	LoggedIn    bool
 	// Unknown means the probe could not establish installation/login state.
 	// Installed may still be true when only the login check was inconclusive.
 	// It never means logged out, and cannot authorize new work.

@@ -1,0 +1,34 @@
+name: Plugin leftover wait
+
+on:
+  pull_request:
+    paths:
+      - 'internal/plugin/**'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/plugin-leftovers.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plugin-leftovers-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  look-again:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Normal and unobservable look-again scenarios
+        env:
+          GOMAXPROCS: '4'
+        run: go test -count=1 -v -timeout 1m ./internal/plugin -run '^TestLeftoversLookAgain($|Unobservable$)'
