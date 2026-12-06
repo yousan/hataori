@@ -183,6 +183,7 @@ func (r *chatRoot) events(t *testing.T, kind string, thread surface.Conversation
 // opens a thread, the fake agent's final answer is posted there, and the
 // turn's end event is written.
 func TestOneThreadOneTurn(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, nil)
 	r.deadline = time.Now().Add(30 * time.Second) // every wait below counts against it
 	startDaemon(t, r.root)
@@ -206,6 +207,7 @@ func TestOneThreadOneTurn(t *testing.T) {
 
 // The fakes are for tests: the binary has none of them.
 func TestTheBinaryHasNoFakes(t *testing.T) {
+	t.Parallel()
 	out, err := exec.Command("go", "list", "-deps", ".").Output()
 	if err != nil {
 		t.Skip("go list:", err)

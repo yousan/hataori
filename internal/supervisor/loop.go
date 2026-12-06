@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -85,7 +86,11 @@ func (g *LoopGuard) Admit(ctx context.Context, scope string, threads []Ended) ([
 	}
 	var kept []Ended
 	for _, t := range threads {
-		n, reset, err := g.count(ctx, t.Thread, svReset, 0)
+		home, err := (&Waker{Core: g.Core, Scope: g.Scope}).homeOf(ctx, t.Event)
+		if err != nil {
+			return nil, time.Time{}, err
+		}
+		n, reset, err := g.count(ctx, t.Thread, svReset, 0, home)
 		if err != nil {
 			return nil, time.Time{}, err
 		}
@@ -111,7 +116,11 @@ func (g *LoopGuard) Woken(ctx context.Context, scope string, to uint64, threads 
 		return err
 	}
 	for _, t := range threads {
-		n, reset, err := g.count(ctx, t.Thread, svReset, to)
+		home, err := (&Waker{Core: g.Core, Scope: g.Scope}).homeOf(ctx, t.Event)
+		if err != nil {
+			return err
+		}
+		n, reset, err := g.count(ctx, t.Thread, svReset, to, home)
 		if err != nil {
 			return err
 		}
@@ -129,7 +138,15 @@ func (g *LoopGuard) Count(ctx context.Context, w control.ThreadID) (int, uint64,
 	if err != nil {
 		return 0, 0, err
 	}
-	return g.count(ctx, w, svReset, 0)
+	var pos uint64
+	if err := g.Core.Store.DB.QueryRowContext(ctx, `SELECT coalesce(max(pos), 0) + 1 FROM events`).Scan(&pos); err != nil {
+		return 0, 0, err
+	}
+	home, err := (&Waker{Core: g.Core, Scope: g.Scope}).homeOf(ctx, control.Event{Thread: w, Pos: pos})
+	if err != nil {
+		return 0, 0, err
+	}
+	return g.count(ctx, w, svReset, 0, home)
 }
 
 // supervisorReset returns the position of the last thing a person did in
@@ -192,8 +209,9 @@ func (g *LoopGuard) supervisorReset(ctx context.Context) (uint64, error) {
 // count returns the cycles on thread w since the last reset, of w or of
 // the supervisor's threads (svReset), and the position of that reset. A
 // wake covering the events up to accepted counts as well, its turn
-// started or not; 0 names none.
-func (g *LoopGuard) count(ctx context.Context, w control.ThreadID, svReset, accepted uint64) (int, uint64, error) {
+// started or not; 0 names none. Only the specified immutable home reader
+// contributes cycles; existing person-reset semantics are unchanged.
+func (g *LoopGuard) count(ctx context.Context, w control.ThreadID, svReset, accepted uint64, readerHome control.ThreadID) (int, uint64, error) {
 	db := g.Core.Store.DB
 	from := ID(g.Scope)
 	// The last thing a person did in w: the index on (thread, pos) is read
@@ -217,43 +235,70 @@ func (g *LoopGuard) count(ctx context.Context, w control.ThreadID, svReset, acce
 	if err != nil || len(ends) == 0 {
 		return 0, reset, err
 	}
-	// The wakes since the first of them, by the last position each covers.
-	rows, err := db.QueryContext(ctx, `SELECT json_extract(data, '$.key') FROM events WHERE kind = 'turn_started' AND pos > ?
-		AND thread_id IN (SELECT id FROM threads WHERE scope = ? AND kind = ?)
-		AND substr(json_extract(data, '$.key'), 1, ?) = ?`, int64(ends[0]), g.Scope, string(control.KindSupervisor), len(WakeKeyPrefix), WakeKeyPrefix)
+	// A full wake covers only its immutable reader's ends, even when a
+	// closed conversation falls back to the own thread. Another home's
+	// higher position must not consume this worker's cycle allowance.
+	rows, err := db.QueryContext(ctx, `SELECT e.thread_id, t.kind, json_extract(e.data, '$.key') FROM events e
+		JOIN threads t ON t.id = e.thread_id WHERE e.kind = 'turn_started' AND e.pos > ?
+		AND t.scope = ? AND t.kind IN (?, ?)
+		AND substr(json_extract(e.data, '$.key'), 1, ?) = ?`, int64(ends[0]), g.Scope,
+		string(control.KindSupervisor), string(control.KindConversation), len(WakeKeyPrefix), WakeKeyPrefix)
 	if err != nil {
 		return 0, 0, fmt.Errorf("supervisor: loop guard: %w", err)
 	}
-	defer rows.Close()
-	var wakes []uint64
+	type coverage struct {
+		home control.ThreadID
+		to   uint64
+	}
+	var wakes []coverage
 	for rows.Next() {
-		var key string
-		if err := rows.Scan(&key); err != nil {
+		var thread control.ThreadID
+		var kind, key string
+		if err := rows.Scan(&thread, &kind, &key); err != nil {
+			rows.Close()
 			return 0, 0, fmt.Errorf("supervisor: loop guard: %w", err)
 		}
-		if to, _, ok := ParseWakeKey(key); ok {
-			if WakeReminders(key) != nil {
-				continue // it gave no turn end (#649)
-			}
-			if only := WakeOnly(key); only == nil || slices.Contains(only, w) {
-				wakes = append(wakes, to) // one past a hold gave only those (#677)
-			}
+		to, recipient, ok := ParseWakeKey(key)
+		if !ok || (recipient != 0 && recipient != thread) || WakeReminders(key) != nil {
+			continue
 		}
+		if only := WakeOnly(key); only != nil && !slices.Contains(only, w) {
+			continue
+		}
+		var home control.ThreadID
+		if _, origin, suffixed := strings.Cut(key, "~"); suffixed {
+			n, err := strconv.ParseInt(origin, 10, 64)
+			if err != nil || n <= 0 {
+				continue
+			}
+			home = control.ThreadID(n)
+		}
+		if kind == string(control.KindConversation) && home != thread {
+			continue // only home-reader wakes extend the existing guard
+		}
+		wakes = append(wakes, coverage{home, to})
 	}
-	if err := rows.Err(); err != nil {
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
 		return 0, 0, fmt.Errorf("supervisor: loop guard: %w", err)
 	}
-	if accepted > 0 && !slices.Contains(wakes, accepted) {
-		wakes = append(wakes, accepted)
+	if accepted > 0 {
+		wakes = append(wakes, coverage{readerHome, accepted})
 	}
-	sort.Slice(wakes, func(i, j int) bool { return wakes[i] < wakes[j] })
-	// Each end was told by the first wake that covers its position and its
-	// thread.
-	told := map[uint64]bool{}
+	sort.Slice(wakes, func(i, j int) bool { return wakes[i].to < wakes[j].to })
+	told := map[coverage]bool{}
+	resolver := &Waker{Core: g.Core, Scope: g.Scope}
 	for _, p := range ends {
-		i := sort.Search(len(wakes), func(i int) bool { return wakes[i] >= p })
-		if i < len(wakes) {
-			told[wakes[i]] = true
+		home, err := resolver.homeOf(ctx, control.Event{Thread: w, Pos: p})
+		if err != nil {
+			return 0, 0, err
+		}
+		for _, wake := range wakes {
+			if home == readerHome && wake.to >= p && wake.home == home {
+				told[wake] = true
+				break
+			}
 		}
 	}
 	return len(told), reset, nil

@@ -81,6 +81,7 @@ func (w *terminalWatch) resizedTo(cols, rows int, redraw string) bool {
 // logs one line at its end with the last size; the size stays after it
 // ends; an attachment that sends no size changes none.
 func TestDashboardAttachResizesTheTerminal(t *testing.T) {
+	t.Parallel()
 	r := attachRoot(t, "1h", "1h")
 	logged := startDaemonLog(t, r.root)
 	r.connected(t)
@@ -210,6 +211,7 @@ func (b *browser) resizesSent(from int) []string {
 // small gives none and is drawn scaled; once typing ends the size stays;
 // the attachment that resized logs it once, with the last size.
 func TestDashboardTerminalTakesThePaneSize(t *testing.T) {
+	t.Parallel()
 	r := attachRoot(t, "1h", "1h")
 	logged := startDaemonLog(t, r.root)
 	r.connected(t)

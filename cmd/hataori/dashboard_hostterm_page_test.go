@@ -22,9 +22,8 @@ import (
 // requests and any Content-Security-Policy violation.
 func hostPage(t *testing.T, rig hostTerminalRig, on bool) (*browser, *wire.Client, string, func() string) {
 	t.Helper()
-	hostTermsHook = func(l *hostterm.Lister) { l.Tmux = rig.socket }
-	t.Cleanup(func() { hostTermsHook = nil })
 	root := terminalRoot(t)
+	hooksAt(t, root).hostTerms = func(l *hostterm.Lister) { l.Tmux = rig.socket }
 	setConfig(t, root, func(cfg map[string]any) { cfg["host_terminals"] = on })
 	_, logged := runDaemonLog(t, root)
 	c, err := wire.Dial(root)
@@ -72,6 +71,7 @@ func (b *browser) noStateFor(device, what string) {
 // metadata only; the page sends nothing to these terminals; and on a
 // phone the same sections are in the list, without sideways scroll.
 func TestDashboardHostTerminalsInThePage(t *testing.T) {
+	t.Parallel()
 	rig := newHostTerminalRig(t)
 
 	t.Run("off", func(t *testing.T) {
@@ -172,7 +172,9 @@ func TestDashboardHostTerminalsInThePage(t *testing.T) {
 		if u.Host != page.Host || (p.Request.Method != "GET" && p.Request.Method != "HEAD") || p.Request.HasPostData {
 			t.Fatalf("the page sent %s %s (body %v)", p.Request.Method, p.Request.URL, p.Request.HasPostData)
 		}
-		allowed := map[string][]string{"/api/hostscreen": {"pane"}, "/api/hostterminals": nil, "/api/threads": nil, "/api/scopes": nil, "/api/layout": nil, "/api/limits": nil, "/api/clients": nil,
+		// The page's own reads. It reads the plugin views every five
+		// seconds, so one may fall in this window.
+		allowed := map[string][]string{"/api/hostscreen": {"pane"}, "/api/hostterminals": nil, "/api/threads": nil, "/api/scopes": nil, "/api/layout": nil, "/api/limits": nil, "/api/clients": nil, "/api/pluginviews": nil,
 			"/api/thread": {"thread", "recent", "events"}, "/api/threadevents": {"thread", "before", "limit"},
 			"/api/workspace": {"thread"}, "/api/events": {"after"}, "/api/terminal": {"thread"}}
 		names, ok := allowed[u.Path]

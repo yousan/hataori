@@ -24,14 +24,13 @@ import (
 //  4. with every thread hidden, the All threads tab says so, with a button
 //     that shows them all.
 func TestDashboardFourFixes(t *testing.T) {
+	t.Parallel()
 	const idleShells = 3
 	terms := &listedTerms{}
 	for i := range idleShells {
 		terms.list = append(terms.list, control.HostTerminal{Device: fmt.Sprintf("/dev/pts/%d", 951+i), Process: "bash", Activity: ago(72 * time.Hour),
 			Tmux: &control.TmuxPane{Pane: fmt.Sprintf("%%%d", 51+i), Session: "work", Window: fmt.Sprint(i), WindowName: "w", Index: "0"}})
 	}
-	hostTermsSource = terms
-	t.Cleanup(func() { hostTermsSource = nil })
 	// A name that fits the tree's width whole, beside its count, and that
 	// sixty dots would cut.
 	const scopeName = "hataori-dashboard-work"
@@ -40,6 +39,7 @@ func TestDashboardFourFixes(t *testing.T) {
 		cfg["dashboard"] = map[string]any{"listen": "127.0.0.1:0"}
 		cfg["scopes"].([]map[string]any)[0]["name"] = scopeName
 	})
+	hooksAt(t, r.root).hostTermsSource = terms
 	runDaemon(t, r.root)
 	r.connected(t)
 	c, err := wire.Dial(r.root)
