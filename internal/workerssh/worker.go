@@ -48,7 +48,7 @@ func (w *Worker) Status() Status { w.mu.Lock(); defer w.mu.Unlock(); return w.st
 // probe must verify identity, versions and inventory before readiness returns.
 func (w *Worker) Invalidate(cause Cause) {
 	w.mu.Lock()
-	w.publishLocked(w.current, false, cause)
+	w.publishLocked(w.current, false, cause, "")
 	w.mu.Unlock()
 	select {
 	case w.wake <- struct{}{}:
@@ -82,7 +82,20 @@ func (w *Worker) Changed() <-chan struct{} { w.mu.Lock(); defer w.mu.Unlock(); r
 func (w *Worker) publish(g *generation, ready bool, cause Cause) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.publishLocked(g, ready, cause)
+	w.publishLocked(g, ready, cause, "")
+}
+
+// publishFailure keeps a refused peer's protocol version with its cause, so
+// an incompatible worker is shown with both versions.
+func (w *Worker) publishFailure(g *generation, err error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	var e *Error
+	peer := ""
+	if errors.As(err, &e) && e.Cause == Protocol {
+		peer = e.Peer
+	}
+	w.publishLocked(g, false, errorCause(err), peer)
 }
 
 // The exit watcher invalidates a live connection immediately, but must preserve
@@ -91,16 +104,19 @@ func (w *Worker) masterEnded(g *generation) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.current == g && (w.status.Ready || w.status.Cause == Connecting) {
-		w.publishLocked(g, false, g.diagnostic.cause(Transport))
+		w.publishLocked(g, false, g.diagnostic.cause(Transport), "")
 	}
 }
 
-func (w *Worker) publishLocked(g *generation, ready bool, cause Cause) {
+func (w *Worker) publishLocked(g *generation, ready bool, cause Cause, peer string) {
 	if g != nil && g.sequence != w.sequence {
 		return
 	}
 	if w.ctx.Err() != nil {
 		ready, cause = false, Closed
+	}
+	if ready || cause != Protocol {
+		peer = ""
 	}
 	if ready && g != nil {
 		select {
@@ -113,10 +129,10 @@ func (w *Worker) publishLocked(g *generation, ready bool, cause Cause) {
 	if g != nil {
 		seq = g.sequence
 	}
-	if w.status.Ready == ready && w.status.Cause == cause && w.status.Generation == seq {
+	if w.status.Ready == ready && w.status.Cause == cause && w.status.Generation == seq && w.status.Peer == peer {
 		return
 	}
-	w.status = Status{Ready: ready, Cause: cause, Generation: seq, Since: time.Now()}
+	w.status = Status{Ready: ready, Cause: cause, Peer: peer, Generation: seq, Since: time.Now()}
 	close(w.changed)
 	w.changed = make(chan struct{})
 }
@@ -142,7 +158,7 @@ func (w *Worker) Open(ctx context.Context) (*Stream, error) {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		w.publish(g, false, errorCause(err))
+		w.publishFailure(g, err)
 		select {
 		case w.wake <- struct{}{}:
 		default:
@@ -200,7 +216,11 @@ func (w *Worker) run() {
 		if w.ctx.Err() != nil {
 			cause = Closed
 		}
-		w.publish(g, false, cause)
+		if cause == Protocol {
+			w.publishFailure(g, err)
+		} else {
+			w.publish(g, false, cause)
+		}
 		w.teardown(g)
 		if g != nil && w.options.capture != nil {
 			w.options.capture(cause, g.diagnostic.snapshot())

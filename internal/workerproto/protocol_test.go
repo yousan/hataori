@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -423,5 +425,33 @@ func TestHealthInstallationAndFreshDiskTelemetry(t *testing.T) {
 	base.Known = false
 	if telemetry(base) || FreshTelemetry(base, 1000) {
 		t.Fatal("unknown telemetry asserted resources")
+	}
+}
+
+// A main reports an incompatible worker's version from the resident's own
+// refusal frame, as stored in every released version's goldens.
+func TestDecodeVersionRefusalReadsReleasedFrames(t *testing.T) {
+	for _, v := range []string{"1.0", "1.1", "1.2", "1.3", "1.4"} {
+		data, err := os.ReadFile(filepath.Join("testdata/protocol", v, "hello-incompatible.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := DecodeVersionRefusal(bytes.TrimSpace(data), "2.0")
+		if err != nil || r.Local != v {
+			t.Fatalf("%s: %+v %v", v, r, err)
+		}
+		if _, err := DecodeVersionRefusal(bytes.TrimSpace(data), Version); err == nil {
+			t.Fatalf("%s: refusal of another hello accepted", v)
+		}
+	}
+	for _, bad := range []string{
+		`{"local":"1.4 <b>","peer":"2.0","error":{"code":"incompatible_major","message":"x"}}`,
+		`{"local":"2.1","peer":"2.0","error":{"code":"incompatible_major","message":"x"}}`,
+		`{"local":"1.4","peer":"2.0","error":{"code":"binding","message":"x"}}`,
+		`{"local":"1.4","peer":"2.0","error":{"code":"incompatible_major","message":"x"}}{}`,
+	} {
+		if _, err := DecodeVersionRefusal([]byte(bad), "2.0"); err == nil {
+			t.Fatalf("accepted %s", bad)
+		}
 	}
 }

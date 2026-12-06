@@ -137,7 +137,7 @@ func startMachineConnections(ctx context.Context, root string, cfg *instance.Con
 			return sharedWorkerLogin(ctx, w.Status().Ready, o.Health, at, name, dir)
 		}, Connection: func() runner.Connection {
 			status := w.Status()
-			return runner.Connection{Connected: status.Ready, Token: fmt.Sprintf("%s:%d", connectionEpoch, status.Generation), Reason: string(status.Cause), Immediate: status.Cause == workerssh.Binding || status.Cause == workerssh.Protocol}
+			return runner.Connection{Connected: status.Ready, Token: fmt.Sprintf("%s:%d", connectionEpoch, status.Generation), Reason: workerUnavailableReason(status, string(status.Cause)), Immediate: status.Cause == workerssh.Binding || status.Cause == workerssh.Protocol}
 		}, Failed: func(err error) {
 			cause := workerssh.Transport
 			var refusal *workerproto.Refusal
@@ -155,7 +155,7 @@ func startMachineConnections(ctx context.Context, root string, cfg *instance.Con
 				viewMu.RLock()
 				o, at := view, received
 				viewMu.RUnlock()
-				x := control.MachineAvailability{State: "unavailable", At: status.Since, Reason: "machine connection is unavailable"}
+				x := control.MachineAvailability{State: "unavailable", At: status.Since, Reason: workerUnavailableReason(status, "machine connection is unavailable")}
 				if status.Ready {
 					x.At = at
 					x.Reason = "placement capability or resource observation is unavailable"
@@ -189,4 +189,14 @@ func startMachineConnections(ctx context.Context, root string, cfg *instance.Con
 	}
 	good = true
 	return pool, nil
+}
+
+// workerUnavailableReason names both protocol versions when the worker runs
+// an incompatible major, so the operator sees which side to upgrade. Peer is
+// a version the handshake checked, never text from the worker.
+func workerUnavailableReason(status workerssh.Status, otherwise string) string {
+	if !status.Ready && status.Cause == workerssh.Protocol && status.Peer != "" {
+		return fmt.Sprintf("protocol: worker protocol %s is incompatible with main protocol %s", status.Peer, workerproto.Version)
+	}
+	return otherwise
 }

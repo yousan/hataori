@@ -1,16 +1,22 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"syscall"
 	"testing"
+	"time"
 
+	"github.com/yousan/hataori/internal/worker"
 	"github.com/yousan/hataori/internal/workerinstall"
 	"github.com/yousan/hataori/internal/workerproto"
 )
@@ -77,8 +83,14 @@ func (f *workerReleaseFixture) release(t *testing.T, version string) []string {
 
 func (f *workerReleaseFixture) install(t *testing.T, version string) workerinstall.Result {
 	t.Helper()
+	return f.run(t, "install", version)
+}
+
+// run goes through the public command line, so a missing route fails.
+func (f *workerReleaseFixture) run(t *testing.T, mode, version string) workerinstall.Result {
+	t.Helper()
 	var out, stderr bytes.Buffer
-	if code := workerInstallMain(f.release(t, version), &out, &stderr); code != 0 {
+	if code := runCtx(context.Background(), append([]string{"worker", mode}, f.release(t, version)...), &out, &stderr); code != 0 {
 		t.Fatalf("install: exit %d: %s", code, stderr.String())
 	}
 	var r workerinstall.Result
@@ -99,7 +111,7 @@ func TestWorkerInstallCommandIsExplicitAndOffline(t *testing.T) {
 		t.Fatal("missing flags touched prefix")
 	}
 	old := f.install(t, "v1")
-	current := f.install(t, "v2")
+	current := f.run(t, "upgrade", "v2")
 	if old.Path == current.Path {
 		t.Fatal("upgrade overwrote executable path")
 	}
@@ -119,13 +131,13 @@ func TestWorkerInstallCommandIsExplicitAndOffline(t *testing.T) {
 	}
 	out.Reset()
 	stderr.Reset()
-	if code := workerServiceTemplateMain(append(args, manager), &out, &stderr); code != 0 {
+	if code := runCtx(context.Background(), append([]string{"worker", "service-template"}, append(args, manager)...), &out, &stderr); code != 0 {
 		t.Fatalf("template: %d %s", code, stderr.String())
 	}
 	if !bytes.Contains(out.Bytes(), []byte(old.Path)) && !bytes.Contains(out.Bytes(), []byte(current.Path)) {
 		t.Fatal("service launcher is not a retained versioned path")
 	}
-	if code := workerServiceTemplateMain(append(args, "auto"), &out, &stderr); code == 0 {
+	if code := runCtx(context.Background(), append([]string{"worker", "service-template"}, append(args, "auto")...), &out, &stderr); code == 0 {
 		t.Fatal("implicitly chose a service manager")
 	}
 }
@@ -150,4 +162,69 @@ func TestWorkerInstallCommandRejectsMutableTrustSource(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A service manager starts run-selected from any retained version. It must
+// replace itself with the selected binary, so the resident's own executable,
+// which pins every future host and hook launch, is that versioned file.
+func TestWorkerRunSelectedStartsResidentFromSelectedVersion(t *testing.T) {
+	f := newWorkerReleaseFixture(t)
+	old := f.install(t, "v1")
+	current := f.run(t, "upgrade", "v2")
+	root := filepath.Join(shortDir(t), "worker")
+	binding, err := worker.Initialize(root, "main-A")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "config/worker.json"), []byte(`{"agents":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(old.Path, "worker", "run-selected", "--prefix", f.prefix, "--root", root, "--main", binding.Main, "--installation", binding.Worker)
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	defer func() {
+		cmd.Process.Signal(syscall.SIGTERM)
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			cmd.Process.Kill()
+			<-done
+		}
+	}()
+	line := make(chan []byte, 1)
+	go func() {
+		b, _ := bufio.NewReader(stdout).ReadBytes('\n')
+		line <- b
+	}()
+	var listening map[string]string
+	select {
+	case b := <-line:
+		if err := json.Unmarshal(b, &listening); err != nil {
+			t.Fatalf("resident did not start: %q %v %s", b, err, stderr.String())
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatalf("resident did not start: %s", stderr.String())
+	}
+	want, err := filepath.EvalSymlinks(current.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := filepath.EvalSymlinks(listening["executable"])
+	if err != nil || got != want || listening["protocol"] != workerproto.Version {
+		t.Fatalf("resident runs %+v, selected %s: %v", listening, want, err)
+	}
+	if _, err := os.Stat(old.Path); err != nil {
+		t.Fatal("launcher version removed")
+	}
+	t.Log("ran: run-selected from the retained v1 file exec'd the selected v2 file as the resident; its executable pins future host launches")
 }

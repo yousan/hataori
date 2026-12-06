@@ -197,9 +197,13 @@ bound worker execution and workspace identity guards. CI on Linux and macOS
 checks the code and fixtures; it does not establish real macOS worker runtime
 support. Durable away handling and the [first-worker guide](first-worker.md)
 describe the shipped recovery and combined integration path. Remote login,
-upgrades, dashboard machine views and full macOS worker conformance are later steps of #956. Configuration installs or restarts no
-service and increases no provider quota. A worker requires a compatible manual
-installation, configured repository grants and an existing agent login.
+automatic upgrades, dashboard machine views and full macOS worker conformance are later steps of #956. Configuration installs or restarts no
+service and increases no provider quota. A worker requires a compatible
+installation, configured repository grants and an existing agent login. The
+installation is either manual or the explicit, verified `hataori worker
+install|upgrade` with `run-selected` ([worker resident](worker-resident.md#verified-installation-and-upgrades));
+the main never installs or upgrades a worker. A worker protocol major mismatch
+is shown away with both versions.
 
 ### `scopes[]`
 

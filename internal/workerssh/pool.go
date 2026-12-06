@@ -58,8 +58,11 @@ type Config struct {
 }
 
 type Status struct {
-	Ready      bool
-	Cause      Cause
+	Ready bool
+	Cause Cause
+	// Peer is the worker's protocol version when the cause is a protocol
+	// major mismatch. It is a checked version string, never peer text.
+	Peer       string
 	Generation uint64
 	Since      time.Time
 }
