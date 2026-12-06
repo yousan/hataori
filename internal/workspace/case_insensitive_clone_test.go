@@ -21,6 +21,12 @@ func cloneCollisionFilesystem(t *testing.T) (bool, string) {
 	t.Helper()
 	dir := t.TempDir()
 	if runtime.GOOS == "darwin" {
+		// Match the canonical absolute image path reported by hdiutil info.
+		resolved, err := filepath.EvalSymlinks(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir = resolved
 		image, mount := filepath.Join(dir, "clone.sparseimage"), filepath.Join(dir, "volume")
 		if err := os.Mkdir(mount, 0700); err != nil {
 			t.Fatal(err)
@@ -39,36 +45,27 @@ func cloneCollisionFilesystem(t *testing.T) (bool, string) {
 			// Reserve one second for closing output pipes within the minute limit.
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute-time.Second)
 			defer cancel()
-			var attempts []string
-			for attempt := 1; attempt <= 5; attempt++ {
-				cmd := exec.CommandContext(ctx, "/usr/bin/hdiutil", "detach", mount)
+			run := func(args ...string) ([]byte, int, error) {
+				cmd := exec.CommandContext(ctx, "/usr/bin/hdiutil", args...)
 				cmd.WaitDelay = time.Second
 				out, err := cmd.CombinedOutput()
 				exitCode := -1
 				if cmd.ProcessState != nil {
 					exitCode = cmd.ProcessState.ExitCode()
 				}
-				attempts = append(attempts, fmt.Sprintf("attempt %d: exit %d: %v: %s", attempt, exitCode, err, out))
-				if err == nil {
-					return
-				}
-				var exitErr *exec.ExitError
-				if !errors.As(err, &exitErr) || exitErr.ExitCode() != 16 || attempt == 5 || ctx.Err() != nil {
-					break
-				}
-				delay := time.Second << (attempt - 1)
-				t.Logf("hdiutil detach busy; retrying in %s (%s)", delay, attempts[len(attempts)-1])
+				return out, exitCode, err
+			}
+			wait := func(delay time.Duration) {
 				timer := time.NewTimer(delay)
+				defer timer.Stop()
 				select {
 				case <-timer.C:
 				case <-ctx.Done():
 				}
-				timer.Stop()
-				if ctx.Err() != nil {
-					break
-				}
 			}
-			t.Fatalf("hdiutil detach failed (timeout: %v):\n%s", ctx.Err(), strings.Join(attempts, "\n"))
+			if err := detachCloneCollisionFilesystem(ctx, mount, image, run, os.Stat, wait, t.Logf); err != nil {
+				t.Fatal(err)
+			}
 		})
 		dir = mount
 	}
@@ -102,6 +99,65 @@ func cloneCollisionFilesystem(t *testing.T) (bool, string) {
 		t.Fatal(err)
 	}
 	return caseAliases, volume
+}
+
+// Keep the retry decision injectable so Linux also exercises the macOS cleanup policy.
+func detachCloneCollisionFilesystem(ctx context.Context, mount, image string,
+	run func(...string) ([]byte, int, error), stat func(string) (os.FileInfo, error),
+	wait func(time.Duration), logf func(string, ...any),
+) error {
+	var attempts []string
+	busy := false
+	for attempt := 1; attempt <= 5; attempt++ {
+		out, exitCode, err := run("detach", mount)
+		attempts = append(attempts, fmt.Sprintf("attempt %d: exit %d: %v: %s", attempt, exitCode, err, out))
+		if err == nil {
+			return nil
+		}
+		if exitCode != 16 || attempt == 5 || ctx.Err() != nil {
+			break
+		}
+		busy = true
+		delay := time.Second << (attempt - 1)
+		logf("hdiutil detach busy; retrying in %s (%s)", delay, attempts[len(attempts)-1])
+		wait(delay)
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	// Always retain the raw image state on failure, even without a prior busy result.
+	info, _, infoErr := run("info")
+	var unmounted bool
+	var mountErr error
+	if busy && len(attempts) > 1 {
+		unmounted, mountErr = cloneCollisionMountAbsent(mount, stat)
+		if unmounted && mountErr == nil && infoErr == nil && !strings.Contains(string(info), image) {
+			logf("hdiutil detach: volume was verified detached:\n%s\nhdiutil info:\n%s", strings.Join(attempts, "\n"), info)
+			return nil
+		}
+	}
+	return fmt.Errorf("hdiutil detach failed (timeout: %v; not mounted: %t; mount check: %v):\n%s\nhdiutil info (error: %v):\n%s",
+		ctx.Err(), unmounted, mountErr, strings.Join(attempts, "\n"), infoErr, info)
+}
+
+func cloneCollisionMountAbsent(mount string, stat func(string) (os.FileInfo, error)) (bool, error) {
+	mounted, err := stat(mount)
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	parent, err := stat(filepath.Dir(mount))
+	if err != nil {
+		return false, err
+	}
+	device, _, ok := identity(mounted)
+	parentDevice, _, parentOK := identity(parent)
+	if !ok || !parentOK {
+		return false, errors.New("filesystem device identity unavailable")
+	}
+	return device == parentDevice, nil
 }
 
 func newCloneCollisionFixture(t *testing.T, volume string) *removal {
