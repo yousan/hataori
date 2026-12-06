@@ -20,6 +20,28 @@ func (f fileResolver) Resolve(ctx context.Context, sid int64, client, key string
 	return f(ctx, sid, client, key, files)
 }
 
+func TestUnresolvedScopeFilesRefusedBeforeSendOrHold(t *testing.T) {
+	for _, ready := range []bool{false, true} {
+		t.Run(map[bool]string{false: "held", true: "ready"}[ready], func(t *testing.T) {
+			f, id, sid, _ := awayFixture(t)
+			if ready {
+				awayReady(t, f, sid)
+			}
+			before := f.runner.Calls()
+			held := count(t, f.core.Store, "machine_held_actions")
+			pending := count(t, f.core.Store, "pending_inputs")
+			err := f.owner.Send(context.Background(), id, "unresolved-files",
+				control.Input{Text: "use the files", ScopeFiles: []string{"notes/brief.md"}}, control.Deliver)
+			if !errors.Is(err, ErrForbidden) {
+				t.Fatalf("unresolved paths accepted: %v", err)
+			}
+			if f.runner.Calls() != before || count(t, f.core.Store, "machine_held_actions") != held || count(t, f.core.Store, "pending_inputs") != pending {
+				t.Fatal("unresolved paths reached delivery or durable input")
+			}
+		})
+	}
+}
+
 func TestAttachmentEventsKeepPathsPrivate(t *testing.T) {
 	for _, answer := range []bool{false, true} {
 		t.Run(map[bool]string{false: "input", true: "answer"}[answer], func(t *testing.T) {
