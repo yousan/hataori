@@ -1,0 +1,233 @@
+[
+  {
+    "name": "supervision.unavailable/ordinary",
+    "id": "supervision.unavailable",
+    "values": {},
+    "en": "The supervisor is unavailable; worker management is unavailable.",
+    "ja": "スーパーバイザーが利用できないため、ワーカー管理を利用できません。"
+  },
+  {
+    "name": "supervision.unavailable/opaque",
+    "id": "supervision.unavailable",
+    "values": {},
+    "en": "The supervisor is unavailable; worker management is unavailable.",
+    "ja": "スーパーバイザーが利用できないため、ワーカー管理を利用できません。"
+  },
+  {
+    "name": "supervision.unavailable_detail/ordinary",
+    "id": "supervision.unavailable_detail",
+    "values": {
+      "detail": "Provider unavailable."
+    },
+    "en": "The supervisor is unavailable; worker management is unavailable.\nProvider unavailable.",
+    "ja": "スーパーバイザーが利用できないため、ワーカー管理を利用できません。\nProvider unavailable."
+  },
+  {
+    "name": "supervision.unavailable_detail/opaque",
+    "id": "supervision.unavailable_detail",
+    "values": {
+      "detail": "値 detail {{.other}} {{if .x}} `approve` <@123>\n/end"
+    },
+    "en": "The supervisor is unavailable; worker management is unavailable.\n値 detail {{.other}} {{if .x}} `approve` <@123>\n/end",
+    "ja": "スーパーバイザーが利用できないため、ワーカー管理を利用できません。\n値 detail {{.other}} {{if .x}} `approve` <@123>\n/end"
+  },
+  {
+    "name": "supervision.available_again/ordinary",
+    "id": "supervision.available_again",
+    "values": {},
+    "en": "The supervisor is available again; worker management has resumed.",
+    "ja": "スーパーバイザーが再び利用可能になり、ワーカー管理が再開されました。"
+  },
+  {
+    "name": "supervision.available_again/opaque",
+    "id": "supervision.available_again",
+    "values": {},
+    "en": "The supervisor is available again; worker management has resumed.",
+    "ja": "スーパーバイザーが再び利用可能になり、ワーカー管理が再開されました。"
+  },
+  {
+    "name": "supervision.wait_thread/ordinary",
+    "id": "supervision.wait_thread",
+    "values": {
+      "thread": "42"
+    },
+    "en": "thread 42",
+    "ja": "スレッド 42"
+  },
+  {
+    "name": "supervision.wait_thread/opaque",
+    "id": "supervision.wait_thread",
+    "values": {
+      "thread": "値 thread {{.other}} {{if .x}} `approve` <@123>\n/end"
+    },
+    "en": "thread 値 thread {{.other}} {{if .x}} `approve` <@123>\n/end",
+    "ja": "スレッド 値 thread {{.other}} {{if .x}} `approve` <@123>\n/end"
+  },
+  {
+    "name": "supervision.wait_thread_link/ordinary",
+    "id": "supervision.wait_thread_link",
+    "values": {
+      "thread": "42",
+      "link": "https://example.invalid/thread/42"
+    },
+    "en": "thread 42 (https://example.invalid/thread/42)",
+    "ja": "スレッド 42 (https://example.invalid/thread/42)"
+  },
+  {
+    "name": "supervision.wait_thread_link/opaque",
+    "id": "supervision.wait_thread_link",
+    "values": {
+      "thread": "値 thread {{.other}} {{if .x}} `approve` <@123>\n/end",
+      "link": "値 link {{.other}} {{if .x}} `approve` <@123>\n/end"
+    },
+    "en": "thread 値 thread {{.other}} {{if .x}} `approve` <@123>\n/end (値 link {{.other}} {{if .x}} `approve` <@123>\n/end)",
+    "ja": "スレッド 値 thread {{.other}} {{if .x}} `approve` <@123>\n/end (値 link {{.other}} {{if .x}} `approve` <@123>\n/end)"
+  },
+  {
+    "name": "supervision.capacity_wait/ordinary",
+    "id": "supervision.capacity_wait",
+    "values": {
+      "threads": "thread 42, thread 43 (https://example.invalid/thread/43)"
+    },
+    "en": "This waits until another conversation with the supervisor ends its turn. Running: thread 42, thread 43 (https://example.invalid/thread/43).",
+    "ja": "スーパーバイザーとの別の会話のターンが終了するまで待機します。実行中: thread 42, thread 43 (https://example.invalid/thread/43)。"
+  },
+  {
+    "name": "supervision.capacity_wait/opaque",
+    "id": "supervision.capacity_wait",
+    "values": {
+      "threads": "値 threads {{.other}} {{if .x}} `approve` <@123>\n/end"
+    },
+    "en": "This waits until another conversation with the supervisor ends its turn. Running: 値 threads {{.other}} {{if .x}} `approve` <@123>\n/end.",
+    "ja": "スーパーバイザーとの別の会話のターンが終了するまで待機します。実行中: 値 threads {{.other}} {{if .x}} `approve` <@123>\n/end。"
+  },
+  {
+    "name": "supervision.digest_one/ordinary",
+    "id": "supervision.digest_one",
+    "values": {},
+    "en": "1 report held since the last digest:",
+    "ja": "前回のダイジェスト以降に保留された報告 1 件:"
+  },
+  {
+    "name": "supervision.digest_one/opaque",
+    "id": "supervision.digest_one",
+    "values": {},
+    "en": "1 report held since the last digest:",
+    "ja": "前回のダイジェスト以降に保留された報告 1 件:"
+  },
+  {
+    "name": "supervision.digest_many/ordinary",
+    "id": "supervision.digest_many",
+    "values": {
+      "count": "2"
+    },
+    "en": "2 reports held since the last digest:",
+    "ja": "前回のダイジェスト以降に保留された報告 2 件:"
+  },
+  {
+    "name": "supervision.digest_many/opaque",
+    "id": "supervision.digest_many",
+    "values": {
+      "count": "値 count {{.other}} {{if .x}} `approve` <@123>\n/end"
+    },
+    "en": "値 count {{.other}} {{if .x}} `approve` <@123>\n/end reports held since the last digest:",
+    "ja": "前回のダイジェスト以降に保留された報告 値 count {{.other}} {{if .x}} `approve` <@123>\n/end 件:"
+  },
+  {
+    "name": "supervision.quiet_ended/ordinary",
+    "id": "supervision.quiet_ended",
+    "values": {
+      "names": "@Alice once, @Bob 2 times"
+    },
+    "en": "Quiet hours are over. Named during them: @Alice once, @Bob 2 times.",
+    "ja": "通知休止時間が終了しました。その間に名前が挙がった人: @Alice once, @Bob 2 times。"
+  },
+  {
+    "name": "supervision.quiet_ended/opaque",
+    "id": "supervision.quiet_ended",
+    "values": {
+      "names": "値 names {{.other}} {{if .x}} `approve` <@123>\n/end"
+    },
+    "en": "Quiet hours are over. Named during them: 値 names {{.other}} {{if .x}} `approve` <@123>\n/end.",
+    "ja": "通知休止時間が終了しました。その間に名前が挙がった人: 値 names {{.other}} {{if .x}} `approve` <@123>\n/end。"
+  },
+  {
+    "name": "supervision.once/ordinary",
+    "id": "supervision.once",
+    "values": {},
+    "en": "once",
+    "ja": "1 回"
+  },
+  {
+    "name": "supervision.once/opaque",
+    "id": "supervision.once",
+    "values": {},
+    "en": "once",
+    "ja": "1 回"
+  },
+  {
+    "name": "supervision.times/ordinary",
+    "id": "supervision.times",
+    "values": {
+      "count": "2"
+    },
+    "en": "2 times",
+    "ja": "2 回"
+  },
+  {
+    "name": "supervision.times/opaque",
+    "id": "supervision.times",
+    "values": {
+      "count": "値 count {{.other}} {{if .x}} `approve` <@123>\n/end"
+    },
+    "en": "値 count {{.other}} {{if .x}} `approve` <@123>\n/end times",
+    "ja": "値 count {{.other}} {{if .x}} `approve` <@123>\n/end 回"
+  },
+  {
+    "name": "supervision.named/ordinary",
+    "id": "supervision.named",
+    "values": {
+      "name": "Alice",
+      "times": "once"
+    },
+    "en": "@Alice once",
+    "ja": "@Alice once"
+  },
+  {
+    "name": "supervision.named/opaque",
+    "id": "supervision.named",
+    "values": {
+      "name": "値 name {{.other}} {{if .x}} `approve` <@123>\n/end",
+      "times": "値 times {{.other}} {{if .x}} `approve` <@123>\n/end"
+    },
+    "en": "@値 name {{.other}} {{if .x}} `approve` <@123>\n/end 値 times {{.other}} {{if .x}} `approve` <@123>\n/end",
+    "ja": "@値 name {{.other}} {{if .x}} `approve` <@123>\n/end 値 times {{.other}} {{if .x}} `approve` <@123>\n/end"
+  },
+  {
+    "name": "supervision.capacity_wait/empty",
+    "id": "supervision.capacity_wait",
+    "values": {
+      "threads": ""
+    },
+    "en": "This waits until another conversation with the supervisor ends its turn. Running: .",
+    "ja": "スーパーバイザーとの別の会話のターンが終了するまで待機します。実行中: 。"
+  },
+  {
+    "name": "supervision.quiet_ended/empty",
+    "id": "supervision.quiet_ended",
+    "values": {
+      "names": ""
+    },
+    "en": "Quiet hours are over. Named during them: .",
+    "ja": "通知休止時間が終了しました。その間に名前が挙がった人: 。"
+  },
+  {
+    "name": "supervision.unavailable_detail/empty",
+    "id": "supervision.unavailable_detail",
+    "values": {
+      "detail": ""
+    },
+    "en": "The supervisor is unavailable; worker management is unavailable.\n",
+    "ja": "スーパーバイザーが利用できないため、ワーカー管理を利用できません。\n"
+  }
+]
