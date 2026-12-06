@@ -121,8 +121,8 @@ func newWakeTest(t *testing.T, more ...func(cfg map[string]any)) *wakeTest {
 	}
 	r, conv := svRoot(t, true, append([]func(map[string]any){listRepo}, more...)...)
 	wt := &wakeTest{r: r, conv: conv, repo: repo, clk: &wakeClock{}}
-	coreHook = func(c *core.Core) { c.Machine.Now = wt.clk.Now }
-	wakerHook = func(w *supervisor.Waker) {
+	hooksAt(t, wt.r.root).core = func(c *core.Core) { c.Machine.Now = wt.clk.Now }
+	hooksAt(t, wt.r.root).waker = func(w *supervisor.Waker) {
 		if b := wt.before.Swap(nil); b != nil {
 			(*b)()
 		}
@@ -147,7 +147,6 @@ func newWakeTest(t *testing.T, more ...func(cfg map[string]any)) *wakeTest {
 		}
 		wt.waker = w
 	}
-	t.Cleanup(func() { wakerHook, coreHook = nil, nil })
 	return wt
 }
 
@@ -324,6 +323,7 @@ func (wt *wakeTest) hour() {
 // period and not before; ten within the quiet period start one more, whose
 // digest names each of them once.
 func TestWakeOncePerTurnEndAndPerBurst(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t)
 	stop, owner, sv := wt.start(t)
 	defer stop()
@@ -393,6 +393,7 @@ func TestWakeOncePerTurnEndAndPerBurst(t *testing.T) {
 // send is refused as busy, and they start exactly one more turn after it
 // ends.
 func TestWakeAfterTheSupervisorsTurn(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t)
 	stop, owner, sv := wt.start(t)
 	defer stop()
@@ -439,6 +440,7 @@ func TestWakeAfterTheSupervisorsTurn(t *testing.T) {
 // nothing, and with every thread idle for an hour the supervisor gets no
 // message and its agent no input.
 func TestWakeNotByItsOwnThreadOtherScopesOrAnIdleHour(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t)
 	stop, owner, sv := wt.start(t)
 	defer stop()
@@ -477,6 +479,7 @@ func TestWakeNotByItsOwnThreadOtherScopesOrAnIdleHour(t *testing.T) {
 // the wake: after the restart the supervisor is woken once for it, not
 // twice and not never.
 func TestWakeOnceAcrossARestart(t *testing.T) {
+	t.Parallel()
 	for _, step := range []string{"quiet", "stored", "sent"} {
 		t.Run(step, func(t *testing.T) {
 			wt := newWakeTest(t)
@@ -541,6 +544,7 @@ func TestWakeOnceAcrossARestart(t *testing.T) {
 // to it, since the send would be the answer: it wakes the supervisor once,
 // after a person answered and that turn ended.
 func TestWakeNotIntoAnOpenQuestion(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t)
 	stop, owner, sv := wt.start(t)
 	defer stop()
@@ -595,6 +599,7 @@ func TestWakeNotIntoAnOpenQuestion(t *testing.T) {
 // the daemon replaced, does not wake the new supervisor, though it is read
 // again after the restart while the new thread is the current one.
 func TestWakeNotByAnEarlierSupervisor(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t)
 	stop, owner, first := wt.start(t)
 	ctx := context.Background()
@@ -646,6 +651,7 @@ func TestWakeNotByAnEarlierSupervisor(t *testing.T) {
 // own: the core takes a send's key once per scope, and a thread whose
 // resume failed takes it without reading the digest (#443).
 func TestWakeReachesTheReplacingSupervisor(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t)
 	stopped := errors.New("stopped here")
 	h := func(at string) error {
@@ -705,6 +711,7 @@ func TestWakeReachesTheReplacingSupervisor(t *testing.T) {
 // the first daemon that runs with the supervisor wrote it, so it wakes the
 // supervisor (#445).
 func TestWakeByATurnEndWrittenAtTheFirstStart(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t, func(cfg map[string]any) {
 		delete(cfg["scopes"].([]map[string]any)[0], "supervisor")
 	})
@@ -782,6 +789,7 @@ func TestWakeByATurnEndWrittenAtTheFirstStart(t *testing.T) {
 // older supervisor thread once a person reopens that one, with no further
 // turn end (#670).
 func TestWakeReachesAReopenedOlderSupervisor(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t)
 	stop, owner, first := wt.start(t)
 	ctx := context.Background()

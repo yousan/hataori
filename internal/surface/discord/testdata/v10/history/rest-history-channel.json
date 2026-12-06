@@ -1,0 +1,47 @@
+{
+ "body": {
+  "flags": 0,
+  "guild_id": "1000000000000000003",
+  "id": "1000000000000000004",
+  "last_message_id": "1000000000000000019",
+  "name": "hataori-test-history",
+  "nsfw": false,
+  "parent_id": null,
+  "permission_overwrites": [
+   {
+    "allow": "274877973504",
+    "deny": "0",
+    "id": "1000000000000000002",
+    "type": 1
+   },
+   {
+    "allow": "0",
+    "deny": "1024",
+    "id": "1000000000000000003",
+    "type": 0
+   }
+  ],
+  "position": 5,
+  "rate_limit_per_user": 0,
+  "topic": "[hataori test] fixture for the history capture of hataori #886. Do not post here.",
+  "type": 0
+ },
+ "date": "2026-12-02T09:03:33Z",
+ "headers": {
+  "content-type": "application/json",
+  "via": "1.1 google",
+  "x-ratelimit-bucket": "00000000000000000000000000000007",
+  "x-ratelimit-limit": "1000",
+  "x-ratelimit-remaining": "999",
+  "x-ratelimit-reset": "1796202213.330",
+  "x-ratelimit-reset-after": "0.001"
+ },
+ "request": {
+  "body": null,
+  "files": [],
+  "method": "GET",
+  "path": "/channels/1000000000000000004"
+ },
+ "source": "rest",
+ "status": 200
+}

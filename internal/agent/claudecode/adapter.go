@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -47,6 +48,8 @@ type Adapter struct {
 	passEnv      []string
 
 	environ func() []string // the daemon's environment; os.Environ unless a test sets it
+
+	reportVersion *agent.ObservedCLIVersion
 }
 
 var _ agent.Adapter = (*Adapter)(nil)
@@ -62,7 +65,7 @@ func New(settings []byte) (agent.Adapter, error) {
 		}
 	}
 	a := &Adapter{command: strings.TrimSpace(c.Command), hataori: strings.TrimSpace(c.Hataori),
-		hookTimeout: 24 * time.Hour, passEnv: c.PassEnv, environ: os.Environ}
+		hookTimeout: 24 * time.Hour, passEnv: c.PassEnv, environ: os.Environ, reportVersion: new(agent.ObservedCLIVersion)}
 	if a.command == "" {
 		a.command = "claude"
 	}
@@ -322,6 +325,7 @@ func (a *Adapter) Probe(ctx context.Context, spec agent.Spec) (agent.Health, err
 	var h agent.Health
 	out, err := a.run(ctx, spec, "--version")
 	if err != nil {
+		h.Unknown = !errors.Is(err, exec.ErrNotFound) && !errors.Is(err, os.ErrNotExist)
 		h.Detail = "not installed: " + err.Error()
 		return h, nil
 	}
@@ -330,13 +334,16 @@ func (a *Adapter) Probe(ctx context.Context, spec agent.Spec) (agent.Health, err
 	out, err = a.run(ctx, spec, "auth", "status")
 	loggedIn, jerr := ParseStatus(out)
 	if jerr != nil {
+		h.Unknown = true
 		if err == nil {
 			err = jerr
 		}
 		h.Detail = "auth status: " + err.Error()
 		return h, nil
 	}
+	h.SharedLogin = err == nil && SharedLogin(out)
 	h.LoggedIn = loggedIn
+	h.Unknown = ctx.Err() != nil
 	if !loggedIn {
 		h.Detail = "not logged in"
 	}
@@ -349,5 +356,17 @@ func (a *Adapter) run(ctx context.Context, spec agent.Spec, args ...string) ([]b
 	cmd := exec.CommandContext(ctx, a.command, args...)
 	cmd.Env = a.loginEnv(spec)
 	cmd.Dir = os.TempDir()
-	return cmd.Output()
+	out, err := cmd.Output()
+	if err == nil && len(args) == 1 && args[0] == "--version" {
+		version, _, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
+		a.reportVersion.Store(version)
+	}
+	return out, err
+}
+
+// ForWorker excludes ambient pass_env credentials from both probes and launches.
+func (a *Adapter) ForWorker() agent.Adapter {
+	copy := *a
+	copy.passEnv = nil
+	return &copy
 }

@@ -5,7 +5,6 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net"
 	"net/http"
 	"net/url"
@@ -38,14 +37,16 @@ type operateRig struct {
 	logged func() string
 }
 
-func newOperateRig(t *testing.T, idle string) *operateRig {
+// newOperateRig starts the rig's daemon, whose dashboard reads clock when
+// it is not nil.
+func newOperateRig(t *testing.T, idle string, clock *testClock) *operateRig {
 	t.Helper()
-	return newOperateRigWith(t, idle, true)
+	return newOperateRigWith(t, idle, true, clock)
 }
 
 // newOperateRigWith is newOperateRig with host_input set to input. The
 // pane shows a prompt first, which puts its cursor after it.
-func newOperateRigWith(t *testing.T, idle string, input bool) *operateRig {
+func newOperateRigWith(t *testing.T, idle string, input bool, clock *testClock) *operateRig {
 	t.Helper()
 	if _, err := exec.LookPath("tmux"); err != nil {
 		if os.Getenv("CI") != "" {
@@ -53,18 +54,24 @@ func newOperateRigWith(t *testing.T, idle string, input bool) *operateRig {
 		}
 		t.Skip("no tmux")
 	}
-	tmpdir, err := os.MkdirTemp("/tmp", "ho") // short on macOS too: a socket path is limited
-	if err != nil {
-		t.Fatal(err)
+	// A server of the test's own, and its socket, removed when the test ends.
+	sock := []string{"-L", ownTmuxServer("hataori-dash-operate-test"), "-f", "/dev/null"}
+	tmux := func(args ...string) *exec.Cmd {
+		cmd := exec.Command("tmux", slices.Concat(sock, args)...)
+		cmd.Env = append(os.Environ(), "TMUX=")
+		return cmd
 	}
-	t.Cleanup(func() { os.RemoveAll(tmpdir) })
-	t.Setenv("TMUX", "")
-	t.Setenv("TMUX_TMPDIR", tmpdir) // the server's socket is in a directory of the test's own
-	sock := []string{"-L", fmt.Sprintf("hataori-dash-operate-test-%d", os.Getpid()), "-f", "/dev/null"}
+	t.Cleanup(func() {
+		out, _ := tmux("display-message", "-p", "#{socket_path}").Output()
+		tmux("kill-server").Run()
+		if p := strings.TrimSpace(string(out)); p != "" {
+			os.Remove(p)
+		}
+	})
 	r := &operateRig{passkeyDash: newPasskeyDash(t), got: filepath.Join(t.TempDir(), "got")}
 	r.tmux = func(args ...string) string {
 		t.Helper()
-		out, err := exec.Command("tmux", slices.Concat(sock, args)...).CombinedOutput()
+		out, err := tmux(args...).CombinedOutput()
 		if err != nil {
 			t.Fatalf("tmux %v: %v\n%s", args, err, out)
 		}
@@ -74,12 +81,13 @@ func newOperateRigWith(t *testing.T, idle string, input bool) *operateRig {
 	// Enter's \r would be read as \n (#514).
 	ready := filepath.Join(t.TempDir(), "ready")
 	r.tmux("new-session", "-d", "-s", "work", "-x", "100", "-y", "30", "sh", "-c", "printf 'ready> '; stty raw -echo && : > "+ready+"; exec cat > "+r.got)
-	t.Cleanup(func() { exec.Command("tmux", slices.Concat(sock, []string{"kill-server"})...).Run() })
 	eventually(t, "the pane's terminal in raw mode", 10*time.Second, func() bool { _, err := os.Stat(ready); return err == nil })
 	r.pane = r.tmux("display-message", "-p", "-t", "work:0", "#{pane_id}")
 	r.device = r.tmux("display-message", "-p", "-t", "work:0", "#{pane_tty}")
-	hostTermsHook = func(l *hostterm.Lister) { l.Tmux = sock }
-	t.Cleanup(func() { hostTermsHook = nil })
+	hooksAt(t, r.root).hostTerms = func(l *hostterm.Lister) { l.Tmux = sock }
+	if clock != nil {
+		hooksAt(t, r.root).dashboardNow = clock.now
+	}
 	setConfig(t, r.root, func(cfg map[string]any) {
 		cfg["host_terminals"], cfg["host_input"], cfg["host_input_idle"] = true, input, idle
 	})
@@ -183,7 +191,8 @@ func (r *operateRig) noMarkerLogged(t *testing.T) {
 // its log line says so; an operation that ends by itself, after the idle
 // period, closes the WebSocket with the reason.
 func TestDashboardOperateOnTheLoopbackListener(t *testing.T) {
-	r := newOperateRig(t, "2s")
+	t.Parallel()
+	r := newOperateRig(t, "2s", nil)
 	base := r.localBase(t)
 	s := r.localSession(t)
 	c := r.dial(t, base)
@@ -224,7 +233,8 @@ func TestDashboardOperateOnTheLoopbackListener(t *testing.T) {
 // Pane disappearance has its own idle period: slow tmux commands must
 // not race the short idle-expiry check above.
 func TestDashboardOperateEndsWhenThePaneGoes(t *testing.T) {
-	r := newOperateRig(t, "5m")
+	t.Parallel()
+	r := newOperateRig(t, "5m", nil)
 	base := r.localBase(t)
 	s := r.localSession(t)
 	c := r.dial(t, base)
@@ -249,7 +259,8 @@ func TestDashboardOperateEndsWhenThePaneGoes(t *testing.T) {
 // the user, and a check made to start cannot sign anyone in. A person with
 // a passkey needs the check even right after signing in.
 func TestDashboardOperateOnTheWebNeedsAPasskeyCheck(t *testing.T) {
-	r := newOperateRig(t, "5m")
+	t.Parallel()
+	r := newOperateRig(t, "5m", nil)
 	k := &softKey{rpID: webName, origin: r.web}
 	s, reg := r.webLink()
 	code, body, cred := r.register(k, s, reg)
@@ -320,8 +331,9 @@ func TestDashboardOperateOnTheWebNeedsAPasskeyCheck(t *testing.T) {
 // five minutes of the session's sign-in, and is refused after, with a
 // reason the page shows.
 func TestDashboardOperateOnTheWebWithoutAPasskey(t *testing.T) {
-	clock := useClock(t)
-	r := newOperateRig(t, "5m")
+	t.Parallel()
+	clock := newClock()
+	r := newOperateRig(t, "5m", clock)
 	clock.add(2 * time.Second) // a sign-in in the second the server started counts as before it
 	s, _ := r.webLink()
 	if code, b := r.post(dashboard.OperateCheckPath, s, map[string]any{"pane": r.pane}); code != http.StatusOK || !strings.Contains(string(b), `"needs":"nothing"`) {
@@ -350,8 +362,9 @@ func TestDashboardOperateOnTheWebWithoutAPasskey(t *testing.T) {
 // passkeys and then do without a check; a fresh link after the removal
 // can, as for any person with no passkey.
 func TestDashboardOperateOnTheWebCannotGoAroundTheCheck(t *testing.T) {
-	clock := useClock(t)
-	r := newOperateRig(t, "5m")
+	t.Parallel()
+	clock := newClock()
+	r := newOperateRig(t, "5m", clock)
 	clock.add(2 * time.Second) // a sign-in in the second the server started counts as before it
 	k := &softKey{rpID: webName, origin: r.web}
 	s, reg := r.webLink()
@@ -418,7 +431,8 @@ func TestDashboardOperateOnTheWebCannotGoAroundTheCheck(t *testing.T) {
 // A session a passkey made does without a check only through one: its
 // person had a passkey, even if it is gone now.
 func TestDashboardOperateOnTheWebAPasskeySessionNeedsACheck(t *testing.T) {
-	r := newOperateRig(t, "5m")
+	t.Parallel()
+	r := newOperateRig(t, "5m", nil)
 	k := &softKey{rpID: webName, origin: r.web}
 	s, reg := r.webLink()
 	if code, body, _ := r.register(k, s, reg); code != http.StatusOK {

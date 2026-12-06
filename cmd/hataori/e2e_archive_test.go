@@ -12,6 +12,7 @@ import (
 
 	"github.com/yousan/hataori/internal/agent/fake"
 	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/host"
 	"github.com/yousan/hataori/internal/store"
 	"github.com/yousan/hataori/internal/surface"
 	fakesurface "github.com/yousan/hataori/internal/surface/fake"
@@ -140,6 +141,7 @@ func TestArchiveWhenAsleep(t *testing.T) {
 
 // A thread closed while it is idle has its chat thread archived.
 func TestArchiveWhenClosed(t *testing.T) {
+	t.Parallel()
 	r := archiveRoot(t, true, "1h")
 	startDaemon(t, r.root)
 	r.connected(t)
@@ -188,7 +190,7 @@ func (r *chatRoot) leftAlone(t *testing.T, there surface.Conversation) {
 // second is left as it is, all the way to the thread's removal.
 func TestArchiveLeavesAChatThreadThatWasThere(t *testing.T) {
 	r := archiveRoot(t, true, "1s")
-	stop := runDaemon(t, r.root)
+	stop, logged := runDaemonLog(t, r.root)
 	r.connected(t)
 	r.driver.Inject(c1, fakesurface.Webhook(e2eHook), "!go repo:"+bareRepo(t)+" reply a")
 	th := r.thread(t, 0)
@@ -219,7 +221,7 @@ func TestArchiveLeavesAChatThreadThatWasThere(t *testing.T) {
 	if _, err := db.Exec(`UPDATE links SET since = 1 WHERE thread_id = ? AND opened = 1`, num); err != nil {
 		t.Fatal(err)
 	}
-	stop = runDaemon(t, r.root)
+	stop, logged = runDaemonLog(t, r.root)
 	defer stop()
 	r.connected(t)
 	r.driver.Inject(there, fakesurface.Person(e2eOwner), "reply c")
@@ -232,6 +234,16 @@ func TestArchiveLeavesAChatThreadThatWasThere(t *testing.T) {
 	n := len(r.setThreads(th))
 	for _, verb := range []string{"close", "remove"} {
 		if code, _, errOut := cli(t, verb, "--root", r.root, num); code != 0 {
+			t.Logf("the daemon logged:\n%s", logged())
+			dirs, _ := filepath.Glob(filepath.Join(r.root, "state", "sessions", "*"))
+			for _, dir := range dirs {
+				for _, name := range []string{host.StatusFile, host.HostLog} {
+					b, err := os.ReadFile(filepath.Join(dir, name))
+					t.Logf("session %s %s (read: %v):\n%s", filepath.Base(dir), name, err, b)
+				}
+				_, err := os.Stat(host.SocketPath(dir))
+				t.Logf("session %s socket stat: %v", filepath.Base(dir), err)
+			}
 			t.Fatalf("%s: %d %s", verb, code, errOut)
 		}
 	}
@@ -251,6 +263,7 @@ func TestArchiveLeavesAChatThreadThatWasThere(t *testing.T) {
 // that cannot set a thread's flags, an asleep thread's chat thread is left
 // open.
 func TestArchiveWhenAsleepLeftOpen(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		on       bool
@@ -286,6 +299,7 @@ func TestArchiveWhenAsleepLeftOpen(t *testing.T) {
 // An archive that fails is logged once, not tried again, and changes
 // nothing else: the thread is asleep, and the next message resumes it.
 func TestArchiveFailureIsLoggedOnce(t *testing.T) {
+	t.Parallel()
 	r := archiveRoot(t, true, "1s")
 	r.driver.Fail(fakesurface.OpSetThread, 1, nil) // a second try would succeed
 	logged := startDaemonLog(t, r.root)
@@ -310,6 +324,7 @@ func TestArchiveFailureIsLoggedOnce(t *testing.T) {
 // own client (show_in), has those chat threads archived too: the option is
 // the thread's scope's, whichever client shows it.
 func TestArchiveWhenAsleepOnASecondSurface(t *testing.T) {
+	t.Parallel()
 	var two *fakesurface.Driver
 	r := newChatRoot(t, func(cfg map[string]any) {
 		root := cfg["drivers"].(map[string]any)[fakeSurface].(map[string]any)["id"].(string)

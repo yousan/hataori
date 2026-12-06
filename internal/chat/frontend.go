@@ -13,8 +13,10 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/yousan/hataori/internal/activity"
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/people"
+	"github.com/yousan/hataori/internal/report"
 	"github.com/yousan/hataori/internal/session"
 	"github.com/yousan/hataori/internal/store"
 	"github.com/yousan/hataori/internal/surface"
@@ -25,16 +27,25 @@ import (
 // against the people config (design, section 5.1).
 type Scope struct {
 	Enabled bool
+	Calls   string
+	Repo    string
+	// Conversations allows new conversations; existing ones keep accepting input.
+	Conversations bool
 }
 
 // FrontEnd shows threads in one chat service. It is the surface.Sink of its
 // driver and the control.ScopeOwner of its scopes.
 type FrontEnd struct {
-	Name    string // the client's name, as scopes name their owner
-	Driver  surface.Driver
-	Outbox  *Outbox
-	API     func(control.Caller) control.API // the core, as one caller
-	Trigger string                           // the word that starts a thread
+	// ReportDraft is nil when automatic offers are disabled. It reads only the
+	// private report metadata, never conversation contents.
+	ReportDraft func(context.Context, int64, uint64) (report.Draft, uint64, error)
+	// ReportSummary runs only for an authenticated owner choice on its offer.
+	ReportSummary func(context.Context, int64, uint64) (report.Draft, error)
+	Name          string // the client's name, as scopes name their owner
+	Driver        surface.Driver
+	Outbox        *Outbox
+	API           func(control.Caller) control.API // the core, as one caller
+	Trigger       string                           // the word that starts a thread
 	// People is the instance's people config. The front end uses it only
 	// to find the owner: whether a direct message is the owner's, the
 	// owner's id on this service to send the login alert to, and whose
@@ -55,6 +66,12 @@ type FrontEnd struct {
 	// scope's supervisor, by scope, of any client: a link here may show
 	// another client's scope (#657).
 	Supervisors map[string]Posts
+	// CheckCall authorizes before the front end asks the service or stores a call.
+	CheckCall func(scope, from string) error
+	// Converse starts or retries a conversation as the message's author.
+	Converse func(ctx context.Context, scope, thread, key, from, text string, at time.Time) (control.ThreadID, error)
+	// Retry keeps the resolved thread and scope, including through a show_in link.
+	Retry func(ctx context.Context, scope string, id control.ThreadID, key, from string, in control.Input) error
 	// Supervisor returns a scope's supervisor's own thread, 0 when it has
 	// none: what a message in an earlier one that is closed names
 	// (core.Core.SupervisorThread). Nil: no thread is named.
@@ -72,6 +89,11 @@ type FrontEnd struct {
 	// FileDir is where the front end keeps the copies of the files it
 	// posts, taken when it checks them. Without it no file is posted.
 	FileDir string
+	// ProgressLogs overrides detailed activity publication by source scope.
+	// A missing scope is enabled. It does not change ordinary replies.
+	ProgressLogs map[string]bool
+	// ProgressLogModes overrides legacy booleans by source scope. Read at startup.
+	ProgressLogModes map[string]activity.Mode
 
 	// Drivers returns the driver of a client, this front end's or another's,
 	// for reading the text of a message given there; nil for one there is
@@ -87,6 +109,9 @@ type FrontEnd struct {
 	// is for: control.WayWeb when the instance has a web listener, since a
 	// loopback link is of no use on a phone; empty otherwise.
 	SignInWay control.Way
+	// SignInHost is the actual host running this instance, for private
+	// loopback-link guidance. Empty means unknown; never infer it from a URL.
+	SignInHost string
 
 	loginOnce sync.Once
 	login     *logins
@@ -153,10 +178,11 @@ func (f *FrontEnd) Run(ctx context.Context) error {
 		}
 	}
 	var wg sync.WaitGroup
-	wg.Add(4)
+	wg.Add(5)
 	go func() { defer wg.Done(); f.runCatchUp(ctx) }()
 	go func() { defer wg.Done(); f.Outbox.Run(ctx) }()
 	go func() { defer wg.Done(); f.runLogins(ctx) }()
+	go func() { defer wg.Done(); f.runReportOffers(ctx) }()
 	go func() {
 		defer wg.Done()
 		for ctx.Err() == nil {
@@ -188,25 +214,26 @@ func (f *FrontEnd) context() context.Context {
 // trigger's Start, whose key is the trigger message's id, the thread is
 // opened from the trigger message (threadOf); for one another client
 // makes, in the channel.
-func (f *FrontEnd) NewThread(ctx context.Context, scope, key, title string) (control.LinkRef, error) {
+func (f *FrontEnd) NewThread(ctx context.Context, scope, key, title string) (control.LinkRef, bool, error) {
 	var n int
 	err := f.Outbox.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM chat_triggers WHERE client = ? AND channel = ? AND message = ?`,
 		f.Name, scope, key).Scan(&n)
 	if err != nil {
-		return control.LinkRef{}, err
+		return control.LinkRef{}, false, err
 	}
 	thread := ""
+	var opened bool
 	if n > 0 {
-		thread, err = f.threadOf(ctx, surface.MessageRef{Conv: surface.Conversation{Channel: scope}, ID: key}, title)
+		thread, opened, err = f.threadOf(ctx, surface.MessageRef{Conv: surface.Conversation{Channel: scope}, ID: key}, title)
 	} else {
 		var conv surface.Conversation
-		conv, err = f.Driver.OpenThread(ctx, surface.Conversation{Channel: scope}, title)
+		conv, opened, err = f.Driver.OpenThread(ctx, surface.Conversation{Channel: scope}, title)
 		thread = conv.Thread
 	}
 	if err != nil {
-		return control.LinkRef{}, err
+		return control.LinkRef{}, false, err
 	}
-	return control.LinkRef{Client: f.Name, Channel: scope, Thread: thread}, nil
+	return control.LinkRef{Client: f.Name, Channel: scope, Thread: thread}, opened, nil
 }
 
 // from is the id the core resolves an author's input by.
@@ -260,10 +287,14 @@ func (f *FrontEnd) handle(in surface.Inbound) error {
 			return err
 		}
 		text = in.Text
+		if in.Call {
+			text = stripOwnMentions(in)
+		}
+		text = f.workerCallOrder(in, text)
 	}
 	o, ok := parseTrigger(f.Trigger, text)
 	if !ok {
-		return nil
+		return f.call(in)
 	}
 	o = f.newWords(o)
 	if arg, ok := attachArg(o); ok && !f.Driver.Limits().Commands {
@@ -304,7 +335,7 @@ func (f *FrontEnd) handle(in surface.Inbound) error {
 		return nil // stored by a concurrent delivery of another text
 	}
 	ref := in.Ref
-	_, err = f.start(ctx, request{author: in.Author, conv: in.Ref.Conv, key: in.Ref.ID, reply: &ref}, f.newWords(o), n)
+	_, err = f.start(ctx, request{author: in.Author, conv: in.Ref.Conv, key: in.Ref.ID, at: in.Time, reply: &ref, files: attachmentsOf(in)}, f.newWords(o), n)
 	return err
 }
 
@@ -312,8 +343,11 @@ func (f *FrontEnd) handle(in surface.Inbound) error {
 type request struct {
 	author surface.Author
 	conv   surface.Conversation // where it was asked; its channel is the scope
+	thread string               // an unlinked chat thread an order-call reuses; otherwise open one
 	key    string               // the Start's key, under which chat_triggers keeps it
+	at     time.Time            // the trigger message's service time; zero for a command
 	reply  *surface.MessageRef  // what an answer replies to
+	files  []control.IncomingFile
 }
 
 // refuseEffort answers a trigger whose effort the core does not know. It
@@ -388,7 +422,7 @@ func (f *FrontEnd) remember(ctx context.Context, ref surface.MessageRef, text st
 // started.
 func (f *FrontEnd) start(ctx context.Context, r request, o order, n int64) (control.ThreadID, error) {
 	channel := r.conv.Channel
-	api := f.API(control.Caller{From: f.from(r.author), Scopes: []string{channel},
+	api := f.API(control.Caller{Webhook: r.author.Kind == surface.Webhook, From: f.from(r.author), Scopes: []string{channel},
 		May: control.OpRead | control.OpStart})
 	// The trigger message gets the turn's lamp; a command has none, and
 	// its prompt stands for it.
@@ -399,10 +433,10 @@ func (f *FrontEnd) start(ctx context.Context, r request, o order, n int64) (cont
 	if err := f.rememberSender(ctx, r.key, s); err != nil {
 		return 0, err
 	}
-	// No thread is named: once the core allows the Start, it asks this
-	// front end for one (NewThread), which opens it from the trigger.
-	id, startErr := api.Start(ctx, control.StartRequest{Key: r.key, Scope: channel, Repo: o.Repo,
-		Agent: o.Agent, Model: o.Model, Effort: o.Effort, Input: control.Input{Text: o.Prompt}})
+	// In the channel, the core asks this front end to open a chat thread
+	// on the trigger. An existing unlinked chat thread is linked in place.
+	id, startErr := api.Start(ctx, control.StartRequest{Machine: o.Machine, Key: r.key, Scope: channel, Thread: r.thread, Repo: o.Repo,
+		Agent: o.Agent, Model: o.Model, Effort: o.Effort, Input: control.Input{Text: o.Prompt, Attachments: r.files}, Since: r.at})
 	switch {
 	case errors.Is(startErr, control.ErrForbidden), errors.Is(startErr, control.ErrUnknownAgent):
 		return 0, nil // the core logged it; nothing is shown to the author
@@ -410,6 +444,10 @@ func (f *FrontEnd) start(ctx context.Context, r request, o order, n int64) (cont
 		return 0, f.refuseEffort(ctx, r, o, n)
 	case errors.Is(startErr, control.ErrStopped):
 		return 0, f.refuseStopped(ctx, r, n, startErr)
+	}
+	if id == 0 && o.Machine != "" && (errors.Is(startErr, session.ErrRefused) || errors.Is(startErr, surface.ErrRefused)) {
+		err := f.Outbox.Write(ctx, Row{Event: 0, Part: int(n), Conv: r.conv, Message: surface.Message{Text: "Nothing was started: " + startErr.Error(), ReplyTo: r.reply}})
+		return 0, err
 	}
 	if id == 0 {
 		f.Log.Error("trigger: start failed", "scope", channel, "message", r.key, "err", startErr)
@@ -454,32 +492,33 @@ func (f *FrontEnd) start(ctx context.Context, r request, o order, n int64) (cont
 // /new command is no message: its thread is opened in the channel alone.
 // Its title is the prompt's first line; the driver cuts it to what the
 // service takes.
-func (f *FrontEnd) threadOf(ctx context.Context, ref surface.MessageRef, prompt string) (string, error) {
+func (f *FrontEnd) threadOf(ctx context.Context, ref surface.MessageRef, prompt string) (string, bool, error) {
 	f.opening.Lock()
 	defer f.opening.Unlock()
 	db := f.Outbox.Store.DB
 	var thread string
-	if err := db.QueryRowContext(ctx, `SELECT thread FROM chat_triggers WHERE client = ? AND channel = ? AND message = ?`,
-		f.Name, ref.Conv.Channel, ref.ID).Scan(&thread); err != nil {
-		return "", err
+	var opened bool
+	if err := db.QueryRowContext(ctx, `SELECT thread, opened FROM chat_triggers WHERE client = ? AND channel = ? AND message = ?`,
+		f.Name, ref.Conv.Channel, ref.ID).Scan(&thread, &opened); err != nil {
+		return "", false, err
 	}
 	if thread != "" {
-		return thread, nil
+		return thread, opened, nil
 	}
 	title, _, _ := strings.Cut(strings.TrimSpace(prompt), "\n")
 	from := ref.ID
 	if strings.HasPrefix(from, commandKey) {
 		from = ""
 	}
-	conv, err := f.Driver.OpenThread(ctx, surface.Conversation{Channel: ref.Conv.Channel, Thread: from}, strings.TrimSpace(title))
+	conv, opened, err := f.Driver.OpenThread(ctx, surface.Conversation{Channel: ref.Conv.Channel, Thread: from}, strings.TrimSpace(title))
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
-	if _, err := db.ExecContext(ctx, `UPDATE chat_triggers SET thread = ? WHERE client = ? AND channel = ? AND message = ?`,
-		conv.Thread, f.Name, ref.Conv.Channel, ref.ID); err != nil {
-		return "", err
+	if _, err := db.ExecContext(ctx, `UPDATE chat_triggers SET thread = ?, opened = ? WHERE client = ? AND channel = ? AND message = ?`,
+		conv.Thread, opened, f.Name, ref.Conv.Channel, ref.ID); err != nil {
+		return "", false, err
 	}
-	return conv.Thread, nil
+	return conv.Thread, opened, nil
 }
 
 var errNoEvent = errors.New("the thread has no events")
@@ -694,6 +733,9 @@ func readableDetail(detail string, dialog bool) (text string, cut bool) {
 // hataori does not know gets nothing.
 func (f *FrontEnd) followUp(in surface.Inbound) error {
 	if in.Author.Kind == surface.Bot {
+		if in.Call || in.RejectedCall {
+			return f.refuseCall(in, "the author is a bot account")
+		}
 		return nil // the front end's own posts come back this way
 	}
 	ctx := f.context()
@@ -702,14 +744,66 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 	if len(scopes) == 0 {
 		return nil
 	}
-	api := f.API(control.Caller{From: f.from(in.Author), Scopes: scopes, May: control.OpRead | control.OpSend})
+	api := f.API(control.Caller{Webhook: in.Author.Kind == surface.Webhook, From: f.from(in.Author), Scopes: scopes, May: control.OpRead | control.OpSend})
 	t, ok, err := f.threadIn(ctx, api, conv)
 	if err != nil {
 		return err // not known yet whether it is one of ours: try again
 	}
 	if !ok {
-		return nil // not a hataori thread
+		return f.call(in)
 	}
+	// A link can appear after receive's first lookup, while a trigger in
+	// the parent channel is caught up. Check the boundary of the link we
+	// actually resolved before accepting this message as its input.
+	since, err := f.linkSince(ctx, conv)
+	if err != nil {
+		return err
+	}
+	if since > 0 && in.Time.UnixMilli() < since {
+		return nil
+	}
+	// The message that started the thread, or started it again, was its
+	// input already. Its link counts from its own time (#1414), so a
+	// delivery of it read again, by a catch-up after a start that failed
+	// once it was committed, is not before the boundary: it is the key it
+	// started with that tells it, whatever the thread's kind.
+	var first int
+	if err := f.Outbox.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM inbox WHERE key = ? OR key = ?`,
+		"start:"+t.Scope+"\x00"+in.Ref.ID, "retry:"+t.Scope+"\x00"+in.Ref.ID).Scan(&first); err != nil {
+		return err
+	}
+	if first > 0 {
+		return nil
+	}
+	if t.Kind == control.KindConversation {
+		if in.Author.Kind != surface.Person {
+			return f.refuseCall(in, "the author is not a person")
+		}
+		opened := f.openedHere(t, conv)
+		// An opened failed conversation retains #708 for a plain message.
+		if in.OthersOnly {
+			return nil
+		}
+		if !in.Call && !opened {
+			return nil
+		}
+		if f.CheckCall != nil {
+			if err := f.CheckCall(t.Scope, f.from(in.Author)); err != nil {
+				return nil
+			}
+		}
+		if err := f.CheckLink(ctx, control.LinkRef{Client: f.Name, Channel: conv.Channel, Thread: conv.Thread}, t.Kind); err != nil {
+			if errors.Is(err, control.ErrForbidden) {
+				return f.privateCall(in, t.Scope)
+			}
+			return err
+		}
+		if in.Call && t.State == control.Failed {
+			return f.retryCall(in, t)
+		}
+		in.Text = stripOwnMentions(in)
+	}
+
 	id := t.ID
 	if done, err := f.failedAnswered(ctx, in); done || err != nil {
 		return err // it was said not to be sent, so it is not, also when a choice started the thread again since
@@ -721,7 +815,7 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 	if err := f.rememberSender(ctx, in.Ref.ID, sender{lamp: "message", msg: in.Ref, ping: pingOf(in.Author)}); err != nil {
 		return err
 	}
-	err = api.Send(ctx, id, in.Ref.ID, control.Input{Text: in.Text,
+	err = api.Send(ctx, id, in.Ref.ID, control.Input{Text: in.Text, Attachments: attachmentsOf(in),
 		Link: &control.LinkRef{Client: f.Name, Channel: conv.Channel, Thread: conv.Thread}}, control.Deliver)
 	if errors.Is(err, control.ErrForbidden) {
 		return nil // the core logged it
@@ -791,4 +885,17 @@ func (f *FrontEnd) noticeOnce(ctx context.Context, in surface.Inbound, m surface
 	}
 	f.Outbox.Wake()
 	return nil
+}
+
+// Automated posters never cause an attachment request, even when configured
+// as a relayed principal. Core authorization still decides a person's input.
+func attachmentsOf(in surface.Inbound) []control.IncomingFile {
+	if in.Author.Kind != surface.Person {
+		return nil
+	}
+	var files []control.IncomingFile
+	for _, f := range in.Files {
+		files = append(files, control.IncomingFile{Name: f.Name, URL: f.URL})
+	}
+	return files
 }

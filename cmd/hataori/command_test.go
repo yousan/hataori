@@ -24,6 +24,7 @@ import (
 	"github.com/yousan/hataori/internal/agent"
 	"github.com/yousan/hataori/internal/agent/fake"
 	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/dashboard"
 	"github.com/yousan/hataori/internal/forge"
 	"github.com/yousan/hataori/internal/host"
 	"github.com/yousan/hataori/internal/instance"
@@ -42,7 +43,15 @@ const secondAgent = "fake-second"
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
-		case "host", "hook", "login-guard", "mcp", "statusline", "signin", "threads", "exec", "pipe": // signin: as hataori on the host, run over SSH by hataori connect; threads: run by a test plugin
+		case "first-worker-tree":
+			os.Exit(firstWorkerTree(os.Args[2:]))
+		case "first-worker-foreign-ssh":
+			os.Exit(firstWorkerForeignSSHClient(os.Args[2:]))
+		case "first-worker-sleeper":
+			os.Exit(firstWorkerSleeper(os.Args[2:]))
+		case "first-worker-ssh":
+			os.Exit(firstWorkerSSHClient(os.Args[2:]))
+		case "host", "report-summary-host", "hook", "login-guard", "mcp", "statusline", "signin", "threads", "exec", "pipe": // signin: as hataori on the host, run over SSH by hataori connect; threads: run by a test plugin
 			// As main runs them: SIGINT and SIGTERM do not end the process.
 			ctx, _ := signalContext()
 			os.Exit(runCtx(ctx, os.Args[1:], os.Stdout, os.Stderr))
@@ -165,6 +174,7 @@ func startDaemonLog(t *testing.T, root string) func() string {
 	var log bytes.Buffer
 	var mu sync.Mutex
 	logged := func() string { mu.Lock(); defer mu.Unlock(); return log.String() }
+	serves := dashboardServes(t, root)
 	go func() { done <- runCtx(ctx, []string{"run", "--root", root}, io.Discard, lockedWriter{&mu, &log}) }()
 	t.Cleanup(func() {
 		cancel()
@@ -172,9 +182,11 @@ func startDaemonLog(t *testing.T, root string) func() string {
 		killSessions(root)
 	})
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if c, err := wire.Dial(root); err == nil {
+		if c, err := wire.Dial(root); err == nil && serves() {
 			c.Close()
 			return logged
+		} else if err == nil {
+			c.Close()
 		}
 		if time.Now().After(deadline) {
 			mu.Lock()
@@ -182,6 +194,21 @@ func startDaemonLog(t *testing.T, root string) func() string {
 			t.Fatalf("the daemon did not come up: %s", log.String())
 		}
 	}
+}
+
+// dashboardServes makes the next daemon at root show the test its
+// dashboard, and returns whether that dashboard accepts on its loopback
+// listener, or has none. The control socket can serve before the
+// dashboard's accept loop runs, and until it runs `hataori signin` is
+// refused for that listener (#1164), more often when tests run in parallel.
+func dashboardServes(t *testing.T, root string) func() bool {
+	var mu sync.Mutex
+	var s *dashboard.Server
+	var local string
+	hooksAt(t, root).dashboardServer = func(d *dashboard.Server, l string) { mu.Lock(); s, local = d, l; mu.Unlock() }
+	// The hook runs before the control socket serves: once the socket
+	// answers, no server means no dashboard.
+	return func() bool { mu.Lock(); defer mu.Unlock(); return s == nil || local == "" || s.LocalReady(local) }
 }
 
 type lockedWriter struct {
@@ -203,6 +230,7 @@ func cli(t *testing.T, args ...string) (int, string, string) {
 }
 
 func TestRunFailsWithOneLine(t *testing.T) {
+	t.Parallel()
 	bad := t.TempDir()
 	os.MkdirAll(filepath.Join(bad, "config"), 0o700)
 	os.WriteFile(filepath.Join(bad, instance.ConfigFile), []byte(`{"owner": 1}`), 0o600)
@@ -226,6 +254,7 @@ func TestRunFailsWithOneLine(t *testing.T) {
 }
 
 func TestNoDaemon(t *testing.T) {
+	t.Parallel()
 	root := newRoot(t)
 	for _, args := range [][]string{{"threads"}, {"thread", "1"}, {"events"}, {"stop", "1"}} {
 		code, out, errOut := cli(t, append(args, "--root", root)...)
@@ -252,6 +281,7 @@ func lines(t *testing.T, out string) []map[string]any {
 }
 
 func TestCommands(t *testing.T) {
+	t.Parallel()
 	root := newRoot(t)
 	startDaemon(t, root)
 	c, err := wire.Dial(root)
@@ -352,6 +382,7 @@ func TestCommands(t *testing.T) {
 // Production code outside cmd/ and adapter, driver or client packages must
 // depend only on interfaces and must not name particular surfaces or agents.
 func TestAdaptersOnlyUnderCmd(t *testing.T) {
+	t.Parallel()
 	const module = "github.com/yousan/hataori/"
 	// The trailing slashes keep the interface packages themselves on the
 	// core side: internal/agent is core, internal/agent/fake an adapter.
@@ -433,6 +464,7 @@ func TestAdaptersOnlyUnderCmd(t *testing.T) {
 // hataori events prints each event exactly as the protocol's golden files
 // encode it.
 func TestEventsPrintTheDocumentedSchema(t *testing.T) {
+	t.Parallel()
 	files, _ := filepath.Glob(filepath.Join("..", "..", "internal", "wire", "testdata", "protocol", wire.Version, "event-*.json"))
 	if len(files) == 0 {
 		t.Fatal("no golden events")

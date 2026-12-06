@@ -37,11 +37,12 @@ type service struct {
 // inbound message goes to the attached daemon, or nowhere.
 func (s *service) Message(in surface.Inbound) { s.push(event{Message: &in}) }
 func (s *service) Choice(c surface.Selection) { s.push(event{Choice: &c}) }
-func (s *service) Command(surface.Command)    {}
+func (s *service) Command(c surface.Command)  { s.push(event{Command: &c}) }
 
 type event struct {
 	Message *surface.Inbound
 	Choice  *surface.Selection
+	Command *surface.Command
 }
 
 func (s *service) push(e event) {
@@ -163,8 +164,14 @@ func (c *calls) Edit(a EditArgs, _ *bool) error             { return c.d.Edit(bg
 func (c *calls) Delete(a surface.MessageRef, _ *bool) error { return c.d.Delete(bg, a) }
 func (c *calls) SetStatus(a StatusArgs, _ *bool) error      { return c.d.SetStatus(bg, a.Ref, a.S) }
 func (c *calls) SetThread(a ThreadArgs, _ *bool) error      { return c.d.SetThread(bg, a.Conv, a.T) }
-func (c *calls) OpenThread(a OpenArgs, r *surface.Conversation) (err error) {
-	*r, err = c.d.OpenThread(bg, a.Parent, a.Title)
+
+type OpenReply struct {
+	Conv   surface.Conversation
+	Opened bool
+}
+
+func (c *calls) OpenThread(a OpenArgs, r *OpenReply) (err error) {
+	r.Conv, r.Opened, err = c.d.OpenThread(bg, a.Parent, a.Title)
 	return
 }
 func (c *calls) OpenDirect(who string, r *surface.Conversation) (err error) {
@@ -229,6 +236,8 @@ func (d *remote) Run(ctx context.Context, sink surface.Sink) error {
 			sink.Message(*e.Message)
 		case e.Choice != nil:
 			sink.Choice(*e.Choice)
+		case e.Command != nil:
+			sink.Command(*e.Command)
 		}
 	}
 }
@@ -237,9 +246,10 @@ func (d *remote) Since(_ context.Context, conv surface.Conversation, cursor stri
 	var r []surface.Inbound
 	return r, d.call("Since", SinceArgs{conv, cursor}, &r)
 }
-func (d *remote) OpenThread(_ context.Context, parent surface.Conversation, title string) (surface.Conversation, error) {
-	var r surface.Conversation
-	return r, d.call("OpenThread", OpenArgs{parent, title}, &r)
+func (d *remote) OpenThread(_ context.Context, parent surface.Conversation, title string) (surface.Conversation, bool, error) {
+	var r OpenReply
+	err := d.call("OpenThread", OpenArgs{parent, title}, &r)
+	return r.Conv, r.Opened, err
 }
 func (d *remote) OpenDirect(_ context.Context, who string) (surface.Conversation, error) {
 	var r surface.Conversation

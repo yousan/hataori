@@ -17,21 +17,20 @@ What works today:
 - Model and effort per order, with defaults per channel and agent.
 - Replies in the thread: progress text, the final answer, a progress line while a tool runs long, subagent start and end lines, long replies split, and files the agent hands over.
 - Questions in the thread, answered by buttons or a message; message status reactions, completion and attention pings, and a Stop button on the progress line. Ordinary agent sessions allow permissions automatically by default.
-- Access for the owner and configured people or automated posters, checked per channel; guests are refused and logged.
+- Access is checked per channel. With a personal subscription login, only the owner and configured webhook, supervisor and plugin automations may act; API-key and third-party logins also allow the channel's configured people. See [Anthropic Consumer Terms](https://www.anthropic.com/legal/consumer-terms), [Claude Code legal and compliance](https://code.claude.com/docs/en/legal-and-compliance), and [OpenAI Terms of Use](https://openai.com/policies/row-terms-of-use/).
 - Agent sessions outlive the daemon: a restart does not stop running turns, and messages posted while the daemon was down are run once each, in order, after it starts.
 - Idle sessions sleep and resume on the next message.
 - When Claude Code is logged out, the owner gets a direct message and can relay the CLI's login code. Codex uses its existing CLI login; hataori does not run a Codex login.
 - Discord commands to start, stop and inspect threads, attach chat to an existing thread, and open the dashboard; incoming attachments are handed to the agent.
 - Host commands to inspect threads and events, stop turns, attach to or watch a live terminal, and close or reopen threads, over the local control socket.
 - A web dashboard with threads, events and live terminals, including access over SSH with `hataori connect`.
-- An optional Claude Code supervisor for a channel: it watches turn results, keeps notes and reminders, reads repository issues and pull requests, and proposes or takes actions within configured access and budgets.
+- An optional supervisor for a channel, using Claude Code or the verified Linux Codex launch ([requirements](docs/notes/codex-supervisor-1088/README.md)): it watches turn results, keeps notes and reminders, reads repository issues and pull requests, and proposes or takes actions within configured access and budgets.
 - External-process plugins with manifests, scoped grants and hooks.
 - Workspace removal from the host, with checks that refuse when work could be lost or safety cannot be established; removed workspaces are kept temporarily for restoration. Optional cleanup applies the same checks to closed threads. Nothing in chat removes a workspace.
 
 Not built yet:
 
 - Slack (next) and Microsoft Teams (planned).
-- A Codex supervisor; only Claude Code can run the supervisor today.
 - An installer or release binaries; build from source, or use the macOS artifacts from CI.
 
 ## Getting started
@@ -80,7 +79,8 @@ Not built yet:
      "idle": "30m",
      "terminal_size": {"cols": 160, "rows": 60},
      "scopes": [
-       {"key": "<channel id>", "client": "discord", "enabled": true}
+       {"key": "<channel id>", "client": "discord", "enabled": true,
+        "repo": "https://github.com/<owner>/<repo>.git"}
      ],
      "drivers": {
        "discord": {"bot_id": "<the bot's user id>", "token_file": "discord-token"}
@@ -99,14 +99,15 @@ Not built yet:
    ./hataori run
    ```
 
-6. In the channel, post an order:
+6. In the channel, mention the bot to start work:
 
    ```
-   !hataori repo:https://github.com/<owner>/<repo>.git
-   Read the README and summarise what this project does.
+   @hataori Read the README and summarise what this project does.
    ```
 
-   hataori opens a thread on the message and the agent's replies appear there. Post into the thread to continue. From another terminal, `./hataori threads` lists the threads and `./hataori events --follow` shows the turns as they start and end.
+   With the scope's `repo` set, a call starts a worker in that repository. hataori opens a thread on the message and the agent's replies appear there. Post into the thread to continue. From another terminal, `./hataori threads` lists the threads and `./hataori events --follow` shows the turns as they start and end.
+
+The trigger-word order still works: `!hataori repo:https://github.com/<owner>/<repo>.git <request>`. A call can override the default with `@hataori repo:<other> <request>`; leading `agent:`, `model:` and `effort:` options work as in an order. Set `calls: "conversation"` to keep channel calls as supervisor conversations. Calls in existing non-worker threads still go to the supervisor.
 
 ### The dashboard from your own machine
 
@@ -121,3 +122,4 @@ To get `hataori` on a Mac, either build it with Go (`go install github.com/yousa
 - [Control protocol](docs/protocol.md)
 - [Testing](docs/testing.md)
 - [Working on hataori](AGENTS.md)
+- [Story-point estimation](docs/development/story-points.md)

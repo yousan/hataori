@@ -16,8 +16,6 @@ import (
 	"time"
 
 	"github.com/yousan/hataori/internal/chat"
-	"github.com/yousan/hataori/internal/host"
-	"github.com/yousan/hataori/internal/runner"
 	"github.com/yousan/hataori/internal/surface"
 	fakesurface "github.com/yousan/hataori/internal/surface/fake"
 	"github.com/yousan/hataori/internal/workspace"
@@ -96,29 +94,6 @@ func snapshot(t *testing.T, dir string) string {
 	return strings.Join(lines, "\n") + "\n--\n" + string(out) + string(head)
 }
 
-// hostEnded reports whether the session's host and the agent's process
-// group are gone.
-func hostEnded(root string, sid int64) bool {
-	dir := runner.StateDir(root, sid)
-	for _, f := range []string{host.PIDFile, host.HostPIDFile} {
-		b, err := os.ReadFile(filepath.Join(dir, f))
-		if err != nil {
-			continue
-		}
-		if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && alive(pid) && !zombie(pid) && !psZombie(pid) {
-			return false
-		}
-	}
-	return host.Gone(dir)
-}
-
-// psZombie is zombie where there is no /proc, as on macOS: the host, a
-// child of the daemon in this test process, waits there to be reaped.
-func psZombie(pid int) bool {
-	out, err := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
-	return err == nil && strings.HasPrefix(strings.TrimSpace(string(out)), "Z")
-}
-
 // hataori close on an idle thread ends its agent, closes the thread and
 // leaves the workspace as it was; a message in the thread then starts no
 // turn and gets one line. hataori remove on it moves the workspace into
@@ -131,6 +106,7 @@ func TestCloseThenRemoveAThread(t *testing.T) {
 	th, sid, ws := r.idleThread(t, 0, "first")
 	other, _, otherWS := r.idleThread(t, 1, "second")
 	before := snapshot(t, ws)
+	processes := retainCloseProcesses(t, r.root, sid)
 
 	// Remove before close is refused, and changes nothing.
 	code, _, errOut := cli(t, "remove", "--root", r.root, numberOf(t, r.root, other))
@@ -151,9 +127,11 @@ func TestCloseThenRemoveAThread(t *testing.T) {
 	if code != 0 || !strings.Contains(out, `"state":"closed"`) {
 		t.Fatalf("hataori close: %d %q %q", code, out, errOut)
 	}
-	if !hostEnded(r.root, sid) {
-		t.Fatal("hataori close returned while the agent's process runs")
-	}
+	processes.assertCommandEnded(t)
+	// Close records the command's end before the host finishes its own
+	// deferred cleanup and its parent reaps it. Only that host exit may lag;
+	// the command, its group and its status must already be finished above.
+	eventually(t, "the closed host to be reaped", time.Until(r.deadline), processes.hostReaped)
 	if r.state(t, th) != "closed" {
 		t.Fatalf("state %s, want closed", r.state(t, th))
 	}
@@ -178,7 +156,8 @@ func TestCloseThenRemoveAThread(t *testing.T) {
 	if got := len(r.events(t, "turn_started", th)); got != turns || r.state(t, th) != "closed" {
 		t.Fatalf("a message to the closed thread started %d turns; state %s", got-turns, r.state(t, th))
 	}
-	if !hostEnded(r.root, sid) {
+	processes.assertCommandEnded(t)
+	if !processes.hostReaped() {
 		t.Fatal("a message woke the closed thread's agent")
 	}
 
@@ -258,10 +237,22 @@ func TestRemovalPassRemovesAThreadClosedLongEnough(t *testing.T) {
 	r.connected(t)
 	th, _, ws := r.idleThread(t, 0, "first")
 	open, _, openWS := r.idleThread(t, 1, "second")
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("removal refusals: %v", r.events(t, "removal_refused", th))
+		}
+	})
 	if code, _, errOut := cli(t, "close", "--root", r.root, numberOf(t, r.root, th)); code != 0 {
 		t.Fatalf("hataori close: %d %q", code, errOut)
 	}
-	eventually(t, "the removal pass", r.within(30*time.Second), func() bool { return r.state(t, th) == "removed" })
+	// Polling the control socket opens and closes daemon descriptors during
+	// lsof's scan. Observe the rename without creating that churn, then ask
+	// for the state after the process proof has finished.
+	eventually(t, "the workspace moved to trash", r.within(30*time.Second), func() bool {
+		_, err := os.Lstat(ws)
+		return os.IsNotExist(err)
+	})
+	eventually(t, "the removed state", r.within(5*time.Second), func() bool { return r.state(t, th) == "removed" })
 	if _, err := os.Lstat(ws); !os.IsNotExist(err) {
 		t.Fatalf("the workspace is still in place: %v", err)
 	}

@@ -114,14 +114,51 @@ func TestClaudeCodeToolsList(t *testing.T) {
 			if v := r["result"].(map[string]any)["protocolVersion"]; v != asked {
 				t.Fatalf("initialize answered %v, Claude Code asked for %v", v, asked)
 			}
-			if got, was := r["result"].(map[string]any)["instructions"], want[string(id)]["result"].(map[string]any)["instructions"]; got != was || got != Instructions {
+			if got, was := r["result"].(map[string]any)["instructions"], want[string(id)]["result"].(map[string]any)["instructions"]; got != Instructions || strings.Replace(Instructions, hostStatusInstruction, "", 1) != was {
 				t.Fatalf("the instructions changed since the capture:\n%v\n%v", got, was)
 			}
 		case "tools/list":
-			current := []string{ToolList, ToolRead, ToolSend, ToolInterrupt, ToolStart, ToolIssues, ToolIssue, ToolPulls, ToolPull, ToolChecks, ToolDeployed, ToolRemind, ToolCancelRemind, ToolFiles, ToolFile, ToolWrite, ToolEdit}
+			current := []string{ToolHostStatus, ToolList, ToolRead, ToolSend, ToolDefer, ToolDeferred, ToolCancelDeferred, ToolInterrupt, ToolStart, ToolIssues, ToolIssue, ToolPulls, ToolPull, ToolChecks, ToolDeployed, ToolRemind, ToolCancelRemind, ToolFiles, ToolFile, ToolWrite, ToolEdit, ToolWork}
 			if names := toolNames(t, r["result"]); !slices.Equal(names, current) {
 				t.Fatalf("tools/list gives %v, want the current tools %v", names, current)
 			}
+			// Keep the external capture immutable. Placement adds one optional
+			// property; research adds an explicit capability qualification. All
+			// other captured fields still match, including the original wording.
+			for _, tool := range r["result"].(map[string]any)["tools"].([]any) {
+				x := tool.(map[string]any)
+				if x["name"] == ToolStart || x["name"] == ToolSend {
+					props := x["inputSchema"].(map[string]any)["properties"].(map[string]any)
+					files, ok := props["files"].(map[string]any)
+					if !ok || files["type"] != "array" || files["maxItems"] != float64(10) {
+						t.Fatal("worker input lacks bounded files option")
+					}
+					delete(props, "files") // additive option; preserve the real capture
+				}
+				if x["name"] == ToolStart {
+					props := x["inputSchema"].(map[string]any)["properties"].(map[string]any)
+					machine, ok := props["machine"].(map[string]any)
+					if !ok || machine["type"] != "string" {
+						t.Fatal("start lacks typed machine option")
+					}
+					delete(props, "machine")
+					research := props["research"].(map[string]any)
+					description := research["description"].(string)
+					if !strings.HasSuffix(description, researchCapabilityNote) {
+						t.Fatal("research lacks capability qualification")
+					}
+					research["description"] = strings.TrimSuffix(description, researchCapabilityNote)
+				}
+			}
+
+			// New opt-in tools have their own schema/dispatch regression. The
+			// actual external exchange remains immutable for existing tools.
+			ts := r["result"].(map[string]any)["tools"].([]any)
+			ts = slices.DeleteFunc(ts, func(v any) bool {
+				n := v.(map[string]any)["name"]
+				return n == ToolHostStatus || n == ToolDefer || n == ToolDeferred || n == ToolCancelDeferred || n == ToolWork
+			})
+			r["result"].(map[string]any)["tools"] = ts
 			a, _ := json.Marshal(r["result"])
 			b, _ := json.Marshal(want[string(id)]["result"])
 			if !bytes.Equal(a, b) {
@@ -146,6 +183,9 @@ func TestClaudeCodeToolsList(t *testing.T) {
 	}
 	var prefixed []string
 	for _, x := range tools {
+		if x.Name == ToolHostStatus || x.Name == ToolDefer || x.Name == ToolDeferred || x.Name == ToolCancelDeferred || x.Name == ToolWork {
+			continue
+		}
 		prefixed = append(prefixed, "mcp__hataori__"+x.Name)
 	}
 	slices.Sort(prefixed)

@@ -165,6 +165,10 @@ func TestDashboardAllThreadsTable(t *testing.T) {
 		if s.ws != nil {
 			c["branch"] = or(s.ws.Branch)
 			c["changes"] = fmt.Sprintf("+%d −%d · %d files", s.ws.Added, s.ws.Removed, s.ws.Uncommitted)
+			if s.ws.FiltersDisabled {
+				// The page marks counts read with Git filters disabled.
+				c["changes"] += "*"
+			}
 			c["unpushed"] = grouped(int64(s.ws.Unpushed))
 		}
 		return c
@@ -180,6 +184,9 @@ func TestDashboardAllThreadsTable(t *testing.T) {
 	}
 	b.call("Page.navigate", map[string]any{"url": link})
 	b.showAll() // one thread is asleep
+	b.until("Overview navigation", `!!document.querySelector('[data-app-view=overview]')`)
+	b.click(`[data-app-view=overview]`)
+	b.click(`[data-overview-technical]`)
 	b.until("the table with both threads", `document.querySelectorAll('.all-threads tr[data-thread]').length === 2`)
 	nFull, nSparse := int64(info(full).ID), int64(info(sparse).ID)
 	shown := func(n int64) map[string]string {
@@ -234,24 +241,24 @@ func TestDashboardAllThreadsTable(t *testing.T) {
 	openTabs := `[...document.querySelectorAll('.tabbar .tab')].map(x => x.dataset.tab).join(',')`
 	clickRow := func(n int64) {
 		t.Helper()
-		b.click(`.tab[data-tab=all] .tab-main`)
+		b.click(`[data-app-view=overview]`)
 		b.until("the table", `!!document.querySelector('.all-threads')`)
 		b.click(fmt.Sprintf(`.all-threads tr[data-thread="%d"]`, n))
 	}
 	clickRow(nSparse)
-	b.until("the sparse thread's tab, opened and active", fmt.Sprintf(`%s === 'thread:%d' && %s === 'all,thread:%d'`, activeTab, nSparse, openTabs, nSparse))
+	b.until("the sparse thread's tab, opened and active", fmt.Sprintf(`%s === 'thread:%d' && %s === 'thread:%d'`, activeTab, nSparse, openTabs, nSparse))
 	clickRow(nFull)
-	b.until("the full thread's tab, opened and active", fmt.Sprintf(`%s === 'thread:%d' && %s === 'all,thread:%d,thread:%d'`, activeTab, nFull, openTabs, nSparse, nFull))
+	b.until("the full thread's tab, opened and active", fmt.Sprintf(`%s === 'thread:%d' && %s === 'thread:%d,thread:%d'`, activeTab, nFull, openTabs, nSparse, nFull))
 	clickRow(nSparse)
-	b.until("the sparse thread's tab selected, not opened again", fmt.Sprintf(`%s === 'thread:%d' && %s === 'all,thread:%d,thread:%d'`, activeTab, nSparse, openTabs, nSparse, nFull))
+	b.until("the sparse thread's tab selected, not opened again", fmt.Sprintf(`%s === 'thread:%d' && %s === 'thread:%d,thread:%d'`, activeTab, nSparse, openTabs, nSparse, nFull))
 	// From the keyboard: the row's open button, focused, takes Enter.
-	b.click(`.tab[data-tab=all] .tab-main`)
+	b.click(`[data-app-view=overview]`)
 	b.until("the table", `!!document.querySelector('.all-threads')`)
 	b.eval(fmt.Sprintf(`document.querySelector('.all-threads tr[data-thread="%d"] .row-open').focus(), true`, nFull), nil)
 	b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "text": "\r"})
 	b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13})
-	b.until("the full thread's tab selected from the keyboard", fmt.Sprintf(`%s === 'thread:%d' && %s === 'all,thread:%d,thread:%d'`, activeTab, nFull, openTabs, nSparse, nFull))
-	b.click(`.tab[data-tab=all] .tab-main`)
+	b.until("the full thread's tab selected from the keyboard", fmt.Sprintf(`%s === 'thread:%d' && %s === 'thread:%d,thread:%d'`, activeTab, nFull, openTabs, nSparse, nFull))
+	b.click(`[data-app-view=overview]`)
 	b.until("the table", `!!document.querySelector('.all-threads')`)
 
 	// 3. A state change in the event stream shows in the row within two
