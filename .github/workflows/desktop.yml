@@ -4,15 +4,15 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   push:
-    branches: [main]
+    branches: [main, 'train/**']
     tags: ['v*.*.*']
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
 jobs:
   desktop-inputs:
@@ -37,7 +37,8 @@ jobs:
           set -euo pipefail
           [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$HEAD_SHA"
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+          if [[ "$GITHUB_REF" == refs/tags/* ]] ||
+            [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/train/* ]]; then
             echo 'relevant=true' >> "$GITHUB_OUTPUT"
           else
             [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$BASE_SHA" =~ [1-9a-f] ]]
@@ -66,7 +67,7 @@ jobs:
       - name: Compile the hosted fixture without running it
         run: go test -exec /bin/true ./cmd/hataori
 
-  # The macOS packaging check runs on pushes to main only. A pull request
+  # The macOS packaging check runs on pushes to main and train/**. A pull request
   # that changes the desktop app gates on a local macOS run (docs/testing.md).
   desktop-macos:
     needs: [desktop-inputs, desktop-check]

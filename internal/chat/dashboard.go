@@ -52,7 +52,7 @@ func (f *FrontEnd) sendDashboardLink(ctx context.Context, c surface.Command, way
 	return f.sendDashboardLinkWithGrant(ctx, c, way, nil)
 }
 func (f *FrontEnd) sendDashboardLinkWithGrant(ctx context.Context, c surface.Command, way control.Way, g *control.DashboardGrant) error {
-	api := f.API(control.Caller{From: f.from(c.Author), May: control.OpSignIn, Scopes: f.scopesIn(c.Conv.Channel), DashboardGrant: g})
+	api := f.API(control.Caller{Webhook: c.Author.Kind == surface.Webhook, From: f.from(c.Author), May: control.OpSignIn, Scopes: f.scopesIn(c.Conv.Channel), DashboardGrant: g})
 	link, err := api.SignInLink(ctx, way)
 	if g != nil && err != nil {
 		return f.dashboardAccessGuidance(ctx, c, "No personal link was issued: current approval or the selected running listener is unavailable. Your request is retained; use request-status, then explicitly resume after the owner/operator checks it.")
