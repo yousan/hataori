@@ -1,0 +1,42 @@
+name: Snapshot filesystem kernel proof
+
+# Runs the opt-in live-kernel proof of the snapshot state filesystem checker
+# (#1560) on a hosted Linux kernel. The filesystem is declared from findmnt,
+# independently of the code under test.
+
+on:
+  pull_request:
+    paths:
+      - 'internal/supervisor/snapshot_fs_linux*'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/snapshot-filesystem.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: snapshot-filesystem-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  required-kernel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Live-kernel statx/statmount proof
+        env:
+          GOMAXPROCS: '4'
+        run: |
+          export TMPDIR="$RUNNER_TEMP"
+          fstype="$(findmnt -n -o FSTYPE -T "$TMPDIR")"
+          echo "kernel $(uname -r); $TMPDIR is on $fstype"
+          HATAORI_TEST_SNAPSHOT_FILESYSTEM="$fstype" go test -count=1 -v -timeout 2m \
+            ./internal/supervisor -run '^TestSnapshotStateFilesystem(RequiredKernel|Pinned)$' | tee "$RUNNER_TEMP/proof.log"
+          grep -q -- '--- PASS: TestSnapshotStateFilesystemRequiredKernel' "$RUNNER_TEMP/proof.log"
+          grep -q -- '--- PASS: TestSnapshotStateFilesystemPinned' "$RUNNER_TEMP/proof.log"
+          grep -q 'kernel mount identity available=true; reviewed access model=true' "$RUNNER_TEMP/proof.log"
