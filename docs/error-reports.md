@@ -128,7 +128,13 @@ Each failure's draft facts are saved when its offer is recorded, so a later
 binary or adapter upgrade cannot replace the offered version or other metadata.
 Before sending, the original failure position is checked and the saved facts
 are used independently of the summary callback. Older offers without a snapshot
-reload the failure facts while retaining their offered binary/adapter identity.
+recover the first failure's event facts and preserve the group's saved version,
+adapter and scrubbed reason. OS, architecture and CLI version are recovered from
+the fixed draft header only when that header belongs to the first failure;
+otherwise they are `unknown`. These recovered facts are saved before displaying
+choices. Tracker offers show that same first-failure draft even when the group
+count and latest-thread navigation change. Offers known to be undeliverable are
+excluded from automatic sends.
 A summary callback cannot replace title, reason, tags or other metadata. The
 event encoder also accepts only the canonical fact-derived summaries. The
 human-reviewed CLI/no-destination summary still uses its existing readable

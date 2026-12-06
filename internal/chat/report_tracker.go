@@ -52,7 +52,11 @@ func (f *FrontEnd) trackerMessage(ctx context.Context, o reportOffer) (surface.M
 		return fmt.Sprintf("%s%s:%d:%s:0", reportSendToken, action, o.id, f.ReportTracker.Identity()[:32])
 	}
 	if send.state == "" {
-		m.Text += o.notice.Draft.Markdown
+		d, err := f.trackerPreviewDraft(ctx, o)
+		if err != nil {
+			return surface.Message{}, err
+		}
+		m.Text += "Report for the first failure in this group:\n" + d.Markdown
 		m.Choices = []surface.Choice{{Label: "Summarize and send", Token: token("once")}, {Label: "Summarize and send (always)", Token: token("always")}, {Label: "Don't send", Token: token("no")}}
 		if sharing > 0 && o.id > afterOffer {
 			m.Choices = nil
@@ -134,9 +138,11 @@ func (f *FrontEnd) chooseReportSend(ctx context.Context, id int64, action string
 	var sharingGeneration int64
 	var facts report.Draft
 	var legacy bool
+	var legacyPosition uint64
 	err := f.Outbox.Store.Update(ctx, func(tx *store.Tx) error {
 		var owner, client, recipient string
-		if err := tx.QueryRowContext(ctx, `SELECT owner,client,recipient,fingerprint FROM report_offers WHERE id=? AND dm_ref<>''`, id).Scan(&owner, &client, &recipient, &fingerprint); err != nil {
+		var stopped bool
+		if err := tx.QueryRowContext(ctx, `SELECT owner,client,recipient,fingerprint,stopped FROM report_offers WHERE id=? AND dm_ref<>''`, id).Scan(&owner, &client, &recipient, &fingerprint, &stopped); err != nil {
 			return err
 		}
 		if owner != f.People.Owner() || client != f.Name {
@@ -176,7 +182,7 @@ func (f *FrontEnd) chooseReportSend(ctx context.Context, id int64, action string
 			return err
 		}
 		if action == "auto" {
-			if currentGeneration == 0 || id <= afterOffer {
+			if stopped || currentGeneration == 0 || id <= afterOffer {
 				return nil
 			}
 			sharingGeneration = currentGeneration
@@ -229,6 +235,7 @@ func (f *FrontEnd) chooseReportSend(ctx context.Context, id int64, action string
 				return err
 			}
 			facts = notice.Draft
+			legacyPosition = notice.Position
 		} else if err := json.Unmarshal([]byte(snapshot), &facts); err != nil {
 			return err
 		}
@@ -247,29 +254,7 @@ func (f *FrontEnd) chooseReportSend(ctx context.Context, id int64, action string
 		return f.finishReportSend(ctx, id, "summary_failed")
 	}
 	if legacy {
-		// Older offers have no per-failure snapshot. Reload event facts, but
-		// retain the offered identity instead of attributing an old failure
-		// to today's binary or CLI. The grouping identity stays unchanged.
-		current.Version, current.Adapter, current.Reason = facts.Version, facts.Adapter, facts.Reason
-		// Before tracker support, these identity fields existed only in our
-		// fixed Markdown header. Never search the diagnostic body for them.
-		headers := strings.SplitN(facts.Markdown, "\n", 9)
-		for _, field := range []struct {
-			value, prefix string
-			target        *string
-		}{{facts.OS, "- OS: ", &current.OS}, {facts.Architecture, "- Architecture: ", &current.Architecture}, {facts.CLIVersion, "- CLI version: ", &current.CLIVersion}} {
-			if field.value != "" {
-				*field.target = field.value
-				continue
-			}
-			for _, line := range headers[:min(8, len(headers))] {
-				if value, ok := strings.CutPrefix(line, field.prefix); ok && value != "" {
-					*field.target = value
-					break
-				}
-			}
-		}
-		facts = current
+		facts = legacyTrackerDraft(current, facts, legacyPosition == pos)
 	}
 	facts.Summary = report.TrackerSummary(facts, d.Summary)
 	payload, err := report.Event(facts, fingerprint)
@@ -346,7 +331,7 @@ func (f *FrontEnd) automaticReports(ctx context.Context) error {
 	if err != nil || generation == 0 {
 		return err
 	}
-	rows, err := f.Outbox.Store.DB.QueryContext(ctx, `SELECT o.id FROM report_offers o LEFT JOIN report_sends s ON s.offer=o.id WHERE o.owner=? AND o.client=? AND o.dm_ref<>'' AND s.offer IS NULL AND o.id>? ORDER BY o.id`, f.People.Owner(), f.Name, after)
+	rows, err := f.Outbox.Store.DB.QueryContext(ctx, `SELECT o.id FROM report_offers o LEFT JOIN report_sends s ON s.offer=o.id WHERE o.owner=? AND o.client=? AND o.dm_ref<>'' AND o.stopped=0 AND s.offer IS NULL AND o.id>? ORDER BY o.id`, f.People.Owner(), f.Name, after)
 	if err != nil {
 		return err
 	}
@@ -371,4 +356,68 @@ func (f *FrontEnd) automaticReports(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// The group count and latest thread are navigation; consent covers the first
+// failure's immutable facts, which also own the sole summary/send claim.
+func (f *FrontEnd) trackerPreviewDraft(ctx context.Context, o reportOffer) (report.Draft, error) {
+	var pos uint64
+	var thread int64
+	var snapshot string
+	if err := f.Outbox.Store.DB.QueryRowContext(ctx, `SELECT f.pos,e.thread_id,f.draft FROM report_failures f JOIN events e ON e.pos=f.pos WHERE f.offer=? ORDER BY f.pos LIMIT 1`, o.id).Scan(&pos, &thread, &snapshot); err != nil {
+		return report.Draft{}, err
+	}
+	if snapshot == "" {
+		current, at, err := f.ReportDraft(ctx, thread, pos)
+		if err != nil {
+			return report.Draft{}, err
+		}
+		if at != pos {
+			return report.Draft{}, report.ErrNothing
+		}
+		d := legacyTrackerDraft(current, o.notice.Draft, o.notice.Position == pos)
+		b, err := json.Marshal(d)
+		if err != nil {
+			return report.Draft{}, err
+		}
+		// Freeze recovered legacy facts before displaying them for consent.
+		if _, err := f.Outbox.Store.DB.ExecContext(ctx, `UPDATE report_failures SET draft=? WHERE pos=? AND draft=''`, string(b), pos); err != nil {
+			return report.Draft{}, err
+		}
+		if err := f.Outbox.Store.DB.QueryRowContext(ctx, `SELECT draft FROM report_failures WHERE pos=?`, pos).Scan(&snapshot); err != nil {
+			return report.Draft{}, err
+		}
+	}
+	var d report.Draft
+	err := json.Unmarshal([]byte(snapshot), &d)
+	return d, err
+}
+
+func legacyTrackerDraft(current, offered report.Draft, sameFailure bool) report.Draft {
+	// These fields are identical across the group. Other identity fields in
+	// the mutable old notice belong to its latest failure, not necessarily
+	// the first one. Never attribute today's or a later CLI to that failure.
+	current.Version, current.Adapter, current.Reason = offered.Version, offered.Adapter, offered.Reason
+	current.OS, current.Architecture, current.CLIVersion = "unknown", "unknown", "unknown"
+	if sameFailure {
+		headers := strings.SplitN(offered.Markdown, "\n", 9)
+		for _, field := range []struct {
+			value, prefix string
+			target        *string
+		}{{offered.OS, "- OS: ", &current.OS}, {offered.Architecture, "- Architecture: ", &current.Architecture}, {offered.CLIVersion, "- CLI version: ", &current.CLIVersion}} {
+			if field.value != "" {
+				*field.target = field.value
+				continue
+			}
+			for _, line := range headers[:min(8, len(headers))] {
+				if value, ok := strings.CutPrefix(line, field.prefix); ok && value != "" {
+					*field.target = value
+					break
+				}
+			}
+		}
+	}
+	current.Markdown = fmt.Sprintf("- Hataori: %s\n- OS: %s\n- Architecture: %s\n- Agent adapter: %s\n- CLI version: %s\n- Operation: %s\n- State: %s\n- Date (UTC): %s\n- Failure reason:\n\n```text\n%s\n```\n", current.Version, current.OS, current.Architecture, current.Adapter, current.CLIVersion, current.Operation, current.State, current.Date, current.Reason)
+	current.URL = ""
+	return current
 }

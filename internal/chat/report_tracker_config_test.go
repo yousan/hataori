@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -138,5 +139,85 @@ func TestTrackerConfigurationRefreshesExistingOffer(t *testing.T) {
 				t.Fatal("configuration change summarized or sent without consent")
 			}
 		})
+	}
+}
+
+func TestTrackerGroupedPreviewMatchesSentFacts(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		t.Run(fmt.Sprint(legacy), func(t *testing.T) {
+			f, capture, _ := trackerFront(t)
+			load := f.fe.ReportDraft
+			latest := false
+			f.fe.ReportDraft = func(ctx context.Context, id int64, pos uint64) (report.Draft, uint64, error) {
+				d, at, err := load(ctx, id, pos)
+				d.Markdown = strings.Replace(d.Markdown, "CLI version: "+d.CLIVersion, "CLI version: 1.2.3", 1)
+				d.CLIVersion = "1.2.3"
+				if latest {
+					d.Title, d.Operation, d.State, d.CLIVersion = "Thread failure during resume", "resume", "asleep → failed", "9.9.9"
+					d.Markdown = strings.Replace(d.Markdown, "CLI version: 1.2.3", "CLI version: 9.9.9", 1)
+					d.Markdown = strings.ReplaceAll(d.Markdown, "Operation: start", "Operation: resume")
+					d.Markdown = strings.ReplaceAll(d.Markdown, "State: creating", "State: asleep")
+				}
+				return d, at, err
+			}
+			first := reportFailure(t, f, "first", "crashed")
+			offer(t, f, first)
+			latest = true
+			offer(t, f, reportFailure(t, f, "second", "crashed"))
+			if legacy {
+				if _, err := f.fe.Outbox.Store.DB.Exec(`UPDATE report_failures SET draft=''; UPDATE report_offers SET report_revision=report_revision+1`); err != nil {
+					t.Fatal(err)
+				}
+				// The current loader still reconstructs the first failure's operation.
+				f.fe.ReportDraft = load
+				flushTracker(t, f)
+			}
+			_, preview := trackerMessageAt(t, f, 0)
+			if !strings.Contains(preview.Text, "Operation: start") || strings.Contains(preview.Text, "Operation: resume") {
+				t.Fatalf("preview does not show first failure: %s", preview.Text)
+			}
+			pressTracker(t, f, trackerChoice(t, f, 0, "Summarize and send"))
+			events := capture.events()
+			if len(events) != 1 {
+				t.Fatalf("events=%d", len(events))
+			}
+			var event report.TrackerEvent
+			if err := json.Unmarshal([]byte(events[0]), &event); err != nil {
+				t.Fatal(err)
+			}
+			if event.Tags.Operation != "start" || event.Extra.State != "creating → failed" || !strings.Contains(preview.Text, "CLI version: "+event.Tags.CLIVersion) {
+				t.Fatalf("preview and event differ: %s\n%s", preview.Text, events[0])
+			}
+			if legacy && (event.Tags.CLIVersion != "unknown" || event.Tags.OS != "unknown" || event.Tags.Architecture != "unknown") {
+				t.Fatal("legacy group attributed later metadata to first failure")
+			}
+		})
+	}
+}
+
+func TestTrackerAutomaticSkipsStoppedOffer(t *testing.T) {
+	f, capture, calls := trackerFront(t)
+	offer(t, f, reportFailure(t, f, "first", "crashed"))
+	pressTracker(t, f, trackerChoice(t, f, 0, "Summarize and send (always)"))
+	summary := f.fe.ReportSummary
+	f.fe.ReportSummary = nil
+	offer(t, f, reportFailure(t, f, "second", "timeout"))
+	var id int64
+	if err := f.fe.Outbox.Store.DB.QueryRow(`SELECT max(id) FROM report_offers`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.fe.Outbox.Store.DB.Exec(`UPDATE report_offers SET stopped=1 WHERE id=?`, id); err != nil {
+		t.Fatal(err)
+	}
+	f.fe.ReportSummary = summary
+	if err := f.fe.automaticReports(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// Claim must recheck too, if the notice stops after candidate selection.
+	if err := f.fe.chooseReportSend(context.Background(), id, "auto", 0); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 1 || len(capture.events()) != 1 {
+		t.Fatal("stopped automatic offer was summarized or sent")
 	}
 }
