@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"crypto/rand"
-	"errors"
 	"fmt"
 	"math"
 	"net"
@@ -138,18 +137,7 @@ func startMachineConnections(ctx context.Context, root string, cfg *instance.Con
 		}, Connection: func() runner.Connection {
 			status := w.Status()
 			return runner.Connection{Connected: status.Ready, Token: fmt.Sprintf("%s:%d", connectionEpoch, status.Generation), Reason: workerUnavailableReason(status, string(status.Cause)), Immediate: status.Cause == workerssh.Binding || status.Cause == workerssh.Protocol}
-		}, Failed: func(err error) {
-			cause := workerssh.Transport
-			var refusal *workerproto.Refusal
-			if errors.As(err, &refusal) {
-				if refusal.Code == "binding" {
-					cause = workerssh.Binding
-				} else if refusal.Code == "incompatible_major" || refusal.Code == "invalid_message" {
-					cause = workerssh.Protocol
-				}
-			}
-			w.Invalidate(cause)
-		}, Admission: &workerproto.Admission{MaxResident: m.MaxResident, MaxStarting: m.MaxStarting, MaxLoad: m.MaxLoad, MinFreeMemory: uint64(m.MinFreeMemoryBytes), MinFreeDisk: uint64(m.MinFreeDiskBytes)},
+		}, Failed: w.Fail, Admission: &workerproto.Admission{MaxResident: m.MaxResident, MaxStarting: m.MaxStarting, MaxLoad: m.MaxLoad, MinFreeMemory: uint64(m.MinFreeMemoryBytes), MinFreeDisk: uint64(m.MinFreeDiskBytes)},
 			Status: func() control.MachineAvailability {
 				status := w.Status()
 				viewMu.RLock()

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/yousan/hataori/internal/worker"
+	"github.com/yousan/hataori/internal/workerproto"
 	"golang.org/x/sys/unix"
 )
 
@@ -46,14 +47,38 @@ func (w *Worker) Status() Status { w.mu.Lock(); defer w.mu.Unlock(); return w.st
 
 // Invalidate blocks dispatch after a failed application stream. The next
 // probe must verify identity, versions and inventory before readiness returns.
-func (w *Worker) Invalidate(cause Cause) {
+func (w *Worker) Invalidate(cause Cause) { w.invalidate(cause, "") }
+
+func (w *Worker) invalidate(cause Cause, peer string) {
 	w.mu.Lock()
-	w.publishLocked(w.current, false, cause, "")
+	w.publishLocked(w.current, false, cause, peer)
 	w.mu.Unlock()
 	select {
 	case w.wake <- struct{}{}:
 	default:
 	}
+}
+
+// Fail invalidates after a failed application stream and keeps what the
+// failure says: a typed connection failure, such as Open meeting an
+// incompatible resident, keeps its cause and the worker's version; a worker
+// refusal is classified by its code; anything else is a transport failure.
+func (w *Worker) Fail(err error) {
+	var typed *Error
+	if errors.As(err, &typed) {
+		w.invalidate(typed.Cause, typed.Peer) // publishLocked keeps Peer only for Protocol
+		return
+	}
+	cause := Transport
+	var refusal *workerproto.Refusal
+	if errors.As(err, &refusal) {
+		if refusal.Code == "binding" {
+			cause = Binding
+		} else if refusal.Code == "incompatible_major" || refusal.Code == "invalid_message" {
+			cause = Protocol
+		}
+	}
+	w.Invalidate(cause)
 }
 
 // WaitReady waits only when explicitly requested; Open itself never waits for
@@ -142,10 +167,12 @@ func (w *Worker) publishLocked(g *generation, ready bool, cause Cause, peer stri
 // writes/retries a worker operation on behalf of its caller.
 func (w *Worker) Open(ctx context.Context) (*Stream, error) {
 	w.mu.Lock()
-	g, ready, cause := w.current, w.status.Ready, w.status.Cause
+	g, ready, cause, peer := w.current, w.status.Ready, w.status.Cause, w.status.Peer
 	w.mu.Unlock()
 	if !ready || g == nil {
-		return nil, unavailable(cause)
+		// Keep an incompatible worker's version, so a caller reporting this
+		// failure back through Fail does not erase it.
+		return nil, &Error{Cause: cause, Peer: peer}
 	}
 	select {
 	case <-g.ended:

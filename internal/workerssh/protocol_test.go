@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"sync"
@@ -174,8 +175,15 @@ func TestReadinessRejectsUnverifiedPeer(t *testing.T) {
 			if (tc.cause == Binding || tc.cause == Protocol) && queries.Load() != 0 {
 				t.Fatal("binding/version refusal did not precede worker requests")
 			}
-			if _, err := w.Open(context.Background()); err == nil {
+			_, err = w.Open(context.Background())
+			if err == nil {
 				t.Fatal("unverified peer admitted session")
+			}
+			// The runner reports a failed open back to the worker. That must keep
+			// the specific cause and, for a major mismatch, both versions.
+			w.Fail(fmt.Errorf("remote run: %w", err))
+			if status := w.Status(); status.Ready || status.Cause != tc.cause || status.Peer != tc.peer {
+				t.Fatalf("runner failure replaced the refusal: %+v", status)
 			}
 			t.Log("ran: real SSH forward; bounded", tc.name, "refusal before main reconciliation or agent launch")
 		})

@@ -14,7 +14,8 @@ import (
 // Installation and service actions are reachable only from the explicit
 // operator command. Reconnect, readiness, placement and the resident must not
 // be able to install, select or start anything, so no other production file
-// may import this package, and no production file runs a service manager.
+// may import this package or call the command's handlers, and no production
+// file runs a service manager.
 func TestOnlyExplicitCommandReachesInstallation(t *testing.T) {
 	root, err := filepath.Abs("../..")
 	if err != nil {
@@ -22,6 +23,7 @@ func TestOnlyExplicitCommandReachesInstallation(t *testing.T) {
 	}
 	const self = "github.com/yousan/hataori/internal/workerinstall"
 	allowed := map[string]bool{"cmd/hataori/worker_install.go": true}
+	handlers := map[string]bool{"workerInstallMain": true, "workerRunSelected": true, "workerServiceTemplateMain": true}
 	checked := 0
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -51,6 +53,20 @@ func TestOnlyExplicitCommandReachesInstallation(t *testing.T) {
 		full, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
 		if err != nil {
 			return err
+		}
+		// The command's handlers are called only from the worker command's
+		// dispatcher, never from daemon, reconnect or runner code.
+		for _, decl := range full.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok {
+				continue
+			}
+			ast.Inspect(fn, func(n ast.Node) bool {
+				if id, ok := n.(*ast.Ident); ok && handlers[id.Name] && id != fn.Name && !(rel == "cmd/hataori/worker.go" && fn.Name.Name == "workerMain") {
+					t.Errorf("%s: %s reaches %s outside the explicit worker command", rel, fn.Name.Name, id.Name)
+				}
+				return true
+			})
 		}
 		ast.Inspect(full, func(n ast.Node) bool {
 			if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING {
