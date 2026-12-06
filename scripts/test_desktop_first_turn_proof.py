@@ -18,6 +18,31 @@ spec.loader.exec_module(proof)
 
 
 class CompositionDiagnosticsTest(unittest.TestCase):
+    def test_current_startup_prerequisites_survive_negative_control(self):
+        repo = Path(__file__).resolve().parents[1]
+        fixed = (repo / proof.RUNNER).read_bytes()
+        baseline = proof.startup_baseline(fixed)
+        self.assertIn(b"startCommitError bool", baseline)
+        self.assertIn(b"lv.startCommitError = true", baseline)
+        self.assertIn(b"lv.startCommitError = false", baseline)
+        self.assertIn(b"lv.readMore && lv.readErr == nil && !lv.startCommitError", baseline)
+        # The current checkStart body and all later guards remain byte-identical.
+        start = b"func (r *Runner) checkStart(lv *live) {"
+        self.assertEqual(baseline.split(start)[1], fixed.split(start)[1])
+        restored = baseline.replace(b"\tr.checkStart(lv)\n" + proof.NORMAL_START_ANCHOR,
+                                    proof.NORMAL_START_ANCHOR, 1)
+        restored = restored.replace(b"\tif lv.warmPending {\n",
+                                    proof.DEFERRED_START_CHECK + b"\tif lv.warmPending {\n", 1)
+        self.assertEqual(restored, fixed)
+
+    def test_negative_control_refuses_missing_or_ambiguous_anchors(self):
+        fixed = proof.DEFERRED_START_CHECK + proof.NORMAL_START_ANCHOR
+        for anchor in [proof.DEFERRED_START_CHECK, proof.NORMAL_START_ANCHOR]:
+            for changed in [fixed.replace(anchor, b""), fixed + anchor]:
+                with self.subTest(anchor=anchor, changed=changed):
+                    with self.assertRaisesRegex(ValueError, "anchor changed or ambiguous"):
+                        proof.startup_baseline(changed)
+
     def test_failed_command_reports_both_streams_and_preserves_exception(self):
         for stdout, stderr in [(b"captured stdout\xff", b"captured stderr\xfe"),
                                (b"", b"")]:
@@ -77,8 +102,9 @@ class CompositionDiagnosticsTest(unittest.TestCase):
 
                 git("init", "--initial-branch=main")
                 runner = ("package runner\n\n// diagnostic placeholder\n// readFollowedLines\n"
-                          "// defer r.checkStart(lv)\n// stable one\n// stable two\n// stable three\n")
-                fixed_runner = runner.replace("// diagnostic placeholder", "// startCommitError")
+                          "// stable one\n// stable two\n// stable three\n")
+                fixed_runner = (runner.replace("// diagnostic placeholder", "// startCommitError") +
+                                proof.DEFERRED_START_CHECK.decode() + proof.NORMAL_START_ANCHOR.decode())
                 write(proof.RUNNER, runner)
                 for path in ["internal/runner/followed_source.go", "internal/forge/github/github.go",
                              "internal/forge/github/transport_test.go"]:
@@ -124,7 +150,8 @@ class CompositionDiagnosticsTest(unittest.TestCase):
                         self.assertFalse(manifest["product_branch_import"])
                         self.assertEqual(json.loads((root / "output/composition.json").read_text()), manifest)
                         self.assertEqual((root / "output/source" / proof.RUNNER).read_text(), desktop_runner)
-                        self.assertNotIn("startCommitError", (root / "output/baseline-runner.go").read_text())
+                        self.assertEqual((root / "output/baseline-runner.go").read_bytes(),
+                                         proof.startup_baseline(desktop_runner.encode()))
                         self.assertEqual(json.loads(success.getvalue())["tree"], manifest["tree"])
                 self.assertEqual(git("rev-parse", "HEAD"), head)
                 self.assertEqual(git("status", "--porcelain"), "")
@@ -157,7 +184,8 @@ class CompositionDiagnosticsTest(unittest.TestCase):
                     self.assertEqual(updated["tree"], git("rev-parse", integrated + "^{tree}"))
                     self.assertEqual((root / "integrated-output/source/cmd/hataori/desktop_workspaces.go").read_text(),
                                      "integrated desktop fixture\n")
-                    self.assertNotIn("startCommitError", (root / "integrated-output/baseline-runner.go").read_text())
+                    self.assertEqual((root / "integrated-output/baseline-runner.go").read_bytes(),
+                                     proof.startup_baseline(desktop_runner.encode()))
 
 
 if __name__ == "__main__":

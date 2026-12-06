@@ -40,12 +40,14 @@ type FrontEnd struct {
 	// private report metadata, never conversation contents.
 	ReportDraft func(context.Context, int64, uint64) (report.Draft, uint64, error)
 	// ReportSummary runs only for an authenticated owner choice on its offer.
-	ReportSummary func(context.Context, int64, uint64) (report.Draft, error)
-	Name          string // the client's name, as scopes name their owner
-	Driver        surface.Driver
-	Outbox        *Outbox
-	API           func(control.Caller) control.API // the core, as one caller
-	Trigger       string                           // the word that starts a thread
+	ReportSummary     func(context.Context, int64, uint64) (report.Draft, error)
+	ReportTracker     *report.Tracker
+	ReportPrivacyNote string
+	Name              string // the client's name, as scopes name their owner
+	Driver            surface.Driver
+	Outbox            *Outbox
+	API               func(control.Caller) control.API // the core, as one caller
+	Trigger           string                           // the word that starts a thread
 	// People is the instance's people config. The front end uses it only
 	// to find the owner: whether a direct message is the owner's, the
 	// owner's id on this service to send the login alert to, and whose
@@ -422,7 +424,7 @@ func (f *FrontEnd) remember(ctx context.Context, ref surface.MessageRef, text st
 // started.
 func (f *FrontEnd) start(ctx context.Context, r request, o order, n int64) (control.ThreadID, error) {
 	channel := r.conv.Channel
-	api := f.API(control.Caller{From: f.from(r.author), Scopes: []string{channel},
+	api := f.API(control.Caller{Webhook: r.author.Kind == surface.Webhook, From: f.from(r.author), Scopes: []string{channel},
 		May: control.OpRead | control.OpStart})
 	// The trigger message gets the turn's lamp; a command has none, and
 	// its prompt stands for it.
@@ -744,7 +746,7 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 	if len(scopes) == 0 {
 		return nil
 	}
-	api := f.API(control.Caller{From: f.from(in.Author), Scopes: scopes, May: control.OpRead | control.OpSend})
+	api := f.API(control.Caller{Webhook: in.Author.Kind == surface.Webhook, From: f.from(in.Author), Scopes: scopes, May: control.OpRead | control.OpSend})
 	t, ok, err := f.threadIn(ctx, api, conv)
 	if err != nil {
 		return err // not known yet whether it is one of ours: try again
@@ -827,6 +829,21 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 	}
 	if errors.Is(err, control.ErrStopped) {
 		return f.refusedNotice(ctx, in, "Not sent to the agent: "+StoppedLine(err)) // the core logged it
+	}
+	if errors.Is(err, control.ErrWakeRunning) {
+		// Keep the retry and cursor unchanged. The durable marker only
+		// suppresses repeated logs, including after a daemon restart.
+		first, logErr := f.once(ctx, conv.Channel, "wake-wait:"+conv.Thread+"\x00"+in.Ref.ID, true)
+		if logErr != nil {
+			f.Log.Error("follow-up: recording turn wait", "scope", conv.Channel, "thread", conv.Thread,
+				"message", in.Ref.ID, "err", logErr)
+			return logErr
+		}
+		if first {
+			f.Log.Info("follow-up: waiting for the wake's turn to end", "scope", conv.Channel,
+				"thread", conv.Thread, "message", in.Ref.ID)
+		}
+		return err
 	}
 	if errors.Is(err, session.ErrRefused) {
 		now, ok, terr := f.threadIn(ctx, api, conv)

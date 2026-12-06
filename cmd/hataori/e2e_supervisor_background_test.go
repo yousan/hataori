@@ -53,6 +53,7 @@ func (wt *wakeTest) noWake(t *testing.T, sv control.ThreadID, d time.Duration, w
 // turn end within the hour: one wake, for the second, with its output.
 // The first spends no turn of the supervisor.
 func TestBackgroundTurnEndWakesAtTheNext(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t, budget(0, 0, 0))
 	stop, owner, sv := wt.start(t)
 	defer stop()
@@ -75,6 +76,7 @@ func TestBackgroundTurnEndWakesAtTheNext(t *testing.T) {
 // No turn within the hour: one wake at the hour, saying the background
 // work has not come back; none before it, none after.
 func TestBackgroundTurnEndWakesAfterAnHour(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t, budget(0, 0, 0))
 	stop, owner, sv := wt.start(t)
 	defer stop()
@@ -92,6 +94,7 @@ func TestBackgroundTurnEndWakesAfterAnHour(t *testing.T) {
 // A failed or an interrupted turn end with a background task running
 // wakes the supervisor at once.
 func TestBackgroundFailureWakesAtOnce(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t, budget(0, 0, 0))
 	stop, owner, sv := wt.start(t)
 	defer stop()
@@ -125,6 +128,7 @@ func TestBackgroundFailureWakesAtOnce(t *testing.T) {
 // restart after the hour passed gives one wake, at the hour, and a restart
 // after that none more.
 func TestBackgroundTurnEndAcrossRestarts(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t, budget(0, 0, 0))
 	stop, owner, sv := wt.start(t)
 	w, pos := wt.worker(t, owner, "c1", "a", "background 4s\nreply started a long task")
@@ -165,15 +169,15 @@ func TestBackgroundTurnEndAcrossRestarts(t *testing.T) {
 // of another thread in between, and the thread's own next turn end, that
 // end still wakes the supervisor, and nobody is told of a loop.
 func TestBackgroundTurnEndIsNoLoopCycle(t *testing.T) {
+	t.Parallel()
 	var (
 		mu    sync.Mutex
 		issue func(string) (string, error)
 	)
-	supervisorHook = func(i func(string) (string, error), _ func(string)) { mu.Lock(); issue = i; mu.Unlock() }
-	t.Cleanup(func() { supervisorHook = nil })
 	wt := newWakeTest(t, budget(0, 0, 0), autonomy("act"), func(cfg map[string]any) {
 		cfg["scopes"].([]map[string]any)[0]["supervisor"].(map[string]any)["loop_cycles"] = 1
 	})
+	hooksAt(t, wt.r.root).supervisor = func(i func(string) (string, error), _ func(string)) { mu.Lock(); issue = i; mu.Unlock() }
 	stop, owner, sv := wt.start(t)
 	defer stop()
 	ctx := context.Background()

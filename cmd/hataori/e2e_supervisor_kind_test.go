@@ -18,12 +18,13 @@ import (
 // supervisor's own thread, with a conversation older and one newer than
 // it, open and closed (#867).
 func TestConversationsBesideTheSupervisorsThread(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t)
 	wt.r.deadline = time.Now().Add(120 * time.Second)
 	ctx := context.Background()
 	var running atomic.Pointer[core.Core]
-	prev := coreHook
-	coreHook = func(c *core.Core) { prev(c); running.Store(c) }
+	prev := hooksAt(t, wt.r.root).core
+	hooksAt(t, wt.r.root).core = func(c *core.Core) { prev(c); running.Store(c) }
 	stop, owner, first := wt.start(t)
 	restart := func() control.ThreadInfo {
 		t.Helper()

@@ -31,3 +31,26 @@ The comparisons were taken later the same day, with `compare`.
 | Ref checks | `ref-check-runs.json`, `ref-status.json` |
 | Comparison of two commits | `compare-ahead.json`, `compare-behind.json`, `compare-identical.json`, `compare-diverged.json`, `compare-not-found.json` |
 | Refusals | `not-found.json`, `rate-limited.json` |
+
+## Repository permission projection
+
+`permission.json` stores the sanitized public response projection supplied in
+[#1254](https://github.com/yousan/hataori/issues/1254), captured on 2026-12-02
+from `GET /repos/yousan/hataori/collaborators/yousan/permission`. Its body keeps
+the permission facts verbatim, normalizes the login to `fixture-owner`, and
+omits unrelated profile and ID fields. The request repository is normalized
+to `fixture/repository`; the envelope is test metadata, not captured headers.
+No credential or private-account capture is included.
+
+Tests derive read/triage/write/maintain, missing, malformed and failure cases
+from this projection and the existing text captures. These are generated
+invariant cases, not live organization or custom-role captures. Missing
+permission captures in older text fixtures now mean unverified authors,
+including authors with MEMBER or COLLABORATOR association.
+
+Contract: [Get repository permissions for a user](https://docs.github.com/en/rest/collaborators/collaborators#get-repository-permissions-for-a-user).
+The legacy `permission` maps maintain to write and triage to read. The adapter
+also requires the matching login, an understood write/maintain/admin role,
+and explicit `user.permissions.push` capability; absent evidence and unknown
+custom roles remain unprivileged. The existing scope's `trusted_authors`
+remains an explicit alternative when verification is unavailable.

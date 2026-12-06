@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/yousan/hataori/internal/approvaltext"
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/core"
 	"github.com/yousan/hataori/internal/session"
@@ -58,10 +59,12 @@ const Instructions = "Tools of this channel's supervisor, its development manage
 	"You can list, read, start and send to threads; a send or a start may become a proposal that a person approves. You can ask a person to approve interrupting a running turn: it always needs one. " +
 	"Your messages reach a thread marked as the supervisor's, but for an answer to its question. You can read the issues, pull requests and checks of this channel's repositories, read only: " +
 	"check there before you call a thing done, and take a thread's answer as its claim. You can set a reminder to be woken at a time, rather than wait for a turn end that may not come. " +
+	hostStatusInstruction +
 	"No tool here writes to a forge, destroys work, runs a command or deploys. What you may do is the config's, and hataori enforces it here."
 
 // The tools, in the order tools/list gives them.
 const (
+	ToolHostStatus     = "host_status"
 	ToolList           = "list_threads"
 	ToolRead           = "read_thread"
 	ToolSend           = "send_to_thread"
@@ -162,12 +165,16 @@ var (
 )
 
 // withheldNote is what the forge tools' descriptions say of withheld text.
-const withheldNote = " Text by an author without write access to the repository is withheld, unless this channel trusts them; the answer names the author."
+const withheldNote = " Text by an author without verified write access to the repository is withheld, unless this channel trusts them; the answer names the author."
 
 const researchCapabilityNote = ". Available only when the loaded configuration reports settings-free research support for the selected ordinary-worker adapter; otherwise refused before a worker is created. Confined supervisor support does not establish this capability"
 
+var workerFilesArg = map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": 10,
+	"description": "optional files in your scope directory, such as notes/plan.md; read-only copies for a local worker; no docs/, links or directories; at most 8 MB each and 20 MB total"}
+
 // tools is what tools/list returns.
 var tools = []tool{
+	{ToolHostStatus, "Read the local daemon host: absolute 1-, 5- and 15-minute load averages, count of logical CPUs available to the daemon at startup, available and total memory, available disk at the configured hataori root, and the observation start time; unavailable values are unknown. No arguments or remote hosts.", object(map[string]any{})},
 	{ToolList, "List the threads of this channel: number, state, title, who started it, and the last line of output. " +
 		"Closed and removed threads, and those asleep for a day or more, are only counted, by state, unless state is all. The other tools take any thread's number, listed or not.",
 		object(map[string]any{"state": map[string]any{"type": "string", "description": "which to list: open, the default, or all", "enum": []string{listOpen, listAll}}})},
@@ -175,7 +182,7 @@ var tools = []tool{
 		object(map[string]any{"number": number}, "number")},
 	{ToolSend, "Send a message to a thread of this channel. A thread that is running a turn refuses it with \"busy\"; " +
 		"its turn's end is told you as any, in a wake. A thread waiting on a question takes the message as the answer. Under the autonomy propose it is a proposal that a person approves first; under watch it is refused.",
-		object(map[string]any{"number": number, "text": map[string]any{"type": "string", "description": "the message"}}, "number", "text")},
+		object(map[string]any{"number": number, "files": workerFilesArg, "text": map[string]any{"type": "string", "description": "the message"}}, "number", "text")},
 
 	{ToolDefer, "Explicitly queue one instruction for the same existing worker at a future idle boundary. Never interrupts or answers a question. Requires a capable owned pipe host; unsupported workers refuse before queue creation. Uses one send budget now, including a proposal under propose. Queued is not delivered. Reuse exactly the same key, number and text after a lost reply; changed payload is refused. Watch refuses.", object(map[string]any{"number": number, "key": map[string]any{"type": "string", "description": "stable retry key, at most 128 bytes"}, "text": map[string]any{"type": "string", "description": "instruction, at most 16 KiB"}}, "number", "key", "text")},
 	{ToolDeferred, "Inspect a durable deferred instruction by its receipt number; includes terminal refusal/failure/cancellation. Only delivered confirms the bound agent input acknowledgement, not model obedience.", object(map[string]any{"number": number}, "number")},
@@ -185,6 +192,7 @@ var tools = []tool{
 		object(map[string]any{
 			"repo":    map[string]any{"type": "string", "description": "the repository to clone"},
 			"machine": map[string]any{"type": "string", "description": "optional configured eligible machine key; refuses without fallback"},
+			"files":   workerFilesArg,
 			"text":    map[string]any{"type": "string", "description": "the first message; its first line becomes the title"},
 			"model":   map[string]any{"type": "string", "description": "the model; leave out for the channel's default"},
 			"effort":  map[string]any{"type": "string", "description": "the effort; leave out for the channel's default", "enum": control.Efforts},
@@ -338,21 +346,25 @@ func (m *MCP) connect() (control.API, error) {
 // call runs one tool and returns its answer, or an error whose text names
 // the reason for the model.
 func (m *MCP) call(ctx context.Context, name string, raw json.RawMessage) (string, error) {
+	if name == ToolHostStatus {
+		return m.hostStatus(ctx, raw)
+	}
 	if name == ToolWork {
 		return m.work(ctx, raw)
 	}
 	var a struct {
-		Number  *int64 `json:"number"`
-		Key     string `json:"key"`
-		Text    string `json:"text"`
-		Reason  string `json:"reason"`
-		Repo    string `json:"repo"`
-		Machine string `json:"machine"`
-		Model   string `json:"model"`
-		Effort  string `json:"effort"`
-		State   string `json:"state"`
-		Ref     string `json:"ref"`
-		Commit  string `json:"commit"`
+		Number  *int64   `json:"number"`
+		Key     string   `json:"key"`
+		Text    string   `json:"text"`
+		Reason  string   `json:"reason"`
+		Repo    string   `json:"repo"`
+		Machine string   `json:"machine"`
+		Model   string   `json:"model"`
+		Effort  string   `json:"effort"`
+		State   string   `json:"state"`
+		Ref     string   `json:"ref"`
+		Commit  string   `json:"commit"`
+		Files   []string `json:"files"`
 
 		Minutes *int64 `json:"minutes"`
 		At      string `json:"at"`
@@ -474,7 +486,7 @@ func (m *MCP) call(ctx context.Context, name string, raw json.RawMessage) (strin
 			return "", errors.New("bad arguments: repo and text are required")
 		}
 		id, err := api.Start(ctx, control.StartRequest{Machine: a.Machine, Key: newKey(), Scope: m.Scope, Repo: a.Repo,
-			Input: control.Input{Text: a.Text}, Model: a.Model, Effort: a.Effort, Research: a.Research})
+			Input: control.Input{Text: a.Text, ScopeFiles: a.Files}, Model: a.Model, Effort: a.Effort, Research: a.Research})
 		if p := proposed(err); p != nil {
 			return fmt.Sprintf("Proposed as proposal %d: nothing is started until a person in this channel approves it in your thread. "+
 				"A wake tells you whether it was approved and what came of it.", p.Number), nil
@@ -502,6 +514,11 @@ func (m *MCP) call(ctx context.Context, name string, raw json.RawMessage) (strin
 		if strings.TrimSpace(a.Reason) == "" {
 			return "", errors.New("bad arguments: reason is required")
 		}
+		// Checked here too so that a refused reason is not reported as
+		// "not busy" below; core still checks it as the authority.
+		if err := approvaltext.Validate(a.Reason); err != nil {
+			return "", fmt.Errorf("bad arguments: reason: %v", err)
+		}
 		if _, err := api.AskInterrupt(ctx, id, newKey(), a.Reason); err != nil {
 			if errors.Is(err, session.ErrRefused) {
 				return "", fmt.Errorf("not busy: %v", err)
@@ -515,7 +532,7 @@ func (m *MCP) call(ctx context.Context, name string, raw json.RawMessage) (strin
 	}
 	// Refuse is all this caller can ask for; the daemon would refuse
 	// anything else the same way.
-	err = api.Send(ctx, id, newKey(), control.Input{Text: a.Text}, control.Refuse)
+	err = api.Send(ctx, id, newKey(), control.Input{Text: a.Text, ScopeFiles: a.Files}, control.Refuse)
 	if p := proposed(err); p != nil {
 		return fmt.Sprintf("Proposed as proposal %d: nothing is sent to thread #%d until a person in this channel approves it in your thread. "+
 			"A wake tells you whether it was approved and what came of it; a thread busy by then is not given it.", p.Number, *a.Number), nil
