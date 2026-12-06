@@ -7,7 +7,7 @@
       "point": "before_agent_run"
     },
     "en": "the plugin guard stopped it at before_agent_run",
-    "ja": "プラグイン guard が before_agent_run で停止しました"
+    "ja": "プラグイン guard が before_agent_run で操作を停止しました"
   },
   {
     "name": "actionreason.proposal.not_allowed",

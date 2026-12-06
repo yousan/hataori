@@ -2,7 +2,7 @@
   {
     "id": "actionreason.proposal.plugin_stopped",
     "en": "the plugin {{.plugin}} stopped it at {{.point}}",
-    "ja": "プラグイン {{.plugin}} が {{.point}} で停止しました",
+    "ja": "プラグイン {{.plugin}} が {{.point}} で操作を停止しました",
     "params": ["plugin", "point"],
     "kind": "text"
   },

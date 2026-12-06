@@ -647,7 +647,7 @@ func TestActionReasonCatalogRejectsChanges(t *testing.T) {
 		{"renamed_parameter", func(d *actionreasonData) {
 			i := find(*d, "actionreason.proposal.plugin_stopped")
 			d.entries[i].EN = "the plugin {{.name}} stopped it at {{.point}}"
-			d.entries[i].JA = "プラグイン {{.name}} が {{.point}} で停止しました"
+			d.entries[i].JA = "プラグイン {{.name}} が {{.point}} で操作を停止しました"
 			d.entries[i].Params = []string{"name", "point"}
 		}},
 		{"placeholder_parity", func(d *actionreasonData) {
