@@ -1,0 +1,393 @@
+[
+  {
+    "id": "thread.failure.unavailable",
+    "path": "internal/chat/show.go",
+    "symbol": "failureLine",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "literals": [
+      "The turn failed: the provider is unavailable."
+    ],
+    "expression": "\"The turn failed: the provider is unavailable.\""
+  },
+  {
+    "id": "thread.failure.limit",
+    "path": "internal/chat/show.go",
+    "symbol": "failureLine",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "literals": [
+      "The turn failed: the usage limit was reached."
+    ],
+    "expression": "\"The turn failed: the usage limit was reached.\""
+  },
+  {
+    "id": "thread.failure.login",
+    "path": "internal/chat/show.go",
+    "symbol": "failureLine",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "literals": [
+      "The turn failed: the agent is not logged in."
+    ],
+    "expression": "\"The turn failed: the agent is not logged in.\""
+  },
+  {
+    "id": "thread.failure.crashed",
+    "path": "internal/chat/show.go",
+    "symbol": "failureLine",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "literals": [
+      "The turn failed: the agent crashed."
+    ],
+    "expression": "\"The turn failed: the agent crashed.\""
+  },
+  {
+    "id": "thread.failure.error",
+    "path": "internal/chat/show.go",
+    "symbol": "failureLine",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "literals": [
+      "The turn failed: error."
+    ],
+    "expression": "\"The turn failed: error.\""
+  },
+  {
+    "id": "thread.failure.unknown",
+    "path": "internal/chat/show.go",
+    "symbol": "failureLine",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "literals": [
+      "The turn failed: error (",
+      ")."
+    ],
+    "expression": "\"The turn failed: error (\" + reason + \").\""
+  },
+  {
+    "id": "thread.stopped",
+    "path": "internal/chat/show.go",
+    "symbol": "rowsFor",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "literals": [
+      "Stopped by ",
+      "."
+    ],
+    "expression": "\"Stopped by \" + who + \".\""
+  },
+  {
+    "id": "thread.typed_at_terminal",
+    "path": "internal/chat/show.go",
+    "symbol": "typedAtTerminal",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "literals": [
+      "(typed at the terminal)"
+    ],
+    "expression": "typedAtTerminal"
+  },
+  {
+    "id": "thread.ping.done",
+    "path": "internal/chat/lamps.go",
+    "symbol": "pingRow",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "literals": [
+      "Done."
+    ],
+    "expression": "\"Done.\""
+  },
+  {
+    "id": "thread.ping.failed",
+    "path": "internal/chat/lamps.go",
+    "symbol": "pingRow",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "literals": [
+      "The turn failed."
+    ],
+    "expression": "\"The turn failed.\""
+  },
+  {
+    "id": "thread.ping.waiting",
+    "path": "internal/chat/lamps.go",
+    "symbol": "pingRow",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "literals": [
+      "Waiting for your answer."
+    ],
+    "expression": "\"Waiting for your answer.\""
+  },
+  {
+    "id": "thread.start.failed",
+    "path": "internal/chat/frontend.go",
+    "symbol": "failedText",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "literals": [
+      "\n"
+    ],
+    "expression": "couldNotStart + \"\\n\" + f.verbatim(sf.reason)"
+  },
+  {
+    "id": "thread.start.detail_cut",
+    "path": "internal/chat/frontend.go",
+    "symbol": "detailCut",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "literals": [
+      "(The rest is cut: it is too long.)"
+    ],
+    "expression": "detailCut"
+  },
+  {
+    "id": "thread.start.nothing_sent",
+    "path": "internal/chat/failedreply.go",
+    "symbol": "FailedLine",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "literals": [
+      "Nothing was sent to the agent."
+    ],
+    "expression": "\"Nothing was sent to the agent.\""
+  },
+  {
+    "id": "thread.start.new_thread",
+    "path": "internal/chat/failedreply.go",
+    "symbol": "NewThreadLine",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "literals": [
+      "What to do next: start the work in a new thread."
+    ],
+    "expression": "\"What to do next: start the work in a new thread.\""
+  },
+  {
+    "id": "thread.closed",
+    "path": "internal/chat/frontend.go",
+    "symbol": "ClosedLine",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "literals": [
+      "This thread is closed: nothing was sent to the agent."
+    ],
+    "expression": "ClosedLine"
+  },
+  {
+    "id": "thread.reopen.hint",
+    "path": "internal/chat/reopen.go",
+    "symbol": "ReopenLine",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "literals": [
+      "Reopen it, and this message is sent to the agent."
+    ],
+    "expression": "ReopenLine"
+  },
+  {
+    "id": "thread.reopen.done",
+    "path": "internal/chat/reopen.go",
+    "symbol": "ReopenedLine",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "literals": [
+      "Reopened."
+    ],
+    "expression": "ReopenedLine"
+  },
+  {
+    "id": "thread.reopen.restored",
+    "path": "internal/chat/reopen.go",
+    "symbol": "RestoredLine",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "literals": [
+      "Its directory was taken back from trash."
+    ],
+    "expression": "RestoredLine"
+  },
+  {
+    "id": "thread.reopen.remade",
+    "path": "internal/chat/reopen.go",
+    "symbol": "RemadeLine",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "literals": [
+      "Its directory was gone and was made again: a new clone, or an empty directory for a supervisor's thread."
+    ],
+    "expression": "RemadeLine"
+  },
+  {
+    "id": "thread.reopen.new_conversation",
+    "path": "internal/chat/reopen.go",
+    "symbol": "NewConversationLine",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "literals": [
+      "The earlier conversation is not there, so the next message starts a new one in the same directory; the agent is told that this chat thread holds the earlier exchange."
+    ],
+    "expression": "NewConversationLine"
+  },
+  {
+    "id": "thread.reopen.replaced_conversation",
+    "path": "internal/chat/reopen.go",
+    "symbol": "ReplacedLine",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "literals": [
+      "The agent no longer has this thread's conversation, so a new one starts in the same directory; the agent is told that this chat thread holds the earlier exchange."
+    ],
+    "expression": "ReplacedLine"
+  },
+  {
+    "id": "thread.reopen.started_again",
+    "path": "internal/chat/reopen.go",
+    "symbol": "StartedAgainLine",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "literals": [
+      "The thread starts again in a new conversation, in the same directory."
+    ],
+    "expression": "StartedAgainLine"
+  },
+  {
+    "id": "thread.reopen.refused",
+    "path": "internal/chat/reopen.go",
+    "symbol": "pressReopen",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "literals": [
+      "Not reopened: "
+    ],
+    "expression": "\"Not reopened: \" + refusal.Reason"
+  },
+  {
+    "id": "thread.button.reopen",
+    "path": "internal/chat/reopen.go",
+    "symbol": "reopenChoice",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "literals": [
+      "Reopen"
+    ],
+    "expression": "\"Reopen\""
+  },
+  {
+    "id": "thread.button.stop",
+    "path": "internal/chat/stopbutton.go",
+    "symbol": "stopChoice",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "literals": [
+      "Stop"
+    ],
+    "expression": "\"Stop\""
+  },
+  {
+    "id": "thread.button.without",
+    "path": "internal/chat/trustbutton.go",
+    "symbol": "labelWithout",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "literals": [
+      "Start without this repository's settings"
+    ],
+    "expression": "labelWithout"
+  },
+  {
+    "id": "thread.button.trust",
+    "path": "internal/chat/trustbutton.go",
+    "symbol": "labelTrust",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "literals": [
+      "Trust and start"
+    ],
+    "expression": "labelTrust"
+  },
+  {
+    "id": "thread.button.close",
+    "path": "internal/chat/trustbutton.go",
+    "symbol": "labelClose",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "literals": [
+      "Do not start"
+    ],
+    "expression": "labelClose"
+  },
+  {
+    "id": "thread.trust.config",
+    "path": "internal/chat/trustbutton.go",
+    "symbol": "failedMessage",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "literals": [
+      "list ",
+      " under \"trust_files\" of the scope \"",
+      "\" in hataori's config, and start again.",
+      "\nWhat to do next: "
+    ],
+    "expression": "\"\\nWhat to do next: \" + config"
+  },
+  {
+    "id": "thread.trust.choices",
+    "path": "internal/chat/trustbutton.go",
+    "symbol": "failedMessage",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "literals": [
+      "list ",
+      " under \"trust_files\" of the scope \"",
+      "\" in hataori's config, and start again.",
+      "\nWhat to do next: choose below.",
+      "\n- ",
+      ": the thread runs without the repository's own settings files, so their hooks and commands never run; ",
+      "it still reads the code and its instructions. Every later start of this thread does the same.",
+      " (the owner only): trust ",
+      " for this channel's threads on ",
+      ", and start.",
+      ": close this thread.",
+      "\nOr "
+    ],
+    "expression": "\"\\nWhat to do next: choose below.\" + \"\\n- \" + labelWithout + \": the thread runs without the repository's own settings files, so their hooks and commands never run; \" + \"it still reads the code and its instructions. Every later start of this thread does the same.\" + \"\\n- \" + labelTrust + \" (the owner only): trust \" + files + \" for this channel's threads on \" + repo + \", and start.\" + \"\\n- \" + labelClose + \": close this thread.\" + \"\\nOr \" + config"
+  },
+  {
+    "id": "thread.trust.chosen_without",
+    "path": "internal/chat/trustbutton.go",
+    "symbol": "chosenRows",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "literals": [
+      "Started without this repository's settings by ",
+      "."
+    ],
+    "expression": "\"Started without this repository's settings by \" + who + \".\""
+  },
+  {
+    "id": "thread.trust.chosen_trusted",
+    "path": "internal/chat/trustbutton.go",
+    "symbol": "chosenRows",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "literals": [
+      "Trusted by ",
+      " for this channel's threads on ",
+      ": starting again."
+    ],
+    "expression": "\"Trusted by \" + who + \" for this channel's threads on \" + repo + \": starting again.\""
+  },
+  {
+    "id": "thread.trust.chosen_closed",
+    "path": "internal/chat/trustbutton.go",
+    "symbol": "chosenRows",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "literals": [
+      "Not started: closed by ",
+      "."
+    ],
+    "expression": "\"Not started: closed by \" + who + \".\""
+  },
+  {
+    "id": "thread.trust.unknown_person",
+    "path": "internal/chat/trustbutton.go",
+    "symbol": "chosenRows",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "literals": [
+      "a person"
+    ],
+    "expression": "\"a person\""
+  },
+  {
+    "id": "thread.stop.stopping",
+    "path": "internal/chat/stopbutton.go",
+    "symbol": "stoppingText",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "literals": [
+      "Stopping the turn."
+    ],
+    "expression": "stoppingText"
+  },
+  {
+    "id": "thread.stop.refused",
+    "path": "internal/chat/stopbutton.go",
+    "symbol": "pressStop",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "literals": [
+      "Nothing was stopped: ",
+      "."
+    ],
+    "expression": "\"Nothing was stopped: \" + err.Error() + \".\""
+  }
+]

@@ -1,0 +1,124 @@
+[
+  {
+    "id": "reopenreason.not_closed",
+    "values": {
+      "state": "running"
+    },
+    "en": "the thread is running, not closed",
+    "ja": "スレッドは running の状態で、閉じていません"
+  },
+  {
+    "id": "reopenreason.taken_in_removed",
+    "values": {},
+    "en": "it was taken in from a person's window and removed: take the window in again",
+    "ja": "人のウィンドウから取り込まれ、削除されたスレッドです。ウィンドウをもう一度取り込んでください"
+  },
+  {
+    "id": "reopenreason.lookup",
+    "values": {},
+    "en": "it answered its one question: a look-up's thread is never reopened",
+    "ja": "一つだけの質問に答え終えています。調べもののスレッドは開き直しません"
+  },
+  {
+    "id": "reopenreason.other_supervisor",
+    "values": {
+      "thread": "12"
+    },
+    "en": "thread 12, another supervisor thread of this scope, is open: only one is open at a time",
+    "ja": "このスコープの別のスーパーバイザーのスレッド 12 が開いています。同時に開けるのは一つだけです"
+  },
+  {
+    "id": "reopenreason.never_started",
+    "values": {},
+    "en": "its agent was never started",
+    "ja": "エージェントが一度も起動していません"
+  },
+  {
+    "id": "reopenreason.not_a_directory",
+    "values": {},
+    "en": "the place of its directory is taken by something that is no directory: nothing was overwritten",
+    "ja": "ディレクトリの場所に、ディレクトリではないものがあります。何も上書きしていません"
+  },
+  {
+    "id": "reopenreason.changed",
+    "values": {},
+    "en": "the thread changed meanwhile",
+    "ja": "その間にスレッドの状態が変わりました"
+  },
+  {
+    "id": "reopenreason.trash_entry_unknown",
+    "values": {
+      "detail": "two trash entries name thread 7"
+    },
+    "en": "which entry in trash is its directory cannot be told: two trash entries name thread 7",
+    "ja": "ゴミ箱のどの項目がこのディレクトリなのか判別できません: two trash entries name thread 7"
+  },
+  {
+    "id": "reopenreason.restore_failed",
+    "values": {
+      "detail": "rename sample-trash-entry sample-dir: permission denied"
+    },
+    "en": "its directory could not be taken back from trash: rename sample-trash-entry sample-dir: permission denied",
+    "ja": "ディレクトリをゴミ箱から復元できませんでした: rename sample-trash-entry sample-dir: permission denied"
+  },
+  {
+    "id": "reopenreason.remake_failed",
+    "values": {
+      "detail": "git clone: exit status 128"
+    },
+    "en": "its directory could not be made again: git clone: exit status 128",
+    "ja": "ディレクトリを作り直せませんでした: git clone: exit status 128"
+  },
+  {
+    "id": "reopenreason.personal_gone",
+    "values": {},
+    "en": "its directory, a person's own, is gone",
+    "ja": "ディレクトリ（人が自分で用意したもの）がなくなっています"
+  },
+  {
+    "id": "reopenreason.no_repository",
+    "values": {},
+    "en": "its directory is gone, and it has no repository to clone again",
+    "ja": "ディレクトリがなくなっており、もう一度クローンするリポジトリがありません"
+  },
+  {
+    "id": "reopenreason.no_remake",
+    "values": {},
+    "en": "its directory is gone, and this instance makes no workspace again",
+    "ja": "ディレクトリがなくなっており、このインスタンスはワークスペースを作り直しません"
+  },
+  {
+    "id": "reopenreason.occupied",
+    "values": {},
+    "en": "the place of its directory is taken by something else: nothing was overwritten",
+    "ja": "ディレクトリの場所に別のものがあります。何も上書きしていません"
+  },
+  {
+    "id": "reopenreason.unreadable",
+    "values": {
+      "detail": "lstat sample-dir: input/output error"
+    },
+    "en": "its directory cannot be read: lstat sample-dir: input/output error",
+    "ja": "ディレクトリを読み取れません: lstat sample-dir: input/output error"
+  },
+  {
+    "id": "reopenreason.worker_not_closed",
+    "values": {},
+    "en": "the thread is not closed or removed",
+    "ja": "スレッドは閉じても削除されてもいません"
+  },
+  {
+    "id": "reopenreason.worker_unsupported",
+    "values": {},
+    "en": "owning machine has no workspace implementation",
+    "ja": "所有するマシンにワークスペースの実装がありません"
+  },
+  {
+    "id": "reopenreason.worker_recovery_failed",
+    "values": {
+      "detail": "machine \"worker-a\" is offline"
+    },
+    "en": "workspace recovery on the recorded machine is unavailable: machine \"worker-a\" is offline",
+    "ja": "記録されたマシンでワークスペースを復旧できません: machine \"worker-a\" is offline"
+  }
+]

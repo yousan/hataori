@@ -158,6 +158,7 @@ func settingsAccountRefresh(t *testing.T, mode string) {
 	b.call("Page.navigate", map[string]any{"url": s.URL + "/signin#t=synthetic-link"})
 	b.until("synthetic account loaded", `document.querySelector('.me-name')?.textContent==='synthetic-account'`)
 	b.until("synthetic channel option", `!!document.querySelector('.channel-filter input[type=checkbox]')`)
+	b.openSidebarFilters()
 	b.click(`.channel-filter > details > summary`)
 	b.click(`.channel-filter input[type=checkbox]`)
 	b.until("real person-scoped filter is persisted", `Object.keys(localStorage).some(k=>k.startsWith('hataori.channels')) && !document.querySelector('.channel-filter input[type=checkbox]').checked`)
