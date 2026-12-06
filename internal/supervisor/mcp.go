@@ -165,7 +165,7 @@ var (
 )
 
 // withheldNote is what the forge tools' descriptions say of withheld text.
-const withheldNote = " Text by an author without write access to the repository is withheld, unless this channel trusts them; the answer names the author."
+const withheldNote = " Text by an author without verified write access to the repository is withheld, unless this channel trusts them; the answer names the author."
 
 const researchCapabilityNote = ". Available only when the loaded configuration reports settings-free research support for the selected ordinary-worker adapter; otherwise refused before a worker is created. Confined supervisor support does not establish this capability"
 
