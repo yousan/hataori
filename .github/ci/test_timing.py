@@ -11,14 +11,18 @@ whether it came from the test cache, and for the package named by
 offsets from the package's start. It keeps no output, environment, subtest
 names or names that are not plain test names: those are only counted.
 
-Every line is read to the end, so the tests are never stopped early. When
-the run cannot be summarized (an event that does not parse as `go test
--json` writes it, or a summary that cannot be written), every line is still
-shown, no summary is written, and the exit status is not 0.
+Every line is read to the end, so the tests are never stopped early. Every
+line `go test -json` writes on stdout is one JSON event ending in a newline,
+build output included. When the run cannot be summarized (a line that is
+not such an event, cut short or not JSON at all, a number that is not
+finite, or a summary that cannot be written), every line is still shown, no
+summary is written, and the exit status is not 0. A run that stops between
+two events is summarized: what never finished is incomplete.
 """
 
 import argparse
 import json
+import math
 import os
 import re
 import sys
@@ -54,7 +58,7 @@ def elapsed_of(event):
     value = event.get("Elapsed")
     if value is None:
         return None
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
         raise Malformed("Elapsed")
     return round(float(value), 3)
 
@@ -65,7 +69,6 @@ class Collector:
         self.write = write  # shows one piece of the log
         self.packages = {}
         self.rejected_packages = set()
-        self.non_json_lines = 0
         self.buffers = {}  # (package, test) -> output held until the test ends
 
     def package(self, name):
@@ -78,12 +81,9 @@ class Collector:
         return self.packages[name]
 
     def line(self, raw):
-        try:
-            event = json.loads(raw)
-        except ValueError:
-            self.non_json_lines += 1
-            self.write(raw)
-            return
+        if not raw.endswith("\n"):
+            raise Malformed("cut short")
+        event = parse_event(raw)
         if not isinstance(event, dict):
             raise Malformed("event")
         action = event.get("Action")
@@ -187,8 +187,16 @@ class Collector:
                 entry["subtests"] = len(p["subtests"])
                 entry["rejected_names"] = len(p["rejected_names"])
             packages[name] = entry
-        return dict(meta, packages=packages, rejected_packages=len(self.rejected_packages),
-                    non_json_lines=self.non_json_lines)
+        return dict(meta, packages=packages, rejected_packages=len(self.rejected_packages))
+
+
+def parse_event(raw):
+    def constant(name):
+        raise Malformed(name)  # NaN and Infinity are not JSON
+    try:
+        return json.loads(raw, parse_constant=constant)
+    except ValueError:
+        raise Malformed("JSON") from None
 
 
 def meta_from(env, run):
@@ -238,7 +246,8 @@ def main(argv=None, stdin=None, stdout=None, env=None):
     if failure is None:
         try:
             collector.finish()
-            body = json.dumps(collector.summary(meta_from(env, args.run)), indent=1, sort_keys=True)
+            body = json.dumps(collector.summary(meta_from(env, args.run)), indent=1, sort_keys=True,
+                              allow_nan=False)
             tmp = args.out + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
                 f.write(body + "\n")

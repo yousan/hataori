@@ -72,7 +72,7 @@ class Summary(unittest.TestCase):
         self.assertNotIn("private-skip-reason", log)
 
     def test_no_output_leaks_into_the_summary(self):
-        for name in ("pass-fail.jsonl", "timeout.jsonl", "buildfail.jsonl", "cached.jsonl"):
+        for name in ("pass-fail.jsonl", "timeout.jsonl", "buildfail.jsonl", "vetfail.jsonl", "cached.jsonl"):
             for pkg in ("example.com/m/a", "example.com/m/c"):
                 _, _, text = collect(capture(name), pkg)
                 for private in PRIVATE + ("panic", "goroutine", "syntax error", "=== RUN", "--- "):
@@ -99,6 +99,13 @@ class Summary(unittest.TestCase):
         d = json.loads(text)["packages"]["example.com/m/d"]
         self.assertEqual((status, d["result"], d["timing_sample"], d["tests"]), (0, "fail", False, {}))
         self.assertIn("syntax error", log)
+
+    def test_build_diagnostics_are_events(self):
+        status, log, text = collect(capture("vetfail.jsonl"), "example.com/m/e")
+        e = json.loads(text)["packages"]["example.com/m/e"]
+        self.assertEqual((status, e["result"], e["timing_sample"]), (0, "fail", False))
+        self.assertIn("wrong type string", log)
+        self.assertIn("FAIL\texample.com/m/e [build failed]", log)
 
     def test_missing_terminal_is_incomplete(self):
         # The capture, cut before package b's terminal event.
@@ -151,6 +158,45 @@ class Failure(unittest.TestCase):
         self.assertIn("private-failure-text", log)
         self.assertIn("FAIL\texample.com/m/a\t", log)
         self.assertIn("ok  \texample.com/m/b\t", log)
+
+    def assert_fails_and_shows(self, data, *shown):
+        status, log, text = collect(data, "example.com/m/a")
+        self.assertNotEqual(status, 0)
+        self.assertIsNone(text)
+        for s in shown:
+            self.assertIn(s, log)
+
+    def test_event_cut_short_fails(self):
+        # The capture, cut inside its last event, inside an earlier event, and
+        # just before the newline that ends every event.
+        data = capture("pass-fail.jsonl")
+        last = data.rstrip(b"\n").rfind(b"\n") + 1
+        self.assertFalse(data[:-1].endswith(b"\n"))
+        terminal = json.loads(data[last:])  # package a's own result
+        self.assertEqual((terminal["Package"], terminal["Action"], "Test" in terminal),
+                         ("example.com/m/a", "fail", False))
+        for cut in (data[:last + 11], data[:-1]):
+            self.assert_fails_and_shows(cut, "private-failure-text", "FAIL\texample.com/m/a\t")
+        middle = data.index(b"\n", len(data) // 2) + 1
+        cut = data[:middle + 11] + b"\n" + data[middle:]
+        self.assert_fails_and_shows(cut, "private-failure-text", "FAIL\texample.com/m/a\t",
+                                    "ok  \texample.com/m/b\t")
+
+    def test_line_that_is_not_json_fails(self):
+        lines = capture("pass-fail.jsonl").splitlines(keepends=True)
+        for bad in (b"ok  \texample.com/m/b\t0.003s\n", b"\n", b"null\n"):
+            self.assert_fails_and_shows(b"".join(lines[:5] + [bad] + lines[5:]),
+                                        "private-failure-text", "ok  \texample.com/m/b\t")
+
+    def test_elapsed_that_is_not_finite_fails(self):
+        # The capture with the last terminal Elapsed changed.
+        lines = capture("pass-fail.jsonl").splitlines(keepends=True)
+        last = json.loads(lines[-1])
+        self.assertIn("Elapsed", last)
+        for value in (b"NaN", b"Infinity", b"-Infinity", b"1e999"):
+            bad = json.dumps(dict(last, Elapsed=0)).replace('"Elapsed": 0', '"Elapsed": ' + value.decode())
+            self.assert_fails_and_shows(b"".join(lines[:-1]) + bad.encode() + b"\n",
+                                        "private-failure-text")
 
     def test_unwritable_summary_fails(self):
         log = io.StringIO()
