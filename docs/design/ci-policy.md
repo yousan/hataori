@@ -29,7 +29,7 @@ never coalesce or cancel separate main runs. Superseded runs of one PR may
 cancel, including a ready run when that PR returns to draft.
 
 Draft code PRs run inexpensive formatting, static analysis, compilation,
-cross-compilation and web checks. Their full Linux/macOS suites and tmux
+the source-only core/adapter architecture test, cross-compilation and web checks. Their full Linux/macOS suites and tmux
 matrix are skipped before runner allocation. `ready_for_review` starts the
 applicable full gates on the same head without another push. A later ready
 push starts them again. Job names remain stable; a draft skip is development
@@ -68,6 +68,10 @@ owner; do not expand this policy change into unrelated process-cleanup or
 flaky-test fixes. Never rerun a queued macOS job to improve its position.
 
 ## Target phases: development, integration, release
+
+Repository implementations: [frozen candidate evidence](ci-release-candidate.md)
+and [public authority/initial-control handoff](ci-authority-handoff.md).
+These callable, unadopted components do not enable live promotion or routing.
 
 The target separates development feedback from release authorization.
 An opt-in integration branch (`develop` is the proposed name) is proposed; `main` stays the default and the

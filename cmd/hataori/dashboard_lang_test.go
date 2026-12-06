@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/yousan/hataori/internal/control"
@@ -11,6 +12,7 @@ import (
 
 // TestDashboardLanguage checks browser preferences, saved choices, and unknown URL values.
 func TestDashboardLanguage(t *testing.T) {
+	t.Parallel()
 	root := terminalRoot(t)
 	runDaemon(t, root)
 	c, err := wire.Dial(root)
@@ -40,16 +42,16 @@ func TestDashboardLanguage(t *testing.T) {
 	}
 	check := func(want string) {
 		t.Helper()
-		expr := `document.documentElement.lang === ` + js(want) + ` && !!document.querySelector('.tab[data-tab=all] .tab-title')`
+		expr := `document.documentElement.lang === ` + js(want) + ` && !!document.querySelector('[data-app-view=overview]')`
 		b.until("dashboard language "+want, expr)
 		var text string
-		b.eval(`document.querySelector('.tab[data-tab=all] .tab-title').textContent`, &text)
-		if want == "en" && text != "All threads" {
+		b.eval(`document.querySelector('[data-app-view=overview]').textContent`, &text)
+		if want == "en" && strings.TrimSpace(text) != "Overview" {
 			t.Fatalf("English tab: %q", text)
 		}
 		if want == "ja" {
 			var japanese bool
-			b.eval(`/[\u3040-\u30ff\u3400-\u9fff]/u.test(document.querySelector('.tab[data-tab=all] .tab-title').textContent)`, &japanese)
+			b.eval(`/[\u3040-\u30ff\u3400-\u9fff]/u.test(document.querySelector('[data-app-view=overview]').textContent)`, &japanese)
 			if !japanese {
 				t.Fatalf("Japanese tab: %q", text)
 			}

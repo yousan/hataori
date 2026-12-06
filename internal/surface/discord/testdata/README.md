@@ -121,3 +121,94 @@ What the service reported:
 - A webhook message made in the server settings carries `application_id` as well as `webhook_id`. So `application_id` alone does not mean an application-owned webhook. This corrects the research note on that point.
 - The webhook message's `author` has `bot: true`, so `author.bot` alone does not tell a webhook from a bot account; `webhook_id` does.
 - The thread creator could rename and archive its own thread without Manage Threads. Deleting it was refused while it was archived (403) and accepted later, after a post had unarchived it (the cleanup run).
+
+## Incoming attachment metadata (#890)
+
+`TestCapturedMessageAttachments` reuses `v10/bot/gw-12-MESSAGE_CREATE.json`
+(and its REST counterpart, `bot/rest-post-attachment.json`): the real service
+lists `filename`, `url`, `proxy_url`, `size` and `content_type`. Only `filename`
+and the original `url` become incoming file references. The proxy URL, embeds,
+previews, reported MIME and reported length do not select or authorize a fetch.
+Content, path and limit tests construct their own image/text and hostile file
+bytes; they do not invent Discord payloads. CDN transport tests intercept HTTP
+requests locally, without using these expired signed addresses or credentials.
+
+## History reads (#886)
+
+`v10/history/` was taken on 2026-12-02, 09:02–09:04 UTC, using API v10,
+REST only, with the PR's `capture.py history` at `40096820` unchanged. The
+logical reader identity is **history-read-fixture-bot** (an invented role label,
+not an account username or display name), a dedicated test bot in
+an isolated, consented test channel. A separate test bot prepared the fixture.
+The fixture stayed unchanged during the reads. All 20 files were scrubbed in
+one pass; their ids form their own consistent namespace from
+`1000000000000000001`. No older observation was replaced.
+
+One labelled trim was applied before scrubbing: `rest-history-active.json`
+keeps only the fixture channel's thread and member entries from the actual
+guild collection, in the order received. Every retained field and the outer
+collection shape, including `has_more`, are as received. The envelope's
+`trimmed` field records this. These are real collection entries, not an invented
+envelope; this set does not claim to observe other channels' entries or prove
+the whole guild's contents. Supplementary parent/type variations remain
+explicitly composed boundary tests.
+
+The fixture contains two active public threads, three public archived threads
+with distinct archive times, a private thread visible to the reader, and a
+private thread the reader has not joined. The selected public thread was
+opened from a parent post. Its seven raw messages, oldest first, are the type-21
+starter notice, two ordinary posts, an attachment forward, another ordinary
+post, the reader's own post and a final post by the preparer.
+
+| Files (`rest-history-*.json`) | Observation and replay |
+|---|---|
+| `bot`, `channel`, `thread` | Exact bot identity and selected public thread's parent/guild. Replays exercise the existing identity transport and use this bot id for `Own`. |
+| `active` | Labelled trimmed real active collection: two public threads and the visible private thread. Replayed public id pagination excludes that private thread. |
+| `private-thread` | Real type-12 object with reader membership. Both history entry points refuse before any message GET, including a bare private id. |
+| `archived-1`, `archived-2` | Two real archive pages (2 then 1 thread), `has_more` true then false. The second observed `before` is exactly the first page's cursor, including RFC3339Nano fractional-zero trimming. |
+| `last`, `before-1` through `before-4` | Latest then consecutive before responses (2, 2, 2, 1 notice, 0 raw messages). Full pages advance exclusive cursors; the short notice-only page ends ordinary traversal. The unchanged capture helper continued through the short notice page to record the empty terminal page; the driver test requests that final page explicitly with the exact access probe below. No user-visible post is lost or duplicated. |
+| `access-probe` | Additional GET, recorded with the same REST recorder, for the terminal before request's cursor. HTTP 200; exact message/channel ids. It is the type-21 notice, which is valid permission proof but is not emitted as a user post. |
+| `after`, `single`, `opening` | Same-fixture after read, individual lookup and parent opening-message lookup (message id equals the public thread id). The omitted notice does not replace that opening post. |
+| `forward-attachment` | Actual forwarded snapshot text and attachment metadata: id, name, size, content type and original URL. The attachment URL path names the destination thread; it is not rewritten to the reference's source channel, and is never fetched. |
+| `unknown-message` | Additional same-fixture GET: HTTP 404, code 10008. Replayed at its original message lookup route. |
+| `refused-thread`, `refused-messages` | Additional same-bot GETs of a nonmember private thread and its messages: HTTP 403, code 50001. The driver refuses at the first lookup. The independently observed message-endpoint error is replayed at the REST/error boundary; no successful private lookup is invented to reach it. |
+
+`history_captures_test.go` compares every replay request's method, path and query
+values with its observation, including archive/before/after cursors and the
+terminal permission probe. It checks chronology, notice filtering, own/author
+metadata, private refusal, individual/opening lookups and forward file metadata.
+Unexpected requests, including file downloads, fail the request transcript.
+`TestCapturesAreScrubbed` checks the new set alongside every older set.
+
+Existing original after-page envelopes in `unbroken/`, actual latest responses
+in `person/`, replies, person/webhook/bot/own-command posts, ordinary attachments
+and forward text remain useful independent observations. They are not replaced
+or relabeled. Deliberate malformed/type/binding variations and composed probe
+successes in supplementary tests are not new endpoint observations.
+
+For another capture, prepare consented disposable fixture content and use only
+an isolated test bot. The operator supplies its test token file through
+`HATAORI_DISCORD_TOKEN_FILE`, plus `HATAORI_DISCORD_CHANNEL`,
+`HATAORI_DISCORD_HISTORY_THREAD`, `HATAORI_DISCORD_HISTORY_PRIVATE_THREAD` and
+`HATAORI_DISCORD_HISTORY_FORWARD_MESSAGE`. `capture.py history RAW_DIR` is
+GET-only and bounds archive/before traversal to eight pages each. It neither
+prepares the fixture nor fetches files. The extra access-probe and GET-error
+observations above were taken separately with its existing REST recorder.
+Scrub the complete set together, inspect content and preserve exact requests,
+status/rate headers and cross-file identities. Capture files alone are not
+acceptance: retain genuine replay assertions and the required final-head
+reviews, Linux/macOS CI, ordinary merge and exact actual-main CI gates.
+
+This remains driver capability, not an available supervisor history tool.
+Caller authorization, provenance and agent-tool wiring remain separate work.
+
+## Tracker offer expectations
+
+`report-tracker/*.expected.json` contains expected outgoing content and
+components for the tracker offer, automatic attachment receipt and declined
+notice. `TestTrackerChoicesAndReceiptCapturedResponses` compares these with
+requests while replaying the existing `v10/person/` DM response captures and
+checking button shape against `v10/choices/rest-post-buttons.json`. These are
+request expectations, not new service captures. No production payload or live
+tracker is used. Tracker messages and their complete attachments have no issue
+link; legacy no-destination link fixtures and boundary tests remain unchanged.

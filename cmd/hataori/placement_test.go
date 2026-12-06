@@ -31,6 +31,7 @@ func placementConfigStore(t *testing.T) (string, *store.Store) {
 	return root, st
 }
 func TestPlacementModeSurvivesRemovingLastLimitAndRevocation(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []int{0, 1, 2} {
 		t.Run(string(rune('0'+phase)), func(t *testing.T) {
 			root, st := placementConfigStore(t)
@@ -83,6 +84,7 @@ func TestPlacementModeSurvivesRemovingLastLimitAndRevocation(t *testing.T) {
 	}
 }
 func TestPlacementNeverEnabledLocalAndModeReadFailure(t *testing.T) {
+	t.Parallel()
 	root, st := placementConfigStore(t)
 	defer st.Close()
 	ctx := context.Background()

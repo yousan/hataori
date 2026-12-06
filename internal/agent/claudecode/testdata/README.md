@@ -417,3 +417,131 @@ The CLI writes the lines of a warning that start with ⚠ in bold, also where th
 | `trust_marks_refused`, `_allowed` | `Bash(café x)` with one accent of its own, `Bash(rm -rf x)` with 14 behind `rm`, `Bash(ls:*)`, `Bash(git diff:*)` | ordinary, without and with `TrustFiles` | as `trust_warnings_dirs_refused` and `_allowed`, the rules quoted as drawn |
 | `trust_marks_emoji` | `Bash(❤️x y)`, `Bash(1️⃣x y)` and `Bash(⌚️x y)`, each with U+FE0F, for which the CLI counts two columns with its character, and `Bash(ls:*)` | ordinary, no `TrustFiles` | as `trust_warnings_dirs_refused`, the rules quoted as drawn |
 | `trust_marks_sign` | `Bash(éé⚠ x)` with two accents of their own, `Bash(ls:*)` | ordinary, `TrustFiles` | nothing: a warning sign in the rules. No key and no event within 15 s. |
+
+## Image paths in pasted input (2.1.332, taken for #915)
+
+`2.1.332/image_paths/` was taken on 2026-11-27 with `image_paths.py`, then
+`scrub.py`. Each scenario starts and resumes the same real CLI session. HOME,
+configuration, working directory and outside directory are new temporary
+directories. The images are generated dummies, and the API is `mention.py`'s
+loopback stand-in, answering "ok". No real model, login or user files are used.
+The version probe has its own empty HOME, configuration and working directory.
+
+The two baseline scenarios paste the input unchanged. `image_paths_ordinary`
+uses ordinary tools; `image_paths_confined` uses the confined tool list and
+`--restricted`. Both attach in-directory absolute image paths, including a
+whole input, a separate line, quotes, escaped spaces and extensions, and a
+symlink to an in-directory image. Ordinary mode also attaches outside paths,
+outside symlinks and two outside paths on one line; restricted mode excludes
+those. The hook reports image markers in place of attached paths.
+
+The `.png`, `.jpg`, `.jpeg`, `.gif` and `.webp` names all hold distinct dummy
+PNG bytes. They establish filename suffix recognition, not decoder coverage
+for each format. The API request's latest user message is inspected even when
+a system message follows it; earlier user messages' images are excluded.
+An absent request is an error, rather than evidence that no image was sent.
+
+A terminal color sequence before a path does not prevent attachment. A
+zero-width space before the path, inside its extension or after it does:
+image recognition and invisible-character removal occur at different stages.
+The relative basename and quoted wake line attach nothing in these captures;
+no clipboard image was prepared.
+
+The three `_pasted` scenarios use the adapter's rewrite: ordinary, confined,
+and the confined rewrite without `--restricted`. No image reaches the API in
+any of their 21 inputs at either start or resume. `outcome.json` records each
+input, actual paste, reported prompt and dummy images sent. The adapter tests
+check the captured paste, input attribution, saved paste and reconnect.
+The #916 attribution checks also cover invisible characters and ordinary
+terminal sequences in these captures. They normalize the expected report,
+while preserving the captured paste and its saved `WrittenText` unchanged.
+
+`2.1.332/image_shell/` was taken with the same helper and isolation on the
+same date, at a start and a resume. An ordinary one-line `!printf` command
+with a PNG basename is preserved. An opening shell command does not exempt
+later lines of its bracketed paste from image detection: the unchanged
+multiline input attaches the dummy image, holds the editor and combines it
+with the next harmless input. The rewrite preserves the opening command line
+and prefixes later bare image-path lines, including shell continuations.
+The rewritten captures send no image and report the follow-up input on its
+own. `command_images: null` with zero `command_requests` records that no API
+observation was available before the follow-up, rather than claiming no
+attachment; the follow-up always has an observed request.
+
+## Invisible characters and confirmation (2.1.332, taken for #916)
+
+`2.1.332/invisible/`, recorded on 2026-11-29 with `invisible.py`: 204
+matrix observations and four consecutive-input baselines across
+ordinary/confined starts and resumes. The real CLI uses
+fresh temporary HOME, config and working directories, no user credentials,
+and `mention.py`'s loopback API stand-in. No real model is called. The
+confined scenarios apply the existing paste rewrite and `--restricted`;
+ordinary scenarios paste the original text. No filesystem-dependent input
+or file tool is requested. The harmless ordinary shell-shaped inputs are
+specific to the confirmation behavior in #916.
+
+Each `outcome.json` preserves the original text, actual paste, prompt(s)
+after the first Enter, whether an extra Enter confirmed the invisible
+character warning, and the next independent input and its prompt. `reports`
+and `following_reports` are the corresponding actual `UserPromptSubmit`
+payloads. This is a finite character matrix, not an exhaustive Unicode
+specification.
+
+| Input | What the CLI reports |
+|---|---|
+| NUL, BEL, backspace, DEL; soft hyphen, BOM, zero-width space, word joiner, function application; combining grapheme joiner, Mongolian selector U+180B, Hangul filler U+3164 | Character removed |
+| VT, FF, NEL | LF in ordinary input; absent from the confined paste because its existing control-character filter removes them |
+| CRLF, line/paragraph separators U+2028/U+2029 | LF |
+| Tab | Four spaces |
+| CSI color sequence | Removed in ordinary input; the confined paste already removes ESC and retains the remaining literal characters |
+| Direction marks, embeddings, overrides and isolates, including U+061C and U+202E | Removed; the first Enter shows the review warning without reporting a prompt, and another Enter submits |
+| ZWNJ/ZWJ between the captured ASCII letters; variation selectors in ordinary text and after the captured CJK character | Removed |
+| Emoji ZWJ, skin modifier, heart selector, keycap, regional/subdivision flags; ZWJ between the captured Arabic letters | Preserved |
+| Leading zero-width space, BOM, VT or emoji selector before ordinary shell-shaped text | Review warning after the first Enter; the confirmed report is a message. The confined message prefix avoids this warning |
+
+The four `consecutive_*` baselines paste another text while the warning
+still holds the first one. The actual report concatenates them. Their
+`first.raw` files preserve terminal output up to that first warning. The
+adapter tests replay this evidence and verify that no second paste is
+emitted, including after reconnect. Matrix `right_override-first.raw`
+snapshots, other raw output and complete transcripts remain private; only
+the selected, scrubbed observations are committed. A recorder must copy the
+four consecutive-input snapshots and all twelve outcomes to a fresh selection directory with
+`VERSION`, then run `scrub.py SELECTION OUT_DIR`. Terminal history must not
+be reconstructed by hand.
+
+Attribution compares the real report with the expected report of the saved
+paste, consuming equivalent inputs in paste order. Report text itself is
+not stripped of joining/selector characters. Normalization never widens
+attribution to a task-notification-shaped report; it does not acknowledge
+held text or a live paste that only normalizes to it. The existing raw-exact
+live caller quote remains a caller message for background-task accounting;
+that pre-existing format ambiguity is not resolved here. An earlier unmatched
+paste that could coincide under unknown joining/selector removal withholds
+attribution to a later held input. This broad ambiguity check never proves
+delivery; its regression deliberately mutates a captured report and does
+not claim that the CLI was observed emitting that variant.
+
+Pasting still uses the original
+rewrite: removing invisible characters before pasting would change #915's
+image-recognition stage. For a live paste, the existing bounded Enter retry
+also recognizes the cleaned text displayed by the invisible-character
+warning. The confirmed matrix report acknowledges that input before any
+following text is pasted. Reconnected or uncertain pastes/Enters remain
+fenced: timeout reports failure and retains the input; later input is refused
+until its prompt or session end. An unmatched editor or a late warning after
+expiry cannot release that fence. The safety tests deliberately alter a
+captured editor token to model another person's text; this is not an
+additional CLI observation. Text is never appended as an attempted recovery.
+
+The message rewrite retains conservative protection for standalone basenames,
+but leaves prose ending in a basename unchanged. Ordinary shell continuations
+protect absolute paths only: the raw relative-name cases above attach nothing,
+and adding a word to a relative shell argument would change its syntax. The
+shell captures demonstrate absolute continuations, not relative continuations.
+An ordinary opening slash-command head is preserved independently of its
+arguments; later lines still pass through image-path protection. This syntax
+policy treats an ambiguous unquoted root name with spaces as a command in an
+ordinary opening line; quoted/escaped root names and image-suffix heads stay
+protected. Confined inputs have no slash-command exemption. Prepared-clipboard
+behavior and ambiguous unquoted root names are outside the captured matrix.

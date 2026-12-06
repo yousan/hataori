@@ -24,14 +24,13 @@ import (
 //  4. with every thread hidden, the All threads tab says so, with a button
 //     that shows them all.
 func TestDashboardFourFixes(t *testing.T) {
+	t.Parallel()
 	const idleShells = 3
 	terms := &listedTerms{}
 	for i := range idleShells {
 		terms.list = append(terms.list, control.HostTerminal{Device: fmt.Sprintf("/dev/pts/%d", 951+i), Process: "bash", Activity: ago(72 * time.Hour),
 			Tmux: &control.TmuxPane{Pane: fmt.Sprintf("%%%d", 51+i), Session: "work", Window: fmt.Sprint(i), WindowName: "w", Index: "0"}})
 	}
-	hostTermsSource = terms
-	t.Cleanup(func() { hostTermsSource = nil })
 	// A name that fits the tree's width whole, beside its count, and that
 	// sixty dots would cut.
 	const scopeName = "hataori-dashboard-work"
@@ -40,6 +39,7 @@ func TestDashboardFourFixes(t *testing.T) {
 		cfg["dashboard"] = map[string]any{"listen": "127.0.0.1:0"}
 		cfg["scopes"].([]map[string]any)[0]["name"] = scopeName
 	})
+	hooksAt(t, r.root).hostTermsSource = terms
 	runDaemon(t, r.root)
 	r.connected(t)
 	c, err := wire.Dial(r.root)
@@ -98,8 +98,8 @@ func TestDashboardFourFixes(t *testing.T) {
 	countsOf := func() counts {
 		var s counts
 		b.eval(`(() => ({
-			bar: document.querySelector('.tools .show .hidden-count')?.dataset.hidden ?? '',
-			barTerminals: document.querySelector('.tools .show [data-hidden-terminals]')?.dataset.hiddenTerminals ?? '',
+			bar: document.querySelector('.sidebar-filters .show .hidden-count')?.dataset.hidden ?? '',
+			barTerminals: document.querySelector('.sidebar-filters .show [data-hidden-terminals]')?.dataset.hiddenTerminals ?? '',
 			tree: document.querySelector('[data-section=threads] .none')?.textContent ?? '',
 		}))()`, &s)
 		return s
@@ -118,15 +118,18 @@ func TestDashboardFourFixes(t *testing.T) {
 			t.Fatalf("the counts are %+v, want %+v", got, want)
 		}
 	}
-	b.until("the All threads tab's empty state", fmt.Sprintf(`(() => {
-		const e = document.querySelector('.pane.active .table-empty');
-		return !!e && !document.querySelector('.pane.active .all-threads') && e.querySelector('p').textContent === 'No active threads. %d hidden.' &&
+	b.click(`[data-app-view=overview]`)
+	b.click(`[data-overview-technical]`)
+	b.until("Overview's empty state", fmt.Sprintf(`(() => {
+		const e = document.querySelector('.dashboard-overview .table-empty');
+		return !!e && !document.querySelector('.dashboard-overview .all-threads') && e.querySelector('p').textContent === 'No active threads. %d hidden.' &&
 			e.querySelector('button[data-show-all]')?.textContent === 'Show all';
 	})()`, asleep))
-	b.click(`.pane.active .table-empty button[data-show-all]`)
-	b.until("every thread in the table after one click", fmt.Sprintf(`document.querySelector('.tools .show')?.dataset.show === 'all' &&
-		document.querySelectorAll('.pane.active .all-threads tr[data-thread]').length === %d`, asleep))
+	b.click(`.dashboard-overview .table-empty button[data-show-all]`)
+	b.until("every thread in the table after one click", fmt.Sprintf(`document.querySelector('.sidebar-filters .show')?.dataset.show === 'all' &&
+		document.querySelectorAll('.dashboard-overview .all-threads tr[data-thread]').length === %d`, asleep))
 
+	b.click(`[data-app-view=work]`)
 	// 2. Sixty threads in the scope: twelve dots, "+48", and the name whole.
 	type head struct {
 		Dots       int
@@ -162,13 +165,13 @@ func TestDashboardFourFixes(t *testing.T) {
 	// does brings it back.
 	columns := func() string {
 		var s string
-		b.eval(`document.querySelector('.pane.active .all-threads')?.dataset.columns ?? ''`, &s)
+		b.eval(`document.querySelector('.dashboard-overview .all-threads')?.dataset.columns ?? ''`, &s)
 		return s
 	}
 	if cols := columns(); strings.Contains(cols, "context") || !strings.Contains(cols, "title") {
 		t.Fatalf("the table's columns are %q: Context has no value for any thread", cols)
 	}
-	if n := countOf(b, `.pane.active .all-threads [data-col=context]`); n != 0 {
+	if n := countOf(b, `.dashboard-overview .all-threads [data-col=context]`); n != 0 {
 		t.Fatalf("%d cells of the Context column", n)
 	}
 	// Two threads with long titles and long last lines, one with its
@@ -179,17 +182,18 @@ func TestDashboardFourFixes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	b.until("the Context column back", `(document.querySelector('.pane.active .all-threads')?.dataset.columns ?? '').includes('context') &&
-		[...document.querySelectorAll('.pane.active .all-threads [data-col=context] [role=meter]')].length === 1`)
+	b.until("the Context column back", `(document.querySelector('.dashboard-overview .all-threads')?.dataset.columns ?? '').includes('context') &&
+		[...document.querySelectorAll('.dashboard-overview .all-threads [data-col=context] [role=meter]')].length === 1`)
 
 	// 3. In a window 1500 px wide, with the tree:
 	// the table does not scroll sideways, and a long value is cut, whole
 	// in its tooltip. The last output is the long value: the title, cut to
 	// 80 characters, shows whole where the table has room (#631).
-	b.until("the long threads' last lines", `[...document.querySelectorAll('.pane.active .all-threads td[data-col=last]')].filter(td => td.textContent.startsWith('a long line')).length === 2`)
-	b.click(`.tools .show [data-choice=active]`)
-	b.until("only the two active threads", `document.querySelectorAll('.pane.active .all-threads tr[data-thread]').length === 2`)
-	// fits checks the table in the window as it is laid out now.
+	b.until("the long threads' last lines", `[...document.querySelectorAll('.dashboard-overview .all-threads td[data-col=last]')].filter(td => td.textContent.startsWith('a long line')).length === 2`)
+	b.chooseShow("active")
+	b.until("only the two active threads", `document.querySelectorAll('.dashboard-overview .all-threads tr[data-thread]').length === 2`)
+	b.click(`[data-app-view=overview]`)
+	// fits checks the independent Overview table in the window.
 	fits := func(what string, details bool) {
 		t.Helper()
 		var fit struct {
@@ -198,10 +202,10 @@ func TestDashboardFourFixes(t *testing.T) {
 			CutLast, Tooltip     bool
 		}
 		b.eval(fmt.Sprintf(`(() => {
-			const p = document.querySelector('.pane.active');
+			const p = document.querySelector('.dashboard-overview');
 			const td = p.querySelector('.all-threads td[data-col=last]');
 			return {window: innerWidth, pane: p.clientWidth, scroll: p.scrollWidth,
-				tree: !!document.querySelector('.tree'), details: !!document.querySelector('.details'),
+				tree: !!document.querySelector('.tree'), details: !!document.querySelector('.application-view[data-active=true] .details'),
 				cutLast: td.scrollWidth > td.clientWidth, tooltip: td.title.startsWith(%q)};
 		})()`, long[:40]), &fit)
 		if fit.Window != 1500 || !fit.Tree || fit.Details != details {
@@ -218,15 +222,17 @@ func TestDashboardFourFixes(t *testing.T) {
 	// thread to show and takes no width (#631); with Details off, the same.
 	b.until("Details on", `document.querySelector('.tools [data-tool=details]')?.getAttribute('aria-pressed') === 'true'`)
 	fits("Details on, the All threads tab in front", false)
+	b.click(`[data-app-view=work]`)
 	b.click(`.tools [data-tool=details]`)
+	b.click(`[data-app-view=overview]`)
 	b.until("Details off", `document.querySelector('.tools [data-tool=details]')?.getAttribute('aria-pressed') === 'false'`)
 	fits("Details off", false)
 
 	// 1. The narrow list counts the same: the threads, and the idle
 	// shells apart.
 	b.phone()
-	b.until("the narrow list's counts", fmt.Sprintf(`document.querySelector('.narrow-show .hidden-count')?.dataset.hidden === '%d' &&
-		document.querySelector('.narrow-show .hidden-terminals')?.dataset.hiddenTerminals === '%d'`, asleep, idleShells))
+	b.until("the narrow list's counts", fmt.Sprintf(`document.querySelector('.sidebar-filters .hidden-count')?.dataset.hidden === '%d' &&
+		document.querySelector('.sidebar-filters .hidden-terminals')?.dataset.hiddenTerminals === '%d'`, asleep, idleShells))
 }
 
 // countOf is how many elements selector finds.

@@ -18,7 +18,8 @@ English for code, comments, commit messages, issues, pull requests and docs.
 - One issue per concern. Write acceptance criteria that are either met or not.
 - One branch per issue, one pull request per branch. Reference the issue (`Closes #N`).
 - Do not push to `main` directly.
-- Follow the ready-before-merge CI contract and staged policy in [docs/design/ci-policy.md](docs/design/ci-policy.md); draft skips are not full validation.
+- Merge only through the [merge gate](docs/testing.md#the-merge-gate): cheap hosted checks, a local full-suite run of the merge result, and the required reviews. The staged policy is in [docs/design/ci-policy.md](docs/design/ci-policy.md).
+- Opted-in integration owners use the explicit [coordinator caller contract](docs/design/ci-owner-adapter.md); existing main owners keep their full final-head and actual-main Done gates.
 - Before every merge, the pull request's diff against the current `main` lists only the pull request's own changes.
 
 ## Claiming an issue
@@ -70,6 +71,8 @@ A working directory may hold the only copy of someone's work: unpushed commits, 
 Code that removes or resets a working directory must prove there is nothing left to lose first, and must refuse when it cannot tell.
 
 ## Issues
+
+Every new issue gets every `area:` label it touches, at least one, when it is opened (`gh issue create --label area:...`). See the [area label list](docs/development/issue-areas.md). Keep existing phase and `sp:` labels.
 
 This repository tracks problems that any hataori user could hit.
 Do not put deployment details in issues, pull requests, commits or code: no host names, absolute paths from your machine, disk sizes, user or channel IDs, tokens.

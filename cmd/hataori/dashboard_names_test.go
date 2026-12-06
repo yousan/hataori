@@ -75,8 +75,6 @@ func newNamesRig(t *testing.T) namesRig {
 		terms.list = append(terms.list, control.HostTerminal{Device: fmt.Sprintf("/dev/pts/%d", 961+i), Process: "bash", Activity: ago(72 * time.Hour),
 			Tmux: &control.TmuxPane{Pane: fmt.Sprintf("%%%d", 61+i), Session: "work", Window: fmt.Sprint(i), WindowName: "w", Index: "0"}})
 	}
-	hostTermsSource = terms
-	t.Cleanup(func() { hostTermsSource = nil })
 	r := newChatRoot(t, func(cfg map[string]any) {
 		cfg["host_terminals"] = true
 		cfg["dashboard"] = map[string]any{"listen": "127.0.0.1:0"}
@@ -90,6 +88,7 @@ func newNamesRig(t *testing.T) namesRig {
 			{"key": "c2", "client": fakeSurface, "enabled": true, "people": []string{"bob"}},
 		}
 	})
+	hooksAt(t, r.root).hostTermsSource = terms
 	r.driver.SetName(surface.Conversation{Channel: "c2"}, "#deploys")
 	stop := runDaemon(t, r.root)
 	r.connected(t)
@@ -205,6 +204,7 @@ func newNamesRig(t *testing.T) namesRig {
 // id no person lists as it is), and the title written short as the tree
 // and the tabs write it, whole in its tooltip.
 func TestDashboardNamesAndWidths(t *testing.T) {
+	t.Parallel()
 	rig := newNamesRig(t)
 	b := newBrowser(t)
 	b.call("Page.enable", map[string]any{})
@@ -213,8 +213,11 @@ func TestDashboardNamesAndWidths(t *testing.T) {
 
 	t.Run("text columns", func(t *testing.T) {
 		b.t = t
+		b.until("Overview navigation", `!!document.querySelector('[data-app-view=overview]')`)
+		b.click(`[data-app-view=overview]`)
+		b.click(`[data-overview-technical]`)
 		b.until("the full thread's row with every column", fmt.Sprintf(`(() => {
-			const tb = document.querySelector('.pane.active .all-threads');
+			const tb = document.querySelector('.dashboard-overview .all-threads');
 			return !!tb && tb.dataset.columns === 'state number title agent age context tokens branch changes unpushed last' &&
 				!!tb.querySelector('tr[data-thread="%d"] td[data-col=title]') && !!document.querySelector('.tree');
 		})()`, rig.full))
@@ -234,7 +237,7 @@ func TestDashboardNamesAndWidths(t *testing.T) {
 		measure := func() {
 			t.Helper()
 			b.eval(fmt.Sprintf(`(() => {
-				const p = document.querySelector('.pane.active');
+				const p = document.querySelector('.dashboard-overview');
 				const row = p.querySelector('.all-threads tr[data-thread="%d"]');
 				const cells = {};
 				for (const c of ['title', 'agent', 'branch', 'last']) {
@@ -265,7 +268,7 @@ func TestDashboardNamesAndWidths(t *testing.T) {
 					cells[c] = {text: td.textContent, fits, width: td.getBoundingClientRect().width};
 				}
 				const cols = [...row.children].map(c => c.dataset.col + ' ' + Math.round(c.getBoundingClientRect().width)).join(', ');
-				return {window: innerWidth, pane: p.clientWidth, scroll: p.scrollWidth, details: !!document.querySelector('.details'), cells, cols};
+				return {window: innerWidth, pane: p.clientWidth, scroll: p.scrollWidth, details: !!document.querySelector('.application-view[data-active=true] .details'), cells, cols};
 			})()`, rig.full), &w)
 			if w.Window != 1600 || w.Cells["title"].Text != namesShort {
 				t.Fatalf("the window is %v px and the title %q: the check would test another layout", w.Window, w.Cells["title"].Text)
@@ -324,14 +327,18 @@ func TestDashboardNamesAndWidths(t *testing.T) {
 		// front again takes it away, and Details stays on.
 		openThread(t, b, rig.full)
 		b.until("the panel beside the thread", detailsOn+fmt.Sprintf(` && !!document.querySelector('.details [data-details="%d"]')`, rig.full))
-		b.click(`.tabbar .tab[data-tab=all] .tab-main`)
-		b.until("no panel beside the All threads tab again", detailsOn+` && !!document.querySelector('.pane.active .all-threads') && !document.querySelector('.details')`)
+		b.click(`[data-app-view=overview]`)
+		b.until("no panel beside the All threads tab again", detailsOn+` && !!document.querySelector('.dashboard-overview .all-threads') && !document.querySelector('.application-view[data-active=true] .details')`)
 		fits("Details on, the All threads tab in front again")
 		// Details off: the same.
+		b.click(`[data-app-view=work]`)
 		b.click(`.tools [data-tool=details]`)
-		b.until("Details off", `document.querySelector('.tools [data-tool=details]')?.getAttribute('aria-pressed') === 'false' && !document.querySelector('.details')`)
+		b.click(`[data-app-view=overview]`)
+		b.until("Details off", `document.querySelector('.tools [data-tool=details]')?.getAttribute('aria-pressed') === 'false' && !document.querySelector('.application-view[data-active=true] .details')`)
 		fits("Details off")
+		b.click(`[data-app-view=work]`)
 		b.click(`.tools [data-tool=details]`)
+		b.click(`[data-app-view=overview]`)
 		b.until("Details on again", detailsOn)
 	})
 
@@ -345,16 +352,16 @@ func TestDashboardNamesAndWidths(t *testing.T) {
 			b.eval(`window.__namesTestPrevious = true`, nil)
 			b.call("Page.navigate", map[string]any{"url": rig.base + "/?lang=" + lang.code})
 			b.until("the page in "+lang.code, `!window.__namesTestPrevious && document.documentElement.lang === `+js(lang.code))
-			b.until("both counts in "+lang.code, `document.querySelector('.tools .show .hidden-count')?.dataset.hidden === '`+fmt.Sprint(hidden)+`' && document.querySelector('.tools .show [data-hidden-terminals]')?.dataset.hiddenTerminals === '2'`)
-			var got struct{ Text, Title, Action string }
+			b.until("both counts in "+lang.code, `document.querySelector('.sidebar-filters .show .hidden-count')?.dataset.hidden === '`+fmt.Sprint(hidden)+`' && document.querySelector('.sidebar-filters .show [data-hidden-terminals]')?.dataset.hiddenTerminals === '2'`)
+			var got struct{ Text, Title, Shells string }
 			b.eval(`(() => {
-				const show = document.querySelector('.tools .show');
+				const show = document.querySelector('.sidebar-filters .show');
 				return {text: show.querySelector('.hidden-count').textContent,
 					title: show.querySelector('.hidden-count').title,
-					action: show.querySelector('button').title};
+					shells: show.querySelector('.hidden-terminals').textContent};
 			})()`, &got)
-			want := lang.threads + lang.sep + lang.shells
-			if got.Text != fmt.Sprint(hidden) || got.Title != want || !strings.Contains(got.Action, want) {
+			want := lang.threads
+			if got.Text != want || got.Title != want || got.Shells != lang.shells {
 				t.Fatalf("%s: compact count %+v, want %d with tooltip %q", lang.code, got, hidden, want)
 			}
 		}

@@ -63,7 +63,13 @@ func (f *FrontEnd) Commands() []surface.CommandSpec {
 	}, {
 		Name:        dashboardCommand,
 		Description: "Get a dashboard sign-in link in a direct message",
-		Private:     true,
+		Args: []surface.ArgSpec{{Name: "action", Description: "Setup/member request or owner request-review/approve/deny/revoke; omit for a link"},
+			{Name: "reference", Description: "Your private pending request or setup reference"},
+			{Name: "version", Description: "The exact plan version for apply or cancel"},
+			{Name: "listen", Description: "Explicit loopback address for a local plan"},
+			{Name: "scope", Description: "Requested scope where you already have permission"},
+			{Name: "route", Description: "Requested local or web route; grants no access"}},
+		Private: true,
 	}, {
 		Name:        attachCommand,
 		Description: "Show a hataori thread here too",
@@ -167,11 +173,16 @@ func (f *FrontEnd) textCommand(in surface.Inbound) (surface.Command, bool) {
 		return surface.Command{}, false
 	}
 	o, ok := parseTrigger(f.Trigger, in.Text)
+	var args []surface.Arg
+	if parsed, yes := textDashboardArgs(o.Prompt); yes {
+		o.Prompt = dashboardCommand
+		args = parsed
+	}
 	if !ok || o.Machine != "" || o.Agent != "" || o.Repo != "" || o.Model != "" || o.Effort != "" || (o.Prompt != stopCommand && o.Prompt != statusCommand && o.Prompt != dashboardCommand) {
 		return surface.Command{}, false
 	}
 	ref := in.Ref
-	return surface.Command{Conv: in.Ref.Conv, Author: in.Author, ID: in.Ref.ID, Name: o.Prompt, Reply: &ref}, true
+	return surface.Command{Conv: in.Ref.Conv, Author: in.Author, ID: in.Ref.ID, Name: o.Prompt, Args: args, Reply: &ref}, true
 }
 
 // textCommandOnce handles a message that gives a command in words after the
@@ -302,7 +313,7 @@ func (f *FrontEnd) stopTurn(ctx context.Context, c surface.Command) error {
 	if err != nil || !first {
 		return err
 	}
-	api := f.API(control.Caller{From: f.from(c.Author), Scopes: f.scopesIn(c.Conv.Channel), May: control.OpRead | control.OpStop})
+	api := f.API(control.Caller{Webhook: c.Author.Kind == surface.Webhook, From: f.from(c.Author), Scopes: f.scopesIn(c.Conv.Channel), May: control.OpRead | control.OpStop})
 	err = api.Stop(ctx, t.ID, 0)
 	switch {
 	case errors.Is(err, control.ErrActionHeld):
@@ -326,7 +337,7 @@ func (f *FrontEnd) stopTurn(ctx context.Context, c surface.Command) error {
 // threads of the channel's own scope; never with a thread of another
 // scope there, even one shown in the channel.
 func (f *FrontEnd) status(ctx context.Context, c surface.Command) error {
-	api := f.API(control.Caller{From: f.from(c.Author), Scopes: f.scopesIn(c.Conv.Channel), May: control.OpRead,
+	api := f.API(control.Caller{Webhook: c.Author.Kind == surface.Webhook, From: f.from(c.Author), Scopes: f.scopesIn(c.Conv.Channel), May: control.OpRead,
 		ReadAsPerson: true})
 	if c.Conv.Thread != "" {
 		t, ok, err := f.threadHere(ctx, c.Conv)

@@ -1,0 +1,9 @@
+test-instance の agent がログアウトしています。
+設定ディレクトリ:
+[verbatim]
+example-config
+[end of verbatim]
+停止したスレッド (2 件):
+- #1 first
+- #2 second
+再ログインしました。

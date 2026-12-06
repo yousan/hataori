@@ -164,7 +164,10 @@ func Start(c Command, stateDir string, spec Spec) (int, error) {
 		return 0, fmt.Errorf("host: start: %w", err)
 	}
 	pid := cmd.Process.Pid
-	cmd.Process.Release()
+	// Detaching the host lets it outlive us, but while we live it is
+	// still our child. Reap it even if it exits by itself or never becomes
+	// ready. Waiting here would keep Start from returning for a live host.
+	go func() { _ = cmd.Wait() }()
 	return pid, WaitReady(stateDir)
 }
 

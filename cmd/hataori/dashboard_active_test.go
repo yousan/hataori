@@ -36,16 +36,34 @@ func setThreadState(t *testing.T, root string, id control.ThreadID, s control.St
 	}
 }
 
-// showAll chooses to show every thread, asleep ones too, with the tab
-// bar's control, as a person would.
+// showAll chooses to show every thread, asleep ones too, with the
+// sidebar's control, as a person would.
 func (b *browser) showAll() {
 	b.t.Helper()
-	b.until("the choice of the threads shown", `!!document.querySelector('.tools .show')`)
+	b.until("the choice of the threads shown", `!!document.querySelector('.sidebar-filters .show')`)
 	var active bool
-	b.eval(`document.querySelector('.tools .show').dataset.show === 'active'`, &active)
+	b.eval(`document.querySelector('.sidebar-filters .show').dataset.show === 'active'`, &active)
 	if active {
-		b.click(`.tools .show [data-choice=all]`)
+		b.chooseShow("all")
 	}
+}
+
+func (b *browser) openSidebarFilters() {
+	b.t.Helper()
+	b.until("sidebar filter button", `!!document.querySelector('.filter-trigger')`)
+	var open bool
+	b.eval(`document.querySelector('.filter-popover').matches(':popover-open')`, &open)
+	if !open {
+		b.click(`.filter-trigger`)
+	}
+	b.until("open sidebar filters", `document.querySelector('.filter-popover').matches(':popover-open')`)
+}
+
+func (b *browser) chooseShow(choice string) {
+	b.t.Helper()
+	b.openSidebarFilters()
+	b.click(fmt.Sprintf(`.sidebar-filters .show [data-choice=%s]`, choice))
+	b.click(`.filter-popover [popovertargetaction=hide]`)
 }
 
 // numbersOf is what a list of thread numbers from the page holds, sorted.
@@ -59,6 +77,7 @@ func numbersOf(ns []int64) []int64 { ns = slices.Clone(ns); slices.Sort(ns); ret
 // and an open tab stays; the footer counts every thread; the filter works
 // on what is shown.
 func TestDashboardActiveThreadsOnly(t *testing.T) {
+	t.Parallel()
 	root := terminalRoot(t)
 	dir := t.TempDir()
 	once, slow := filepath.Join(dir, "fail-once"), filepath.Join(dir, "slow-once")
@@ -174,11 +193,11 @@ func TestDashboardActiveThreadsOnly(t *testing.T) {
 		t.Helper()
 		var s shown
 		b.eval(`(() => {
-			const h = document.querySelector('.tools .show .hidden-count');
+			const h = document.querySelector('.sidebar-filters .show .hidden-count');
 			return {
 				tree: [...document.querySelectorAll('[data-section=threads] .row')].map(r => +r.dataset.thread),
 				table: [...document.querySelectorAll('.all-threads tr[data-thread]')].map(r => +r.dataset.thread),
-				choice: document.querySelector('.tools .show')?.dataset.show ?? '',
+				choice: document.querySelector('.sidebar-filters .show')?.dataset.show ?? '',
 				hidden: h ? h.dataset.hidden : '',
 				text: h ? h.textContent : '',
 			};
@@ -205,7 +224,7 @@ func TestDashboardActiveThreadsOnly(t *testing.T) {
 				h = fmt.Sprint(hidden)
 			}
 			return reflect.DeepEqual(s.Tree, want) && reflect.DeepEqual(s.Table, want) && s.Choice == choice && s.Hidden == h &&
-				(choice != "active" || s.Text == fmt.Sprint(hidden))
+				(choice != "active" || s.Text == fmt.Sprintf("%d hidden", hidden))
 		}
 	}
 
@@ -235,7 +254,7 @@ func TestDashboardActiveThreadsOnly(t *testing.T) {
 			want[string(x.State)]++
 		}
 		var got map[string]int
-		b.eval(`Object.fromEntries([...document.querySelectorAll('.counts [data-count]')].map(li => [li.dataset.count, +li.dataset.n]))`, &got)
+		b.eval(`Object.fromEntries([...document.querySelectorAll('.counts [data-count]:not([data-count=attention])')].map(li => [li.dataset.count, +li.dataset.n]))`, &got)
 		return reflect.DeepEqual(got, want) && got["asleep"] == asleep && got["closed"] == 1 && got["removed"] == 1
 	}
 	eventually(t, "the footer to count every thread", 20*time.Second, func() bool { return countsMatch(1) })
@@ -247,11 +266,11 @@ func TestDashboardActiveThreadsOnly(t *testing.T) {
 		b.call("Page.reload", map[string]any{})
 		b.until("the page after the reload", `document.body.dataset.reloading !== 'yes' && document.querySelectorAll('[data-section=threads] .row').length > 0`)
 	}
-	b.click(`.tools .show [data-choice=all]`)
+	b.chooseShow("all")
 	untilShown("all threads", showsOnly(every, "all", 0))
 	reload()
 	untilShown("all threads after a reload", showsOnly(every, "all", 0))
-	b.click(`.tools .show [data-choice=active]`)
+	b.chooseShow("active")
 	untilShown("the active threads again", showsOnly(active, "active", 3))
 	reload()
 	untilShown("the active threads after a reload", showsOnly(active, "active", 3))
@@ -271,11 +290,11 @@ func TestDashboardActiveThreadsOnly(t *testing.T) {
 	untilShown("a filter that matches an active thread", func(s shown) bool {
 		return reflect.DeepEqual(s.Tree, []int64{num(idle)}) && s.Hidden == "3"
 	})
-	b.click(`.tools .show [data-choice=all]`)
+	b.chooseShow("all")
 	b.filter("alpha-sleeps")
 	untilShown("the hidden thread with all", func(s shown) bool { return reflect.DeepEqual(s.Tree, []int64{num(sleepy)}) })
 	b.filter("")
-	b.click(`.tools .show [data-choice=active]`)
+	b.chooseShow("active")
 	untilShown("the active threads, unfiltered", showsOnly(active, "active", 3))
 
 	// 5. Without a reload: a thread with an open tab falls asleep and leaves
@@ -286,9 +305,10 @@ func TestDashboardActiveThreadsOnly(t *testing.T) {
 	nIdle := num(idle)
 	b.click(fmt.Sprintf(`[data-section=threads] .row[data-thread="%d"]`, nIdle))
 	b.until("the idle thread's tab", fmt.Sprintf(`!!document.querySelector('.pane.active[data-tab="thread:%d"] .thread-pane')`, nIdle))
-	// Two panes: the thread's, and the All threads table viewed before it.
+	// Two Work panes: the thread and an empty slot. Overview stays mounted
+	// outside the thread tabs while the same data continues to update.
 	b.click(`[data-tool=split]`)
-	b.until("the table beside the thread", `!!document.querySelector('.pane[data-pane="1"][data-tab=all] .all-threads')`)
+	b.until("the empty Work slot and independent Overview", `!!document.querySelector('.pane[data-pane="1"][data-tab=all] .empty') && !!document.querySelector('[data-app-panel=overview] .all-threads')`)
 	if err := c.Send(ctx, idle, "k-sleep", control.Input{Text: "exit"}, control.Refuse); err != nil {
 		t.Fatal(err)
 	}
@@ -309,7 +329,7 @@ func TestDashboardActiveThreadsOnly(t *testing.T) {
 	settle("the asleep thread to wake", sleepy, control.Idle)
 	untilShown("the thread that woke", showsOnly(nums(failing, running, waiting, creating, sleepy), "active", 3))
 
-	b.click(`.tools .show [data-choice=all]`)
+	b.chooseShow("all")
 	if err := c.Send(ctx, sleepy, "k-sleep-again", control.Input{Text: "exit"}, control.Refuse); err != nil {
 		t.Fatal(err)
 	}
@@ -324,7 +344,7 @@ func TestDashboardActiveThreadsOnly(t *testing.T) {
 	eventually(t, "the footer to count every thread after the changes", 20*time.Second, func() bool { return countsMatch(2) })
 
 	// 6. The narrow list follows the same choice, with the same control.
-	b.click(`.tools .show [data-choice=active]`)
+	b.chooseShow("active")
 	b.phone()
 	b.until("the narrow list", `document.querySelector('.shell')?.dataset.layout === 'narrow'`)
 	narrow := func() (rows []int64, hidden string) {
@@ -333,7 +353,7 @@ func TestDashboardActiveThreadsOnly(t *testing.T) {
 			Hidden string
 		}
 		b.eval(`({rows: [...document.querySelectorAll('.narrow-list .row[data-thread]')].map(r => +r.dataset.thread),
-			hidden: document.querySelector('.narrow-show .hidden-count')?.dataset.hidden ?? ''})`, &r)
+			hidden: document.querySelector('.sidebar-filters .hidden-count')?.dataset.hidden ?? ''})`, &r)
 		return numbersOf(r.Rows), r.Hidden
 	}
 	eventually(t, "the narrow list of the active threads", 20*time.Second, func() bool {
@@ -341,7 +361,7 @@ func TestDashboardActiveThreadsOnly(t *testing.T) {
 		return reflect.DeepEqual(rows, activeNow) && hidden == "4"
 	})
 	b.noSideScroll("the narrow list with the choice")
-	b.click(`.narrow-show .show [data-choice=all]`)
+	b.chooseShow("all")
 	eventually(t, "the narrow list of all threads", 20*time.Second, func() bool {
 		rows, hidden := narrow()
 		return reflect.DeepEqual(rows, every) && hidden == ""

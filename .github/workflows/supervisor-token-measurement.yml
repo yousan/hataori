@@ -1,0 +1,94 @@
+name: Supervisor token measurement 1677
+# PROPOSED / UNAPPROVED. No registration or execution authorized by this file.
+on:
+  workflow_dispatch:
+    inputs:
+      control_commit:
+        description: Approved immutable Git control SHA (not candidate H)
+        required: true
+      control_digest:
+        description: Approved SHA256 of control manifest
+        required: true
+      approval_receipt:
+        description: Explicit one-dispatch authority receipt naming dispatcher405
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: supervisor-token-measurement-1677
+  cancel-in-progress: false
+jobs:
+  measure:
+    if: github.repository == 'yousan/hataori' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 270
+    defaults:
+      run:
+        shell: bash
+    env:
+      CONTROL_COMMIT: ${{ inputs.control_commit }}
+      CONTROL_DIGEST: ${{ inputs.control_digest }}
+      APPROVAL_RECEIPT: ${{ inputs.approval_receipt }}
+      WORKFLOW_COMMIT: ${{ github.workflow_sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: control
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 6be4c49d1cb06b2ec50d350feb4c21cd2a1b157e
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.x'
+      - name: Check frozen control and candidate; prepare sole overlay
+        run: python3 control/.github/ci/supervisor-token-measurement.py prepare
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: candidate/go.mod
+          cache: false
+      - name: Linux prerequisites from candidate CI
+        if: runner.os == 'Linux'
+        run: |
+          if ! command -v tmux >/dev/null || ! command -v tini >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y tmux tini
+          fi
+          test -x /usr/sbin/sshd || { sudo apt-get update && sudo apt-get install -y openssh-server; }
+      - name: macOS prerequisites from candidate CI
+        if: runner.os == 'macOS'
+        run: |
+          command -v tmux >/dev/null || brew install tmux
+          app='/Applications/Google Chrome.app'
+          test -d "$app"
+          dir="$RUNNER_TEMP/chrome"
+          copy="$dir/Google Chrome.app"
+          mkdir -p "$dir"
+          cp -Rc "$app" "$copy"
+          codesign --verify --deep "$copy"
+          chmod -R a-w "$copy"
+          chmod a-w "$dir"
+          "$copy/Contents/MacOS/Google Chrome" --version
+          echo "HATAORI_TEST_CHROME=$copy/Contents/MacOS/Google Chrome" >> "$GITHUB_ENV"
+      - name: Five full-package rounds; stop on first invalid round
+        run: python3 control/.github/ci/supervisor-token-measurement.py measure
+      - name: Retain all produced evidence, including failures
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: token-1677-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/token-1677-proof
+          if-no-files-found: error
+          retention-days: 90
+      - name: Release only the disposable runner Chrome copy
+        if: always() && runner.os == 'macOS'
+        run: chmod -R u+w "$RUNNER_TEMP/chrome" 2>/dev/null || true

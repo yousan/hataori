@@ -110,7 +110,7 @@ func TestReadsDecodeCaptures(t *testing.T) {
 	if detail.Number != 15104 || detail.Title != "`gh event`: let the host answer, instead of refusing every host but github.com" || detail.State != "closed" || detail.Author != (forge.Author{Login: "mihar-22"}) || !slices.Equal(detail.Labels, []string{"enhancement", "gh-event"}) || detail.Updated.Format(time.RFC3339) != "2026-11-20T14:22:54Z" || detail.URL != "https://github.com/cli/cli/issues/15104" {
 		t.Fatalf("issue: %+v", detail.Issue)
 	}
-	wantAuthors := []forge.Author{{Login: "cli-triage[bot]"}, {Login: "github-actions[bot]"}, {Login: "babakks", Write: true}}
+	wantAuthors := []forge.Author{{Login: "cli-triage[bot]"}, {Login: "github-actions[bot]"}, {Login: "babakks"}}
 	if len(detail.Comments.Items) != len(wantAuthors) {
 		t.Fatalf("comments: %+v", detail.Comments)
 	}
@@ -130,7 +130,7 @@ func TestReadsDecodeCaptures(t *testing.T) {
 	reviews := []struct {
 		author forge.Author
 		state  string
-	}{{forge.Author{Login: "BagToad", Write: true}, "APPROVED"}, {forge.Author{Login: "BagToad", Write: true}, "APPROVED"}, {forge.Author{Login: "copilot-pull-request-reviewer[bot]"}, "COMMENTED"}}
+	}{{forge.Author{Login: "BagToad"}, "APPROVED"}, {forge.Author{Login: "BagToad"}, "APPROVED"}, {forge.Author{Login: "copilot-pull-request-reviewer[bot]"}, "COMMENTED"}}
 	if len(p.Reviews.Items) != len(reviews) {
 		t.Fatalf("reviews: %+v", p.Reviews)
 	}
@@ -289,7 +289,7 @@ func TestOnlyGETToTheAPIHost(t *testing.T) {
 	}
 	const prefix = `^/repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+`
 	patterns := []string{`/issues$`, `/issues/[0-9]+$`, `/issues/[0-9]+/comments$`, `/pulls$`, `/pulls/[0-9]+$`, `/pulls/[0-9]+/reviews$`, `/pulls/[0-9]+/comments$`, `/pulls/[0-9]+/files$`, `/commits/[A-Za-z0-9._/-]+/check-runs$`, `/commits/[A-Za-z0-9._/-]+/status$`,
-		`/compare/[A-Za-z0-9._/-]+\.\.\.[A-Za-z0-9._/-]+$`}
+		`/compare/[A-Za-z0-9._/-]+\.\.\.[A-Za-z0-9._/-]+$`, `/collaborators/[A-Za-z0-9][A-Za-z0-9-]*(\[bot\])?/permission$`}
 	paths := make([]*regexp.Regexp, len(patterns))
 	counts := make([]int, len(patterns))
 	for j, pattern := range patterns {
@@ -550,6 +550,7 @@ func TestShortPagesWithNext(t *testing.T) {
 		if r.URL.Query().Get("page") == "1" && !strings.HasSuffix(r.URL.Path, "/status") {
 			h.Set("Link", `<ignored>; rel="next"`)
 		}
+		body = strings.ReplaceAll(body, `"abc"`, `"`+checksCommit+`"`)
 		return &http.Response{StatusCode: 200, Header: h, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
 	}
 	c := newClient("marker", f)

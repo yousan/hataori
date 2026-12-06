@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { type AgentLimits, type ChatLayout, type ClientState, type HostTerminal, type Me, type ScopeInfo, type State, states, type ThreadInfo } from "./api";
+import { type AgentLimits, type ChatLayout, type ClientState, type HostTerminal, type Me, type ScopeInfo, type ThreadInfo } from "./api";
 import { type ChatChannel, type ChatItem, chatTree } from "./chatTree";
 import { hostID, hostMatches } from "./hostTerminals";
 import { t } from "./catalog";
@@ -7,10 +7,15 @@ import { age, contextUse, displayTitle, fullTitle, matches, scopeLabel, stateNam
 import type { Attention } from "./live";
 import { type OpenInChat, type Show, shows } from "./show";
 import { archivedNode, hostNode, scopeNode, useFolds } from "./folds";
+import { SidebarFilters, StateCounts } from "./SidebarFilters";
+import { matchesState, needsAttention, type StateFilter } from "./stateFilter";
+import { channelTree } from "./channelFilter";
+import type { ChannelFilterControl } from "./useChannelFilter";
 
 export type Density = "dense" | "normal";
 
 interface Props {
+  channels?: ChannelFilterControl;
   threads: ThreadInfo[] | null;
   scopes: ScopeInfo[] | null; // the scopes the caller may see, with their names; null until read
   // layout is the chats' channels and open threads (#599): with one, the
@@ -31,6 +36,10 @@ interface Props {
   // count every thread.
   show: Show;
   hidden: number;
+  hiddenHosts: number;
+  onShow: (show: Show) => void;
+  stateFilter: readonly StateFilter[];
+  onStateFilter: (states: StateFilter[]) => void;
   // The host's terminals hataori does not own that the choice shows; null
   // when the server does not list them, and then neither section is shown.
   hosts: HostTerminal[] | null;
@@ -367,8 +376,9 @@ export function Tree(props: Props) {
   }, [filtering]);
   const all = threads ?? [];
   const visible = all.filter((x) => shows(show, x, openInChat));
-  const shown = visible.filter((x) => matches(x, filter));
-  const waiting = shown.filter((x) => attention.has(x.id));
+  const shown = visible.filter((x) => matches(x, filter) && matchesState(x, props.stateFilter, attention));
+  const waiting = all.filter((x) => needsAttention(x, attention));
+  const channelShown = shown.filter((x) => !props.channels || props.channels.selected.has(`scope:${x.scope}`));
 
   // One node per scope the caller may see, also one with no thread; while
   // filtering, only those with a thread the filter finds.
@@ -380,18 +390,17 @@ export function Tree(props: Props) {
   // With the chats' layout, its groups, channels and threads first, in
   // the chat's order; the scopes whose channel it does not lay out after
   // them, as before.
-  const chat = chatTree(layout, all, (x) => shows(show, x, openInChat), filter, (x) => matches(x, filter));
+  const chat = channelTree(chatTree(layout, all, (x) => shows(show, x, openInChat), filter, (x) => matches(x, filter) && matchesState(x, props.stateFilter, attention)), props.channels?.selected);
   // With the chat's layout, the tree shows its channels, threads or not:
   // the messages say only that the filter found nothing in it.
   const hasLayout = (layout ?? []).some((l) => l.groups.length > 0);
   const laidOut = (chat?.groups.length ?? 0) > 0;
   const nodes = [...lists]
+    .filter(([scope]) => !props.channels || props.channels.selected.has(`scope:${scope}`))
     .filter(([scope]) => !chat?.scopes.has(scope))
     .filter(([, list]) => !filtering || list.length > 0)
     .map(([scope, list]) => ({ scope, label: label(scope), list: [...list].sort(newestFirst) }))
     .sort((a, b) => a.label.localeCompare(b.label) || a.scope.localeCompare(b.scope));
-  const counts = new Map<State, number>();
-  for (const x of all) counts.set(x.state, (counts.get(x.state) ?? 0) + 1);
   const hostsShown = hosts?.filter((h) => hostMatches(h, filter)) ?? [];
   const open = (node: string, found: boolean) => (filtering ? found && !(filterFolds[node] ?? false) : !folded(node));
   const fold = (node: string, f: boolean) => {
@@ -501,6 +510,7 @@ export function Tree(props: Props) {
           aria-label={t("tree.filter")}
           onChange={(e) => onFilter(e.target.value)}
         />
+        <SidebarFilters {...props} />
         <div className="density" role="group" aria-label={t("tree.density")}>
           {(["dense", "normal"] as const).map((d) => (
             <button key={d} type="button" data-density={d} aria-pressed={density === d} onClick={() => onDensity(d)}>
@@ -510,6 +520,7 @@ export function Tree(props: Props) {
         </div>
       </div>
       <div className="tree-body">
+        {threads === null && <p className="none" role="status">{t("channels.loading")}</p>}
         {waiting.length > 0 && (
           <section className="attention" data-section="attention">
             <h2>{t("tree.attention")}</h2>
@@ -535,7 +546,7 @@ export function Tree(props: Props) {
           <div data-section="threads" role="none">
             {!hasLayout && all.length === 0 && threads !== null && <p className="none">{t("tree.none")}</p>}
             {!hasLayout && all.length > 0 && visible.length === 0 && <p className="none">{t("tree.noActive", { n: hidden })}</p>}
-            {(hasLayout ? filtering && !laidOut && shown.length === 0 : visible.length > 0 && shown.length === 0) && (
+            {(!props.channels || props.channels.selected.size > 0) && (hasLayout ? filtering && !laidOut && channelShown.length === 0 : visible.length > 0 && channelShown.length === 0) && (
               <p className="none">{hidden > 0 ? t("tree.noMatchHidden", { n: hidden }) : t("tree.noMatch")}</p>
             )}
             <ul role="none">
@@ -588,16 +599,7 @@ export function Tree(props: Props) {
           )}
         </div>
       </div>
-      <ul className="counts" aria-label={t("tree.counts")}>
-        {states
-          .filter((s) => counts.has(s))
-          .map((s) => (
-            <li key={s} data-count={s} data-n={counts.get(s)}>
-              <span className={`dot state-${s}`} />
-              {t("state.count", { state: stateName(s), n: counts.get(s) ?? 0 })}
-            </li>
-          ))}
-      </ul>
+      <StateCounts {...props} />
       <MeBar me={me} limits={limits} />
     </nav>
   );
