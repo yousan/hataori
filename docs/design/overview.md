@@ -3049,7 +3049,9 @@ Declared above, in protocol 1.5: `ThreadInfo`'s `agent`, `model`, `effort`, `tur
 
 ### Surface driver
 
-The confirmation presenter uses `Verbatimer` for the complete proposal and interrupt payload, with target/model/effort outside it and metadata also shown literally. A driver that splits a message retains all text and keeps each `Verbatim` block literal in every part; only the last part has `Choices`, and `Post` returns its reference on success. The declarations and wire encodings are unchanged. The shared validator (`internal/approvaltext`) is also available to later lookup and release requests.
+The confirmation presenter uses `Verbatimer` for the complete proposal and interrupt payload, with target/model/effort outside it and metadata also shown literally. A driver that splits a message retains all text and keeps each `Verbatim` block literal in every part; only the last part has `Choices`, and `Post` returns its reference on success. The confirmation contract and public wire encodings are unchanged. The shared validator (`internal/approvaltext`) is also available to later lookup and release requests.
+
+Confined-post preparation uses `ConfinedPost` to carry canonical repository web roots derived only from the source scope's configured supervisor repositories. A mirror's destination does not widen that list. `FormatConfinedLinks` classifies the complete text before splitting it into independently rendered parts, including each code renderer's delimiters in its size limit. Unsupported link forms stay visible as code; no address is resolved or fetched. These helpers do not enable a posting caller or establish anything about a service's preview crawler on their own. Delivery integration remains separate from the real-service observation in #1289, and the crawler claim in section 7.1 remains unverified.
 
 ```go
 // Package surface: a chat service.
@@ -3371,6 +3373,10 @@ type AttachmentReader interface {
 }
 // File uses Path for outgoing local files, URL for incoming service files.
 type File struct { Name, Path, URL string }
+
+// ConfinedPost is a trusted delivery policy; an empty list allows no live URLs.
+// It is not part of the control protocol or an agent-supplied payload.
+type ConfinedPost struct { Repositories []string }
 
 type Message struct {
 	Text    string
