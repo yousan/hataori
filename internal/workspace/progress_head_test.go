@@ -586,3 +586,38 @@ func TestProgressHeadIsInterrupted(t *testing.T) {
 		t.Error("git ran after the cancellation")
 	}
 }
+
+// A file system that stops answering while the path is looked up holds the
+// observation no longer than its time, or than the caller waits; a lookup
+// that ends after the cancellation does not count.
+func TestProgressHeadOfAPathThatStopsAnswering(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	old, oldTimeout := progressHeadLookup, progressHeadTimeout
+	t.Cleanup(func() { progressHeadLookup, progressHeadTimeout = old, oldTimeout })
+	progressHeadTimeout = 200 * time.Millisecond
+
+	progressHeadLookup = func(string) progressHeadPath { <-release; return progressHeadPath{} }
+	start := time.Now()
+	wantProgressHead(t, observeProgressHead(context.Background(), t.TempDir()), progressHead{State: progressHeadFailed, Reason: progressHeadTimedOut})
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("the read took %v", d)
+	}
+
+	progressHeadTimeout = time.Minute
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(100*time.Millisecond, cancel)
+	start = time.Now()
+	wantProgressHead(t, observeProgressHead(ctx, t.TempDir()), progressHead{State: progressHeadFailed, Reason: progressHeadInterrupted})
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("the read took %v", d)
+	}
+
+	// The path is gone, but the caller cancelled while it was looked up.
+	ctx, cancel = context.WithCancel(context.Background())
+	progressHeadLookup = func(string) progressHeadPath {
+		cancel()
+		return progressHeadPath{reason: progressHeadNoRepository}
+	}
+	wantProgressHead(t, observeProgressHead(ctx, t.TempDir()), progressHead{State: progressHeadFailed, Reason: progressHeadInterrupted})
+}

@@ -79,43 +79,8 @@ func observeProgressHead(ctx context.Context, dir string) progressHead {
 	if ctx.Err() != nil {
 		return progressHead{State: progressHeadFailed, Reason: progressHeadInterrupted}
 	}
-	// Symbolic links resolve before "..", as they do when git opens the
-	// path; filepath.Abs would drop "link/.." without following link.
-	path := dir
-	if !filepath.IsAbs(path) {
-		wd, err := os.Getwd()
-		if err != nil {
-			return progressHead{State: progressHeadFailed, Reason: progressHeadUnreadable}
-		}
-		path = wd + string(filepath.Separator) + path
-	}
-	// A cancellation while the path was looked up wins over what was found.
-	noRepository := func() progressHead {
-		if ctx.Err() != nil {
-			return progressHead{State: progressHeadFailed, Reason: progressHeadInterrupted}
-		}
-		return progressHead{State: progressHeadMissing, Reason: progressHeadNoRepository}
-	}
-	abs, err := filepath.EvalSymlinks(path)
-	if missing(err) {
-		return noRepository()
-	} else if err != nil {
-		return progressHead{State: progressHeadFailed, Reason: progressHeadUnreadable}
-	}
-	// git looks for the repository in dir only (below), so without .git in
-	// dir there is none to read. A bare repository is not a workspace.
-	if _, err := os.Lstat(filepath.Join(abs, ".git")); missing(err) {
-		return noRepository()
-	} else if err != nil {
-		return progressHead{State: progressHeadFailed, Reason: progressHeadUnreadable}
-	}
-	if ctx.Err() != nil { // cancelled while the path was looked up
-		return progressHead{State: progressHeadFailed, Reason: progressHeadInterrupted}
-	}
-
 	bounded, cancel := context.WithTimeout(ctx, progressHeadTimeout)
 	defer cancel()
-	g := progressHeadGit{dir: abs, env: progressHeadEnv(abs)}
 	fail := func(reason string) progressHead {
 		switch {
 		case ctx.Err() != nil:
@@ -126,7 +91,33 @@ func observeProgressHead(ctx context.Context, dir string) progressHead {
 		return progressHead{State: progressHeadFailed, Reason: reason}
 	}
 
+	// The path is looked up apart, so that a file system that stops
+	// answering cannot hold the observation past its time; the lookup is
+	// left to finish on its own.
+	found := make(chan progressHeadPath, 1)
+	go func() { found <- progressHeadLookup(dir) }()
+	var p progressHeadPath
+	select {
+	case <-bounded.Done():
+	case p = <-found:
+	}
+	switch {
+	case bounded.Err() != nil: // wins over what the lookup found
+		return fail(progressHeadUnreadable)
+	case p.reason == progressHeadNoRepository:
+		return progressHead{State: progressHeadMissing, Reason: p.reason}
+	case p.reason != "":
+		return progressHead{State: progressHeadFailed, Reason: p.reason}
+	}
+	abs := p.abs
+
+	g := progressHeadGit{dir: abs, env: progressHeadEnv(abs)}
+
 	// A repository with a promisor remote is a partial clone. Exit 1: none.
+	// The commands below read the configuration again, so a promisor added
+	// in between is not seen here; GIT_NO_LAZY_FETCH then keeps git from
+	// fetching, and where git ignores it, protocol.allow=never and the empty
+	// GIT_ALLOW_PROTOCOL refuse the fetch every transport.
 	out, code, err := g.run(bounded, "config", "--name-only", "--get-regexp", progressHeadPromisorKeys)
 	switch {
 	case err == nil:
@@ -178,6 +169,42 @@ func observeProgressHead(ctx context.Context, dir string) progressHead {
 		return fail(progressHeadGitFailed)
 	}
 	return progressHead{State: progressHeadKnown, Head: head}
+}
+
+// progressHeadPath is where a workspace's repository is, or why none is
+// read there: progressHeadNoRepository, or progressHeadUnreadable.
+type progressHeadPath struct {
+	abs    string
+	reason string
+}
+
+// progressHeadLookup finds the directory that holds dir's .git. Tests
+// replace it to stand for a file system that stops answering.
+var progressHeadLookup = func(dir string) progressHeadPath {
+	// Symbolic links resolve before "..", as they do when git opens the
+	// path; filepath.Abs would drop "link/.." without following link.
+	path := dir
+	if !filepath.IsAbs(path) {
+		wd, err := os.Getwd()
+		if err != nil {
+			return progressHeadPath{reason: progressHeadUnreadable}
+		}
+		path = wd + string(filepath.Separator) + path
+	}
+	abs, err := filepath.EvalSymlinks(path)
+	if missing(err) {
+		return progressHeadPath{reason: progressHeadNoRepository}
+	} else if err != nil {
+		return progressHeadPath{reason: progressHeadUnreadable}
+	}
+	// git looks for the repository in dir only, so without .git in dir
+	// there is none to read. A bare repository is not a workspace.
+	if _, err := os.Lstat(filepath.Join(abs, ".git")); missing(err) {
+		return progressHeadPath{reason: progressHeadNoRepository}
+	} else if err != nil {
+		return progressHeadPath{reason: progressHeadUnreadable}
+	}
+	return progressHeadPath{abs: abs}
 }
 
 // progressHeadPromisorKeys matches the configuration that gives a repository
