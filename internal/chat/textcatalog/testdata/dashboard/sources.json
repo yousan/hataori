@@ -9,7 +9,6 @@
     "internal/dashboardsetup/access.go": "82095f305f8ae55f97efcbbacd685a74732d878cf41f6495943ede586fc9e4ce",
     "internal/dashboardsetup/decisions.go": "509f2979085d4604f8fd9d1bbab35be93313723d2367fcbce85970cc20929540",
     "internal/dashboardsetup/setup.go": "6a214b67fe50952933e8143d4c96f4de5e99939afc00181302ad0a029084f137",
-    "internal/chat/commands.go": "8ff981b8b70bf2351fbe449bd84ff6b4e8900168591fb2a70c082bf63529846c",
     "cmd/hataori/dashboard_access.go": "6a65284854c8f1817f70d98dcbff3f1eacfa05a283811c6a0a99b4b7eed6324b",
     "internal/store/dashboard_decision_policy.go": "7b2c12ff83ca6f1d0ae9bab754b6d595c5e3bf54077445370b3d7ff9247d5316",
     "internal/store/dashboard_access_policy.go": "5e78bfeb568a625ddc8cd6fb94bdb039aa31d1abd5bcb7154d1ae1e37a15bb90"
@@ -853,110 +852,6 @@
       "source_expression": "out.Message = \"The selected running loopback listener was observed. Resume can now request your personal sign-in link after another access/listener check.\""
     },
     {
-      "id": "dashboard.command.description",
-      "file": "internal/chat/commands.go",
-      "function": "func (f *FrontEnd) Commands() []surface.CommandSpec",
-      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
-      "lines": [
-        65
-      ],
-      "source_literals": [
-        "Get a dashboard sign-in link in a direct message"
-      ],
-      "english": "Get a dashboard sign-in link in a direct message",
-      "source_expression": "Description: \"Get a dashboard sign-in link in a direct message\","
-    },
-    {
-      "id": "dashboard.command.action_description",
-      "file": "internal/chat/commands.go",
-      "function": "func (f *FrontEnd) Commands() []surface.CommandSpec",
-      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
-      "lines": [
-        66
-      ],
-      "source_literals": [
-        "action",
-        "Setup/member request or owner request-review/approve/deny/revoke; omit for a link"
-      ],
-      "english": "Setup/member request or owner request-review/approve/deny/revoke; omit for a link",
-      "source_expression": "Args: []surface.ArgSpec{{Name: \"action\", Description: \"Setup/member request or owner request-review/approve/deny/revoke; omit for a link\"},"
-    },
-    {
-      "id": "dashboard.command.reference_description",
-      "file": "internal/chat/commands.go",
-      "function": "func (f *FrontEnd) Commands() []surface.CommandSpec",
-      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
-      "lines": [
-        67
-      ],
-      "source_literals": [
-        "reference",
-        "Your private pending request or setup reference"
-      ],
-      "english": "Your private pending request or setup reference",
-      "source_expression": "{Name: \"reference\", Description: \"Your private pending request or setup reference\"},"
-    },
-    {
-      "id": "dashboard.command.version_description",
-      "file": "internal/chat/commands.go",
-      "function": "func (f *FrontEnd) Commands() []surface.CommandSpec",
-      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
-      "lines": [
-        68
-      ],
-      "source_literals": [
-        "version",
-        "The exact plan version for apply or cancel"
-      ],
-      "english": "The exact plan version for apply or cancel",
-      "source_expression": "{Name: \"version\", Description: \"The exact plan version for apply or cancel\"},"
-    },
-    {
-      "id": "dashboard.command.listen_description",
-      "file": "internal/chat/commands.go",
-      "function": "func (f *FrontEnd) Commands() []surface.CommandSpec",
-      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
-      "lines": [
-        69
-      ],
-      "source_literals": [
-        "listen",
-        "Explicit loopback address for a local plan"
-      ],
-      "english": "Explicit loopback address for a local plan",
-      "source_expression": "{Name: \"listen\", Description: \"Explicit loopback address for a local plan\"},"
-    },
-    {
-      "id": "dashboard.command.scope_description",
-      "file": "internal/chat/commands.go",
-      "function": "func (f *FrontEnd) Commands() []surface.CommandSpec",
-      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
-      "lines": [
-        70
-      ],
-      "source_literals": [
-        "scope",
-        "Requested scope where you already have permission"
-      ],
-      "english": "Requested scope where you already have permission",
-      "source_expression": "{Name: \"scope\", Description: \"Requested scope where you already have permission\"},"
-    },
-    {
-      "id": "dashboard.command.route_description",
-      "file": "internal/chat/commands.go",
-      "function": "func (f *FrontEnd) Commands() []surface.CommandSpec",
-      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
-      "lines": [
-        71
-      ],
-      "source_literals": [
-        "route",
-        "Requested local or web route; grants no access"
-      ],
-      "english": "Requested local or web route; grants no access",
-      "source_expression": "{Name: \"route\", Description: \"Requested local or web route; grants no access\"}},"
-    },
-    {
       "id": "dashboard.owner.notice",
       "file": "cmd/hataori/dashboard_access.go",
       "function": "func configureDashboardAccessNotices(c *core.Core, fronts []*chat.FrontEnd)",
@@ -1347,7 +1242,7 @@
       "file": "internal/chat/commands.go",
       "function": "Commands and other command handlers",
       "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
-      "reason": "Only dashboard command/option descriptions are in this family. new/stop/status/attach and unserved/general reply text belong to sibling work. dashboard/action/reference/version/listen/scope/route argument names are not translated."
+      "reason": "All registered command/option descriptions, including dashboard descriptions, are intentionally excluded: parent #1643 defers slash-command descriptions and command replies. Private guidance keeps exact command examples. new/stop/status/attach and unserved/general reply text belong to sibling work. dashboard/action/reference/version/listen/scope/route argument names are not translated."
     },
     {
       "file": "internal/dashboardsetup/access.go",

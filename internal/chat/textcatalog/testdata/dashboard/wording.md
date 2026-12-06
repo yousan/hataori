@@ -1,6 +1,6 @@
 # Dashboard wording pairs
 
-Inspected source: `d27bc14e912b6235038aea1919c30ddace669d7d`. All 90 English/Japanese pairs are listed below.
+Inspected source: `d27bc14e912b6235038aea1919c30ddace669d7d`. All 83 English/Japanese pairs are listed below.
 
 These are proposed chat assets, not runtime localization. Source mappings and exclusions are in [sources.json](sources.json); byte-exact composed examples are in [examples.json](examples.json).
 
@@ -842,97 +842,6 @@ The selected running loopback listener was observed. Resume can now request your
 Japanese:
 ```text
 選択した稼働中のループバック待受を確認しました。resume では、アクセス権と待受を再確認した後に個人用サインインリンクを申請できます。
-```
-
-### `dashboard.command.description`
-
-Kind: `description`; parameters: none.
-
-English:
-```text
-Get a dashboard sign-in link in a direct message
-```
-Japanese:
-```text
-ダッシュボードのサインインリンクをダイレクトメッセージで取得
-```
-
-### `dashboard.command.action_description`
-
-Kind: `description`; parameters: none.
-
-English:
-```text
-Setup/member request or owner request-review/approve/deny/revoke; omit for a link
-```
-Japanese:
-```text
-設定・メンバー申請、所有者の request-review/approve/deny/revoke。リンク取得時は省略
-```
-
-### `dashboard.command.reference_description`
-
-Kind: `description`; parameters: none.
-
-English:
-```text
-Your private pending request or setup reference
-```
-Japanese:
-```text
-自分の非公開の保留申請または設定の参照番号
-```
-
-### `dashboard.command.version_description`
-
-Kind: `description`; parameters: none.
-
-English:
-```text
-The exact plan version for apply or cancel
-```
-Japanese:
-```text
-apply または cancel の対象となる正確な計画バージョン
-```
-
-### `dashboard.command.listen_description`
-
-Kind: `description`; parameters: none.
-
-English:
-```text
-Explicit loopback address for a local plan
-```
-Japanese:
-```text
-ローカル計画の明示的なループバックアドレス
-```
-
-### `dashboard.command.scope_description`
-
-Kind: `description`; parameters: none.
-
-English:
-```text
-Requested scope where you already have permission
-```
-Japanese:
-```text
-すでに権限のある申請対象スコープ
-```
-
-### `dashboard.command.route_description`
-
-Kind: `description`; parameters: none.
-
-English:
-```text
-Requested local or web route; grants no access
-```
-Japanese:
-```text
-申請する local または web 経路。アクセス権は付与しない
 ```
 
 ### `dashboard.owner.notice`

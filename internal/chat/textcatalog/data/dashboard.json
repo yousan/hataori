@@ -468,55 +468,6 @@
     "kind": "text"
   },
   {
-    "id": "dashboard.command.description",
-    "en": "Get a dashboard sign-in link in a direct message",
-    "ja": "ダッシュボードのサインインリンクをダイレクトメッセージで取得",
-    "params": [],
-    "kind": "description"
-  },
-  {
-    "id": "dashboard.command.action_description",
-    "en": "Setup/member request or owner request-review/approve/deny/revoke; omit for a link",
-    "ja": "設定・メンバー申請、所有者の request-review/approve/deny/revoke。リンク取得時は省略",
-    "params": [],
-    "kind": "description"
-  },
-  {
-    "id": "dashboard.command.reference_description",
-    "en": "Your private pending request or setup reference",
-    "ja": "自分の非公開の保留申請または設定の参照番号",
-    "params": [],
-    "kind": "description"
-  },
-  {
-    "id": "dashboard.command.version_description",
-    "en": "The exact plan version for apply or cancel",
-    "ja": "apply または cancel の対象となる正確な計画バージョン",
-    "params": [],
-    "kind": "description"
-  },
-  {
-    "id": "dashboard.command.listen_description",
-    "en": "Explicit loopback address for a local plan",
-    "ja": "ローカル計画の明示的なループバックアドレス",
-    "params": [],
-    "kind": "description"
-  },
-  {
-    "id": "dashboard.command.scope_description",
-    "en": "Requested scope where you already have permission",
-    "ja": "すでに権限のある申請対象スコープ",
-    "params": [],
-    "kind": "description"
-  },
-  {
-    "id": "dashboard.command.route_description",
-    "en": "Requested local or web route; grants no access",
-    "ja": "申請する local または web 経路。アクセス権は付与しない",
-    "params": [],
-    "kind": "description"
-  },
-  {
     "id": "dashboard.owner.notice",
     "en": "Pending dashboard access request\nRequester: {{.requesterQuoted}}\nDistinct surface identity: {{.identityQuoted}}\nRequested scope: {{.scopeQuoted}}\nRoute: {{.route}}\nRequest: {{.reference}}\nVersion: {{.version}}\nNotification only; no permission was granted. Review this exact reference/version privately with request-review, then approve or deny; use revoke to withdraw approval.",
     "ja": "保留中のダッシュボード利用申請\n申請者: {{.requesterQuoted}}\n個別のチャット識別情報: {{.identityQuoted}}\n申請スコープ: {{.scopeQuoted}}\n経路: {{.route}}\n申請: {{.reference}}\nバージョン: {{.version}}\n通知のみで、権限は付与されていません。この正確な reference/version を request-review で非公開に確認し、approve または deny を実行してください。承認を取り消すには revoke を使用してください。",
