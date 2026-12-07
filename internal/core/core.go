@@ -409,7 +409,8 @@ type Core struct {
 	SupervisorOf func(ctx context.Context, db *sql.DB, scope, from string, pos uint64) (control.ThreadID, error)
 
 	// stateRead, set by tests, is called between the two reads of a thread's
-	// state in a Send: sendHooks's and its transaction's.
+	// state in a Send: sendHooks's and its transaction's. It also runs
+	// when sendHooks skips an already accepted key, before the transaction.
 	stateRead func()
 
 	channelNames channelNameSources
@@ -2674,9 +2675,6 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 	// The state is read in the write transaction, so it cannot change
 	// between the Busy decision and the input.
 	take := func(tx *store.Tx) error {
-		if err := a.outsideCheck(ctx, tx); err != nil {
-			return err
-		}
 		accepted, interrupt, waits, wake = false, false, false, false
 		pending, running, answer = 0, 0, ""
 		var state control.State
@@ -2713,6 +2711,13 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 				return err // a repeated key is ignored, whatever Busy says
 			}
 		}
+		// Accepted keys keep their original identity even if the caller
+		// became marked after the policy read. New-key acceptance above is
+		// provisional: this check rolls it back before any input is stored.
+		if err := a.outsideCheck(ctx, tx); err != nil {
+			return err
+		}
+
 		if guard != nil && guard.held {
 			var run string
 			if err := tx.QueryRowContext(ctx, `SELECT run FROM session_machine_runs WHERE session_id=?`, sid).Scan(&run); err != nil {
@@ -3072,6 +3077,9 @@ func (a *api) sendHooks(ctx context.Context, id control.ThreadID, scope, key str
 			return in, false, fmt.Errorf("core: send key: %w", err)
 		}
 		if n > 0 {
+			if a.c.stateRead != nil {
+				a.c.stateRead()
+			}
 			return in, false, nil
 		}
 	}

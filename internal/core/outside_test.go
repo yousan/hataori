@@ -383,3 +383,69 @@ func TestOutsideAcceptedKeysStayIdempotentAfterMarking(t *testing.T) {
 		t.Fatal("new marked input escaped approval")
 	}
 }
+
+func TestOutsideSendMarkBetweenPolicyAndAcceptance(t *testing.T) {
+	for _, repeated := range []bool{true, false} {
+		t.Run(fmt.Sprintf("accepted=%t", repeated), func(t *testing.T) {
+			ctx := context.Background()
+			f, _, asksIn, target := proposalFixture(t)
+			api := f.core.As(control.Caller{From: "supervisor:s", Scopes: []string{"s"},
+				May: control.OpSend, AsksIn: asksIn, ProposeOutside: true})
+			key := "policy-race"
+			inboxKey := sendInboxKey("s", key, nil)
+			var original []byte
+			if repeated {
+				if err := api.Send(ctx, target, key, control.Input{Text: "original input"}, control.Deliver); err != nil {
+					t.Fatal(err)
+				}
+				if err := f.core.Store.DB.QueryRow(`SELECT data FROM inbox WHERE key=?`, inboxKey).Scan(&original); err != nil {
+					t.Fatal(err)
+				}
+			}
+			calls := f.runner.Calls()
+			counts := map[string]int{}
+			for _, table := range []string{"threads", "turns", "pending_inputs", "inbox", "proposals"} {
+				counts[table] = count(t, f.core.Store, table)
+			}
+			// sendHooks runs after outsideProposal returned false. An accepted
+			// key skips input hooks, but must still reach this test boundary.
+			f.core.Hooks = &countHooks{}
+			marked := 0
+			f.core.stateRead = func() {
+				marks, err := store.CurrentMarks(ctx, f.core.Store.DB, asksIn)
+				if err != nil || len(marks) != 0 {
+					t.Fatalf("expected unmarked initial policy: %v, %v", marks, err)
+				}
+				markOutside(t, f.core, asksIn, "")
+				marked++
+			}
+			err := api.Send(ctx, target, key, control.Input{Text: "retry must not replace original"}, control.Deliver)
+			if marked != 1 {
+				t.Fatalf("mark boundary ran %d times", marked)
+			}
+			if repeated {
+				if err != nil {
+					t.Fatalf("accepted retry became a proposal: %v", err)
+				}
+				var retained []byte
+				if err := f.core.Store.DB.QueryRow(`SELECT data FROM inbox WHERE key=?`, inboxKey).Scan(&retained); err != nil || string(retained) != string(original) {
+					t.Fatalf("accepted identity changed: %s -> %s, %v", original, retained, err)
+				}
+			} else {
+				proposalOf(t, err)
+				counts["proposals"]++
+				if data := eventsOf(t, f, asksIn, "proposal_made"); len(data) != 1 || !strings.Contains(data[0], "outside-message") {
+					t.Fatalf("new-key proposal omitted provenance: %v", data)
+				}
+			}
+			if f.runner.Calls() != calls {
+				t.Fatal("race delivered duplicate or unapproved input")
+			}
+			for table, want := range counts {
+				if got := count(t, f.core.Store, table); got != want {
+					t.Errorf("%s: got %d, want %d", table, got, want)
+				}
+			}
+		})
+	}
+}
