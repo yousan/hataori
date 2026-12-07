@@ -2,8 +2,10 @@ package github
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"slices"
 	"strconv"
@@ -235,5 +237,38 @@ func TestLastPage(t *testing.T) {
 		if got := lastPage(tc.header, tc.size); got != tc.want {
 			t.Errorf("case %d: lastPage = %d, want %d", i, got, tc.want)
 		}
+	}
+}
+
+// A last page at the largest int the parser accepts still takes at most
+// the three requests of the bound, each for a page of 1 or more. The
+// transport refuses every request past the tenth, so a loop that wraps
+// around stops instead of running on.
+func TestLargestLastPageKeepsTheRequestBound(t *testing.T) {
+	const path = "/repos/a/b/issues/1/comments"
+	var pagesAsked []string
+	f := &fake{}
+	f.override = func(r *http.Request) (*http.Response, error) {
+		pagesAsked = append(pagesAsked, r.URL.Query().Get("page"))
+		if len(pagesAsked) > 10 {
+			return nil, errors.New("too many requests")
+		}
+		h := http.Header{}
+		h.Set("Link", fmt.Sprintf(`<https://api.github.com/repositories/1%s?page=2&per_page=100>; rel="next", <https://api.github.com/repositories/1%s?page=%d&per_page=100>; rel="last"`, path, path, math.MaxInt))
+		return &http.Response{StatusCode: 200, Header: h, Body: io.NopCloser(strings.NewReader(`[{"body":"x"}]`)), Request: r}, nil
+	}
+	c := newClient("marker", f)
+	got, err := newestPages[comment](context.Background(), c, path, c.detailLimit)
+	if len(pagesAsked) > 3 {
+		t.Fatalf("%d requests, pages %v", len(pagesAsked), pagesAsked)
+	}
+	for _, p := range pagesAsked {
+		if n, e := strconv.Atoi(p); e != nil || n < 1 {
+			t.Fatalf("page %q requested: %v", p, pagesAsked)
+		}
+	}
+	want := []string{"1", strconv.Itoa(math.MaxInt - 1), strconv.Itoa(math.MaxInt)}
+	if !slices.Equal(pagesAsked, want) || err != nil || len(got.Items) != 2 || !got.More {
+		t.Fatalf("pages %v, %d items, more=%v, %v", pagesAsked, len(got.Items), got.More, err)
 	}
 }

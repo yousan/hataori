@@ -522,12 +522,17 @@ func readPages[T any](ctx context.Context, c *client, path string, limit int, ex
 }
 
 // lastPages reads the pages that end at last, as many as the page bound
-// leaves after the first request, and keeps the newest limit items.
+// leaves after the first request, and keeps the newest limit items. The
+// caller passes last > c.pages. The loop counts its requests rather than
+// stepping a page number up to last, so a last page at the largest int
+// cannot wrap around into more requests or a page below 1.
 func lastPages[T any](ctx context.Context, c *client, path string, limit, last int) (forge.List[T], error) {
 	out := forge.List[T]{More: true}
-	for p := last - c.pages + 2; p <= last; p++ {
+	n := c.pages - 1
+	first := last - (n - 1)
+	for i := range n {
 		var items []T
-		if _, e := c.getPage(ctx, path, page(p, c.pageSize), &items); e != nil {
+		if _, e := c.getPage(ctx, path, page(first+i, c.pageSize), &items); e != nil {
 			return forge.List[T]{}, e
 		}
 		out.Items = append(out.Items, items...)
