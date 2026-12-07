@@ -30,6 +30,7 @@ import (
 type svThread struct {
 	sv    bool   // a supervisor's thread
 	own   bool   // the supervisor's own thread, whose outage stops worker management
+	talk  bool   // a conversation sharing the supervisor's usage-limit stop
 	scope string // its scope
 }
 
@@ -49,6 +50,7 @@ func (f *FrontEnd) svThread(ctx context.Context, r *reader, thread control.Threa
 	}
 	t.sv = kind.Confined()
 	t.own = kind == control.KindSupervisor
+	t.talk = kind == control.KindConversation
 	if r.sv == nil {
 		r.sv = map[control.ThreadID]svThread{}
 	}
