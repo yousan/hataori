@@ -104,10 +104,11 @@ type Runner struct {
 	// fails, the launch fails: a confined session is never started
 	// unconfined, and never with what another launch was given.
 	Confine func(ctx context.Context, l ConfinedLaunch) (Confined, error)
-	// TellOwner queues a durable direct notice, once per key, on the owner's
-	// chat services, honoring ctx and bounding each service's attempt separately.
-	// VersionNotices retries it outside the launch path.
-	TellOwner func(ctx context.Context, key, text string) error
+	// TellOwner queues a durable direct notice about an unverified CLI, once
+	// per key, on the owner's chat services, honoring ctx and bounding each
+	// service's attempt separately. VersionNotices retries it outside the
+	// launch path.
+	TellOwner func(ctx context.Context, key string, n UnverifiedCLI) error
 	// Unconfine, when set, takes back what Confine gave the launches of a
 	// session of a thread and of those it replaced, such as a token: Shut
 	// calls it once the session is closed, before its agent is stopped. It
