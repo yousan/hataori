@@ -739,6 +739,7 @@ A workspace is removed only when nothing in it exists nowhere else ([design, sec
 | `trash_retention` | duration | `"168h"` | How long a removed workspace stays in `trash/` before it is deleted. A positive Go duration. Only entries the removal put there are ever deleted, by the time in their names; one still on its way in (`pending-…`) and anything else in `trash/` are left alone. The daemon purges when it starts and then every quarter of the retention, at least every second and at most every ten minutes. It logs one line for each entry it deletes; an entry it cannot delete is logged and tried again on the next pass. |
 | `other_roots` | array of strings | empty | Absolute paths of the roots of other hataori instances on this host. A remote under one of them does not count. |
 | `remove_closed_after` | duration | absent: off | Turns on the automatic removal pass: the workspace of a thread that has been closed for longer than this is removed, with the same proof as `hataori remove`. A positive Go duration, such as `"720h"`. A refused removal leaves the thread closed, writes one `removal_refused` event, and is tried again only after the same duration. |
+| `check_timeout` | duration | `"2m"` | How long one removal check may take, every git and `lsof` run included. A positive Go duration. Each check fetches the full history of every ref of every remote, `refs/pull/*` of a hosting service included, into an empty repository ([design, section 4.6](design/overview.md#46-cleanup-without-losing-work)), and this limit has to cover that download. A check that runs out of time is refused with reason `timeout`; when that happens during the fetch, the detail names the remote and its address, without credentials. |
 
 A workspace is removed only when its thread is closed: `hataori close NUMBER` closes it, and `hataori remove NUMBER` removes it (see "Commands and flags" below). Nothing in chat removes a workspace, and no thread is closed by its idle age.
 
@@ -1029,7 +1030,8 @@ The optional worker-only `workspaces` object in `config/worker.json` contains
 installation bindings), `repositories` (opaque IDs to worker-local addresses),
 `roots` (canonical
 machine/path catalog), `roots_complete`, exact `proof_destinations` declarations
-and `retention_seconds` (zero disables purge). It never belongs in the main
+`retention_seconds` (zero disables purge) and `check_timeout_seconds` (the
+removal check's limit, two minutes when zero). It never belongs in the main
 instance configuration. Empty configuration refuses clone and independent
 removal proof; it does not discover or adopt directories.
 See [Worker workspaces and session files](worker-workspaces.md) for the schema,

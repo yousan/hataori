@@ -416,16 +416,24 @@ type Cleanup struct {
 	// of a thread closed for longer is removed, through the same proof as
 	// hataori remove; "remove_closed_after". Zero, when absent: off.
 	RemoveClosedAfter time.Duration
+	// CheckTimeout bounds one removal check, the fetch of every remote's
+	// refs included; "check_timeout", DefaultCheckTimeout when absent.
+	CheckTimeout time.Duration
 }
 
 // DefaultTrashRetention is the trash retention of a config that names none.
 const DefaultTrashRetention = 7 * 24 * time.Hour
+
+// DefaultCheckTimeout is the removal check's limit of a config that names
+// none.
+const DefaultCheckTimeout = 2 * time.Minute
 
 type fileCleanup struct {
 	Disposable     []string `json:"disposable"`
 	TrashRetention string   `json:"trash_retention"`
 	OtherRoots     []string `json:"other_roots"`
 	RemoveClosed   string   `json:"remove_closed_after"`
+	CheckTimeout   string   `json:"check_timeout"`
 }
 
 type fileDashboard struct {
@@ -950,7 +958,7 @@ func ParseConfig(data []byte) (*Config, error) {
 
 // cleanup reads the "cleanup" section.
 func cleanup(f *fileCleanup) (Cleanup, error) {
-	c := Cleanup{TrashRetention: DefaultTrashRetention}
+	c := Cleanup{TrashRetention: DefaultTrashRetention, CheckTimeout: DefaultCheckTimeout}
 	if f == nil {
 		return c, nil
 	}
@@ -984,6 +992,13 @@ func cleanup(f *fileCleanup) (Cleanup, error) {
 			return c, fmt.Errorf("config: key %q: %q is not a positive duration such as \"720h\"", "cleanup.remove_closed_after", r)
 		}
 		c.RemoveClosedAfter = d
+	}
+	if r := strings.TrimSpace(f.CheckTimeout); r != "" {
+		d, err := time.ParseDuration(r)
+		if err != nil || d <= 0 {
+			return c, fmt.Errorf("config: key %q: %q is not a positive duration such as \"10m\"", "cleanup.check_timeout", r)
+		}
+		c.CheckTimeout = d
 	}
 	return c, nil
 }
