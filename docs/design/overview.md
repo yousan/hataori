@@ -290,7 +290,7 @@ Questions and approvals are rows too: the agent's request id, the question, the 
 
 ### 4.5 Sleep, wake, restart
 
-- **Sleep:** after an idle period with no running turn, no open request and no background task, the core stops the agent process. The session keeps its id. The background tasks of a turn that completed count until the next turn ends, however long. Those of a turn that failed, was stopped or met a usage limit count only until the session has had no event for an hour (`session.BackgroundWait`; a subagent's tools are events): their end may never be learned, as when the turn that would say so fails too (#801). Closing goes by the same count, except that a turn somebody stopped holds no thread open. An optional instance-wide `max_resident_agents` cap sleeps the longest-idle eligible agents first, without waiting for the idle period; zero or absent leaves the count unlimited (#826). Running turns, open requests, terminals prepared in the last idle period, attached or recently detached terminals, unreported pending input and protected background tasks are never stopped for the cap, so it may be exceeded. Windows taken in from people are not counted. Agents already draining toward sleep do not cause further evictions. A sleep keeps the session and its history for the next wake.
+- **Sleep:** after an idle period with no running turn, no open request and no background task, the core stops the agent process. The session keeps its id. The background tasks of a turn that completed count until the next turn ends, however long. Those of a turn that failed, was stopped or met a usage limit count only until the session has had no event for an hour (`session.BackgroundWait`; a subagent's tools are events): their end may never be learned, as when the turn that would say so fails too (#801). A subagent's end that the agent reports lowers the count at once (#1407), except for an agent that starts a turn of its own to report each background task's end: its result reaches the chat only in that turn, so the count holds until a turn ends (#1875). Closing goes by the same count, except that a turn somebody stopped holds no thread open. An optional instance-wide `max_resident_agents` cap sleeps the longest-idle eligible agents first, without waiting for the idle period; zero or absent leaves the count unlimited (#826). Running turns, open requests, terminals prepared in the last idle period, attached or recently detached terminals, unreported pending input and protected background tasks are never stopped for the cap, so it may be exceeded. Windows taken in from people are not counted. Agents already draining toward sleep do not cause further evictions. A sleep keeps the session and its history for the next wake.
 - **Wake:** the next message starts the agent with resume. If the agent no longer has the conversation (its own retention removed it), the thread is told so, and a new session starts in the same workspace with the thread's recent messages as context. One started with no message to carry them, as by `hataori attach`, is told them with its next message.
 - **Daemon restart:** nothing happens to sessions. The daemon reads each log from its stored offset and asks the surface for messages since its stored cursor.
 - **Host reboot:** all processes are gone. Sessions that were `running` become `asleep` with reason `interrupted`; the thread gets one notice; the next message resumes.
@@ -2633,6 +2633,10 @@ type Caller struct {
 	// or failed. Set by the daemon when it binds the caller. Since protocol
 	// 3.26.
 	Propose bool
+	// These are daemon-owned policy, never socket arguments (#881).
+	ProposeOutside bool // marked Start/Send are proposals, under act too; rechecked at acceptance
+	ConversationKey *string // tools keep their launch's logical conversation during shutdown; nil: current
+	OutsideSends int // marked proposals/reminders per hour; zero: no policy, negative: none
 	// Mark is a line the core puts before the text of every input of the
 	// caller's Start and Send, except a Send that answers an open question;
 	// the title is made without it. Set by the
@@ -2782,6 +2786,15 @@ type HookResult struct {
 // (core.ErrKindKey). core.Core.LiveConfined lists the sessions of such
 // threads whose agent may run.
 
+// OutsideText is daemon-owned provenance, never the source text (#881).
+// Input.Outside ([]OutsideText, json:"-") may be set only inside the daemon:
+// the input's transaction calls store.MarkConversation before delivery.
+// It is not an API operation, and a socket or a session tool cannot set it.
+type OutsideText struct {
+	Kind string // message, file, lookup, turn, ...
+	ID string
+}
+
 // Fields of ThreadInfo, and so of ThreadDetail, besides its id, number,
 // repository, state, who started it and when (section 7.2).
 type ThreadInfo struct {
@@ -2799,6 +2812,8 @@ type ThreadInfo struct {
 	Terminal   string      // the terminal its current session's agent runs in, such as /dev/pts/3; absent on pipes and with no process
 	Confined   bool        // started confined; since protocol 3.36
 	Kind       ThreadKind  // what it is to its scope (section 5.1); since protocol 3.38 (#867)
+	Outside []OutsideText // the current conversation's sources; optional; since 3.43
+	LastOutside []OutsideText // the last turn's sources, even after its wake ended; optional; since 3.43
 }
 
 // ThreadKind is set at a thread's start, by the code that starts it, and

@@ -2102,11 +2102,11 @@ func TestRefuseRepositoryInAGitDirectory(t *testing.T) {
 		x.git(dir, "fetch", "-q", "origin")
 		x.git(dir, "remote", "set-head", "origin", "main")
 	}
-	if err := x.check(); err != nil {
+	if err := checkNestedRepository(x); err != nil {
 		t.Fatal(err)
 	}
 	x.git(filepath.Join(x.clone, "sub"), "reflog", "expire", "--expire=now", "--all")
-	if err := x.check(); err != nil {
+	if err := checkNestedRepository(x); err != nil {
 		t.Fatalf("with empty reflogs: %v", err)
 	}
 	for _, in := range []string{
@@ -2123,21 +2123,21 @@ func TestRefuseRepositoryInAGitDirectory(t *testing.T) {
 					x.git(x.tmp, "clone", "-q", "--bare", x.bare, n)
 				}
 				x.git(x.tmp, "clone", "-q", x.bare, work)
-				if err := x.check(); err != nil {
+				if err := checkNestedRepository(x); err != nil {
 					t.Fatalf("clean and pushed: %v", err)
 				}
 				if !bare {
 					if err := os.WriteFile(filepath.Join(n, "new"), nil, 0o600); err != nil {
 						t.Fatal(err)
 					}
-					wantRefusal(t, x.check(), Untracked, rel)
+					wantRefusal(t, checkNestedRepository(x), Untracked, rel)
 					os.Remove(filepath.Join(n, "new"))
 				}
 				x.commit(work, "work")
 				if bare {
 					x.git(work, "push", "-q", n, "HEAD:wip")
 				}
-				wantRefusal(t, x.check(), UnpushedRef, rel)
+				wantRefusal(t, checkNestedRepository(x), UnpushedRef, rel)
 			})
 		}
 	}

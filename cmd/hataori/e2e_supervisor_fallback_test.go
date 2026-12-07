@@ -189,10 +189,21 @@ func TestSupervisorFallbackAlsoLimitedKeepsPrimaryStopAndHeldInput(t *testing.T)
 	if err := wt.db.QueryRow(`SELECT pos FROM supervisor_stops WHERE scope='c1'`).Scan(&primaryStop); err != nil {
 		t.Fatal(err)
 	}
-	_, pos := wt.worker(t, owner, "c1", "fallback-limit", "reply fail limit")
+	_, pos := wt.worker(t, owner, "c1", "fallback-first", "reply fallback-selected")
 	wt.read(t, pos)
 	wt.fallbackWake(t, owner, sv.ID, 1)
-	wt.read(t, wt.ended(t, sv.ID, 3))
+	// The switch starts with quoted earlier context, not a bare wake script.
+	// Fail the next fresh wake explicitly; the fake must not execute a
+	// command from that quoted history to establish the fallback's limit.
+	_, pos = wt.worker(t, owner, "c1", "fallback-limit", "reply fail limit")
+	wt.read(t, pos)
+	wt.fallbackWake(t, owner, sv.ID, 2)
+	wt.read(t, wt.ended(t, sv.ID, 4))
+	var failedAgent, reason string
+	if err := wt.db.QueryRow(`SELECT s.agent,json_extract(e.data,'$.reason') FROM events e JOIN sessions s ON s.id=json_extract(e.data,'$.session')
+		WHERE e.thread_id=? AND e.kind='turn_ended' ORDER BY e.pos DESC LIMIT 1`, int64(sv.ID)).Scan(&failedAgent, &reason); err != nil || failedAgent != secondAgent || reason != "limit" {
+		t.Fatalf("fallback limit was not established: %s %s, %v", failedAgent, reason, err)
+	}
 	var currentStop int64
 	if err := wt.db.QueryRow(`SELECT pos FROM supervisor_stops WHERE scope='c1' AND active=1`).Scan(&currentStop); err != nil || currentStop != primaryStop {
 		t.Fatalf("fallback overwrote primary stop: %d -> %d, %v", primaryStop, currentStop, err)
@@ -204,7 +215,7 @@ func TestSupervisorFallbackAlsoLimitedKeepsPrimaryStopAndHeldInput(t *testing.T)
 	wt.read(t, pos)
 	wt.quiet(t)
 	wt.clock().advance(2 * time.Hour) // elapsed estimates are not reopening evidence
-	wt.noTurn(t, sv.ID, 3, "while both providers are limited")
+	wt.noTurn(t, sv.ID, 4, "while both providers are limited")
 	var held int
 	if err := wt.db.QueryRow(`SELECT count(*) FROM supervisor_held WHERE scope='c1' AND text='reply retain-this-payload'`).Scan(&held); err != nil || held != 1 {
 		t.Fatalf("held payload lost: %d, %v", held, err)
@@ -213,7 +224,7 @@ func TestSupervisorFallbackAlsoLimitedKeepsPrimaryStopAndHeldInput(t *testing.T)
 	stop()
 	stop, owner, sv = wt.start(t)
 	wt.clock().advance(time.Minute)
-	wt.noTurn(t, sv.ID, 3, "after restarting with both providers limited")
+	wt.noTurn(t, sv.ID, 4, "after restarting with both providers limited")
 }
 
 func TestSupervisorFallbackRequiresLimitAndKnownFallbackAvailability(t *testing.T) {
