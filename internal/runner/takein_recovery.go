@@ -57,6 +57,22 @@ func (r *Runner) checkTakenRouting(lv *live) error {
 	return nil
 }
 
+// endedTakeIn reports the window note of a take-in that finished starting and
+// whose relay host has since ended, as when it died while the daemon was down.
+// Such a session is no incomplete take-in: it is followed to its exit, which
+// lets its window go at once (letGo removes only this session's own record).
+// A session still creating, or one whose relay may still run, is not one.
+func (r *Runner) endedTakeIn(lv *live) (takenIn, bool) {
+	if r.creating(lv.id) {
+		return takenIn{}, false
+	}
+	t, ok := takenOf(lv.dir)
+	if !ok || !r.alive(lv.dir).Ended() {
+		return takenIn{}, false
+	}
+	return t, true
+}
+
 // refuseTakenRouting records the incomplete attachment without cleaning up any
 // external routing or touching the person's window. Exit gives the ordinary
 // session failure/asleep transition, so no unusable idle session is advertised.

@@ -1181,9 +1181,16 @@ func (r *Runner) follow(id int64, ad agent.Adapter, spec agent.Spec, m mode) err
 		if spec.TakenIn {
 			if err := r.checkTakenRouting(lv); err != nil {
 				if resumed {
-					return r.refuseTakenRouting(id, err)
+					t, ok := r.endedTakeIn(lv)
+					if !ok {
+						return r.refuseTakenRouting(id, err)
+					}
+					// A finished take-in whose relay ended while the daemon
+					// was down: follow it to its exit, which lets the window go.
+					lv.taken = &t
+				} else {
+					return fmt.Errorf("runner: session %d: incomplete take-in: %w", id, err)
 				}
-				return fmt.Errorf("runner: session %d: incomplete take-in: %w", id, err)
 			}
 			// A later preflight can still fail; only a registered follower
 			// retains the verified relay connection.

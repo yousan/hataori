@@ -293,3 +293,49 @@ func TestTakeInRecoveryDeferredCleanupOfDeadRelay(t *testing.T) {
 		t.Fatalf("failed attachment note not cleaned: %v", err)
 	}
 }
+
+// A take-in that finished starting, whose relay died while the daemon was
+// down, is no incomplete take-in: one Reconnect lets its window go (#1874).
+func TestTakeInRecoveryEndedRelayOfFinishedTakeIn(t *testing.T) {
+	for _, state := range []string{"idle", "running", "waiting"} {
+		t.Run(state, func(t *testing.T) {
+			f := newTakeInRecovery(t, 6)
+			for _, q := range []string{`UPDATE sessions SET state=? WHERE id=1`, `UPDATE threads SET state=? WHERE id=1`} {
+				if _, err := f.r.Store.DB.Exec(q, state); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := host.Stop(f.spec.StateDir, time.Second, time.Second); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.r.Reconnect(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			// The follower's first step sees the relay's end.
+			if lv, err := f.r.get(1); err == nil {
+				select {
+				case <-lv.done:
+				case <-time.After(10 * time.Second):
+					t.Fatal("the follower of an ended relay did not end")
+				}
+			}
+			if _, ok, err := window.ReadRecord(f.r.Root, f.rep.Server, f.rep.Pane); err != nil || ok {
+				t.Fatalf("hook routing record left: %v %v", ok, err)
+			}
+			if _, err := os.Stat(filepath.Join(f.spec.StateDir, TakenFile)); !os.IsNotExist(err) {
+				t.Fatalf("window note left: %v", err)
+			}
+			got, reason := f.state(t)
+			if got != "asleep" || strings.Contains(reason, "incomplete take-in") {
+				t.Fatalf("state=%q io_error=%q", got, reason)
+			}
+			var n int
+			if err := f.r.Store.DB.QueryRow(`SELECT count(*) FROM events WHERE kind='state' AND CAST(data AS TEXT) LIKE '%incomplete take-in%'`).Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			if n != 0 {
+				t.Fatalf("ended as an incomplete take-in: %d state events", n)
+			}
+		})
+	}
+}
