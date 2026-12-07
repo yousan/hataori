@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -40,8 +41,11 @@ type Reminder struct {
 }
 
 // Reminders are one scope's reminders, kept in the store: each wakes the
-// scope's supervisor once, at the time it was set for. They are the
-// scope's, not a thread's, so a new supervisor thread gets the open ones.
+// supervisor's thread that set it once, at the time it was set for, or the
+// scope's own thread when that one is closed, failed or gone (#878). One set
+// before reminders kept their thread is the own thread's, and so is one set
+// by the own thread: a new own thread gets the open ones. A scope with
+// reminders names a supervisor, so it has an own thread.
 type Reminders struct {
 	Core  *core.Core
 	Scope string
@@ -49,12 +53,13 @@ type Reminders struct {
 	Clock Clock // nil for the real clock
 	Log   *slog.Logger
 
-	changed chan struct{} // told, if nothing waits in it yet, that one was set or cancelled
+	mu   sync.Mutex
+	subs map[chan struct{}]struct{} // each reader's, told that one was set or cancelled
 }
 
 // NewReminders returns scope's reminders, at most max open ones.
 func NewReminders(c *core.Core, scope string, max int, log *slog.Logger) *Reminders {
-	return &Reminders{Core: c, Scope: scope, Max: max, Log: log, changed: make(chan struct{}, 1)}
+	return &Reminders{Core: c, Scope: scope, Max: max, Log: log}
 }
 
 func (m *Reminders) now() time.Time {
@@ -64,10 +69,40 @@ func (m *Reminders) now() time.Time {
 	return m.Clock.Now()
 }
 
+// subscribe returns what is told, if nothing waits in it yet, that a
+// reminder was set or cancelled, and what ends that.
+func (m *Reminders) subscribe() (<-chan struct{}, func()) {
+	ch := make(chan struct{}, 1)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.subs == nil {
+		m.subs = map[chan struct{}]struct{}{}
+	}
+	m.subs[ch] = struct{}{}
+	return ch, func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		delete(m.subs, ch)
+	}
+}
+
+func (m *Reminders) notify() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for ch := range m.subs {
+		select {
+		case ch <- struct{}{}:
+		default: // the reader is to look already
+		}
+	}
+}
+
 // Remind sets a reminder, or cancels an open one, as control.API.Remind
-// says. One that a stored wake carries has come due and is being given: it
-// cannot be cancelled, and counts as open until it was, since a wake that
-// is dropped gives it back.
+// says, for no thread: as one set before reminders kept their thread, the
+// own thread's. A session's calls come through API, with its thread. One
+// that a stored wake carries has come due and is being given: it cannot be
+// cancelled, and counts as open until it was, since a wake that is dropped
+// gives it back.
 func (m *Reminders) Remind(ctx context.Context, r control.RemindRequest) (control.RemindAnswer, error) {
 	return m.remindFrom(ctx, r)
 }
@@ -78,14 +113,15 @@ func (m *Reminders) remindFrom(ctx context.Context, r control.RemindRequest, ori
 		m.Log.Warn("control call refused", "op", "Remind", "scope", m.Scope, "reason", err.Error())
 		return control.RemindAnswer{}, err
 	}
-	select {
-	case m.changed <- struct{}{}:
-	default: // the waker is to look already
-	}
+	m.notify()
 	return a, nil
 }
 
 func (m *Reminders) remind(ctx context.Context, r control.RemindRequest, origin ...reminderOrigin) (control.RemindAnswer, error) {
+	var from reminderOrigin
+	if len(origin) != 0 {
+		from = origin[0]
+	}
 	given := 0
 	for _, is := range []bool{r.At != nil, r.Delay != 0, r.Cancel != 0} {
 		if is {
@@ -96,7 +132,7 @@ func (m *Reminders) remind(ctx context.Context, r control.RemindRequest, origin 
 		return control.RemindAnswer{}, errors.New("remind: give a time or a delay to set a reminder, or the number of one to cancel, and only one of them")
 	}
 	if r.Cancel != 0 {
-		return m.cancel(ctx, r.Cancel)
+		return m.cancel(ctx, r.Cancel, from)
 	}
 	if strings.TrimSpace(r.Note) == "" {
 		return control.RemindAnswer{}, errors.New("remind: a reminder needs a note")
@@ -126,32 +162,52 @@ func (m *Reminders) remind(ctx context.Context, r control.RemindRequest, origin 
 	}
 	var id int64
 	err := m.Core.Store.Update(ctx, func(tx *store.Tx) error {
-		var open int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM supervisor_reminders WHERE scope = ? AND state = ?`,
-			m.Scope, reminderOpen).Scan(&open); err != nil {
+		owner := reminderQuotaOwn
+		var thread any // NULL: the own thread's
+		if from.thread != 0 {
+			kind, err := reminderThreadKind(ctx, tx, m.Scope, from.thread)
+			if err != nil {
+				return err
+			}
+			if kind == control.KindConversation {
+				owner = reminderQuotaConversation
+			}
+			thread = int64(from.thread)
+		}
+		// Counted in the transaction that adds it: no other caller of the
+		// scope counts or adds in between.
+		occupancy := reminderQuotaOccupancy{OwnThread: reminderQuotaOwnThreadPresent, CountsKnown: true}
+		if err := tx.QueryRowContext(ctx, `SELECT count(*), coalesce(sum(EXISTS (SELECT 1 FROM threads t WHERE t.id = r.thread AND t.kind = ?)), 0)
+			FROM supervisor_reminders r WHERE r.scope = ? AND r.state = ?`,
+			string(control.KindConversation), m.Scope, reminderOpen).Scan(&occupancy.Open, &occupancy.Conversations); err != nil {
 			return err
 		}
-		if m.Max == 0 {
-			return errors.New("remind: this channel's reminders_max is 0: no reminder is set")
-		}
-		if open >= m.Max {
-			return fmt.Errorf("remind: %d reminders are open already, and reminders_max is %d: cancel one first", open, m.Max)
+		if err := checkReminderQuota(m.Max, owner, occupancy); err != nil {
+			switch {
+			case m.Max <= 0:
+				return errors.New("remind: this channel's reminders_max is 0: no reminder is set")
+			case occupancy.Open >= m.Max:
+				return fmt.Errorf("remind: %d reminders are open already, and reminders_max is %d: cancel one first", occupancy.Open, m.Max)
+			case owner == reminderQuotaConversation:
+				return fmt.Errorf("remind: the conversations of this channel hold %d open reminders, and together at most half of reminders_max %d: cancel one first", occupancy.Conversations, m.Max)
+			}
+			return fmt.Errorf("remind: %w", err)
 		}
 		var marks []control.OutsideText
-		if len(origin) != 0 && origin[0].thread != 0 {
+		if from.thread != 0 {
 			var err error
-			if marks, err = store.BoundMarks(ctx, tx, origin[0].thread, origin[0].key); err != nil {
+			if marks, err = store.BoundMarks(ctx, tx, from.thread, from.key); err != nil {
 				return err
 			}
 			if len(marks) != 0 {
-				if err := store.OutsideQuota(ctx, tx, m.Scope, now, origin[0].limit); err != nil {
+				if err := store.OutsideQuota(ctx, tx, m.Scope, now, from.limit); err != nil {
 					return err
 				}
 			}
 		}
 		outside, _ := json.Marshal(marks)
-		res, err := tx.ExecContext(ctx, `INSERT INTO supervisor_reminders (scope, due, note, made, state, outside) VALUES (?, ?, ?, ?, ?, ?)`,
-			m.Scope, ms, r.Note, now.UnixMilli(), reminderOpen, string(outside))
+		res, err := tx.ExecContext(ctx, `INSERT INTO supervisor_reminders (scope, due, note, made, state, outside, thread) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			m.Scope, ms, r.Note, now.UnixMilli(), reminderOpen, string(outside), thread)
 		if err != nil {
 			return err
 		}
@@ -166,24 +222,73 @@ func (m *Reminders) remind(ctx context.Context, r control.RemindRequest, origin 
 	if err != nil {
 		return control.RemindAnswer{}, err
 	}
-	m.Log.Info("supervisor reminder set", "scope", m.Scope, "reminder", id, "at", time.UnixMilli(ms).Format(time.RFC3339))
+	m.Log.Info("supervisor reminder set", "scope", m.Scope, "reminder", id, "thread", int64(from.thread), "at", time.UnixMilli(ms).Format(time.RFC3339))
 	return control.RemindAnswer{Number: id, At: time.UnixMilli(ms)}, nil
 }
 
-func (m *Reminders) cancel(ctx context.Context, id int64) (control.RemindAnswer, error) {
+// reminderThreadKind returns the kind of the supervisor's thread id of
+// scope, which sets or cancels a reminder; any other thread is refused.
+func reminderThreadKind(ctx context.Context, tx *store.Tx, scope string, id control.ThreadID) (control.ThreadKind, error) {
+	var kind control.ThreadKind
+	err := tx.QueryRowContext(ctx, `SELECT kind FROM threads WHERE id = ? AND scope = ?`, int64(id), scope).Scan(&kind)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && kind != control.KindSupervisor && kind != control.KindConversation {
+		return "", fmt.Errorf("remind: thread %d is no supervisor's thread of this channel", id)
+	}
+	return kind, err
+}
+
+// cancel cancels reminder id. A session cancels one that its thread set
+// only, and the own thread also one set before reminders kept their
+// thread; any other is refused as one that is not there, so that nothing
+// of another thread's reminder shows. With no thread (Remind), any of the
+// scope's.
+func (m *Reminders) cancel(ctx context.Context, id int64, from reminderOrigin) (control.RemindAnswer, error) {
 	var due int64
 	err := m.Core.Store.Update(ctx, func(tx *store.Tx) error {
-		var wake sql.NullString
-		err := tx.QueryRowContext(ctx, `SELECT due, wake FROM supervisor_reminders WHERE scope = ? AND id = ? AND state = ?`,
-			m.Scope, id, reminderOpen).Scan(&due, &wake)
-		if errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("remind: no open reminder %d in this channel", id)
-		}
-		if err != nil {
+		var (
+			owner sql.NullInt64
+			state string
+			wake  sql.NullString
+		)
+		err := tx.QueryRowContext(ctx, `SELECT due, thread, state, wake FROM supervisor_reminders WHERE scope = ? AND id = ?`,
+			m.Scope, id).Scan(&due, &owner, &state, &wake)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		if wake.Valid {
-			return fmt.Errorf("remind: reminder %d has come due and is being given: it cannot be cancelled any more", id)
+		found := err == nil
+		if from.thread == 0 {
+			// The scope's own call, as before reminders kept their thread.
+			if !found || state != reminderOpen {
+				return fmt.Errorf("remind: no open reminder %d in this channel", id)
+			}
+			if wake.Valid {
+				return fmt.Errorf("remind: reminder %d has come due and is being given: it cannot be cancelled any more", id)
+			}
+		} else {
+			kind, err := reminderThreadKind(ctx, tx, m.Scope, from.thread)
+			if err != nil {
+				return err
+			}
+			var ownThread int64
+			if err := tx.QueryRowContext(ctx, `SELECT coalesce((SELECT id FROM threads WHERE scope = ? AND kind = ?
+				ORDER BY state IN (?, ?), id DESC LIMIT 1), 0)`, m.Scope, string(control.KindSupervisor), string(control.Closed), string(control.Removed)).Scan(&ownThread); err != nil {
+				return err
+			}
+			caller := reminderCancelCaller{Scope: m.Scope, Thread: from.thread, Kind: kind, CurrentOwnThread: control.ThreadID(ownThread)}
+			var current *reminderCancelSnapshot
+			if found {
+				current = &reminderCancelSnapshot{Reminder: Reminder{Number: id}, Scope: m.Scope, OwnerThread: control.ThreadID(owner.Int64),
+					LegacyScopeOwned: !owner.Valid, State: state, PendingWake: wake.Valid}
+			}
+			if _, err := assessReminderCancellation(caller, id, current); err != nil {
+				mine := found && state == reminderOpen && (owner.Valid && owner.Int64 == int64(from.thread) ||
+					!owner.Valid && kind == control.KindSupervisor && ownThread == int64(from.thread))
+				if mine && wake.Valid {
+					return fmt.Errorf("remind: reminder %d has come due and is being given: it cannot be cancelled any more", id)
+				}
+				// Missing, given, cancelled or another thread's: all alike.
+				return fmt.Errorf("remind: no open reminder %d of this thread", id)
+			}
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE supervisor_reminders SET state = ? WHERE id = ?`, reminderCancelled, id)
 		return err
@@ -191,30 +296,43 @@ func (m *Reminders) cancel(ctx context.Context, id int64) (control.RemindAnswer,
 	if err != nil {
 		return control.RemindAnswer{}, err
 	}
-	m.Log.Info("supervisor reminder cancelled", "scope", m.Scope, "reminder", id)
+	m.Log.Info("supervisor reminder cancelled", "scope", m.Scope, "reminder", id, "thread", int64(from.thread))
 	return control.RemindAnswer{Number: id, At: time.UnixMilli(due)}, nil
 }
 
+// ownsReminder is the condition, on a row r of supervisor_reminders, that
+// the reader of the conversation ? gives it, or, with 0, the own thread's
+// reader: its thread's while that conversation is not closed, failed or
+// gone, and the own thread's otherwise. So each open reminder is one
+// reader's at any time.
+const ownsReminder = `(CASE WHEN EXISTS (SELECT 1 FROM threads t WHERE t.id = r.thread AND t.scope = r.scope AND t.kind = 'conversation'
+		AND t.state NOT IN ('closed', 'failed', 'removed')) THEN r.thread ELSE 0 END) = ?`
+
 // open returns the scope's open reminders that no stored wake carries, by
-// when they are due.
-func (m *Reminders) open(ctx context.Context) ([]Reminder, error) {
-	rows, err := m.Core.Store.DB.QueryContext(ctx, `SELECT id, due, note FROM supervisor_reminders
-		WHERE scope = ? AND state = ? AND wake IS NULL ORDER BY due, id`, m.Scope, reminderOpen)
+// when they are due: those that the reader of target gives (ownsReminder),
+// and the others.
+func (m *Reminders) open(ctx context.Context, target control.ThreadID) (mine, others []Reminder, err error) {
+	rows, err := m.Core.Store.DB.QueryContext(ctx, `SELECT id, due, note, `+ownsReminder+` FROM supervisor_reminders r
+		WHERE scope = ? AND state = ? AND wake IS NULL ORDER BY due, id`, int64(target), m.Scope, reminderOpen)
 	if err != nil {
-		return nil, fmt.Errorf("supervisor: reminders: %w", err)
+		return nil, nil, fmt.Errorf("supervisor: reminders: %w", err)
 	}
 	defer rows.Close()
-	var out []Reminder
 	for rows.Next() {
 		var r Reminder
 		var ms int64
-		if err := rows.Scan(&r.Number, &ms, &r.Note); err != nil {
-			return nil, fmt.Errorf("supervisor: reminders: %w", err)
+		var its bool
+		if err := rows.Scan(&r.Number, &ms, &r.Note, &its); err != nil {
+			return nil, nil, fmt.Errorf("supervisor: reminders: %w", err)
 		}
 		r.Due = time.UnixMilli(ms)
-		out = append(out, r)
+		if its {
+			mine = append(mine, r)
+		} else {
+			others = append(others, r)
+		}
 	}
-	return out, rows.Err()
+	return mine, others, rows.Err()
 }
 
 // remindersSet counts the reminders set from from until to: each is one send of the
@@ -255,7 +373,7 @@ func (r *waking) remind(ctx context.Context) error {
 	if r.w.Reminders == nil {
 		return nil
 	}
-	open, err := r.w.Reminders.open(ctx)
+	open, _, err := r.w.Reminders.open(ctx, r.w.target)
 	if err != nil {
 		return err
 	}
@@ -289,14 +407,16 @@ var errReminder = errors.New("a reminder of the wake was cancelled")
 
 // carriesReminders returns what records, in the transaction that stores a
 // wake to be sent under key, that it carries reminders: from then on they
-// are not open, until the wake is dropped.
+// are not open, until the wake is dropped. One that another reader's wake
+// carries now, as its conversation was closed or reopened since this wake
+// was made, is refused as a cancelled one is.
 func (r *waking) carriesReminders(ctx context.Context, key string, due []Reminder) func(*store.Tx) error {
 	return func(tx *store.Tx) error {
 		if err := r.dropsReminders(ctx)(tx); err != nil {
 			return err
 		}
 		for _, d := range due {
-			res, err := tx.ExecContext(ctx, `UPDATE supervisor_reminders SET wake = ? WHERE scope = ? AND id = ? AND state = ?`,
+			res, err := tx.ExecContext(ctx, `UPDATE supervisor_reminders SET wake = ? WHERE scope = ? AND id = ? AND state = ? AND wake IS NULL`,
 				key, r.w.Scope, d.Number, reminderOpen)
 			if err != nil {
 				return err
@@ -309,14 +429,13 @@ func (r *waking) carriesReminders(ctx context.Context, key string, due []Reminde
 	}
 }
 
-// dropsReminders returns what takes the reminders back from the stored
-// wake, as it is made again.
+// dropsReminders returns what takes the reminders back from this reader's
+// stored wake, as it is made again; another reader's stay with it.
 func (r *waking) dropsReminders(ctx context.Context) func(*store.Tx) error {
 	return func(tx *store.Tx) error {
-		if r.w.target != 0 {
-			return nil
-		}
-		_, err := tx.ExecContext(ctx, `UPDATE supervisor_reminders SET wake = NULL WHERE scope = ? AND state = ?`, r.w.Scope, reminderOpen)
+		_, err := tx.ExecContext(ctx, `UPDATE supervisor_reminders SET wake = NULL WHERE scope = ? AND state = ? AND wake IS NOT NULL AND
+			CASE WHEN ? = 0 THEN instr(wake, '~') = 0 ELSE instr(wake, '~') > 0 AND substr(wake, instr(wake, '~') + 1) = CAST(? AS TEXT) END`,
+			r.w.Scope, reminderOpen, int64(r.w.target), int64(r.w.target))
 		return err
 	}
 }
@@ -430,16 +549,23 @@ func DueReminders(due []Reminder, now time.Time) string {
 // at.
 var noteLines = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\v", "\n", "\f", "\n", "\u0085", "\n", "\u2028", "\n", "\u2029", "\n")
 
-// OpenReminders is the end of a wake: the scope's open reminders, one line
-// each, with its number, its time and its note; nothing when none is open.
-func OpenReminders(open []Reminder) string {
-	if len(open) == 0 {
-		return ""
-	}
+// OpenReminders is the end of a wake: the open reminders of the thread it
+// wakes, one line each, with its number, its time and its note; then the
+// scope's others, which other threads set, by number and time alone (#878);
+// nothing when none is open.
+func OpenReminders(open, others []Reminder) string {
 	var b strings.Builder
-	b.WriteString("\nOpen reminders:\n")
+	if len(open) != 0 {
+		b.WriteString("\nOpen reminders:\n")
+	}
 	for _, o := range open {
 		fmt.Fprintf(&b, "- %d, due %s: %s\n", o.Number, dueTime(o.Due), strings.Join(strings.Fields(noteLines.Replace(o.Note)), " "))
+	}
+	if len(others) != 0 {
+		b.WriteString("\nOpen reminders of other threads of this channel:\n")
+	}
+	for _, o := range others {
+		fmt.Fprintf(&b, "- %d, due %s\n", o.Number, dueTime(o.Due))
 	}
 	return b.String()
 }

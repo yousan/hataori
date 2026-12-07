@@ -916,6 +916,12 @@ var migrations = []Migration{
 		`ALTER TABLE turns ADD COLUMN outside TEXT NOT NULL DEFAULT '[]'`,
 		`ALTER TABLE supervisor_reminders ADD COLUMN outside TEXT NOT NULL DEFAULT '[]'`,
 	)},
+	// The supervisor's thread that set a reminder: it wakes that one, or the
+	// own thread when it is closed, failed or gone (#878). NULL for one set
+	// before, which is the own thread's.
+	{Name: "supervisor_reminders.thread", Up: execAll(
+		`ALTER TABLE supervisor_reminders ADD COLUMN thread INTEGER`,
+	)},
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {
