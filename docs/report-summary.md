@@ -32,9 +32,12 @@ a word, a short secret under 24 characters, a repository name or a host name
 without a dot has no syntax to recognize and passes through. So do look-alike
 forms of the removed syntax, such as full-width characters, `example[.]com`
 or HTML-escaped text. In a script written without spaces, a dotted word takes
-the unspaced text around it (`サーバー例え.テストに接続` becomes one `<host>`),
-while letters of such a script written against an ASCII host part are kept as
-prose (`例え2.jp` keeps `例え`). The prompt asks the agent to leave such things
+the unspaced text around it (`サーバー例え.テストに接続` becomes one `<host>`,
+as does an ASCII period followed by such text, `Done.次へ`). A word that ends
+in a host is replaced whole (`例え2.jp` becomes `<host>`), so an unspaced
+clause that ends in a host goes with it (`接続先はexample.com`). A host label
+that starts in such a script and is followed by more of it is not told apart
+from the prose: in `接続先は例え2.jpです` only `2.jp` is replaced. The prompt asks the agent to leave such things
 out, but that is a request, not a guarantee. The owner reads the text in the
 draft before opening or submitting anything, and removes what should not be
 public. The failure reason itself keeps the stricter scrubber.

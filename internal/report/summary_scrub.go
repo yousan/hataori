@@ -37,29 +37,76 @@ var summarySyntax = []struct {
 // non-ASCII letter whole (café.example) or replaces only its ASCII part
 // (münchen.de became mü<host>, xn--a.example.café became <host>é).
 //
-// hostPart is a <host> marker with the letters, marks, digits, '_' and '-' of
-// the same word written against it. Only Latin, Greek and Cyrillic letters are
-// taken, scripts whose words are split by spaces. In Han and Kana, written
-// without spaces, and in Hangul, whose particles join the word before them,
-// the letters against a marker are the surrounding prose (example.comに接続
-// must stay <host>に接続).
-var hostPart = regexp.MustCompile(`[\p{Latin}\p{Greek}\p{Cyrillic}\p{M}\p{N}_-]*<host>(?:[\p{Latin}\p{Greek}\p{Cyrillic}\p{M}\p{N}_-]|<host>)*`)
+// hostPart is a <host> marker with the letters, marks, digits, '_' and '-'
+// written against it.
+var hostPart = regexp.MustCompile(`[\p{L}\p{M}\p{N}_-]*<host>(?:[\p{L}\p{M}\p{N}_-]|<host>)*`)
 
 // dottedWord is letters, marks, digits, '_' and '-' in any script, or markers,
 // split by at least one literal dot.
 var dottedWord = regexp.MustCompile(`(?:[\p{L}\p{M}\p{N}_-]|<host>)+(?:\.(?:[\p{L}\p{M}\p{N}_-]|<host>)+)+`)
 
-// removeNonASCIIHosts replaces with one <host> a host part or a dotted word
-// that has a character outside ASCII. Words that are all ASCII are left as the
-// shared rule made them.
+// labelEnd is a run of letters, marks, digits, '_', '-' and markers that ends in
+// a marker at the end of a word: before a space, punctuation, a closing bracket
+// or the end of the text. A host whose first label starts in an unspaced
+// script ends like this (例え2.jp became 例え<host>); a host inside unspaced
+// prose does not (example.comに接続).
+var labelEnd = regexp.MustCompile(`((?:[\p{L}\p{M}\p{N}_-]|<host>)*<host>)([\s.,;:!?)\]'"」』）】〕]|$)`)
+
+// unspaced reports a rune of a script written without spaces between words
+// (Han, Kana, Thai, Lao, Khmer, Myanmar) or whose particles join the word
+// before them (Hangul). Next to a marker, such letters are the surrounding
+// prose (example.comに接続 must stay <host>に接続), not part of the host.
+func unspaced(r rune) bool {
+	return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul,
+		unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar) ||
+		(r >= 0x3000 && r <= 0x30ff) || (r >= 0xff66 && r <= 0xff9f) // CJK symbols and kana marks, half-width kana
+}
+
+func nonASCII(s string) bool {
+	return strings.ContainsFunc(s, func(r rune) bool { return r > unicode.MaxASCII })
+}
+
+// removeNonASCIIHosts replaces with one <host> each host that has a character
+// outside ASCII. Words that are all ASCII are left as the shared rule made
+// them.
 func removeNonASCIIHosts(s string) string {
-	host := func(w string) string {
-		if strings.ContainsFunc(w, func(r rune) bool { return r > unicode.MaxASCII }) {
+	// A marker takes the letters against it, except runs in unspaced scripts,
+	// which stay as prose (東京mü<host>に becomes 東京<host>に).
+	s = hostPart.ReplaceAllStringFunc(s, func(w string) string {
+		var b strings.Builder
+		rs := []rune(w)
+		for i := 0; i < len(rs); {
+			j, u := i+1, unspaced(rs[i])
+			for j < len(rs) && (unspaced(rs[j]) || unicode.IsMark(rs[j]) && u) == u {
+				j++
+			}
+			if seg := string(rs[i:j]); !u && strings.Contains(seg, "<host>") && nonASCII(seg) {
+				b.WriteString("<host>")
+			} else {
+				b.WriteString(seg)
+			}
+			i = j
+		}
+		return b.String()
+	})
+	s = dottedWord.ReplaceAllStringFunc(s, func(w string) string {
+		if nonASCII(w) {
 			return "<host>"
 		}
 		return w
-	}
-	return dottedWord.ReplaceAllStringFunc(hostPart.ReplaceAllStringFunc(s, host), host)
+	})
+	// A word that ends in a marker is one host even when it starts in an
+	// unspaced script: 例え2.jp becomes <host>, 接続先：例え2.jp becomes
+	// 接続先：<host>. Letters before the marker cannot be told from prose, so an
+	// unspaced clause that ends in a host (接続先はexample.com) goes with it. A
+	// label followed by unspaced prose (接続先は例え2.jpです) is left.
+	return labelEnd.ReplaceAllStringFunc(s, func(w string) string {
+		m := labelEnd.FindStringSubmatch(w)
+		if m[1] == "<host>" || !nonASCII(m[1]) {
+			return w
+		}
+		return "<host>" + m[2]
+	})
 }
 
 // ScrubSummary prepares an agent-written summary for the owner to review.

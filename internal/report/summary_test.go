@@ -141,6 +141,13 @@ func TestScrubSummaryRemovesNonASCIIHosts(t *testing.T) {
 		{"A naïve café served crème brûlée.", "A naïve café served crème brûlée."},
 		{"Lookup of москва2.example failed.", "Lookup of <host> failed."},
 		{"サーバーmünchen.deに接続できませんでした", "サーバー<host>に接続できませんでした"},
+		{"Lookup of القاهرة2.example failed.", "Lookup of <host> failed."},
+		{"Lookup of שלום2.example failed.", "Lookup of <host> failed."},
+		{"Lookup of मुंबई2.example and हिंदीab.example failed.", "Lookup of <host> and <host> failed."},
+		{"Lookup of հայ2.example and თბილისი2.example failed.", "Lookup of <host> and <host> failed."},
+		{"Resolved 例え2.jp, 例えapi.jp and 東京2.example.com.", "Resolved <host>, <host> and <host>."},
+		{"Resolved 서울2.kr and ไทย2.example (例え-api.example).", "Resolved <host> and <host> (<host>)."},
+		{"接続先：例え2.jp", "接続先：<host>"},
 	} {
 		if got := ScrubSummary(tc.in); got != tc.want {
 			t.Errorf("ScrubSummary(%q) = %q, want %q", tc.in, got, tc.want)
