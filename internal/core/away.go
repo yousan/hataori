@@ -285,11 +285,11 @@ func (a *api) hold(ctx context.Context, id control.ThreadID, kind, key, request 
 			return nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
-			return err
+			return readFailed(err)
 		}
 		var pending int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM machine_held_actions WHERE thread_id=? AND state IN ('pending','dispatching')`, int64(id)).Scan(&pending); err != nil {
-			return err
+			return readFailed(err)
 		}
 		if status.State == "ready" && pending == 0 {
 			return nil

@@ -2997,7 +2997,7 @@ func (a *api) sendHooks(ctx context.Context, id control.ThreadID, scope, key str
 	if key != "" {
 		var n int
 		if err := a.c.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM inbox WHERE key = ?`, sendInboxKey(scope, key, guard)).Scan(&n); err != nil {
-			return in, false, fmt.Errorf("core: send key: %w", err)
+			return in, false, fmt.Errorf("core: send key: %w", readFailed(err))
 		}
 		if n > 0 {
 			return in, false, nil
@@ -3020,7 +3020,7 @@ func (a *api) sendHooks(ctx context.Context, id control.ThreadID, scope, key str
 	if err == nil && questionOpen(state) && !a.caller.NoAnswer {
 		var open int
 		if err := a.c.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM requests WHERE session_id = ? AND state = 'open'`, sid).Scan(&open); err != nil {
-			return in, false, fmt.Errorf("core: request: %w", err)
+			return in, false, fmt.Errorf("core: request: %w", readFailed(err))
 		}
 		if open > 0 {
 			// It is the answer to the open question, which reaches the agent as

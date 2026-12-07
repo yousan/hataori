@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/yousan/hataori/internal/control"
 )
 
 // acceptedDeferred queues a deferred instruction, lets the target go idle and
@@ -178,5 +180,65 @@ func TestDeferredGuardPendingWorkStillBusy(t *testing.T) {
 	}
 	if strings.Contains(x.runner.Calls(), "bounded deferred") {
 		t.Fatal("busy target was delivered")
+	}
+}
+
+// With input hooks, the guarded send first reads whether its key was taken.
+// A failure of that read decides nothing: the record stays queued with no
+// delivery, and once the read works it is accepted and delivered once.
+func TestDeferredSendHooksKeyReadFailureKeepsQueued(t *testing.T) {
+	ctx := context.Background()
+	x := newDeferredFixture(t)
+	hooks := &countHooks{}
+	x.core.Hooks = hooks
+	r := x.queue(t)
+	x.idle(t)
+	renameColumn(t, x, "inbox", "key", "key_unreadable")
+	for range 2 {
+		x.reconstruct()
+		x.d.DispatchOnce(ctx)
+		if s := deferredState(t, x, r.Number); s != "queued" {
+			t.Fatalf("failed key read changed the queued record to %s", s)
+		}
+		if strings.Contains(x.runner.Calls(), "bounded deferred") {
+			t.Fatal("unchecked instruction reached the runner")
+		}
+	}
+	renameColumn(t, x, "inbox", "key_unreadable", "key")
+	for range 2 {
+		x.reconstruct()
+		x.d.DispatchOnce(ctx)
+	}
+	if s := deferredState(t, x, r.Number); s != "accepted" {
+		t.Fatalf("recovered send left the record %s", s)
+	}
+	if got := strings.Count(x.runner.Calls(), "bounded deferred"); got != 1 {
+		t.Fatalf("recovered send delivered %d times", got)
+	}
+	if hooks.n.Load() == 0 {
+		t.Fatal("the input hooks did not run for the delivered input")
+	}
+}
+
+// stopHooks stops every input at its gate.
+type stopHooks struct{}
+
+func (stopHooks) Run(_ context.Context, c control.HookCall) control.HookResult {
+	return control.HookResult{Text: c.Text, Stopped: true, By: "fixture", Reason: "stopped by the fixture gate"}
+}
+
+// A hook gate that stops the input still refuses it.
+func TestDeferredSendHookGateStillRefuses(t *testing.T) {
+	ctx := context.Background()
+	x := newDeferredFixture(t)
+	x.core.Hooks = stopHooks{}
+	r := x.queue(t)
+	x.idle(t)
+	x.d.DispatchOnce(ctx)
+	if s := deferredState(t, x, r.Number); s != "refused" {
+		t.Fatalf("stopped input left the record %s", s)
+	}
+	if strings.Contains(x.runner.Calls(), "bounded deferred") {
+		t.Fatal("stopped input reached the runner")
 	}
 }

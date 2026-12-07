@@ -17,8 +17,8 @@ type readFailure struct{ error }
 
 func (e readFailure) Unwrap() error { return e.error }
 
-// readFailed marks err, the error of a store read an authority check makes.
-// No row is an answer, not a failure, and stays unmarked.
+// readFailed marks err, the error of a store read whose failure decides
+// nothing. No row is an answer, not a failure, and stays unmarked.
 func readFailed(err error) error {
 	if err == nil || errors.Is(err, sql.ErrNoRows) {
 		return err
