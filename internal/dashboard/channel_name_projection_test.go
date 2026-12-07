@@ -41,6 +41,9 @@ func TestScopeNamesOptionalReadDoesNotLogRefusal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A scoped member session reads the list through MemberFor, not For.
+	f.decide(t, "approve")
+	scoped := f.exchange(t, f.mint(t))
 	saved := make(map[string]control.ChannelName)
 	for _, key := range keys {
 		w := f.request(ChannelNamePath+"?scope="+key, http.MethodGet, "Bearer", owner, "", f.s.local)
@@ -63,13 +66,15 @@ func TestScopeNamesOptionalReadDoesNotLogRefusal(t *testing.T) {
 		name, token string
 		owner       bool
 		restrict    func(*control.Caller)
+		visible     int
 	}{
-		{"non-owner", member, false, nil},
-		{"owner", owner, true, nil},
-		{"list-only-owner", owner, false, func(c *control.Caller) { c.Limit = &control.Limit{Operations: []string{"Scopes"}} }},
-		{"no-text-owner", owner, false, func(c *control.Caller) { c.NoText = true }},
-		{"proposal-owner", owner, false, func(c *control.Caller) { c.Propose = true }},
-		{"plugin-owner", owner, false, func(c *control.Caller) { c.Via = "plugin" }},
+		{"non-owner", member, false, nil, len(keys)},
+		{"scoped-member", scoped, false, nil, 1},
+		{"owner", owner, true, nil, len(keys)},
+		{"list-only-owner", owner, false, func(c *control.Caller) { c.Limit = &control.Limit{Operations: []string{"Scopes"}} }, len(keys)},
+		{"no-text-owner", owner, false, func(c *control.Caller) { c.NoText = true }, len(keys)},
+		{"proposal-owner", owner, false, func(c *control.Caller) { c.Propose = true }, len(keys)},
+		{"plugin-owner", owner, false, func(c *control.Caller) { c.Via = "plugin" }, len(keys)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			restrict = tc.restrict
@@ -78,7 +83,7 @@ func TestScopeNamesOptionalReadDoesNotLogRefusal(t *testing.T) {
 				captured.Reset()
 				w := f.request(ScopesPath, http.MethodGet, "Bearer", tc.token, "", f.s.local)
 				var scopes []control.ScopeInfo
-				if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &scopes) != nil || len(scopes) != len(keys) {
+				if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &scopes) != nil || len(scopes) != tc.visible {
 					t.Fatalf("scope list: %d %s", w.Code, w.Body)
 				}
 				for _, scope := range scopes {
