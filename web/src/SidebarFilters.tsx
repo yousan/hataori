@@ -34,7 +34,7 @@ export function StateCounts({ threads, attention, stateFilter, onStateFilter }: 
       {filterStates.filter((s) => counts.has(s)).map((s) => (
         <li key={s} data-count={s} data-n={counts.get(s)}>
           <button type="button" aria-pressed={stateFilter.includes(s)}
-            onClick={() => onStateFilter(stateFilter.length === 1 && stateFilter[0] === s ? [] : [s])}>
+            onClick={() => onStateFilter(stateFilter.includes(s) ? stateFilter.filter((x) => x !== s) : [s])}>
             {s !== "attention" && <span className={`dot state-${s}`} aria-hidden="true" />}
             {t("state.count", { state: filterName(s), n: counts.get(s) ?? 0 })}
           </button>

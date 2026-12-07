@@ -1,0 +1,125 @@
+package main
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/surface"
+	fakesurface "github.com/yousan/hataori/internal/surface/fake"
+	"github.com/yousan/hataori/internal/wire"
+)
+
+// Exercise each bypass independently: a failure in the worker path must not
+// hide a human-message or conversation-origin regression (#1817).
+func TestConversationUsageLimit(t *testing.T) {
+	for _, scenario := range []string{"worker home", "human files", "conversation origin"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := newSvTalks(t, "act", budget(0, 0, 0))
+			wt := f.wt
+			talk := f.talk(t, "limited")
+			origin := f.sv.ID
+			if scenario == "conversation origin" {
+				origin = talk
+			}
+			sendAndRead(t, f.owner, origin, "limit", "fail limit")
+			wt.read(t, wt.ended(t, origin, 2))
+			end := wt.stopEnd(t)
+			turns := wt.turns(t, talk)
+			if scenario == "worker home" {
+				api, err := wire.DialToken(wt.r.root, tokenOf(t, wt.r.root, talk))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer api.Close()
+				worker, err := api.Start(context.Background(), control.StartRequest{Scope: "c1", Key: "limited-worker", Repo: wt.repo, Input: control.Input{Text: "reply retained-home-result"}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				wt.read(t, wt.ended(t, worker, 1))
+				// The scope reader's stop timer can exist before the home's
+				// quiet timer. Advance bounded steps so both readers run.
+				for range 10 {
+					wt.clock().advance(30 * time.Second)
+					time.Sleep(100 * time.Millisecond)
+				}
+				wt.noTurn(t, talk, turns, "while its scope is stopped")
+				f.restart(t)
+				wt.noTurn(t, talk, turns, "after restarting during the stop")
+				wt.until(t, end)
+				// If the home timer runs first at the deadline, it waits for
+				// the scope owner to commit release and refreshes one tick later.
+				wt.settle(t, "home to observe the scope stop ending", func() bool { return len(wt.wakes(t, talk)) == 1 })
+				got := wt.woken(t, f.owner, talk, 1)
+				if strings.Count(got[0], "> retained-home-result") != 1 {
+					t.Fatalf("home wake lost or repeated its worker: %q", got)
+				}
+				wt.clock().advance(2 * time.Hour)
+				wt.noTurn(t, talk, turns+1, "after replay")
+				return
+			}
+			wt.r.driver.InjectWith(f.chat("limited"), fakesurface.Person(svCaller), "reply held conversation message", func(in *surface.Inbound) {
+				in.Call = true
+				in.Files = []surface.File{{Name: "conversation.txt", URL: "https://cdn.example.invalid/input"}}
+			})
+			eventually(t, "conversation input to be held or incorrectly start", 10*time.Second, func() bool {
+				return wt.heldCount() == 1 || wt.turns(t, talk) != turns
+			})
+			wt.noTurn(t, talk, turns, "after human input during the stop")
+			var text string
+			if err := wt.db.QueryRow(`SELECT text FROM supervisor_held WHERE scope = 'c1' AND thread = ?`, talk).Scan(&text); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(text, `Attachment "conversation.txt" skipped: `) {
+				t.Fatalf("held input lost its file line: %q", text)
+			}
+			info, err := f.owner.Thread(context.Background(), origin, 0, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if posts := wt.limitPosts(info.ThreadInfo); len(posts) != 1 || !strings.HasPrefix(posts[0], "The supervisor's agent reached its usage limit.") {
+				t.Fatalf("want exactly one stop notice, no chat failure: %q", posts)
+			}
+			f.restart(t)
+			wt.until(t, end)
+			got := wt.woken(t, f.owner, f.sv.ID, 1)
+			if strings.Count(got[0], "> reply held conversation message") != 1 || !strings.Contains(got[0], `Attachment "conversation.txt" skipped: `) {
+				t.Fatalf("replay lost or duplicated held input/files: %q", got)
+			}
+			eventually(t, "held input consumed", 10*time.Second, func() bool { return wt.heldCount() == 0 })
+			f.restart(t)
+			wt.clock().advance(2 * time.Hour)
+			wt.noTurn(t, f.sv.ID, wt.turns(t, f.sv.ID), "after held replay and restart")
+			if got := wt.wakes(t, f.sv.ID); len(got) != 1 {
+				t.Fatalf("held input replayed more than once: %q", got)
+			}
+			if posts := wt.limitPosts(info.ThreadInfo); len(posts) != 1 {
+				t.Fatalf("notice repeated across restart: %q", posts)
+			}
+		})
+	}
+}
+
+func TestConversationWithoutUsageLimitStillAcceptsWork(t *testing.T) {
+	f := newSvTalks(t, "act", budget(0, 0, 0))
+	talk := f.talk(t, "unlimited")
+	api, err := wire.DialToken(f.wt.r.root, tokenOf(t, f.wt.r.root, talk))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer api.Close()
+	worker, err := api.Start(context.Background(), control.StartRequest{Scope: "c1", Key: "unlimited-worker", Repo: f.wt.repo, Input: control.Input{Text: "reply live-home-result"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.wt.ended(t, worker, 1)
+	f.wt.settle(t, "home wake without a usage stop", func() bool { return len(f.wt.wakes(t, talk)) == 1 })
+	f.wt.woken(t, f.owner, talk, 1)
+	f.wt.r.driver.InjectWith(f.chat("unlimited"), fakesurface.Person(svCaller), "reply immediate human input", func(in *surface.Inbound) { in.Call = true })
+	f.wt.ended(t, talk, 3)
+	if f.wt.heldCount() != 0 {
+		t.Fatal("human input was held without a usage stop")
+	}
+}
