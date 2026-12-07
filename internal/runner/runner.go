@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -2249,7 +2250,29 @@ func (r *Runner) commit(lv *live, b batch) (*firstInput, error) {
 			return err
 		}
 		appliedEvents = applied
+		// A session whose agent no longer has the conversation is replaced
+		// in the transaction that stores its failure, so a daemon that stops
+		// after it still replaces it once (#527). A window taken in is not:
+		// its agent ending means the window closed.
+		replace := lv.taken == nil && cannotResume(b.events) && !noReplacement
+		var replaceID int64
 		for _, e := range applied {
+			if replace && replaceID == 0 && e.Kind == agent.SessionEnded && e.Reason == agent.CannotResume {
+				// The new session's number is chosen before the failure is
+				// stored, so that one that cannot be had is said in it: the
+				// failure is still stored, with no new session (#1876).
+				id, err := r.replacementID(ctx, tx, lv.id)
+				switch {
+				case errors.Is(err, errNoReplacementID):
+					r.Log.Error("no new session for a session that cannot resume", "session", lv.id, "err", err)
+					replace = false
+					e.Text = strings.TrimSpace(e.Text + "\n" + noReplacementDetail)
+				case err != nil:
+					return err
+				default:
+					replaceID = id
+				}
+			}
 			if attributable && e.Kind == agent.RequestWithdrawn && e.NativeTurn == "" && attribution.Waiting {
 				e.NativeTurn = attribution.Native
 			}
@@ -2282,13 +2305,16 @@ func (r *Runner) commit(lv *live, b batch) (*firstInput, error) {
 				}
 			}
 		}
-		// A session whose agent no longer has the conversation is replaced
-		// in the transaction that stores its failure, so a daemon that stops
-		// after it still replaces it once (#527). A window taken in is not:
-		// its agent ending means the window closed.
-		if lv.taken == nil && cannotResume(b.events) && !noReplacement {
+		if replace {
 			var err error
-			if rep, err = r.replaceTx(ctx, tx, lv); err != nil {
+			rep, err = r.replaceTx(ctx, tx, lv, replaceID)
+			if errors.Is(err, errNoReplacementID) {
+				// Its failure was stored before this step, or the event that
+				// says so was not applied: it stays failed, with no new session.
+				r.Log.Error("no new session for a session that cannot resume", "session", lv.id, "err", err)
+				rep, err = nil, nil
+			}
+			if err != nil {
 				return fmt.Errorf("replacing a session that cannot resume: %w", err)
 			}
 		}
@@ -3093,8 +3119,10 @@ type replacement struct {
 // has not failed or its thread already has a newer session. The new session
 // is inserted with its first input and launch 1: a daemon that stops before
 // the launch launches it when it comes back (core.Core.Recover), and the
-// input, whose key was accepted, reaches the agent once.
-func (r *Runner) replaceTx(ctx context.Context, tx *store.Tx, lv *live) (*replacement, error) {
+// input, whose key was accepted, reaches the agent once. It gets number id,
+// or, when id is 0, one replacementID chooses; when none can be had, it
+// returns errNoReplacementID and inserts nothing.
+func (r *Runner) replaceTx(ctx context.Context, tx *store.Tx, lv *live, id int64) (*replacement, error) {
 	var (
 		l         core.Launch
 		state, fi string
@@ -3135,25 +3163,17 @@ func (r *Runner) replaceTx(ctx context.Context, tx *store.Tx, lv *live) (*replac
 	}
 	first := firstInput{Webhook: old.Webhook, AcceptedOperation: old.AcceptedOperation, Principal: old.Principal, From: old.From, Key: old.Key, Text: old.Text, Link: old.Link,
 		Before: old.Before, After: old.After, Via: old.Via, Files: old.Files, Attachments: old.Attachments, Context: earlier, Dir: dir, NoInput: old.NoInput}
-	fb, _ := json.Marshal(first)
-	now := time.Now().UnixMilli()
-	res, err := tx.ExecContext(ctx, `INSERT INTO sessions (thread_id, agent, state, model, effort, first_input, launch, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`, tid, l.Agent, string(control.Creating), l.Model, l.Effort, string(fb), now, now)
-	if err != nil {
-		return nil, err
-	}
-	if l.Session, err = res.LastInsertId(); err != nil {
-		return nil, err
-	}
-	next, err := attachments.FreshSessionID(ctx, r.Root, l.Session)
-	if err != nil {
-		return nil, err
-	}
-	if next != l.Session {
-		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET id=? WHERE id=?`, next, l.Session); err != nil {
+	if id == 0 {
+		if id, err = r.replacementID(ctx, tx, lv.id); err != nil {
 			return nil, err
 		}
-		l.Session = next
+	}
+	l.Session = id
+	fb, _ := json.Marshal(first)
+	now := time.Now().UnixMilli()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (id, thread_id, agent, state, model, effort, first_input, launch, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`, l.Session, tid, l.Agent, string(control.Creating), l.Model, l.Effort, string(fb), now, now); err != nil {
+		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE threads SET state = ?, updated_at = ? WHERE id = ?`,
 		string(control.Creating), now, tid); err != nil {
@@ -3164,6 +3184,49 @@ func (r *Runner) replaceTx(ctx context.Context, tx *store.Tx, lv *live) (*replac
 		return nil, err
 	}
 	return &replacement{l: l, first: first}, nil
+}
+
+// errNoReplacementID is replacementID's error when no number free of
+// leftover attachment state can be had for a new session (#1508): an
+// operator's to clear, so a later step would meet it again.
+var errNoReplacementID = errors.New("no session number free of attachment state")
+
+// noReplacementDetail is the detail of the failure of a session that
+// cannot resume and that no new session replaced, for errNoReplacementID:
+// text for a person, shown in the chat thread.
+const noReplacementDetail = "No new session was started in its place: attachment copies could not be verified or stored."
+
+// replacementID returns, in tx, the number of the session that is to
+// replace session sid, which cannot resume: one past every session's, and
+// past leftover attachment state (attachments.FreshSessionID). It returns 0
+// when the thread already has a newer session, which replaceTx leaves alone,
+// and errNoReplacementID when no number can be had. The store's write
+// transactions exclude one another, so no other session takes the number
+// before tx inserts it.
+func (r *Runner) replacementID(ctx context.Context, tx *store.Tx, sid int64) (int64, error) {
+	var newer int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM sessions WHERE thread_id = (SELECT thread_id FROM sessions WHERE id = ?) AND id > ?`,
+		sid, sid).Scan(&newer); err != nil {
+		return 0, err
+	}
+	if newer > 0 {
+		return 0, nil
+	}
+	var last int64
+	if err := tx.QueryRowContext(ctx, `SELECT coalesce(max(id), 0) FROM sessions`).Scan(&last); err != nil {
+		return 0, err
+	}
+	if last == math.MaxInt64 {
+		return 0, errNoReplacementID
+	}
+	next, err := attachments.FreshSessionID(ctx, r.Root, last+1)
+	if err != nil {
+		if ctx.Err() != nil {
+			return 0, ctx.Err()
+		}
+		return 0, fmt.Errorf("%w: %w", errNoReplacementID, err)
+	}
+	return next, nil
 }
 
 // launchReplacement starts a session replaceTx inserted.
