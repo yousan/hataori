@@ -1,0 +1,206 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/yousan/hataori/internal/agent/fake"
+	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/people"
+	"github.com/yousan/hataori/internal/supervisor"
+	"github.com/yousan/hataori/internal/surface"
+	fakesurface "github.com/yousan/hataori/internal/surface/fake"
+	"github.com/yousan/hataori/internal/wire"
+)
+
+// The fake's usage line is sampled on the same clock as the turn events.
+func fallbackUsageScript(at time.Time, used int) string {
+	age := time.Now().Unix() - at.Add(-time.Second).Unix()
+	return fmt.Sprintf("limits %d 86400 week:10080:%d:0", age, used)
+}
+
+// A stopped scope already has a timer. Keep moving the supplied clock
+// until the newly folded wake is accepted, rather than confusing the stop
+// timer with the quiet timer that the worker event is still scheduling.
+func (wt *wakeTest) fallbackWake(t *testing.T, owner *wire.Client, thread control.ThreadID, n int) []string {
+	t.Helper()
+	eventually(t, "fallback wake acceptance", 20*time.Second, func() bool {
+		if len(wt.wakes(t, thread)) >= n {
+			return true
+		}
+		wt.clock().advance(30 * time.Second)
+		time.Sleep(40 * time.Millisecond)
+		return len(wt.wakes(t, thread)) >= n
+	})
+	return wt.woken(t, owner, thread, n)
+}
+
+func TestSupervisorFallbackSwitchesAndReturnsOnReportedReopen(t *testing.T) {
+	wt := newWakeTest(t, func(cfg map[string]any) {
+		cfg["agent"] = fake.Name
+		cfg["adapters"].(map[string]any)[secondAgent] = fake.Config{Command: []string{os.Args[0], "fake"}, Env: []string{"PATH=" + os.Getenv("PATH")}, Confines: true}
+		cfg["scopes"].([]map[string]any)[0]["supervisor"].(map[string]any)["fallback"] = map[string]any{"agent": secondAgent, "model": "fallback-model", "effort": "low"}
+	})
+	sessions := supervisors(t, wt.r.root)
+	stop, logged := runDaemonLog(t, wt.r.root)
+	owner, err := wire.Dial(wt.r.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wt.db = wt.r.db(t)
+	sv := supervisorReady(t, owner, "c1")
+	defer func() {
+		if t.Failed() {
+			t.Log(logged())
+		}
+		owner.Close()
+		stop()
+	}()
+	ctx := context.Background()
+	var originalSID int64
+	var directory, originalResume string
+	if err := wt.db.QueryRow(`SELECT s.id,t.workspace,s.agent_session_id FROM sessions s JOIN threads t ON t.id=s.thread_id WHERE t.id=?`, int64(sv.ID)).Scan(&originalSID, &directory, &originalResume); err != nil {
+		t.Fatal(err)
+	}
+	// A different worker of the fallback's trusted local login supplies usage.
+	sample := func(key, name string, used int) {
+		t.Helper()
+		id, err := owner.Start(ctx, control.StartRequest{Key: key, Scope: "c2", Thread: key, Repo: wt.repo, Agent: name, Input: control.Input{Text: fallbackUsageScript(wt.clock().Now(), used) + "\nreply sampled"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wt.ended(t, id, 1)
+	}
+	sample("fallback-usage", secondAgent, 40)
+	sendAndRead(t, owner, sv.ID, "main-limit", fallbackUsageScript(wt.clock().Now(), 100)+"\nfail limit")
+	wt.read(t, wt.ended(t, sv.ID, 2))
+	if err := owner.Send(ctx, sv.ID, "held-person", control.Input{Text: "reply held-person-payload"}, control.Refuse); err != nil {
+		t.Fatal(err)
+	}
+	var held int
+	if err := wt.db.QueryRow(`SELECT count(*) FROM supervisor_held WHERE scope='c1'`).Scan(&held); err != nil || held != 1 {
+		t.Fatalf("held=%d, %v", held, err)
+	}
+	_, pos := wt.worker(t, owner, "c1", "fallback-trigger", "reply worker-completed")
+	wt.read(t, pos)
+	wakes := wt.fallbackWake(t, owner, sv.ID, 1)
+	if !strings.Contains(wakes[0], "held-person-payload") {
+		t.Fatalf("held input missing: %s", wakes[0])
+	}
+	var nextSID int64
+	var name, model, effort, dir, resume string
+	load := func() {
+		t.Helper()
+		if err := wt.db.QueryRow(`SELECT s.id,s.agent,s.model,s.effort,t.workspace,s.agent_session_id FROM sessions s JOIN threads t ON t.id=s.thread_id WHERE t.id=? ORDER BY s.id DESC LIMIT 1`, int64(sv.ID)).Scan(&nextSID, &name, &model, &effort, &dir, &resume); err != nil {
+			t.Fatal(err)
+		}
+	}
+	load()
+	if nextSID == originalSID || name != secondAgent || model != "fallback-model" || effort != "low" || dir != directory || resume == originalResume {
+		t.Fatalf("fallback session: sid=%d name=%s model=%s effort=%s dir=%s resume=%s", nextSID, name, model, effort, dir, resume)
+	}
+	var active int
+	if err := wt.db.QueryRow(`SELECT active FROM supervisor_stops WHERE scope='c1'`).Scan(&active); err != nil || active != 1 {
+		t.Fatalf("fallback completion erased the primary stop: active=%d, %v", active, err)
+	}
+	if err := wt.db.QueryRow(`SELECT count(*) FROM supervisor_held WHERE scope='c1'`).Scan(&held); err != nil || held != 0 {
+		t.Fatalf("held after delivery=%d, %v", held, err)
+	}
+	fallbackSID := nextSID
+	originalThread := sv.ID
+	// The daemon reloads the same selected session, without switching or
+	// posting its already-receipted notice a second time.
+	owner.Close()
+	stop()
+	stop, owner, sv = wt.start(t)
+	if sv.ID != originalThread || sv.Agent != secondAgent {
+		t.Fatalf("restart lost fallback: %+v", sv)
+	}
+	// A separate human conversation still uses the configured main.
+	talk, err := sessions.Load().Converse(ctx, supervisor.Call{Scope: "c1", Key: "separate-main", From: people.Join(fakeSurface, e2eOwner), Text: "whoami"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wt.ended(t, talk, 1)
+	detail, err := owner.Thread(ctx, talk, 0, 0)
+	if err != nil || detail.Agent != fake.Name {
+		t.Fatalf("fallback leaked into conversation: %+v, %v", detail, err)
+	}
+	// An elapsed estimate or fallback completion is not a reopen. A later
+	// report from another main-login worker establishes the actual reopen.
+	wt.clock().advance(time.Minute)
+	sample("main-reopened", fake.Name, 20)
+	_, pos = wt.worker(t, owner, "c1", "return-trigger", "reply another-worker-completed")
+	wt.read(t, pos)
+	wt.fallbackWake(t, owner, sv.ID, 2)
+	load()
+	if name != fake.Name || nextSID == fallbackSID || dir != directory || resume == originalResume {
+		t.Fatalf("main return: sid=%d agent=%s directory=%s resume=%s", nextSID, name, dir, resume)
+	}
+	eventually(t, "the two transition posts", 10*time.Second, func() bool {
+		count := 0
+		for _, call := range wt.r.driver.Calls(surface.Conversation{Channel: sv.Links[0].Channel, Thread: sv.Links[0].Thread}) {
+			if call.Op == fakesurface.OpPost && strings.Contains(call.Message.Text, "next wake switched to") {
+				count++
+			}
+		}
+		return count == 2
+	})
+	var notices int
+	if err := wt.db.QueryRow(`SELECT count(*) FROM supervisor_fallback_notices WHERE scope='c1' AND told=1`).Scan(&notices); err != nil || notices != 2 {
+		t.Fatalf("notices=%d, %v", notices, err)
+	}
+}
+
+func TestSupervisorFallbackAlsoLimitedKeepsPrimaryStopAndHeldInput(t *testing.T) {
+	wt := newWakeTest(t, func(cfg map[string]any) {
+		cfg["agent"] = fake.Name
+		cfg["adapters"].(map[string]any)[secondAgent] = fake.Config{Command: []string{os.Args[0], "fake"}, Env: []string{"PATH=" + os.Getenv("PATH")}, Confines: true}
+		sv := cfg["scopes"].([]map[string]any)[0]["supervisor"].(map[string]any)
+		sv["fallback"] = map[string]any{"agent": secondAgent}
+		sv["instructions"] = "wake-script"
+	})
+	stop, owner, sv := wt.start(t)
+	defer func() { owner.Close(); stop() }()
+	ctx := context.Background()
+	id, err := owner.Start(ctx, control.StartRequest{Key: "fallback-sample", Scope: "c2", Thread: "sample", Agent: secondAgent, Repo: wt.repo, Input: control.Input{Text: fallbackUsageScript(wt.clock().Now(), 40)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wt.ended(t, id, 1)
+	sendAndRead(t, owner, sv.ID, "main-limit", fallbackUsageScript(wt.clock().Now(), 100)+"\nfail limit")
+	wt.read(t, wt.ended(t, sv.ID, 2))
+	var primaryStop int64
+	if err := wt.db.QueryRow(`SELECT pos FROM supervisor_stops WHERE scope='c1'`).Scan(&primaryStop); err != nil {
+		t.Fatal(err)
+	}
+	_, pos := wt.worker(t, owner, "c1", "fallback-limit", "reply fail limit")
+	wt.read(t, pos)
+	wt.fallbackWake(t, owner, sv.ID, 1)
+	wt.read(t, wt.ended(t, sv.ID, 3))
+	var currentStop int64
+	if err := wt.db.QueryRow(`SELECT pos FROM supervisor_stops WHERE scope='c1' AND active=1`).Scan(&currentStop); err != nil || currentStop != primaryStop {
+		t.Fatalf("fallback overwrote primary stop: %d -> %d, %v", primaryStop, currentStop, err)
+	}
+	if err := owner.Send(ctx, sv.ID, "held-after-both-limited", control.Input{Text: "reply retain-this-payload"}, control.Refuse); err != nil {
+		t.Fatal(err)
+	}
+	_, pos = wt.worker(t, owner, "c1", "held-worker", "reply more-work")
+	wt.read(t, pos)
+	wt.quiet(t)
+	wt.clock().advance(2 * time.Hour) // elapsed estimates are not reopening evidence
+	wt.noTurn(t, sv.ID, 3, "while both providers are limited")
+	var held int
+	if err := wt.db.QueryRow(`SELECT count(*) FROM supervisor_held WHERE scope='c1' AND text='reply retain-this-payload'`).Scan(&held); err != nil || held != 1 {
+		t.Fatalf("held payload lost: %d, %v", held, err)
+	}
+	owner.Close()
+	stop()
+	stop, owner, sv = wt.start(t)
+	wt.clock().advance(time.Minute)
+	wt.noTurn(t, sv.ID, 3, "after restarting with both providers limited")
+}

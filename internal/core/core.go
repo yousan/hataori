@@ -221,6 +221,9 @@ type Launch struct {
 // the session, and sets sessions.launch; the runner clears launch when it
 // launches the agent, and keeps the input until a turn reports its id.
 type FirstInput struct {
+	// PreviousSession must be fully stopped before this new session launches.
+	PreviousSession int64 `json:"previous_session,omitempty"`
+
 	Webhook bool `json:"webhook,omitempty"`
 
 	Attachments       []control.IncomingFile `json:"attachments,omitempty"`
@@ -398,6 +401,9 @@ type Core struct {
 	// conversation's last turn (design, section 7.1, #676). Nil gives
 	// nothing.
 	Preface func(ctx context.Context, tx *store.Tx, thread control.ThreadID) (string, error)
+	// SelectFresh selects an adapter for a daemon-only, confined fresh Send.
+	// It runs in the accepted input transaction; nil keeps the current adapter.
+	SelectFresh func(context.Context, *store.Tx, control.ThreadID, int64, string) (*FreshSelection, error)
 	// SupervisorOf, when set, returns the supervisor thread that started a
 	// thread of scope whose thread_created event, at pos, names from; 0
 	// when no supervisor did (FailedStart.Supervisor). Nil gives none.
@@ -2043,6 +2049,25 @@ func (c *Core) launchLocked(ctx context.Context, l Launch, repo string) error {
 		return nil
 	}
 	var err error
+	var raw string
+	if err := c.Store.DB.QueryRowContext(ctx, `SELECT first_input FROM sessions WHERE id=?`, l.Session).Scan(&raw); err != nil {
+		return err
+	}
+	var initial FirstInput
+	if err := json.Unmarshal([]byte(raw), &initial); err != nil {
+		return err
+	}
+	if initial.PreviousSession != 0 {
+		retire, ok := c.Runner.(interface {
+			Retire(context.Context, int64) error
+		})
+		if !ok {
+			return fmt.Errorf("core: the runner cannot retire the previous session")
+		}
+		if err := retire.Retire(ctx, initial.PreviousSession); err != nil {
+			return c.waitForMachine(ctx, l.Session, fmt.Errorf("ending the previous session: %w: %w", err, ErrPlacementWait))
+		}
+	}
 	if err := c.AdmitSession(ctx, l.Session); err != nil {
 		return c.waitForMachine(ctx, l.Session, err)
 	}
@@ -2614,22 +2639,25 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 		return err
 	}
 	var (
-		sid       int64
-		pending   int64
-		accepted  bool
-		interrupt bool
-		waits     bool          // it waits for a place (GiveWaiting)
-		running   int64         // the turn it waits for the end of, when it interrupts
-		answer    string        // the agent's id of the open question this input answers
-		wake      bool          // the session is asleep: its agent starts again
-		first     FirstInput    // a woken session's input
-		hand      control.Input // what a running session's agent is given
+		sid         int64
+		pending     int64
+		accepted    bool
+		interrupt   bool
+		waits       bool       // it waits for a place (GiveWaiting)
+		running     int64      // the turn it waits for the end of, when it interrupts
+		answer      string     // the agent's id of the open question this input answers
+		wake        bool       // the session is asleep: its agent starts again
+		first       FirstInput // a woken session's input
+		selected    *FreshSelection
+		replacement *Launch
+		hand        control.Input // what a running session's agent is given
 	)
 	// The state is read in the write transaction, so it cannot change
 	// between the Busy decision and the input.
 	take := func(tx *store.Tx) error {
 		accepted, interrupt, waits, wake = false, false, false, false
 		pending, running, answer = 0, 0, ""
+		selected, replacement = nil, nil
 		var state control.State
 		var err error
 		sid, state, err = a.c.current(ctx, tx, id)
@@ -2750,13 +2778,25 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 			}
 			return errAttachments
 		}
+		if a.fresh && a.caller.NoAnswer && state == control.Asleep && a.c.SelectFresh != nil {
+			var confined bool
+			if err := tx.QueryRowContext(ctx, `SELECT confined FROM threads WHERE id=?`, int64(id)).Scan(&confined); err != nil {
+				return err
+			}
+			if confined {
+				selected, err = a.c.SelectFresh(ctx, tx, id, sid, key)
+				if err != nil {
+					return err
+				}
+			}
+		}
 		if guard == nil {
 			// Kept for the supervisor's next wake while its usage limit
 			// stops it, with its files: nothing more is accepted. A guarded
 			// send never reaches a supervisor's thread: proposals and
 			// deferred inputs are OrdinaryOnly, and a machine's held actions
 			// are for remote runs, while confined threads stay local.
-			if held, err := a.c.limitHeldTx(ctx, tx, scope, id, a.caller, in); err != nil || held {
+			if held, err := a.c.limitHeldTx(ctx, tx, scope, id, a.caller, in, selected != nil); err != nil || held {
 				if held {
 					a.c.Log.Info("a message to the supervisor kept for its next wake: its agent's usage limit stops it", "scope", scope, "thread", int64(id))
 				}
@@ -2787,6 +2827,19 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 			return keep(ctx, tx, id, marked, a.caller.NoAnswer)
 		}
 		if state == control.Asleep {
+			if selected != nil {
+				replacement, err = a.c.selectFreshTx(ctx, tx, id, sid, marked, selected)
+				if err != nil {
+					return err
+				}
+				if replacement != nil {
+					sid = replacement.Session
+					if key != "" {
+						_, err = tx.ExecContext(ctx, `UPDATE inbox SET data=json_set(data,'$.session',?) WHERE key=?`, sid, sendInboxKey(scope, key, guard))
+					}
+					return err
+				}
+			}
 			wake = true
 			first, err = a.c.wakeTx(ctx, tx, id, sid, marked, a.fresh)
 			return err
@@ -2856,6 +2909,9 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 	}
 	if answer != "" {
 		return a.c.Runner.Answer(ctx, sid, pending, answer, control.Answer{Text: given.Text + control.FileLines(given.Files)})
+	}
+	if replacement != nil {
+		return a.c.launch(ctx, *replacement, "")
 	}
 	if wake {
 		if err := a.c.resume(ctx, sid, first); err != nil {
