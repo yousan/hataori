@@ -378,6 +378,23 @@
     "ja": "自動送信は停止されました。何も送信されていません。試行した送信先: tracker.example.invalid。"
   },
   {
+    "name": "owner-changed",
+    "parts": [
+      {
+        "id": "tracker.status.owner_changed",
+        "values": {}
+      },
+      {
+        "id": "tracker.attempt_destination",
+        "values": {
+          "host": "tracker.example.invalid"
+        }
+      }
+    ],
+    "en": "Your configured identities changed while the report was being summarized. Nothing was sent. Attempt destination: tracker.example.invalid.",
+    "ja": "レポートの要約中に、設定されたあなたの識別情報が変更されました。何も送信されていません。試行した送信先: tracker.example.invalid。"
+  },
+  {
     "name": "unknown-state",
     "parts": [
       {

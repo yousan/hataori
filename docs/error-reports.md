@@ -82,7 +82,9 @@ With a destination, the owner has three choices:
   service identities bind the grant. Replacing, adding or removing an owner
   identity requires fresh consent; reordering the same identities does not.
   The same mapping shares consent across front ends. Display, automatic claim
-  and send reservation validate provenance. Unverifiable older grants are
+  and send reservation validate provenance. A send whose owner identities
+  changed while it was summarized is not sent, and its notice says the
+  identities changed. Unverifiable older grants are
   inactive; observing an invalid grant durably retires it, so restoring a prior
   mapping cannot silently revive it. Changing the owner or destination, clearing
   the destination or disabling report offers also retires old grants at startup,

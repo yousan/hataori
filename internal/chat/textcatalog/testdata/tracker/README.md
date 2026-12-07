@@ -50,3 +50,5 @@ GOMAXPROCS=4 go test internal/chat/textcatalog/tracker_data_test.go
 
 The tests compare the inventory with the producer's expressions, status table and
 string literals, so a changed or new message fails until it is reinspected.
+A status state added after localization adds its English wording to the status
+table of `english-producer.go.txt`, its catalog entry, inventory row and example.
