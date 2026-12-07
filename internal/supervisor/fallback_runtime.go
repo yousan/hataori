@@ -385,8 +385,9 @@ func (s *Sessions) FallbackNotices(ctx context.Context, scope string, tell func(
 	return nil
 }
 
-// A native cannot-resume replacement retains its role and generation. Only
-// runner-authored same-thread, same-adapter replacement events establish it.
+// Native recovery and the core's authorized start-again choices retain the
+// selected role and generation. Only their recorded forward replacements on
+// the same confined own thread and adapter establish succession.
 func fallbackSuccessor(ctx context.Context, q store.RowQuerier, thread control.ThreadID, old, next int64) (bool, error) {
 	var found bool
 	err := q.QueryRowContext(ctx, `WITH RECURSIVE successors(id) AS (
@@ -394,9 +395,11 @@ func fallbackSuccessor(ctx context.Context, q store.RowQuerier, thread control.T
         SELECT json_extract(e.data,'$.new_session') FROM events e JOIN successors x
         ON json_extract(e.data,'$.session')=x.id
         JOIN sessions a ON a.id=x.id JOIN sessions b ON b.id=json_extract(e.data,'$.new_session')
-        WHERE e.thread_id=? AND e.kind='session_replaced' AND json_extract(e.data,'$.reason')=?
-        AND a.thread_id=b.thread_id AND a.agent=b.agent
-    ) SELECT EXISTS(SELECT 1 FROM successors WHERE id=?)`, old, int64(thread), string(agent.CannotResume), next).Scan(&found)
+        JOIN threads t ON t.id=a.thread_id
+        WHERE e.thread_id=? AND e.kind='session_replaced' AND json_extract(e.data,'$.reason') IN (?,?,?)
+        AND a.thread_id=e.thread_id AND a.thread_id=b.thread_id AND a.agent=b.agent AND b.id>a.id
+        AND t.kind='supervisor' AND t.confined=1
+    ) SELECT EXISTS(SELECT 1 FROM successors WHERE id=?)`, old, int64(thread), string(agent.CannotResume), core.ReasonTrusted, core.ReasonWithoutSettings, next).Scan(&found)
 	return found, err
 }
 
