@@ -897,6 +897,10 @@ var migrations = []Migration{
 	// Older binaries must not silently drop daemon-only copy capabilities
 	// from pending inputs or approved proposals stored by this version.
 	{Name: "scope file copy receipts", Up: execAll()},
+	channelNamesMigration,
+	reportTrackerMigration,
+	reportConsentMigration,
+	reportContextMigration,
 	// A conversation is the thread's own (key ''), or one own-thread
 	// wake's (its key). Agent conversation IDs are deliberately not used:
 	// none is known at first input, and a replacement must keep the mark.

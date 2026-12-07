@@ -1,0 +1,104 @@
+[
+  {
+    "id": "supervision.unavailable",
+    "en": "The supervisor is unavailable; worker management is unavailable.",
+    "ja": "スーパーバイザーが利用できないため、ワーカー管理を利用できません。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "supervision.unavailable_detail",
+    "en": "The supervisor is unavailable; worker management is unavailable.\n{{.detail}}",
+    "ja": "スーパーバイザーが利用できないため、ワーカー管理を利用できません。\n{{.detail}}",
+    "params": [
+      "detail"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "supervision.available_again",
+    "en": "The supervisor is available again; worker management has resumed.",
+    "ja": "スーパーバイザーが再び利用可能になり、ワーカー管理が再開されました。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "supervision.wait_thread",
+    "en": "thread {{.thread}}",
+    "ja": "スレッド {{.thread}}",
+    "params": [
+      "thread"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "supervision.wait_thread_link",
+    "en": "thread {{.thread}} ({{.link}})",
+    "ja": "スレッド {{.thread}} ({{.link}})",
+    "params": [
+      "thread",
+      "link"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "supervision.capacity_wait",
+    "en": "This waits until another conversation with the supervisor ends its turn. Running: {{.threads}}.",
+    "ja": "スーパーバイザーとの別の会話のターンが終了するまで待機します。実行中: {{.threads}}。",
+    "params": [
+      "threads"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "supervision.digest_one",
+    "en": "1 report held since the last digest:",
+    "ja": "前回のダイジェスト以降に保留された報告 1 件:",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "supervision.digest_many",
+    "en": "{{.count}} reports held since the last digest:",
+    "ja": "前回のダイジェスト以降に保留された報告 {{.count}} 件:",
+    "params": [
+      "count"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "supervision.quiet_ended",
+    "en": "Quiet hours are over. Named during them: {{.names}}.",
+    "ja": "通知休止時間が終了しました。その間に名前が挙がった人: {{.names}}。",
+    "params": [
+      "names"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "supervision.once",
+    "en": "once",
+    "ja": "1 回",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "supervision.times",
+    "en": "{{.count}} times",
+    "ja": "{{.count}} 回",
+    "params": [
+      "count"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "supervision.named",
+    "en": "@{{.name}} {{.times}}",
+    "ja": "@{{.name}} {{.times}}",
+    "params": [
+      "name",
+      "times"
+    ],
+    "kind": "text"
+  }
+]

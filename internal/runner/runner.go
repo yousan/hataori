@@ -2473,6 +2473,11 @@ func (r *Runner) endAside(ctx context.Context, tx *store.Tx, lv *live, b batch, 
 	if !aside.Valid || control.State(state) != control.Idle || fi != "" {
 		return nil // its own conversation, or the input's turn has not ended
 	}
+	// A question the turn left open (#1111) is answered in this
+	// conversation, which sleeping would set aside for good.
+	if open, err := hasOpenQuestionTx(ctx, tx, lv.id); err != nil || open {
+		return err
+	}
 	if err := r.Machine.ApplyTx(ctx, tx, lv.id, session.Input{Kind: session.IdleTimeout}); err != nil {
 		return err
 	}
@@ -2997,6 +3002,17 @@ func (r *Runner) Shut(ctx context.Context, id int64, reason string, also ...func
 			}
 			if pending > 0 && control.State(state) == control.Idle {
 				return fmt.Errorf("runner: session %d: %d pending inputs not reported by a turn: %w", id, pending, session.ErrRefused)
+			}
+			// A non-blocking question stays open after its turn ended
+			// (#1111): closing the idle session would discard it unanswered.
+			if control.State(state) == control.Idle {
+				open, err := hasOpenQuestionTx(ctx, tx, id)
+				if err != nil {
+					return err
+				}
+				if open {
+					return fmt.Errorf("runner: session %d: a question is open: %w", id, session.ErrRefused)
+				}
 			}
 			for _, f := range also {
 				if err := f(tx); err != nil {

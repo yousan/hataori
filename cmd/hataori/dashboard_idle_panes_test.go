@@ -149,7 +149,7 @@ func TestDashboardIdleShellPanes(t *testing.T) {
 				const sh = document.querySelector('%[1]s .show [data-hidden-terminals]');
 				return {rows: [...document.querySelectorAll('%[2]s [data-host]')].map(r => r.dataset.host).sort(),
 					hidden: h ? h.dataset.hidden + '+' + (sh ? sh.dataset.hiddenTerminals : '') : ''};
-			})()`, map[bool]string{true: ".narrow-list", false: ".tools"}[scope == ".narrow-list"], scope), &s)
+			})()`, ".sidebar-filters", scope), &s)
 			if slices.Equal(s.Rows, want) && s.Hidden == hidden {
 				return
 			}
@@ -167,9 +167,9 @@ func TestDashboardIdleShellPanes(t *testing.T) {
 	untilShown("the idle shell panes hidden", tree, []string{bash, editor, outside, unknown}, "1+9")
 
 	// 2. The switch shows them, and hides them again.
-	b.click(`.tools .show [data-choice=all]`)
+	b.chooseShow("all")
 	untilShown("all", tree, all(loginZsh, bash, editor, fish, outside, unknown), "")
-	b.click(`.tools .show [data-choice=active]`)
+	b.chooseShow("active")
 	untilShown("active again", tree, []string{bash, editor, outside, unknown}, "1+9")
 
 	// 3. Without a reload: a pane with an open tab becomes idle and leaves
@@ -195,6 +195,6 @@ func TestDashboardIdleShellPanes(t *testing.T) {
 	b.phone()
 	b.until("the narrow list", `document.querySelector('.shell')?.dataset.layout === 'narrow'`)
 	untilShown("the narrow list", ".narrow-list", []string{loginZsh, editor, fish, outside, unknown}, "1+8")
-	b.click(`.narrow-list .show [data-choice=all]`)
+	b.chooseShow("all")
 	untilShown("the narrow list, all", ".narrow-list", all(loginZsh, bash, editor, fish, outside, unknown), "")
 }
