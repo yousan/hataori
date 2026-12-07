@@ -1,0 +1,95 @@
+[
+  {
+    "id": "reportdisplay.hataori",
+    "en": "Hataori",
+    "ja": "Hataori",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "reportdisplay.os",
+    "en": "OS",
+    "ja": "OS",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "reportdisplay.architecture",
+    "en": "Architecture",
+    "ja": "アーキテクチャ",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "reportdisplay.adapter",
+    "en": "Agent adapter",
+    "ja": "エージェントアダプター",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "reportdisplay.cli_version",
+    "en": "CLI version",
+    "ja": "CLI バージョン",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "reportdisplay.operation",
+    "en": "Operation",
+    "ja": "操作",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "reportdisplay.state",
+    "en": "State",
+    "ja": "状態",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "reportdisplay.date",
+    "en": "Date (UTC)",
+    "ja": "日付（UTC）",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "reportdisplay.reason",
+    "en": "Failure reason",
+    "ja": "失敗理由",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "reportdisplay.summary",
+    "en": "Optional agent summary (scrubbed)",
+    "ja": "任意のエージェント要約（機密情報を除去済み）",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "reportdisplay.privacy_note",
+    "en": "\n{{.note}}",
+    "ja": "\nプライバシーに関する注記: {{.note}}",
+    "params": [
+      "note"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "reportdisplay.download",
+    "en": "\nDownload report-draft.txt for the complete report.",
+    "ja": "\nレポート全文は report-draft.txt をダウンロードして確認してください。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "reportdisplay.attachment_review",
+    "en": "This download is private; review it before sharing. Nothing is submitted automatically.",
+    "ja": "このダウンロードは非公開です。共有前に内容を確認してください。自動では送信されません。",
+    "params": [],
+    "kind": "text"
+  }
+]
