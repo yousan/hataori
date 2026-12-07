@@ -47,7 +47,7 @@ test('PATH hdiutil stub exercises busy retries and immediate failures', async t 
         const delays = [], logs = [];
         const options = { sleep: async ms => { delays.push(ms); }, log: message => logs.push(message) };
         const operation = command === 'detach'
-          ? detach(args[0], { ...options, mounted: async () => true })
+          ? detach(args[0], { ...options, device: '/dev/disk2', attached: async () => true })
           : retryHdiutil([command, ...args], options);
         if (scenario.error) await assert.rejects(operation, error => error.status === scenario.status && error.stderr.includes(scenario.message));
         else await operation;
@@ -57,8 +57,9 @@ test('PATH hdiutil stub exercises busy retries and immediate failures', async t 
         assert.equal(logs.length, scenario.calls - 1);
         for (const [index, call] of calls.entries()) {
           const force = command === 'detach' && index === 3;
+          // A detach retry ejects the attached device, not the mount point.
           assert.deepEqual(call, command === 'detach'
-            ? ['detach', ...(force ? ['-force'] : []), args[0]]
+            ? ['detach', ...(force ? ['-force'] : []), index === 0 ? args[0] : '/dev/disk2']
             : [command, ...args]);
         }
         logs.forEach((line, index) => {
@@ -85,6 +86,21 @@ test('PATH hdiutil stub exercises busy retries and immediate failures', async t 
     assert.equal(JSON.parse(await readFile(process.env.HDIUTIL_CALLS, 'utf8')).length, 2);
     assert.equal(await readFile(process.env.HDIUTIL_PARTIAL_IMAGE, 'utf8'), 'partial image sentinel');
   });
+});
+
+test('retries may change arguments but not the command', async () => {
+  const calls = [];
+  await retryHdiutil(['detach', 'first'], {
+    retryArgs: ['detach', 'later'],
+    run: (...args) => { calls.push(args); throw Object.assign(new Error('busy'), { status: 16 }); },
+    onBusy: async () => calls.length === 2,
+    sleep: async () => {}, log: () => {},
+  });
+  assert.deepEqual(calls, [['detach', 'first'], ['detach', 'later']]);
+  await assert.rejects(retryHdiutil(['detach', 'first'], {
+    retryArgs: ['convert', 'later'],
+    run: () => assert.fail('a mismatched retry must not run'),
+  }), /same command/u);
 });
 
 test('unrelated hdiutil commands never retry even for busy', async () => {

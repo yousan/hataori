@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { verifyManifest } from '../src/manifest.mjs';
 import { stageDmgSource } from './dmg-source.mjs';
-import { detach } from './dmg-detach.mjs';
+import { attachedDevice, detach } from './dmg-detach.mjs';
 import { retryHdiutil } from './hdiutil.mjs';
 import { dmgLayout, verifyFinderLayout, writeFinderLayout } from './dmg-layout.mjs';
 
@@ -65,8 +65,15 @@ const runtimeVersion = execFileSync(path.join(image.app, 'Contents/MacOS/hataori
 if (runtimeVersion !== version) throw new Error('Packaged runtime/package/manifest version mismatch');
 const dmg = path.join(desktop, 'out', `hataori-${version}-${arch}.dmg`);
 const hdiutil = (...args) => execFileSync('/usr/bin/hdiutil', args, { stdio: 'inherit' });
-const attach = (file, mountpoint, ...mode) => execFileSync('/usr/bin/hdiutil',
-  ['attach', ...mode, '-noverify', '-noautoopen', '-nobrowse', '-mountpoint', mountpoint, file], { stdio: 'inherit' });
+// The device the attach reports is what detach must see gone before the
+// image counts as detached.
+const attach = (file, mountpoint, ...mode) => {
+  const stdout = execFileSync('/usr/bin/hdiutil',
+    ['attach', ...mode, '-noverify', '-noautoopen', '-nobrowse', '-mountpoint', mountpoint, file],
+    { encoding: 'utf8', stdio: ['inherit', 'pipe', 'inherit'] });
+  process.stdout.write(stdout);
+  return attachedDevice(stdout, mountpoint);
+};
 // Finder keeps the window layout in the image's own root, so build a writable
 // image, mount it privately, write the layout beside the staged background and
 // compress it. The temporary image and mount point live in one directory that
@@ -77,21 +84,22 @@ const kilobytes = Number(execFileSync('/usr/bin/du', ['-sk', image.directory], {
 await retryHdiutil(['create', '-volname', dmgLayout.volumeName, '-srcfolder', image.directory, '-fs', 'HFS+', '-format', 'UDRW',
   '-size', `${Math.ceil(kilobytes / 1024) + 32}m`, writable]);
 await mkdir(mountpoint);
-attach(writable, mountpoint, '-readwrite');
+const layoutDevice = attach(writable, mountpoint, '-readwrite');
 try {
   await writeFinderLayout(mountpoint);
   execFileSync('/bin/sync');
 } finally {
-  await detach(mountpoint);
+  await detach(mountpoint, { device: layoutDevice });
 }
+// detach returned, so the writable image is no longer attached.
 await retryHdiutil(['convert', writable, '-format', 'UDZO', '-o', dmg]);
 hdiutil('verify', dmg);
 // The shipped image, not the writable one, must carry exactly the allowed members and layout.
-attach(dmg, mountpoint, '-readonly');
+const shippedDevice = attach(dmg, mountpoint, '-readonly');
 try {
   await verifyFinderLayout(mountpoint);
 } finally {
-  await detach(mountpoint);
+  await detach(mountpoint, { device: shippedDevice });
 }
 await rm(work, { recursive: true });
 const digest = createHash('sha256').update(await readFile(dmg)).digest('hex');
