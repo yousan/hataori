@@ -1128,6 +1128,11 @@ func walkNull(key string, v any) error {
 			if key != "" {
 				sub = key + "." + k
 			}
+			// Language is decoded separately so a structured value is
+			// refused at its exact entry, without exposing nested keys.
+			if strings.EqualFold(k, "language") && (key == "" || strings.HasPrefix(strings.ToLower(key), "people[") && !strings.Contains(key, ".")) && e != nil {
+				continue
+			}
 			if err := walkNull(sub, e); err != nil {
 				return err
 			}

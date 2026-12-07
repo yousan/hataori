@@ -116,7 +116,7 @@ func TestLanguageConfigSelectionIsolation(t *testing.T) {
 }
 
 func TestLanguageConfigInvalidEntryPrivacy(t *testing.T) {
-	for _, value := range []any{"private-invalid-token", "JA", "en-US", true, 42, []any{"private-invalid-token"}, map[string]any{"private": "private-invalid-token"}} {
+	for _, value := range []any{"private-invalid-token", "JA", "en-US", true, 42, []any{"private-invalid-token"}, map[string]any{"private": "private-invalid-token"}, map[string]any{"private-invalid-token\n": nil}, []any{nil}} {
 		for _, person := range []bool{false, true} {
 			key := "language"
 			data := languageFixture(t, value, nil)
@@ -131,6 +131,21 @@ func TestLanguageConfigInvalidEntryPrivacy(t *testing.T) {
 			if strings.Contains(err.Error(), "private-invalid-token") || strings.Contains(err.Error(), "private\"") || strings.Contains(err.Error(), "\n") {
 				t.Fatalf("error disclosed input: %v", err)
 			}
+		}
+	}
+	for _, person := range []bool{false, true} {
+		// encoding/json accepts case variants of these keys too. Invalid
+		// structured values must still not disclose nested private keys.
+		data := languageFixture(t, map[string]any{"private-invalid-token\n": nil}, nil)
+		key := "language"
+		if person {
+			data = languageFixture(t, "ja", map[int]any{2: map[string]any{"private-invalid-token\n": nil}})
+			key = "people[2].language"
+		}
+		data = bytes.ReplaceAll(bytes.ReplaceAll(data, []byte(`"people"`), []byte(`"People"`)), []byte(`"language"`), []byte(`"Language"`))
+		_, err := instance.ParseConfig(data)
+		if err == nil || !strings.Contains(err.Error(), `"`+key+`"`) || strings.Contains(err.Error(), "private-invalid-token") {
+			t.Fatalf("case variant %s: %v", key, err)
 		}
 	}
 	for _, person := range []bool{false, true} {
