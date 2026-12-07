@@ -33,11 +33,16 @@ export function seeTurn(s: Seen, next: RunningTurn): Seen {
   return { hi: max(s.hi, next.turn), ended };
 }
 
-// seeEvent is s after e, an event of the thread.
+// seeEvent is s after e, an event of the thread. The start of a turn
+// later than the highest one known to run means that one ended, also when
+// its end's event was missed.
 export function seeEvent(s: Seen, e: { kind: string; data?: { [field: string]: unknown } }): Seen {
   const tn = typeof e.data?.turn === "number" ? e.data.turn : null;
   if (e.kind === "turn_ended") return { hi: max(s.hi, tn), ended: max(s.ended, tn) };
-  if (e.kind === "turn_started") return { hi: max(s.hi, tn), ended: s.ended };
+  if (e.kind === "turn_started") {
+    const ended = s.hi !== null && tn !== null && tn > s.hi ? max(s.ended, s.hi) : s.ended;
+    return { hi: max(s.hi, tn), ended };
+  }
   return s;
 }
 

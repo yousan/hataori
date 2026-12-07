@@ -74,6 +74,13 @@ test("a stale refusal goes when a later turn is read to end", () => {
   assert.deepEqual(shown([known(2)], 2, true, [known(null), known(3), known(3)]), [true, true, true]);
 });
 
+// Codex review of #1969 at 51349d8b: the end's event was missed, but the
+// next turn's start arrives. The start shows that the earlier turn ended.
+test("a refusal goes when a later turn starts after a missed end", () => {
+  assert.deepEqual(shown([known(2)], 2, false, [started(3), known(3)]), [false, false]);
+  assert.deepEqual(shown([known(2)], 2, true, [started(3), known(3), ended(3)]), [true, true, false]);
+});
+
 test("what the page sees of turns", () => {
   assert.deepEqual(seeTurn({ hi: 3, ended: 2 }, unknownTurn), { hi: 3, ended: 2 });
   assert.deepEqual(seeTurn({ hi: 3, ended: 2 }, known(3)), { hi: 3, ended: 2 });
@@ -81,6 +88,8 @@ test("what the page sees of turns", () => {
   assert.deepEqual(seeTurn({ hi: 3, ended: 2 }, known(5)), { hi: 5, ended: 3 });
   assert.deepEqual(seeTurn(nothingSeen, known(null)), nothingSeen);
   assert.deepEqual(seeEvent({ hi: 3, ended: 2 }, { kind: "turn_ended", data: { turn: 2 } }), { hi: 3, ended: 2 });
-  assert.deepEqual(seeEvent({ hi: 3, ended: 2 }, { kind: "turn_started", data: { turn: 4 } }), { hi: 4, ended: 2 });
+  assert.deepEqual(seeEvent({ hi: 3, ended: 2 }, { kind: "turn_started", data: { turn: 4 } }), { hi: 4, ended: 3 });
+  assert.deepEqual(seeEvent({ hi: 3, ended: 2 }, { kind: "turn_started", data: { turn: 3 } }), { hi: 3, ended: 2 });
+  assert.deepEqual(seeEvent(nothingSeen, { kind: "turn_started", data: { turn: 4 } }), { hi: 4, ended: null });
   assert.deepEqual(seeEvent({ hi: 3, ended: 2 }, { kind: "output", data: {} }), { hi: 3, ended: 2 });
 });
