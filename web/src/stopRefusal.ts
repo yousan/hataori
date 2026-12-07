@@ -13,9 +13,11 @@ export type RunningTurn = { turn: number | null; known: boolean };
 // unknownTurn is the running turn while it is not known.
 export const unknownTurn: RunningTurn = { turn: null, known: false };
 
-// Seen is what the page has seen of the thread's turns: hi, the highest
+// Seen is what the page has seen of one thread's turns: hi, the highest
 // turn it has known to run, and ended, the highest turn it has seen end;
-// null for none.
+// null for none. Turn numbers of different threads are not comparable, so
+// a Seen and its refusal never move to another thread: StopButton is keyed
+// by its thread.
 export type Seen = { hi: number | null; ended: number | null };
 
 export const nothingSeen: Seen = { hi: null, ended: null };
