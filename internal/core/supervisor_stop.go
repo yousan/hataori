@@ -16,8 +16,9 @@ import (
 // of the supervisor's threads that its agent's usage limit stops: the agent
 // could only fail the turn again. It reports whether it kept it. The waker's
 // notice of the stop says why; the first wake after it carries the message,
-// with the lines of its files. For the loop guard it is a person's message
-// in the supervisor's thread as of when it was written (supervisor_held_resets).
+// with the lines of its files. For the loop guard one in the supervisor's
+// own thread is a person's message there as of when it was written
+// (supervisor_held_resets); one in a conversation is none, as when not held.
 //
 // The limit stops the thread while the scope's supervisor waker keeps its
 // stop (supervisor_stops), and also from the thread's turn end that failed
@@ -43,6 +44,11 @@ func (c *Core) limitHeldTx(ctx context.Context, tx *store.Tx, scope string, id c
 		scope, int64(id), string(caller.Principal), in.Text+control.FileLines(in.Files), c.now().UnixMilli())
 	if err != nil {
 		return false, fmt.Errorf("core: send to %v: keeping it for the supervisor's next wake: %w", id, err)
+	}
+	if control.ThreadKind(kind) != control.KindSupervisor {
+		// A message in a conversation is no reset of the loop guard, held or
+		// not: the guard reads only the supervisor's own threads.
+		return true, nil
 	}
 	// It writes no event, so the loop guard reads it as a reset here, as of
 	// when it was written: after the last event so far (#1852).
