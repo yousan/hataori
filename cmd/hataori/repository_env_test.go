@@ -23,10 +23,39 @@ func TestRepositoryEnvironmentLoginPolicy(t *testing.T) {
 		reserved []string
 	}{
 		{"claude-code", claudecode.New, []string{"HOME", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR",
+			// Credentials.
 			"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN",
+			"CLAUDE_CODE_OAUTH_REFRESH_TOKEN", "CLAUDE_CODE_OAUTH_SCOPES",
 			"CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR", "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
-			"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"}},
-		{"codex", codex.New, []string{"HOME", "XDG_CONFIG_HOME", "CODEX_HOME", "OPENAI_API_KEY", "CODEX_API_KEY"}},
+			"ANTHROPIC_PROFILE", "ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID", "ANTHROPIC_WORKSPACE_ID",
+			"CLAUDE_CODE_CLIENT_CERT", "CLAUDE_CODE_CLIENT_KEY", "CLAUDE_CODE_CLIENT_KEY_PASSPHRASE",
+			"ANTHROPIC_CUSTOM_HEADERS", "ANTHROPIC_FOUNDRY_API_KEY", "ANTHROPIC_FOUNDRY_AUTH_TOKEN",
+			"ANTHROPIC_AWS_API_KEY", "ANTHROPIC_AWS_WORKSPACE_ID", "AWS_BEARER_TOKEN_BEDROCK",
+			"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_PROFILE",
+			"AWS_SHARED_CREDENTIALS_FILE", "AWS_CONFIG_FILE", "GOOGLE_APPLICATION_CREDENTIALS",
+			"CLOUDSDK_CONFIG", "AZURE_CLIENT_SECRET",
+			// Providers.
+			"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
+			"CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+			"CLAUDE_CODE_SKIP_BEDROCK_AUTH", "CLAUDE_CODE_SKIP_MANTLE_AUTH", "CLAUDE_CODE_SKIP_VERTEX_AUTH",
+			"CLAUDE_CODE_SKIP_FOUNDRY_AUTH", "CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH",
+			"CLAUDE_CODE_SKIP_ANTHROPIC_GOOGLE_CLOUD_AUTH", "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST",
+			// Endpoints, regions and projects.
+			"ANTHROPIC_BASE_URL", "ANTHROPIC_BEDROCK_BASE_URL", "ANTHROPIC_BEDROCK_MANTLE_BASE_URL",
+			"ANTHROPIC_VERTEX_BASE_URL", "ANTHROPIC_VERTEX_PROJECT_ID", "ANTHROPIC_FOUNDRY_BASE_URL",
+			"ANTHROPIC_FOUNDRY_RESOURCE", "ANTHROPIC_AWS_BASE_URL", "ANTHROPIC_GOOGLE_CLOUD_BASE_URL",
+			"ANTHROPIC_GOOGLE_CLOUD_LOCATION", "ANTHROPIC_GOOGLE_CLOUD_PROJECT", "ANTHROPIC_GOOGLE_CLOUD_WORKSPACE_ID",
+			"ANTHROPIC_BEDROCK_REGION_PREFIX", "ANTHROPIC_SMALL_FAST_MODEL_AWS_REGION",
+			"AWS_REGION", "AWS_DEFAULT_REGION", "CLOUD_ML_REGION", "VERTEX_REGION_CLAUDE_5_5_OPUS",
+			"GOOGLE_CLOUD_PROJECT", "GCLOUD_PROJECT",
+			// Endpoint trust.
+			"NODE_EXTRA_CA_CERTS", "NODE_TLS_REJECT_UNAUTHORIZED", "CLAUDE_CODE_CERT_STORE", "SSL_CERT_FILE", "SSL_CERT_DIR"}},
+		{"codex", codex.New, []string{"HOME", "XDG_CONFIG_HOME", "CODEX_HOME",
+			"CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "OPENAI_API_KEY", "OPENAI_BASE_URL",
+			"OPENAI_FEDERATION_RULE_ID", "OPENAI_IDENTITY_TOKEN_FILE", "OPENAI_WORKLOAD_IDENTITY_CONTEXT",
+			"AZURE_OPENAI_API_KEY", "AWS_PROFILE", "AWS_REGION", "AWS_ACCESS_KEY_ID",
+			"GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_LOCATION",
+			"GCLOUD_PROJECT", "CLOUDSDK_CONFIG", "CODEX_CA_CERTIFICATE", "SSL_CERT_FILE", "SSL_CERT_DIR"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ad, err := tc.new([]byte(`{}`))
@@ -41,7 +70,9 @@ func TestRepositoryEnvironmentLoginPolicy(t *testing.T) {
 					t.Errorf("%s: %v; want a one-line key-specific refusal without the value", name, err)
 				}
 			}
-			cfg := &instance.Config{Repositories: []instance.Repository{{URL: "file:///fixture", Env: map[string]string{"GOFLAGS": "-trimpath", "LANG": "repo-lang", "PATH": "/fixture/bin", "EMPTY": ""}}}}
+			cfg := &instance.Config{Repositories: []instance.Repository{{URL: "file:///fixture", Env: map[string]string{"GOFLAGS": "-trimpath", "LANG": "repo-lang", "PATH": "/fixture/bin", "EMPTY": "",
+				// A proxy leaves TLS to verify the endpoint; model names select no login.
+				"HTTPS_PROXY": "http://proxy.invalid:3128", "NO_PROXY": "localhost", "ANTHROPIC_MODEL": "fixture-model", "CODEX_SQLITE_HOME": "/fixture/state"}}}}
 			if err := checkRepositoryEnvironment(cfg, adapters); err != nil {
 				t.Fatal(err)
 			}
@@ -62,8 +93,21 @@ func TestRepositoryEnvironmentRefusesLoginOverridesBeforeStartup(t *testing.T) {
 		{"claude-code", "ANTHROPIC_API_KEY", ""},
 		{"claude-code", "CLAUDE_CODE_USE_BEDROCK", ""},
 		{"claude-code", "CLAUDE_CODE_OAUTH_TOKEN", "private-value"},
+		// Endpoint, provider and provider credentials the probe never saw.
+		{"claude-code", "ANTHROPIC_BASE_URL", "https://private-value.invalid"},
+		{"claude-code", "ANTHROPIC_BASE_URL", ""},
+		{"claude-code", "ANTHROPIC_FOUNDRY_AUTH_TOKEN", "private-value"},
+		{"claude-code", "ANTHROPIC_FOUNDRY_API_KEY", ""},
+		{"claude-code", "ANTHROPIC_FOUNDRY_RESOURCE", "private-value"},
+		{"claude-code", "ANTHROPIC_FOUNDRY_BASE_URL", ""},
+		{"claude-code", "CLAUDE_CODE_USE_ANTHROPIC_AWS", ""},
+		{"claude-code", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD", "1"},
+		{"claude-code", "CLAUDE_CODE_USE_MANTLE", ""},
+		{"claude-code", "AWS_BEARER_TOKEN_BEDROCK", "private-value"},
+		{"codex", "OPENAI_BASE_URL", ""},
+		{"codex", "CODEX_ACCESS_TOKEN", "private-value"},
 	} {
-		t.Run(tc.adapter+"/"+tc.name, func(t *testing.T) {
+		t.Run(tc.adapter+"/"+tc.name+"="+map[bool]string{true: "empty", false: "set"}[tc.value == ""], func(t *testing.T) {
 			root := t.TempDir()
 			if err := os.Mkdir(filepath.Join(root, "config"), 0700); err != nil {
 				t.Fatal(err)

@@ -211,3 +211,34 @@ func TestRepositoryEnvironmentSkipsSupervisor(t *testing.T) {
 		t.Fatal("supervisor received repository environment")
 	}
 }
+
+// The launch check refuses what the startup check refuses, by name only,
+// so a config read before this policy cannot reach a session either.
+func TestRepositoryEnvironmentLaunchRefusesLoginSelectors(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		new   func([]byte) (agent.Adapter, error)
+		names []string
+	}{
+		{"claude-code", claudecode.New, []string{"ANTHROPIC_BASE_URL", "ANTHROPIC_FOUNDRY_AUTH_TOKEN", "ANTHROPIC_FOUNDRY_API_KEY", "ANTHROPIC_FOUNDRY_RESOURCE", "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD", "CLAUDE_CODE_USE_MANTLE", "ANTHROPIC_API_KEY"}},
+		{"codex", codex.New, []string{"OPENAI_BASE_URL", "OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ad, err := tc.new([]byte(`{}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range tc.names {
+				for _, value := range []string{"", "private-value"} {
+					err := checkRepositoryVariables(ad, map[string]string{"GOFLAGS": "-trimpath", name: value})
+					if err == nil || !strings.Contains(err.Error(), name) || strings.Contains(err.Error(), "private-value") {
+						t.Errorf("%s=%q: %v; want a refusal naming the variable without its value", name, value, err)
+					}
+				}
+			}
+			if err := checkRepositoryVariables(ad, map[string]string{"GOFLAGS": "-trimpath", "HTTPS_PROXY": "http://proxy.invalid:3128", "EMPTY": ""}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
