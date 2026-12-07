@@ -524,8 +524,8 @@ func (r *Resident) end(m workerproto.Message) *workerproto.Refusal {
 	return r.complete(rec, workerproto.Effect{})
 }
 
-// hostExitWait bounds how long an end request waits for an unreachable host
-// to record its end. It stays well inside the caller's request timeout.
+// hostExitWait bounds the grace period for an unreachable host to record its
+// end. Inventory shares this period across all hosts it checks.
 const hostExitWait = 2 * time.Second
 
 // exitRecorded reports whether an owned host that can no longer be reached
@@ -535,11 +535,14 @@ const hostExitWait = 2 * time.Second
 // While the host still holds the lock, wait for that status. A host that
 // holds no lock and left no status proves nothing.
 func (r *Resident) exitRecorded(run *runRecord) bool {
+	return r.exitRecordedUntil(run, time.Now().Add(hostExitWait))
+}
+
+func (r *Resident) exitRecordedUntil(run *runRecord, deadline time.Time) bool {
 	dir := r.hostDir(run.Target)
 	if _, err := os.Lstat(filepath.Join(dir, host.LockFile)); err != nil {
 		return r.ended(run) // no host ever ran here
 	}
-	deadline := time.Now().Add(hostExitWait)
 	for !r.ended(run) {
 		if !host.Running(dir) || time.Now().After(deadline) {
 			return r.ended(run)
