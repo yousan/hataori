@@ -431,6 +431,9 @@ func (m *MCP) call(ctx context.Context, name string, raw json.RawMessage) (strin
 		}
 		got, e := api.DeferredSend(ctx, r)
 		if e != nil {
+			if name == ToolDefer {
+				return "", deferReason(e)
+			}
 			return "", reason(e)
 		}
 		out, e := json.Marshal(got)
@@ -594,6 +597,23 @@ func reason(err error) error {
 		return fmt.Errorf("not allowed: hataori does not answer this here: %v", err)
 	}
 	return fmt.Errorf("failed: %v", err)
+}
+
+// deferReason is reason for defer_to_thread. Deferring is meant for a
+// running worker, so its busy refusals say what really refused it: an
+// instruction already pending, or the worker's state. No turn's end is
+// announced for either.
+func deferReason(err error) error {
+	b, ok := core.DeferredBusyOf(err)
+	switch {
+	case !ok:
+		return reason(err)
+	case b.Number > 0:
+		return fmt.Errorf("busy: the thread already has deferred instruction %d pending; nothing was queued. Wait until that instruction ends (%s shows it), or cancel it with %s", b.Number, ToolDeferred, ToolCancelDeferred)
+	case b.Pending:
+		return fmt.Errorf("busy: the thread already has another caller's deferred instruction pending; nothing was queued. Wait until that instruction ends")
+	}
+	return fmt.Errorf("busy: the thread is %s, neither running nor idle; nothing was queued", b.State)
 }
 
 func newKey() string {

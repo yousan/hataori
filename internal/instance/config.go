@@ -55,6 +55,9 @@ type Config struct {
 	// agent no longer has (section 4.5). "context_bytes"; 8192 when absent.
 	ContextBytes int
 	Scopes       []Scope
+	// Repositories sets the environment of local launches in each repository's
+	// workspaces. Addresses are matched exactly as in an order.
+	Repositories []Repository
 	// Machines includes the implicit local machine. These are configuration
 	// and identity records; worker execution and placement are separate.
 	Machines         []Machine
@@ -126,6 +129,12 @@ const (
 
 // AgentDefaults are the model and effort keys read from an adapter section.
 type AgentDefaults struct{ Model, Effort string }
+
+// Repository is one entry of the top-level "repositories" list.
+type Repository struct {
+	URL string            `json:"url"`
+	Env map[string]string `json:"env"`
+}
 
 // Scope is the config of one scope.
 type Scope struct {
@@ -467,6 +476,8 @@ type fileConfig struct {
 	Adapters          map[string]json.RawMessage `json:"adapters"`
 	AgentUpdates      json.RawMessage            `json:"agent_updates"`
 	Plugins           []json.RawMessage          `json:"plugins"`
+
+	Repositories []Repository `json:"repositories"`
 }
 
 type fileTerminalSize struct {
@@ -688,6 +699,9 @@ func ParseConfig(data []byte) (*Config, error) {
 	}
 
 	if c.Cleanup, err = cleanup(f.Cleanup); err != nil {
+		return nil, err
+	}
+	if c.Repositories, err = repositories(f.Repositories); err != nil {
 		return nil, err
 	}
 	if c.Machines, err = machineConfig(f.Machines, c.Adapters); err != nil {
