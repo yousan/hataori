@@ -130,7 +130,7 @@ func readDeferred(ctx context.Context, q deferredReader, where string, args ...a
 	err = q.QueryRowContext(ctx, `SELECT id,scope,issuer,key,target,session,state,reason,data,proposal,input_ref,handoff,created_at,updated_at
 		FROM deferred_sends WHERE `+where, args...).Scan(&r.Number, &r.scope, &r.issuer, &r.key, &r.Target, &r.Session, &r.State, &r.Reason, &raw, &r.Proposal, &r.input, &batch, &created, &updated)
 	if err != nil {
-		return r, err
+		return r, readFailed(err)
 	}
 	if err = json.Unmarshal([]byte(raw), &r.payload); err != nil {
 		return r, err
@@ -585,7 +585,7 @@ func (d *DeferredInputs) guardTx(ctx context.Context, tx *store.Tx, n int64, id 
 	}
 	var pending int
 	if err = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM pending_inputs WHERE session_id=?) + (SELECT count(*) FROM pending_placements WHERE thread_id=?) + (SELECT count(*) FROM machine_held_actions WHERE thread_id=? AND state IN ('pending','dispatching')) + (SELECT count(*) FROM sessions WHERE id=? AND (first_input!='' OR set_aside IS NOT NULL)) + (SELECT count(*) FROM turns WHERE session_id=? AND ended_at IS NULL)`, r.Session, r.Target, r.Target, r.Session, r.Session).Scan(&pending); err != nil {
-		return err
+		return readFailed(err) // decided nothing: the record stays queued
 	}
 	if pending != 0 {
 		return ErrBusy

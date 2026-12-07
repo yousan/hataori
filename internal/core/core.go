@@ -2522,7 +2522,7 @@ func (c *Core) current(ctx context.Context, q querier, id control.ThreadID) (int
 		return 0, "", fmt.Errorf("core: thread %d: %w", id, ErrNotFound)
 	}
 	if err != nil {
-		return 0, "", fmt.Errorf("core: thread %d: %w", id, err)
+		return 0, "", fmt.Errorf("core: thread %d: %w", id, readFailed(err))
 	}
 	return sid, control.State(state), nil
 }

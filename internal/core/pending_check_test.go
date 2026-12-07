@@ -124,3 +124,59 @@ func TestDeferredDispatchReadFailureKeepsQueued(t *testing.T) {
 		t.Fatalf("recovered dispatch delivered %d times", got)
 	}
 }
+
+// The guarded send rechecks the target's pending work in its own transaction,
+// after dispatch's first checks passed. A failure of that late read decides
+// nothing: the record stays queued and nothing is delivered, however often
+// dispatch runs, and once the read works it is accepted and delivered once.
+func TestDeferredGuardReadFailureKeepsQueued(t *testing.T) {
+	ctx := context.Background()
+	x := newDeferredFixture(t)
+	r := x.queue(t)
+	x.idle(t)
+	// Only the guard's pending-work count reads pending_placements.
+	renameColumn(t, x, "pending_placements", "thread_id", "thread_id_unreadable")
+	for range 2 {
+		x.reconstruct()
+		x.d.DispatchOnce(ctx)
+		if s := deferredState(t, x, r.Number); s != "queued" {
+			t.Fatalf("failed guard read changed the queued record to %s", s)
+		}
+		if strings.Contains(x.runner.Calls(), "bounded deferred") {
+			t.Fatal("unchecked instruction reached the runner")
+		}
+	}
+	renameColumn(t, x, "pending_placements", "thread_id_unreadable", "thread_id")
+	for range 2 {
+		x.reconstruct()
+		x.d.DispatchOnce(ctx)
+	}
+	if s := deferredState(t, x, r.Number); s != "accepted" {
+		t.Fatalf("recovered guard left the record %s", s)
+	}
+	if got := strings.Count(x.runner.Calls(), "bounded deferred"); got != 1 {
+		t.Fatalf("recovered guard delivered %d times", got)
+	}
+	if n := count(t, x.core.Store, "pending_inputs"); n != 1 {
+		t.Fatalf("recovered guard queued %d inputs", n)
+	}
+}
+
+// Pending work the guard reads is still busy: the record waits queued,
+// undelivered, without a refusal.
+func TestDeferredGuardPendingWorkStillBusy(t *testing.T) {
+	ctx := context.Background()
+	x := newDeferredFixture(t)
+	r := x.queue(t)
+	x.idle(t)
+	if _, e := x.core.Store.DB.Exec(`INSERT INTO pending_placements(thread_id,machine,agent,data,created_at) VALUES(?,NULL,'fake','{}',0)`, x.target); e != nil {
+		t.Fatal(e)
+	}
+	x.d.DispatchOnce(ctx)
+	if s := deferredState(t, x, r.Number); s != "queued" {
+		t.Fatalf("busy target changed the record to %s", s)
+	}
+	if strings.Contains(x.runner.Calls(), "bounded deferred") {
+		t.Fatal("busy target was delivered")
+	}
+}
