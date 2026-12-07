@@ -3,12 +3,12 @@
 import { packager } from '@electron/packager';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFile, writeFile, mkdir, mkdtemp, cp, rm } from 'node:fs/promises';
+import { readFile, realpath, writeFile, mkdir, mkdtemp, cp, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { verifyManifest } from '../src/manifest.mjs';
 import { stageDmgSource } from './dmg-source.mjs';
-import { attachedDevice, detach } from './dmg-detach.mjs';
+import { attachedDevice, confirmAttached, detach } from './dmg-detach.mjs';
 import { retryHdiutil } from './hdiutil.mjs';
 import { dmgLayout, verifyFinderLayout, writeFinderLayout } from './dmg-layout.mjs';
 
@@ -65,42 +65,41 @@ const runtimeVersion = execFileSync(path.join(image.app, 'Contents/MacOS/hataori
 if (runtimeVersion !== version) throw new Error('Packaged runtime/package/manifest version mismatch');
 const dmg = path.join(desktop, 'out', `hataori-${version}-${arch}.dmg`);
 const hdiutil = (...args) => execFileSync('/usr/bin/hdiutil', args, { stdio: 'inherit' });
-// The device the attach reports is what detach must see gone before the
-// image counts as detached.
-const attach = (file, mountpoint, ...mode) => {
+// Mount image (a resolved path, as the image listing reports it) privately at
+// mountpoint, run use, and detach it again. The image counts as detached only
+// when the image listing no longer has it; the check right after attaching
+// proves the listing names it by this path.
+const mounted = async (image, mode, use) => {
   const stdout = execFileSync('/usr/bin/hdiutil',
-    ['attach', ...mode, '-noverify', '-noautoopen', '-nobrowse', '-mountpoint', mountpoint, file],
+    ['attach', mode, '-noverify', '-noautoopen', '-nobrowse', '-mountpoint', mountpoint, image],
     { encoding: 'utf8', stdio: ['inherit', 'pipe', 'inherit'] });
   process.stdout.write(stdout);
-  return attachedDevice(stdout, mountpoint);
+  try {
+    await confirmAttached(image, attachedDevice(stdout, mountpoint));
+    await use();
+  } finally {
+    await detach(mountpoint, { image });
+  }
 };
 // Finder keeps the window layout in the image's own root, so build a writable
 // image, mount it privately, write the layout beside the staged background and
 // compress it. The temporary image and mount point live in one directory that
 // is removed only after both have been detached.
-const work = await mkdtemp(path.join(desktop, 'out', 'dmg-layout-'));
+const work = await realpath(await mkdtemp(path.join(desktop, 'out', 'dmg-layout-')));
 const writable = path.join(work, 'layout.dmg'), mountpoint = path.join(work, 'mount');
 const kilobytes = Number(execFileSync('/usr/bin/du', ['-sk', image.directory], { encoding: 'utf8' }).split(/\s/u)[0]);
 await retryHdiutil(['create', '-volname', dmgLayout.volumeName, '-srcfolder', image.directory, '-fs', 'HFS+', '-format', 'UDRW',
   '-size', `${Math.ceil(kilobytes / 1024) + 32}m`, writable]);
 await mkdir(mountpoint);
-const layoutDevice = attach(writable, mountpoint, '-readwrite');
-try {
+await mounted(writable, '-readwrite', async () => {
   await writeFinderLayout(mountpoint);
   execFileSync('/bin/sync');
-} finally {
-  await detach(mountpoint, { device: layoutDevice });
-}
-// detach returned, so the writable image is no longer attached.
+});
+// mounted returned, so the writable image is no longer attached.
 await retryHdiutil(['convert', writable, '-format', 'UDZO', '-o', dmg]);
 hdiutil('verify', dmg);
 // The shipped image, not the writable one, must carry exactly the allowed members and layout.
-const shippedDevice = attach(dmg, mountpoint, '-readonly');
-try {
-  await verifyFinderLayout(mountpoint);
-} finally {
-  await detach(mountpoint, { device: shippedDevice });
-}
+await mounted(await realpath(dmg), '-readonly', () => verifyFinderLayout(mountpoint));
 await rm(work, { recursive: true });
 const digest = createHash('sha256').update(await readFile(dmg)).digest('hex');
 await writeFile(dmg + '.sha256', `${digest}  ${path.basename(dmg)}\n`, { flag: 'wx' });

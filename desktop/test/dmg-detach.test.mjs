@@ -3,11 +3,28 @@ import { test } from 'node:test';
 import { mkdtemp, mkdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { attachedDevice, detach, isAttached } from '../scripts/dmg-detach.mjs';
+import { attachedDevice, confirmAttached, detach } from '../scripts/dmg-detach.mjs';
+import { ownedDevice, parsePlist } from '../scripts/hdiutil-info.mjs';
 
 const busy = Object.assign(new Error('fake detach failure'), { status: 16 });
 const captured = JSON.parse(await readFile(new URL('testdata/detach-eject-busy.json', import.meta.url), 'utf8'));
 const device = attachedDevice(captured.attach.stdout, captured.mountpoint);
+// Constructed, not captured: see the comment in the file.
+const constructed = await readFile(new URL('testdata/hdiutil-info-constructed.plist', import.meta.url), 'utf8');
+const image = path.join(path.dirname(captured.mountpoint), 'layout.dmg');
+const foreign = '/fixture/someone-else.dmg';
+
+// An image listing as `hdiutil info -plist` reports it, parsed.
+const listing = (...images) => ({
+  images: images.map(([imagePath, disk]) => ({
+    'image-path': imagePath,
+    'system-entities': [{ 'dev-entry': disk }, { 'dev-entry': `${disk}s1` }],
+  })),
+});
+const ours = listing([image, device]);
+const none = listing();
+// Our image ejected late and an unrelated image took the same device name.
+const reused = listing([foreign, device]);
 
 test('the captured attach output names the whole disk holding the mount point', () => {
   assert.equal(device, '/dev/disk2');
@@ -17,9 +34,40 @@ test('the captured attach output names the whole disk holding the mount point', 
   assert.throws(() => attachedDevice(twice, captured.mountpoint), /did not report one device/u);
 });
 
+test('the image listing ties a device to the image path, and attach must agree', async () => {
+  const info = parsePlist(constructed);
+  assert.equal(ownedDevice(info, image), device);
+  assert.equal(ownedDevice(info, '/Library/Developer/CoreSimulator/Images/Runtime & Tools.dmg'), '/dev/disk3');
+  assert.equal(ownedDevice(info, foreign), null);
+  assert.equal(info.images[0]['owner-uid'], 0);
+  assert.equal(info.images[1].writeable, true);
+  await confirmAttached(image, device, { info: async () => info });
+  await assert.rejects(confirmAttached(image, '/dev/disk3', { info: async () => info }), /lists .* at \/dev\/disk2, attach reported \/dev\/disk3/u);
+  await assert.rejects(confirmAttached(foreign, device, { info: async () => info }), /at no device/u);
+});
+
+test('an image listing that cannot be read with certainty is an error, never "not attached"', () => {
+  const broken = [
+    constructed.replace('<true/>', '<maybe/>'),
+    constructed.replace('&amp;', '&nbsp;'),
+    constructed.replace('</plist>', ''),
+    constructed.replace('</plist>', '</plist><plist/>'),
+    constructed.replace('<key>revision</key>', '<key>vendor</key>'),
+    constructed.replace('<key>framework</key>', 'stray<key>framework</key>'),
+    constructed.replace('<integer>0</integer>', '<integer>zero</integer>'),
+    '',
+  ];
+  for (const xml of broken) assert.throws(() => parsePlist(xml), /^Error: plist: /u);
+  for (const info of [{}, { images: {} }, { images: [{}] }, { images: [{ 'image-path': image }] }]) {
+    assert.throws(() => ownedDevice(info, image), /^Error: hdiutil info: /u);
+  }
+  assert.throws(() => ownedDevice(listing([image, device], [image, '/dev/disk4']), image), /more than once/u);
+  assert.throws(() => ownedDevice({ images: [{ 'image-path': image, 'system-entities': [{ 'dev-entry': '/dev/disk2s1' }] }] }, image), /one whole-disk/u);
+});
+
 test('an unmounted volume whose image failed to eject is not detached', async t => {
   // The captured failure: the volume is unmounted, so the mount point is an
-  // ordinary directory, but the image's device is still attached.
+  // ordinary directory, but the image is still attached.
   const root = await mkdtemp(path.join(tmpdir(), 'hataori-dmg-detach-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const mountpoint = path.join(root, 'mount');
@@ -27,9 +75,9 @@ test('an unmounted volume whose image failed to eject is not detached', async t 
   const ejectBusy = Object.assign(new Error('hdiutil detach failed (16)'), captured.detach);
   const calls = [], delays = [];
   await assert.rejects(detach(mountpoint, {
-    device,
+    image,
     hdiutil: (...args) => { calls.push(args); throw ejectBusy; },
-    attached: async name => { assert.equal(name, device); return true; },
+    info: async () => ours,
     sleep: async ms => { delays.push(ms); },
     log: () => {},
   }), error => error === ejectBusy);
@@ -42,80 +90,120 @@ test('an unmounted volume whose image failed to eject is not detached', async t 
   assert.deepEqual(delays, [1000, 2000, 3000]);
 });
 
-test('a busy detach succeeds once the attached device is gone', async () => {
+test('a device name reused before a retry is never detached', async () => {
+  // The listing is read after the failure (still ours), then the image ejects
+  // late and an unrelated image attaches as the same /dev/diskN during the wait.
   const calls = [];
-  let attached = true;
+  let state = ours;
   await detach('/fixture/mount', {
-    device,
+    image,
     hdiutil: (...args) => { calls.push(args); throw busy; },
-    attached: async () => attached,
-    sleep: async () => { attached = false; },
+    info: async () => state,
+    sleep: async () => { state = reused; },
     log: () => {},
   });
+  assert.deepEqual(calls, [['detach', '/fixture/mount']]);
+});
+
+test('a device name reused before the final force is never forced', async () => {
+  const calls = [];
+  let state = ours, waits = 0;
+  await detach('/fixture/mount', {
+    image,
+    hdiutil: (...args) => { calls.push(args); throw busy; },
+    info: async () => state,
+    sleep: async () => { if (++waits === 3) state = reused; },
+    log: () => {},
+  });
+  assert.deepEqual(calls, [['detach', '/fixture/mount'], ['detach', device], ['detach', device]]);
+});
+
+test('a retry targets the device the listing names now', async () => {
+  const calls = [];
+  let state = ours;
+  await detach('/fixture/mount', {
+    image,
+    hdiutil: (...args) => { calls.push(args); if (calls.length === 1) throw busy; },
+    info: async () => state,
+    sleep: async () => { state = listing([foreign, device], [image, '/dev/disk4']); },
+    log: () => {},
+  });
+  assert.deepEqual(calls, [['detach', '/fixture/mount'], ['detach', '/dev/disk4']]);
+});
+
+test('a busy detach succeeds once the listing no longer has the image', async () => {
+  const calls = [];
+  let reads = 0;
+  await detach('/fixture/mount', {
+    image,
+    hdiutil: (...args) => { calls.push(args); throw busy; },
+    info: async () => ++reads <= 2 ? ours : reused,
+    sleep: async () => {},
+    log: () => {},
+  });
+  // Read after failure 1, before retry 2, after failure 2 (gone).
+  assert.equal(reads, 3);
   assert.deepEqual(calls, [['detach', '/fixture/mount'], ['detach', device]]);
 });
 
-test('a retry by device that succeeds ends the detach', async () => {
+test('force detach may report failure after the image has gone', async () => {
+  let reads = 0;
   const calls = [];
   await detach('/fixture/mount', {
-    device,
-    hdiutil: (...args) => { calls.push(args); if (calls.length === 1) throw busy; },
-    attached: async () => true,
+    image,
+    hdiutil: (...args) => { calls.push(args); throw busy; },
+    info: async () => ++reads <= 6 ? ours : none,
     sleep: async () => {},
     log: () => {},
   });
-  assert.deepEqual(calls, [['detach', '/fixture/mount'], ['detach', device]]);
+  assert.equal(reads, 7);
+  assert.deepEqual(calls.at(-1), ['detach', '-force', device]);
 });
 
-test('force detach may report failure after the device has gone', async () => {
-  let checks = 0;
-  await detach('/fixture/mount', {
-    device,
-    hdiutil: () => { throw busy; },
-    attached: async () => ++checks <= 3,
-    sleep: async () => {},
-    log: () => {},
-  });
-  assert.equal(checks, 4);
-});
-
-test('device inspection refuses unknown state', async () => {
-  assert.equal(await isAttached(device, async () => ({})), true);
-  assert.equal(await isAttached(device, async () => { throw Object.assign(new Error('gone'), { code: 'ENOENT' }); }), false);
-  const denied = Object.assign(new Error('fake permission failure'), { code: 'EACCES' });
-  await assert.rejects(detach('/fixture/mount', {
-    device,
-    hdiutil: () => { throw busy; },
-    attached: name => isAttached(name, async () => { throw denied; }),
-    sleep: () => assert.fail('unknown state must fail'),
-  }), error => error === denied);
-});
-
-test('detach refuses to run without the attached whole-disk device', async () => {
-  for (const missing of [undefined, '', '/dev/disk2s1', 'disk2', '/fixture/mount']) {
-    await assert.rejects(detach('/fixture/mount', {
-      device: missing,
-      hdiutil: () => assert.fail('detach must not run without a device'),
-    }), /whole-disk device/u);
+test('a listing that fails or cannot be read stops detach before any further command', async () => {
+  const unavailable = Object.assign(new Error('fake hdiutil info failure'), { status: 1 });
+  for (const at of [1, 2, 4, 6]) {
+    // Read 1 follows the first failure; reads 2, 4 and 6 precede retries 2-4.
+    for (const failure of [() => { throw unavailable; }, () => ({ images: [{}] })]) {
+      const calls = [];
+      let reads = 0;
+      await assert.rejects(detach('/fixture/mount', {
+        image,
+        hdiutil: (...args) => { calls.push(args); throw busy; },
+        info: async () => ++reads === at ? failure() : ours,
+        sleep: async () => {},
+        log: () => {},
+      }), error => error === unavailable || /^hdiutil info: /u.test(error.message));
+      assert.equal(calls.length, Math.ceil(at / 2), `inspection ${at} must stop the next command`);
+    }
   }
 });
 
-test('successful detach needs no retry or device inspection', async () => {
+test('detach refuses to run without the absolute path of the attached image', async () => {
+  for (const missing of [undefined, '', 'layout.dmg', 42]) {
+    await assert.rejects(detach('/fixture/mount', {
+      image: missing,
+      hdiutil: () => assert.fail('detach must not run without an image'),
+    }), /absolute path of the attached image/u);
+  }
+});
+
+test('successful detach needs no retry or listing', async () => {
   await detach('/fixture/mount', {
-    device,
+    image,
     hdiutil: (...args) => assert.deepEqual(args, ['detach', '/fixture/mount']),
-    attached: () => assert.fail('successful detach needs no inspection'),
+    info: () => assert.fail('successful detach needs no listing'),
     sleep: () => assert.fail('successful detach needs no retry'),
   });
 });
 
-test('a non-busy detach failure is immediate even if the device has gone', async () => {
+test('a non-busy detach failure is immediate even if the image has gone', async () => {
   const denied = Object.assign(new Error('permission denied'), { status: 1 });
   let calls = 0;
   await assert.rejects(detach('/fixture/mount', {
-    device,
+    image,
     hdiutil: () => { calls++; throw denied; },
-    attached: () => assert.fail('non-busy failure must propagate without inspection'),
+    info: () => assert.fail('non-busy failure must propagate without a listing'),
     sleep: () => assert.fail('non-busy failure must not retry'),
   }), error => error === denied);
   assert.equal(calls, 1);
