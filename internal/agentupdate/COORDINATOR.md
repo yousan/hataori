@@ -26,6 +26,10 @@ again while holding the lock used for publication and selection acquisition.
 A publication committed before disable obtains the lock is retained. Setters
 may wait for an already-started bounded trusted-store publication/acquisition;
 they do not wait for an installer that ignores cancellation in private staging.
+State updates use a separate short lock that never covers storage I/O. Updates
+waiting to publish honor their own deadline and can finish cleanup/state changes
+while another adapter's longer selection/acquisition operation holds the
+publication lock.
 
 Cleanup has a separate deadline after cancellation. Failure quarantines that
 adapter: it cannot allocate another stage in this coordinator's lifetime.

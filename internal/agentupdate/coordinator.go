@@ -90,15 +90,17 @@ type updateState struct {
 
 // Coordinator has no scheduler, config reader or adapter-specific dependencies.
 // Calls to Update coalesce by refusing a second active request for that adapter.
-// mu serializes policy invalidation, promotion and launch acquisition. Store
-// must additionally serialize immutable selection publication across processes.
+// publication serializes policy invalidation, promotion and launch acquisition.
+// mu protects only short state operations, never storage I/O. Store must also
+// serialize immutable selection publication across processes.
 type Coordinator struct {
-	mu       coordinatorLock
-	policy   Policy
-	store    Store
-	options  Options
-	adapters map[string]*updateState
-	closed   bool
+	mu          coordinatorLock
+	publication coordinatorLock
+	policy      Policy
+	store       Store
+	options     Options
+	adapters    map[string]*updateState
+	closed      bool
 }
 
 // A channel lock makes waits cancellable, including when a selection operation
@@ -128,7 +130,7 @@ func NewCoordinator(policy Policy, registrations map[string]Registration, store 
 		o.MaxStageBytes < 1 || o.MaxStageBytes > 4<<30 {
 		return nil, ReasonInvalid
 	}
-	c := &Coordinator{mu: make(coordinatorLock, 1), policy: policy, store: store, options: o, adapters: make(map[string]*updateState, len(registrations))}
+	c := &Coordinator{mu: make(coordinatorLock, 1), publication: make(coordinatorLock, 1), policy: policy, store: store, options: o, adapters: make(map[string]*updateState, len(registrations))}
 	for name, r := range registrations {
 		if name == "" || r.Installer == nil {
 			return nil, ReasonInvalid
@@ -142,6 +144,8 @@ func NewCoordinator(policy Policy, registrations map[string]Registration, store 
 // Any change invalidates old work, including a disable followed by re-enable.
 // An already committed promotion remains selected; leases are never released.
 func (c *Coordinator) SetPolicy(p Policy) {
+	c.publication.Lock()
+	defer c.publication.Unlock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.policy == p {
@@ -154,6 +158,8 @@ func (c *Coordinator) SetPolicy(p Policy) {
 }
 
 func (c *Coordinator) SetAdapterPolicy(name string, p AdapterPolicy) error {
+	c.publication.Lock()
+	defer c.publication.Unlock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	a, ok := c.adapters[name]
@@ -167,7 +173,7 @@ func (c *Coordinator) SetAdapterPolicy(name string, p AdapterPolicy) error {
 	return nil
 }
 
-// Caller holds mu. No stage can publish between generation invalidation and
+// Caller holds mu and publication. No stage can publish between invalidation and
 // cancellation; a noncooperative installer can finish only into private staging.
 func (c *Coordinator) invalidate(a *updateState) {
 	a.generation++
@@ -345,11 +351,16 @@ func (c *Coordinator) attempt(ctx context.Context, name string, a *updateState, 
 	if err := c.store.Validate(ctx, name, r, stage); err != nil {
 		return ReasonValidation
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	// This check and atomic publication share the policy/launch lock. Checking
 	// before acquiring it would permit a stale stage to publish after disable.
-	if reason := c.permitted(ctx, a, generation); reason != ReasonNone {
+	if !c.publication.lockContext(ctx) {
+		if ctx.Err() == context.DeadlineExceeded {
+			return ReasonTimeout
+		}
+		return ReasonCanceled
+	}
+	defer c.publication.Unlock()
+	if reason := c.check(ctx, a, generation); reason != ReasonNone {
 		return reason
 	}
 	if err := c.store.PromoteOrdinary(ctx, name, r.ID); err != nil {
@@ -362,12 +373,14 @@ func (c *Coordinator) attempt(ctx context.Context, name string, a *updateState, 
 func (c *Coordinator) Status(parent context.Context, name string) (Status, error) {
 	ctx, cancel := context.WithTimeout(parent, c.options.Timeout)
 	defer cancel()
-	if !c.mu.lockContext(ctx) {
+	if !c.publication.lockContext(ctx) {
 		return Status{}, ReasonSelection
 	}
-	defer c.mu.Unlock()
+	defer c.publication.Unlock()
+	c.mu.Lock()
 	a, ok := c.adapters[name]
 	if !ok {
+		c.mu.Unlock()
 		return Status{}, ReasonUnknown
 	}
 	s := a.status
@@ -378,6 +391,7 @@ func (c *Coordinator) Status(parent context.Context, name string) (Status, error
 	} else if a.cleanupBlocked {
 		s.Blocked = ReasonCleanup
 	}
+	c.mu.Unlock()
 	selections, err := c.store.Read(ctx, name)
 	if err != nil {
 		return s, ReasonSelection
@@ -392,14 +406,17 @@ func (c *Coordinator) Status(parent context.Context, name string) (Status, error
 func (c *Coordinator) Acquire(parent context.Context, name string, kind SelectionKind) (Lease, error) {
 	ctx, cancel := context.WithTimeout(parent, c.options.Timeout)
 	defer cancel()
-	if !c.mu.lockContext(ctx) {
+	if !c.publication.lockContext(ctx) {
 		return nil, ReasonSelection
 	}
-	defer c.mu.Unlock()
+	defer c.publication.Unlock()
+	c.mu.Lock()
+	stopped := c.closed
+	c.mu.Unlock()
 	if _, ok := c.adapters[name]; !ok {
 		return nil, ReasonUnknown
 	}
-	if c.closed {
+	if stopped {
 		return nil, ReasonStopped
 	}
 	if kind != OrdinarySelection && kind != ConfinedSelection {
@@ -416,9 +433,10 @@ func (c *Coordinator) Acquire(parent context.Context, name string, kind Selectio
 // expires, joining is incomplete: a replacement daemon must not start automatic
 // work yet. Existing leases remain usable and are owned by their sessions.
 func (c *Coordinator) Close(ctx context.Context) error {
-	if !c.mu.lockContext(ctx) {
+	if !c.publication.lockContext(ctx) {
 		return ReasonCanceled
 	}
+	c.mu.Lock()
 	c.closed = true
 	var pending []<-chan struct{}
 	for _, a := range c.adapters {
@@ -428,6 +446,7 @@ func (c *Coordinator) Close(ctx context.Context) error {
 		}
 	}
 	c.mu.Unlock()
+	c.publication.Unlock()
 	for _, done := range pending {
 		select {
 		case <-done:

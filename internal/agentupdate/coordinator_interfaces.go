@@ -76,8 +76,11 @@ type Lease interface {
 // remain unchanged. Only this adapter's validated immutable candidate with the
 // given ID may be published. It must preserve Confined, LastVerified and LastWorking,
 // even when a candidate has no confinement receipt. It cannot execute artifacts.
-// Read and Acquire must refuse invalid/uncertified objects; Acquire pins the
-// actual validated object without a path replacement race. There is no fallback
+// Read/ordinary Acquire require source/content integrity, not a confinement
+// receipt. Confined Acquire additionally requires an independently trusted
+// receipt; a missing/invalid confined object must not prevent ordinary use.
+// Acquire pins the actual validated object without a path replacement race.
+// There is no fallback
 // from a missing confined selection to an ordinary or external executable.
 // Methods must refuse already-canceled contexts before starting any new I/O.
 type Store interface {

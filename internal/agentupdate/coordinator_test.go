@@ -166,6 +166,11 @@ func TestCoordinatorIndependentSelectionsAndSessionContinuity(t *testing.T) {
 	if _, err := c.Acquire(t.Context(), "one", ConfinedSelection); err != ReasonSelection {
 		t.Fatal("missing confined slot did not refuse", err)
 	}
+	ordinaryOnly, err := c.Acquire(t.Context(), "one", OrdinarySelection)
+	if err != nil || ordinaryOnly.ID() != artifact(2) {
+		t.Fatal("missing confined receipt blocked ordinary use", err)
+	}
+	ordinaryOnly.Release()
 	if got.Candidate != (ArtifactID{}) || got.Active || got.Blocked != ReasonNone || s.discards != 1 {
 		t.Fatalf("unfinished state: %+v", got)
 	}
@@ -469,6 +474,68 @@ func TestCoordinatorSelectionWaitHonorsDeadline(t *testing.T) {
 		close(resume)
 		<-done
 	})
+}
+
+func TestCoordinatorUpdateDeadlineIndependentOfOtherAdapterSelection(t *testing.T) {
+	for _, phase := range []string{"install", "publication"} {
+		t.Run(phase, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := initialStore()
+				installEntered, installed := make(chan struct{}), make(chan struct{})
+				acquireEntered, releaseAcquire := make(chan struct{}), make(chan struct{})
+				s.acquire = func(context.Context, string, SelectionKind) (Lease, error) {
+					close(acquireEntered)
+					<-releaseAcquire
+					return &fakeLease{artifact(1)}, nil
+				}
+				i := fakeInstaller{install: func(ctx context.Context, _ Release, _ Stage) error {
+					close(installEntered)
+					if phase == "install" {
+						<-ctx.Done()
+						return privateError
+					}
+					<-installed
+					return nil
+				}}
+				c := coordinator(t, s, i, Options{Timeout: 10 * time.Second})
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+				defer cancel()
+				updateDone, acquireDone := make(chan error, 1), make(chan error, 1)
+				go func() { updateDone <- c.Update(ctx, "one") }()
+				<-installEntered
+				go func() {
+					lease, err := c.Acquire(t.Context(), "two", OrdinarySelection)
+					if lease != nil {
+						lease.Release()
+					}
+					acquireDone <- err
+				}()
+				<-acquireEntered
+				close(installed)
+				time.Sleep(2 * time.Second)
+				var result error
+				returned := false
+				select {
+				case result = <-updateDone:
+					returned = true
+				default:
+				}
+				close(releaseAcquire)
+				if !returned {
+					result = <-updateDone
+				}
+				if err := <-acquireDone; err != nil {
+					t.Fatal(err)
+				}
+				if !returned || result != ReasonTimeout {
+					t.Fatal("short update waited for unrelated selection beyond deadline", returned, result)
+				}
+				if s.promotions != 0 || s.discards != 1 {
+					t.Fatal("expired attempt published or lost its cleanup")
+				}
+			})
+		})
+	}
 }
 
 func TestCoordinatorCloseCancelsAndJoinsPrivateStage(t *testing.T) {
