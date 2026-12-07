@@ -429,10 +429,8 @@ func (w *Waker) run(ctx context.Context) error {
 		return err
 	}
 	r.sv = sv
-	if w.target == 0 {
-		if err := r.loadStop(ctx); err != nil {
-			return err
-		}
+	if err := r.loadStop(ctx); err != nil {
+		return err
 	}
 	if w.Files != nil && w.target == 0 { // what the last run did not finish
 		if err := r.tellFiles(ctx); err != nil {
@@ -505,7 +503,7 @@ func (w *Waker) run(ctx context.Context) error {
 			err = r.attempt(ctx)
 		case <-r.stopAt:
 			r.stopAt = nil
-			if r.stopStep() {
+			if r.w.target == 0 && r.stopStep() {
 				continue
 			}
 			err = r.endStop(ctx)
@@ -615,9 +613,15 @@ func (r *waking) event(ctx context.Context, e control.Event) error {
 		if err != nil {
 			return err
 		}
-		if r.w.target == 0 && kind == control.KindSupervisor {
-			if err := r.limited(ctx, e); err != nil {
-				return err
+		if kind == control.KindSupervisor || kind == control.KindConversation {
+			if r.w.target == 0 {
+				if err := r.limited(ctx, e); err != nil {
+					return err
+				}
+			} else {
+				if err := r.loadStop(ctx); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -947,6 +951,11 @@ func (r *waking) toldStale(ctx context.Context, e control.Event) (bool, error) {
 // attempt sends the stored wake, or makes one of what is folded and sends
 // it, unless the supervisor's thread cannot take it now.
 func (r *waking) attempt(ctx context.Context) error {
+	if r.w.target != 0 {
+		if err := r.loadStop(ctx); err != nil {
+			return err
+		}
+	}
 	if r.stopped() {
 		return nil // all of it waits for the stop's end (endStop)
 	}

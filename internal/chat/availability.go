@@ -17,7 +17,7 @@ func (f *FrontEnd) supervisorAvailability(ctx context.Context, r *reader, e cont
 		// makes, which says until when (supervisor.LimitStopped, or
 		// supervisor.LimitPassed when that has passed).
 		t, err := f.svThread(ctx, r, e.Thread)
-		if err != nil || !t.own {
+		if err != nil || !(t.own || t.talk) {
 			return "", false, err
 		}
 		return "", true, nil
