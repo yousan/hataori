@@ -1,0 +1,128 @@
+[
+  {
+    "id": "attachmentreason.skip.confined",
+    "en": "attachments for confined sessions are not enabled",
+    "ja": "隔離されたセッションでは添付ファイルを利用できません",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "attachmentreason.skip.remote",
+    "en": "attachments for remote workers are not enabled",
+    "ja": "リモートワーカーでは添付ファイルを利用できません",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "attachmentreason.skip.storage_unavailable",
+    "en": "attachment storage is unavailable",
+    "ja": "添付ファイルの保存場所を利用できません",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "attachmentreason.skip.identity_missing",
+    "en": "attachment message identity is missing",
+    "ja": "添付ファイルのメッセージを識別できません",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "attachmentreason.skip.copy_changed",
+    "en": "the saved copy changed or is unavailable",
+    "ja": "保存済みのコピーが変更されたか、利用できません",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "attachmentreason.skip.count_limit",
+    "en": "too many files (limit 10)",
+    "ja": "ファイルが多すぎます（上限 10 件）",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "attachmentreason.skip.cannot_fetch",
+    "en": "the chat service cannot fetch attachments",
+    "ja": "このチャットサービスからは添付ファイルを取得できません",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "attachmentreason.skip.message_limit",
+    "en": "message byte limit (20 MB)",
+    "ja": "1 メッセージの容量上限（20 MB）を超えています",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "attachmentreason.skip.type_mismatch",
+    "en": "file type does not match its name",
+    "ja": "ファイルの種類が名前と一致しません",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "attachmentreason.skip.storage_prepare",
+    "en": "attachment storage cannot be measured or prepared",
+    "ja": "添付ファイルの保存場所を計測または準備できません",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "attachmentreason.skip.session_limit",
+    "en": "session storage limit (100 MB), no safe copy to remove",
+    "ja": "セッションの保存容量上限（100 MB）に達しており、安全に削除できるコピーがありません",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "attachmentreason.skip.create_failed",
+    "en": "a new attachment file could not be created",
+    "ja": "新しい添付ファイルを作成できませんでした",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "attachmentreason.skip.save_failed",
+    "en": "the attachment copy could not be saved",
+    "ja": "添付ファイルのコピーを保存できませんでした",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "attachmentreason.skip.not_fetched",
+    "en": "not fetched",
+    "ja": "取得できませんでした",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "attachmentreason.skip.file_limit",
+    "en": "file byte limit (8 MB)",
+    "ja": "1 ファイルの容量上限（8 MB）を超えています",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "attachmentreason.skip.unsupported_type",
+    "en": "unsupported file type",
+    "ja": "対応していないファイル形式です",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "attachmentreason.skip.copy_expired",
+    "en": "copy expired at session storage limit",
+    "ja": "セッションの保存容量上限によりコピーを削除済みです",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "attachmentreason.refused.copies",
+    "en": "the required file copies could not be verified or stored",
+    "ja": "必要なファイルのコピーを検証または保存できませんでした",
+    "params": [],
+    "kind": "text"
+  }
+]

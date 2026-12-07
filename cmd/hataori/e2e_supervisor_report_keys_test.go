@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -76,6 +78,12 @@ func texts(d *fakesurface.Driver, conv surface.Conversation) []string {
 		out = append(out, c.Message.Text)
 	}
 	return out
+}
+
+type reportPostHook func(context.Context, control.HookCall) control.HookResult
+
+func (h reportPostHook) Run(ctx context.Context, call control.HookCall) control.HookResult {
+	return h(ctx, call)
 }
 
 // Under "needed", a wake's answer that names nobody is not posted and one
@@ -195,12 +203,44 @@ func TestQuietHoursAcrossMidnightInAnotherZone(t *testing.T) {
 		t.Fatalf("zone %s: %v, %v", zone, wakeBase.In(z), err)
 	}
 	rt := newReportTest(t, map[string]any{"quiet_hours": map[string]any{"from": from, "to": to, "zone": zone}})
+	// Hold the second answer's delivery while the failed turn ends. Both
+	// lamps then queue before the outbox drains, as on a busy CI runner.
+	held, release := make(chan struct{}, 1), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	frontEnd := hooksAt(t, rt.r.root).frontEnd
+	hooksAt(t, rt.r.root).frontEnd = func(fe *chat.FrontEnd) {
+		frontEnd(fe)
+		fe.Outbox.Hooks = reportPostHook(func(ctx context.Context, call control.HookCall) control.HookResult {
+			if call.Text == "@boss and @dispatch, two" {
+				select {
+				case held <- struct{}{}:
+				default:
+				}
+				select {
+				case <-release:
+				case <-ctx.Done():
+				}
+			}
+			return control.HookResult{Text: call.Text}
+		})
+	}
 	stop, owner, sv, conv := rt.started(t)
 	defer stop()
 	rt.wake(t, owner, sv, "@boss one")
 	rt.wake(t, owner, sv, "@boss and @dispatch, two")
+	eventually(t, "the second answer to hold the outbox", 15*time.Second, func() bool { return len(held) > 0 })
 	failing := rt.r.driver.Inject(conv, fakesurface.Person(e2eOwner), "fail api_error")
-	quietHoursLampAssertion(t, 15*time.Second, lampsAre(rt.r.driver, failing.Ref, working, failed), func() string {
+	eventually(t, "both failed-turn lamps to queue", 15*time.Second, func() bool {
+		var n int
+		err := rt.db.QueryRow(`SELECT count(*) FROM chat_outbox WHERE client = ? AND channel = ? AND thread = ?
+			AND json_extract(message, '$.op') = 'lamp' AND json_extract(message, '$.on.id') = ? AND state = 'pending'`,
+			fakeSurface, conv.Channel, conv.Thread, failing.Ref.ID).Scan(&n)
+		return err == nil && n == 2
+	})
+	unblock()
+	// The later failed lamp supersedes the unsent working lamp.
+	quietHoursLampAssertion(t, 15*time.Second, lampsAre(rt.r.driver, failing.Ref, failed), func() string {
 		return quietHoursLampObservation(rt, sv.ID, failing.Ref)
 	})
 	rt.r.posted(t, conv, "@boss and @dispatch, two")

@@ -894,6 +894,13 @@ var migrations = []Migration{
 	{Name: "sessions.attach_requested_at", Up: execAll(
 		`ALTER TABLE sessions ADD COLUMN attach_requested_at INTEGER NOT NULL DEFAULT 0`,
 	)},
+	// Older binaries must not silently drop daemon-only copy capabilities
+	// from pending inputs or approved proposals stored by this version.
+	{Name: "scope file copy receipts", Up: execAll()},
+	channelNamesMigration,
+	reportTrackerMigration,
+	reportConsentMigration,
+	reportContextMigration,
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {

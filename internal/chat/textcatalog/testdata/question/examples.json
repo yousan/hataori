@@ -1,0 +1,2882 @@
+[
+  {
+    "name": "entry-question.approve",
+    "recipe": {
+      "id": "question.approve",
+      "params": {}
+    },
+    "producer": "",
+    "event": {},
+    "en": "Approve",
+    "ja": "承認"
+  },
+  {
+    "name": "entry-question.refuse",
+    "recipe": {
+      "id": "question.refuse",
+      "params": {}
+    },
+    "producer": "",
+    "event": {},
+    "en": "Refuse",
+    "ja": "拒否"
+  },
+  {
+    "name": "entry-question.no_buttons",
+    "recipe": {
+      "id": "question.no_buttons",
+      "params": {}
+    },
+    "producer": "",
+    "event": {},
+    "en": "\nThis chat service shows no buttons, so this cannot be approved here.",
+    "ja": "\nこのチャットサービスにはボタンが表示されないため、ここでは承認できません。"
+  },
+  {
+    "name": "entry-question.withdrawn",
+    "recipe": {
+      "id": "question.withdrawn",
+      "params": {}
+    },
+    "producer": "",
+    "event": {},
+    "en": "(No longer waiting for an answer.)",
+    "ja": "（回答待ちは終了しました。）"
+  },
+  {
+    "name": "entry-question.answered",
+    "recipe": {
+      "id": "question.answered",
+      "params": {
+        "answer": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+      }
+    },
+    "producer": "",
+    "event": {},
+    "en": "Answered: {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+    "ja": "回答済み: {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+  },
+  {
+    "name": "entry-question.interrupt.confirm",
+    "recipe": {
+      "id": "question.interrupt.confirm",
+      "params": {
+        "thread": "42"
+      }
+    },
+    "producer": "",
+    "event": {},
+    "en": "Interrupt thread 42?",
+    "ja": "スレッド 42 に割り込みますか？"
+  },
+  {
+    "name": "entry-question.interrupt.interrupted",
+    "recipe": {
+      "id": "question.interrupt.interrupted",
+      "params": {
+        "principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+        "thread": "42"
+      }
+    },
+    "producer": "",
+    "event": {},
+    "en": "Approved by {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1: thread 42's turn was interrupted, and it got the reason.",
+    "ja": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1 が承認: スレッド 42 のターンに割り込み、理由を伝えました。"
+  },
+  {
+    "name": "entry-question.interrupt.ended",
+    "recipe": {
+      "id": "question.interrupt.ended",
+      "params": {
+        "principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+        "thread": "42"
+      }
+    },
+    "producer": "",
+    "event": {},
+    "en": "Approved by {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1, but thread 42's turn had already ended: nothing was interrupted.",
+    "ja": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1 が承認しましたが、スレッド 42 のターンはすでに終了していたため、割り込みは行われませんでした。"
+  },
+  {
+    "name": "entry-question.interrupt.not_interrupted",
+    "recipe": {
+      "id": "question.interrupt.not_interrupted",
+      "params": {
+        "principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+        "thread": "42"
+      }
+    },
+    "producer": "",
+    "event": {},
+    "en": "Approved by {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1, but thread 42's window did not take the interrupt: the reason was accepted and waits for the turn to end.",
+    "ja": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1 が承認しましたが、スレッド 42 のウィンドウは割り込みを受け付けませんでした。理由は受理され、ターンの終了を待っています。"
+  },
+  {
+    "name": "entry-question.interrupt.refused",
+    "recipe": {
+      "id": "question.interrupt.refused",
+      "params": {
+        "principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+        "thread": "42"
+      }
+    },
+    "producer": "",
+    "event": {},
+    "en": "Refused by {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1: thread 42 was not interrupted.",
+    "ja": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1 が拒否: スレッド 42 への割り込みは行われませんでした。"
+  },
+  {
+    "name": "entry-question.proposal.heading",
+    "recipe": {
+      "id": "question.proposal.heading",
+      "params": {
+        "proposal": "7",
+        "target": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+      }
+    },
+    "producer": "",
+    "event": {},
+    "en": "Proposal 7 of the supervisor:\n{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+    "ja": "スーパーバイザーの提案 7:\n{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+  },
+  {
+    "name": "entry-question.target.start",
+    "recipe": {
+      "id": "question.target.start",
+      "params": {
+        "repo": "repo {{.machine}}"
+      }
+    },
+    "producer": "",
+    "event": {},
+    "en": "start a thread in repo {{.machine}}",
+    "ja": "repo {{.machine}} でスレッドを開始する"
+  },
+  {
+    "name": "entry-question.target.research",
+    "recipe": {
+      "id": "question.target.research",
+      "params": {
+        "repo": "repo {{.machine}}"
+      }
+    },
+    "producer": "",
+    "event": {},
+    "en": "start a read-only research thread, without the repository's settings, in repo {{.machine}}",
+    "ja": "repo {{.machine}} でリポジトリの設定を使わず、読み取り専用の調査スレッドを開始する"
+  },
+  {
+    "name": "entry-question.target.send",
+    "recipe": {
+      "id": "question.target.send",
+      "params": {
+        "thread": "42"
+      }
+    },
+    "producer": "",
+    "event": {},
+    "en": "send to thread 42",
+    "ja": "スレッド 42 に送信する"
+  },
+  {
+    "name": "entry-question.target.deferred",
+    "recipe": {
+      "id": "question.target.deferred",
+      "params": {
+        "deferred": "9",
+        "thread": "42"
+      }
+    },
+    "producer": "",
+    "event": {},
+    "en": "queue deferred instruction 9 for the same worker of thread 42",
+    "ja": "スレッド 42 の同じワーカー宛てに遅延指示 9 をキュー登録する"
+  },
+  {
+    "name": "entry-question.target.answer_suffix",
+    "recipe": {
+      "id": "question.target.answer_suffix",
+      "params": {}
+    },
+    "producer": "",
+    "event": {},
+    "en": ", as the answer to its open question",
+    "ja": "（未回答の質問への回答として）"
+  },
+  {
+    "name": "entry-question.setting.model",
+    "recipe": {
+      "id": "question.setting.model",
+      "params": {
+        "model": "model {{.effort}}"
+      }
+    },
+    "producer": "",
+    "event": {},
+    "en": "model model {{.effort}}",
+    "ja": "モデル model {{.effort}}"
+  },
+  {
+    "name": "entry-question.setting.effort",
+    "recipe": {
+      "id": "question.setting.effort",
+      "params": {
+        "effort": "high"
+      }
+    },
+    "producer": "",
+    "event": {},
+    "en": "effort high",
+    "ja": "推論の強度 high"
+  },
+  {
+    "name": "entry-question.setting.machine",
+    "recipe": {
+      "id": "question.setting.machine",
+      "params": {
+        "machine": "worker {{.repo}}"
+      }
+    },
+    "producer": "",
+    "event": {},
+    "en": "machine worker {{.repo}}",
+    "ja": "マシン worker {{.repo}}"
+  },
+  {
+    "name": "entry-question.result.not_started",
+    "recipe": {
+      "id": "question.result.not_started",
+      "params": {}
+    },
+    "producer": "",
+    "event": {},
+    "en": "was not started",
+    "ja": "開始されませんでした"
+  },
+  {
+    "name": "entry-question.result.not_sent",
+    "recipe": {
+      "id": "question.result.not_sent",
+      "params": {}
+    },
+    "producer": "",
+    "event": {},
+    "en": "was not sent",
+    "ja": "送信されませんでした"
+  },
+  {
+    "name": "entry-question.proposal.sent",
+    "recipe": {
+      "id": "question.proposal.sent",
+      "params": {
+        "principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+        "proposal": "7",
+        "thread": "42"
+      }
+    },
+    "producer": "",
+    "event": {},
+    "en": "Approved by {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1: proposal 7 was sent to thread 42.",
+    "ja": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1 が承認: 提案 7 をスレッド 42 に送信しました。"
+  },
+  {
+    "name": "entry-question.proposal.started",
+    "recipe": {
+      "id": "question.proposal.started",
+      "params": {
+        "principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+        "proposal": "7",
+        "thread": "42"
+      }
+    },
+    "producer": "",
+    "event": {},
+    "en": "Approved by {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1: proposal 7 started thread 42.",
+    "ja": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1 が承認: 提案 7 によりスレッド 42 を開始しました。"
+  },
+  {
+    "name": "entry-question.proposal.refused",
+    "recipe": {
+      "id": "question.proposal.refused",
+      "params": {
+        "principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+        "proposal": "7",
+        "result": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+      }
+    },
+    "producer": "",
+    "event": {},
+    "en": "Refused by {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1: proposal 7 {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1.",
+    "ja": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1 が拒否: 提案 7 は{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1。"
+  },
+  {
+    "name": "entry-question.proposal.busy",
+    "recipe": {
+      "id": "question.proposal.busy",
+      "params": {
+        "principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+        "thread": "42",
+        "proposal": "7",
+        "result": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+      }
+    },
+    "producer": "",
+    "event": {},
+    "en": "Approved by {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1, but thread 42 was running a turn or waiting on a question: proposal 7 {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1.",
+    "ja": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1 が承認しましたが、スレッド 42 はターンの実行中または回答待ちのため、提案 7 は{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1。"
+  },
+  {
+    "name": "entry-question.proposal.ended",
+    "recipe": {
+      "id": "question.proposal.ended",
+      "params": {
+        "principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+        "thread": "42",
+        "proposal": "7",
+        "result": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+      }
+    },
+    "producer": "",
+    "event": {},
+    "en": "Approved by {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1, but the question of thread 42 it answered was no longer open: proposal 7 {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1.",
+    "ja": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1 が承認しましたが、回答先のスレッド 42 の質問はすでに終了していたため、提案 7 は{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1。"
+  },
+  {
+    "name": "entry-question.proposal.closed",
+    "recipe": {
+      "id": "question.proposal.closed",
+      "params": {
+        "principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+        "thread": "42",
+        "proposal": "7",
+        "result": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+      }
+    },
+    "producer": "",
+    "event": {},
+    "en": "Approved by {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1, but thread 42 is closed: proposal 7 {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1.",
+    "ja": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1 が承認しましたが、スレッド 42 は閉じられているため、提案 7 は{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1。"
+  },
+  {
+    "name": "entry-question.proposal.failed",
+    "recipe": {
+      "id": "question.proposal.failed",
+      "params": {
+        "principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+        "proposal": "7",
+        "result": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+        "reason": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+      }
+    },
+    "producer": "",
+    "event": {},
+    "en": "Approved by {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1, but proposal 7 {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1: {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1.",
+    "ja": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1 が承認しましたが、提案 7 は{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1: {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1。"
+  },
+  {
+    "name": "entry-question.proposal.deferred_queued",
+    "recipe": {
+      "id": "question.proposal.deferred_queued",
+      "params": {
+        "principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+        "deferred": "9",
+        "thread": "42"
+      }
+    },
+    "producer": "",
+    "event": {},
+    "en": "Approved by {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1: deferred instruction 9 is queued for the same worker of thread 42; delivery is not yet confirmed.",
+    "ja": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1 が承認: 遅延指示 9 をスレッド 42 の同じワーカー宛てにキュー登録しました。配送はまだ確認されていません。"
+  },
+  {
+    "name": "entry-question.proposal.deferred_not_queued",
+    "recipe": {
+      "id": "question.proposal.deferred_not_queued",
+      "params": {
+        "deferred": "9",
+        "proposal": "7",
+        "outcome": "future_{{.reason}}",
+        "reason": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+      }
+    },
+    "producer": "",
+    "event": {},
+    "en": "Deferred instruction 9 was not queued: proposal 7 outcome future_{{.reason}}. {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+    "ja": "遅延指示 9 はキュー登録されませんでした: 提案 7 の結果 future_{{.reason}}。{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+  },
+  {
+    "name": "target-start-answer0-settings0",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.target.start",
+          "params": {
+            "repo": "repo {{.machine}}"
+          }
+        },
+        "?"
+      ],
+      "separator": ""
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "start",
+      "Research": false,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 0,
+      "Question": "",
+      "Model": "",
+      "Effort": "",
+      "Machine": ""
+    },
+    "en": "start a thread in repo {{.machine}}?",
+    "ja": "repo {{.machine}} でスレッドを開始する?"
+  },
+  {
+    "name": "target-start-answer0-settings1",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.target.start",
+          "params": {
+            "repo": "repo {{.machine}}"
+          }
+        },
+        " (",
+        {
+          "parts": [
+            {
+              "id": "question.setting.model",
+              "params": {
+                "model": "model {{.effort}}"
+              }
+            }
+          ],
+          "separator": ", "
+        },
+        ")",
+        "?"
+      ],
+      "separator": ""
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "start",
+      "Research": false,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 0,
+      "Question": "",
+      "Model": "model {{.effort}}",
+      "Effort": "",
+      "Machine": ""
+    },
+    "en": "start a thread in repo {{.machine}} (model model {{.effort}})?",
+    "ja": "repo {{.machine}} でスレッドを開始する (モデル model {{.effort}})?"
+  },
+  {
+    "name": "target-start-answer0-settings2",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.target.start",
+          "params": {
+            "repo": "repo {{.machine}}"
+          }
+        },
+        " (",
+        {
+          "parts": [
+            {
+              "id": "question.setting.effort",
+              "params": {
+                "effort": "high"
+              }
+            }
+          ],
+          "separator": ", "
+        },
+        ")",
+        "?"
+      ],
+      "separator": ""
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "start",
+      "Research": false,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 0,
+      "Question": "",
+      "Model": "",
+      "Effort": "high",
+      "Machine": ""
+    },
+    "en": "start a thread in repo {{.machine}} (effort high)?",
+    "ja": "repo {{.machine}} でスレッドを開始する (推論の強度 high)?"
+  },
+  {
+    "name": "target-start-answer0-settings4",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.target.start",
+          "params": {
+            "repo": "repo {{.machine}}"
+          }
+        },
+        " (",
+        {
+          "parts": [
+            {
+              "id": "question.setting.machine",
+              "params": {
+                "machine": "worker {{.repo}}"
+              }
+            }
+          ],
+          "separator": ", "
+        },
+        ")",
+        "?"
+      ],
+      "separator": ""
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "start",
+      "Research": false,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 0,
+      "Question": "",
+      "Model": "",
+      "Effort": "",
+      "Machine": "worker {{.repo}}"
+    },
+    "en": "start a thread in repo {{.machine}} (machine worker {{.repo}})?",
+    "ja": "repo {{.machine}} でスレッドを開始する (マシン worker {{.repo}})?"
+  },
+  {
+    "name": "target-start-answer0-settings7",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.target.start",
+          "params": {
+            "repo": "repo {{.machine}}"
+          }
+        },
+        " (",
+        {
+          "parts": [
+            {
+              "id": "question.setting.model",
+              "params": {
+                "model": "model {{.effort}}"
+              }
+            },
+            {
+              "id": "question.setting.effort",
+              "params": {
+                "effort": "high"
+              }
+            },
+            {
+              "id": "question.setting.machine",
+              "params": {
+                "machine": "worker {{.repo}}"
+              }
+            }
+          ],
+          "separator": ", "
+        },
+        ")",
+        "?"
+      ],
+      "separator": ""
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "start",
+      "Research": false,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 0,
+      "Question": "",
+      "Model": "model {{.effort}}",
+      "Effort": "high",
+      "Machine": "worker {{.repo}}"
+    },
+    "en": "start a thread in repo {{.machine}} (model model {{.effort}}, effort high, machine worker {{.repo}})?",
+    "ja": "repo {{.machine}} でスレッドを開始する (モデル model {{.effort}}, 推論の強度 high, マシン worker {{.repo}})?"
+  },
+  {
+    "name": "target-start-answer1-settings0",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.target.start",
+          "params": {
+            "repo": "repo {{.machine}}"
+          }
+        },
+        "?"
+      ],
+      "separator": ""
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "start",
+      "Research": false,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 0,
+      "Question": "opaque-question",
+      "Model": "",
+      "Effort": "",
+      "Machine": ""
+    },
+    "en": "start a thread in repo {{.machine}}?",
+    "ja": "repo {{.machine}} でスレッドを開始する?"
+  },
+  {
+    "name": "target-start-answer1-settings1",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.target.start",
+          "params": {
+            "repo": "repo {{.machine}}"
+          }
+        },
+        " (",
+        {
+          "parts": [
+            {
+              "id": "question.setting.model",
+              "params": {
+                "model": "model {{.effort}}"
+              }
+            }
+          ],
+          "separator": ", "
+        },
+        ")",
+        "?"
+      ],
+      "separator": ""
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "start",
+      "Research": false,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 0,
+      "Question": "opaque-question",
+      "Model": "model {{.effort}}",
+      "Effort": "",
+      "Machine": ""
+    },
+    "en": "start a thread in repo {{.machine}} (model model {{.effort}})?",
+    "ja": "repo {{.machine}} でスレッドを開始する (モデル model {{.effort}})?"
+  },
+  {
+    "name": "target-start-answer1-settings2",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.target.start",
+          "params": {
+            "repo": "repo {{.machine}}"
+          }
+        },
+        " (",
+        {
+          "parts": [
+            {
+              "id": "question.setting.effort",
+              "params": {
+                "effort": "high"
+              }
+            }
+          ],
+          "separator": ", "
+        },
+        ")",
+        "?"
+      ],
+      "separator": ""
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "start",
+      "Research": false,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 0,
+      "Question": "opaque-question",
+      "Model": "",
+      "Effort": "high",
+      "Machine": ""
+    },
+    "en": "start a thread in repo {{.machine}} (effort high)?",
+    "ja": "repo {{.machine}} でスレッドを開始する (推論の強度 high)?"
+  },
+  {
+    "name": "target-start-answer1-settings4",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.target.start",
+          "params": {
+            "repo": "repo {{.machine}}"
+          }
+        },
+        " (",
+        {
+          "parts": [
+            {
+              "id": "question.setting.machine",
+              "params": {
+                "machine": "worker {{.repo}}"
+              }
+            }
+          ],
+          "separator": ", "
+        },
+        ")",
+        "?"
+      ],
+      "separator": ""
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "start",
+      "Research": false,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 0,
+      "Question": "opaque-question",
+      "Model": "",
+      "Effort": "",
+      "Machine": "worker {{.repo}}"
+    },
+    "en": "start a thread in repo {{.machine}} (machine worker {{.repo}})?",
+    "ja": "repo {{.machine}} でスレッドを開始する (マシン worker {{.repo}})?"
+  },
+  {
+    "name": "target-start-answer1-settings7",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.target.start",
+          "params": {
+            "repo": "repo {{.machine}}"
+          }
+        },
+        " (",
+        {
+          "parts": [
+            {
+              "id": "question.setting.model",
+              "params": {
+                "model": "model {{.effort}}"
+              }
+            },
+            {
+              "id": "question.setting.effort",
+              "params": {
+                "effort": "high"
+              }
+            },
+            {
+              "id": "question.setting.machine",
+              "params": {
+                "machine": "worker {{.repo}}"
+              }
+            }
+          ],
+          "separator": ", "
+        },
+        ")",
+        "?"
+      ],
+      "separator": ""
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "start",
+      "Research": false,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 0,
+      "Question": "opaque-question",
+      "Model": "model {{.effort}}",
+      "Effort": "high",
+      "Machine": "worker {{.repo}}"
+    },
+    "en": "start a thread in repo {{.machine}} (model model {{.effort}}, effort high, machine worker {{.repo}})?",
+    "ja": "repo {{.machine}} でスレッドを開始する (モデル model {{.effort}}, 推論の強度 high, マシン worker {{.repo}})?"
+  },
+  {
+    "name": "target-research-answer0-settings0",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.target.research",
+          "params": {
+            "repo": "repo {{.machine}}"
+          }
+        },
+        "?"
+      ],
+      "separator": ""
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "start",
+      "Research": true,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 0,
+      "Question": "",
+      "Model": "",
+      "Effort": "",
+      "Machine": ""
+    },
+    "en": "start a read-only research thread, without the repository's settings, in repo {{.machine}}?",
+    "ja": "repo {{.machine}} でリポジトリの設定を使わず、読み取り専用の調査スレッドを開始する?"
+  },
+  {
+    "name": "target-research-answer0-settings1",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.target.research",
+          "params": {
+            "repo": "repo {{.machine}}"
+          }
+        },
+        " (",
+        {
+          "parts": [
+            {
+              "id": "question.setting.model",
+              "params": {
+                "model": "model {{.effort}}"
+              }
+            }
+          ],
+          "separator": ", "
+        },
+        ")",
+        "?"
+      ],
+      "separator": ""
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "start",
+      "Research": true,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 0,
+      "Question": "",
+      "Model": "model {{.effort}}",
+      "Effort": "",
+      "Machine": ""
+    },
+    "en": "start a read-only research thread, without the repository's settings, in repo {{.machine}} (model model {{.effort}})?",
+    "ja": "repo {{.machine}} でリポジトリの設定を使わず、読み取り専用の調査スレッドを開始する (モデル model {{.effort}})?"
+  },
+  {
+    "name": "target-research-answer0-settings2",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.target.research",
+          "params": {
+            "repo": "repo {{.machine}}"
+          }
+        },
+        " (",
+        {
+          "parts": [
+            {
+              "id": "question.setting.effort",
+              "params": {
+                "effort": "high"
+              }
+            }
+          ],
+          "separator": ", "
+        },
+        ")",
+        "?"
+      ],
+      "separator": ""
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "start",
+      "Research": true,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 0,
+      "Question": "",
+      "Model": "",
+      "Effort": "high",
+      "Machine": ""
+    },
+    "en": "start a read-only research thread, without the repository's settings, in repo {{.machine}} (effort high)?",
+    "ja": "repo {{.machine}} でリポジトリの設定を使わず、読み取り専用の調査スレッドを開始する (推論の強度 high)?"
+  },
+  {
+    "name": "target-research-answer0-settings4",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.target.research",
+          "params": {
+            "repo": "repo {{.machine}}"
+          }
+        },
+        " (",
+        {
+          "parts": [
+            {
+              "id": "question.setting.machine",
+              "params": {
+                "machine": "worker {{.repo}}"
+              }
+            }
+          ],
+          "separator": ", "
+        },
+        ")",
+        "?"
+      ],
+      "separator": ""
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "start",
+      "Research": true,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 0,
+      "Question": "",
+      "Model": "",
+      "Effort": "",
+      "Machine": "worker {{.repo}}"
+    },
+    "en": "start a read-only research thread, without the repository's settings, in repo {{.machine}} (machine worker {{.repo}})?",
+    "ja": "repo {{.machine}} でリポジトリの設定を使わず、読み取り専用の調査スレッドを開始する (マシン worker {{.repo}})?"
+  },
+  {
+    "name": "target-research-answer0-settings7",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.target.research",
+          "params": {
+            "repo": "repo {{.machine}}"
+          }
+        },
+        " (",
+        {
+          "parts": [
+            {
+              "id": "question.setting.model",
+              "params": {
+                "model": "model {{.effort}}"
+              }
+            },
+            {
+              "id": "question.setting.effort",
+              "params": {
+                "effort": "high"
+              }
+            },
+            {
+              "id": "question.setting.machine",
+              "params": {
+                "machine": "worker {{.repo}}"
+              }
+            }
+          ],
+          "separator": ", "
+        },
+        ")",
+        "?"
+      ],
+      "separator": ""
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "start",
+      "Research": true,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 0,
+      "Question": "",
+      "Model": "model {{.effort}}",
+      "Effort": "high",
+      "Machine": "worker {{.repo}}"
+    },
+    "en": "start a read-only research thread, without the repository's settings, in repo {{.machine}} (model model {{.effort}}, effort high, machine worker {{.repo}})?",
+    "ja": "repo {{.machine}} でリポジトリの設定を使わず、読み取り専用の調査スレッドを開始する (モデル model {{.effort}}, 推論の強度 high, マシン worker {{.repo}})?"
+  },
+  {
+    "name": "target-research-answer1-settings0",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.target.research",
+          "params": {
+            "repo": "repo {{.machine}}"
+          }
+        },
+        "?"
+      ],
+      "separator": ""
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "start",
+      "Research": true,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 0,
+      "Question": "opaque-question",
+      "Model": "",
+      "Effort": "",
+      "Machine": ""
+    },
+    "en": "start a read-only research thread, without the repository's settings, in repo {{.machine}}?",
+    "ja": "repo {{.machine}} でリポジトリの設定を使わず、読み取り専用の調査スレッドを開始する?"
+  },
+  {
+    "name": "target-research-answer1-settings1",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.target.research",
+          "params": {
+            "repo": "repo {{.machine}}"
+          }
+        },
+        " (",
+        {
+          "parts": [
+            {
+              "id": "question.setting.model",
+              "params": {
+                "model": "model {{.effort}}"
+              }
+            }
+          ],
+          "separator": ", "
+        },
+        ")",
+        "?"
+      ],
+      "separator": ""
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "start",
+      "Research": true,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 0,
+      "Question": "opaque-question",
+      "Model": "model {{.effort}}",
+      "Effort": "",
+      "Machine": ""
+    },
+    "en": "start a read-only research thread, without the repository's settings, in repo {{.machine}} (model model {{.effort}})?",
+    "ja": "repo {{.machine}} でリポジトリの設定を使わず、読み取り専用の調査スレッドを開始する (モデル model {{.effort}})?"
+  },
+  {
+    "name": "target-research-answer1-settings2",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.target.research",
+          "params": {
+            "repo": "repo {{.machine}}"
+          }
+        },
+        " (",
+        {
+          "parts": [
+            {
+              "id": "question.setting.effort",
+              "params": {
+                "effort": "high"
+              }
+            }
+          ],
+          "separator": ", "
+        },
+        ")",
+        "?"
+      ],
+      "separator": ""
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "start",
+      "Research": true,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 0,
+      "Question": "opaque-question",
+      "Model": "",
+      "Effort": "high",
+      "Machine": ""
+    },
+    "en": "start a read-only research thread, without the repository's settings, in repo {{.machine}} (effort high)?",
+    "ja": "repo {{.machine}} でリポジトリの設定を使わず、読み取り専用の調査スレッドを開始する (推論の強度 high)?"
+  },
+  {
+    "name": "target-research-answer1-settings4",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.target.research",
+          "params": {
+            "repo": "repo {{.machine}}"
+          }
+        },
+        " (",
+        {
+          "parts": [
+            {
+              "id": "question.setting.machine",
+              "params": {
+                "machine": "worker {{.repo}}"
+              }
+            }
+          ],
+          "separator": ", "
+        },
+        ")",
+        "?"
+      ],
+      "separator": ""
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "start",
+      "Research": true,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 0,
+      "Question": "opaque-question",
+      "Model": "",
+      "Effort": "",
+      "Machine": "worker {{.repo}}"
+    },
+    "en": "start a read-only research thread, without the repository's settings, in repo {{.machine}} (machine worker {{.repo}})?",
+    "ja": "repo {{.machine}} でリポジトリの設定を使わず、読み取り専用の調査スレッドを開始する (マシン worker {{.repo}})?"
+  },
+  {
+    "name": "target-research-answer1-settings7",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.target.research",
+          "params": {
+            "repo": "repo {{.machine}}"
+          }
+        },
+        " (",
+        {
+          "parts": [
+            {
+              "id": "question.setting.model",
+              "params": {
+                "model": "model {{.effort}}"
+              }
+            },
+            {
+              "id": "question.setting.effort",
+              "params": {
+                "effort": "high"
+              }
+            },
+            {
+              "id": "question.setting.machine",
+              "params": {
+                "machine": "worker {{.repo}}"
+              }
+            }
+          ],
+          "separator": ", "
+        },
+        ")",
+        "?"
+      ],
+      "separator": ""
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "start",
+      "Research": true,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 0,
+      "Question": "opaque-question",
+      "Model": "model {{.effort}}",
+      "Effort": "high",
+      "Machine": "worker {{.repo}}"
+    },
+    "en": "start a read-only research thread, without the repository's settings, in repo {{.machine}} (model model {{.effort}}, effort high, machine worker {{.repo}})?",
+    "ja": "repo {{.machine}} でリポジトリの設定を使わず、読み取り専用の調査スレッドを開始する (モデル model {{.effort}}, 推論の強度 high, マシン worker {{.repo}})?"
+  },
+  {
+    "name": "target-send-answer0-settings0",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.target.send",
+          "params": {
+            "thread": "42"
+          }
+        },
+        "?"
+      ],
+      "separator": ""
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "send",
+      "Research": true,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 0,
+      "Question": "",
+      "Model": "",
+      "Effort": "",
+      "Machine": ""
+    },
+    "en": "send to thread 42?",
+    "ja": "スレッド 42 に送信する?"
+  },
+  {
+    "name": "target-send-answer0-settings1",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.target.send",
+          "params": {
+            "thread": "42"
+          }
+        },
+        " (",
+        {
+          "parts": [
+            {
+              "id": "question.setting.model",
+              "params": {
+                "model": "model {{.effort}}"
+              }
+            }
+          ],
+          "separator": ", "
+        },
+        ")",
+        "?"
+      ],
+      "separator": ""
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "send",
+      "Research": true,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 0,
+      "Question": "",
+      "Model": "model {{.effort}}",
+      "Effort": "",
+      "Machine": ""
+    },
+    "en": "send to thread 42 (model model {{.effort}})?",
+    "ja": "スレッド 42 に送信する (モデル model {{.effort}})?"
+  },
+  {
+    "name": "target-send-answer0-settings2",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.target.send",
+          "params": {
+            "thread": "42"
+          }
+        },
+        " (",
+        {
+          "parts": [
+            {
+              "id": "question.setting.effort",
+              "params": {
+                "effort": "high"
+              }
+            }
+          ],
+          "separator": ", "
+        },
+        ")",
+        "?"
+      ],
+      "separator": ""
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "send",
+      "Research": true,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 0,
+      "Question": "",
+      "Model": "",
+      "Effort": "high",
+      "Machine": ""
+    },
+    "en": "send to thread 42 (effort high)?",
+    "ja": "スレッド 42 に送信する (推論の強度 high)?"
+  },
+  {
+    "name": "target-send-answer0-settings4",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.target.send",
+          "params": {
+            "thread": "42"
+          }
+        },
+        " (",
+        {
+          "parts": [
+            {
+              "id": "question.setting.machine",
+              "params": {
+                "machine": "worker {{.repo}}"
+              }
+            }
+          ],
+          "separator": ", "
+        },
+        ")",
+        "?"
+      ],
+      "separator": ""
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "send",
+      "Research": true,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 0,
+      "Question": "",
+      "Model": "",
+      "Effort": "",
+      "Machine": "worker {{.repo}}"
+    },
+    "en": "send to thread 42 (machine worker {{.repo}})?",
+    "ja": "スレッド 42 に送信する (マシン worker {{.repo}})?"
+  },
+  {
+    "name": "target-send-answer0-settings7",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.target.send",
+          "params": {
+            "thread": "42"
+          }
+        },
+        " (",
+        {
+          "parts": [
+            {
+              "id": "question.setting.model",
+              "params": {
+                "model": "model {{.effort}}"
+              }
+            },
+            {
+              "id": "question.setting.effort",
+              "params": {
+                "effort": "high"
+              }
+            },
+            {
+              "id": "question.setting.machine",
+              "params": {
+                "machine": "worker {{.repo}}"
+              }
+            }
+          ],
+          "separator": ", "
+        },
+        ")",
+        "?"
+      ],
+      "separator": ""
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "send",
+      "Research": true,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 0,
+      "Question": "",
+      "Model": "model {{.effort}}",
+      "Effort": "high",
+      "Machine": "worker {{.repo}}"
+    },
+    "en": "send to thread 42 (model model {{.effort}}, effort high, machine worker {{.repo}})?",
+    "ja": "スレッド 42 に送信する (モデル model {{.effort}}, 推論の強度 high, マシン worker {{.repo}})?"
+  },
+  {
+    "name": "target-send-answer1-settings0",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.target.send",
+          "params": {
+            "thread": "42"
+          }
+        },
+        {
+          "id": "question.target.answer_suffix",
+          "params": {}
+        },
+        "?"
+      ],
+      "separator": ""
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "send",
+      "Research": true,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 0,
+      "Question": "opaque-question",
+      "Model": "",
+      "Effort": "",
+      "Machine": ""
+    },
+    "en": "send to thread 42, as the answer to its open question?",
+    "ja": "スレッド 42 に送信する（未回答の質問への回答として）?"
+  },
+  {
+    "name": "target-send-answer1-settings1",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.target.send",
+          "params": {
+            "thread": "42"
+          }
+        },
+        {
+          "id": "question.target.answer_suffix",
+          "params": {}
+        },
+        " (",
+        {
+          "parts": [
+            {
+              "id": "question.setting.model",
+              "params": {
+                "model": "model {{.effort}}"
+              }
+            }
+          ],
+          "separator": ", "
+        },
+        ")",
+        "?"
+      ],
+      "separator": ""
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "send",
+      "Research": true,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 0,
+      "Question": "opaque-question",
+      "Model": "model {{.effort}}",
+      "Effort": "",
+      "Machine": ""
+    },
+    "en": "send to thread 42, as the answer to its open question (model model {{.effort}})?",
+    "ja": "スレッド 42 に送信する（未回答の質問への回答として） (モデル model {{.effort}})?"
+  },
+  {
+    "name": "target-send-answer1-settings2",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.target.send",
+          "params": {
+            "thread": "42"
+          }
+        },
+        {
+          "id": "question.target.answer_suffix",
+          "params": {}
+        },
+        " (",
+        {
+          "parts": [
+            {
+              "id": "question.setting.effort",
+              "params": {
+                "effort": "high"
+              }
+            }
+          ],
+          "separator": ", "
+        },
+        ")",
+        "?"
+      ],
+      "separator": ""
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "send",
+      "Research": true,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 0,
+      "Question": "opaque-question",
+      "Model": "",
+      "Effort": "high",
+      "Machine": ""
+    },
+    "en": "send to thread 42, as the answer to its open question (effort high)?",
+    "ja": "スレッド 42 に送信する（未回答の質問への回答として） (推論の強度 high)?"
+  },
+  {
+    "name": "target-send-answer1-settings4",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.target.send",
+          "params": {
+            "thread": "42"
+          }
+        },
+        {
+          "id": "question.target.answer_suffix",
+          "params": {}
+        },
+        " (",
+        {
+          "parts": [
+            {
+              "id": "question.setting.machine",
+              "params": {
+                "machine": "worker {{.repo}}"
+              }
+            }
+          ],
+          "separator": ", "
+        },
+        ")",
+        "?"
+      ],
+      "separator": ""
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "send",
+      "Research": true,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 0,
+      "Question": "opaque-question",
+      "Model": "",
+      "Effort": "",
+      "Machine": "worker {{.repo}}"
+    },
+    "en": "send to thread 42, as the answer to its open question (machine worker {{.repo}})?",
+    "ja": "スレッド 42 に送信する（未回答の質問への回答として） (マシン worker {{.repo}})?"
+  },
+  {
+    "name": "target-send-answer1-settings7",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.target.send",
+          "params": {
+            "thread": "42"
+          }
+        },
+        {
+          "id": "question.target.answer_suffix",
+          "params": {}
+        },
+        " (",
+        {
+          "parts": [
+            {
+              "id": "question.setting.model",
+              "params": {
+                "model": "model {{.effort}}"
+              }
+            },
+            {
+              "id": "question.setting.effort",
+              "params": {
+                "effort": "high"
+              }
+            },
+            {
+              "id": "question.setting.machine",
+              "params": {
+                "machine": "worker {{.repo}}"
+              }
+            }
+          ],
+          "separator": ", "
+        },
+        ")",
+        "?"
+      ],
+      "separator": ""
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "send",
+      "Research": true,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 0,
+      "Question": "opaque-question",
+      "Model": "model {{.effort}}",
+      "Effort": "high",
+      "Machine": "worker {{.repo}}"
+    },
+    "en": "send to thread 42, as the answer to its open question (model model {{.effort}}, effort high, machine worker {{.repo}})?",
+    "ja": "スレッド 42 に送信する（未回答の質問への回答として） (モデル model {{.effort}}, 推論の強度 high, マシン worker {{.repo}})?"
+  },
+  {
+    "name": "target-deferred-answer0-settings0",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.target.deferred",
+          "params": {
+            "thread": "42",
+            "deferred": "9"
+          }
+        },
+        "?"
+      ],
+      "separator": ""
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "send",
+      "Research": true,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 9,
+      "Question": "",
+      "Model": "",
+      "Effort": "",
+      "Machine": ""
+    },
+    "en": "queue deferred instruction 9 for the same worker of thread 42?",
+    "ja": "スレッド 42 の同じワーカー宛てに遅延指示 9 をキュー登録する?"
+  },
+  {
+    "name": "target-deferred-answer0-settings1",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.target.deferred",
+          "params": {
+            "thread": "42",
+            "deferred": "9"
+          }
+        },
+        " (",
+        {
+          "parts": [
+            {
+              "id": "question.setting.model",
+              "params": {
+                "model": "model {{.effort}}"
+              }
+            }
+          ],
+          "separator": ", "
+        },
+        ")",
+        "?"
+      ],
+      "separator": ""
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "send",
+      "Research": true,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 9,
+      "Question": "",
+      "Model": "model {{.effort}}",
+      "Effort": "",
+      "Machine": ""
+    },
+    "en": "queue deferred instruction 9 for the same worker of thread 42 (model model {{.effort}})?",
+    "ja": "スレッド 42 の同じワーカー宛てに遅延指示 9 をキュー登録する (モデル model {{.effort}})?"
+  },
+  {
+    "name": "target-deferred-answer0-settings2",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.target.deferred",
+          "params": {
+            "thread": "42",
+            "deferred": "9"
+          }
+        },
+        " (",
+        {
+          "parts": [
+            {
+              "id": "question.setting.effort",
+              "params": {
+                "effort": "high"
+              }
+            }
+          ],
+          "separator": ", "
+        },
+        ")",
+        "?"
+      ],
+      "separator": ""
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "send",
+      "Research": true,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 9,
+      "Question": "",
+      "Model": "",
+      "Effort": "high",
+      "Machine": ""
+    },
+    "en": "queue deferred instruction 9 for the same worker of thread 42 (effort high)?",
+    "ja": "スレッド 42 の同じワーカー宛てに遅延指示 9 をキュー登録する (推論の強度 high)?"
+  },
+  {
+    "name": "target-deferred-answer0-settings4",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.target.deferred",
+          "params": {
+            "thread": "42",
+            "deferred": "9"
+          }
+        },
+        " (",
+        {
+          "parts": [
+            {
+              "id": "question.setting.machine",
+              "params": {
+                "machine": "worker {{.repo}}"
+              }
+            }
+          ],
+          "separator": ", "
+        },
+        ")",
+        "?"
+      ],
+      "separator": ""
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "send",
+      "Research": true,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 9,
+      "Question": "",
+      "Model": "",
+      "Effort": "",
+      "Machine": "worker {{.repo}}"
+    },
+    "en": "queue deferred instruction 9 for the same worker of thread 42 (machine worker {{.repo}})?",
+    "ja": "スレッド 42 の同じワーカー宛てに遅延指示 9 をキュー登録する (マシン worker {{.repo}})?"
+  },
+  {
+    "name": "target-deferred-answer0-settings7",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.target.deferred",
+          "params": {
+            "thread": "42",
+            "deferred": "9"
+          }
+        },
+        " (",
+        {
+          "parts": [
+            {
+              "id": "question.setting.model",
+              "params": {
+                "model": "model {{.effort}}"
+              }
+            },
+            {
+              "id": "question.setting.effort",
+              "params": {
+                "effort": "high"
+              }
+            },
+            {
+              "id": "question.setting.machine",
+              "params": {
+                "machine": "worker {{.repo}}"
+              }
+            }
+          ],
+          "separator": ", "
+        },
+        ")",
+        "?"
+      ],
+      "separator": ""
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "send",
+      "Research": true,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 9,
+      "Question": "",
+      "Model": "model {{.effort}}",
+      "Effort": "high",
+      "Machine": "worker {{.repo}}"
+    },
+    "en": "queue deferred instruction 9 for the same worker of thread 42 (model model {{.effort}}, effort high, machine worker {{.repo}})?",
+    "ja": "スレッド 42 の同じワーカー宛てに遅延指示 9 をキュー登録する (モデル model {{.effort}}, 推論の強度 high, マシン worker {{.repo}})?"
+  },
+  {
+    "name": "target-deferred-answer1-settings0",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.target.deferred",
+          "params": {
+            "thread": "42",
+            "deferred": "9"
+          }
+        },
+        {
+          "id": "question.target.answer_suffix",
+          "params": {}
+        },
+        "?"
+      ],
+      "separator": ""
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "send",
+      "Research": true,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 9,
+      "Question": "opaque-question",
+      "Model": "",
+      "Effort": "",
+      "Machine": ""
+    },
+    "en": "queue deferred instruction 9 for the same worker of thread 42, as the answer to its open question?",
+    "ja": "スレッド 42 の同じワーカー宛てに遅延指示 9 をキュー登録する（未回答の質問への回答として）?"
+  },
+  {
+    "name": "target-deferred-answer1-settings1",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.target.deferred",
+          "params": {
+            "thread": "42",
+            "deferred": "9"
+          }
+        },
+        {
+          "id": "question.target.answer_suffix",
+          "params": {}
+        },
+        " (",
+        {
+          "parts": [
+            {
+              "id": "question.setting.model",
+              "params": {
+                "model": "model {{.effort}}"
+              }
+            }
+          ],
+          "separator": ", "
+        },
+        ")",
+        "?"
+      ],
+      "separator": ""
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "send",
+      "Research": true,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 9,
+      "Question": "opaque-question",
+      "Model": "model {{.effort}}",
+      "Effort": "",
+      "Machine": ""
+    },
+    "en": "queue deferred instruction 9 for the same worker of thread 42, as the answer to its open question (model model {{.effort}})?",
+    "ja": "スレッド 42 の同じワーカー宛てに遅延指示 9 をキュー登録する（未回答の質問への回答として） (モデル model {{.effort}})?"
+  },
+  {
+    "name": "target-deferred-answer1-settings2",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.target.deferred",
+          "params": {
+            "thread": "42",
+            "deferred": "9"
+          }
+        },
+        {
+          "id": "question.target.answer_suffix",
+          "params": {}
+        },
+        " (",
+        {
+          "parts": [
+            {
+              "id": "question.setting.effort",
+              "params": {
+                "effort": "high"
+              }
+            }
+          ],
+          "separator": ", "
+        },
+        ")",
+        "?"
+      ],
+      "separator": ""
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "send",
+      "Research": true,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 9,
+      "Question": "opaque-question",
+      "Model": "",
+      "Effort": "high",
+      "Machine": ""
+    },
+    "en": "queue deferred instruction 9 for the same worker of thread 42, as the answer to its open question (effort high)?",
+    "ja": "スレッド 42 の同じワーカー宛てに遅延指示 9 をキュー登録する（未回答の質問への回答として） (推論の強度 high)?"
+  },
+  {
+    "name": "target-deferred-answer1-settings4",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.target.deferred",
+          "params": {
+            "thread": "42",
+            "deferred": "9"
+          }
+        },
+        {
+          "id": "question.target.answer_suffix",
+          "params": {}
+        },
+        " (",
+        {
+          "parts": [
+            {
+              "id": "question.setting.machine",
+              "params": {
+                "machine": "worker {{.repo}}"
+              }
+            }
+          ],
+          "separator": ", "
+        },
+        ")",
+        "?"
+      ],
+      "separator": ""
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "send",
+      "Research": true,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 9,
+      "Question": "opaque-question",
+      "Model": "",
+      "Effort": "",
+      "Machine": "worker {{.repo}}"
+    },
+    "en": "queue deferred instruction 9 for the same worker of thread 42, as the answer to its open question (machine worker {{.repo}})?",
+    "ja": "スレッド 42 の同じワーカー宛てに遅延指示 9 をキュー登録する（未回答の質問への回答として） (マシン worker {{.repo}})?"
+  },
+  {
+    "name": "target-deferred-answer1-settings7",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.target.deferred",
+          "params": {
+            "thread": "42",
+            "deferred": "9"
+          }
+        },
+        {
+          "id": "question.target.answer_suffix",
+          "params": {}
+        },
+        " (",
+        {
+          "parts": [
+            {
+              "id": "question.setting.model",
+              "params": {
+                "model": "model {{.effort}}"
+              }
+            },
+            {
+              "id": "question.setting.effort",
+              "params": {
+                "effort": "high"
+              }
+            },
+            {
+              "id": "question.setting.machine",
+              "params": {
+                "machine": "worker {{.repo}}"
+              }
+            }
+          ],
+          "separator": ", "
+        },
+        ")",
+        "?"
+      ],
+      "separator": ""
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "send",
+      "Research": true,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 9,
+      "Question": "opaque-question",
+      "Model": "model {{.effort}}",
+      "Effort": "high",
+      "Machine": "worker {{.repo}}"
+    },
+    "en": "queue deferred instruction 9 for the same worker of thread 42, as the answer to its open question (model model {{.effort}}, effort high, machine worker {{.repo}})?",
+    "ja": "スレッド 42 の同じワーカー宛てに遅延指示 9 をキュー登録する（未回答の質問への回答として） (モデル model {{.effort}}, 推論の強度 high, マシン worker {{.repo}})?"
+  },
+  {
+    "name": "result-start-run-reason1",
+    "recipe": {
+      "id": "question.proposal.started",
+      "params": {
+        "principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+        "proposal": "7",
+        "thread": "42"
+      }
+    },
+    "producer": "proposalDone",
+    "event": {
+      "Action": "start",
+      "Outcome": "run",
+      "Principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+      "Number": 7,
+      "Target": 42,
+      "Reason": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+    },
+    "en": "Approved by {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1: proposal 7 started thread 42.",
+    "ja": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1 が承認: 提案 7 によりスレッド 42 を開始しました。"
+  },
+  {
+    "name": "result-start-refused-reason1",
+    "recipe": {
+      "id": "question.proposal.refused",
+      "params": {
+        "principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+        "proposal": "7",
+        "result": {
+          "id": "question.result.not_started",
+          "params": {}
+        }
+      }
+    },
+    "producer": "proposalDone",
+    "event": {
+      "Action": "start",
+      "Outcome": "refused",
+      "Principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+      "Number": 7,
+      "Target": 42,
+      "Reason": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+    },
+    "en": "Refused by {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1: proposal 7 was not started.",
+    "ja": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1 が拒否: 提案 7 は開始されませんでした。"
+  },
+  {
+    "name": "result-start-busy-reason1",
+    "recipe": {
+      "id": "question.proposal.busy",
+      "params": {
+        "principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+        "proposal": "7",
+        "result": {
+          "id": "question.result.not_started",
+          "params": {}
+        },
+        "thread": "42"
+      }
+    },
+    "producer": "proposalDone",
+    "event": {
+      "Action": "start",
+      "Outcome": "busy",
+      "Principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+      "Number": 7,
+      "Target": 42,
+      "Reason": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+    },
+    "en": "Approved by {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1, but thread 42 was running a turn or waiting on a question: proposal 7 was not started.",
+    "ja": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1 が承認しましたが、スレッド 42 はターンの実行中または回答待ちのため、提案 7 は開始されませんでした。"
+  },
+  {
+    "name": "result-start-ended-reason1",
+    "recipe": {
+      "id": "question.proposal.ended",
+      "params": {
+        "principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+        "proposal": "7",
+        "result": {
+          "id": "question.result.not_started",
+          "params": {}
+        },
+        "thread": "42"
+      }
+    },
+    "producer": "proposalDone",
+    "event": {
+      "Action": "start",
+      "Outcome": "ended",
+      "Principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+      "Number": 7,
+      "Target": 42,
+      "Reason": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+    },
+    "en": "Approved by {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1, but the question of thread 42 it answered was no longer open: proposal 7 was not started.",
+    "ja": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1 が承認しましたが、回答先のスレッド 42 の質問はすでに終了していたため、提案 7 は開始されませんでした。"
+  },
+  {
+    "name": "result-start-closed-reason1",
+    "recipe": {
+      "id": "question.proposal.closed",
+      "params": {
+        "principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+        "proposal": "7",
+        "result": {
+          "id": "question.result.not_started",
+          "params": {}
+        },
+        "thread": "42"
+      }
+    },
+    "producer": "proposalDone",
+    "event": {
+      "Action": "start",
+      "Outcome": "closed",
+      "Principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+      "Number": 7,
+      "Target": 42,
+      "Reason": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+    },
+    "en": "Approved by {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1, but thread 42 is closed: proposal 7 was not started.",
+    "ja": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1 が承認しましたが、スレッド 42 は閉じられているため、提案 7 は開始されませんでした。"
+  },
+  {
+    "name": "result-start-future_{{.reason}}-reason1",
+    "recipe": {
+      "id": "question.proposal.failed",
+      "params": {
+        "principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+        "proposal": "7",
+        "result": {
+          "id": "question.result.not_started",
+          "params": {}
+        },
+        "reason": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+      }
+    },
+    "producer": "proposalDone",
+    "event": {
+      "Action": "start",
+      "Outcome": "future_{{.reason}}",
+      "Principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+      "Number": 7,
+      "Target": 42,
+      "Reason": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+    },
+    "en": "Approved by {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1, but proposal 7 was not started: {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1.",
+    "ja": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1 が承認しましたが、提案 7 は開始されませんでした: {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1。"
+  },
+  {
+    "name": "result-start-future_{{.reason}}-reason0",
+    "recipe": {
+      "id": "question.proposal.failed",
+      "params": {
+        "principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+        "proposal": "7",
+        "result": {
+          "id": "question.result.not_started",
+          "params": {}
+        },
+        "reason": ""
+      }
+    },
+    "producer": "proposalDone",
+    "event": {
+      "Action": "start",
+      "Outcome": "future_{{.reason}}",
+      "Principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+      "Number": 7,
+      "Target": 42,
+      "Reason": ""
+    },
+    "en": "Approved by {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1, but proposal 7 was not started: .",
+    "ja": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1 が承認しましたが、提案 7 は開始されませんでした: 。"
+  },
+  {
+    "name": "result-start-empty-reason1",
+    "recipe": {
+      "id": "question.proposal.failed",
+      "params": {
+        "principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+        "proposal": "7",
+        "result": {
+          "id": "question.result.not_started",
+          "params": {}
+        },
+        "reason": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+      }
+    },
+    "producer": "proposalDone",
+    "event": {
+      "Action": "start",
+      "Outcome": "",
+      "Principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+      "Number": 7,
+      "Target": 42,
+      "Reason": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+    },
+    "en": "Approved by {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1, but proposal 7 was not started: {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1.",
+    "ja": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1 が承認しましたが、提案 7 は開始されませんでした: {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1。"
+  },
+  {
+    "name": "result-start-empty-reason0",
+    "recipe": {
+      "id": "question.proposal.failed",
+      "params": {
+        "principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+        "proposal": "7",
+        "result": {
+          "id": "question.result.not_started",
+          "params": {}
+        },
+        "reason": ""
+      }
+    },
+    "producer": "proposalDone",
+    "event": {
+      "Action": "start",
+      "Outcome": "",
+      "Principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+      "Number": 7,
+      "Target": 42,
+      "Reason": ""
+    },
+    "en": "Approved by {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1, but proposal 7 was not started: .",
+    "ja": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1 が承認しましたが、提案 7 は開始されませんでした: 。"
+  },
+  {
+    "name": "result-send-run-reason1",
+    "recipe": {
+      "id": "question.proposal.sent",
+      "params": {
+        "principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+        "proposal": "7",
+        "thread": "42"
+      }
+    },
+    "producer": "proposalDone",
+    "event": {
+      "Action": "send",
+      "Outcome": "run",
+      "Principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+      "Number": 7,
+      "Target": 42,
+      "Reason": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+    },
+    "en": "Approved by {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1: proposal 7 was sent to thread 42.",
+    "ja": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1 が承認: 提案 7 をスレッド 42 に送信しました。"
+  },
+  {
+    "name": "result-send-refused-reason1",
+    "recipe": {
+      "id": "question.proposal.refused",
+      "params": {
+        "principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+        "proposal": "7",
+        "result": {
+          "id": "question.result.not_sent",
+          "params": {}
+        }
+      }
+    },
+    "producer": "proposalDone",
+    "event": {
+      "Action": "send",
+      "Outcome": "refused",
+      "Principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+      "Number": 7,
+      "Target": 42,
+      "Reason": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+    },
+    "en": "Refused by {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1: proposal 7 was not sent.",
+    "ja": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1 が拒否: 提案 7 は送信されませんでした。"
+  },
+  {
+    "name": "result-send-busy-reason1",
+    "recipe": {
+      "id": "question.proposal.busy",
+      "params": {
+        "principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+        "proposal": "7",
+        "result": {
+          "id": "question.result.not_sent",
+          "params": {}
+        },
+        "thread": "42"
+      }
+    },
+    "producer": "proposalDone",
+    "event": {
+      "Action": "send",
+      "Outcome": "busy",
+      "Principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+      "Number": 7,
+      "Target": 42,
+      "Reason": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+    },
+    "en": "Approved by {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1, but thread 42 was running a turn or waiting on a question: proposal 7 was not sent.",
+    "ja": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1 が承認しましたが、スレッド 42 はターンの実行中または回答待ちのため、提案 7 は送信されませんでした。"
+  },
+  {
+    "name": "result-send-ended-reason1",
+    "recipe": {
+      "id": "question.proposal.ended",
+      "params": {
+        "principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+        "proposal": "7",
+        "result": {
+          "id": "question.result.not_sent",
+          "params": {}
+        },
+        "thread": "42"
+      }
+    },
+    "producer": "proposalDone",
+    "event": {
+      "Action": "send",
+      "Outcome": "ended",
+      "Principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+      "Number": 7,
+      "Target": 42,
+      "Reason": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+    },
+    "en": "Approved by {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1, but the question of thread 42 it answered was no longer open: proposal 7 was not sent.",
+    "ja": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1 が承認しましたが、回答先のスレッド 42 の質問はすでに終了していたため、提案 7 は送信されませんでした。"
+  },
+  {
+    "name": "result-send-closed-reason1",
+    "recipe": {
+      "id": "question.proposal.closed",
+      "params": {
+        "principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+        "proposal": "7",
+        "result": {
+          "id": "question.result.not_sent",
+          "params": {}
+        },
+        "thread": "42"
+      }
+    },
+    "producer": "proposalDone",
+    "event": {
+      "Action": "send",
+      "Outcome": "closed",
+      "Principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+      "Number": 7,
+      "Target": 42,
+      "Reason": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+    },
+    "en": "Approved by {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1, but thread 42 is closed: proposal 7 was not sent.",
+    "ja": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1 が承認しましたが、スレッド 42 は閉じられているため、提案 7 は送信されませんでした。"
+  },
+  {
+    "name": "result-send-future_{{.reason}}-reason1",
+    "recipe": {
+      "id": "question.proposal.failed",
+      "params": {
+        "principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+        "proposal": "7",
+        "result": {
+          "id": "question.result.not_sent",
+          "params": {}
+        },
+        "reason": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+      }
+    },
+    "producer": "proposalDone",
+    "event": {
+      "Action": "send",
+      "Outcome": "future_{{.reason}}",
+      "Principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+      "Number": 7,
+      "Target": 42,
+      "Reason": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+    },
+    "en": "Approved by {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1, but proposal 7 was not sent: {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1.",
+    "ja": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1 が承認しましたが、提案 7 は送信されませんでした: {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1。"
+  },
+  {
+    "name": "result-send-future_{{.reason}}-reason0",
+    "recipe": {
+      "id": "question.proposal.failed",
+      "params": {
+        "principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+        "proposal": "7",
+        "result": {
+          "id": "question.result.not_sent",
+          "params": {}
+        },
+        "reason": ""
+      }
+    },
+    "producer": "proposalDone",
+    "event": {
+      "Action": "send",
+      "Outcome": "future_{{.reason}}",
+      "Principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+      "Number": 7,
+      "Target": 42,
+      "Reason": ""
+    },
+    "en": "Approved by {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1, but proposal 7 was not sent: .",
+    "ja": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1 が承認しましたが、提案 7 は送信されませんでした: 。"
+  },
+  {
+    "name": "result-send-empty-reason1",
+    "recipe": {
+      "id": "question.proposal.failed",
+      "params": {
+        "principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+        "proposal": "7",
+        "result": {
+          "id": "question.result.not_sent",
+          "params": {}
+        },
+        "reason": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+      }
+    },
+    "producer": "proposalDone",
+    "event": {
+      "Action": "send",
+      "Outcome": "",
+      "Principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+      "Number": 7,
+      "Target": 42,
+      "Reason": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+    },
+    "en": "Approved by {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1, but proposal 7 was not sent: {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1.",
+    "ja": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1 が承認しましたが、提案 7 は送信されませんでした: {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1。"
+  },
+  {
+    "name": "result-send-empty-reason0",
+    "recipe": {
+      "id": "question.proposal.failed",
+      "params": {
+        "principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+        "proposal": "7",
+        "result": {
+          "id": "question.result.not_sent",
+          "params": {}
+        },
+        "reason": ""
+      }
+    },
+    "producer": "proposalDone",
+    "event": {
+      "Action": "send",
+      "Outcome": "",
+      "Principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+      "Number": 7,
+      "Target": 42,
+      "Reason": ""
+    },
+    "en": "Approved by {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1, but proposal 7 was not sent: .",
+    "ja": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1 が承認しましたが、提案 7 は送信されませんでした: 。"
+  },
+  {
+    "name": "deferred-run",
+    "recipe": {
+      "id": "question.proposal.deferred_queued",
+      "params": {
+        "principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+        "deferred": "9",
+        "thread": "42"
+      }
+    },
+    "producer": "proposalDone",
+    "event": {
+      "Action": "send",
+      "Outcome": "run",
+      "Principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+      "Number": 7,
+      "Target": 42,
+      "Deferred": 9,
+      "Reason": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+    },
+    "en": "Approved by {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1: deferred instruction 9 is queued for the same worker of thread 42; delivery is not yet confirmed.",
+    "ja": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1 が承認: 遅延指示 9 をスレッド 42 の同じワーカー宛てにキュー登録しました。配送はまだ確認されていません。"
+  },
+  {
+    "name": "deferred-refused",
+    "recipe": {
+      "id": "question.proposal.deferred_not_queued",
+      "params": {
+        "deferred": "9",
+        "proposal": "7",
+        "outcome": "refused",
+        "reason": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+      }
+    },
+    "producer": "proposalDone",
+    "event": {
+      "Action": "send",
+      "Outcome": "refused",
+      "Principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+      "Number": 7,
+      "Target": 42,
+      "Deferred": 9,
+      "Reason": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+    },
+    "en": "Deferred instruction 9 was not queued: proposal 7 outcome refused. {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+    "ja": "遅延指示 9 はキュー登録されませんでした: 提案 7 の結果 refused。{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+  },
+  {
+    "name": "deferred-busy",
+    "recipe": {
+      "id": "question.proposal.deferred_not_queued",
+      "params": {
+        "deferred": "9",
+        "proposal": "7",
+        "outcome": "busy",
+        "reason": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+      }
+    },
+    "producer": "proposalDone",
+    "event": {
+      "Action": "send",
+      "Outcome": "busy",
+      "Principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+      "Number": 7,
+      "Target": 42,
+      "Deferred": 9,
+      "Reason": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+    },
+    "en": "Deferred instruction 9 was not queued: proposal 7 outcome busy. {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+    "ja": "遅延指示 9 はキュー登録されませんでした: 提案 7 の結果 busy。{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+  },
+  {
+    "name": "deferred-ended",
+    "recipe": {
+      "id": "question.proposal.deferred_not_queued",
+      "params": {
+        "deferred": "9",
+        "proposal": "7",
+        "outcome": "ended",
+        "reason": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+      }
+    },
+    "producer": "proposalDone",
+    "event": {
+      "Action": "send",
+      "Outcome": "ended",
+      "Principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+      "Number": 7,
+      "Target": 42,
+      "Deferred": 9,
+      "Reason": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+    },
+    "en": "Deferred instruction 9 was not queued: proposal 7 outcome ended. {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+    "ja": "遅延指示 9 はキュー登録されませんでした: 提案 7 の結果 ended。{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+  },
+  {
+    "name": "deferred-closed",
+    "recipe": {
+      "id": "question.proposal.deferred_not_queued",
+      "params": {
+        "deferred": "9",
+        "proposal": "7",
+        "outcome": "closed",
+        "reason": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+      }
+    },
+    "producer": "proposalDone",
+    "event": {
+      "Action": "send",
+      "Outcome": "closed",
+      "Principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+      "Number": 7,
+      "Target": 42,
+      "Deferred": 9,
+      "Reason": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+    },
+    "en": "Deferred instruction 9 was not queued: proposal 7 outcome closed. {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+    "ja": "遅延指示 9 はキュー登録されませんでした: 提案 7 の結果 closed。{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+  },
+  {
+    "name": "deferred-future_{{.reason}}",
+    "recipe": {
+      "id": "question.proposal.deferred_not_queued",
+      "params": {
+        "deferred": "9",
+        "proposal": "7",
+        "outcome": "future_{{.reason}}",
+        "reason": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+      }
+    },
+    "producer": "proposalDone",
+    "event": {
+      "Action": "send",
+      "Outcome": "future_{{.reason}}",
+      "Principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+      "Number": 7,
+      "Target": 42,
+      "Deferred": 9,
+      "Reason": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+    },
+    "en": "Deferred instruction 9 was not queued: proposal 7 outcome future_{{.reason}}. {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+    "ja": "遅延指示 9 はキュー登録されませんでした: 提案 7 の結果 future_{{.reason}}。{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+  },
+  {
+    "name": "deferred-empty",
+    "recipe": {
+      "id": "question.proposal.deferred_not_queued",
+      "params": {
+        "deferred": "9",
+        "proposal": "7",
+        "outcome": "",
+        "reason": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+      }
+    },
+    "producer": "proposalDone",
+    "event": {
+      "Action": "send",
+      "Outcome": "",
+      "Principal": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+      "Number": 7,
+      "Target": 42,
+      "Deferred": 9,
+      "Reason": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+    },
+    "en": "Deferred instruction 9 was not queued: proposal 7 outcome . {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+    "ja": "遅延指示 9 はキュー登録されませんでした: 提案 7 の結果 。{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+  },
+  {
+    "name": "confirmation-interrupt-buttons0",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.interrupt.confirm",
+          "params": {
+            "thread": "42"
+          }
+        },
+        "\n",
+        "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+        {
+          "id": "question.no_buttons",
+          "params": {}
+        }
+      ],
+      "separator": ""
+    },
+    "producer": "",
+    "event": {},
+    "en": "Interrupt thread 42?\n{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1\nThis chat service shows no buttons, so this cannot be approved here.",
+    "ja": "スレッド 42 に割り込みますか？\n{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1\nこのチャットサービスにはボタンが表示されないため、ここでは承認できません。"
+  },
+  {
+    "name": "confirmation-interrupt-buttons1",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.interrupt.confirm",
+          "params": {
+            "thread": "42"
+          }
+        },
+        "\n",
+        "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+      ],
+      "separator": ""
+    },
+    "producer": "",
+    "event": {},
+    "en": "Interrupt thread 42?\n{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+    "ja": "スレッド 42 に割り込みますか？\n{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+  },
+  {
+    "name": "confirmation-proposal-buttons0",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.proposal.heading",
+          "params": {
+            "proposal": "7",
+            "target": "> send to thread 42?"
+          }
+        },
+        "\n",
+        "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+        {
+          "id": "question.no_buttons",
+          "params": {}
+        }
+      ],
+      "separator": ""
+    },
+    "producer": "",
+    "event": {},
+    "en": "Proposal 7 of the supervisor:\n> send to thread 42?\n{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1\nThis chat service shows no buttons, so this cannot be approved here.",
+    "ja": "スーパーバイザーの提案 7:\n> send to thread 42?\n{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1\nこのチャットサービスにはボタンが表示されないため、ここでは承認できません。"
+  },
+  {
+    "name": "confirmation-proposal-buttons1",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.proposal.heading",
+          "params": {
+            "proposal": "7",
+            "target": "> send to thread 42?"
+          }
+        },
+        "\n",
+        "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+      ],
+      "separator": ""
+    },
+    "producer": "",
+    "event": {},
+    "en": "Proposal 7 of the supervisor:\n> send to thread 42?\n{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+    "ja": "スーパーバイザーの提案 7:\n> send to thread 42?\n{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+  },
+  {
+    "name": "question-done-answered",
+    "recipe": {
+      "parts": [
+        "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+        "\n\n",
+        {
+          "id": "question.answered",
+          "params": {
+            "answer": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+          }
+        }
+      ],
+      "separator": ""
+    },
+    "producer": "",
+    "event": {},
+    "en": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1\n\nAnswered: {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+    "ja": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1\n\n回答済み: {{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1"
+  },
+  {
+    "name": "question-done-withdrawn",
+    "recipe": {
+      "parts": [
+        "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1",
+        "\n\n",
+        {
+          "id": "question.withdrawn",
+          "params": {}
+        }
+      ],
+      "separator": ""
+    },
+    "producer": "",
+    "event": {},
+    "en": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1\n\n(No longer waiting for an answer.)",
+    "ja": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1\n\n（回答待ちは終了しました。）"
+  }
+]

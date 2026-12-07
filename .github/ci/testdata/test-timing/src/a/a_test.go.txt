@@ -1,0 +1,25 @@
+package a
+
+import (
+	"testing"
+	"time"
+)
+
+func TestSerial(t *testing.T) { t.Log("serial private-log-marker"); time.Sleep(20 * time.Millisecond) }
+
+func TestParallelOne(t *testing.T) {
+	t.Parallel()
+	time.Sleep(30 * time.Millisecond)
+}
+
+func TestParallelTwo(t *testing.T) {
+	t.Parallel()
+	t.Run("sub case/with space", func(t *testing.T) { t.Log("subtest private-log-marker") })
+	time.Sleep(10 * time.Millisecond)
+}
+
+func TestSkipped(t *testing.T) { t.Skip("private-skip-reason") }
+
+func TestFails(t *testing.T) {
+	t.Run("inner", func(t *testing.T) { t.Error("private-failure-text") })
+}

@@ -322,7 +322,7 @@ func (a *api) hold(ctx context.Context, id control.ThreadID, kind, key, request 
 			}
 			request = ""
 		}
-		if kind == "send" && state == control.Waiting && !a.caller.NoAnswer {
+		if kind == "send" && questionOpen(state) && !a.caller.NoAnswer {
 			if err := tx.QueryRowContext(ctx, `SELECT handle FROM requests WHERE session_id=? AND state='open' ORDER BY id DESC LIMIT 1`, sid).Scan(&request); err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}
