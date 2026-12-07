@@ -50,13 +50,14 @@ func TestRepositoryEnvironmentReachesBothAdapters(t *testing.T) {
 	}
 	t.Setenv("GOFLAGS", "daemon-value")
 	t.Setenv("LANG", "daemon-lang")
-	// Codex refuses a repository value for a pass_env name, so there the
-	// repository adds GOFLAGS instead of replacing the daemon's.
+	// A repository may not replace a pass_env value, so it adds GOFLAGS here.
+	// Codex takes no repository environment at all (see
+	// TestRepositoryEnvironmentLaunchRefusesCodexCustomBindings).
 	for _, newAdapter := range []struct {
 		name, config string
 		passed       bool
 		new          func([]byte) (agent.Adapter, error)
-	}{{"claude-code", `{"pass_env":["GOFLAGS"]}`, true, claudecode.New}, {"codex", `{}`, false, codex.New}} {
+	}{{"claude-code", `{}`, false, claudecode.New}} {
 		t.Run(newAdapter.name, func(t *testing.T) {
 			real, err := newAdapter.new([]byte(newAdapter.config))
 			if err != nil {
@@ -233,14 +234,18 @@ func TestRepositoryEnvironmentLaunchRefusesLoginSelectors(t *testing.T) {
 			}
 			for _, name := range tc.names {
 				for _, value := range []string{"", "private-value"} {
-					err := checkRepositoryVariables(ad, map[string]string{"GOFLAGS": "-trimpath", name: value})
+					env := map[string]string{name: value}
+					if tc.name == claudecode.Name {
+						env["GOFLAGS"] = "-trimpath"
+					}
+					err := checkRepositoryVariables(ad, env)
 					if err == nil || !strings.Contains(err.Error(), name) || strings.Contains(err.Error(), "private-value") {
 						t.Errorf("%s=%q: %v; want a refusal naming the variable without its value", name, value, err)
 					}
 				}
 			}
-			if err := checkRepositoryVariables(ad, map[string]string{"GOFLAGS": "-trimpath", "HTTPS_PROXY": "http://proxy.invalid:3128", "EMPTY": ""}); err != nil {
-				t.Fatal(err)
+			if err := checkRepositoryVariables(ad, map[string]string{"GOFLAGS": "-trimpath", "HTTPS_PROXY": "http://proxy.invalid:3128", "EMPTY": ""}); (err == nil) != (tc.name == claudecode.Name) {
+				t.Fatalf("ordinary variables: %v; want accepted by Claude Code only", err)
 			}
 		})
 	}
@@ -248,14 +253,33 @@ func TestRepositoryEnvironmentLaunchRefusesLoginSelectors(t *testing.T) {
 
 // Codex's configuration can bind any variable to a provider credential
 // (env_key) or a request header (env_http_headers). hataori does not read
-// it, so the launch check refuses every pass_env name and every
-// credential-shaped name, set or empty.
+// it, so the launch check refuses every name, passed or not, set or empty.
 func TestRepositoryEnvironmentLaunchRefusesCodexCustomBindings(t *testing.T) {
-	ad, err := codex.New([]byte(`{"pass_env":["TEAM_TENANT","GOFLAGS"]}`))
+	for _, config := range []string{`{"pass_env":["TEAM_TENANT","GOFLAGS"]}`, `{}`} {
+		ad, err := codex.New([]byte(config))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"TEAM_TENANT", "GOFLAGS", "TEAM_LOGIN", "SERVICE_VALUE", "GIT_AUTHOR_NAME", "LANG", "TEAM_GATEWAY_TOKEN", "MISTRAL_API_KEY", "gateway_secret", "TEAM_AUTH", "SERVICE_PASSWORD"} {
+			for _, value := range []string{"", "private-value"} {
+				err := checkRepositoryVariables(ad, map[string]string{name: value})
+				if err == nil || !strings.Contains(err.Error(), name) || strings.Contains(err.Error(), "private-value") {
+					t.Errorf("%s: %s=%q: %v; want a refusal naming the variable without its value", config, name, value, err)
+				}
+			}
+		}
+	}
+}
+
+// A Claude Code credential helper (apiKeyHelper, the AWS and Google Cloud
+// helpers) runs with the session's environment, so a repository may not
+// replace or clear any variable the daemon passes.
+func TestRepositoryEnvironmentLaunchRefusesClaudeCodePassEnv(t *testing.T) {
+	ad, err := claudecode.New([]byte(`{"pass_env":["TEAM_VAULT_ROLE","GOFLAGS"]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"TEAM_TENANT", "GOFLAGS", "TEAM_GATEWAY_TOKEN", "MISTRAL_API_KEY", "gateway_secret", "TEAM_AUTH", "SERVICE_PASSWORD"} {
+	for _, name := range []string{"TEAM_VAULT_ROLE", "GOFLAGS"} {
 		for _, value := range []string{"", "private-value"} {
 			err := checkRepositoryVariables(ad, map[string]string{name: value})
 			if err == nil || !strings.Contains(err.Error(), name) || strings.Contains(err.Error(), "private-value") {
@@ -263,7 +287,7 @@ func TestRepositoryEnvironmentLaunchRefusesCodexCustomBindings(t *testing.T) {
 			}
 		}
 	}
-	if err := checkRepositoryVariables(ad, map[string]string{"GIT_AUTHOR_NAME": "fixture", "LANG": "repo-lang", "EMPTY": ""}); err != nil {
+	if err := checkRepositoryVariables(ad, map[string]string{"LANG": "repo-lang", "TEAM_TENANT": "fixture", "EMPTY": ""}); err != nil {
 		t.Fatal(err)
 	}
 }

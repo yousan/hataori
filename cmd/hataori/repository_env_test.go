@@ -56,7 +56,10 @@ func TestRepositoryEnvironmentLoginPolicy(t *testing.T) {
 			"OPENAI_FEDERATION_RULE_ID", "OPENAI_IDENTITY_TOKEN_FILE", "OPENAI_WORKLOAD_IDENTITY_CONTEXT",
 			"AZURE_OPENAI_API_KEY", "AWS_PROFILE", "AWS_REGION", "AWS_ACCESS_KEY_ID",
 			"GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_LOCATION",
-			"GCLOUD_PROJECT", "CLOUDSDK_CONFIG", "CODEX_CA_CERTIFICATE", "SSL_CERT_FILE", "SSL_CERT_DIR"}},
+			"GCLOUD_PROJECT", "CLOUDSDK_CONFIG", "CODEX_CA_CERTIFICATE", "SSL_CERT_FILE", "SSL_CERT_DIR",
+			// Codex's config may bind any name (env_key, env_http_headers), so
+			// it refuses every one, credential-shaped or not.
+			"TEAM_TENANT", "TEAM_LOGIN", "SERVICE_VALUE", "GOFLAGS", "LANG", "PATH", "EMPTY", "HTTPS_PROXY"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ad, err := tc.new([]byte(`{}`))
@@ -71,10 +74,13 @@ func TestRepositoryEnvironmentLoginPolicy(t *testing.T) {
 					t.Errorf("%s: %v; want a one-line key-specific refusal without the value", name, err)
 				}
 			}
+			if tc.name == codex.Name {
+				return
+			}
 			cfg := &instance.Config{Repositories: []instance.Repository{{URL: "file:///fixture", Env: map[string]string{"GOFLAGS": "-trimpath", "LANG": "repo-lang", "PATH": "/fixture/bin", "EMPTY": "",
 				// A proxy leaves TLS to verify the endpoint; model names select no login.
-				"HTTPS_PROXY": "http://proxy.invalid:3128", "NO_PROXY": "localhost", "ANTHROPIC_MODEL": "fixture-model", "CODEX_SQLITE_HOME": "/fixture/state",
-				"GIT_AUTHOR_NAME": "fixture"}}}}
+				"HTTPS_PROXY": "http://proxy.invalid:3128", "NO_PROXY": "localhost", "ANTHROPIC_MODEL": "fixture-model",
+				"GIT_AUTHOR_NAME": "fixture", "NPM_TOKEN": "fixture", "TEAM_TENANT": "fixture"}}}}
 			if err := checkRepositoryEnvironment(cfg, adapters); err != nil {
 				t.Fatal(err)
 			}
@@ -116,6 +122,15 @@ func TestRepositoryEnvironmentRefusesLoginOverridesBeforeStartup(t *testing.T) {
 		{"codex", "TEAM_GATEWAY_TOKEN", "", nil},
 		{"codex", "TEAM_TENANT", "private-value", []string{"TEAM_TENANT"}},
 		{"codex", "TEAM_TENANT", "", []string{"TEAM_TENANT"}},
+		// A name Codex's config may bind that the daemon does not pass and
+		// that does not look like a credential.
+		{"codex", "TEAM_TENANT", "private-value", nil},
+		{"codex", "TEAM_TENANT", "", nil},
+		{"codex", "TEAM_LOGIN", "private-value", nil},
+		{"codex", "TEAM_LOGIN", "", nil},
+		// A Claude Code credential helper may read any passed variable.
+		{"claude-code", "TEAM_VAULT_ROLE", "private-value", []string{"TEAM_VAULT_ROLE"}},
+		{"claude-code", "TEAM_VAULT_ROLE", "", []string{"TEAM_VAULT_ROLE"}},
 	} {
 		t.Run(fmt.Sprintf("%s/%s=%s/pass_env=%v", tc.adapter, tc.name, map[bool]string{true: "empty", false: "set"}[tc.value == ""], tc.passEnv != nil), func(t *testing.T) {
 			root := t.TempDir()

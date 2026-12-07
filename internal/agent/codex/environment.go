@@ -13,9 +13,9 @@ import (
 //
 // Codex's configuration can also bind any name to a provider's credential
 // (env_key) or to a request header (env_http_headers), and hataori does not
-// read that configuration. So a binding cannot be established, and the check
-// fails closed instead: a repository may not replace or clear any name the
-// daemon passes through pass_env, nor set a name shaped like a credential.
+// read that configuration. So no binding can be established, and the check
+// fails closed: Codex refuses every repository variable. The checks before
+// the last one only give a more specific reason.
 var (
 	loginNames = []string{
 		"CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "CODEX_CA_CERTIFICATE",
@@ -49,7 +49,7 @@ func (a *Adapter) CheckRepositoryVariable(name string) error {
 	if credentialName(name) {
 		return fmt.Errorf("%s looks like a credential, which Codex's configuration may bind to a provider; set it in the daemon environment and pass it with pass_env instead", name)
 	}
-	return nil
+	return fmt.Errorf("%s: Codex's configuration may bind any variable to a provider credential or request header (env_key, env_http_headers), which hataori cannot check, so Codex takes no repository environment", name)
 }
 
 func credentialName(name string) bool {

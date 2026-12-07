@@ -44,5 +44,11 @@ func (a *Adapter) CheckRepositoryVariable(name string) error {
 	if slices.Contains(loginNames, name) || slices.ContainsFunc(loginPrefixes, func(p string) bool { return strings.HasPrefix(name, p) }) {
 		return fmt.Errorf("%s selects the agent's credentials, provider or endpoint; set it in the daemon environment instead", name)
 	}
+	// A credential helper in the settings (apiKeyHelper, the AWS and Google
+	// Cloud credential helpers) runs with the session's environment and may
+	// read any variable the daemon passes.
+	if slices.Contains(a.passEnv, name) {
+		return fmt.Errorf("%s is passed from the daemon environment (pass_env), where a credential helper may read it; a repository cannot replace it", name)
+	}
 	return nil
 }
