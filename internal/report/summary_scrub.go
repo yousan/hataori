@@ -45,17 +45,9 @@ var hostPart = regexp.MustCompile(`[\p{L}\p{M}\p{N}_-]*<host>(?:[\p{L}\p{M}\p{N}
 // split by at least one literal dot.
 var dottedWord = regexp.MustCompile(`(?:[\p{L}\p{M}\p{N}_-]|<host>)+(?:\.(?:[\p{L}\p{M}\p{N}_-]|<host>)+)+`)
 
-// labelEnd is a run of letters, marks, digits, '_', '-' and markers that ends in
-// a marker at the end of a word: before a space, punctuation, a closing bracket
-// or the end of the text. A host whose first label starts in an unspaced
-// script ends like this (例え2.jp became 例え<host>); a host inside unspaced
-// prose does not (example.comに接続).
-var labelEnd = regexp.MustCompile(`((?:[\p{L}\p{M}\p{N}_-]|<host>)*<host>)([\s.,;:!?)\]'"」』）】〕]|$)`)
-
 // unspaced reports a rune of a script written without spaces between words
 // (Han, Kana, Thai, Lao, Khmer, Myanmar) or whose particles join the word
-// before them (Hangul). Next to a marker, such letters are the surrounding
-// prose (example.comに接続 must stay <host>に接続), not part of the host.
+// before them (Hangul).
 func unspaced(r rune) bool {
 	return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul,
 		unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar) ||
@@ -70,42 +62,47 @@ func nonASCII(s string) bool {
 // outside ASCII. Words that are all ASCII are left as the shared rule made
 // them.
 func removeNonASCIIHosts(s string) string {
-	// A marker takes the letters against it, except runs in unspaced scripts,
-	// which stay as prose (東京mü<host>に becomes 東京<host>に).
-	s = hostPart.ReplaceAllStringFunc(s, func(w string) string {
-		var b strings.Builder
-		rs := []rune(w)
-		for i := 0; i < len(rs); {
-			j, u := i+1, unspaced(rs[i])
-			for j < len(rs) && (unspaced(rs[j]) || unicode.IsMark(rs[j]) && u) == u {
-				j++
-			}
-			if seg := string(rs[i:j]); !u && strings.Contains(seg, "<host>") && nonASCII(seg) {
-				b.WriteString("<host>")
-			} else {
-				b.WriteString(seg)
-			}
-			i = j
-		}
-		return b.String()
-	})
 	s = dottedWord.ReplaceAllStringFunc(s, func(w string) string {
 		if nonASCII(w) {
 			return "<host>"
 		}
 		return w
 	})
-	// A word that ends in a marker is one host even when it starts in an
-	// unspaced script: 例え2.jp becomes <host>, 接続先：例え2.jp becomes
-	// 接続先：<host>. Letters before the marker cannot be told from prose, so an
-	// unspaced clause that ends in a host (接続先はexample.com) goes with it. A
-	// label followed by unspaced prose (接続先は例え2.jpです) is left.
-	return labelEnd.ReplaceAllStringFunc(s, func(w string) string {
-		m := labelEnd.FindStringSubmatch(w)
-		if m[1] == "<host>" || !nonASCII(m[1]) {
-			return w
+	// A marker takes the letters, marks and digits written against it. In an
+	// unspaced script a first label cannot be told from the prose before it
+	// (例え2.jp became 例え<host>, like 接続先は<host>), so the run before a
+	// marker goes with it. The run after a marker with no dot between is kept
+	// as prose: no top-level domain mixes ASCII with such a script, and a
+	// dotted label in it was taken whole above (example.comに接続 becomes
+	// <host>に接続, 接続先は例え2.jpです becomes <host>です).
+	return hostPart.ReplaceAllStringFunc(s, func(w string) string {
+		type run struct {
+			text     string
+			unspaced bool
 		}
-		return "<host>" + m[2]
+		var runs []run
+		rs := []rune(w)
+		for i := 0; i < len(rs); {
+			j, u := i+1, unspaced(rs[i])
+			for j < len(rs) && (unspaced(rs[j]) || unicode.IsMark(rs[j]) && u) == u {
+				j++
+			}
+			runs = append(runs, run{string(rs[i:j]), u})
+			i = j
+		}
+		var b strings.Builder
+		for k, r := range runs {
+			host := !r.unspaced && strings.Contains(r.text, "<host>")
+			switch {
+			case r.unspaced && k+1 < len(runs) && strings.Contains(runs[k+1].text, "<host>"):
+				// Written against the next run's marker: taken with it.
+			case host && (nonASCII(r.text) || k > 0 && runs[k-1].unspaced):
+				b.WriteString("<host>")
+			default:
+				b.WriteString(r.text)
+			}
+		}
+		return b.String()
 	})
 }
 
