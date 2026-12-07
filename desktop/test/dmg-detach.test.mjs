@@ -160,6 +160,41 @@ test('force detach may report failure after the image has gone', async () => {
   assert.deepEqual(calls.at(-1), ['detach', '-force', device]);
 });
 
+// One image whose path is written as pathText inside an otherwise complete listing.
+const listingXml = pathText => `<plist><dict><key>images</key><array><dict>
+<key>image-path</key><string>${pathText}</string>
+<key>system-entities</key><array><dict>
+<key>dev-entry</key><string>/dev/disk2</string>
+</dict></array></dict></array></dict></plist>`;
+
+test('entities in the listing decode exactly, whitespace kept', () => {
+  for (const written of ['/fixture/a&amp;.dmg', '/fixture/a&#38;.dmg', '/fixture/a&#x26;.dmg']) {
+    assert.equal(ownedDevice(parsePlist(listingXml(written)), '/fixture/a&.dmg'), device, written);
+  }
+  assert.equal(ownedDevice(parsePlist(listingXml('/fixture/a&#x2A;&#x2a;.dmg')), '/fixture/a**.dmg'), device);
+  assert.equal(ownedDevice(parsePlist(listingXml('/fixture/&lt;a&gt; &quot;b&apos;.dmg')), '/fixture/<a> "b\'.dmg'), device);
+  assert.equal(ownedDevice(parsePlist(listingXml(' /fixture/a\tb .dmg ')), ' /fixture/a\tb .dmg '), device);
+  assert.equal(ownedDevice(parsePlist(listingXml(' /fixture/a\tb .dmg ')), '/fixture/a\tb .dmg'), null);
+});
+
+test('malformed entity text in the listing is refused, never read as the image being gone', async () => {
+  const image = '/fixture/a&.dmg';
+  for (const written of ['/fixture/a&amp.dmg', '/fixture/a&.dmg', '/fixture/a&#38.dmg', '/fixture/a&#;.dmg',
+    '/fixture/a&#x;.dmg', '/fixture/a&#xZZ;.dmg', '/fixture/a& amp;.dmg', '/fixture/a&AMP;.dmg', '/fixture/a&#0;.dmg',
+    '/fixture/a&#xD800;.dmg', '/fixture/a&#x110000;.dmg']) {
+    assert.throws(() => parsePlist(listingXml(written)), /^Error: plist: /u, written);
+    const calls = [];
+    await assert.rejects(detach('/fixture/mount', {
+      image,
+      hdiutil: (...args) => { calls.push(args); throw busy; },
+      info: async () => parsePlist(listingXml(written)),
+      sleep: () => assert.fail('an unreadable listing must not lead to a retry'),
+      log: () => {},
+    }), /^Error: plist: /u, written);
+    assert.deepEqual(calls, [['detach', '/fixture/mount']], written);
+  }
+});
+
 test('a listing that fails or cannot be read stops detach before any further command', async () => {
   const unavailable = Object.assign(new Error('fake hdiutil info failure'), { status: 1 });
   for (const at of [1, 2, 4, 6]) {

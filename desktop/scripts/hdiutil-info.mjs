@@ -15,14 +15,31 @@ export function hdiutilInfo() {
 }
 
 const entities = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+const entity = /&(?:#x([0-9a-fA-F]+)|#([0-9]+)|([A-Za-z]+));/uy;
 
+// Every & must start one complete, known entity. Anything else (a bare &, a
+// missing ;, an unknown name) is an error: left as literal text it would make
+// a path that matches nothing, and that reads as "not attached".
 function text(raw) {
-  return raw.replace(/&(?:#x([0-9a-f]+)|#(\d+)|([a-z]+));/giu, (whole, hex, decimal, name) => {
-    if (hex) return String.fromCodePoint(parseInt(hex, 16));
-    if (decimal) return String.fromCodePoint(Number(decimal));
-    if (Object.hasOwn(entities, name)) return entities[name];
-    throw new Error(`plist: unknown entity ${whole}`);
-  });
+  let decoded = '', from = 0;
+  for (let at = raw.indexOf('&'); at !== -1; at = raw.indexOf('&', from)) {
+    entity.lastIndex = at;
+    const match = entity.exec(raw);
+    if (!match) throw new Error(`plist: malformed entity at ${JSON.stringify(raw.slice(at, at + 12))}`);
+    const [whole, hex, decimal, name] = match;
+    let value;
+    if (name !== undefined) {
+      if (!Object.hasOwn(entities, name)) throw new Error(`plist: unknown entity ${whole}`);
+      value = entities[name];
+    } else {
+      const code = hex !== undefined ? parseInt(hex, 16) : Number(decimal);
+      if (!(code > 0 && code <= 0x10ffff) || (code >= 0xd800 && code <= 0xdfff)) throw new Error(`plist: invalid character reference ${whole}`);
+      value = String.fromCodePoint(code);
+    }
+    decoded += raw.slice(from, at) + value;
+    from = at + whole.length;
+  }
+  return decoded + raw.slice(from);
 }
 
 // A strict reader for XML property lists. Anything it does not know is an
