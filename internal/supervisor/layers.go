@@ -193,6 +193,14 @@ func ConfigLayer(sv Scope, forges map[string]forge.Forge) string {
 		"the first turn end of a thread you started for a person's message, and a thread you started that fails to start "+
 		"(one that no person asked for only up to twice turns_per_hour). tokens_per_day holds these two as well.\n",
 		limit(int64(sv.Limits.Turns)), limit(int64(sv.Limits.Sends)), limit(sv.Limits.Tokens))
+	if sv.WindowPolicy.Enabled {
+		fmt.Fprintf(&b, "- window_pace: true; window_margin: %g percentage points; window_stop: %g%%. "+
+			"New starts, sends and deferred-send reservations wait while a fresh account window is ahead of elapsed time plus the margin. "+
+			"This soft hold leaves your wakes available; above window_stop automatic wakes wait too. "+
+			"Missing or expired evidence adds no window hold. Follow the refusal's recheck time; it does not promise fresh quota. "+
+			"Other budgets and permissions still apply. Accepted deferred instructions and receipts remain valid; do not enqueue duplicates or change accounts to bypass the hold.\n",
+			sv.WindowPolicy.Margin, sv.WindowPolicy.Stop)
+	}
 	if sv.RemindersMax > 0 {
 		fmt.Fprintf(&b, "- reminders_max: %d. The most reminders you may have open; setting one counts as a send.\n", sv.RemindersMax)
 	} else {

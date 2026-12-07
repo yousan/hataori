@@ -61,6 +61,9 @@ type Budget struct {
 	Core   *core.Core
 	Scope  string
 	Limits Limits
+	// Window adds provider pacing around new-call admission. Automatic wake
+	// composition is a separate integration boundary.
+	Window *WindowPacer
 	Clock  Clock          // nil for the real clock
 	Zone   *time.Location // nil for the local zone
 	// Tell puts a line in a thread where people read it, at most once for
@@ -368,10 +371,10 @@ func (b *Budget) tell(ctx context.Context, u Used, what, kinds []string, until t
 // once the sends limit is reached, they are refused at the call with
 // control.ErrForbidden, which says why and until when.
 func (b *Budget) API(api control.API) control.API {
-	if b.Limits.Sends <= 0 {
-		return api
+	if b.Limits.Sends > 0 {
+		api = &limited{API: api, b: b}
 	}
-	return &limited{API: api, b: b}
+	return b.Window.API(api)
 }
 
 type limited struct {

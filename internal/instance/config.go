@@ -179,6 +179,11 @@ type Supervisor struct {
 	Model        string // "model": the selected agent's model order when empty
 	Effort       string // "effort": supervisor.DefaultEffort when empty
 	Instructions string // "instructions": the config's instructions, last in the config's layer of the supervisor's (#656)
+	// Optional provider window pacing. Margin and Stop are percentages;
+	// the daemon must compose this with the existing budget and wake gates.
+	WindowPace   bool
+	WindowMargin float64
+	WindowStop   float64
 	// Quiet is how long the supervisor's waker waits after the first event
 	// that wakes it, folding the events until then into one message.
 	// "quiet"; 30 seconds when absent.
@@ -347,6 +352,9 @@ type fileSupervisor struct {
 	Model          string   `json:"model"`
 	Effort         string   `json:"effort"`
 	Instructions   string   `json:"instructions"`
+	WindowPace     bool     `json:"window_pace"`
+	WindowMargin   *float64 `json:"window_margin"`
+	WindowStop     *float64 `json:"window_stop"`
 	Quiet          string   `json:"quiet"`
 	OutputMax      *int     `json:"output_max"`
 	ThreadsMax     *int     `json:"threads_max"`
@@ -792,6 +800,9 @@ func ParseConfig(data []byte) (*Config, error) {
 				if err := registry.ValidName(a); err != nil {
 					return nil, fmt.Errorf("config: key %q: %v", key+".supervisor.agent", err)
 				}
+			}
+			if err := sv.windowPacing(sc.Supervisor, key+".supervisor"); err != nil {
+				return nil, err
 			}
 			if q := strings.TrimSpace(sv.Quiet); q != "" {
 				d, err := time.ParseDuration(q)
