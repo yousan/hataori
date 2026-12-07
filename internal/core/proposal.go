@@ -44,6 +44,17 @@ const (
 	proposalFailed  = "failed"  // approved; the call was refused for another reason, said in reason
 )
 
+// proposalReason is why an approved proposal failed: a stable code, its
+// named parameters, and the same reason in hataori's English words, which
+// the event keeps for readers that know no code. The codes are listed in
+// docs/protocol.md (proposal_answered); chat front ends choose the words
+// they show from the code. The zero value is no reason.
+type proposalReason struct {
+	code   string
+	params map[string]string
+	text   string
+}
+
 // asksHere checks that the caller has a thread to ask in, of scope.
 func (a *api) asksHere(ctx context.Context, name, scope string) error {
 	if a.caller.AsksIn == 0 {
@@ -279,7 +290,7 @@ func (a *api) answerProposal(ctx context.Context, req control.RequestID, ans con
 		return a.c.Deferred.answerProposal(ctx, a, req, ans, number, thread, call.Deferred)
 	}
 	// The outcome is written whatever the caller's context says by now.
-	record := func(outcome, reason string, allow bool, by decider, was string) error {
+	record := func(outcome string, reason proposalReason, allow bool, by decider, was string) error {
 		ctx := context.WithoutCancel(ctx)
 		return a.c.Store.Update(ctx, func(tx *store.Tx) error {
 			var targetCol any
@@ -311,8 +322,14 @@ func (a *api) answerProposal(ctx context.Context, req control.RequestID, ans con
 			if target.Valid {
 				d["target"] = target.Int64
 			}
-			if reason != "" {
-				d["reason"] = reason
+			if reason.text != "" {
+				d["reason"] = reason.text
+			}
+			if reason.code != "" {
+				d["reason_code"] = reason.code
+			}
+			if len(reason.params) > 0 {
+				d["reason_params"] = reason.params
 			}
 			data, _ := json.Marshal(d)
 			_, err = tx.Append(ctx, control.Event{Thread: thread, Time: a.c.now(), Kind: "proposal_answered", Data: data})
@@ -341,7 +358,7 @@ func (a *api) answerProposal(ctx context.Context, req control.RequestID, ans con
 		if approvedLink.Valid {
 			json.Unmarshal([]byte(approvedLink.String), &approved.link)
 		}
-		return record(proposalRun, "", true, approved, "approved")
+		return record(proposalRun, proposalReason{}, true, approved, "approved")
 	}
 	link, err := a.c.ownLink(ctx, a.c.Store.DB, thread, ans.Link, a.caller.From)
 	if err != nil {
@@ -349,7 +366,7 @@ func (a *api) answerProposal(ctx context.Context, req control.RequestID, ans con
 	}
 	approved = decider{principal: string(a.caller.Principal), from: a.caller.From, via: a.caller.Via, link: link}
 	if !(ans.Allow || (len(ans.Choices) == 1 && ans.Choices[0] == "approve")) {
-		return record(proposalRefused, "", false, approved, state)
+		return record(proposalRefused, proposalReason{}, false, approved, state)
 	}
 	// Stored before the call: what the call does is this approval's,
 	// whatever answer comes after a daemon that died before the outcome.
@@ -450,40 +467,41 @@ func (c *Core) proposalRan(ctx context.Context, action, scope, key string, targe
 }
 
 // proposalOutcome is the outcome of an approved proposal whose call
-// returned err, and for failed the reason, in hataori's words; "" when err
-// may pass if the call is made again, so the proposal stays open.
-func proposalOutcome(err error) (outcome, reason string) {
+// returned err, and for failed the reason; outcome "" when err may pass if
+// the call is made again, so the proposal stays open.
+func proposalOutcome(err error) (outcome string, reason proposalReason) {
 	var stopped *control.Stopped
 	switch {
 	case err == nil:
-		return proposalRun, ""
+		return proposalRun, proposalReason{}
 	case errors.Is(err, ErrBusy):
-		return proposalBusy, ""
+		return proposalBusy, proposalReason{}
 	case errors.Is(err, errGuardEnded):
-		return proposalEnded, ""
+		return proposalEnded, proposalReason{}
 	case errors.Is(err, ErrClosed):
-		return proposalClosed, ""
+		return proposalClosed, proposalReason{}
 	case errors.As(err, &stopped) && !stopped.Failed:
 		// The same input would be stopped again.
-		return proposalFailed, fmt.Sprintf("the plugin %s stopped it at %s", stopped.Plugin, stopped.Point)
+		return proposalFailed, proposalReason{"plugin_stopped", map[string]string{"plugin": stopped.Plugin, "point": stopped.Point},
+			fmt.Sprintf("the plugin %s stopped it at %s", stopped.Plugin, stopped.Point)}
 	case errors.Is(err, ErrForbidden):
-		return proposalFailed, "not allowed"
+		return proposalFailed, proposalReason{"not_allowed", nil, "not allowed"}
 	case errors.Is(err, ErrDisabled):
-		return proposalFailed, "the channel is not enabled"
+		return proposalFailed, proposalReason{"channel_disabled", nil, "the channel is not enabled"}
 	case errors.Is(err, ErrNotFound):
-		return proposalFailed, "no such thread"
+		return proposalFailed, proposalReason{"no_thread", nil, "no such thread"}
 	case errors.Is(err, control.ErrUnknownAgent):
-		return proposalFailed, "unknown agent"
+		return proposalFailed, proposalReason{"unknown_agent", nil, "unknown agent"}
 	case errors.Is(err, control.ErrUnknownEffort):
-		return proposalFailed, "unknown effort"
+		return proposalFailed, proposalReason{"unknown_effort", nil, "unknown effort"}
 	case errors.Is(err, errInputCopies):
-		return proposalFailed, errInputCopies.Error()
+		return proposalFailed, proposalReason{"input_copies", nil, errInputCopies.Error()}
 	case errors.Is(err, session.ErrRefused):
 		// The thread's session takes no input in its state, as one that
 		// failed or is not started yet.
-		return proposalFailed, "the thread takes no input in its state"
+		return proposalFailed, proposalReason{"no_input", nil, "the thread takes no input in its state"}
 	}
-	return "", ""
+	return "", proposalReason{}
 }
 
 // openProposals appends to reqs the open proposals shown in thread id, as
