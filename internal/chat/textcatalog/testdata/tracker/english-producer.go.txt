@@ -1,5 +1,4 @@
 // English producer from a0d76cc0da165c3d945cf5b45ce71aa3b0c6ea73, before runtime localization.
-// Later status states add their English wording to the status table (owner_changed: #1993).
 package chat
 
 func (f *FrontEnd) trackerMessage(ctx context.Context, o reportOffer) (surface.Message, error) {
@@ -54,7 +53,6 @@ func (f *FrontEnd) trackerMessage(ctx context.Context, o reportOffer) (surface.M
 			"summary_failed": "The summary could not be completed. Nothing was sent.",
 			"unconfirmed":    "Tracker delivery failed or is unconfirmed. Not retried.",
 			"stopped":        "Automatic sending was stopped. Nothing was sent.",
-			"owner_changed":  "Your configured identities changed while the report was being summarized. Nothing was sent.",
 		}[send.state]
 		if send.state == "sent" {
 			if send.automatic {

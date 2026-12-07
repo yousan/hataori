@@ -17,6 +17,15 @@ and the configured privacy note). `value_ids` renders a parameterless entry in
 the same language as a value (the unknown-host fallback). The examples are
 synthetic application wording, not captured service or agent output.
 
+`english-producer.go.txt` and the inventory stay frozen. A status state that
+`trackerMessage` gains later is enumerated in `trackerDataPostFreeze` with the
+issue that added it, and `post-freeze.json` declares its English and Japanese
+wording, outcome and one example independently of the catalog. The validator
+compares the catalog with that oracle, takes the English suffix from the frozen
+producer, refuses a post-freeze row that names a frozen state or wording, and
+requires the inventory and post-freeze rows together to cover every entry once.
+Current rows: `owner_changed` (#1993).
+
 ## Composition
 
 - `m.Text` = notice [+ newline + privacy note] + `tracker.available` + either
@@ -50,5 +59,3 @@ GOMAXPROCS=4 go test internal/chat/textcatalog/tracker_data_test.go
 
 The tests compare the inventory with the producer's expressions, status table and
 string literals, so a changed or new message fails until it is reinspected.
-A status state added after localization adds its English wording to the status
-table of `english-producer.go.txt`, its catalog entry, inventory row and example.

@@ -1,5 +1,5 @@
 {
-  "provenance": "App-owned English strings inspected at the pinned main SHA. Examples are synthetic app-template inputs, not captured service payloads or agent output. Runtime integration in #1732 freezes the pre-localization trackerMessage source in english-producer.go.txt for the independent English oracle, and a status state added later (owner_changed, #1993) adds its English wording to that file's status table; runtime regressions cover the localized producer.",
+  "provenance": "App-owned English strings inspected at the pinned main SHA. Examples are synthetic app-template inputs, not captured service payloads or agent output. Runtime integration in #1732 freezes the pre-localization trackerMessage source in english-producer.go.txt for the independent English oracle; runtime regressions cover the localized producer.",
   "sources": [
     {
       "id": "tracker.disabled",
@@ -255,19 +255,6 @@
       "outcome": "not_sent"
     },
     {
-      "id": "tracker.status.owner_changed",
-      "inspected_sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
-      "file": "internal/chat/report_tracker.go",
-      "function": "trackerMessage",
-      "original": [
-        "\"Your configured identities changed while the report was being summarized. Nothing was sent.\""
-      ],
-      "consumer": "status: m.Text and brief, followed by tracker.attempt_destination",
-      "bindings": {},
-      "state": "owner_changed",
-      "outcome": "not_sent"
-    },
-    {
       "id": "tracker.attempt_destination",
       "inspected_sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
       "file": "internal/chat/report_tracker.go",
@@ -353,10 +340,6 @@
     },
     {
       "literal": "stopped",
-      "reason": "Stored state key"
-    },
-    {
-      "literal": "owner_changed",
       "reason": "Stored state key"
     }
   ],
