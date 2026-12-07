@@ -21,7 +21,7 @@ func (d *Directory) WithOwnerID(id string) (*Directory, error) {
 			return nil, errors.New("people: existing owner service identity retained")
 		}
 	}
-	next := &Directory{owner: d.owner, byID: maps.Clone(d.byID), ids: maps.Clone(d.ids), scopes: d.scopes}
+	next := &Directory{owner: d.owner, byID: maps.Clone(d.byID), ids: maps.Clone(d.ids), scopes: d.scopes, languages: maps.Clone(d.languages)}
 	next.ids[d.owner] = slices.Clone(d.ids[d.owner])
 	if !slices.Contains(next.ids[d.owner], id) {
 		next.ids[d.owner] = append(next.ids[d.owner], id)
