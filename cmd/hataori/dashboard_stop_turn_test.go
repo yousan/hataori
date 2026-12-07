@@ -97,13 +97,13 @@ func TestDashboardStopWaitsForCurrentTurn(t *testing.T) {
 		t.Fatalf("confirmation=%d, current=%d, previous=%d", named, current, first)
 	}
 	b.click(".pane.active [data-stop-yes]")
-	b.until("the current Stop request", fmt.Sprintf(`window.stopTurnEvidence.requests.length === 1 && window.stopTurnEvidence.requests[0].body.turn === %d && window.stopTurnEvidence.requests[0].status === 200`, current))
+	b.until("the current Stop request", fmt.Sprintf(`window.stopTurnEvidence.requests.length === 1 && window.stopTurnEvidence.requests[0].body.thread === %d && window.stopTurnEvidence.requests[0].body.turn === %d && window.stopTurnEvidence.requests[0].status === 204`, x.ID, current))
 	eventually(t, "the current turn interrupted", 15*time.Second, func() bool {
 		evs, err := c.ThreadEvents(t.Context(), x.ID, 0, control.MaxEvents)
 		ended := dataOf(evs, "turn_ended")
 		return err == nil && len(ended) == 2 && ended[1]["turn"] == float64(current) && ended[1]["reason"] == "interrupted"
 	})
-	if s := stopsOf(t, c, x.ID); len(s) != 2 || s[1]["via"] != "dashboard" || s[1]["principal"] != "owner" {
+	if s := stopsOf(t, c, x.ID); len(s) != 2 || s[1]["turn"] != float64(current) || s[1]["via"] != "dashboard" || s[1]["principal"] != "owner" {
 		t.Fatalf("stop events %v, want socket stop then owner dashboard stop", s)
 	}
 }
