@@ -75,6 +75,17 @@ func sidebarFiltersBrowser(t *testing.T, b *browser, lang, scheme string) {
 	channelScreenshot(t, b, "filtered-"+name)
 	b.click(`.counts [data-count=running] button`)
 	b.until("clicking footer twice clears selection", `!document.querySelector('.counts button[aria-pressed=true]') && !!document.querySelector('.threads .row[data-thread="3"]')`)
+	// A pressed footer count toggles off its own state even when other states
+	// are selected too, and keeps the others.
+	b.openSidebarFilters()
+	b.click(`[data-filter-state=running]`)
+	b.click(`[data-filter-state=asleep]`)
+	b.click(`.filter-popover [popovertargetaction=hide]`)
+	b.until("footer shows both selected states pressed", `document.querySelector('.counts [data-count=running] button').getAttribute('aria-pressed') === 'true' && document.querySelector('.counts [data-count=asleep] button').getAttribute('aria-pressed') === 'true'`)
+	b.click(`.counts [data-count=running] button`)
+	b.until("pressed footer count with several states removes only that state", `document.querySelector('.counts [data-count=running] button').getAttribute('aria-pressed') === 'false' && document.querySelector('.counts [data-count=asleep] button').getAttribute('aria-pressed') === 'true' && document.querySelector('[data-filter-state=running]').getAttribute('aria-pressed') === 'false' && document.querySelector('[data-filter-state=asleep]').getAttribute('aria-pressed') === 'true'`)
+	b.click(`.counts [data-count=asleep] button`)
+	b.until("last pressed footer count clears selection", `!document.querySelector('.counts button[aria-pressed=true]')`)
 	b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 390, "height": 844, "deviceScaleFactor": 1, "mobile": false})
 	b.until("narrow list and equivalent filters", `!!document.querySelector('.channel-narrow-list .filter-trigger')`)
 	b.openSidebarFilters()

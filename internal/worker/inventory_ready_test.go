@@ -71,6 +71,11 @@ func TestInventoryRecoversReadinessAfterTransientFailure(t *testing.T) {
 	refused(t, f.call(f.request("prepare", "prepare-during", &otherTarget, workerproto.Prepare{})), "not_ready")
 
 	restore()
+	// Main asks health first and never requests inventory while health is
+	// not ready. Recovery must happen on this first probe, without reopening.
+	if !f.healthReady() {
+		t.Fatal("main's first health probe after reachability returned is still not ready")
+	}
 	if inv := f.inventory(); !inv.Complete || len(inv.Hosts) != 1 || inv.Hosts[0].State != "running" {
 		t.Fatalf("inventory with the host's socket back: %+v", inv)
 	}

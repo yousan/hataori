@@ -40,7 +40,8 @@ func TestReportConsentUpgradeRequiresFreshGrant(t *testing.T) {
 }
 
 // The deployed main schema ends at dashboard channel names. It must retain
-// every existing step and upgrade through all three appended tracker steps.
+// every existing step and upgrade through the tracker steps and the complete
+// appended migration prefix.
 func TestReportTrackerUpgradeFromCurrentMain(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "state.db")
@@ -68,7 +69,7 @@ func TestReportTrackerUpgradeFromCurrentMain(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	if version, err := st.Version(ctx); err != nil || version != mainSteps+3 {
+	if version, err := st.Version(ctx); err != nil || version != len(migrations) {
 		t.Fatalf("version %d: %v", version, err)
 	}
 	var name string
@@ -80,6 +81,10 @@ func TestReportTrackerUpgradeFromCurrentMain(t *testing.T) {
 		`SELECT owner_provenance,grantor,revoked FROM report_sharing`,
 		`SELECT host FROM report_sends`,
 		`SELECT draft FROM report_failures`,
+		`SELECT outside_key,tool_key FROM sessions`,
+		`SELECT outside FROM turns`,
+		`SELECT outside FROM supervisor_reminders`,
+		`SELECT source FROM conversation_marks`,
 	} {
 		rows, err := st.DB.Query(query)
 		if err != nil {
@@ -87,5 +92,5 @@ func TestReportTrackerUpgradeFromCurrentMain(t *testing.T) {
 		}
 		rows.Close()
 	}
-	t.Logf("main schema %d; tracker steps %d-%d", mainSteps, mainSteps+1, mainSteps+3)
+	t.Logf("main schema %d; tracker steps %d-%d; complete schema %d", mainSteps, mainSteps+1, mainSteps+3, len(migrations))
 }

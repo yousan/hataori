@@ -171,6 +171,9 @@ type Scope struct {
 	// the scope's threads when the thread goes asleep or is closed, where
 	// the chat service can archive (surface.Limits.SetThread).
 	ArchiveWhenAsleep bool
+	// Language is "language": the chat catalog language of messages shared
+	// in the scope's threads, "en" or "ja"; empty inherits Config.Language.
+	Language string
 }
 
 // Supervisor is the "supervisor" section of a scope.
@@ -515,6 +518,8 @@ type fileScope struct {
 	Machines   []string        `json:"machines"`
 	// ArchiveWhenAsleep is "archive_when_asleep".
 	ArchiveWhenAsleep bool `json:"archive_when_asleep"`
+	// Language is decoded by configLanguage, as the top-level key.
+	Language json.RawMessage `json:"language"`
 }
 
 type filePerson struct {
@@ -732,6 +737,9 @@ func ParseConfig(data []byte) (*Config, error) {
 			Effort:            strings.TrimSpace(s.Effort),
 			Calls:             strings.TrimSpace(s.Calls),
 			Repo:              strings.TrimSpace(s.Repo),
+		}
+		if sc.Language, err = configLanguage(s.Language, key+".language"); err != nil {
+			return nil, err
 		}
 		if sc.Repo != "" {
 			if err := workspace.CheckAddress(sc.Repo); err != nil {
@@ -1144,7 +1152,7 @@ func walkNull(key string, v any) error {
 			}
 			// Language is decoded separately so a structured value is
 			// refused at its exact entry, without exposing nested keys.
-			if strings.EqualFold(k, "language") && (key == "" || strings.HasPrefix(strings.ToLower(key), "people[") && !strings.Contains(key, ".")) && e != nil {
+			if strings.EqualFold(k, "language") && (key == "" || languageParent(key)) && e != nil {
 				continue
 			}
 			if err := walkNull(sub, e); err != nil {
@@ -1159,6 +1167,13 @@ func walkNull(key string, v any) error {
 		}
 	}
 	return nil
+}
+
+// languageParent reports whether key is an entry of "people" or "scopes",
+// whose "language" is decoded by configLanguage.
+func languageParent(key string) bool {
+	lower := strings.ToLower(key)
+	return (strings.HasPrefix(lower, "people[") || strings.HasPrefix(lower, "scopes[")) && !strings.Contains(key, ".")
 }
 
 func missing(key string) error {

@@ -346,16 +346,29 @@ func (r *Resident) point(name string) error {
 // owned connects only to our recorded state directory, verifies the identity
 // held by the live host, and returns that same connection for any effect.
 func (r *Resident) owned(run *runRecord) (*host.Client, error) {
+	return r.ownedWithin(context.Background(), run)
+}
+
+// ownedWithin is owned bounded by ctx's deadline as well: dialing, the
+// identity check and the returned connection all end by it.
+func (r *Resident) ownedWithin(ctx context.Context, run *runRecord) (*host.Client, error) {
 	if err := r.checkMarker(run); err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	dial, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	c, err := host.DialIdentity(ctx, r.hostDir(run.Target), run.Identity)
+	c, err := host.DialIdentity(dial, r.hostDir(run.Target), run.Identity)
 	if err != nil {
 		return nil, err
 	}
-	c.Deadline(time.Now().Add(5 * time.Second))
+	deadline := time.Now().Add(5 * time.Second)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	c.Deadline(deadline)
 	return c, nil
 }
 
@@ -536,6 +549,13 @@ func (r *Resident) probe(ctx context.Context, key workerproto.AgentConfig) worke
 func (r *Resident) health(ctx context.Context) workerproto.Health {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
+	// Main asks health before inventory, and stops probing when not ready.
+	// Retry transient verification here so that gate cannot prevent recovery.
+	// A startup/commit failure still requires recovery at Open. inventory
+	// keeps to inventoryWait, leaving the agent probes their own time.
+	if r.ready && r.unverified && !r.closed && ctx.Err() == nil {
+		r.inventory(ctx)
+	}
 	h := workerproto.Health{Boot: r.boot, Ready: r.usable(), Agents: []workerproto.AgentHealth{}}
 	keys := make([]workerproto.AgentConfig, 0, len(r.adapters))
 	for key := range r.adapters {
@@ -557,8 +577,20 @@ func (r *Resident) health(ctx context.Context) workerproto.Health {
 	return h
 }
 
-func (r *Resident) inventory() workerproto.Inventory {
+// inventoryWait bounds the time one inventory spends checking the running
+// hosts it owns: dialing, asking for waiting calls and the exit grace period.
+// The main's probe asks health, which may re-run inventory, and then
+// inventory, all within its own deadline (two seconds by default). An
+// inventory that outlived it would close the main's stream, and the main
+// would blame the SSH forward instead of an owned host it could not verify.
+const inventoryWait = 500 * time.Millisecond
+
+func (r *Resident) inventory(ctx context.Context) workerproto.Inventory {
 	i := workerproto.Inventory{Boot: r.boot, Complete: true, Hosts: []workerproto.HostRecord{}}
+	ctx, cancel := context.WithTimeout(ctx, inventoryWait)
+	defer cancel()
+	// Share one exit grace period across the inventory, not one per host.
+	exitDeadline, _ := ctx.Deadline()
 	for _, run := range r.state.Runs {
 		rec := workerproto.HostRecord{Target: run.Target, State: run.State, Turn: run.Turn}
 		switch rec.State {
@@ -570,9 +602,18 @@ func (r *Resident) inventory() workerproto.Inventory {
 			rec.State = "unknown"
 		}
 		if run.State == "running" {
-			c, err := r.owned(run)
+			// Past the budget this fails without dialing: the host is not
+			// verified, though an exit it already recorded still counts.
+			c, err := r.ownedWithin(ctx, run)
+			var calls []host.WaitingCall
+			if err == nil {
+				calls, err = c.Waiting()
+				c.Close()
+			}
 			if err != nil {
-				if r.ended(run) {
+				// Both dialing and Waiting can race socket removal before the
+				// host commits its final status. Only owned status proves exit.
+				if r.exitRecordedUntil(run, exitDeadline) {
 					run.State, rec.State = "ended", "ended"
 					if r.save() != nil {
 						rec.State = "unknown"
@@ -590,16 +631,8 @@ func (r *Resident) inventory() workerproto.Inventory {
 					r.unverified = true
 				}
 			} else {
-				calls, err := c.Waiting()
-				c.Close()
-				if err != nil {
-					rec.State = "unknown"
-					i.Complete = false
-					r.unverified = true
-				} else {
-					for _, call := range calls {
-						rec.Hooks = append(rec.Hooks, call.ID)
-					}
+				for _, call := range calls {
+					rec.Hooks = append(rec.Hooks, call.ID)
 				}
 			}
 		}
@@ -619,7 +652,8 @@ func (r *Resident) inventory() workerproto.Inventory {
 // what it owns, the last inventory verified its running hosts, and it is open.
 // unverified is set when an inventory could not check a running host it owns.
 // Unlike !ready, which only recovery at Open lifts, the next complete
-// inventory clears it: that inventory verified every host.
+// inventory clears it: that inventory verified every host. Health retries
+// that verification so the main's health-before-inventory gate can recover.
 func (r *Resident) usable() bool { return r.ready && !r.unverified && !r.closed }
 
 func failure(code, message string) *workerproto.Refusal {

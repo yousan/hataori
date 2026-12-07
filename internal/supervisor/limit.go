@@ -263,6 +263,11 @@ func (r *waking) resets(ctx context.Context, e control.Event, now time.Time) (ti
 
 // endStop ends the stop: the supervisor may be woken again, with what waited.
 func (r *waking) endStop(ctx context.Context) error {
+	if r.w.target != 0 {
+		// Only the scope's own reader owns the stop and its notice. A home
+		// must observe that owner's transition, never clear a newer stop.
+		return r.attempt(ctx)
+	}
 	err := r.w.Core.Store.Update(ctx, func(tx *store.Tx) error {
 		_, err := tx.ExecContext(ctx, `UPDATE supervisor_stops SET active = 0 WHERE scope = ?`, r.w.Scope)
 		return err
@@ -294,13 +299,34 @@ func (r *waking) loadStop(ctx context.Context) error {
 	err := r.w.Core.Store.DB.QueryRowContext(ctx, `SELECT pos, until, known, thread FROM supervisor_stops WHERE scope = ? AND active = 1`, r.w.Scope).
 		Scan(&pos, &until, &known, &thread)
 	if errors.Is(err, sql.ErrNoRows) {
+		r.stop, r.stopAt = time.Time{}, nil
+		if r.w.target != 0 {
+			pending, err := r.w.Core.SupervisorLimitStopped(ctx, r.w.Scope, r.w.target)
+			if err != nil {
+				return err
+			}
+			if pending {
+				// The scope reader has not stored its stop yet (or stored
+				// it after our first read). Retain a timer as well as the
+				// barrier, so a refused wake cannot wait forever.
+				r.stop = r.w.clock().Now().Add(time.Second)
+				r.stopAt = r.w.clock().After(time.Second)
+			}
+		}
 		return r.countHeld(ctx)
 	}
 	if err != nil {
 		return fmt.Errorf("supervisor: the usage limit's stop: %w", err)
 	}
-	if err := r.tellStop(ctx, uint64(pos), control.ThreadID(thread), time.UnixMilli(until), known == 1); err != nil {
-		return err
+	if r.w.target == 0 {
+		if err := r.tellStop(ctx, uint64(pos), control.ThreadID(thread), time.UnixMilli(until), known == 1); err != nil {
+			return err
+		}
+	} else {
+		r.stop = time.UnixMilli(until)
+		// Refresh even before the deadline: the owner may have observed a
+		// successful turn, or a later failure with a different reset.
+		r.stopAt = r.w.clock().After(max(time.Second, min(r.stop.Sub(r.w.clock().Now()), holdStep)))
 	}
 	return r.countHeld(ctx)
 }

@@ -19,7 +19,7 @@ import { useTheme } from "./theme";
 import type { HostKey } from "./keys";
 import { Operation, type OpState, useMayOperate } from "./operate";
 import { displayTitle } from "./format";
-import { hiddenCount, showsHost, useShow } from "./show";
+import { hiddenCount, showsHost, useShow, type Show } from "./show";
 import { openInChat } from "./chatTree";
 import { type Density, Tree } from "./Tree";
 import { type Me, me as readMe } from "./api";
@@ -64,6 +64,16 @@ export function App() {
   const [split, setSplit] = useState<Split>(1);
   const [layout, setLayout] = useLayout();
   const [showing, setShowing] = useShow();
+  // An explicit state selection searches all permitted threads. Choosing
+  // Active again returns to its implicit state/layout selection.
+  const chooseStates = (states: StateFilter[]) => {
+    setStateFilter(states);
+    if (states.length > 0) setShowing("all");
+  };
+  const chooseShow = (show: Show) => {
+    setShowing(show);
+    if (show === "active") setStateFilter([]);
+  };
   // What the chats' layout says is open in the chat: with it, the active
   // threads of a scope it covers are those the chat shows (show.tsx).
   const open = useMemo(() => openInChat(d.layout, d.threads ?? []), [d.layout, d.threads]);
@@ -320,7 +330,7 @@ export function App() {
       if (narrow) { setOpenedHost(null); openNarrow(n); }
       else openWorkThread(n);
       setAppView("work");
-    }} show={showing} open={open} onShow={setShowing} scopes={d.scopes} />;
+    }} show={showing} open={open} onShow={chooseShow} scopes={d.scopes} />;
   const settings = <DashboardSettings theme={theme} onTheme={setTheme} density={density}
     onDensity={pickDensity} layout={layout} onLayout={setLayout} me={me} signedOut={d.signedOut}
     clients={d.clients} scopes={d.scopes} threads={d.threads} limits={d.limits} now={now} />;
@@ -367,7 +377,7 @@ export function App() {
               filter={filter}
               onFilter={setFilter}
               stateFilter={stateFilter}
-              onStateFilter={setStateFilter}
+              onStateFilter={chooseStates}
               attention={d.attention}
               now={now}
               onOpen={openNarrow}
@@ -375,7 +385,7 @@ export function App() {
               onOpenHost={openNarrowHost}
               show={showing}
               open={open}
-              onShow={setShowing}
+              onShow={chooseShow}
               hidden={hiddenThreads}
               hiddenHosts={hiddenHosts}
             />
@@ -418,9 +428,9 @@ export function App() {
             show={showing}
             hidden={hiddenThreads}
             hiddenHosts={hiddenHosts}
-            onShow={setShowing}
+            onShow={chooseShow}
             stateFilter={stateFilter}
-            onStateFilter={setStateFilter}
+            onStateFilter={chooseStates}
             hosts={shownHosts}
             selectedHost={currentHost}
             onOpenHost={openHost}
