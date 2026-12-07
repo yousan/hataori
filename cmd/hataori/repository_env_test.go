@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -72,7 +73,8 @@ func TestRepositoryEnvironmentLoginPolicy(t *testing.T) {
 			}
 			cfg := &instance.Config{Repositories: []instance.Repository{{URL: "file:///fixture", Env: map[string]string{"GOFLAGS": "-trimpath", "LANG": "repo-lang", "PATH": "/fixture/bin", "EMPTY": "",
 				// A proxy leaves TLS to verify the endpoint; model names select no login.
-				"HTTPS_PROXY": "http://proxy.invalid:3128", "NO_PROXY": "localhost", "ANTHROPIC_MODEL": "fixture-model", "CODEX_SQLITE_HOME": "/fixture/state"}}}}
+				"HTTPS_PROXY": "http://proxy.invalid:3128", "NO_PROXY": "localhost", "ANTHROPIC_MODEL": "fixture-model", "CODEX_SQLITE_HOME": "/fixture/state",
+				"GIT_AUTHOR_NAME": "fixture"}}}}
 			if err := checkRepositoryEnvironment(cfg, adapters); err != nil {
 				t.Fatal(err)
 			}
@@ -86,36 +88,48 @@ func TestRepositoryEnvironmentRefusesLoginOverridesBeforeStartup(t *testing.T) {
 	}
 	// An empty value counts: it would turn off a login kind the daemon's
 	// environment selects, behind subscription admission's probe.
-	for _, tc := range []struct{ adapter, name, value string }{
-		{"codex", "HOME", "private-value"},
-		{"codex", "OPENAI_API_KEY", ""},
-		{"codex", "CODEX_API_KEY", "private-value"},
-		{"claude-code", "ANTHROPIC_API_KEY", ""},
-		{"claude-code", "CLAUDE_CODE_USE_BEDROCK", ""},
-		{"claude-code", "CLAUDE_CODE_OAUTH_TOKEN", "private-value"},
+	for _, tc := range []struct {
+		adapter, name, value string
+		passEnv              []string
+	}{
+		{"codex", "HOME", "private-value", nil},
+		{"codex", "OPENAI_API_KEY", "", nil},
+		{"codex", "CODEX_API_KEY", "private-value", nil},
+		{"claude-code", "ANTHROPIC_API_KEY", "", nil},
+		{"claude-code", "CLAUDE_CODE_USE_BEDROCK", "", nil},
+		{"claude-code", "CLAUDE_CODE_OAUTH_TOKEN", "private-value", nil},
 		// Endpoint, provider and provider credentials the probe never saw.
-		{"claude-code", "ANTHROPIC_BASE_URL", "https://private-value.invalid"},
-		{"claude-code", "ANTHROPIC_BASE_URL", ""},
-		{"claude-code", "ANTHROPIC_FOUNDRY_AUTH_TOKEN", "private-value"},
-		{"claude-code", "ANTHROPIC_FOUNDRY_API_KEY", ""},
-		{"claude-code", "ANTHROPIC_FOUNDRY_RESOURCE", "private-value"},
-		{"claude-code", "ANTHROPIC_FOUNDRY_BASE_URL", ""},
-		{"claude-code", "CLAUDE_CODE_USE_ANTHROPIC_AWS", ""},
-		{"claude-code", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD", "1"},
-		{"claude-code", "CLAUDE_CODE_USE_MANTLE", ""},
-		{"claude-code", "AWS_BEARER_TOKEN_BEDROCK", "private-value"},
-		{"codex", "OPENAI_BASE_URL", ""},
-		{"codex", "CODEX_ACCESS_TOKEN", "private-value"},
+		{"claude-code", "ANTHROPIC_BASE_URL", "https://private-value.invalid", nil},
+		{"claude-code", "ANTHROPIC_BASE_URL", "", nil},
+		{"claude-code", "ANTHROPIC_FOUNDRY_AUTH_TOKEN", "private-value", nil},
+		{"claude-code", "ANTHROPIC_FOUNDRY_API_KEY", "", nil},
+		{"claude-code", "ANTHROPIC_FOUNDRY_RESOURCE", "private-value", nil},
+		{"claude-code", "ANTHROPIC_FOUNDRY_BASE_URL", "", nil},
+		{"claude-code", "CLAUDE_CODE_USE_ANTHROPIC_AWS", "", nil},
+		{"claude-code", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD", "1", nil},
+		{"claude-code", "CLAUDE_CODE_USE_MANTLE", "", nil},
+		{"claude-code", "AWS_BEARER_TOKEN_BEDROCK", "private-value", nil},
+		{"codex", "OPENAI_BASE_URL", "", nil},
+		{"codex", "CODEX_ACCESS_TOKEN", "private-value", nil},
+		// Names a Codex config can bind through env_key or env_http_headers.
+		{"codex", "TEAM_GATEWAY_TOKEN", "private-value", nil},
+		{"codex", "TEAM_GATEWAY_TOKEN", "", nil},
+		{"codex", "TEAM_TENANT", "private-value", []string{"TEAM_TENANT"}},
+		{"codex", "TEAM_TENANT", "", []string{"TEAM_TENANT"}},
 	} {
-		t.Run(tc.adapter+"/"+tc.name+"="+map[bool]string{true: "empty", false: "set"}[tc.value == ""], func(t *testing.T) {
+		t.Run(fmt.Sprintf("%s/%s=%s/pass_env=%v", tc.adapter, tc.name, map[bool]string{true: "empty", false: "set"}[tc.value == ""], tc.passEnv != nil), func(t *testing.T) {
 			root := t.TempDir()
 			if err := os.Mkdir(filepath.Join(root, "config"), 0700); err != nil {
 				t.Fatal(err)
 			}
+			// A mutation removing the early check still cannot invoke an agent.
+			adapter := map[string]any{"command": filepath.Join(t.TempDir(), "missing-agent")}
+			if tc.passEnv != nil {
+				adapter["pass_env"] = tc.passEnv
+			}
 			cfg := map[string]any{
 				"owner": "owner", "trigger": "!go", "idle": "1h",
-				// A mutation removing the early check still cannot invoke an agent.
-				"adapters":     map[string]any{tc.adapter: map[string]string{"command": filepath.Join(t.TempDir(), "missing-agent")}},
+				"adapters":     map[string]any{tc.adapter: adapter},
 				"repositories": []instance.Repository{{URL: "file:///fixture", Env: map[string]string{tc.name: tc.value}}},
 			}
 			b, _ := json.Marshal(cfg)

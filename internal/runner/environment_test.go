@@ -50,12 +50,15 @@ func TestRepositoryEnvironmentReachesBothAdapters(t *testing.T) {
 	}
 	t.Setenv("GOFLAGS", "daemon-value")
 	t.Setenv("LANG", "daemon-lang")
+	// Codex refuses a repository value for a pass_env name, so there the
+	// repository adds GOFLAGS instead of replacing the daemon's.
 	for _, newAdapter := range []struct {
-		name string
-		new  func([]byte) (agent.Adapter, error)
-	}{{"claude-code", claudecode.New}, {"codex", codex.New}} {
+		name, config string
+		passed       bool
+		new          func([]byte) (agent.Adapter, error)
+	}{{"claude-code", `{"pass_env":["GOFLAGS"]}`, true, claudecode.New}, {"codex", `{}`, false, codex.New}} {
 		t.Run(newAdapter.name, func(t *testing.T) {
-			real, err := newAdapter.new([]byte(`{"pass_env":["GOFLAGS"]}`))
+			real, err := newAdapter.new([]byte(newAdapter.config))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -131,7 +134,7 @@ func TestRepositoryEnvironmentReachesBothAdapters(t *testing.T) {
 			if err != nil || starts != 2 {
 				t.Fatalf("recorded starts: %d, %v; want 2 and B's environment", starts, err)
 			}
-			if !slices.Contains(env, "GOFLAGS=daemon-value") || !slices.Contains(env, "LANG=daemon-lang") || slices.Contains(env, "EMPTY=") {
+			if slices.Contains(env, "GOFLAGS=daemon-value") != newAdapter.passed || !slices.Contains(env, "LANG=daemon-lang") || slices.Contains(env, "EMPTY=") || slices.Contains(env, "GOFLAGS=new-value") {
 				t.Error("B received repository overrides")
 			}
 			var stored string
@@ -240,5 +243,27 @@ func TestRepositoryEnvironmentLaunchRefusesLoginSelectors(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+// Codex's configuration can bind any variable to a provider credential
+// (env_key) or a request header (env_http_headers). hataori does not read
+// it, so the launch check refuses every pass_env name and every
+// credential-shaped name, set or empty.
+func TestRepositoryEnvironmentLaunchRefusesCodexCustomBindings(t *testing.T) {
+	ad, err := codex.New([]byte(`{"pass_env":["TEAM_TENANT","GOFLAGS"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"TEAM_TENANT", "GOFLAGS", "TEAM_GATEWAY_TOKEN", "MISTRAL_API_KEY", "gateway_secret", "TEAM_AUTH", "SERVICE_PASSWORD"} {
+		for _, value := range []string{"", "private-value"} {
+			err := checkRepositoryVariables(ad, map[string]string{name: value})
+			if err == nil || !strings.Contains(err.Error(), name) || strings.Contains(err.Error(), "private-value") {
+				t.Errorf("%s=%q: %v; want a refusal naming the variable without its value", name, value, err)
+			}
+		}
+	}
+	if err := checkRepositoryVariables(ad, map[string]string{"GIT_AUTHOR_NAME": "fixture", "LANG": "repo-lang", "EMPTY": ""}); err != nil {
+		t.Fatal(err)
 	}
 }
