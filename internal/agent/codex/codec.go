@@ -81,7 +81,8 @@ type codec struct {
 	requestState
 	toolState
 	usageState
-	held *string // latest agent text that may be final
+	held      *string        // latest agent text that may be final
+	turnError *wireTurnError // latest error notification of the current turn
 }
 
 // NewCodec returns a translator for one app-server process.
@@ -373,6 +374,11 @@ func (c *codec) Decode(src agent.Source, line []byte) agent.Actions {
 		c.turnCompleted(&a, p)
 	case "item/started", "item/completed":
 		c.item(&a, p, m.Method, line)
+	case "error":
+		// Kept for the failed turn that follows; a turn that recovers
+		// (willRetry) and completes drops it.
+		e := p.Error
+		c.turnError = &e
 	default:
 		if !skippedMethods[m.Method] {
 			c.unknown(&a, line)
@@ -641,6 +647,12 @@ func (c *codec) turnCompleted(a *agent.Actions, p params) {
 		// No failed turn has been captured; these names come from the 0.163.0 schema.
 		var kind string
 		_ = json.Unmarshal(p.Turn.Error.CodexErrorInfo, &kind)
+		if c.turnError != nil {
+			e.Text = c.turnError.text()
+			if kind == "" {
+				kind = c.turnError.kind()
+			}
+		}
 		switch kind {
 		case "usageLimitExceeded":
 			e.Reason = agent.Limit
@@ -648,6 +660,7 @@ func (c *codec) turnCompleted(a *agent.Actions, p params) {
 			e.Reason = agent.Login
 		}
 	}
+	c.turnError = nil
 	c.emit(a, e)
 	if e.Status == agent.Interrupted {
 		c.write(a, "thread/backgroundTerminals/clean", map[string]any{"threadId": c.session}, true)
