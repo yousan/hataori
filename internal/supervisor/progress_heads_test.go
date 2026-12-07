@@ -125,7 +125,7 @@ func heads(t *testing.T, c *core.Core, session, turn int64) (loopProgressObserva
 func progressed(t *testing.T, c *core.Core, session, turn int64) bool {
 	t.Helper()
 	before, after := heads(t, c, session, turn)
-	s, err := reduceLoopProgress(loopProgressState{Scope: "c1"}, loopProgressFact{Position: 1, Kind: loopProgressCycle,
+	s, err := reduceLoopProgress(loopProgressState{Scope: "c1"}, loopProgressFact{Position: 1, Kind: loopProgressCycle, Wake: 1,
 		Scope: "c1", Worker: 2, Session: session, Turn: turn, Before: before, After: after})
 	if err != nil {
 		t.Fatal(err)
@@ -192,7 +192,7 @@ func TestTurnHeadsPairTheSameTurn(t *testing.T) {
 	// The end of turn 2 read for turn 1's start: another turn, refused.
 	b1, _ := heads(t, c, 7, 1)
 	_, a2 := heads(t, c, 7, 2)
-	s, err := reduceLoopProgress(loopProgressState{Scope: "c1"}, loopProgressFact{Position: 1, Kind: loopProgressCycle,
+	s, err := reduceLoopProgress(loopProgressState{Scope: "c1"}, loopProgressFact{Position: 1, Kind: loopProgressCycle, Wake: 1,
 		Scope: "c1", Worker: 2, Session: 7, Turn: 1, Before: b1, After: a2})
 	if err != nil || s.Counts[loopProgressKey{Worker: 2}] != 1 {
 		t.Errorf("observations of two turns compared: %v, %v", s.Counts, err)
