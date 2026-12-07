@@ -249,6 +249,7 @@ type questionEvent struct {
 	Action, Outcome, Principal, Reason, Repo, Model, Effort, Machine, Question string
 	Number, Target, Deferred                                                   int64
 	Research                                                                   bool
+	Outside                                                                    []questionOutsideText
 }
 
 func TestQuestionExamples(t *testing.T) {
@@ -269,8 +270,8 @@ func TestQuestionExamples(t *testing.T) {
 		JA       string          `json:"ja"`
 	}
 	questionReadJSON(t, "testdata/question/examples.json", &examples)
-	if len(examples) != 101 {
-		t.Fatalf("expected 101 scoped examples, got %d", len(examples))
+	if len(examples) != 105 {
+		t.Fatalf("expected 105 scoped examples, got %d", len(examples))
 	}
 	used, names := map[string]bool{}, map[string]bool{}
 	for _, ex := range examples {
@@ -286,6 +287,8 @@ func TestQuestionExamples(t *testing.T) {
 				}
 				if lang == "en" {
 					switch ex.Producer {
+					case "OutsideLine":
+						want = questionEnglishOutsideLine(ex.Event.Outside)
 					case "proposalText":
 						want = questionEnglishProposalText(ex.Event)
 					case "proposalDone":
@@ -384,9 +387,14 @@ func TestQuestionSourceInventory(t *testing.T) {
 			t.Errorf("%s oracle differs from producer; inspect and refresh fixtures", pair[0])
 		}
 	}
+	_, source := questionFunction(t, "../../store/outside.go", "OutsideLine")
+	_, oracle := questionFunction(t, "question_data_test.go", "questionEnglishOutsideLine")
+	if source != oracle {
+		t.Error("OutsideLine oracle differs from producer; inspect and refresh fixtures")
+	}
 }
 
-// Copied from internal/chat/show.go at f128917d6d2bc4b339cd834ce1747aa60bde8c77.
+// Copied from internal/chat/show.go at 2cdb8975e0fdfaeb5796356b6d59e3a24c611b01.
 func questionEnglishProposalText(d questionEvent) string {
 	var with []string
 	if d.Model != "" {
@@ -414,7 +422,11 @@ func questionEnglishProposalText(d questionEvent) string {
 	if len(with) > 0 {
 		what += " (" + strings.Join(with, ", ") + ")"
 	}
-	return what + "?"
+	text := what + "?"
+	if line := store.OutsideLine(d.Outside); line != "" {
+		text = line + "\n" + text
+	}
+	return text
 }
 
 // Copied from internal/chat/show.go at f128917d6d2bc4b339cd834ce1747aa60bde8c77.
@@ -445,4 +457,25 @@ func questionEnglishProposalDone(d questionEvent) string {
 		return fmt.Sprintf("Approved by %s, but thread %d is closed: proposal %d %s.", d.Principal, d.Target, d.Number, not)
 	}
 	return fmt.Sprintf("Approved by %s, but proposal %d %s: %s.", d.Principal, d.Number, not, d.Reason)
+}
+
+// A test-only namespace keeps the copied producer body verbatim while this
+// family stays standalone and standard-library-only. The helper is AST-checked
+// against store.OutsideLine above; it does not call the runtime or loader.
+type questionOutsideText struct{ Kind, ID string }
+
+var store = struct {
+	OutsideLine func([]questionOutsideText) string
+}{questionEnglishOutsideLine}
+
+// Copied from internal/store/outside.go at 2cdb8975e0fdfaeb5796356b6d59e3a24c611b01.
+func questionEnglishOutsideLine(sources []questionOutsideText) string {
+	if len(sources) == 0 {
+		return ""
+	}
+	var names []string
+	for _, source := range sources {
+		names = append(names, fmt.Sprintf("%q %q", source.Kind, source.ID))
+	}
+	return "hataori: this conversation is marked by outside text: " + strings.Join(names, ", ") + ". Starts, sends and answers require a person's approval, including under act."
 }
