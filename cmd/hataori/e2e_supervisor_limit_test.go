@@ -778,8 +778,8 @@ func TestSupervisorLimitPluginStoppedRetargetedHeldMessage(t *testing.T) {
 	}
 }
 
-// A conversation waker must neither inherit the own thread's usage-limit
-// stop nor consume its held messages, including while its wake is stored.
+// A conversation waker shares the scope's usage-limit stop, but must never
+// consume the own reader's held messages, including while its wake is stored.
 func TestSupervisorLimitKeepsHeldMessagesOutOfConversationWakes(t *testing.T) {
 	f := newSvTalks(t, "act", budget(0, 0, 0))
 	ctx := context.Background()
@@ -821,13 +821,6 @@ func TestSupervisorLimitKeepsHeldMessagesOutOfConversationWakes(t *testing.T) {
 	if err := f.owner.Send(ctx, f.sv.ID, "held-own-person", control.Input{Text: ownText}, control.Refuse); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.owner.Send(ctx, talk, "conversation-person", control.Input{Text: conversationText}, control.Refuse); err != nil {
-		t.Fatal(err)
-	}
-	f.wt.ended(t, talk, 2)
-	if got := f.wt.inputs(t, talk); !strings.Contains(strings.Join(got, "\n"), conversationText) {
-		t.Fatalf("conversation input was held instead of delivered: %q", got)
-	}
 	type heldRow struct {
 		id, thread, at  int64
 		principal, text string
@@ -848,18 +841,18 @@ func TestSupervisorLimitKeepsHeldMessagesOutOfConversationWakes(t *testing.T) {
 	if original.thread != int64(f.sv.ID) || original.text != ownText || original.wake.Valid || original.stopped.Valid {
 		t.Fatalf("wrong held message: %+v", original)
 	}
-	homeWake := func(key string, n int) {
+	startWorker := func(key string) uint64 {
 		t.Helper()
 		w, err := api.Start(ctx, control.StartRequest{Scope: "c1", Key: key, Repo: f.wt.repo, Input: control.Input{Text: "reply " + key}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		pos := f.wt.ended(t, w, 1)
-		eventually(t, "conversation wake independent of the own limit", 15*time.Second, func() bool {
-			// Do not accidentally expire the stop while checking independence.
-			if entered.Load() || f.wt.clock().Now().Before(end.Add(-time.Minute)) {
-				f.wt.clock().advance(30 * time.Second)
-			}
+		return f.wt.ended(t, w, 1)
+	}
+	homeWake := func(key string, n int, pos uint64) {
+		t.Helper()
+		eventually(t, "conversation wake after the scope stop", 15*time.Second, func() bool {
+			f.wt.clock().advance(30 * time.Second)
 			return len(f.wt.wakes(t, talk)) >= n
 		})
 		got := f.wt.woken(t, f.owner, talk, n)[n-1]
@@ -873,7 +866,7 @@ func TestSupervisorLimitKeepsHeldMessagesOutOfConversationWakes(t *testing.T) {
 			return f.wt.db.QueryRow(`SELECT pos, send_key FROM supervisor_conversation_wakes WHERE scope = 'c1' AND thread = ?`, talk).Scan(&cursor, &pending) == nil && cursor >= pos && !pending.Valid
 		})
 	}
-	homeWake("during-own-stop", 1)
+	f.wt.noTurn(t, talk, 1, "while the scope's usage-limit stop is active")
 	var active int
 	if err := f.wt.db.QueryRow(`SELECT active FROM supervisor_stops WHERE scope = 'c1'`).Scan(&active); err != nil || active != 1 {
 		t.Fatalf("conversation wake ended the own stop: active=%d, %v", active, err)
@@ -899,13 +892,21 @@ func TestSupervisorLimitKeepsHeldMessagesOutOfConversationWakes(t *testing.T) {
 	}
 	// The own waker is paused at its existing stored hook; conversation
 	// readers continue. Their successful advance must not clear its row.
-	homeWake("while-own-wake-stored", 2)
+	homeWake("after-scope-stop", 1, startWorker("after-scope-stop"))
+	if err := f.owner.Send(ctx, talk, "conversation-person", control.Input{Text: conversationText}, control.Refuse); err != nil {
+		t.Fatal(err)
+	}
+	f.wt.ended(t, talk, 3)
+	if got := f.wt.inputs(t, talk); !strings.Contains(strings.Join(got, "\n"), conversationText) {
+		t.Fatalf("conversation input was held after the scope stop ended: %q", got)
+	}
+	homeWake("while-own-wake-stored", 2, startWorker("while-own-wake-stored"))
 	if got := readHeld(); got != carried {
 		t.Fatalf("conversation success consumed the own wake's held row: got %+v, want %+v", got, carried)
 	}
 	unblock()
 	got := f.wt.woken(t, f.owner, f.sv.ID, 1)[0]
-	if !strings.Contains(got, "> "+ownText) || strings.Contains(got, conversationText) || strings.Contains(got, "during-own-stop") || strings.Contains(got, "while-own-wake-stored") {
+	if !strings.Contains(got, "> "+ownText) || strings.Contains(got, conversationText) || strings.Contains(got, "after-scope-stop") || strings.Contains(got, "while-own-wake-stored") {
 		t.Fatalf("own wake mixed conversation work with held input: %q", got)
 	}
 	eventually(t, "only the own wake to clear its delivered row", 10*time.Second, func() bool { return f.wt.heldCount() == 0 })
