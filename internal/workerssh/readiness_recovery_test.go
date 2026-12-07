@@ -28,6 +28,9 @@ func TestReadinessHostProcess(t *testing.T) {
 // This calls the production main probe, including its health-before-inventory
 // gate, against a real resident and owned host. Only SSH establishment is
 // omitted: the generation's forward points at the fixture's resident socket.
+// It keeps the default probe timeout: a resident that took longer to report
+// an unreachable host would be blamed on the forward, not reconciliation
+// (#1894).
 func TestMainProbeRecoversResidentReadiness(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "worker")
 	binding, err := worker.Initialize(root, "main-recovery")
@@ -125,7 +128,7 @@ func TestMainProbeRecoversResidentReadiness(t *testing.T) {
 	})
 	g := &generation{forward: socket, ended: make(chan struct{}), streams: map[*Stream]bool{}}
 	reconciled := 0
-	w := &Worker{ctx: ctx, current: g, wake: make(chan struct{}, 1), options: Options{ProbeTimeout: 5 * time.Second}, config: Config{
+	w := &Worker{ctx: ctx, current: g, wake: make(chan struct{}, 1), options: Options{ProbeTimeout: DefaultProbeTimeout}, config: Config{
 		Binding:  binding,
 		Expected: func(context.Context) ([]workerproto.Target, error) { return []workerproto.Target{target}, nil },
 		Reconcile: func(_ context.Context, observation Observation) error {
