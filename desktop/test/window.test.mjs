@@ -53,3 +53,46 @@ test('window installs private session, CSP-preserving scheme and renderer refusa
   session.emit('will-download', event);
   assert.equal(refused, 5);
 });
+
+test('a failed first load releases its IPC handlers and window so the next createWindow succeeds', async () => {
+  const handlers = new Map();
+  const ipc = {
+    handle(name, f) { if (handlers.has(name)) throw new Error(`Attempted to register a second handler for '${name}'`); handlers.set(name, f); },
+    removeHandler(name) { handlers.delete(name); },
+  };
+  const session = () => Object.assign(new EventEmitter(), {
+    setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, setDevicePermissionHandler() {},
+    webRequest: { onBeforeRequest() {} },
+    protocol: { handle: async () => {} },
+  });
+  const windows = [];
+  let loads = 0;
+  class Window extends EventEmitter {
+    constructor() {
+      super(); this.destroyed = false; windows.push(this);
+      this.webContents = Object.assign(new EventEmitter(), {
+        mainFrame: { url: origin + '/' },
+        setWindowOpenHandler() {},
+        isDestroyed: () => this.destroyed,
+      });
+    }
+    isDestroyed() { return this.destroyed; }
+    // Electron emits 'closed' when a window is destroyed.
+    destroy() { if (this.destroyed) return; this.destroyed = true; this.emit('closed'); }
+    async loadURL() { if (++loads === 1) throw new Error('scheme fetch failed'); }
+  }
+  const electron = { BrowserWindow: Window, ipcMain: ipc, session: { fromPartition: session } };
+  const transport = { fetch: async () => new Response('page'), close() {} };
+  await assert.rejects(createWindow(electron, transport, '/fixture/preload.cjs'), /scheme fetch failed/);
+  assert.deepEqual([...handlers.keys()], [], 'the failed attempt left IPC handlers registered');
+  assert.equal(windows.length, 1);
+  assert.equal(windows[0].destroyed, true, 'the failed attempt left its window behind');
+  const window = await createWindow(electron, transport, '/fixture/preload.cjs');
+  assert.equal(windows.length, 2);
+  assert.equal(window, windows[1]);
+  assert.equal(window.destroyed, false);
+  const names = [...handlers.keys()];
+  assert.ok(names.includes('hataori:desktop:flushed') && names.includes('hataori:desktop:request'));
+  window.destroy();
+  assert.deepEqual([...handlers.keys()], []);
+});
