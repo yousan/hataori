@@ -187,6 +187,9 @@ type Supervisor struct {
 	TurnsPerHour int
 	SendsPerHour int
 	TokensPerDay int64
+	// QuietHoursShare optionally caps automatic wakes during QuietHours at
+	// this fraction of TokensPerDay; nil preserves the ordinary daily cap.
+	QuietHoursShare *float64
 	// LoopCycles is how many cycles with the supervisor a thread goes
 	// through, with no person's message in between, before it no longer
 	// wakes it. "loop_cycles"; 3 when absent; 0 turns the guard off.
@@ -360,6 +363,8 @@ type fileSupervisor struct {
 		Zone string `json:"zone"`
 	} `json:"quiet_hours"`
 	Workers json.RawMessage `json:"workers"`
+
+	QuietHoursShare *float64 `json:"quiet_hours_share"`
 }
 
 // Dashboard is the "dashboard" section of the config: a loopback listener,
@@ -852,6 +857,12 @@ func ParseConfig(data []byte) (*Config, error) {
 			}
 			if err := sc.Supervisor.posts(sv, key+".supervisor"); err != nil {
 				return nil, err
+			}
+			if v := sv.QuietHoursShare; v != nil {
+				if *v < 0 || *v > 1 || sc.Supervisor.QuietHours == nil || sc.Supervisor.TokensPerDay == 0 {
+					return nil, fmt.Errorf("config: key %q: requires a fraction from 0 to 1, quiet_hours and positive tokens_per_day", key+".supervisor.quiet_hours_share")
+				}
+				sc.Supervisor.QuietHoursShare = v
 			}
 			if len(sv.Workers) != 0 {
 				if err := json.Unmarshal(sv.Workers, &sc.Supervisor.Workers); err != nil || sc.Supervisor.Workers < 0 {

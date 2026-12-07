@@ -901,6 +901,13 @@ var migrations = []Migration{
 	reportTrackerMigration,
 	reportConsentMigration,
 	reportContextMigration,
+	{Name: "supervisor_quiet_budget_holds", Up: execAll(
+		`CREATE TABLE supervisor_quiet_budget_holds (
+			scope TEXT PRIMARY KEY,
+			policy TEXT NOT NULL,
+			until INTEGER NOT NULL
+		)`,
+	)},
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {
