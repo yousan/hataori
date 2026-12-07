@@ -50,7 +50,11 @@ func TestRepositoryEnvironmentLoginPolicy(t *testing.T) {
 			"AWS_REGION", "AWS_DEFAULT_REGION", "CLOUD_ML_REGION", "VERTEX_REGION_CLAUDE_5_5_OPUS",
 			"GOOGLE_CLOUD_PROJECT", "GCLOUD_PROJECT",
 			// Endpoint trust.
-			"NODE_EXTRA_CA_CERTS", "NODE_TLS_REJECT_UNAUTHORIZED", "CLAUDE_CODE_CERT_STORE", "SSL_CERT_FILE", "SSL_CERT_DIR"}},
+			"NODE_EXTRA_CA_CERTS", "NODE_TLS_REJECT_UNAUTHORIZED", "CLAUDE_CODE_CERT_STORE", "SSL_CERT_FILE", "SSL_CERT_DIR",
+			// A settings credential helper may read any variable, passed or
+			// not, so Claude Code refuses every one too.
+			"TEAM_VAULT_ROLE", "TEAM_TENANT", "GOFLAGS", "LANG", "PATH", "EMPTY", "HTTPS_PROXY", "NO_PROXY",
+			"ANTHROPIC_MODEL", "GIT_AUTHOR_NAME", "NPM_TOKEN"}},
 		{"codex", codex.New, []string{"HOME", "XDG_CONFIG_HOME", "CODEX_HOME",
 			"CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "OPENAI_API_KEY", "OPENAI_BASE_URL",
 			"OPENAI_FEDERATION_RULE_ID", "OPENAI_IDENTITY_TOKEN_FILE", "OPENAI_WORKLOAD_IDENTITY_CONTEXT",
@@ -74,13 +78,8 @@ func TestRepositoryEnvironmentLoginPolicy(t *testing.T) {
 					t.Errorf("%s: %v; want a one-line key-specific refusal without the value", name, err)
 				}
 			}
-			if tc.name == codex.Name {
-				return
-			}
-			cfg := &instance.Config{Repositories: []instance.Repository{{URL: "file:///fixture", Env: map[string]string{"GOFLAGS": "-trimpath", "LANG": "repo-lang", "PATH": "/fixture/bin", "EMPTY": "",
-				// A proxy leaves TLS to verify the endpoint; model names select no login.
-				"HTTPS_PROXY": "http://proxy.invalid:3128", "NO_PROXY": "localhost", "ANTHROPIC_MODEL": "fixture-model",
-				"GIT_AUTHOR_NAME": "fixture", "NPM_TOKEN": "fixture", "TEAM_TENANT": "fixture"}}}}
+			// A configuration without repository environment still starts.
+			cfg := &instance.Config{Repositories: []instance.Repository{{URL: "file:///fixture"}}}
 			if err := checkRepositoryEnvironment(cfg, adapters); err != nil {
 				t.Fatal(err)
 			}
@@ -131,6 +130,10 @@ func TestRepositoryEnvironmentRefusesLoginOverridesBeforeStartup(t *testing.T) {
 		// A Claude Code credential helper may read any passed variable.
 		{"claude-code", "TEAM_VAULT_ROLE", "private-value", []string{"TEAM_VAULT_ROLE"}},
 		{"claude-code", "TEAM_VAULT_ROLE", "", []string{"TEAM_VAULT_ROLE"}},
+		// It may also read a variable the daemon does not pass: adding one
+		// can change the credential as much as replacing one.
+		{"claude-code", "TEAM_VAULT_ROLE", "private-value", nil},
+		{"claude-code", "TEAM_VAULT_ROLE", "", nil},
 	} {
 		t.Run(fmt.Sprintf("%s/%s=%s/pass_env=%v", tc.adapter, tc.name, map[bool]string{true: "empty", false: "set"}[tc.value == ""], tc.passEnv != nil), func(t *testing.T) {
 			root := t.TempDir()
