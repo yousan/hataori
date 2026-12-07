@@ -48,11 +48,12 @@ type FrontEnd struct {
 	Outbox            *Outbox
 	API               func(control.Caller) control.API // the core, as one caller
 	Trigger           string                           // the word that starts a thread
+	Language          string                           // instance chat language; empty inherits en
 	// People is the instance's people config. The front end uses it only
 	// to find the owner: whether a direct message is the owner's, the
 	// owner's id on this service to send the login alert to, and whose
-	// message in a closed thread is held with a Reopen button. It checks no
-	// input against it.
+	// message in a closed thread is held with a Reopen button, and a known
+	// recipient's chat language. It checks no input against it.
 	People *people.Directory
 	Scopes map[string]Scope // by channel
 	// ShowIn lists, by channel of this client, the scopes of other channels
