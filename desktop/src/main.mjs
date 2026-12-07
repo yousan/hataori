@@ -214,6 +214,9 @@ if (process.argv.includes('--desktop-build-version')) { console.log(app.getVersi
 else if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', show); app.on('activate', show);
+  // A tray app: closing or destroying the only window (a failed first load
+  // destroys it) must not quit. Only Quit, through before-quit, ends the app.
+  app.on('window-all-closed', () => {});
   app.on('before-quit', event => {
     if (quitApproved) return;
     event.preventDefault();
