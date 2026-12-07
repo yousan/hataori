@@ -66,8 +66,12 @@ func limitStoppedTx(ctx context.Context, tx querier, scope string, id control.Th
 		pos  int64
 		data []byte
 	)
+	// Match the owner's transitions in limited: only completion releases a
+	// limit failure. An unrelated failure or blocked turn leaves it stopped.
 	err = tx.QueryRowContext(ctx, `SELECT pos, data FROM events WHERE kind = 'turn_ended'
 		AND thread_id IN (SELECT id FROM threads WHERE scope = ? AND kind IN ('supervisor', 'conversation'))
+		AND (json_extract(data, '$.outcome') = 'completion'
+			OR (json_extract(data, '$.outcome') = 'failure' AND json_extract(data, '$.reason') = 'limit'))
 		ORDER BY pos DESC LIMIT 1`, scope).Scan(&pos, &data)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil

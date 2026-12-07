@@ -619,8 +619,15 @@ func (r *waking) event(ctx context.Context, e control.Event) error {
 					return err
 				}
 			} else {
+				stopped := r.stopped()
 				if err := r.loadStop(ctx); err != nil {
 					return err
+				}
+				if stopped && !r.stopped() && (!r.empty() || r.sending != nil) && r.quiet == nil && r.later == nil && r.retry == nil {
+					// The owner may have released before this reader saw the
+					// event. Replace the cleared stop timer with normal admission;
+					// the quiet period already elapsed while the stop held it.
+					r.quiet = r.w.clock().After(0)
 				}
 			}
 		}

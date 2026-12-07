@@ -136,3 +136,108 @@ func TestScopeLimitDoesNotAuthorizeHeldInput(t *testing.T) {
 		t.Fatal("refused input was retained or delivered")
 	}
 }
+
+// The scope owner releases on completion, not on another kind of failure.
+// Send and home readers must agree while that owner has not read the interval.
+func TestScopeLimitUnreadFailureOrdering(t *testing.T) {
+	for _, tc := range []struct {
+		name, firstKind, firstScope, laterKind, laterScope, outcome, reason string
+		consumed, released, afterFailure, want                              bool
+	}{
+		{name: "later API failure", outcome: "failure", reason: "api", want: true},
+		{name: "later blocked turn", outcome: "blocked", want: true},
+		{name: "own failure then conversation failure", firstKind: "supervisor", outcome: "failure", reason: "api", want: true},
+		{name: "conversation failure then own failure", laterKind: "supervisor", outcome: "failure", reason: "api", want: true},
+		{name: "valid completion", outcome: "completion"},
+		{name: "completion then unrelated failure", outcome: "completion", afterFailure: true},
+		{name: "own completion", laterKind: "supervisor", outcome: "completion"},
+		{name: "other scope completion", laterScope: "other", outcome: "completion", want: true},
+		{name: "ordinary completion", laterKind: "ordinary", outcome: "completion", want: true},
+		{name: "lookup completion", laterKind: "lookup", outcome: "completion", want: true},
+		{name: "other scope limit", firstScope: "other", outcome: "failure", reason: "api"},
+		{name: "ordinary limit", firstKind: "ordinary", outcome: "failure", reason: "api"},
+		{name: "lookup limit", firstKind: "lookup", outcome: "failure", reason: "api"},
+		{name: "consumed limit", outcome: "failure", reason: "api", consumed: true},
+		{name: "released limit", outcome: "failure", reason: "api", released: true},
+		{name: "newer limit", outcome: "failure", reason: "limit", consumed: true, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			f := newFixture(t, fakeOwner{key: "new"})
+			origin, sid := f.running(t, "origin")
+			later, laterSID := f.running(t, "later")
+			target, targetSID := f.running(t, "target")
+			set := func(id control.ThreadID, kind, scope string) {
+				if kind == "" {
+					kind = "conversation"
+				}
+				if scope == "" {
+					scope = "s"
+				}
+				if _, err := f.core.Store.DB.Exec(`UPDATE threads SET kind=?, scope=? WHERE id=?`, kind, scope, id); err != nil {
+					t.Fatal(err)
+				}
+			}
+			set(origin, tc.firstKind, tc.firstScope)
+			set(later, tc.laterKind, tc.laterScope)
+			set(target, "", "")
+			f.agentEvent(t, sid, 2, agent.Event{Kind: agent.TurnEnded, Status: agent.Failed, Reason: "limit"})
+			var first int64
+			if err := f.core.Store.DB.QueryRow(`SELECT max(pos) FROM events`).Scan(&first); err != nil {
+				t.Fatal(err)
+			}
+			read := int64(0)
+			if tc.consumed {
+				read = first
+			}
+			if _, err := f.core.Store.DB.Exec(`INSERT INTO supervisor_wakes(scope,pos) VALUES('s',?)`, read); err != nil {
+				t.Fatal(err)
+			}
+			if tc.released {
+				if _, err := f.core.Store.DB.Exec(`INSERT INTO supervisor_stops(scope,thread,pos,until,known,active) VALUES('s',?,?,0,0,0)`, origin, first); err != nil {
+					t.Fatal(err)
+				}
+			}
+			status := agent.Failed
+			if tc.outcome == "completion" {
+				status = agent.Completed
+			}
+			f.agentEvent(t, laterSID, 2, agent.Event{Kind: agent.TurnEnded, Status: status, Reason: agent.Reason(tc.reason)})
+			if tc.afterFailure {
+				f.agentEvent(t, targetSID, 2, agent.Event{Kind: agent.TurnEnded, Status: agent.Failed, Reason: "api"})
+			}
+			if tc.outcome == "blocked" {
+				// A blocked control turn is not a provider completion.
+				if _, err := f.core.Store.DB.Exec(`UPDATE events SET data=json_set(data,'$.outcome','blocked') WHERE kind='turn_ended' AND thread_id=?`, later); err != nil {
+					t.Fatal(err)
+				}
+			}
+			stopped, err := f.core.SupervisorLimitStopped(ctx, "s", target)
+			if err != nil || stopped != tc.want {
+				t.Fatalf("home barrier=%v, %v; want %v", stopped, err, tc.want)
+			}
+			in := control.Input{Text: "retained", Files: []control.InputFile{{Name: "held.txt", Reason: "unavailable"}}}
+			if err := f.core.Store.Update(ctx, func(tx *store.Tx) error {
+				held, err := f.core.limitHeldTx(ctx, tx, "s", target, control.Caller{Principal: "owner"}, in)
+				if err != nil || held != tc.want {
+					t.Fatalf("human held=%v, %v; want %v", held, err, tc.want)
+				}
+				_, err = f.core.limitHeldTx(ctx, tx, "s", target, control.Caller{Principal: "owner", NoAnswer: true}, in)
+				if errors.Is(err, ErrBusy) != tc.want {
+					t.Fatalf("wake refusal=%v; want busy=%v", err, tc.want)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			var count int
+			var text string
+			if err := f.core.Store.DB.QueryRow(`SELECT count(*),coalesce(max(text),'') FROM supervisor_held`).Scan(&count, &text); err != nil {
+				t.Fatal(err)
+			}
+			if tc.want && (count != 1 || text != in.Text+control.FileLines(in.Files)) || !tc.want && count != 0 {
+				t.Fatalf("held rows=%d text=%q", count, text)
+			}
+		})
+	}
+}
