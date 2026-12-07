@@ -212,6 +212,7 @@ type live struct {
 	sources       map[string]machineio.Source
 	readErr       error
 	readMore      bool // complete retained source lines still precede live work
+	lineTooLong   bool // a source holds a line over the batch bound: the session is ended, never read again
 	warmPending   bool
 	remote        bool
 	replayReplies []agent.HookReply
@@ -1196,9 +1197,16 @@ func (r *Runner) follow(id int64, ad agent.Adapter, spec agent.Spec, m mode) err
 		if spec.TakenIn {
 			if err := r.checkTakenRouting(lv); err != nil {
 				if resumed {
-					return r.refuseTakenRouting(id, err)
+					t, ok := r.endedTakeIn(lv)
+					if !ok {
+						return r.refuseTakenRouting(id, err)
+					}
+					// A finished take-in whose relay ended while the daemon
+					// was down: follow it to its exit, which lets the window go.
+					lv.taken = &t
+				} else {
+					return fmt.Errorf("runner: session %d: incomplete take-in: %w", id, err)
 				}
-				return fmt.Errorf("runner: session %d: incomplete take-in: %w", id, err)
 			}
 			// A later preflight can still fail; only a registered follower
 			// retains the verified relay connection.
@@ -1895,6 +1903,9 @@ func (r *Runner) stepLocked(lv *live) (following bool) {
 	if lv.asleep {
 		return !r.polled(lv.dir).Ended()
 	}
+	if lv.lineTooLong {
+		return !r.endLineTooLong(lv, nil) // recording the end failed before: retry it, reading nothing
+	}
 	// Read, replay and transaction failures must not bypass the existing
 	// startup deadline. The check still refuses unchecked/catching-up runs.
 	defer r.checkStart(lv)
@@ -1928,16 +1939,16 @@ func (r *Runner) stepLocked(lv *live) (following bool) {
 	exited := r.polled(lv.dir).Ended() // looked at before reading, so nothing written before the exit is missed
 	b := r.read(lv)
 	if b.err != nil {
-		lineTooLong := errors.Is(b.err, errSourceLineTooLong)
-		if !lineTooLong && r.confirmedGone(lv) {
+		if errors.Is(b.err, errSourceLineTooLong) {
+			return !r.endLineTooLong(lv, b.err)
+		}
+		if r.confirmedGone(lv) {
 			r.exit(lv)
 			r.finishSessionCatchup(lv)
 			return false
 		}
 		r.pauseIO(lv, b.err)
-		if !lineTooLong {
-			r.noteRemoteReadFailure(lv)
-		}
+		r.noteRemoteReadFailure(lv)
 		lv.warmPending = true
 		return true
 	}
