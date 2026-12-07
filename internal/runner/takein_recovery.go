@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/host"
 	"github.com/yousan/hataori/internal/session"
 	"github.com/yousan/hataori/internal/store"
@@ -21,20 +22,17 @@ func (r *Runner) checkTakenRouting(lv *live) error {
 	if !ok {
 		return errors.New("missing or unreadable window note")
 	}
-	w, err := reportWindow(window.Report{Holder: window.Tmux, Server: t.Server, Pane: t.Pane, PID: t.Window.Process})
-	if err != nil || t.Window != w || t.Window.Process <= 0 {
-		return errors.New("window note does not identify the taken-in window")
+	if err := checkTakenNote(t); err != nil {
+		return err
 	}
-	var thread int64
-	if err := r.Store.DB.QueryRow(`SELECT thread_id FROM sessions WHERE id=?`, lv.id).Scan(&thread); err != nil {
+	want, err := r.takenRecord(lv, t)
+	if err != nil {
 		return err
 	}
 	rec, ok, err := window.ReadRecord(r.Root, t.Server, t.Pane)
 	if err != nil {
 		return err
 	}
-	want := window.Record{Server: t.Server, Pane: t.Pane, PID: t.Window.Process,
-		Socket: host.SocketPath(lv.dir), Thread: thread, Session: lv.id}
 	if !ok || rec != want {
 		return errors.New("missing or mismatched hook routing record")
 	}
@@ -57,17 +55,66 @@ func (r *Runner) checkTakenRouting(lv *live) error {
 	return nil
 }
 
+// checkTakenNote refuses a window note that does not identify the window it
+// names: the holder's window rebuilt from its server, pane and process, with
+// a known process.
+func checkTakenNote(t takenIn) error {
+	w, err := reportWindow(window.Report{Holder: window.Tmux, Server: t.Server, Pane: t.Pane, PID: t.Window.Process})
+	if err != nil || t.Window != w || t.Window.Process <= 0 {
+		return errors.New("window note does not identify the taken-in window")
+	}
+	return nil
+}
+
+// takenRecord is the hook routing record the take-in noted in t would own.
+func (r *Runner) takenRecord(lv *live, t takenIn) (window.Record, error) {
+	var thread int64
+	if err := r.Store.DB.QueryRow(`SELECT thread_id FROM sessions WHERE id=?`, lv.id).Scan(&thread); err != nil {
+		return window.Record{}, err
+	}
+	return window.Record{Server: t.Server, Pane: t.Pane, PID: t.Window.Process,
+		Socket: host.SocketPath(lv.dir), Thread: thread, Session: lv.id}, nil
+}
+
+// takeInState reads the stored state of session id for endedTakeIn.
+// Tests replace it to fail this one read.
+var takeInState = func(r *Runner, id int64) (control.State, error) {
+	var s string
+	err := r.Store.DB.QueryRow(`SELECT state FROM sessions WHERE id=?`, id).Scan(&s)
+	return control.State(s), err
+}
+
 // endedTakeIn reports the window note of a take-in that finished starting and
 // whose relay host has since ended, as when it died while the daemon was down.
 // Such a session is no incomplete take-in: it is followed to its exit, which
 // lets its window go at once (letGo removes only this session's own record).
-// A session still creating, or one whose relay may still run, is not one.
+// Only a state read that says idle, running or waiting shows the take-in
+// finished: a failed read, a missing row or any other state is refused. The
+// note must identify its window as checkTakenRouting requires, and the relay
+// must have definitely ended. A route the session owns must be the one its
+// note gives; one another session owns is left to it by letGo.
 func (r *Runner) endedTakeIn(lv *live) (takenIn, bool) {
-	if r.creating(lv.id) {
+	state, err := takeInState(r, lv.id)
+	if err != nil {
+		return takenIn{}, false
+	}
+	switch state {
+	case control.Idle, control.Running, control.Waiting:
+	default:
 		return takenIn{}, false
 	}
 	t, ok := takenOf(lv.dir)
-	if !ok || !r.alive(lv.dir).Ended() {
+	if !ok || checkTakenNote(t) != nil {
+		return takenIn{}, false
+	}
+	want, err := r.takenRecord(lv, t)
+	if err != nil {
+		return takenIn{}, false
+	}
+	if rec, ok, err := window.ReadRecord(r.Root, t.Server, t.Pane); err != nil || ok && rec.Session == lv.id && rec != want {
+		return takenIn{}, false
+	}
+	if !r.alive(lv.dir).Ended() {
 		return takenIn{}, false
 	}
 	return t, true
