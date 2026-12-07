@@ -10,12 +10,33 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"syscall"
 
 	"github.com/yousan/hataori/internal/control"
 )
 
 var errCopy = errors.New("attachment copies could not be verified or stored; nothing was sent")
+
+// FullError refuses file copies because a session's attachment storage is at
+// its limit. Its text is for whoever asked for the files to be handed over.
+type FullError struct {
+	// Origin: the sending session's storage, which holds the snapshots of
+	// its handoffs and the copies kept after its failed starts.
+	Origin bool
+}
+
+func (e *FullError) Error() string {
+	if e.Origin {
+		return fmt.Sprintf("the sending session's attachment storage limit (%d MB) is reached: files of its handoffs that a pending proposal or an undelivered input still needs, and copies kept for recovery after a failed start, count against it until that session is replaced; nothing was sent", SessionLimit>>20)
+	}
+	return fmt.Sprintf("the receiving session's attachment storage limit (%d MB) is reached; nothing was sent", SessionLimit>>20)
+}
+
+// StorageLimit marks the refusal for callers that cannot name this type.
+func (*FullError) StorageLimit() {}
+
+func (e *FullError) Unwrap() error { return errCopy }
 
 type manifestItem struct {
 	Name   string
@@ -69,21 +90,23 @@ type LocalFile struct {
 }
 
 // Prepare retains read-only snapshots in the originating session's ledger.
-// All files are validated before storage. Retained snapshots are not marked
-// given or pruned: a pending proposal may still need them after a restart.
-// They count against that session's existing storage cap.
-func (m *Manager) Prepare(ctx context.Context, sid int64, key string, files []LocalFile) ([]control.IncomingFile, []control.InputFile, error) {
+// All files are validated before storage. A snapshot counts against that
+// session's storage cap. It stays while release has not been called, and
+// while Referenced reports an input that still names it, such as a pending
+// proposal after a restart; after that it may be reclaimed when the session
+// needs room. Release is called once the call carrying refs has returned.
+func (m *Manager) Prepare(ctx context.Context, sid int64, key string, files []LocalFile) (refs []control.IncomingFile, metadata []control.InputFile, release func(), err error) {
 	if sid <= 0 || key == "" || len(files) > CountLimit {
-		return nil, nil, errCopy
+		return nil, nil, nil, errCopy
 	}
 	reader := localReader{}
-	refs := make([]control.IncomingFile, len(files))
+	refs = make([]control.IncomingFile, len(files))
 	manifest := make([]manifestItem, len(files))
 	var total int
 	for i, f := range files {
 		total += len(f.Data)
 		if len(f.Data) > FileLimit || total > MessageLimit || !allowed(f.Data) || !matchesName(f.Name, f.Data) {
-			return nil, nil, fmt.Errorf("files must match their types and fit the attachment limits: %w", errCopy)
+			return nil, nil, nil, fmt.Errorf("files must match their types and fit the attachment limits: %w", errCopy)
 		}
 		refs[i] = control.IncomingFile{Name: f.Name, URL: strconv.Itoa(i)}
 		reader[refs[i].URL] = f.Data
@@ -91,26 +114,180 @@ func (m *Manager) Prepare(ctx context.Context, sid int64, key string, files []Lo
 	}
 	raw, err := json.Marshal(manifest)
 	if err != nil {
-		return nil, nil, errCopy
+		return nil, nil, nil, errCopy
 	}
 	digest := hash(raw)
 	// Bind the caller's key before any partial preparation. Ordinal -1 is
 	// metadata only and cannot be used as a copy capability. Identical file
 	// sets share one immutable snapshot, reducing conservative retention.
 	if err := bindManifest(ctx, m.Store.DB, sid, key, digest); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	snapshotKey := "scope-snapshot:" + digest
-	metadata, err := m.resolve(ctx, m.Store.DB, sid, snapshotKey, refs, reader, true, false, nil)
+	snapshotKey := snapshotPrefix + digest
+	unpin := m.pin(sid, snapshotKey)
+	defer func() {
+		if err != nil {
+			unpin()
+		}
+	}()
+	// A start reserves recovery room for the same bytes again in this
+	// session (reserveRecovery): make room for both while it is cheap.
+	if err := m.room(ctx, sid, 2*int64(total)); err != nil && !errors.Is(err, errNoRoom) {
+		return nil, nil, nil, err
+	}
+	metadata, err = m.resolve(ctx, m.Store.DB, sid, snapshotKey, refs, reader, true, false, nil)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	for i := range refs {
 		refs[i].URL = ""
 		refs[i].Copy = &control.InputCopy{Session: sid, Message: snapshotKey, Ordinal: i}
 		refs[i].Name = metadata[i].Name
 	}
-	return refs, metadata, nil
+	return refs, metadata, unpin, nil
+}
+
+const snapshotPrefix = "scope-snapshot:"
+
+type pin struct {
+	session int64
+	key     string
+}
+
+// pin keeps a snapshot from being reclaimed while the handoff that prepared
+// it is still being made, before any durable input names it.
+func (m *Manager) pin(sid int64, key string) func() {
+	p := pin{sid, key}
+	m.pinMu.Lock()
+	if m.pins == nil {
+		m.pins = make(map[pin]int)
+	}
+	m.pins[p]++
+	m.pinMu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			m.pinMu.Lock()
+			defer m.pinMu.Unlock()
+			if m.pins[p]--; m.pins[p] <= 0 {
+				delete(m.pins, p)
+			}
+		})
+	}
+}
+
+func (m *Manager) pinned(sid int64, key string) bool {
+	m.pinMu.Lock()
+	defer m.pinMu.Unlock()
+	return m.pins[pin{sid, key}] > 0
+}
+
+// room makes room for size more bytes in session sid's storage, as a new
+// copy would.
+func (m *Manager) room(ctx context.Context, sid int64, size int64) error {
+	v, _ := m.locks.LoadOrStore(sid, &sync.Mutex{})
+	mu := v.(*sync.Mutex)
+	mu.Lock()
+	defer mu.Unlock()
+	root, err := m.directory(sid)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return m.makeRoom(ctx, root, sid, size)
+}
+
+// reclaimSnapshots removes the snapshots of session sid that no handoff in
+// flight and no input still to be delivered names, oldest first, until size
+// more bytes fit under limit. The receiving sessions hold their own copies.
+// A snapshot's ledger rows go with its files, so the same files handed over
+// again later are copied anew. A file that changed is kept, with its row.
+func (m *Manager) reclaimSnapshots(ctx context.Context, r *os.Root, sid, size, limit int64) error {
+	if m.Referenced == nil {
+		return errNoRoom
+	}
+	rows, err := m.Store.DB.QueryContext(ctx, `SELECT message FROM input_attachments WHERE session_id=? AND ordinal>=0 AND path!='' AND substr(message,1,?)=? GROUP BY message ORDER BY min(id)`, sid, len(snapshotPrefix), snapshotPrefix)
+	if err != nil {
+		return err
+	}
+	var keys []string
+	for rows.Next() {
+		var key string
+		if err = rows.Scan(&key); err != nil {
+			rows.Close()
+			return err
+		}
+		keys = append(keys, key)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, key := range keys {
+		if m.pinned(sid, key) {
+			continue
+		}
+		referenced, err := m.Referenced(ctx, key)
+		if err != nil {
+			return err
+		}
+		if referenced {
+			continue
+		}
+		if err := m.reclaimSnapshot(ctx, r, sid, key); err != nil {
+			return err
+		}
+		n, err := used(r)
+		if err != nil {
+			return err
+		}
+		if n+size <= limit {
+			return nil
+		}
+	}
+	return errNoRoom
+}
+
+func (m *Manager) reclaimSnapshot(ctx context.Context, r *os.Root, sid int64, key string) error {
+	rows, err := m.Store.DB.QueryContext(ctx, `SELECT id,path FROM input_attachments WHERE session_id=? AND message=? AND ordinal>=0 AND path!=''`, sid, key)
+	if err != nil {
+		return err
+	}
+	type copy struct {
+		id   int64
+		path string
+	}
+	var copies []copy
+	for rows.Next() {
+		var c copy
+		if err = rows.Scan(&c.id, &c.path); err != nil {
+			rows.Close()
+			return err
+		}
+		copies = append(copies, c)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, c := range copies {
+		name := filepath.Base(c.path)
+		if ok, err := m.unchanged(ctx, r, sid, name); err != nil || !ok {
+			continue
+		}
+		if m.beforePrune != nil {
+			m.beforePrune()
+		}
+		if err := m.prune(ctx, r, sid, name); err != nil {
+			continue
+		}
+		if _, err := m.Store.DB.ExecContext(ctx, `DELETE FROM input_attachments WHERE id=?`, c.id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type localReader map[string][]byte

@@ -494,7 +494,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			guards[s.Key] = &supervisor.LoopGuard{Core: c, Scope: s.Key, Cycles: sv.LoopCycles, Tell: tell, Log: lg}
 		}
 	}
-	inputCopies := &attachments.Manager{Root: abs, Store: st}
+	inputCopies := &attachments.Manager{Root: abs, Store: st, Referenced: c.CopyReferenced}
 	c.Attachments = inputCopies
 	sv := &supervisor.Sessions{Core: c, Tokens: srv, Root: abs, Hataori: exe, Scopes: supervisors,
 		Owner: control.Principal(cfg.Owner), Budgets: budgets, Reminders: reminders, Forges: forges, Log: lg,
@@ -1129,7 +1129,7 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 	if copies, ok := c.Attachments.(*attachments.Manager); ok {
 		copies.Driver = func(client string) surface.Driver { return drivers[client] }
 	} else {
-		c.Attachments = &attachments.Manager{Root: root, Store: st, Driver: func(client string) surface.Driver { return drivers[client] }}
+		c.Attachments = &attachments.Manager{Root: root, Store: st, Referenced: c.CopyReferenced, Driver: func(client string) surface.Driver { return drivers[client] }}
 	}
 	return fronts, nil
 }

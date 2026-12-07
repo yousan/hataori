@@ -365,3 +365,71 @@ func TestWorkerScopeFileResidueSkipsNumberWithoutBlockingPlainStart(t *testing.T
 		t.Fatal("retained data changed", err)
 	}
 }
+
+// A supervisor session hands out more than its storage limit over its life:
+// snapshots that no pending proposal or undelivered input needs are reclaimed,
+// those that one does are kept, and a full storage is named in the refusal.
+func TestWorkerScopeFilesReclaimDeliveredSnapshots1898(t *testing.T) {
+	f, c, w := workerFilesFixture(t)
+	f.files.Copies.Referenced = c.CopyReferenced
+	ctx := context.Background()
+	const budget = 64 << 10
+	// Bytes the origin cannot release, leaving it budget bytes of room.
+	dir := filepath.Join(f.root, "state", "sessions", "1", "attachments")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	filler, err := os.Create(filepath.Join(dir, "filler"))
+	if err == nil {
+		err = errors.Join(filler.Truncate(attachments.SessionLimit-budget), filler.Close())
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := func(name string, fill byte, size int) control.Input {
+		put(t, f.dir, "notes/"+name, strings.Repeat(string(fill), size))
+		return control.Input{Text: "read " + name, ScopeFiles: []string{"notes/" + name}}
+	}
+	request := func(key string, in control.Input) control.StartRequest {
+		return control.StartRequest{Key: key, Scope: "c1", Repo: "https://example.com/r.git", Input: in}
+	}
+	propose := f.files.API(c.As(Caller("c1", filesOwn, Propose)), "c1", filesOwn)
+	act := f.files.API(c.As(Caller("c1", filesOwn, Act)), "c1", filesOwn)
+	_, err = propose.Start(ctx, request("pending", file("pending.md", 'p', 10<<10)))
+	var proposal *control.Proposed
+	if !errors.As(err, &proposal) {
+		t.Fatal(err)
+	}
+	handed := 0
+	for i := range 8 {
+		if _, err := act.Start(ctx, request(fmt.Sprint("start", i), file(fmt.Sprint("brief", i, ".md"), byte('a'+i), 10<<10))); err != nil {
+			t.Fatalf("handoff %d after %d bytes: %v", i, handed, err)
+		}
+		handed += 10 << 10
+	}
+	if handed <= budget || len(w.starts) != 8 {
+		t.Fatalf("handed %d bytes in %d starts", handed, len(w.starts))
+	}
+	var handle string
+	if err := c.Store.DB.QueryRow(`SELECT handle FROM proposals WHERE id=?`, proposal.Number).Scan(&handle); err != nil {
+		t.Fatal(err)
+	}
+	owner := c.As(control.Caller{Principal: "owner", Scopes: []string{"c1"}, May: control.OpRead | control.OpAnswer})
+	if err := owner.Answer(ctx, control.RequestID(handle), control.Answer{Allow: true}); err != nil {
+		t.Fatal(err)
+	}
+	if len(w.starts) != 9 {
+		t.Fatal("the pending proposal's files were not kept")
+	}
+	checkWorkerCopies(t, f, w.starts[8].Input, map[string][]byte{"notes/pending.md": bytes.Repeat([]byte{'p'}, 10<<10)})
+	// Pending proposals keep their files until the storage is full.
+	for i := range 6 {
+		_, err = propose.Start(ctx, request(fmt.Sprint("proposal", i), file(fmt.Sprint("later", i, ".md"), byte('A'+i), 20<<10)))
+		if !errors.As(err, &proposal) {
+			break
+		}
+	}
+	if err == nil || !strings.Contains(err.Error(), "storage limit (100 MB)") {
+		t.Fatalf("refusal does not name the storage limit: %v", err)
+	}
+}

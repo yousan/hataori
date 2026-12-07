@@ -36,10 +36,17 @@ const (
 )
 
 type Manager struct {
-	Root             string
-	Store            *store.Store
-	Driver           func(string) surface.Driver
+	Root   string
+	Store  *store.Store
+	Driver func(string) surface.Driver
+	// Referenced reports whether an input not yet delivered (a pending
+	// proposal, a held or first input) still names the prepared snapshot
+	// ledger key. A snapshot is reclaimed only when it reports false. Nil
+	// keeps every snapshot.
+	Referenced       func(ctx context.Context, key string) (bool, error)
 	locks            sync.Map
+	pinMu            sync.Mutex
+	pins             map[pin]int // snapshots of handoffs still in flight
 	recoveryMu       sync.Mutex
 	recoveryReserved map[int64]int64
 	// sessionLimit is overridden only by storage-pruning tests.
@@ -121,6 +128,9 @@ func (m *Manager) resolve(ctx context.Context, db ledger, sid int64, message str
 			}
 			if transactional {
 				created.release, err = m.reserveRecovery(created.origin, projected)
+				if errors.Is(err, errNoRoom) {
+					return nil, &FullError{Origin: true}
+				}
 				if err != nil {
 					return nil, err
 				}
@@ -199,6 +209,7 @@ func (m *Manager) resolve(ctx context.Context, db ledger, sid int64, message str
 		}
 		var digest, identity string
 		var releaseRoom func()
+		full := false
 		if result.Reason == "" {
 			size = int64(len(data))
 			room := func() error {
@@ -214,11 +225,7 @@ func (m *Manager) resolve(ctx context.Context, db ledger, sid int64, message str
 				if err != nil {
 					return err
 				}
-				limit := int64(SessionLimit)
-				if m.sessionLimit > 0 {
-					limit = m.sessionLimit
-				}
-				if n+size > limit {
+				if n+size > m.limit() {
 					return errNoRoom
 				}
 				return nil
@@ -226,6 +233,7 @@ func (m *Manager) resolve(ctx context.Context, db ledger, sid int64, message str
 			if err := room(); err != nil {
 				result.Reason = "attachment storage cannot be measured or prepared"
 				if errors.Is(err, errNoRoom) {
+					full = true
 					result.Reason = "session storage limit (100 MB), no safe copy to remove"
 				}
 			} else {
@@ -275,6 +283,12 @@ func (m *Manager) resolve(ctx context.Context, db ledger, sid int64, message str
 			releaseRoom()
 		}
 		if strict || f.Copy != nil {
+			if full {
+				// Prepare reads local files into the sending session's
+				// snapshot; copy references go into the receiving session.
+				_, origin := reader.(localReader)
+				return nil, &FullError{Origin: origin}
+			}
 			if result.Reason != "" || result.Path == "" {
 				return nil, errCopy
 			}
@@ -474,11 +488,15 @@ func used(r *os.Root) (int64, error) {
 	}
 	return total, nil
 }
-func (m *Manager) makeRoom(ctx context.Context, r *os.Root, sid int64, size int64) error {
-	limit := int64(SessionLimit)
+func (m *Manager) limit() int64 {
 	if m.sessionLimit > 0 {
-		limit = m.sessionLimit
+		return m.sessionLimit
 	}
+	return SessionLimit
+}
+
+func (m *Manager) makeRoom(ctx context.Context, r *os.Root, sid int64, size int64) error {
+	limit := m.limit()
 	n, err := used(r)
 	if err != nil {
 		return err
@@ -531,7 +549,7 @@ func (m *Manager) makeRoom(ctx context.Context, r *os.Root, sid int64, size int6
 			return nil
 		}
 	}
-	return errNoRoom
+	return m.reclaimSnapshots(ctx, r, sid, size, limit)
 }
 
 var errNoRoom = errors.New("no safe attachment copy to remove")
