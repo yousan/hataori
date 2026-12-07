@@ -377,8 +377,18 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 		if err != nil {
 			return nil, err
 		}
+		sv, err := f.svThread(ctx, r, e.Thread)
+		if err != nil {
+			return nil, err
+		}
 		if sf.session != r.session[e.Thread] {
 			first = 0 // a later session's: the prompt is long posted
+		} else if sv.sv {
+			// A confined thread, such as a conversation a call opened, is
+			// never started with a prompt row (FrontEnd.start): the failure
+			// replies to nothing, and waiting for that row would hold every
+			// thread's events back for promptWait (#1823).
+			first = 0
 		} else if err := f.awaitPrompt(ctx, conv, first, e.Time); err != nil {
 			return nil, err
 		}
