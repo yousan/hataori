@@ -49,6 +49,9 @@ func TestConversationUsageLimit(t *testing.T) {
 				f.restart(t)
 				wt.noTurn(t, talk, turns, "after restarting during the stop")
 				wt.until(t, end)
+				// If the home timer runs first at the deadline, it waits for
+				// the scope owner to commit release and refreshes one tick later.
+				wt.settle(t, "home to observe the scope stop ending", func() bool { return len(wt.wakes(t, talk)) == 1 })
 				got := wt.woken(t, f.owner, talk, 1)
 				if strings.Count(got[0], "> retained-home-result") != 1 {
 					t.Fatalf("home wake lost or repeated its worker: %q", got)
