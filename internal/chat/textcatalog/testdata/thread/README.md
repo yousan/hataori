@@ -9,6 +9,15 @@ includes original string literals and the original Go expression. Tests locate
 that expression in the current source and reconstruct its English output from
 constants, string concatenation and already formatted values. A producer change
 requires reinspection of this inventory and the corresponding examples.
+
+A record with `catalog` names the issue since which its producer renders the
+entry from this catalog, so the source no longer holds the expression. Such a
+record keeps the original expression, with the original constants it read in
+`constants`, as the English oracle: tests reconstruct the English example from
+them instead of the current source. Since #1964 the trust-button entries
+(`thread.button.without`, `.trust`, `.close` and every `thread.trust.*`) are
+rendered by `internal/chat/trustbutton.go` in the scope's language; the chat's
+own tests check the text it delivers.
 `examples.json` records the exact English and Japanese result for every ID.
 These are synthetic application wording examples, not service/agent captures.
 
