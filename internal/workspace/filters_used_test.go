@@ -67,6 +67,32 @@ func TestStateWithAFilterThatNoFileUses(t *testing.T) {
 	}
 }
 
+// git check-attr says "unspecified" both for a file with no filter
+// attribute and for one whose filter is named "unspecified".
+func TestStateWithAFilterNamedUnspecified(t *testing.T) {
+	for name, attributes := range map[string]string{
+		"no file uses it": "",
+		"a file uses it":  "a filter=unspecified\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newRepo(t)
+			f.write("a", "one\nTWO\nthree\n")
+			os.WriteFile(filepath.Join(f.clone, ".git", "info", "attributes"), []byte(attributes), 0o600)
+			ran, state := f.globalFilter("unspecified")
+			st, err := state()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if st.FiltersDisabled != (attributes != "") {
+				t.Errorf("filters_disabled is %v: %+v", st.FiltersDisabled, st)
+			}
+			if _, err := os.Lstat(ran); !os.IsNotExist(err) {
+				t.Fatalf("State ran the filter, or marker unreadable: %v", err)
+			}
+		})
+	}
+}
+
 // A file under a configured driver still qualifies the counts, whichever
 // repository configures the driver and whether the file is tracked or not.
 func TestStateWithAFileUnderAFilter(t *testing.T) {

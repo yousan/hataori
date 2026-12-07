@@ -201,14 +201,18 @@ func (g reader) uses(ctx context.Context, r configured) (bool, error) {
 	if err != nil || len(files) == 0 {
 		return false, err
 	}
-	out, _, err := in.runInput(ctx, files, "check-attr", "-z", "--stdin", "filter")
+	// --all leaves out a path's unspecified attributes, so a driver named
+	// "unspecified" is told from no attribute. A driver named "set" or
+	// "unset" cannot be told from a bare or negated filter attribute; such a
+	// file is taken to be under it.
+	out, _, err := in.runInput(ctx, files, "check-attr", "-z", "--stdin", "--all")
 	if err != nil {
 		return false, err
 	}
 	// Records of three fields: path, attribute, value.
 	recs := strings.Split(string(out), "\x00")
 	for i := 0; i+2 < len(recs); i += 3 {
-		if slices.Contains(r.names, recs[i+2]) {
+		if recs[i+1] == "filter" && slices.Contains(r.names, recs[i+2]) {
 			return true, nil
 		}
 	}
