@@ -22,7 +22,7 @@ import (
 // This family needs only the standard library and its own files:
 // go test tracker_data_test.go
 // No loader, sibling asset, driver or runtime wiring is used. The English
-// oracle reads the producer's Go source; it never runs chat code.
+// oracle reads the frozen pre-localization producer's Go source; it never runs chat code.
 const trackerDataSHA = "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8"
 
 type trackerDataEntry struct {
@@ -298,7 +298,7 @@ func trackerDataEval(expr ast.Expr, bindings, values map[string]string) (string,
 
 func trackerDataProducer(t *testing.T) *ast.FuncDecl {
 	t.Helper()
-	f, err := parser.ParseFile(token.NewFileSet(), "../report_tracker.go", nil, 0)
+	f, err := parser.ParseFile(token.NewFileSet(), "testdata/tracker/english-producer.go.txt", nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
