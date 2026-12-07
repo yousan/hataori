@@ -33,6 +33,27 @@ var summarySyntax = []struct {
 	{regexp.MustCompile(`\b[A-Za-z_][A-Za-z0-9_]*=\S+`), "<assignment>"},
 }
 
+// dottedWord is a word made of letters, digits, '_' and '-' in any script,
+// split by dots, with any <host> marker the shared rule left inside it.
+var dottedWord = regexp.MustCompile(`(?:[\p{L}\p{M}\p{N}_-]|<host>)+(?:\.(?:[\p{L}\p{M}\p{N}_-]|<host>)+)*`)
+
+// removeNonASCIIHosts replaces a dotted word that has a letter or digit
+// outside ASCII with one <host>. The shared host rule knows only ASCII, so it
+// leaves such a word whole (café.example) or replaces only its ASCII tail
+// (münchen.de became mü<host>). Words that are all ASCII are left as the
+// shared rule made them.
+func removeNonASCIIHosts(s string) string {
+	return dottedWord.ReplaceAllStringFunc(s, func(w string) string {
+		if !strings.ContainsFunc(w, func(r rune) bool { return r > unicode.MaxASCII }) {
+			return w
+		}
+		if !strings.Contains(w, ".") && !strings.Contains(w, "<host>") {
+			return w
+		}
+		return "<host>"
+	})
+}
+
 // ScrubSummary prepares an agent-written summary for the owner to review.
 // It removes sensitive syntax (URLs, e-mail addresses, paths, long numbers,
 // token-like strings, IP addresses, dotted host names, encoded forms and KEY=value
@@ -67,6 +88,7 @@ func ScrubSummary(raw string) string {
 		return r
 	}, raw)
 	s, _ := removeSensitive(strings.Join(strings.Fields(raw), " "), sensitive)
+	s = removeNonASCIIHosts(s)
 	s, _ = removeSensitive(s, summarySyntax)
 	if s == "" {
 		return "<empty>"

@@ -131,6 +131,21 @@ func TestScrubSummaryRemovesRelativeBackslashPaths(t *testing.T) {
 	}
 }
 
+func TestScrubSummaryRemovesNonASCIIHosts(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"Connected to café.example and münchen.de then bücher.acme.io", "Connected to <host> and <host> then <host>"},
+		{"Lookup of xn--test.example.café failed.", "Lookup of <host> failed."},
+		{"Resolved 例え.テスト and api.例え.jp.", "Resolved <host> and <host>."},
+		{"Resolved cafe\u0301.example today.", "Resolved <host> today."},
+		{"Set HOST=münchen.de first.", "Set <assignment> first."},
+		{"A naïve café served crème brûlée.", "A naïve café served crème brûlée."},
+	} {
+		if got := ScrubSummary(tc.in); got != tc.want {
+			t.Errorf("ScrubSummary(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
 func TestScrubSummaryStaysInTextBlock(t *testing.T) {
 	got := ScrubSummary("done\n```\n# heading\n[x](y)\n````")
 	if strings.ContainsAny(got, "`\n") {

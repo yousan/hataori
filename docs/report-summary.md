@@ -23,7 +23,7 @@ with an explicit marker when the agent exceeds that bound.
 
 The scrubber is deliberately broad where it can be: any word with a slash
 or a backslash (so relative Windows paths such as `src\main.go`, `.\a\b` and
-`..\a` are covered), any dotted word (`e.g.`, `file.txt`, `v1.2.3`) and any run of two colons
+`..\a` are covered), any dotted word in any script (`e.g.`, `file.txt`, `v1.2.3`, `café.example`) and any run of two colons
 between hex digits (`12:30:45`) is replaced, which can make ordinary prose
 harder to read.
 
