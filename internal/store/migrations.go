@@ -901,6 +901,7 @@ var migrations = []Migration{
 	reportTrackerMigration,
 	reportConsentMigration,
 	reportContextMigration,
+	supervisorHeldResetMigration,
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {
