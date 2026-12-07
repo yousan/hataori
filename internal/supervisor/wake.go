@@ -1096,6 +1096,11 @@ func (r *waking) attempt(ctx context.Context) error {
 		if err := r.store(ctx, r.drops(ctx), r.dropsReminders(ctx), r.dropsHeld(ctx)); err != nil {
 			return err
 		}
+		if r.w.Reminders != nil {
+			// What it carried may be another reader's now, as its
+			// conversation was closed or reopened meanwhile (#878).
+			r.w.Reminders.notify()
+		}
 		if err := r.countHeld(ctx); err != nil {
 			return err
 		}

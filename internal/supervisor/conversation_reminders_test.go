@@ -140,6 +140,46 @@ func TestConversationReminderDueAfterRestart(t *testing.T) {
 	}
 }
 
+// A conversation's reader whose wake, carrying a reminder, is refused as
+// busy after the conversation was closed gives the reminder back and tells
+// the other readers, as the own thread's has it now.
+func TestDroppedConversationWakeTellsOfItsReminders(t *testing.T) {
+	ctx := context.Background()
+	c, m := conversationReminders(t, 10)
+	if err := Begin(ctx, c, "c1"); err != nil {
+		t.Fatal(err)
+	}
+	n := setFrom(t, m, older, "older-note")
+	r := newWaking(&Waker{Core: c, Scope: "c1", Reminders: m, Clock: at(besideNow.Add(11 * time.Minute)), Log: c.Log, target: older})
+	if err := r.load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	key := fmt.Sprintf("%s~%d", WakeKey(older, 20), older)
+	if err := c.Store.Update(ctx, r.carriesReminders(ctx, key, []Reminder{{Number: n}})); err != nil {
+		t.Fatal(err)
+	}
+	r.sending = &wake{to: 20, key: key, text: "pending", reminders: []Reminder{{Number: n}}}
+	if err := r.store(ctx); err != nil {
+		t.Fatal(err)
+	}
+	exec(t, c, `UPDATE threads SET state = 'closed' WHERE id = 1`)
+	told, end := m.subscribe()
+	defer end()
+	r.api = wakeSendAPI{send: func(context.Context, control.ThreadID, string) error { return core.ErrBusy }}
+	if err := r.attempt(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-told:
+	default:
+		t.Fatal("the other readers were not told of the reminder given back")
+	}
+	self := newWaking(&Waker{Core: c, Scope: "c1", Reminders: m, Clock: r.w.Clock})
+	if err := self.remind(ctx); err != nil || !self.due {
+		t.Fatalf("the own thread's reader: due %v, %v", self.due, err)
+	}
+}
+
 // Each reader is told when a reminder is set, not only one of them.
 func TestEveryReaderIsToldOfAReminder(t *testing.T) {
 	_, m := conversationReminders(t, 10)
