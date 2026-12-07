@@ -31,7 +31,10 @@ The risk that remains is in the words. A person's name, a password written as
 a word, a short secret under 24 characters, a repository name or a host name
 without a dot has no syntax to recognize and passes through. So do look-alike
 forms of the removed syntax, such as full-width characters, `example[.]com`
-or HTML-escaped text. The prompt asks the agent to leave such things
+or HTML-escaped text. In a script written without spaces, a dotted word takes
+the unspaced text around it (`サーバー例え.テストに接続` becomes one `<host>`),
+while letters of such a script written against an ASCII host part are kept as
+prose (`例え2.jp` keeps `例え`). The prompt asks the agent to leave such things
 out, but that is a request, not a guarantee. The owner reads the text in the
 draft before opening or submitting anything, and removes what should not be
 public. The failure reason itself keeps the stricter scrubber.

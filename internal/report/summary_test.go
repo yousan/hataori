@@ -139,6 +139,25 @@ func TestScrubSummaryRemovesNonASCIIHosts(t *testing.T) {
 		{"Resolved cafe\u0301.example today.", "Resolved <host> today."},
 		{"Set HOST=münchen.de first.", "Set <assignment> first."},
 		{"A naïve café served crème brûlée.", "A naïve café served crème brûlée."},
+		{"Lookup of москва2.example failed.", "Lookup of <host> failed."},
+		{"サーバーmünchen.deに接続できませんでした", "サーバー<host>に接続できませんでした"},
+	} {
+		if got := ScrubSummary(tc.in); got != tc.want {
+			t.Errorf("ScrubSummary(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+// In scripts written without spaces, the prose around a scrubbed host, version
+// or file name is kept.
+func TestScrubSummaryKeepsUnspacedProseAroundHosts(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"example.comに接続できませんでした", "<host>に接続できませんでした"},
+		{"サーバーexample.comに接続できませんでした。再試行します", "サーバー<host>に接続できませんでした。再試行します"},
+		{"v1.2.3で修正されました", "<host>で修正されました"},
+		{"file.txtを開けません、権限がありません", "<host>を開けません、権限がありません"},
+		{"连接example.com失败", "连接<host>失败"},
+		{"example.com에 연결할 수 없습니다", "<host>에 연결할 수 없습니다"},
 	} {
 		if got := ScrubSummary(tc.in); got != tc.want {
 			t.Errorf("ScrubSummary(%q) = %q, want %q", tc.in, got, tc.want)

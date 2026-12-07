@@ -33,25 +33,33 @@ var summarySyntax = []struct {
 	{regexp.MustCompile(`\b[A-Za-z_][A-Za-z0-9_]*=\S+`), "<assignment>"},
 }
 
-// dottedWord is a word made of letters, digits, '_' and '-' in any script,
-// split by dots, with any <host> marker the shared rule left inside it.
-var dottedWord = regexp.MustCompile(`(?:[\p{L}\p{M}\p{N}_-]|<host>)+(?:\.(?:[\p{L}\p{M}\p{N}_-]|<host>)+)*`)
+// The shared host rule knows only ASCII, so it leaves a host with a
+// non-ASCII letter whole (café.example) or replaces only its ASCII part
+// (münchen.de became mü<host>, xn--a.example.café became <host>é).
+//
+// hostPart is a <host> marker with the letters, marks, digits, '_' and '-' of
+// the same word written against it. Only Latin, Greek and Cyrillic letters are
+// taken, scripts whose words are split by spaces. In Han and Kana, written
+// without spaces, and in Hangul, whose particles join the word before them,
+// the letters against a marker are the surrounding prose (example.comに接続
+// must stay <host>に接続).
+var hostPart = regexp.MustCompile(`[\p{Latin}\p{Greek}\p{Cyrillic}\p{M}\p{N}_-]*<host>(?:[\p{Latin}\p{Greek}\p{Cyrillic}\p{M}\p{N}_-]|<host>)*`)
 
-// removeNonASCIIHosts replaces a dotted word that has a letter or digit
-// outside ASCII with one <host>. The shared host rule knows only ASCII, so it
-// leaves such a word whole (café.example) or replaces only its ASCII tail
-// (münchen.de became mü<host>). Words that are all ASCII are left as the
+// dottedWord is letters, marks, digits, '_' and '-' in any script, or markers,
+// split by at least one literal dot.
+var dottedWord = regexp.MustCompile(`(?:[\p{L}\p{M}\p{N}_-]|<host>)+(?:\.(?:[\p{L}\p{M}\p{N}_-]|<host>)+)+`)
+
+// removeNonASCIIHosts replaces with one <host> a host part or a dotted word
+// that has a character outside ASCII. Words that are all ASCII are left as the
 // shared rule made them.
 func removeNonASCIIHosts(s string) string {
-	return dottedWord.ReplaceAllStringFunc(s, func(w string) string {
-		if !strings.ContainsFunc(w, func(r rune) bool { return r > unicode.MaxASCII }) {
-			return w
+	host := func(w string) string {
+		if strings.ContainsFunc(w, func(r rune) bool { return r > unicode.MaxASCII }) {
+			return "<host>"
 		}
-		if !strings.Contains(w, ".") && !strings.Contains(w, "<host>") {
-			return w
-		}
-		return "<host>"
-	})
+		return w
+	}
+	return dottedWord.ReplaceAllStringFunc(hostPart.ReplaceAllStringFunc(s, host), host)
 }
 
 // ScrubSummary prepares an agent-written summary for the owner to review.
