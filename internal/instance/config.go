@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/yousan/hataori/internal/activity"
+	"github.com/yousan/hataori/internal/agentupdate"
 	"github.com/yousan/hataori/internal/people"
 	"github.com/yousan/hataori/internal/registry"
 	"github.com/yousan/hataori/internal/report"
@@ -107,6 +108,10 @@ type Config struct {
 	// AgentDefaults holds the model and effort keys of each adapter section,
 	// by adapter name, taken out of Adapters.
 	AgentDefaults map[string]AgentDefaults
+	// AgentUpdates and AgentInstallations are operator-only update policy.
+	// Common keys are removed from Adapters before adapter factories run.
+	AgentUpdates       agentupdate.Policy
+	AgentInstallations map[string]agentupdate.AdapterPolicy
 
 	// Plugins is the "plugins" list, each entry unparsed: internal/plugin
 	// reads and checks it. Nil when the config has none.
@@ -460,6 +465,7 @@ type fileConfig struct {
 	Forges            map[string]json.RawMessage `json:"forges"`
 	Drivers           map[string]json.RawMessage `json:"drivers"`
 	Adapters          map[string]json.RawMessage `json:"adapters"`
+	AgentUpdates      json.RawMessage            `json:"agent_updates"`
 	Plugins           []json.RawMessage          `json:"plugins"`
 }
 
@@ -549,6 +555,17 @@ func ParseConfig(data []byte) (*Config, error) {
 	}
 	if _, err := report.NewTracker(c.ReportDSN); err != nil {
 		return nil, errors.New("config: key \"report_dsn\": expected an HTTPS Sentry DSN")
+	}
+	c.AgentUpdates, c.AgentInstallations, err = agentUpdateConfig(f.AgentUpdates, c.Adapters)
+	if err != nil {
+		return nil, err
+	}
+	for name, policy := range c.AgentInstallations {
+		// Until the managed launch path is integrated, never silently fall
+		// back to an external command after accepting a managed selection.
+		if policy.Installation == agentupdate.Managed {
+			return nil, fmt.Errorf("config: key %q: managed installation is not supported by this binary yet", "adapters."+name+".installation")
+		}
 	}
 	if c.Agent == "" && len(c.Adapters) == 1 {
 		for name := range c.Adapters {
