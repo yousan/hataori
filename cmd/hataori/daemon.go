@@ -99,6 +99,9 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	if len(adapters) == 0 && !desktopLocal {
 		return fmt.Errorf("config: key %q: name at least one agent adapter", "adapters")
 	}
+	if err := checkRepositoryEnvironment(cfg, adapters); err != nil {
+		return err
+	}
 	agentName := cfg.Agent
 	// The scopes that name a supervisor (design, section 7.1). It runs on the
 	// explicitly selected adapter, or the instance default.
@@ -205,6 +208,10 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			closeLocal()
 		}
 	}()
+	r.RepositoryEnv = map[string]map[string]string{}
+	for _, repo := range cfg.Repositories {
+		r.RepositoryEnv[repo.URL] = repo.Env
+	}
 	connections, err := startMachineConnections(ctx, abs, cfg, st, r)
 	if err != nil {
 		return err
@@ -1073,10 +1080,10 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 			progressLogs[s.Key] = s.ProgressLogs
 			progressModes[s.Key] = s.ProgressLogMode
 		}
-		fe := &chat.FrontEnd{Name: name, Driver: d, API: c.As, Trigger: cfg.Trigger, People: cfg.People,
+		fe := &chat.FrontEnd{Name: name, Driver: d, API: c.As, Trigger: cfg.Trigger, People: cfg.People, Language: cfg.Language,
 			Scopes: scopes, ShowIn: showIn, ArchiveWhenAsleep: archive, Supervisors: posts, Supervisor: c.SupervisorThread, Log: lg.With("client", name), Instance: filepath.Base(root),
 			Drivers:          func(client string) surface.Driver { return drivers[client] },
-			Outbox:           &chat.Outbox{Store: st, Client: name, Driver: d, Log: lg.With("client", name)},
+			Outbox:           &chat.Outbox{Store: st, Client: name, Driver: d, People: cfg.People, Log: lg.With("client", name)},
 			ProgressLogs:     progressLogs,
 			ProgressLogModes: progressModes,
 			FileDir:          filepath.Join(root, "state", "chat", name, "files"),

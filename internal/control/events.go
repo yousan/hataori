@@ -40,7 +40,7 @@ var EventKinds = map[EventKind][]Field{
 	"machine_availability": {req("machine", String), req("state", String), req("since", Integer), req("reason", String)},
 	"machine_action":       {req("action", String), req("state", String), req("reason", String)},
 	"placement":            {req("machine", String), req("pending", Boolean), req("reason", String)},
-	"approval_asked":       {req("request", String), req("action", String), req("target", Integer), req("turn", Integer), text("reason", String), opt("principal", String), opt("from", String)},
+	"approval_asked":       {req("request", String), req("action", String), req("target", Integer), req("turn", Integer), text("reason", String), opt("principal", String), opt("from", String), opt("outside", Array)},
 	"approval_answered": {req("request", String), req("allow", Boolean), req("outcome", String), req("target", Integer), opt("principal", String), opt("from", String), opt("link", Object),
 		opt("via", String)},
 	// proposal_made: a caller with Propose proposed a send or a start
@@ -48,7 +48,7 @@ var EventKinds = map[EventKind][]Field{
 	// person decided it, and what came of it. Since 3.26.
 	"proposal_made": {opt("deferred", Integer), req("request", String), req("number", Integer), req("action", String), opt("target", Integer),
 		opt("question", String), opt("repo", String), opt("agent", String), opt("model", String), opt("effort", String),
-		text("text", String), opt("principal", String), opt("from", String), opt("research", Boolean), opt("machine", String)},
+		text("text", String), opt("principal", String), opt("from", String), opt("research", Boolean), opt("machine", String), opt("outside", Array)},
 	"proposal_answered": {opt("deferred", Integer), req("request", String), req("number", Integer), req("action", String), req("allow", Boolean),
 		req("outcome", String), opt("target", Integer), opt("reason", String), opt("principal", String), opt("from", String),
 		opt("link", Object), opt("via", String)},

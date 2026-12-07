@@ -19,6 +19,68 @@ import (
 
 const DeferredKeyPrefix = "deferred:"
 
+// DeferredBusy refuses to queue a deferred instruction because the worker
+// cannot take one now: it has one pending already, or its state is neither
+// running nor idle. It is ErrBusy. Only the error code and the message cross
+// the control socket, so the message is its format, and DeferredBusyOf reads
+// it back on the other side.
+type DeferredBusy struct {
+	Pending bool          // the worker has a pending deferred instruction
+	Number  int64         // that instruction's receipt, when it is the caller's own; else 0
+	State   control.State // the worker's state, when that is the reason
+}
+
+const (
+	deferredPendingText = "the worker already has pending deferred instruction "
+	deferredOtherText   = "the worker already has another caller's pending deferred instruction"
+	deferredStateText   = "the worker is "
+	deferredStateEnd    = ", neither running nor idle"
+)
+
+func (e *DeferredBusy) Error() string {
+	switch {
+	case e.Pending && e.Number > 0:
+		return "core: DeferredSend: " + deferredPendingText + strconv.FormatInt(e.Number, 10)
+	case e.Pending:
+		return "core: DeferredSend: " + deferredOtherText
+	}
+	return "core: DeferredSend: " + deferredStateText + string(e.State) + deferredStateEnd
+}
+
+func (e *DeferredBusy) Is(target error) bool { return target == ErrBusy }
+
+// DeferredBusyOf returns the DeferredBusy that err is or carries, also when
+// err came over the control socket and only its message is left.
+func DeferredBusyOf(err error) (*DeferredBusy, bool) {
+	var b *DeferredBusy
+	if errors.As(err, &b) {
+		return b, true
+	}
+	if err == nil || !errors.Is(err, ErrBusy) {
+		return nil, false
+	}
+	msg := err.Error()
+	if _, rest, ok := strings.Cut(msg, deferredPendingText); ok {
+		end := 0
+		for end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
+			end++
+		}
+		if n, e := strconv.ParseInt(rest[:end], 10, 64); e == nil && n > 0 {
+			return &DeferredBusy{Pending: true, Number: n}, true
+		}
+		return nil, false
+	}
+	if strings.Contains(msg, deferredOtherText) {
+		return &DeferredBusy{Pending: true}, true
+	}
+	if _, rest, ok := strings.Cut(msg, "core: DeferredSend: "+deferredStateText); ok {
+		if state, _, ok := strings.Cut(rest, deferredStateEnd); ok && state != "" {
+			return &DeferredBusy{State: control.State(state)}, true
+		}
+	}
+	return nil, false
+}
+
 // DeferredInputs reconstructs grants from trusted runtime metadata. Neither
 // its policy nor its transport is supplied by an API request or saved caller.
 type DeferredInputs struct {
@@ -30,6 +92,7 @@ type DeferredInputs struct {
 }
 
 type deferredPayload struct {
+	ConversationKey                               *string `json:",omitempty"`
 	SourceSession                                 int64
 	Principal                                     control.Principal
 	From, Mark, Text, Repo, Machine, Conversation string
@@ -210,7 +273,7 @@ func (d *DeferredInputs) enqueue(ctx context.Context, a *api, req control.Deferr
 		return control.DeferredSend{}, err
 	}
 	if state != control.Running && state != control.Idle {
-		return control.DeferredSend{}, fmt.Errorf("deferred acceptance needs an existing running or idle worker: %w", session.ErrRefused)
+		return control.DeferredSend{}, fmt.Errorf("deferred acceptance needs an existing running or idle worker; the worker is %s: %w", state, session.ErrRefused)
 	}
 	// Unsupported holders/adapters/old hosts refuse before durable artifacts.
 	if run, e := d.Transport(ctx, sid); e != nil || run == "" {
@@ -228,13 +291,16 @@ func (d *DeferredInputs) enqueue(ctx context.Context, a *api, req control.Deferr
 			return e
 		}
 		r = deferredRecord{DeferredSend: control.DeferredSend{Target: req.Target, Session: sid, State: "queued"}, scope: scope, issuer: a.caller.AsksIn, key: req.Key}
-		r.payload = deferredPayload{Principal: a.caller.Principal, From: a.caller.From, Mark: a.caller.Mark, Text: req.Text}
-		var sourceState string
-		if err := tx.QueryRowContext(ctx, `SELECT id,state FROM sessions WHERE thread_id=? ORDER BY id DESC LIMIT 1`, r.issuer).Scan(&r.payload.SourceSession, &sourceState); err != nil {
+		r.payload = deferredPayload{Principal: a.caller.Principal, From: a.caller.From, Mark: a.caller.Mark, Text: req.Text, ConversationKey: a.caller.ConversationKey}
+		var sourceState, sourceKey string
+		if err := tx.QueryRowContext(ctx, `SELECT id,state,outside_key FROM sessions WHERE thread_id=? ORDER BY id DESC LIMIT 1`, r.issuer).Scan(&r.payload.SourceSession, &sourceState, &sourceKey); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return fmt.Errorf("supervisor session metadata is unavailable; retry after its existing session is established: %w", ErrForbidden)
 			}
 			return err
+		}
+		if r.payload.ConversationKey == nil {
+			r.payload.ConversationKey = &sourceKey
 		}
 		// Ordinary launch records threads.workspace; it does not create a
 		// legacy workspaces row. Bind the canonical path and retain any old
@@ -261,17 +327,23 @@ func (d *DeferredInputs) enqueue(ctx context.Context, a *api, req control.Deferr
 		if state, e := d.targetTx(ctx, tx, r); e != nil {
 			return e
 		} else if state != control.Running && state != control.Idle {
-			return ErrBusy
+			return &DeferredBusy{State: state}
 		}
 		if fresh.Propose || a.caller.Propose {
 			r.State = "proposed"
 		}
-		var n int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM deferred_sends WHERE target=? AND state IN ('proposed','queued','accepted','handoff')`, r.Target).Scan(&n); err != nil {
-			return err
+		var pending int64
+		var issuer control.ThreadID
+		err = tx.QueryRowContext(ctx, `SELECT id,issuer FROM deferred_sends WHERE target=? AND state IN ('proposed','queued','accepted','handoff') ORDER BY id LIMIT 1`, r.Target).Scan(&pending, &issuer)
+		if err == nil {
+			// Another caller's receipt is not this caller's to inspect or cancel.
+			if issuer != r.issuer {
+				pending = 0
+			}
+			return &DeferredBusy{Pending: true, Number: pending}
 		}
-		if n != 0 {
-			return fmt.Errorf("the worker already has a pending deferred instruction: %w", ErrBusy)
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
 		}
 		data, _ := json.Marshal(r.payload)
 		now := d.Core.now()
@@ -280,7 +352,7 @@ func (d *DeferredInputs) enqueue(ctx context.Context, a *api, req control.Deferr
 		}
 		r.Text, r.Created, r.Updated = req.Text, now, now
 		if r.State == "proposed" {
-			return d.proposeTx(ctx, tx, &r)
+			return d.proposeTx(ctx, tx, &r, fresh)
 		}
 		return nil
 	})
@@ -301,6 +373,14 @@ func (d *DeferredInputs) authorityTx(ctx context.Context, tx *store.Tx, r deferr
 	c, repos, err := d.Policy(r.scope, r.issuer)
 	if err != nil || !c.DeferInput || c.From != r.payload.From || !slices.Contains(repos, r.payload.Repo) {
 		return refuse()
+	}
+	c.ConversationKey = r.payload.ConversationKey
+	if c.ProposeOutside {
+		marks, err := store.BoundMarks(ctx, tx, r.issuer, c.ConversationKey)
+		if err != nil {
+			return control.Caller{}, err
+		}
+		c.Propose = c.Propose || len(marks) != 0
 	}
 	a := d.Core.As(c).(*api)
 	if a.caller.Principal != r.payload.Principal || a.act(ctx, control.OpSend, "DeferredSend", r.scope) != nil {
@@ -468,7 +548,8 @@ func (d *DeferredInputs) dispatch(ctx context.Context, n int64) error {
 	if state != control.Idle && state != control.Asleep {
 		return nil
 	}
-	caller.Propose = false
+	// authorityTx rechecks provenance in guardTx at input acceptance.
+	caller.Propose, caller.ProposeOutside = false, false
 	caller.NoAnswer = true
 	caller.RefuseBusy = true
 	caller.OrdinaryOnly = true

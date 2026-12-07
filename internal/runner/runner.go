@@ -126,6 +126,11 @@ type Runner struct {
 	// repo: the config's, and those the owner trusted from a blocked start
 	// (core.Core.TrustedFiles). It is called at every launch; nil gives none.
 	TrustFiles func(ctx context.Context, scope, repo string) []string
+	// RepositoryEnv is the loaded config's environment by repository address,
+	// matched exactly. Local launches apply it after the adapter's environment;
+	// remote launches warn when it would match. Running sessions keep theirs.
+	// Threads without a clone get none.
+	RepositoryEnv map[string]map[string]string
 	// Tmux holds the tmux windows people started that were taken in
 	// (TakeIn); a tmux.Holder running "tmux" from PATH when nil.
 	Tmux *tmux.Holder
@@ -207,6 +212,7 @@ type live struct {
 	sources       map[string]machineio.Source
 	readErr       error
 	readMore      bool // complete retained source lines still precede live work
+	lineTooLong   bool // a source holds a line over the batch bound: the session is ended, never read again
 	warmPending   bool
 	remote        bool
 	replayReplies []agent.HookReply
@@ -252,16 +258,19 @@ func (r *Runner) backgroundWait() time.Duration {
 // session reported nothing for backgroundWait: whether its tasks still run
 // may never be learned, as when the turn that would say so fails too.
 // stopped says that somebody stopped the turn (Stop), and that it ended by that.
+// The subagents' ends reported since the turn lower the count, unless the
+// session's agent reports each end in a turn of its own: then the task's
+// work is not done before that turn (agent.ReportsBackgroundEnds).
 func (r *Runner) background(ctx context.Context, tx *store.Tx, id int64) (n int, stopped bool, err error) {
-	var outcome, reason, by string
+	var outcome, reason, by, name string
 	var updated int64
-	err = tx.QueryRowContext(ctx, `SELECT t.background, t.status, t.reason, t.stopped_by, s.updated_at FROM turns t
+	err = tx.QueryRowContext(ctx, `SELECT t.background, t.status, t.reason, t.stopped_by, s.updated_at, s.agent FROM turns t
 		JOIN sessions s ON s.id = t.session_id WHERE t.session_id = ? AND t.id > s.agent_after_turn
-		ORDER BY t.id DESC LIMIT 1`, id).Scan(&n, &outcome, &reason, &by, &updated)
+		ORDER BY t.id DESC LIMIT 1`, id).Scan(&n, &outcome, &reason, &by, &updated, &name)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, false, nil
 	}
-	if err == nil {
+	if err == nil && !agent.ReportsBackgroundEnds(r.Adapters[name]) {
 		n, err = remainingBackground(ctx, tx, id, n)
 	}
 	if err == nil && outcome == session.Failure && r.activeAge(ctx, tx, id, time.UnixMilli(updated)) >= r.backgroundWait() {
@@ -401,6 +410,18 @@ func (r *Runner) launch(ctx context.Context, id int64, agentName string, ad agen
 			return agent.Spec{}, err
 		}
 	}
+	if confined {
+		if err := r.Store.DB.QueryRowContext(ctx, `SELECT outside_key FROM sessions WHERE id = ?`, id).Scan(&first.ConversationKey); err != nil {
+			return agent.Spec{}, err
+		}
+		marks, err := store.CurrentMarks(ctx, r.Store.DB, thread)
+		if err != nil {
+			return agent.Spec{}, err
+		}
+		if line := store.OutsideLine(marks); line != "" && !strings.HasPrefix(first.Context, line+"\n") {
+			first.Context = line + "\n" + first.Context
+		}
+	}
 	if confined && spec.Confine == nil {
 		spec.Confine = &agent.Confinement{}
 	}
@@ -445,12 +466,20 @@ func (r *Runner) launch(ctx context.Context, id int64, agentName string, ad agen
 			run.Instructions = strings.TrimSpace(run.Instructions + "\n\n" + c.Instructions)
 		}
 	}
+	if repo != "" && !confined {
+		if err := checkRepositoryVariables(ad, r.RepositoryEnv[repo]); err != nil {
+			return agent.Spec{}, fmt.Errorf("runner: repository environment: %w", err)
+		}
+	}
 	launch, err := ad.Launch(run)
 	if run.Confine != nil {
 		r.recordVersionResult(ctx, agentName, launch, err)
 	}
 	if err != nil {
 		return agent.Spec{}, fmt.Errorf("runner: %w", err)
+	}
+	if repo != "" && !confined {
+		launch.Env = repositoryEnv(launch.Env, r.RepositoryEnv[repo])
 	}
 	if run.Confine != nil && !launch.Confined {
 		return agent.Spec{}, fmt.Errorf("runner: the agent %q cannot start a confined session; it was not started", agentName)
@@ -1867,6 +1896,9 @@ func (r *Runner) stepLocked(lv *live) (following bool) {
 	if lv.asleep {
 		return !r.polled(lv.dir).Ended()
 	}
+	if lv.lineTooLong {
+		return !r.endLineTooLong(lv, nil) // recording the end failed before: retry it, reading nothing
+	}
 	// Read, replay and transaction failures must not bypass the existing
 	// startup deadline. The check still refuses unchecked/catching-up runs.
 	defer r.checkStart(lv)
@@ -1900,16 +1932,16 @@ func (r *Runner) stepLocked(lv *live) (following bool) {
 	exited := r.polled(lv.dir).Ended() // looked at before reading, so nothing written before the exit is missed
 	b := r.read(lv)
 	if b.err != nil {
-		lineTooLong := errors.Is(b.err, errSourceLineTooLong)
-		if !lineTooLong && r.confirmedGone(lv) {
+		if errors.Is(b.err, errSourceLineTooLong) {
+			return !r.endLineTooLong(lv, b.err)
+		}
+		if r.confirmedGone(lv) {
 			r.exit(lv)
 			r.finishSessionCatchup(lv)
 			return false
 		}
 		r.pauseIO(lv, b.err)
-		if !lineTooLong {
-			r.noteRemoteReadFailure(lv)
-		}
+		r.noteRemoteReadFailure(lv)
 		lv.warmPending = true
 		return true
 	}
@@ -3106,9 +3138,13 @@ func (r *Runner) replaceTx(ctx context.Context, tx *store.Tx, lv *live) (*replac
 	}
 	// What the new session's agent gets before the input: the thread's
 	// earlier conversation, as this transaction sees it.
-	earlier, err := r.earlier(ctx, tx, l.Thread)
-	if err != nil {
-		r.Log.Error("the thread's earlier context", "session", lv.id, "err", err) // the new session starts without it
+	earlier := old.Context
+	if old.ConversationKey == "" {
+		var err error
+		earlier, err = r.earlier(ctx, tx, l.Thread)
+		if err != nil {
+			r.Log.Error("the thread's earlier context", "session", lv.id, "err", err) // the new session starts without it
+		}
 	}
 	// The input the old session was woken for, as a new session's first
 	// input: not sent, not written, and in the old session's workspace. One
@@ -3121,11 +3157,12 @@ func (r *Runner) replaceTx(ctx context.Context, tx *store.Tx, lv *live) (*replac
 		}
 	}
 	first := firstInput{Webhook: old.Webhook, AcceptedOperation: old.AcceptedOperation, Principal: old.Principal, From: old.From, Key: old.Key, Text: old.Text, Link: old.Link,
-		Before: old.Before, After: old.After, Via: old.Via, Files: old.Files, Attachments: old.Attachments, Context: earlier, Dir: dir, NoInput: old.NoInput}
+		Before: old.Before, After: old.After, Via: old.Via, Files: old.Files, Attachments: old.Attachments, Context: earlier, Dir: dir, NoInput: old.NoInput, ConversationKey: old.ConversationKey}
 	fb, _ := json.Marshal(first)
 	now := time.Now().UnixMilli()
-	res, err := tx.ExecContext(ctx, `INSERT INTO sessions (thread_id, agent, state, model, effort, first_input, launch, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`, tid, l.Agent, string(control.Creating), l.Model, l.Effort, string(fb), now, now)
+	res, err := tx.ExecContext(ctx, `INSERT INTO sessions (thread_id, agent, state, model, effort, first_input, launch, created_at, updated_at, outside_key, set_aside)
+		VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, CASE WHEN ? != '' THEN (SELECT agent_session_id FROM sessions WHERE id = ?) END)`,
+		tid, l.Agent, string(control.Creating), l.Model, l.Effort, string(fb), now, now, first.ConversationKey, first.ConversationKey, lv.id)
 	if err != nil {
 		return nil, err
 	}
