@@ -183,7 +183,8 @@ func (c *Core) RevalidatePending(ctx context.Context, sid, pending int64) error 
 		})
 		if err != nil {
 			// Only a failed read or write reaches here: RevalidateTx turns a
-			// decided refusal into ErrForbidden, which commits.
+			// decided refusal into ErrForbidden, which commits, and returns a
+			// failed read without recording anything.
 			return pendingCheckFailed(err)
 		}
 		if refused != nil {
@@ -224,10 +225,12 @@ func (c *Core) RevalidatePending(ctx context.Context, sid, pending int64) error 
 	}
 	// Billing was checked above, where refusals archive the accepted payload.
 	// A second probe here could withdraw work without preserving it.
+	// A thread read that fails decides nothing: keep the input for a later
+	// check. Grants, hidden scopes and confined threads still refuse.
 	if _, err := api.actThreadGrant(ctx, a.Operation, name, id); err != nil {
-		return err
+		return pendingReadFailed(err)
 	}
-	return api.ordinaryOnly(ctx, name, scope, id)
+	return pendingReadFailed(api.ordinaryOnly(ctx, name, scope, id))
 }
 
 func (c *Core) machineStatus(ctx context.Context, id control.ThreadID) (string, control.MachineAvailability, error) {

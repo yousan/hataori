@@ -780,7 +780,7 @@ func (c *Core) scopeOf(ctx context.Context, q querier, id control.ThreadID) (str
 		return "", noThreadErr(id)
 	}
 	if err != nil {
-		return "", fmt.Errorf("core: thread %d: %w", id, err)
+		return "", fmt.Errorf("core: thread %d: %w", id, readFailed(err))
 	}
 	return scope, nil
 }
@@ -1943,7 +1943,7 @@ func (c *Core) Kind(ctx context.Context, id control.ThreadID) (control.ThreadKin
 	var kind control.ThreadKind
 	err := c.Store.DB.QueryRowContext(ctx, `SELECT kind FROM threads WHERE id = ?`, int64(id)).Scan(&kind)
 	if err != nil {
-		return "", fmt.Errorf("core: thread %d: %w", id, err)
+		return "", fmt.Errorf("core: thread %d: %w", id, readFailed(err))
 	}
 	return kind, nil
 }

@@ -5,27 +5,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 
 	"github.com/yousan/hataori/internal/agent"
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/session"
 	"github.com/yousan/hataori/internal/store"
 )
-
-// ErrPendingCheckFailed means the authority of a queued input could not be
-// read, not that it was refused. It classifies as ErrMachineUnchecked, so the
-// runner keeps the row queued and checks it again instead of withdrawing it.
-var ErrPendingCheckFailed = fmt.Errorf("queued input authority could not be checked: %w", ErrMachineUnchecked)
-
-// pendingCheckFailed keeps a failed read of a queued input's authority from
-// reaching the runner as a refusal. A missing row has nothing left to keep.
-func pendingCheckFailed(err error) error {
-	if err == nil || errors.Is(err, ErrForbidden) || errors.Is(err, ErrMachineUnchecked) || errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	return errors.Join(ErrPendingCheckFailed, err)
-}
 
 func (c *Core) subscriptionStoredCaller(ctx context.Context, q querier, caller control.Caller, scope string, id control.ThreadID) error {
 	a := c.As(caller).(*api)
@@ -125,9 +110,9 @@ func (c *Core) revalidateSubscriptionPending(ctx context.Context, sid, pending i
 	}
 	err := c.subscriptionStoredCaller(ctx, c.Store.DB, a.Caller, scope, id)
 	if err != nil && !errors.Is(err, ErrForbidden) {
-		// The pending row was just read, so its thread and session exist:
-		// any other failure is a failed read, never a decided refusal.
-		return errors.Join(ErrPendingCheckFailed, err)
+		// The check refuses only with ErrForbidden; anything else is a read
+		// that failed, which decides nothing.
+		return pendingCheckFailed(err)
 	}
 	if errors.Is(err, ErrForbidden) {
 		// Unknown status intentionally has the same policy as subscription.

@@ -378,7 +378,10 @@ func (d *DeferredInputs) authorityTx(ctx context.Context, tx *store.Tx, r deferr
 	var state, scope string
 	var confined bool
 	if err = tx.QueryRowContext(ctx, `SELECT s.id,s.state,t.scope,t.confined FROM threads t JOIN sessions s ON s.thread_id=t.id WHERE t.id=? ORDER BY s.id DESC LIMIT 1`, r.issuer).Scan(&sid, &state, &scope, &confined); err != nil {
-		return refuse()
+		if errors.Is(err, sql.ErrNoRows) {
+			return refuse()
+		}
+		return control.Caller{}, readFailed(err)
 	}
 	if sid != r.payload.SourceSession || scope != r.scope || !confined || state == string(control.Closed) || state == string(control.Removed) || state == string(control.Failed) {
 		return refuse()
@@ -410,7 +413,7 @@ func (d *DeferredInputs) targetTx(ctx context.Context, tx *store.Tx, r deferredR
 		return state, fmt.Errorf("worker metadata is unavailable; retry after the existing worker metadata is restored: %w", control.ErrNotSupported)
 	}
 	if err != nil {
-		return state, err
+		return state, readFailed(err)
 	}
 	// Old receipts bind only a positive legacy row id. Keep that guard;
 	// never upgrade an unbound receipt from the target's current metadata.
@@ -425,7 +428,7 @@ func (d *DeferredInputs) targetTx(ctx context.Context, tx *store.Tx, r deferredR
 	}
 	var questions int
 	if err = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM requests WHERE session_id=? AND state='open') + (SELECT count(*) FROM events WHERE thread_id=? AND kind='request' AND pos>?)`, sid, r.Target, r.payload.QuestionPos).Scan(&questions); err != nil {
-		return state, err
+		return state, readFailed(err)
 	}
 	if questions != 0 || state == control.Waiting {
 		return state, fmt.Errorf("a question invalidated the deferred instruction: %w", session.ErrRefused)
@@ -525,6 +528,9 @@ func (d *DeferredInputs) dispatch(ctx context.Context, n int64) error {
 		if e == nil {
 			state, e = d.targetTx(ctx, tx, r)
 		}
+		if isReadFailure(e) {
+			return e // decided nothing: the record waits for the next dispatch
+		}
 		if e != nil {
 			return d.transitionTx(ctx, tx, &r, "refused", e.Error())
 		}
@@ -544,7 +550,7 @@ func (d *DeferredInputs) dispatch(ctx context.Context, n int64) error {
 	a := d.Core.As(caller).(*api)
 	a.deferredID = r.Number
 	err = a.send(ctx, r.Target, DeferredKeyPrefix+strconv.FormatInt(r.Number, 10), control.Input{Text: r.payload.Text}, control.Refuse, &sendGuard{deferred: r.Number})
-	if err == nil || errors.Is(err, ErrBusy) || errors.Is(err, ErrMachineUnchecked) {
+	if err == nil || errors.Is(err, ErrBusy) || errors.Is(err, ErrMachineUnchecked) || isReadFailure(err) {
 		return nil
 	}
 	return d.Core.Store.Update(ctx, func(tx *store.Tx) error {
