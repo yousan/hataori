@@ -28,7 +28,7 @@ func desktopMain(ctx context.Context, args []string, input io.ReadCloser, output
 		return 0
 	}
 	switch args[0] {
-	case "child", "launcher", "register", "select", "start", "stop", "status", "setup", "prepare", "tasks", "discord", "discord-info", "stage", "login-install", "login-info":
+	case "child", "launcher", "register", "select", "start", "stop", "status", "setup", "prepare", "tasks", "discord", "discord-info", "stage", "login-install", "login-info", "launcher-status":
 	default:
 		return exitUsage
 	}
@@ -119,6 +119,14 @@ func desktopMain(ctx context.Context, args []string, input io.ReadCloser, output
 				d, err = s.Read(ctx)
 				if err == nil {
 					err = json.NewEncoder(output).Encode(d)
+				}
+			case "launcher-status":
+				var running bool
+				running, err = s.LauncherRunning()
+				if err == nil {
+					err = json.NewEncoder(output).Encode(struct {
+						Running bool `json:"running"`
+					}{running})
 				}
 			case "launcher":
 				err = desktopLauncher(ctx, *root, s)
