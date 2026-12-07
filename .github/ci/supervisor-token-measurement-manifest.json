@@ -1,0 +1,8 @@
+{
+  "files": {
+    ".github/ci/supervisor-token-measurement.py": "4d22a707132cf8ea839f13b3e942b01d0569844dbc60a2ac4669fe6604439fd4",
+    ".github/workflows/supervisor-token-measurement.yml": "c1068df74e73d5b1d79822eef952c9282763471ba788c89c0ef0073bd1cb0d14"
+  },
+  "revision": "issue1677-measurement-control-v1",
+  "status": "PROPOSED_UNAPPROVED"
+}

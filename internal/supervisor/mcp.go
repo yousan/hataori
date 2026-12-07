@@ -96,8 +96,9 @@ const (
 	ToolEdit  = "edit_file"
 )
 
-// ForgeMax is the most bytes of a forge tool's answer; a longer one is cut,
-// with a line that says so.
+// ForgeMax is the most bytes of a forge tool's answer; a longer one is
+// shortened, with a line that says so. An issue or a pull request keeps
+// its newest comments and leaves out the oldest (forgeBudgetText).
 const ForgeMax = 16 * 1024
 
 // forgeReads are the reads of the forge tools.
@@ -165,7 +166,7 @@ var (
 )
 
 // withheldNote is what the forge tools' descriptions say of withheld text.
-const withheldNote = " Text by an author without write access to the repository is withheld, unless this channel trusts them; the answer names the author."
+const withheldNote = " Text by an author without verified write access to the repository is withheld, unless this channel trusts them; the answer names the author."
 
 const researchCapabilityNote = ". Available only when the loaded configuration reports settings-free research support for the selected ordinary-worker adapter; otherwise refused before a worker is created. Confined supervisor support does not establish this capability"
 
@@ -410,7 +411,7 @@ func (m *MCP) call(ctx context.Context, name string, raw json.RawMessage) (strin
 		if err != nil {
 			return "", errors.New(cut(reason(err).Error(), ForgeMax))
 		}
-		return cut(forgeText(ans, r), ForgeMax), nil
+		return forgeBudgetText(ans, r, ForgeMax), nil
 	}
 
 	switch name {

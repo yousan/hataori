@@ -305,6 +305,8 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	if h := hooksFor(abs).core; h != nil {
 		h(c)
 	}
+	// Optional label observation failure does not stop recovery or startup.
+	c.ObserveChannelNames(ctx)
 
 	// The names hataori's own processes are told by, whose panes are never
 	// typed into. Names that may be missing turn host input off.
@@ -572,6 +574,16 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	// The login relay (section 4.7). It starts flows only once a client of
 	// the owner takes its updates: the chat front end sets Notify.
 	lr := &relay.Relay{Store: st, Adapters: adapters, People: cfg.People, Off: !cfg.LoginRelay, Log: lg, Guard: []string{exe, "login-guard"}}
+	var consentTracker *report.Tracker
+	if cfg.ReportOffers {
+		consentTracker, err = report.NewTracker(cfg.ReportDSN)
+		if err != nil {
+			return err
+		}
+	}
+	if err := chat.ReconcileReportConsent(ctx, st, cfg.People, consentTracker); err != nil {
+		return err
+	}
 	var fronts []*chat.FrontEnd
 	if len(cfg.Drivers) > 0 {
 		confDir, err := in.Root.OpenRoot("config")
@@ -1006,6 +1018,10 @@ func supervisorPosts(sv *instance.Supervisor) chat.Posts {
 // whose client has the driver's name. Scopes of other clients keep no
 // owner here.
 func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.Store, c *core.Core, lr *relay.Relay, lg *slog.Logger) ([]*chat.FrontEnd, error) {
+	tracker, err := report.NewTracker(cfg.ReportDSN)
+	if err != nil {
+		return nil, err
+	}
 	var names []string
 	for name := range cfg.Drivers {
 		names = append(names, name)
@@ -1077,10 +1093,15 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 				return []string{dir, runner.StateDir(root, session)}, nil
 			}}
 		if cfg.ReportOffers {
+			fe.ReportTracker = tracker
+			fe.ReportPrivacyNote = cfg.ReportPrivacyNote
 			fe.ReportDraft = func(ctx context.Context, id int64, pos uint64) (report.Draft, uint64, error) {
 				return report.LoadFailure(ctx, st.DB, id, pos, liveReportIdentity(c.Runner), reportIssueURL)
 			}
 			fe.ReportSummary = func(ctx context.Context, id int64, pos uint64) (report.Draft, error) {
+				if tracker != nil {
+					return requestedTrackerSummary(ctx, root, cfg, st.DB, id, pos, liveReportIdentity(c.Runner))
+				}
 				return requestedReportSummary(ctx, root, cfg, st.DB, id, pos, liveReportIdentity(c.Runner))
 			}
 		}

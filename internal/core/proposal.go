@@ -101,7 +101,7 @@ func (a *api) proposeSend(ctx context.Context, scope string, id control.ThreadID
 			return 0, "", fmt.Errorf("core: send to %v: the thread failed: %w", id, session.ErrRefused)
 		}
 		var question string
-		if state == control.Waiting {
+		if questionOpen(state) {
 			err := tx.QueryRowContext(ctx, `SELECT handle FROM requests WHERE session_id = ? AND state = 'open' ORDER BY id DESC LIMIT 1`, sid).Scan(&question)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return 0, "", fmt.Errorf("core: request: %w", err)
