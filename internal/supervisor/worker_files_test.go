@@ -370,12 +370,23 @@ func TestWorkerScopeFileResidueSkipsNumberWithoutBlockingPlainStart(t *testing.T
 // snapshots that no pending proposal or undelivered input needs are reclaimed,
 // those that one does are kept, and a full storage is named in the refusal.
 func TestWorkerScopeFilesReclaimDeliveredSnapshots1898(t *testing.T) {
+	// Bytes the origin cannot release, leaving it budget bytes of room:
+	// unrecorded attachment bytes, or copies kept for recovery after a
+	// failed start, which share the origin's budget.
+	for name, held := range map[string][]string{
+		"attachments": {"sessions", "1", "attachments"},
+		"recovery":    {".attachment-rollbacks", "1", "retained"},
+	} {
+		t.Run(name, func(t *testing.T) { reclaimDeliveredSnapshots(t, held) })
+	}
+}
+
+func reclaimDeliveredSnapshots(t *testing.T, held []string) {
 	f, c, w := workerFilesFixture(t)
 	f.files.Copies.Referenced = c.CopyReferenced
 	ctx := context.Background()
 	const budget = 64 << 10
-	// Bytes the origin cannot release, leaving it budget bytes of room.
-	dir := filepath.Join(f.root, "state", "sessions", "1", "attachments")
+	dir := filepath.Join(append([]string{f.root, "state"}, held...)...)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
