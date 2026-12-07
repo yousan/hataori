@@ -75,8 +75,6 @@ func newNamesRig(t *testing.T) namesRig {
 		terms.list = append(terms.list, control.HostTerminal{Device: fmt.Sprintf("/dev/pts/%d", 961+i), Process: "bash", Activity: ago(72 * time.Hour),
 			Tmux: &control.TmuxPane{Pane: fmt.Sprintf("%%%d", 61+i), Session: "work", Window: fmt.Sprint(i), WindowName: "w", Index: "0"}})
 	}
-	hostTermsSource = terms
-	t.Cleanup(func() { hostTermsSource = nil })
 	r := newChatRoot(t, func(cfg map[string]any) {
 		cfg["host_terminals"] = true
 		cfg["dashboard"] = map[string]any{"listen": "127.0.0.1:0"}
@@ -90,6 +88,7 @@ func newNamesRig(t *testing.T) namesRig {
 			{"key": "c2", "client": fakeSurface, "enabled": true, "people": []string{"bob"}},
 		}
 	})
+	hooksAt(t, r.root).hostTermsSource = terms
 	r.driver.SetName(surface.Conversation{Channel: "c2"}, "#deploys")
 	stop := runDaemon(t, r.root)
 	r.connected(t)
@@ -205,6 +204,7 @@ func newNamesRig(t *testing.T) namesRig {
 // id no person lists as it is), and the title written short as the tree
 // and the tabs write it, whole in its tooltip.
 func TestDashboardNamesAndWidths(t *testing.T) {
+	t.Parallel()
 	rig := newNamesRig(t)
 	b := newBrowser(t)
 	b.call("Page.enable", map[string]any{})
@@ -352,16 +352,16 @@ func TestDashboardNamesAndWidths(t *testing.T) {
 			b.eval(`window.__namesTestPrevious = true`, nil)
 			b.call("Page.navigate", map[string]any{"url": rig.base + "/?lang=" + lang.code})
 			b.until("the page in "+lang.code, `!window.__namesTestPrevious && document.documentElement.lang === `+js(lang.code))
-			b.until("both counts in "+lang.code, `document.querySelector('.tools .show .hidden-count')?.dataset.hidden === '`+fmt.Sprint(hidden)+`' && document.querySelector('.tools .show [data-hidden-terminals]')?.dataset.hiddenTerminals === '2'`)
-			var got struct{ Text, Title, Action string }
+			b.until("both counts in "+lang.code, `document.querySelector('.sidebar-filters .show .hidden-count')?.dataset.hidden === '`+fmt.Sprint(hidden)+`' && document.querySelector('.sidebar-filters .show [data-hidden-terminals]')?.dataset.hiddenTerminals === '2'`)
+			var got struct{ Text, Title, Shells string }
 			b.eval(`(() => {
-				const show = document.querySelector('.tools .show');
+				const show = document.querySelector('.sidebar-filters .show');
 				return {text: show.querySelector('.hidden-count').textContent,
 					title: show.querySelector('.hidden-count').title,
-					action: show.querySelector('button').title};
+					shells: show.querySelector('.hidden-terminals').textContent};
 			})()`, &got)
-			want := lang.threads + lang.sep + lang.shells
-			if got.Text != fmt.Sprint(hidden) || got.Title != want || !strings.Contains(got.Action, want) {
+			want := lang.threads
+			if got.Text != want || got.Title != want || got.Shells != lang.shells {
 				t.Fatalf("%s: compact count %+v, want %d with tooltip %q", lang.code, got, hidden, want)
 			}
 		}

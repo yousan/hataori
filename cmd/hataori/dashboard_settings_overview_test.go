@@ -15,6 +15,7 @@ import (
 // This is a disposable same-origin synthetic UI fixture, not a running daemon,
 // real account, provider transcript, host discovery or authority substitute.
 func TestDashboardSettingsOverview(t *testing.T) {
+	t.Parallel()
 	for _, lang := range []string{"en", "ja"} {
 		t.Run(lang, func(t *testing.T) { dashboardSettingsOverview(t, lang) })
 	}
@@ -253,7 +254,7 @@ func dashboardSettingsOverview(t *testing.T, lang string) {
 	nav("settings")
 	b.until("real personal controls", `!!document.querySelector('[data-setting=theme]')`)
 	channelScreenshot(t, b, "settings-personal-"+lang)
-	b.until("language uses supported explicit reload choices", `document.querySelector('.settings-language a[hreflang=en]')?.getAttribute('href')==='/?lang=en' && document.querySelector('.settings-language a[hreflang=ja]')?.getAttribute('href')==='/?lang=ja'`)
+	dashboardSettingsAppearance(t, b, lang)
 	b.eval(`(()=>{const e=document.querySelector('[data-setting=theme]');e.value='dark';e.dispatchEvent(new Event('change',{bubbles:true}));return true})()`, nil)
 	b.until("actual theme persisted with honest feedback", `document.documentElement.dataset.theme==='dark' && localStorage.getItem('hataori.theme')==='dark' && !!document.querySelector('[data-preference-result=kept]')`)
 	b.eval(`window.__store=Storage.prototype.setItem;Storage.prototype.setItem=function(){throw new Error('synthetic denied store')};const e=document.querySelector('[data-setting=density]');e.value='normal';e.dispatchEvent(new Event('change',{bubbles:true}));true`, nil)
@@ -261,6 +262,7 @@ func dashboardSettingsOverview(t *testing.T, lang string) {
 	b.eval(`Storage.prototype.setItem=__store;true`, nil)
 	b.click(`[data-settings-category=account]`)
 	b.until("actual signed-in account and one passkey entry", `document.querySelector('[data-settings-account]')?.textContent.includes('synthetic-account') && document.querySelectorAll('[data-tool=passkeys]').length===1 && !document.querySelector('[data-preference-result]')`)
+	settingsRowsAligned(t, b)
 	b.click(`[data-tool=passkeys]`)
 	b.until("actual supported passkey list", `!!document.querySelector('dialog.passkeys[open] [data-passkey-id=synthetic-key]') && !document.querySelector('[data-passkey=add]')`)
 	b.click(`[data-passkey=remove]`)
@@ -285,7 +287,15 @@ func dashboardSettingsOverview(t *testing.T, lang string) {
 
 	for _, category := range []string{"connections", "agents", "limits", "permissions"} {
 		b.click(fmt.Sprintf(`[data-settings-category=%s]`, category))
-		b.until("supported observation "+category, fmt.Sprintf(`!!document.querySelector('[data-settings-admin=%s]') && !document.querySelector('[data-settings-admin] :is(input,select,textarea)')`, category))
+		b.until("supported observation "+category, fmt.Sprintf(`!!document.querySelector('[data-settings-admin=%s]') && !document.querySelector('[data-settings-admin] :is(input,textarea,form)') && [...document.querySelectorAll('[data-settings-admin] select')].every(e=>e.closest('[data-conversation-limit-settings],[data-channel-name-settings]'))`, category))
+		settingsRowsAligned(t, b)
+		if category == "connections" {
+			label := "Chat clients"
+			if lang == "ja" {
+				label = "チャットクライアント"
+			}
+			b.until("neutral client heading includes connected observations", fmt.Sprintf(`(()=>{const row=document.querySelector('[data-settings-admin=connections] .settings-row');return row.querySelector('.settings-label').textContent===%q && row.querySelector('.settings-value').textContent.includes('synthetic-chat')})()`, label))
+		}
 	}
 	b.until("trust-list read permits the existing action", `!!document.querySelector('[data-tool=trusts]')`)
 	b.click(`[data-tool=trusts]`)
@@ -305,6 +315,7 @@ func dashboardSettingsOverview(t *testing.T, lang string) {
 	channelScreenshot(t, b, "settings-admin-"+lang)
 	b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 390, "height": 844, "deviceScaleFactor": 1, "mobile": true})
 	b.until("narrow Settings fits", `document.querySelector('.shell').dataset.layout==='narrow' && document.documentElement.scrollWidth<=390 && document.querySelector('.settings-categories').getBoundingClientRect().width<=390`)
+	b.until("narrow rows stack label above value", `[...document.querySelectorAll('.settings-row')].every(e=>{const [label,value]=e.children;return value.getBoundingClientRect().top>=label.getBoundingClientRect().bottom && Math.abs(value.getBoundingClientRect().left-label.getBoundingClientRect().left)<1})`)
 	channelScreenshot(t, b, "settings-narrow-"+lang)
 	nav("overview")
 	b.click(`[data-overview-technical]`)
@@ -354,8 +365,8 @@ func dashboardSettingsOverview(t *testing.T, lang string) {
 	if lang == "ja" {
 		otherLanguage = "en"
 	}
-	b.eval(fmt.Sprintf(`document.querySelector('.settings-language a[hreflang=%s]').focus();true`, otherLanguage), nil)
-	b.key("Enter", "Enter", 13, 0, "\r")
+	b.eval(fmt.Sprintf(`document.querySelector('.settings-language input[value=%s]').focus();true`, otherLanguage), nil)
+	b.key(" ", "Space", 32, 0, " ")
 	b.until("real language reload and existing browser preference", fmt.Sprintf(`document.documentElement.lang===%q && localStorage.getItem('hataori.lang')===%q && new URL(location.href).searchParams.get('lang')===%q`, otherLanguage, otherLanguage, otherLanguage))
 	b.until("no JavaScript/render errors", `__errors.length===0`)
 	mu.Lock()
@@ -366,4 +377,58 @@ func dashboardSettingsOverview(t *testing.T, lang string) {
 	if len(mutations) != 2 || mutations[0] != "DELETE:/api/passkeys/synthetic-key" || mutations[1] != mutations[0] || !removed {
 		t.Errorf("mutations=%v removed=%v; expected only deliberate synthetic passkey refusal/removal", mutations, removed)
 	}
+}
+
+func settingsRowsAligned(t *testing.T, b *browser) {
+	t.Helper()
+	b.until("borderless groups and common aligned setting rows", `(() => {
+		const rows=[...document.querySelectorAll('.settings-row')];
+		return rows.length>0 && !document.querySelector('.settings-form fieldset') && rows.every(e=>{
+			const [label,value]=e.children, rect=e.getBoundingClientRect(), l=label.getBoundingClientRect(), v=value.getBoundingClientRect();
+			return Math.abs(l.left-rect.left)<1 && Math.abs(v.left-l.left-224)<1 && getComputedStyle(e).borderBottomWidth==='1px';
+		});
+	})()`)
+}
+
+func dashboardSettingsAppearance(t *testing.T, b *browser, lang string) {
+	t.Helper()
+	b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1280, "height": 800, "deviceScaleFactor": 1, "mobile": false})
+	b.until("wide Settings screenshot fixture", `document.querySelector('.shell').dataset.layout==='wide'`)
+	settingsRowsAligned(t, b)
+	b.until("named native language radios and existing selection", fmt.Sprintf(`(() => {
+		const group=document.querySelector('.settings-language[role=radiogroup]'), radios=[...group.querySelectorAll('input[type=radio]')];
+		return document.getElementById(group.getAttribute('aria-labelledby')).textContent.trim().length>0 && document.getElementById(group.getAttribute('aria-describedby')).textContent.trim().length>0 && radios.length===2 && radios.every(e=>e.labels.length===1 && e.name==='settings-language') && radios.filter(e=>e.checked).map(e=>e.value).join('')===%q;
+	})()`, lang))
+	b.until("all category icons and filled selection with accent edge", `(() => {
+		const categories=[...document.querySelectorAll('[data-settings-category]')], selected=categories.filter(e=>e.getAttribute('aria-pressed')==='true');
+		return categories.length===7 && categories.every(e=>e.querySelector('svg[aria-hidden=true] path') && !e.querySelector('img')) && selected.length===1 && getComputedStyle(selected[0]).borderLeftWidth==='3px' && getComputedStyle(selected[0]).borderLeftColor===getComputedStyle(document.querySelector('.application-nav [aria-pressed=true]')).color;
+	})()`)
+	b.until("active application tab underline retains pressed state", `(() => {
+		const tab=document.querySelector('.application-nav [data-app-view=settings][aria-pressed=true]'), style=getComputedStyle(tab);
+		return style.borderBottomWidth==='2px' && style.borderTopWidth==='0px' && style.borderBottomColor===style.color;
+	})()`)
+	b.eval(`document.querySelector('[data-settings-category=personal]').focus();true`, nil)
+	b.key("Tab", "Tab", 9, 0, "")
+	b.until("category buttons keep tab navigation", `document.activeElement===document.querySelector('[data-settings-category=layout]')`)
+	b.key("Enter", "Enter", 13, 0, "\r")
+	b.until("keyboard category activation", `document.querySelector('[data-settings-category=layout]').getAttribute('aria-pressed')==='true' && !!document.querySelector('[data-setting=tree]')`)
+	settingsRowsAligned(t, b)
+	b.click(`[data-settings-category=personal]`)
+	for _, theme := range []string{"light", "dark"} {
+		b.eval(fmt.Sprintf(`(()=>{const e=document.querySelector('[data-setting=theme]');e.value=%q;e.dispatchEvent(new Event('change',{bubbles:true}));return true})()`, theme), nil)
+		b.until("explicit screenshot theme", fmt.Sprintf(`document.documentElement.dataset.theme===%q`, theme))
+		b.until("fixed-width preference selects", `[...document.querySelectorAll('[data-setting=theme], [data-setting=density]')].every(e=>e.getBoundingClientRect().width===200)`)
+		b.eval(`document.activeElement.blur();true`, nil)
+		channelScreenshot(t, b, "settings-ide-"+lang+"-"+theme)
+	}
+	// The hook's system-following behavior is unchanged. Exercise the CSS media
+	// fallback as well, without assigning new theme colors in the Settings view.
+	b.eval(`delete document.documentElement.dataset.theme;true`, nil)
+	for _, scheme := range []string{"light", "dark"} {
+		b.call("Emulation.setEmulatedMedia", map[string]any{"features": []any{map[string]any{"name": "prefers-color-scheme", "value": scheme}}})
+		b.until("system theme renders existing palette", fmt.Sprintf(`getComputedStyle(document.documentElement).colorScheme===%q && getComputedStyle(document.querySelector('.settings-categories')).backgroundColor===getComputedStyle(document.querySelector('.application-nav')).backgroundColor && getComputedStyle(document.querySelector('.settings-form')).color===getComputedStyle(document.body).color`, scheme))
+	}
+	b.call("Emulation.setEmulatedMedia", map[string]any{"features": []any{}})
+	b.eval(`(()=>{const e=document.querySelector('[data-setting=theme]');e.value='light';e.dispatchEvent(new Event('change',{bubbles:true}));return true})()`, nil)
+	b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1600, "height": 900, "deviceScaleFactor": 1, "mobile": false})
 }

@@ -90,6 +90,7 @@ func WithSummary(d Draft, raw string, issueURL func(string, string) string) Draf
 		s = strings.TrimSuffix(s, truncated) + truncated
 	}
 	s = cut(s, SummaryLimit)
+	d.Summary = s
 	d.Markdown += "\n- Optional agent summary (scrubbed):\n\n```text\n" + s + "\n```\n"
 	d.URL = ""
 	if issueURL != nil {

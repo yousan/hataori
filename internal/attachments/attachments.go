@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -35,10 +36,12 @@ const (
 )
 
 type Manager struct {
-	Root   string
-	Store  *store.Store
-	Driver func(string) surface.Driver
-	locks  sync.Map
+	Root             string
+	Store            *store.Store
+	Driver           func(string) surface.Driver
+	locks            sync.Map
+	recoveryMu       sync.Mutex
+	recoveryReserved map[int64]int64
 	// sessionLimit is overridden only by storage-pruning tests.
 	sessionLimit int64
 	beforePrune  func() // tests: a file changes after the eligibility check
@@ -46,36 +49,120 @@ type Manager struct {
 }
 
 func (m *Manager) Resolve(ctx context.Context, sid int64, client, message string, files []control.IncomingFile) ([]control.InputFile, error) {
+	strict := false
+	for _, f := range files {
+		strict = strict || f.Copy != nil
+	}
+	var reader surface.AttachmentReader
+	if m.Driver != nil {
+		reader, _ = m.Driver(client).(surface.AttachmentReader)
+	}
+	return m.resolve(ctx, m.Store.DB, sid, message, files, reader, strict, false, nil)
+}
+
+type ledger interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+// ResolveTx prepares required copies for a newly inserted session, before its
+// creation commits. It neither prunes nor uses a second database connection.
+// No other operation can know this uncommitted session, so no session lock is
+// taken while holding the store's single-connection transaction.
+func (m *Manager) ResolveTx(ctx context.Context, tx *store.Tx, sid int64, message string, files []control.IncomingFile) ([]control.InputFile, func(bool), error) {
+	created := &rollbackCopies{}
+	created.manager = m
+	for _, file := range files {
+		if file.Copy == nil || file.Copy.Session <= 0 || (created.origin != 0 && created.origin != file.Copy.Session) {
+			return nil, created.done, errCopy
+		}
+		created.origin = file.Copy.Session
+	}
+	out, err := m.resolve(ctx, tx, sid, message, files, nil, true, true, created)
+	return out, created.done, err
+}
+
+func (m *Manager) resolve(ctx context.Context, db ledger, sid int64, message string, files []control.IncomingFile, reader surface.AttachmentReader, strict, transactional bool, created *rollbackCopies) ([]control.InputFile, error) {
 	if message == "" {
+		if strict {
+			return nil, errCopy
+		}
 		return skipped(files, "attachment message identity is missing"), nil
 	}
-	v, _ := m.locks.LoadOrStore(sid, &sync.Mutex{})
-	mu := v.(*sync.Mutex)
-	mu.Lock()
-	defer mu.Unlock()
+	if !transactional {
+		v, _ := m.locks.LoadOrStore(sid, &sync.Mutex{})
+		mu := v.(*sync.Mutex)
+		mu.Lock()
+		defer mu.Unlock()
+	}
 	fetchCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	root, err := m.directory(sid)
 	if err != nil {
+		if strict {
+			return nil, errCopy
+		}
 		return skipped(files, "attachment storage is unavailable"), nil
 	}
 	defer root.Close()
-	var reader surface.AttachmentReader
-	if m.Driver != nil {
-		reader, _ = m.Driver(client).(surface.AttachmentReader)
+	if created != nil {
+		created.root, err = root.OpenRoot(".")
+		if err != nil {
+			return nil, errCopy
+		}
+	}
+	// Bind the target's request too: a failed send may already have saved
+	// some copies, and another originating session can reuse its key.
+	for _, f := range files {
+		if f.Copy != nil {
+			digest, projected, err := m.copyManifest(ctx, db, files)
+			if err != nil {
+				return nil, err
+			}
+			if transactional {
+				created.release, err = m.reserveRecovery(created.origin, projected)
+				if err != nil {
+					return nil, err
+				}
+			}
+			if err := bindManifest(ctx, db, sid, message, digest); err != nil {
+				return nil, err
+			}
+			break
+		}
 	}
 	var out []control.InputFile
 	var total int64
 	for i, f := range files {
 		result := control.InputFile{Name: f.Name}
 		var size int64
-		err := m.Store.DB.QueryRowContext(ctx, `SELECT name, path, reason, size FROM input_attachments WHERE session_id=? AND message=? AND ordinal=?`, sid, message, i).Scan(&result.Name, &result.Path, &result.Reason, &size)
+		err := db.QueryRowContext(ctx, `SELECT name, path, reason, size FROM input_attachments WHERE session_id=? AND message=? AND ordinal=?`, sid, message, i).Scan(&result.Name, &result.Path, &result.Reason, &size)
 		if err == nil {
 			total += size
 			if result.Path != "" {
-				if ok, _ := m.unchanged(ctx, root, sid, filepath.Base(result.Path)); !ok {
+				if ok, _ := m.unchangedLedger(ctx, db, root, sid, filepath.Base(result.Path)); !ok {
 					result.Path = ""
 					result.Reason = "the saved copy changed or is unavailable"
+				}
+			}
+			if strict || f.Copy != nil {
+				if result.Reason != "" || result.Path == "" {
+					return nil, errCopy
+				}
+				st, statErr := root.Lstat(filepath.Base(result.Path))
+				if statErr != nil || st.Mode().Perm()&0222 != 0 {
+					return nil, errCopy
+				}
+				var digest string
+				if err := db.QueryRowContext(ctx, `SELECT digest FROM input_attachments WHERE session_id=? AND message=? AND ordinal=?`, sid, message, i).Scan(&digest); err != nil {
+					return nil, err
+				}
+				result.Size, result.SHA256 = size, digest
+				if f.Copy != nil {
+					data, reason := m.copyData(ctx, db, f)
+					if reason != "" || result.Name != f.Name || size != int64(len(data)) || digest != hash(data) {
+						return nil, errCopy
+					}
 				}
 			}
 			out = append(out, result)
@@ -88,6 +175,10 @@ func (m *Manager) Resolve(ctx context.Context, sid int64, client, message string
 		switch {
 		case i >= CountLimit:
 			result.Reason = "too many files (limit 10)"
+		case f.Copy != nil:
+			data, result.Reason = m.copyData(ctx, db, f)
+			size = int64(len(data))
+			total += size
 		case reader == nil:
 			result.Reason = "the chat service cannot fetch attachments"
 		case total >= MessageLimit:
@@ -103,10 +194,36 @@ func (m *Manager) Resolve(ctx context.Context, sid int64, client, message string
 				result.Reason = "message byte limit (20 MB)"
 			}
 		}
+		if (strict || f.Copy != nil) && (result.Reason != "" || total > MessageLimit) {
+			return nil, errCopy
+		}
 		var digest, identity string
+		var releaseRoom func()
 		if result.Reason == "" {
 			size = int64(len(data))
-			if err := m.makeRoom(ctx, root, sid, size); err != nil {
+			room := func() error {
+				if !transactional {
+					if err := m.makeRoom(ctx, root, sid, size); err != nil {
+						return err
+					}
+					var err error
+					releaseRoom, err = m.reserveRecovery(sid, size)
+					return err
+				}
+				n, err := used(root)
+				if err != nil {
+					return err
+				}
+				limit := int64(SessionLimit)
+				if m.sessionLimit > 0 {
+					limit = m.sessionLimit
+				}
+				if n+size > limit {
+					return errNoRoom
+				}
+				return nil
+			}
+			if err := room(); err != nil {
 				result.Reason = "attachment storage cannot be measured or prepared"
 				if errors.Is(err, errNoRoom) {
 					result.Reason = "session storage limit (100 MB), no safe copy to remove"
@@ -127,7 +244,18 @@ func (m *Manager) Resolve(ctx context.Context, sid int64, client, message string
 				if err != nil {
 					result.Reason = "a new attachment file could not be created"
 				} else {
+					if created != nil {
+						st, statErr := dst.Stat()
+						if statErr != nil {
+							dst.Close()
+							return nil, errCopy
+						}
+						created.files = append(created.files, rollbackCopy{name: name, identity: fileIdentity(st)})
+					}
 					_, err = dst.Write(data)
+					if err == nil && (strict || f.Copy != nil) {
+						err = dst.Chmod(0400)
+					}
 					if err == nil {
 						err = dst.Sync()
 					}
@@ -143,9 +271,18 @@ func (m *Manager) Resolve(ctx context.Context, sid int64, client, message string
 				}
 			}
 		}
+		if releaseRoom != nil {
+			releaseRoom()
+		}
+		if strict || f.Copy != nil {
+			if result.Reason != "" || result.Path == "" {
+				return nil, errCopy
+			}
+			result.Size, result.SHA256 = size, digest
+		}
 		// Never delete an unrecorded or half-written file: there is no durable
 		// ownership proof for it. Directory accounting still counts its bytes.
-		_, err = m.Store.DB.ExecContext(ctx, `INSERT INTO input_attachments (session_id,message,ordinal,name,path,digest,identity,size,reason) VALUES (?,?,?,?,?,?,?,?,?)`, sid, message, i, result.Name, result.Path, digest, identity, size, result.Reason)
+		_, err = db.ExecContext(ctx, `INSERT INTO input_attachments (session_id,message,ordinal,name,path,digest,identity,size,reason) VALUES (?,?,?,?,?,?,?,?,?)`, sid, message, i, result.Name, result.Path, digest, identity, size, result.Reason)
 		if err != nil {
 			return nil, err
 		}
@@ -279,8 +416,12 @@ func (m *Manager) openDirectories(parts []string) (*os.Root, error) {
 }
 
 func (m *Manager) unchanged(ctx context.Context, r *os.Root, sid int64, name string) (bool, error) {
+	return m.unchangedLedger(ctx, m.Store.DB, r, sid, name)
+}
+
+func (m *Manager) unchangedLedger(ctx context.Context, db ledger, r *os.Root, sid int64, name string) (bool, error) {
 	var digest, identity string
-	err := m.Store.DB.QueryRowContext(ctx, `SELECT digest,identity FROM input_attachments WHERE session_id=? AND path=?`, sid, filepath.Join(m.Root, "state", "sessions", strconv.FormatInt(sid, 10), "attachments", name)).Scan(&digest, &identity)
+	err := db.QueryRowContext(ctx, `SELECT digest,identity FROM input_attachments WHERE session_id=? AND path=?`, sid, filepath.Join(m.Root, "state", "sessions", strconv.FormatInt(sid, 10), "attachments", name)).Scan(&digest, &identity)
 	if err != nil {
 		return false, err
 	}
@@ -311,9 +452,12 @@ func used(r *os.Root) (int64, error) {
 		return 0, err
 	}
 	defer d.Close()
-	entries, err := d.ReadDir(-1)
-	if err != nil {
+	entries, err := d.ReadDir(10001)
+	if err != nil && !errors.Is(err, io.EOF) {
 		return 0, err
+	}
+	if len(entries) > 10000 {
+		return 0, errCopy
 	}
 	var total int64
 	for _, entry := range entries {
@@ -322,6 +466,9 @@ func used(r *os.Root) (int64, error) {
 			return 0, err
 		}
 		if st.Mode().IsRegular() {
+			if st.Size() < 0 || st.Size() > math.MaxInt64-total {
+				return 0, errCopy
+			}
 			total += st.Size()
 		}
 	}

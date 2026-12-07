@@ -1,0 +1,156 @@
+[
+  {
+    "id": "login.outage.logged_out",
+    "en": "{{.agent}} on {{.instance}} is logged out.",
+    "ja": "{{.instance}} の {{.agent}} がログアウトしています。",
+    "params": ["agent", "instance"],
+    "kind": "text"
+  },
+  {
+    "id": "login.outage.config_dir",
+    "en": "Its configuration directory:\n{{.dir}}",
+    "ja": "設定ディレクトリ:\n{{.dir}}",
+    "params": ["dir"],
+    "kind": "text"
+  },
+  {
+    "id": "login.outage.stopped_threads",
+    "en": "Stopped threads ({{.count}}):",
+    "ja": "停止したスレッド ({{.count}} 件):",
+    "params": ["count"],
+    "kind": "text"
+  },
+  {
+    "id": "login.outage.more_threads",
+    "en": "…and {{.count}} more.",
+    "ja": "…ほか {{.count}} 件。",
+    "params": ["count"],
+    "kind": "text"
+  },
+  {
+    "id": "login.outage.logged_in",
+    "en": "Logged in again.",
+    "ja": "再ログインしました。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "login.outage.no_relay",
+    "en": "Log the agent in again at the host.",
+    "ja": "ホスト上でエージェントにログインし直してください。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "login.outage.sign_in",
+    "en": "Sign in at {{.link}}",
+    "ja": "サインインはこちら: {{.link}}",
+    "params": ["link"],
+    "kind": "text"
+  },
+  {
+    "id": "login.outage.show_code",
+    "en": "Code to enter there: {{.code}}",
+    "ja": "そこで入力するコード: {{.code}}",
+    "params": ["code"],
+    "kind": "text"
+  },
+  {
+    "id": "login.outage.no_code_until",
+    "en": "Nothing to send back here: the login ends by itself once you have signed in, until {{.time}}.",
+    "ja": "ここへ送り返すものはありません。{{.time}} までにサインインすれば、ログインは自動で完了します。",
+    "params": ["time"],
+    "kind": "text"
+  },
+  {
+    "id": "login.outage.send_code_until",
+    "en": "Then send the code you get here, until {{.time}}.",
+    "ja": "サインイン後に表示されるコードを、{{.time}} までにここへ送ってください。",
+    "params": ["time"],
+    "kind": "text"
+  },
+  {
+    "id": "login.outage.expired",
+    "en": "The sign-in link has expired. Press the button for a new one.",
+    "ja": "サインインリンクの期限が切れました。ボタンを押すと新しいリンクを作ります。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "login.outage.failed",
+    "en": "The login failed: {{.detail}}\nPress the button to try again.",
+    "ja": "ログインに失敗しました: {{.detail}}\nボタンを押してやり直してください。",
+    "params": ["detail"],
+    "kind": "text"
+  },
+  {
+    "id": "login.outage.start",
+    "en": "Press the button for a sign-in link.",
+    "ja": "ボタンを押すとサインインリンクを作ります。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "login.button.new_link",
+    "en": "New link",
+    "ja": "新しいリンク",
+    "params": [],
+    "kind": "button"
+  },
+  {
+    "id": "login.reply.refused",
+    "en": "The code was refused: {{.detail}}",
+    "ja": "コードが拒否されました: {{.detail}}",
+    "params": ["detail"],
+    "kind": "text"
+  },
+  {
+    "id": "login.reply.logged_in",
+    "en": "Logged in again.",
+    "ja": "再ログインしました。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "login.reply.failed",
+    "en": "The login failed: {{.detail}}",
+    "ja": "ログインに失敗しました: {{.detail}}",
+    "params": ["detail"],
+    "kind": "text"
+  },
+  {
+    "id": "login.direct.code_not_taken",
+    "en": "The code was not taken: {{.error}}",
+    "ja": "コードを受け付けられませんでした: {{.error}}",
+    "params": ["error"],
+    "kind": "text"
+  },
+  {
+    "id": "login.direct.not_waiting",
+    "en": "Not waiting for a code.",
+    "ja": "コードは待っていません。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "login.direct.several_waiting",
+    "en": "More than one login waits for a code: send it as a reply to the message whose link you used.",
+    "ja": "コードを待っているログインが複数あります。使ったリンクのメッセージへの返信としてコードを送ってください。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "login.direct.not_a_code",
+    "en": "That does not look like a code: a code is one word without spaces.",
+    "ja": "コードではないようです。コードは空白を含まない 1 語です。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "login.direct.no_new_link",
+    "en": "No new link: {{.error}}",
+    "ja": "新しいリンクを作れませんでした: {{.error}}",
+    "params": ["error"],
+    "kind": "text"
+  }
+]

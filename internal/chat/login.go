@@ -275,6 +275,11 @@ func (f *FrontEnd) waitingLogins() []loginKey {
 // link". A press that
 // does nothing writes one log line.
 func (f *FrontEnd) Choice(s surface.Selection) {
+	if rest, ok := strings.CutPrefix(s.Token, reportSendToken); ok {
+		f.bg.Add(1)
+		go func() { defer f.bg.Done(); f.pressReportSend(s, rest) }()
+		return
+	}
 	if rest, ok := strings.CutPrefix(s.Token, reportSummaryToken); ok {
 		f.bg.Add(1)
 		go func() { defer f.bg.Done(); f.pressReportSummary(s, rest) }()

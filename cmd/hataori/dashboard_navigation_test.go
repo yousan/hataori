@@ -16,6 +16,7 @@ import (
 // This records an isolated synthetic browser's requests. It starts no daemon,
 // worker, terminal, device discovery or external service and reads no config.
 func TestDashboardApplicationNavigation(t *testing.T) {
+	t.Parallel()
 	for _, lang := range []string{"en", "ja"} {
 		t.Run(lang, func(t *testing.T) { dashboardNavigationBrowser(t, lang) })
 	}
@@ -159,6 +160,7 @@ func dashboardNavigationBrowser(t *testing.T, lang string) {
 	b.click(`.pane.active .view-switch [data-view=conversation]`)
 	b.click(`[data-tool=split]`)
 	b.until("two Work panes and preserved thread views", `document.querySelector('.panes')?.dataset.split==='2' && document.querySelector('[data-pane="1"] [data-input-box="2"] textarea') && document.querySelector('.pane.active .thread-pane')?.dataset.view==='conversation'`)
+	b.openSidebarFilters()
 	b.click(`.channel-filter summary`)
 	b.click(`.channel-filter [data-preset=served]`)
 	b.until("person-scoped channel choice", `Object.keys(localStorage).filter(k=>k.startsWith('hataori.channels.v1:')).some(k=>JSON.parse(localStorage.getItem(k)).preset==='served')`)

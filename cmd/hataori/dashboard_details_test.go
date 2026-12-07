@@ -26,6 +26,7 @@ import (
 // field, one with fields left out, a question and a failure; and the
 // recent events follow the event stream.
 func TestDashboardDetailsPanel(t *testing.T) {
+	t.Parallel()
 	root := terminalRoot(t)
 	// The fake agent's first start exits at once while its session is
 	// being created: that thread fails. Later starts run the fake agent.
