@@ -155,6 +155,9 @@ func TestScrubSummaryRemovesNonASCIIHosts(t *testing.T) {
 		{"서울2.kr에 연결", "<host>에 연결"},
 		{"ไทย2.exampleล้มเหลว", "<host>ล้มเหลว"},
 		{"api.例えtest.jp に接続", "<host> に接続"},
+		{"Lookup of münchen例え2.jp and Ｍü例え2.jp failed.", "Lookup of <host> and <host> failed."},
+		{"Resolved cafe例え2.jp, ab-例え2.jp and 例えmü東京2.de.", "Resolved <host>, <host> and <host>."},
+		{"api例え2.jpです", "<host>です"},
 		{"例え2.jp/a/b と 例え2.jp（本番）・東京2.example.com…", "<host><path> と <host>（本番）・<host>…"},
 	} {
 		if got := ScrubSummary(tc.in); got != tc.want {

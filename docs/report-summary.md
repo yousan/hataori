@@ -35,9 +35,10 @@ or HTML-escaped text. In a script written without spaces (Han, Kana, Hangul, Tha
 similar), a dotted word takes the unspaced text around it
 (`サーバー例え.テストに接続` becomes one `<host>`, as does an ASCII period
 followed by such text, `Done.次へ`). The unspaced text written directly before a
-host is removed with it, because a label may start in that script
-(`接続先は例え2.jpです` becomes `<host>です`, and `サーバーexample.comに接続`
-becomes `<host>に接続`); the text after it is kept. The prompt asks the agent to leave such things
+host, with any letters written against it, is removed with it, because a label
+may start in that script (`接続先は例え2.jpです` and `münchen例え2.jpです` become
+`<host>です`, and `サーバーexample.comに接続` becomes `<host>に接続`); the text
+after it is kept. The prompt asks the agent to leave such things
 out, but that is a request, not a guarantee. The owner reads the text in the
 draft before opening or submitting anything, and removes what should not be
 public. The failure reason itself keeps the stricter scrubber.

@@ -70,11 +70,12 @@ func removeNonASCIIHosts(s string) string {
 	})
 	// A marker takes the letters, marks and digits written against it. In an
 	// unspaced script a first label cannot be told from the prose before it
-	// (例え2.jp became 例え<host>, like 接続先は<host>), so the run before a
-	// marker goes with it. The run after a marker with no dot between is kept
-	// as prose: no top-level domain mixes ASCII with such a script, and a
-	// dotted label in it was taken whole above (example.comに接続 becomes
-	// <host>に接続, 接続先は例え2.jpです becomes <host>です).
+	// (例え2.jp became 例え<host>, like 接続先は<host>), so the runs before a
+	// marker, back to the previous marker, go with it. The run after a marker
+	// with no dot between is kept as prose: no public top-level domain mixes
+	// ASCII with such a script, and a dotted label in it was taken whole above
+	// (example.comに接続 becomes <host>に接続, 接続先は例え2.jpです becomes
+	// <host>です).
 	return hostPart.ReplaceAllStringFunc(s, func(w string) string {
 		type run struct {
 			text     string
@@ -90,12 +91,21 @@ func removeNonASCIIHosts(s string) string {
 			runs = append(runs, run{string(rs[i:j]), u})
 			i = j
 		}
+		// A marker run written against an unspaced run takes every run back to
+		// the previous marker: münchen例え2.jp is one label.
+		drop := make([]bool, len(runs))
+		for k := range runs {
+			if k > 0 && runs[k-1].unspaced && strings.Contains(runs[k].text, "<host>") {
+				for i := k - 1; i >= 0 && !strings.Contains(runs[i].text, "<host>"); i-- {
+					drop[i] = true
+				}
+			}
+		}
 		var b strings.Builder
 		for k, r := range runs {
 			host := !r.unspaced && strings.Contains(r.text, "<host>")
 			switch {
-			case r.unspaced && k+1 < len(runs) && strings.Contains(runs[k+1].text, "<host>"):
-				// Written against the next run's marker: taken with it.
+			case drop[k]:
 			case host && (nonASCII(r.text) || k > 0 && runs[k-1].unspaced):
 				b.WriteString("<host>")
 			default:
