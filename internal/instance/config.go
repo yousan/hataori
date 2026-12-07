@@ -17,10 +17,13 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/yousan/hataori/internal/activity"
+	"github.com/yousan/hataori/internal/agentupdate"
 	"github.com/yousan/hataori/internal/people"
 	"github.com/yousan/hataori/internal/registry"
+	"github.com/yousan/hataori/internal/report"
 	"github.com/yousan/hataori/internal/workspace"
 )
 
@@ -29,7 +32,8 @@ const ConfigFile = "config/hataori.json"
 
 // Config is an instance's config, parsed once at start-up.
 type Config struct {
-	Owner string // the name of the person who owns the instance
+	Owner    string // the name of the person who owns the instance
+	Language string // "language": chat message language, en when absent
 	// People resolves ids to people and says who may act in a scope
 	// (design, section 5.5). Never nil.
 	People *people.Directory
@@ -44,11 +48,17 @@ type Config struct {
 	Idle    time.Duration // idle period before a session is put to sleep
 	Model   string        // default model of a scope without one; empty for the agent's own default
 	Effort  string        // default effort of a scope without one; empty for the agent's own default
+	// MaxResidentAgents is "max_resident_agents": zero or absent leaves
+	// the managed agent count unlimited. Protected sessions may exceed it.
+	MaxResidentAgents int
 	// ContextBytes caps, in bytes, the thread's earlier inputs and final
 	// answers given to a session that replaces one whose conversation the
 	// agent no longer has (section 4.5). "context_bytes"; 8192 when absent.
 	ContextBytes int
 	Scopes       []Scope
+	// Repositories sets the environment of local launches in each repository's
+	// workspaces. Addresses are matched exactly as in an order.
+	Repositories []Repository
 	// Machines includes the implicit local machine. These are configuration
 	// and identity records; worker execution and placement are separate.
 	Machines         []Machine
@@ -58,7 +68,9 @@ type Config struct {
 	// off, and the alert stays.
 	LoginRelay bool
 	// ReportOffers sends private failure draft offers; default true.
-	ReportOffers bool
+	ReportOffers      bool
+	ReportDSN         string
+	ReportPrivacyNote string
 	// ProgressLogs publishes detailed per-turn tool activity; default true.
 	ProgressLogs    bool
 	ProgressLogMode activity.Mode
@@ -100,6 +112,10 @@ type Config struct {
 	// AgentDefaults holds the model and effort keys of each adapter section,
 	// by adapter name, taken out of Adapters.
 	AgentDefaults map[string]AgentDefaults
+	// AgentUpdates and AgentInstallations are operator-only update policy.
+	// Common keys are removed from Adapters before adapter factories run.
+	AgentUpdates       agentupdate.Policy
+	AgentInstallations map[string]agentupdate.AdapterPolicy
 
 	// Plugins is the "plugins" list, each entry unparsed: internal/plugin
 	// reads and checks it. Nil when the config has none.
@@ -114,6 +130,12 @@ const (
 
 // AgentDefaults are the model and effort keys read from an adapter section.
 type AgentDefaults struct{ Model, Effort string }
+
+// Repository is one entry of the top-level "repositories" list.
+type Repository struct {
+	URL string            `json:"url"`
+	Env map[string]string `json:"env"`
+}
 
 // Scope is the config of one scope.
 type Scope struct {
@@ -425,32 +447,39 @@ type fileWeb struct {
 
 // The config as written in the file.
 type fileConfig struct {
-	ProgressLogs     *bool                      `json:"progress_logs"`
-	ProgressLogMode  *string                    `json:"progress_log_mode"`
-	MachineAwayGrace string                     `json:"machine_away_grace"`
-	Owner            string                     `json:"owner"`
-	Agent            string                     `json:"agent"`
-	People           *[]filePerson              `json:"people"`
-	Trigger          string                     `json:"trigger"`
-	Idle             string                     `json:"idle"`
-	Model            string                     `json:"model"`
-	Effort           string                     `json:"effort"`
-	Context          *int                       `json:"context_bytes"`
-	ReportOffers     *bool                      `json:"report_offers"`
-	LoginRelay       *bool                      `json:"login_relay"`
-	HostTerms        bool                       `json:"host_terminals"`
-	HostInput        bool                       `json:"host_input"`
-	InputIdle        string                     `json:"host_input_idle"`
-	Holder           string                     `json:"holder"`
-	TermSize         *fileTerminalSize          `json:"terminal_size"`
-	Scopes           []fileScope                `json:"scopes"`
-	Machines         []fileMachine              `json:"machines"`
-	Dashboard        *fileDashboard             `json:"dashboard"`
-	Cleanup          *fileCleanup               `json:"cleanup"`
-	Forges           map[string]json.RawMessage `json:"forges"`
-	Drivers          map[string]json.RawMessage `json:"drivers"`
-	Adapters         map[string]json.RawMessage `json:"adapters"`
-	Plugins          []json.RawMessage          `json:"plugins"`
+	Language          json.RawMessage            `json:"language"`
+	ReportDSN         string                     `json:"report_dsn"`
+	ReportPrivacyNote string                     `json:"report_privacy_note"`
+	ProgressLogs      *bool                      `json:"progress_logs"`
+	ProgressLogMode   *string                    `json:"progress_log_mode"`
+	MachineAwayGrace  string                     `json:"machine_away_grace"`
+	Owner             string                     `json:"owner"`
+	Agent             string                     `json:"agent"`
+	People            *[]filePerson              `json:"people"`
+	Trigger           string                     `json:"trigger"`
+	Idle              string                     `json:"idle"`
+	Resident          int                        `json:"max_resident_agents"`
+	Model             string                     `json:"model"`
+	Effort            string                     `json:"effort"`
+	Context           *int                       `json:"context_bytes"`
+	ReportOffers      *bool                      `json:"report_offers"`
+	LoginRelay        *bool                      `json:"login_relay"`
+	HostTerms         bool                       `json:"host_terminals"`
+	HostInput         bool                       `json:"host_input"`
+	InputIdle         string                     `json:"host_input_idle"`
+	Holder            string                     `json:"holder"`
+	TermSize          *fileTerminalSize          `json:"terminal_size"`
+	Scopes            []fileScope                `json:"scopes"`
+	Machines          []fileMachine              `json:"machines"`
+	Dashboard         *fileDashboard             `json:"dashboard"`
+	Cleanup           *fileCleanup               `json:"cleanup"`
+	Forges            map[string]json.RawMessage `json:"forges"`
+	Drivers           map[string]json.RawMessage `json:"drivers"`
+	Adapters          map[string]json.RawMessage `json:"adapters"`
+	AgentUpdates      json.RawMessage            `json:"agent_updates"`
+	Plugins           []json.RawMessage          `json:"plugins"`
+
+	Repositories []Repository `json:"repositories"`
 }
 
 type fileTerminalSize struct {
@@ -489,8 +518,10 @@ type fileScope struct {
 }
 
 type filePerson struct {
-	Name string   `json:"name"`
-	IDs  []string `json:"ids"`
+	Language   json.RawMessage `json:"language"`
+	Automation bool            `json:"automation"`
+	Name       string          `json:"name"`
+	IDs        []string        `json:"ids"`
 }
 
 // ParseConfig parses a config. Every error is one line that names the key.
@@ -514,22 +545,47 @@ func ParseConfig(data []byte) (*Config, error) {
 		return nil, fmt.Errorf("config: %w", err)
 	}
 	c := &Config{
-		LoginRelay:      f.LoginRelay == nil || *f.LoginRelay,
-		ReportOffers:    f.ReportOffers == nil || *f.ReportOffers,
-		ProgressLogs:    mode != activity.Off,
-		ProgressLogMode: mode,
-		HostTerminals:   f.HostTerms,
-		HostInput:       f.HostInput,
-		HostInputIdle:   5 * time.Minute,
-		Owner:           strings.TrimSpace(f.Owner),
-		Agent:           strings.TrimSpace(f.Agent),
-		Trigger:         strings.TrimSpace(f.Trigger),
-		Model:           strings.TrimSpace(f.Model),
-		Effort:          strings.TrimSpace(f.Effort),
-		Forges:          raw(f.Forges),
-		Drivers:         raw(f.Drivers),
-		Adapters:        raw(f.Adapters),
-		Plugins:         f.Plugins,
+		LoginRelay:        f.LoginRelay == nil || *f.LoginRelay,
+		ReportOffers:      f.ReportOffers == nil || *f.ReportOffers,
+		ReportDSN:         strings.TrimSpace(f.ReportDSN),
+		ReportPrivacyNote: strings.TrimSpace(f.ReportPrivacyNote),
+		ProgressLogs:      mode != activity.Off,
+		ProgressLogMode:   mode,
+		HostTerminals:     f.HostTerms,
+		HostInput:         f.HostInput,
+		HostInputIdle:     5 * time.Minute,
+		Owner:             strings.TrimSpace(f.Owner),
+		Agent:             strings.TrimSpace(f.Agent),
+		Trigger:           strings.TrimSpace(f.Trigger),
+		Model:             strings.TrimSpace(f.Model),
+		Effort:            strings.TrimSpace(f.Effort),
+		Forges:            raw(f.Forges),
+		Drivers:           raw(f.Drivers),
+		Adapters:          raw(f.Adapters),
+		Plugins:           f.Plugins,
+	}
+	if c.Language, err = configLanguage(f.Language, "language"); err != nil {
+		return nil, err
+	}
+	if c.Language == "" {
+		c.Language = "en"
+	}
+	if utf8.RuneCountInString(c.ReportPrivacyNote) > 500 {
+		return nil, errors.New("config: key \"report_privacy_note\": exceeds 500 characters")
+	}
+	if _, err := report.NewTracker(c.ReportDSN); err != nil {
+		return nil, errors.New("config: key \"report_dsn\": expected an HTTPS Sentry DSN")
+	}
+	c.AgentUpdates, c.AgentInstallations, err = agentUpdateConfig(f.AgentUpdates, c.Adapters)
+	if err != nil {
+		return nil, err
+	}
+	for name, policy := range c.AgentInstallations {
+		// Until the managed launch path is integrated, never silently fall
+		// back to an external command after accepting a managed selection.
+		if policy.Installation == agentupdate.Managed {
+			return nil, fmt.Errorf("config: key %q: managed installation is not supported by this binary yet", "adapters."+name+".installation")
+		}
 	}
 	if c.Agent == "" && len(c.Adapters) == 1 {
 		for name := range c.Adapters {
@@ -587,6 +643,10 @@ func ParseConfig(data []byte) (*Config, error) {
 		return nil, fmt.Errorf("config: key %q: %q is not a positive duration such as \"30m\"", "idle", idle)
 	}
 	c.Idle = d
+	if f.Resident < 0 {
+		return nil, fmt.Errorf("config: key %q: %d is not a non-negative process count", "max_resident_agents", f.Resident)
+	}
+	c.MaxResidentAgents = f.Resident
 	c.MachineAwayGrace = 30 * time.Second
 	if f.MachineAwayGrace != "" {
 		v, err := time.ParseDuration(f.MachineAwayGrace)
@@ -648,6 +708,9 @@ func ParseConfig(data []byte) (*Config, error) {
 	}
 
 	if c.Cleanup, err = cleanup(f.Cleanup); err != nil {
+		return nil, err
+	}
+	if c.Repositories, err = repositories(f.Repositories); err != nil {
 		return nil, err
 	}
 	if c.Machines, err = machineConfig(f.Machines, c.Adapters); err != nil {
@@ -931,7 +994,11 @@ func (c *Config) people(list []filePerson, scopes []fileScope) error {
 	names, owners := map[string]bool{}, map[string]string{} // id → name
 	for i, fp := range list {
 		key := fmt.Sprintf("people[%d]", i)
-		p := people.Person{Name: strings.TrimSpace(fp.Name)}
+		p := people.Person{Name: strings.TrimSpace(fp.Name), Automation: fp.Automation}
+		var err error
+		if p.Language, err = configLanguage(fp.Language, key+".language"); err != nil {
+			return err
+		}
 		switch {
 		case p.Name == "":
 			return missing(key + ".name")
@@ -1074,6 +1141,11 @@ func walkNull(key string, v any) error {
 			sub := k
 			if key != "" {
 				sub = key + "." + k
+			}
+			// Language is decoded separately so a structured value is
+			// refused at its exact entry, without exposing nested keys.
+			if strings.EqualFold(k, "language") && (key == "" || strings.HasPrefix(strings.ToLower(key), "people[") && !strings.Contains(key, ".")) && e != nil {
+				continue
 			}
 			if err := walkNull(sub, e); err != nil {
 				return err

@@ -527,6 +527,7 @@ func (r *Resident) probe(ctx context.Context, key workerproto.AgentConfig) worke
 	h.Installation = "installed"
 	h.Login = "logged_out"
 	if state.LoggedIn {
+		h.SharedLogin = state.SharedLogin
 		h.Login = "logged_in"
 	}
 	return h
@@ -535,6 +536,12 @@ func (r *Resident) probe(ctx context.Context, key workerproto.AgentConfig) worke
 func (r *Resident) health(ctx context.Context) workerproto.Health {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
+	// Main asks health before inventory, and stops probing when not ready.
+	// Retry transient verification here so that gate cannot prevent recovery.
+	// A startup/commit failure still requires recovery at Open.
+	if r.ready && r.unverified && !r.closed && ctx.Err() == nil {
+		r.inventory()
+	}
 	h := workerproto.Health{Boot: r.boot, Ready: r.usable(), Agents: []workerproto.AgentHealth{}}
 	keys := make([]workerproto.AgentConfig, 0, len(r.adapters))
 	for key := range r.adapters {
@@ -558,6 +565,8 @@ func (r *Resident) health(ctx context.Context) workerproto.Health {
 
 func (r *Resident) inventory() workerproto.Inventory {
 	i := workerproto.Inventory{Boot: r.boot, Complete: true, Hosts: []workerproto.HostRecord{}}
+	// Share one exit grace period across the inventory, not one per host.
+	exitDeadline := time.Now().Add(hostExitWait)
 	for _, run := range r.state.Runs {
 		rec := workerproto.HostRecord{Target: run.Target, State: run.State, Turn: run.Turn}
 		switch rec.State {
@@ -570,8 +579,15 @@ func (r *Resident) inventory() workerproto.Inventory {
 		}
 		if run.State == "running" {
 			c, err := r.owned(run)
+			var calls []host.WaitingCall
+			if err == nil {
+				calls, err = c.Waiting()
+				c.Close()
+			}
 			if err != nil {
-				if r.ended(run) {
+				// Both dialing and Waiting can race socket removal before the
+				// host commits its final status. Only owned status proves exit.
+				if r.exitRecordedUntil(run, exitDeadline) {
 					run.State, rec.State = "ended", "ended"
 					if r.save() != nil {
 						rec.State = "unknown"
@@ -589,16 +605,8 @@ func (r *Resident) inventory() workerproto.Inventory {
 					r.unverified = true
 				}
 			} else {
-				calls, err := c.Waiting()
-				c.Close()
-				if err != nil {
-					rec.State = "unknown"
-					i.Complete = false
-					r.unverified = true
-				} else {
-					for _, call := range calls {
-						rec.Hooks = append(rec.Hooks, call.ID)
-					}
+				for _, call := range calls {
+					rec.Hooks = append(rec.Hooks, call.ID)
 				}
 			}
 		}
@@ -618,7 +626,8 @@ func (r *Resident) inventory() workerproto.Inventory {
 // what it owns, the last inventory verified its running hosts, and it is open.
 // unverified is set when an inventory could not check a running host it owns.
 // Unlike !ready, which only recovery at Open lifts, the next complete
-// inventory clears it: that inventory verified every host.
+// inventory clears it: that inventory verified every host. Health retries
+// that verification so the main's health-before-inventory gate can recover.
 func (r *Resident) usable() bool { return r.ready && !r.unverified && !r.closed }
 
 func failure(code, message string) *workerproto.Refusal {

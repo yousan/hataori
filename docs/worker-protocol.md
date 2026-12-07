@@ -1,7 +1,7 @@
 # Worker protocol
 
 Status: worker protocol and runner integration through #963, part of #956. This document specifies
-worker protocol **1.3**. It is independent of the control protocol described in
+worker protocol **1.4**. It is independent of the control protocol described in
 `protocol.md`; a control socket and an unversioned host socket are never worker
 endpoints. The resident is described in `worker-resident.md`. SSH transport and
 the machine-bound runner are implemented; durable placement is implemented; away queues
@@ -165,8 +165,19 @@ prove whether a CLI is missing or its probe failed. Telemetry adds optional
 missing, future-dated or unknown observations never prove room for new work.
 Readiness is false until identity, owned hosts, pending receipts and waiting
 hooks are reconciled. An inventory that cannot check a running host makes it
-false until a later complete inventory verifies every host; a host end that it
-cannot commit to the journal keeps it false until the resident's next start.
+false until a later complete inventory verifies every host. Main asks for
+health before inventory and stops when health is not ready. If only this
+transient verification is outstanding, health itself retries inventory before
+reporting readiness, allowing the first main probe after reachability returns
+to recover without restarting the resident. Startup reconciliation failures
+and a host end that cannot be committed to the journal still keep readiness
+false until the resident's next start.
+When a host becomes unreachable during inventory, the resident allows a
+two-second exit grace period, shared across that inventory, for the socket's
+removal to be followed by the owned final status. A verified, committed exit
+is reported as `ended` and can subsequently complete `end_host`. A held lock,
+missing status or expired wait alone proves no exit and leaves the host
+`unknown`, inventory incomplete and operations gated by `not_ready`.
 Inventory reports `reserved`, `running`, `ended`, `gone`
 or `unknown`, plus original turn/hook IDs. Only a complete inventory can prove
 absence, and only for that boot. A timeout never proves a host is gone.
@@ -362,3 +373,12 @@ ended/gone/prepared run ownership and an empty original place. It journals the
 new identity before publication, refuses any occupied entry and keeps the same
 opaque handle. Terminal restored/purged trash records remain history after a
 workspace transfers to another run; they grant no current removal authority.
+
+## Version 1.4 additions
+
+Optional `AgentHealth.shared_login` is positive evidence that the probed agent
+configuration uses API-key or third-party billing. Missing, false, stale or
+unreadable health is treated as a personal subscription. The main still checks
+the caller, scope and grants; this field grants no operation by itself.
+Older peers omit it and therefore cannot enable non-owner human admission.
+The 1.0–1.3 corpora remain immutable.
