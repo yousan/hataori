@@ -65,17 +65,21 @@ type Lease interface {
 // here, and same-principal filesystem access is not a certification boundary.
 //
 // Begin reserves a quota-enforced private stage, at most one per adapter,
-// including leftovers after a crash. Validate checks actual contents against
-// the release identity and seals a complete immutable slot without selecting
-// it. Neither operation can change any selection. Discard removes only private
-// staging, never selected slots, leases or rollback references; it is idempotent.
+// including sealed but unselected candidates and leftovers after a crash.
+// Validate checks actual contents against the release identity and seals a
+// complete immutable candidate without selecting it. Neither operation can
+// change any selection. Discard removes only private staging (including sealed
+// unpublished candidates), never selected slots, leases or rollback references;
+// it is idempotent. Failed Begin must leave no unaccounted partial reservation.
 //
 // PromoteOrdinary atomically changes Current only. On error all selections must
-// remain unchanged. It must preserve Confined, LastVerified and LastWorking,
+// remain unchanged. Only this adapter's validated immutable candidate with the
+// given ID may be published. It must preserve Confined, LastVerified and LastWorking,
 // even when a candidate has no confinement receipt. It cannot execute artifacts.
 // Read and Acquire must refuse invalid/uncertified objects; Acquire pins the
 // actual validated object without a path replacement race. There is no fallback
 // from a missing confined selection to an ordinary or external executable.
+// Methods must refuse already-canceled contexts before starting any new I/O.
 type Store interface {
 	Begin(context.Context, string, int64) (Stage, error)
 	Validate(context.Context, string, Release, Stage) error
