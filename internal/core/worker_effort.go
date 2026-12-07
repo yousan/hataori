@@ -59,6 +59,12 @@ func (c *Core) readWorkerEffort(ctx context.Context, q interface {
 		if errors.Is(err, sql.ErrNoRows) {
 			return out, 0, control.ErrPreferenceConflict
 		}
+		if ctx.Err() != nil {
+			return out, 0, ctx.Err()
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return out, 0, err
+		}
 		return out, 0, errWorkerEffortUnavailable
 	}
 	if live != observed || live.fingerprint != c.workerEffortBinding(scope) {
@@ -82,7 +88,20 @@ func (c *Core) readWorkerEffort(ctx context.Context, q interface {
 // Approved proposals already carry the effort that was shown, including an
 // empty inherited value. Do not reinterpret it after a preference change.
 func (a *api) workerEffortForStart(ctx context.Context, r control.StartRequest, chosen string, confined bool, inherited string) (string, error) {
-	if confined || r.Effort != "" || a.caller.Via == control.ViaProposal || chosen != cmp.Or(a.c.Scopes[r.Scope].Agent, a.c.Agent) {
+	if a.caller.Via == control.ViaProposal {
+		return r.Effort, nil
+	}
+	if confined || r.Effort != "" || chosen != cmp.Or(a.c.Scopes[r.Scope].Agent, a.c.Agent) {
+		return inherited, nil
+	}
+	// Legacy in-process embedders can run configured defaults without enabling
+	// this optional feature. They cannot read/save preferences or acquire source
+	// authority through Start. Failed or superseded observers still refuse.
+	a.c.workerEffortSources.mu.Lock()
+	initialized, failed := a.c.workerEffortSources.initialized, a.c.workerEffortSources.failed
+	_, known := a.c.workerEffortSources.sources[r.Scope]
+	a.c.workerEffortSources.mu.Unlock()
+	if !initialized || (!known && !failed) {
 		return inherited, nil
 	}
 	source, err := a.c.workerEffortSource(ctx, r.Scope)

@@ -47,8 +47,12 @@ provider interface is exposed. All local runtime evidence uses synthetic fixture
 
 The accepted option (a) from the #1174 maintainer decision also applies here.
 `ObserveWorkerEffort` runs explicitly after configuration assembly, before requests
-and recovery. In-process embedders must use the same startup order; requests
-cannot initialize or retry a failed observer. A separate source journal binds
+and recovery. In-process embedders must use the same startup order to enable preferences; requests
+cannot initialize or retry a failed observer. Legacy embedders without observation
+keep ordinary configured-default Start behavior, including scopes absent from
+the observer inventory, while preference read/save stays
+unavailable. A failed or superseded initialized observer still refuses preference
+resolution; the fallback never silently acquires source authority. A separate source journal binds
 scope existence, configured client, current owner, default agent/model and
 inherited effort. Successfully observed changes rotate a random generation;
 removed scopes retain tombstones. A later return to a recorded source cannot

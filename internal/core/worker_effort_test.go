@@ -161,6 +161,9 @@ func TestWorkerEffortKeepsEmptyAndSelectedProposalValues(t *testing.T) {
 			if _, err := a.SetWorkerEffort(ctx, "s", current.Version, "high"); err != nil {
 				t.Fatal(err)
 			}
+			// Approval keeps the recorded effort even if configuration also drifts.
+			sc.Effort = "max"
+			f.core.Scopes["s"] = sc
 			if err := f.owner.Answer(ctx, d.Requests[0].ID, control.Answer{Allow: true}); err != nil {
 				t.Fatal(err)
 			}

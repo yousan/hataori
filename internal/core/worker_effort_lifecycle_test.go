@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"maps"
@@ -239,6 +240,10 @@ func TestWorkerEffortFailedCoreNeverRetriesObservation(t *testing.T) {
 	if !b.workerEffortSources.failed {
 		t.Fatal("observation unexpectedly succeeded")
 	}
+	_, startErr := b.As(control.Caller{Principal: "owner", Scopes: []string{"s"}, May: all}).Start(t.Context(), control.StartRequest{Key: "failed-observer-start", Scope: "s", Thread: "failed-observer-start"})
+	if !errors.Is(startErr, errWorkerEffortUnavailable) {
+		t.Fatal("failed observer silently bypassed preference refusal", startErr)
+	}
 	if _, err := f.core.Store.DB.Exec(`DROP TRIGGER fail_effort_source`); err != nil {
 		t.Fatal(err)
 	}
@@ -249,5 +254,59 @@ func TestWorkerEffortFailedCoreNeverRetriesObservation(t *testing.T) {
 	}
 	if _, err := effortOwner(current, "owner").WorkerEffort(t.Context(), "s"); err != nil {
 		t.Fatal("failed older Core disturbed current source", err)
+	}
+}
+
+func TestWorkerEffortUninitializedEmbeddingKeepsOrdinaryStart(t *testing.T) {
+	f := newFixture(t, fakeOwner{})
+	saveEffort(t, f.core)
+	c := effortUnstarted(f, f.core.Scopes, "owner")
+	if _, err := effortOwner(c, "owner").WorkerEffort(t.Context(), "s"); err == nil {
+		t.Fatal("uninitialized embedding exposed preference editor")
+	}
+	a := c.As(control.Caller{Principal: "owner", Scopes: []string{"s"}, May: all})
+	id, err := a.Start(t.Context(), control.StartRequest{Key: "uninitialized-default", Scope: "s", Thread: "uninitialized-default"})
+	if err != nil {
+		t.Fatal("optional feature disabled legacy ordinary Start", err)
+	}
+	sid, _, err := c.current(t.Context(), c.Store.DB, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var effort string
+	if err := c.Store.DB.QueryRow(`SELECT effort FROM sessions WHERE id=?`, sid).Scan(&effort); err != nil || effort != "e-default" {
+		t.Fatal("uninitialized embedding used unverified stored preference", effort, err)
+	}
+}
+
+type cancelEffortSourceQuery struct {
+	tx     *store.Tx
+	cancel context.CancelFunc
+}
+
+func (q cancelEffortSourceQuery) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	q.cancel()
+	return q.tx.QueryRowContext(ctx, query, args...)
+}
+func TestWorkerEffortCanceledValueReadDoesNotDisableCore(t *testing.T) {
+	f := newFixture(t, fakeOwner{})
+	saved := saveEffort(t, f.core)
+	source, err := f.core.workerEffortSource(t.Context(), "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	err = f.core.Store.Update(ctx, func(tx *store.Tx) error {
+		_, _, err := f.core.readWorkerEffort(ctx, cancelEffortSourceQuery{tx, cancel}, "s", source)
+		return err
+	})
+	f.core.workerEffortReadError(err)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatal("canceled value read lost cancellation", err)
+	}
+	actual, err := effortOwner(f.core, "owner").WorkerEffort(t.Context(), "s")
+	if err != nil || actual != saved {
+		t.Fatal("canceled request disabled healthy preference source", actual, err)
 	}
 }

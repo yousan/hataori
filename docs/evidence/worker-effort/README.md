@@ -1,3 +1,8 @@
+Historical screenshot note: the four retained PNGs show the original synthetic
+fieldset UI before #1226 integration. They contain made-up data and are not
+claimed as final composed-row visual evidence. Current interaction validation
+uses the rebuilt committed page and the named EN/JA browser tests below.
+
 # Ordinary-worker effort preference evidence
 
 Issue #1175. The authoritative preference inventory and boundary split precede
@@ -93,3 +98,22 @@ Final reviewed source/CI tuple and exact remaining gates are recorded on the PR;
 prior reviews cover their old heads only. Mandatory actual Claude and DISTINCT
 privacy/authority receipts, exact405 train and newest containing-main CI/native
 execution/ancestry/closure remain required.
+
+Fresh review found three additional boundaries. Existing chat/wire Start must keep
+working in legacy embedders that have not enabled preference observation; those
+Cores still cannot read/save preferences or lazily acquire authority. Approval
+must retain recorded effort even when an empty stored value meets changed
+configuration. A canceled value read must preserve its context error instead of
+permanently disabling the journal for the entire Core. New regressions fail at
+all three assertions before their local helper fixes. Real journal failures stay
+fail-closed; explicit startup, generation fencing and ordinary Recover are
+unchanged. No chat/wire/runner runtime source or proposal-authority hunk changes.
+
+The first full touched-package batch on the pre-review-fix snapshot failed:
+core reported new-scope inventory refusals, dashboard reported uninitialized
+embedding Start refusals, and the report-tracker upgrade test assumed no later
+migration could be appended. No pass is claimed for that batch. The compatibility
+repair keeps configured defaults for unobserved scopes without enabling their
+preference editor. The tracker test retains its exact three migration-name/order
+checks and data preservation assertions, while its final version assertion now
+checks the actual full migration count. No tracker schema or authority changes.
