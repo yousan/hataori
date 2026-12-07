@@ -84,7 +84,8 @@ type Scope struct {
 	// Limits are its budget, as the config's layer of its instructions
 	// states them; the Budget enforces them.
 	Limits Limits
-	// WindowPolicy is stated only when the optional pacing gate is wired.
+	// WindowPolicy is its provider window pace (#1813), as the config's
+	// layer states it; the Budget's Window enforces it.
 	WindowPolicy WindowPolicy
 	// RemindersMax is the most open reminders of the scope (#649), as the
 	// config's layer states it; its Reminders enforce it.

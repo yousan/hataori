@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
@@ -173,19 +174,13 @@ func TestWindowPacerHardStopNoticeIdentityAndRecovery(t *testing.T) {
 	}
 }
 
-func TestWindowPacerStoredAndAcceptedSends(t *testing.T) {
+func TestWindowPacerAcceptedSends(t *testing.T) {
 	ctx := context.Background()
 	p, _ := paceFixture(t)
 	putPace(t, p, paceObservation(besideNow, 99))
-	if until, err := p.StoredWake(ctx, "stored"); err != nil || until.IsZero() {
-		t.Fatal(until, err)
-	}
 	_, err := p.Budget.Core.Store.DB.Exec(`INSERT INTO inbox(key,data,accepted_at) VALUES(?,?,0)`, "send:c1\x00stored", `{"Thread":5}`)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if until, err := p.StoredWake(ctx, "stored"); err != nil || !until.IsZero() {
-		t.Fatal("accepted wake recovery held", until, err)
 	}
 	// An accepted key bypasses only pacing, never the underlying authority.
 	peer := &pacePeer{err: control.ErrForbidden}
@@ -220,9 +215,6 @@ func TestWindowPacerOffDoesNotReadEvidence(t *testing.T) {
 		t.Fatal("off changed API")
 	}
 	if _, until, err := p.Admit(context.Background(), "s", nil); err != nil || !until.IsZero() {
-		t.Fatal(until, err)
-	}
-	if until, err := p.StoredWake(context.Background(), "key"); err != nil || !until.IsZero() {
 		t.Fatal(until, err)
 	}
 }
@@ -323,5 +315,54 @@ func TestWindowPacerConcurrentDeferredReceipt(t *testing.T) {
 	}
 	if u, err := p.Budget.Used(ctx); err != nil || u.Sends != 1 {
 		t.Fatal("concurrent retries consumed extra grants", u, err)
+	}
+}
+
+// Without a set account, the windows are those of the account the newest
+// session of the supervisor's own thread reported from: not a worker's,
+// and not an older session's once a newer one has reported nothing.
+func TestWindowPacerReadsTheSupervisorsAccount(t *testing.T) {
+	ctx := context.Background()
+	p, log := paceFixture(t)
+	account := p.Account
+	putPace(t, p, paceObservation(besideNow, 26))
+	p.Account = WindowAccount{}
+	api := p.API(&pacePeer{})
+	start := func() error {
+		_, err := api.Start(ctx, control.StartRequest{Scope: "c1", Key: "new"})
+		return err
+	}
+	if err := start(); err != nil || !strings.Contains(log.String(), "no limits reported by the supervisor's session") {
+		t.Fatal("no supervisor session held work or logged nothing", err, log.String())
+	}
+	history := func(a WindowAccount) string {
+		data, err := json.Marshal(struct {
+			Machine, Agent, Directory string
+			Windows                   []WindowObservation
+		}{a.Machine, a.Agent, a.Directory, nil})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	session := func(id int, thread control.ThreadID, observations string) {
+		t.Helper()
+		exec(t, p.Budget.Core, fmt.Sprintf(`INSERT INTO sessions(id,thread_id,agent,state,created_at,updated_at,limit_observations)
+			VALUES(%d,%d,'fake','idle',0,0,'%s')`, id, thread, observations))
+	}
+	// A worker on the paced account is not the supervisor's account.
+	session(1, worker, history(account))
+	session(2, own, history(WindowAccount{"local", "fake", "other-login"}))
+	if err := start(); err != nil {
+		t.Fatal("another account's windows held work", err)
+	}
+	session(3, own, history(account))
+	if err := start(); !errors.Is(err, control.ErrForbidden) || !strings.Contains(err.Error(), "provider window pace") {
+		t.Fatal("the supervisor's own account did not pace", err)
+	}
+	log.Reset()
+	session(4, own, "")
+	if err := start(); err != nil || !strings.Contains(log.String(), "no limits reported by the supervisor's session") {
+		t.Fatal("an older session's account was used", err, log.String())
 	}
 }

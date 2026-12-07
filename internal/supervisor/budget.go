@@ -61,8 +61,8 @@ type Budget struct {
 	Core   *core.Core
 	Scope  string
 	Limits Limits
-	// Window adds provider pacing around new-call admission. Automatic wake
-	// composition is a separate integration boundary.
+	// Window, when set, is the scope's provider window pace (#1813): API
+	// puts it in front of the calls. The waker has it as a gate of its own.
 	Window *WindowPacer
 	Clock  Clock          // nil for the real clock
 	Zone   *time.Location // nil for the local zone

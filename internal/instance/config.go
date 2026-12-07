@@ -179,8 +179,9 @@ type Supervisor struct {
 	Model        string // "model": the selected agent's model order when empty
 	Effort       string // "effort": supervisor.DefaultEffort when empty
 	Instructions string // "instructions": the config's instructions, last in the config's layer of the supervisor's (#656)
-	// Optional provider window pacing. Margin and Stop are percentages;
-	// the daemon must compose this with the existing budget and wake gates.
+	// "window_pace", "window_margin" (5 when absent) and "window_stop" (95
+	// when absent): the provider window pace (#1813). Margin and Stop are
+	// percentages.
 	WindowPace   bool
 	WindowMargin float64
 	WindowStop   float64

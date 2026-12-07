@@ -3,7 +3,9 @@ package supervisor
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"sync"
@@ -12,12 +14,17 @@ import (
 	"github.com/yousan/hataori/internal/control"
 )
 
-// WindowPacer is an optional additional gate. Budget supplies the scope,
-// trusted store, clock and durable keyed notice delivery. Existing budget
-// admission and authority checks must still run around this gate.
+// WindowPacer is an optional additional gate (#1813). Budget supplies the
+// scope, trusted store, clock and durable keyed notice delivery. Existing
+// budget admission and authority checks still run around this gate. As a
+// Gate it goes after the Budget, so that it holds the Budget's exceptions too.
 type WindowPacer struct {
-	Budget  *Budget
-	Policy  WindowPolicy
+	Budget *Budget
+	Policy WindowPolicy
+	// Account, when set, is the account whose windows are read. When it is
+	// empty, it is the one the newest session of the scope's supervisor
+	// thread last reported its limits from, as the session machine
+	// recorded it.
 	Account WindowAccount
 	// Keep receipt lookup, pace evaluation and admission in one order across
 	// tokens sharing this scope. The existing Budget still owns send grants.
@@ -26,22 +33,65 @@ type WindowPacer struct {
 
 var _ Gate = (*WindowPacer)(nil)
 
-func (p *WindowPacer) decision(ctx context.Context) windowDecision {
+func (p *WindowPacer) decision(ctx context.Context) (windowDecision, WindowAccount) {
 	if p == nil || !p.Policy.Enabled {
-		return windowDecision{}
+		return windowDecision{}, WindowAccount{}
 	}
-	observations, err := ReadWindowObservations(ctx, p.Budget.Core.Store.DB, p.Account)
-	if err != nil {
+	skip := func(why string) (windowDecision, WindowAccount) {
 		// The gate is optional: unavailable evidence grants no authority, but
 		// also imposes no new restriction. Never log source data or paths.
-		p.Budget.Log.Info("supervisor window pace not applied", "scope", p.Budget.Scope, "reason", "window evidence unavailable")
-		return windowDecision{}
+		p.Budget.Log.Info("supervisor window pace not applied", "scope", p.Budget.Scope, "reason", why)
+		return windowDecision{}, WindowAccount{}
+	}
+	account := p.Account
+	if account == (WindowAccount{}) {
+		var err error
+		if account, err = p.supervisorAccount(ctx); err != nil {
+			return skip("window account unavailable")
+		}
+		if account == (WindowAccount{}) {
+			return skip("no limits reported by the supervisor's session")
+		}
+	}
+	observations, err := ReadWindowObservations(ctx, p.Budget.Core.Store.DB, account)
+	if err != nil {
+		return skip("window evidence unavailable")
 	}
 	d := p.Policy.evaluate(p.Budget.now(), observations)
 	for _, why := range d.Skipped {
 		p.Budget.Log.Info("supervisor window pace not applied", "scope", p.Budget.Scope, "reason", why)
 	}
-	return d
+	return d, account
+}
+
+// supervisorAccount is the account of the newest session of the scope's
+// supervisor thread, from its own limit reports: the zero account when it
+// has no thread, no session, or reported none yet. An older session's
+// account is not used: the supervisor may have moved to another login.
+func (p *WindowPacer) supervisorAccount(ctx context.Context) (WindowAccount, error) {
+	id, _, err := p.Budget.Core.SupervisorThread(ctx, p.Budget.Scope)
+	if err != nil || id == 0 {
+		return WindowAccount{}, err
+	}
+	var raw string
+	err = p.Budget.Core.Store.DB.QueryRowContext(ctx, `SELECT limit_observations FROM sessions WHERE thread_id = ? ORDER BY id DESC LIMIT 1`,
+		int64(id)).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && raw == "" {
+		return WindowAccount{}, nil
+	}
+	if err != nil {
+		return WindowAccount{}, err
+	}
+	// The session machine's private history: Machine, Agent and Directory
+	// name the login the reports came from.
+	var a WindowAccount
+	if err := json.Unmarshal([]byte(raw), &a); err != nil {
+		return WindowAccount{}, err
+	}
+	if a.Machine == "" || a.Agent == "" {
+		return WindowAccount{}, nil
+	}
+	return a, nil
 }
 
 // Admit leaves supervisor wakes alone under a soft pace hold. The hard stop
@@ -54,30 +104,16 @@ func (p *WindowPacer) Admit(ctx context.Context, scope string, threads []Ended) 
 	if scope != p.Budget.Scope {
 		return nil, time.Time{}, control.ErrForbidden
 	}
-	d := p.decision(ctx)
+	d, account := p.decision(ctx)
 	if d.WakeUntil.IsZero() {
 		return threads, time.Time{}, nil
 	}
-	p.tell(ctx, d)
+	p.tell(ctx, d, account)
+	p.Budget.Log.Info("supervisor wake held", "scope", scope, "reason", "provider window hard stop", "until", windowTime(d.WakeUntil))
 	return nil, d.WakeUntil, nil
 }
 
-// StoredWake rechecks only unaccepted delivery. Looking up an accepted key
-// precedes evidence checks so recovery retains the original receipt and body.
-// The caller must still send through the original authorized wake API.
-func (p *WindowPacer) StoredWake(ctx context.Context, key string) (time.Time, error) {
-	if p == nil || !p.Policy.Enabled {
-		return time.Time{}, nil
-	}
-	_, accepted, err := p.Budget.Core.SentTo(ctx, p.Budget.Scope, key)
-	if err != nil || accepted {
-		return time.Time{}, err
-	}
-	_, until, err := p.Admit(ctx, p.Budget.Scope, nil)
-	return until, err
-}
-
-func (p *WindowPacer) tell(ctx context.Context, d windowDecision) {
+func (p *WindowPacer) tell(ctx context.Context, d windowDecision, account WindowAccount) {
 	if p.Budget.Tell == nil {
 		return
 	}
@@ -85,14 +121,14 @@ func (p *WindowPacer) tell(ctx context.Context, d windowDecision) {
 	if err == nil && id != 0 {
 		text := fmt.Sprintf("The supervisor's provider window hard stop is reached: %s. Automatic wakes wait until %s on current evidence, then recheck; newer evidence or other budgets may extend the hold. Pending work is retained.",
 			d.reason(p.Policy), windowTime(d.WakeUntil))
-		err = p.Budget.Tell(ctx, id, p.noticeKey(d), text)
+		err = p.Budget.Tell(ctx, id, p.noticeKey(d, account), text)
 	}
 	if err != nil {
 		p.Budget.Log.Error("supervisor window pace: telling a person", "scope", p.Budget.Scope, "err", err)
 	}
 }
 
-func (p *WindowPacer) noticeKey(d windowDecision) string {
+func (p *WindowPacer) noticeKey(d windowDecision, account WindowAccount) string {
 	var windows []string
 	for _, h := range d.Holds {
 		if !h.WakeUntil.IsZero() {
@@ -106,7 +142,7 @@ func (p *WindowPacer) noticeKey(d windowDecision) string {
 		Scope   string
 		Account WindowAccount
 		Windows []string
-	}{p.Budget.Scope, p.Account, windows})
+	}{p.Budget.Scope, account, windows})
 	return fmt.Sprintf("hataori-window-stop-%x", sha256.Sum256(identity))
 }
 
@@ -115,12 +151,12 @@ func windowTime(t time.Time) string {
 }
 
 func (p *WindowPacer) refuse(ctx context.Context) error {
-	d := p.decision(ctx)
+	d, account := p.decision(ctx)
 	if d.WorkersUntil.IsZero() {
 		return nil
 	}
 	if !d.WakeUntil.IsZero() {
-		p.tell(ctx, d)
+		p.tell(ctx, d, account)
 	}
 	why := d.reason(p.Policy)
 	if p.Budget.Limits.Sends > 0 {
