@@ -566,3 +566,103 @@ func TestCoordinatorCloseCancelsAndJoinsPrivateStage(t *testing.T) {
 		}
 	})
 }
+
+// The caller's context bounds only Close's join: cancellation and the stop of
+// admission happen even when ctx is done on entry or expires while another
+// operation holds the publication lock.
+func TestCoordinatorCloseCancelsBeforeHonoringCallerContext(t *testing.T) {
+	for _, variant := range []string{"canceled", "deadline-during-acquire"} {
+		t.Run(variant, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := initialStore()
+				entered, resume := make(chan struct{}), make(chan struct{})
+				releaseInstall := sync.OnceFunc(func() { close(resume) })
+				defer releaseInstall() // Lets a failed run end without a bubble deadlock.
+				var installCtx context.Context
+				// Deliberately ignores cancellation.
+				i := fakeInstaller{install: func(ctx context.Context, _ Release, _ Stage) error {
+					installCtx = ctx
+					close(entered)
+					<-resume
+					return nil
+				}}
+				c := coordinator(t, s, i, Options{})
+				updateDone := make(chan error, 1)
+				go func() { updateDone <- c.Update(t.Context(), "one") }()
+				<-entered
+
+				acquireDone := make(chan error, 1)
+				releaseAcquire := make(chan struct{})
+				unblockAcquire := sync.OnceFunc(func() { close(releaseAcquire) })
+				defer unblockAcquire()
+				ctx, cancel := context.WithCancel(t.Context())
+				wantWait := time.Duration(0)
+				if variant == "canceled" {
+					cancel()
+				} else {
+					acquireEntered := make(chan struct{})
+					s.acquire = func(context.Context, string, SelectionKind) (Lease, error) {
+						close(acquireEntered)
+						<-releaseAcquire
+						return &fakeLease{artifact(1)}, nil
+					}
+					go func() {
+						lease, err := c.Acquire(t.Context(), "two", OrdinarySelection)
+						if lease != nil {
+							lease.Release()
+						}
+						acquireDone <- err
+					}()
+					<-acquireEntered
+					ctx, cancel = context.WithTimeout(t.Context(), 5*time.Second)
+					wantWait = 5 * time.Second
+				}
+				defer cancel()
+
+				start := time.Now()
+				if err := c.Close(ctx); err != ReasonCanceled {
+					t.Fatal("unjoined work not reported as canceled", err)
+				}
+				if waited := time.Since(start); waited != wantWait {
+					t.Fatal("Close waited", waited)
+				}
+				if installCtx.Err() == nil {
+					t.Fatal("Close did not cancel the in-flight update")
+				}
+				for _, name := range []string{"one", "two"} {
+					if err := c.Update(t.Context(), name); err != ReasonStopped {
+						t.Fatal("update admitted after Close", name, err)
+					}
+				}
+				releaseInstall()
+				if err := <-updateDone; err != ReasonStopped {
+					t.Fatal("in-flight update", err)
+				}
+				unblockAcquire()
+				if variant != "canceled" {
+					if err := <-acquireDone; err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := c.Close(t.Context()); err != nil {
+					t.Fatal("follow-up Close did not report a full join", err)
+				}
+				if s.promotions != 0 || s.discards != 1 || s.selections.Current != artifact(1) {
+					t.Fatal("update promoted after Close", s.promotions, s.discards)
+				}
+			})
+		})
+	}
+}
+
+func TestCoordinatorCloseWithDoneContextAndNoWorkIsFullJoin(t *testing.T) {
+	c := coordinator(t, initialStore(), fakeInstaller{}, Options{})
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := c.Close(ctx); err != nil {
+		t.Fatal("nothing to join, but Close reported", err)
+	}
+	if err := c.Update(t.Context(), "one"); err != ReasonStopped {
+		t.Fatal(err)
+	}
+}
