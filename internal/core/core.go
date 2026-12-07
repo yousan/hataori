@@ -253,6 +253,11 @@ type FirstInput struct {
 	// event keeps them beside it.
 	Before string `json:"before,omitempty"`
 	After  string `json:"after,omitempty"`
+	// Outside is daemon-only provenance, retained in queued first inputs.
+	Outside []control.OutsideText `json:"outside,omitempty"`
+	// ConversationKey is empty for the thread's conversation; each fresh
+	// wake retains its key even after a failed launch restores set_aside.
+	ConversationKey string `json:"conversation_key,omitempty"`
 	// Placed is the workspace a Make was about to put in place, until Dir
 	// records what it returned.
 	Placed *Placement `json:"placed,omitempty"`
@@ -404,7 +409,8 @@ type Core struct {
 	SupervisorOf func(ctx context.Context, db *sql.DB, scope, from string, pos uint64) (control.ThreadID, error)
 
 	// stateRead, set by tests, is called between the two reads of a thread's
-	// state in a Send: sendHooks's and its transaction's.
+	// state in a Send: sendHooks's and its transaction's. It also runs
+	// when sendHooks skips an already accepted key, before the transaction.
 	stateRead func()
 
 	channelNames channelNameSources
@@ -662,7 +668,7 @@ func (a *api) marked(in control.Input) control.Input {
 // Input is the first input as Start or Send gave it: its text, link, the
 // text the plugins added, and the caller's Via.
 func (f FirstInput) Input() control.Input {
-	return control.Input{Text: f.Text, Link: f.Link, Before: f.Before, After: f.After, Via: f.Via, Attachments: f.Attachments, Files: f.Files}
+	return control.Input{Text: f.Text, Link: f.Link, Before: f.Before, After: f.After, Via: f.Via, Attachments: f.Attachments, Files: f.Files, Outside: f.Outside}
 }
 
 // The input hook points, in the order they run (design, section 7.3).
@@ -976,6 +982,9 @@ const terminalsTimeout = time.Second
 // output unless the caller may not read text. It returns the current
 // session, 0 for none; terminals fills the terminal.
 func (a *api) summary(ctx context.Context, t *control.ThreadInfo) (int64, error) {
+	if err := a.markSummary(ctx, t); err != nil {
+		return 0, err
+	}
 	db := a.c.Store.DB
 	var sid int64
 	err := db.QueryRowContext(ctx, `SELECT s.id, s.agent, s.model, s.effort,s.io_error,
@@ -1569,12 +1578,6 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 		return 0, fmt.Errorf("core: start in %q: effort %q: %w", r.Scope, r.Effort, control.ErrUnknownEffort)
 	}
 	model, effort := a.c.ModelOf(r.Scope, chosen, r.Model, r.Effort)
-	if a.caller.Propose && !confined {
-		// Nothing starts: a person decides (Caller.Propose).
-		p := r
-		p.Input = given
-		return 0, a.proposeStart(ctx, p, chosen, model, effort)
-	}
 	// The key is per scope, so a caller cannot reach another scope's thread
 	// by reusing its key. Starts with one key run one at a time, so the
 	// owner is asked for one thread only.
@@ -1585,6 +1588,16 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 			return id, err
 		}
 		return id, a.c.sameKind(ctx, id, kind)
+	}
+	propose, err := a.outsideProposal(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if propose && !confined {
+		// Nothing starts: a person decides (Caller.Propose).
+		p := r
+		p.Input = given
+		return 0, a.proposeStart(ctx, p, chosen, model, effort)
 	}
 	if a.c.Placement == nil && r.Machine != "" && r.Machine != store.LocalMachine {
 		return 0, fmt.Errorf("core: machine is not configured: %w", session.ErrRefused)
@@ -1638,7 +1651,6 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 	}
 	// Before anything is made: a stopped input opens no chat thread and
 	// no workspace. A key accepted before, above, runs no hook again.
-	var err error
 	if r.Input, err = a.inputHooks(ctx, "Start", 0, r.Scope, r.Input); err != nil {
 		return 0, err
 	}
@@ -1682,6 +1694,11 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 	)
 	errDup := errors.New("the key was accepted before")
 	err = a.c.Store.Update(ctx, func(tx *store.Tx) error {
+		if !confined {
+			if err := a.outsideCheck(ctx, tx); err != nil {
+				return err
+			}
+		}
 		now := time.Now().UnixMilli()
 		state, launch := control.Creating, 1
 		var machine any = store.LocalMachine
@@ -1770,7 +1787,7 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 		// A confined thread's directory is known now, so a daemon that dies
 		// before the launch recovers it in the same one.
 		first := FirstInput{Webhook: a.caller.Webhook, AcceptedOperation: control.OpStart, Principal: a.caller.Principal, From: a.caller.From, Key: r.Key, Text: r.Input.Text, Link: r.Input.Link,
-			Before: r.Input.Before, After: r.Input.After, Via: r.Input.Via, Dir: dir, Attachments: r.Input.Attachments, Files: r.Input.Files}
+			Before: r.Input.Before, After: r.Input.After, Via: r.Input.Via, Dir: dir, Attachments: r.Input.Attachments, Files: r.Input.Files, Outside: r.Input.Outside}
 		kept := first
 		if waits {
 			first = FirstInput{Dir: dir}
@@ -1821,6 +1838,9 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 			}
 
 		}
+		if _, err := inputMark(ctx, tx, id, sessionID, r.Input.Outside); err != nil {
+			return err
+		}
 		d := map[string]any{"thread": thread, "session": sessionID, "repo": r.Repo,
 			"principal": string(a.caller.Principal), "model": model, "effort": effort, "kind": string(kind)}
 		if a.caller.From != "" {
@@ -1863,6 +1883,11 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 			retain = qerr != nil || exists
 		}
 		copiesDone(retain)
+	}
+	if errors.Is(err, errOutsideChanged) {
+		p := r
+		p.Input = given
+		return 0, a.proposeStart(ctx, p, chosen, model, effort)
 	}
 	if errors.Is(err, errDup) { // a concurrent call with the same key won
 		id, _, err := a.c.started(ctx, inboxKey)
@@ -2071,8 +2096,11 @@ func (c *Core) launchLocked(ctx context.Context, l Launch, repo string) error {
 		f.Principal, f.From, f.Key, f.Text, f.Context, f.Link = l.Principal, l.From, l.Key, l.Input.Text, l.Context, l.Input.Link
 		f.Before, f.After, f.Via = l.Input.Before, l.Input.After, l.Input.Via
 		f.Attachments, f.Files = l.Input.Attachments, l.Input.Files
-		fi, _ := json.Marshal(f)
 		return c.Store.Update(ctx, func(tx *store.Tx) error {
+			if err := tx.QueryRowContext(ctx, `SELECT outside_key FROM sessions WHERE id = ?`, l.Session).Scan(&f.ConversationKey); err != nil {
+				return err
+			}
+			fi, _ := json.Marshal(f)
 			if _, err := tx.ExecContext(ctx, `UPDATE sessions SET first_input = ? WHERE id = ?`, string(fi), l.Session); err != nil {
 				return err
 			}
@@ -2158,7 +2186,7 @@ func (c *Core) resumeLocked(ctx context.Context, sid int64, f FirstInput) error 
 	}
 	// The input as it was given: nothing of an earlier launch's progress.
 	f = FirstInput{Webhook: f.Webhook, AcceptedOperation: f.AcceptedOperation, Principal: f.Principal, From: f.From, Key: f.Key, Text: f.Text, Wake: true, Link: f.Link, Via: f.Via,
-		Context: f.Context, Before: f.Before, After: f.After, Attachments: f.Attachments, Files: f.Files}
+		Context: f.Context, Before: f.Before, After: f.After, Attachments: f.Attachments, Files: f.Files, Outside: f.Outside, ConversationKey: f.ConversationKey}
 	if err := c.Runner.Resume(ctx, sid, f); err != nil {
 		var machine string
 		if e := c.Store.DB.QueryRowContext(ctx, `SELECT t.machine FROM threads t JOIN sessions s ON s.thread_id=t.id WHERE s.id=?`, sid).Scan(&machine); e != nil {
@@ -2582,7 +2610,31 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 	if err := a.ordinaryOnly(ctx, "Send", scope, id); err != nil {
 		return err
 	}
-	if a.caller.Propose {
+	if key != "" {
+		// One Send of a key at a time, so that the key's check below and the
+		// transaction that takes it see the same.
+		defer a.c.locks.lock("send:" + scope + "\x00" + key)()
+	}
+	propose, err := a.outsideProposal(ctx)
+	if err != nil {
+		return err
+	}
+	if propose {
+		// A mark changes authorization for new calls, not the identity of an
+		// input already accepted under this scope's safe-to-repeat key.
+		if key != "" {
+			var accepted bool
+			if err := a.c.Store.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM inbox WHERE key = ?)`, sendInboxKey(scope, key, guard)).Scan(&accepted); err != nil {
+				return err
+			}
+			if accepted {
+				if guard != nil {
+					guard.repeated = true
+				}
+				return nil
+			}
+		}
+
 		// Nothing is sent: a person decides (Caller.Propose).
 		if err := a.subscriptionThread(ctx, "Send", scope, id); err != nil {
 			return err
@@ -2603,11 +2655,6 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 	// tool takes it as the answer, line by line or as a choice's label.
 	given := in
 	in = a.marked(in)
-	if key != "" {
-		// One Send of a key at a time, so that the key's check below and the
-		// transaction that takes it see the same.
-		defer a.c.locks.lock("send:" + scope + "\x00" + key)()
-	}
 	var needsBuild bool
 	var filesSession int64
 	if in, needsBuild, err = a.sendHooks(ctx, id, scope, key, in, guard); err != nil {
@@ -2664,6 +2711,13 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 				return err // a repeated key is ignored, whatever Busy says
 			}
 		}
+		// Accepted keys keep their original identity even if the caller
+		// became marked after the policy read. New-key acceptance above is
+		// provisional: this check rolls it back before any input is stored.
+		if err := a.outsideCheck(ctx, tx); err != nil {
+			return err
+		}
+
 		if guard != nil && guard.held {
 			var run string
 			if err := tx.QueryRowContext(ctx, `SELECT run FROM session_machine_runs WHERE session_id=?`, sid).Scan(&run); err != nil {
@@ -2750,6 +2804,11 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 			}
 			return errAttachments
 		}
+		if !a.fresh {
+			if _, err := inputMark(ctx, tx, id, sid, in.Outside); err != nil {
+				return err
+			}
+		}
 		if guard == nil {
 			// Kept for the supervisor's next wake while its usage limit
 			// stops it, with its files: nothing more is accepted. A guarded
@@ -2764,7 +2823,7 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 			}
 		}
 		marked := FirstInput{Webhook: a.caller.Webhook, Principal: a.caller.Principal, From: a.caller.From, Key: key, Text: in.Text, Link: in.Link,
-			Before: in.Before, After: in.After, Via: a.caller.Via, Files: in.Files}
+			Before: in.Before, After: in.After, Via: a.caller.Via, Files: in.Files, Outside: in.Outside}
 		if question == "" && (guard == nil || guard.held || guard.deferred != 0) {
 			if waits, err = a.c.mustWait(ctx, tx, scope, id, state); err != nil {
 				return err
@@ -2845,6 +2904,9 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 			return err
 		}
 	}
+	if errors.Is(err, errOutsideChanged) {
+		return a.proposeSend(ctx, scope, id, key, given)
+	}
 	if err != nil || !accepted {
 		return err
 	}
@@ -2917,8 +2979,9 @@ func (c *Core) wakeTx(ctx context.Context, tx *store.Tx, id control.ThreadID, si
 		return in, err
 	}
 	if fresh {
+		in.ConversationKey = in.Key
 		// The conversation is set aside for this input's own.
-		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET set_aside = agent_session_id WHERE id = ? AND set_aside IS NULL`, sid); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET set_aside = agent_session_id, outside_key = ? WHERE id = ? AND set_aside IS NULL`, in.Key, sid); err != nil {
 			return in, fmt.Errorf("core: wake: %w", err)
 		}
 	} else {
@@ -2934,6 +2997,11 @@ func (c *Core) wakeTx(ctx context.Context, tx *store.Tx, id control.ThreadID, si
 		}
 		in.Context = earlier + in.Context
 	}
+	line, err := inputMark(ctx, tx, id, sid, in.Outside)
+	if err != nil {
+		return in, err
+	}
+	in.Context = line + in.Context
 	fi, _ := json.Marshal(in)
 	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET first_input = ?, launch = 1 WHERE id = ?`, string(fi), sid); err != nil {
 		return in, fmt.Errorf("core: wake: %w", err)
@@ -2956,6 +3024,15 @@ func (c *Core) sendTx(ctx context.Context, tx *store.Tx, sid int64, in FirstInpu
 	if err != nil {
 		return 0, hand, err
 	}
+	var thread control.ThreadID
+	if err := tx.QueryRowContext(ctx, `SELECT thread_id FROM sessions WHERE id = ?`, sid).Scan(&thread); err != nil {
+		return 0, hand, err
+	}
+	line, err := inputMark(ctx, tx, thread, sid, in.Outside)
+	if err != nil {
+		return 0, hand, err
+	}
+	earlier = line + earlier
 	hand = forAgent(in.Input())
 	origin := &session.InputOrigin{Principal: in.Principal, From: in.From, Key: in.Key, Via: in.Via, Text: in.Text}
 	if control.State(state) == control.Idle {
@@ -3000,6 +3077,9 @@ func (a *api) sendHooks(ctx context.Context, id control.ThreadID, scope, key str
 			return in, false, fmt.Errorf("core: send key: %w", err)
 		}
 		if n > 0 {
+			if a.c.stateRead != nil {
+				a.c.stateRead()
+			}
 			return in, false, nil
 		}
 	}

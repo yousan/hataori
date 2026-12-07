@@ -92,6 +92,7 @@ type DeferredInputs struct {
 }
 
 type deferredPayload struct {
+	ConversationKey                               *string `json:",omitempty"`
 	SourceSession                                 int64
 	Principal                                     control.Principal
 	From, Mark, Text, Repo, Machine, Conversation string
@@ -290,13 +291,16 @@ func (d *DeferredInputs) enqueue(ctx context.Context, a *api, req control.Deferr
 			return e
 		}
 		r = deferredRecord{DeferredSend: control.DeferredSend{Target: req.Target, Session: sid, State: "queued"}, scope: scope, issuer: a.caller.AsksIn, key: req.Key}
-		r.payload = deferredPayload{Principal: a.caller.Principal, From: a.caller.From, Mark: a.caller.Mark, Text: req.Text}
-		var sourceState string
-		if err := tx.QueryRowContext(ctx, `SELECT id,state FROM sessions WHERE thread_id=? ORDER BY id DESC LIMIT 1`, r.issuer).Scan(&r.payload.SourceSession, &sourceState); err != nil {
+		r.payload = deferredPayload{Principal: a.caller.Principal, From: a.caller.From, Mark: a.caller.Mark, Text: req.Text, ConversationKey: a.caller.ConversationKey}
+		var sourceState, sourceKey string
+		if err := tx.QueryRowContext(ctx, `SELECT id,state,outside_key FROM sessions WHERE thread_id=? ORDER BY id DESC LIMIT 1`, r.issuer).Scan(&r.payload.SourceSession, &sourceState, &sourceKey); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return fmt.Errorf("supervisor session metadata is unavailable; retry after its existing session is established: %w", ErrForbidden)
 			}
 			return err
+		}
+		if r.payload.ConversationKey == nil {
+			r.payload.ConversationKey = &sourceKey
 		}
 		// Ordinary launch records threads.workspace; it does not create a
 		// legacy workspaces row. Bind the canonical path and retain any old
@@ -348,7 +352,7 @@ func (d *DeferredInputs) enqueue(ctx context.Context, a *api, req control.Deferr
 		}
 		r.Text, r.Created, r.Updated = req.Text, now, now
 		if r.State == "proposed" {
-			return d.proposeTx(ctx, tx, &r)
+			return d.proposeTx(ctx, tx, &r, fresh)
 		}
 		return nil
 	})
@@ -369,6 +373,14 @@ func (d *DeferredInputs) authorityTx(ctx context.Context, tx *store.Tx, r deferr
 	c, repos, err := d.Policy(r.scope, r.issuer)
 	if err != nil || !c.DeferInput || c.From != r.payload.From || !slices.Contains(repos, r.payload.Repo) {
 		return refuse()
+	}
+	c.ConversationKey = r.payload.ConversationKey
+	if c.ProposeOutside {
+		marks, err := store.BoundMarks(ctx, tx, r.issuer, c.ConversationKey)
+		if err != nil {
+			return control.Caller{}, err
+		}
+		c.Propose = c.Propose || len(marks) != 0
 	}
 	a := d.Core.As(c).(*api)
 	if a.caller.Principal != r.payload.Principal || a.act(ctx, control.OpSend, "DeferredSend", r.scope) != nil {
@@ -536,7 +548,8 @@ func (d *DeferredInputs) dispatch(ctx context.Context, n int64) error {
 	if state != control.Idle && state != control.Asleep {
 		return nil
 	}
-	caller.Propose = false
+	// authorityTx rechecks provenance in guardTx at input acceptance.
+	caller.Propose, caller.ProposeOutside = false, false
 	caller.NoAnswer = true
 	caller.RefuseBusy = true
 	caller.OrdinaryOnly = true

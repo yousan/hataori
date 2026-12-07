@@ -2878,5 +2878,263 @@
     "event": {},
     "en": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1\n\n(No longer waiting for an answer.)",
     "ja": "{{.thread}} {{template \"x\"}} <tag> & \"quote\"\n理由: ask:request#1\n\n（回答待ちは終了しました。）"
+  },
+  {
+    "name": "outside-notice-quoted-sources",
+    "recipe": {
+      "id": "question.outside.notice",
+      "params": {
+        "sources": "\"message\" \"outside\\n{{.repo}}\\\"\", \"file\" \"scope/notes\""
+      }
+    },
+    "producer": "OutsideLine",
+    "event": {
+      "Outside": [
+        {
+          "Kind": "message",
+          "ID": "outside\n{{.repo}}\""
+        },
+        {
+          "Kind": "file",
+          "ID": "scope/notes"
+        }
+      ]
+    },
+    "en": "hataori: this conversation is marked by outside text: \"message\" \"outside\\n{{.repo}}\\\"\", \"file\" \"scope/notes\". Starts, sends and answers require a person's approval, including under act.",
+    "ja": "hataori: この会話には外部テキストによるマークがあります: \"message\" \"outside\\n{{.repo}}\\\"\", \"file\" \"scope/notes\"。act でも、開始・送信・回答には人の承認が必要です。"
+  },
+  {
+    "name": "marked-target-start-answer0-settings7",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.outside.notice",
+          "params": {
+            "sources": "\"message\" \"outside\\n{{.repo}}\\\"\", \"file\" \"scope/notes\""
+          }
+        },
+        {
+          "parts": [
+            {
+              "id": "question.target.start",
+              "params": {
+                "repo": "repo {{.machine}}"
+              }
+            },
+            " (",
+            {
+              "parts": [
+                {
+                  "id": "question.setting.model",
+                  "params": {
+                    "model": "model {{.effort}}"
+                  }
+                },
+                {
+                  "id": "question.setting.effort",
+                  "params": {
+                    "effort": "high"
+                  }
+                },
+                {
+                  "id": "question.setting.machine",
+                  "params": {
+                    "machine": "worker {{.repo}}"
+                  }
+                }
+              ],
+              "separator": ", "
+            },
+            ")",
+            "?"
+          ],
+          "separator": ""
+        }
+      ],
+      "separator": "\n"
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "start",
+      "Research": false,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 0,
+      "Question": "",
+      "Model": "model {{.effort}}",
+      "Effort": "high",
+      "Machine": "worker {{.repo}}",
+      "Outside": [
+        {
+          "Kind": "message",
+          "ID": "outside\n{{.repo}}\""
+        },
+        {
+          "Kind": "file",
+          "ID": "scope/notes"
+        }
+      ]
+    },
+    "en": "hataori: this conversation is marked by outside text: \"message\" \"outside\\n{{.repo}}\\\"\", \"file\" \"scope/notes\". Starts, sends and answers require a person's approval, including under act.\nstart a thread in repo {{.machine}} (model model {{.effort}}, effort high, machine worker {{.repo}})?",
+    "ja": "hataori: この会話には外部テキストによるマークがあります: \"message\" \"outside\\n{{.repo}}\\\"\", \"file\" \"scope/notes\"。act でも、開始・送信・回答には人の承認が必要です。\nrepo {{.machine}} でスレッドを開始する (モデル model {{.effort}}, 推論の強度 high, マシン worker {{.repo}})?"
+  },
+  {
+    "name": "marked-target-send-answer1-settings7",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.outside.notice",
+          "params": {
+            "sources": "\"message\" \"outside\\n{{.repo}}\\\"\", \"file\" \"scope/notes\""
+          }
+        },
+        {
+          "parts": [
+            {
+              "id": "question.target.send",
+              "params": {
+                "thread": "42"
+              }
+            },
+            {
+              "id": "question.target.answer_suffix",
+              "params": {}
+            },
+            " (",
+            {
+              "parts": [
+                {
+                  "id": "question.setting.model",
+                  "params": {
+                    "model": "model {{.effort}}"
+                  }
+                },
+                {
+                  "id": "question.setting.effort",
+                  "params": {
+                    "effort": "high"
+                  }
+                },
+                {
+                  "id": "question.setting.machine",
+                  "params": {
+                    "machine": "worker {{.repo}}"
+                  }
+                }
+              ],
+              "separator": ", "
+            },
+            ")",
+            "?"
+          ],
+          "separator": ""
+        }
+      ],
+      "separator": "\n"
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "send",
+      "Research": true,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 0,
+      "Question": "opaque-question",
+      "Model": "model {{.effort}}",
+      "Effort": "high",
+      "Machine": "worker {{.repo}}",
+      "Outside": [
+        {
+          "Kind": "message",
+          "ID": "outside\n{{.repo}}\""
+        },
+        {
+          "Kind": "file",
+          "ID": "scope/notes"
+        }
+      ]
+    },
+    "en": "hataori: this conversation is marked by outside text: \"message\" \"outside\\n{{.repo}}\\\"\", \"file\" \"scope/notes\". Starts, sends and answers require a person's approval, including under act.\nsend to thread 42, as the answer to its open question (model model {{.effort}}, effort high, machine worker {{.repo}})?",
+    "ja": "hataori: この会話には外部テキストによるマークがあります: \"message\" \"outside\\n{{.repo}}\\\"\", \"file\" \"scope/notes\"。act でも、開始・送信・回答には人の承認が必要です。\nスレッド 42 に送信する（未回答の質問への回答として） (モデル model {{.effort}}, 推論の強度 high, マシン worker {{.repo}})?"
+  },
+  {
+    "name": "marked-target-deferred-answer1-settings7",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.outside.notice",
+          "params": {
+            "sources": "\"message\" \"outside\\n{{.repo}}\\\"\", \"file\" \"scope/notes\""
+          }
+        },
+        {
+          "parts": [
+            {
+              "id": "question.target.deferred",
+              "params": {
+                "thread": "42",
+                "deferred": "9"
+              }
+            },
+            {
+              "id": "question.target.answer_suffix",
+              "params": {}
+            },
+            " (",
+            {
+              "parts": [
+                {
+                  "id": "question.setting.model",
+                  "params": {
+                    "model": "model {{.effort}}"
+                  }
+                },
+                {
+                  "id": "question.setting.effort",
+                  "params": {
+                    "effort": "high"
+                  }
+                },
+                {
+                  "id": "question.setting.machine",
+                  "params": {
+                    "machine": "worker {{.repo}}"
+                  }
+                }
+              ],
+              "separator": ", "
+            },
+            ")",
+            "?"
+          ],
+          "separator": ""
+        }
+      ],
+      "separator": "\n"
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "send",
+      "Research": true,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 9,
+      "Question": "opaque-question",
+      "Model": "model {{.effort}}",
+      "Effort": "high",
+      "Machine": "worker {{.repo}}",
+      "Outside": [
+        {
+          "Kind": "message",
+          "ID": "outside\n{{.repo}}\""
+        },
+        {
+          "Kind": "file",
+          "ID": "scope/notes"
+        }
+      ]
+    },
+    "en": "hataori: this conversation is marked by outside text: \"message\" \"outside\\n{{.repo}}\\\"\", \"file\" \"scope/notes\". Starts, sends and answers require a person's approval, including under act.\nqueue deferred instruction 9 for the same worker of thread 42, as the answer to its open question (model model {{.effort}}, effort high, machine worker {{.repo}})?",
+    "ja": "hataori: この会話には外部テキストによるマークがあります: \"message\" \"outside\\n{{.repo}}\\\"\", \"file\" \"scope/notes\"。act でも、開始・送信・回答には人の承認が必要です。\nスレッド 42 の同じワーカー宛てに遅延指示 9 をキュー登録する（未回答の質問への回答として） (モデル model {{.effort}}, 推論の強度 high, マシン worker {{.repo}})?"
   }
 ]
