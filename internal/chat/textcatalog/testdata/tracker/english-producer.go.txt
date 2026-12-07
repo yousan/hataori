@@ -75,4 +75,3 @@ func (f *FrontEnd) trackerMessage(ctx context.Context, o reportOffer) (surface.M
 	m.AttachmentNotice = notice + "\n" + brief
 	return m, nil
 }
-
