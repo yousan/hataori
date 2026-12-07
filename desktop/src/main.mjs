@@ -143,7 +143,7 @@ async function explainDeclined(current) {
   const choice = await dialog.showMessageBox({ type: 'warning', title: 'hataori',
     message: `This app (${app.getVersion()}) cannot open the window of the daemon ${current.version}.`,
     detail: 'The window opens only with the daemon of the same version. The selected daemon keeps its configuration, session hosts and persistent Start/Stop. Use the installed version now, or later with Use installed app’s daemon version in the menu bar.',
-    buttons: ['Not now', 'Use installed version'], defaultId: 1, cancelId: 0 });
+    buttons: ['Not now', 'Use installed version'], defaultId: 0, cancelId: 0 });
   return choice.response === 1;
 }
 async function update() {

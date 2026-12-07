@@ -88,6 +88,18 @@ test('a failed wait after a select says whether no launcher ran or the daemon ve
     return true;
   });
 
+  // The old daemon answers until its launcher stops it; then nothing starts.
+  const switched = fixture({ launcher: true, switches: false });
+  let checks = 0;
+  switched.bind = async () => { switched.bound = await waitForDaemon({
+    inspect: async () => (++checks <= 3 ? { Version: 'hataori 1.0.0', Root: '/fixture/root', Instance: 'instance-a' } : Promise.reject(new Error('gone'))),
+    status: switched.status, launcherRunning: async () => ({ running: false }), version: '1.1.0',
+    now: () => switched.clock, sleep: async ms => { switched.clock += ms; } }); };
+  await assert.rejects(open(switched, { ask: async () => true }), error => {
+    assert.match(plainReason(error), /no hataori launcher is running/u);
+    return true;
+  });
+
   const silent = fixture({ answers: false });
   await assert.rejects(open(silent, { ask: async () => true }), error => {
     assert.match(plainReason(error), /did not become ready within 30 seconds/u);

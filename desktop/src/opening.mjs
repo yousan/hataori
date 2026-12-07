@@ -16,6 +16,9 @@ export async function waitForDaemon({ inspect, status, launcherRunning, version,
   while (now() < end && !stopping()) {
     let answered;
     try { answered = await inspect(); } catch { answered = undefined; }
+    // The reason follows the last check: an old daemon that answered while
+    // its launcher switched away says nothing about why its successor did not.
+    other = false;
     if (answered !== undefined) {
       try {
         const next = checkedBinding(answered, version);
