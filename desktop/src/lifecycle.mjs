@@ -129,6 +129,26 @@ export async function enableLogin(registration, uid, run = execute) {
   await run('/bin/launchctl', ['kickstart', target], options); // no -k: never kill a loaded job
 }
 
+// `desktop login-info` refuses this way when login launch was never registered.
+// That is a healthy instance's default, not a damaged one (#1821).
+export const noLoginRegistered = error => typeof error?.stderr === 'string' && /no login launcher is registered/u.test(error.stderr);
+export const noLoginNotice = Object.freeze({ message: 'No login launcher is registered for this instance.', detail: 'Nothing was changed.' });
+
+// "Disable login launcher…": with nothing registered it says so and changes
+// nothing. Otherwise the exact registration is proven again after consent,
+// then the persistent stop is committed before the service is disabled.
+export async function disableLauncher({ registration, confirm, inform, stop, disable, quit }) {
+  try { await registration(); } catch (error) {
+    if (!noLoginRegistered(error)) throw error;
+    await inform(noLoginNotice);
+    return false;
+  }
+  if (!await confirm()) return false;
+  const reg = await registration();
+  await stop(); await disable(reg); quit();
+  return true;
+}
+
 // The persistent stop is committed by the caller first. Disabling and
 // booting out this exact proven registration leaves every data/binary file.
 export async function disableLogin(registration, uid, run = execute) {

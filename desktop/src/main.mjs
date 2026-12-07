@@ -6,9 +6,9 @@ import { NativeTransport } from './transport.mjs';
 import { DiscordConnection } from './discord.mjs';
 import { createWindow } from './window.mjs';
 import { verifyManifest } from './manifest.mjs';
-import { refusalMessage } from './refusal.mjs';
+import { refusalMessage, actionMessage } from './refusal.mjs';
 import { protectDraftWindow, quitAfterSaving, reloadAfterSaving, checkDraftTransition } from './quit.mjs';
-import { command, checkedBinding, checkedRegistration, startLocal, launchLocal, desktopRequest, enableLogin, disableLogin } from './lifecycle.mjs';
+import { command, checkedBinding, checkedRegistration, startLocal, launchLocal, desktopRequest, enableLogin, disableLogin, disableLauncher } from './lifecycle.mjs';
 
 const { app, protocol, dialog, Menu, Tray, nativeImage, Notification } = electron;
 protocol.registerSchemesAsPrivileged([{ scheme: 'hataori-desktop', privileges: {
@@ -29,6 +29,11 @@ const show = () => { window?.show(); window?.focus(); };
 const instanceFolder = () => root ?? join(app.getPath('userData'), 'instances', 'default');
 const unavailable = error => {
   const { message, detail } = refusalMessage(instanceFolder(), error);
+  dialog.showErrorBox('hataori', `${message}\n\n${detail}`);
+};
+// A menu action's failure on an open instance is never shown as a startup refusal.
+const failed = error => {
+  const { message, detail } = actionMessage(error);
   dialog.showErrorBox('hataori', `${message}\n\n${detail}`);
 };
 const notify = body => {
@@ -156,17 +161,18 @@ async function update() {
 }
 async function uninstall() {
   if (!managed) throw new Error('External instance is not app managed');
-  const choice = await dialog.showMessageBox({ type: 'warning', title: 'hataori',
-    message: 'Disable this instance’s login launcher?', detail: 'Only this app’s exact registration is disabled. All instance data, workspaces, logins, detached hosts and referenced binaries remain. You can then remove the app manually.',
-    buttons: ['Cancel', 'Disable launcher'], defaultId: 0, cancelId: 0 });
-  if (choice.response !== 1) return;
-  const reg = await registration(); await stop(); await owned(disableLogin(reg, process.getuid())); app.quit();
+  await disableLauncher({ registration, stop,
+    inform: notice => dialog.showMessageBox({ type: 'info', title: 'hataori', ...notice, buttons: ['OK'] }),
+    confirm: async () => (await dialog.showMessageBox({ type: 'warning', title: 'hataori',
+      message: 'Disable this instance’s login launcher?', detail: 'Only this app’s exact registration is disabled. All instance data, workspaces, logins, detached hosts and referenced binaries remain. You can then remove the app manually.',
+      buttons: ['Cancel', 'Disable launcher'], defaultId: 0, cancelId: 0 })).response === 1,
+    disable: reg => owned(disableLogin(reg, process.getuid())), quit: () => app.quit() });
 }
 function action(fn) {
   return async () => {
     if (busy || quitting) return;
     busy = true; menu();
-    try { await fn(); } catch (error) { if (error?.message !== 'Registration cancelled') unavailable(error); }
+    try { await fn(); } catch (error) { if (error?.message !== 'Registration cancelled') failed(error); }
     finally { busy = false; menu(); }
   };
 }

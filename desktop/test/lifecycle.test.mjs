@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
-import { checkedBinding, checkedRegistration, guiEnvironment, startSetup, startManaged, startLocal, desktopRequest, enableLogin, disableLogin } from '../src/lifecycle.mjs';
+import { checkedBinding, checkedRegistration, guiEnvironment, startSetup, startManaged, startLocal, desktopRequest, enableLogin, disableLogin, disableLauncher } from '../src/lifecycle.mjs';
+import { readFileSync } from 'node:fs';
 
 test('local Start is independent of login registration and sends private drafts only through stdin', async () => {
   const calls = [];
@@ -78,4 +79,37 @@ test('login actions name only a verified exact service and preserve daemon owner
   assert.equal(calls.flat().includes('-k'), false);
   calls.length = 0; await disableLogin(reg, 501, run);
   assert.deepEqual(calls, [['disable', `gui/501/${label}`], ['bootout', `gui/501/${label}`]]);
+});
+
+test('Disable login launcher with no stored registration says none is registered and changes nothing', async () => {
+  // The real stderr of `hataori desktop login-info` on an instance that never registered one.
+  const stderr = readFileSync(new URL('./testdata/login-info-none.stderr', import.meta.url), 'utf8');
+  const calls = [];
+  const done = await disableLauncher({
+    registration: async () => { calls.push('registration'); throw Object.assign(new Error('Command failed'), { stderr }); },
+    inform: async notice => calls.push(`inform: ${notice.message} ${notice.detail}`),
+    confirm: async () => { calls.push('confirm'); return true; },
+    stop: async () => calls.push('stop'), disable: async () => calls.push('disable'), quit: () => calls.push('quit'),
+  });
+  assert.equal(done, false);
+  assert.deepEqual(calls, ['registration', 'inform: No login launcher is registered for this instance. Nothing was changed.']);
+});
+
+test('Disable login launcher proves the registration again after consent, then stops and disables it', async () => {
+  const calls = [], reg = { label: 'io.hataori.desktop.' + '0'.repeat(32) };
+  const deps = {
+    registration: async () => { calls.push('registration'); return reg; },
+    inform: async () => calls.push('inform'),
+    confirm: async () => { calls.push('confirm'); return true; },
+    stop: async () => calls.push('stop'), disable: async r => { assert.equal(r, reg); calls.push('disable'); }, quit: () => calls.push('quit'),
+  };
+  assert.equal(await disableLauncher(deps), true);
+  assert.deepEqual(calls, ['registration', 'confirm', 'registration', 'stop', 'disable', 'quit']);
+  calls.length = 0;
+  assert.equal(await disableLauncher({ ...deps, confirm: async () => { calls.push('confirm'); return false; } }), false);
+  assert.deepEqual(calls, ['registration', 'confirm']);
+  const changed = Object.assign(new Error('Command failed'), { stderr: 'Desktop operation refused: desktop: login registration changed; service action refused\n' });
+  calls.length = 0;
+  await assert.rejects(disableLauncher({ ...deps, registration: async () => { throw changed; } }), changed);
+  assert.deepEqual(calls, []);
 });
