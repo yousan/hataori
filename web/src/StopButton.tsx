@@ -83,12 +83,21 @@ function useRunningTurn(x: ThreadInfo, subscribe: (f: (e: Event) => void) => () 
   return turn;
 }
 
+type StopProps = { x: ThreadInfo; subscribe: (f: (e: Event) => void) => () => void; opens: number };
+
 // StopButton is a running thread's Stop button (design, section 7.2,
 // "Stopping"), with one confirmation. It stops the turn that ran when it
 // was pressed, by its number: a confirmation given after that turn ended
 // stops no later turn, and shows the server's refusal until a turn ends
-// after it.
-export function StopButton({ x, subscribe, opens }: { x: ThreadInfo; subscribe: (f: (e: Event) => void) => () => void; opens: number }) {
+// after it. It is keyed by its thread: a pane can move to another thread
+// (the narrow layout), and the turns, the read, the confirmation and the
+// refusal of one thread are not another's (stopRefusal.ts).
+export function StopButton(p: StopProps) {
+  return <ThreadStop key={p.x.id} {...p} />;
+}
+
+// ThreadStop is the Stop button of one thread.
+function ThreadStop({ x, subscribe, opens }: StopProps) {
   const current = useRunningTurn(x, subscribe, opens);
   const turn = current.turn;
   const [asking, setAsking] = useState<number | null>(null); // the turn the confirmation is for

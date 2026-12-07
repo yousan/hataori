@@ -162,8 +162,7 @@ export function ThreadPane(props: {
             </div>
           )}
           {terminal && view === "terminal" && attach && <Switch a={attach} />}
-          {/* Keyed by thread: the narrow layout moves one pane to another thread, and its turns, confirmation and refusal are not the new thread's (stopRefusal.ts). */}
-          {mayAct && <StopButton key={x.id} x={x} subscribe={subscribe} opens={opens} />}
+          {mayAct && <StopButton x={x} subscribe={subscribe} opens={opens} />}
         </div>
       </div>
       <WorkSummary x={x} requests={requests} />
