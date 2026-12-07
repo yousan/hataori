@@ -36,8 +36,9 @@ func (p permission) writes(login string) bool {
 	}
 }
 
-// Keep the login in one path segment, including GitHub's bot login suffix.
-var permissionLogin = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*(\[bot\])?$`)
+// Keep the login in one path segment, including GitHub's bot login suffix and
+// the "_" of Enterprise Managed User logins (handle_shortcode).
+var permissionLogin = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*(\[bot\])?$`)
 
 // authorResolver shares results only within one bounded repository read. A later
 // read verifies again so revocation and repository changes cannot reuse a grant.
