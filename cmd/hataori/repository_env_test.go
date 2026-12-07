@@ -22,8 +22,11 @@ func TestRepositoryEnvironmentLoginPolicy(t *testing.T) {
 		new      func([]byte) (agent.Adapter, error)
 		reserved []string
 	}{
-		{"claude-code", claudecode.New, []string{"HOME", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR"}},
-		{"codex", codex.New, []string{"HOME", "XDG_CONFIG_HOME", "CODEX_HOME"}},
+		{"claude-code", claudecode.New, []string{"HOME", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR",
+			"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN",
+			"CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR", "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
+			"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"}},
+		{"codex", codex.New, []string{"HOME", "XDG_CONFIG_HOME", "CODEX_HOME", "OPENAI_API_KEY", "CODEX_API_KEY"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ad, err := tc.new([]byte(`{}`))
@@ -50,24 +53,37 @@ func TestRepositoryEnvironmentRefusesLoginOverridesBeforeStartup(t *testing.T) {
 	for _, name := range []string{"HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME"} {
 		t.Setenv(name, t.TempDir())
 	}
-	root := t.TempDir()
-	if err := os.Mkdir(filepath.Join(root, "config"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	cfg := map[string]any{
-		"owner": "owner", "trigger": "!go", "idle": "1h",
-		// A mutation removing the early check still cannot invoke an agent.
-		"adapters":     map[string]any{"codex": map[string]string{"command": filepath.Join(t.TempDir(), "missing-agent")}},
-		"repositories": []instance.Repository{{URL: "file:///fixture", Env: map[string]string{"HOME": "private-value"}}},
-	}
-	b, _ := json.Marshal(cfg)
-	if err := os.WriteFile(filepath.Join(root, instance.ConfigFile), b, 0600); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	err := daemon(ctx, root, io.Discard)
-	if err == nil || !strings.Contains(err.Error(), `repositories[0].env["HOME"]`) || strings.Contains(err.Error(), "private-value") {
-		t.Fatalf("daemon: %v; want repository login configuration refused before startup", err)
+	// An empty value counts: it would turn off a login kind the daemon's
+	// environment selects, behind subscription admission's probe.
+	for _, tc := range []struct{ adapter, name, value string }{
+		{"codex", "HOME", "private-value"},
+		{"codex", "OPENAI_API_KEY", ""},
+		{"codex", "CODEX_API_KEY", "private-value"},
+		{"claude-code", "ANTHROPIC_API_KEY", ""},
+		{"claude-code", "CLAUDE_CODE_USE_BEDROCK", ""},
+		{"claude-code", "CLAUDE_CODE_OAUTH_TOKEN", "private-value"},
+	} {
+		t.Run(tc.adapter+"/"+tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.Mkdir(filepath.Join(root, "config"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			cfg := map[string]any{
+				"owner": "owner", "trigger": "!go", "idle": "1h",
+				// A mutation removing the early check still cannot invoke an agent.
+				"adapters":     map[string]any{tc.adapter: map[string]string{"command": filepath.Join(t.TempDir(), "missing-agent")}},
+				"repositories": []instance.Repository{{URL: "file:///fixture", Env: map[string]string{tc.name: tc.value}}},
+			}
+			b, _ := json.Marshal(cfg)
+			if err := os.WriteFile(filepath.Join(root, instance.ConfigFile), b, 0600); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			err := daemon(ctx, root, io.Discard)
+			if err == nil || !strings.Contains(err.Error(), `repositories[0].env["`+tc.name+`"]`) || strings.Contains(err.Error(), "private-value") {
+				t.Fatalf("daemon: %v; want repository login configuration refused before startup", err)
+			}
+		})
 	}
 }
