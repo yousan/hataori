@@ -34,7 +34,11 @@ func TestCloneExitVariants(t *testing.T) {
 		"exit status 1", "exit status 128", "exit status 255", "exit status 0",
 	} {
 		want := "start: workspace: git clone <url> failed: " + tail
-		for _, r := range []string{repo, "ssh://git@private.example:22/repo", "file:///private/repo", "www.private.example/repo"} {
+		for _, r := range []string{
+			repo, "ssh://git@private.example:22/repo", "file:///private/repo", "www.private.example/repo",
+			// git's user@host:path form, which the workspace maker accepts (#1830).
+			"git@private.example:owner/repo.git", "deploy.bot@private-host:repo", "git@private.example:/srv/repo.git",
+		} {
 			got := Scrub("start: workspace: git clone " + r + " failed: " + tail)
 			if got != want {
 				t.Errorf("%s %s: %q", r, tail, got)
@@ -96,6 +100,21 @@ func TestCloneExitRejectsOtherTails(t *testing.T) {
 		"start: workspace: git clone relative/private failed: exit status 1",
 		"start: workspace: git clone secret-repo failed: exit status 1",
 		"start: workspace: git clone <email> failed: exit status 1",
+		// Only one whole user@host:path address is a repository; an e-mail
+		// address or an address with more syntax in it is not.
+		"start: workspace: git clone alice@private.example failed: exit status 1",
+		"start: workspace: git clone alice@private.example: failed: exit status 1",
+		"start: workspace: git clone @private.example:repo failed: exit status 1",
+		"start: workspace: git clone private.example:repo failed: exit status 1",
+		"start: workspace: git clone git@private.example:repo@other failed: exit status 1",
+		"start: workspace: git clone git@private.example:x://secret failed: exit status 1",
+		`start: workspace: git clone git@private.example:a"b failed: exit status 1`,
+		"start: workspace: git clone git@private.example:<email> failed: exit status 1",
+		"start: workspace: git clone git@private.example:repo password failed: exit status 1",
+		"start: workspace: git clone git@private.example:repo failed: fatal: secret remote message",
+		"start: workspace: git clone git@private.example:repo failed: exit status 1\nfatal: secret",
+		"resume: workspace: git clone git@private.example:repo failed: exit status 1",
+		"user wrote: start: workspace: git clone git@private.example:repo failed: exit status 1",
 		"start: workspace: git clone <host> failed: exit status 1",
 		"start: workspace: git clone https://private.example/r\nfailed: exit status 1",
 		"start: workspace: git clone https://private.example/r failed: exit status 1\nstart: workspace: git clone https://private.example/r failed: exit status 1",
