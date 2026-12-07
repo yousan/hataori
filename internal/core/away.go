@@ -182,7 +182,9 @@ func (c *Core) RevalidatePending(ctx context.Context, sid, pending int64) error 
 			return refused
 		})
 		if err != nil {
-			return err
+			// Only a failed read or write reaches here: RevalidateTx turns a
+			// decided refusal into ErrForbidden, which commits.
+			return pendingCheckFailed(err)
 		}
 		if refused != nil {
 			return refused
@@ -194,7 +196,7 @@ func (c *Core) RevalidatePending(ctx context.Context, sid, pending int64) error 
 	var raw, scope, repo, machine string
 	var id control.ThreadID
 	if err := c.Store.DB.QueryRowContext(ctx, `SELECT p.authority,t.scope,t.repo,t.machine,t.id FROM pending_inputs p JOIN sessions s ON s.id=p.session_id JOIN threads t ON t.id=s.thread_id WHERE p.id=? AND p.session_id=?`, pending, sid).Scan(&raw, &scope, &repo, &machine, &id); err != nil {
-		return err
+		return pendingCheckFailed(err)
 	}
 	if machine == store.LocalMachine {
 		return nil
