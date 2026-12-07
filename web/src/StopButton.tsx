@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { act, stopPath } from "./act";
 import { type Event, thread, threadEvents, type ThreadInfo } from "./api";
 import { t } from "./catalog";
+import { follow, type Refusal, type RunningTurn, unknownTurn } from "./stopRefusal";
 
 // turnEvents is how many of a thread's last events are read with its
 // state; a running turn's start further back is looked for in the thread's
@@ -28,20 +29,21 @@ function openTurn(evs: Event[]): { turn: number | null; found: boolean } {
   return { turn: null, found: false };
 }
 
-// useRunningTurn is the number of the thread's running turn, by its
-// turn_started, or null when none runs or it is not known; read again at
-// each start and end of a turn, when the event stream opens again, and
-// after a read that failed, which leaves it unknown meanwhile.
-function useRunningTurn(x: ThreadInfo, subscribe: (f: (e: Event) => void) => () => void, opens: number): number | null {
-  const [turn, setTurn] = useState<number | null>(null);
+// useRunningTurn is the thread's running turn, by its turn_started, and a
+// function that reads it again now and returns that read's number. It is
+// read again at each start and end of a turn, when the event stream opens
+// again, and after a read that failed; meanwhile it is not known.
+function useRunningTurn(x: ThreadInfo, subscribe: (f: (e: Event) => void) => () => void, opens: number): [RunningTurn, () => number] {
+  const [turn, setTurn] = useState<RunningTurn>(unknownTurn);
   const id = x.id;
   const seq = useRef(0);
+  const again = useRef<() => number>(() => seq.current);
   useEffect(() => {
     let gone = false;
     let retry: ReturnType<typeof setTimeout> | undefined;
     // The pane's state can arrive before the turn read. Do not retain an
     // ended turn for the next running state while that read is pending.
-    if (x.state !== "running") setTurn(null);
+    if (x.state !== "running") setTurn(unknownTurn);
     const read = () => {
       const n = ++seq.current;
       const current = () => !gone && n === seq.current;
@@ -57,12 +59,17 @@ function useRunningTurn(x: ThreadInfo, subscribe: (f: (e: Event) => void) => () 
         }
         return null;
       })()
-        .then((tn) => current() && setTurn(tn))
+        .then((tn) => current() && setTurn({ turn: tn, known: true, read: n }))
         .catch(() => {
           if (!current()) return;
-          setTurn(null); // not known: no turn is named on the strength of an old read
+          setTurn(unknownTurn); // no turn is named on the strength of an old read
           retry = setTimeout(read, retryDelay);
         });
+      return n;
+    };
+    again.current = () => {
+      clearTimeout(retry);
+      return read();
     };
     read();
     const off = subscribe((e) => {
@@ -70,7 +77,7 @@ function useRunningTurn(x: ThreadInfo, subscribe: (f: (e: Event) => void) => () 
         clearTimeout(retry);
         // A turn boundary invalidates the old identity immediately. Only
         // the new read may name a turn; an open confirmation keeps its own.
-        setTurn(null);
+        setTurn(unknownTurn);
         read();
       }
     });
@@ -80,19 +87,21 @@ function useRunningTurn(x: ThreadInfo, subscribe: (f: (e: Event) => void) => () 
       off();
     };
   }, [id, subscribe, opens, x.state]);
-  return turn;
+  return [turn, () => again.current()];
 }
 
 // StopButton is a running thread's Stop button (design, section 7.2,
 // "Stopping"), with one confirmation. It stops the turn that ran when it
 // was pressed, by its number: a confirmation given after that turn ended
-// stops no later turn, and shows the server's refusal until a turn ends.
+// stops no later turn, and shows the server's refusal until a turn ends
+// after it.
 export function StopButton({ x, subscribe, opens }: { x: ThreadInfo; subscribe: (f: (e: Event) => void) => () => void; opens: number }) {
-  const turn = useRunningTurn(x, subscribe, opens);
+  const [current, reread] = useRunningTurn(x, subscribe, opens);
+  const turn = current.turn;
   const [asking, setAsking] = useState<number | null>(null); // the turn the confirmation is for
   const [busy, setBusy] = useState(false);
-  const [refused, setRefused] = useState<string | null>(null);
-  const prevTurn = useRef<number | null>(null);
+  const [refused, setRefused] = useState<Refusal | null>(null);
+  const lastTurn = useRef<RunningTurn | null>(null); // the last running turn known
   const gone = useRef(false);
   const stopRef = useRef<HTMLButtonElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
@@ -103,11 +112,15 @@ export function StopButton({ x, subscribe, opens }: { x: ThreadInfo; subscribe: 
       gone.current = true;
     };
   }, []);
-  // A refusal stays until a turn ends after it, or Stop is pressed again.
+  // A refusal stays until a turn ends after it, or Stop is pressed again:
+  // not when the page learns late of the end of a turn the server ended
+  // before refusing, nor while the running turn is not known
+  // (stopRefusal.ts).
   useEffect(() => {
-    if (prevTurn.current !== null && turn === null) setRefused(null);
-    prevTurn.current = turn;
-  }, [turn]);
+    const f = follow(refused?.since ?? 0, lastTurn.current, current);
+    lastTurn.current = f.last;
+    if (refused !== null && f.ends) setRefused(null);
+  }, [current]); // only a move of the running turn ends a refusal
   // The focus follows the confirmation: into it when it opens, back to
   // Stop when it closes.
   useEffect(() => {
@@ -127,7 +140,9 @@ export function StopButton({ x, subscribe, opens }: { x: ThreadInfo; subscribe: 
     if (gone.current) return;
     setBusy(false);
     close();
-    setRefused(r.ok ? null : r.reason || t("box.failed"));
+    // Read the running turn again: only a turn named by a read that started
+    // after the refusal can end after it.
+    setRefused(r.ok ? null : { reason: r.reason || t("box.failed"), since: reread() });
   };
   const running = x.state === "running" && turn !== null;
   if (!running && asking === null && refused === null) return null;
@@ -161,7 +176,7 @@ export function StopButton({ x, subscribe, opens }: { x: ThreadInfo; subscribe: 
       )}
       {refused !== null && (
         <span className="box-refused" role="status" data-stop-refused="">
-          {t("stop.refused", { reason: refused })}
+          {t("stop.refused", { reason: refused.reason })}
         </span>
       )}
     </div>
