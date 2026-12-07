@@ -257,16 +257,19 @@ func (r *Runner) backgroundWait() time.Duration {
 // session reported nothing for backgroundWait: whether its tasks still run
 // may never be learned, as when the turn that would say so fails too.
 // stopped says that somebody stopped the turn (Stop), and that it ended by that.
+// The subagents' ends reported since the turn lower the count, unless the
+// session's agent reports each end in a turn of its own: then the task's
+// work is not done before that turn (agent.ReportsBackgroundEnds).
 func (r *Runner) background(ctx context.Context, tx *store.Tx, id int64) (n int, stopped bool, err error) {
-	var outcome, reason, by string
+	var outcome, reason, by, name string
 	var updated int64
-	err = tx.QueryRowContext(ctx, `SELECT t.background, t.status, t.reason, t.stopped_by, s.updated_at FROM turns t
+	err = tx.QueryRowContext(ctx, `SELECT t.background, t.status, t.reason, t.stopped_by, s.updated_at, s.agent FROM turns t
 		JOIN sessions s ON s.id = t.session_id WHERE t.session_id = ? AND t.id > s.agent_after_turn
-		ORDER BY t.id DESC LIMIT 1`, id).Scan(&n, &outcome, &reason, &by, &updated)
+		ORDER BY t.id DESC LIMIT 1`, id).Scan(&n, &outcome, &reason, &by, &updated, &name)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, false, nil
 	}
-	if err == nil {
+	if err == nil && !agent.ReportsBackgroundEnds(r.Adapters[name]) {
 		n, err = remainingBackground(ctx, tx, id, n)
 	}
 	if err == nil && outcome == session.Failure && r.activeAge(ctx, tx, id, time.UnixMilli(updated)) >= r.backgroundWait() {
