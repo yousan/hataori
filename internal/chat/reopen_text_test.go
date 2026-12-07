@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"testing"
 
 	"github.com/yousan/hataori/internal/control"
@@ -15,7 +16,7 @@ import (
 // label are the words they were before the catalog (#1965), byte for byte:
 // the catalog's English, not a fallback.
 func TestReopenLinesWithoutALanguageAreUnchanged(t *testing.T) {
-	f := &FrontEnd{Scopes: map[string]Scope{channel: {Enabled: true}}}
+	f := &FrontEnd{Log: slog.New(slog.DiscardHandler), Scopes: map[string]Scope{channel: {Enabled: true}}}
 	for _, c := range []struct{ id, want string }{
 		{"thread.reopen.hint", "Reopen it, and this message is sent to the agent."},
 		{"thread.reopen.done", "Reopened."},
