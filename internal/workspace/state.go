@@ -72,7 +72,9 @@ func (m Maker) state(ctx context.Context, dir string) (control.WorkspaceState, e
 	if err := g.disarm(ctx); err != nil {
 		return st, err
 	}
-	st.FiltersDisabled = g.filtersOff
+	if st.FiltersDisabled, err = g.filtered(ctx); err != nil {
+		return st, err
+	}
 	head, err := g.line(ctx, "rev-parse", "--verify", "--end-of-options", "HEAD^{commit}")
 	if err != nil {
 		return st, err
@@ -117,10 +119,20 @@ func (m Maker) state(ctx context.Context, dir string) (control.WorkspaceState, e
 
 // reader runs git in one repository, read-only.
 type reader struct {
-	dir        string
-	env        []string
-	extra      []string // options for every git command after the first
-	filtersOff bool     // configured filters are disabled; counts compare raw files
+	dir   string
+	env   []string
+	extra []string // options for every git command after the first
+	// repos are the repository and the submodules below it with the
+	// filter drivers each configures, which disarm turned off.
+	repos []configured
+}
+
+// configured is a repository, the workspace or a submodule below it, and
+// the filter drivers its configuration names.
+type configured struct {
+	dir   string
+	sub   bool // git reads it with GIT_DIR=.git, as git status does
+	names []string
 }
 
 // disarm reads the repository's configuration and refuses what would make
@@ -146,8 +158,9 @@ func (g *reader) disarm(ctx context.Context) error {
 		return err
 	}
 	g.turnOff(own)
+	repos := []configured{{dir: g.dir, names: own}}
 	names := map[string]bool{}
-	if err := g.submoduleFilters(ctx, names, map[string]bool{g.dir: true}); err != nil {
+	if err := g.submoduleFilters(ctx, names, map[string]bool{g.dir: true}, &repos); err != nil {
 		return err
 	}
 	for _, name := range own {
@@ -155,14 +168,57 @@ func (g *reader) disarm(ctx context.Context) error {
 	}
 	below := slices.Collect(maps.Keys(names))
 	g.turnOff(below)
+	g.repos = repos
 	return nil
+}
+
+// filtered is whether a file of the repositories that disarm read, tracked
+// or untracked and not ignored, has a filter attribute that names a driver
+// its repository configures. Only such a file can count differently with its
+// filter disabled. git reads the attributes with every driver already
+// turned off, and runs none.
+func (g reader) filtered(ctx context.Context) (bool, error) {
+	for _, r := range g.repos {
+		used, err := g.uses(ctx, r)
+		if used || err != nil {
+			return used, err
+		}
+	}
+	return false, nil
+}
+
+// uses is whether a file of r has a filter attribute naming one of r's
+// drivers.
+func (g reader) uses(ctx context.Context, r configured) (bool, error) {
+	if len(r.names) == 0 {
+		return false, nil
+	}
+	in := reader{dir: r.dir, env: g.env, extra: g.extra}
+	if r.sub {
+		in.env = append(slices.Clip(g.env), "GIT_DIR=.git")
+	}
+	files, _, err := in.run(ctx, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+	if err != nil || len(files) == 0 {
+		return false, err
+	}
+	out, _, err := in.runInput(ctx, files, "check-attr", "-z", "--stdin", "filter")
+	if err != nil {
+		return false, err
+	}
+	// Records of three fields: path, attribute, value.
+	recs := strings.Split(string(out), "\x00")
+	for i := 0; i+2 < len(recs); i += 3 {
+		if slices.Contains(r.names, recs[i+2]) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // turnOff makes every later git command, and the ones git runs in
 // submodules, run no filter driver of these names.
 func (g *reader) turnOff(names []string) {
 	for _, name := range names {
-		g.filtersOff = true
 		g.set("filter."+name+".clean", "")
 		g.set("filter."+name+".process", "")
 		// Required filters must be disabled with their commands, or git
@@ -200,8 +256,9 @@ func (g reader) filters(ctx context.Context) ([]string, error) {
 }
 
 // submoduleFilters adds the filters of the submodules below the repository
-// to names. Directories in seen have been read.
-func (g reader) submoduleFilters(ctx context.Context, names, seen map[string]bool) error {
+// to names, and each submodule with its own to repos. Directories in seen
+// have been read.
+func (g reader) submoduleFilters(ctx context.Context, names, seen map[string]bool, repos *[]configured) error {
 	links, err := g.gitlinks(ctx)
 	if err != nil {
 		return err
@@ -239,7 +296,8 @@ func (g reader) submoduleFilters(ctx context.Context, names, seen map[string]boo
 		for _, name := range filters {
 			names[name] = true
 		}
-		if err := sub.submoduleFilters(ctx, names, seen); err != nil {
+		*repos = append(*repos, configured{dir: dir, sub: true, names: filters})
+		if err := sub.submoduleFilters(ctx, names, seen, repos); err != nil {
 			return err
 		}
 	}
@@ -279,9 +337,17 @@ func isTrue(v string) bool {
 // run runs git and returns its output, and its exit code when it ran and
 // failed.
 func (g reader) run(ctx context.Context, args ...string) ([]byte, int, error) {
+	return g.runInput(ctx, nil, args...)
+}
+
+// runInput is run with stdin as git's standard input.
+func (g reader) runInput(ctx context.Context, stdin []byte, args ...string) ([]byte, int, error) {
 	full := append(append([]string{"-C", g.dir, "-c", "core.fsmonitor=false"}, g.extra...), args...)
 	cmd := gitCommand(ctx, full...)
 	cmd.Env = g.env
+	if stdin != nil {
+		cmd.Stdin = bytes.NewReader(stdin)
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
