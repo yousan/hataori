@@ -117,9 +117,7 @@ func (r *waking) stopped() bool { return !r.stop.IsZero() }
 // whether it has not come yet by the wall clock.
 func (r *waking) stopStep() bool {
 	left := r.stop.Sub(r.w.clock().Now())
-	if r.w.target == 0 && r.w.FallbackReady != nil {
-		left = holdStep
-	}
+
 	if left <= 0 {
 		return false
 	}
@@ -142,12 +140,13 @@ func (r *waking) limited(ctx context.Context, e control.Event) error {
 			return err
 		}
 		var name string
-		if err := db.QueryRowContext(ctx, `SELECT agent FROM sessions WHERE id=?`, d.Session).Scan(&name); err != nil {
+		var kind control.ThreadKind
+		if err := db.QueryRowContext(ctx, `SELECT s.agent,t.kind FROM sessions s JOIN threads t ON t.id=s.thread_id WHERE s.id=?`, d.Session).Scan(&name, &kind); err != nil {
 			return err
 		}
 		// A fallback completion cannot clear the primary's evidence; its
 		// own limit cannot replace that evidence either.
-		if name != r.w.MainAgent {
+		if kind == control.KindSupervisor && name != r.w.MainAgent {
 			return nil
 		}
 	}
@@ -208,7 +207,14 @@ func (r *waking) limited(ctx context.Context, e control.Event) error {
 	}
 	r.w.Log.Info("the supervisor's agent reached its usage limit; it is not woken until its window resets",
 		"scope", r.w.Scope, "thread", int64(e.Thread), "until", end, "reported", ok)
-	if !end.After(now) && r.w.FallbackReady == nil {
+	holdForFallback := false
+	if r.w.FallbackStop != nil {
+		holdForFallback, err = r.w.FallbackStop(ctx)
+		if err != nil {
+			return err
+		}
+	}
+	if !end.After(now) && !holdForFallback {
 		// Its one notice says so, before the stop ends: a restart in between
 		// finds the stop active and its notice posted.
 		if err := r.tell(ctx, e.Pos, e.Thread, LimitPassed(end.In(now.Location()), ok)); err != nil {
@@ -283,6 +289,11 @@ func (r *waking) resets(ctx context.Context, e control.Event, now time.Time) (ti
 
 // endStop ends the stop: the supervisor may be woken again, with what waited.
 func (r *waking) endStop(ctx context.Context) error {
+	if r.w.target != 0 {
+		// Only the scope's own reader owns the stop and its notice. A home
+		// must observe that owner's transition, never clear a newer stop.
+		return r.attempt(ctx)
+	}
 	err := r.w.Core.Store.Update(ctx, func(tx *store.Tx) error {
 		_, err := tx.ExecContext(ctx, `UPDATE supervisor_stops SET active = 0 WHERE scope = ?`, r.w.Scope)
 		return err
@@ -314,13 +325,34 @@ func (r *waking) loadStop(ctx context.Context) error {
 	err := r.w.Core.Store.DB.QueryRowContext(ctx, `SELECT pos, until, known, thread FROM supervisor_stops WHERE scope = ? AND active = 1`, r.w.Scope).
 		Scan(&pos, &until, &known, &thread)
 	if errors.Is(err, sql.ErrNoRows) {
+		r.stop, r.stopAt = time.Time{}, nil
+		if r.w.target != 0 {
+			pending, err := r.w.Core.SupervisorLimitStopped(ctx, r.w.Scope, r.w.target)
+			if err != nil {
+				return err
+			}
+			if pending {
+				// The scope reader has not stored its stop yet (or stored
+				// it after our first read). Retain a timer as well as the
+				// barrier, so a refused wake cannot wait forever.
+				r.stop = r.w.clock().Now().Add(time.Second)
+				r.stopAt = r.w.clock().After(time.Second)
+			}
+		}
 		return r.countHeld(ctx)
 	}
 	if err != nil {
 		return fmt.Errorf("supervisor: the usage limit's stop: %w", err)
 	}
-	if err := r.tellStop(ctx, uint64(pos), control.ThreadID(thread), time.UnixMilli(until), known == 1); err != nil {
-		return err
+	if r.w.target == 0 {
+		if err := r.tellStop(ctx, uint64(pos), control.ThreadID(thread), time.UnixMilli(until), known == 1); err != nil {
+			return err
+		}
+	} else {
+		r.stop = time.UnixMilli(until)
+		// Refresh even before the deadline: the owner may have observed a
+		// successful turn, or a later failure with a different reset.
+		r.stopAt = r.w.clock().After(max(time.Second, min(r.stop.Sub(r.w.clock().Now()), holdStep)))
 	}
 	return r.countHeld(ctx)
 }

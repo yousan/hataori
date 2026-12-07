@@ -230,6 +230,7 @@ var RealClock Clock = realClock{}
 type Waker struct {
 	// Optional own-thread fallback hooks. Conversation wakers never use them.
 	FallbackReady func(context.Context) (bool, error)
+	FallbackStop  func(context.Context) (bool, error)
 	After         func(context.Context) error
 	MainAgent     string
 
@@ -434,10 +435,8 @@ func (w *Waker) run(ctx context.Context) error {
 		return err
 	}
 	r.sv = sv
-	if w.target == 0 {
-		if err := r.loadStop(ctx); err != nil {
-			return err
-		}
+	if err := r.loadStop(ctx); err != nil {
+		return err
 	}
 	if w.Files != nil && w.target == 0 { // what the last run did not finish
 		if err := r.tellFiles(ctx); err != nil {
@@ -510,12 +509,18 @@ func (w *Waker) run(ctx context.Context) error {
 			err = r.attempt(ctx)
 		case <-r.stopAt:
 			r.stopAt = nil
-			if r.w.target == 0 && r.w.FallbackReady != nil {
-				r.stopAt = r.w.clock().After(holdStep)
-				err = r.attempt(ctx)
-				break
+			if r.w.target == 0 && r.w.FallbackStop != nil {
+				eligible, err := r.w.FallbackStop(ctx)
+				if err != nil {
+					return err
+				}
+				if eligible {
+					r.stopAt = r.w.clock().After(holdStep)
+					err = r.attempt(ctx)
+					break
+				}
 			}
-			if r.stopStep() {
+			if r.w.target == 0 && r.stopStep() {
 				continue
 			}
 			err = r.endStop(ctx)
@@ -625,9 +630,22 @@ func (r *waking) event(ctx context.Context, e control.Event) error {
 		if err != nil {
 			return err
 		}
-		if r.w.target == 0 && kind == control.KindSupervisor {
-			if err := r.limited(ctx, e); err != nil {
-				return err
+		if kind == control.KindSupervisor || kind == control.KindConversation {
+			if r.w.target == 0 {
+				if err := r.limited(ctx, e); err != nil {
+					return err
+				}
+			} else {
+				stopped := r.stopped()
+				if err := r.loadStop(ctx); err != nil {
+					return err
+				}
+				if stopped && !r.stopped() && (!r.empty() || r.sending != nil) && r.quiet == nil && r.later == nil && r.retry == nil {
+					// The owner may have released before this reader saw the
+					// event. Replace the cleared stop timer with normal admission;
+					// the quiet period already elapsed while the stop held it.
+					r.quiet = r.w.clock().After(0)
+				}
 			}
 		}
 	}
@@ -957,6 +975,11 @@ func (r *waking) toldStale(ctx context.Context, e control.Event) (bool, error) {
 // attempt sends the stored wake, or makes one of what is folded and sends
 // it, unless the supervisor's thread cannot take it now.
 func (r *waking) attempt(ctx context.Context) error {
+	if r.w.target != 0 {
+		if err := r.loadStop(ctx); err != nil {
+			return err
+		}
+	}
 	if r.w.target == 0 && r.w.FallbackReady != nil && r.sending != nil {
 		// A launch can wait after the accepted transaction. Retry that
 		// exact first input before any availability or readiness decision;

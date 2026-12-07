@@ -694,6 +694,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			w.Before = func(ctx context.Context, thread control.ThreadID) { sv.CopyDocs(ctx, scope, thread) }
 			if s.Supervisor.Fallback != nil {
 				w.FallbackReady = func(ctx context.Context) (bool, error) { return sv.FallbackReady(ctx, scope) }
+				w.FallbackStop = func(ctx context.Context) (bool, error) { return sv.FallbackStop(ctx, scope) }
 				w.After = func(ctx context.Context) error { return sv.FallbackNotices(ctx, scope, tellIn[scope]) }
 				w.MainAgent = cmp.Or(s.Supervisor.Agent, c.Agent)
 			}

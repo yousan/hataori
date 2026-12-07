@@ -113,6 +113,39 @@ func (s *Sessions) fallbackPlan(ctx context.Context, tx *store.Tx, scope string,
 			cfg.Available = fallbackYes
 		}
 	}
+	stop, relevant, err := s.fallbackStopTx(ctx, tx, scope, mainLogin)
+	if err != nil {
+		return r, empty, false, err
+	}
+	if stop.Pos != 0 && !relevant {
+		return r, empty, false, nil
+	}
+	if relevant && stop.Pos > r.MainLimitPos {
+		if stop.At.IsZero() || stop.At.After(now) {
+			return r, empty, false, nil
+		}
+		r.MainSession, r.MainLimitPos = stop.Session, stop.Pos
+		var raw string
+		err := tx.QueryRowContext(ctx, `SELECT windows FROM agent_limits WHERE machine='local' AND agent=? AND config_dir=?`, mainLogin.Agent, mainLogin.Dir).Scan(&raw)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return r, empty, false, err
+		}
+		var windows []control.LimitWindow
+		if json.Unmarshal([]byte(raw), &windows) == nil {
+			for _, w := range windows {
+				if w.Used == 100 {
+					r.MainWindows = appendUnique(r.MainWindows, w.Name)
+				}
+			}
+		}
+		obs := fallbackObservation{Kind: fallbackObservedLimit, Role: fallbackRoleMain, Generation: r.State.Generation, At: stop.At}
+		if r.State.Role == fallbackRoleFallback {
+			// Another main-login conversation can exhaust the same scope
+			// while fallback is selected. Its evidence moves forward only.
+			obs = fallbackObservation{Kind: fallbackObservedMainWindow, Window: mainWindowExhausted, At: stop.At}
+		}
+		r.State, _, _ = reduceFallbackSelection(r.State, cfg, obs, now)
+	}
 	var pos uint64
 	var ms int64
 	var data []byte
@@ -122,32 +155,15 @@ func (s *Sessions) fallbackPlan(ctx context.Context, tx *store.Tx, scope string,
 	}
 	if err == nil {
 		r.Seen = pos
-		e := control.Event{Kind: TurnEnded, Data: data}
-		if limitFailure(e) {
+		if limitFailure(control.Event{Kind: TurnEnded, Data: data}) && current == f.Agent {
 			failedAt := time.UnixMilli(ms)
 			if ms <= 0 || failedAt.After(now) {
 				return r, empty, false, nil
 			}
-			if r.State.Role == fallbackRoleFallback {
-				r.FallbackFailedAt = failedAt
-				if !at.After(failedAt) {
-					cfg.Available = fallbackUnknown
-				}
-			} else {
-				r.MainSession, r.MainLimitPos = sid, pos
-				if err := tx.QueryRowContext(ctx, `SELECT windows FROM agent_limits WHERE machine='local' AND agent=? AND config_dir=?`, mainLogin.Agent, mainLogin.Dir).Scan(&raw); err != nil && !errors.Is(err, sql.ErrNoRows) {
-					return r, empty, false, err
-				}
-				var windows []control.LimitWindow
-				if json.Unmarshal([]byte(raw), &windows) == nil {
-					for _, w := range windows {
-						if w.Used == 100 {
-							r.MainWindows = appendUnique(r.MainWindows, w.Name)
-						}
-					}
-				}
+			r.FallbackFailedAt = failedAt
+			if !at.After(failedAt) {
+				cfg.Available = fallbackUnknown
 			}
-			r.State, _, _ = reduceFallbackSelection(r.State, cfg, fallbackObservation{Kind: fallbackObservedLimit, Role: r.State.Role, Generation: r.State.Generation, At: failedAt}, now)
 		}
 	}
 	at, exhausted, err = accountWindowEvidence(ctx, tx, mainLogin, now)
@@ -183,18 +199,12 @@ func (s *Sessions) fallbackPlan(ctx context.Context, tx *store.Tx, scope string,
 		}
 		r.State, _, _ = reduceFallbackSelection(r.State, cfg, fallbackObservation{Kind: fallbackObservedMainWindow, Window: window, At: at}, now)
 	}
-	var stopPos uint64
-	var stopThread control.ThreadID
-	err = tx.QueryRowContext(ctx, `SELECT pos,thread FROM supervisor_stops WHERE scope=? AND active=1`, scope).Scan(&stopPos, &stopThread)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return r, empty, false, err
-	}
-	if err == nil && (stopPos != r.MainLimitPos || stopThread != thread) {
+	if stop.Pos != 0 && stop.Pos != r.MainLimitPos {
 		return r, empty, false, nil
 	}
 	// A refusal and an unknown fallback stay held. Elapsed reset estimates
 	// never override the main's evidence or a fallback's own limit failure.
-	if r.State.Role == fallbackRoleMain && r.State.mainUsedUp() {
+	if r.State.Role == fallbackRoleMain && r.State.mainUsedUp() && stop.Pos != 0 {
 		return r, empty, false, nil
 	}
 	wake, err := planFallbackWake(r.State, cfg, r.State.decision(fallbackNoticeNone), false)
@@ -253,7 +263,7 @@ func (s *Sessions) SelectFresh(ctx context.Context, tx *store.Tx, thread control
 	if !ready {
 		return nil, core.ErrBusy
 	}
-	return &core.FreshSelection{Agent: wake.Agent.Agent, Model: wake.Agent.Model, Effort: wake.Agent.Effort, Selected: func(next int64) error {
+	return &core.FreshSelection{Agent: wake.Agent.Agent, Model: wake.Agent.Model, Effort: wake.Agent.Effort, StopPos: r.MainLimitPos, Selected: func(next int64) error {
 		r.Session = next
 		if wake.Role == fallbackRoleMain {
 			r.MainSession = next
@@ -266,7 +276,7 @@ func (s *Sessions) SelectFresh(ctx context.Context, tx *store.Tx, thread control
 			return err
 		}
 		if wake.Role == fallbackRoleMain && !r.State.mainUsedUp() {
-			if _, err := tx.ExecContext(ctx, `UPDATE supervisor_stops SET active=0 WHERE scope=? AND thread=? AND pos=?`, scope, int64(thread), int64(r.MainLimitPos)); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE supervisor_stops SET active=0 WHERE scope=? AND pos=?`, scope, int64(r.MainLimitPos)); err != nil {
 				return err
 			}
 		}
@@ -388,4 +398,85 @@ func fallbackSuccessor(ctx context.Context, q store.RowQuerier, thread control.T
         AND a.thread_id=b.thread_id AND a.agent=b.agent
     ) SELECT EXISTS(SELECT 1 FROM successors WHERE id=?)`, old, int64(thread), string(agent.CannotResume), next).Scan(&found)
 	return found, err
+}
+
+type primaryFallbackStop struct {
+	Pos     uint64
+	Session int64
+	At      time.Time
+}
+
+// fallbackStopTx binds the shared scope stop to the actual failed local
+// login. A conversation's limit may qualify; an unrelated provider or
+// login keeps newest main's ordinary scope barrier instead.
+func (s *Sessions) fallbackStopTx(ctx context.Context, tx *store.Tx, scope string, expected session.Login) (primaryFallbackStop, bool, error) {
+	var stop primaryFallbackStop
+	err := tx.QueryRowContext(ctx, `SELECT pos FROM supervisor_stops WHERE scope=? AND active=1`, scope).Scan(&stop.Pos)
+	if errors.Is(err, sql.ErrNoRows) {
+		return stop, false, nil
+	}
+	if err != nil {
+		return stop, false, err
+	}
+	var ms int64
+	var data []byte
+	err = tx.QueryRowContext(ctx, `SELECT data,time FROM events WHERE pos=? AND scope=? AND kind='turn_ended'`, int64(stop.Pos), scope).Scan(&data, &ms)
+	if errors.Is(err, sql.ErrNoRows) {
+		return stop, false, nil
+	}
+	if err != nil {
+		return stop, false, err
+	}
+	if !limitFailure(control.Event{Kind: TurnEnded, Data: data}) {
+		return stop, false, nil
+	}
+	var d struct {
+		Session int64 `json:"session"`
+	}
+	if err := json.Unmarshal(data, &d); err != nil {
+		return stop, false, err
+	}
+	var name, machine string
+	err = tx.QueryRowContext(ctx, `SELECT s.agent,t.machine FROM sessions s JOIN threads t ON t.id=s.thread_id WHERE s.id=?`, d.Session).Scan(&name, &machine)
+	if errors.Is(err, sql.ErrNoRows) {
+		return stop, false, nil
+	}
+	if err != nil {
+		return stop, false, err
+	}
+	if name != expected.Agent || machine != store.LocalMachine {
+		return stop, false, nil
+	}
+	login, err := s.fallbackLogin(ctx, tx, d.Session, name)
+	if err != nil {
+		return stop, false, err
+	}
+	stop.Session, stop.At = d.Session, time.UnixMilli(ms)
+	return stop, login == expected, nil
+}
+
+// FallbackStop tells the own reader whether observed reopening, rather
+// than an elapsed reset estimate, must release the current scope stop.
+func (s *Sessions) FallbackStop(ctx context.Context, scope string) (bool, error) {
+	relevant := false
+	err := s.Core.Store.Update(ctx, func(tx *store.Tx) error {
+		var sid int64
+		err := tx.QueryRowContext(ctx, `SELECT coalesce((SELECT json_extract(f.state,'$.MainSession') FROM supervisor_fallbacks f WHERE f.scope=t.scope AND f.thread=t.id),s.id)
+            FROM threads t JOIN sessions s ON s.thread_id=t.id
+            WHERE t.scope=? AND t.kind='supervisor' AND t.state NOT IN ('closed','removed')
+            ORDER BY t.id DESC,s.id DESC LIMIT 1`, scope).Scan(&sid)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		login, err := s.fallbackLogin(ctx, tx, sid, cmp.Or(s.Scopes[scope].Agent, s.Core.Agent))
+		if err != nil {
+			return err
+		}
+		_, relevant, err = s.fallbackStopTx(ctx, tx, scope, login)
+		return err
+	})
+	return relevant, err
 }

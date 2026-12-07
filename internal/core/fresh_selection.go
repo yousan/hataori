@@ -16,7 +16,9 @@ import (
 // Selected commits the client's selection with the input and its session.
 type FreshSelection struct {
 	Agent, Model, Effort string
-	Selected             func(int64) error
+	// StopPos binds any stopped-input exception to the exact active stop.
+	StopPos  uint64
+	Selected func(int64) error
 }
 
 func (c *Core) selectFreshTx(ctx context.Context, tx *store.Tx, thread control.ThreadID, sid int64, in FirstInput, choice *FreshSelection) (*Launch, error) {

@@ -40,6 +40,13 @@ func (wt *wakeTest) fallbackWake(t *testing.T, owner *wire.Client, thread contro
 }
 
 func TestSupervisorFallbackSwitchesAndReturnsOnReportedReopen(t *testing.T) {
+	for _, source := range []string{"own thread", "same-login conversation"} {
+		t.Run(source, func(t *testing.T) { checkSupervisorFallbackSwitchAndReopen(t, source == "same-login conversation") })
+	}
+}
+
+func checkSupervisorFallbackSwitchAndReopen(t *testing.T, conversationLimit bool) {
+	t.Helper()
 	wt := newWakeTest(t, func(cfg map[string]any) {
 		cfg["agent"] = fake.Name
 		cfg["adapters"].(map[string]any)[secondAgent] = fake.Config{Command: []string{os.Args[0], "fake"}, Env: []string{"PATH=" + os.Getenv("PATH")}, Confines: true}
@@ -76,8 +83,18 @@ func TestSupervisorFallbackSwitchesAndReturnsOnReportedReopen(t *testing.T) {
 		wt.ended(t, id, 1)
 	}
 	sample("fallback-usage", secondAgent, 40)
-	sendAndRead(t, owner, sv.ID, "main-limit", fallbackUsageScript(wt.clock().Now(), 100)+"\nfail limit")
-	wt.read(t, wt.ended(t, sv.ID, 2))
+	// A separate human conversation still uses the configured main.
+	talk, err := sessions.Load().Converse(ctx, supervisor.Call{Scope: "c1", Key: "separate-main", From: people.Join(fakeSurface, e2eOwner), Text: "whoami"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wt.ended(t, talk, 1)
+	failureThread := sv.ID
+	if conversationLimit {
+		failureThread = talk
+	}
+	sendAndRead(t, owner, failureThread, "main-limit", fallbackUsageScript(wt.clock().Now(), 100)+"\nfail limit")
+	wt.read(t, wt.ended(t, failureThread, 2))
 	if err := owner.Send(ctx, sv.ID, "held-person", control.Input{Text: "reply held-person-payload"}, control.Refuse); err != nil {
 		t.Fatal(err)
 	}
@@ -120,15 +137,9 @@ func TestSupervisorFallbackSwitchesAndReturnsOnReportedReopen(t *testing.T) {
 	if sv.ID != originalThread || sv.Agent != secondAgent {
 		t.Fatalf("restart lost fallback: %+v", sv)
 	}
-	// A separate human conversation still uses the configured main.
-	talk, err := sessions.Load().Converse(ctx, supervisor.Call{Scope: "c1", Key: "separate-main", From: people.Join(fakeSurface, e2eOwner), Text: "whoami"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	wt.ended(t, talk, 1)
 	detail, err := owner.Thread(ctx, talk, 0, 0)
 	if err != nil || detail.Agent != fake.Name {
-		t.Fatalf("fallback leaked into conversation: %+v, %v", detail, err)
+		t.Fatalf("fallback changed an existing conversation: %+v, %v", detail, err)
 	}
 	// An elapsed estimate or fallback completion is not a reopen. A later
 	// report from another main-login worker establishes the actual reopen.
@@ -203,4 +214,32 @@ func TestSupervisorFallbackAlsoLimitedKeepsPrimaryStopAndHeldInput(t *testing.T)
 	stop, owner, sv = wt.start(t)
 	wt.clock().advance(time.Minute)
 	wt.noTurn(t, sv.ID, 3, "after restarting with both providers limited")
+}
+
+func TestSupervisorFallbackRequiresLimitAndKnownFallbackAvailability(t *testing.T) {
+	wt := newWakeTest(t, func(cfg map[string]any) {
+		cfg["agent"] = fake.Name
+		cfg["adapters"].(map[string]any)[secondAgent] = fake.Config{Command: []string{os.Args[0], "fake"}, Env: []string{"PATH=" + os.Getenv("PATH")}, Confines: true}
+		cfg["scopes"].([]map[string]any)[0]["supervisor"].(map[string]any)["fallback"] = map[string]any{"agent": secondAgent}
+	})
+	stop, owner, sv := wt.start(t)
+	defer func() { owner.Close(); stop() }()
+	// A usage report alone is not the reducer's authoritative limit failure.
+	sendAndRead(t, owner, sv.ID, "full-report-only", fallbackUsageScript(wt.clock().Now(), 100)+"\nreply still-main")
+	wt.read(t, wt.ended(t, sv.ID, 2))
+	_, pos := wt.worker(t, owner, "c1", "report-trigger", "reply work")
+	wt.read(t, pos)
+	wt.fallbackWake(t, owner, sv.ID, 1)
+	var name string
+	if err := wt.db.QueryRow(`SELECT agent FROM sessions WHERE thread_id=? ORDER BY id DESC LIMIT 1`, int64(sv.ID)).Scan(&name); err != nil || name != fake.Name {
+		t.Fatalf("report alone switched providers: %s, %v", name, err)
+	}
+	// After a genuine failure, absent fallback evidence must hold the wake.
+	sendAndRead(t, owner, sv.ID, "actual-limit", "fail limit")
+	wt.read(t, wt.ended(t, sv.ID, 4))
+	_, pos = wt.worker(t, owner, "c1", "unknown-fallback", "reply retained")
+	wt.read(t, pos)
+	wt.quiet(t)
+	wt.clock().advance(time.Minute)
+	wt.noTurn(t, sv.ID, 4, "without established fallback availability")
 }

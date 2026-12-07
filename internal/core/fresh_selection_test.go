@@ -105,7 +105,7 @@ func checkFreshRecovery(t *testing.T, sameDaemon bool) {
 }
 
 func TestFreshSelectionDoesNotEscapeBusyAndAdmissionGates(t *testing.T) {
-	for _, blocked := range []string{"running", "capacity", "placement", "ordinary caller", "not fresh"} {
+	for _, blocked := range []string{"running", "capacity", "placement", "ordinary caller", "not fresh", "unbound stop", "stale stop"} {
 		t.Run(blocked, func(t *testing.T) {
 			k := newTalks(t, 1)
 			kind := control.KindSupervisor
@@ -126,6 +126,11 @@ func TestFreshSelectionDoesNotEscapeBusyAndAdmissionGates(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if blocked == "unbound stop" || blocked == "stale stop" {
+				if _, err := k.core.Store.DB.Exec(`INSERT INTO supervisor_stops(scope,thread,pos,until,known,active) VALUES('s',?,42,9999999999999,1,1)`, int64(id)); err != nil {
+					t.Fatal(err)
+				}
+			}
 			old := k.session(t, id)
 			selected := 0
 			k.core.SelectFresh = func(ctx context.Context, tx *store.Tx, _ control.ThreadID, _ int64, _ string) (*FreshSelection, error) {
@@ -133,7 +138,11 @@ func TestFreshSelectionDoesNotEscapeBusyAndAdmissionGates(t *testing.T) {
 				if _, err := tx.ExecContext(ctx, `INSERT INTO supervisor_fallbacks(scope,thread,state) VALUES('s',?,'candidate')`, int64(id)); err != nil {
 					return nil, err
 				}
-				return &FreshSelection{Agent: "other", Selected: func(int64) error { selected++; return nil }}, nil
+				var stopPos uint64
+				if blocked == "stale stop" {
+					stopPos = 41
+				}
+				return &FreshSelection{Agent: "other", StopPos: stopPos, Selected: func(int64) error { selected++; return nil }}, nil
 			}
 			caller := control.Caller{Principal: "owner", Scopes: []string{"s"}, May: all, NoAnswer: blocked != "ordinary caller"}
 			api := k.core.AsFresh(caller)

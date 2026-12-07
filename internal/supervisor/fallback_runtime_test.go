@@ -74,3 +74,35 @@ func TestSupervisorFallbackFreshRejectsKeyPrefixesWithoutDurableOwnWake(t *testi
 		t.Fatal(err)
 	}
 }
+
+func TestSupervisorFallbackScopeStopRequiresTheFailedLocalLogin(t *testing.T) {
+	s, _ := layerSessions(t, new(bytes.Buffer))
+	svThread(t, s.Core)
+	s.Core.Agent = "fake"
+	if _, err := s.Core.Store.DB.Exec(`UPDATE sessions SET spec='{}' WHERE id=1;
+		INSERT INTO threads(id,scope,key,kind,confined,started_by,state,created_at,updated_at) VALUES(2,'c1','conversation','conversation',1,'person','idle',0,0);
+		INSERT INTO sessions(id,thread_id,agent,state,spec,created_at,updated_at) VALUES(2,2,'fake','idle','{}',0,0);
+		INSERT INTO events(pos,scope,thread,thread_id,time,kind,data) VALUES(20,'c1','',2,1000,'turn_ended','{"session":2,"outcome":"failure","reason":"limit"}');
+		INSERT INTO supervisor_stops(scope,thread,pos,until,known,active) VALUES('c1',2,20,2000,1,1)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, agent, dir string
+		want             bool
+	}{
+		{"main login conversation", "fake", "", true},
+		{"another adapter", "other", "", false},
+		{"another login", "fake", "different-login", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, _ := json.Marshal(map[string]any{"spec": map[string]string{"ConfigDir": tc.dir}})
+			if _, err := s.Core.Store.DB.Exec(`UPDATE sessions SET agent=?,spec=? WHERE id=2`, tc.agent, string(raw)); err != nil {
+				t.Fatal(err)
+			}
+			got, err := s.FallbackStop(context.Background(), "c1")
+			if err != nil || got != tc.want {
+				t.Fatalf("fallback eligibility=%t, %v; want %t", got, err, tc.want)
+			}
+		})
+	}
+}
