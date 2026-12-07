@@ -346,3 +346,40 @@ func TestOutsideDeferredProposalRefusedAtMarkedQuota(t *testing.T) {
 		t.Fatal("refused deferred proposal left artifacts")
 	}
 }
+
+func TestOutsideAcceptedKeysStayIdempotentAfterMarking(t *testing.T) {
+	ctx := context.Background()
+	f, _, asksIn, target := proposalFixture(t)
+	api := f.core.As(control.Caller{From: "supervisor:s", Scopes: []string{"s"},
+		May: control.OpRead | control.OpSend | control.OpStart, AsksIn: asksIn, ProposeOutside: true})
+	start := control.StartRequest{Scope: "s", Key: "accepted-start", Input: control.Input{Text: "one worker"}}
+	id, err := api.Start(ctx, start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := api.Send(ctx, target, "accepted-send", control.Input{Text: "one instruction"}, control.Deliver); err != nil {
+		t.Fatal(err)
+	}
+	calls := f.runner.Calls()
+	threads, inbox := count(t, f.core.Store, "threads"), count(t, f.core.Store, "inbox")
+	markOutside(t, f.core, asksIn, "")
+	for range 2 {
+		if got, err := api.Start(ctx, start); err != nil || got != id {
+			t.Fatalf("accepted start changed after marking: %d, %v; want %d", got, err, id)
+		}
+		if err := api.Send(ctx, target, "accepted-send", control.Input{Text: "one instruction"}, control.Deliver); err != nil {
+			t.Fatalf("accepted send changed after marking: %v", err)
+		}
+	}
+	if f.runner.Calls() != calls || count(t, f.core.Store, "threads") != threads || count(t, f.core.Store, "inbox") != inbox || count(t, f.core.Store, "proposals") != 0 {
+		t.Fatal("retry created work or a proposal for already accepted input")
+	}
+	// An unused key must still obey the mark's approval requirement.
+	start.Key = "new-start"
+	_, err = api.Start(ctx, start)
+	proposalOf(t, err)
+	proposalOf(t, api.Send(ctx, target, "new-send", control.Input{Text: "new instruction"}, control.Deliver))
+	if f.runner.Calls() != calls {
+		t.Fatal("new marked input escaped approval")
+	}
+}

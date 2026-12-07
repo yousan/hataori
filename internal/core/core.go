@@ -1577,16 +1577,6 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 		return 0, fmt.Errorf("core: start in %q: effort %q: %w", r.Scope, r.Effort, control.ErrUnknownEffort)
 	}
 	model, effort := a.c.ModelOf(r.Scope, chosen, r.Model, r.Effort)
-	propose, err := a.outsideProposal(ctx)
-	if err != nil {
-		return 0, err
-	}
-	if propose && !confined {
-		// Nothing starts: a person decides (Caller.Propose).
-		p := r
-		p.Input = given
-		return 0, a.proposeStart(ctx, p, chosen, model, effort)
-	}
 	// The key is per scope, so a caller cannot reach another scope's thread
 	// by reusing its key. Starts with one key run one at a time, so the
 	// owner is asked for one thread only.
@@ -1597,6 +1587,16 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 			return id, err
 		}
 		return id, a.c.sameKind(ctx, id, kind)
+	}
+	propose, err := a.outsideProposal(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if propose && !confined {
+		// Nothing starts: a person decides (Caller.Propose).
+		p := r
+		p.Input = given
+		return 0, a.proposeStart(ctx, p, chosen, model, effort)
 	}
 	if a.c.Placement == nil && r.Machine != "" && r.Machine != store.LocalMachine {
 		return 0, fmt.Errorf("core: machine is not configured: %w", session.ErrRefused)
@@ -2609,11 +2609,31 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 	if err := a.ordinaryOnly(ctx, "Send", scope, id); err != nil {
 		return err
 	}
+	if key != "" {
+		// One Send of a key at a time, so that the key's check below and the
+		// transaction that takes it see the same.
+		defer a.c.locks.lock("send:" + scope + "\x00" + key)()
+	}
 	propose, err := a.outsideProposal(ctx)
 	if err != nil {
 		return err
 	}
 	if propose {
+		// A mark changes authorization for new calls, not the identity of an
+		// input already accepted under this scope's safe-to-repeat key.
+		if key != "" {
+			var accepted bool
+			if err := a.c.Store.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM inbox WHERE key = ?)`, sendInboxKey(scope, key, guard)).Scan(&accepted); err != nil {
+				return err
+			}
+			if accepted {
+				if guard != nil {
+					guard.repeated = true
+				}
+				return nil
+			}
+		}
+
 		// Nothing is sent: a person decides (Caller.Propose).
 		if err := a.subscriptionThread(ctx, "Send", scope, id); err != nil {
 			return err
@@ -2634,11 +2654,6 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 	// tool takes it as the answer, line by line or as a choice's label.
 	given := in
 	in = a.marked(in)
-	if key != "" {
-		// One Send of a key at a time, so that the key's check below and the
-		// transaction that takes it see the same.
-		defer a.c.locks.lock("send:" + scope + "\x00" + key)()
-	}
 	var needsBuild bool
 	var filesSession int64
 	if in, needsBuild, err = a.sendHooks(ctx, id, scope, key, in, guard); err != nil {
