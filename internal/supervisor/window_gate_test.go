@@ -151,6 +151,9 @@ func TestWindowPacerHardStopNoticeIdentityAndRecovery(t *testing.T) {
 		p.Budget.Clock = at(besideNow.Add(time.Duration(i) * time.Minute))
 		o.At = p.Budget.now().UnixMilli()
 		o.Window.Used++
+		// A fresh report may move the reset by a second either way.
+		r := besideNow.Add(80*time.Minute + time.Duration(i-1)*time.Second)
+		o.Window.Resets = &r
 		putPace(t, p, o)
 		got, until, err := p.Admit(ctx, "c1", []Ended{{Thread: worker, Asked: true}})
 		if err != nil || len(got) != 0 || !until.Equal(p.Budget.now().Add(5*time.Minute)) {
@@ -171,6 +174,33 @@ func TestWindowPacerHardStopNoticeIdentityAndRecovery(t *testing.T) {
 	p.Budget.Clock = at(besideNow.Add(7 * time.Minute))
 	if got, until, err := p.Admit(ctx, "c1", []Ended{{Thread: worker}}); err != nil || len(got) != 1 || !until.IsZero() {
 		t.Fatal("expired hard stop held wake", got, until, err)
+	}
+}
+
+// A reset that jitters across a grid line keeps the notice key told in this
+// process; the next window of the same name gets a new one.
+func TestWindowPacerNoticeKeyResetJitter(t *testing.T) {
+	p, _ := paceFixture(t)
+	const minutes = 100
+	grid := 50 * time.Minute
+	line := windowResetGrid(besideNow, minutes).Add(grid / 2) // where rounding flips
+	held := func(reset time.Time) windowDecision {
+		return windowDecision{Holds: []windowHold{{Name: "account", Minutes: minutes, Reset: reset, WakeUntil: reset}}}
+	}
+	before, after := line.Add(-time.Second), line.Add(time.Second)
+	if windowResetGrid(before, minutes).Equal(windowResetGrid(after, minutes)) {
+		t.Fatal("the resets do not cross a grid line")
+	}
+	first := p.noticeKey(held(before), p.Account)
+	if got := p.noticeKey(held(after), p.Account); got != first {
+		t.Fatal("jitter across a grid line changed the notice key")
+	}
+	if got := p.noticeKey(held(before.Add(minutes*time.Minute)), p.Account); got == first {
+		t.Fatal("the next window kept the notice key")
+	}
+	other := WindowAccount{Machine: "m", Agent: "a", Directory: "other"}
+	if got := (&WindowPacer{Budget: p.Budget, Policy: p.Policy}).noticeKey(held(before), other); got == first {
+		t.Fatal("another account shares the notice key")
 	}
 }
 

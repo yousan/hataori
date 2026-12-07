@@ -29,6 +29,10 @@ type WindowPacer struct {
 	// Keep receipt lookup, pace evaluation and admission in one order across
 	// tokens sharing this scope. The existing Budget still owns send grants.
 	calls sync.Mutex
+	// The reset each held window was last told with, so that jitter across
+	// a grid line keeps its notice key.
+	told       sync.Mutex
+	toldResets map[windowInstance]toldReset
 }
 
 var _ Gate = (*WindowPacer)(nil)
@@ -129,11 +133,30 @@ func (p *WindowPacer) tell(ctx context.Context, d windowDecision, account Window
 }
 
 func (p *WindowPacer) noticeKey(d windowDecision, account WindowAccount) string {
+	p.told.Lock()
+	defer p.told.Unlock()
+	if p.toldResets == nil {
+		p.toldResets = map[windowInstance]toldReset{}
+	}
 	var windows []string
 	for _, h := range d.Holds {
-		if !h.WakeUntil.IsZero() {
-			windows = append(windows, h.Name+"/"+h.Reset.UTC().Format(time.RFC3339Nano))
+		if h.WakeUntil.IsZero() {
+			continue
 		}
+		// A provider's reset time jitters by a second between fresh reports
+		// of the same window. The key names the window by its reset rounded
+		// to a grid finer than half its period, so jitter keeps the key while
+		// the next window of the same name, a period later, gets a new one. In
+		// one process a reset within the jitter of the one told keeps that
+		// one's key even across a grid line; only a restart that meets such a
+		// crossing can tell again.
+		w := windowInstance{account, h.Name, h.Minutes}
+		id := h.Name + "/" + windowResetGrid(h.Reset, h.Minutes).UTC().Format(time.RFC3339)
+		if t, ok := p.toldResets[w]; ok && windowJitter(t.reset, h.Reset) {
+			id = t.id
+		}
+		p.toldResets[w] = toldReset{h.Reset, id}
+		windows = append(windows, id)
 	}
 	sort.Strings(windows)
 	// Neither used percent nor observation expiry identifies a new window.
@@ -144,6 +167,34 @@ func (p *WindowPacer) noticeKey(d windowDecision, account WindowAccount) string 
 		Windows []string
 	}{p.Budget.Scope, account, windows})
 	return fmt.Sprintf("hataori-window-stop-%x", sha256.Sum256(identity))
+}
+
+type windowInstance struct {
+	account WindowAccount
+	name    string
+	minutes int64
+}
+
+type toldReset struct {
+	reset time.Time
+	id    string
+}
+
+// windowResetJitter is how far apart two reports of one window's reset may
+// be; the session machine accepts a second (limitResetTolerance).
+const windowResetJitter = 2 * time.Second
+
+func windowJitter(a, b time.Time) bool {
+	d := a.Sub(b)
+	return d >= -windowResetJitter && d <= windowResetJitter
+}
+
+// windowResetGrid rounds a window's reset to a grid of half its period, at
+// least a minute and at most an hour: two windows of one name reset at
+// least a period apart, so they never share a grid point.
+func windowResetGrid(reset time.Time, minutes int64) time.Time {
+	grid := min(max(time.Duration(minutes)*time.Minute/2, time.Minute), time.Hour)
+	return reset.Round(grid)
 }
 
 func windowTime(t time.Time) string {

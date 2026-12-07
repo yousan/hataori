@@ -37,6 +37,8 @@ since its start, `margin` and `stop` the settings:
   latest of their ends.
 
 The time is a recheck, not a promise: a newer report may extend the hold.
+When the budget lets an exception through its own, longer hold and this gate
+holds it, the waker rechecks at the earlier of the two ends.
 
 ## What it does not change
 
@@ -51,4 +53,8 @@ still checks the caller. Running workers are not interrupted.
 The hard stop's notice goes into the supervisor's thread through the budget's
 keyed `Tell`. Its key is made of the scope, the account and each held window's
 name and reset, not its percentage or report time, so a new report of the same
-window, or a restart, does not post it again.
+window, or a restart, does not post it again. Providers move a window's reset by
+a second between reports, so the key uses the reset rounded to half the
+window's length (at least a minute, at most an hour), and within one process a
+reset within two seconds of the one told keeps that key across a rounding line.
+Only a restart that meets such a crossing can post the notice a second time.

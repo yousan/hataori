@@ -35,6 +35,7 @@ type WindowObservation struct {
 
 type windowHold struct {
 	Name                    string
+	Minutes                 int64
 	Used                    int
 	Elapsed                 float64
 	Reset, Expires, CatchUp time.Time
@@ -84,7 +85,7 @@ func (p WindowPolicy) evaluate(now time.Time, observations []WindowObservation) 
 		// Compute the catch-up instant using the decimal option exactly and
 		// round up to a nanosecond: equality allows, never one instant early.
 		catchUp := start.Add(paceOffset(duration, w.Used, p.Margin))
-		h := windowHold{Name: w.Name, Used: w.Used,
+		h := windowHold{Name: w.Name, Minutes: w.Minutes, Used: w.Used,
 			Elapsed: 100 * float64(now.Sub(start)) / float64(duration),
 			Reset:   *w.Resets, Expires: expires, CatchUp: catchUp}
 		if catchUp.After(now) {
