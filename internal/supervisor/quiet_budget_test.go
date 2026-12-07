@@ -2,6 +2,7 @@ package supervisor
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -87,5 +88,63 @@ func TestQuietBudgetDecimalThreshold(t *testing.T) {
 		if err != nil || !got.IsZero() != tc.held {
 			t.Fatalf("%+v: hold %v, %v", tc, got, err)
 		}
+	}
+}
+
+// Reconstruct only days intersecting the active quiet span, using the same
+// weighted, scoped usage accounting as ordinary admission. No earlier call
+// to quietBudget has latched a hold in these cases.
+func TestQuietBudgetReconstructsUnobservedCrossing(t *testing.T) {
+	for _, tc := range []struct {
+		name, now, usageAt, quietZone, scope, until string
+		from, to                                    int
+		input, cacheRead                            int64
+	}{
+		{"daily cap before quiet", "2026-01-03T00:00:00Z", "2026-01-02T22:00:00Z", "UTC", "c1", "2026-01-03T08:00:00Z", 23 * 60, 8 * 60, 1000, 0},
+		{"share crossed without admission", "2026-01-03T01:00:00Z", "2026-01-02T23:30:00Z", "UTC", "c1", "2026-01-03T08:00:00Z", 23 * 60, 8 * 60, 0, 2500},
+		{"cache reads below weighted share", "2026-01-03T01:00:00Z", "2026-01-02T23:30:00Z", "UTC", "c1", "", 23 * 60, 8 * 60, 0, 2490},
+		{"another scope", "2026-01-03T01:00:00Z", "2026-01-02T23:30:00Z", "UTC", "c2", "", 23 * 60, 8 * 60, 1000, 0},
+		{"previous quiet span excluded", "2026-01-03T23:30:00Z", "2026-01-02T23:30:00Z", "UTC", "c1", "", 23 * 60, 8 * 60, 1000, 0},
+		{"quiet end", "2026-01-03T08:00:00Z", "2026-01-02T23:30:00Z", "UTC", "c1", "", 23 * 60, 8 * 60, 1000, 0},
+		{"different quiet and accounting zones", "2026-01-03T00:00:00Z", "2026-01-02T22:00:00Z", "Asia/Tokyo", "c1", "2026-01-03T03:00:00Z", 8 * 60, 12 * 60, 250, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := remindStore(t)
+			now, err := time.Parse(time.RFC3339, tc.now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			usageAt, err := time.Parse(time.RFC3339, tc.usageAt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			zone, err := time.LoadLocation(tc.quietZone)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := c.Store.DB.Exec(`INSERT INTO threads (id, scope, key, started_by, state, confined, kind, created_at, updated_at) VALUES (1, ?, 'sv', 'p', 'idle', 1, 'supervisor', 0, 0)`, tc.scope); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := c.Store.DB.Exec(`INSERT INTO events (scope, thread, thread_id, time, kind, data) VALUES (?, '', 1, ?, 'usage', ?)`, tc.scope, usageAt.UnixMilli(), fmt.Sprintf(`{"session":1,"turn":1,"input":%d,"cache_read":%d}`, tc.input, tc.cacheRead)); err != nil {
+				t.Fatal(err)
+			}
+			share := 0.25
+			b := &Budget{Core: c, Scope: "c1", Clock: at(now), Zone: time.UTC, Limits: Limits{Tokens: 1000}, QuietHoursShare: &share, QuietHours: &instance.QuietHours{From: tc.from, To: tc.to, Zone: zone}}
+			used, err := b.Used(context.Background())
+			if err != nil || used.Tokens != 0 {
+				t.Fatalf("new day's usage: %+v, %v", used, err)
+			}
+			var want time.Time
+			if tc.until != "" {
+				want, err = time.Parse(time.RFC3339, tc.until)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := b.quietBudget(context.Background(), used)
+			if err != nil || !got.Equal(want) {
+				t.Fatalf("hold %v, %v; want %v", got, err, want)
+			}
+		})
 	}
 }

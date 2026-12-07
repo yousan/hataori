@@ -52,7 +52,37 @@ func (b *Budget) quietBudget(ctx context.Context, u Used) (time.Time, error) {
 		return time.Time{}, errors.New("supervisor: invalid quiet budget share")
 	}
 	threshold := fraction.Mul(fraction, new(big.Rat).SetInt64(b.Limits.Tokens))
-	if new(big.Rat).SetInt64(u.Tokens).Cmp(threshold) < 0 {
+	reached := new(big.Rat).SetInt64(u.Tokens).Cmp(threshold) >= 0
+	if !reached {
+		// Admission need not run between quiet-hours start and midnight:
+		// an existing daily hold can wait across that entire interval. Find
+		// the active contiguous span and recover a threshold reached in any
+		// earlier accounting day it overlaps. Daily usage is monotonic, so
+		// each completed day's total proves whether that day's share was
+		// reached during this span, including usage before the span began.
+		start := u.Now.Truncate(time.Minute)
+		for i := 0; i < 2*24*60; i++ {
+			previous := start.Add(-time.Minute)
+			if !in(previous) {
+				break
+			}
+			start = previous
+		}
+		_, day := windows(start)
+		_, today := windows(u.Now)
+		for day.Before(today) {
+			used, err := b.tokens(ctx, day)
+			if err != nil {
+				return time.Time{}, err
+			}
+			if new(big.Rat).SetInt64(used).Cmp(threshold) >= 0 {
+				reached = true
+				break
+			}
+			day = (Used{Day: day}).dayEnd()
+		}
+	}
+	if !reached {
 		return time.Time{}, nil
 	}
 	// Walk actual minutes, as the reporting quiet-hours span does, so skipped

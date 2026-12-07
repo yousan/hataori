@@ -149,3 +149,73 @@ func TestQuietBudgetStoredWakeRecovery(t *testing.T) {
 		})
 	}
 }
+
+// The daily cap can hold a wake before quiet hours start. No gate admission
+// occurs at the quiet boundary: midnight must reconstruct the reached share
+// from usage evidence, rather than admitting against the new day's zero count.
+func TestQuietBudgetDailyHoldBeforeQuietStart(t *testing.T) {
+	t.Parallel()
+	for _, restart := range []bool{false, true} {
+		t.Run(fmt.Sprintf("restart_%t", restart), func(t *testing.T) {
+			wt := newWakeTest(t, budget(0, 0, 1000), func(cfg map[string]any) {
+				sv := cfg["scopes"].([]map[string]any)[0]["supervisor"].(map[string]any)
+				sv["quiet_hours_share"] = 0.25
+				sv["quiet_hours"] = map[string]any{"from": "23:00", "to": "08:00"}
+			})
+			stop, owner, sv := wt.start(t)
+			defer func() { stop() }()
+			night := time.Date(wakeBase.Year(), wakeBase.Month(), wakeBase.Day()+1, 23, 0, 0, 0, time.Local)
+			wt.until(t, night.Add(-time.Hour))
+			sendAndRead(t, owner, sv.ID, "spent", "usage 1000 0 0 0 0 0\nreply daily cap")
+			a, pos := wt.worker(t, owner, "c1", "a", "reply alpha")
+			wt.held(t, pos)
+			wt.noticed(t, sv, 1)
+			wt.until(t, night)
+			eventually(t, "daily hold timer at quiet start", 10*time.Second, func() bool { return wt.clock().waiting() == 1 })
+			var holds int
+			if err := wt.db.QueryRow(`SELECT count(*) FROM supervisor_quiet_budget_holds WHERE scope='c1'`).Scan(&holds); err != nil || holds != 0 {
+				t.Fatalf("expected no pre-midnight quiet admission: %d holds, %v", holds, err)
+			}
+			if restart {
+				stop()
+			}
+			midnight := time.Date(night.Year(), night.Month(), night.Day()+1, 0, 0, 0, 0, time.Local)
+			wt.until(t, midnight)
+			if restart {
+				stop, owner, _ = wt.start(t)
+				wt.read(t, pos)
+				wt.quiet(t)
+			}
+			eventually(t, "midnight budget decision", 10*time.Second, func() bool {
+				return len(wt.wakes(t, sv.ID)) > 0 || len(wt.notices(sv)) >= 2
+			})
+			if got := wt.wakes(t, sv.ID); len(got) != 0 {
+				t.Fatalf("midnight reset released the daily-held wake during quiet hours: %q", got)
+			}
+			end := time.Date(night.Year(), night.Month(), night.Day()+1, 8, 0, 0, 0, time.Local)
+			var heldUntil int64
+			if err := wt.db.QueryRow(`SELECT until FROM supervisor_quiet_budget_holds WHERE scope='c1'`).Scan(&heldUntil); err != nil || heldUntil != end.UnixMilli() {
+				t.Fatalf("reconstructed hold ends at %d, %v; want %v", heldUntil, err, end)
+			}
+			if wt.handled(t) >= pos {
+				t.Fatal("held completion was consumed")
+			}
+			if reply := sendAndRead(t, owner, sv.ID, "person", "reply immediate"); reply != "immediate" {
+				t.Fatalf("person turn: %q", reply)
+			}
+			b, pos := wt.worker(t, owner, "c1", "b", "reply beta")
+			wt.held(t, pos)
+			wt.until(t, end)
+			got := wt.woken(t, owner, sv.ID, 1)
+			for _, id := range []control.ThreadID{a, b} {
+				if !strings.Contains(got[0], fmt.Sprintf("\nThread %d:", id)) {
+					t.Fatalf("thread %d lost from aggregate: %s", id, got[0])
+				}
+			}
+			eventually(t, "aggregate receipt committed", 10*time.Second, func() bool { return wt.handled(t) >= pos })
+			if len(wt.wakes(t, sv.ID)) != 1 {
+				t.Fatal("duplicate aggregate")
+			}
+		})
+	}
+}
