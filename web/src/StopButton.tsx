@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { act, stopPath } from "./act";
 import { type Event, thread, threadEvents, type ThreadInfo } from "./api";
 import { t } from "./catalog";
-import { follow, type Refusal, type RunningTurn, unknownTurn } from "./stopRefusal";
+import { endedAfter, follow, type Refusal, refusalOf, type RunningTurn, unknownTurn } from "./stopRefusal";
 
 // turnEvents is how many of a thread's last events are read with its
 // state; a running turn's start further back is looked for in the thread's
@@ -101,6 +101,11 @@ export function StopButton({ x, subscribe, opens }: { x: ThreadInfo; subscribe: 
   const [asking, setAsking] = useState<number | null>(null); // the turn the confirmation is for
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<Refusal | null>(null);
+  const refusedRef = useRef<Refusal | null>(null); // refused, for the event stream
+  const show = (r: Refusal | null) => {
+    refusedRef.current = r;
+    setRefused(r);
+  };
   const lastTurn = useRef<RunningTurn | null>(null); // the last running turn known
   const gone = useRef(false);
   const stopRef = useRef<HTMLButtonElement>(null);
@@ -115,12 +120,22 @@ export function StopButton({ x, subscribe, opens }: { x: ThreadInfo; subscribe: 
   // A refusal stays until a turn ends after it, or Stop is pressed again:
   // not when the page learns late of the end of a turn the server ended
   // before refusing, nor while the running turn is not known
-  // (stopRefusal.ts).
+  // (stopRefusal.ts). The end is seen by its event, or by the running turn
+  // when the event was missed.
+  const id = x.id;
+  useEffect(
+    () =>
+      subscribe((e) => {
+        const r = refusedRef.current;
+        if (r !== null && e.thread === id && endedAfter(r, e)) show(null);
+      }),
+    [subscribe, id],
+  );
   useEffect(() => {
-    const f = follow(refused?.since ?? 0, lastTurn.current, current);
+    const f = follow(refusedRef.current, lastTurn.current, current);
     lastTurn.current = f.last;
-    if (refused !== null && f.ends) setRefused(null);
-  }, [current]); // only a move of the running turn ends a refusal
+    if (f.ends) show(null);
+  }, [current]);
   // The focus follows the confirmation: into it when it opens, back to
   // Stop when it closes.
   useEffect(() => {
@@ -140,9 +155,9 @@ export function StopButton({ x, subscribe, opens }: { x: ThreadInfo; subscribe: 
     if (gone.current) return;
     setBusy(false);
     close();
-    // Read the running turn again: only a turn named by a read that started
-    // after the refusal can end after it.
-    setRefused(r.ok ? null : { reason: r.reason || t("box.failed"), since: reread() });
+    // A refusal reads the running turn again, to see that turn end even if
+    // its event is missed.
+    show(r.ok ? null : refusalOf(r.reason || t("box.failed"), n, r.notRunning === true, reread()));
   };
   const running = x.state === "running" && turn !== null;
   if (!running && asking === null && refused === null) return null;
@@ -156,7 +171,7 @@ export function StopButton({ x, subscribe, opens }: { x: ThreadInfo; subscribe: 
             className="stop-button"
             data-stop-button=""
             onClick={() => {
-              setRefused(null);
+              show(null);
               setAsking(turn);
             }}
           >
