@@ -102,11 +102,16 @@ func cloneCollisionFilesystem(t *testing.T) (bool, string) {
 
 // hdiutil info reports absolute paths even when TMPDIR was relative.
 func cloneCollisionDirectory(dir string) (string, error) {
-	absolute, err := filepath.Abs(dir)
-	if err != nil {
-		return "", err
+	if !filepath.IsAbs(dir) {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		// Preserve symlink/.. semantics, including those in a logical PWD.
+		// Abs and Join would clean away .. before resolving the symlink.
+		dir = cwd + string(filepath.Separator) + dir
 	}
-	return filepath.EvalSymlinks(absolute)
+	return filepath.EvalSymlinks(dir)
 }
 
 func cloneCollisionCleanupContexts(parent context.Context) (context.Context, context.Context, context.CancelFunc) {

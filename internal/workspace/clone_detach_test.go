@@ -174,27 +174,61 @@ func TestCloneCollisionDetach(t *testing.T) {
 
 func TestCloneCollisionDirectoryAbsolute(t *testing.T) {
 	t.Chdir(t.TempDir())
-	for _, name := range []string{"target", "child"} {
-		if err := os.Mkdir(name, 0700); err != nil {
+	for _, name := range []string{"target", "child", "elsewhere/child", "elsewhere/target"} {
+		if err := os.MkdirAll(name, 0700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := os.Symlink("target", "link"); err != nil {
-		t.Fatal(err)
-	}
-	want, err := filepath.Abs("target")
-	if err != nil {
-		t.Fatal(err)
-	}
-	want, err = filepath.EvalSymlinks(want)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, path := range []string{"target", "child/../target", "link"} {
-		got, err := cloneCollisionDirectory(path)
-		if err != nil || !filepath.IsAbs(got) || got != want {
-			t.Fatalf("canonical directory for %q = %q, %v; want %q", path, got, err, want)
+	for name, target := range map[string]string{"link": "target", "nested-link": "elsewhere/child"} {
+		if err := os.Symlink(target, name); err != nil {
+			t.Fatal(err)
 		}
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ path, target string }{
+		{"target", "target"},
+		{"child/../target", "target"},
+		{"link", "target"},
+		{"nested-link/../target", "elsewhere/target"},
+		{cwd + "/nested-link/../target", "elsewhere/target"},
+	} {
+		want, err := filepath.EvalSymlinks(filepath.Join(cwd, tc.target))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := cloneCollisionDirectory(tc.path)
+		if err != nil || !filepath.IsAbs(got) || got != want {
+			t.Fatalf("canonical directory for %q = %q, %v; want %q", tc.path, got, err, want)
+		}
+	}
+}
+
+func TestCloneCollisionDirectoryLogicalPWD(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"actual/child", "actual/tmp"} {
+		if err := os.MkdirAll(filepath.Join(root, name), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(root, "logical")
+	if err := os.Symlink(filepath.Join(root, "actual/child"), link); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(filepath.Join(root, "actual/child"))
+	t.Setenv("PWD", link)
+	if cwd, err := os.Getwd(); err != nil || cwd != link {
+		t.Fatalf("fixture did not preserve logical PWD: %q: %v", cwd, err)
+	}
+	got, err := cloneCollisionDirectory("../tmp")
+	want := filepath.Join(root, "actual/tmp")
+	if err != nil || got != want {
+		t.Fatalf("canonical directory under logical PWD = %q, %v; want %q", got, err, want)
 	}
 }
 
