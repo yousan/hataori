@@ -165,7 +165,7 @@ func TestEveryReaderIsToldOfAReminder(t *testing.T) {
 // refused as one that is not there, in the same words.
 func TestCancelOnlyOwnReminders(t *testing.T) {
 	ctx := context.Background()
-	_, m := conversationReminders(t, 10)
+	c, m := conversationReminders(t, 10)
 	mine := setFrom(t, m, older, "older-secret")
 	ours := setFrom(t, m, own, "own-secret")
 	legacy, err := m.Remind(ctx, control.RemindRequest{Delay: 600, Note: "legacy-secret"})
@@ -205,6 +205,17 @@ func TestCancelOnlyOwnReminders(t *testing.T) {
 	}
 	if err := cancel(older, mine); err == nil {
 		t.Fatal("cancelled a reminder twice")
+	}
+	// A new own thread, after the last one was closed, has the reminders of
+	// the last one.
+	carried := setFrom(t, m, own, "kept")
+	exec(t, c, `UPDATE threads SET state = 'closed' WHERE id = 5`, `INSERT INTO threads (id, scope, key, started_by, state, confined, kind, workspace, created_at, updated_at)
+		VALUES (6, 'c1', 'k6', 'p', 'idle', true, 'supervisor', '/root/confined/6', 0, 0)`)
+	if err := cancel(own, carried); err == nil {
+		t.Fatal("a closed own thread cancelled")
+	}
+	if err := cancel(6, carried); err != nil {
+		t.Fatalf("the new own thread cancelling the last one's reminder: %v", err)
 	}
 	// A look-up or an ordinary thread has no reminders.
 	if err := cancel(lookUp, 999); err == nil {

@@ -44,7 +44,8 @@ type Reminder struct {
 // supervisor's thread that set it once, at the time it was set for, or the
 // scope's own thread when that one is closed, failed or gone (#878). One set
 // before reminders kept their thread is the own thread's, and so is one set
-// by the own thread: a new own thread gets the open ones. A scope with
+// by the own thread: a new own thread gets the open ones, so only a
+// conversation's thread is kept. A scope with
 // reminders names a supervisor, so it has an own thread.
 type Reminders struct {
 	Core  *core.Core
@@ -163,16 +164,15 @@ func (m *Reminders) remind(ctx context.Context, r control.RemindRequest, origin 
 	var id int64
 	err := m.Core.Store.Update(ctx, func(tx *store.Tx) error {
 		owner := reminderQuotaOwn
-		var thread any // NULL: the own thread's
+		var thread any // NULL: the own thread's, whichever thread that is then
 		if from.thread != 0 {
 			kind, err := reminderThreadKind(ctx, tx, m.Scope, from.thread)
 			if err != nil {
 				return err
 			}
 			if kind == control.KindConversation {
-				owner = reminderQuotaConversation
+				owner, thread = reminderQuotaConversation, int64(from.thread)
 			}
-			thread = int64(from.thread)
 		}
 		// Counted in the transaction that adds it: no other caller of the
 		// scope counts or adds in between.
