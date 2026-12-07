@@ -175,8 +175,10 @@ func turnEnd(pos uint64, id control.ThreadID) control.Event {
 }
 
 // A conversation's and a look-up's turn end, failed start and background
-// wait wake nothing, and neither does a decision in one; a decision in the
-// own thread does.
+// wait wake nothing in the own thread's reader, and neither does a
+// decision in a look-up or in an open conversation, which its own reader
+// takes (TestDecisionsComeBackToTheirConversation); a decision in the own
+// thread does.
 func TestConversationsWakeNothing(t *testing.T) {
 	ctx := context.Background()
 	c := remindStore(t)
