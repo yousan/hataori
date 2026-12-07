@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"time"
 
 	"github.com/yousan/hataori/internal/agent"
 	"github.com/yousan/hataori/internal/machineio"
@@ -139,14 +138,23 @@ func (r *Runner) readLines(lv *live, path string, off int64) ([][]byte, int64, r
 // endLineTooLong ends a session whose source holds a line longer than one
 // retained batch. No later step can read past that line: reading it again
 // would only repeat the error (#1831). So its io_error keeps err, its agent
-// is stopped, and its end is recorded as the agent's exit. It reports
-// whether the end was recorded; until then each step retries only that,
-// reading nothing. err is nil on a retry.
+// is stopped (a window taken in is let go, as on its exit), and its end is
+// recorded as the agent's exit. It reports whether the end was recorded;
+// until then each step retries only that, reading nothing. err is nil on a
+// retry.
 func (r *Runner) endLineTooLong(lv *live, err error) bool {
 	if !lv.lineTooLong {
 		lv.lineTooLong = true
 		r.pauseIO(lv, err)
-		go r.stop(lv.dir, time.Second, 2*time.Second)
+		if lv.taken != nil {
+			if e := r.letGo(context.Background(), lv.id, lv.dir, *lv.taken, nil); e != nil {
+				r.Log.Error("letting a window taken in go", "session", lv.id, "err", e)
+			}
+		} else {
+			// Registered before the end is recorded, so a wake waits for
+			// this stop instead of meeting it late (endEarlier).
+			r.stopEarlier(lv.id, lv.dir)
+		}
 	}
 	if e := r.Machine.Apply(context.Background(), lv.id, session.Input{Kind: session.Exit}); e != nil && !errors.Is(e, session.ErrRefused) {
 		r.Log.Error("ending a session after an oversize source line", "session", lv.id, "err", e)
