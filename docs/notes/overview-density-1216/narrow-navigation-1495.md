@@ -35,9 +35,31 @@ will take the narrow navigation branch.
 
 Linux focused results: all four synchronized cases and both negative controls
 passed (46.237s); the negative controls require the final assertion to fail.
-The original hosted failure is retained. No macOS browser execution was
-performed for this change. #1533's validation-incomplete status and #1495's
-original macOS diagnosis/repair acceptance remain open. Landing must obtain
-the applicable genuine macOS/browser, merge-result, independent review and
-exact actual-main evidence before treating the parent as complete. Shared
-Work/navigation handoffs for PR #1427/#1428 are unchanged.
+The original hosted failure is retained.
+
+## Isolated macOS run
+
+At `709fddd13857bce1ef7a0a5f6b73fe6248f58501` (this branch merged with main),
+on macOS 26.6.2 arm64 with Chrome for Testing, an isolated export of the head
+ran `go test -count=1 -v -run
+'^(TestDashboardNarrowOverviewToWork($|BrokenNavigation$|BeforeLayout$)|TestDashboardOverviewDensity$)'
+./cmd/hataori` with no skips (23.4s):
+
+- `TestDashboardOverviewDensity`: all four cases passed, including
+  `ja/with-output`, the case that failed in the original hosted run.
+- `TestDashboardNarrowOverviewToWork`: all four language/appearance cases
+  passed.
+- `TestDashboardNarrowOverviewToWorkBeforeLayout` and
+  `TestDashboardNarrowOverviewToWorkBrokenNavigation` passed, so on macOS too
+  the early click fails the named final assertion with the diagnostic shape
+  above (Work active, row 1 selected, no history thread, no narrow thread or
+  summary), and the blocked click fails it as well.
+
+So on macOS the failing stage is reached only when the row is clicked after
+CSS resized but before the application's narrow notification. Once the
+fixture waits for `.shell.narrow` (#1399), navigation completes. This points
+to a fixture/automation ordering failure rather than a product navigation
+defect. It does not reproduce the original run's timing; it shows that
+ordering produces exactly that failure on macOS and that the merged
+synchronization removes it. Shared Work/navigation handoffs for PR
+#1427/#1428 are unchanged.
