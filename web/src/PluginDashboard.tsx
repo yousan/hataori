@@ -69,7 +69,9 @@ export function PluginDashboard(props: { view: PluginView; active: boolean; revi
   </div>;
 }
 
-function PluginChart(props: { host: string; points: PluginData["series"][number]["points"]; unit: string; query: PluginQuery }) {
+// PluginChart formats every time and number in the page language, not the
+// browser's locale. Exported for the render test.
+export function PluginChart(props: { host: string; points: PluginData["series"][number]["points"]; unit: string; query: PluginQuery }) {
   const segments = pluginSegments(props.points, props.query.step);
   const values = segments.flat().map((point) => point.value!);
   const min = Math.min(0, ...values), max = Math.max(1, ...values);
@@ -78,10 +80,15 @@ function PluginChart(props: { host: string; points: PluginData["series"][number]
   return <figure className="plugin-chart">
     <figcaption>{t("plugin.seriesLabel", { host: props.host, unit: props.unit })}</figcaption>
     <svg viewBox="0 0 960 185" role="img" aria-label={t("plugin.chart", { host: props.host })}>
-      <text x="0" y="20">{max.toLocaleString()}</text><text x="0" y="160">{min.toLocaleString()}</text>
+      <text x="0" y="20">{max.toLocaleString(lang)}</text><text x="0" y="160">{min.toLocaleString(lang)}</text>
       {segments.map((segment, index) => <g key={index}><polyline fill="none" points={segment.map((point) => `${x(point.at)},${y(point.value!)}`).join(" ")} />{segment.map((point) => <circle key={point.at} cx={x(point.at)} cy={y(point.value!)} r="2" />)}</g>)}
     </svg>
-    <p className="plugin-time">{t("plugin.period", { from: new Date(props.query.from * 1000).toLocaleString(), to: new Date(props.query.to * 1000).toLocaleString() })}</p>
-    <details><summary>{t("plugin.observations")}</summary><table><thead><tr><th>{t("plugin.time")}</th><th>{t("plugin.value")}</th><th>{t("plugin.status")}</th></tr></thead><tbody>{props.points.map((point) => <tr key={point.at}><td>{new Date(point.at * 1000).toLocaleString()}</td><td>{point.status === "ok" && point.value !== null ? point.value.toLocaleString() : t("plugin.gap")}</td><td>{t(`plugin.${point.status}`)}</td></tr>)}</tbody></table></details>
+    <p className="plugin-time">{t("plugin.period", { from: time(props.query.from), to: time(props.query.to) })}</p>
+    <details><summary>{t("plugin.observations")}</summary><table><thead><tr><th>{t("plugin.time")}</th><th>{t("plugin.value")}</th><th>{t("plugin.status")}</th></tr></thead><tbody>{props.points.map((point) => <tr key={point.at}><td>{time(point.at)}</td><td>{point.status === "ok" && point.value !== null ? point.value.toLocaleString(lang) : t("plugin.gap")}</td><td>{t(`plugin.${point.status}`)}</td></tr>)}</tbody></table></details>
   </figure>;
+}
+
+// time is a Unix time in seconds as the plugin view shows it, in the page language.
+function time(at: number): string {
+  return new Date(at * 1000).toLocaleString(lang);
 }
