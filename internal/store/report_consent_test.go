@@ -68,7 +68,7 @@ func TestReportTrackerUpgradeFromCurrentMain(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	if version, err := st.Version(ctx); err != nil || version != mainSteps+3 {
+	if version, err := st.Version(ctx); err != nil || version != len(migrations) {
 		t.Fatalf("version %d: %v", version, err)
 	}
 	var name string
