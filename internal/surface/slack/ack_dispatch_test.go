@@ -76,6 +76,9 @@ func TestACKDispatchFailureAndCancellation(t *testing.T) {
 				if mode == "failure" {
 					wantErr = ackErr
 				}
+				if mode == "ACK succeeded after cancellation" {
+					wantState = ackUndelivered
+				}
 				synctest.Wait()
 				if !errors.Is(err, wantErr) || outcome.state != wantState || outcome.result != nil || ackCalled != (mode != "canceled before ACK") {
 					t.Fatalf("outcome = %+v, error = %v, ACK called = %v", outcome, err, ackCalled)
@@ -167,7 +170,7 @@ func TestACKDispatchCancellationWhileAdmissionWaits(t *testing.T) {
 	cancel()
 	q.mu.Unlock()
 	got := <-done
-	if got.outcome.state != ackUnadmitted || got.outcome.result != nil || !errors.Is(got.err, context.Canceled) {
+	if got.outcome.state != ackUndelivered || got.outcome.result != nil || !errors.Is(got.err, context.Canceled) {
 		t.Fatalf("outcome = %+v, error = %v", got.outcome, got.err)
 	}
 }
@@ -198,7 +201,7 @@ func TestACKDispatchCancellationDecisionHoldsQueueLock(t *testing.T) {
 	defer q.cancel()
 	ctx := &ackAdmissionContext{Context: context.Background(), q: q, t: t}
 	outcome, err := acknowledgeAndDispatch(ctx, q, surface.Conversation{Channel: "channel"}, func(context.Context) error { return nil }, func() { t.Error("canceled sink invoked") })
-	if outcome.state != ackUnadmitted || outcome.result != nil || !errors.Is(err, context.Canceled) || ctx.checks != 2 {
+	if outcome.state != ackUndelivered || outcome.result != nil || !errors.Is(err, context.Canceled) || ctx.checks != 2 {
 		t.Fatalf("outcome = %+v, error = %v, checks = %d", outcome, err, ctx.checks)
 	}
 }
