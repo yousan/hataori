@@ -314,17 +314,15 @@ type namedPost struct {
 // mentions, and whether it is posted now. answer marks a wake's final
 // answer, which the scope's report may hold back: under "needed" one
 // that names nobody is not posted, under "digest" it is held for the next
-// digest. The person a post names is mentioned unless mention is "never";
-// during quiet hours nobody is, and the name is counted for the message at
-// their end. Quiet hours go by the front end's clock when it writes the
-// post, not by the event's time, which a restart may have left behind.
+// digest. Whether an answer names a person goes by its text, before a
+// marked conversation's limit on whom it may mention. The person a post
+// names is mentioned unless mention is "never"; during quiet hours nobody
+// is, and the name is counted for the message at their end. Quiet hours go
+// by the front end's clock when it writes the post, not by the event's
+// time, which a restart may have left behind.
 func (f *FrontEnd) svPost(ctx context.Context, r *reader, e control.Event, sv svThread, answer bool, text string) ([]string, bool, error) {
 	p := f.postsOf(sv.scope)
 	names := f.named(sv.scope, text)
-	var err error
-	if names, err = f.outsideNames(ctx, e, names); err != nil {
-		return nil, false, err
-	}
 	if answer && len(names) == 0 {
 		switch p.Report {
 		case "needed":
@@ -333,6 +331,10 @@ func (f *FrontEnd) svPost(ctx context.Context, r *reader, e control.Event, sv sv
 			r.held = append(r.held, heldPost{thread: e.Thread, pos: e.Pos, at: e.Time, text: text})
 			return nil, false, nil
 		}
+	}
+	var err error
+	if names, err = f.outsideNames(ctx, e, names); err != nil {
+		return nil, false, err
 	}
 	switch {
 	case p.Never || len(names) == 0:

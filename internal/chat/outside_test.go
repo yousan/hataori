@@ -52,6 +52,48 @@ func TestOutsidePostMentionsOnlyTheLastPerson(t *testing.T) {
 	post([]string{hook})
 }
 
+// The mark limits whom a wake's final answer mentions, not whether the
+// scope's report posts it: an answer naming someone other than the last
+// person still counts as naming a person.
+func TestOutsideAnswerNamingAnotherPersonIsReported(t *testing.T) {
+	for _, report := range []string{"needed", "digest"} {
+		t.Run(report, func(t *testing.T) {
+			ctx := context.Background()
+			f := newFront(t, workspaces{}, func(fe *FrontEnd) {
+				fe.Supervisors = map[string]Posts{channel: {Report: report}}
+			})
+			id, _ := f.started(t)
+			f.setKind(t, id, control.KindSupervisor)
+			if err := f.core.Machine.Apply(ctx, 1, session.Input{Kind: session.AgentEvent, Agent: agent.Event{Kind: agent.SessionReady, Seq: 1}}); err != nil {
+				t.Fatal(err)
+			}
+			api := f.core.As(control.Caller{Principal: "owner", Scopes: []string{channel}, May: control.OpSend})
+			if err := api.Send(ctx, id, "person", control.Input{Text: "hello", Outside: []control.OutsideText{{Kind: "message", ID: "outside"}}}, control.Refuse); err != nil {
+				t.Fatal(err)
+			}
+			for _, c := range []struct {
+				text     string
+				mentions []string
+				posted   bool
+			}{
+				{"@hook please review", nil, true},
+				{"@owner @hook please review", []string{owner}, true},
+				{"all quiet", nil, false},
+			} {
+				r := &reader{}
+				pos := f.event(t, id, "text", map[string]any{"text": c.text, "final": true})
+				got, posted, err := f.fe.svPost(ctx, r, control.Event{Thread: id, Pos: pos}, svThread{sv: true, scope: channel}, true, c.text)
+				if err != nil || posted != c.posted || !reflect.DeepEqual(got, c.mentions) {
+					t.Fatalf("%q: mentions %v posted %v, %v; want %v %v", c.text, got, posted, err, c.mentions, c.posted)
+				}
+				if held := len(r.held) == 1; held != (report == "digest" && !c.posted) || len(r.held) > 1 {
+					t.Fatalf("%q: held %+v", c.text, r.held)
+				}
+			}
+		})
+	}
+}
+
 func TestOutsideRequestsShowProvenance(t *testing.T) {
 	line := store.OutsideLine([]control.OutsideText{{Kind: "message", ID: "source-message"}})
 	text := proposalText(eventData{Number: 3, Action: "send", Target: 4, Text: "do it", Outside: []control.OutsideText{{Kind: "message", ID: "source-message"}}})
