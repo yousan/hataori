@@ -22,7 +22,7 @@ func cloneCollisionFilesystem(t *testing.T) (bool, string) {
 	dir := t.TempDir()
 	if runtime.GOOS == "darwin" {
 		// Match the canonical absolute image path reported by hdiutil info.
-		resolved, err := filepath.EvalSymlinks(dir)
+		resolved, err := cloneCollisionDirectory(dir)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -42,10 +42,9 @@ func cloneCollisionFilesystem(t *testing.T) (bool, string) {
 		run("create", "-size", "128m", "-type", "SPARSE", "-fs", "HFS+", "-volname", "clone-fixture", image)
 		run("attach", "-nobrowse", "-owners", "on", "-mountpoint", mount, image)
 		t.Cleanup(func() {
-			// Reserve one second for closing output pipes within the minute limit.
-			ctx, cancel := context.WithTimeout(context.Background(), time.Minute-time.Second)
+			detachCtx, infoCtx, cancel := cloneCollisionCleanupContexts(context.Background())
 			defer cancel()
-			run := func(args ...string) ([]byte, int, error) {
+			run := func(ctx context.Context, args ...string) ([]byte, int, error) {
 				cmd := exec.CommandContext(ctx, "/usr/bin/hdiutil", args...)
 				cmd.WaitDelay = time.Second
 				out, err := cmd.CombinedOutput()
@@ -55,7 +54,7 @@ func cloneCollisionFilesystem(t *testing.T) (bool, string) {
 				}
 				return out, exitCode, err
 			}
-			wait := func(delay time.Duration) {
+			wait := func(ctx context.Context, delay time.Duration) {
 				timer := time.NewTimer(delay)
 				defer timer.Stop()
 				select {
@@ -63,7 +62,7 @@ func cloneCollisionFilesystem(t *testing.T) (bool, string) {
 				case <-ctx.Done():
 				}
 			}
-			if err := detachCloneCollisionFilesystem(ctx, mount, image, run, os.Stat, wait, t.Logf); err != nil {
+			if err := detachCloneCollisionFilesystem(detachCtx, infoCtx, mount, image, run, os.Stat, wait, t.Logf); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -101,15 +100,36 @@ func cloneCollisionFilesystem(t *testing.T) (bool, string) {
 	return caseAliases, volume
 }
 
+// hdiutil info reports absolute paths even when TMPDIR was relative.
+func cloneCollisionDirectory(dir string) (string, error) {
+	absolute, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(absolute)
+}
+
+func cloneCollisionCleanupContexts(parent context.Context) (context.Context, context.Context, context.CancelFunc) {
+	// Keep the existing minute limit, including one second for output pipes,
+	// and reserve five seconds within it to inspect image state after a timeout.
+	infoCtx, cancelInfo := context.WithTimeout(parent, time.Minute-time.Second)
+	deadline, _ := infoCtx.Deadline()
+	detachCtx, cancelDetach := context.WithDeadline(infoCtx, deadline.Add(-5*time.Second))
+	return detachCtx, infoCtx, func() {
+		cancelDetach()
+		cancelInfo()
+	}
+}
+
 // Keep the retry decision injectable so Linux also exercises the macOS cleanup policy.
-func detachCloneCollisionFilesystem(ctx context.Context, mount, image string,
-	run func(...string) ([]byte, int, error), stat func(string) (os.FileInfo, error),
-	wait func(time.Duration), logf func(string, ...any),
+func detachCloneCollisionFilesystem(ctx, infoCtx context.Context, mount, image string,
+	run func(context.Context, ...string) ([]byte, int, error), stat func(string) (os.FileInfo, error),
+	wait func(context.Context, time.Duration), logf func(string, ...any),
 ) error {
 	var attempts []string
 	busy := false
 	for attempt := 1; attempt <= 5; attempt++ {
-		out, exitCode, err := run("detach", mount)
+		out, exitCode, err := run(ctx, "detach", mount)
 		attempts = append(attempts, fmt.Sprintf("attempt %d: exit %d: %v: %s", attempt, exitCode, err, out))
 		if err == nil {
 			return nil
@@ -120,13 +140,13 @@ func detachCloneCollisionFilesystem(ctx context.Context, mount, image string,
 		busy = true
 		delay := time.Second << (attempt - 1)
 		logf("hdiutil detach busy; retrying in %s (%s)", delay, attempts[len(attempts)-1])
-		wait(delay)
+		wait(ctx, delay)
 		if ctx.Err() != nil {
 			break
 		}
 	}
 	// Always retain the raw image state on failure, even without a prior busy result.
-	info, _, infoErr := run("info")
+	info, _, infoErr := run(infoCtx, "info")
 	var unmounted bool
 	var mountErr error
 	if busy && len(attempts) > 1 {
