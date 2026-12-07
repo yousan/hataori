@@ -33,15 +33,15 @@ export function endedAfter(r: Refusal, e: { kind: string; data?: { [field: strin
   return e.kind === "turn_ended" && typeof tn === "number" && tn > r.after;
 }
 
-// follow moves the running turn last known, last, to next, and reports
-// whether that ends r: next is known, and the turn last known, later than
-// r.after and named by a read that started after r, is no longer the one
-// running. It is how a turn's end is seen when its event was missed, as
-// while the event stream opens again. A turn not known, a read that names
-// the same turn again, a turn named only by an older read, and the start
-// of a turn keep r. last stays the last turn known.
-export function follow(r: Refusal | null, last: RunningTurn | null, next: RunningTurn): { ends: boolean; last: RunningTurn | null } {
-  if (!next.known) return { ends: false, last };
-  const ends = r !== null && last !== null && last.turn !== null && last.turn > r.after && last.read >= r.since && next.turn !== last.turn;
-  return { ends, last: next };
+// follow takes next, what the page now knows of the running turn, with
+// hi, the highest turn the page has known to run, and reports whether that
+// ends r: next is known, read after r, and shows that turn hi, later than
+// r.after, no longer runs (none runs, or a later one). It is how a turn's
+// end is seen when its event was missed, as while the event stream opens
+// again. A turn not known, an older read, a read that names turn hi again
+// and the start of a turn keep r. hi grows with next.
+export function follow(r: Refusal | null, hi: number | null, next: RunningTurn): { ends: boolean; hi: number | null } {
+  if (!next.known) return { ends: false, hi };
+  const ends = r !== null && hi !== null && hi > r.after && next.read >= r.since && (next.turn === null || next.turn > hi);
+  return { ends, hi: next.turn === null || (hi !== null && hi >= next.turn) ? hi : next.turn };
 }

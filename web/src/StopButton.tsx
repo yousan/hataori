@@ -106,7 +106,7 @@ export function StopButton({ x, subscribe, opens }: { x: ThreadInfo; subscribe: 
     refusedRef.current = r;
     setRefused(r);
   };
-  const lastTurn = useRef<RunningTurn | null>(null); // the last running turn known
+  const hiTurn = useRef<number | null>(null); // the highest turn known to run
   const gone = useRef(false);
   const stopRef = useRef<HTMLButtonElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
@@ -132,8 +132,8 @@ export function StopButton({ x, subscribe, opens }: { x: ThreadInfo; subscribe: 
     [subscribe, id],
   );
   useEffect(() => {
-    const f = follow(refusedRef.current, lastTurn.current, current);
-    lastTurn.current = f.last;
+    const f = follow(refusedRef.current, hiTurn.current, current);
+    hiTurn.current = f.hi;
     if (f.ends) show(null);
   }, [current]);
   // The focus follows the confirmation: into it when it opens, back to

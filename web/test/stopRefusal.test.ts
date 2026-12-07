@@ -6,18 +6,18 @@ import { endedAfter, follow, type Refusal, refusalOf, type RunningTurn, unknownT
 // running-turn hook says.
 type Step = { event: string; turn: number } | RunningTurn;
 
-// shown follows the steps as StopButton.tsx does after refusal r, from the
-// last turn known before it, and reports after each step whether r is still
-// shown. Like the hook, a turn_started or turn_ended event makes the
-// running turn not known until the next read.
-function shown(r: Refusal, before: RunningTurn, steps: Step[]): boolean[] {
-  let last: RunningTurn | null = before;
+// shown follows the steps as StopButton.tsx does after refusal r, with hi
+// the highest turn known to run before it, and reports after each step
+// whether r is still shown. Like the hook, a turn_started or turn_ended
+// event makes the running turn not known until the next read.
+function shown(r: Refusal, before: number, steps: Step[]): boolean[] {
+  let hi: number | null = before;
   let on = true;
   return steps.map((s) => {
     const next = "event" in s ? unknownTurn : s;
     if ("event" in s && on && endedAfter(r, { kind: s.event, data: { turn: s.turn } })) on = false;
-    const f = follow(on ? r : null, last, next);
-    last = f.last;
+    const f = follow(on ? r : null, hi, next);
+    hi = f.hi;
     if (f.ends) on = false;
     return on;
   });
@@ -34,7 +34,7 @@ const started = (turn: number) => ({ event: "turn_started", turn });
 test("a stale refusal survives the late end of the turn it was for", () => {
   const r = refusalOf("that turn is no longer running", 2, true, 5);
   assert.deepEqual(
-    shown(r, at(2, 4), [ended(2), at(null, 6), started(3), at(3, 7), unknownTurn, at(3, 8), ended(3), at(null, 9)]),
+    shown(r, 2, [ended(2), at(null, 6), started(3), at(3, 7), unknownTurn, at(3, 8), ended(3), at(null, 9)]),
     [true, true, true, true, true, true, false, false],
   );
 });
@@ -43,27 +43,33 @@ test("a stale refusal survives the late end of the turn it was for", () => {
 // read made after the refusal returns, ends it all the same.
 test("a refusal goes when the turn running at it ends before the next read", () => {
   const r = refusalOf("the turn goes on", 2, false, 5);
-  assert.deepEqual(shown(r, at(2, 4), [ended(2), at(null, 6)]), [false, false]);
+  assert.deepEqual(shown(r, 2, [ended(2), at(null, 6)]), [false, false]);
   const stale = refusalOf("that turn is no longer running", 2, true, 5);
-  assert.deepEqual(shown(stale, at(2, 4), [ended(2), started(3), ended(3), at(null, 8)]), [true, true, false, false]);
+  assert.deepEqual(shown(stale, 2, [ended(2), started(3), ended(3), at(null, 8)]), [true, true, false, false]);
 });
 
-// The end's event was missed (the stream opened again): a turn named by a
-// read after the refusal is seen to stop running.
+// The end's event was missed (the stream opened again): a read after the
+// refusal shows that a turn later than r.after no longer runs.
 test("a refusal goes when a turn read after it no longer runs", () => {
   const r = refusalOf("that turn is no longer running", 2, true, 5);
-  assert.deepEqual(shown(r, at(2, 4), [at(3, 5), unknownTurn, at(null, 6)]), [true, true, false]);
-  assert.deepEqual(shown(r, at(2, 4), [at(3, 5), at(4, 6)]), [true, false]);
+  assert.deepEqual(shown(r, 2, [at(3, 5), unknownTurn, at(null, 6)]), [true, true, false]);
+  assert.deepEqual(shown(r, 2, [at(3, 5), at(4, 6)]), [true, false]);
   const other = refusalOf("the turn goes on", 2, false, 5);
-  assert.deepEqual(shown(other, at(2, 4), [at(2, 5), at(null, 6)]), [true, false]);
+  assert.deepEqual(shown(other, 2, [at(2, 5), at(null, 6)]), [true, false]);
+  // Codex review of #1969: the refused turn ended before the first read
+  // after the refusal, and its event was missed.
+  assert.deepEqual(shown(other, 2, [at(null, 5)]), [false]);
+  assert.deepEqual(shown(other, 2, [at(3, 5)]), [false]);
 });
 
 test("a turn not known, an older read or a start keeps a refusal", () => {
   const r = refusalOf("that turn is no longer running", 2, true, 5);
-  assert.deepEqual(follow(r, at(3, 6), unknownTurn), { ends: false, last: at(3, 6) });
-  assert.deepEqual(follow(r, at(3, 4), at(null, 6)), { ends: false, last: at(null, 6) });
-  assert.deepEqual(follow(r, at(null, 6), at(3, 7)), { ends: false, last: at(3, 7) });
-  assert.deepEqual(follow(r, at(2, 6), at(null, 7)), { ends: false, last: at(null, 7) });
+  assert.deepEqual(follow(r, 3, unknownTurn), { ends: false, hi: 3 });
+  assert.deepEqual(follow(r, 3, at(null, 4)), { ends: false, hi: 3 });
+  assert.deepEqual(follow(r, 2, at(3, 7)), { ends: false, hi: 3 });
+  assert.deepEqual(follow(r, 3, at(3, 7)), { ends: false, hi: 3 });
+  assert.deepEqual(follow(r, 2, at(null, 7)), { ends: false, hi: 2 });
+  assert.deepEqual(follow(r, null, at(null, 7)), { ends: false, hi: null });
   assert.equal(endedAfter(r, { kind: "turn_ended", data: { turn: 2 } }), false);
   assert.equal(endedAfter(r, { kind: "turn_started", data: { turn: 3 } }), false);
   assert.equal(endedAfter(r, { kind: "turn_ended", data: { turn: 3 } }), true);
