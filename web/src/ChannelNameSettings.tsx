@@ -32,7 +32,7 @@ function ChannelNameEditor({ scope }: { scope: string }) {
   const [current, setCurrent] = useState<Setting | null>(null);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<"saved" | "error" | null>(null);
+  const [result, setResult] = useState<"saved" | "invalid" | "error" | null>(null);
   const load = async () => {
     setBusy(true); setResult(null); setCurrent(null);
     try { const value = await read(scope); setCurrent(value); setName(value.name); }
@@ -42,12 +42,18 @@ function ChannelNameEditor({ scope }: { scope: string }) {
   const save = async () => {
     if (!current || busy) return;
     setBusy(true); setResult(null);
+    // The server refuses surrounding spaces, so send what it would keep and
+    // check the read-back against that.
+    const wanted = name.trim();
     try {
-      const out = await act(path, { scope, version: current.version, name });
+      const out = await act(path, { scope, version: current.version, name: wanted });
+      // A name the server refuses as invalid changed nothing: keep the form
+      // and the typed text so the person can correct it.
+      if (!out.ok && out.status === 400) { setResult("invalid"); return; }
       if (!out.ok) throw Error();
       const actual = await read(scope);
-      if (actual.name !== name) throw Error();
-      setCurrent(actual); setResult("saved");
+      if (actual.name !== wanted) throw Error();
+      setCurrent(actual); setName(actual.name); setResult("saved");
     } catch { setCurrent(null); setResult("error"); }
     finally { setBusy(false); }
   };
@@ -59,6 +65,6 @@ function ChannelNameEditor({ scope }: { scope: string }) {
       <p>{t("channelName.clear")}</p>
       <button type="submit" data-channel-name="save" disabled={busy}>{t("channelName.save")}</button>
     </form>}
-    {result && <p role="status" data-channel-name-result={result}>{t(result === "saved" ? "channelName.saved" : "channelName.error", { name: current?.name || t("channelName.fallback") })}</p>}
+    {result && <p role="status" data-channel-name-result={result}>{t(result === "saved" ? "channelName.saved" : result === "invalid" ? "channelName.invalid" : "channelName.error", { name: current?.name || t("channelName.fallback") })}</p>}
   </div>;
 }
