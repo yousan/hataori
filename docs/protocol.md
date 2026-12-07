@@ -19,7 +19,7 @@ Programs outside the daemon (the `hataori` command, a supervisor, a dashboard, p
 
 ## Versions
 
-The protocol version is `major.minor`, now **4.6**. Both hellos carry it.
+The protocol version is `major.minor`, now **4.10**. Both hellos carry it.
 
 - A client and a daemon whose **major** numbers differ refuse each other. The refusal names both versions, for example `protocol version mismatch: client speaks 2.0, daemon speaks 3.0`.
 - With the same major number and different minor numbers they work together.
@@ -49,6 +49,8 @@ Events are stored, and a reader reads them from a position, possibly long after 
 **Golden files.** `internal/wire/testdata/protocol/<version>/` holds one encoded example of every message, of every operation's request and response, and of every event kind, exactly as they go over the socket. `internal/wire/testdata/protocol/SUMS` holds the checksum of each version's directory. A test fails when an encoding differs from its golden file, and when a version's golden files differ from the checksum recorded for that version. To change an encoding: change the version by the rules above, then run `go test ./internal/wire -run Golden -update`, which writes the new version's directory and its line in `SUMS`. The directories of earlier versions stay as they are.
 
 **Text is optional.** Every field that holds text written by a person or an agent (prompts, answers, questions, terminal output) is optional, so it can be left out for a reader that may not read it.
+
+**Approval text validation.** A proposed `Start` or `Send`, and `AskInterrupt`'s reason, is refused before its request/event is stored if its text exceeds 32 KiB, is not UTF-8, or contains characters that do not show. These are controls other than line feed/tab, format and default-ignorable characters, blank letters, Unicode line/paragraph separators, private-use characters and noncharacters. U+200D and U+FE0F are allowed only inside listed Unicode 18.0 emoji sequences; extra selectors/joiners and tag characters are refused. The existing `refused` response names the refused character and its one-based UTF-8 byte position. This validation and literal chat presentation add no message, field, event or error code and change no encoding or protocol version.
 
 ## Messages
 
@@ -240,6 +242,8 @@ Gives input to a thread. A thread with an open question takes it as the answer; 
 Since 3.18 the input hook points run in the call, before the input is accepted, as for `Start`: a stopped input is `stopped`, takes nothing, and writes no event. An answer to an open question runs `before_agent_run` only, and reaches the agent as given, as the supervisor's mark does not go before it. A key accepted before, and a closed or removed thread, run no hook. The reason an approved `AskInterrupt` gives the thread is a `Send` too: a stopped one makes the approving `Answer` `stopped`, and the approval stays open.
 
 On a supervisor's connection (a token, since 2.2) `busy` is always taken as 0: a `Send` with 1 or 2 to a running thread is refused with `busy` and logged, nothing is queued and the turn goes on. There, and in `Start`, the daemon puts the line `From the supervisor of this channel:` before the input's text; the `input` event has the text with that line, and the thread's title is made without it. A `Send` that answers an open question is not marked: the agent gets the answer, and the `answer` event its text, as given.
+
+A worker's accepted `Start` or `Send` from a confined connection records that connection's thread as its home inside the daemon (#877); an approved proposal retains its original connection's thread. No request or event gains a field, and a client cannot choose the home. A deferred instruction retains its issuer and changes the home when dispatched and accepted; queueing alone changes none. Person input and repeated or refused calls leave it alone. Worker completions and startup failures wake that home; a closed, failed or missing home falls back to the scope's own supervisor thread. Conversation wakes resume the existing conversation, refuse an open question, and wait for a conversation place. Own-thread wakes retain the fresh-conversation behavior below. This changes no encoding or protocol version.
 
 A `Send` to a supervisor's thread whose session answers a wake in a conversation of its own (design, section 7.1) is answered `busy` whatever `busy` says, from when that conversation is started until it has ended and the session sleeps: the input is for the thread's own conversation, which the next `Send` then resumes. An answer to a question that the wake's conversation asked is taken as usual.
 
@@ -791,7 +795,7 @@ Result: [`ClientState`]
 
 ### Operation `Forge`
 
-Since 3.27. One read of a forge, read only, for a repository of the caller's scope (design, section 7.1): its issues, one issue with its comments, its pull requests, one pull request with its reviews, comments, changed files, merge state, merge commit and the checks of its head, or the checks and commit statuses of a branch, a tag or a commit. Only the daemon answers it, on a supervisor's token connection, for a repository its scope lists under `supervisor.repos`, named as listed there or by its forge name (`<owner>/<name>`, of any case), that has a forge name and a forge of the instance (`forges`) that serves its address; any other repository is `forbidden`, and nothing is read. Every other connection reaches the core, which answers `not_supported`. The daemon makes the request with the forge's token, which no message carries. Text written by an author without write access to the repository (a title, a pull request's branch, a body, a comment, a review) is left out unless the scope's `supervisor.trusted_authors` lists that login; the item then has `withheld` and still names its author. In a pull request so withheld, the paths of its changed files and of the comments on them, and the names of its head's checks, are left out too. A `checks` read leaves out the names of the checks of a ref that is a commit (4 to 40 hexadecimal digits) or a pull request's ref (one with a part `pull`), since whoever wrote that commit may have named them; a branch or a tag has them. The answer is the daemon's: the text left out never goes on the socket. No CI log is read. A forge's refusal or rate limit is `error`, with the forge's reason in its message. A daemon before 3.27 answers `not_supported`.
+Since 3.27. One read of a forge, read only, for a repository of the caller's scope (design, section 7.1): its issues, one issue with its comments, its pull requests, one pull request with its reviews, comments, changed files, merge state, merge commit and the checks of its head, or the checks and commit statuses of a branch, a tag or a commit. Only the daemon answers it, on a supervisor's token connection, for a repository its scope lists under `supervisor.repos`, named as listed there or by its forge name (`<owner>/<name>`, of any case), that has a forge name and a forge of the instance (`forges`) that serves its address; any other repository is `forbidden`, and nothing is read. Every other connection reaches the core, which answers `not_supported`. The daemon makes the request with the forge's token, which no message carries. Text written by an author without verified write access to the repository (a title, a pull request's branch, a body, a comment, a review) is left out unless the scope's `supervisor.trusted_authors` lists that login; the item then has `withheld` and still names its author. In a pull request so withheld, the paths of its changed files and of the comments on them, and the names of its head's checks, are left out too. A `checks` read leaves out the names of the checks of a ref that is a commit (4 to 40 hexadecimal digits) or a pull request's ref (one with a part `pull`), since whoever wrote that commit may have named them; a branch or a tag has them. The answer is the daemon's: the text left out never goes on the socket. No CI log is read. A forge's content-read refusal or rate limit is `error`, with the forge's reason in its message. A failed auxiliary author-permission lookup instead leaves that author unverified without failing the content read. A daemon before 3.27 answers `not_supported`.
 
 Since 3.29, the read `deployed` tells whether a commit, or a pull request's merge commit, is in the running daemon's build: the commit its build info records (`vcs.revision`, as `hataori version` shows it, and `vcs.modified`), and whether the commit asked about is that commit or an ancestor of it, as the forge compares the two. An unmerged pull request is answered `merged` false, with no comparison. When the build info records no commit, or the forge cannot tell (it does not know one of the commits, or refuses), `in` is absent and `reason` says why; only a refusal of the pull request's read is an `error`. A daemon before 3.29 answers it `error`, as a read it does not know.
 
@@ -818,6 +822,14 @@ Since 3.32. Sets a reminder of the caller's scope, a wake of its supervisor at a
 
 Result: `RemindAnswer`
 
+### Operation `HostStatus`
+
+Since 4.8. Read the local host's current resources through a supervisor's token connection (its own thread, a conversation or a lookup), in every autonomy mode. The daemon binds the collector and root when it binds the token; the request cannot choose a root, scope or machine. Other connections return `not_supported`. A caller whose bound scope is no longer readable or configured, or whose bound confined thread is missing, closed or removed, is refused. No external command is run and no observation is stored.
+
+No arguments.
+
+Result: `HostStatus`
+
 ### Operation `Files`
 
 Since 3.41. Lists, reads or writes files of the directory of the caller's scope's supervisor (design, section 7.1, "No write is lost"). The scope and the thread are the connection's: nothing in the request names them, and no connection reaches another scope's directory. Only the daemon answers it, on a supervisor's token connection, in every autonomy, and it counts as nothing of the budget. Every other connection reaches the core, which answers `not_supported`, as a daemon before 3.41 does.
@@ -842,9 +854,60 @@ A write or an edit that does not fit what is there now changes nothing and is an
 
 Result: `FilesAnswer`
 
+### Operation `PluginViews`
+
+Since 4.7. Owner-only dashboard view discovery. Requires `OpRead`, the current nonempty
+owner principal and a text-capable caller. The core's central check rechecks
+each exact plugin/view against the effective enabled config grant; refusals
+are logged. Only manifest-declared `audience: "owner"` views explicitly listed
+in `plugins[].dashboard_views` appear. Omission/empty grant means none. Neither
+this operation nor `PluginView` can be granted to plugin callers. No arguments.
+
+Result: [`PluginView`]
+
+### Operation `PluginView`
+
+Since 4.7. Read structured data for one exact granted view, checked by the same central
+function before and after the request. A changed owner or revoked grant
+discards an in-flight answer with `forbidden`. No worker, scope, conversation,
+model, budget or existing operation grant changes. The deadline is at most
+15 seconds (or the caller's earlier deadline). A stopped, disconnected, slow,
+unsupported or invalid plugin response is a sanitized `error`, not raw plugin
+text. Other dashboard operations remain available. Invalid queries are `error`.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `plugin` | string | required | exact enabled plugin ID |
+| `view` | string | required | exact explicitly granted view ID |
+| `query` | `PluginViewQuery` | required | bounded time-series query |
+
+Result: `PluginViewData`
+
 ## Requests the daemon sends
 
 Since 3.16. The daemon sends these to a plugin, on a connection made with the plugin's token that is not a stream: the oldest such connection that is still open. A connection that becomes a stream takes none from then on, so a plugin keeps one connection for requests, as the project's client does, and follows events on others. Until the daemon has read a connection's first request, it does not know that the connection will be a stream, and may send a request on it: a client skips such a line, unanswered, on its stream, and the daemon counts the request as failed once the stream starts. A plugin that does not know one answers `not_supported`, as for any request.
+
+### Request `plugin_view`
+
+Since 4.7. Owner-authorized view data request on the plugin's existing oldest non-stream
+token-bound connection. It carries no principal, input, conversation, terminal
+output or credentials. No new listener or executable page is introduced.
+The plugin returns data; the dashboard renders escaped labels and its own
+charts. Plugin HTML, scripts and supplied resource URLs are never executed.
+
+View-capable plugin peers opt into a maximum inbound newline-delimited wire
+record of 1 MiB + 64 KiB, enforced before JSON allocation, including unknown
+and error envelopes. The result itself is bounded to 1 MiB encoded JSON.
+Existing peers without view grants retain their established framing contract;
+outbound plugin operation results and event streams are unchanged.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `view` | string | required | granted view ID |
+| `query` | `PluginViewQuery` | required | bounded time-series query |
+| `left` | integer | required | remaining milliseconds, at most 15000 |
+
+Result: `PluginViewData`
 
 ### Request `hook`
 
@@ -898,6 +961,112 @@ Result: none
 
 ## Types
 
+### Type `HostStatus`
+
+Since 4.8. A fresh observation of the daemon's local host; `observed_at` is the UTC start of sequential collection, not an atomic snapshot or history. Each missing metric is unknown, never an implied zero; measured zero is retained. No remote machine or filesystem path is accepted. Memory uses Linux `MemAvailable`, not `MemFree`; unsupported platform metrics remain unknown.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `observed_at` | time | required | collection start, UTC RFC3339 |
+| `load_1m` | float64 | optional | absolute 1-minute average runnable/uninterruptible tasks, not divided by CPUs |
+| `load_5m` | float64 | optional | absolute 5-minute average tasks |
+| `load_15m` | float64 | optional | absolute 15-minute average tasks |
+| `cpus` | integer | optional | count of logical CPUs available to the daemon at startup (`runtime.NumCPU`, subject to process CPU affinity); not the total host CPU count, and later CPU allocation changes are not reflected |
+| `memory_available_bytes` | integer | optional | available memory, bytes |
+| `memory_total_bytes` | integer | optional | total memory, bytes |
+| `disk_available_bytes` | integer | optional | bytes available to an unprivileged user on the configured hataori root's filesystem |
+
+### Type `PluginView`
+
+Since 4.7. At most 8 declared views per plugin. Plugin/view IDs use the existing registry
+identifier rules. The plugin ID comes from the effective grant, not its view.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `plugin` | string | required | enabled plugin ID |
+| `id` | string | required | view ID |
+| `title` | `PluginViewTitle` | required | localized plain-text title |
+| `audience` | string | required | only `owner` |
+| `metrics` | [`PluginViewMetric`] | optional | at most 32 selectable metrics |
+
+### Type `PluginViewTitle`
+
+Since 4.7. Both titles are nonempty plain text, at most 256 UTF-8 bytes, without control
+characters. The dashboard chooses the current catalog language.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `en` | string | required | English title |
+| `ja` | string | required | Japanese title |
+
+### Type `PluginViewMetric`
+
+Since 4.7.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `id` | string | required | metric identifier |
+| `title` | `PluginViewTitle` | required | localized plain-text title |
+
+### Type `PluginViewQuery`
+
+Since 4.7. UTC Unix seconds, inclusive endpoints; `0 <= from <= to`, range at most 7 days,
+positive integral step, at most 1024 grid points. Larger ranges require an
+explicit larger step (7 days at 600 seconds fits); storage capacity is separate.
+An empty metric requests the plugin's default. Otherwise metric IDs match
+`[a-z][a-z0-9_.-]*`, at most 64 ASCII bytes. Optional host is at most 128 UTF-8
+bytes without controls. No query language, path or URL is interpreted.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `metric` | string | required | exact metric ID, or empty for the default |
+| `from` | integer | required | inclusive start |
+| `to` | integer | required | inclusive end |
+| `step` | integer | required | grid spacing in seconds |
+| `host` | string | optional | exact host label filter |
+
+### Type `PluginViewData`
+
+Since 4.7. At most 8 unique hosts and 8192 points total. Response metric must match a
+nonempty requested metric; every returned host must match an explicit filter.
+Unit is at most 32 UTF-8 bytes without controls. Reasons are fixed safe codes
+`[a-z0-9_]*`, at most 64 bytes, never raw upstream errors, paths, URLs or secrets.
+No response, query or series content is logged or persisted by the dashboard.
+Owner/session change, sign-out or a forbidden/revoked view clears displayed
+data and invalidates pending responses. A 15-second in-memory lease clears
+stale data even if a refresh never answers.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `metric` | string | required | metric ID |
+| `unit` | string | required | plain-text unit |
+| `series` | [`PluginViewSeries`] | required | bounded host series |
+| `status` | string | required | `ok`, `partial`, `unsupported`, `unavailable` |
+| `reason` | string | optional | safe reason code |
+
+### Type `PluginViewSeries`
+
+Since 4.7.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `host` | string | required | nonempty safe host label |
+| `points` | [`PluginViewPoint`] | required | ordered unique grid observations |
+
+### Type `PluginViewPoint`
+
+Since 4.7. Only observations exactly at requested grid timestamps qualify. An unaligned,
+missed or unsupported sample stays a null gap, never zero-filled, interpolated
+or silently bucketed. Absent timestamps also break chart paths. A real zero
+is a finite numeric `ok` value. The JSON value is required and nullable.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `at` | integer | required | UTC Unix seconds on the requested grid |
+| `value` | float64 | required | finite number for `ok`, JSON null otherwise |
+| `status` | string | required | `ok`, `missing`, `unsupported`, `unavailable` |
+| `reason` | string | optional | safe reason code |
+
 ### Type `LinkRef`
 
 Where a thread is shown: one conversation of one client; since 3.0. A thread has one or more, and a conversation links to one thread at most.
@@ -934,7 +1103,10 @@ A field left empty matches everything the caller may see. A `thread`, or the thr
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
 | `text` | string | required | what is given to the agent |
+| `scope_files` | [string] | optional | relative paths resolved only on a daemon-bound supervisor connection; since 4.10 |
 | `link` | `LinkRef` | optional | the conversation it came through, a link of the thread; the daemon keeps it only when it is one, and the `input` event names it; since 3.6 |
+
+`scope_files` is an optional array of relative paths consumed only on a daemon-bound supervisor connection (since 4.10). Ordinary callers are refused. The provider validates all files before a start/send, snapshots authorized files into private attachment storage, and passes only daemon-owned copy references to the core. No client-supplied path is accepted as an already delivered copy. Scope-file inputs currently require an ordinary local worker; remote requests refuse.
 
 ### Type `Answer`
 
@@ -1083,7 +1255,7 @@ The fields of `ThreadInfo`, and:
 | `terminal` | string | optional | as in `ThreadInfo` |
 | `confined` | boolean | optional | as in `ThreadInfo` |
 | `kind` | string | optional | as in `ThreadInfo` |
-| `requests` | [`Request`] | required | the open questions and approvals; open approvals asked here are listed whatever the thread state, and since 3.26 so are the open proposals shown here, and the approved ones whose outcome is not stored yet, as approvals with the choices Approve and Refuse; may be `null` |
+| `requests` | [`Request`] | required | the open questions and approvals; a question the agent asked without stopping its work stays listed while the thread runs or is idle, as one that stops it is while the thread waits, and `Send` and `Answer` answer it then, a `Send` to a running thread only with `busy` 1 or 2, which interrupts nothing; open approvals asked here are listed whatever the thread state, and since 3.26 so are the open proposals shown here, and the approved ones whose outcome is not stored yet, as approvals with the choices Approve and Refuse; may be `null` |
 | `recent` | string | required | the end of its last output, at most the bytes asked for: its `text` events in order, each a whole message of the agent, with a blank line (`\n\n`) between two of them, also between two turns; cut at the start of a character, and with no part of a blank line left at the cut. Before 3.12 the messages were joined with nothing between them, and the cut could fall inside a character |
 | `events` | [`Event`] | optional | its last events, as many as `events` asked for, newest last, each as `Events` delivers it; since 1.5 |
 | `cancelled` | [`CancelledPost`] | optional | its last posts that a plugin's `message_sending` handler cancelled, at most 20, newest last, from its `post_cancelled` events; absent for none. A summary, as `recent` is: a caller limited to some event kinds gets it whatever kinds it was granted; since 3.19 |
@@ -1179,6 +1351,7 @@ Since 1.4.
 | `uncommitted` | integer | required | files modified, staged or untracked, each once; ignored files are not counted, and untracked files add no lines |
 | `unpushed` | integer | required | commits reachable from the checked-out commit or a local branch and from no remote-tracking ref |
 | `fetched` | time | optional | when the remote-tracking refs were last updated, by a fetch, a push or the clone; absent when the repository does not say |
+| `filters_disabled` | boolean | optional | configured Git filters were disabled for this read; file and line counts compare raw bytes, so an unchanged filter-managed file may appear modified when its cached file times change; since 4.9 |
 
 ### Type `Reopened`
 
@@ -1416,7 +1589,7 @@ Who wrote an item's text, as the forge says. Since 3.27.
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
 | `login` | string | required | the author's login on the forge |
-| `write` | boolean | optional | the author has write access to the repository |
+| `write` | boolean | optional | the forge verified the author has write access to the repository; false or absent means unverified |
 
 ### Type `ForgeIssue`
 
@@ -1432,7 +1605,7 @@ One issue of a list. Since 3.27.
 | `assignees` | [string] | optional | the logins it is assigned to |
 | `updated` | time | required | its last change |
 | `url` | string | required | the page a person opens |
-| `withheld` | boolean | optional | its author has no write access and the scope does not trust them: its title and body are left out |
+| `withheld` | boolean | optional | its author has no verified write access and the scope does not trust them: its title and body are left out |
 
 ### Type `ForgeIssueList`
 
@@ -1498,7 +1671,7 @@ One pull request of a list. Since 3.27.
 | `author` | `ForgeAuthor` | required | who opened it |
 | `updated` | time | required | its last change |
 | `url` | string | required | the page a person opens |
-| `withheld` | boolean | optional | its author has no write access and the scope does not trust them: its title, branch and body are left out |
+| `withheld` | boolean | optional | its author has no verified write access and the scope does not trust them: its title, branch and body are left out |
 
 ### Type `ForgePullList`
 
@@ -1772,7 +1945,7 @@ Since 3.35. The chat service, or its driver, refused a row of the chat front end
 | `before` | string | optional | text the plugins' `before_prompt_build` handlers added before the input, which the agent got on lines of their own before `text`; absent when none did; since 3.18 |
 | `after` | string | optional | the same, after it; since 3.18 |
 | `via` | string | optional | the way of the daemon's own it came through when it came through no link: `dashboard` for input given in the dashboard; `terminal` for the prompt of a turn typed at the agent's terminal, when the agent reports it, written right after that turn's `turn_started` with the owner as `principal` and no `from` or `link` (since 3.24); `proposal` for the supervisor's input that a person approved as its proposal, with the supervisor as `principal` and `from` (since 3.26); absent for input through a link, from the control socket and from the supervisor's own sends; since 3.23 |
-| `files` | array | optional | attachment results, in service order: each has `name` and either `path` (only the generated copy name, no filesystem directory) or `reason` (skipped); no source URL; text, omitted for a reader without text access; since 4.5 |
+| `files` | array | optional | attachment results, in service order: each has `name` and either `path` (only the generated copy name, no filesystem directory) or `reason` (skipped); no source URL; scope-file copies also carry optional `size` (bytes, zero when absent) and `sha256` (lowercase SHA-256) since 4.10; text, omitted for a reader without text access; since 4.5 |
 
 ### Event `input_failed`
 
@@ -1823,7 +1996,7 @@ Since 3.39. Input of a conversation with the supervisor waits for others (`Send`
 | `link` | object | optional | the link it came through, as in `input`; since 3.6 |
 | `request` | string | optional | the request it answers, as in `request`; since 3.9 |
 | `via` | string | optional | as in `input`; since 3.23 |
-| `files` | array | optional | attachment results, in service order: each has `name` and either `path` (only the generated copy name, no filesystem directory) or `reason` (skipped); no source URL; text, omitted for a reader without text access; since 4.5 |
+| `files` | array | optional | attachment results, in service order: each has `name` and either `path` (only the generated copy name, no filesystem directory) or `reason` (skipped); no source URL; scope-file copies also carry optional `size` (bytes, zero when absent) and `sha256` (lowercase SHA-256) since 4.10; text, omitted for a reader without text access; since 4.5 |
 
 ### Event `stop`
 

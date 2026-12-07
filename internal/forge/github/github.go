@@ -1,6 +1,7 @@
 // Package github reads repository data through the GitHub REST API.
 //
 // Its complete list of request paths is:
+//   - /repos/<owner>/<repo>/collaborators/<login>/permission
 //   - /repos/<owner>/<repo>/issues
 //   - /repos/<owner>/<repo>/issues/<number>
 //   - /repos/<owner>/<repo>/issues/<number>/comments
@@ -220,9 +221,11 @@ func (c *client) get(ctx context.Context, path string, q url.Values, out any) (n
 		return false, err
 	}
 	defer resp.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-	if err != nil {
-		return false, err
+	b, readErr := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	// Preserve refusal headers even when its body cannot be read. Successful
+	// responses still require a complete body before decoding any evidence.
+	if readErr != nil {
+		b = nil
 	}
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		return false, errors.New("forge answered with a redirect")
@@ -254,6 +257,9 @@ func (c *client) get(ctx context.Context, path string, q url.Values, out any) (n
 			}
 		}
 		return false, e
+	}
+	if readErr != nil {
+		return false, readErr
 	}
 	if err := json.Unmarshal(b, out); err != nil {
 		return false, err
@@ -314,9 +320,9 @@ type textAuthor struct {
 	Association string `json:"author_association"`
 }
 
-// author maps the association to repository write access.
+// author preserves identity only. Association does not prove repository permission.
 func (a textAuthor) author() forge.Author {
-	return forge.Author{Login: a.User.Login, Write: a.Association == "OWNER" || a.Association == "MEMBER" || a.Association == "COLLABORATOR"}
+	return forge.Author{Login: a.User.Login}
 }
 
 // issue holds the fields read from an issue answer.
@@ -454,9 +460,14 @@ func (c *client) Issues(ctx context.Context, r forge.Repo, s forge.State) (forge
 		return out, errors.New("forge: invalid state")
 	}
 	a, e := pages(ctx, c, p+"/issues", c.listLimit, url.Values{"state": {string(s)}, "sort": {"updated"}, "direction": {"desc"}}, func(i issue) bool { return len(i.PR) == 0 })
+	resolve := c.authorResolver(ctx, r)
 	out.More = a.More
 	for _, v := range a.Items {
-		out.Items = append(out.Items, v.item())
+		item := v.item()
+		if e == nil {
+			resolve(&item.Author)
+		}
+		out.Items = append(out.Items, item)
 	}
 	return out, e
 }
@@ -472,20 +483,29 @@ func (c *client) Pulls(ctx context.Context, r forge.Repo, s forge.State) (forge.
 		return out, errors.New("forge: invalid state")
 	}
 	a, e := pages[pull](ctx, c, p+"/pulls", c.listLimit, url.Values{"state": {string(s)}, "sort": {"updated"}, "direction": {"desc"}}, nil)
+	resolve := c.authorResolver(ctx, r)
 	out.More = a.More
 	for _, v := range a.Items {
-		out.Items = append(out.Items, v.item())
+		item := v.item()
+		if e == nil {
+			resolve(&item.Author)
+		}
+		out.Items = append(out.Items, item)
 	}
 	return out, e
 }
 
 // comments reads a bounded list of conversation or review comments.
-func (c *client) comments(ctx context.Context, p string) (forge.List[forge.Comment], error) {
+func (c *client) comments(ctx context.Context, p string, resolve func(*forge.Author)) (forge.List[forge.Comment], error) {
 	var out forge.List[forge.Comment]
 	a, e := pages[comment](ctx, c, p, c.detailLimit, nil, nil)
 	out.More = a.More
 	for _, v := range a.Items {
-		out.Items = append(out.Items, v.item())
+		item := v.item()
+		if e == nil {
+			resolve(&item.Author)
+		}
+		out.Items = append(out.Items, item)
 	}
 	return out, e
 }
@@ -501,9 +521,11 @@ func (c *client) Issue(ctx context.Context, r forge.Repo, n int) (forge.IssueDet
 	if _, e = c.get(ctx, p, nil, &i); e != nil {
 		return out, e
 	}
+	resolve := c.authorResolver(ctx, r)
 	out.Issue = i.item()
+	resolve(&out.Author)
 	out.Body = i.Body
-	out.Comments, e = c.comments(ctx, p+"/comments")
+	out.Comments, e = c.comments(ctx, p+"/comments", resolve)
 	return out, e
 }
 
@@ -518,7 +540,9 @@ func (c *client) Pull(ctx context.Context, r forge.Repo, n int) (forge.PullDetai
 	if _, e = c.get(ctx, p, nil, &x); e != nil {
 		return out, e
 	}
+	resolve := c.authorResolver(ctx, r)
 	out.Pull = x.item()
+	resolve(&out.Author)
 	out.Body = x.Body
 	out.Head = x.Head.SHA
 	out.Merged = x.Merged || x.MergedAt != nil
@@ -532,13 +556,15 @@ func (c *client) Pull(ctx context.Context, r forge.Repo, n int) (forge.PullDetai
 	}
 	out.Reviews.More = reviews.More
 	for _, v := range reviews.Items {
-		out.Reviews.Items = append(out.Reviews.Items, forge.Review{Author: v.author(), State: v.State, Body: v.Body, Submitted: v.Submitted, URL: v.URL})
+		a := v.author()
+		resolve(&a)
+		out.Reviews.Items = append(out.Reviews.Items, forge.Review{Author: a, State: v.State, Body: v.Body, Submitted: v.Submitted, URL: v.URL})
 	}
 	ip, _ := numberPath(r, n, "issues")
-	if out.Comments, e = c.comments(ctx, ip+"/comments"); e != nil {
+	if out.Comments, e = c.comments(ctx, ip+"/comments", resolve); e != nil {
 		return out, e
 	}
-	if out.ReviewComments, e = c.comments(ctx, p+"/comments"); e != nil {
+	if out.ReviewComments, e = c.comments(ctx, p+"/comments", resolve); e != nil {
 		return out, e
 	}
 	files, e := pages[file](ctx, c, p+"/files", c.detailLimit, nil, nil)
@@ -615,7 +641,10 @@ type status struct {
 	URL            string `json:"target_url"`
 }
 
-// Checks reads check runs and commit statuses for a ref.
+var commitSHA = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
+
+// Checks resolves a ref through its combined status, then reads every check-run
+// page at that immutable commit. Neither read requires a check or status to exist.
 func (c *client) Checks(ctx context.Context, r forge.Repo, ref string) (forge.Checks, error) {
 	var out forge.Checks
 	p, e := repoPath(r)
@@ -626,7 +655,22 @@ func (c *client) Checks(ctx context.Context, r forge.Repo, ref string) (forge.Ch
 	if e != nil {
 		return out, e
 	}
-	p += "/commits/" + ref
+	p += "/commits/"
+	var s struct {
+		SHA, State string
+		Statuses   []status `json:"statuses"`
+	}
+	// Commit statuses take one page of at most 100. Resolve even when no
+	// statuses exist; a check-run list may be empty and cannot identify its ref.
+	statusNext, e := c.get(ctx, p+ref+"/status", page(1, c.pageSize), &s)
+	if e != nil {
+		return out, e
+	}
+	if !commitSHA.MatchString(s.SHA) || (commitSHA.MatchString(ref) && !strings.EqualFold(ref, s.SHA)) {
+		return forge.Checks{}, errors.New("github: inconsistent checks commit")
+	}
+	out.Commit = s.SHA
+	p += s.SHA
 	for n := 1; n <= c.pages; n++ {
 		var a struct {
 			Total int        `json:"total_count"`
@@ -634,14 +678,16 @@ func (c *client) Checks(ctx context.Context, r forge.Repo, ref string) (forge.Ch
 		}
 		next, e := c.get(ctx, p+"/check-runs", page(n, c.pageSize), &a)
 		if e != nil {
-			return out, e
+			return forge.Checks{}, e
 		}
 		for _, v := range a.Runs {
+			if !strings.EqualFold(v.Head, out.Commit) {
+				return forge.Checks{}, errors.New("github: inconsistent checks commit")
+			}
 			if len(out.Items.Items) >= c.detailLimit {
 				out.Items.More = true
 				break
 			}
-			out.Commit = v.Head
 			out.Items.Items = append(out.Items.Items, forge.Check{Kind: forge.CheckRun, Name: v.Name, State: v.Status, Conclusion: v.Conclusion, URL: v.URL})
 		}
 		if len(out.Items.Items) >= c.detailLimit || n == c.pages {
@@ -652,24 +698,12 @@ func (c *client) Checks(ctx context.Context, r forge.Repo, ref string) (forge.Ch
 			break
 		}
 	}
-	var s struct {
-		SHA, State string
-		Statuses   []status `json:"statuses"`
-	}
-	// Commit statuses take one page of at most 100.
-	next, e := c.get(ctx, p+"/status", page(1, c.pageSize), &s)
-	if e != nil {
-		return out, e
-	}
-	if out.Commit == "" {
-		out.Commit = s.SHA
-	}
 	if len(s.Statuses) > 0 {
 		out.State = s.State
 	}
 	for _, v := range s.Statuses {
 		out.Items.Items = append(out.Items.Items, forge.Check{Kind: forge.CommitStatus, Name: v.Context, State: v.State, URL: v.URL})
 	}
-	out.Items.More = out.Items.More || next
+	out.Items.More = out.Items.More || statusNext
 	return out, nil
 }

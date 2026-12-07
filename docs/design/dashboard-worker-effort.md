@@ -43,7 +43,47 @@ matching the committed version, agent and effective value. Uncertain/refused or
 changed results remove the editor until a fresh read. No raw configuration or
 provider interface is exposed. All local runtime evidence uses synthetic fixtures.
 
-Full exact ready-head and actual-main CI, independent implementation and separate
-privacy/authority review plus mandatory Claude review remain required. Generated
-page integration must coordinate the existing pinned desktop companion proof;
-no desktop/proof owner gate is waived. Operator rollout remains separate.
+## Recorded source generations
+
+The accepted option (a) from the #1174 maintainer decision also applies here.
+`ObserveWorkerEffort` runs explicitly after configuration assembly, before requests
+and recovery. In-process embedders must use the same startup order; requests
+cannot initialize or retry a failed observer. A separate source journal binds
+scope existence, configured client, current owner, default agent/model and
+inherited effort. Successfully observed changes rotate a random generation;
+removed scopes retain tombstones. A later return to a recorded source cannot
+revive an earlier override or CAS token, including when no value existed then.
+Healthy unchanged-source restarts preserve the saved override/version.
+
+Observation is optional and bounded to one second. A failed source write disables
+this Core's preference operations but does not stop ordinary recorded-work
+recovery. If intermediate B left no record, returning A may expose its old saved
+effort AND version; that is the accepted availability tradeoff. No startup-fatal
+witness or per-restart expiry is introduced. A failed older Core never retries
+observation through requests, and an initialized superseded Core cannot reclaim a
+new generation. Existing/resumed sessions, proposal replay and accepted keys keep
+their recorded choices; this change adds no recovery dependency.
+
+A defensive post-start source transition commits independently of the value
+transaction and request cancellation. Every read/save compares its frozen observed
+fingerprint/generation to the live source inside its value transaction. It
+acquires that observation before the transaction: no source-observer mutex is
+acquired from a value transaction. A failed/invalid/canceled save cannot roll back
+recorded source history. Value-table errors cannot erase the independent journal.
+The initial effort table and separate source table are appended after all actual
+main migrations, leaving main's migration prefix unchanged.
+
+The #1230 model-control bridge remains separate, inactive integration work. Its
+existing Read/Write contract uses the caller's reader/transaction, never a nested
+transaction or commit, and needs a frozen observation provided before that
+transaction. This patch supplies no model operation, trusted target producer,
+protocol extension, combined model/effort activation or new authority. The
+ordinary-start insertion retains existing authority, explicit/proposal/confined
+precedence and accepted-key ordering.
+
+Required final-source independent Codex sol/medium implementation, actual Claude
+and DISTINCT authority/privacy receipts precede 405's exact hosted train and
+landing gates. Completion requires newest containing-main applicable CI and
+native critical steps with exact run SHA/ancestry and issue closure. Local focused
+Linux checks, cross-builds and policy skips do not replace that evidence. Operator
+rollout remains separate. Serial #1174 -> #1226 -> #1175 -> #1176 -> #1177 stays.

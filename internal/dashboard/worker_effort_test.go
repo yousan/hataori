@@ -16,6 +16,7 @@ func TestWorkerEffortHTTPAuthorityVersionAndErrors(t *testing.T) {
 	f.s.For = func(person string) (control.API, bool) {
 		return f.c.As(control.Caller{Principal: control.Principal(person), Scopes: []string{"scope-one"}, May: control.OpRead | control.OpTrust, Via: "dashboard"}), true
 	}
+	f.c.ObserveWorkerEffort(t.Context())
 	token, err := f.s.newSession(f.now.Add(time.Hour), "ada", control.WayLocal, time.Time{})
 	if err != nil {
 		t.Fatal(err)

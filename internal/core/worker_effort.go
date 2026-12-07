@@ -38,14 +38,33 @@ func (a *api) allowWorkerEffort(scope, op string, write bool) error {
 	return nil
 }
 
-func (c *Core) readWorkerEffort(ctx context.Context, q interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}, scope string) (control.WorkerEffort, int64, error) {
-	sc := c.Scopes[scope]
+// The source fingerprint identifies only the configured future-ordinary default.
+// It includes removed scopes so observed removals keep a durable tombstone.
+func (c *Core) workerEffortBinding(scope string) string {
+	sc, exists := c.Scopes[scope]
 	agent := cmp.Or(sc.Agent, c.Agent)
 	model, configured := c.ModelOf(scope, agent, "", "")
+	return preferenceSum([]any{scope, exists, sc.Owner, c.People.Owner(), agent, model, configured})
+}
+
+func (c *Core) readWorkerEffort(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, scope string, observed workerEffortSource) (control.WorkerEffort, int64, error) {
+	sc := c.Scopes[scope]
+	agent := cmp.Or(sc.Agent, c.Agent)
+	_, configured := c.ModelOf(scope, agent, "", "")
 	out := control.WorkerEffort{Scope: scope, Agent: agent, Configured: configured, Effective: configured}
-	binding := preferenceSum([]string{scope, sc.Owner, c.People.Owner(), agent, model, configured})
+	var live workerEffortSource
+	if err := q.QueryRowContext(ctx, `SELECT source,generation FROM dashboard_worker_effort_sources WHERE scope=?`, scope).Scan(&live.fingerprint, &live.generation); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return out, 0, control.ErrPreferenceConflict
+		}
+		return out, 0, errWorkerEffortUnavailable
+	}
+	if live != observed || live.fingerprint != c.workerEffortBinding(scope) {
+		return out, 0, control.ErrPreferenceConflict
+	}
+	binding := workerEffortValueBinding(live)
 	var kept, effort string
 	var revision int64
 	err := q.QueryRowContext(ctx, `SELECT binding,effort,revision FROM dashboard_worker_effort WHERE scope=?`, scope).Scan(&kept, &effort, &revision)
@@ -66,7 +85,17 @@ func (a *api) workerEffortForStart(ctx context.Context, r control.StartRequest, 
 	if confined || r.Effort != "" || a.caller.Via == control.ViaProposal || chosen != cmp.Or(a.c.Scopes[r.Scope].Agent, a.c.Agent) {
 		return inherited, nil
 	}
-	preference, _, err := a.c.readWorkerEffort(ctx, a.c.Store.DB, r.Scope)
+	source, err := a.c.workerEffortSource(ctx, r.Scope)
+	if err != nil {
+		return inherited, err
+	}
+	var preference control.WorkerEffort
+	err = a.c.Store.Update(ctx, func(tx *store.Tx) error {
+		var err error
+		preference, _, err = a.c.readWorkerEffort(ctx, tx, r.Scope, source)
+		return err
+	})
+	a.c.workerEffortReadError(err)
 	return preference.Effective, err
 }
 
@@ -74,7 +103,17 @@ func (a *api) WorkerEffort(ctx context.Context, scope string) (control.WorkerEff
 	if err := a.allowWorkerEffort(scope, "WorkerEffort", false); err != nil {
 		return control.WorkerEffort{}, err
 	}
-	out, _, err := a.c.readWorkerEffort(ctx, a.c.Store.DB, scope)
+	source, err := a.c.workerEffortSource(ctx, scope)
+	if err != nil {
+		return control.WorkerEffort{}, err
+	}
+	var out control.WorkerEffort
+	err = a.c.Store.Update(ctx, func(tx *store.Tx) error {
+		var err error
+		out, _, err = a.c.readWorkerEffort(ctx, tx, scope, source)
+		return err
+	})
+	a.c.workerEffortReadError(err)
 	return out, err
 }
 
@@ -82,27 +121,30 @@ func (a *api) SetWorkerEffort(ctx context.Context, scope, version, effort string
 	if err := a.allowWorkerEffort(scope, "SetWorkerEffort", true); err != nil {
 		return control.WorkerEffort{}, err
 	}
+	source, err := a.c.workerEffortSource(ctx, scope)
+	if err != nil {
+		return control.WorkerEffort{}, err
+	}
 	if effort != "" && !slices.Contains(control.Efforts, effort) {
 		return control.WorkerEffort{}, control.ErrPreferenceInvalid
 	}
 	var out control.WorkerEffort
-	err := a.c.Store.Update(ctx, func(tx *store.Tx) error {
-		current, revision, err := a.c.readWorkerEffort(ctx, tx, scope)
+	err = a.c.Store.Update(ctx, func(tx *store.Tx) error {
+		current, revision, err := a.c.readWorkerEffort(ctx, tx, scope, source)
 		if err != nil {
 			return err
 		}
 		if version == "" || current.Version != version {
 			return control.ErrPreferenceConflict
 		}
-		sc := a.c.Scopes[scope]
-		model, configured := a.c.ModelOf(scope, current.Agent, "", "")
-		binding := preferenceSum([]string{scope, sc.Owner, a.c.People.Owner(), current.Agent, model, configured})
+		binding := workerEffortValueBinding(source)
 		if _, err := tx.ExecContext(ctx, `INSERT INTO dashboard_worker_effort(scope,binding,effort,revision) VALUES(?,?,?,?)
 			ON CONFLICT(scope) DO UPDATE SET binding=excluded.binding,effort=excluded.effort,revision=excluded.revision`, scope, binding, effort, revision+1); err != nil {
 			return err
 		}
-		out, _, err = a.c.readWorkerEffort(ctx, tx, scope)
+		out, _, err = a.c.readWorkerEffort(ctx, tx, scope, source)
 		return err
 	})
+	a.c.workerEffortReadError(err)
 	return out, err
 }

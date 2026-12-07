@@ -203,6 +203,7 @@ func TestSupervisorStartsOnlyInItsRepos(t *testing.T) {
 // A scope that lists no repos gets no start from its supervisor, and the
 // daemon says so in one line at start; the owner's start is unchanged.
 func TestSupervisorWithoutReposStartsNothing(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t, func(cfg map[string]any) {
 		delete(cfg["scopes"].([]map[string]any)[0]["supervisor"].(map[string]any), "repos")
 	})

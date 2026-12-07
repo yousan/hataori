@@ -56,7 +56,7 @@ func TestOpenNewThenAgain(t *testing.T) {
 		t.Fatalf("journal_mode = %q", mode)
 	}
 	want := tables(t, s)
-	if want != "agent_limits,approvals,chat_cursors,chat_held,chat_inbound,chat_logins,chat_named,chat_notices,chat_outbox,chat_reopen_held,chat_senders,chat_triggers,dashboard_access_attempts,dashboard_access_keys,dashboard_access_requests,dashboard_setup_instance,dashboard_setups,dashboard_worker_effort,deferred_sends,events,inbox,input_attachments,links,login_outage_threads,login_outages,machine_absence_notices,machine_agent_health,machine_availability,machine_catchup,machine_health,machine_held_actions,machine_inventory,machine_main_identity,machine_rejected_inputs,machine_reservations,machine_run_history,machines,names,pending_inputs,pending_placements,placement_mode,plugin_outages,proposals,requests,schema_version,session_files,session_io_sources,session_machine_actions,session_machine_runs,session_pauses,session_read_proofs,session_reads,sessions,sqlite_sequence,startup_steps,supervisor_asked,supervisor_dirs,supervisor_docs,supervisor_files,supervisor_given,supervisor_reminders,supervisor_wakes,supervisor_writes,threads,trusted_files,turns,waiting_inputs,workspaces" {
+	if want != "agent_limits,agent_version_outages,approvals,chat_call_retries,chat_call_scans,chat_cursors,chat_held,chat_inbound,chat_logins,chat_named,chat_notices,chat_outbox,chat_reopen_held,chat_senders,chat_triggers,dashboard_access_attempts,dashboard_access_keys,dashboard_access_requests,dashboard_channel_name_sources,dashboard_channel_names,dashboard_conversation_limits,dashboard_setup_instance,dashboard_setups,dashboard_worker_effort,dashboard_worker_effort_sources,deferred_sends,events,inbox,input_attachments,links,login_outage_threads,login_outages,machine_absence_notices,machine_agent_health,machine_availability,machine_catchup,machine_health,machine_held_actions,machine_inventory,machine_main_identity,machine_rejected_inputs,machine_reservations,machine_run_history,machines,names,pending_inputs,pending_placements,placement_mode,plugin_outages,proposals,report_failures,report_offers,report_sends,report_sharing,report_summary_requests,requests,schema_version,session_files,session_io_sources,session_machine_actions,session_machine_runs,session_pauses,session_read_proofs,session_reads,sessions,sqlite_sequence,startup_steps,supervisor_asked,supervisor_conversation_given,supervisor_conversation_wakes,supervisor_dirs,supervisor_docs,supervisor_files,supervisor_given,supervisor_held,supervisor_reminders,supervisor_stops,supervisor_wakes,supervisor_writes,thread_homes,threads,trusted_files,turns,waiting_inputs,workspaces" {
 		t.Fatalf("tables = %s", want)
 	}
 	s.Close()
@@ -459,4 +459,37 @@ func TestThreadKindsOnUpgrade(t *testing.T) {
 	if len(after) != len(before) {
 		t.Fatalf("%d tables, %d before", len(after), len(before))
 	}
+}
+
+// An upgrade cannot tell when the current agent started. Keep counting its
+// existing tasks until a new launch records the boundary, and keep history.
+func TestAgentTurnBoundaryOnUpgrade(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "db")
+	step := slices.IndexFunc(migrations, func(m Migration) bool { return m.Name == "sessions.agent_after_turn" })
+	if step < 0 {
+		t.Fatal("no step sessions.agent_after_turn")
+	}
+	s, err := open(ctx, path, migrations[:step])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO threads (id, scope, key, started_by, state, created_at, updated_at) VALUES (1, 's', 't1', 'p', 'idle', 1, 2)`,
+		`INSERT INTO sessions (id, thread_id, agent, state, created_at, updated_at) VALUES (1, 1, 'fake', 'idle', 1, 2)`,
+		`INSERT INTO turns (id, session_id, started_by, started_at, ended_at, status, background) VALUES (1, 1, 'caller', 1, 2, 'completion', 2)`,
+	} {
+		if _, err := s.DB.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := dump(t, s.DB, `SELECT * FROM turns`)
+	s.Close()
+	s, err = open(ctx, path, migrations[:step+1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	sameRows(t, "turn history", dump(t, s.DB, `SELECT * FROM turns`), want)
+	sameRows(t, "current agent boundary", dump(t, s.DB, `SELECT agent_after_turn FROM sessions`), []string{"0|"})
 }

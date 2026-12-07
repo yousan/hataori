@@ -8,3 +8,7 @@ var workerEffortMigration = Migration{Name: "dashboard ordinary worker effort", 
 		revision INTEGER NOT NULL
 	)`,
 )}
+
+var workerEffortSourcesMigration = Migration{Name: "dashboard ordinary worker effort sources", Up: execAll(
+	`CREATE TABLE dashboard_worker_effort_sources (scope TEXT PRIMARY KEY, source TEXT NOT NULL, generation TEXT NOT NULL)`,
+)}

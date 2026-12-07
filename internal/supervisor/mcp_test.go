@@ -114,19 +114,39 @@ func TestClaudeCodeToolsList(t *testing.T) {
 			if v := r["result"].(map[string]any)["protocolVersion"]; v != asked {
 				t.Fatalf("initialize answered %v, Claude Code asked for %v", v, asked)
 			}
-			if got, was := r["result"].(map[string]any)["instructions"], want[string(id)]["result"].(map[string]any)["instructions"]; got != was || got != Instructions {
+			if got, was := r["result"].(map[string]any)["instructions"], want[string(id)]["result"].(map[string]any)["instructions"]; got != Instructions || strings.Replace(Instructions, hostStatusInstruction, "", 1) != was {
 				t.Fatalf("the instructions changed since the capture:\n%v\n%v", got, was)
 			}
 		case "tools/list":
-			current := []string{ToolList, ToolRead, ToolSend, ToolDefer, ToolDeferred, ToolCancelDeferred, ToolInterrupt, ToolStart, ToolIssues, ToolIssue, ToolPulls, ToolPull, ToolChecks, ToolDeployed, ToolRemind, ToolCancelRemind, ToolFiles, ToolFile, ToolWrite, ToolEdit, ToolWork}
+			current := []string{ToolHostStatus, ToolList, ToolRead, ToolSend, ToolDefer, ToolDeferred, ToolCancelDeferred, ToolInterrupt, ToolStart, ToolIssues, ToolIssue, ToolPulls, ToolPull, ToolChecks, ToolDeployed, ToolRemind, ToolCancelRemind, ToolFiles, ToolFile, ToolWrite, ToolEdit, ToolWork}
 			if names := toolNames(t, r["result"]); !slices.Equal(names, current) {
 				t.Fatalf("tools/list gives %v, want the current tools %v", names, current)
 			}
 			// Keep the external capture immutable. Placement adds one optional
-			// property; research adds an explicit capability qualification. All
-			// other captured fields still match, including the original wording.
+			// property; research adds an explicit capability qualification. The
+			// four forge descriptions qualify write access as verified. Assert
+			// that exact suffix before restoring its captured wording; all other
+			// captured fields still match literally.
 			for _, tool := range r["result"].(map[string]any)["tools"].([]any) {
 				x := tool.(map[string]any)
+				switch x["name"] {
+				case ToolIssues, ToolIssue, ToolPulls, ToolPull:
+					const originalNote = " Text by an author without write access to the repository is withheld, unless this channel trusts them; the answer names the author."
+					const verifiedNote = " Text by an author without verified write access to the repository is withheld, unless this channel trusts them; the answer names the author."
+					description, ok := x["description"].(string)
+					if !ok || !strings.HasSuffix(description, verifiedNote) {
+						t.Fatalf("%v lacks the exact verified-access qualification", x["name"])
+					}
+					x["description"] = strings.TrimSuffix(description, verifiedNote) + originalNote
+				}
+				if x["name"] == ToolStart || x["name"] == ToolSend {
+					props := x["inputSchema"].(map[string]any)["properties"].(map[string]any)
+					files, ok := props["files"].(map[string]any)
+					if !ok || files["type"] != "array" || files["maxItems"] != float64(10) {
+						t.Fatal("worker input lacks bounded files option")
+					}
+					delete(props, "files") // additive option; preserve the real capture
+				}
 				if x["name"] == ToolStart {
 					props := x["inputSchema"].(map[string]any)["properties"].(map[string]any)
 					machine, ok := props["machine"].(map[string]any)
@@ -148,7 +168,7 @@ func TestClaudeCodeToolsList(t *testing.T) {
 			ts := r["result"].(map[string]any)["tools"].([]any)
 			ts = slices.DeleteFunc(ts, func(v any) bool {
 				n := v.(map[string]any)["name"]
-				return n == ToolDefer || n == ToolDeferred || n == ToolCancelDeferred || n == ToolWork
+				return n == ToolHostStatus || n == ToolDefer || n == ToolDeferred || n == ToolCancelDeferred || n == ToolWork
 			})
 			r["result"].(map[string]any)["tools"] = ts
 			a, _ := json.Marshal(r["result"])
@@ -175,7 +195,7 @@ func TestClaudeCodeToolsList(t *testing.T) {
 	}
 	var prefixed []string
 	for _, x := range tools {
-		if x.Name == ToolDefer || x.Name == ToolDeferred || x.Name == ToolCancelDeferred || x.Name == ToolWork {
+		if x.Name == ToolHostStatus || x.Name == ToolDefer || x.Name == ToolDeferred || x.Name == ToolCancelDeferred || x.Name == ToolWork {
 			continue
 		}
 		prefixed = append(prefixed, "mcp__hataori__"+x.Name)

@@ -170,6 +170,7 @@ func (s Snapshot) ended() control.State {
 
 // OpenTurn is a turn that has started and not ended.
 type OpenTurn struct {
+	ID        int64  // durable machine identity, zero before insertion
 	By        string // ByCaller, ByAgent or ByTerminal
 	Principal control.Principal
 	From      string // the "<client>:<id>" the input that started it came from
@@ -266,11 +267,15 @@ func Step(s Snapshot, in Input) (Result, error) {
 			return refuse()
 		}
 	case Answer:
-		if s.State != control.Waiting {
+		if s.State != control.Waiting && !(in.Request != "" && (inTurn || s.State == control.Idle)) {
 			return refuse()
 		}
-		to(control.Running, "")
-		start(OpenTurn{By: ByCaller, Principal: in.Principal, From: in.From}, in.Key)
+		// An asynchronous question can be answered in its original turn,
+		// or after that turn completed. Machine verifies the request is open.
+		if !inTurn {
+			to(control.Running, "")
+			start(OpenTurn{By: ByCaller, Principal: in.Principal, From: in.From}, in.Key)
+		}
 		d := given(in)
 		if in.Request != "" {
 			d["request"] = in.Request // the machine makes it the handle
@@ -398,6 +403,9 @@ func stepAgent(s Snapshot, in Input, r *Result,
 		if s.State != control.Running || s.Turn == nil {
 			return false
 		}
+		if (e.NativeTurn != "" && e.Turn == 0) || (e.Turn != 0 && e.Turn != s.Turn.ID) {
+			return false
+		}
 		ended := Ended{Outcome: Completion, Background: e.Background, Subagents: e.Subagents}
 		switch e.Status {
 		case agent.Interrupted:
@@ -416,11 +424,17 @@ func stepAgent(s Snapshot, in Input, r *Result,
 			return false
 		}
 		r.Out = append(r.Out, agentOut(e))
-		end(Ended{Outcome: Blocked, Background: e.Background, Subagents: e.Subagents})
-		to(control.Waiting, "")
+		if !e.Request.NonBlocking || e.Request.Approval {
+			end(Ended{Outcome: Blocked, Background: e.Background, Subagents: e.Subagents})
+			to(control.Waiting, "")
+		}
 	case agent.RequestWithdrawn:
 		if s.State != control.Waiting {
-			return false
+			if !live || e.Request == nil || e.Request.ID == "" {
+				return false
+			}
+			r.Out = append(r.Out, agentOut(e))
+			return true
 		}
 		r.Out = append(r.Out, agentOut(e))
 		to(control.Running, "")

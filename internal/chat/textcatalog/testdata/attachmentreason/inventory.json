@@ -1,0 +1,377 @@
+{
+  "sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+  "entries": [
+    {
+      "id": "attachmentreason.skip.confined",
+      "outcome": "skipped",
+      "path": "internal/core/attachments.go",
+      "symbol": "resolveAttachments",
+      "sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "format": "reason = \"attachments for confined sessions are not enabled\"",
+      "literal": "attachments for confined sessions are not enabled",
+      "occurrences": 1,
+      "consumer": "control.InputFile.Reason of a skipped file: control.FileLines puts it in the agent input as `Attachment \"<name>\" skipped: <reason>`, and session.step publishes it in the input event's files (control.EventFiles); the rest of the input is delivered"
+    },
+    {
+      "id": "attachmentreason.skip.remote",
+      "outcome": "skipped",
+      "path": "internal/core/attachments.go",
+      "symbol": "resolveAttachments",
+      "sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "format": "reason = \"attachments for remote workers are not enabled\"",
+      "literal": "attachments for remote workers are not enabled",
+      "occurrences": 1,
+      "consumer": "control.InputFile.Reason of a skipped file: control.FileLines puts it in the agent input as `Attachment \"<name>\" skipped: <reason>`, and session.step publishes it in the input event's files (control.EventFiles); the rest of the input is delivered"
+    },
+    {
+      "id": "attachmentreason.skip.storage_unavailable",
+      "outcome": "skipped",
+      "path": "internal/core/attachments.go",
+      "symbol": "resolveAttachments",
+      "sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "format": "control.InputFile{Name: f.Name, Reason: \"attachment storage is unavailable\"}",
+      "literal": "attachment storage is unavailable",
+      "occurrences": 1,
+      "consumer": "control.InputFile.Reason of a skipped file: control.FileLines puts it in the agent input as `Attachment \"<name>\" skipped: <reason>`, and session.step publishes it in the input event's files (control.EventFiles); the rest of the input is delivered"
+    },
+    {
+      "id": "attachmentreason.skip.storage_unavailable",
+      "outcome": "skipped",
+      "path": "internal/attachments/attachments.go",
+      "symbol": "resolve",
+      "sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "format": "skipped(files, \"attachment storage is unavailable\")",
+      "literal": "attachment storage is unavailable",
+      "occurrences": 1,
+      "consumer": "control.InputFile.Reason of a skipped file: control.FileLines puts it in the agent input as `Attachment \"<name>\" skipped: <reason>`, and session.step publishes it in the input event's files (control.EventFiles); the rest of the input is delivered"
+    },
+    {
+      "id": "attachmentreason.skip.identity_missing",
+      "outcome": "skipped",
+      "path": "internal/attachments/attachments.go",
+      "symbol": "resolve",
+      "sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "format": "skipped(files, \"attachment message identity is missing\")",
+      "literal": "attachment message identity is missing",
+      "occurrences": 1,
+      "consumer": "control.InputFile.Reason of a skipped file: control.FileLines puts it in the agent input as `Attachment \"<name>\" skipped: <reason>`, and session.step publishes it in the input event's files (control.EventFiles); the rest of the input is delivered"
+    },
+    {
+      "id": "attachmentreason.skip.copy_changed",
+      "outcome": "skipped",
+      "path": "internal/attachments/attachments.go",
+      "symbol": "resolve",
+      "sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "format": "result.Reason = \"the saved copy changed or is unavailable\"",
+      "literal": "the saved copy changed or is unavailable",
+      "occurrences": 1,
+      "consumer": "control.InputFile.Reason of a skipped file: control.FileLines puts it in the agent input as `Attachment \"<name>\" skipped: <reason>`, and session.step publishes it in the input event's files (control.EventFiles); the rest of the input is delivered"
+    },
+    {
+      "id": "attachmentreason.skip.count_limit",
+      "outcome": "skipped",
+      "path": "internal/attachments/attachments.go",
+      "symbol": "resolve",
+      "sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "format": "result.Reason = \"too many files (limit 10)\"",
+      "literal": "too many files (limit 10)",
+      "occurrences": 1,
+      "consumer": "control.InputFile.Reason of a skipped file: control.FileLines puts it in the agent input as `Attachment \"<name>\" skipped: <reason>`, and session.step publishes it in the input event's files (control.EventFiles); the rest of the input is delivered"
+    },
+    {
+      "id": "attachmentreason.skip.cannot_fetch",
+      "outcome": "skipped",
+      "path": "internal/attachments/attachments.go",
+      "symbol": "resolve",
+      "sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "format": "result.Reason = \"the chat service cannot fetch attachments\"",
+      "literal": "the chat service cannot fetch attachments",
+      "occurrences": 1,
+      "consumer": "control.InputFile.Reason of a skipped file: control.FileLines puts it in the agent input as `Attachment \"<name>\" skipped: <reason>`, and session.step publishes it in the input event's files (control.EventFiles); the rest of the input is delivered"
+    },
+    {
+      "id": "attachmentreason.skip.message_limit",
+      "outcome": "skipped",
+      "path": "internal/attachments/attachments.go",
+      "symbol": "resolve",
+      "sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "format": "result.Reason = \"message byte limit (20 MB)\"",
+      "literal": "message byte limit (20 MB)",
+      "occurrences": 2,
+      "consumer": "control.InputFile.Reason of a skipped file: control.FileLines puts it in the agent input as `Attachment \"<name>\" skipped: <reason>`, and session.step publishes it in the input event's files (control.EventFiles); the rest of the input is delivered"
+    },
+    {
+      "id": "attachmentreason.skip.message_limit",
+      "outcome": "skipped",
+      "path": "internal/attachments/attachments.go",
+      "symbol": "read",
+      "sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "format": "return data, \"message byte limit (20 MB)\"",
+      "literal": "message byte limit (20 MB)",
+      "occurrences": 1,
+      "consumer": "control.InputFile.Reason of a skipped file: control.FileLines puts it in the agent input as `Attachment \"<name>\" skipped: <reason>`, and session.step publishes it in the input event's files (control.EventFiles); the rest of the input is delivered"
+    },
+    {
+      "id": "attachmentreason.skip.type_mismatch",
+      "outcome": "skipped",
+      "path": "internal/attachments/attachments.go",
+      "symbol": "resolve",
+      "sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "format": "result.Reason = \"file type does not match its name\"",
+      "literal": "file type does not match its name",
+      "occurrences": 1,
+      "consumer": "control.InputFile.Reason of a skipped file: control.FileLines puts it in the agent input as `Attachment \"<name>\" skipped: <reason>`, and session.step publishes it in the input event's files (control.EventFiles); the rest of the input is delivered"
+    },
+    {
+      "id": "attachmentreason.skip.storage_prepare",
+      "outcome": "skipped",
+      "path": "internal/attachments/attachments.go",
+      "symbol": "resolve",
+      "sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "format": "result.Reason = \"attachment storage cannot be measured or prepared\"",
+      "literal": "attachment storage cannot be measured or prepared",
+      "occurrences": 1,
+      "consumer": "control.InputFile.Reason of a skipped file: control.FileLines puts it in the agent input as `Attachment \"<name>\" skipped: <reason>`, and session.step publishes it in the input event's files (control.EventFiles); the rest of the input is delivered"
+    },
+    {
+      "id": "attachmentreason.skip.session_limit",
+      "outcome": "skipped",
+      "path": "internal/attachments/attachments.go",
+      "symbol": "resolve",
+      "sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "format": "result.Reason = \"session storage limit (100 MB), no safe copy to remove\"",
+      "literal": "session storage limit (100 MB), no safe copy to remove",
+      "occurrences": 1,
+      "consumer": "control.InputFile.Reason of a skipped file: control.FileLines puts it in the agent input as `Attachment \"<name>\" skipped: <reason>`, and session.step publishes it in the input event's files (control.EventFiles); the rest of the input is delivered"
+    },
+    {
+      "id": "attachmentreason.skip.create_failed",
+      "outcome": "skipped",
+      "path": "internal/attachments/attachments.go",
+      "symbol": "resolve",
+      "sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "format": "result.Reason = \"a new attachment file could not be created\"",
+      "literal": "a new attachment file could not be created",
+      "occurrences": 1,
+      "consumer": "control.InputFile.Reason of a skipped file: control.FileLines puts it in the agent input as `Attachment \"<name>\" skipped: <reason>`, and session.step publishes it in the input event's files (control.EventFiles); the rest of the input is delivered"
+    },
+    {
+      "id": "attachmentreason.skip.save_failed",
+      "outcome": "skipped",
+      "path": "internal/attachments/attachments.go",
+      "symbol": "resolve",
+      "sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "format": "result.Reason = \"the attachment copy could not be saved\"",
+      "literal": "the attachment copy could not be saved",
+      "occurrences": 1,
+      "consumer": "control.InputFile.Reason of a skipped file: control.FileLines puts it in the agent input as `Attachment \"<name>\" skipped: <reason>`, and session.step publishes it in the input event's files (control.EventFiles); the rest of the input is delivered"
+    },
+    {
+      "id": "attachmentreason.skip.not_fetched",
+      "outcome": "skipped",
+      "path": "internal/attachments/attachments.go",
+      "symbol": "read",
+      "sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "format": "return nil, \"not fetched\" / return data, \"not fetched\"",
+      "literal": "not fetched",
+      "occurrences": 2,
+      "consumer": "control.InputFile.Reason of a skipped file: control.FileLines puts it in the agent input as `Attachment \"<name>\" skipped: <reason>`, and session.step publishes it in the input event's files (control.EventFiles); the rest of the input is delivered"
+    },
+    {
+      "id": "attachmentreason.skip.file_limit",
+      "outcome": "skipped",
+      "path": "internal/attachments/attachments.go",
+      "symbol": "read",
+      "sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "format": "return data, \"file byte limit (8 MB)\"",
+      "literal": "file byte limit (8 MB)",
+      "occurrences": 1,
+      "consumer": "control.InputFile.Reason of a skipped file: control.FileLines puts it in the agent input as `Attachment \"<name>\" skipped: <reason>`, and session.step publishes it in the input event's files (control.EventFiles); the rest of the input is delivered"
+    },
+    {
+      "id": "attachmentreason.skip.unsupported_type",
+      "outcome": "skipped",
+      "path": "internal/attachments/attachments.go",
+      "symbol": "read",
+      "sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "format": "return data, \"unsupported file type\"",
+      "literal": "unsupported file type",
+      "occurrences": 1,
+      "consumer": "control.InputFile.Reason of a skipped file: control.FileLines puts it in the agent input as `Attachment \"<name>\" skipped: <reason>`, and session.step publishes it in the input event's files (control.EventFiles); the rest of the input is delivered"
+    },
+    {
+      "id": "attachmentreason.skip.copy_expired",
+      "outcome": "skipped",
+      "path": "internal/attachments/attachments.go",
+      "symbol": "makeRoom",
+      "sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "format": "`UPDATE input_attachments SET path='',reason='copy expired at session storage limit' WHERE id=?` (read back into result.Reason by resolve's ledger lookup)",
+      "literal": "copy expired at session storage limit",
+      "occurrences": 1,
+      "consumer": "control.InputFile.Reason of a skipped file: control.FileLines puts it in the agent input as `Attachment \"<name>\" skipped: <reason>`, and session.step publishes it in the input event's files (control.EventFiles); the rest of the input is delivered"
+    },
+    {
+      "id": "attachmentreason.refused.copies",
+      "outcome": "refused",
+      "path": "internal/core/attachments.go",
+      "symbol": "errInputCopies",
+      "sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "format": "errors.New(\"the required file copies could not be verified or stored\")",
+      "literal": "the required file copies could not be verified or stored",
+      "occurrences": 1,
+      "consumer": "core.proposalOutcome returns errInputCopies.Error() as the failed reason; internal/chat/show.go posts it as `Approved by <who>, but proposal <n> was not sent|was not started: <reason>.`; the whole input was refused"
+    }
+  ],
+  "exclusions": [
+    {
+      "outcome": "refused",
+      "path": "internal/core/attachments.go",
+      "symbol": "resolveAttachments",
+      "sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "format": "fmt.Errorf(\"%s; nothing was sent\", reason)",
+      "literal": "%s; nothing was sent",
+      "occurrences": 1,
+      "excluded": "Only a copy-bearing input (a proposal's files) to a confined or remote thread. proposalOutcome does not map this error: the proposal stays open and nothing is posted to chat."
+    },
+    {
+      "outcome": "refused",
+      "path": "internal/core/attachments.go",
+      "symbol": "resolveAttachments",
+      "sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "format": "fmt.Errorf(\"attachment storage is unavailable; nothing was sent\")",
+      "literal": "attachment storage is unavailable; nothing was sent",
+      "occurrences": 1,
+      "excluded": "Only a copy-bearing input without attachment storage. proposalOutcome does not map this error: the proposal stays open and nothing is posted to chat."
+    },
+    {
+      "outcome": "refused",
+      "path": "internal/core/attachments.go",
+      "symbol": "refusedInputCopies",
+      "sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "format": "fmt.Errorf(\"%w: %w\", errInputCopies, session.ErrRefused)",
+      "literal": "%w: %w",
+      "occurrences": 1,
+      "excluded": "Composition only. Chat shows errInputCopies.Error() through proposalOutcome: reuses attachmentreason.refused.copies."
+    },
+    {
+      "outcome": "refused",
+      "path": "internal/attachments/copies.go",
+      "symbol": "errCopy",
+      "sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "format": "errors.New(\"attachment copies could not be verified or stored; nothing was sent\")",
+      "literal": "attachment copies could not be verified or stored; nothing was sent",
+      "occurrences": 1,
+      "excluded": "Returned for copy-bearing or strict inputs; core turns it into refusedInputCopies (reuses attachmentreason.refused.copies). copyData's errCopy.Error() reason always ends in errCopy and never reaches control.InputFile.Reason."
+    },
+    {
+      "outcome": "refused",
+      "path": "internal/attachments/copies.go",
+      "symbol": "bindManifest",
+      "sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "format": "fmt.Errorf(\"file request key was reused with different files: %w\", errCopy)",
+      "literal": "file request key was reused with different files: %w",
+      "occurrences": 1,
+      "excluded": "Wraps errCopy; core turns it into refusedInputCopies (reuses attachmentreason.refused.copies)."
+    },
+    {
+      "outcome": "refused",
+      "path": "internal/attachments/copies.go",
+      "symbol": "Prepare",
+      "sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "format": "fmt.Errorf(\"files must match their types and fit the attachment limits: %w\", errCopy)",
+      "literal": "files must match their types and fit the attachment limits: %w",
+      "occurrences": 1,
+      "excluded": "Prepare snapshots files a daemon provider already holds; it is not an incoming chat attachment and its error does not reach chat."
+    },
+    {
+      "outcome": "skipped",
+      "path": "internal/attachments/attachments.go",
+      "symbol": "openDirectories",
+      "sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "format": "fmt.Errorf(\"attachment directory is not a directory\")",
+      "literal": "attachment directory is not a directory",
+      "occurrences": 1,
+      "excluded": "Opaque internal error: a directory failure becomes attachmentreason.skip.storage_unavailable or errCopy."
+    },
+    {
+      "outcome": "skipped",
+      "path": "internal/attachments/attachments.go",
+      "symbol": "openDirectories",
+      "sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "format": "fmt.Errorf(\"attachment directory changed\")",
+      "literal": "attachment directory changed",
+      "occurrences": 1,
+      "excluded": "Opaque internal error: a directory failure becomes attachmentreason.skip.storage_unavailable or errCopy."
+    },
+    {
+      "outcome": "skipped",
+      "path": "internal/attachments/attachments.go",
+      "symbol": "prune",
+      "sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "format": "fmt.Errorf(\"attachment directory changed\")",
+      "literal": "attachment directory changed",
+      "occurrences": 1,
+      "excluded": "makeRoom ignores prune errors and tries the next copy."
+    },
+    {
+      "outcome": "skipped",
+      "path": "internal/attachments/attachments.go",
+      "symbol": "prune",
+      "sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "format": "fmt.Errorf(\"changed attachment preserved in %s\", dir)",
+      "literal": "changed attachment preserved in %s",
+      "occurrences": 1,
+      "excluded": "makeRoom ignores prune errors and tries the next copy."
+    },
+    {
+      "outcome": "skipped",
+      "path": "internal/attachments/attachments.go",
+      "symbol": "errNoRoom",
+      "sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "format": "errors.New(\"no safe attachment copy to remove\")",
+      "literal": "no safe attachment copy to remove",
+      "occurrences": 1,
+      "excluded": "Mapped by resolve to attachmentreason.skip.session_limit."
+    },
+    {
+      "outcome": "skipped",
+      "path": "internal/attachments/rollback.go",
+      "symbol": "recoveryBytes",
+      "sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "format": "fmt.Errorf(\"recovery entry limit: %w\", errNoRoom)",
+      "literal": "recovery entry limit: %w",
+      "occurrences": 1,
+      "excluded": "Wraps errNoRoom while measuring recovery storage: resolve maps it to attachmentreason.skip.session_limit, or core to attachmentreason.refused.copies for copy-bearing input."
+    },
+    {
+      "outcome": "refused",
+      "path": "internal/attachments/new_session.go",
+      "symbol": "errOccupiedArea",
+      "sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "format": "errors.New(\"unregistered attachment state occupies this session number\")",
+      "literal": "unregistered attachment state occupies this session number",
+      "occurrences": 1,
+      "excluded": "FreshSessionID retries the next number; any failure becomes refusedInputCopies (reuses attachmentreason.refused.copies)."
+    },
+    {
+      "outcome": "skipped",
+      "path": "internal/control/attachments.go",
+      "symbol": "FileLines",
+      "sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "format": "\"\\nAttachment \" + strconv.Quote(f.Name) + \" skipped: \" + f.Reason",
+      "literal": " skipped: ",
+      "occurrences": 1,
+      "excluded": "Generic agent-input wrapper around a skipped file's reason; agent input stays unchanged."
+    },
+    {
+      "outcome": "delivered",
+      "path": "internal/control/attachments.go",
+      "symbol": "FileLines",
+      "sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "format": "\"\\nAttachment \" + strconv.Quote(f.Name) + \": \" + strconv.Quote(f.Path)",
+      "literal": ": ",
+      "occurrences": 1,
+      "excluded": "A delivered file has a path and no reason, so it has no catalog entry; agent input stays unchanged."
+    }
+  ]
+}

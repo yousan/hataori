@@ -27,7 +27,7 @@ export function WorkerEffortSettings({ scopes }: { scopes: ScopeInfo[] }) {
   const [scope, setScope] = useState("");
   return <section data-worker-effort-settings>
     <h2>{t("workerEffort.title")}</h2><p>{t("workerEffort.explain")}</p>
-    <label>{t("workerEffort.scope")}<select value={scope} onChange={e => setScope(e.target.value)}>
+    <label className="settings-row"><span className="settings-label">{t("workerEffort.scope")}</span><select value={scope} onChange={e => setScope(e.target.value)}>
       <option value="">{t("workerEffort.choose")}</option>
       {scopes.map(s => <option key={s.key} value={s.key}>{s.name || s.key}</option>)}
     </select></label>
@@ -62,7 +62,7 @@ function WorkerEffortEditor({ scope }: { scope: string }) {
     {current && <form onSubmit={e => { e.preventDefault(); void save(); }}>
       <p>{t("workerEffort.current", { agent: current.agent, effort: current.effective || t("workerEffort.inherit") })}</p>
       <p>{t("workerEffort.configured", { effort: current.configured || t("workerEffort.inherit") })}</p>
-      <label>{t("workerEffort.effort")}<select data-worker-effort="input" value={effort} disabled={busy} onChange={e => { setEffort(e.target.value); setResult(null); }}>
+      <label className="settings-row"><span className="settings-label">{t("workerEffort.effort")}</span><select data-worker-effort="input" value={effort} disabled={busy} onChange={e => { setEffort(e.target.value); setResult(null); }}>
         <option value="">{t("workerEffort.inherit")}</option>
         {efforts.map(e => <option key={e} value={e}>{t(`workerEffort.${e}`)}</option>)}
       </select></label>

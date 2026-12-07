@@ -95,8 +95,11 @@ type FollowSources interface {
 
 // Health is the result of Probe.
 type Health struct {
-	Installed bool
-	LoggedIn  bool
+	// SharedLogin is positive evidence of API-key or third-party billing.
+	// False, including an unknown status, requires owner-only admission.
+	SharedLogin bool
+	Installed   bool
+	LoggedIn    bool
 	// Unknown means the probe could not establish installation/login state.
 	// Installed may still be true when only the login check was inconclusive.
 	// It never means logged out, and cannot authorize new work.
@@ -174,6 +177,22 @@ type Codec interface {
 	// Tick tells the codec the time, so that it can act on its deadlines
 	// without a clock of its own. The caller calls it every second or so.
 	Tick(now time.Time) Actions
+}
+
+// TurnAttributor correlates native lifecycle segments with durable machine
+// turns. Restoration changes metadata only: it must not produce actions,
+// acknowledge input, or restore terminal editor state. This is internal to
+// the runner and codec, not part of the control protocol.
+type TurnAttributor interface {
+	TurnAttribution() TurnAttribution
+	RestoreTurnAttribution(TurnAttribution)
+}
+
+type TurnAttribution struct {
+	Current int64            `json:"current"`
+	Waiting bool             `json:"waiting,omitempty"`
+	Native  string           `json:"native,omitempty"`
+	Turns   map[string]int64 `json:"turns,omitempty"`
 }
 
 // InputRefuser releases a codec's attempted inputs when the machine proves
@@ -460,6 +479,12 @@ type Event struct {
 	Seq  uint64
 	Kind Kind
 
+	// NativeTurn and Turn are internal lifecycle correlation, never wire
+	// fields. Turn is the expected machine turn of a completion; zero is
+	// unbound (a native start in the same uncommitted batch).
+	NativeTurn string `json:"-"`
+	Turn       int64  `json:"-"`
+
 	SessionID string // SessionReady, SessionEnded: the agent's own session id
 	Model     string // SessionReady: the model the agent reports
 	Effort    string // SessionReady: the effort the agent reports
@@ -555,9 +580,12 @@ type UsageCount struct {
 type RequestInfo struct {
 	ID       string
 	Approval bool // an approval rather than a question
-	Text     string
-	Choices  []string
-	Multi    bool // several of Choices may be chosen at once
+	// NonBlocking marks an asynchronous question that leaves the agent's
+	// turn running. Approvals always block; false preserves older adapters.
+	NonBlocking bool `json:",omitempty"`
+	Text        string
+	Choices     []string
+	Multi       bool // several of Choices may be chosen at once
 }
 
 // Factory makes an Adapter from its section of the instance's config,

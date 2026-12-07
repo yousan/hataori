@@ -49,3 +49,47 @@ without its owner's coordinated handoff; that actual-main gate remains blocking.
 No donor branch, companion/pin/workflow change or gate waiver is included.
 Exact final independent reviews, mandatory Claude review and full ready-head /
 actual-main CI remain distinct gates. No local full Go or tmux suite was run.
+
+## Resumed option (a) generation repair
+
+Predecessor #1226 Full Done and bounded Settings/catalog/browser/output release
+are recorded by405 in comments7468282653 and7468299494. Existing #1235 is
+continued from2977db99 on actual accepted main939630cc; no unmerged donor branch,
+#1236 model-control code or #1801 configuration source is imported.
+
+The separate generation journal retires observed model/effort/agent/client/owner
+and scope-removal returns. A12-case synthetic A-B-A regression varies only the
+intermediate change and whether a SQLite trigger lets its source write commit.
+Recorded B retires effort/version and refuses stale saves. Unrecorded B preserves
+ordinary pending fake recovery and permits A's exact saved effort/version to
+return. Removed scopes retain existing recovery refusal while still recording a
+tombstone; the original test incorrectly expected removed-scope launch and was
+corrected, without changing recovery policy.
+
+Healthy database close/reopen, old/uninitialized Core refusal, failed-observer
+retry refusal, value-table failure independent of source history, concurrent
+initialization and invalid/canceled save rollback boundaries are covered. The
+inner read checks the frozen observation in the value transaction, without a
+source-observer mutex/transaction lock inversion. A successful unchanged restart
+keeps the override/version; source observation does not return an error to
+ordinary Recover.
+
+Three compiling overlays demonstrate causal assertions: removing the generation
+from value binding fails all six recorded-return cases; rotating every startup
+fails healthy reopen persistence; making Recover consult the failed-source latch
+fails pending ordinary recovery. Product source is unchanged by these controls.
+
+Focused serial WorkerEffort core, HTTP and store/open tests pass. Core observer
+concurrency race passes. EN/JA WorkerEffort Settings, SettingsOverview and retained
+ChannelName Settings browser interactions pass against the rebuilt composed page.
+Pinned Node24.22.1 install/check (251 tests) and build pass; Settings rows retain
+all integrated channel-name/conversation-limit controls and the shared select
+assertion allow-list. No local full gate, tmux, provider/native/configuration,
+live agent/service or deployment action was performed.
+
+The existing model-control transaction bridge remains provisional and unactivated;
+this is not evidence for its target producer, adapter pair validation or protocol.
+Final reviewed source/CI tuple and exact remaining gates are recorded on the PR;
+prior reviews cover their old heads only. Mandatory actual Claude and DISTINCT
+privacy/authority receipts, exact405 train and newest containing-main CI/native
+execution/ancestry/closure remain required.

@@ -1,0 +1,6 @@
+{"ImportPath":"example.com/m/d [example.com/m/d.test]","Action":"build-output","Output":"# example.com/m/d [example.com/m/d.test]\n"}
+{"ImportPath":"example.com/m/d [example.com/m/d.test]","Action":"build-output","Output":"d/d.go:3:14: syntax error: unexpected {, expected )\n"}
+{"ImportPath":"example.com/m/d [example.com/m/d.test]","Action":"build-fail"}
+{"Time":"2026-12-06T05:17:07.407734048Z","Action":"start","Package":"example.com/m/d"}
+{"Time":"2026-12-06T05:17:07.407814981Z","Action":"output","Package":"example.com/m/d","Output":"FAIL\texample.com/m/d [build failed]\n","OutputType":"frame"}
+{"Time":"2026-12-06T05:17:07.407827485Z","Action":"fail","Package":"example.com/m/d","Elapsed":0,"FailedBuild":"example.com/m/d [example.com/m/d.test]"}

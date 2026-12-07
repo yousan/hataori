@@ -12,6 +12,7 @@ import (
 )
 
 func TestReportCommandOfflineReadOnly(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, "state"), 0700); err != nil {
 		t.Fatal(err)
@@ -30,6 +31,14 @@ func TestReportCommandOfflineReadOnly(t *testing.T) {
 		}
 	}
 	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Offers are an independent opt-out. The offline draft remains available
+	// even with the switch disabled (and never parses this configuration).
+	if err := os.Mkdir(filepath.Join(root, "config"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "config", "hataori.json"), []byte(`{"report_offers":false}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	before, err := os.ReadFile(filepath.Join(root, store.File))
@@ -67,6 +76,7 @@ func TestReportCommandOfflineReadOnly(t *testing.T) {
 }
 
 func TestReportCommandMissingRootCreatesNothing(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "missing")
 	var out, stderr bytes.Buffer
 	if run([]string{"report", "1", "--root", root}, &out, &stderr) == 0 {
