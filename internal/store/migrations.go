@@ -916,6 +916,7 @@ var migrations = []Migration{
 		`ALTER TABLE turns ADD COLUMN outside TEXT NOT NULL DEFAULT '[]'`,
 		`ALTER TABLE supervisor_reminders ADD COLUMN outside TEXT NOT NULL DEFAULT '[]'`,
 	)},
+	turnHeadsMigration,
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {
