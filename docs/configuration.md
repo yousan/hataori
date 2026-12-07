@@ -78,10 +78,12 @@ A complete example for one Discord channel and Claude Code, with the owner, one 
 |---|---|---|---|
 | `owner` | string | required | The name of the person, under `people`, who owns the instance. The owner may start threads in every enabled scope and post into every thread, and gets login and unverified confined-CLI alerts by direct message. A version alert names the agent and installed/verified versions. Each pair shares an incident across threads and daemon restarts until a confined CLI version check succeeds; recurrence is then reported again. Failed delivery is retried without blocking later incidents on reachable services. Services without an owner identity are skipped. See [keeping the verified Codex CLI installed](notes/codex-supervisor-1088/README.md#keeping-the-verified-cli-installed). In the old form (no `people`), the owner's id itself; see [People](#people). |
 | `people` | array | none | The people hataori knows, one object each (below). Without this key the config is read in the old form. |
+| `language` | string | `"en"` | Default chat catalog language: `"en"` or `"ja"`. Empty inherits `"en"`. A person's private messages may override it with `people[].language`; shared messages use this instance default. |
 | `trigger` | string | required | The word that starts a thread. A message in an enabled channel that starts with this word, followed by a space or a line break, is an order (see [Orders](#orders)). |
 | `idle` | duration | required | How long a session may sit without a turn before its agent process is stopped. The next message resumes the same conversation. A positive Go duration, such as `"30m"` or `"2h"`. |
 | `max_resident_agents` | integer | `0` (unlimited) | Above this instance-wide count, sleep the longest-idle eligible agents first, without waiting for `idle`. Must be non-negative. Running turns, open requests, terminals prepared in the last `idle` period, attached or recently detached terminals, unreported pending input and background tasks that still hold a session awake are protected, so the count may remain above the cap. Windows taken in from people are excluded. Sleep preserves the session and its next message resumes it. |
 | `agent` | string | the only adapter | The agent of new threads whose order and scope name none: a name under `adapters`. Required when `adapters` names more than one; refused at start when it names an adapter `adapters` does not configure. |
+| `agent_updates` | object | policy defaults below | Operator policy for managed agent CLI updates. This binary parses the policy but does not yet install or update agent CLIs; managed selection refuses explicitly. See [Agent update policy](#agent-update-policy). |
 | `model` | string | empty | The model of a thread of the default agent (`agent`) whose order, scope and adapter section name none. Empty leaves it to the agent's own default. |
 | `effort` | string | empty | The effort of a thread of the default agent (`agent`) whose order, scope and adapter section name none. Empty leaves it to the agent's own default. |
 | `context_bytes` | integer | `8192` | When the agent no longer has a thread's conversation and a new session replaces it, the thread's earlier inputs and final answers are given to the new session, cut to this many bytes. Must be greater than 0. |
@@ -90,6 +92,7 @@ A complete example for one Discord channel and Claude Code, with the owner, one 
 | `login_relay` | boolean | `true` | When turns fail because the agent is logged out, the owner gets one direct message about it. With `true`, hataori also runs the agent's login command, sends the owner the sign-in link, and passes the code the owner replies with back to it, or, for a login that takes no code back (Codex), shows the code to enter on the page. `false` keeps the alert and switches the relay off. |
 | `machines` | array | implicit `local` | Machine configuration, identity and deterministic admission (below). |
 | `scopes` | array | empty | The channels hataori serves, one object each (below). A channel that is not listed, or not enabled, starts nothing. When a scope is taken out, its threads stay: the owner still reads, stops, closes and removes them, with the `hataori` command and in the dashboard, and nothing starts in them until the scope is back. |
+| `repositories` | array | empty | Per-repository environment variables for local sessions: each entry has a repository `url` and an `env` object of names to string values. The URL matches the order's repository address exactly. For example, `{"url":"https://github.com/example/project.git","env":{"GOFLAGS":"-trimpath"}}` gives that repository's local sessions `GOFLAGS=-trimpath` (see [Environment variables](#environment-variables)). |
 | `drivers` | object | empty | One section per chat surface, by name. This binary has one: `discord` (below). A name it does not have is refused at start. |
 | `forges` | object | empty | One section per forge, by name. This binary has one: `github` (below). A name this binary does not have is refused at start. |
 | `adapters` | object | empty | One section per coding agent, by name. This binary has two: `claude-code` and `codex` (below). One or more adapters must be named; with more than one, `agent` names the default. |
@@ -107,6 +110,42 @@ A new thread uses the order's `agent:`, then the scope's `agent`, then the top-l
 Model and effort are chosen in this order: the order's `model:` / `effort:`, the scope's when the thread runs the scope's agent, the agent's adapter section, the top-level key for the default agent, then the agent's own default.
 
 Names in `drivers`, `adapters` and `scopes[].client` start with a lowercase letter and contain only lowercase letters, digits and `-`.
+
+### Agent update policy
+
+These settings prepare managed CLI updates. This binary does not yet download,
+install or promote agent CLIs. `installation: "managed"` refuses at startup,
+even with automatic updates disabled, until the safe managed launch path is
+available. It never silently starts the external command instead. Delivery and
+confinement requirements are in the [managed update design](design/agent-updates.md).
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `agent_updates.enabled` | boolean | `true` | Global permission for Hataori automatic update work; `false` overrides every adapter's `auto_update`. It does not opt an external installation into management. |
+| `agent_updates.check_interval` | duration string | `"24h"` | Planned automatic check cadence, from `"1h"` through `"168h"` inclusive. Empty, invalid or out-of-range values refuse. |
+| `adapters.<name>.installation` | string | `"external"` | `external` keeps the operator's PATH, custom or pinned command. `managed` is reserved for explicit adoption of immutable version slots and currently refuses as unsupported. It cannot be combined with an explicit `command`, including an empty one. |
+| `adapters.<name>.auto_update` | boolean | `true` | Per-adapter permission. `false` disables automatic updates without changing installation mode. `true` cannot override global disable or adopt an external installation. |
+
+Write the adapter policy keys exactly as shown; case variants are refused.
+When adding these keys, remove duplicate keys and ambiguous case variants of
+existing adapter settings (for example, both `command` and `Command`); they are
+refused so extracting policy cannot change which external setting the adapter
+reads.
+All existing installations remain external by default. To disable future
+Hataori automatic update work globally, set `"agent_updates": {"enabled": false}`.
+To disable it for one adapter, add `"auto_update": false` to that adapter's
+section. These settings do not disable vendor self-updaters for external
+installations. Existing instructions for separately pinned verified executables
+still apply.
+
+As with the rest of this file, changes take effect when the daemon restarts;
+editing the file alone is not a live switch. There is no chat, agent, plugin or
+dashboard operation to change this policy. The later coordinator must cancel
+queued/in-flight work on shutdown and recheck the new policy before any work
+or promotion on restart. Already started staging may finish only as unselected
+data; disable preserves selected versions and running sessions. Those lifecycle
+guarantees are tracked implementation requirements, not functionality in this
+configuration-only step.
 
 ### `machines[]`
 
@@ -371,7 +410,7 @@ A supervisor is one more thread of the scope, started by the daemon (design, sec
 - **Its starts.** A start of its tools names a repository of `repos` by the address listed there, or by the entry's forge name: `<owner>/<name>`, the path of an address with a host (`https`, `http`, `ssh`, `git`, or `[user@]host:path` with a path that does not start with `/`) when that path has two parts, without a trailing `.git`; its case does not matter. A forge name is replaced by the entry's address, which is what is cloned. Any other repository is refused as not allowed, with a message that names the scope, nothing is cloned, and the daemon logs one `control call refused` line without the repository. An entry with no forge name, such as a `file://` address, can be started but not read on a forge. Two entries with the same forge name are refused when the daemon starts, since the forge tools name a repository by it. A scope with no `repos` gets no start from its supervisor, and the daemon logs one line at start saying so. This is checked by the daemon on the supervisor's own connection, whatever its tools send; a start by the owner or by a person of the scope is not limited by it. Under `autonomy` `"propose"` it is checked when the start is proposed, and again, against `repos` as they are then, when a person's approval makes it: a repository the scope no longer lists is not cloned, and the outcome says it was not allowed. `list_threads` and `read_thread` show each thread's repository, without the user and password of a URL, its model and its effort.
 - **Its research threads.** With `research`, `start_thread` starts a thread that is there to read, such as to look something up in a repository: every launch of it leaves the repository's project and local settings out, as "Start without this repository's settings" does, so their hooks and commands never run and no dialog that names only them blocks it. Only the supervisor may start a thread so, and only one of its own; under `"propose"` the proposal says it. The thread is otherwise a worker like any other: that it only reads is what its order says. A thread that exists is never changed by it. An agent that cannot leave those settings out, as Codex, is not started for such a thread: the thread fails, and the supervisor is told.
 - **A thread of its that fails to start.** It is woken for it at once, with why and, while a person waits for the thread's first answer, with who asked, and tells that person in its thread what failed and what it does instead. The hourly limits of its budget do not hold that wake; `tokens_per_day` does, and one that no person asked for goes past `turns_per_hour` only up to twice that number. It is told once, also across restarts.
-- **Its forge tools.** `list_issues`, `read_issue`, `list_pulls`, `read_pull` and `read_checks` read, read only, the issues (open, closed or all), one issue with its comments, the pull requests, one pull request with its reviews, comments, changed files, merge state, merge commit and the checks of its head, and the checks and commit statuses of a branch, a tag or a commit, of a repository of `repos`, named by its forge name or by its address as listed. The entry must have a forge name, and a forge of `forges` must serve its address (for `github`, an address on `github.com`); any other repository is refused as not allowed, with a message that names the scope, nothing is read, and the daemon logs one `control call refused` line without the repository. When no forge serves some of `repos`, as before `forges` is set, the config's layer of its instructions names them and tells it not to call these tools or `deployed` for them, to say what a thread claims and that it did not check it, and to start a `research` thread when a person needs the check. Its next launch after a forge serves them no longer says so. The daemon makes the request with the forge's token: the token is in no session's environment or MCP config, and in no event or log line. Text that someone without verified write access to the repository wrote (an issue's or a pull request's title and body, a pull request's branch, a comment, a review) is left out of the answer, which names the author and says that the text was withheld, unless `trusted_authors` lists the login; in such a pull request the paths of its changed files and of the comments on them, and the names of its head's checks, are left out too, since its author wrote the files and the workflows that run on them. `read_checks` gives the names of the checks of a branch or a tag, which someone with write access put there, and withholds them, with their addresses, for a commit (4 to 40 hexadecimal digits) and for a pull request's ref (any ref with a part `pull`), since a stranger's pull request may have made that commit; a person with write access is the forge's to verify (for `github`, a matching login, a `write`, `maintain` or `admin` role, a consistent legacy permission and an explicit `push` capability are required). Missing or failed verification leaves write access unverified. Organization membership and collaborator association do not prove write access; unknown or custom roles remain unverified and need `trusted_authors` to show their text. No CI log is read. An answer longer than 16 KB is cut, with a last line that says so. A forge's content-read refusal or rate limit is a tool error with the forge's reason. A failed auxiliary author-permission lookup instead leaves that author unverified without failing the content read. The tools write nothing: hataori has no code that writes to a forge.
+- **Its forge tools.** `list_issues`, `read_issue`, `list_pulls`, `read_pull` and `read_checks` read, read only, the issues (open, closed or all), one issue with its comments, the pull requests, one pull request with its reviews, comments, changed files, merge state, merge commit and the checks of its head, and the checks and commit statuses of a branch, a tag or a commit, of a repository of `repos`, named by its forge name or by its address as listed. The entry must have a forge name, and a forge of `forges` must serve its address (for `github`, an address on `github.com`); any other repository is refused as not allowed, with a message that names the scope, nothing is read, and the daemon logs one `control call refused` line without the repository. When no forge serves some of `repos`, as before `forges` is set, the config's layer of its instructions names them and tells it not to call these tools or `deployed` for them, to say what a thread claims and that it did not check it, and to start a `research` thread when a person needs the check. Its next launch after a forge serves them no longer says so. The daemon makes the request with the forge's token: the token is in no session's environment or MCP config, and in no event or log line. Text that someone without verified write access to the repository wrote (an issue's or a pull request's title and body, a pull request's branch, a comment, a review) is left out of the answer, which names the author and says that the text was withheld, unless `trusted_authors` lists the login; in such a pull request the paths of its changed files and of the comments on them, and the names of its head's checks, are left out too, since its author wrote the files and the workflows that run on them. `read_checks` gives the names of the checks of a branch or a tag, which someone with write access put there, and withholds them, with their addresses, for a commit (4 to 40 hexadecimal digits) and for a pull request's ref (any ref with a part `pull`), since a stranger's pull request may have made that commit; a person with write access is the forge's to verify (for `github`, a matching login, a `write`, `maintain` or `admin` role, a consistent legacy permission and an explicit `push` capability are required). Missing or failed verification leaves write access unverified. Organization membership and collaborator association do not prove write access; unknown or custom roles remain unverified and need `trusted_authors` to show their text. No CI log is read. An answer longer than 16 KB is shortened: an issue or a pull request keeps its identifying lines and its newest comments, leaves out the oldest, and says in one line how many; any other answer is cut to its beginning, with a last line that says so. A forge's content-read refusal or rate limit is a tool error with the forge's reason. A failed auxiliary author-permission lookup instead leaves that author unverified without failing the content read. The tools write nothing: hataori has no code that writes to a forge.
 - **Is it in the running instance.** Its `deployed` tool takes a pull request's number, or a commit (7 to 40 hexadecimal digits), of a repository of `repos`, refused as the forge tools refuse one. It answers with the commit the running daemon was built from, as `hataori version` shows it, `modified` when that build had changes not in its commit, and, for the commit or the pull request's merge commit, `in: true` when it is that commit or an ancestor of it and `in: false` when not, as the forge compares the two. An unmerged pull request is answered `merged: false`, and nothing is compared. When the build info records no commit, as for a binary built outside a git checkout or with `-buildvcs=false`, or the forge cannot tell (it does not know one of the commits, as for a build of a commit never pushed), the answer says so and why and has no `in`. It needs a forge that serves the repository, as the forge tools do, and reads, for GitHub, the pull request and one comparison (`/compare/`).
 - **Its autonomy.** `autonomy` says how much it does without a person. The daemon reads it when it binds the supervisor's token, at each start of its session and when the daemon starts, so a change takes effect at the daemon's next start, also for a session that keeps running. In every mode it reads the scope's threads, and a request to interrupt a thread is put to a person, who approves or refuses it in the supervisor's thread; under `"watch"` it may not even ask.
   - `"watch"`: it reads only. Its tools to send, to start and to ask to interrupt answer `not allowed`, naming the mode, and reach no thread.
@@ -403,6 +442,29 @@ A supervisor is one more thread of the scope, started by the daemon (design, sec
 | `name` | string | required | The person's name, as `owner` and `scopes[].people` write it. Any word without a colon. Each name may be listed once. |
 | `ids` | array of strings | empty | The ids by which chat services know the person, each `<client>:<id>`: the driver's name, a colon and the service's own id of the author. For Discord, `discord:<user id>`, or `discord:<webhook id>` for posts made through a webhook. One id may be listed once, under one person. Empty strings are ignored. |
 | `automation` | boolean | `false` | Operator assertion that every identity of this person is used only by automation (for example webhook-only accounts). Excludes the person from the subscription startup warning only; never grants access or marks a caller as a verified webhook. Leave false for mixed human/automation identities or unknown provenance. |
+| `language` | string | empty (inherit) | Catalog language for this person's private messages: `"en"` or `"ja"`. Empty or omitted inherits the top-level `language`. |
+
+For example, top-level `"language": "ja"` with
+`{"name": "ada", "ids": ["discord:1234"], "language": "en"}` selects English
+for Ada's private messages and Japanese for shared messages and people without
+an override. Preferences stay separate across people, chat services and
+instances. No chat-service locale is consulted. Surrounding whitespace is
+ignored; unsupported values, wrong types and null fail loading with the exact
+`language` or `people[index].language` key, without echoing its value.
+
+These settings prepare catalog selection; message producers adopt it in
+separate integration work tracked by #1643. Existing uncatalogued messages keep
+their current text. Agent replies and the dashboard's own language selection
+are independent. The old configuration form also accepts the instance default.
+Language preferences grant no access, alter no identity or subscription policy,
+and do not change login secrecy, private delivery or dashboard authorization.
+Selection reads configuration only and logs no catalog text, parameter values,
+tokens or private message contents.
+
+Maintain English and Japanese together in each message family under
+`internal/chat/textcatalog/data/`; keep IDs and declared parameters aligned and
+run that package's validation tests. See the
+[catalog schema and maintenance guide](../internal/chat/textcatalog/README.md).
 
 ### People
 
@@ -750,6 +812,23 @@ hataori reads these:
 Claude Code does not inherit the daemon's whole environment. It gets only `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TZ`, `TMPDIR`, `XDG_RUNTIME_DIR`, `XDG_CONFIG_HOME`, `CLAUDE_CONFIG_DIR`, the variables named in `pass_env`, and `TERM=xterm-256color`.
 
 Codex gets only `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TZ`, `TMPDIR`, `XDG_RUNTIME_DIR`, `XDG_CONFIG_HOME`, `CODEX_HOME`, and variables named in `pass_env`, when present.
+
+`repositories[]` adds environment variables to agent sessions launched on the local machine in a workspace cloned from its `url`. The address matches the order's repository exactly, including its scheme, case and any `.git` suffix. A supervisor's session, which has no clone, gets none. Each allowed `env` value replaces the same name in the fixed list or `pass_env`; empty strings are passed as empty values, and spaces are preserved. Values are passed literally, without shell expansion. For example:
+
+```json
+"repositories": [
+  {
+    "url": "https://github.com/example/project.git",
+    "env": {"GOFLAGS": "-trimpath"}
+  }
+]
+```
+
+For Go builds, `GOFLAGS=-trimpath` removes the workspace directory from build cache keys so separate clones can reuse entries. hataori gives these variables only to agent processes, not to its own Git commands. The config refuses a duplicate `url`, an empty name, a name containing `=` or a NUL, a name starting with the reserved `HATAORI_` prefix, or a value containing a NUL. `url` must be a repository address accepted in an order. The daemon reads this list at startup. After the daemon restarts with a changed config, new and resumed processes use it; a process already running keeps its environment until it next starts. Environment values are not included in the stored agent spec or events; private session launch files necessarily hold the process environment.
+
+Login configuration stays in the daemon's environment so agent sessions and login recovery use the same account directory. With Claude Code configured, `HOME`, `XDG_CONFIG_HOME` and `CLAUDE_CONFIG_DIR` are refused in `repositories[].env`; with Codex configured, `HOME`, `XDG_CONFIG_HOME` and `CODEX_HOME` are refused. A refusal names the repository entry and variable without printing its value, before the daemon starts serving.
+
+Sessions placed on another machine **do not receive** `repositories[].env`. Their adapter environment comes from that worker's own configuration. When a remote launch matches a nonempty repository environment, the main daemon logs one warning for that launch: `repository environment is not applied on a remote machine`, with the session, thread and machine, without variable names or values. The worker protocol deliberately refuses caller-supplied environment; this feature does not change that authority boundary.
 
 `git` gets the daemon's environment without the variables that would point it at another repository (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_NAMESPACE`, `GIT_CEILING_DIRECTORIES`), and with `GIT_TERMINAL_PROMPT=0`: a clone that would ask for a password fails instead. Credentials for private repositories must work without a prompt, for example through an SSH key or a credential helper.
 

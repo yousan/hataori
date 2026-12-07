@@ -26,7 +26,7 @@ export function ConversationLimitSettings({ scopes }: { scopes: ScopeInfo[] }) {
   const [scope, setScope] = useState("");
   return <section data-conversation-limit-settings>
     <h2>{t("conversationLimit.title")}</h2><p>{t("conversationLimit.explain")}</p>
-    <label>{t("conversationLimit.scope")}<select value={scope} onChange={e => setScope(e.target.value)}>
+    <label className="settings-row"><span className="settings-label">{t("conversationLimit.scope")}</span><select value={scope} onChange={e => setScope(e.target.value)}>
       <option value="">{t("conversationLimit.choose")}</option>
       {scopes.map(s => <option key={s.key} value={s.key}>{s.name || s.key}</option>)}
     </select></label>
@@ -63,8 +63,8 @@ function ConversationLimitEditor({ scope }: { scope: string }) {
     <button type="button" data-conversation-limit="read" disabled={busy} onClick={() => void load()}>{t("conversationLimit.read")}</button>
     {current && <form onSubmit={e => { e.preventDefault(); void save(); }}>
       <p>{t("conversationLimit.current", { limit: current.limit, configured: current.configured })}</p>
-      <label>{t("conversationLimit.limit")}<input data-conversation-limit="input" type="number" min="1" max="64" step="1" value={limit} disabled={busy} onChange={e => { setLimit(e.target.value); setConfirmed(false); setResult(null); }} /></label>
-      <label><input data-conversation-limit="confirm" type="checkbox" checked={confirmed} disabled={busy || !valid} onChange={e => setConfirmed(e.target.checked)} />{t("conversationLimit.confirm", { before: current.limit, after: limit })}</label>
+      <label className="settings-row"><span className="settings-label">{t("conversationLimit.limit")}</span><input data-conversation-limit="input" type="number" min="1" max="64" step="1" value={limit} disabled={busy} onChange={e => { setLimit(e.target.value); setConfirmed(false); setResult(null); }} /></label>
+      <label className="settings-confirm"><input data-conversation-limit="confirm" type="checkbox" checked={confirmed} disabled={busy || !valid} onChange={e => setConfirmed(e.target.checked)} />{t("conversationLimit.confirm", { before: current.limit, after: limit })}</label>
       <button type="submit" data-conversation-limit="save" disabled={busy || !valid || !confirmed}>{t("conversationLimit.save")}</button>
     </form>}
     {result && <p role="status" data-conversation-limit-result={result}>{t(result === "saved" ? "conversationLimit.saved" : "conversationLimit.error", { limit: current?.limit ?? 0 })}</p>}

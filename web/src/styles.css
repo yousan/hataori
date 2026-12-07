@@ -505,6 +505,10 @@ body {
   justify-content: flex-end;
 }
 
+.status :where(.mark) { border: 0; border-radius: 0; }
+.status-item > * + *,
+.status-right > * + * { border-inline-start: 1px solid var(--line); padding-inline-start: 10px; }
+
 .state-text {
   color: var(--st);
 }
@@ -706,6 +710,8 @@ body {
 }
 
 .tab {
+  /* Keep titles readable before the tab strip scrolls. */
+  min-width: 120px;
   flex: none;
   white-space: nowrap;
   display: flex;

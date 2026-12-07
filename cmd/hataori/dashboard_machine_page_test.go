@@ -403,7 +403,7 @@ func TestDashboardMachineConversationRecovery(t *testing.T) {
 			a.mu.Lock()
 			a.historyError = false
 			a.mu.Unlock()
-			b.until("full overlapping history page recovers", fmt.Sprintf(`!document.querySelector('.conversation [data-output-unavailable]') && document.querySelector('.conv-tool-detail')?.textContent.includes(%q) && document.querySelectorAll('.conv-list > li').length === 100`, map[string]string{"en": "still running", "ja": "実行中"}[lang]))
+			b.until("full overlapping history page recovers", fmt.Sprintf(`!document.querySelector('.conversation [data-output-unavailable]') && document.querySelector('.conv-tool-detail')?.textContent.includes(%q) && document.querySelectorAll('.conv-list > li').length === 100`, map[string]string{"en": "no completion is recorded", "ja": "完了の記録はありません"}[lang]))
 		})
 	}
 }

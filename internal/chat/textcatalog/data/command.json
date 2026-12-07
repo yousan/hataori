@@ -1,0 +1,516 @@
+[
+  {
+    "id": "command.description.new",
+    "en": "Start a hataori thread",
+    "ja": "hataori のスレッドを開始",
+    "params": [],
+    "kind": "description"
+  },
+  {
+    "id": "command.description.new.repository",
+    "en": "The repository to clone",
+    "ja": "クローンするリポジトリ",
+    "params": [],
+    "kind": "description"
+  },
+  {
+    "id": "command.description.new.prompt",
+    "en": "What the agent should do",
+    "ja": "エージェントに依頼する内容",
+    "params": [],
+    "kind": "description"
+  },
+  {
+    "id": "command.description.new.machine",
+    "en": "The eligible machine; automatic when left out",
+    "ja": "利用可能なマシン（省略時は自動選択）",
+    "params": [],
+    "kind": "description"
+  },
+  {
+    "id": "command.description.new.model",
+    "en": "The model; the channel's default when left out",
+    "ja": "使用するモデル（省略時はチャンネルの既定値）",
+    "params": [],
+    "kind": "description"
+  },
+  {
+    "id": "command.description.new.effort",
+    "en": "The effort: {{.efforts}}",
+    "ja": "推論の強度: {{.efforts}}",
+    "params": [
+      "efforts"
+    ],
+    "kind": "description"
+  },
+  {
+    "id": "command.description.stop",
+    "en": "Stop the running turn of this hataori thread",
+    "ja": "この hataori スレッドの実行中のターンを停止",
+    "params": [],
+    "kind": "description"
+  },
+  {
+    "id": "command.description.status",
+    "en": "Show this hataori thread, or the threads of this channel",
+    "ja": "この hataori スレッド、またはチャンネル内のスレッドを表示",
+    "params": [],
+    "kind": "description"
+  },
+  {
+    "id": "command.description.dashboard",
+    "en": "Get a dashboard sign-in link in a direct message",
+    "ja": "ダッシュボードのサインインリンクをダイレクトメッセージで取得",
+    "params": [],
+    "kind": "description"
+  },
+  {
+    "id": "command.description.dashboard.action",
+    "en": "Setup/member request or owner request-review/approve/deny/revoke; omit for a link",
+    "ja": "セットアップ・参加申請、または所有者の request-review/approve/deny/revoke（省略時はリンク）",
+    "params": [],
+    "kind": "description"
+  },
+  {
+    "id": "command.description.dashboard.reference",
+    "en": "Your private pending request or setup reference",
+    "ja": "自分の非公開の保留中申請またはセットアップの参照値",
+    "params": [],
+    "kind": "description"
+  },
+  {
+    "id": "command.description.dashboard.version",
+    "en": "The exact plan version for apply or cancel",
+    "ja": "apply または cancel の対象となる正確なプランバージョン",
+    "params": [],
+    "kind": "description"
+  },
+  {
+    "id": "command.description.dashboard.listen",
+    "en": "Explicit loopback address for a local plan",
+    "ja": "ローカルプラン用に明示するループバックアドレス",
+    "params": [],
+    "kind": "description"
+  },
+  {
+    "id": "command.description.dashboard.scope",
+    "en": "Requested scope where you already have permission",
+    "ja": "すでに権限を持つ範囲で申請するスコープ",
+    "params": [],
+    "kind": "description"
+  },
+  {
+    "id": "command.description.dashboard.route",
+    "en": "Requested local or web route; grants no access",
+    "ja": "申請する local または web の経路（アクセス権は付与しません）",
+    "params": [],
+    "kind": "description"
+  },
+  {
+    "id": "command.description.attach",
+    "en": "Show a hataori thread here too",
+    "ja": "hataori のスレッドをここにも表示",
+    "params": [],
+    "kind": "description"
+  },
+  {
+    "id": "command.description.attach.number",
+    "en": "The thread's number",
+    "ja": "スレッドの番号",
+    "params": [],
+    "kind": "description"
+  },
+  {
+    "id": "command.not_served",
+    "en": "This hataori instance does not serve this channel: nothing was done. Use the command of the bot that serves it.",
+    "ja": "この hataori インスタンスはこのチャンネルを担当していないため、何も実行していません。担当するボットのコマンドを使用してください。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "command.new.started",
+    "en": "Started thread #{{.thread}}.",
+    "ja": "スレッド #{{.thread}} を開始しました。",
+    "params": [
+      "thread"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "command.stop.not_thread",
+    "en": "This is no hataori thread: nothing was stopped.",
+    "ja": "ここは hataori のスレッドではないため、何も停止していません。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "command.stop.pending",
+    "en": "Stop for thread #{{.thread}} is pending machine reconciliation. Nothing has been stopped yet.",
+    "ja": "スレッド #{{.thread}} の停止は、マシンの状態照合が済むまで保留中です。まだ何も停止していません。",
+    "params": [
+      "thread"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "command.stop.not_interrupted",
+    "en": "Not stopped: the window of thread #{{.thread}}'s agent did not take the interrupt. The turn goes on.",
+    "ja": "停止していません。スレッド #{{.thread}} のエージェントのウィンドウが割り込みを受け付けませんでした。ターンは継続中です。",
+    "params": [
+      "thread"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "command.stop.error",
+    "en": "Not stopped: an error, which is in the log.",
+    "ja": "停止していません。エラーの詳細はログに記録されています。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "command.stop.stopped",
+    "en": "Stopped the running turn of thread #{{.thread}}.",
+    "ja": "スレッド #{{.thread}} の実行中のターンを停止しました。",
+    "params": [
+      "thread"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "command.stop.not_running",
+    "en": "Thread #{{.thread}} has no running turn: it is {{.state}}.",
+    "ja": "スレッド #{{.thread}} に実行中のターンはありません。状態: {{.state}}。",
+    "params": [
+      "thread",
+      "state"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "command.status.not_thread",
+    "en": "This is no hataori thread.",
+    "ja": "ここは hataori のスレッドではありません。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "command.status.no_scope_threads",
+    "en": "This channel has no hataori threads of its own.",
+    "ja": "このチャンネル自身の hataori スレッドはありません。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "command.status.thread",
+    "en": "Thread #{{.thread}}: {{.state}}",
+    "ja": "スレッド #{{.thread}}: {{.state}}",
+    "params": [
+      "thread",
+      "state"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "command.status.thread_unavailable",
+    "en": "Thread #{{.thread}}: {{.availability}} since {{.since}}; last known {{.state}}",
+    "ja": "スレッド #{{.thread}}: {{.since}} 以降 {{.availability}}。最後に確認した状態: {{.state}}",
+    "params": [
+      "thread",
+      "availability",
+      "since",
+      "state"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "command.status.last_known_at",
+    "en": " at {{.at}}",
+    "ja": "（確認日時: {{.at}}）",
+    "params": [
+      "at"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "command.status.placement",
+    "en": "\nWaiting for machine placement: {{.reason}}",
+    "ja": "\nマシンへの割り当て待ち: {{.reason}}",
+    "params": [
+      "reason"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "command.status.machine",
+    "en": "\nMachine: {{.machine}}",
+    "ja": "\nマシン: {{.machine}}",
+    "params": [
+      "machine"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "command.status.unavailable",
+    "en": "\nMachine unavailable: {{.reason}}",
+    "ja": "\nマシンを利用できません: {{.reason}}",
+    "params": [
+      "reason"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "command.status.model",
+    "en": "\nModel: {{.model}}",
+    "ja": "\nモデル: {{.model}}",
+    "params": [
+      "model"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "command.status.effort",
+    "en": ", effort {{.effort}}",
+    "ja": "、推論の強度 {{.effort}}",
+    "params": [
+      "effort"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "command.status.last",
+    "en": "\nLast: {{.last}}",
+    "ja": "\n直近の出力: {{.last}}",
+    "params": [
+      "last"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "command.status.no_open",
+    "en": "No open threads here.",
+    "ja": "ここに開いているスレッドはありません。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "command.status.heading",
+    "en": "Threads here:",
+    "ja": "ここのスレッド:",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "command.status.older",
+    "en": "\n({{.count}} older ones not shown)",
+    "ja": "\n（古い {{.count}} 件は省略）",
+    "params": [
+      "count"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "command.status.row",
+    "en": "\n#{{.thread}} {{.state}}",
+    "ja": "\n#{{.thread}} {{.state}}",
+    "params": [
+      "thread",
+      "state"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "command.status.row_unavailable",
+    "en": "\n#{{.thread}} {{.availability}} since {{.since}} (last known {{.state}})",
+    "ja": "\n#{{.thread}} {{.since}} 以降 {{.availability}}（最後に確認した状態: {{.state}}）",
+    "params": [
+      "thread",
+      "availability",
+      "since",
+      "state"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "command.status.row_placement",
+    "en": " (waiting for placement)",
+    "ja": "（割り当て待ち）",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "command.status.row_machine",
+    "en": " on {{.machine}}",
+    "ja": "、マシン {{.machine}}",
+    "params": [
+      "machine"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "command.status.row_machine_unavailable",
+    "en": " (machine unavailable)",
+    "ja": "（マシンを利用できません）",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "command.status.row_title",
+    "en": ": {{.title}}",
+    "ja": ": {{.title}}",
+    "params": [
+      "title"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "command.status.closed",
+    "en": "\nAnd {{.count}} closed.",
+    "ja": "\nほかに終了済み {{.count}} 件。",
+    "params": [
+      "count"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "command.state.creating",
+    "en": "creating",
+    "ja": "作成中",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "command.state.idle",
+    "en": "idle",
+    "ja": "待機中",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "command.state.running",
+    "en": "running",
+    "ja": "実行中",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "command.state.waiting",
+    "en": "waiting",
+    "ja": "応答待ち",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "command.state.asleep",
+    "en": "asleep",
+    "ja": "休止中",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "command.state.closed",
+    "en": "closed",
+    "ja": "終了済み",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "command.state.removed",
+    "en": "removed",
+    "ja": "削除済み",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "command.state.failed",
+    "en": "failed",
+    "ja": "失敗",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "command.attach.usage",
+    "en": "Usage: /attach <number>, the number of a hataori thread.",
+    "ja": "使い方: /attach <number>（hataori のスレッド番号を指定）。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "command.attach.forbidden",
+    "en": "Not attached: thread #{{.thread}} cannot be shown here by you.",
+    "ja": "接続していません。スレッド #{{.thread}} をここに表示する権限がありません。",
+    "params": [
+      "thread"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "command.attach.elsewhere",
+    "en": "Not attached: this conversation shows another thread.",
+    "ja": "接続していません。この会話には別のスレッドが表示されています。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "command.attach.not_found",
+    "en": "Not attached: there is no thread #{{.thread}}.",
+    "ja": "接続していません。スレッド #{{.thread}} は存在しません。",
+    "params": [
+      "thread"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "command.attach.error",
+    "en": "Not attached: an error, which is in the log.",
+    "ja": "接続していません。エラーの詳細はログに記録されています。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "command.attach.already",
+    "en": "Thread #{{.thread}} is shown here already.",
+    "ja": "スレッド #{{.thread}} はすでにここに表示されています。",
+    "params": [
+      "thread"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "command.attach.too",
+    "en": "Thread #{{.thread}} is shown here too.",
+    "ja": "スレッド #{{.thread}} をここにも表示しました。",
+    "params": [
+      "thread"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "command.attach.shown",
+    "en": "Thread #{{.thread}} is shown here.",
+    "ja": "スレッド #{{.thread}} をここに表示しました。",
+    "params": [
+      "thread"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "command.new.invalid_effort",
+    "en": "Nothing was started: effort {{.effort}} is not one of {{.efforts}}.",
+    "ja": "何も開始していません。推論の強度 {{.effort}} は {{.efforts}} のいずれでもありません。",
+    "params": [
+      "effort",
+      "efforts"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "command.new.refused",
+    "en": "Nothing was started: {{.reason}}",
+    "ja": "何も開始していません: {{.reason}}",
+    "params": [
+      "reason"
+    ],
+    "kind": "text"
+  }
+]
