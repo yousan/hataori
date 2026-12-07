@@ -38,6 +38,10 @@ func acknowledgeAndDispatch(ctx context.Context, q *dispatchQueue, conv surface.
 	if ack == nil || q == nil || conv.Channel == "" || callback == nil {
 		return ackDispatchOutcome{}, errors.New("slack: ACK dispatch requires a queue, conversation and callbacks")
 	}
+	if q.deliveries {
+		// Refuse before ACK: a delivery queue never runs inbound callbacks.
+		return ackDispatchOutcome{}, errDispatchRole
+	}
 	if err := ack(ctx); err != nil {
 		return ackDispatchOutcome{}, err
 	}
@@ -56,6 +60,9 @@ func (q *dispatchQueue) admitAcknowledged(ctx context.Context, conv surface.Conv
 		return ackDispatchOutcome{}, err
 	}
 	refused := ackDispatchOutcome{state: ackUndelivered}
+	if q.deliveries {
+		return refused, errDispatchRole
+	}
 	if q.closed {
 		return refused, errDispatchClosed
 	}
