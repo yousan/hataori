@@ -8,9 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"time"
 
 	"github.com/yousan/hataori/internal/agent"
 	"github.com/yousan/hataori/internal/machineio"
+	"github.com/yousan/hataori/internal/session"
 	"github.com/yousan/hataori/internal/store"
 )
 
@@ -132,6 +134,25 @@ func (r *Runner) readLines(lv *live, path string, off int64) ([][]byte, int64, r
 	}
 	proof := readRange{path: path, start: off, end: off + end, source: s, digest: digestRead(data[:end]), more: len(data) > maxSourceBatch}
 	return lines(data, 0, end), off + end, proof, nil
+}
+
+// endLineTooLong ends a session whose source holds a line longer than one
+// retained batch. No later step can read past that line: reading it again
+// would only repeat the error (#1831). So its io_error keeps err, its agent
+// is stopped, and its end is recorded as the agent's exit. It reports
+// whether the end was recorded; until then each step retries only that,
+// reading nothing. err is nil on a retry.
+func (r *Runner) endLineTooLong(lv *live, err error) bool {
+	if !lv.lineTooLong {
+		lv.lineTooLong = true
+		r.pauseIO(lv, err)
+		go r.stop(lv.dir, time.Second, 2*time.Second)
+	}
+	if e := r.Machine.Apply(context.Background(), lv.id, session.Input{Kind: session.Exit}); e != nil && !errors.Is(e, session.ErrRefused) {
+		r.Log.Error("ending a session after an oversize source line", "session", lv.id, "err", e)
+		return false
+	}
+	return true
 }
 
 func (r *Runner) pauseIO(lv *live, err error) {
