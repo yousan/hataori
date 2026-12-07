@@ -39,6 +39,9 @@ function useRunningTurn(x: ThreadInfo, subscribe: (f: (e: Event) => void) => () 
   useEffect(() => {
     let gone = false;
     let retry: ReturnType<typeof setTimeout> | undefined;
+    // The pane's state can arrive before the turn read. Do not retain an
+    // ended turn for the next running state while that read is pending.
+    if (x.state !== "running") setTurn(null);
     const read = () => {
       const n = ++seq.current;
       const current = () => !gone && n === seq.current;
@@ -65,6 +68,9 @@ function useRunningTurn(x: ThreadInfo, subscribe: (f: (e: Event) => void) => () 
     const off = subscribe((e) => {
       if (e.thread === id && (e.kind === "turn_started" || e.kind === "turn_ended")) {
         clearTimeout(retry);
+        // A turn boundary invalidates the old identity immediately. Only
+        // the new read may name a turn; an open confirmation keeps its own.
+        setTurn(null);
         read();
       }
     });

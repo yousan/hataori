@@ -182,6 +182,7 @@ func TestSourceBatchLineBoundaries(t *testing.T) {
 	for _, prefix := range []bool{false, true} {
 		t.Run(map[bool]string{false: "oversized", true: "prefix-before-oversized"}[prefix], func(t *testing.T) {
 			x := storedReader(t, claudeCodec(t))
+			x.r.Machine = &session.Machine{Store: x.r.Store}
 			path := filepath.Join(x.lv.dir, host.EventsFile)
 			data := bytes.Repeat([]byte("x"), (64<<20)+1)
 			if prefix {
@@ -357,15 +358,17 @@ func TestSourceOversizedRemoteLineStaysSessionLocal(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(x.lv.dir, host.EventsFile), bytes.Repeat([]byte("x"), (64<<20)+1), 0600); err != nil {
 				t.Fatal(err)
 			}
-			if !x.r.step(x.lv) {
-				t.Fatal("framing refusal silently exited the session")
+			// The framing refusal ends the session visibly (#1831), never
+			// as a silent exit or a transport failure of the machine.
+			if x.r.step(x.lv) {
+				t.Fatal("framing refusal left the session followed")
 			}
-			var visible string
-			if err := x.r.Store.DB.QueryRow(`SELECT io_error FROM sessions WHERE id=2`).Scan(&visible); err != nil {
+			var state, visible string
+			if err := x.r.Store.DB.QueryRow(`SELECT state, io_error FROM sessions WHERE id=2`).Scan(&state, &visible); err != nil {
 				t.Fatal(err)
 			}
-			if !errors.Is(x.lv.readErr, errSourceLineTooLong) || visible == "" || failures != 0 {
-				t.Fatalf("error=%v visible=%q transport failures=%d", x.lv.readErr, visible, failures)
+			if !errors.Is(x.lv.readErr, errSourceLineTooLong) || state == "running" || visible == "" || failures != 0 {
+				t.Fatalf("error=%v state=%s visible=%q transport failures=%d", x.lv.readErr, state, visible, failures)
 			}
 		})
 	}

@@ -102,3 +102,25 @@ as is the draft and URL printed by `hataori report`. Tracker offers contain no
 GitHub issue link in any state: pending, sent once, declined, automatic, failed
 or rate-limited. Their notice, choices (or automatic receipt and Stop choice),
 and exact attempted event remain available, including in oversized attachments.
+
+## Chat language
+
+Report offers and requested-summary replies use the configured owner's person
+language, then the instance language, then English. The front end resolves that
+language at delivery; service locale and thread content do not select it. A
+language change refreshes existing offers without changing automatic consent or
+repeating a summary or tracker attempt.
+
+The report and tracker catalogs provide the wrappers, choices and result text.
+The display copy translates only the generated draft field labels; field values,
+reason/summary prose, the stored English draft, issue title/body/URL, tracker
+JSON and agent summary prompt are unchanged. Older unrecognized draft layouts
+remain opaque. Configured privacy-note text is inserted verbatim in a localized
+wrapper. English defaults retain the previous message bytes.
+
+For Japanese oversized messages, the producer supplies finished attachment
+notice text through `surface.Message.AttachmentText`; the driver renders it
+without language selection and retains the complete message in the attachment.
+The download is private and may include private navigation context, so the plain
+offer asks the recipient to review it before sharing. Existing English driver
+fallbacks remain unchanged. No public event or control protocol changes.

@@ -14,6 +14,7 @@ import (
 // initial connection and later reconnects. Only missing/refused socket dials
 // are retried, never hellos or requests that the daemon may have received.
 // The caller's context also bounds the initial connection.
+// Expiry during a hello reports the restart diagnostic without retrying it.
 func DialTokenWait(ctx context.Context, root, token string, wait time.Duration) (*Client, error) {
 	if token == "" {
 		return nil, errors.New("wire: no token")
@@ -56,4 +57,17 @@ func (c *Client) dialConnection(ctx context.Context) (net.Conn, error) {
 
 func restartDialError(ctx context.Context, last error) error {
 	return fmt.Errorf("daemon may be restarting; could not reconnect; retry the tool call: %w (last dial: %v)", ctx.Err(), last)
+}
+
+func (c *Client) helloError(parent, ctx context.Context, err error) error {
+	// Only a local context close explains ErrClosed. A remote EOF, malformed
+	// hello or other I/O failure retains its own diagnostic, even at expiry.
+	if errors.Is(err, net.ErrClosed) && ctx.Err() != nil {
+		if parent.Err() != nil {
+			err = parent.Err()
+		} else if c.dialWait > 0 && ctx.Err() == context.DeadlineExceeded {
+			err = fmt.Errorf("daemon may be restarting; could not reconnect; retry the tool call: %w (hello: %v)", ctx.Err(), err)
+		}
+	}
+	return fmt.Errorf("wire: hello: %w", err)
 }

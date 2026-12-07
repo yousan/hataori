@@ -137,9 +137,7 @@ func desktopDiscordMain(parent context.Context, root string, in io.ReadCloser, o
 	}()
 	defer func() { cancel(); <-proofDone }() // cancel AND join the live gateway
 	lines := make(chan []byte)
-	readDone := make(chan struct{})
 	go func() {
-		defer close(readDone)
 		defer close(lines)
 		for scanner.Scan() {
 			line := bytes.Clone(scanner.Bytes())
@@ -150,7 +148,12 @@ func desktopDiscordMain(parent context.Context, root string, in io.ReadCloser, o
 			}
 		}
 	}()
-	defer func() { cancel(); in.Close(); <-readDone }()
+	// Do not join the reader. Closing a blocking descriptor (the pipe or
+	// socket a parent such as Node gives as stdin) does not interrupt a
+	// read already waiting on it, so joining would keep the helper alive
+	// until the parent closes its end. Once ctx is cancelled the reader
+	// forwards nothing more, and the process exits when this returns.
+	defer func() { cancel(); in.Close() }()
 	proofReady := proofDone
 	verified := false
 	for {
