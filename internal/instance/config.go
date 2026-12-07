@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/yousan/hataori/internal/activity"
+	"github.com/yousan/hataori/internal/agentupdate"
 	"github.com/yousan/hataori/internal/people"
 	"github.com/yousan/hataori/internal/registry"
 	"github.com/yousan/hataori/internal/report"
@@ -54,6 +55,9 @@ type Config struct {
 	// agent no longer has (section 4.5). "context_bytes"; 8192 when absent.
 	ContextBytes int
 	Scopes       []Scope
+	// Repositories sets the environment of local launches in each repository's
+	// workspaces. Addresses are matched exactly as in an order.
+	Repositories []Repository
 	// Machines includes the implicit local machine. These are configuration
 	// and identity records; worker execution and placement are separate.
 	Machines         []Machine
@@ -107,6 +111,10 @@ type Config struct {
 	// AgentDefaults holds the model and effort keys of each adapter section,
 	// by adapter name, taken out of Adapters.
 	AgentDefaults map[string]AgentDefaults
+	// AgentUpdates and AgentInstallations are operator-only update policy.
+	// Common keys are removed from Adapters before adapter factories run.
+	AgentUpdates       agentupdate.Policy
+	AgentInstallations map[string]agentupdate.AdapterPolicy
 
 	// Plugins is the "plugins" list, each entry unparsed: internal/plugin
 	// reads and checks it. Nil when the config has none.
@@ -121,6 +129,12 @@ const (
 
 // AgentDefaults are the model and effort keys read from an adapter section.
 type AgentDefaults struct{ Model, Effort string }
+
+// Repository is one entry of the top-level "repositories" list.
+type Repository struct {
+	URL string            `json:"url"`
+	Env map[string]string `json:"env"`
+}
 
 // Scope is the config of one scope.
 type Scope struct {
@@ -460,7 +474,10 @@ type fileConfig struct {
 	Forges            map[string]json.RawMessage `json:"forges"`
 	Drivers           map[string]json.RawMessage `json:"drivers"`
 	Adapters          map[string]json.RawMessage `json:"adapters"`
+	AgentUpdates      json.RawMessage            `json:"agent_updates"`
 	Plugins           []json.RawMessage          `json:"plugins"`
+
+	Repositories []Repository `json:"repositories"`
 }
 
 type fileTerminalSize struct {
@@ -549,6 +566,17 @@ func ParseConfig(data []byte) (*Config, error) {
 	}
 	if _, err := report.NewTracker(c.ReportDSN); err != nil {
 		return nil, errors.New("config: key \"report_dsn\": expected an HTTPS Sentry DSN")
+	}
+	c.AgentUpdates, c.AgentInstallations, err = agentUpdateConfig(f.AgentUpdates, c.Adapters)
+	if err != nil {
+		return nil, err
+	}
+	for name, policy := range c.AgentInstallations {
+		// Until the managed launch path is integrated, never silently fall
+		// back to an external command after accepting a managed selection.
+		if policy.Installation == agentupdate.Managed {
+			return nil, fmt.Errorf("config: key %q: managed installation is not supported by this binary yet", "adapters."+name+".installation")
+		}
 	}
 	if c.Agent == "" && len(c.Adapters) == 1 {
 		for name := range c.Adapters {
@@ -671,6 +699,9 @@ func ParseConfig(data []byte) (*Config, error) {
 	}
 
 	if c.Cleanup, err = cleanup(f.Cleanup); err != nil {
+		return nil, err
+	}
+	if c.Repositories, err = repositories(f.Repositories); err != nil {
 		return nil, err
 	}
 	if c.Machines, err = machineConfig(f.Machines, c.Adapters); err != nil {

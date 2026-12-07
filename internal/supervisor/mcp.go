@@ -96,8 +96,9 @@ const (
 	ToolEdit  = "edit_file"
 )
 
-// ForgeMax is the most bytes of a forge tool's answer; a longer one is cut,
-// with a line that says so.
+// ForgeMax is the most bytes of a forge tool's answer; a longer one is
+// shortened, with a line that says so. An issue or a pull request keeps
+// its newest comments and leaves out the oldest (forgeBudgetText).
 const ForgeMax = 16 * 1024
 
 // forgeReads are the reads of the forge tools.
@@ -410,7 +411,7 @@ func (m *MCP) call(ctx context.Context, name string, raw json.RawMessage) (strin
 		if err != nil {
 			return "", errors.New(cut(reason(err).Error(), ForgeMax))
 		}
-		return cut(forgeText(ans, r), ForgeMax), nil
+		return forgeBudgetText(ans, r, ForgeMax), nil
 	}
 
 	switch name {
@@ -430,6 +431,9 @@ func (m *MCP) call(ctx context.Context, name string, raw json.RawMessage) (strin
 		}
 		got, e := api.DeferredSend(ctx, r)
 		if e != nil {
+			if name == ToolDefer {
+				return "", deferReason(e)
+			}
 			return "", reason(e)
 		}
 		out, e := json.Marshal(got)
@@ -593,6 +597,23 @@ func reason(err error) error {
 		return fmt.Errorf("not allowed: hataori does not answer this here: %v", err)
 	}
 	return fmt.Errorf("failed: %v", err)
+}
+
+// deferReason is reason for defer_to_thread. Deferring is meant for a
+// running worker, so its busy refusals say what really refused it: an
+// instruction already pending, or the worker's state. No turn's end is
+// announced for either.
+func deferReason(err error) error {
+	b, ok := core.DeferredBusyOf(err)
+	switch {
+	case !ok:
+		return reason(err)
+	case b.Number > 0:
+		return fmt.Errorf("busy: the thread already has deferred instruction %d pending; nothing was queued. Wait until that instruction ends (%s shows it), or cancel it with %s", b.Number, ToolDeferred, ToolCancelDeferred)
+	case b.Pending:
+		return fmt.Errorf("busy: the thread already has another caller's deferred instruction pending; nothing was queued. Wait until that instruction ends")
+	}
+	return fmt.Errorf("busy: the thread is %s, neither running nor idle; nothing was queued", b.State)
 }
 
 func newKey() string {

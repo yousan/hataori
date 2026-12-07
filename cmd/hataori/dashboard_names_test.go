@@ -352,16 +352,16 @@ func TestDashboardNamesAndWidths(t *testing.T) {
 			b.eval(`window.__namesTestPrevious = true`, nil)
 			b.call("Page.navigate", map[string]any{"url": rig.base + "/?lang=" + lang.code})
 			b.until("the page in "+lang.code, `!window.__namesTestPrevious && document.documentElement.lang === `+js(lang.code))
-			b.until("both counts in "+lang.code, `document.querySelector('.tools .show .hidden-count')?.dataset.hidden === '`+fmt.Sprint(hidden)+`' && document.querySelector('.tools .show [data-hidden-terminals]')?.dataset.hiddenTerminals === '2'`)
-			var got struct{ Text, Title, Action string }
+			b.until("both counts in "+lang.code, `document.querySelector('.sidebar-filters .show .hidden-count')?.dataset.hidden === '`+fmt.Sprint(hidden)+`' && document.querySelector('.sidebar-filters .show [data-hidden-terminals]')?.dataset.hiddenTerminals === '2'`)
+			var got struct{ Text, Title, Shells string }
 			b.eval(`(() => {
-				const show = document.querySelector('.tools .show');
+				const show = document.querySelector('.sidebar-filters .show');
 				return {text: show.querySelector('.hidden-count').textContent,
 					title: show.querySelector('.hidden-count').title,
-					action: show.querySelector('button').title};
+					shells: show.querySelector('.hidden-terminals').textContent};
 			})()`, &got)
-			want := lang.threads + lang.sep + lang.shells
-			if got.Text != fmt.Sprint(hidden) || got.Title != want || !strings.Contains(got.Action, want) {
+			want := lang.threads
+			if got.Text != want || got.Title != want || got.Shells != lang.shells {
 				t.Fatalf("%s: compact count %+v, want %d with tooltip %q", lang.code, got, hidden, want)
 			}
 		}
