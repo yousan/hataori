@@ -222,7 +222,7 @@ func (w *Waker) workContext(ctx context.Context, sv control.ThreadID) string {
 		return workUnavailable(err)
 	}
 	s := &ScopeFiles{Store: w.Core.Store, Log: w.Log}
-	ans, err := s.do(ctx, w.Scope, sv, control.FilesRequest{Op: control.FilesRead, Path: WorkPath})
+	ans, err := s.do(ctx, w.Scope, sv, "", nil, control.FilesRequest{Op: control.FilesRead, Path: WorkPath})
 	if err == refusal("there is no such file") {
 		return ""
 	}

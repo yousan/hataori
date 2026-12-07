@@ -78,6 +78,7 @@ A complete example for one Discord channel and Claude Code, with the owner, one 
 |---|---|---|---|
 | `owner` | string | required | The name of the person, under `people`, who owns the instance. The owner may start threads in every enabled scope and post into every thread, and gets login and unverified confined-CLI alerts by direct message. A version alert names the agent and installed/verified versions. Each pair shares an incident across threads and daemon restarts until a confined CLI version check succeeds; recurrence is then reported again. Failed delivery is retried without blocking later incidents on reachable services. Services without an owner identity are skipped. See [keeping the verified Codex CLI installed](notes/codex-supervisor-1088/README.md#keeping-the-verified-cli-installed). In the old form (no `people`), the owner's id itself; see [People](#people). |
 | `people` | array | none | The people hataori knows, one object each (below). Without this key the config is read in the old form. |
+| `language` | string | `"en"` | Default chat catalog language: `"en"` or `"ja"`. Empty inherits `"en"`. A person's private messages may override it with `people[].language`; shared messages use this instance default. |
 | `trigger` | string | required | The word that starts a thread. A message in an enabled channel that starts with this word, followed by a space or a line break, is an order (see [Orders](#orders)). |
 | `idle` | duration | required | How long a session may sit without a turn before its agent process is stopped. The next message resumes the same conversation. A positive Go duration, such as `"30m"` or `"2h"`. |
 | `max_resident_agents` | integer | `0` (unlimited) | Above this instance-wide count, sleep the longest-idle eligible agents first, without waiting for `idle`. Must be non-negative. Running turns, open requests, terminals prepared in the last `idle` period, attached or recently detached terminals, unreported pending input and background tasks that still hold a session awake are protected, so the count may remain above the cap. Windows taken in from people are excluded. Sleep preserves the session and its next message resumes it. |
@@ -425,6 +426,8 @@ A supervisor is one more thread of the scope, started by the daemon (design, sec
   - A conversation's session is launched as that of its own thread, at its start and at each resume: in the scope's directory, confined, with the same tools, instructions, `docs/`, model and effort, and a token of its own. A change reaches it as *When a change takes effect* says.
   - What it proposes, and what it asks to interrupt, is stored and shown in the conversation it was asked in, with the buttons, and decided there; nothing of it is shown in another, or in its own thread. Two of its threads may ask to interrupt the same turn: each asks in its own chat thread, and the turn is interrupted once, for the one approved first.
   - Its tools give no supervisor's thread input: a `send_to_thread`, a proposal of one, the answer to a question or a request to interrupt for its own thread or a conversation of it, the one it is made in included, is refused as not allowed, under every `autonomy`, with one `control call refused` log line. People write to each as to any thread.
+
+  - **Outside text.** A conversation given outside text keeps a permanent mark, including its sources. The daemon records the mark with the input, before delivery. Each wake of the own thread has its own mark, independent of the conversation it sets aside. A marked conversation's starts, sends and answers to workers require a person's approval under `"act"` too. Its writes to the user's instruction files are refused; with `"act"` configured, all its writes are refused. Its proposals and interrupt requests identify the sources, and its posts may mention only the person it last answered. Marked conversations together may use at most half of `sends_per_hour`; when that limit is disabled (`0`), their allowance uses half of the default (20). No session tool can remove or assign a mark.
   - A worker's home is the confined thread that last gave it accepted input: its start, a send or an approved proposal of either (also the reason sent by an approved interrupt). A deferred instruction changes the home only when dispatched and accepted, not when queued. A person's message in the worker thread leaves its home unchanged. Its turn end and failure to start wake that home, with its output. A conversation resumes its existing agent conversation, including from sleep, and posts its wake's final answer in its own chat thread under the same `(quiet)`, `report` and mention rules as an own-thread wake. If the home is closed, failed or gone, or the worker has no home, the own thread receives the wake. Old turn ends, recorded before homes were tracked, still wake the own thread. Each home has its own durable wake position and pending digest; a busy or question-blocked home, or one waiting for a conversation place, holds back no other's wakes. A conversation reader begins no earlier than its creation; after closure it drains earlier pending work and stops, while later worker events go to the own thread until the home reopens. Existing stored own-thread positions and pending wakes are retained across the upgrade.
   - Outcomes of proposals and interrupt requests made in a conversation still do not wake it here; reminder routing is a separate step. Reminders remain the scope's, whichever of its threads sets one: a reminder wakes its own thread, with its note, and each of its threads lists and cancels them all.
   - The chat front end starts none yet; a message of a bot or a webhook is not to be a call there, also when its id is listed.
@@ -441,6 +444,29 @@ A supervisor is one more thread of the scope, started by the daemon (design, sec
 | `name` | string | required | The person's name, as `owner` and `scopes[].people` write it. Any word without a colon. Each name may be listed once. |
 | `ids` | array of strings | empty | The ids by which chat services know the person, each `<client>:<id>`: the driver's name, a colon and the service's own id of the author. For Discord, `discord:<user id>`, or `discord:<webhook id>` for posts made through a webhook. One id may be listed once, under one person. Empty strings are ignored. |
 | `automation` | boolean | `false` | Operator assertion that every identity of this person is used only by automation (for example webhook-only accounts). Excludes the person from the subscription startup warning only; never grants access or marks a caller as a verified webhook. Leave false for mixed human/automation identities or unknown provenance. |
+| `language` | string | empty (inherit) | Catalog language for this person's private messages: `"en"` or `"ja"`. Empty or omitted inherits the top-level `language`. |
+
+For example, top-level `"language": "ja"` with
+`{"name": "ada", "ids": ["discord:1234"], "language": "en"}` selects English
+for Ada's private messages and Japanese for shared messages and people without
+an override. Preferences stay separate across people, chat services and
+instances. No chat-service locale is consulted. Surrounding whitespace is
+ignored; unsupported values, wrong types and null fail loading with the exact
+`language` or `people[index].language` key, without echoing its value.
+
+These settings prepare catalog selection; message producers adopt it in
+separate integration work tracked by #1643. Existing uncatalogued messages keep
+their current text. Agent replies and the dashboard's own language selection
+are independent. The old configuration form also accepts the instance default.
+Language preferences grant no access, alter no identity or subscription policy,
+and do not change login secrecy, private delivery or dashboard authorization.
+Selection reads configuration only and logs no catalog text, parameter values,
+tokens or private message contents.
+
+Maintain English and Japanese together in each message family under
+`internal/chat/textcatalog/data/`; keep IDs and declared parameters aligned and
+run that package's validation tests. See the
+[catalog schema and maintenance guide](../internal/chat/textcatalog/README.md).
 
 ### People
 

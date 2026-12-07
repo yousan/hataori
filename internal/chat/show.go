@@ -247,14 +247,15 @@ type eventData struct {
 	Request string `json:"request"`
 	Multi   bool   `json:"multi"` // request: several choices at once, since 3.8
 	// proposal_made, proposal_answered: since 3.26
-	Number   int64  `json:"number"`
-	Deferred int64  `json:"deferred"`
-	Action   string `json:"action"`
-	Repo     string `json:"repo"`
-	Model    string `json:"model"`
-	Effort   string `json:"effort"`
-	Question string `json:"question"`
-	Research bool   `json:"research"` // proposal_made: since 3.34
+	Number   int64                 `json:"number"`
+	Deferred int64                 `json:"deferred"`
+	Action   string                `json:"action"`
+	Repo     string                `json:"repo"`
+	Model    string                `json:"model"`
+	Effort   string                `json:"effort"`
+	Question string                `json:"question"`
+	Research bool                  `json:"research"` // proposal_made: since 3.34
+	Outside  []control.OutsideText `json:"outside"`  // since 4.11
 }
 
 // proposalText is how a supervisor's proposal is put to a person: what it
@@ -286,7 +287,11 @@ func proposalText(d eventData) string {
 	if len(with) > 0 {
 		what += " (" + strings.Join(with, ", ") + ")"
 	}
-	return what + "?"
+	text := what + "?"
+	if line := store.OutsideLine(d.Outside); line != "" {
+		text = line + "\n" + text
+	}
+	return text
 }
 
 // proposalDone is the line that says how a proposal was decided, and what
@@ -377,8 +382,18 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 		if err != nil {
 			return nil, err
 		}
+		sv, err := f.svThread(ctx, r, e.Thread)
+		if err != nil {
+			return nil, err
+		}
 		if sf.session != r.session[e.Thread] {
 			first = 0 // a later session's: the prompt is long posted
+		} else if sv.sv {
+			// A confined thread, such as a conversation a call opened, is
+			// never started with a prompt row (FrontEnd.start): the failure
+			// replies to nothing, and waiting for that row would hold every
+			// thread's events back for promptWait (#1823).
+			first = 0
 		} else if err := f.awaitPrompt(ctx, conv, first, e.Time); err != nil {
 			return nil, err
 		}
@@ -413,7 +428,11 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 		}
 		return row(m), nil
 	case "approval_asked":
-		return row(f.confirmationMessage(d.Request, fmt.Sprintf("Interrupt thread %d?", d.Target), d.Reason)), nil
+		reason := d.Reason
+		if line := store.OutsideLine(d.Outside); line != "" {
+			reason = line + "\n" + reason
+		}
+		return row(f.confirmationMessage(d.Request, fmt.Sprintf("Interrupt thread %d?", d.Target), reason)), nil
 	case "approval_answered":
 		var text string
 		switch d.Outcome {

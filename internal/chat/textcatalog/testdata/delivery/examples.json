@@ -1,0 +1,282 @@
+[
+  {
+    "name": "input_waiting/ordinary",
+    "id": "delivery.input_waiting",
+    "values": {
+      "reason": "agent busy"
+    },
+    "en": "The message is waiting: agent busy.",
+    "ja": "メッセージは待機中です: agent busy。"
+  },
+  {
+    "name": "input_waiting/empty",
+    "id": "delivery.input_waiting",
+    "values": {
+      "reason": ""
+    },
+    "en": "The message is waiting: .",
+    "ja": "メッセージは待機中です: 。"
+  },
+  {
+    "name": "input_waiting/japanese",
+    "id": "delivery.input_waiting",
+    "values": {
+      "reason": "日本語のreason\n次の行"
+    },
+    "en": "The message is waiting: 日本語のreason\n次の行.",
+    "ja": "メッセージは待機中です: 日本語のreason\n次の行。"
+  },
+  {
+    "name": "input_waiting/template_like",
+    "id": "delivery.input_waiting",
+    "values": {
+      "reason": "<reason> {{.reason}} {{.link}} {{if .x}} {{end}} $1 `approve`\n"
+    },
+    "en": "The message is waiting: <reason> {{.reason}} {{.link}} {{if .x}} {{end}} $1 `approve`\n.",
+    "ja": "メッセージは待機中です: <reason> {{.reason}} {{.link}} {{if .x}} {{end}} $1 `approve`\n。"
+  },
+  {
+    "name": "input_failed/ordinary",
+    "id": "delivery.input_failed",
+    "values": {
+      "reason": "agent busy"
+    },
+    "en": "The input was not delivered: agent busy.",
+    "ja": "入力を配信できませんでした: agent busy。"
+  },
+  {
+    "name": "input_failed/empty",
+    "id": "delivery.input_failed",
+    "values": {
+      "reason": ""
+    },
+    "en": "The input was not delivered: .",
+    "ja": "入力を配信できませんでした: 。"
+  },
+  {
+    "name": "input_failed/japanese",
+    "id": "delivery.input_failed",
+    "values": {
+      "reason": "日本語のreason\n次の行"
+    },
+    "en": "The input was not delivered: 日本語のreason\n次の行.",
+    "ja": "入力を配信できませんでした: 日本語のreason\n次の行。"
+  },
+  {
+    "name": "input_failed/template_like",
+    "id": "delivery.input_failed",
+    "values": {
+      "reason": "<reason> {{.reason}} {{.link}} {{if .x}} {{end}} $1 `approve`\n"
+    },
+    "en": "The input was not delivered: <reason> {{.reason}} {{.link}} {{if .x}} {{end}} $1 `approve`\n.",
+    "ja": "入力を配信できませんでした: <reason> {{.reason}} {{.link}} {{if .x}} {{end}} $1 `approve`\n。"
+  },
+  {
+    "name": "input_failed_text/ordinary",
+    "id": "delivery.input_failed_text",
+    "values": {
+      "reason": "agent busy",
+      "text": "Please continue.\nSecond line.\n"
+    },
+    "en": "The input was not delivered: agent busy.\nPlease continue.\nSecond line.\n",
+    "ja": "入力を配信できませんでした: agent busy。\nPlease continue.\nSecond line.\n"
+  },
+  {
+    "name": "input_failed_text/empty",
+    "id": "delivery.input_failed_text",
+    "values": {
+      "reason": "",
+      "text": ""
+    },
+    "en": "The input was not delivered: .\n",
+    "ja": "入力を配信できませんでした: 。\n"
+  },
+  {
+    "name": "input_failed_text/japanese",
+    "id": "delivery.input_failed_text",
+    "values": {
+      "reason": "日本語のreason\n次の行",
+      "text": "日本語のtext\n次の行"
+    },
+    "en": "The input was not delivered: 日本語のreason\n次の行.\n日本語のtext\n次の行",
+    "ja": "入力を配信できませんでした: 日本語のreason\n次の行。\n日本語のtext\n次の行"
+  },
+  {
+    "name": "input_failed_text/template_like",
+    "id": "delivery.input_failed_text",
+    "values": {
+      "reason": "<reason> {{.reason}} {{.link}} {{if .x}} {{end}} $1 `approve`\n",
+      "text": "<text> {{.text}} {{.link}} {{if .x}} {{end}} $1 `approve`\n"
+    },
+    "en": "The input was not delivered: <reason> {{.reason}} {{.link}} {{if .x}} {{end}} $1 `approve`\n.\n<text> {{.text}} {{.link}} {{if .x}} {{end}} $1 `approve`\n",
+    "ja": "入力を配信できませんでした: <reason> {{.reason}} {{.link}} {{if .x}} {{end}} $1 `approve`\n。\n<text> {{.text}} {{.link}} {{if .x}} {{end}} $1 `approve`\n"
+  },
+  {
+    "name": "placed/ordinary",
+    "id": "delivery.placed",
+    "values": {
+      "machine": "worker-a"
+    },
+    "en": "Placed on machine worker-a.",
+    "ja": "マシン worker-a に配置しました。"
+  },
+  {
+    "name": "placed/empty",
+    "id": "delivery.placed",
+    "values": {
+      "machine": ""
+    },
+    "en": "Placed on machine .",
+    "ja": "マシン  に配置しました。"
+  },
+  {
+    "name": "placed/japanese",
+    "id": "delivery.placed",
+    "values": {
+      "machine": "日本語のmachine\n次の行"
+    },
+    "en": "Placed on machine 日本語のmachine\n次の行.",
+    "ja": "マシン 日本語のmachine\n次の行 に配置しました。"
+  },
+  {
+    "name": "placed/template_like",
+    "id": "delivery.placed",
+    "values": {
+      "machine": "<machine> {{.machine}} {{.link}} {{if .x}} {{end}} $1 `approve`\n"
+    },
+    "en": "Placed on machine <machine> {{.machine}} {{.link}} {{if .x}} {{end}} $1 `approve`\n.",
+    "ja": "マシン <machine> {{.machine}} {{.link}} {{if .x}} {{end}} $1 `approve`\n に配置しました。"
+  },
+  {
+    "name": "supervisor_now/ordinary",
+    "id": "delivery.supervisor_now",
+    "values": {
+      "thread": "42"
+    },
+    "en": "The supervisor is now in thread 42.",
+    "ja": "スーパーバイザーは現在スレッド 42 にいます。"
+  },
+  {
+    "name": "supervisor_now/empty",
+    "id": "delivery.supervisor_now",
+    "values": {
+      "thread": ""
+    },
+    "en": "The supervisor is now in thread .",
+    "ja": "スーパーバイザーは現在スレッド  にいます。"
+  },
+  {
+    "name": "supervisor_now/japanese",
+    "id": "delivery.supervisor_now",
+    "values": {
+      "thread": "日本語のthread\n次の行"
+    },
+    "en": "The supervisor is now in thread 日本語のthread\n次の行.",
+    "ja": "スーパーバイザーは現在スレッド 日本語のthread\n次の行 にいます。"
+  },
+  {
+    "name": "supervisor_now/template_like",
+    "id": "delivery.supervisor_now",
+    "values": {
+      "thread": "<thread> {{.thread}} {{.link}} {{if .x}} {{end}} $1 `approve`\n"
+    },
+    "en": "The supervisor is now in thread <thread> {{.thread}} {{.link}} {{if .x}} {{end}} $1 `approve`\n.",
+    "ja": "スーパーバイザーは現在スレッド <thread> {{.thread}} {{.link}} {{if .x}} {{end}} $1 `approve`\n にいます。"
+  },
+  {
+    "name": "supervisor_now_link/ordinary",
+    "id": "delivery.supervisor_now_link",
+    "values": {
+      "thread": "42",
+      "link": "https://example.invalid/thread/42"
+    },
+    "en": "The supervisor is now in thread 42: https://example.invalid/thread/42.",
+    "ja": "スーパーバイザーは現在スレッド 42 にいます: https://example.invalid/thread/42。"
+  },
+  {
+    "name": "supervisor_now_link/empty",
+    "id": "delivery.supervisor_now_link",
+    "values": {
+      "thread": "",
+      "link": ""
+    },
+    "en": "The supervisor is now in thread : .",
+    "ja": "スーパーバイザーは現在スレッド  にいます: 。"
+  },
+  {
+    "name": "supervisor_now_link/japanese",
+    "id": "delivery.supervisor_now_link",
+    "values": {
+      "thread": "日本語のthread\n次の行",
+      "link": "日本語のlink\n次の行"
+    },
+    "en": "The supervisor is now in thread 日本語のthread\n次の行: 日本語のlink\n次の行.",
+    "ja": "スーパーバイザーは現在スレッド 日本語のthread\n次の行 にいます: 日本語のlink\n次の行。"
+  },
+  {
+    "name": "supervisor_now_link/template_like",
+    "id": "delivery.supervisor_now_link",
+    "values": {
+      "thread": "<thread> {{.thread}} {{.link}} {{if .x}} {{end}} $1 `approve`\n",
+      "link": "<link> {{.link}} {{.link}} {{if .x}} {{end}} $1 `approve`\n"
+    },
+    "en": "The supervisor is now in thread <thread> {{.thread}} {{.link}} {{if .x}} {{end}} $1 `approve`\n: <link> {{.link}} {{.link}} {{if .x}} {{end}} $1 `approve`\n.",
+    "ja": "スーパーバイザーは現在スレッド <thread> {{.thread}} {{.link}} {{if .x}} {{end}} $1 `approve`\n にいます: <link> {{.link}} {{.link}} {{if .x}} {{end}} $1 `approve`\n。"
+  },
+  {
+    "name": "private_conversation/ordinary",
+    "id": "delivery.private_conversation",
+    "values": {},
+    "en": "Conversations with the supervisor are disabled in private chat threads.",
+    "ja": "非公開のチャットスレッドではスーパーバイザーとの会話は無効です。"
+  },
+  {
+    "name": "private_conversation/empty",
+    "id": "delivery.private_conversation",
+    "values": {},
+    "en": "Conversations with the supervisor are disabled in private chat threads.",
+    "ja": "非公開のチャットスレッドではスーパーバイザーとの会話は無効です。"
+  },
+  {
+    "name": "private_conversation/japanese",
+    "id": "delivery.private_conversation",
+    "values": {},
+    "en": "Conversations with the supervisor are disabled in private chat threads.",
+    "ja": "非公開のチャットスレッドではスーパーバイザーとの会話は無効です。"
+  },
+  {
+    "name": "private_conversation/template_like",
+    "id": "delivery.private_conversation",
+    "values": {},
+    "en": "Conversations with the supervisor are disabled in private chat threads.",
+    "ja": "非公開のチャットスレッドではスーパーバイザーとの会話は無効です。"
+  },
+  {
+    "name": "login_restored/ordinary",
+    "id": "delivery.login_restored",
+    "values": {},
+    "en": "The agent is logged in again. Send your last message again to go on.",
+    "ja": "エージェントが再ログインしました。続けるには、最後のメッセージをもう一度送信してください。"
+  },
+  {
+    "name": "login_restored/empty",
+    "id": "delivery.login_restored",
+    "values": {},
+    "en": "The agent is logged in again. Send your last message again to go on.",
+    "ja": "エージェントが再ログインしました。続けるには、最後のメッセージをもう一度送信してください。"
+  },
+  {
+    "name": "login_restored/japanese",
+    "id": "delivery.login_restored",
+    "values": {},
+    "en": "The agent is logged in again. Send your last message again to go on.",
+    "ja": "エージェントが再ログインしました。続けるには、最後のメッセージをもう一度送信してください。"
+  },
+  {
+    "name": "login_restored/template_like",
+    "id": "delivery.login_restored",
+    "values": {},
+    "en": "The agent is logged in again. Send your last message again to go on.",
+    "ja": "エージェントが再ログインしました。続けるには、最後のメッセージをもう一度送信してください。"
+  }
+]
