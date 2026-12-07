@@ -32,7 +32,8 @@ const ConfigFile = "config/hataori.json"
 
 // Config is an instance's config, parsed once at start-up.
 type Config struct {
-	Owner string // the name of the person who owns the instance
+	Owner    string // the name of the person who owns the instance
+	Language string // "language": chat message language, en when absent
 	// People resolves ids to people and says who may act in a scope
 	// (design, section 5.5). Never nil.
 	People *people.Directory
@@ -446,6 +447,7 @@ type fileWeb struct {
 
 // The config as written in the file.
 type fileConfig struct {
+	Language          json.RawMessage            `json:"language"`
 	ReportDSN         string                     `json:"report_dsn"`
 	ReportPrivacyNote string                     `json:"report_privacy_note"`
 	ProgressLogs      *bool                      `json:"progress_logs"`
@@ -516,9 +518,10 @@ type fileScope struct {
 }
 
 type filePerson struct {
-	Automation bool     `json:"automation"`
-	Name       string   `json:"name"`
-	IDs        []string `json:"ids"`
+	Language   json.RawMessage `json:"language"`
+	Automation bool            `json:"automation"`
+	Name       string          `json:"name"`
+	IDs        []string        `json:"ids"`
 }
 
 // ParseConfig parses a config. Every error is one line that names the key.
@@ -560,6 +563,12 @@ func ParseConfig(data []byte) (*Config, error) {
 		Drivers:           raw(f.Drivers),
 		Adapters:          raw(f.Adapters),
 		Plugins:           f.Plugins,
+	}
+	if c.Language, err = configLanguage(f.Language, "language"); err != nil {
+		return nil, err
+	}
+	if c.Language == "" {
+		c.Language = "en"
 	}
 	if utf8.RuneCountInString(c.ReportPrivacyNote) > 500 {
 		return nil, errors.New("config: key \"report_privacy_note\": exceeds 500 characters")
@@ -986,6 +995,10 @@ func (c *Config) people(list []filePerson, scopes []fileScope) error {
 	for i, fp := range list {
 		key := fmt.Sprintf("people[%d]", i)
 		p := people.Person{Name: strings.TrimSpace(fp.Name), Automation: fp.Automation}
+		var err error
+		if p.Language, err = configLanguage(fp.Language, key+".language"); err != nil {
+			return err
+		}
 		switch {
 		case p.Name == "":
 			return missing(key + ".name")
@@ -1128,6 +1141,11 @@ func walkNull(key string, v any) error {
 			sub := k
 			if key != "" {
 				sub = key + "." + k
+			}
+			// Language is decoded separately so a structured value is
+			// refused at its exact entry, without exposing nested keys.
+			if strings.EqualFold(k, "language") && (key == "" || strings.HasPrefix(strings.ToLower(key), "people[") && !strings.Contains(key, ".")) && e != nil {
+				continue
 			}
 			if err := walkNull(sub, e); err != nil {
 				return err
