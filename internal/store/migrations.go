@@ -916,6 +916,11 @@ var migrations = []Migration{
 		`ALTER TABLE turns ADD COLUMN outside TEXT NOT NULL DEFAULT '[]'`,
 		`ALTER TABLE supervisor_reminders ADD COLUMN outside TEXT NOT NULL DEFAULT '[]'`,
 	)},
+	// A message held for the supervisor's usage limit keeps its outside
+	// sources with its text, so that the wake carrying it is marked (#1909).
+	{Name: "supervisor_held.outside", Up: execAll(
+		`ALTER TABLE supervisor_held ADD COLUMN outside TEXT NOT NULL DEFAULT '[]'`,
+	)},
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {

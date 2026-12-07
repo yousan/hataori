@@ -350,11 +350,12 @@ type wake struct {
 	fallback  bool // an accepted home input was dropped before it started a turn
 	to        uint64
 	key, text string
-	threads   []Ended            // what the gates admitted; nil for a wake stored by an earlier run
-	reminders []Reminder         // due, given by it
-	held      []HeldMessage      // the messages written during a usage limit's stop it carries
-	files     []Change           // the user's files it names, told of once it is accepted
-	stale     []control.ThreadID // the stale turn ends offered to the gates for it
+	threads   []Ended               // what the gates admitted; nil for a wake stored by an earlier run
+	reminders []Reminder            // due, given by it
+	held      []HeldMessage         // the messages written during a usage limit's stop it carries
+	outside   []control.OutsideText // the outside sources of the held messages it carries, marking its conversation
+	files     []Change              // the user's files it names, told of once it is accepted
+	stale     []control.ThreadID    // the stale turn ends offered to the gates for it
 }
 
 // waking is one run of the waker, from the stored position.
@@ -1057,7 +1058,9 @@ func (r *waking) attempt(ctx context.Context) error {
 	if sv != r.w.target && r.w.Sleep != nil {
 		api = r.w.Core.AsFresh(control.Caller{Principal: r.w.Owner, Scopes: []string{r.w.Scope}, May: control.OpRead | control.OpSend, NoAnswer: true})
 	}
-	err = api.Send(ctx, sv, r.sending.key, control.Input{Text: r.sending.text}, control.Refuse)
+	// The held messages' outside sources mark the conversation the wake
+	// goes to before its agent reads the text (#1909).
+	err = api.Send(ctx, sv, r.sending.key, control.Input{Text: r.sending.text, Outside: r.sending.outside}, control.Refuse)
 	switch {
 	case err == nil:
 		if err := r.hook("sent"); err != nil {
@@ -1366,7 +1369,8 @@ func (r *waking) prepare(ctx context.Context) (*wake, bool, error) {
 		return nil, false, err
 	}
 	text = withHeld(text, held, now.Location())
-	w := &wake{to: r.read, key: WakeKey(r.sv, r.read, only...), text: text, threads: threads, stale: stale, reminders: due, held: held}
+	w := &wake{to: r.read, key: WakeKey(r.sv, r.read, only...), text: text, threads: threads, stale: stale, reminders: due, held: held,
+		outside: heldOutside(held)}
 	if len(threads) == 0 && len(decided) == 0 && len(held) == 0 {
 		var numbers []int64
 		for _, d := range due {
@@ -1874,6 +1878,11 @@ func (r *waking) load(ctx context.Context) error {
 			if err := json.Unmarshal([]byte(files.String), &r.sending.files); err != nil {
 				return fmt.Errorf("supervisor: the wake being sent: %w", err)
 			}
+		}
+		// The held messages it carries are stored with its key.
+		var err error
+		if r.sending.outside, err = r.carriedOutside(ctx, r.sending.key); err != nil {
+			return err
 		}
 	}
 	return nil
