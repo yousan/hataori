@@ -1,5 +1,5 @@
 {
-  "provenance": "App-owned English strings inspected at the pinned main SHA. Examples are synthetic app-template inputs, not captured service payloads or agent output.",
+  "provenance": "App-owned English strings inspected at the pinned main SHA. Examples are synthetic app-template inputs, not captured service payloads or agent output. Runtime integration in #1732 freezes the pre-localization trackerMessage source in english-producer.go.txt for the independent English oracle; runtime regressions cover the localized producer.",
   "sources": [
     {
       "id": "tracker.disabled",
