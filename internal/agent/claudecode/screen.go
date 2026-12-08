@@ -16,7 +16,8 @@ import (
 )
 
 // The codec reads the screen from Open until the first input is reported,
-// for two things no hook tells.
+// for two things no hook tells, and again for each later input of a
+// session it opened, for the second.
 //
 // The folder-trust dialog (design, section 3.5): the first start in a
 // repository shows it, and no hook runs until it is answered. The codec
@@ -42,6 +43,16 @@ import (
 // paste on after the dialog, as its input box does; Enter follows on a
 // Tick after pasteSettle; and while the box still shows the text, Enter is
 // pressed again.
+//
+// A later input (#2051): the CLI holds a paste with an invisible character,
+// such as a bidi mark, in the box with a warning until a second Enter. Each
+// later input of a session the codec opened asks for the screen again
+// (resume), from where the terminal stands, and gets that Enter only from a
+// full redraw drawn after its Enter. A session the runner cannot give its
+// terminal from then on (on another machine), one taken in, and one whose
+// codec was rebuilt after a restart get no screen: such an input waits in
+// the box until its timeout, and the input after it is refused rather than
+// appended to it.
 
 // trustHeader is the start of the dialog's text, with the workspace's path in
 // place of %s, its lines joined by single spaces. Warnings and the line
@@ -885,7 +896,13 @@ type screenState struct {
 	mark    int       // how much of seen came before the dialog was confirmed
 	held    time.Time // the first tick that held the first input back
 	anyway  bool      // pasteWait passed: the first input goes without the screen's word
+	resumed bool      // watched again for a later input (resume): seen starts mid-stream
+	fence   int       // how much of seen came before the last Enter
 }
+
+// fullClear erases the whole screen. The CLI sends it, then the cursor
+// home and the whole screen, when it redraws everything.
+var fullClear = []byte("\x1b[2J")
 
 // screen keeps more of the terminal's output, and writes the first input
 // if the screen now shows the CLI takes it. Keys for the dialog are sent by
@@ -903,9 +920,26 @@ func (c *codec) screen(b []byte) Actions {
 	return c.flush()
 }
 
-// endWatch ends the watch of the screen once the first input is reported
-// or has failed, or the session ended; with force, now. Input held for the
-// screen is written then.
+// resume watches the screen again for a later input (#2051), so that the
+// invisible-character warning gets its confirming Enter after the first
+// watch has ended. Only a codec that Open let watch asks: a codec rebuilt
+// after a restart or taken in has no terminal output to read, and a runner
+// that cannot give it from now on (a session on another machine) ignores
+// the request: no Enter is pressed again then, as before. The output comes
+// from where the runner stands, not from the start, so stillInBox reads it
+// only from a full redraw (fence). The CLI is past its start: no dialog and
+// no wait for paste are looked for.
+func (c *codec) resume() Actions {
+	if c.watch || !c.opened || c.closed {
+		return Actions{}
+	}
+	c.watch, c.scr = true, screenState{resumed: true, done: true, anyway: true}
+	return Actions{WatchScreen: true}
+}
+
+// endWatch ends the watch of the screen once the input it was for is
+// reported or has failed, or the session ended; with force, now. Input held
+// for the screen is written then.
 func (c *codec) endWatch(force bool) Actions {
 	if !c.watch || !(force || c.closed || (c.wrote && c.sent == nil)) {
 		return Actions{}
@@ -948,14 +982,24 @@ func (c *codec) holdPaste(now time.Time) Actions {
 // stillInBox reports whether Enter should be pressed again for the input
 // just sent: the screen is watched, has not changed for screenSettle, Enter
 // was pressed at least againWait ago and fewer than maxAgain times again,
-// and the input box still holds the text.
+// and the input box still holds the text. A resumed watch reads the screen
+// only from a full redraw that came after the last Enter: what came before
+// it was drawn over a screen the codec never saw.
 func (c *codec) stillInBox(now time.Time) bool {
 	s := &c.scr
 	if !c.watch || c.sent.again >= maxAgain || now.Sub(c.sent.entered) < againWait ||
 		s.changed || s.still.IsZero() || now.Sub(s.still) < screenSettle {
 		return false
 	}
-	screen, ok := renderScreen(s.seen)
+	seen := s.seen
+	if s.resumed {
+		i := bytes.LastIndex(seen, fullClear)
+		if i < s.fence {
+			return false
+		}
+		seen = seen[i:]
+	}
+	screen, ok := renderScreen(seen)
 	// The invisible-character warning displays the cleaned paste before
 	// its confirming Enter; the original paste remains unchanged.
 	return ok && (boxHolds(lineTexts(screen), c.sent.typed) || boxHolds(lineTexts(screen), shown(c.sent.typed)))
