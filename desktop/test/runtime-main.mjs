@@ -110,10 +110,14 @@ async function run() {
   proof('existing-page-csp-and-sandbox');
   // This is the actual compiled page and real local request helper/core. Only
   // the agent is the explicitly configured scratch fake; no provider/login.
+  // Match display(): present the owned window before observing its first screen.
+  window.show(); window.focus();
+  let requestReady = false;
   for (let n = 0; n < 100; n++) {
-    if (await evaluate(`!!document.querySelector('textarea:not([readonly])')`)) break;
+    if (await evaluate(`!!document.querySelector('textarea:not([readonly])')`)) { requestReady = true; break; }
     await new Promise(resolve => setTimeout(resolve, 50));
   }
+  assert.equal(requestReady, true, 'First request must become editable within the existing polling budget');
   assert.equal(await evaluate(`document.querySelector('h1')?.textContent`), 'What would you like help with?');
   assert.equal(await evaluate(`!!document.querySelector('input[type="password"], select')`), false);
   await evaluate(`{
