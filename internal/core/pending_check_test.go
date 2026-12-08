@@ -242,3 +242,62 @@ func TestDeferredSendHookGateStillRefuses(t *testing.T) {
 		t.Fatal("stopped input reached the runner")
 	}
 }
+
+// A failed read while a person approves a proposed deferred instruction
+// decides nothing: the record stays proposed, the proposal stays open, the
+// approval returns an error, and approving again once the read works queues it.
+// The open-question count is not broken here: Answer reads requests itself first.
+func TestDeferredProposalApprovalReadFailureKeepsProposed(t *testing.T) {
+	for name, c := range map[string]struct{ table, column string }{
+		"issuer": {"threads", "confined"},     // authorityTx reads the issuer first
+		"target": {"workspaces", "thread_id"}, // only targetTx reads the workspace
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			x := newDeferredFixture(t)
+			x.caller.Propose = true
+			r := x.queue(t)
+			if r.State != "proposed" || r.Proposal == 0 {
+				t.Fatal(r)
+			}
+			var handle control.RequestID
+			if e := x.core.Store.DB.QueryRow(`SELECT handle FROM proposals WHERE id=?`, r.Proposal).Scan(&handle); e != nil {
+				t.Fatal(e)
+			}
+			proposal := func() string {
+				t.Helper()
+				var state string
+				if e := x.core.Store.DB.QueryRow(`SELECT state FROM proposals WHERE id=?`, r.Proposal).Scan(&state); e != nil {
+					t.Fatal(e)
+				}
+				return state
+			}
+			renameColumn(t, x, c.table, c.column, c.column+"_unreadable")
+			for range 2 {
+				e := x.owner.Answer(ctx, handle, control.Answer{Allow: true})
+				if !isReadFailure(e) || errors.Is(e, ErrForbidden) || errors.Is(e, ErrNotOpen) {
+					t.Fatalf("failed read during approval was not returned as undecided: %v", e)
+				}
+				if s := deferredState(t, x, r.Number); s != "proposed" {
+					t.Fatalf("failed read during approval changed the record to %s", s)
+				}
+				if s := proposal(); s != "open" {
+					t.Fatalf("failed read during approval closed the proposal as %s", s)
+				}
+				if ev := eventsOf(t, x.fixture, 10, "proposal_answered"); len(ev) != 0 {
+					t.Fatalf("failed read during approval recorded an answer: %v", ev)
+				}
+			}
+			renameColumn(t, x, c.table, c.column+"_unreadable", c.column)
+			if e := x.owner.Answer(ctx, handle, control.Answer{Allow: true}); e != nil {
+				t.Fatalf("approval after the read recovered: %v", e)
+			}
+			if s := deferredState(t, x, r.Number); s != "queued" {
+				t.Fatalf("recovered approval left the record %s", s)
+			}
+			if s := proposal(); s != proposalRun {
+				t.Fatalf("recovered approval closed the proposal as %s", s)
+			}
+		})
+	}
+}
