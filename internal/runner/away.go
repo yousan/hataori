@@ -169,6 +169,12 @@ func (r *Runner) finishSessionCatchup(lv *live) bool {
 }
 
 func (r *Runner) noteRemoteReadFailure(lv *live) {
+	r.noteRemoteFailure(lv, lv.readErr)
+}
+
+// noteRemoteFailure reports cause to the machine once and takes it out of
+// ready until every session on it has caught up again.
+func (r *Runner) noteRemoteFailure(lv *live, cause error) {
 	if !r.AwayEnabled || !lv.remote {
 		return
 	}
@@ -178,7 +184,7 @@ func (r *Runner) noteRemoteReadFailure(lv *live) {
 	}
 	c := r.connection(key)
 	if m := r.Remotes[key]; m.Failed != nil {
-		m.Failed(lv.readErr)
+		m.Failed(cause)
 	}
 	c = r.connection(key)
 	r.Store.ObserveConnection(context.Background(), key, false, c.Token, "retained worker I/O is unavailable", c.Immediate, r.awayGrace(), time.Now())
