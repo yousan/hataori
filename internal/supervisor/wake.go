@@ -575,6 +575,9 @@ func (r *waking) event(ctx context.Context, e control.Event) error {
 	if e.Thread == 0 {
 		return nil
 	}
+	if err := r.handedHeld(ctx, e); err != nil {
+		return err
+	}
 	if e.Pos <= r.pos && (e.Kind == TurnEnded || e.Kind == ApprovalAnswered || e.Kind == ProposalAnswered || failedStart(e)) {
 		// Covered by a wake already: one stored by the last run, sent again
 		// and accepted before the subscription reached it.
@@ -743,6 +746,33 @@ func (r *waking) kind(ctx context.Context, id control.ThreadID) (control.ThreadK
 // empty reports whether nothing is folded.
 func (r *waking) empty() bool {
 	return len(r.ended) == 0 && len(r.decided) == 0 && len(r.stale) == 0 && !r.due && r.people == 0
+}
+
+// handedHeld lets the own reader take over the held messages of a
+// conversation that closed, removed or failed (ownsHeld), at e, its change of
+// state: its reader no longer gives them, and when the stop ended before,
+// no other event may come to make their wake (#2019).
+func (r *waking) handedHeld(ctx context.Context, e control.Event) error {
+	if r.w.target != 0 || e.Kind != "state" || r.stopped() {
+		return nil // a stop's end counts them (endStop)
+	}
+	var d struct{ To control.State }
+	json.Unmarshal(e.Data, &d) // the store checked the event against its schema
+	if !terminalHome(d.To) {
+		return nil
+	}
+	kind, err := r.kind(ctx, e.Thread)
+	if err != nil || kind != control.KindConversation {
+		return err
+	}
+	before := r.people
+	if err := r.countHeld(ctx); err != nil {
+		return err
+	}
+	if r.people > before && r.quiet == nil && r.sending == nil && r.later == nil && r.retry == nil {
+		r.quiet = r.w.clock().After(r.w.Quiet)
+	}
+	return nil
 }
 
 // closed reports whether e is a thread's change of state to closed.
