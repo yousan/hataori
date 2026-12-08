@@ -1,13 +1,16 @@
 package github
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yousan/hataori/internal/forge"
 )
@@ -310,6 +313,159 @@ func TestPermissionInterruptedRefusalStopsFurtherLookups(t *testing.T) {
 type interruptedPermissionBody struct{}
 
 func (interruptedPermissionBody) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
+
+// permissionEndpoint serves captures through the fake and answers every
+// permission lookup with answer, counting the lookups.
+type permissionEndpoint struct {
+	inner   *fake
+	answer  func(*http.Request) (*http.Response, error)
+	lookups int
+}
+
+func (p *permissionEndpoint) RoundTrip(r *http.Request) (*http.Response, error) {
+	if strings.Contains(r.URL.Path, "/collaborators/") {
+		p.lookups++
+		return p.answer(r)
+	}
+	return p.inner.RoundTrip(r)
+}
+
+// manyAuthors serves one page of 100 issues with distinct authors: variants of
+// a captured issue that change only its number and author.
+func manyAuthors(t *testing.T, answer func(*http.Request) (*http.Response, error)) (*permissionEndpoint, forge.Repo) {
+	t.Helper()
+	source := captureFile(t, "issues-page-2")
+	var items []map[string]any
+	if err := json.Unmarshal(source.Body, &items); err != nil {
+		t.Fatal(err)
+	}
+	var item map[string]any
+	for _, i := range items {
+		if _, pr := i["pull_request"]; !pr {
+			item = i
+			break
+		}
+	}
+	if item == nil {
+		t.Fatal("capture has no issue")
+	}
+	raw, err := json.Marshal(item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list []json.RawMessage
+	for n := 0; n < 100; n++ {
+		var v map[string]any
+		if err := json.Unmarshal(raw, &v); err != nil {
+			t.Fatal(err)
+		}
+		v["number"] = 1000 + n
+		v["user"].(map[string]any)["login"] = fmt.Sprintf("author-%d", n)
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		list = append(list, b)
+	}
+	body, err := json.Marshal(list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := page(1, 100)
+	q.Set("state", "all")
+	q.Set("sort", "updated")
+	q.Set("direction", "desc")
+	f := &fake{captures: map[string]capture{}}
+	f.captures["GET /repos/urfave/cli/issues?"+q.Encode()] = capture{Status: 200, Body: body}
+	return &permissionEndpoint{inner: f, answer: answer}, forge.Repo{Owner: "urfave", Name: "cli"}
+}
+
+func readManyAuthors(t *testing.T, ctx context.Context, c *client, repo forge.Repo) {
+	t.Helper()
+	out, err := c.Issues(ctx, repo, forge.All)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Items) != 100 {
+		t.Fatalf("got %d issues", len(out.Items))
+	}
+	for _, i := range out.Items {
+		if i.Author.Write {
+			t.Fatalf("%s was promoted after a failed lookup", i.Author.Login)
+		}
+	}
+}
+
+func TestPermissionFailureStopsFurtherLookups(t *testing.T) {
+	failed := captureFile(t, "not-found")
+	for _, tc := range []struct {
+		name   string
+		answer func(*http.Request) (*http.Response, error)
+	}{
+		{"transport error", func(*http.Request) (*http.Response, error) { return nil, errors.New("connection reset by peer") }},
+		{"timeout", func(*http.Request) (*http.Response, error) { return nil, context.DeadlineExceeded }},
+		// Status-only variants of a captured error answer.
+		{"500", func(r *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: 500, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(failed.Body)), Request: r}, nil
+		}},
+		{"503", func(r *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: 503, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(failed.Body)), Request: r}, nil
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, repo := manyAuthors(t, tc.answer)
+			c := newClient("marker", p)
+			readManyAuthors(t, context.Background(), c, repo)
+			if p.lookups != 1 {
+				t.Fatalf("one read made %d permission lookups after a failure", p.lookups)
+			}
+			// The hold belongs to this read: a later read tries again.
+			readManyAuthors(t, context.Background(), c, repo)
+			if p.lookups != 2 {
+				t.Fatalf("later read made %d more permission lookups, want 1", p.lookups-1)
+			}
+		})
+	}
+}
+
+func TestPermissionLookupsShareTimeBound(t *testing.T) {
+	t.Run("blocked endpoint", func(t *testing.T) {
+		p, repo := manyAuthors(t, func(r *http.Request) (*http.Response, error) {
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		})
+		c := newClient("marker", p)
+		c.permissionBudget = 100 * time.Millisecond
+		// The outer limit only keeps a regression from hanging the test.
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		start := time.Now()
+		readManyAuthors(t, ctx, c, repo)
+		if elapsed := time.Since(start); elapsed > 5*time.Second || p.lookups != 1 {
+			t.Fatalf("read took %s with %d lookups against a blocked endpoint", elapsed, p.lookups)
+		}
+	})
+	// Answers that concern one author alone do not stop lookups, but slow ones
+	// still share the read's bound.
+	t.Run("slow not found", func(t *testing.T) {
+		notFound := captureFile(t, "not-found")
+		p, repo := manyAuthors(t, func(r *http.Request) (*http.Response, error) {
+			select {
+			case <-time.After(50 * time.Millisecond):
+			case <-r.Context().Done():
+				return nil, r.Context().Err()
+			}
+			return &http.Response{StatusCode: notFound.Status, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(notFound.Body)), Request: r}, nil
+		})
+		c := newClient("marker", p)
+		c.permissionBudget = 300 * time.Millisecond
+		start := time.Now()
+		readManyAuthors(t, context.Background(), c, repo)
+		if elapsed := time.Since(start); elapsed > 3*time.Second || p.lookups < 2 || p.lookups > 10 {
+			t.Fatalf("read took %s with %d lookups against a slow endpoint", elapsed, p.lookups)
+		}
+	})
+}
 
 // Enterprise Managed Users have logins of the form handle_shortcode. The
 // response is the captured admin projection with only the login replaced.

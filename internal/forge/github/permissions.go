@@ -5,6 +5,7 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/yousan/hataori/internal/forge"
 )
@@ -40,6 +41,10 @@ func (p permission) writes(login string) bool {
 // the "_" of Enterprise Managed User logins (handle_shortcode).
 var permissionLogin = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*(\[bot\])?$`)
 
+// permissionBudget bounds the time all permission lookups of one repository
+// read may take together, well under the client timeout times its authors.
+const permissionBudget = 10 * time.Second
+
 // authorResolver shares results only within one bounded repository read. A later
 // read verifies again so revocation and repository changes cannot reuse a grant.
 // Failed verification leaves the author unprivileged; explicit scope trust is
@@ -48,6 +53,7 @@ func (c *client) authorResolver(ctx context.Context, repo forge.Repo) func(*forg
 	prefix, err := repoPath(repo)
 	verified := make(map[string]bool)
 	stopped := false
+	var deadline time.Time
 	return func(a *forge.Author) {
 		a.Write = false
 		if err != nil || ctx.Err() != nil || !permissionLogin.MatchString(a.Login) {
@@ -58,15 +64,26 @@ func (c *client) authorResolver(ctx context.Context, repo forge.Repo) func(*forg
 			a.Write = write
 			return
 		}
-		if stopped {
+		if deadline.IsZero() {
+			deadline = time.Now().Add(c.permissionBudget)
+		}
+		if stopped || !time.Now().Before(deadline) {
+			stopped = true
 			return
 		}
 		var p permission
-		_, readErr := c.get(ctx, prefix+"/collaborators/"+a.Login+"/permission", nil, &p)
-		var refusal *forge.Error
-		// Once this read is denied or rate limited, leave later unknown authors
-		// unverified without spending more requests. A new read checks again.
-		stopped = errors.As(readErr, &refusal) && (refusal.RateLimited || refusal.Status == 401 || refusal.Status == 403)
+		lookup, cancel := context.WithDeadline(ctx, deadline)
+		_, readErr := c.get(lookup, prefix+"/collaborators/"+a.Login+"/permission", nil, &p)
+		cancel()
+		// An ordinary 4xx answer (such as 404 for a deleted account) concerns
+		// this author alone. Any other failure (a refusal, a rate limit, a 5xx,
+		// a transport error, the shared deadline, an unreadable answer) leaves
+		// later unknown authors unverified without spending more requests or
+		// time. A new read checks again.
+		var answer *forge.Error
+		ordinary := errors.As(readErr, &answer) && answer.Status >= 400 && answer.Status < 500 &&
+			!answer.RateLimited && answer.Status != 401 && answer.Status != 403
+		stopped = readErr != nil && !ordinary
 		a.Write = readErr == nil && p.writes(a.Login)
 		verified[key] = a.Write
 	}
