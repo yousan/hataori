@@ -42,7 +42,7 @@ async function fixture({ heading = prompt, editable = true, login = false, displ
     calls.push(selector);
     if (selector === 'textarea:not([readonly])') polls++;
     if (!committed) return null;
-    if (selector === 'h1') return { textContent: heading };
+    if (selector === 'h1') return heading === null ? null : { textContent: heading };
     if (selector === 'textarea:not([readonly])') return editable ? {} : null;
     if (selector === 'input[type="password"], select') return login ? {} : null;
     throw new Error('Unexpected first-screen read');
@@ -68,7 +68,7 @@ test('hosted first screen presents its actual window before polling a deferred r
 
 test('a missing heading still fails after the unchanged bounded polling budget', async () => {
   const f = await fixture({ commitAt: Infinity });
-  await assert.rejects(f.pending, { code: 'ERR_ASSERTION', actual: false, expected: true });
+  await assert.rejects(f.pending, { code: 'ERR_ASSERTION', actual: undefined, expected: prompt });
   assert.equal(f.state().elapsed, 5000);
   assert.equal(f.state().polls, 100);
 });
@@ -81,6 +81,8 @@ test('a heading without an editable request cannot pass the readiness boundary',
 });
 
 test('an editable request does not excuse a wrong heading or a login form', async () => {
+  const missing = await fixture({ heading: null });
+  await assert.rejects(missing.pending, { code: 'ERR_ASSERTION', actual: undefined, expected: prompt });
   const wrong = await fixture({ heading: 'Unexpected setup' });
   await assert.rejects(wrong.pending, { code: 'ERR_ASSERTION', actual: 'Unexpected setup', expected: prompt });
   const login = await fixture({ login: true });

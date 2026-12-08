@@ -117,8 +117,8 @@ async function run() {
     if (await evaluate(`!!document.querySelector('textarea:not([readonly])')`)) { requestReady = true; break; }
     await new Promise(resolve => setTimeout(resolve, 50));
   }
-  assert.equal(requestReady, true, 'First request must become editable within the existing polling budget');
   assert.equal(await evaluate(`document.querySelector('h1')?.textContent`), 'What would you like help with?');
+  assert.equal(requestReady, true, 'First request must become editable within the existing polling budget');
   assert.equal(await evaluate(`!!document.querySelector('input[type="password"], select')`), false);
   await evaluate(`{
     const input=document.querySelector('textarea');
