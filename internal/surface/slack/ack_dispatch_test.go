@@ -145,6 +145,15 @@ func TestACKDispatchRejectsInvalidInputBeforeACK(t *testing.T) {
 			t.Fatalf("invalid outcome = %+v, error = %v", outcome, err)
 		}
 	}
+	deliveries := newDeliveryQueue(1)
+	defer deliveries.cancel()
+	outcome, err := acknowledgeAndDispatch(context.Background(), deliveries, conv, ack, func() { t.Error("delivery queue ran an inbound callback") })
+	if err != errDispatchRole || outcome.state != ackUnadmitted || outcome.result != nil {
+		t.Fatalf("delivery queue outcome = %+v, error = %v", outcome, err)
+	}
+	if refused, err := deliveries.admitAcknowledged(context.Background(), conv, func() { t.Error("delivery queue ran an inbound callback") }); err != errDispatchRole || refused.result != nil {
+		t.Fatalf("delivery queue admission = %+v, error = %v", refused, err)
+	}
 }
 
 func TestACKDispatchCancellationWhileAdmissionWaits(t *testing.T) {

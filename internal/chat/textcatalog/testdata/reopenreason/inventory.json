@@ -1,14 +1,15 @@
 {
-  "sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+  "sha": "81f96bcbdd115f04309a465b90d447a43bf673df",
   "consumer": {
-    "path": "internal/chat/reopen.go",
-    "function": "pressReopen",
-    "expression": "\"Not reopened: \" + refusal.Reason",
+    "path": "internal/chat/reopen_reason.go",
+    "function": "reopenRefusedText",
+    "expression": "catalog.Render(\"thread.reopen.refused\", language, map[string]string{\"reason\": reason})",
     "wrapper": "thread.reopen.refused"
   },
   "sites": [
     {
       "id": "reopenreason.not_closed",
+      "code": "not_closed",
       "case": "local",
       "path": "internal/core/reopen.go",
       "function": "reopen",
@@ -22,6 +23,7 @@
     },
     {
       "id": "reopenreason.taken_in_removed",
+      "code": "taken_in_removed",
       "case": "local",
       "path": "internal/core/reopen.go",
       "function": "reopen",
@@ -33,6 +35,7 @@
     },
     {
       "id": "reopenreason.lookup",
+      "code": "lookup",
       "case": "local",
       "path": "internal/core/reopen.go",
       "function": "reopen",
@@ -44,6 +47,7 @@
     },
     {
       "id": "reopenreason.other_supervisor",
+      "code": "other_supervisor",
       "case": "local",
       "path": "internal/core/reopen.go",
       "function": "reopen",
@@ -57,6 +61,7 @@
     },
     {
       "id": "reopenreason.never_started",
+      "code": "never_started",
       "case": "local",
       "path": "internal/core/reopen.go",
       "function": "reopen",
@@ -68,6 +73,7 @@
     },
     {
       "id": "reopenreason.not_a_directory",
+      "code": "not_a_directory",
       "case": "local",
       "path": "internal/core/reopen.go",
       "function": "reopen",
@@ -79,6 +85,7 @@
     },
     {
       "id": "reopenreason.changed",
+      "code": "changed",
       "case": "local",
       "path": "internal/core/reopen.go",
       "function": "reopen",
@@ -90,6 +97,7 @@
     },
     {
       "id": "reopenreason.other_supervisor",
+      "code": "other_supervisor",
       "case": "local",
       "path": "internal/core/reopen.go",
       "function": "reopen",
@@ -103,6 +111,7 @@
     },
     {
       "id": "reopenreason.trash_entry_unknown",
+      "code": "trash_entry_unknown",
       "case": "local",
       "path": "internal/core/reopen.go",
       "function": "placeAgain",
@@ -116,6 +125,7 @@
     },
     {
       "id": "reopenreason.restore_failed",
+      "code": "restore_failed",
       "case": "local",
       "path": "internal/core/reopen.go",
       "function": "placeAgain",
@@ -129,6 +139,7 @@
     },
     {
       "id": "reopenreason.remake_failed",
+      "code": "remake_failed",
       "case": "local",
       "path": "internal/core/reopen.go",
       "function": "placeAgain",
@@ -142,6 +153,7 @@
     },
     {
       "id": "reopenreason.personal_gone",
+      "code": "personal_gone",
       "case": "local",
       "path": "internal/core/reopen.go",
       "function": "placeAgain",
@@ -153,6 +165,7 @@
     },
     {
       "id": "reopenreason.no_repository",
+      "code": "no_repository",
       "case": "local",
       "path": "internal/core/reopen.go",
       "function": "placeAgain",
@@ -164,6 +177,7 @@
     },
     {
       "id": "reopenreason.no_remake",
+      "code": "no_remake",
       "case": "local",
       "path": "internal/core/reopen.go",
       "function": "placeAgain",
@@ -175,6 +189,7 @@
     },
     {
       "id": "reopenreason.remake_failed",
+      "code": "remake_failed",
       "case": "local",
       "path": "internal/core/reopen.go",
       "function": "placeAgain",
@@ -188,6 +203,7 @@
     },
     {
       "id": "reopenreason.occupied",
+      "code": "occupied",
       "case": "local",
       "path": "internal/core/reopen.go",
       "function": "reopenDir",
@@ -199,6 +215,7 @@
     },
     {
       "id": "reopenreason.unreadable",
+      "code": "unreadable",
       "case": "local",
       "path": "internal/core/reopen.go",
       "function": "reopenDir",
@@ -212,6 +229,7 @@
     },
     {
       "id": "reopenreason.worker_not_closed",
+      "code": "worker_not_closed",
       "case": "delegated",
       "path": "internal/core/workspace_machine.go",
       "function": "reopenOnWorker",
@@ -223,6 +241,7 @@
     },
     {
       "id": "reopenreason.never_started",
+      "code": "never_started",
       "case": "delegated",
       "path": "internal/core/workspace_machine.go",
       "function": "reopenOnWorker",
@@ -234,6 +253,7 @@
     },
     {
       "id": "reopenreason.worker_unsupported",
+      "code": "worker_unsupported",
       "case": "delegated",
       "path": "internal/core/workspace_machine.go",
       "function": "reopenOnWorker",
@@ -245,6 +265,7 @@
     },
     {
       "id": "reopenreason.worker_recovery_failed",
+      "code": "worker_recovery_failed",
       "case": "delegated",
       "path": "internal/core/workspace_machine.go",
       "function": "reopenOnWorker",
@@ -257,30 +278,18 @@
       }
     }
   ],
-  "exclusions": [
+  "exclusions": [],
+  "fallbacks": [
     {
-      "path": "internal/core/reopen.go",
-      "function": "reopen",
-      "expression": "reason",
-      "why": "the refuse closure's parameter: every reason it is called with is inventoried at its call or construction site"
-    },
-    {
-      "path": "internal/core/reopen.go",
-      "function": "reopen",
-      "expression": "refusal.Reason",
-      "why": "forwards a reason constructed in reopenDir or placeAgain; inventoried there"
-    },
-    {
-      "path": "internal/core/reopen.go",
-      "function": "reopen",
-      "expression": "refusal.Reason",
-      "why": "forwards a reason constructed in the reopen transaction; inventoried there"
-    },
-    {
-      "path": "internal/core/workspace_machine.go",
-      "function": "reopenOnWorker",
-      "expression": "reason",
-      "why": "the refuse closure's parameter: every reason it is called with is inventoried at its call site"
+      "id": "reopenreason.unknown",
+      "consumers": [
+        {
+          "path": "internal/chat/reopen_reason.go",
+          "function": "reopenRefusedText",
+          "expression": "catalog.Render(reopenReasonGeneric, language, map[string]string{})"
+        }
+      ],
+      "why": "a refusal without a known code (from an older or newer core, or with parameters other than its entry's): a bounded generic reason, never a translation guessed from the English reason"
     }
   ]
 }
