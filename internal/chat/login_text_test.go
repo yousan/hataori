@@ -229,9 +229,14 @@ func TestLoginTextJapaneseOpaqueValuesAndThreadBound(t *testing.T) {
 func TestLoginTextSecretsStayInMemory(t *testing.T) {
 	var diagnostics bytes.Buffer
 	previousLogger, previousOutput := slog.Default(), log.Writer()
+	previousFlags := log.Flags()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&diagnostics, nil)))
 	log.SetOutput(&diagnostics)
-	t.Cleanup(func() { slog.SetDefault(previousLogger); log.SetOutput(previousOutput) })
+	t.Cleanup(func() {
+		slog.SetDefault(previousLogger)
+		log.SetOutput(previousOutput)
+		log.SetFlags(previousFlags)
+	})
 	const marker = "SYNTHETIC_LOGIN_SECRET_{{.link}}"
 	for _, language := range []string{"en", "ja"} {
 		c := loginComposerForTest(t, language)
