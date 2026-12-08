@@ -19,7 +19,7 @@ const freshStdout = process.argv[2] ? await readFile(process.argv[2], 'utf8') : 
 const freshStderr = process.argv[3] ? await readFile(process.argv[3], 'utf8') : 'fixture stderr before injected failure\n';
 const boot = '// Release ESM evaluation before waiting for Electron';
 assert.equal(source.split(boot).length, 2);
-const code = source.slice(0, source.indexOf(boot)) + '\nexport { initialize, run, finish };';
+const code = source.slice(0, source.indexOf(boot)) + '\nexport { initialize, run, finish, firstScreenState };';
 async function fixture(kind) {
   const logs = [];
   const process = new EventEmitter();
@@ -52,6 +52,30 @@ async function fixture(kind) {
   });
   await driver.evaluate();
   await driver.namespace.initialize();
+  if (kind === 'boolean-state') {
+    const contents = new EventEmitter();
+    contents.isDestroyed = () => false;
+    contents.executeJavaScript = async code => {
+      assert.doesNotMatch(code, /textContent|innerText|innerHTML|location|stack/u);
+      return { documentComplete: true, headingPresent: 'PRIVATE_DRAFT', rootPresent: true, rootHasChildren: true, unexpected: 'PRIVATE_BINDING' };
+    };
+    app.emit('web-contents-created', {}, contents);
+    contents.emit('dom-ready'); contents.emit('did-finish-load');
+    app.emit('browser-window-created', {}, { isDestroyed: () => false, webContents: contents, destroy() {} });
+    const state = JSON.parse(await driver.namespace.firstScreenState());
+    assert.equal(state.headingPresent, false);
+    assert.equal(state.documentComplete, true);
+    assert.equal(state.domReady, true);
+    assert.equal(state.loadFinished, true);
+    assert.equal(state.snapshotRead, true);
+    assert.equal(state.unexpected, undefined);
+    assert.ok(Object.values(state).every(value => typeof value === 'boolean'));
+    contents.executeJavaScript = async () => { throw Error('PRIVATE_DRAFT'); };
+    const refused = JSON.parse(await driver.namespace.firstScreenState());
+    assert.equal(refused.snapshotRead, false);
+    assert.ok(Object.values(refused).every(value => typeof value === 'boolean'));
+    contents.executeJavaScript = async () => ({ headingPresent: true });
+  }
   const running = driver.namespace.run();
   running.catch(() => {});
   const stdout = text => child.stdout.emit('data', text);
@@ -62,7 +86,7 @@ async function fixture(kind) {
   stdout('    echoed: FIRST_LOCAL_1194 {"draft":"PRIVATE_ECHO"}\r\n');
   if (kind === 'clean' || kind === 'regression') {
     stdout('FIRST_LOCAL_CLEANUP_1194: owned-session-closed; launcher-joined\n--- PASS: TestDesktopFirstLocal1194 (0.01s)\n');
-  } else if (kind === 'exit') {
+  } else if (kind === 'exit' || kind === 'boolean-state') {
     stdout(freshStdout); stderr(freshStderr); stderr('stderr retained separately /private-fixture/scratch/error\n');
     child.emit('close', 17, null);
   } else if (kind === 'stdout-tail' || kind === 'stderr-tail') {
@@ -119,9 +143,9 @@ async function fixture(kind) {
   }
   return log;
 }
-for (const kind of ['exit', 'stdout-tail', 'stderr-tail', 'signal', 'spawn', 'limit', 'uncaught', 'rejection', 'rejection-null', 'rejection-object', 'input', 'long-error', 'long-rejection', 'assertion', 'hostile-error', 'hostile-proxy', 'stderr-limit', 'regression', 'clean']) {
+for (const kind of ['exit', 'boolean-state', 'stdout-tail', 'stderr-tail', 'signal', 'spawn', 'limit', 'uncaught', 'rejection', 'rejection-null', 'rejection-object', 'input', 'long-error', 'long-rejection', 'assertion', 'hostile-error', 'hostile-proxy', 'stderr-limit', 'regression', 'clean']) {
   const log = await fixture(kind);
-  if (kind === 'exit') {
+  if (kind === 'exit' || kind === 'boolean-state') {
     assert.match(log, /exit code=17; signal=none/u);
     assert.match(log, /--- FAIL: TestDesktopFixtureDiagnostics1389/u);
     assert.match(log, /INJECTED_FIXTURE_FAILURE_1389/u);
@@ -139,6 +163,7 @@ for (const kind of ['exit', 'stdout-tail', 'stderr-tail', 'signal', 'spawn', 'li
     assert.match(log, /--- FAIL: TestDesktopFixtureDiagnostics1389/u);
     assert.match(log, /fixture stderr before injected failure/u);
   }
+  if (kind === 'boolean-state') { assert.match(log, /First-local boolean failure snapshot:/u); assert.match(log, /"headingPresent":true/u); }
   if (kind === 'spawn') assert.match(log, /spawn .* ENOENT/u);
   if (kind === 'limit') { assert.match(log, /Private fixture output limit/u); assert.ok(log.length < 140 * 1024); assert.match(log, /bounded stderr/u); }
   if (kind === 'uncaught') assert.match(log, /uncaught useful detail/u);
