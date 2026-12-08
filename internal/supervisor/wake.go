@@ -1069,9 +1069,10 @@ func (r *waking) attempt(ctx context.Context) error {
 	}
 	api := r.api
 	if sv != r.w.target && r.w.Sleep != nil {
-		if r.own {
+		switch {
+		case r.own:
 			api = r.plain
-		} else {
+		case r.w.target != 0: // the own thread's r.api is fresh already
 			api = r.w.Core.AsFresh(control.Caller{Principal: r.w.Owner, Scopes: []string{r.w.Scope}, May: control.OpRead | control.OpSend, NoAnswer: true})
 		}
 	}
@@ -1169,9 +1170,10 @@ func (r *waking) hook(step string) error {
 // An idle thread with a question open asked it without blocking: the agent
 // went on past it, and nothing but a new turn withdraws it, so it would
 // refuse every sleep for as long as no one answers. When that question is
-// all that keeps it awake (asked), the wake goes into the thread's own
-// conversation instead (own), as a person's message would; the waker's
-// caller (NoAnswer) keeps it from being taken as the answer. A person at
+// all that keeps it awake (asked), the wake goes into the conversation the
+// question is in: a wake's conversation, which a fresh caller's Send may
+// continue, or the thread's own (own), as a person's message would. The
+// waker's caller (NoAnswer) keeps it from being taken as the answer. A person at
 // its terminal, a background task or input not yet reported still holds
 // the wake.
 func (r *waking) toSleep(ctx context.Context, sv control.ThreadID) (bool, error) {
@@ -1194,8 +1196,17 @@ func (r *waking) toSleep(ctx context.Context, sv control.ThreadID) (bool, error)
 	}
 	if !slept {
 		if asked {
-			r.w.Log.Info("the supervisor's thread keeps a non-blocking question open; the wake goes into its conversation", "scope", r.w.Scope, "thread", int64(sv))
-			r.own = true
+			// A wake's conversation the question kept awake takes the wake
+			// as a fresh caller's input (core.Core.AsFresh); the thread's
+			// own conversation takes it as a person's message would.
+			var aside bool
+			err := r.w.Core.Store.DB.QueryRowContext(ctx, `SELECT coalesce((SELECT set_aside IS NOT NULL FROM sessions WHERE thread_id = ? ORDER BY id DESC LIMIT 1), 0)`,
+				int64(sv)).Scan(&aside)
+			if err != nil {
+				return false, fmt.Errorf("supervisor: the supervisor's conversation: %w", err)
+			}
+			r.w.Log.Info("the supervisor's thread keeps a non-blocking question open; the wake goes into its conversation", "scope", r.w.Scope, "thread", int64(sv), "wake's", aside)
+			r.own = !aside
 			return true, nil
 		}
 		r.w.Log.Info("the supervisor's thread was not put to sleep for a wake; trying again", "scope", r.w.Scope, "thread", int64(sv))
