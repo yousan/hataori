@@ -56,6 +56,8 @@ type client struct {
 	listLimit   int            // issues or pull requests returned by a list
 	pages       int            // maximum pages per paged read
 	detailLimit int            // maximum items per detail read
+
+	permissionBudget time.Duration // total time of one read's permission lookups
 }
 
 // Format keeps all formatted client representations free of credentials.
@@ -186,7 +188,7 @@ func (c *client) Serves(address string) (forge.Repo, bool) {
 func newClient(token string, transport http.RoundTripper) *client {
 	u, _ := url.Parse(apiBase)
 	guard := &authTransport{token: token, inner: transport}
-	return &client{guard: guard, base: u, http: &http.Client{Transport: guard, Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, pageSize: 100, listLimit: 100, pages: 3, detailLimit: 300}
+	return &client{guard: guard, base: u, http: &http.Client{Transport: guard, Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, pageSize: 100, listLimit: 100, pages: 3, detailLimit: 300, permissionBudget: permissionBudget}
 }
 
 // clean removes the token from an error while preserving safe errors.

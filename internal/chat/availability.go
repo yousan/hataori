@@ -2,15 +2,31 @@ package chat
 
 import (
 	"context"
+	"embed"
 	"encoding/json"
 	"fmt"
+	"io/fs"
+	"sync"
 
+	"github.com/yousan/hataori/internal/chat/textcatalog"
 	"github.com/yousan/hataori/internal/control"
 )
+
+//go:embed textcatalog/data/supervision.json
+var supervisionTextFiles embed.FS
+
+var loadSupervisionText = sync.OnceValues(func() (*textcatalog.Catalog, error) {
+	files, err := fs.Sub(supervisionTextFiles, "textcatalog/data")
+	if err != nil {
+		return nil, err
+	}
+	return textcatalog.Load(files)
+})
 
 // supervisorAvailability reports provider outages of the supervisor's own
 // thread. The event log is the source of truth so restarts retain both
 // deduplication and recovery. Nothing here interprets a provider's message.
+// The lines are in the language of the event's scope.
 func (f *FrontEnd) supervisorAvailability(ctx context.Context, r *reader, e control.Event, d eventData) (line string, handled bool, err error) {
 	if d.Outcome == "failure" && d.Reason == "limit" {
 		// The supervisor's waker posts the one notice of the stop this
@@ -67,12 +83,33 @@ func (f *FrontEnd) supervisorAvailability(ctx context.Context, r *reader, e cont
 		if previous != nil && previous.Reason == d.Reason && previous.Detail == d.Detail {
 			return "", true, nil
 		}
-		return failureDetail("The supervisor is unavailable; worker management is unavailable.", d.Detail), true, nil
+		if d.Detail == "" {
+			line, err := f.supervisionText(e.Scope, "supervision.unavailable", nil)
+			return line, err == nil, err
+		}
+		line, err := f.supervisionText(e.Scope, "supervision.unavailable_detail", map[string]string{"detail": d.Detail})
+		return line, err == nil, err
 	}
 	if lost {
-		return "The supervisor is available again; worker management has resumed.", true, nil
+		line, err := f.supervisionText(e.Scope, "supervision.available_again", nil)
+		return line, err == nil, err
 	}
 	return "", false, nil
+}
+
+// supervisionText renders the supervision catalog entry id in scope's
+// language. Values are inserted once, as they are: a provider's detail is
+// neither cut nor interpreted here.
+func (f *FrontEnd) supervisionText(scope, id string, values map[string]string) (string, error) {
+	language, err := f.ScopeLanguage(scope)
+	if err != nil {
+		return "", err
+	}
+	c, err := loadSupervisionText()
+	if err != nil {
+		return "", err
+	}
+	return c.Render(id, language, values)
 }
 
 func failureDetail(line, detail string) string {

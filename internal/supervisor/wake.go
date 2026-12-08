@@ -1050,6 +1050,9 @@ func (r *waking) attempt(ctx context.Context) error {
 			return err
 		}
 	}
+	if held, err := r.holdStoredQuietBudget(ctx); err != nil || held {
+		return err
+	}
 	if r.w.Before != nil {
 		r.w.Before(ctx, sv)
 	}
