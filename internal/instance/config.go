@@ -171,6 +171,9 @@ type Scope struct {
 	// the scope's threads when the thread goes asleep or is closed, where
 	// the chat service can archive (surface.Limits.SetThread).
 	ArchiveWhenAsleep bool
+	// Language is "language": the chat catalog language of messages shared
+	// in the scope's threads, "en" or "ja"; empty inherits Config.Language.
+	Language string
 }
 
 // Supervisor is the "supervisor" section of a scope.
@@ -197,6 +200,9 @@ type Supervisor struct {
 	TurnsPerHour int
 	SendsPerHour int
 	TokensPerDay int64
+	// QuietHoursShare optionally caps automatic wakes during QuietHours at
+	// this fraction of TokensPerDay; nil preserves the ordinary daily cap.
+	QuietHoursShare *float64
 	// LoopCycles is how many cycles with the supervisor a thread goes
 	// through, with no person's message in between, before it no longer
 	// wakes it. "loop_cycles"; 3 when absent; 0 turns the guard off.
@@ -370,6 +376,8 @@ type fileSupervisor struct {
 		Zone string `json:"zone"`
 	} `json:"quiet_hours"`
 	Workers json.RawMessage `json:"workers"`
+
+	QuietHoursShare *float64 `json:"quiet_hours_share"`
 }
 
 // Dashboard is the "dashboard" section of the config: a loopback listener,
@@ -515,6 +523,8 @@ type fileScope struct {
 	Machines   []string        `json:"machines"`
 	// ArchiveWhenAsleep is "archive_when_asleep".
 	ArchiveWhenAsleep bool `json:"archive_when_asleep"`
+	// Language is decoded by configLanguage, as the top-level key.
+	Language json.RawMessage `json:"language"`
 }
 
 type filePerson struct {
@@ -733,6 +743,9 @@ func ParseConfig(data []byte) (*Config, error) {
 			Calls:             strings.TrimSpace(s.Calls),
 			Repo:              strings.TrimSpace(s.Repo),
 		}
+		if sc.Language, err = configLanguage(s.Language, key+".language"); err != nil {
+			return nil, err
+		}
 		if sc.Repo != "" {
 			if err := workspace.CheckAddress(sc.Repo); err != nil {
 				return nil, fmt.Errorf("config: key %q: %v", key+".repo", err)
@@ -875,6 +888,12 @@ func ParseConfig(data []byte) (*Config, error) {
 			}
 			if err := sc.Supervisor.posts(sv, key+".supervisor"); err != nil {
 				return nil, err
+			}
+			if v := sv.QuietHoursShare; v != nil {
+				if *v < 0 || *v > 1 || sc.Supervisor.QuietHours == nil || sc.Supervisor.TokensPerDay == 0 {
+					return nil, fmt.Errorf("config: key %q: requires a fraction from 0 to 1, quiet_hours and positive tokens_per_day", key+".supervisor.quiet_hours_share")
+				}
+				sc.Supervisor.QuietHoursShare = v
 			}
 			if len(sv.Workers) != 0 {
 				if err := json.Unmarshal(sv.Workers, &sc.Supervisor.Workers); err != nil || sc.Supervisor.Workers < 0 {
@@ -1144,7 +1163,7 @@ func walkNull(key string, v any) error {
 			}
 			// Language is decoded separately so a structured value is
 			// refused at its exact entry, without exposing nested keys.
-			if strings.EqualFold(k, "language") && (key == "" || strings.HasPrefix(strings.ToLower(key), "people[") && !strings.Contains(key, ".")) && e != nil {
+			if strings.EqualFold(k, "language") && (key == "" || languageParent(key)) && e != nil {
 				continue
 			}
 			if err := walkNull(sub, e); err != nil {
@@ -1159,6 +1178,13 @@ func walkNull(key string, v any) error {
 		}
 	}
 	return nil
+}
+
+// languageParent reports whether key is an entry of "people" or "scopes",
+// whose "language" is decoded by configLanguage.
+func languageParent(key string) bool {
+	lower := strings.ToLower(key)
+	return (strings.HasPrefix(lower, "people[") || strings.HasPrefix(lower, "scopes[")) && !strings.Contains(key, ".")
 }
 
 func missing(key string) error {

@@ -83,7 +83,8 @@ type Scope struct {
 	Trusted []string
 	// Limits are its budget, as the config's layer of its instructions
 	// states them; the Budget enforces them.
-	Limits Limits
+	Limits          Limits
+	QuietHoursShare *float64
 	// RemindersMax is the most open reminders of the scope (#649), as the
 	// config's layer states it; its Reminders enforce it.
 	RemindersMax int
