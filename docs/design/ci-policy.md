@@ -22,8 +22,10 @@ its operator checks remain separate and unchanged.
 
 ## Phase 1: adopted behavior
 
-Keep main's applicable full Linux/macOS suites and compatibility checks.
-Keep full applicable suites for ready PRs targeting main during transition.
+Full hosted Linux/macOS suites and compatibility checks run on pushes to
+`main` and `train/**`, subject to the path filters below. Pull requests use
+the [merge gate](../testing.md#the-merge-gate): cheap hosted checks plus a
+local full-suite run of the merge result and the required reviews.
 Train, tag and other non-PR runs keep a unique concurrency group per run.
 A newer push to main cancels the superseded main runs of the same workflow
 in the five workflows with macOS jobs (#1687). CI and Desktop therefore do
@@ -37,12 +39,15 @@ cancelled run of one is covered only by the next main push that triggers it.
 Superseded runs of one PR may cancel, including a ready run when
 that PR returns to draft.
 
-Draft code PRs run inexpensive formatting, static analysis, compilation,
-the source-only core/adapter architecture test, cross-compilation and web checks. Their full Linux/macOS suites and tmux
-matrix are skipped before runner allocation. `ready_for_review` starts the
-applicable full gates on the same head without another push. A later ready
-push starts them again. Job names remain stable; a draft skip is development
-feedback, never evidence of full validation or permission to merge.
+Draft and ready code PRs run inexpensive formatting, static analysis,
+compilation, the source-only core/adapter architecture test,
+cross-compilation and web checks. Hosted `test`, `test-macos` and Desktop's
+`desktop-macos` are skipped on every PR before runner allocation.
+`ready_for_review` reruns the cheap checks on the same head without another
+push; it also enables the hosted tmux matrix when the PR changes the
+tmux-dependent paths listed in the merge gate. Other PRs skip that matrix.
+Job names remain stable; a skip is never evidence of full validation or
+permission to merge.
 
 Documentation exemptions are an allowlist: non-policy root Markdown,
 `docs/`, `site/` and `LICENSE`. Policy overrides take precedence: `AGENTS.md`,
@@ -50,9 +55,10 @@ Documentation exemptions are an allowlist: non-policy root Markdown,
 inside an otherwise exempt path. Executable documentation contracts
 `docs/protocol.md`, `docs/plugins.md` and `docs/configuration.md` also remain
 code: wire/plugin tests read their protocol, operations, fields and hook
-policies. Ready/main changes to these paths retain the full OS suites; they
-do not select the unrelated tmux matrix. The four rate-limit/statusline
-captures read by adapter tests under `docs/notes/agent-usage-limits/captures/`
+policies. Main changes to these paths retain the full hosted OS suites;
+PRs retain the merge gate. They do not select the unrelated tmux matrix.
+The four rate-limit/statusline captures read by adapter tests under
+`docs/notes/agent-usage-limits/captures/`
 and the capture-metadata scrubber `docs/notes/codex-supervisor-1088/scrub_actual.py`
 also remain code (the shared filter names them explicitly). Other research
 captures remain documentation; runtime/test fixtures in package trees, and embedded Markdown
@@ -68,8 +74,10 @@ checks or a result aggregator, not only runtime names that can be skipped
 after a dependency failure. Full workflow success and actual gate execution
 are the transition evidence.
 
-Before merging a main PR: mark it ready, wait for the applicable full gates
-on its final head and obtain its mandatory independent/provider/authority
+Before merging a main PR: mark it ready and satisfy the merge gate on its
+final head: cheap hosted checks, local validation of the merge result
+recorded as `local/linux` (and `local/macos` when applicable), the hosted
+tmux matrix when applicable, and mandatory independent/provider/authority
 reviews. Check the separate full push run on its actual main merge SHA.
 A failed check remains failed; a skip, another revision's green result or a
 cross-build is not Linux/macOS runtime evidence. Keep the existing failure's
@@ -267,7 +275,7 @@ history.
 
 | Work | Accountable owner and next action | Acceptance and relationship |
 |---|---|---|
-| Compatible delivery (#1101) | Current CI maintainer: merge the reviewed design and phase 1 | Actual draft -> ready same-head proof; applicable ready/main full gates green; docs exemptions conservative; Pages unchanged |
+| Compatible delivery (#1101) | Current CI maintainer: merge the reviewed design and phase 1 | Current PR merge gate and applicable main/train full gates green; docs exemptions conservative; Pages unchanged |
 | Adjustable development/integration lane ([#1103](https://github.com/yousan/hataori/issues/1103)) | CI maintainer, with existing worker-instruction owner: implement trusted risk/profile selection, targeted + smoke checks and debt-aware bounded sweeps; start lightweight measurement concurrently | Test self-weakening/unknown/expired policy, stale/late sweep admission, cumulative debt and no duplicate coverage; opt-in integration routing/Done wording explicit per owner; open main PRs retain targets/gates unless their owner agrees |
 | Candidate and operator compatibility ([#1104](https://github.com/yousan/hataori/issues/1104)) | Existing release/operator owner, with CI maintainer: implement frozen candidate proof and race-safe promotion, coordinate worker Done and upgrade checks in the operator tracker | Reject moved base/head/policy and missing mandatory reviews; prove actual candidate/main identity and rollback; current main full checks/upgrade source and Pages operator checks remain until equivalent verification is implemented and tested |
 
@@ -277,10 +285,11 @@ waiting period. Start the reversible implementation and record its evidence;
 production rollout, publication and provider execution still follow their
 actual existing authorization boundaries.
 
-Phase 1 saves draft full suites and unrelated docs builds. Ready-main PRs
-and applicable main pushes still pay their current full-suite cost; do not
-claim the proposed integration/release savings are implemented. Revert phase 1
-with a normal reviewed PR if it suppresses an applicable ready/main gate.
+Phase 1 uses cheap hosted PR checks and local merge-result validation,
+skipping hosted full PR suites and unrelated docs builds. Applicable main
+and train pushes retain full hosted suites; do not claim the proposed
+integration/release savings are implemented. Revert phase 1 with a normal
+reviewed PR if it suppresses an applicable merge or main/train gate.
 Never erase main history, rewrite statuses or retry unrelated failures to
 hide a policy defect. Later profile/branch rollout must update this document
 and the worker/operator contracts with the settings actually in use.
