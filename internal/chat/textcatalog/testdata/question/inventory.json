@@ -24,17 +24,17 @@
     },
     {
       "id": "question.withdrawn",
-      "path": "internal/chat/questions.go",
-      "function": "questionDone",
+      "path": "internal/chat/question_text.go",
+      "function": "questionEnd",
       "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01",
       "source": "\"(No longer waiting for an answer.)\""
     },
     {
       "id": "question.answered",
-      "path": "internal/chat/questions.go",
-      "function": "questionDone",
+      "path": "internal/chat/question_text.go",
+      "function": "questionEnd",
       "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01",
-      "source": "\"Answered: \" + strings.TrimSpace(d.Text)"
+      "source": "\"Answered: \"+answer"
     },
     {
       "id": "question.interrupt.confirm",

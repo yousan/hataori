@@ -548,7 +548,7 @@ func (f *FrontEnd) flushHeld(ctx context.Context, now time.Time) error {
 				if p.Never {
 					q.notify = nil
 				}
-				every(q.thread, Row{Event: q.pos, Part: quietEndPart, Message: surface.Message{Text: q.text, Notify: q.notify}})
+				every(q.thread, Row{Event: q.pos, Part: quietEndPart, Message: surface.Message{Text: q.text, Notify: q.notify}, notifyAt: q.notifyAt})
 			}
 		}
 		for _, q := range ends {
@@ -626,6 +626,9 @@ type dueQuietEnd struct {
 	pos    uint64
 	text   string
 	notify []string
+	// notifyAt is the event that last named each id of notify, so each
+	// mention is checked again against its own turn when it is sent.
+	notifyAt map[string]uint64
 }
 
 // dueQuietEnds returns the messages at the ends of quiet hours due by now:
@@ -654,7 +657,7 @@ func (f *FrontEnd) dueQuietEnds(ctx context.Context, tx *store.Tx, now int64, af
 			return nil, err
 		}
 		if len(out) == 0 || k != last {
-			out = append(out, dueQuietEnd{thread: control.ThreadID(k.thread), end: k.end})
+			out = append(out, dueQuietEnd{thread: control.ThreadID(k.thread), end: k.end, notifyAt: map[string]uint64{}})
 			parts, names = append(parts, nil), append(names, nil)
 			last = k
 		}
@@ -671,6 +674,11 @@ func (f *FrontEnd) dueQuietEnds(ctx context.Context, tx *store.Tx, now int64, af
 		}
 		if !marked || person == name {
 			names[i] = append(names[i], name)
+			for _, id := range f.ids([]string{name}) {
+				if _, ok := out[i].notifyAt[id]; !ok {
+					out[i].notifyAt[id] = uint64(pos)
+				}
+			}
 		}
 	}
 	for i := range out {
