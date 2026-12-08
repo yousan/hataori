@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/people"
 	"github.com/yousan/hataori/internal/surface"
 	fakesurface "github.com/yousan/hataori/internal/surface/fake"
 	"github.com/yousan/hataori/internal/wire"
@@ -100,6 +102,39 @@ func TestConversationUsageLimit(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A person's call that starts a conversation during the stop launches no
+// agent either: the first wake after the stop gives it, naming the new
+// conversation, and its next message then starts its agent (#2034).
+func TestConversationStartDuringUsageLimit(t *testing.T) {
+	f := newSvTalks(t, "act", budget(0, 0, 0))
+	wt := f.wt
+	sendAndRead(t, f.owner, f.sv.ID, "limit", "fail limit")
+	wt.read(t, wt.ended(t, f.sv.ID, 2))
+	end := wt.stopEnd(t)
+	person := people.Join(fakeSurface, svCaller)
+	talk, err := f.as(person, "held-start", "reply held first call")
+	if err != nil || talk == 0 {
+		t.Fatalf("call during the stop: %d, %v", talk, err)
+	}
+	eventually(t, "the call to be held", 10*time.Second, func() bool { return wt.heldCount() == 1 })
+	wt.noTurn(t, talk, 0, "after a call during the stop")
+	var thread int64
+	if err := wt.db.QueryRow(`SELECT thread FROM supervisor_held WHERE scope = 'c1'`).Scan(&thread); err != nil || control.ThreadID(thread) != talk {
+		t.Fatalf("held for thread %d, %v; want %d", thread, err, talk)
+	}
+	f.restart(t)
+	wt.noTurn(t, talk, 0, "after restarting during the stop")
+	wt.until(t, end)
+	got := wt.woken(t, f.owner, f.sv.ID, 1)
+	if strings.Count(got[0], "> reply held first call") != 1 || !strings.Contains(got[0], fmt.Sprintf("Thread %d, by ", talk)) {
+		t.Fatalf("first wake lost or misplaced the held call: %q", got)
+	}
+	eventually(t, "held call consumed", 10*time.Second, func() bool { return wt.heldCount() == 0 })
+	wt.noTurn(t, talk, 0, "after the wake")
+	wt.r.driver.InjectWith(f.chat("held-start"), fakesurface.Person(svCaller), "reply after the stop", func(in *surface.Inbound) { in.Call = true })
+	wt.ended(t, talk, 1)
 }
 
 func TestConversationWithoutUsageLimitStillAcceptsWork(t *testing.T) {

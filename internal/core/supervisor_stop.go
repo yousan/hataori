@@ -38,12 +38,21 @@ func (c *Core) limitHeldTx(ctx context.Context, tx *store.Tx, scope string, id c
 	if caller.NoAnswer {
 		return false, fmt.Errorf("core: send to %v: its agent's usage limit stops it: %w", id, ErrBusy)
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO supervisor_held (scope, thread, principal, text, at) VALUES (?, ?, ?, ?, ?)`,
-		scope, int64(id), string(caller.Principal), in.Text+control.FileLines(in.Files), c.now().UnixMilli())
-	if err != nil {
-		return false, fmt.Errorf("core: send to %v: keeping it for the supervisor's next wake: %w", id, err)
+	if err := c.holdTx(ctx, tx, scope, id, caller, in); err != nil {
+		return false, err
 	}
 	return true, nil
+}
+
+// holdTx keeps in, which caller wrote to thread id of scope, with the lines
+// of its files, for the supervisor's first wake after its usage limit's stop.
+func (c *Core) holdTx(ctx context.Context, tx *store.Tx, scope string, id control.ThreadID, caller control.Caller, in control.Input) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO supervisor_held (scope, thread, principal, text, at) VALUES (?, ?, ?, ?, ?)`,
+		scope, int64(id), string(caller.Principal), in.Text+control.FileLines(in.Files), c.now().UnixMilli())
+	if err != nil {
+		return fmt.Errorf("core: input of %v: keeping it for the supervisor's next wake: %w", id, err)
+	}
+	return nil
 }
 
 // limitStoppedTx reports whether the usage limit stops thread id of scope:
