@@ -76,7 +76,7 @@ func (f *partsFake) callbacks() postPartsCallbacks {
 }
 
 func newPartsExecutor(t *testing.T) *deliveryExecutor {
-	q := newDispatchQueue(8)
+	q := newDeliveryQueue(8)
 	t.Cleanup(q.cancel)
 	return &deliveryExecutor{queue: q}
 }

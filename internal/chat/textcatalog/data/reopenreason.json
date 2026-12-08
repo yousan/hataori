@@ -138,5 +138,12 @@
       "detail"
     ],
     "kind": "text"
+  },
+  {
+    "id": "reopenreason.unknown",
+    "en": "the reason is not one this version can show",
+    "ja": "この版では表示できない理由です",
+    "params": [],
+    "kind": "text"
   }
 ]

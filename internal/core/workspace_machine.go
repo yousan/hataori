@@ -90,18 +90,18 @@ func (c *Core) reopenOnWorker(ctx context.Context, id control.ThreadID, principa
 	if err != nil {
 		return control.Reopened{}, err
 	}
-	refuse := func(reason string) (control.Reopened, error) {
-		return control.Reopened{}, &control.ReopenRefused{Reason: reason}
+	refuse := func(refusal *control.ReopenRefused) (control.Reopened, error) {
+		return control.Reopened{}, refusal
 	}
 	if r.state != control.Closed && r.state != control.Removed {
-		return refuse("the thread is not closed or removed")
+		return refuse(&control.ReopenRefused{Reason: "the thread is not closed or removed", Code: "worker_not_closed"})
 	}
 	if !r.started || r.dir == "" {
-		return refuse("its agent was never started")
+		return refuse(&control.ReopenRefused{Reason: "its agent was never started", Code: "never_started"})
 	}
 	worker, ok := c.Runner.(WorkerWorkspaces)
 	if !ok {
-		return refuse("owning machine has no workspace implementation")
+		return refuse(&control.ReopenRefused{Reason: "owning machine has no workspace implementation", Code: "worker_unsupported"})
 	}
 	cycle, err := c.workspaceCycle(ctx, id)
 	if err != nil {
@@ -109,7 +109,8 @@ func (c *Core) reopenOnWorker(ctx context.Context, id control.ThreadID, principa
 	}
 	handle, how, err := worker.ReopenRemoteWorkspace(ctx, r.session, cycle)
 	if err != nil {
-		return refuse("workspace recovery on the recorded machine is unavailable: " + err.Error())
+		return refuse(&control.ReopenRefused{Reason: "workspace recovery on the recorded machine is unavailable: " + err.Error(),
+			Code: "worker_recovery_failed", Params: map[string]string{"detail": err.Error()}})
 	}
 	out := control.Reopened{Workspace: how, Conversation: control.ReopenResume}
 	if how == control.ReopenRemade || r.agentID == "" {

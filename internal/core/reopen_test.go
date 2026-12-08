@@ -94,8 +94,9 @@ func TestReopenASupervisorThreadOnlyWhenNoOtherIsOpen(t *testing.T) {
 	_, err := owner.ReopenThread(ctx, first)
 	var refusal *control.ReopenRefused
 	if !errors.As(err, &refusal) || !errors.Is(err, control.ErrReopenRefused) ||
-		!strings.Contains(refusal.Reason, fmt.Sprintf("thread %d", second)) {
-		t.Fatalf("reopen while thread %d is open: %v", second, err)
+		!strings.Contains(refusal.Reason, fmt.Sprintf("thread %d", second)) || refusal.Code != "other_supervisor" ||
+		refusal.Params["thread"] != fmt.Sprint(int64(second)) || len(refusal.Params) != 1 {
+		t.Fatalf("reopen while thread %d is open: %v %+v", second, err, refusal)
 	}
 	if f.threadState(t, first) != control.Closed || len(f.eventsOf(t, first, KindReopened)) != 0 {
 		t.Fatal("a refused reopen changed the thread")
@@ -167,7 +168,7 @@ func TestReopenMakesAConfinedDirectoryAgain(t *testing.T) {
 	}
 	var refusal *control.ReopenRefused
 	if _, err := owner.ReopenThread(ctx, id); !errors.As(err, &refusal) || !strings.Contains(refusal.Reason, "never started") ||
-		f.threadState(t, id) != control.Closed {
+		refusal.Code != "never_started" || len(refusal.Params) != 0 || f.threadState(t, id) != control.Closed {
 		t.Fatalf("reopen of a thread never launched: %v, state %s", err, f.threadState(t, id))
 	}
 	if _, err := f.core.Store.DB.Exec(`UPDATE sessions SET spec = '{}'`); err != nil {

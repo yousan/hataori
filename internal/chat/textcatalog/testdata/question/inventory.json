@@ -195,7 +195,7 @@
       "path": "internal/chat/show.go",
       "function": "proposalDone",
       "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01",
-      "source": "fmt.Sprintf(\"Approved by %s, but proposal %d %s: %s.\", d.Principal, d.Number, not, d.Reason)"
+      "source": "fmt.Sprintf(\"Approved by %s, but proposal %d %s: %s.\", d.Principal, d.Number, not, f.proposalReason(d))"
     },
     {
       "id": "question.proposal.deferred_queued",

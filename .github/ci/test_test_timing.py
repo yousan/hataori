@@ -4,6 +4,7 @@ testdata/test-timing holds real output of Go 1.27.4 (see its README).
 Run: python3 -m unittest discover -s .github/ci -p 'test_test_timing.py'
 """
 
+import contextlib
 import io
 import json
 import os
@@ -206,12 +207,73 @@ class Failure(unittest.TestCase):
         self.assertIn("(cached)", log.getvalue())
 
 
+class Required(unittest.TestCase):
+    """--require: a required test that skips, fails or never runs fails the run (#1952)."""
+
+    def check(self, data, *required):
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "summary.json")
+            log, err = io.StringIO(), io.StringIO()
+            argv = ["--run", "all", "--out", out]
+            for r in required:
+                argv += ["--require", r]
+            with contextlib.redirect_stderr(err):
+                status = test_timing.main(argv, stdin=io.BytesIO(data), stdout=log, env=ENV)
+            with open(out, encoding="utf-8") as f:
+                summary = json.load(f)
+            return status, err.getvalue(), summary["required"]
+
+    def test_passing_subtests_are_met(self):
+        status, err, required = self.check(capture("subtests.jsonl"), "example.com/m/f.TestSubtestsPass")
+        self.assertEqual((status, err), (0, ""))
+        self.assertEqual(required, {"example.com/m/f.TestSubtestsPass":
+                                    {"result": "pass", "subtests": {"pass": 2}}})
+
+    def test_cached_run_is_met(self):
+        status, _, required = self.check(capture("cached.jsonl"), "example.com/m/b.TestOK")
+        self.assertEqual((status, required["example.com/m/b.TestOK"]["result"]), (0, "pass"))
+
+    def test_skipped_subtest_of_a_passing_test_fails(self):
+        status, err, required = self.check(capture("subtests.jsonl"), "example.com/m/f.TestSubtestSkips")
+        self.assertEqual(status, test_timing.UNMET)
+        self.assertEqual(required["example.com/m/f.TestSubtestSkips"],
+                         {"result": "pass", "subtests": {"pass": 1, "skip": 1}})
+        self.assertIn("required test example.com/m/f.TestSubtestSkips did not pass: pass, 1 subtest skip",
+                      err)
+        self.assertNotIn("private-skip-reason", err)
+        self.assertNotIn("skips", err.replace("TestSubtestSkips", ""))  # no subtest names
+
+    def test_skipped_failed_missing_and_unfinished_tests_fail(self):
+        status, err, required = self.check(
+            capture("pass-fail.jsonl"), "example.com/m/a.TestSkipped", "example.com/m/a.TestFails",
+            "example.com/m/a.TestGone", "example.com/m/c.TestGone", "example.com/m/a.TestSerial")
+        self.assertEqual(status, test_timing.UNMET)
+        self.assertEqual({k: v["result"] for k, v in required.items()}, {
+            "example.com/m/a.TestSkipped": "skip", "example.com/m/a.TestFails": "fail",
+            "example.com/m/a.TestGone": "missing", "example.com/m/c.TestGone": "missing",
+            "example.com/m/a.TestSerial": "pass"})
+        for line in ("example.com/m/a.TestSkipped did not pass: skip\n",
+                     "example.com/m/a.TestFails did not pass: fail, 1 subtest fail\n",
+                     "example.com/m/a.TestGone did not pass: missing\n"):
+            self.assertIn(line, err)
+        self.assertNotIn("TestSerial", err)
+        status, err, required = self.check(capture("timeout.jsonl"), "example.com/m/c.TestHangs")
+        self.assertEqual((status, required["example.com/m/c.TestHangs"]["result"]),
+                         (test_timing.UNMET, "incomplete"))
+
+    def test_malformed_requirement_is_refused(self):
+        for bad in ("TestSkipped", "example.com/m/a.", "example.com/m/a.TestX/sub", "a b.TestX"):
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                test_timing.main(["--run", "all", "--out", os.devnull, "--require", bad],
+                                 stdin=io.BytesIO(b""), stdout=io.StringIO(), env=ENV)
+
+
 class Wrapper(unittest.TestCase):
     """go-test-timing.sh: neither a failing test nor a failing summary is hidden."""
 
-    def run_wrapper(self, command, out_dir):
+    def run_wrapper(self, command, out_dir, *options):
         out = os.path.join(out_dir, "s.json")
-        p = subprocess.run(["bash", os.path.join(HERE, "go-test-timing.sh"), "all", out, "--",
+        p = subprocess.run(["bash", os.path.join(HERE, "go-test-timing.sh"), "all", out, *options, "--",
                             "sh", "-c", command], capture_output=True, text=True, env=dict(os.environ, **ENV))
         return p.returncode, p.stdout, p.stderr, os.path.exists(out)
 
@@ -240,6 +302,38 @@ class Wrapper(unittest.TestCase):
             self.assertEqual(code, 4)
             self.assertIn("go test failed: exit 4", err)
             self.assertIn("test timing summary failed", err)
+
+    def test_required_test_that_skips_fails_the_run(self):
+        with tempfile.TemporaryDirectory() as d:
+            code, _, err, summary = self.run_wrapper(
+                f"cat {DATA}/subtests.jsonl", d, "--require", "example.com/m/f.TestSubtestsPass",
+                "--require", "example.com/m/f.TestSubtestSkips")
+            self.assertEqual((code, summary), (3, True))
+            self.assertIn("example.com/m/f.TestSubtestSkips did not pass", err)
+            self.assertNotIn("example.com/m/f.TestSubtestsPass did not pass", err)
+            self.assertIn("a required test did not pass", err)
+            self.assertNotIn("test timing summary failed", err)
+
+    def test_required_tests_that_pass_succeed(self):
+        with tempfile.TemporaryDirectory() as d:
+            code, _, err, summary = self.run_wrapper(
+                f"cat {DATA}/subtests.jsonl", d, "--require", "example.com/m/f.TestSubtestsPass")
+            self.assertEqual((code, summary, err), (0, True, ""))
+
+    def test_failing_tests_come_before_a_required_test(self):
+        with tempfile.TemporaryDirectory() as d:
+            code, _, err, _ = self.run_wrapper(f"cat {DATA}/pass-fail.jsonl; exit 1", d,
+                                               "--require", "example.com/m/a.TestSkipped")
+            self.assertEqual(code, 1)
+            self.assertIn("go test failed: exit 1", err)
+            self.assertIn("a required test did not pass", err)
+
+    def test_bad_usage_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            for options in (("--require",), ("--required", "example.com/m/a.TestX")):
+                code, _, err, summary = self.run_wrapper("true", d, *options)
+                self.assertEqual((code, summary), (2, False), options)
+                self.assertIn("usage:", err)
 
 
 if __name__ == "__main__":

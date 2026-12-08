@@ -19,7 +19,7 @@ Programs outside the daemon (the `hataori` command, a supervisor, a dashboard, p
 
 ## Versions
 
-The protocol version is `major.minor`, now **4.11**. Both hellos carry it.
+The protocol version is `major.minor`, now **4.12**. Both hellos carry it.
 
 - A client and a daemon whose **major** numbers differ refuse each other. The refusal names both versions, for example `protocol version mismatch: client speaks 2.0, daemon speaks 3.0`.
 - With the same major number and different minor numbers they work together.
@@ -2138,10 +2138,25 @@ A person's decision of a proposal, in the thread it was shown in, and what came 
 | `outcome` | string | required | `run`: the call was made; `refused`: a person refused it; `busy`: approved, but the thread ran a turn or waited on a question it was not proposed to answer, so nothing was sent; `ended`: approved, but the question it answered was no longer open; `closed`: approved, but the thread is closed or removed; `failed`: approved, but the call was refused for another reason, in `reason` |
 | `target` | integer | optional | the thread: for `send` its target, for a `start` that ran the thread it made |
 | `reason` | string | optional | for `failed`, why, in the daemon's words: such as `not allowed`, when the supervisor's person may no longer act in the scope, or `the thread takes no input in its state` |
+| `reason_code` | string | optional | for `failed`, the same reason as a stable code, listed below; since 4.12 |
+| `reason_params` | object | optional | the parameters of `reason_code`, strings by name, listed below; absent when it has none; since 4.12 |
 | `principal` | string | optional | the person who decided |
 | `from` | string | optional | the `<client>:<id>` it came from, as in `thread_created` |
 | `link` | object | optional | the conversation where decided |
 | `via` | string | optional | as in `input` |
+
+Since 4.12 a `failed` outcome of an approved proposal carries `reason_code`, and `reason` keeps the same words as before. A chat front end shows the reason in its own language from the code and its parameters, and shows a generic reason for an event without a code, written before 4.12, or with a code it does not know: it does not translate `reason`. The codes, with their parameters and their `reason`:
+
+- `plugin_stopped`, with `plugin` and `point`, the plugin and the hook point that stopped the call: `the plugin <plugin> stopped it at <point>`
+- `not_allowed`: `not allowed`
+- `channel_disabled`: `the channel is not enabled`
+- `no_thread`: `no such thread`
+- `unknown_agent`: `unknown agent`
+- `unknown_effort`: `unknown effort`
+- `input_copies`: `the required file copies could not be verified or stored`
+- `no_input`: `the thread takes no input in its state`
+
+A deferred proposal's `failed` outcome carries no code yet.
 
 ### Event `request`
 

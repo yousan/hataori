@@ -164,3 +164,55 @@ test("quiet retries back off to the cap, recover matching attention and reset th
   await d.tick(1);
   assert.equal(d.counts.starts, starts + 1, "success resets the retry wait");
 });
+
+for (const side of ["limits", "clients"] as const) {
+  const applied = (d: ReturnType<typeof starvationDashboard>) => d.sideApplications.filter((a) => a.side === side);
+
+  test(`300ms successful ${side} reads apply during continuous 150ms events`, async (t) => {
+    const d = await dashboard(t);
+    d.sideLatency(300);
+    const before = applied(d).length;
+    // Measure while still sending events, before draining outstanding responses.
+    for (let i = 0; i < 40; i++) {
+      d.event();
+      await d.tick(150);
+    }
+    const during = applied(d).slice(before);
+    t.diagnostic(JSON.stringify({ window: d.now, appliedDuringEvents: during.length }));
+    assert.ok(during.length >= 2, `fresh ${side} applied repeatedly before events become quiet`);
+    const seqs = applied(d).map((a) => a.seq as number);
+    for (let i = 1; i < seqs.length; i++) assert.ok(seqs[i] > seqs[i - 1], `${side} never goes back: ${seqs}`);
+  });
+
+  test(`B completes before A: older ${side} completion cannot replace newer`, async (t) => {
+    const d = await dashboard(t);
+    const a = d.deferSide(side); d.event(); await d.tick(150);
+    const b = d.deferSide(side); d.event(); await d.tick(150);
+    b.resolve([{ seq: "b" }]); await settle();
+    assert.equal(d.state[side][0].seq, "b");
+    const count = applied(d).length;
+    a.resolve([{ seq: "a" }]); await settle();
+    assert.equal(d.state[side][0].seq, "b", "obsolete completion is discarded");
+    assert.equal(applied(d).length, count);
+  });
+
+  test(`A completes while B remains pending: ${side} make progress`, async (t) => {
+    const d = await dashboard(t);
+    const a = d.deferSide(side); d.event(); await d.tick(150);
+    const b = d.deferSide(side); d.event(); await d.tick(150);
+    a.resolve([{ seq: "a" }]); await settle();
+    assert.equal(d.state[side][0].seq, "a");
+    b.resolve([{ seq: "b" }]); await settle();
+    assert.equal(d.state[side][0].seq, "b");
+  });
+
+  test(`${side} response after signout is not applied`, async (t) => {
+    const d = await dashboard(t);
+    const a = d.deferSide(side); d.event(); await d.tick(150);
+    d.fail(new d.SignedOut()); d.event(); await d.tick(150);
+    assert.equal(d.state.signedOut, true);
+    const before = d.state[side];
+    a.resolve([{ seq: "late" }]); await settle();
+    assert.equal(d.state[side], before);
+  });
+}
