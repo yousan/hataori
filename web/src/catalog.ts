@@ -6,6 +6,8 @@
 // values in braces, such as {n}; t fills them in.
 
 const en = {
+  "terminalWriteNotice.warning": "The affected keys may not have reached the terminal.",
+  "terminalWriteNotice.dismiss": "Dismiss terminal write warning",
   "desktop.setup.discordSetup": "Create your own bot at discord.com/developers/applications. Enable Message Content Intent, install it in your server with the bot and applications.commands scopes, and enter its bot token only here. This does not use your personal Discord token.",
   "desktop.setup.discordPermissions": "Choose a server text channel where the bot can View Channel, Read Message History, Create Public Threads, Send Messages in Threads, Attach Files and Add Reactions. Send the one-time message below yourself in that channel within five minutes. Bot and webhook messages do not prove your account.",
   "desktop.setup.discordToken": "Bot token",
@@ -587,6 +589,8 @@ export type Key = keyof typeof en;
 export type Catalog = { readonly [K in Key]: string };
 
 const ja: Catalog = {
+  "terminalWriteNotice.warning": "該当するキー入力が端末に届かなかった可能性があります。",
+  "terminalWriteNotice.dismiss": "端末への入力の警告を閉じる",
   "desktop.setup.discordSetup": "discord.com/developers/applicationsで自分のbotを作成し、Message Content Intentを有効にします。botとapplications.commandsのscopeでサーバーへ追加し、bot tokenはここだけに入力してください。個人アカウントのtokenは使いません。",
   "desktop.setup.discordPermissions": "botにチャンネル閲覧、メッセージ履歴閲覧、公開スレッド作成、スレッド内送信、ファイル添付、リアクション追加を許可したサーバーのテキストチャンネルを選びます。5分以内に下の一度限りのメッセージを自分で投稿してください。botやwebhookの投稿では本人確認できません。",
   "desktop.setup.discordToken": "Bot token",
