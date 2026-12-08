@@ -786,7 +786,7 @@ func (c *Core) scopeOf(ctx context.Context, q querier, id control.ThreadID) (str
 		return "", noThreadErr(id)
 	}
 	if err != nil {
-		return "", fmt.Errorf("core: thread %d: %w", id, err)
+		return "", fmt.Errorf("core: thread %d: %w", id, readFailed(err))
 	}
 	return scope, nil
 }
@@ -1968,7 +1968,7 @@ func (c *Core) Kind(ctx context.Context, id control.ThreadID) (control.ThreadKin
 	var kind control.ThreadKind
 	err := c.Store.DB.QueryRowContext(ctx, `SELECT kind FROM threads WHERE id = ?`, int64(id)).Scan(&kind)
 	if err != nil {
-		return "", fmt.Errorf("core: thread %d: %w", id, err)
+		return "", fmt.Errorf("core: thread %d: %w", id, readFailed(err))
 	}
 	return kind, nil
 }
@@ -2550,7 +2550,7 @@ func (c *Core) current(ctx context.Context, q querier, id control.ThreadID) (int
 		return 0, "", fmt.Errorf("core: thread %d: %w", id, ErrNotFound)
 	}
 	if err != nil {
-		return 0, "", fmt.Errorf("core: thread %d: %w", id, err)
+		return 0, "", fmt.Errorf("core: thread %d: %w", id, readFailed(err))
 	}
 	return sid, control.State(state), nil
 }
@@ -3074,7 +3074,7 @@ func (a *api) sendHooks(ctx context.Context, id control.ThreadID, scope, key str
 	if key != "" {
 		var n int
 		if err := a.c.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM inbox WHERE key = ?`, sendInboxKey(scope, key, guard)).Scan(&n); err != nil {
-			return in, false, fmt.Errorf("core: send key: %w", err)
+			return in, false, fmt.Errorf("core: send key: %w", readFailed(err))
 		}
 		if n > 0 {
 			if a.c.stateRead != nil {
@@ -3100,7 +3100,7 @@ func (a *api) sendHooks(ctx context.Context, id control.ThreadID, scope, key str
 	if err == nil && questionOpen(state) && !a.caller.NoAnswer {
 		var open int
 		if err := a.c.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM requests WHERE session_id = ? AND state = 'open'`, sid).Scan(&open); err != nil {
-			return in, false, fmt.Errorf("core: request: %w", err)
+			return in, false, fmt.Errorf("core: request: %w", readFailed(err))
 		}
 		if open > 0 {
 			// It is the answer to the open question, which reaches the agent as

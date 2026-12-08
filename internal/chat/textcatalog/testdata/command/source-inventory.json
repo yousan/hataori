@@ -639,16 +639,6 @@
     "bindings": {
       "startErr.Error()": "reason"
     },
-    "format_params": [],
-    "also_in": [
-      {
-        "path": "internal/chat/frontend.go",
-        "symbol": "refuseStopped",
-        "expression": "\"Nothing was started: \" + StoppedLine(err)",
-        "bindings": {
-          "StoppedLine(err)": "reason"
-        }
-      }
-    ]
+    "format_params": []
   }
 ]

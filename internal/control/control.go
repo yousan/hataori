@@ -60,7 +60,15 @@ var (
 // person, such as the open supervisor thread that keeps a closed one from
 // being reopened. Nothing changed. It matches ErrReopenRefused.
 type ReopenRefused struct {
+	// Reason is the English sentence, the error's text and the control
+	// socket's message.
 	Reason string
+	// Code names the reason, stable across versions, and Params are its
+	// named parameters, for a chat front end that renders the reason in
+	// the language of the thread's scope. Neither goes on the control
+	// socket. A refusal without a known code is shown as a generic one.
+	Code   string
+	Params map[string]string
 }
 
 func (e *ReopenRefused) Error() string { return "not reopened: " + e.Reason }
