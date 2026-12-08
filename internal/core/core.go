@@ -2581,6 +2581,14 @@ type sendGuard struct {
 	question string
 }
 
+// interruptsTurn says the send is an approved interrupt of the turn the
+// guard names. It never answers an open question: the approver approved an
+// interrupt, so the turn is interrupted and the reason is given as the
+// approval's marked input, also while a non-blocking question is open (#1995).
+func (g *sendGuard) interruptsTurn() bool {
+	return g != nil && !g.proposal && g.deferred == 0
+}
+
 func sendInboxKey(scope, key string, guard *sendGuard) string {
 	if guard != nil && guard.approval != "" {
 		return store.ApprovalInputPrefix + string(guard.approval)
@@ -2752,9 +2760,9 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 		// The input answers the open question; a non-blocking one is open
 		// while the thread runs or is idle too (#1111). An answer never
 		// waits; into a running turn it goes only as busy allows, and it
-		// interrupts nothing.
+		// interrupts nothing. An approved interrupt answers nothing (#1995).
 		var question string
-		if questionOpen(state) && !a.caller.NoAnswer {
+		if questionOpen(state) && !a.caller.NoAnswer && !guard.interruptsTurn() {
 			err := tx.QueryRowContext(ctx, `SELECT request FROM requests WHERE session_id = ? AND state = 'open' ORDER BY id DESC LIMIT 1`, sid).Scan(&question)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return fmt.Errorf("core: request: %w", err)
@@ -3097,7 +3105,7 @@ func (a *api) sendHooks(ctx context.Context, id control.ThreadID, scope, key str
 	if err == nil && state == control.Failed {
 		return in, false, fmt.Errorf("core: send to %v: the thread is failed: %w", id, session.ErrRefused)
 	}
-	if err == nil && questionOpen(state) && !a.caller.NoAnswer {
+	if err == nil && questionOpen(state) && !a.caller.NoAnswer && !guard.interruptsTurn() {
 		var open int
 		if err := a.c.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM requests WHERE session_id = ? AND state = 'open'`, sid).Scan(&open); err != nil {
 			return in, false, fmt.Errorf("core: request: %w", err)
