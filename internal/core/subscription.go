@@ -123,7 +123,7 @@ func (a *api) subscriptionThreadQuery(ctx context.Context, q querier, op, scope 
 	var raw string
 	err := q.QueryRowContext(ctx, `SELECT t.machine,s.agent,s.spec FROM threads t JOIN sessions s ON s.id=(SELECT max(v.id) FROM sessions v WHERE v.thread_id=t.id) WHERE t.id=?`, id).Scan(&machine, &account.Agent, &raw)
 	if err != nil {
-		return err
+		return readFailed(err)
 	}
 	if !machine.Valid {
 		// A capacity-waiting start has no machine yet. Check its eligible accounts
