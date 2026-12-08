@@ -196,6 +196,14 @@ func ConfigLayer(sv Scope, forges map[string]forge.Forge) string {
 	if sv.QuietHoursShare != nil {
 		fmt.Fprintf(&b, "- quiet_hours_share: %g. During quiet_hours, reaching this fraction of the day's token budget holds all automatic wakes until quiet hours end, across midnight and restart too. Pending events are kept. A person's direct message is never held by this budget. Outside quiet hours the ordinary daily cap still applies.\n", *sv.QuietHoursShare)
 	}
+	if sv.WindowPolicy.Enabled {
+		fmt.Fprintf(&b, "- window_pace: true; window_margin: %g percentage points; window_stop: %g%%. "+
+			"New starts, sends and deferred-send reservations wait while a fresh account window is ahead of elapsed time plus the margin. "+
+			"This soft hold leaves your wakes available; above window_stop automatic wakes wait too. "+
+			"Missing or expired evidence adds no window hold. Follow the refusal's recheck time; it does not promise fresh quota. "+
+			"Other budgets and permissions still apply. Accepted deferred instructions and receipts remain valid; do not enqueue duplicates or change accounts to bypass the hold.\n",
+			sv.WindowPolicy.Margin, sv.WindowPolicy.Stop)
+	}
 	if sv.RemindersMax > 0 {
 		fmt.Fprintf(&b, "- reminders_max: %d. The most reminders you may have open; setting one counts as a send.\n", sv.RemindersMax)
 	} else {

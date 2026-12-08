@@ -1311,7 +1311,9 @@ func (r *waking) prepare(ctx context.Context) (*wake, bool, error) {
 		}
 		if !until.IsZero() {
 			// Held: the turn ends wait for it, with what comes meanwhile.
-			if r.later == nil {
+			// The earliest hold is rechecked: a gate may have let some
+			// through a longer hold that a later gate holds a shorter while.
+			if r.later == nil || until.Before(r.until) {
 				r.until = until
 				r.hold()
 			}
