@@ -91,3 +91,20 @@ landing gates. Completion requires newest containing-main applicable CI and
 native critical steps with exact run SHA/ancestry and issue closure. Local focused
 Linux checks, cross-builds and policy skips do not replace that evidence. Operator
 rollout remains separate. Serial #1174 -> #1226 -> #1175 -> #1176 -> #1177 stays.
+
+## Marked-start integration after #1012 and #1803
+
+The per-scope accepted-key lock and `started` lookup precede every preference
+observation/read. `outsideProposal` retains its own refusal ordering. For a new
+key only, the omitted effort is resolved once into the local selection before
+normal creation or a proposal. Both the initial marked proposal and the
+transaction-time `errOutsideChanged` fallback pass that same local value to
+`proposeStart`. Hooks may change the saved default or the caller's mark after
+resolution; neither proposal route rereads it. Approval replays the recorded
+effort, including empty. The request itself is not rewritten.
+
+The landed main migration prefix, including `conversation_marks` and
+`supervisor_quiet_budget_holds`, remains verbatim. Only the two effort migrations
+are appended. The upgrade regression checks that ordering and retains existing
+chat names and the exact quiet-hours hold policy/deadline. No mark, budget,
+confinement, accepted-input or history permission is changed by this composition.

@@ -117,3 +117,28 @@ repair keeps configured defaults for unobserved scopes without enabling their
 preference editor. The tracker test retains its exact three migration-name/order
 checks and data preservation assertions, while its final version assertion now
 checks the actual full migration count. No tracker schema or authority changes.
+
+## Actual-prefix refill integration
+
+The previous #1803 dependency is lifted by its actual merge03d8c60c and405's
+bounded release7500812495 / full completion7502537736. Actual main6169d7af is
+merged normally into this existing branch, preserving the whole landed prefix;
+no unmerged source, active train or proof pin is imported/changed.
+
+`TestWorkerEffortOutsideProposalsKeepResolvedValue` covers an initially marked
+caller and a mark arriving at the input-hook/transaction boundary. The late case
+changes the saved preference after the first resolution; approval still uses the
+original high effort despite both preference and config drift. The replay test
+drops the optional source table after accepting a key, then marks the caller;
+replay must return the same thread without a proposal or preference read. Existing
+Outside authority/rollback/dedup tests remain intact. The own store upgrade test
+requires the landed marks/quiet order and preserves a real synthetic quiet hold.
+
+Four compiling overlays are used as causal controls: discard the selected effort
+in the direct proposal; discard it only in the transaction fallback; re-resolve
+on the fallback after the hook changes the preference; move resolution before
+accepted-key lookup. Each must fail its corresponding interaction assertion.
+These controls do not modify source or substitute for current-head reviews/CI.
+Prior source reviews cover7d90df5d only; the new integration delta requires fresh
+independent Sol/medium, actual vendor and distinct authority/migration coverage.
+No local full suite, native/provider/config/live/deployment action is performed.

@@ -140,16 +140,18 @@ func desktopMain(ctx context.Context, args []string, input io.ReadCloser, output
 func desktopChild(parent context.Context, root string, input io.ReadCloser, run func(context.Context, string) int) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	done := make(chan struct{})
 	go func() {
-		defer close(done)
 		var unexpected [1]byte
 		input.Read(unexpected[:]) // EOF or any unexpected byte ends the lease
 		cancel()
 	}()
 	code := run(ctx, root)
+	// Do not join the reader. The launcher's pipe is a blocking descriptor, and
+	// closing it does not wake a Read already waiting on it, so a join would
+	// hold this process until the launcher closes its end: the launcher would
+	// never see the daemon end. The reader only cancels ctx, which run no
+	// longer uses, and it ends with this process.
 	input.Close()
-	<-done
 	if code != 0 {
 		return errors.New("managed daemon exited unsuccessfully")
 	}
@@ -169,6 +171,26 @@ func (c *desktopOwnedChild) Stop() error {
 }
 func (c *desktopOwnedChild) Done() <-chan struct{} { return c.done }
 
+// desktopStartChild starts binary as the managed daemon of root, bound to a
+// lifetime pipe that this launcher holds.
+func desktopStartChild(binary, root string) (desktopstate.Child, error) {
+	cmd := exec.Command(binary, "desktop", "child", "--root", root)
+	// Inherit the explicit LaunchAgent GUI environment, including absolute
+	// configured agent paths. Never query a login shell or copy credentials.
+	cmd.Env = os.Environ()
+	input, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	child := &desktopOwnedChild{input: input, done: make(chan struct{})}
+	if err := cmd.Start(); err != nil {
+		input.Close()
+		return nil, err
+	}
+	go func() { cmd.Wait(); close(child.done) }()
+	return child, nil
+}
+
 func desktopLauncher(ctx context.Context, root string, s *desktopstate.State) (err error) {
 	lease, err := s.LockLauncher()
 	if err != nil {
@@ -179,21 +201,7 @@ func desktopLauncher(ctx context.Context, root string, s *desktopstate.State) (e
 		if err := s.VerifySelection(ctx, d); err != nil {
 			return nil, err
 		}
-		cmd := exec.Command(d.Binary, "desktop", "child", "--root", root)
-		// Inherit the explicit LaunchAgent GUI environment, including absolute
-		// configured agent paths. Never query a login shell or copy credentials.
-		cmd.Env = os.Environ()
-		input, err := cmd.StdinPipe()
-		if err != nil {
-			return nil, err
-		}
-		child := &desktopOwnedChild{input: input, done: make(chan struct{})}
-		if err := cmd.Start(); err != nil {
-			input.Close()
-			return nil, err
-		}
-		go func() { cmd.Wait(); close(child.done) }()
-		return child, nil
+		return desktopStartChild(d.Binary, root)
 	}}
 	defer func() {
 		joinCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
