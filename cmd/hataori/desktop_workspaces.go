@@ -141,3 +141,5 @@ func configureDesktopLocalTasks(ctx context.Context, root string, c *core.Core, 
 	}
 	return func() { s.Close() }, nil
 }
+
+// Throwaway change for #2103: must fail the desktop source preflight.
