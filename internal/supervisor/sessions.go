@@ -85,6 +85,9 @@ type Scope struct {
 	// states them; the Budget enforces them.
 	Limits          Limits
 	QuietHoursShare *float64
+	// WindowPolicy is its provider window pace (#1813), as the config's
+	// layer states it; the Budget's Window enforces it.
+	WindowPolicy WindowPolicy
 	// RemindersMax is the most open reminders of the scope (#649), as the
 	// config's layer states it; its Reminders enforce it.
 	RemindersMax int
