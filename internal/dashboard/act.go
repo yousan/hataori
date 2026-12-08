@@ -80,7 +80,7 @@ func (s *Server) actRoutes() {
 }
 
 // actPaths are the routes that take a POST from the page to act.
-var actPaths = []string{ActCheckPath, ActVerifyPath, SendPath, AnswerPath, StopPath, ChoosePath, ModelDefaultsPath}
+var actPaths = []string{ChannelNamePath, ConversationLimitPath, ActCheckPath, ActVerifyPath, SendPath, AnswerPath, StopPath, ChoosePath, ModelDefaultsPath}
 
 // mayAct reports whether the session's person may give threads input from
 // the dashboard: the daemon answers from the rule that gives their Caller

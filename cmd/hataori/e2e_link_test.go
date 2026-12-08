@@ -60,6 +60,7 @@ func opened(d *fakesurface.Driver, conv surface.Conversation) []surface.Conversa
 // nothing; a conversation that shows a thread is not linked to another.
 // The text form works on the second surface too.
 func TestAttachAThreadOnASecondSurface(t *testing.T) {
+	t.Parallel()
 	var two *fakesurface.Driver
 	r := newChatRoot(t, func(cfg map[string]any) {
 		root := cfg["drivers"].(map[string]any)[fakeSurface].(map[string]any)["id"].(string)
@@ -174,7 +175,8 @@ func TestAttachAThreadOnASecondSurface(t *testing.T) {
 	// A second thread: not into the conversation that shows the first,
 	// and by the text form into a chat thread of its own.
 	th2 := r.order(t, 1, "!go repo:"+repo+" reply second")
-	r.posted(t, th2, "second")
+	db := r.db(t)
+	r.postedOr(t, th2, "second", func() string { return postFacts(db, fakeSurface, th2, r.driver.Calls(th2), "second") })
 	n2 := numberOf(t, r.root, th2)
 	two.InjectCommand(there, grace, "attach", surface.Arg{Name: "number", Value: n2})
 	two.Inject(d1, grace, "!go attach "+n2)

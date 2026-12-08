@@ -88,11 +88,19 @@ func newChatRoot(t *testing.T, change func(cfg map[string]any)) *chatRoot {
 
 func eventually(t *testing.T, what string, timeout time.Duration, ok func() bool) {
 	t.Helper()
+	if !waitFor(timeout, ok) {
+		t.Fatalf("timed out waiting for %s", what)
+	}
+}
+
+// waitFor reports whether ok holds before timeout passes.
+func waitFor(timeout time.Duration, ok func() bool) bool {
 	for deadline := time.Now().Add(timeout); !ok(); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
+			return false
 		}
 	}
+	return true
 }
 
 // connected waits until the daemon's front end has connected the driver.
@@ -125,8 +133,15 @@ func (r *chatRoot) thread(t *testing.T, n int) surface.Conversation {
 // posted waits for a post with text in conv and returns it.
 func (r *chatRoot) posted(t *testing.T, conv surface.Conversation, text string) fakesurface.Call {
 	t.Helper()
+	return r.postedOr(t, conv, text, nil)
+}
+
+// postedOr is posted that, when the wait expires, adds what why returns to
+// the failure, if why is not nil.
+func (r *chatRoot) postedOr(t *testing.T, conv surface.Conversation, text string, why func() string) fakesurface.Call {
+	t.Helper()
 	var got fakesurface.Call
-	eventually(t, "a post of "+text, r.within(15*time.Second), func() bool {
+	if !waitFor(r.within(15*time.Second), func() bool {
 		for _, c := range r.driver.Calls(conv) {
 			if c.Op == fakesurface.OpPost && c.Message.Text == text {
 				got = c
@@ -134,7 +149,13 @@ func (r *chatRoot) posted(t *testing.T, conv surface.Conversation, text string) 
 			}
 		}
 		return false
-	})
+	}) {
+		msg := "timed out waiting for a post of " + text
+		if why != nil {
+			msg += ": " + why()
+		}
+		t.Fatal(msg)
+	}
 	return got
 }
 
@@ -183,6 +204,7 @@ func (r *chatRoot) events(t *testing.T, kind string, thread surface.Conversation
 // opens a thread, the fake agent's final answer is posted there, and the
 // turn's end event is written.
 func TestOneThreadOneTurn(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, nil)
 	r.deadline = time.Now().Add(30 * time.Second) // every wait below counts against it
 	startDaemon(t, r.root)
@@ -206,6 +228,7 @@ func TestOneThreadOneTurn(t *testing.T) {
 
 // The fakes are for tests: the binary has none of them.
 func TestTheBinaryHasNoFakes(t *testing.T) {
+	t.Parallel()
 	out, err := exec.Command("go", "list", "-deps", ".").Output()
 	if err != nil {
 		t.Skip("go list:", err)

@@ -95,8 +95,11 @@ type FollowSources interface {
 
 // Health is the result of Probe.
 type Health struct {
-	Installed bool
-	LoggedIn  bool
+	// SharedLogin is positive evidence of API-key or third-party billing.
+	// False, including an unknown status, requires owner-only admission.
+	SharedLogin bool
+	Installed   bool
+	LoggedIn    bool
 	// Unknown means the probe could not establish installation/login state.
 	// Installed may still be true when only the login check was inconclusive.
 	// It never means logged out, and cannot authorize new work.
@@ -577,9 +580,12 @@ type UsageCount struct {
 type RequestInfo struct {
 	ID       string
 	Approval bool // an approval rather than a question
-	Text     string
-	Choices  []string
-	Multi    bool // several of Choices may be chosen at once
+	// NonBlocking marks an asynchronous question that leaves the agent's
+	// turn running. Approvals always block; false preserves older adapters.
+	NonBlocking bool `json:",omitempty"`
+	Text        string
+	Choices     []string
+	Multi       bool // several of Choices may be chosen at once
 }
 
 // Factory makes an Adapter from its section of the instance's config,

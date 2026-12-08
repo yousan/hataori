@@ -1,0 +1,132 @@
+{
+  "inspected_sha": "939630cc0e6ddc1a199d4940ee61480d0133b619",
+  "entries": [
+    {
+      "id": "delivery.input_waiting",
+      "path": "internal/chat/show.go",
+      "symbol": "rowsFor",
+      "source_literals": [
+        "The message is waiting: ",
+        "."
+      ],
+      "expressions": [
+        "case \"input_waiting\":",
+        "\"The message is waiting: \" + d.Reason + \".\""
+      ],
+      "consumer": "event reader rowsFor → thread surface.Message"
+    },
+    {
+      "id": "delivery.input_failed",
+      "path": "internal/chat/show.go",
+      "symbol": "rowsFor",
+      "source_literals": [
+        "The input was not delivered: ",
+        "."
+      ],
+      "expressions": [
+        "case \"input_failed\":",
+        "\"The input was not delivered: \" + d.Reason + \".\"",
+        "if d.Text != \"\""
+      ],
+      "consumer": "event reader rowsFor → thread surface.Message, empty d.Text"
+    },
+    {
+      "id": "delivery.input_failed_text",
+      "path": "internal/chat/show.go",
+      "symbol": "rowsFor",
+      "source_literals": [
+        "The input was not delivered: ",
+        ".",
+        "\n"
+      ],
+      "expressions": [
+        "\"The input was not delivered: \" + d.Reason + \".\"",
+        "if d.Text != \"\"",
+        "m.Text += \"\\n\" + d.Text"
+      ],
+      "consumer": "event reader rowsFor → thread surface.Message, nonempty d.Text; ReplyTo unchanged"
+    },
+    {
+      "id": "delivery.placed",
+      "path": "internal/chat/show.go",
+      "symbol": "rowsFor",
+      "source_literals": [
+        "Placed on machine ",
+        "."
+      ],
+      "expressions": [
+        "case \"placement\":",
+        "if d.Pending",
+        "if d.Reason != \"\"",
+        "\"Placed on machine \" + d.Machine + \".\""
+      ],
+      "consumer": "event reader rowsFor → thread surface.Message, nonpending placement with empty reason"
+    },
+    {
+      "id": "delivery.supervisor_now",
+      "path": "internal/chat/reopen.go",
+      "symbol": "supervisorNow",
+      "source_literals": [
+        "The supervisor is now in thread %d",
+        "."
+      ],
+      "expressions": [
+        "line := fmt.Sprintf(\"The supervisor is now in thread %d\", thread)",
+        "if link != \"\"",
+        "return line + \".\""
+      ],
+      "consumer": "closedText → ClosedLine + newline + supervisorNow; no visible link"
+    },
+    {
+      "id": "delivery.supervisor_now_link",
+      "path": "internal/chat/reopen.go",
+      "symbol": "supervisorNow",
+      "source_literals": [
+        "The supervisor is now in thread %d",
+        ": ",
+        "."
+      ],
+      "expressions": [
+        "line := fmt.Sprintf(\"The supervisor is now in thread %d\", thread)",
+        "if link != \"\"",
+        "line += \": \" + link",
+        "return line + \".\""
+      ],
+      "consumer": "closedText → ClosedLine + newline + supervisorNow; visible link"
+    },
+    {
+      "id": "delivery.private_conversation",
+      "path": "internal/chat/conversations.go",
+      "symbol": "PrivateConversationLine",
+      "source_literals": [
+        "Conversations with the supervisor are disabled in private chat threads."
+      ],
+      "expressions": [
+        "const PrivateConversationLine = \"Conversations with the supervisor are disabled in private chat threads.\""
+      ],
+      "consumer": "privateCall/call → refusedNotice; CheckLink also wraps this constant in its existing error"
+    },
+    {
+      "id": "delivery.login_restored",
+      "path": "internal/chat/login.go",
+      "symbol": "loginEvent",
+      "source_literals": [
+        "The agent is logged in again. Send your last message again to go on."
+      ],
+      "expressions": [
+        "Text: \"The agent is logged in again. Send your last message again to go on.\""
+      ],
+      "consumer": "loginEvent → Row for every linked conversation of stopped threads after login is restored"
+    }
+  ],
+  "reuse": [],
+  "exclusions": [
+    "command.status.placement already covers Waiting for machine placement: (with its existing leading newline); do not duplicate or change that family.",
+    "actionreason.held.refused_notice already covers Queued machine action refused:; do not duplicate or change that family.",
+    "thread.closed already covers ClosedLine; closedText keeps composing it with a newline and the supervisor location line.",
+    "Core reasons, delivered text, machine names, formatted thread numbers and links are opaque parameters; no reason translation, parsing, escaping or link lookup occurs here.",
+    "Pending placement, nonempty placement reasons and pending machine actions show opaque core prose; no new wrapper belongs here.",
+    "Login URLs/codes, private notices and secret-bearing delivery boundaries remain in the existing login family and producers.",
+    "Runtime language selection, producer wiring, events, logs, agent/user content and other catalog families are outside this data-only change."
+  ]
+}

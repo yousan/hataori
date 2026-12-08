@@ -44,7 +44,7 @@ func (a *api) authorizeModelControl(ctx context.Context, target control.ModelTar
 	}
 	// Reject an unbound scope before using its configuration or returning
 	// its identity. act preserves limited-operation and current people checks.
-	if err := a.act(op, operation, target.Scope); err != nil {
+	if err := a.act(ctx, op, operation, target.Scope); err != nil {
 		return modelAuthority{}, err
 	}
 	if action != control.ModelRead {

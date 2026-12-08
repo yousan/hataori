@@ -111,7 +111,11 @@ func (s *Server) writeBy(exp time.Time) time.Time {
 var errNotFound = core.ErrNotFound
 
 func (s *Server) routes() {
+	s.mux.HandleFunc("GET "+ChannelNamePath, s.channelName)
+	s.mux.HandleFunc("POST "+ChannelNamePath, s.channelName)
 	s.mux.HandleFunc("GET "+ThreadsPath, s.threads)
+	s.mux.HandleFunc("GET "+ConversationLimitPath, s.conversationLimit)
+	s.mux.HandleFunc("POST "+ConversationLimitPath, s.conversationLimit)
 	s.mux.HandleFunc("GET "+ScopesPath, s.scopes)
 	s.mux.HandleFunc("GET "+LayoutPath, s.layout)
 	s.mux.HandleFunc("GET "+ThreadPath, s.thread)
@@ -306,6 +310,35 @@ func (s *Server) scopes(w http.ResponseWriter, r *http.Request) {
 	}
 	if ss == nil {
 		ss = []control.ScopeInfo{}
+	}
+	// The optional owner dashboard label never changes wire Scopes semantics.
+	if names, ok := api(r).(control.ChannelNameProjection); ok {
+		// One budget for the whole projection: an optional store lock must not
+		// multiply the wait by the number of otherwise visible channels.
+		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
+		defer cancel()
+		warned := false
+		for i := range ss {
+			if ctx.Err() != nil {
+				break
+			}
+			name, err := names.ChannelDisplayName(ctx, ss[i].Key)
+			if errors.Is(err, control.ErrForbidden) {
+				continue
+			}
+			if err != nil {
+				// An optional label must never hide the existing channel list.
+				// Keep the configured/chat fallback without storage details.
+				if !warned && s.Log != nil {
+					s.Log.Warn("dashboard channel label unavailable")
+					warned = true
+				}
+				continue
+			}
+			if name != "" {
+				ss[i].Name = name
+			}
+		}
 	}
 	writeJSON(w, ss)
 }

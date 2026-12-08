@@ -1,6 +1,7 @@
 // Package github reads repository data through the GitHub REST API.
 //
 // Its complete list of request paths is:
+//   - /repos/<owner>/<repo>/collaborators/<login>/permission
 //   - /repos/<owner>/<repo>/issues
 //   - /repos/<owner>/<repo>/issues/<number>
 //   - /repos/<owner>/<repo>/issues/<number>/comments
@@ -55,6 +56,8 @@ type client struct {
 	listLimit   int            // issues or pull requests returned by a list
 	pages       int            // maximum pages per paged read
 	detailLimit int            // maximum items per detail read
+
+	permissionBudget time.Duration // total time of one read's permission lookups
 }
 
 // Format keeps all formatted client representations free of credentials.
@@ -185,7 +188,7 @@ func (c *client) Serves(address string) (forge.Repo, bool) {
 func newClient(token string, transport http.RoundTripper) *client {
 	u, _ := url.Parse(apiBase)
 	guard := &authTransport{token: token, inner: transport}
-	return &client{guard: guard, base: u, http: &http.Client{Transport: guard, Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, pageSize: 100, listLimit: 100, pages: 3, detailLimit: 300}
+	return &client{guard: guard, base: u, http: &http.Client{Transport: guard, Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, pageSize: 100, listLimit: 100, pages: 3, detailLimit: 300, permissionBudget: permissionBudget}
 }
 
 // clean removes the token from an error while preserving safe errors.
@@ -220,9 +223,11 @@ func (c *client) get(ctx context.Context, path string, q url.Values, out any) (n
 		return false, err
 	}
 	defer resp.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-	if err != nil {
-		return false, err
+	b, readErr := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	// Preserve refusal headers even when its body cannot be read. Successful
+	// responses still require a complete body before decoding any evidence.
+	if readErr != nil {
+		b = nil
 	}
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		return false, errors.New("forge answered with a redirect")
@@ -254,6 +259,9 @@ func (c *client) get(ctx context.Context, path string, q url.Values, out any) (n
 			}
 		}
 		return false, e
+	}
+	if readErr != nil {
+		return false, readErr
 	}
 	if err := json.Unmarshal(b, out); err != nil {
 		return false, err
@@ -314,9 +322,9 @@ type textAuthor struct {
 	Association string `json:"author_association"`
 }
 
-// author maps the association to repository write access.
+// author preserves identity only. Association does not prove repository permission.
 func (a textAuthor) author() forge.Author {
-	return forge.Author{Login: a.User.Login, Write: a.Association == "OWNER" || a.Association == "MEMBER" || a.Association == "COLLABORATOR"}
+	return forge.Author{Login: a.User.Login}
 }
 
 // issue holds the fields read from an issue answer.
@@ -454,9 +462,14 @@ func (c *client) Issues(ctx context.Context, r forge.Repo, s forge.State) (forge
 		return out, errors.New("forge: invalid state")
 	}
 	a, e := pages(ctx, c, p+"/issues", c.listLimit, url.Values{"state": {string(s)}, "sort": {"updated"}, "direction": {"desc"}}, func(i issue) bool { return len(i.PR) == 0 })
+	resolve := c.authorResolver(ctx, r)
 	out.More = a.More
 	for _, v := range a.Items {
-		out.Items = append(out.Items, v.item())
+		item := v.item()
+		if e == nil {
+			resolve(&item.Author)
+		}
+		out.Items = append(out.Items, item)
 	}
 	return out, e
 }
@@ -472,20 +485,29 @@ func (c *client) Pulls(ctx context.Context, r forge.Repo, s forge.State) (forge.
 		return out, errors.New("forge: invalid state")
 	}
 	a, e := pages[pull](ctx, c, p+"/pulls", c.listLimit, url.Values{"state": {string(s)}, "sort": {"updated"}, "direction": {"desc"}}, nil)
+	resolve := c.authorResolver(ctx, r)
 	out.More = a.More
 	for _, v := range a.Items {
-		out.Items = append(out.Items, v.item())
+		item := v.item()
+		if e == nil {
+			resolve(&item.Author)
+		}
+		out.Items = append(out.Items, item)
 	}
 	return out, e
 }
 
 // comments reads a bounded list of conversation or review comments.
-func (c *client) comments(ctx context.Context, p string) (forge.List[forge.Comment], error) {
+func (c *client) comments(ctx context.Context, p string, resolve func(*forge.Author)) (forge.List[forge.Comment], error) {
 	var out forge.List[forge.Comment]
 	a, e := pages[comment](ctx, c, p, c.detailLimit, nil, nil)
 	out.More = a.More
 	for _, v := range a.Items {
-		out.Items = append(out.Items, v.item())
+		item := v.item()
+		if e == nil {
+			resolve(&item.Author)
+		}
+		out.Items = append(out.Items, item)
 	}
 	return out, e
 }
@@ -501,9 +523,11 @@ func (c *client) Issue(ctx context.Context, r forge.Repo, n int) (forge.IssueDet
 	if _, e = c.get(ctx, p, nil, &i); e != nil {
 		return out, e
 	}
+	resolve := c.authorResolver(ctx, r)
 	out.Issue = i.item()
+	resolve(&out.Author)
 	out.Body = i.Body
-	out.Comments, e = c.comments(ctx, p+"/comments")
+	out.Comments, e = c.comments(ctx, p+"/comments", resolve)
 	return out, e
 }
 
@@ -518,7 +542,9 @@ func (c *client) Pull(ctx context.Context, r forge.Repo, n int) (forge.PullDetai
 	if _, e = c.get(ctx, p, nil, &x); e != nil {
 		return out, e
 	}
+	resolve := c.authorResolver(ctx, r)
 	out.Pull = x.item()
+	resolve(&out.Author)
 	out.Body = x.Body
 	out.Head = x.Head.SHA
 	out.Merged = x.Merged || x.MergedAt != nil
@@ -532,13 +558,15 @@ func (c *client) Pull(ctx context.Context, r forge.Repo, n int) (forge.PullDetai
 	}
 	out.Reviews.More = reviews.More
 	for _, v := range reviews.Items {
-		out.Reviews.Items = append(out.Reviews.Items, forge.Review{Author: v.author(), State: v.State, Body: v.Body, Submitted: v.Submitted, URL: v.URL})
+		a := v.author()
+		resolve(&a)
+		out.Reviews.Items = append(out.Reviews.Items, forge.Review{Author: a, State: v.State, Body: v.Body, Submitted: v.Submitted, URL: v.URL})
 	}
 	ip, _ := numberPath(r, n, "issues")
-	if out.Comments, e = c.comments(ctx, ip+"/comments"); e != nil {
+	if out.Comments, e = c.comments(ctx, ip+"/comments", resolve); e != nil {
 		return out, e
 	}
-	if out.ReviewComments, e = c.comments(ctx, p+"/comments"); e != nil {
+	if out.ReviewComments, e = c.comments(ctx, p+"/comments", resolve); e != nil {
 		return out, e
 	}
 	files, e := pages[file](ctx, c, p+"/files", c.detailLimit, nil, nil)

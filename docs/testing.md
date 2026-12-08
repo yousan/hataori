@@ -84,9 +84,15 @@ merged when all of these hold for its exact current head:
 4. **Reviews.** Every review the PR's body or issue requires is present for
    that head, with no blocking finding.
 
-Merge in batches, then check the hosted CI run of main's newest merge commit.
-If it fails, find the PR that broke it, revert or fix it, and merge nothing
-else until main is green again.
+A merged train is verified by its train run plus the newest `main` run
+that contains its merges. A newer main push cancels a still-running main
+run, so CI and Desktop classify a main push by its diff from the head of the
+newest successful main run of the same workflow, not from the previous push:
+a docs-only push that follows a cancelled code run still runs the full
+suites. When no successful earlier run is an ancestor of the push, every
+suite runs.
+If that run fails, find the PR that broke it, revert or fix it, and merge
+nothing else until main is green again.
 
 ## Draft and filtered checks
 
@@ -94,8 +100,8 @@ Draft code PRs run the same cheap checks. Batch fixes into reviewable pushes
 rather than repeatedly starting new runs for intermediate edits; a new push
 cancels the PR's superseded runs.
 
-The shared [filters](../.github/filters.yml) use the entire PR diff or pushed
-main range. Non-policy root Markdown, `docs/`, `site/` and `LICENSE` alone skip
+The shared [filters](../.github/filters.yml) use the entire PR diff or, on
+main, the range since the newest successful main run of the workflow. Non-policy root Markdown, `docs/`, `site/` and `LICENSE` alone skip
 unrelated runtime/build jobs. Executable contracts `docs/protocol.md`,
 `docs/plugins.md` and `docs/configuration.md` retain the full main OS suites
 for their wire/plugin consistency tests. The four explicitly listed
@@ -107,8 +113,9 @@ dependencies, generated assets and unknown paths remain code. Existing
 skipped job keeps its check name; a skipped matrix has the aggregate `tmux`
 check, not ten executed version checks. On main, compatibility is selected
 from its complete path/dependency/policy diff; manual tmux dispatch retains
-its explicit revision/test inputs. Every main run keeps a separate
-concurrency group; Pages is unchanged.
+its explicit revision/test inputs. Newer main pushes cancel superseded runs
+of workflows with macOS jobs, and the next CI and Desktop runs cover their
+commits as above; train pushes keep a separate concurrency group per run. Pages is unchanged.
 
 ## CI when no macOS runner is available
 
@@ -166,6 +173,42 @@ Every acceptance criterion of phase 1 ([design, section 8](design/overview.md#ph
 | Two instances with different roots on one host each ignore the other's channels | e2e `TestTwoInstancesIgnoreEachOthersScopes` | |
 | No core package imports a driver, an agent adapter or a client, or contains the name of a surface or an agent (checked in CI) | `cmd/hataori`: `TestAdaptersOnlyUnderCmd`; `internal/chat`: `TestNoSurfaceOrAgentNames`; and the fakes stay out of the binary: e2e `TestTheBinaryHasNoFakes` | |
 | For one week, every order the deployment's manager sends runs on hataori and none on c-lord | | yes: it is the deployment itself |
+
+## Supervisor acceptance criteria (#275)
+
+These end-to-end tests run the daemon with a fake chat surface and fake
+agents. Time-sensitive cases advance the waker's clock; none needs a real
+agent CLI or tmux. `TestSupervisorTwoWorkersIdleThenSingleAndBurst` keeps
+the same two workers in one scope for the idle, single-turn and burst
+checks. The other tests below also cover restart and approval boundaries.
+
+| Criterion | Tests in `cmd/hataori` |
+|---|---|
+| An idle scope gives its supervisor no input for an hour | `TestSupervisorTwoWorkersIdleThenSingleAndBurst`, `TestWakeNotByItsOwnThreadOtherScopesOrAnIdleHour` |
+| One turn end starts one supervisor turn; ten within the quiet period start one | `TestSupervisorTwoWorkersIdleThenSingleAndBurst`; `TestWakeOncePerTurnEndAndPerBurst` also covers ten distinct workers |
+| A supervisor cannot send into a busy worker; interruption waits for a person's approval | `TestSupervisorSendIsRefusedWhenBusyAndMarked`, `TestInterruptAsksAPerson`, `TestInterruptApproved`, `TestInterruptRefused` |
+| At the budget limit no supervisor turn starts, and a person is told once | `TestBudgetTurns` (including a restart and release in the next hour) |
+| The loop guard stops a two-worker ping-pong at the configured count | `TestLoopGuard` (including restart, unaffected workers and reset by a person) |
+
+Manual mutation checks on 2026-11-27 ran each test above with the relevant
+behavior disabled, one edit at a time, restoring the implementation after
+each run. Every test failed with its mutation and passed without it:
+
+| Temporary mutation | Failing tests |
+|---|---|
+| Add an hourly input after a wake, even with no new worker event | `TestSupervisorTwoWorkersIdleThenSingleAndBurst`, `TestWakeNotByItsOwnThreadOtherScopesOrAnIdleHour` |
+| Discard worker turn ends before folding them into a wake | `TestSupervisorTwoWorkersIdleThenSingleAndBurst` |
+| Schedule the quiet timer with zero delay | `TestSupervisorTwoWorkersIdleThenSingleAndBurst`, `TestWakeOncePerTurnEndAndPerBurst` |
+| Stop forcing the supervisor's busy-send policy to refuse | `TestSupervisorSendIsRefusedWhenBusyAndMarked` |
+| Interrupt the requested turn immediately when asking for approval | `TestInterruptAsksAPerson`, `TestInterruptApproved`, `TestInterruptRefused` |
+| Let the budget admit every wake | `TestBudgetTurns` |
+| Keep admitting a worker after its cycle limit | `TestLoopGuard` |
+
+The quiet-period mutation initially passed the older burst test: a wake
+could be accepted before its agent received input. Both burst tests now
+check accepted wake keys before the deadline, as well as inputs and actual
+turn starts after it. These mutations are validation edits only; no
+production behavior changes are part of #275.
 
 # Testing against the real agent CLIs
 

@@ -2103,7 +2103,8 @@ func (c *checker) ask(rp repo, urls []string) (tips, scratch string, rewritten *
 // localRemote says whether a remote address counts, and returns the
 // address to fetch it by. A local one does not count when git would read a
 // repository in the instance's workspaces, or under this or another hataori
-// root, or when it cannot be resolved the way git resolves it.
+// root, when its refs depend on such a root, or when it cannot be resolved
+// the way git resolves it.
 func (c *checker) localRemote(u, dir string) (string, Reason) {
 	p, local := c.localPath(u, dir)
 	switch {
@@ -2123,6 +2124,11 @@ func (c *checker) localRemote(u, dir string) (string, Reason) {
 	}
 	// git serves the objects of the remote's alternates as its own.
 	if reason, err := c.alternates(reads); err != nil {
+		return u, RemoteUnresolved
+	} else if reason != "" {
+		return u, reason
+	}
+	if reason, err := c.remoteReferences(reads); err != nil {
 		return u, RemoteUnresolved
 	} else if reason != "" {
 		return u, reason

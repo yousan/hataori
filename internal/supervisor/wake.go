@@ -52,6 +52,7 @@ func WakeKey(sv control.ThreadID, to uint64, only ...control.ThreadID) string {
 // WakeOnly returns the threads that a wake's key says are all it gave; nil
 // for a wake that covers every turn end up to its position.
 func WakeOnly(key string) []control.ThreadID {
+	key, _, _ = strings.Cut(key, "~")
 	rest, _ := strings.CutPrefix(key, WakeKeyPrefix)
 	parts := strings.SplitN(rest, "-", 3)
 	if len(parts) < 3 {
@@ -71,6 +72,7 @@ func WakeOnly(key string) []control.ThreadID {
 // ParseWakeKey returns the position a wake's key covers and the thread it
 // names; a key from before WakeKey named no thread, and has 0.
 func ParseWakeKey(key string) (to uint64, sv control.ThreadID, ok bool) {
+	key, _, _ = strings.Cut(key, "~")
 	rest, found := strings.CutPrefix(key, WakeKeyPrefix)
 	if !found {
 		return 0, 0, false
@@ -110,9 +112,9 @@ func keyFor(stored string, sv control.ThreadID, sentTo func(key string) (control
 		}
 	}
 	if reminders := WakeReminders(stored); reminders != nil {
-		return ReminderKey(sv, to, reminders...), nil
+		return readerKey(ReminderKey(sv, to, reminders...), stored), nil
 	}
-	return WakeKey(sv, to, WakeOnly(stored)...), nil
+	return readerKey(WakeKey(sv, to, WakeOnly(stored)...), stored), nil
 }
 
 // TurnEnded is the event kind that wakes a supervisor.
@@ -254,7 +256,9 @@ type Waker struct {
 	// "stored", once it is stored and before it is sent, and "sent", once
 	// it was accepted and before its position is stored; and "files told",
 	// once the lines naming the files that a supervisor's turn wrote were
-	// posted, before that is recorded. An error stops the waker there, as
+	// posted, before that is recorded; and "homes caught up", once the
+	// conversation reader manager has read its initial event snapshot.
+	// An error stops the waker there, as
 	// a daemon killed at that moment.
 	Hook func(step string) error
 	// Before, when set, is called right before each wake is sent to the
@@ -266,7 +270,7 @@ type Waker struct {
 	Reminders *Reminders
 	// Sleep, when set, puts the supervisor's thread to sleep now, if it is
 	// idle with nothing running and no person at its terminal, and reports
-	// whether it did (runner.Runner.Sleep). With it, each wake is given to
+	// whether it did (runner.Runner.Sleep). With it, each own-thread wake is given to
 	// a conversation of its own (core.Core.AsFresh, #676): an idle thread
 	// is put to sleep first, and the wake starts its agent in a new
 	// conversation, which ends with the wake's turn; a person's next
@@ -278,7 +282,9 @@ type Waker struct {
 	// inputHeld, set by tests, stands for core.Core.InputHeld.
 	inputHeld func(control.ThreadID) bool
 
-	read atomic.Uint64
+	target  control.ThreadID // zero: the own thread; otherwise this conversation
+	read    atomic.Uint64
+	retired bool // set when Run drains a closed conversation reader
 }
 
 // held reports whether an input to the supervisor's thread sv waits to be
@@ -299,8 +305,31 @@ type errHook struct{ error }
 // Run wakes the supervisor until ctx ends. A failure to read events or
 // the store is logged, and reading starts again from the stored position.
 func (w *Waker) Run(ctx context.Context) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if w.target == 0 {
+		done := make(chan struct{})
+		defer func() { cancel(); <-done }()
+		go func() {
+			defer close(done)
+			for ctx.Err() == nil {
+				if err := w.homes(ctx); err != nil && ctx.Err() == nil {
+					w.Log.Error("supervisor conversation wakers; retrying", "scope", w.Scope, "err", err)
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(time.Second):
+				}
+			}
+		}()
+	}
 	for ctx.Err() == nil {
 		err := w.run(ctx)
+		if errors.Is(err, errReaderRetired) {
+			w.retired = true
+			return
+		}
 		var h errHook
 		if errors.As(err, &h) {
 			w.Log.Warn("supervisor waker stopped by its hook", "scope", w.Scope, "err", h.error)
@@ -318,10 +347,12 @@ func (w *Waker) Run(ctx context.Context) {
 
 // wake is a digest being sent: it covers the events up to to.
 type wake struct {
+	fallback  bool // an accepted home input was dropped before it started a turn
 	to        uint64
 	key, text string
 	threads   []Ended            // what the gates admitted; nil for a wake stored by an earlier run
 	reminders []Reminder         // due, given by it
+	held      []HeldMessage      // the messages written during a usage limit's stop it carries
 	files     []Change           // the user's files it names, told of once it is accepted
 	stale     []control.ThreadID // the stale turn ends offered to the gates for it
 }
@@ -349,15 +380,25 @@ type waking struct {
 	// end, until a wake offered it. Both are read again from the event log
 	// at each run (loadWaiting), so a restart neither loses nor repeats
 	// the wake.
-	waiting map[control.ThreadID]control.Event
-	stale   map[control.ThreadID]control.Event
-	asks    map[control.ThreadID]bool // the threads with a turn end that are marked (#677)
-	bg      <-chan time.Time          // a step towards the first waiting thread's BackgroundWait
-	caught  bool                      // the stored events were read: waits are timed from now on
+	waiting  map[control.ThreadID]control.Event
+	stale    map[control.ThreadID]control.Event
+	asks     map[control.ThreadID]bool // the threads with a turn end that are marked (#677)
+	bg       <-chan time.Time          // a step towards the first waiting thread's BackgroundWait
+	caught   bool                      // the stored events were read: waits are timed from now on
+	retiring bool                      // check closure after its pending work drains
+	flush    *time.Timer               // bounded idle cursor checkpoints, not one write per event
 	// due is whether a reminder is due and no stored wake carries it;
 	// remindAt is a step towards the next one (remind).
 	due      bool
 	remindAt <-chan time.Time
+	// stop is the end of the stop that the supervisor's agent's usage limit
+	// made, zero for none: no wake is sent before it, and what comes waits
+	// (#1422). stopAt is a step towards it; people counts the messages
+	// written in the supervisor's threads during it that no wake carries
+	// yet.
+	stop   time.Time
+	stopAt <-chan time.Time
+	people int
 }
 
 func (w *Waker) clock() Clock {
@@ -374,20 +415,24 @@ func (w *Waker) run(ctx context.Context) error {
 	r := &waking{w: w, ended: map[control.ThreadID]control.Event{}, before: map[control.ThreadID]control.Event{}, kinds: map[control.ThreadID]control.ThreadKind{},
 		waiting: map[control.ThreadID]control.Event{}, stale: map[control.ThreadID]control.Event{}, asks: map[control.ThreadID]bool{},
 		api: w.Core.As(caller)}
-	if w.Sleep != nil {
+	if w.Sleep != nil && w.target == 0 {
 		r.api = w.Core.AsFresh(caller)
 	}
 	if err := r.load(ctx); err != nil {
 		return err
 	}
 	r.read = r.pos
+	r.retiring = w.target != 0
 	w.read.Store(r.read)
-	sv, _, err := w.Core.SupervisorThread(ctx, w.Scope)
+	sv, _, err := r.destination(ctx)
 	if err != nil {
 		return err
 	}
 	r.sv = sv
-	if w.Files != nil { // what the last run did not finish
+	if err := r.loadStop(ctx); err != nil {
+		return err
+	}
+	if w.Files != nil && w.target == 0 { // what the last run did not finish
 		if err := r.tellFiles(ctx); err != nil {
 			return err
 		}
@@ -416,8 +461,17 @@ func (w *Waker) run(ctx context.Context) error {
 			return err
 		}
 	}
+	defer func() {
+		if r.flush != nil {
+			r.flush.Stop()
+		}
+	}()
 	for {
 		var err error
+		var flush <-chan time.Time
+		if r.flush != nil {
+			flush = r.flush.C
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -429,6 +483,11 @@ func (w *Waker) run(ctx context.Context) error {
 				return errors.New("supervisor: the events ended")
 			}
 			err = r.event(ctx, e)
+		case <-flush:
+			r.flush = nil
+			if r.caught && r.empty() && r.sending == nil && len(r.waiting) == 0 && r.read > r.pos {
+				err = r.advance(ctx, r.read)
+			}
 		case <-r.quiet:
 			r.quiet = nil
 			err = r.attempt(ctx)
@@ -442,6 +501,12 @@ func (w *Waker) run(ctx context.Context) error {
 			}
 			r.until = time.Time{}
 			err = r.attempt(ctx)
+		case <-r.stopAt:
+			r.stopAt = nil
+			if r.w.target == 0 && r.stopStep() {
+				continue
+			}
+			err = r.endStop(ctx)
 		case <-r.bg:
 			r.bg = nil
 			r.background()
@@ -453,11 +518,20 @@ func (w *Waker) run(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		if err := r.checkpoint(ctx); err != nil {
+			return err
+		}
 	}
 }
 
 // event folds one event of the scope.
 func (r *waking) event(ctx context.Context, e control.Event) error {
+	if r.w.target != 0 && e.Thread == r.w.target && e.Kind == "state" {
+		var d struct{ To control.State }
+		if json.Unmarshal(e.Data, &d) == nil {
+			r.retiring = terminalHome(d.To)
+		}
+	}
 	if e.Pos > r.read {
 		r.read = e.Pos
 		r.w.read.Store(e.Pos)
@@ -472,8 +546,14 @@ func (r *waking) event(ctx context.Context, e control.Event) error {
 				return err
 			}
 		}
+		// Messages held for a usage limit whose stop ended, and that no
+		// stored wake carries, as after a restart between the two: no event
+		// is left to make their wake, so it is made now (#1422).
+		if r.people > 0 && !r.stopped() && r.sending == nil && r.quiet == nil && r.later == nil && r.retry == nil {
+			return r.attempt(ctx)
+		}
 		// Nothing waits: the events read so far need not be read again.
-		if r.empty() && r.sending == nil && r.read > r.pos {
+		if r.empty() && r.sending == nil && len(r.waiting) == 0 && r.read > r.pos {
 			return r.advance(ctx, r.read)
 		}
 		return nil
@@ -486,7 +566,22 @@ func (r *waking) event(ctx context.Context, e control.Event) error {
 		// and accepted before the subscription reached it.
 		return nil
 	}
+	if e.Kind == TurnEnded || failedStart(e) {
+		kind, err := r.kind(ctx, e.Thread)
+		if err != nil {
+			return err
+		}
+		if !kind.Confined() {
+			home, err := r.w.homeOf(ctx, e)
+			if err != nil || home != r.w.target {
+				return err
+			}
+		}
+	}
 	if e.Kind == ApprovalAnswered || e.Kind == ProposalAnswered {
+		if r.w.target != 0 {
+			return nil
+		}
 		// A person decided one of the supervisor's requests, in one of its
 		// own threads: it wakes the supervisor.
 		kind, err := r.kind(ctx, e.Thread)
@@ -502,15 +597,39 @@ func (r *waking) event(ctx context.Context, e control.Event) error {
 	if e.Kind == TurnEnded || e.Kind == "state" && reopened(e) {
 		// The supervisor's thread may be new since it was looked up, or an
 		// older one a person reopened (core's ReopenThread).
-		sv, _, err := r.w.Core.SupervisorThread(ctx, r.w.Scope)
+		sv, _, err := r.destination(ctx)
 		if err != nil {
 			return err
 		}
 		r.sv = sv
 	}
-	if r.w.Files != nil && (e.Kind == TurnEnded || closed(e)) {
+	if r.w.Files != nil && r.w.target == 0 && (e.Kind == TurnEnded || closed(e)) {
 		if err := r.turned(ctx, e); err != nil {
 			return err
+		}
+	}
+	if e.Kind == TurnEnded {
+		kind, err := r.kind(ctx, e.Thread)
+		if err != nil {
+			return err
+		}
+		if kind == control.KindSupervisor || kind == control.KindConversation {
+			if r.w.target == 0 {
+				if err := r.limited(ctx, e); err != nil {
+					return err
+				}
+			} else {
+				stopped := r.stopped()
+				if err := r.loadStop(ctx); err != nil {
+					return err
+				}
+				if stopped && !r.stopped() && (!r.empty() || r.sending != nil) && r.quiet == nil && r.later == nil && r.retry == nil {
+					// The owner may have released before this reader saw the
+					// event. Replace the cleared stop timer with normal admission;
+					// the quiet period already elapsed while the stop held it.
+					r.quiet = r.w.clock().After(0)
+				}
+			}
 		}
 	}
 	if e.Thread == r.sv && e.Kind == "state" {
@@ -518,7 +637,7 @@ func (r *waking) event(ctx context.Context, e control.Event) error {
 			return err
 		}
 	}
-	if e.Thread == r.sv {
+	if e.Thread == r.sv || e.Thread == r.w.target {
 		// Its own turns never wake it, but end what holds a wake.
 		if r.held && r.quiet == nil && r.free() && (e.Kind == TurnEnded || e.Kind == "state") {
 			return r.attempt(ctx)
@@ -609,7 +728,7 @@ func (r *waking) kind(ctx context.Context, id control.ThreadID) (control.ThreadK
 
 // empty reports whether nothing is folded.
 func (r *waking) empty() bool {
-	return len(r.ended) == 0 && len(r.decided) == 0 && len(r.stale) == 0 && !r.due
+	return len(r.ended) == 0 && len(r.decided) == 0 && len(r.stale) == 0 && !r.due && r.people == 0
 }
 
 // closed reports whether e is a thread's change of state to closed.
@@ -639,15 +758,16 @@ func failedStart(e control.Event) bool {
 }
 
 // stands reports whether e, a failed start, is of a thread that the
-// supervisor started, and how that thread is still: a session that could
-// not resume was replaced in the same step, and a person may have started
-// the thread again, or closed it.
+// supervisor started or gave accepted input, and how that thread is still:
+// a session that could not resume was replaced in the same step, and a person
+// may have started the thread again, or closed it.
 func (r *waking) stands(ctx context.Context, e control.Event) (bool, error) {
 	var stands bool
 	err := r.w.Core.Store.DB.QueryRowContext(ctx, `SELECT state = ?
-		AND EXISTS (SELECT 1 FROM events WHERE thread_id = threads.id AND kind = 'thread_created' AND json_extract(data, '$.from') = ?)
+		AND (EXISTS (SELECT 1 FROM events WHERE thread_id = threads.id AND kind = 'thread_created' AND json_extract(data, '$.from') = ?)
+			OR EXISTS (SELECT 1 FROM thread_homes WHERE thread = threads.id AND after < ?))
 		AND NOT EXISTS (SELECT 1 FROM events WHERE thread_id = threads.id AND kind = 'state' AND pos > ?)
-		FROM threads WHERE id = ?`, string(control.Failed), ID(r.w.Scope), int64(e.Pos), int64(e.Thread)).Scan(&stands)
+		FROM threads WHERE id = ?`, string(control.Failed), ID(r.w.Scope), int64(e.Pos), int64(e.Pos), int64(e.Thread)).Scan(&stands)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return false, fmt.Errorf("supervisor: a thread that failed: %w", err)
 	}
@@ -747,10 +867,11 @@ func (r *waking) loadWaiting(ctx context.Context) error {
 	db := r.w.Core.Store.DB
 	rows, err := db.QueryContext(ctx, `SELECT e.pos, e.thread_id, e.time, e.data FROM events e JOIN threads t ON t.id = e.thread_id
 		WHERE t.scope = ? AND t.kind = ? AND t.state != ? AND e.kind = 'turn_ended' AND e.pos <= ?
-		AND e.pos > (SELECT since FROM supervisor_wakes WHERE scope = ?)
+		AND e.pos > max((SELECT since FROM supervisor_wakes WHERE scope = ?),
+			coalesce((SELECT since FROM supervisor_conversation_wakes WHERE scope = ? AND thread = ?), 0))
 		AND e.pos = (SELECT max(pos) FROM events WHERE thread_id = e.thread_id AND kind = 'turn_ended')
 		AND NOT EXISTS (SELECT 1 FROM events s WHERE s.thread_id = e.thread_id AND s.kind = 'turn_started' AND s.pos > e.pos)`,
-		r.w.Scope, string(control.KindOrdinary), string(control.Closed), int64(r.pos), r.w.Scope)
+		r.w.Scope, string(control.KindOrdinary), string(control.Closed), int64(r.pos), r.w.Scope, r.w.Scope, int64(r.w.target))
 	if err != nil {
 		return fmt.Errorf("supervisor: threads waiting on background tasks: %w", err)
 	}
@@ -779,6 +900,13 @@ func (r *waking) loadWaiting(ctx context.Context) error {
 	}
 	now := r.w.clock().Now()
 	for _, e := range found {
+		home, err := r.w.homeOf(ctx, e)
+		if err != nil {
+			return err
+		}
+		if home != r.w.target {
+			continue
+		}
 		r.asks[e.Thread] = asked[e.Thread]
 		if due := e.Time.Add(BackgroundWait); due.After(now) {
 			r.waiting[e.Thread] = e
@@ -804,19 +932,23 @@ func (r *waking) toldStale(ctx context.Context, e control.Event) (bool, error) {
 	if r.sending != nil && staleIn(r.sending.text, e.Thread) {
 		return true, nil
 	}
-	rows, err := r.w.Core.Store.DB.QueryContext(ctx, `SELECT json_extract(data, '$.text') FROM events WHERE kind = 'input' AND pos > ?
-		AND thread_id IN (SELECT id FROM threads WHERE scope = ? AND kind = ?)
-		AND substr(json_extract(data, '$.text'), 1, 9) = 'hataori: '`, int64(e.Pos), r.w.Scope, string(control.KindSupervisor))
+	rows, err := r.w.Core.Store.DB.QueryContext(ctx, `SELECT json_extract(data, '$.text'),
+		(SELECT json_extract(s.data, '$.key') FROM events s WHERE s.thread_id = events.thread_id AND s.kind = 'turn_started'
+		AND json_extract(s.data, '$.session') = json_extract(events.data, '$.session')
+		AND json_extract(s.data, '$.turn') = json_extract(events.data, '$.turn') LIMIT 1)
+		FROM events WHERE kind = 'input' AND pos > ?
+		AND thread_id IN (SELECT id FROM threads WHERE scope = ? AND (kind = 'supervisor' OR kind = 'conversation' AND id = ?))
+		AND substr(json_extract(data, '$.text'), 1, 9) = 'hataori: '`, int64(e.Pos), r.w.Scope, int64(r.w.target))
 	if err != nil {
 		return false, fmt.Errorf("supervisor: threads waiting on background tasks: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var text sql.NullString
-		if err := rows.Scan(&text); err != nil {
+		var text, key sql.NullString
+		if err := rows.Scan(&text, &key); err != nil {
 			return false, fmt.Errorf("supervisor: threads waiting on background tasks: %w", err)
 		}
-		if staleIn(text.String, e.Thread) {
+		if sameReader(key.String, r.w.target) && staleIn(text.String, e.Thread) {
 			return true, nil
 		}
 	}
@@ -826,9 +958,29 @@ func (r *waking) toldStale(ctx context.Context, e control.Event) (bool, error) {
 // attempt sends the stored wake, or makes one of what is folded and sends
 // it, unless the supervisor's thread cannot take it now.
 func (r *waking) attempt(ctx context.Context) error {
+	if r.w.target != 0 {
+		if err := r.loadStop(ctx); err != nil {
+			return err
+		}
+	}
+	if r.stopped() {
+		return nil // all of it waits for the stop's end (endStop)
+	}
 	if r.sending == nil && r.empty() {
 		r.held = false
 		return nil
+	}
+	if r.w.target != 0 && r.sending != nil {
+		// The home may have closed after taking the wake, before its cursor
+		// was committed. A fallback must not give that accepted wake again.
+		if delivered, waiting, err := r.accepted(ctx); err != nil {
+			return err
+		} else if delivered {
+			return r.next(ctx)
+		} else if waiting {
+			r.held = true
+			return nil
+		}
 	}
 	sv, ready, err := r.ready(ctx)
 	if err != nil || !ready {
@@ -870,7 +1022,7 @@ func (r *waking) attempt(ctx context.Context) error {
 			return err
 		}
 		r.sending = w
-		if err := r.store(ctx, carries, r.carriesReminders(ctx, w.key, w.reminders)); errors.Is(err, errReminder) {
+		if err := r.store(ctx, carries, r.carriesReminders(ctx, w.key, w.reminders), r.carriesHeld(ctx, w.key, w.held)); errors.Is(err, errReminder) {
 			r.sending = nil // made again, without it
 			return r.attempt(ctx)
 		} else if err != nil {
@@ -894,14 +1046,21 @@ func (r *waking) attempt(ctx context.Context) error {
 		from := r.sending.key
 		renames := r.renames(ctx, from, key)
 		r.sending.key = key
-		if err := r.store(ctx, renames, r.renamesReminders(ctx, from, key)); err != nil {
+		if err := r.store(ctx, renames, r.renamesReminders(ctx, from, key), r.renamesHeld(ctx, from, key)); err != nil {
 			return err
 		}
+	}
+	if held, err := r.holdStoredQuietBudget(ctx); err != nil || held {
+		return err
 	}
 	if r.w.Before != nil {
 		r.w.Before(ctx, sv)
 	}
-	err = r.api.Send(ctx, sv, r.sending.key, control.Input{Text: r.sending.text}, control.Refuse)
+	api := r.api
+	if sv != r.w.target && r.w.Sleep != nil {
+		api = r.w.Core.AsFresh(control.Caller{Principal: r.w.Owner, Scopes: []string{r.w.Scope}, May: control.OpRead | control.OpSend, NoAnswer: true})
+	}
+	err = api.Send(ctx, sv, r.sending.key, control.Input{Text: r.sending.text}, control.Refuse)
 	switch {
 	case err == nil:
 		if err := r.hook("sent"); err != nil {
@@ -920,12 +1079,26 @@ func (r *waking) attempt(ctx context.Context) error {
 				}
 			}
 		}
+		if r.w.target != 0 {
+			if delivered, waiting, err := r.accepted(ctx); err != nil {
+				return err
+			} else if !delivered {
+				if !waiting {
+					return r.attempt(ctx)
+				} // the accepted input was dropped; fall back now
+				r.held = true
+				return nil
+			}
+		}
 		return r.next(ctx)
 	case errors.Is(err, core.ErrBusy):
 		// Not accepted: a repeated key is ignored before a running turn is
 		// refused. The next wake is made again, with what came since.
 		r.sending, r.held = nil, true
-		if err := r.store(ctx, r.drops(ctx), r.dropsReminders(ctx)); err != nil {
+		if err := r.store(ctx, r.drops(ctx), r.dropsReminders(ctx), r.dropsHeld(ctx)); err != nil {
+			return err
+		}
+		if err := r.countHeld(ctx); err != nil {
 			return err
 		}
 		return r.remind(ctx) // what it carried is due again
@@ -935,7 +1108,13 @@ func (r *waking) attempt(ctx context.Context) error {
 		// ends it named wake no one. A handler that failed is not this
 		// case: the wake is tried again until the plugin is back.
 		r.w.Log.Warn("supervisor wake stopped by a plugin", "scope", r.w.Scope, "thread", int64(sv), "err", ErrText(err))
-		return r.next(ctx)
+		if err := r.stopsHeld(ctx, r.sending.key); err != nil {
+			return err
+		}
+		if !r.empty() && r.quiet == nil && r.free() {
+			r.quiet = r.w.clock().After(r.w.Quiet)
+		}
+		return nil
 	default:
 		r.w.Log.Warn("waking the supervisor; trying again", "scope", r.w.Scope, "thread", int64(sv), "err", ErrText(err))
 		r.retry = r.w.clock().After(max(r.w.Quiet, time.Second))
@@ -972,10 +1151,10 @@ func (r *waking) hook(step string) error {
 // is made then, with what came since. A wake the thread took already, which
 // the Send only ignores, puts nothing to sleep.
 func (r *waking) toSleep(ctx context.Context, sv control.ThreadID) (bool, error) {
-	if r.w.Sleep == nil {
+	if r.w.Sleep == nil || sv == r.w.target {
 		return true, nil
 	}
-	now, state, err := r.w.Core.SupervisorThread(ctx, r.w.Scope)
+	now, state, err := r.destination(ctx)
 	if err != nil || now != sv || state != control.Idle {
 		return err == nil, err
 	}
@@ -1005,7 +1184,7 @@ func (r *waking) toSleep(ctx context.Context, sv control.ThreadID) (bool, error)
 // to either. In each case the wake waits for the thread's next turn end
 // or change of state.
 func (r *waking) ready(ctx context.Context) (control.ThreadID, bool, error) {
-	sv, state, err := r.w.Core.SupervisorThread(ctx, r.w.Scope)
+	sv, state, err := r.destination(ctx)
 	if err != nil {
 		return 0, false, err
 	}
@@ -1114,9 +1293,15 @@ func (r *waking) prepare(ctx context.Context) (*wake, bool, error) {
 		i := sort.Search(len(open), func(i int) bool { return open[i].Due.After(now) })
 		due, open = open[:i], open[i:]
 	}
+	// What people wrote during a usage limit's stop: not a gate's to drop,
+	// but a gate's hold holds it, as the decisions.
+	held, err := r.heldMessages(ctx)
+	if err != nil {
+		return nil, false, err
+	}
 	past := false // only what goes past a hold
 	for _, g := range r.w.Gates {
-		if len(threads) == 0 && len(decided) == 0 && len(due) == 0 {
+		if len(threads) == 0 && len(decided) == 0 && len(due) == 0 && len(held) == 0 {
 			break
 		}
 		var until time.Time
@@ -1133,7 +1318,7 @@ func (r *waking) prepare(ctx context.Context) (*wake, bool, error) {
 			if len(threads) == 0 {
 				return nil, false, nil
 			}
-			past, decided = true, nil
+			past, decided, held = true, nil, nil
 			due, open = nil, slices.Concat(due, open)
 		}
 	}
@@ -1152,7 +1337,7 @@ func (r *waking) prepare(ctx context.Context) (*wake, bool, error) {
 			}
 		}
 	}
-	if len(threads) == 0 && len(decided) == 0 && len(due) == 0 {
+	if len(threads) == 0 && len(decided) == 0 && len(due) == 0 && len(held) == 0 {
 		r.offered(stale) // dropped by a gate, as read
 		return nil, false, r.advance(ctx, r.read)
 	}
@@ -1162,12 +1347,19 @@ func (r *waking) prepare(ctx context.Context) (*wake, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
+	ends := make(map[control.ThreadID]uint64, len(threads))
+	for _, t := range threads {
+		ends[t.Thread] = t.Event.Pos
+		if t.Event.Pos == 0 && t.Failure != nil {
+			ends[t.Thread] = t.Failure.Pos
+		}
+	}
 	text, err := DigestOf(threads, decided, func(id control.ThreadID) (control.ThreadDetail, error) {
 		d, err := r.api.Thread(ctx, id, 0, 0)
 		if err != nil {
 			return d, err
 		}
-		d.Recent, err = r.output(ctx, id, given[id], r.read, r.w.OutputMax+utf8.UTFMax)
+		d.Recent, err = r.output(ctx, id, given[id], r.read, r.w.OutputMax+utf8.UTFMax, ends[id])
 		return d, err
 	}, func(id control.ThreadID) bool {
 		_, ok := given[id]
@@ -1176,8 +1368,9 @@ func (r *waking) prepare(ctx context.Context) (*wake, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	w := &wake{to: r.read, key: WakeKey(r.sv, r.read, only...), text: text, threads: threads, stale: stale, reminders: due}
-	if len(threads) == 0 && len(decided) == 0 {
+	text = withHeld(text, held, now.Location())
+	w := &wake{to: r.read, key: WakeKey(r.sv, r.read, only...), text: text, threads: threads, stale: stale, reminders: due, held: held}
+	if len(threads) == 0 && len(decided) == 0 && len(held) == 0 {
 		var numbers []int64
 		for _, d := range due {
 			numbers = append(numbers, d.Number)
@@ -1218,6 +1411,9 @@ func (r *waking) prepare(ctx context.Context) (*wake, bool, error) {
 		}
 		w.text += UsageWindows(limits, used, now)
 	}
+	if r.w.target != 0 {
+		w.key += "~" + strconv.FormatInt(int64(r.w.target), 10)
+	}
 	return w, true, nil
 }
 
@@ -1225,13 +1421,22 @@ func (r *waking) prepare(ctx context.Context) (*wake, bool, error) {
 // it carries. A wake past a hold handled its own threads' turn
 // ends only: the position stays before what a gate holds.
 func (r *waking) delivered(ctx context.Context) error {
+	return r.deliveredHeld(ctx, r.clearsHeld(ctx))
+}
+
+// deliveredHeld keeps the wake's existing advancement semantics while giving
+// held human messages their successful or plugin-stopped disposition.
+func (r *waking) deliveredHeld(ctx context.Context, held func(*store.Tx) error) error {
 	w := r.sending
 	clear, given := r.clears(ctx, w.key, w.to), r.clearsReminders(ctx, w.key)
 	r.offered(w.stale)
 	r.sending, r.held = nil, false
 	only := WakeOnly(w.key)
 	if only == nil {
-		if err := r.advance(ctx, w.to, clear, given); err != nil {
+		if err := r.advance(ctx, w.to, clear, given, held); err != nil {
+			return err
+		}
+		if err := r.countHeld(ctx); err != nil {
 			return err
 		}
 		return r.remind(ctx)
@@ -1246,6 +1451,13 @@ func (r *waking) delivered(ctx context.Context) error {
 	}
 	upTo := func(tx *store.Tx) error {
 		for _, id := range only {
+			if r.w.target != 0 {
+				if _, err := tx.ExecContext(ctx, `INSERT INTO supervisor_conversation_given (scope, home, thread, upto) VALUES (?, ?, ?, ?)
+					ON CONFLICT (scope, home, thread) DO UPDATE SET upto = max(upto, excluded.upto)`, r.w.Scope, int64(r.w.target), int64(id), int64(w.to)); err != nil {
+					return err
+				}
+				continue
+			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO supervisor_given (scope, thread, upto) VALUES (?, ?, ?)
 				ON CONFLICT (scope, thread) DO UPDATE SET upto = max(upto, excluded.upto)`, r.w.Scope, int64(id), int64(w.to)); err != nil {
 				return err
@@ -1253,7 +1465,10 @@ func (r *waking) delivered(ctx context.Context) error {
 		}
 		return nil
 	}
-	if err := r.store(ctx, clear, given, upTo); err != nil {
+	if err := r.store(ctx, clear, given, upTo, held); err != nil {
+		return err
+	}
+	if err := r.countHeld(ctx); err != nil {
 		return err
 	}
 	return r.remind(ctx)
@@ -1365,6 +1580,9 @@ func (r *waking) given(ctx context.Context) (map[control.ThreadID]uint64, error)
 			rows.Close()
 			return nil, fmt.Errorf("supervisor: the output given: %w", err)
 		}
+		if !sameReader(key.String, r.w.target) {
+			continue
+		}
 		if to, _, ok := ParseWakeKey(key.String); ok && to >= uint64(start) {
 			covers[turn] = to
 		}
@@ -1430,10 +1648,22 @@ const outputSep = "\n\n"
 
 // output returns thread id's text output after position from and up to
 // to, its text events oldest first with outputSep between them, cut to its
-// last max bytes at the start of a character.
-func (r *waking) output(ctx context.Context, id control.ThreadID, from, to uint64, max int) (string, error) {
-	rows, err := r.w.Core.Store.DB.QueryContext(ctx, `SELECT json_extract(data, '$.text') FROM events
-		WHERE thread_id = ? AND kind = 'text' AND pos > ? AND pos <= ? ORDER BY pos DESC`, int64(id), int64(from), int64(to))
+// last max bytes at the start of a character. A completion that falls back
+// after its home closed carries the output from before closure too. Each
+// text belongs to its next completion's reader, so an accepted interrupt
+// can move a running turn's output without moving earlier completed turns.
+// Text beyond the folded completion keeps its own event-position attribution.
+func (r *waking) output(ctx context.Context, id control.ThreadID, from, to uint64, max int, ended uint64) (string, error) {
+	rows, err := r.w.Core.Store.DB.QueryContext(ctx, `WITH output AS (
+		SELECT e.*, coalesce((SELECT min(done.pos) FROM events done
+			WHERE done.thread_id = e.thread_id AND done.kind = 'turn_ended' AND done.pos > e.pos AND done.pos <= ?), e.pos) AS anchor
+		FROM events e WHERE e.thread_id = ? AND e.kind = 'text' AND e.pos > ? AND e.pos <= ?)
+		SELECT json_extract(data, '$.text') FROM output
+		WHERE coalesce((SELECT CASE WHEN origin.kind = 'conversation' AND coalesce((SELECT CASE WHEN s.kind = 'session_replaced' THEN 'creating' ELSE json_extract(s.data, '$.to') END
+				FROM events s WHERE s.thread_id = origin.id AND s.kind IN ('state', 'session_replaced') AND s.pos < output.anchor ORDER BY s.pos DESC LIMIT 1), '') NOT IN ('closed', 'removed', 'failed') THEN h.home ELSE 0 END
+			FROM thread_homes h JOIN threads origin ON origin.id = h.home
+			WHERE h.thread = output.thread_id AND h.after < output.anchor ORDER BY h.after DESC LIMIT 1), 0) = ?
+		ORDER BY pos DESC`, int64(ended), int64(id), int64(from), int64(to), int64(r.w.target))
 	if err != nil {
 		return "", fmt.Errorf("supervisor: a thread's output: %w", err)
 	}
@@ -1612,8 +1842,22 @@ func (r *waking) load(ctx context.Context) error {
 		scope      = r.w.Scope
 		selectWake = `SELECT pos, send_to, send_key, send_text, send_files FROM supervisor_wakes WHERE scope = ?`
 	)
-	err := db.QueryRowContext(ctx, selectWake, scope).Scan(&pos, &to, &key, &text, &files)
-	if errors.Is(err, sql.ErrNoRows) {
+	args := []any{scope}
+	if r.w.target != 0 {
+		if err := r.w.Core.Store.Update(ctx, func(tx *store.Tx) error {
+			_, err := tx.ExecContext(ctx, `INSERT INTO supervisor_conversation_wakes (scope, thread, pos, since)
+				SELECT scope, ?, max(since, coalesce((SELECT min(pos) FROM events WHERE thread_id = ? AND kind = 'thread_created'), 0)),
+				max(since, coalesce((SELECT min(pos) FROM events WHERE thread_id = ? AND kind = 'thread_created'), 0))
+				FROM supervisor_wakes WHERE scope = ? ON CONFLICT DO NOTHING`, int64(r.w.target), int64(r.w.target), int64(r.w.target), scope)
+			return err
+		}); err != nil {
+			return err
+		}
+		selectWake = `SELECT pos, send_to, send_key, send_text, send_files FROM supervisor_conversation_wakes WHERE scope = ? AND thread = ?`
+		args = append(args, int64(r.w.target))
+	}
+	err := db.QueryRowContext(ctx, selectWake, args...).Scan(&pos, &to, &key, &text, &files)
+	if errors.Is(err, sql.ErrNoRows) && r.w.target == 0 {
 		if err = Begin(ctx, r.w.Core, scope); err == nil {
 			err = db.QueryRowContext(ctx, selectWake, scope).Scan(&pos, &to, &key, &text, &files)
 		}
@@ -1624,6 +1868,11 @@ func (r *waking) load(ctx context.Context) error {
 	r.pos = uint64(pos)
 	if to.Valid {
 		r.sending = &wake{to: uint64(to.Int64), key: key.String, text: text.String}
+		if _, destination, ok := ParseWakeKey(key.String); ok && r.w.target != 0 && destination != 0 && destination != r.w.target {
+			// A persisted retarget to own must survive a crash even if the home
+			// reopens before the send. Its old accepted home key stays consumed.
+			r.sending.fallback = true
+		}
 		if files.Valid && r.w.Files != nil {
 			if err := json.Unmarshal([]byte(files.String), &r.sending.files); err != nil {
 				return fmt.Errorf("supervisor: the wake being sent: %w", err)
@@ -1662,8 +1911,13 @@ func (r *waking) store(ctx context.Context, also ...func(*store.Tx) error) error
 		}
 	}
 	err := r.w.Core.Store.Update(ctx, func(tx *store.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE supervisor_wakes SET pos = ?, send_to = ?, send_key = ?, send_text = ?, send_files = ? WHERE scope = ?`,
-			int64(r.pos), to, key, text, files, r.w.Scope)
+		query := `UPDATE supervisor_wakes SET pos = ?, send_to = ?, send_key = ?, send_text = ?, send_files = ? WHERE scope = ?`
+		args := []any{int64(r.pos), to, key, text, files, r.w.Scope}
+		if r.w.target != 0 {
+			query = `UPDATE supervisor_conversation_wakes SET retired = 0, pos = ?, send_to = ?, send_key = ?, send_text = ?, send_files = ? WHERE scope = ? AND thread = ?`
+			args = append(args, int64(r.w.target))
+		}
+		_, err := tx.ExecContext(ctx, query, args...)
 		if err != nil {
 			return err
 		}
@@ -1672,11 +1926,17 @@ func (r *waking) store(ctx context.Context, also ...func(*store.Tx) error) error
 				return err
 			}
 		}
-		// A cleared mark is needed only while its turn end may be read again.
-		if _, err := tx.ExecContext(ctx, `DELETE FROM supervisor_asked WHERE scope = ? AND woken <= ?`, r.w.Scope, int64(r.pos)); err != nil {
+		// A cleared mark is needed only while its owning reader can replay it.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM supervisor_asked WHERE scope = ? AND woken <= CASE WHEN woken_home = 0
+			THEN (SELECT pos FROM supervisor_wakes WHERE scope = supervisor_asked.scope)
+			ELSE (SELECT pos FROM supervisor_conversation_wakes WHERE scope = supervisor_asked.scope AND thread = woken_home) END`, r.w.Scope); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `DELETE FROM supervisor_given WHERE scope = ? AND upto <= ?`, r.w.Scope, int64(r.pos))
+		if _, err := tx.ExecContext(ctx, `DELETE FROM supervisor_given WHERE scope = ? AND upto <= (SELECT pos FROM supervisor_wakes WHERE scope = ?)`, r.w.Scope, r.w.Scope); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `DELETE FROM supervisor_conversation_given WHERE scope = ? AND upto <=
+			(SELECT pos FROM supervisor_conversation_wakes WHERE scope = supervisor_conversation_given.scope AND thread = home)`, r.w.Scope)
 		return err
 	})
 	if err != nil {

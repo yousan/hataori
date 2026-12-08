@@ -26,6 +26,10 @@ var (
 	// ErrClosed: a Send to a thread that is closed or removed. Nothing was
 	// given to the agent, and a message does not wake the thread.
 	ErrClosed = errors.New("the thread is closed")
+	// ErrWakeRunning: Send waits for a fresh wake's conversation to end.
+	// The input was not accepted and may be retried. This is an in-process
+	// distinction only; it does not add a socket error code.
+	ErrWakeRunning = errors.New("a wake's conversation runs")
 	// ErrRemovalRefused: a RemoveThread whose proof did not hold (design, section
 	// 4.6). The thread stays closed and its workspace is unchanged; the
 	// error says why.
@@ -56,7 +60,15 @@ var (
 // person, such as the open supervisor thread that keeps a closed one from
 // being reopened. Nothing changed. It matches ErrReopenRefused.
 type ReopenRefused struct {
+	// Reason is the English sentence, the error's text and the control
+	// socket's message.
 	Reason string
+	// Code names the reason, stable across versions, and Params are its
+	// named parameters, for a chat front end that renders the reason in
+	// the language of the thread's scope. Neither goes on the control
+	// socket. A refusal without a known code is shown as a generic one.
+	Code   string
+	Params map[string]string
 }
 
 func (e *ReopenRefused) Error() string { return "not reopened: " + e.Reason }
@@ -103,6 +115,9 @@ var Efforts = []string{"low", "medium", "high", "xhigh", "max"}
 // API is the core's single entry point. Implementations are bound to one
 // Caller and refuse any call the Caller may not make.
 type API interface {
+	// HostStatus reads the local daemon host through a supervisor-bound
+	// connection, with no caller-selected path or machine. Since 4.8.
+	HostStatus(ctx context.Context) (HostStatus, error)
 	// Threads lists the threads the caller may see that match f.
 	Threads(ctx context.Context, f Filter) ([]ThreadInfo, error)
 	// Thread returns state, open requests and the last output, capped at
@@ -411,6 +426,10 @@ type API interface {
 // Start, Send, Answer, Stop, Close and Remove are refused unless the
 // Principal is the owner or one of the people of the thread's scope.
 type Caller struct {
+	// Webhook is authenticated by the chat adapter, never by a wire request.
+	// Durable caller records retain it; it does not replace person/scope grants.
+	Webhook bool
+
 	// DashboardGrant binds a member link request to one approved non-bearer intent.
 	// A browser session and a plugin never acquire sign-in permission from it.
 	DashboardGrant *DashboardGrant
@@ -471,6 +490,17 @@ type Caller struct {
 	// the effort the proposal showed. The daemon sets it when it binds the
 	// caller; zero AsksIn refuses every Start and Send. Since protocol 3.26.
 	Propose bool
+	// ProposeOutside also requires proposals while the conversation in
+	// AsksIn has outside text. Checked at every call, never cached with a
+	// token. This is daemon-owned policy, not a socket argument.
+	ProposeOutside bool
+	// ConversationKey binds tools to the logical conversation of their
+	// launch, including while its finished agent drains late reports. Nil
+	// is the current conversation. It is never supplied on the socket.
+	ConversationKey *string
+	// OutsideSends bounds marked proposals in an hour; zero leaves this
+	// policy off and a negative value permits none. Daemon-owned.
+	OutsideSends int
 	// OrdinaryOnly refuses, with ErrForbidden, the caller's input to a
 	// confined thread, whichever it is, its own included (ThreadKind): its
 	// Send, whether it runs or is a proposal, its AskInterrupt of one, and
@@ -562,6 +592,10 @@ const (
 	// OpTrust may let the files a start-up dialog named through for a
 	// scope's repository, and withdraw that (Trust, Untrust). The core
 	// honours it only for the owner. Since 3.28.
+	// The in-process owner dashboard also uses this grant for explicit scoped
+	// conversation-limit configuration; socket operations are unchanged.
+	// Owner dashboard display-name writes also require it; this does not grant
+	// surface naming or configuration-file access.
 	OpTrust
 	// OpReopen may reopen a closed or removed thread (ReopenThread). The
 	// core honours it only for the owner: the owner's connection on the
@@ -676,11 +710,18 @@ type StartRequest struct {
 
 // Input is what a client gives an agent.
 type Input struct {
+	// ScopeFiles is consumed only by a daemon-bound scope-file provider.
+	// The core refuses unresolved paths. Since protocol 4.10.
+	ScopeFiles []string `json:"scope_files,omitempty"`
 	// Attachments and Files are daemon-only input metadata. Durable first and
 	// pending inputs store them explicitly; neither is accepted on the socket.
 	Attachments []IncomingFile `json:"-"`
 	Files       []InputFile    `json:"-"`
 	Text        string         `json:"text"`
+	// Outside is set only inside the daemon by the part giving outside
+	// text. It is committed with the input, before any agent sees it. No
+	// socket client or session tool can supply it.
+	Outside []OutsideText `json:"-"`
 	// Link is the conversation the input came through, a link of the
 	// thread; absent for input from outside chat. The core keeps it only
 	// when it is one of the thread's links, and the input event names it,
@@ -869,6 +910,11 @@ type ThreadInfo struct {
 	// Kind is what the thread is to its scope; empty from a daemon of
 	// before 3.38.
 	Kind ThreadKind `json:"kind,omitempty"`
+	// Outside identifies the current conversation's permanent mark.
+	// LastOutside keeps the last turn's mark when its conversation ended.
+	// Since protocol 4.11.
+	Outside     []OutsideText `json:"outside,omitempty"`
+	LastOutside []OutsideText `json:"last_outside,omitempty"`
 }
 
 // MachineAvailability is an observation, never a session state or authority.
@@ -1003,6 +1049,10 @@ type WorkspaceState struct {
 	// Fetched is when the remote-tracking refs were last updated, by a
 	// fetch, a push or the clone; absent when the repository does not say.
 	Fetched *time.Time `json:"fetched,omitempty"`
+	// FiltersDisabled says configured Git filters were disabled for this
+	// read. The file/line counts compare raw bytes; even an unchanged
+	// filter-managed file may appear modified after its cached times change.
+	FiltersDisabled bool `json:"filters_disabled,omitempty"`
 }
 
 // TerminalChunk is one piece of a session's terminal output. Positions

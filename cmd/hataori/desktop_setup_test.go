@@ -12,6 +12,7 @@ import (
 )
 
 func TestDesktopSetupDetectsOnlyTrustedGUIExecutableWithoutInvokingIt(t *testing.T) {
+	t.Parallel()
 	dir, err := os.MkdirTemp("/tmp", "desktop-detection-")
 	if err != nil {
 		t.Fatal(err)
@@ -51,6 +52,7 @@ func TestDesktopSetupDetectsOnlyTrustedGUIExecutableWithoutInvokingIt(t *testing
 }
 
 func TestDesktopDetectsChatGPTBundledCodexWithoutGUIPathOrExecution(t *testing.T) {
+	t.Parallel()
 	dir, err := os.MkdirTemp("/tmp", "desktop-gui-detection-")
 	if err != nil {
 		t.Fatal(err)
@@ -85,6 +87,7 @@ func TestDesktopDetectsChatGPTBundledCodexWithoutGUIPathOrExecution(t *testing.T
 }
 
 func TestDesktopSetupBuildUsesExistingParserAndNeverEmbedsToken(t *testing.T) {
+	t.Parallel()
 	in := desktopsetup.Input{Owner: "fixture-owner", OwnerID: "1000000000000000001", BotID: "1000000000000000002", Scope: "1000000000000000003", Token: "fixture-secret", Repository: "https://example.invalid/fixture/repository.git"}
 	selected := desktopsetup.Agent{Name: codex.Name, Command: "/fixture/installed-agent"}
 	data, err := desktopBuildConfig(in, selected, "private-token")

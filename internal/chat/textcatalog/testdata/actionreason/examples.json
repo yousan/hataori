@@ -1,0 +1,160 @@
+[
+  {
+    "name": "actionreason.proposal.plugin_stopped",
+    "id": "actionreason.proposal.plugin_stopped",
+    "values": {
+      "plugin": "guard",
+      "point": "before_agent_run"
+    },
+    "en": "the plugin guard stopped it at before_agent_run",
+    "ja": "プラグイン guard が before_agent_run で操作を停止しました"
+  },
+  {
+    "name": "actionreason.proposal.not_allowed",
+    "id": "actionreason.proposal.not_allowed",
+    "values": {},
+    "en": "not allowed",
+    "ja": "許可されていません"
+  },
+  {
+    "name": "actionreason.proposal.channel_disabled",
+    "id": "actionreason.proposal.channel_disabled",
+    "values": {},
+    "en": "the channel is not enabled",
+    "ja": "チャンネルが有効になっていません"
+  },
+  {
+    "name": "actionreason.proposal.no_thread",
+    "id": "actionreason.proposal.no_thread",
+    "values": {},
+    "en": "no such thread",
+    "ja": "該当するスレッドがありません"
+  },
+  {
+    "name": "actionreason.proposal.unknown_agent",
+    "id": "actionreason.proposal.unknown_agent",
+    "values": {},
+    "en": "unknown agent",
+    "ja": "不明なエージェントです"
+  },
+  {
+    "name": "actionreason.proposal.unknown_effort",
+    "id": "actionreason.proposal.unknown_effort",
+    "values": {},
+    "en": "unknown effort",
+    "ja": "不明な推論の強度です"
+  },
+  {
+    "name": "actionreason.proposal.input_copies",
+    "id": "actionreason.proposal.input_copies",
+    "values": {},
+    "en": "the required file copies could not be verified or stored",
+    "ja": "必要なファイルのコピーを検証または保存できませんでした"
+  },
+  {
+    "name": "actionreason.proposal.no_input",
+    "id": "actionreason.proposal.no_input",
+    "values": {},
+    "en": "the thread takes no input in its state",
+    "ja": "スレッドは現在の状態では入力を受け付けません"
+  },
+  {
+    "name": "actionreason.proposal.unknown",
+    "id": "actionreason.proposal.unknown",
+    "values": {},
+    "en": "the call was refused",
+    "ja": "呼び出しは拒否されました"
+  },
+  {
+    "name": "actionreason.proposal.deferred_changed",
+    "id": "actionreason.proposal.deferred_changed",
+    "values": {},
+    "en": "deferred authorization or target changed",
+    "ja": "遅延指示の権限または宛先が変更されました"
+  },
+  {
+    "name": "actionreason.held.unauthorized",
+    "id": "actionreason.held.unauthorized",
+    "values": {},
+    "en": "current person, scope or operation no longer authorizes this action",
+    "ja": "現在の人物・スコープ・操作では、この操作はもう許可されていません"
+  },
+  {
+    "name": "actionreason.held.not_open",
+    "id": "actionreason.held.not_open",
+    "values": {},
+    "en": "the original request is no longer open",
+    "ja": "元のリクエストはすでに終了しています"
+  },
+  {
+    "name": "actionreason.held.changed",
+    "id": "actionreason.held.changed",
+    "values": {},
+    "en": "the original session, run, turn or request changed",
+    "ja": "元のセッション、実行、ターン、またはリクエストが変更されました"
+  },
+  {
+    "name": "actionreason.held.unsafe",
+    "id": "actionreason.held.unsafe",
+    "values": {},
+    "en": "the queued action could not safely target its original operation; it was not retried",
+    "ja": "キューに入っていた操作は元の操作を安全に対象にできなかったため、再試行していません"
+  },
+  {
+    "name": "actionreason.held.refused_notice",
+    "id": "actionreason.held.refused_notice",
+    "values": {
+      "reason": "authorization or scope changed; queued answer was withdrawn"
+    },
+    "en": "Queued machine action refused: authorization or scope changed; queued answer was withdrawn",
+    "ja": "キューに入っていたマシン操作は拒否されました: authorization or scope changed; queued answer was withdrawn"
+  },
+  {
+    "name": "notice.unauthorized",
+    "id": "actionreason.held.refused_notice",
+    "values": {},
+    "nested": {
+      "param": "reason",
+      "id": "actionreason.held.unauthorized",
+      "values": {}
+    },
+    "en": "Queued machine action refused: current person, scope or operation no longer authorizes this action",
+    "ja": "キューに入っていたマシン操作は拒否されました: 現在の人物・スコープ・操作では、この操作はもう許可されていません"
+  },
+  {
+    "name": "notice.not_open",
+    "id": "actionreason.held.refused_notice",
+    "values": {},
+    "nested": {
+      "param": "reason",
+      "id": "actionreason.held.not_open",
+      "values": {}
+    },
+    "en": "Queued machine action refused: the original request is no longer open",
+    "ja": "キューに入っていたマシン操作は拒否されました: 元のリクエストはすでに終了しています"
+  },
+  {
+    "name": "notice.changed",
+    "id": "actionreason.held.refused_notice",
+    "values": {},
+    "nested": {
+      "param": "reason",
+      "id": "actionreason.held.changed",
+      "values": {}
+    },
+    "en": "Queued machine action refused: the original session, run, turn or request changed",
+    "ja": "キューに入っていたマシン操作は拒否されました: 元のセッション、実行、ターン、またはリクエストが変更されました"
+  },
+  {
+    "name": "notice.unsafe",
+    "id": "actionreason.held.refused_notice",
+    "values": {},
+    "nested": {
+      "param": "reason",
+      "id": "actionreason.held.unsafe",
+      "values": {}
+    },
+    "en": "Queued machine action refused: the queued action could not safely target its original operation; it was not retried",
+    "ja": "キューに入っていたマシン操作は拒否されました: キューに入っていた操作は元の操作を安全に対象にできなかったため、再試行していません"
+  }
+]

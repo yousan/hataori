@@ -4,11 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
+	"github.com/yousan/hataori/internal/activity"
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/surface"
 )
+
+// A transport or service error can echo credentials in any part of a URL.
+var privacyErrorURL = regexp.MustCompile(`(?i)[a-z][a-z0-9+.-]*://[^\s<>"']+`)
+
+// Authorization schemes may contain a separate word before the credential.
+var privacyErrorAuth = regexp.MustCompile(`(?i)\bauthorization["']?\s*[:=]\s*["']?[^"'\r\n,;]+`)
 
 const PrivateConversationLine = "Conversations with the supervisor are disabled in private chat threads."
 
@@ -33,7 +41,17 @@ func (f *FrontEnd) CheckLink(ctx context.Context, l control.LinkRef, kind contro
 	p, ok := f.Driver.(surface.ThreadPrivacy)
 	if ok {
 		private, err := p.PrivateThread(ctx, surface.Conversation{Channel: l.Channel, Thread: l.Thread})
-		if err == nil && !private {
+		if err != nil {
+			// An unknown result denies access, but is not a confirmed-private
+			// refusal. Keep it retryable and retain only scrubbed diagnostics,
+			// including in the error returned to callers that may log it.
+			diagnostic := privacyErrorURL.ReplaceAllString(err.Error(), "[redacted URL]")
+			diagnostic = privacyErrorAuth.ReplaceAllString(diagnostic, "Authorization: [redacted]")
+			err = fmt.Errorf("chat: check thread privacy: %s", activity.Text(diagnostic))
+			f.Log.Warn("thread privacy lookup failed", "err", err)
+			return err
+		}
+		if !private {
 			return nil
 		}
 	}
@@ -124,7 +142,7 @@ func (f *FrontEnd) call(in surface.Inbound) error {
 		return nil
 	}
 	if errors.Is(err, control.ErrStopped) {
-		return f.refusedNotice(ctx, in, "Not sent to the agent: "+StoppedLine(err))
+		return f.refusedNotice(ctx, in, f.stoppedNotice(conv.Channel, stoppedNotSent, err))
 	}
 	// A failed launch is recorded in the thread and shown by the event reader.
 	// It was handled: catch-up must not try to start it with the same call.
@@ -177,7 +195,7 @@ func (f *FrontEnd) retryCall(in surface.Inbound, t control.ThreadInfo) error {
 		return nil
 	}
 	if errors.Is(err, control.ErrStopped) {
-		return f.refusedNotice(ctx, in, "Not sent to the agent: "+StoppedLine(err))
+		return f.refusedNotice(ctx, in, f.stoppedNotice(t.Scope, stoppedNotSent, err))
 	}
 	if err != nil {
 		var state control.State

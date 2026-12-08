@@ -839,6 +839,90 @@ var migrations = []Migration{
 	reportOffersMigration,
 	versionOutagesMigration,
 	reportSummaryMigration,
+	conversationLimits,
+	// The accepted input's confined origin, at the event-log boundary before
+	// it was taken. Keeping the history routes old turn ends consistently.
+	{Name: "thread_homes", Up: execAll(
+		`ALTER TABLE supervisor_asked ADD COLUMN woken_home INTEGER NOT NULL DEFAULT 0`,
+		`CREATE TABLE supervisor_conversation_given (
+			scope TEXT NOT NULL,
+			home INTEGER NOT NULL,
+			thread INTEGER NOT NULL,
+			upto INTEGER NOT NULL,
+			PRIMARY KEY (scope, home, thread)
+		)`,
+		`CREATE TABLE thread_homes (
+			thread INTEGER NOT NULL REFERENCES threads(id),
+			after INTEGER NOT NULL,
+			home INTEGER NOT NULL REFERENCES threads(id),
+			PRIMARY KEY (thread, after)
+		)`,
+		`CREATE TABLE supervisor_conversation_wakes (
+			scope TEXT NOT NULL,
+			thread INTEGER NOT NULL,
+			pos INTEGER NOT NULL,
+			since INTEGER NOT NULL,
+			retired INTEGER NOT NULL DEFAULT 0,
+			send_to INTEGER,
+			send_key TEXT,
+			send_text TEXT,
+			send_files TEXT,
+			PRIMARY KEY (scope, thread)
+		)`,
+	)},
+	supervisorStopMigration,
+	callScanMigration,
+	// Only turns after this id belong to the session's current agent
+	// process. A daemon reconnect keeps it; a new agent launch advances it.
+	// Zero keeps existing sessions' background counts until their next
+	// launch, without changing the historical turns (#810).
+	{Name: "sessions.agent_after_turn", Up: execAll(
+		`ALTER TABLE sessions ADD COLUMN agent_after_turn INTEGER NOT NULL DEFAULT 0`,
+	)},
+	{Name: "chat_call_retries", Up: execAll(
+		`CREATE TABLE chat_call_retries (
+			client TEXT NOT NULL,
+			channel TEXT NOT NULL,
+			thread TEXT NOT NULL,
+			message TEXT NOT NULL,
+			at INTEGER NOT NULL,
+			PRIMARY KEY (client, channel, thread, message)
+		)`,
+	)},
+	// The attach API precedes the terminal reaching its host. Protect that
+	// preparation for the idle period, also across daemon reconnects (#826).
+	{Name: "sessions.attach_requested_at", Up: execAll(
+		`ALTER TABLE sessions ADD COLUMN attach_requested_at INTEGER NOT NULL DEFAULT 0`,
+	)},
+	// Older binaries must not silently drop daemon-only copy capabilities
+	// from pending inputs or approved proposals stored by this version.
+	{Name: "scope file copy receipts", Up: execAll()},
+	channelNamesMigration,
+	reportTrackerMigration,
+	reportConsentMigration,
+	reportContextMigration,
+	// A conversation is the thread's own (key ''), or one own-thread
+	// wake's (its key). Agent conversation IDs are deliberately not used:
+	// none is known at first input, and a replacement must keep the mark.
+	{Name: "conversation_marks", Up: execAll(
+		`CREATE TABLE conversation_marks (
+			thread_id INTEGER NOT NULL REFERENCES threads(id),
+			key TEXT NOT NULL,
+			source TEXT NOT NULL,
+			PRIMARY KEY (thread_id, key, source)
+		)`,
+		`ALTER TABLE sessions ADD COLUMN outside_key TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE sessions ADD COLUMN tool_key TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE turns ADD COLUMN outside TEXT NOT NULL DEFAULT '[]'`,
+		`ALTER TABLE supervisor_reminders ADD COLUMN outside TEXT NOT NULL DEFAULT '[]'`,
+	)},
+	{Name: "supervisor_quiet_budget_holds", Up: execAll(
+		`CREATE TABLE supervisor_quiet_budget_holds (
+			scope TEXT PRIMARY KEY,
+			policy TEXT NOT NULL,
+			until INTEGER NOT NULL
+		)`,
+	)},
 	modelDefaultsMigration,
 }
 

@@ -25,6 +25,7 @@ const control = (ready: boolean) => ({
 const treeProps = {
   threads: null, scopes: null, layout: null, open: null, attention: new Map(), now: 0,
   filter: "", onFilter() {}, density: "dense", onDensity() {}, selected: null, onSelect() {},
+  stateFilter: [], onStateFilter() {}, onShow() {}, hiddenHosts: 0,
   show: "active", hidden: 0, hosts: [], selectedHost: null, onOpenHost() {}, clients: [], me: null, limits: [],
 };
 const render = (component, props) => renderToStaticMarkup(createElement(component, props));

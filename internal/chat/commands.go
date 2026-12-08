@@ -325,7 +325,7 @@ func (f *FrontEnd) stopTurn(ctx context.Context, c surface.Command) error {
 	if err != nil || !first {
 		return err
 	}
-	api := f.API(control.Caller{From: f.from(c.Author), Scopes: f.scopesIn(c.Conv.Channel), May: control.OpRead | control.OpStop})
+	api := f.API(control.Caller{Webhook: c.Author.Kind == surface.Webhook, From: f.from(c.Author), Scopes: f.scopesIn(c.Conv.Channel), May: control.OpRead | control.OpStop})
 	err = api.Stop(ctx, t.ID, 0)
 	switch {
 	case errors.Is(err, control.ErrActionHeld):
@@ -349,7 +349,7 @@ func (f *FrontEnd) stopTurn(ctx context.Context, c surface.Command) error {
 // threads of the channel's own scope; never with a thread of another
 // scope there, even one shown in the channel.
 func (f *FrontEnd) status(ctx context.Context, c surface.Command) error {
-	api := f.API(control.Caller{From: f.from(c.Author), Scopes: f.scopesIn(c.Conv.Channel), May: control.OpRead,
+	api := f.API(control.Caller{Webhook: c.Author.Kind == surface.Webhook, From: f.from(c.Author), Scopes: f.scopesIn(c.Conv.Channel), May: control.OpRead,
 		ReadAsPerson: true})
 	if c.Conv.Thread != "" {
 		t, ok, err := f.threadHere(ctx, c.Conv)
