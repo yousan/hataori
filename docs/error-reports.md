@@ -119,7 +119,10 @@ reason, not recent events or private thread metadata. It selects operation-first
 or cause-first presentation of these facts. The application renders and validates
 the complete sentences; free prose cannot contribute words. If the agent returns
 anything else, a nonempty summary of this failure's operation, state and cause is
-used, explicitly prefixed `Fact summary (agent prose not accepted):`. This is a
+used, explicitly prefixed `Fact summary (agent prose not accepted):`. A valid
+choice is rendered from the saved facts that are sent, even when those differ
+from the facts the turn was shown (for example, a reason an earlier build
+scrubbed). This is a
 fact-dependent fallback, not a claim about attempts or remedies absent from the
 draft. The summary bounds the displayed cause to 350 characters with an explicit
 truncation marker; the event's full draft reason remains unchanged.

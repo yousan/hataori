@@ -50,7 +50,7 @@ var EventKinds = map[EventKind][]Field{
 		opt("question", String), opt("repo", String), opt("agent", String), opt("model", String), opt("effort", String),
 		text("text", String), opt("principal", String), opt("from", String), opt("research", Boolean), opt("machine", String), opt("outside", Array)},
 	"proposal_answered": {opt("deferred", Integer), req("request", String), req("number", Integer), req("action", String), req("allow", Boolean),
-		req("outcome", String), opt("target", Integer), opt("reason", String), opt("principal", String), opt("from", String),
+		req("outcome", String), opt("target", Integer), opt("reason", String), opt("reason_code", String), opt("reason_params", Object), opt("principal", String), opt("from", String),
 		opt("link", Object), opt("via", String)},
 	// thread_created: kind is the thread's ThreadKind. Since 3.38.
 	"thread_created": {req("thread", Integer), req("session", Integer), req("repo", String),

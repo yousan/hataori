@@ -120,5 +120,11 @@
     },
     "en": "workspace recovery on the recorded machine is unavailable: machine \"worker-a\" is offline",
     "ja": "記録されたマシンでワークスペースを復旧できません: machine \"worker-a\" is offline"
+  },
+  {
+    "id": "reopenreason.unknown",
+    "values": {},
+    "en": "the reason is not one this version can show",
+    "ja": "この版では表示できない理由です"
   }
 ]

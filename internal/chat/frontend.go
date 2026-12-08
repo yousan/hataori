@@ -31,6 +31,9 @@ type Scope struct {
 	Repo    string
 	// Conversations allows new conversations; existing ones keep accepting input.
 	Conversations bool
+	// Language is the scope's chat language, "en" or "ja"; empty inherits
+	// the front end's Language.
+	Language string
 }
 
 // FrontEnd shows threads in one chat service. It is the surface.Sink of its
@@ -374,24 +377,11 @@ func (f *FrontEnd) refuseEffort(ctx context.Context, r request, o order, n int64
 // is.
 func (f *FrontEnd) refuseStopped(ctx context.Context, r request, n int64, err error) error {
 	err = f.Outbox.Write(ctx, Row{Event: 0, Part: int(n), Conv: r.conv, Message: surface.Message{
-		Text: "Nothing was started: " + StoppedLine(err), ReplyTo: r.reply}})
+		Text: f.stoppedNotice(r.conv.Channel, stoppedStart, err), ReplyTo: r.reply}})
 	if err != nil {
 		f.Log.Error("trigger: writing the refusal", "message", r.key, "err", err)
 	}
 	return err
-}
-
-// StoppedLine says which plugin stopped an input and why, from the error
-// of a Start or Send that a plugin stopped.
-func StoppedLine(err error) string {
-	var s *control.Stopped
-	if !errors.As(err, &s) {
-		return "a plugin stopped it."
-	}
-	if s.Failed {
-		return fmt.Sprintf("the plugin %s failed (%s), and its policy blocks the input.", s.Plugin, s.Reason)
-	}
-	return fmt.Sprintf("the plugin %s stopped it: %s", s.Plugin, s.Reason)
 }
 
 // stored returns the text of a trigger message as it was first received.
@@ -829,7 +819,7 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 		return f.closedReply(ctx, in, t)
 	}
 	if errors.Is(err, control.ErrStopped) {
-		return f.refusedNotice(ctx, in, "Not sent to the agent: "+StoppedLine(err)) // the core logged it
+		return f.refusedNotice(ctx, in, f.stoppedNotice(t.Scope, stoppedNotSent, err)) // the core logged it
 	}
 	if errors.Is(err, control.ErrWakeRunning) {
 		// Keep the retry and cursor unchanged. The durable marker only

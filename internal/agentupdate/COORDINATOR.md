@@ -38,11 +38,17 @@ as staging, clean up partial failed reservations, and preserve selected slots,
 leases and rollback references. Neither context cancellation nor an installer
 limit argument alone establishes a disk quota or security boundary.
 
-`Close` cancels and joins work. A caller timeout means joining is incomplete;
-integration must not start a replacement updater until joining and storage
-recovery complete. No backend goroutine is detached on timeout. Thus a backend
-that ignores cancellation can delay completion, but cannot publish a stale
-generation or admit another simultaneous update for that adapter.
+`Close` cancels and joins work. It stops admission and cancels every update in
+flight before it waits for anything, even when the caller's context is already
+done; that context bounds only the join. It does not wait for the publication
+lock, so a long selection or acquisition cannot delay cancellation. `nil` means
+every update has finished. `canceled` means work is canceled but joining is
+incomplete; calling `Close` again continues the join. Integration must not start
+a replacement updater until joining and storage recovery complete. No backend
+goroutine is detached on timeout. Thus a backend that ignores cancellation can
+delay completion, but cannot publish a stale generation or admit another
+simultaneous update for that adapter. Only a publication that passed its final
+check before `Close` may still commit, and the join waits for it.
 
 ## Selection, pinning and rollback
 
