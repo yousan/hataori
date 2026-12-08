@@ -2871,18 +2871,30 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 		return err
 	}
 	// Copies resolved for this input are removed when the transaction that
-	// would take it rolled back. On a commit that may have stored it (or
-	// kept it for a supervisor's wake), they are kept.
+	// would take it rolled back. A committed one may have stored it (or kept
+	// it for a supervisor's wake): they are kept. A failed commit response is
+	// no proof that nothing was stored: they are kept unless the input's key
+	// shows that it was not accepted.
 	var copiesDone func(bool)
-	rolledBack := false
+	rolledBack, committing, commitFailed := false, false, false
 	defer func() {
-		if copiesDone != nil {
-			copiesDone(!rolledBack)
+		if copiesDone == nil {
+			return
 		}
+		keep := !rolledBack
+		if commitFailed {
+			check, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			var exists bool
+			qerr := a.c.Store.DB.QueryRowContext(check, `SELECT EXISTS(SELECT 1 FROM inbox WHERE key = ?)`, sendInboxKey(scope, key, guard)).Scan(&exists)
+			cancel()
+			keep = key == "" || qerr != nil || exists
+		}
+		copiesDone(keep)
 	}()
 	for {
+		committing = false
 		err = a.c.Store.Update(ctx, func(tx *store.Tx) (fail error) {
-			defer func() { rolledBack = fail != nil }()
+			defer func() { rolledBack, committing = fail != nil, fail == nil }()
 			if err := take(tx); err != nil {
 				return err
 			}
@@ -2899,6 +2911,7 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 			}
 			return nil
 		})
+		commitFailed = committing && err != nil
 		if errors.Is(err, errAttachments) {
 			filesSession = sid
 			if in, err = a.c.resolveAttachments(ctx, sid, a.caller.From, key, in, &copiesDone); err != nil {
