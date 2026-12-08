@@ -916,6 +916,13 @@ var migrations = []Migration{
 		`ALTER TABLE turns ADD COLUMN outside TEXT NOT NULL DEFAULT '[]'`,
 		`ALTER TABLE supervisor_reminders ADD COLUMN outside TEXT NOT NULL DEFAULT '[]'`,
 	)},
+	{Name: "supervisor_quiet_budget_holds", Up: execAll(
+		`CREATE TABLE supervisor_quiet_budget_holds (
+			scope TEXT PRIMARY KEY,
+			policy TEXT NOT NULL,
+			until INTEGER NOT NULL
+		)`,
+	)},
 	// A message held for the supervisor's usage limit keeps its outside
 	// sources with its text, so that the wake carrying it is marked (#1909).
 	{Name: "supervisor_held.outside", Up: execAll(

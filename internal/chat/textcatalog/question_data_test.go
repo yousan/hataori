@@ -429,7 +429,8 @@ func questionEnglishProposalText(d questionEvent) string {
 	return text
 }
 
-// Copied from internal/chat/show.go at f128917d6d2bc4b339cd834ce1747aa60bde8c77.
+// Copied from internal/chat/show.go at f128917d6d2bc4b339cd834ce1747aa60bde8c77,
+// with the failed reason rendered from its code since #1919.
 func questionEnglishProposalDone(d questionEvent) string {
 	if d.Deferred != 0 {
 		if d.Outcome == "run" {
@@ -456,13 +457,20 @@ func questionEnglishProposalDone(d questionEvent) string {
 	case "closed":
 		return fmt.Sprintf("Approved by %s, but thread %d is closed: proposal %d %s.", d.Principal, d.Target, d.Number, not)
 	}
-	return fmt.Sprintf("Approved by %s, but proposal %d %s: %s.", d.Principal, d.Number, not, d.Reason)
+	return fmt.Sprintf("Approved by %s, but proposal %d %s: %s.", d.Principal, d.Number, not, f.proposalReason(d))
 }
 
 // A test-only namespace keeps the copied producer body verbatim while this
 // family stays standalone and standard-library-only. The helper is AST-checked
 // against store.OutsideLine above; it does not call the runtime or loader.
 type questionOutsideText struct{ Kind, ID string }
+
+// The copied proposalDone body asks the front end for a failed proposal's
+// reason, which the actionreason family renders from its code. Here an
+// example's reason is that already rendered English reason.
+var f = struct {
+	proposalReason func(questionEvent) string
+}{func(d questionEvent) string { return d.Reason }}
 
 var store = struct {
 	OutsideLine func([]questionOutsideText) string

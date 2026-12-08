@@ -34,6 +34,23 @@ every assignment to `reason` in `answerProposal`, and every `Text:` in the
 entries plus exclusions, so a new or changed branch fails. They also check that
 each named consumer expression still exists.
 
+## Reason codes
+
+Since #1919, `proposalOutcome` gives each failed branch a stable code and its
+named parameters besides its English words, and `proposal_answered` carries
+them as `reason_code` and `reason_params` (protocol 4.12). The chat front end
+maps the code to its entry in `internal/chat/proposal_reason.go`
+(`proposalReasonIDs`) and renders it in the thread's language. An inventory
+row's `code` is that code: the test checks that the producer's statement
+gives it with the bound parameters, that it names the row's entry
+(`actionreason.proposal.<code>`), and that the chat maps exactly these codes.
+
+`fallbacks` lists entries no producer's words came from:
+`actionreason.proposal.unknown` is shown for a failed proposal without a known
+code, such as one stored before codes, so a stored English reason is never
+translated by guessing. Its English has no source oracle; its example checks
+both languages.
+
 ## Examples
 
 `examples.json` has one bilingual example per entry and the four held reasons

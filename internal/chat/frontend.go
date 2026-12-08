@@ -31,6 +31,9 @@ type Scope struct {
 	Repo    string
 	// Conversations allows new conversations; existing ones keep accepting input.
 	Conversations bool
+	// Language is the scope's chat language, "en" or "ja"; empty inherits
+	// the front end's Language.
+	Language string
 }
 
 // FrontEnd shows threads in one chat service. It is the surface.Sink of its

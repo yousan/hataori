@@ -66,7 +66,15 @@ func (l *memberObservedWebListener) Accept() (net.Conn, error) {
 
 // NewMemberLink mints a personal scoped link only after current authorization
 // and actual listener observation. References/descriptors alone never mint.
+// On the local way it first waits, as the owner's NewReadyLink does, for the
+// loopback listener to accept a connection, so a request that arrives before
+// the serve goroutine is not refused as not serving.
 func (s *Server) NewMemberLink(ctx context.Context, g control.DashboardGrant, way control.Way) (string, error) {
+	if way == control.WayLocal && s.local != nil && s.MemberFor != nil {
+		if err := s.waitLocalAccepted(ctx, s.local); err != nil {
+			return "", errors.New("dashboard: approved route is not serving")
+		}
+	}
 	s.requestMu.Lock()
 	defer s.requestMu.Unlock()
 	if !s.memberReadyLocked(way) || s.MemberFor == nil {
