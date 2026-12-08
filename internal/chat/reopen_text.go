@@ -24,11 +24,16 @@ var loadThreadText = sync.OnceValues(func() (*textcatalog.Catalog, error) {
 // which the tests pin to the entry: it is the line when the language or
 // the embedded catalog cannot be read, which those tests rule out.
 func (f *FrontEnd) scopeLine(scope, id, english string) string {
+	return f.scopeText(loadThreadText, scope, id, english)
+}
+
+// scopeText is scopeLine for the catalog that load reads.
+func (f *FrontEnd) scopeText(load func() (*textcatalog.Catalog, error), scope, id, english string) string {
 	language, err := f.ScopeLanguage(scope)
 	if err != nil {
 		return english
 	}
-	catalog, err := loadThreadText()
+	catalog, err := load()
 	if err != nil {
 		return english
 	}
