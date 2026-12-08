@@ -77,6 +77,35 @@ func TestInboundAddressSuppressesMutations(t *testing.T) {
 	}
 }
 
+// A missing author is unproven provenance. Its zero value is a Person with no
+// ID, which must never become input (issue #1828).
+func TestInboundAddressRefusesAuthorWithoutIdentity(t *testing.T) {
+	authors := []struct {
+		name   string
+		author surface.Author
+	}{
+		{"zero author", surface.Author{}},
+		{"person without id", surface.Author{Kind: surface.Person, Name: "someone"}},
+		{"bot without id", surface.Author{Kind: surface.Bot}},
+		{"webhook without id", surface.Author{Kind: surface.Webhook, Name: "service"}},
+	}
+	for _, kind := range []inboundMessageKind{inboundChannelPost, inboundReply, inboundReplyBroadcast} {
+		for _, a := range authors {
+			t.Run(fmt.Sprintf("kind=%d/%s", kind, a.name), func(t *testing.T) {
+				m := inboundAddressExample()
+				m.Kind, m.Author = kind, a.author
+				if kind != inboundChannelPost {
+					m.Root = inboundAddressRoot()
+				}
+				got, deliver, err := projectInboundAddress(m)
+				if err == nil || deliver || !reflect.DeepEqual(got, surface.Inbound{}) {
+					t.Fatalf("author %#v produced %#v, %t, %v", a.author, got, deliver, err)
+				}
+			})
+		}
+	}
+}
+
 func TestInboundAddressRefusesIncompleteOrAmbiguousFacts(t *testing.T) {
 	cases := []struct {
 		name   string

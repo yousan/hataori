@@ -28,10 +28,11 @@ func (f *FrontEnd) trackerMessage(ctx context.Context, o reportOffer) (surface.M
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return surface.Message{}, err
 	}
-	notice := "Tracker sending is disabled."
+	text := f.reportText()
+	notice := text.render("tracker.disabled")
 	var sharing, afterOffer int64
 	if f.ReportTracker != nil {
-		notice = "Destination: " + f.ReportTracker.Host() + ". Summarizing uses your configured agent and agent quota."
+		notice = text.render("tracker.destination", "host", f.ReportTracker.Host())
 		sharing, afterOffer, err = f.reportConsent(ctx, f.Outbox.Store.DB)
 		if err != nil {
 			return surface.Message{}, err
@@ -41,13 +42,13 @@ func (f *FrontEnd) trackerMessage(ctx context.Context, o reportOffer) (surface.M
 		}
 	}
 	if send.host == "" {
-		send.host = "the previous destination (host unavailable)"
+		send.host = text.render("tracker.previous_destination")
 	}
 	if f.ReportPrivacyNote != "" {
-		notice += "\n" + f.ReportPrivacyNote
+		notice += text.render("reportdisplay.privacy_note", "note", f.ReportPrivacyNote)
 	}
-	brief := fmt.Sprintf("Failure report available (%d failures).", o.count)
-	m := surface.Message{Text: notice + fmt.Sprintf("\n\nFailure report available (%d failures). Latest thread: %s\n\n", o.count, o.notice.Thread)}
+	brief := text.render("tracker.available_brief", "count", strconv.Itoa(o.count))
+	m := surface.Message{Text: notice + text.render("tracker.available", "count", strconv.Itoa(o.count), "thread", o.notice.Thread)}
 	var choicePosition uint64
 	token := func(action string) string {
 		return fmt.Sprintf("%s%s:%d:%s:%d", reportSendToken, action, o.id, f.ReportTracker.Identity()[:32], choicePosition)
@@ -58,43 +59,43 @@ func (f *FrontEnd) trackerMessage(ctx context.Context, o reportOffer) (surface.M
 			return surface.Message{}, err
 		}
 		choicePosition = position
-		m.Text += "Report for the first failure in this group:\n" + d.Markdown
-		m.Choices = []surface.Choice{{Label: "Summarize and send", Token: token("once")}, {Label: "Summarize and send (always)", Token: token("always")}, {Label: "Don't send", Token: token("no")}}
+		m.Text += text.render("tracker.first_failure", "draft", text.draft(d))
+		m.Choices = []surface.Choice{{Label: text.render("tracker.send_once"), Token: token("once")}, {Label: text.render("tracker.send_always"), Token: token("always")}, {Label: text.render("tracker.send_no"), Token: token("no")}}
 		if sharing > 0 && o.id > afterOffer {
 			m.Choices = nil
-			brief = "Automatic report pending."
+			brief = text.render("tracker.automatic_pending")
 			m.Text += "\n" + brief
 		}
 	} else {
-		status := map[string]string{
-			"summarizing": "Summary requested. If interrupted, it will not be repeated and nothing will be sent.",
-			"sending":     "Delivery is unconfirmed. This attempt will not be repeated.",
-			"sent":        "Sent", "no": "Nothing was sent.",
-			"limited":        "Hourly report limit reached (20 attempts). Nothing was sent.",
-			"summary_failed": "The summary could not be completed. Nothing was sent.",
-			"unconfirmed":    "Tracker delivery failed or is unconfirmed. Not retried.",
-			"stopped":        "Automatic sending was stopped. Nothing was sent.",
-		}[send.state]
+		status := ""
 		if send.state == "sent" {
+			key := "tracker.status.sent"
 			if send.automatic {
-				status = "Sent automatically"
+				key = "tracker.status.sent_automatically"
 			}
-			status += " to " + send.host + "."
+			status = text.render(key, "host", send.host)
 		} else {
-			status += " Attempt destination: " + send.host + "."
+			switch send.state {
+			case "summarizing", "sending", "no", "limited", "summary_failed", "unconfirmed", "stopped":
+				status = text.render("tracker.status." + send.state)
+			}
+			status += text.render("tracker.attempt_destination", "host", send.host)
 		}
 		brief = status
 		m.Text += status
 		if send.payload != "" {
-			m.Text += "\n\nExact event for this attempt (delivery may be unconfirmed):\n```json\n" + send.payload + "\n```"
+			m.Text += text.render("tracker.exact_event", "event", send.payload)
 		}
 	}
 	if sharing > 0 {
-		m.Choices = append(m.Choices, surface.Choice{Label: "Stop sending automatically", Token: fmt.Sprintf("%sstop:%d:%s:%d", reportSendToken, o.id, f.ReportTracker.Identity()[:32], sharing)})
+		m.Choices = append(m.Choices, surface.Choice{Label: text.render("tracker.stop_automatic"), Token: fmt.Sprintf("%sstop:%d:%s:%d", reportSendToken, o.id, f.ReportTracker.Identity()[:32], sharing)})
 	}
 	// Keep the destination/quota notice visible even if the full report needs an attachment.
 	m.AttachmentNotice = notice + "\n" + brief
-	return m, nil
+	if text.language == "ja" {
+		m.AttachmentText = m.AttachmentNotice + text.render("reportdisplay.download")
+	}
+	return m, text.err
 }
 
 func (f *FrontEnd) pressReportSend(s surface.Selection, token string) {
@@ -269,7 +270,7 @@ func (f *FrontEnd) chooseReportSend(ctx context.Context, id int64, action string
 	if legacy {
 		facts = legacyTrackerDraft(current, facts, legacyPosition == pos)
 	}
-	facts.Summary = report.TrackerSummary(facts, d.Summary)
+	facts.Summary = report.TrackerSummaryFor(facts, d)
 	payload, err := report.Event(facts, fingerprint)
 	if err != nil {
 		return f.finishReportSend(ctx, id, "summary_failed")

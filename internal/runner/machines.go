@@ -200,7 +200,8 @@ func (r *Runner) launchRemote(ctx context.Context, id int64, name string, spec a
 		return agent.Spec{}, errors.New("runner: confined sessions must stay local")
 	}
 	var machine string
-	if err := r.Store.DB.QueryRowContext(ctx, `SELECT no_project_settings,machine FROM threads WHERE id=?`, int64(thread)).Scan(&spec.NoProjectSettings, &machine); err != nil {
+	var repo string
+	if err := r.Store.DB.QueryRowContext(ctx, `SELECT no_project_settings,machine,repo FROM threads WHERE id=?`, int64(thread)).Scan(&spec.NoProjectSettings, &machine, &repo); err != nil {
 		return agent.Spec{}, err
 	}
 	if err := r.reserveRun(ctx, id); err != nil {
@@ -247,6 +248,12 @@ func (r *Runner) launchRemote(ctx context.Context, id int64, name string, spec a
 		if _, err := r.Store.DB.ExecContext(ctx, `UPDATE session_machine_runs SET phase='starting' WHERE session_id=? AND run=?`, id, remote.Target.Run); err != nil {
 			return agent.Spec{}, err
 		}
+	}
+	if len(r.RepositoryEnv[repo]) != 0 {
+		// Worker configuration is worker-local authority. The protocol
+		// deliberately refuses caller-supplied environment; expose the
+		// unsupported repository override without logging names or values.
+		r.Log.Warn("repository environment is not applied on a remote machine", "session", id, "thread", int64(thread), "machine", machine)
 	}
 	m, err := remote.Request("start", "start-"+remote.Target.Run, workerproto.Start{Admission: r.Remotes[machine].Admission, AgentConfig: workerproto.AgentConfig{Agent: name, Config: config}, Holder: "own", Workspace: workspace, Model: spec.Model, Effort: spec.Effort, Resume: spec.ResumeID, NoProjectSettings: spec.NoProjectSettings})
 	if err != nil {

@@ -193,6 +193,9 @@ func ConfigLayer(sv Scope, forges map[string]forge.Forge) string {
 		"the first turn end of a thread you started for a person's message, and a thread you started that fails to start "+
 		"(one that no person asked for only up to twice turns_per_hour). tokens_per_day holds these two as well.\n",
 		limit(int64(sv.Limits.Turns)), limit(int64(sv.Limits.Sends)), limit(sv.Limits.Tokens))
+	if sv.QuietHoursShare != nil {
+		fmt.Fprintf(&b, "- quiet_hours_share: %g. During quiet_hours, reaching this fraction of the day's token budget holds all automatic wakes until quiet hours end, across midnight and restart too. Pending events are kept. A person's direct message is never held by this budget. Outside quiet hours the ordinary daily cap still applies.\n", *sv.QuietHoursShare)
+	}
 	if sv.RemindersMax > 0 {
 		fmt.Fprintf(&b, "- reminders_max: %d. The most reminders you may have open; setting one counts as a send.\n", sv.RemindersMax)
 	} else {
