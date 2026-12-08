@@ -269,7 +269,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	maker := workspace.Maker{Root: abs}
 	// The only way the daemon removes a workspace (design, section 4.6).
 	remover := workspace.Remover{Maker: maker, Disposable: cfg.Cleanup.Disposable, OtherRoots: cfg.Cleanup.OtherRoots,
-		Retention: cfg.Cleanup.TrashRetention}
+		Retention: cfg.Cleanup.TrashRetention, UnreadableIgnore: cfg.Cleanup.UnreadableIgnore}
 	agents := make(map[string]core.AgentDefaults, len(adapters))
 	for name := range adapters {
 		d := cfg.AgentDefaults[name]

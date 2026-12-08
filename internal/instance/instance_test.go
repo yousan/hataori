@@ -2,6 +2,7 @@ package instance
 
 import (
 	"bufio"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -139,17 +140,27 @@ func TestCleanupConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The removal pass is off unless the config turns it on.
-	if c.Cleanup.TrashRetention != DefaultTrashRetention || c.Cleanup.Disposable != nil || c.Cleanup.RemoveClosedAfter != 0 {
+	if c.Cleanup.TrashRetention != DefaultTrashRetention || c.Cleanup.Disposable != nil || c.Cleanup.RemoveClosedAfter != 0 || len(c.Cleanup.UnreadableIgnore) != 0 {
 		t.Fatalf("defaults: %+v", c.Cleanup)
 	}
 	c, err = ParseConfig([]byte(`{"owner": "o", "trigger": "!go", "idle": "30m",
 		"cleanup": {"disposable": [" node_modules ", "*.pyc"], "trash_retention": "48h", "other_roots": ["/srv/other/"],
-			"remove_closed_after": "720h"}}`))
+			"remove_closed_after": "720h", "unreadable_ignore": ["gpg-agent"]}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := fmt.Sprintf("%q %v %q %v", c.Cleanup.Disposable, c.Cleanup.TrashRetention, c.Cleanup.OtherRoots, c.Cleanup.RemoveClosedAfter); got != `["node_modules" "*.pyc"] 48h0m0s ["/srv/other"] 720h0m0s` {
 		t.Fatal(got)
+	}
+	if !slices.Equal(c.Cleanup.UnreadableIgnore, []string{"gpg-agent"}) {
+		t.Fatal(c.Cleanup.UnreadableIgnore)
+	}
+	for _, name := range []string{"", " /usr/bin/gpg-agent", "gpg-agent ", "gpg\nagent", "gpg\x00agent"} {
+		value, _ := json.Marshal(name)
+		_, err := ParseConfig([]byte(`{"owner":"o","trigger":"!go","idle":"30m","cleanup":{"unreadable_ignore":[` + string(value) + `]}}`))
+		if err == nil || !strings.Contains(err.Error(), "cleanup.unreadable_ignore[0]") {
+			t.Fatalf("invalid command %q: %v", name, err)
+		}
 	}
 }
 

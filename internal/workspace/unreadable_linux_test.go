@@ -1,0 +1,147 @@
+package workspace
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// Synthetic procfs metadata and lsof records exercise policy, not parsing
+// claims about a new capture. The helper also emits held-FD/thread markers.
+func TestUnreadableLinuxProcessPolicy(t *testing.T) {
+	uid := os.Geteuid()
+	if uid == 0 || uid != os.Getuid() {
+		t.Skip("policy applies only to ordinary users")
+	}
+	for _, tc := range []struct {
+		name, metadata, scenario string
+		owner                    int
+		mode                     os.FileMode
+		ignore, thread, nofd     bool
+		want                     Reason
+	}{
+		{name: "root private", mode: 0700},
+		{name: "other user private", owner: uid + 1, mode: 0700},
+		{name: "group accessible", mode: 0750, want: UnknownUse},
+		{name: "world accessible", mode: 0755, want: UnknownUse},
+		{name: "own user", owner: uid, mode: 0700, want: UnknownUse},
+		{name: "own user ignored", owner: uid, mode: 0700, ignore: true},
+		{name: "own user ignored shared parent", owner: uid, mode: 0755, ignore: true},
+		{name: "other user shared even if ignored", mode: 0755, ignore: true, want: UnknownUse},
+		{name: "own NOFD", owner: uid, mode: 0700, nofd: true, want: UnknownUse},
+		{name: "ignored NOFD", owner: uid, mode: 0700, nofd: true, ignore: true},
+		{name: "other user NOFD", mode: 0700, nofd: true},
+		{name: "other user thread", mode: 0700, thread: true},
+		{name: "own thread", owner: uid, mode: 0700, thread: true, want: UnknownUse},
+		{name: "ignored thread", owner: uid, mode: 0700, thread: true, ignore: true},
+		{name: "missing status", mode: 0700, metadata: "missing status", want: UnknownUse},
+		{name: "missing stat", mode: 0700, metadata: "missing stat", want: UnknownUse},
+		{name: "bad stat", mode: 0700, metadata: "bad stat", want: UnknownUse},
+		{name: "bad UID", mode: 0700, metadata: "bad UID", want: UnknownUse},
+		{name: "missing UID", mode: 0700, metadata: "missing UID", want: UnknownUse},
+		{name: "mixed UID", mode: 0700, metadata: "mixed UID", want: UnknownUse},
+		{name: "symlink boundary", mode: 0700, metadata: "symlink boundary", want: UnknownUse},
+		{name: "cwd still used by ignored command", owner: uid, mode: 0700, ignore: true, scenario: "in use", want: InUse},
+		{name: "cwd still used by other user", mode: 0700, scenario: "in use", want: InUse},
+		{name: "file still used by ignored command", owner: uid, mode: 0700, ignore: true, scenario: "in use file", want: InUse},
+		{name: "missing thread marker", mode: 0700, scenario: "missing thread", want: UnknownUse},
+		{name: "missing held marker", mode: 0700, scenario: "missing held FD", want: UnknownUse},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			ws := filepath.Join(root, Dir)
+			top := filepath.Join(ws, "7")
+			proc := filepath.Join(root, "proc")
+			pid, id, rel := "12345", "12345", "12345"
+			thread := ""
+			if tc.thread {
+				thread, id, rel = "23456", "23456", "12345/task/23456"
+			}
+			pd := filepath.Join(proc, rel)
+			bin := filepath.Join(root, "bin")
+			for _, dir := range []string{top, pd, bin} {
+				if err := os.MkdirAll(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Chmod(ws, tc.mode); err != nil {
+				t.Fatal(err)
+			}
+			if tc.metadata == "symlink boundary" {
+				private := filepath.Join(root, "private")
+				if err := os.Rename(ws, private); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(private, ws); err != nil {
+					t.Fatal(err)
+				}
+			}
+			const command = "gpg (agent)"
+			stat := id + " (" + command + ") S 1 2 3\n"
+			status := fmt.Sprintf("Name:\tignored\nUid:\t%d\t%d\t%d\t%d\n", tc.owner, tc.owner, tc.owner, tc.owner)
+			switch tc.metadata {
+			case "bad stat":
+				stat = "99999 (wrong process) S 1\n"
+			case "bad UID":
+				status = "Uid:\tinvalid\t0\t0\t0\n"
+			case "missing UID":
+				status = "Name:\tignored\n"
+			case "mixed UID":
+				status = "Uid:\t0\t" + strconv.Itoa(uid) + "\t0\t0\n"
+			}
+			for name, data := range map[string]string{"stat": stat, "status": status} {
+				if tc.metadata != "missing "+name {
+					if err := os.WriteFile(filepath.Join(pd, name), []byte(data), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			fd, kind, failure := "cwd", "unknown", "cwd (readlink: Permission denied)"
+			if tc.nofd {
+				fd, kind, failure = "NOFD", "", "fd (opendir: Permission denied)"
+			}
+			cfg := syntheticProcessProof{Top: top, Calls: filepath.Join(root, "calls"), FaultCalls: "1,2", Scenario: tc.scenario,
+				PID: pid, Thread: thread, FD: fd, Kind: kind, Name: "/proc/" + rel + "/" + failure}
+			data, err := json.Marshal(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			config := filepath.Join(root, "synthetic-policy.json")
+			if err := os.WriteFile(config, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			exe, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			quoted := "'" + strings.ReplaceAll(exe, "'", "'\\''") + "'"
+			if err := os.WriteFile(filepath.Join(bin, "lsof"), []byte("#!/bin/sh\nexec "+quoted+" -test.run=^TestSyntheticProcessProofLsofHelper$ -- \"$@\"\n"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", bin+string(filepath.ListSeparator)+os.Getenv("PATH"))
+			t.Setenv("HATAORI_SYNTHETIC_PROCESS_PROOF", config)
+			c := &checker{ctx: context.Background(), root: root, top: top, procRoot: proc}
+			if tc.ignore {
+				c.r.UnreadableIgnore = []string{command}
+			}
+			err = c.processes()
+			if tc.want == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				wantRefusal(t, err, tc.want, "")
+				if tc.want == UnknownUse && (tc.name == "own user" || tc.name == "own thread") {
+					if !strings.Contains(err.Error(), pid) || !strings.Contains(err.Error(), command) {
+						t.Fatalf("refusal lacks PID/command: %v", err)
+					}
+				}
+			}
+		})
+	}
+}
