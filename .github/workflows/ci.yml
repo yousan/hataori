@@ -10,7 +10,8 @@ permissions:
   contents: read
 
 concurrency:
-  # Superseded PR and main push runs cancel within their workflow.
+  # Superseded PR and main push runs cancel within their workflow; a main
+  # run then diffs from the newest successful main run (job changes).
   # Other events keep a separate group per run, including train/tag pushes.
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || format('run-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
@@ -19,27 +20,39 @@ jobs:
   changes:
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: read
       pull-requests: read
     outputs:
-      code: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/train/')) || steps.filter.outputs.code == 'true' || steps.filter.outputs.policy == 'true' }}
+      # Train pushes, and main pushes without a proven base, run everything.
+      code: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/train/')) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.mainbase.outputs.base == '') || steps.filter.outputs.code == 'true' || steps.filter.outputs.policy == 'true' }}
     steps:
       - uses: actions/checkout@v4
-      - name: Require complete diff base
-        if: (github.event_name == 'pull_request' || github.event_name == 'push') && !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/train/'))
+      # A main push cancels earlier main runs, so github.event.before may be
+      # a commit no full suite ran on. Diff from the head of the newest
+      # successful main run of this workflow instead (#1951).
+      - name: Find the newest successful main run
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        id: mainbase
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/ci/main_diff_base.py
+      - name: Require complete diff base
+        if: github.event_name == 'pull_request' || steps.mainbase.outputs.base != ''
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || steps.mainbase.outputs.base }}
         run: '[[ "$BASE_SHA" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ && "$BASE_SHA" =~ [1-9a-f] ]]'
       - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3
         # Train pushes always run full gates, including new branches whose
         # before SHA is zero and cannot serve as a diff base.
-        if: github.event_name != 'push' || !startsWith(github.ref, 'refs/heads/train/')
+        if: github.event_name == 'pull_request' || steps.mainbase.outputs.base != ''
         id: filter
         with:
           # The PR files API truncates at 3,000 entries. Use Git for every
-          # event; compare PRs to their frozen base, pushes to the full range.
+          # event; compare PRs to their frozen base, main pushes to the range
+          # since the newest successful main run.
           token: ''
-          base: ${{ github.event.pull_request.base.sha || github.event.before || github.ref }}
+          base: ${{ github.event.pull_request.base.sha || steps.mainbase.outputs.base }}
           predicate-quantifier: every
           filters: .github/filters.yml
 
@@ -69,6 +82,8 @@ jobs:
         run: go test -exec /bin/true ./...
       - name: test timing summary
         run: python3 -m unittest discover -s .github/ci -p 'test_test_timing.py'
+      - name: main diff base
+        run: python3 -m unittest discover -s .github/ci -p 'test_main_diff_base.py'
       - name: core and adapter boundary and removal allow-list
         run: go test ./cmd/hataori -run '^(TestAdaptersOnlyUnderCmd|TestRemovalsAreAllowListed)$' -count=1
 
