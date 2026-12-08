@@ -45,9 +45,10 @@ func renameColumn(t *testing.T, x *deferredFixture, table, from, to string) {
 // the input passes once the read works again.
 func TestDeferredPendingRecheckReadFailureKeepsAccepted(t *testing.T) {
 	for name, c := range map[string]struct{ table, column string }{
-		"issuer":   {"threads", "confined"},     // authorityTx reads the issuer first
-		"target":   {"workspaces", "thread_id"}, // only targetTx reads the workspace
-		"question": {"requests", "state"},       // targetTx's open-question count
+		"marks":    {"conversation_marks", "source"}, // authorityTx's issuer marks (ProposeOutside)
+		"issuer":   {"threads", "confined"},          // authorityTx reads the issuer first
+		"target":   {"workspaces", "thread_id"},      // only targetTx reads the workspace
+		"question": {"requests", "state"},            // targetTx's open-question count
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
@@ -118,6 +119,34 @@ func TestDeferredDispatchReadFailureKeepsQueued(t *testing.T) {
 		t.Fatal("unchecked instruction reached the runner")
 	}
 	renameColumn(t, x, "requests", "state_unreadable", "state")
+	x.d.DispatchOnce(ctx)
+	if s := deferredState(t, x, r.Number); s != "accepted" {
+		t.Fatalf("recovered dispatch left the record %s", s)
+	}
+	if got := strings.Count(x.runner.Calls(), "bounded deferred"); got != 1 {
+		t.Fatalf("recovered dispatch delivered %d times", got)
+	}
+}
+
+// A failed read of the issuer's conversation marks when a queued instruction
+// is dispatched keeps it queued with no refusal and no delivery.
+func TestDeferredDispatchMarksReadFailureKeepsQueued(t *testing.T) {
+	ctx := context.Background()
+	x := newDeferredFixture(t)
+	r := x.queue(t)
+	x.idle(t)
+	renameColumn(t, x, "conversation_marks", "source", "source_unreadable")
+	for range 2 {
+		x.reconstruct()
+		x.d.DispatchOnce(ctx)
+		if s := deferredState(t, x, r.Number); s != "queued" {
+			t.Fatalf("failed marks read changed the queued record to %s", s)
+		}
+		if strings.Contains(x.runner.Calls(), "bounded deferred") {
+			t.Fatal("unchecked instruction reached the runner")
+		}
+	}
+	renameColumn(t, x, "conversation_marks", "source_unreadable", "source")
 	x.d.DispatchOnce(ctx)
 	if s := deferredState(t, x, r.Number); s != "accepted" {
 		t.Fatalf("recovered dispatch left the record %s", s)
