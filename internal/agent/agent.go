@@ -15,7 +15,9 @@ import (
 
 // Adapter is one coding agent.
 type Adapter interface {
-	// Probe reports whether the agent is installed and logged in.
+	// Probe reports whether the agent is installed and logged in. It reads
+	// no settings of the directory it runs in: files there do not choose
+	// the login it reports.
 	Probe(ctx context.Context, spec Spec) (Health, error)
 
 	// Launch returns how to start the agent for spec: a new session,

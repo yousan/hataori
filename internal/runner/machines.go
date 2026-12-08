@@ -192,7 +192,7 @@ func (r *Runner) launchRemote(ctx context.Context, id int64, name string, spec a
 	if _, ok := ad.NewCodec(spec).(agent.InputRefuser); !ok {
 		return agent.Spec{}, errors.New("runner: worker codec cannot reject unsupported input actions")
 	}
-	thread, _, confined, err := r.confinement(ctx, id)
+	thread, scope, confined, err := r.confinement(ctx, id)
 	if err != nil {
 		return agent.Spec{}, err
 	}
@@ -204,6 +204,7 @@ func (r *Runner) launchRemote(ctx context.Context, id int64, name string, spec a
 	if err := r.Store.DB.QueryRowContext(ctx, `SELECT no_project_settings,machine,repo FROM threads WHERE id=?`, int64(thread)).Scan(&spec.NoProjectSettings, &machine, &repo); err != nil {
 		return agent.Spec{}, err
 	}
+	spec.NoProjectSettings = spec.NoProjectSettings || r.othersReach(scope, ad)
 	if err := r.reserveRun(ctx, id); err != nil {
 		return agent.Spec{}, err
 	}

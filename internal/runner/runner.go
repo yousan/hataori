@@ -128,6 +128,14 @@ type Runner struct {
 	// repo: the config's, and those the owner trusted from a blocked start
 	// (core.Core.TrustedFiles). It is called at every launch; nil gives none.
 	TrustFiles func(ctx context.Context, scope, repo string) []string
+	// OthersReach says whether people other than the owner may act on the
+	// threads of scope. They may only through a shared login, and the
+	// project's and the local settings of a workspace, which they can have
+	// the agent write, could choose another login, such as the owner's
+	// subscription (#2046). So every launch of a session of such a scope
+	// leaves those settings out (agent.Spec.NoProjectSettings), when its
+	// agent can. nil: no scope is.
+	OthersReach func(scope string) bool
 	// RepositoryEnv is the loaded config's environment by repository address,
 	// matched exactly. Local launches apply it after the adapter's environment;
 	// remote launches warn when it would match. Running sessions keep theirs.
@@ -329,6 +337,13 @@ type Confined struct {
 
 // confinement returns the thread and scope of session id, and whether its
 // thread was started confined.
+// othersReach says whether a launch of ad for a thread of scope leaves the
+// workspace's settings out because people other than the owner reach it
+// (OthersReach).
+func (r *Runner) othersReach(scope string, ad agent.Adapter) bool {
+	return r.OthersReach != nil && r.OthersReach(scope) && agent.CanOmitProjectSettings(ad)
+}
+
 func (r *Runner) confinement(ctx context.Context, id int64) (control.ThreadID, string, bool, error) {
 	var (
 		thread   int64
@@ -442,6 +457,7 @@ func (r *Runner) launch(ctx context.Context, id int64, agentName string, ad agen
 		Scan(&repo, &spec.NoProjectSettings); err != nil {
 		return agent.Spec{}, fmt.Errorf("runner: session %d: the thread's repository: %w", id, err)
 	}
+	spec.NoProjectSettings = spec.NoProjectSettings || r.othersReach(scope, ad)
 	if r.TrustFiles != nil {
 		spec.TrustFiles = r.TrustFiles(ctx, scope, repo)
 	}
