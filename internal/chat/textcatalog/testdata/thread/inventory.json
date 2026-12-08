@@ -382,12 +382,11 @@
   {
     "id": "thread.stop.refused",
     "path": "internal/chat/stopbutton.go",
-    "symbol": "pressStop",
-    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "symbol": "stopRefusedText",
+    "sha": "9d74ca322b85cef48cdaef92c7850ca157d015fc",
     "literals": [
-      "Nothing was stopped: ",
-      "."
+      "thread.stop.refused"
     ],
-    "expression": "\"Nothing was stopped: \" + err.Error() + \".\""
+    "expression": "catalog.Render(\"thread.stop.refused\", language, map[string]string{\"reason\": reason})"
   }
 ]

@@ -11,7 +11,7 @@ constants, string concatenation and already formatted values. A producer change
 requires reinspection of this inventory and the corresponding examples.
 A record whose expression renders its own entry from this catalog
 (`catalog.Render`), as `thread.reopen.refused` in `reopenRefusedText` since
-#1961, has no English to reconstruct: the catalog's English is the text, and
+#1961 and `thread.stop.refused` in `stopRefusedText` since #2002, has no English to reconstruct: the catalog's English is the text, and
 the producer's own tests pin it to the words posted before.
 `examples.json` records the exact English and Japanese result for every ID.
 These are synthetic application wording examples, not service/agent captures.
