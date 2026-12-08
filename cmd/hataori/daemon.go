@@ -1065,6 +1065,11 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 				archive[s.Key] = true
 			}
 		}
+		// The language of the scopes of every client, as archive above.
+		languages := map[string]string{}
+		for _, s := range cfg.Scopes {
+			languages[s.Key] = s.Language
+		}
 		// The channels of this client that may show other scopes' threads.
 		showIn := map[string][]string{}
 		for _, s := range cfg.Scopes {
@@ -1081,7 +1086,7 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 			progressModes[s.Key] = s.ProgressLogMode
 		}
 		fe := &chat.FrontEnd{Name: name, Driver: d, API: c.As, Trigger: cfg.Trigger, People: cfg.People, Language: cfg.Language,
-			Scopes: scopes, ShowIn: showIn, ArchiveWhenAsleep: archive, Supervisors: posts, Supervisor: c.SupervisorThread, Log: lg.With("client", name), Instance: filepath.Base(root),
+			Scopes: scopes, ShowIn: showIn, ArchiveWhenAsleep: archive, Supervisors: posts, Languages: languages, Supervisor: c.SupervisorThread, Log: lg.With("client", name), Instance: filepath.Base(root),
 			Drivers:          func(client string) surface.Driver { return drivers[client] },
 			Outbox:           &chat.Outbox{Store: st, Client: name, Driver: d, People: cfg.People, Log: lg.With("client", name)},
 			ProgressLogs:     progressLogs,

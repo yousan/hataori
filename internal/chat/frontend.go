@@ -72,6 +72,10 @@ type FrontEnd struct {
 	// scope's supervisor, by scope, of any client: a link here may show
 	// another client's scope (#657).
 	Supervisors map[string]Posts
+	// Languages is the configured language of each scope, of any client,
+	// by scope: a link here may show another client's scope, whose
+	// messages are in its language (ScopeLanguage).
+	Languages map[string]string
 	// CheckCall authorizes before the front end asks the service or stores a call.
 	CheckCall func(scope, from string) error
 	// Converse starts or retries a conversation as the message's author.
