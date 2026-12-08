@@ -114,3 +114,86 @@ func TestOutsidePendingPostAndQuietMentionsAreRechecked(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestQuietEndMentionsEachNameByItsOwnTurn: the end-of-quiet-hours post
+// checks each mention against the turn that named it, not against the
+// newest one (#2016).
+func TestQuietEndMentionsEachNameByItsOwnTurn(t *testing.T) {
+	ctx := context.Background()
+	f := newFront(t, workspaces{})
+	id, _ := f.started(t)
+	f.setKind(t, id, control.KindSupervisor)
+	if err := f.core.Machine.Apply(ctx, 1, session.Input{Kind: session.AgentEvent, Agent: agent.Event{Kind: agent.SessionReady, Seq: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	api := f.core.As(control.Caller{Principal: "owner", Scopes: []string{channel}, May: control.OpSend})
+	if err := api.Send(ctx, id, "first", control.Input{Text: "first"}, control.Refuse); err != nil {
+		t.Fatal(err)
+	}
+	// An unmarked turn names hook.
+	first := f.event(t, id, "text", map[string]any{"text": "@hook", "final": true})
+	var seq uint64
+	if err := f.core.Store.DB.QueryRow(`SELECT last_seq FROM sessions WHERE id = 1`).Scan(&seq); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.core.Machine.Apply(ctx, 1, session.Input{Kind: session.AgentEvent, Agent: agent.Event{Seq: seq + 1, Kind: agent.TurnEnded, Status: agent.Completed}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := api.Send(ctx, id, "second", control.Input{Text: "second"}, control.Refuse); err != nil {
+		t.Fatal(err)
+	}
+	// The next turn, whose last person is owner, names owner and grace.
+	second := f.event(t, id, "text", map[string]any{"text": "@owner @grace", "final": true})
+	if err := f.core.Store.Update(ctx, func(tx *store.Tx) error {
+		for name, pos := range map[string]uint64{"hook": first, "owner": second, "grace": second} {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO chat_named (client, thread, end_at, name, times, pos) VALUES ('chat', ?, 1, ?, 1, ?)`, int64(id), name, pos); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	end := func() dueQuietEnd {
+		t.Helper()
+		var ends []dueQuietEnd
+		if err := f.core.Store.Update(ctx, func(tx *store.Tx) (err error) {
+			ends, err = f.fe.dueQuietEnds(ctx, tx, 2, 0)
+			return err
+		}); err != nil || len(ends) != 1 {
+			t.Fatalf("quiet ends %+v, %v", ends, err)
+		}
+		return ends[0]
+	}
+	deliver := func(q dueQuietEnd, want []string) {
+		t.Helper()
+		encoded, err := encode(Row{Event: q.pos, Part: quietEndPart, Message: surface.Message{Text: q.text, Notify: q.notify}, notifyAt: q.notifyAt})
+		if err != nil {
+			t.Fatal(err)
+		}
+		driver := fake.New()
+		o := &Outbox{Store: f.core.Store, Client: "chat", Driver: driver, People: testPeople(), Log: f.fe.Log}
+		conv := surface.Conversation{Channel: channel, Thread: "quiet-end"}
+		if got := o.send(ctx, conv, pending{event: q.pos, part: quietEndPart, message: encoded}); got != posted {
+			t.Fatalf("outcome: %v", got)
+		}
+		calls := driver.Calls(conv)
+		if len(calls) != 1 || !reflect.DeepEqual(calls[0].Message.Notify, want) {
+			t.Fatalf("mentions %+v; want %v", calls, want)
+		}
+	}
+	// Written while the second turn was unmarked, then the turn is marked
+	// before the post is sent: grace is no longer mentioned, hook still is.
+	before := end()
+	if !reflect.DeepEqual(before.notify, []string{outsider, hook, owner}) {
+		t.Fatalf("unmarked mentions %v", before.notify)
+	}
+	if err := f.core.Store.Update(ctx, func(tx *store.Tx) error {
+		return store.MarkConversation(ctx, tx, id, "", []control.OutsideText{{Kind: "message", ID: "late-outside"}})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	deliver(before, []string{hook, owner})
+	// Written after the turn was marked: the same.
+	deliver(end(), []string{hook, owner})
+}
