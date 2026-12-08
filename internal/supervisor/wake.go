@@ -1352,7 +1352,9 @@ func (r *waking) prepare(ctx context.Context) (*wake, bool, error) {
 		}
 		if !until.IsZero() {
 			// Held: the turn ends wait for it, with what comes meanwhile.
-			if r.later == nil {
+			// The earliest hold is rechecked: a gate may have let some
+			// through a longer hold that a later gate holds a shorter while.
+			if r.later == nil || until.Before(r.until) {
 				r.until = until
 				r.hold()
 			}
@@ -2007,6 +2009,17 @@ type Line struct {
 	// thread's output to this session of the supervisor, not its last
 	// output (#673).
 	Since bool
+	// Open are the thread's requests still open as the digest is made,
+	// after a turn that completed: a non-blocking question ends its turn
+	// completed, and the worker still waits for its answer (#1987).
+	Open []Open
+}
+
+// Open is a request a thread waits on after its turn completed.
+type Open struct {
+	Approval bool
+	Text     string // what it asks, at most the cap
+	Cut      int    // the cap, when Text was cut to it; 0 when not
 }
 
 // Failure is why a thread's session could not start.
@@ -2077,6 +2090,40 @@ func (l Line) failed(b *strings.Builder) {
 	}
 }
 
+// waits writes, after "completed", that the thread waits for an answer to
+// its open requests; nothing when it has none.
+func (l Line) waits(b *strings.Builder) {
+	switch {
+	case len(l.Open) > 1:
+		fmt.Fprintf(b, ", but it waits for answers to %d open requests", len(l.Open))
+	case len(l.Open) == 1 && l.Open[0].Approval:
+		b.WriteString(", but it waits for an answer to an open request for approval")
+	case len(l.Open) == 1:
+		b.WriteString(", but it waits for an answer to an open question")
+	}
+}
+
+// write writes the lines of an open request: what it asks, quoted as a
+// thread's output is.
+func (o Open) write(b *strings.Builder) {
+	what := "Open question"
+	if o.Approval {
+		what = "Open request for approval"
+	}
+	switch {
+	case o.Text == "":
+		fmt.Fprintf(b, "%s: no text.\n", what)
+		return
+	case o.Cut > 0:
+		fmt.Fprintf(b, "%s, cut to its last %d bytes:\n", what, o.Cut)
+	default:
+		fmt.Fprintf(b, "%s:\n", what)
+	}
+	for _, line := range strings.Split(o.Text, "\n") {
+		b.WriteString(strings.TrimRight("> "+line, " ") + "\n")
+	}
+}
+
 // LineOf is the digest line of a thread whose last turn end is e, from
 // the thread as read: its last output is cut to max bytes, at a character.
 func LineOf(e control.Event, d control.ThreadDetail, max int) Line {
@@ -2088,6 +2135,13 @@ func LineOf(e control.Event, d control.ThreadDetail, max int) Line {
 	json.Unmarshal(e.Data, &end) // the store checked the event against its schema
 	l := Line{Thread: e.Thread, Title: d.Title, Outcome: end.Outcome, Reason: end.Reason, Background: end.Background}
 	l.Last, l.Cut = tail(strings.TrimRight(d.Recent, "\n"), max)
+	if l.Outcome == "completion" {
+		for _, r := range d.Requests {
+			o := Open{Approval: r.Kind == control.Approval}
+			o.Text, o.Cut = tail(strings.TrimRight(noteLines.Replace(r.Text), "\n"), max)
+			l.Open = append(l.Open, o)
+		}
+	}
 	return l
 }
 
@@ -2233,6 +2287,7 @@ func Digest(lines []Line, more, due int, decided ...Decision) string {
 		switch l.Outcome {
 		case "completion":
 			b.WriteString("completed")
+			l.waits(&b)
 		case "blocked":
 			b.WriteString("blocked on a question")
 		case "failure":
@@ -2265,6 +2320,9 @@ func Digest(lines []Line, more, due int, decided ...Decision) string {
 			for _, line := range strings.Split(l.Last, "\n") {
 				b.WriteString(strings.TrimRight("> "+line, " ") + "\n")
 			}
+		}
+		for _, o := range l.Open {
+			o.write(&b)
 		}
 		if l.Failed != nil {
 			l.failed(&b)

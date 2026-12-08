@@ -129,6 +129,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			Autonomy: sv.Autonomy, Trusted: sv.TrustedAuthors,
 			Limits:          supervisor.Limits{Turns: sv.TurnsPerHour, Sends: sv.SendsPerHour, Tokens: sv.TokensPerDay},
 			QuietHoursShare: sv.QuietHoursShare,
+			WindowPolicy:    windowPolicy(sv),
 			RemindersMax:    sv.RemindersMax, Report: sv.Report, ReportEvery: sv.ReportEvery, Mention: sv.Mention, QuietHours: sv.QuietHours,
 			Files: sv.Files, Conversations: sv.Conversations}
 	}
@@ -492,6 +493,12 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			budgets[s.Key] = &supervisor.Budget{Core: c, Scope: s.Key, Zone: m.Zone, Log: lg,
 				QuietHours: sv.QuietHours, QuietHoursShare: sv.QuietHoursShare,
 				Limits: supervisor.Limits{Turns: sv.TurnsPerHour, Sends: sv.SendsPerHour, Tokens: sv.TokensPerDay}, Tell: tell}
+			// Its provider window pace (#1813): at the call, around the
+			// budget's count, and as the waker's last gate.
+			if p := windowPolicy(sv); p.Enabled {
+				b := budgets[s.Key]
+				b.Window = &supervisor.WindowPacer{Budget: b, Policy: p}
+			}
 			reminders[s.Key] = supervisor.NewReminders(c, s.Key, sv.RemindersMax, lg)
 			guards[s.Key] = &supervisor.LoopGuard{Core: c, Scope: s.Key, Cycles: sv.LoopCycles, Tell: tell, Log: lg}
 		}
@@ -681,9 +688,15 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			}
 			// The loop guard goes before the budget, so that the threads it
 			// drops spend nothing.
+			// The window pace goes after it, so that its hard stop holds the
+			// budget's exceptions too.
 			b := budgets[s.Key]
+			gates := []supervisor.Gate{guards[s.Key], b}
+			if b.Window != nil {
+				gates = append(gates, b.Window)
+			}
 			w := &supervisor.Waker{Core: c, Scope: s.Key, Owner: control.Principal(cfg.Owner), Quiet: s.Supervisor.Quiet,
-				OutputMax: s.Supervisor.OutputMax, ThreadsMax: s.Supervisor.ThreadsMax, Gates: []supervisor.Gate{guards[s.Key], b}, Budget: b, Log: lg,
+				OutputMax: s.Supervisor.OutputMax, ThreadsMax: s.Supervisor.ThreadsMax, Gates: gates, Budget: b, Log: lg,
 				Files: sv, Tell: tellIn[s.Key], Sleep: r.SleepUnlessAsked, Reminders: reminders[s.Key]}
 			// Each wake finds the current content of the scope's files in
 			// docs/ (#640).
@@ -1000,6 +1013,12 @@ func sessionKey(root *os.Root) ([]byte, error) {
 		return nil, fmt.Errorf("dashboard: %w", err)
 	}
 	return key, nil
+}
+
+// windowPolicy is a scope's provider window pace (#1813); off unless its
+// supervisor section sets window_pace.
+func windowPolicy(sv *instance.Supervisor) supervisor.WindowPolicy {
+	return supervisor.WindowPolicy{Enabled: sv.WindowPace, Margin: sv.WindowMargin, Stop: sv.WindowStop}
 }
 
 // supervisorPosts is what a scope's supervisor section says the chat front
