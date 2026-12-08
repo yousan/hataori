@@ -419,13 +419,7 @@ func (r *Runner) actRemote(lv *live, a agent.Actions, failed func(bool)) (result
 	}
 	defer func() {
 		if result != nil && remoteFailure && r.AwayEnabled {
-			key, err := r.sessionMachine(lv.id)
-			if err == nil {
-				if m := r.Remotes[key]; m.Failed != nil {
-					m.Failed(result)
-				}
-			}
-			r.noteRemoteReadFailure(lv)
+			r.noteRemoteFailure(lv, result)
 		}
 	}()
 	remote, ok := lv.io.(*machineio.Remote)
@@ -485,8 +479,7 @@ func (r *Runner) actRemote(lv *live, a agent.Actions, failed func(bool)) (result
 			return &holder.NotSent{Err: err}
 		}
 		if err := r.machineEffectFor(ctx, lv, remote, m, inputs...); err != nil {
-			var local *localMachineActionError
-			remoteFailure = !errors.As(err, &local)
+			remoteFailure = !actionOnlyFailure(err)
 			var nothing *holder.NotSent
 			failed(errors.As(err, &nothing))
 			return err
@@ -518,12 +511,31 @@ func (r *Runner) actRemote(lv *live, a agent.Actions, failed func(bool)) (result
 			return &holder.NotSent{Err: err}
 		}
 		if err := r.machineEffectFor(ctx, lv, remote, m, inputs...); err != nil {
-			var local *localMachineActionError
-			remoteFailure = !errors.As(err, &local)
+			remoteFailure = !actionOnlyFailure(err)
 			return err
 		}
 	}
 	return nil
+}
+
+// actionOnlyFailure reports an error that ends one action and says nothing
+// about the machine's connection: a failure proven to precede the effect RPC,
+// or the worker's own complete refusal of this effect. A refusal whose code
+// describes the worker or the connection itself still counts against it.
+func actionOnlyFailure(err error) bool {
+	var local *localMachineActionError
+	if errors.As(err, &local) {
+		return true
+	}
+	var refused *machineio.Refused
+	if !errors.As(err, &refused) {
+		return false
+	}
+	switch refused.Code {
+	case "unavailable", "binding", "incompatible_major", "invalid_message":
+		return false
+	}
+	return true
 }
 
 // localMachineActionError marks failures proven to precede the effect RPC.
