@@ -1540,6 +1540,12 @@ func (r *Runner) revalidatePending(lv *live, pending int64, answer bool) error {
 	if r.RevalidatePending != nil {
 		if err := r.RevalidatePending(context.Background(), lv.id, pending); err != nil {
 			if errors.Is(err, core.ErrMachineUnchecked) {
+				if errors.Is(err, core.ErrPendingCheckFailed) {
+					// A failed read is no refusal: the row stays queued.
+					// Recheck it at the next poll, and let no later row
+					// overtake it meanwhile.
+					lv.warmPending, lv.pending = true, true
+				}
 				return err
 			}
 			data, _ := json.Marshal(map[string]any{"action": "pending input", "state": "refused", "reason": "authorization or scope changed; queued delivery was withdrawn"})
