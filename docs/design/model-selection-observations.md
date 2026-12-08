@@ -67,7 +67,7 @@ opaque Revision. Its smallest safe producer covers **one complete target**
 represent an arbitrary heterogeneous set by assuming the local sample applies.
 Until an adapter-owned aggregate explicitly validates complete target coverage
 and identical resolved pairs, heterogeneous/partial coverage stays unknown.
-No collector or aggregate is implemented in this continuation.
+No aggregate is implemented; the local producer below covers one target.
 
 The outer Revision covers target coverage, binding, launch policy and
 observation validity. Expiry, disconnect/rebind, boot/version/policy changes
@@ -124,25 +124,53 @@ The smallest unresolved producer handoff is therefore a named implementation
 owner plus an exact read-only inventory signature and invalidation/expiry
 semantics. A single-target local producer may be developed independently of
 the remote wire extension if it proves complete local-only eligibility and
-returns unknown otherwise. No current source assigns that new seam, so this
-document proposes it for supervisor dispatch rather than inventing an owner
-or claiming a blanket release. Runtime collection stays outside this task.
+returns unknown otherwise. The supervisor has since assigned that local
+producer to #1230 (below). Runtime collection stays outside this task.
 
-The proposed internal producer seam is
-`ReadSelectionCandidates(scope, selected string, now time.Time) CandidateSnapshot`.
-`CandidateSnapshot` contains Complete, CoverageRevision and Candidates. Each
-candidate supplies TargetKey, AgentConfigKey, BindingGeneration,
-ObservationGeneration (including local epoch or remote connection/boot),
-CLIVersion, Platform, LaunchPolicyRevision, AdapterEvidenceRevision and
-ExpiresAt. These are proposed names, not implemented/exported DTOs or wire
-fields. The accessor only copies previously observed trusted data; no probe,
-reconciliation or transaction is started. Missing, incomplete or expired data
-cannot produce a supported ModelSelectionEvidence. A target-generation token
-from this snapshot also needs the existing dispatch/admission owner to compare
-it just before the selected launch effect. The minimal first handoff is that
-producer signature plus ownership/lifetime/invalidation rules and synthetic
-coverage/expiry tests, not credentials, a machine-wide file release or a new
-permission decision.
+### Local producer (implemented)
+
+The supervisor assigned the pure local producer to #1230. It lives only in the
+new files internal/core/selection_candidates.go and its test; no existing hunk
+is edited.
+
+- `SelectionObservations` holds local samples in memory. `Record` takes a
+  `SelectionSample` (agent, CLI version, platform, opaque launch-policy
+  identity, expiry) and refuses one with any field empty. Nothing is filled
+  from a default, `runtime.GOOS`, a model label or another target. `Forget`
+  drops a sample. Each record or forget gets a new generation under a random
+  per-process epoch, so a return to earlier values (A -> B -> A) or a restart
+  never reproduces an earlier revision. A restart starts with no samples.
+- `Core.ReadSelectionCandidates(obs, scope, selected, now) CandidateSnapshot`
+  lists every target the configuration lets the scope's ordinary starts of the
+  agent use (implicit local, or every allowed placement machine, whether or not
+  it is ready). It copies the recorded local sample and starts no probe,
+  reconciliation, transaction or process. A remote target is always "not
+  observed". The snapshot is complete only when every eligible target has a
+  current, unexpired sample for that agent.
+- `SelectionEvidence(snapshot, validator)` yields ModelSelectionEvidence only
+  for a complete snapshot of exactly one observed target; anything else is the
+  empty evidence, which the model controls read as unknown and refuse.
+  `Core.LocalSelectionEvidence` adapts it to `ModelControlService.Evidence`.
+
+Synthetic tests cover each unknown case (no sample, expired, other agent,
+forgotten, scope or agent excluding local, remote also eligible), refusal of
+incomplete samples, revision non-reuse across A -> B -> A and a new epoch, and
+the model controls end to end: unknown refuses, a sample makes the pair
+supported, a re-observation invalidates a held version, expiry returns to
+unknown.
+
+**Not done here, and the exact remaining gap.** Nothing calls `Record` yet,
+and the daemon does not construct ModelControlService. The only local source of
+a CLI version today is `agent.Health.Version` from `Adapter.Probe`, called in
+the local `p.Observe` closure in cmd/hataori/placement.go (machine-core #963,
+PR #1090). It discards the version, and it does not exist in never-enabled
+implicit-local mode. A launch-policy identity and an expiry are not produced by
+any adapter today. Feeding `Record` therefore needs either a narrow hunk in
+that closure (owner: machine-core) or a new, separately authorized local
+observation. Neither is taken or inferred here. Platform must also come from
+that observer, not from a default. Remote targets stay unknown until the
+worker-protocol owner (#966) releases an observation capability and real
+evidence exists. No protocol version is allocated here.
 
 ## Dispatch-ready boundaries
 
