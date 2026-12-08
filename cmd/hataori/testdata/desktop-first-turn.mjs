@@ -52,6 +52,29 @@ function report(label, value, fixture = false) {
 function expectedRegression(error) {
   try { return error?.message === 'EXPECTED_UNTAKEABLE_READY_STILL_CREATING'; } catch { return false; }
 }
+// Fixed-schema evidence only: no text, URLs, exception values or stack data.
+// Cumulative lifecycle flags do not establish which assertion failed.
+const firstScreenStages = { contentsCreated: false, loadStarted: false, domReady: false, loadFinished: false, loadFailed: false, preloadFailed: false, rendererGone: false };
+function observeFirstScreen(contents) {
+  firstScreenStages.contentsCreated = true;
+  for (const [event, key] of [['did-start-loading', 'loadStarted'], ['dom-ready', 'domReady'], ['did-finish-load', 'loadFinished'], ['did-fail-load', 'loadFailed'], ['preload-error', 'preloadFailed'], ['render-process-gone', 'rendererGone']]) contents.on(event, () => { firstScreenStages[key] = true; });
+}
+async function firstScreenState() {
+  const state = { ...firstScreenStages, windowAvailable: false, snapshotRead: false, documentLoading: false, documentInteractive: false, documentComplete: false, headingPresent: false, editableTextareaPresent: false, rootPresent: false, rootHasChildren: false };
+  try {
+    state.windowAvailable = !!window && !window.isDestroyed() && !window.webContents.isDestroyed();
+    if (state.windowAvailable) {
+      const snapshot = await cleanupBounded(window.webContents.executeJavaScript(`(() => {
+        const root = document.getElementById('root');
+        return { documentLoading: document.readyState === 'loading', documentInteractive: document.readyState === 'interactive', documentComplete: document.readyState === 'complete', headingPresent: !!document.querySelector('h1'), editableTextareaPresent: !!document.querySelector('textarea:not([readonly])'), rootPresent: !!root, rootHasChildren: !!root?.firstElementChild };
+      })()`), 2000);
+      // Never serialize the returned object: accept only explicit boolean keys.
+      for (const key of ['documentLoading', 'documentInteractive', 'documentComplete', 'headingPresent', 'editableTextareaPresent', 'rootPresent', 'rootHasChildren']) state[key] = snapshot?.[key] === true;
+      state.snapshotRead = true;
+    }
+  } catch { /* Missing state is evidence, never a reason to skip cleanup. */ }
+  return JSON.stringify(state);
+}
 const pending = new Map();
 const fatal = new Promise((_, reject) => { fatalReject = reject; });
 fatal.catch(() => {});
@@ -82,6 +105,7 @@ async function tell(command, name) { active(); const next = event(name); child.s
 async function initialize() {
   app.enableSandbox();
   app.commandLine.appendSwitch('lang', 'en-US');
+  app.on('web-contents-created', (_event, contents) => observeFirstScreen(contents));
   app.on('window-all-closed', () => {});
   app.on('browser-window-created', (_event, created) => { if (aborted) created.destroy(); else window = created; });
   protocol.registerSchemesAsPrivileged([{ scheme: 'hataori-desktop', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } }]);
@@ -206,6 +230,7 @@ async function finish(error) {
   aborted = true;
   let code = error ? 1 : 0;
   ending = true;
+  const screenState = error && !expectedRegression(error) ? await firstScreenState() : undefined;
   for (const p of pending.values()) p.reject(Error('Private proof cleanup')); pending.clear();
   let clean = true;
   for (const close of [() => transport?.close(), () => window?.destroy(), () => child?.stdin.end()]) {
@@ -218,7 +243,7 @@ async function finish(error) {
   if (clean) console.log('PASS first-local-1194 owned-cleanup-joined; named-Go-test-PASS; no-skip');
   else { code = 2; console.error('First-screen owned cleanup or named Go test refused'); }
   if ((error && !expectedRegression(error)) || !clean) {
-    report('Private fixture status', childExit || 'no close status received', true);
+    report('Private fixture status', (childExit || 'no close status received') + (screenState ? '\nFirst-local boolean failure snapshot: ' + screenState : ''), true);
     report('Private fixture stdout', childLog, true);
     report('Private fixture stderr', childStderr, true);
     if (fatalError) report('Private fixture failure', fatalError);
