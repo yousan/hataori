@@ -182,6 +182,12 @@ type Supervisor struct {
 	Model        string // "model": the selected agent's model order when empty
 	Effort       string // "effort": supervisor.DefaultEffort when empty
 	Instructions string // "instructions": the config's instructions, last in the config's layer of the supervisor's (#656)
+	// "window_pace", "window_margin" (5 when absent) and "window_stop" (95
+	// when absent): the provider window pace (#1813). Margin and Stop are
+	// percentages.
+	WindowPace   bool
+	WindowMargin float64
+	WindowStop   float64
 	// Quiet is how long the supervisor's waker waits after the first event
 	// that wakes it, folding the events until then into one message.
 	// "quiet"; 30 seconds when absent.
@@ -200,6 +206,9 @@ type Supervisor struct {
 	TurnsPerHour int
 	SendsPerHour int
 	TokensPerDay int64
+	// QuietHoursShare optionally caps automatic wakes during QuietHours at
+	// this fraction of TokensPerDay; nil preserves the ordinary daily cap.
+	QuietHoursShare *float64
 	// LoopCycles is how many cycles with the supervisor a thread goes
 	// through, with no person's message in between, before it no longer
 	// wakes it. "loop_cycles"; 3 when absent; 0 turns the guard off.
@@ -350,6 +359,9 @@ type fileSupervisor struct {
 	Model          string   `json:"model"`
 	Effort         string   `json:"effort"`
 	Instructions   string   `json:"instructions"`
+	WindowPace     bool     `json:"window_pace"`
+	WindowMargin   *float64 `json:"window_margin"`
+	WindowStop     *float64 `json:"window_stop"`
 	Quiet          string   `json:"quiet"`
 	OutputMax      *int     `json:"output_max"`
 	ThreadsMax     *int     `json:"threads_max"`
@@ -373,6 +385,8 @@ type fileSupervisor struct {
 		Zone string `json:"zone"`
 	} `json:"quiet_hours"`
 	Workers json.RawMessage `json:"workers"`
+
+	QuietHoursShare *float64 `json:"quiet_hours_share"`
 }
 
 // Dashboard is the "dashboard" section of the config: a loopback listener,
@@ -801,6 +815,9 @@ func ParseConfig(data []byte) (*Config, error) {
 					return nil, fmt.Errorf("config: key %q: %v", key+".supervisor.agent", err)
 				}
 			}
+			if err := sv.windowPacing(sc.Supervisor, key+".supervisor"); err != nil {
+				return nil, err
+			}
 			if q := strings.TrimSpace(sv.Quiet); q != "" {
 				d, err := time.ParseDuration(q)
 				if err != nil || d <= 0 {
@@ -883,6 +900,12 @@ func ParseConfig(data []byte) (*Config, error) {
 			}
 			if err := sc.Supervisor.posts(sv, key+".supervisor"); err != nil {
 				return nil, err
+			}
+			if v := sv.QuietHoursShare; v != nil {
+				if *v < 0 || *v > 1 || sc.Supervisor.QuietHours == nil || sc.Supervisor.TokensPerDay == 0 {
+					return nil, fmt.Errorf("config: key %q: requires a fraction from 0 to 1, quiet_hours and positive tokens_per_day", key+".supervisor.quiet_hours_share")
+				}
+				sc.Supervisor.QuietHoursShare = v
 			}
 			if len(sv.Workers) != 0 {
 				if err := json.Unmarshal(sv.Workers, &sc.Supervisor.Workers); err != nil || sc.Supervisor.Workers < 0 {

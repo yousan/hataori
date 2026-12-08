@@ -153,6 +153,9 @@ func (d *DeferredInputs) RevalidateTx(ctx context.Context, tx *store.Tx, sid int
 	if err == nil {
 		_, err = d.targetTx(ctx, tx, r)
 	}
+	if isReadFailure(err) {
+		return err // decided nothing: the accepted record and its input wait
+	}
 	if err != nil {
 		if e := d.transitionTx(ctx, tx, &r, "refused", "deferred authorization, target or question changed before handoff"); e != nil {
 			return e

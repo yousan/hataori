@@ -1901,7 +1901,7 @@ Exactly one per turn.
 | `by` | string | required | who started it, as in `turn_started` |
 | `principal` | string | optional | as in `turn_started` |
 | `from` | string | optional | as in `turn_started`; since 1.6 |
-| `outcome` | string | required | `completion`, `blocked` (on a question) or `failure` |
+| `outcome` | string | required | `completion`, `blocked` (on an approval or a question that stops the agent's work) or `failure`. A `completion` (or a `failure`) may leave a non-blocking question open (see `request`): a reader finds the open ones in `ThreadDetail`'s `requests`, or as the `request` events of the current session with no later `answer` or `request_withdrawn` that names them |
 | `reason` | string | optional | for a failure: `limit`, `login`, `api_error`, `crashed`, `interrupted`, `not delivered`, `the window took no input`, ...; since 3.45, `unavailable` means the provider rejected access, distinct from quota exhaustion or an expired login |
 | `detail` | string | optional | the agent's explanation of a failed turn, when supplied; text, omitted for a reader that may not read it; since 3.45 |
 | `background` | integer | required | background tasks still running; a reader that wants "really finished" waits for 0. After a failure it is the last count the agent gave, with the starts and ends learned since, an estimate until a turn completes |
@@ -2002,7 +2002,7 @@ Since 3.39. Input of a conversation with the supervisor waits for others (`Send`
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
 | `session` | integer | required | the session |
-| `turn` | integer | required | the turn the answer starts |
+| `turn` | integer | required | the turn the answer starts; an answer given while a turn runs, to a non-blocking question (see `request`), starts no turn and names the running turn, in which it is recorded |
 | `text` | string | optional | the answer |
 | `principal` | string | optional | the person who gave it; since 2.2 |
 | `from` | string | optional | the `<client>:<id>` it came from, as in `thread_created`; since 2.2 |
@@ -2160,7 +2160,7 @@ A deferred proposal's `failed` outcome carries no code yet.
 
 ### Event `request`
 
-The agent asks a question or an approval; the turn ends `blocked`.
+The agent asks a question or an approval. An approval, and a question that stops the agent's work, end the turn `blocked`: the thread waits for the answer. A question the agent asks without stopping its work (non-blocking, as Codex's asynchronous questions are) ends nothing: the turn goes on and usually ends `completion`, and the question can be answered while it runs or after it ended. Either way the question stays open until an `answer` or a `request_withdrawn` names it, or its session ends; while it is open, `ThreadDetail` lists it in `requests`.
 
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
