@@ -14,6 +14,11 @@ import (
 // records. Other incomplete observations retain their existing refusal/retry.
 // Readable files are always checked, even for an otherwise exempt process.
 func (c *checker) unreadableProcess(f openFile) (ignore bool, command string) {
+	// Mirror pack pruning also uses processes(), without a workspace root.
+	// Its immediate deletion has neither this boundary nor trash retention.
+	if !filepath.IsAbs(c.root) || !within(c.top, filepath.Join(c.root, Dir)) {
+		return false, ""
+	}
 	canonical := func(s string) bool {
 		n, err := strconv.ParseUint(s, 10, 32)
 		return err == nil && n > 0 && strconv.FormatUint(n, 10) == s

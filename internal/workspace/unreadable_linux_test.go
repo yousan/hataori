@@ -46,6 +46,9 @@ func TestUnreadableLinuxProcessPolicy(t *testing.T) {
 		{name: "missing UID", mode: 0700, metadata: "missing UID", want: UnknownUse},
 		{name: "mixed UID", mode: 0700, metadata: "mixed UID", want: UnknownUse},
 		{name: "symlink boundary", mode: 0700, metadata: "symlink boundary", want: UnknownUse},
+		{name: "mirror probe without root", mode: 0700, metadata: "no root", want: UnknownUse},
+		{name: "mirror probe outside boundary", mode: 0700, metadata: "outside boundary", want: UnknownUse},
+		{name: "non-workspace own command", owner: uid, mode: 0700, metadata: "no root", ignore: true, want: UnknownUse},
 		{name: "cwd still used by ignored command", owner: uid, mode: 0700, ignore: true, scenario: "in use", want: InUse},
 		{name: "cwd still used by other user", mode: 0700, scenario: "in use", want: InUse},
 		{name: "file still used by ignored command", owner: uid, mode: 0700, ignore: true, scenario: "in use file", want: InUse},
@@ -126,6 +129,13 @@ func TestUnreadableLinuxProcessPolicy(t *testing.T) {
 			t.Setenv("PATH", bin+string(filepath.ListSeparator)+os.Getenv("PATH"))
 			t.Setenv("HATAORI_SYNTHETIC_PROCESS_PROOF", config)
 			c := &checker{ctx: context.Background(), root: root, top: top, procRoot: proc}
+			switch tc.metadata {
+			case "no root":
+				c.root = ""
+				t.Chdir(root) // A relative "workspaces" here would pass the mode check.
+			case "outside boundary":
+				c.root = filepath.Join(root, "unrelated")
+			}
 			if tc.ignore {
 				c.r.UnreadableIgnore = []string{command}
 			}
