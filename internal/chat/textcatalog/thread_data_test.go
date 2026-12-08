@@ -285,6 +285,14 @@ func TestThreadDataSourceInventory(t *testing.T) {
 		if producer == nil {
 			t.Fatalf("%s: original expression changed; inspect producer and examples", src.ID)
 		}
+		if call, ok := producer.(*ast.CallExpr); ok && threadDataCode(t, call.Fun) == "catalog.Render" {
+			// Rendered from this catalog (#1961): the entry is the English
+			// now, and the producer's tests pin it to the words before.
+			if len(call.Args) == 0 || threadDataCode(t, call.Args[0]) != strconv.Quote(src.ID) {
+				t.Errorf("%s: producer %s/%s renders another entry", src.ID, src.Path, src.Symbol)
+			}
+			continue
+		}
 		if config != nil {
 			constants["config"] = config
 		} else {

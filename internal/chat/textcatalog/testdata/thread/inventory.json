@@ -233,13 +233,13 @@
   },
   {
     "id": "thread.reopen.refused",
-    "path": "internal/chat/reopen.go",
-    "symbol": "pressReopen",
-    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "path": "internal/chat/reopen_reason.go",
+    "symbol": "reopenRefusedText",
+    "sha": "81f96bcbdd115f04309a465b90d447a43bf673df",
     "literals": [
-      "Not reopened: "
+      "thread.reopen.refused"
     ],
-    "expression": "\"Not reopened: \" + refusal.Reason"
+    "expression": "catalog.Render(\"thread.reopen.refused\", language, map[string]string{\"reason\": reason})"
   },
   {
     "id": "thread.button.reopen",
