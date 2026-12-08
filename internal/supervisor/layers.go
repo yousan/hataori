@@ -193,6 +193,9 @@ func ConfigLayer(sv Scope, forges map[string]forge.Forge) string {
 		"the first turn end of a thread you started for a person's message, and a thread you started that fails to start "+
 		"(one that no person asked for only up to twice turns_per_hour). tokens_per_day holds these two as well.\n",
 		limit(int64(sv.Limits.Turns)), limit(int64(sv.Limits.Sends)), limit(sv.Limits.Tokens))
+	if sv.QuietHoursShare != nil {
+		fmt.Fprintf(&b, "- quiet_hours_share: %g. During quiet_hours, reaching this fraction of the day's token budget holds all automatic wakes until quiet hours end, across midnight and restart too. Pending events are kept. A person's direct message is never held by this budget. Outside quiet hours the ordinary daily cap still applies.\n", *sv.QuietHoursShare)
+	}
 	if sv.WindowPolicy.Enabled {
 		fmt.Fprintf(&b, "- window_pace: true; window_margin: %g percentage points; window_stop: %g%%. "+
 			"New starts, sends and deferred-send reservations wait while a fresh account window is ahead of elapsed time plus the margin. "+

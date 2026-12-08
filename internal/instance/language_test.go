@@ -186,3 +186,110 @@ func TestLanguageConfigOldFormAndUnrelatedSettings(t *testing.T) {
 		t.Fatal("language changed unrelated old-form configuration")
 	}
 }
+
+const scopeLanguageConfig = `{
+  "owner":"ada", "trigger":"!go", "idle":"30m",
+  "people":[{"name":"ada","ids":["chat:a"]},{"name":"bea","ids":["chat:b"]}],
+  "scopes":[
+    {"key":"room","client":"chat","enabled":true,"people":["bea"]},
+    {"key":"hall","client":"chat","enabled":true}
+  ],
+  "drivers":{"chat":{"locale":"ja"}}
+}`
+
+// scopeLanguageFixture sets the instance language, the language of each
+// scope by index and the override of each person by index; nil leaves a key
+// out.
+func scopeLanguageFixture(t *testing.T, instanceLanguage any, scopes, persons map[int]any) []byte {
+	t.Helper()
+	var f map[string]any
+	if err := json.Unmarshal([]byte(scopeLanguageConfig), &f); err != nil {
+		t.Fatal(err)
+	}
+	if instanceLanguage != nil {
+		f["language"] = instanceLanguage
+	}
+	for i, value := range scopes {
+		f["scopes"].([]any)[i].(map[string]any)["language"] = value
+	}
+	for i, value := range persons {
+		f["people"].([]any)[i].(map[string]any)["language"] = value
+	}
+	b, err := json.Marshal(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// scopeFront is a front end with the config's scopes, as the daemon gives them.
+func scopeFront(cfg *instance.Config) *chat.FrontEnd {
+	scopes := map[string]chat.Scope{}
+	for _, s := range cfg.Scopes {
+		scopes[s.Key] = chat.Scope{Enabled: s.Enabled, Language: s.Language}
+	}
+	return &chat.FrontEnd{Name: "chat", Language: cfg.Language, People: cfg.People, Scopes: scopes}
+}
+
+func TestLanguageConfigScope(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		instance         any
+		scopes, persons  map[int]any
+		room, hall, none string // scope languages: set, not set, not configured
+		ada, bea         string // private languages
+	}{
+		{"missing", nil, nil, nil, "en", "en", "en", "en", "en"},
+		{"scope-only", nil, map[int]any{0: " ja "}, nil, "ja", "en", "en", "en", "en"},
+		{"scope-over-instance", "ja", map[int]any{0: "en"}, nil, "en", "ja", "ja", "ja", "ja"},
+		{"empty-scope-inherits", "ja", map[int]any{0: " ", 1: ""}, nil, "ja", "ja", "ja", "ja", "ja"},
+		{"person-not-scope", "en", map[int]any{0: "ja", 1: "ja"}, map[int]any{1: "en"}, "ja", "ja", "en", "en", "en"},
+		{"person-override", "en", map[int]any{0: "en"}, map[int]any{0: "ja"}, "en", "en", "en", "ja", "en"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := instance.ParseConfig(scopeLanguageFixture(t, tc.instance, tc.scopes, tc.persons))
+			if err != nil {
+				t.Fatal(err)
+			}
+			f := scopeFront(cfg)
+			for scope, want := range map[string]string{"room": tc.room, "hall": tc.hall, "elsewhere": tc.none} {
+				if got, err := f.ScopeLanguage(scope); err != nil || got != want {
+					t.Errorf("scope %q language = %q, %v; want %q", scope, got, err, want)
+				}
+			}
+			// Direct messages follow the person or the instance, never a scope.
+			for person, want := range map[string]string{"ada": tc.ada, "bea": tc.bea} {
+				if got, err := f.MessageLanguage(person); err != nil || got != want {
+					t.Errorf("person %q language = %q, %v; want %q", person, got, err, want)
+				}
+			}
+			if !cfg.People.May("bea", "room") || cfg.People.May("bea", "hall") {
+				t.Fatal("scope language changed authorization")
+			}
+		})
+	}
+	if got, err := (&chat.FrontEnd{}).ScopeLanguage("room"); err != nil || got != "en" {
+		t.Fatalf("zero front end = %q, %v", got, err)
+	}
+}
+
+func TestLanguageConfigScopeInvalid(t *testing.T) {
+	for _, value := range []any{"private-invalid-token", "JA", "en-US", true, 42, []any{"private-invalid-token"}, map[string]any{"private": "private-invalid-token"}, map[string]any{"private-invalid-token\n": nil}, []any{nil}} {
+		_, err := instance.ParseConfig(scopeLanguageFixture(t, "ja", map[int]any{0: "en", 1: value}, nil))
+		if err == nil || !strings.Contains(err.Error(), `"scopes[1].language"`) {
+			t.Fatalf("%v: expected exact key error, got %v", value, err)
+		}
+		if strings.Contains(err.Error(), "private-invalid-token") || strings.Contains(err.Error(), "private\"") || strings.Contains(err.Error(), "\n") {
+			t.Fatalf("error disclosed input: %v", err)
+		}
+	}
+	// encoding/json accepts case variants of these keys too.
+	data := scopeLanguageFixture(t, "ja", map[int]any{1: map[string]any{"private-invalid-token\n": nil}}, nil)
+	data = bytes.ReplaceAll(bytes.ReplaceAll(data, []byte(`"scopes"`), []byte(`"Scopes"`)), []byte(`"language"`), []byte(`"Language"`))
+	if _, err := instance.ParseConfig(data); err == nil || !strings.Contains(err.Error(), `"scopes[1].language"`) || strings.Contains(err.Error(), "private-invalid-token") {
+		t.Fatalf("case variant: %v", err)
+	}
+	if _, err := instance.ParseConfig(scopeLanguageFixture(t, "ja", map[int]any{1: nil}, nil)); err == nil || !strings.Contains(err.Error(), `"scopes[1].language"`) {
+		t.Fatalf("null: %v", err)
+	}
+}

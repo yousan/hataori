@@ -1,0 +1,67 @@
+package chat
+
+import (
+	"embed"
+	"io/fs"
+	"sync"
+
+	"github.com/yousan/hataori/internal/chat/textcatalog"
+)
+
+//go:embed textcatalog/data/actionreason.json
+var actionReasonFiles embed.FS
+
+var loadActionReasons = sync.OnceValues(func() (*textcatalog.Catalog, error) {
+	files, err := fs.Sub(actionReasonFiles, "textcatalog/data")
+	if err != nil {
+		return nil, err
+	}
+	return textcatalog.Load(files)
+})
+
+// proposalReasonIDs maps the reason codes of an approved proposal that
+// failed (proposal_answered's reason_code) to their catalog entries. Only
+// these codes are shown in their own words.
+var proposalReasonIDs = map[string]string{
+	"plugin_stopped":   "actionreason.proposal.plugin_stopped",
+	"not_allowed":      "actionreason.proposal.not_allowed",
+	"channel_disabled": "actionreason.proposal.channel_disabled",
+	"no_thread":        "actionreason.proposal.no_thread",
+	"unknown_agent":    "actionreason.proposal.unknown_agent",
+	"unknown_effort":   "actionreason.proposal.unknown_effort",
+	"input_copies":     "actionreason.proposal.input_copies",
+	"no_input":         "actionreason.proposal.no_input",
+}
+
+// proposalReasonGeneric is shown for a reason without a known code, such
+// as one stored before codes, or one from a newer daemon: the daemon's
+// own words are never translated by guessing.
+const proposalReasonGeneric = "actionreason.proposal.unknown"
+
+// proposalReason is why an approved proposal failed, from its code and
+// parameters, in the thread's language.
+func (f *FrontEnd) proposalReason(d eventData) string {
+	language, err := f.MessageLanguage("")
+	if err != nil {
+		language = "en"
+	}
+	catalog, err := loadActionReasons()
+	if err != nil {
+		// The embedded catalog is checked by tests; this is not reached.
+		return "the call was refused"
+	}
+	if id, ok := proposalReasonIDs[d.ReasonCode]; ok {
+		params := d.ReasonParams
+		if params == nil {
+			params = map[string]string{}
+		}
+		if text, err := catalog.Render(id, language, params); err == nil {
+			return text
+		}
+	}
+	text, err := catalog.Render(proposalReasonGeneric, language, map[string]string{})
+	if err != nil {
+		return "the call was refused"
+	}
+	return text
+}
