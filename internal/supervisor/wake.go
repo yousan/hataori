@@ -399,6 +399,15 @@ type waking struct {
 	stop   time.Time
 	stopAt <-chan time.Time
 	people int
+	// told is the notice of the stop, for the threads a person wrote in
+	// during it (tellHeld); zero for the own reader before tellStop, and
+	// always for a conversation's.
+	told struct {
+		pos    uint64
+		thread control.ThreadID
+		until  time.Time
+		known  bool
+	}
 }
 
 func (w *Waker) clock() Clock {
@@ -504,6 +513,11 @@ func (w *Waker) run(ctx context.Context) error {
 		case <-r.stopAt:
 			r.stopAt = nil
 			if r.w.target == 0 && r.stopStep() {
+				// Each thread a person wrote in since is told why nothing
+				// answers there.
+				if err := r.tellHeld(ctx); err != nil {
+					return err
+				}
 				continue
 			}
 			err = r.endStop(ctx)
@@ -1022,7 +1036,7 @@ func (r *waking) attempt(ctx context.Context) error {
 			return err
 		}
 		r.sending = w
-		if err := r.store(ctx, carries, r.carriesReminders(ctx, w.key, w.reminders), r.carriesHeld(ctx, w.key, w.held)); errors.Is(err, errReminder) {
+		if err := r.store(ctx, carries, r.carriesReminders(ctx, w.key, w.reminders), r.carriesHeld(ctx, w.key, w.held)); errors.Is(err, errReminder) || errors.Is(err, errHeldTaken) {
 			r.sending = nil // made again, without it
 			return r.attempt(ctx)
 		} else if err != nil {
