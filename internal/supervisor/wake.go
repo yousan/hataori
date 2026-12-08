@@ -275,8 +275,9 @@ type Waker struct {
 	// is put to sleep first, and the wake starts its agent in a new
 	// conversation, which ends with the wake's turn; a person's next
 	// message resumes the thread's conversation as before. One that is not
-	// put to sleep holds the wake for a while. Without it, a wake goes into
-	// the thread's conversation.
+	// put to sleep holds the wake for a while, unless a non-blocking question
+	// keeps it awake: that wake goes into the thread's conversation (toSleep).
+	// Without it, a wake goes into the thread's conversation.
 	Sleep func(ctx context.Context, thread control.ThreadID) (bool, error)
 
 	// inputHeld, set by tests, stands for core.Core.InputHeld.
@@ -359,8 +360,13 @@ type wake struct {
 
 // waking is one run of the waker, from the stored position.
 type waking struct {
-	w       *Waker
-	api     control.API
+	w   *Waker
+	api control.API
+	// plain sends into the supervisor's thread's own conversation, not one
+	// of the wake's own: for a wake an open non-blocking question keeps from
+	// putting the thread to sleep (own).
+	plain   control.API
+	own     bool                                    // the wake goes into the thread's own conversation (toSleep)
 	pos     uint64                                  // stored: the events up to here are handled
 	read    uint64                                  // the last event read
 	ended   map[control.ThreadID]control.Event      // folded: each thread's last turn end, or its failed start
@@ -417,6 +423,9 @@ func (w *Waker) run(ctx context.Context) error {
 		api: w.Core.As(caller)}
 	if w.Sleep != nil && w.target == 0 {
 		r.api = w.Core.AsFresh(caller)
+	}
+	if w.Sleep != nil {
+		r.plain = w.Core.As(caller)
 	}
 	if err := r.load(ctx); err != nil {
 		return err
@@ -1058,7 +1067,11 @@ func (r *waking) attempt(ctx context.Context) error {
 	}
 	api := r.api
 	if sv != r.w.target && r.w.Sleep != nil {
-		api = r.w.Core.AsFresh(control.Caller{Principal: r.w.Owner, Scopes: []string{r.w.Scope}, May: control.OpRead | control.OpSend, NoAnswer: true})
+		if r.own {
+			api = r.plain
+		} else {
+			api = r.w.Core.AsFresh(control.Caller{Principal: r.w.Owner, Scopes: []string{r.w.Scope}, May: control.OpRead | control.OpSend, NoAnswer: true})
+		}
 	}
 	err = api.Send(ctx, sv, r.sending.key, control.Input{Text: r.sending.text}, control.Refuse)
 	switch {
@@ -1150,7 +1163,14 @@ func (r *waking) hook(step string) error {
 // holds the wake, until the thread changes or holdStep has passed, and it
 // is made then, with what came since. A wake the thread took already, which
 // the Send only ignores, puts nothing to sleep.
+//
+// An idle thread with a question open asked it without blocking: the agent
+// went on past it, and nothing but a new turn withdraws it, so it would
+// refuse every sleep for as long as no one answers. Such a wake goes into
+// the thread's own conversation instead (own), as a person's message would;
+// the waker's caller (NoAnswer) keeps it from being taken as the answer.
 func (r *waking) toSleep(ctx context.Context, sv control.ThreadID) (bool, error) {
+	r.own = false
 	if r.w.Sleep == nil || sv == r.w.target {
 		return true, nil
 	}
@@ -1168,11 +1188,32 @@ func (r *waking) toSleep(ctx context.Context, sv control.ThreadID) (bool, error)
 		return false, err
 	}
 	if !slept {
+		if open, err := r.openQuestion(ctx, sv); err != nil {
+			return false, err
+		} else if open {
+			r.w.Log.Info("the supervisor's thread keeps a non-blocking question open; the wake goes into its conversation", "scope", r.w.Scope, "thread", int64(sv))
+			r.own = true
+			return true, nil
+		}
 		r.w.Log.Info("the supervisor's thread was not put to sleep for a wake; trying again", "scope", r.w.Scope, "thread", int64(sv))
 		r.held = true
 		r.retry = r.w.clock().After(holdStep)
 	}
 	return slept, nil
+}
+
+// openQuestion reports whether the supervisor's thread sv is idle with a
+// question of its current session open. A blocking question makes the
+// thread waiting, so an idle one's is non-blocking.
+func (r *waking) openQuestion(ctx context.Context, sv control.ThreadID) (bool, error) {
+	var open bool
+	err := r.w.Core.Store.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM requests WHERE state = 'open'
+		AND session_id = (SELECT id FROM sessions WHERE thread_id = ? ORDER BY id DESC LIMIT 1))
+		AND EXISTS (SELECT 1 FROM threads WHERE id = ? AND state = ?)`, int64(sv), int64(sv), string(control.Idle)).Scan(&open)
+	if err != nil {
+		return false, fmt.Errorf("supervisor: the supervisor's open questions: %w", err)
+	}
+	return open, nil
 }
 
 // ready looks up the supervisor's thread and reports whether it may be
