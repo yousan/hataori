@@ -175,7 +175,8 @@ func TestAttachAThreadOnASecondSurface(t *testing.T) {
 	// A second thread: not into the conversation that shows the first,
 	// and by the text form into a chat thread of its own.
 	th2 := r.order(t, 1, "!go repo:"+repo+" reply second")
-	r.posted(t, th2, "second")
+	db := r.db(t)
+	r.postedOr(t, th2, "second", func() string { return postFacts(db, fakeSurface, th2, r.driver.Calls(th2), "second") })
 	n2 := numberOf(t, r.root, th2)
 	two.InjectCommand(there, grace, "attach", surface.Arg{Name: "number", Value: n2})
 	two.Inject(d1, grace, "!go attach "+n2)
