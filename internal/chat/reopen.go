@@ -246,7 +246,7 @@ func (f *FrontEnd) pressReopen(s surface.Selection, rest string) {
 		case errors.Is(err, control.ErrForbidden):
 			return // the core logged it
 		case errors.As(err, &refusal):
-			if err := f.noticeOnce(ctx, surface.Inbound{Ref: h.ref}, surface.Message{Text: "Not reopened: " + refusal.Reason},
+			if err := f.noticeOnce(ctx, surface.Inbound{Ref: h.ref}, surface.Message{Text: f.reopenRefusedText(t.Scope, refusal)},
 				"reopen-refused:"+s.Ref.ID+":"+refusal.Reason); err != nil {
 				f.Log.Warn("reopen button: the refusal could not be posted", "thread", int64(thread), "err", err)
 			}
