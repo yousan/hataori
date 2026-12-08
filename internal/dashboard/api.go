@@ -129,6 +129,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET "+WorkspacePath, s.workspace)
 	s.mux.HandleFunc("GET "+HostTerminalsPath, s.hostTerminals)
 	s.mux.HandleFunc("GET "+MePath, s.me)
+	s.mux.HandleFunc("GET "+ModelDefaultsPath, s.modelDefaults)
 	s.pluginViewRoutes()
 }
 

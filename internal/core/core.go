@@ -329,6 +329,9 @@ type Core struct {
 	Deferred  *DeferredInputs
 	Placement *MachinePlacement
 	Away      *MachineAway
+	// ModelControls composes ordinary model and effort preferences. It is
+	// initialized before callers are exposed; nil leaves the capability closed.
+	ModelControls *ModelControlService
 
 	// LocalAgents is local's agent allowlist; nil permits configured agents.
 	// Confined threads are independent of ordinary machine restrictions.

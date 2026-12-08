@@ -923,6 +923,7 @@ var migrations = []Migration{
 			until INTEGER NOT NULL
 		)`,
 	)},
+	modelDefaultsMigration,
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {

@@ -76,10 +76,11 @@ func (s *Server) actRoutes() {
 	s.mux.HandleFunc("POST "+AnswerPath, s.answer)
 	s.mux.HandleFunc("POST "+StopPath, s.stop)
 	s.mux.HandleFunc("POST "+ChoosePath, s.choose)
+	s.mux.HandleFunc("POST "+ModelDefaultsPath, s.modelDefaults)
 }
 
 // actPaths are the routes that take a POST from the page to act.
-var actPaths = []string{ChannelNamePath, ConversationLimitPath, ActCheckPath, ActVerifyPath, SendPath, AnswerPath, StopPath, ChoosePath}
+var actPaths = []string{ChannelNamePath, ConversationLimitPath, ActCheckPath, ActVerifyPath, SendPath, AnswerPath, StopPath, ChoosePath, ModelDefaultsPath}
 
 // mayAct reports whether the session's person may give threads input from
 // the dashboard: the daemon answers from the rule that gives their Caller
