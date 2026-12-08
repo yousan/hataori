@@ -4,10 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"go/ast"
-	"go/format"
-	"go/parser"
-	"go/token"
 	"io"
 	"os"
 	"reflect"
@@ -183,20 +179,15 @@ func TestPluginStopData(t *testing.T) {
 	}
 }
 
-func pluginStopCode(n ast.Node) string {
-	var b bytes.Buffer
-	if err := format.Node(&b, token.NewFileSet(), n); err != nil {
-		panic(err)
-	}
-	return b.String()
-}
-
 func pluginStopSource(t *testing.T, inv pluginStopInventory) error {
 	t.Helper()
 	if inv.SHA != "939630cc0e6ddc1a199d4940ee61480d0133b619" || len(inv.Sites) != 7 || len(inv.Exclusions) == 0 {
 		return fmt.Errorf("incomplete source inventory")
 	}
 	// Pin all seven sites, including the wrapper's three separate consumers.
+	// They record the producers before the chat rendered these lines from
+	// this catalog (#1963), and stay the English oracle; the chat's own
+	// tests check its delivered text against the examples.
 	want := map[string]string{
 		"StoppedLine/pluginstop.unknown":    `"a plugin stopped it."`,
 		"StoppedLine/pluginstop.failed":     `fmt.Sprintf("the plugin %s failed (%s), and its policy blocks the input.", s.Plugin, s.Reason)`,
@@ -234,24 +225,6 @@ func pluginStopSource(t *testing.T, inv pluginStopInventory) error {
 		}
 		if !ok || !slices.Equal(params, s.Params) || fmt.Sprintf(s.Format, args...) != baseline {
 			return fmt.Errorf("source format/parameter mismatch for %s", key)
-		}
-		f, err := parser.ParseFile(token.NewFileSet(), "../../../"+s.Path, nil, 0)
-		if err != nil {
-			return err
-		}
-		found := 0
-		for _, decl := range f.Decls {
-			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Name.Name == s.Function {
-				ast.Inspect(fn.Body, func(n ast.Node) bool {
-					if e, ok := n.(ast.Expr); ok && pluginStopCode(e) == s.Expression {
-						found++
-					}
-					return true
-				})
-			}
-		}
-		if found != 1 {
-			return fmt.Errorf("%s: source expression occurs %d times", key, found)
 		}
 	}
 	return nil

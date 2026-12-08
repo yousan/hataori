@@ -16,6 +16,15 @@ the producer's own tests pin it to the words posted before.
 `examples.json` records the exact English and Japanese result for every ID.
 These are synthetic application wording examples, not service/agent captures.
 
+A record with `catalog` names the issue since which its producer renders the
+entry from this catalog, so the source no longer holds the expression. Such a
+record keeps the original expression, with the original constants it read in
+`constants`, as the English oracle: tests reconstruct the English example from
+them instead of the current source. Since #1964 the trust-button entries
+(`thread.button.without`, `.trust`, `.close` and every `thread.trust.*`) are
+rendered by `internal/chat/trustbutton.go` in the scope's language; the chat's
+own tests check the text it delivers.
+
 ## Parameters and composition
 
 - `reason`: an existing reason/error string, already formatted for the surface.
