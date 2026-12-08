@@ -99,6 +99,9 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	if len(adapters) == 0 && !desktopLocal {
 		return fmt.Errorf("config: key %q: name at least one agent adapter", "adapters")
 	}
+	if err := checkRepositoryEnvironment(cfg, adapters); err != nil {
+		return err
+	}
 	agentName := cfg.Agent
 	// The scopes that name a supervisor (design, section 7.1). It runs on the
 	// explicitly selected adapter, or the instance default.
@@ -124,8 +127,9 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		}
 		supervisors[s.Key] = supervisor.Scope{Agent: sv.Agent, Model: sv.Model, Effort: sv.Effort, Instructions: sv.Instructions, Repos: repos,
 			Autonomy: sv.Autonomy, Trusted: sv.TrustedAuthors,
-			Limits:       supervisor.Limits{Turns: sv.TurnsPerHour, Sends: sv.SendsPerHour, Tokens: sv.TokensPerDay},
-			RemindersMax: sv.RemindersMax, Report: sv.Report, ReportEvery: sv.ReportEvery, Mention: sv.Mention, QuietHours: sv.QuietHours,
+			Limits:          supervisor.Limits{Turns: sv.TurnsPerHour, Sends: sv.SendsPerHour, Tokens: sv.TokensPerDay},
+			QuietHoursShare: sv.QuietHoursShare,
+			RemindersMax:    sv.RemindersMax, Report: sv.Report, ReportEvery: sv.ReportEvery, Mention: sv.Mention, QuietHours: sv.QuietHours,
 			Files: sv.Files, Conversations: sv.Conversations}
 	}
 	// The forges the supervisors read (design, section 7.1), each made from
@@ -204,6 +208,10 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			closeLocal()
 		}
 	}()
+	r.RepositoryEnv = map[string]map[string]string{}
+	for _, repo := range cfg.Repositories {
+		r.RepositoryEnv[repo.URL] = repo.Env
+	}
 	connections, err := startMachineConnections(ctx, abs, cfg, st, r)
 	if err != nil {
 		return err
@@ -482,6 +490,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			}
 			tellIn[s.Key] = tell
 			budgets[s.Key] = &supervisor.Budget{Core: c, Scope: s.Key, Zone: m.Zone, Log: lg,
+				QuietHours: sv.QuietHours, QuietHoursShare: sv.QuietHoursShare,
 				Limits: supervisor.Limits{Turns: sv.TurnsPerHour, Sends: sv.SendsPerHour, Tokens: sv.TokensPerDay}, Tell: tell}
 			reminders[s.Key] = supervisor.NewReminders(c, s.Key, sv.RemindersMax, lg)
 			guards[s.Key] = &supervisor.LoopGuard{Core: c, Scope: s.Key, Cycles: sv.LoopCycles, Tell: tell, Log: lg}
@@ -1037,7 +1046,7 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 			if s.Client != name {
 				continue
 			}
-			scopes[s.Key] = chat.Scope{Enabled: s.Enabled, Calls: s.Calls, Repo: s.Repo, Conversations: s.Supervisor != nil && s.Supervisor.Conversations}
+			scopes[s.Key] = chat.Scope{Enabled: s.Enabled, Calls: s.Calls, Repo: s.Repo, Language: s.Language, Conversations: s.Supervisor != nil && s.Supervisor.Conversations}
 		}
 		// What a supervisor's thread posts, for the scopes of every
 		// client, as archive below.
@@ -1071,10 +1080,10 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 			progressLogs[s.Key] = s.ProgressLogs
 			progressModes[s.Key] = s.ProgressLogMode
 		}
-		fe := &chat.FrontEnd{Name: name, Driver: d, API: c.As, Trigger: cfg.Trigger, People: cfg.People,
+		fe := &chat.FrontEnd{Name: name, Driver: d, API: c.As, Trigger: cfg.Trigger, People: cfg.People, Language: cfg.Language,
 			Scopes: scopes, ShowIn: showIn, ArchiveWhenAsleep: archive, Supervisors: posts, Supervisor: c.SupervisorThread, Log: lg.With("client", name), Instance: filepath.Base(root),
 			Drivers:          func(client string) surface.Driver { return drivers[client] },
-			Outbox:           &chat.Outbox{Store: st, Client: name, Driver: d, Log: lg.With("client", name)},
+			Outbox:           &chat.Outbox{Store: st, Client: name, Driver: d, People: cfg.People, Log: lg.With("client", name)},
 			ProgressLogs:     progressLogs,
 			ProgressLogModes: progressModes,
 			FileDir:          filepath.Join(root, "state", "chat", name, "files"),

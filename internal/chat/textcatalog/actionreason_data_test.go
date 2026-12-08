@@ -43,7 +43,11 @@ type actionreasonSite struct {
 }
 
 type actionreasonSource struct {
-	ID         string `json:"id"`
+	ID string `json:"id"`
+	// Code is the stable reason code the producer gives with the reason,
+	// for a producer that gives one: the first element of its
+	// proposalReason literal, and the key of the chat's mapping to ID.
+	Code       string `json:"code,omitempty"`
 	Path       string `json:"path"`
 	Symbol     string `json:"symbol"`
 	Statement  string `json:"statement"`
@@ -64,10 +68,19 @@ type actionreasonExclusion struct {
 	Why       string `json:"why"`
 }
 
+// actionreasonFallback is an entry no producer's words came from: the chat
+// shows it for a reason it cannot map, so it has no English-byte oracle.
+type actionreasonFallback struct {
+	ID        string             `json:"id"`
+	Consumers []actionreasonSite `json:"consumers"`
+	Why       string             `json:"why"`
+}
+
 type actionreasonInventory struct {
 	SHA        string                  `json:"sha"`
 	Sources    []actionreasonSource    `json:"sources"`
 	Exclusions []actionreasonExclusion `json:"exclusions"`
+	Fallbacks  []actionreasonFallback  `json:"fallbacks"`
 }
 
 type actionreasonNested struct {
@@ -463,6 +476,8 @@ func actionreasonCheck(d actionreasonData) error {
 		return nil
 	}
 	sources := map[string]actionreasonSource{}
+	codes := map[string]string{}
+	fallback := map[string]bool{}
 	for _, s := range d.inv.Sources {
 		e, ok := byID[s.ID]
 		if !ok || sources[s.ID].ID != "" {
@@ -503,22 +518,34 @@ func actionreasonCheck(d actionreasonData) error {
 		if strings.HasPrefix(s.Path, "internal/chat/") != (len(s.Consumers) == 0) {
 			return fmt.Errorf("%s: a core producer names its chat consumers; a chat producer is its own", s.ID)
 		}
-		for _, c := range s.Consumers {
-			fn, err := actionreasonFunc(c.Path, c.Symbol)
-			if err != nil {
+		if err := actionreasonConsumers(s.ID, s.Consumers); err != nil {
+			return err
+		}
+		if s.Code != "" {
+			if err := actionreasonCode(s, nodes[0]); err != nil {
 				return err
 			}
-			expr, err := actionreasonCanonical(c.Expression)
-			if err != nil {
-				return err
-			}
-			if !strings.HasPrefix(c.Path, "internal/chat/") || !actionreasonContains(fn.Body, expr) {
-				return fmt.Errorf("%s: chat consumer disappeared: %s %s", s.ID, c.Symbol, c.Expression)
-			}
+			codes[s.Code] = s.ID
+		}
+	}
+	for _, fb := range d.inv.Fallbacks {
+		e, ok := byID[fb.ID]
+		if !ok || sources[fb.ID].ID != "" || len(e.Params) != 0 || strings.TrimSpace(fb.Why) == "" || len(fb.Consumers) == 0 {
+			return fmt.Errorf("invalid fallback row %s", fb.ID)
+		}
+		sources[fb.ID] = actionreasonSource{ID: fb.ID}
+		fallback[fb.ID] = true
+		if err := actionreasonConsumers(fb.ID, fb.Consumers); err != nil {
+			return err
 		}
 	}
 	if len(sources) != len(byID) {
 		return errors.New("inventory must cover every catalog entry exactly once")
+	}
+	if mapped, err := actionreasonChatCodes(); err != nil {
+		return err
+	} else if !reflect.DeepEqual(mapped, codes) {
+		return fmt.Errorf("chat maps reason codes %v; producers give %v", mapped, codes)
 	}
 	for _, x := range d.inv.Exclusions {
 		if strings.TrimSpace(x.Why) == "" {
@@ -547,6 +574,15 @@ func actionreasonCheck(d actionreasonData) error {
 				return "", "", "", fmt.Errorf("%s: invalid example part %s", ex.Name, id)
 			}
 			covered[id] = true
+			if fallback[id] {
+				// No producer's words: the catalog is the only English.
+				en, err := actionreasonRender(e.EN, values)
+				if err != nil {
+					return "", "", "", err
+				}
+				ja, err := actionreasonRender(e.JA, values)
+				return en, ja, en, err
+			}
 			s := sources[id]
 			expr, err := parser.ParseExpr(s.Expression)
 			if err != nil {
@@ -598,6 +634,102 @@ func actionreasonCheck(d actionreasonData) error {
 		return errors.New("examples must cover every entry")
 	}
 	return nil
+}
+
+// actionreasonConsumers checks that every named chat consumer expression
+// still exists.
+func actionreasonConsumers(id string, consumers []actionreasonSite) error {
+	for _, c := range consumers {
+		fn, err := actionreasonFunc(c.Path, c.Symbol)
+		if err != nil {
+			return err
+		}
+		expr, err := actionreasonCanonical(c.Expression)
+		if err != nil {
+			return err
+		}
+		if !strings.HasPrefix(c.Path, "internal/chat/") || !actionreasonContains(fn.Body, expr) {
+			return fmt.Errorf("%s: chat consumer disappeared: %s %s", id, c.Symbol, c.Expression)
+		}
+	}
+	return nil
+}
+
+// actionreasonCode checks that a coded producer's statement gives the
+// inventory's code as the first element of its proposalReason literal, the
+// parameters by the catalog's names, and that the code names the entry.
+func actionreasonCode(s actionreasonSource, n ast.Node) error {
+	if s.ID != "actionreason.proposal."+s.Code {
+		return fmt.Errorf("%s: code %q does not name its entry", s.ID, s.Code)
+	}
+	var lit *ast.CompositeLit
+	ast.Inspect(n, func(n ast.Node) bool {
+		if c, ok := n.(*ast.CompositeLit); ok && actionreasonFormat(c.Type) == "proposalReason" {
+			lit = c
+		}
+		return lit == nil
+	})
+	if lit == nil || len(lit.Elts) != 3 || actionreasonFormat(lit.Elts[0]) != strconv.Quote(s.Code) {
+		return fmt.Errorf("%s: the statement does not give code %q", s.ID, s.Code)
+	}
+	want := map[string]string{}
+	for expr, param := range s.Bindings {
+		want[strconv.Quote(param)] = expr
+	}
+	got := map[string]string{}
+	if params, ok := lit.Elts[1].(*ast.CompositeLit); ok {
+		for _, el := range params.Elts {
+			if kv, ok := el.(*ast.KeyValueExpr); ok {
+				got[actionreasonFormat(kv.Key)] = actionreasonFormat(kv.Value)
+			}
+		}
+	} else if actionreasonFormat(lit.Elts[1]) != "nil" {
+		return fmt.Errorf("%s: parameters are not a literal map", s.ID)
+	}
+	if !reflect.DeepEqual(got, want) {
+		return fmt.Errorf("%s: the statement gives parameters %v, the inventory binds %v", s.ID, got, want)
+	}
+	return nil
+}
+
+// actionreasonChatCodes reads the chat's mapping of reason codes to entries,
+// the map literal proposalReasonIDs.
+func actionreasonChatCodes() (map[string]string, error) {
+	f, err := actionreasonFile("internal/chat/proposal_reason.go")
+	if err != nil {
+		return nil, err
+	}
+	for _, decl := range f.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.VAR {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			v := spec.(*ast.ValueSpec)
+			if len(v.Names) != 1 || v.Names[0].Name != "proposalReasonIDs" || len(v.Values) != 1 {
+				continue
+			}
+			lit, ok := v.Values[0].(*ast.CompositeLit)
+			if !ok {
+				return nil, errors.New("proposalReasonIDs is not a map literal")
+			}
+			m := map[string]string{}
+			for _, el := range lit.Elts {
+				kv, ok := el.(*ast.KeyValueExpr)
+				if !ok {
+					return nil, errors.New("proposalReasonIDs is not a map literal")
+				}
+				k, err1 := strconv.Unquote(actionreasonFormat(kv.Key))
+				id, err2 := strconv.Unquote(actionreasonFormat(kv.Value))
+				if err1 != nil || err2 != nil {
+					return nil, errors.New("proposalReasonIDs holds a value that is not a literal")
+				}
+				m[k] = id
+			}
+			return m, nil
+		}
+	}
+	return nil, errors.New("proposalReasonIDs disappeared")
 }
 
 func TestActionReasonCatalogData(t *testing.T) {
@@ -671,6 +803,19 @@ func TestActionReasonCatalogRejectsChanges(t *testing.T) {
 		{"missing_exclusion", func(d *actionreasonData) { d.inv.Exclusions = d.inv.Exclusions[1:] }},
 		{"missing_example", func(d *actionreasonData) { d.examples = d.examples[1:] }},
 		{"wrong_sha", func(d *actionreasonData) { d.inv.SHA = strings.Repeat("0", 40) }},
+		{"wrong_code", func(d *actionreasonData) {
+			i := slices.IndexFunc(d.inv.Sources, func(s actionreasonSource) bool { return s.Code == "not_allowed" })
+			d.inv.Sources[i].Code = "no_thread"
+		}},
+		{"missing_code", func(d *actionreasonData) {
+			i := slices.IndexFunc(d.inv.Sources, func(s actionreasonSource) bool { return s.Code == "not_allowed" })
+			d.inv.Sources[i].Code = ""
+		}},
+		{"missing_fallback", func(d *actionreasonData) { d.inv.Fallbacks = nil }},
+		{"fallback_with_params", func(d *actionreasonData) {
+			d.inv.Fallbacks = append(d.inv.Fallbacks, actionreasonFallback{ID: "actionreason.proposal.plugin_stopped", Why: "x",
+				Consumers: d.inv.Fallbacks[0].Consumers})
+		}},
 	} {
 		t.Run(change.name, func(t *testing.T) {
 			d := actionreasonLoad(t)
@@ -694,7 +839,7 @@ func TestActionReasonCatalogDetectsNewSourceBranch(t *testing.T) {
 	copyTree := func(edit func(path string, b []byte) []byte) string {
 		dir := t.TempDir()
 		for _, path := range []string{"internal/core/proposal.go", "internal/core/deferred_proposal.go", "internal/core/away.go",
-			"internal/core/attachments.go", "internal/chat/show.go"} {
+			"internal/core/attachments.go", "internal/chat/show.go", "internal/chat/proposal_reason.go"} {
 			b, err := os.ReadFile(filepath.Join(pristine, path))
 			if err != nil {
 				t.Fatal(err)

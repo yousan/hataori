@@ -559,3 +559,54 @@ func TestTrackerSummaryCannotReplaceDraftFacts(t *testing.T) {
 		t.Fatal("useful facts or fallback disclosure missing")
 	}
 }
+
+// A saved snapshot keeps the facts an earlier build recorded, such as a reason
+// that build scrubbed to <redacted>. The summary turn chooses a presentation of
+// the fresh draft; that choice is kept and rendered from the saved facts.
+func TestTrackerSummaryChoiceSurvivesSavedFactsDifference(t *testing.T) {
+	for _, tc := range []struct{ choice, prefix string }{
+		{"operation-first", "Operation: "},
+		{"cause-first", "Reported cause: "},
+		{"velvet otter", "Fact summary (agent prose not accepted): Operation: "},
+	} {
+		t.Run(tc.choice, func(t *testing.T) {
+			f, capture, _ := trackerFront(t)
+			first := reportFailure(t, f, "first", "crashed")
+			f.fe.ReportSummary = func(ctx context.Context, id int64, pos uint64) (report.Draft, error) {
+				return report.SummarizeTracker(ctx, f.fe.Outbox.Store.DB, id, pos, func(string) agent.ReportIdentity { return agent.ReportIdentity{Name: "fake"} }, func(string, string) string { return "" }, func(context.Context, string, string, string) (string, error) {
+					return tc.choice, nil
+				})
+			}
+			offer(t, f, first)
+			var raw string
+			if err := f.fe.Outbox.Store.DB.QueryRow(`SELECT draft FROM report_failures WHERE pos=?`, first.Pos).Scan(&raw); err != nil {
+				t.Fatal(err)
+			}
+			var saved report.Draft
+			if err := json.Unmarshal([]byte(raw), &saved); err != nil {
+				t.Fatal(err)
+			}
+			saved.Reason = "<redacted>"
+			b, _ := json.Marshal(saved)
+			if _, err := f.fe.Outbox.Store.DB.Exec(`UPDATE report_failures SET draft=? WHERE pos=?`, string(b), first.Pos); err != nil {
+				t.Fatal(err)
+			}
+			pressTracker(t, f, trackerChoice(t, f, 0, "Summarize and send"))
+			events := capture.events()
+			if len(events) != 1 {
+				t.Fatalf("sent %d events", len(events))
+			}
+			var event report.TrackerEvent
+			if err := json.Unmarshal([]byte(events[0]), &event); err != nil {
+				t.Fatal(err)
+			}
+			summary := event.Extra.Summary
+			if !strings.HasPrefix(summary, tc.prefix) {
+				t.Fatalf("summary %q does not start with %q", summary, tc.prefix)
+			}
+			if !strings.Contains(summary, "Reported cause: <redacted>.") || strings.Contains(summary, "crashed") {
+				t.Fatalf("summary not rendered from the saved facts: %q", summary)
+			}
+		})
+	}
+}

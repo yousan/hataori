@@ -49,16 +49,24 @@ func (f *FrontEnd) pressReportSummary(s surface.Selection, token string) {
 	if err != nil || !claimed {
 		return
 	}
+	text := f.reportText()
+	if text.err != nil {
+		f.Log.Warn("report summary language unavailable", "err", text.err)
+		return
+	}
 	// The durable claim precedes any agent call. Replayed clicks, a restart,
 	// or an ambiguous result never spend quota again automatically.
 	d, err := f.ReportSummary(ctx, thread, pos)
-	m := surface.Message{Text: "The report summary could not be completed. Nothing was submitted. To explicitly try again, use hataori report THREAD --summary with the thread number from the offer."}
+	m := surface.Message{Text: text.render("report.summary_failure")}
 	if err != nil {
 		f.Log.Warn("requested report summary failed", "err", err)
 	} else {
-		m = surface.Message{Text: "Requested agent summary for " + fmt.Sprintf("#%d", thread) + ". Review before filing; nothing is submitted automatically.\n\n" + d.Markdown, Links: []surface.Link{{Label: "Review issue draft", URL: d.URL}}}
+		m = surface.Message{Text: text.render("report.summary_success", "thread", fmt.Sprintf("#%d", thread), "draft", text.draft(d)), Links: []surface.Link{{Label: text.render("report.review_draft"), URL: d.URL}}}
+		if text.language == "ja" {
+			m.AttachmentText = text.attachmentReview(false)
+		}
 	}
-	if !f.owner(s.Author) || ctx.Err() != nil {
+	if text.err != nil || !f.owner(s.Author) || ctx.Err() != nil {
 		return
 	}
 	// One reply attempt only; no automatic retry or another agent turn.
