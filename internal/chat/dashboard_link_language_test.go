@@ -32,13 +32,21 @@ func (s signInStub) SignInLink(context.Context, control.Way) (string, error) {
 	return s.link, s.err
 }
 
-// refusingDirect refuses every direct message, repeating what was posted
-// in its error, as some services do.
-type refusingDirect struct{ *fake.Driver }
+// countingDirect counts every attempt to post in a direct conversation,
+// refused or not. With refuse it refuses them, repeating what was posted in
+// its error, as some services do.
+type countingDirect struct {
+	*fake.Driver
+	refuse   bool
+	attempts *atomic.Int32
+}
 
-func (d refusingDirect) Post(ctx context.Context, conv surface.Conversation, key string, m surface.Message) (surface.MessageRef, error) {
+func (d countingDirect) Post(ctx context.Context, conv surface.Conversation, key string, m surface.Message) (surface.MessageRef, error) {
 	if strings.HasPrefix(conv.Channel, "direct") {
-		return surface.MessageRef{}, fmt.Errorf("the service refused the content %q", m.Text)
+		d.attempts.Add(1)
+		if d.refuse {
+			return surface.MessageRef{}, fmt.Errorf("the service refused the content %q", m.Text)
+		}
 	}
 	return d.Driver.Post(ctx, conv, key, m)
 }
@@ -111,11 +119,9 @@ func TestDashboardLinkRefusalLanguage(t *testing.T) {
 	} {
 		for _, b := range linkBranches {
 			t.Run(lang.name+"/"+strings.TrimPrefix(b.id, "dashboard.link."), func(t *testing.T) {
-				var calls atomic.Int32
+				var calls, attempts atomic.Int32
 				f := newFront(t, workspaces{}, func(fe *FrontEnd) {
-					if b.refuse {
-						fe.Driver = refusingDirect{fe.Driver.(*fake.Driver)}
-					}
+					fe.Driver = countingDirect{Driver: fe.Driver.(*fake.Driver), refuse: b.refuse, attempts: &attempts}
 				})
 				f.fe.Language = lang.instance
 				f.fe.People = people.New([]people.Person{{Name: "owner", Language: lang.person, IDs: []string{"chat:" + owner}}}, "owner", nil)
@@ -172,6 +178,14 @@ func TestDashboardLinkRefusalLanguage(t *testing.T) {
 				}
 				if n := calls.Load(); n != 1 {
 					t.Fatalf("SignInLink calls=%d, want one", n)
+				}
+				// One private attempt: the guidance, or the refused link.
+				wantAttempts := int32(1)
+				if b.id == linkForbidden {
+					wantAttempts = 0
+				}
+				if n := attempts.Load(); n != wantAttempts {
+					t.Fatalf("direct message attempts=%d, want %d", n, wantAttempts)
 				}
 				assertNoLinkMarker(t, f)
 			})
