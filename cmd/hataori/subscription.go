@@ -12,10 +12,8 @@ import (
 	"github.com/yousan/hataori/internal/agent"
 	"github.com/yousan/hataori/internal/chat"
 	"github.com/yousan/hataori/internal/core"
-	"github.com/yousan/hataori/internal/people"
 	"github.com/yousan/hataori/internal/runner"
 	"github.com/yousan/hataori/internal/store"
-	"github.com/yousan/hataori/internal/supervisor"
 	"github.com/yousan/hataori/internal/workerproto"
 )
 
@@ -36,28 +34,6 @@ func configureSubscriptions(c *core.Core, r *runner.Runner, adapters map[string]
 		h, err := ad.Probe(ctx, spec)
 		return err == nil && ctx.Err() == nil && h.Installed && h.LoggedIn && !h.Unknown && h.SharedLogin
 	}}
-}
-
-// othersReach says whether a person other than the owner may act on the
-// threads of scope (runner.Runner.OthersReach). Subscription admission lets
-// such a person in only through a shared login. A scope's own supervisor,
-// a person whose only identity is that scope's supervisor, is exempt from
-// admission, so it does not count; anyone else does, an automation
-// annotation too, which exempts no caller.
-func othersReach(d *people.Directory) func(string) bool {
-	return func(scope string) bool {
-		for _, name := range d.Of(scope) {
-			if name == d.Owner() {
-				continue
-			}
-			ids := d.Identities(name)
-			if len(ids) > 0 && !slices.ContainsFunc(ids, func(id string) bool { return id != supervisor.ID(scope) }) {
-				continue
-			}
-			return true
-		}
-		return false
-	}
 }
 
 // One worker owns notification I/O so a refusal inside a transaction never

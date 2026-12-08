@@ -22,7 +22,6 @@ import (
 	"github.com/yousan/hataori/internal/people"
 	"github.com/yousan/hataori/internal/runner"
 	"github.com/yousan/hataori/internal/store"
-	"github.com/yousan/hataori/internal/supervisor"
 	"github.com/yousan/hataori/internal/surface/fake"
 	"github.com/yousan/hataori/internal/workerproto"
 )
@@ -220,23 +219,5 @@ func TestSubscriptionStartupWaitsForInitialRemoteHealth(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("fresh remote health did not release startup check")
-	}
-}
-
-// Launches leave the workspace's settings out in a scope that a person
-// other than the owner may act in (#2046). The scope's own supervisor is
-// exempt from admission and does not count; another scope's does.
-func TestOthersReach(t *testing.T) {
-	d := people.New([]people.Person{
-		{Name: "owner", IDs: []string{"chat:owner"}},
-		{Name: "member", IDs: []string{"chat:m"}},
-		{Name: "bot", IDs: []string{"chat:bot"}, Automation: true},
-		{Name: "sv", IDs: []string{supervisor.ID("supervised")}},
-	}, "owner", map[string][]string{"own": nil, "shared": {"member"}, "automated": {"bot"}, "supervised": {"sv"}, "elsewhere": {"sv"}})
-	reach := othersReach(d)
-	for scope, want := range map[string]bool{"own": false, "unlisted": false, "shared": true, "automated": true, "supervised": false, "elsewhere": true} {
-		if got := reach(scope); got != want {
-			t.Errorf("%s: othersReach %v, want %v", scope, got, want)
-		}
 	}
 }

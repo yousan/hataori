@@ -325,9 +325,7 @@ func newUUID() string {
 // auth status runs with --setting-sources user: the env block of the
 // project's and the local settings in its working directory can choose the
 // login kind, and that directory is the system temp directory, which others
-// can write, not the session's workspace (#2046). A session that people
-// other than the owner reach runs without those settings too
-// (runner.Runner.OthersReach).
+// can write, not the session's workspace (#2046).
 func (a *Adapter) Probe(ctx context.Context, spec agent.Spec) (agent.Health, error) {
 	var h agent.Health
 	out, err := a.run(ctx, spec, "--version")

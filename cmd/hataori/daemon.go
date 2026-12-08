@@ -239,7 +239,6 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	// The config's, and those the owner trusted from a blocked start; c is
 	// made below, before any launch.
 	var c *core.Core
-	r.OthersReach = othersReach(cfg.People)
 	r.TrustFiles = func(ctx context.Context, scope, repo string) []string {
 		files := slices.Clone(trust[scope])
 		stored, err := c.TrustedFiles(ctx, scope, repo)
