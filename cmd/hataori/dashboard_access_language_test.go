@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yousan/hataori/internal/chat"
 	"github.com/yousan/hataori/internal/control"
@@ -104,6 +105,38 @@ func TestDashboardOwnerNoticeLanguage(t *testing.T) {
 				t.Fatal("notice added controls or reached requester")
 			}
 		})
+	}
+}
+
+func TestDashboardOwnerNoticeLanguageCurrentOwner(t *testing.T) {
+	r, d, _, send := ownerNoticeLanguageFixture(t, "grace", "chat:guest-fixture", "scope-fixture")
+	// The front end still has its startup owner, while the access service
+	// rereads the current source. Both people already have language settings.
+	r.f.Language = "ja"
+	r.f.People = people.New([]people.Person{
+		{Name: "ada", Language: "ja", IDs: []string{"chat:owner-fixture"}},
+		{Name: "bea", Language: "en", IDs: []string{"chat:next-owner-fixture"}},
+		{Name: "grace", IDs: []string{"chat:guest-fixture"}},
+	}, "ada", nil)
+	data := strings.Replace(setupSource, `"owner":"ada"`, `"owner":"bea"`, 1)
+	data = strings.Replace(data, `"people":[`, `"people":[{"name":"bea","language":"en","ids":["chat:next-owner-fixture"]},`, 1)
+	s := r.c.Setup.(*dashboardsetup.Service)
+	s.Read = func() ([]byte, error) { return []byte(data), nil }
+	// The preceding fixture notice counts against the requester's window.
+	now := time.Now().Add(time.Hour)
+	s.Now = func() time.Time { return now }
+	var n dashboardsetup.AccessNotice
+	s.Notify = func(_ context.Context, notice dashboardsetup.AccessNotice) string { n = notice; return "not_delivered" }
+	_, err := s.Handle(context.Background(), control.Caller{Principal: "grace", From: "chat:guest-fixture", Scopes: []string{"scope-fixture"}, May: control.OpDashboardRequest}, control.DashboardSetupRequest{Action: "request", Scope: "scope-fixture", Route: "local", Key: "current-owner-fixture"})
+	if err != nil || n.Owner != "bea" || n.OwnerIdentity != "chat:next-owner-fixture" {
+		t.Fatalf("current owner notice admission: %v", err)
+	}
+	if got := send(context.Background(), n); got != "delivered" {
+		t.Fatalf("current owner delivery: %s", got)
+	}
+	posts := directPosts(r.driver.Driver, "next-owner-fixture")
+	if len(posts) != 1 || !strings.HasPrefix(posts[0].Message.Text, "Pending dashboard access request\n") || len(d.opened) != 1 || d.opened[0] != "next-owner-fixture" || len(directPosts(r.driver.Driver, "owner-fixture")) != 0 {
+		t.Fatal("current owner did not receive their own language privately")
 	}
 }
 

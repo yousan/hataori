@@ -37,7 +37,7 @@ func configureDashboardAccessNotices(c *core.Core, fronts []*chat.FrontEnd) {
 				return "not_delivered"
 			}
 		}
-		language, err := front.MessageLanguage(front.People.Owner())
+		language, err := front.MessageLanguage(n.Owner)
 		if err != nil {
 			return "not_delivered"
 		}
