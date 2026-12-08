@@ -2868,19 +2868,28 @@ func (r *Runner) checkIdle(lv *live) {
 // an idle supervisor this way before it gives a wake a conversation of its
 // own (#676).
 func (r *Runner) Sleep(ctx context.Context, thread control.ThreadID) (bool, error) {
+	slept, _, err := r.SleepUnlessAsked(ctx, thread)
+	return slept, err
+}
+
+// SleepUnlessAsked is Sleep, and also reports whether the only thing that
+// kept the session awake is a question its agent left open: an idle
+// session's question is a non-blocking one, which only a new turn
+// withdraws (#2031). It is not asked when anything else kept it awake.
+func (r *Runner) SleepUnlessAsked(ctx context.Context, thread control.ThreadID) (slept, asked bool, err error) {
 	var id int64
 	if err := r.Store.DB.QueryRowContext(ctx, `SELECT id FROM sessions WHERE thread_id = ? ORDER BY id DESC LIMIT 1`, int64(thread)).Scan(&id); err != nil {
-		return false, fmt.Errorf("runner: the session of thread %d: %w", thread, err)
+		return false, false, fmt.Errorf("runner: the session of thread %d: %w", thread, err)
 	}
 	r.mu.Lock()
 	lv := r.live[id]
 	r.mu.Unlock()
 	if lv == nil {
-		return false, nil
+		return false, false, nil
 	}
 	lv.mu.Lock()
 	defer lv.mu.Unlock()
-	return r.sleep(ctx, lv)
+	return r.sleepAsking(ctx, lv, 0)
 }
 
 // sleep is Sleep of lv, with lv.mu held.
@@ -2892,26 +2901,32 @@ func (r *Runner) sleep(ctx context.Context, lv *live) (bool, error) {
 // for an explicit sleep. A candidate that has had activity since selection
 // is left alone, including an attach racing with the host's attached check.
 func (r *Runner) sleepIfIdleAt(ctx context.Context, lv *live, idleAt int64) (bool, error) {
+	slept, _, err := r.sleepAsking(ctx, lv, idleAt)
+	return slept, err
+}
+
+// sleepAsking is sleepIfIdleAt, and also reports whether an open request
+// was all that kept the session awake (SleepUnlessAsked).
+func (r *Runner) sleepAsking(ctx context.Context, lv *live, idleAt int64) (slept, asked bool, err error) {
 	id := lv.id
 	checkedAt := time.Now().UnixMilli()
 	if lv.asleep || lv.failed || lv.taken != nil {
-		return false, nil
+		return false, false, nil
 	}
 	// Another follower can invoke the cap while this candidate is still
 	// reconciling retained output. Its persisted idle state is not yet proof
 	// that no turn, question or background work needs the agent.
 	if idleAt != 0 && (!r.sessionChecked(lv.id) || lv.catchingUp || lv.readMore || lv.readErr != nil) {
-		return false, nil
+		return false, false, nil
 	}
 	if blocked, err := r.deferredSleepBlocked(lv); blocked || err != nil {
-		return false, err
+		return false, false, err
 	}
 	if r.attached(lv) {
-		return false, nil
+		return false, false, nil
 	}
-	slept := false
-	err := r.Store.Update(ctx, func(tx *store.Tx) error {
-		slept = false
+	err = r.Store.Update(ctx, func(tx *store.Tx) error {
+		slept, asked = false, false
 		var state string
 		var updated, attachRequested int64
 		if err := tx.QueryRowContext(ctx, `SELECT state, updated_at, attach_requested_at FROM sessions WHERE id = ?`, id).Scan(&state, &updated, &attachRequested); err != nil {
@@ -2938,6 +2953,7 @@ func (r *Runner) sleepIfIdleAt(ctx context.Context, lv *live, idleAt int64) (boo
 			return err
 		}
 		if background > 0 || pending > 0 || open > 0 {
+			asked = background == 0 && pending == 0
 			return nil
 		}
 		if err := r.Machine.ApplyTx(ctx, tx, id, session.Input{Kind: session.IdleTimeout}); err != nil {
@@ -2947,12 +2963,12 @@ func (r *Runner) sleepIfIdleAt(ctx context.Context, lv *live, idleAt int64) (boo
 		return nil
 	})
 	if err != nil {
-		return false, fmt.Errorf("runner: putting session %d to sleep: %w", id, err)
+		return false, false, fmt.Errorf("runner: putting session %d to sleep: %w", id, err)
 	}
 	if slept {
 		lv.drain = time.Now().Add(r.usageDrain())
 	}
-	return slept, nil
+	return slept, asked, nil
 }
 
 // attached reports whether a person's terminal is attached to the

@@ -270,7 +270,9 @@ type Waker struct {
 	Reminders *Reminders
 	// Sleep, when set, puts the supervisor's thread to sleep now, if it is
 	// idle with nothing running and no person at its terminal, and reports
-	// whether it did (runner.Runner.Sleep). With it, each own-thread wake is given to
+	// whether it did (runner.Runner.SleepUnlessAsked), and whether a
+	// question its agent left open was all that kept it awake. With it,
+	// each own-thread wake is given to
 	// a conversation of its own (core.Core.AsFresh, #676): an idle thread
 	// is put to sleep first, and the wake starts its agent in a new
 	// conversation, which ends with the wake's turn; a person's next
@@ -278,7 +280,7 @@ type Waker struct {
 	// put to sleep holds the wake for a while, unless a non-blocking question
 	// keeps it awake: that wake goes into the thread's conversation (toSleep).
 	// Without it, a wake goes into the thread's conversation.
-	Sleep func(ctx context.Context, thread control.ThreadID) (bool, error)
+	Sleep func(ctx context.Context, thread control.ThreadID) (slept, asked bool, err error)
 
 	// inputHeld, set by tests, stands for core.Core.InputHeld.
 	inputHeld func(control.ThreadID) bool
@@ -1166,9 +1168,12 @@ func (r *waking) hook(step string) error {
 //
 // An idle thread with a question open asked it without blocking: the agent
 // went on past it, and nothing but a new turn withdraws it, so it would
-// refuse every sleep for as long as no one answers. Such a wake goes into
-// the thread's own conversation instead (own), as a person's message would;
-// the waker's caller (NoAnswer) keeps it from being taken as the answer.
+// refuse every sleep for as long as no one answers. When that question is
+// all that keeps it awake (asked), the wake goes into the thread's own
+// conversation instead (own), as a person's message would; the waker's
+// caller (NoAnswer) keeps it from being taken as the answer. A person at
+// its terminal, a background task or input not yet reported still holds
+// the wake.
 func (r *waking) toSleep(ctx context.Context, sv control.ThreadID) (bool, error) {
 	r.own = false
 	if r.w.Sleep == nil || sv == r.w.target {
@@ -1183,14 +1188,12 @@ func (r *waking) toSleep(ctx context.Context, sv control.ThreadID) (bool, error)
 			return err == nil, err
 		}
 	}
-	slept, err := r.w.Sleep(ctx, sv)
+	slept, asked, err := r.w.Sleep(ctx, sv)
 	if err != nil {
 		return false, err
 	}
 	if !slept {
-		if open, err := r.openQuestion(ctx, sv); err != nil {
-			return false, err
-		} else if open {
+		if asked {
 			r.w.Log.Info("the supervisor's thread keeps a non-blocking question open; the wake goes into its conversation", "scope", r.w.Scope, "thread", int64(sv))
 			r.own = true
 			return true, nil
@@ -1200,20 +1203,6 @@ func (r *waking) toSleep(ctx context.Context, sv control.ThreadID) (bool, error)
 		r.retry = r.w.clock().After(holdStep)
 	}
 	return slept, nil
-}
-
-// openQuestion reports whether the supervisor's thread sv is idle with a
-// question of its current session open. A blocking question makes the
-// thread waiting, so an idle one's is non-blocking.
-func (r *waking) openQuestion(ctx context.Context, sv control.ThreadID) (bool, error) {
-	var open bool
-	err := r.w.Core.Store.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM requests WHERE state = 'open'
-		AND session_id = (SELECT id FROM sessions WHERE thread_id = ? ORDER BY id DESC LIMIT 1))
-		AND EXISTS (SELECT 1 FROM threads WHERE id = ? AND state = ?)`, int64(sv), int64(sv), string(control.Idle)).Scan(&open)
-	if err != nil {
-		return false, fmt.Errorf("supervisor: the supervisor's open questions: %w", err)
-	}
-	return open, nil
 }
 
 // ready looks up the supervisor's thread and reports whether it may be

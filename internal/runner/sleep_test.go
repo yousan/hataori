@@ -136,6 +136,36 @@ func TestSleepNow(t *testing.T) {
 	sleep(false)
 }
 
+// SleepUnlessAsked reports a session kept awake by nothing but a question
+// its agent left open (#2031), and not one that input not yet reported by
+// a turn keeps awake too.
+func TestSleepUnlessAsked(t *testing.T) {
+	f := newFixture(t, options{})
+	f.start("reply hello")
+	waitFor(t, "the turn's end", 15*time.Second, f.has("turn_ended", 1))
+	sleep := func(wantSlept, wantAsked bool) {
+		t.Helper()
+		if slept, asked, err := f.run.SleepUnlessAsked(context.Background(), thread); err != nil || slept != wantSlept || asked != wantAsked {
+			t.Fatalf("SleepUnlessAsked: slept %v, asked %v, %v; want %v, %v", slept, asked, err, wantSlept, wantAsked)
+		}
+	}
+	if _, err := f.st.DB.Exec(`INSERT INTO requests (session_id, request, handle, state, opened_at) VALUES (1, 'q', 'h', 'open', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	sleep(false, true)
+	if _, err := f.st.DB.Exec(`INSERT INTO pending_inputs (id, session_id, request, data, written) VALUES (10, 1, '', '{}', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	sleep(false, false)
+	f.st.DB.Exec(`DELETE FROM pending_inputs`)
+	f.st.DB.Exec(`UPDATE requests SET state = 'withdrawn'`)
+	sleep(true, false)
+	if s := sessionState(t, f.st, 1); s != "asleep" {
+		t.Fatalf("the session is %s, want asleep", s)
+	}
+	sleep(false, false) // asleep already
+}
+
 func count(t *testing.T, st *store.Store, table string) int {
 	t.Helper()
 	var n int

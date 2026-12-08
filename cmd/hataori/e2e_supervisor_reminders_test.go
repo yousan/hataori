@@ -456,7 +456,7 @@ func TestReminderCancelledWhileItsWakeIsMade(t *testing.T) {
 	hooksAt(t, wt.r.root).waker = func(w *supervisor.Waker) {
 		prev(w)
 		sleep := w.Sleep // between making a wake and storing it
-		w.Sleep = func(ctx context.Context, id control.ThreadID) (bool, error) {
+		w.Sleep = func(ctx context.Context, id control.ThreadID) (bool, bool, error) {
 			once.Do(func() {
 				if _, err := c.Remind(ctx, control.RemindRequest{Cancel: 1}); err != nil {
 					t.Error(err)

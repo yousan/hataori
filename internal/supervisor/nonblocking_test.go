@@ -21,20 +21,24 @@ func (s *sendsTo) Send(_ context.Context, id control.ThreadID, _ string, _ contr
 
 // An idle supervisor's thread whose agent went on past a non-blocking
 // question of its own keeps that question open until a new turn starts, so
-// it cannot be put to sleep for a wake (#2031). The wake goes into the
-// thread's own conversation at the first attempt instead of being held
-// forever. A blocking question leaves the thread waiting: no wake is sent
-// into it. A sleep refused for another reason still holds the wake.
+// it cannot be put to sleep for a wake (#2031). When that question is all
+// that keeps it awake, the wake goes into the thread's own conversation at
+// the first attempt instead of being held forever. A blocking question
+// leaves the thread waiting: no wake is sent into it. A sleep refused for
+// another reason, such as a person at its terminal, still holds the wake,
+// with a question open or not.
 func TestAWakeIsNotHeldByAnOpenNonBlockingQuestion(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		state control.State
-		open  bool
-		want  string // fresh, own or held
+		open  bool // a question of the session is open
+		asked bool // Sleep: the question is all that keeps it awake
+		want  string
 	}{
-		{"non-blocking question open on the idle thread", control.Idle, true, "own"},
-		{"blocking question open: the thread waits", control.Waiting, true, "held"},
-		{"sleep refused with no question open", control.Idle, false, "held"},
+		{"non-blocking question open on the idle thread", control.Idle, true, true, "own"},
+		{"non-blocking question open and a person at the terminal", control.Idle, true, false, "held"},
+		{"blocking question open: the thread waits", control.Waiting, true, false, "held"},
+		{"sleep refused with no question open", control.Idle, false, false, "held"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -46,11 +50,11 @@ func TestAWakeIsNotHeldByAnOpenNonBlockingQuestion(t *testing.T) {
 			}
 			var slept int
 			r := newWaking(&Waker{Core: c, Scope: "c1", Log: c.Log, Clock: at(besideNow),
-				// As runner.Runner.Sleep: an open question, or a person at the
-				// terminal when none is, refuses it.
-				Sleep: func(context.Context, control.ThreadID) (bool, error) {
+				// As runner.Runner.SleepUnlessAsked, which refuses an idle
+				// session with a question open.
+				Sleep: func(context.Context, control.ThreadID) (bool, bool, error) {
 					slept++
-					return false, nil
+					return false, tc.asked, nil
 				}})
 			caller := control.Caller{Principal: "owner", Scopes: []string{"c1"}, May: control.OpRead | control.OpSend, NoAnswer: true}
 			fresh, plain := &sendsTo{API: c.AsFresh(caller)}, &sendsTo{API: c.As(caller)}
