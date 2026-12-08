@@ -923,6 +923,8 @@ var migrations = []Migration{
 			until INTEGER NOT NULL
 		)`,
 	)},
+	workerEffortMigration,
+	workerEffortSourcesMigration,
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {

@@ -308,6 +308,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	}
 	// Optional label observation failure does not stop recovery or startup.
 	c.ObserveChannelNames(ctx)
+	c.ObserveWorkerEffort(ctx)
 
 	// The names hataori's own processes are told by, whose panes are never
 	// typed into. Names that may be missing turn host input off.

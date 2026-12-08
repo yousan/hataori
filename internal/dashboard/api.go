@@ -111,6 +111,8 @@ func (s *Server) writeBy(exp time.Time) time.Time {
 var errNotFound = core.ErrNotFound
 
 func (s *Server) routes() {
+	s.mux.HandleFunc("GET "+WorkerEffortPath, s.workerEffort)
+	s.mux.HandleFunc("POST "+WorkerEffortPath, s.workerEffort)
 	s.mux.HandleFunc("GET "+ChannelNamePath, s.channelName)
 	s.mux.HandleFunc("POST "+ChannelNamePath, s.channelName)
 	s.mux.HandleFunc("GET "+ThreadsPath, s.threads)

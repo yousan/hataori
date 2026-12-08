@@ -413,7 +413,8 @@ type Core struct {
 	// when sendHooks skips an already accepted key, before the transaction.
 	stateRead func()
 
-	channelNames channelNameSources
+	channelNames        channelNameSources
+	workerEffortSources workerEffortSources
 
 	locks   keyedMutex
 	places  places
@@ -1593,6 +1594,13 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 	if err != nil {
 		return 0, err
 	}
+	// An accepted key returned above. Resolve once for every genuinely new
+	// start; both proposal routes below retain this exact chosen effort.
+	preferred, preferenceErr := a.workerEffortForStart(ctx, r, chosen, confined, effort)
+	if preferenceErr != nil {
+		return 0, preferenceErr
+	}
+	effort = preferred
 	if propose && !confined {
 		// Nothing starts: a person decides (Caller.Propose).
 		p := r

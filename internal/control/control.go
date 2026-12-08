@@ -596,6 +596,7 @@ const (
 	// conversation-limit configuration; socket operations are unchanged.
 	// Owner dashboard display-name writes also require it; this does not grant
 	// surface naming or configuration-file access.
+	// Owner dashboard future-worker effort preferences also require it.
 	OpTrust
 	// OpReopen may reopen a closed or removed thread (ReopenThread). The
 	// core honours it only for the owner: the owner's connection on the

@@ -1,3 +1,4 @@
+import { WorkerEffortSettings } from "./WorkerEffortSettings";
 import { ChannelNameSettings } from "./ChannelNameSettings";
 import { ConversationLimitSettings } from "./ConversationLimitSettings";
 import { trusts } from "./api";
@@ -27,6 +28,7 @@ export function SettingsAdministration(props: {
       {!signedOut && me && scopes && <ChannelNameSettings key={me.person} scopes={scopes} />}
     </>}
     {category === "agents" && <><p className="muted">{t("settings.recordedAgents")}</p><SettingsRow label={t("table.agent")}>{agents.length ? <ul>{agents.map(a => <li key={a}>{a}</li>)}</ul> : <p className="muted">{t("settings.unavailable")}</p>}</SettingsRow></>}
+    {category === "agents" && !signedOut && me && scopes && <WorkerEffortSettings key={me.person} scopes={scopes} />}
     {category === "limits" && <>
       <p className="muted">{t("settings.observedLimits")}</p>
       {limits.length ? limits.map(l => <SettingsRow key={l.agent} label={l.agent}><div data-settings-limit={l.agent}>
@@ -39,6 +41,6 @@ export function SettingsAdministration(props: {
       <p className="muted">{t("settings.permissionsNote")}</p>
       <SettingsRow label={t("trusts.title")}>{!signedOut && me ? <SettingsAction key={me.person} check={trusts}><Trusts /></SettingsAction> : <p className="muted">{t("settings.unavailable")}</p>}</SettingsRow>
     </>}
-    <p className="muted">{t(category === "connections" ? "channelName.unsupported" : category === "limits" ? "conversationLimit.otherLimits" : "settings.noEditor")}</p>
+    <p className="muted">{t(category === "agents" ? "workerEffort.unsupported" : category === "connections" ? "channelName.unsupported" : category === "limits" ? "conversationLimit.otherLimits" : "settings.noEditor")}</p>
   </section>;
 }

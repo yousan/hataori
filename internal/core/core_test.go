@@ -207,6 +207,7 @@ func newFixture(t *testing.T, owner fakeOwner) *fixture {
 		Agent:      "fake",
 		Log:        slog.New(slog.NewTextHandler(f.log, nil)),
 	}
+	f.core.ObserveWorkerEffort(t.Context())
 	f.owner = f.core.As(control.Caller{Principal: "owner", Scopes: []string{"s", "off"}, May: all})
 	return f
 }
