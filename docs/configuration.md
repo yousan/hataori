@@ -262,7 +262,7 @@ installation, configured repository grants and an existing agent login.
 | `posters` | array of strings | empty | The old form only: ids, on this scope's client, of who may post here besides the owner. For Discord, user ids, or the id of a webhook for posts made through that webhook. Refused in a config with `people`. |
 | `supervisor` | object | absent | The scope's supervisor (below). Without it the scope has none, and nothing changes. |
 | `archive_when_asleep` | boolean | `false` | Whether the chat thread of each of this scope's threads is archived when the thread goes asleep or is closed, so that a long-running instance's chat client and the dashboard's tree, which mirrors it, show the threads that are awake. It applies on a chat service that can archive threads (Discord); on one that cannot, the threads stay open. Archiving never locks the chat thread and deletes nothing. A new message in it un-archives it, as the chat service does for any message, and resumes the thread as before, also when it was written while hataori was down. A thread woken from the dashboard or by `hataori attach` has its chat thread un-archived first. Only a chat thread that hataori opened for the thread is archived: one that was there before, as when `/attach` was used in it, is left as it is, also when the thread is closed or removed. Of the chat threads linked before hataori recorded who opened them, the thread's first one counts as opened by hataori and no other does; one that it had archived and that does not count stays archived until something is written in it or the thread is reopened. A reopen un-archives all of a thread's chat threads. An archive that fails is logged once, and nothing else changes. Only threads that go asleep or close after the option is on are archived. |
-| `language` | string | empty (inherit) | Catalog language for messages shared in this scope's threads: `"en"` or `"ja"`. Empty or omitted inherits the top-level `language`, else `"en"`. Private messages to a person never follow it: they use `people[].language` or the top-level `language`. Surrounding whitespace is ignored; unsupported values, wrong types and null fail loading with the exact `scopes[index].language` key, without echoing its value. Message producers adopt it in separate work (#1734); setting it alone changes no text yet. |
+| `language` | string | empty (inherit) | Catalog language for messages shared in this scope's threads: `"en"` or `"ja"`. Empty or omitted inherits the top-level `language`, else `"en"`. Private messages to a person never follow it: they use `people[].language` or the top-level `language`. Surrounding whitespace is ignored; unsupported values, wrong types and null fail loading with the exact `scopes[index].language` key, without echoing its value. Today it selects the language of the reopen notices in the scope's threads (the closed-thread hint, the "Reopen" button and the reopened lines), of the reasons a reopen is refused, and of the lines saying that the scope's supervisor is unavailable or available again. Other shared messages keep their English text until their producer is converted (#1734). |
 
 A channel call that starts work has its own mention removed and uses the same authorization, logs, options and refusal rules as a trigger-word order. It runs the scope's worker agent without starting a supervisor conversation, even when the scope has no supervisor. The supervisor continues watching in the background when configured. Calls inside an existing non-worker chat thread still start or continue a supervisor conversation under either `calls` value; its `supervisor.conversations` gate still applies there.
 
@@ -457,9 +457,13 @@ instances. No chat-service locale is consulted. Surrounding whitespace is
 ignored; unsupported values, wrong types and null fail loading with the exact
 `language` or `people[index].language` key, without echoing its value.
 
-These settings prepare catalog selection; message producers adopt it in
-separate integration work tracked by #1643. Existing uncatalogued messages keep
-their current text. Agent replies and the dashboard's own language selection
+Today the owner's language (the owner's `people[].language`, else the
+top-level `language`) selects the text of the notice that a launch was refused
+because the installed agent CLI is not the verified one, and of the
+failure-report offer and its tracker notices. The top-level `language` selects
+the reason shown when an approved proposal fails. The messages that follow a
+scope's language are listed under `scopes[].language`. Other messages keep
+their English text until their producer is converted (#1643). Agent replies and the dashboard's own language selection
 are independent. The old configuration form also accepts the instance default.
 Language preferences grant no access, alter no identity or subscription policy,
 and do not change login secrecy, private delivery or dashboard authorization.
