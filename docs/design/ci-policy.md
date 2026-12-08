@@ -23,9 +23,10 @@ its operator checks remain separate and unchanged.
 ## Phase 1: adopted behavior
 
 Full hosted Linux/macOS suites and compatibility checks run on pushes to
-`main` and `train/**`, subject to the path filters below. Pull requests use
-the [merge gate](../testing.md#the-merge-gate): cheap hosted checks plus a
-local full-suite run of the merge result and the required reviews.
+`main` and `train/**`. Main pushes use the path filters below; train pushes
+run the full gates. Pull requests use the [merge gate](../testing.md#the-merge-gate):
+cheap hosted checks plus a local full-suite run of the merge result and
+the required reviews.
 Train, tag and other non-PR runs keep a unique concurrency group per run.
 A newer push to main cancels the superseded main runs of the same workflow
 in the five workflows with macOS jobs (#1687). CI and Desktop therefore do
