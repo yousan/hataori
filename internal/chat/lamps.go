@@ -215,7 +215,7 @@ func (f *FrontEnd) lamps(ctx context.Context, r *reader, e control.Event, convs 
 		if l != nil && !served(l) {
 			l = nil
 		}
-		rows = append(rows, f.pingRow(ctx, r, e, l, ping, d.Outcome, convs))
+		rows = append(rows, f.pingRow(ctx, r, e, l, ping, d.Outcome, sv, convs))
 	}
 	return rows, nil
 }
@@ -240,8 +240,11 @@ func (f *FrontEnd) litOf(ctx context.Context, r *reader, thread control.ThreadID
 
 // pingRow is the one ping at a turn's end: a short line that names how it
 // ended, in the thread, as a reply to the sender's message when that is in
-// the thread, else to the thread's prompt.
-func (f *FrontEnd) pingRow(ctx context.Context, r *reader, e control.Event, l *lit, ping, outcome string, convs []surface.Conversation) Row {
+// the thread, else to the thread's prompt. A confined thread (sv), such as
+// a conversation a call opened, is never started with a prompt row
+// (FrontEnd.start): there the ping replies to nothing, rather than wait for
+// that row through the outbox's retries and come after later output (#2015).
+func (f *FrontEnd) pingRow(ctx context.Context, r *reader, e control.Event, l *lit, ping, outcome string, sv bool, convs []surface.Conversation) Row {
 	text := "Done."
 	switch outcome {
 	case "failure":
@@ -256,6 +259,7 @@ func (f *FrontEnd) pingRow(ctx context.Context, r *reader, e control.Event, l *l
 		conv = l.on.Conv
 		on := *l.on
 		row.Message.ReplyTo = &on
+	case sv:
 	default:
 		if first, err := r.firstPos(ctx, e.Thread); err == nil {
 			row.ReplyToRow = &RowKey{Event: first, Part: 0}
