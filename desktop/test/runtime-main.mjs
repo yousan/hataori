@@ -87,6 +87,7 @@ async function bounded(promise, milliseconds, message) {
 function awaitEvent(name) {
   active();
   let timer;
+  if (pending.has(name)) note('overlapping fixture wait replaced: ' + name);
   return new Promise((resolve, reject) => {
     timer = setTimeout(() => { pending.delete(name); reject(new Error('Fixture event timed out: ' + name)); }, 60000);
     pending.set(name, { resolve(value) { clearTimeout(timer); resolve(value); }, reject(error) { clearTimeout(timer); reject(error); } });
@@ -148,7 +149,11 @@ async function run() {
   await app.whenReady();
   active();
   const facade = { fetch: request => traced(request, value => transport.fetch(value)), socket: (...args) => transport.socket(...args), close: () => transport.close(),
-    desktop: async request => (await tell('desktop ' + Buffer.from(JSON.stringify(request)).toString('base64'), 'desktop')).reply };
+    desktop: async request => {
+      const at = Date.now(); note('desktop ' + request?.action + ' sent');
+      try { const { reply } = await tell('desktop ' + Buffer.from(JSON.stringify(request)).toString('base64'), 'desktop'); note('desktop ' + request?.action + ' replied ' + (Date.now() - at) + 'ms'); return reply; }
+      catch (error) { note('desktop ' + request?.action + ' refused ' + (Date.now() - at) + 'ms ' + String(error?.message ?? error)); throw error; }
+    } };
   window = await createWindow(electron, facade, join(dirname(fileURLToPath(import.meta.url)), '../src/preload.cjs'));
   active(); console.log('Desktop hosted phase: window loaded');
   const evaluate = async code => { active(); const value = await window.webContents.executeJavaScript(code); active(); return value; };
@@ -159,6 +164,7 @@ async function run() {
   const prefs = window.webContents.getLastWebPreferences();
   assert.equal(prefs.nodeIntegration, false); assert.equal(prefs.contextIsolation, true); assert.equal(prefs.sandbox, true); assert.equal(prefs.webSecurity, true);
   proof('existing-page-csp-and-sandbox');
+  try { note(await rendererState()); } catch (error) { note('renderer diagnostic refused: ' + error.message); }
   // This is the actual compiled page and real local request helper/core. Only
   // the agent is the explicitly configured scratch fake; no provider/login.
   // Match display(): present the owned window before observing its first screen.
@@ -200,6 +206,7 @@ async function run() {
   assert.equal(localTask.id, accepted.draft.thread);
   assert.ok(localTask.events?.some(event => event.kind === 'turn_ended'), 'real fake-agent turn finishes');
   proof('local-first-composer-url-free-real-core');
+  console.log('Desktop hosted first-screen timeline:\n' + timeline.join('\n'));
   const owner = await evaluate(`fetch('/api/me').then(async r=>({status:r.status,body:await r.json()}))`);
   assert.equal(owner.status, 200); assert.equal(owner.body.way, 'native');
   const threads = await evaluate(`fetch('/api/threads').then(r=>r.json())`);
