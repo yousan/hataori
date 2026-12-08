@@ -520,15 +520,23 @@ func (r *Runner) actRemote(lv *live, a agent.Actions, failed func(bool)) (result
 
 // actionOnlyFailure reports an error that ends one action and says nothing
 // about the machine's connection: a failure proven to precede the effect RPC,
-// or the worker's own complete refusal of this effect. A refusal whose code
-// describes the worker or the connection itself still counts against it.
+// or the worker's own complete refusal of this effect, durably recorded. A
+// refusal whose code describes the worker or the connection itself, or one
+// joined with a failure to record it, still counts against the machine so its
+// recovery reconciles the action.
 func actionOnlyFailure(err error) bool {
 	var local *localMachineActionError
 	if errors.As(err, &local) {
 		return true
 	}
-	var refused *machineio.Refused
-	if !errors.As(err, &refused) {
+	// Only machineEffectFor's bare refusal: anything joined to it is a later
+	// local failure that leaves the action unresolved.
+	nothing, ok := err.(*holder.NotSent)
+	if !ok {
+		return false
+	}
+	refused, ok := nothing.Err.(*machineio.Refused)
+	if !ok {
 		return false
 	}
 	switch refused.Code {
@@ -593,7 +601,10 @@ func (r *Runner) machineEffectFor(ctx context.Context, lv *live, remote *machine
 		if errors.Is(resolution, core.ErrMachineUnchecked) {
 			resolution = nil
 		}
-		return errors.Join(err, resolution)
+		if resolution != nil {
+			return errors.Join(err, resolution)
+		}
+		return err
 	}
 	if _, e := r.Store.DB.ExecContext(ctx, `UPDATE session_machine_actions SET state=? WHERE session_id=? AND run=? AND operation=? AND key=?`, state, id, remote.Target.Run, m.Op, m.Key); e != nil {
 		return errors.Join(err, e)
