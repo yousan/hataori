@@ -145,7 +145,8 @@ func (a *Adapter) confinedLaunch(spec agent.Spec) (launch agent.Launch, launchEr
 	}
 	version, _, err := a.run(context.Background(), spec, "--version")
 	if err != nil {
-		return refuse("requires the verified CLI " + confinedVersion)
+		// The executable did not run or failed: name it, not the version.
+		return refuse("the --version probe failed: " + err.Error())
 	}
 	if installed := strings.TrimSpace(string(version)); installed != confinedVersion {
 		installed = reportedCLIVersion(version)
