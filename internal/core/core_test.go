@@ -115,6 +115,15 @@ func (r *fakeRunner) Shut(ctx context.Context, sid int64, reason string, also ..
 	}
 	return r.record("shut")
 }
+
+// Retire runs end in a transaction of its own, as the runner does in place
+// of a Close, and records the call.
+func (r *fakeRunner) Retire(ctx context.Context, sid int64, end func(*store.Tx) error) error {
+	if err := r.machine.Store.Update(ctx, end); err != nil {
+		return err
+	}
+	return r.record(fmt.Sprint("retire ", sid))
+}
 func (r *fakeRunner) Device(ctx context.Context, sid int64) string {
 	if r.device != nil {
 		return r.device(ctx, sid)

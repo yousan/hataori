@@ -96,9 +96,11 @@ var EventKinds = map[EventKind][]Field{
 	"file_out":          {req("session", Integer), req("file", String), opt("more", Array), text("caption", String)},
 	"usage": {req("session", Integer), opt("turn", Integer), opt("model", String), opt("input", Integer), opt("output", Integer),
 		opt("cache_read", Integer), opt("cache_write", Integer), opt("context_used", Integer), opt("context_size", Integer)},
-	"login_lost":       {req("agent", String), req("outage", Integer), req("thread", Integer)},
-	"login_restored":   {req("agent", String), req("outage", Integer), req("threads", Array), req("scopes", Array)},
-	"session_replaced": {req("session", Integer), req("new_session", Integer), req("reason", String)},
+	"login_lost":     {req("agent", String), req("outage", Integer), req("thread", Integer)},
+	"login_restored": {req("agent", String), req("outage", Integer), req("threads", Array), req("scopes", Array)},
+	// session_replaced: agent, since 4.14, names the new session's agent
+	// for reason "agent switched".
+	"session_replaced": {req("session", Integer), req("new_session", Integer), req("reason", String), opt("agent", String)},
 	// start_chosen: what a person chose for a start that files of the
 	// repository blocked (Trust, StartWithoutSettings, CloseThread): the
 	// blocked session, the position of the state event that says so, the
