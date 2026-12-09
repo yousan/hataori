@@ -1,5 +1,5 @@
 import { states, type State, type ThreadInfo } from "./api";
-import { unavailableStates, visibleState } from "./machine";
+import { unavailable, unavailableStates, visibleState } from "./machine";
 
 // A thread on an unavailable machine, or still waiting for placement, is
 // counted and filtered by that, never by its last-known state.
@@ -7,7 +7,10 @@ export type StateFilter = State | "attention" | (typeof unavailableStates)[numbe
 export const filterStates: readonly StateFilter[] = ["attention", ...states, ...unavailableStates];
 
 export function needsAttention(x: ThreadInfo, attention: ReadonlyMap<number, unknown>): boolean {
-  return attention.has(x.id) || visibleState(x) === "waiting" || visibleState(x) === "failed";
+  // Availability comes first: a thread on an unavailable machine or waiting
+  // for placement shows that, not a request read from its last-known state.
+  if (unavailable(x) || x.placement_pending) return false;
+  return attention.has(x.id) || x.state === "waiting" || x.state === "failed";
 }
 
 export function matchesState(x: ThreadInfo, selected: readonly StateFilter[], attention: ReadonlyMap<number, unknown>): boolean {
