@@ -9,7 +9,9 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/yousan/hataori/internal/desktopstate"
@@ -54,6 +56,12 @@ func desktopMain(ctx context.Context, args []string, input io.ReadCloser, output
 	}
 	var err error
 	if args[0] == "child" {
+		// The launcher copies this process's stdout and stderr into its bounded
+		// log. If the launcher ends first, a write to them must fail with EPIPE
+		// instead of killing the daemon in the middle of its shutdown. Go's own
+		// handler is installed for this, so programs the daemon starts still get
+		// the default SIGPIPE disposition.
+		signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
 		if file, ok := input.(*os.File); ok {
 			info, statErr := file.Stat()
 			if statErr != nil || info.Mode()&os.ModeNamedPipe == 0 {
@@ -148,16 +156,18 @@ func desktopMain(ctx context.Context, args []string, input io.ReadCloser, output
 func desktopChild(parent context.Context, root string, input io.ReadCloser, run func(context.Context, string) int) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	done := make(chan struct{})
 	go func() {
-		defer close(done)
 		var unexpected [1]byte
 		input.Read(unexpected[:]) // EOF or any unexpected byte ends the lease
 		cancel()
 	}()
 	code := run(ctx, root)
+	// Do not join the reader. The launcher's pipe is a blocking descriptor, and
+	// closing it does not wake a Read already waiting on it, so a join would
+	// hold this process until the launcher closes its end: the launcher would
+	// never see the daemon end. The reader only cancels ctx, which run no
+	// longer uses, and it ends with this process.
 	input.Close()
-	<-done
 	if code != 0 {
 		return errors.New("managed daemon exited unsuccessfully")
 	}
@@ -177,38 +187,104 @@ func (c *desktopOwnedChild) Stop() error {
 }
 func (c *desktopOwnedChild) Done() <-chan struct{} { return c.done }
 
-func desktopLauncher(ctx context.Context, root string, s *desktopstate.State) (err error) {
+// desktopStartChild starts binary as the managed daemon of root, bound to a
+// lifetime pipe that this launcher holds. The daemon's stdout and stderr go to
+// output; its exit status goes to events.
+func desktopStartChild(binary, root string, output, events io.Writer) (desktopstate.Child, error) {
+	cmd := exec.Command(binary, "desktop", "child", "--root", root)
+	// Inherit the explicit LaunchAgent GUI environment, including absolute
+	// configured agent paths. Never query a login shell or copy credentials.
+	cmd.Env = os.Environ()
+	cmd.Stdout, cmd.Stderr = output, output
+	// A program the daemon started could keep its output pipe open. The daemon's
+	// exit must still be seen; the delay only stops copying, it kills nothing.
+	cmd.WaitDelay = 5 * time.Second
+	input, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	child := &desktopOwnedChild{input: input, done: make(chan struct{})}
+	if err := cmd.Start(); err != nil {
+		input.Close()
+		return nil, err
+	}
+	go func() {
+		err := cmd.Wait()
+		desktopLogf(events, "managed daemon ended: %s", desktopExitText(cmd, err))
+		close(child.done)
+	}()
+	return child, nil
+}
+
+func desktopExitText(cmd *exec.Cmd, err error) string {
+	if cmd.ProcessState != nil {
+		text := cmd.ProcessState.String()
+		if errors.Is(err, exec.ErrWaitDelay) {
+			text += " (its output was still held open)"
+		}
+		return text
+	}
+	if err != nil {
+		return err.Error()
+	}
+	return "unknown status"
+}
+
+func desktopLogf(w io.Writer, format string, args ...any) {
+	fmt.Fprintf(w, "%s "+format+"\n", append([]any{time.Now().UTC().Format(time.RFC3339)}, args...)...)
+}
+
+func desktopLauncher(ctx context.Context, root string, s *desktopstate.State) error {
 	lease, err := s.LockLauncher()
 	if err != nil {
 		return err
 	}
 	defer lease.Close()
+	// Both logs are opened only by the launcher holding the lease, so one
+	// process writes and rotates them. Neither receives tokens or terminal
+	// content: only the daemon's own output and the launcher's decisions.
+	events, err := s.OpenLog("launcher.log")
+	if err != nil {
+		return err
+	}
+	defer events.Close()
+	output, err := s.OpenLog("daemon.log")
+	if err != nil {
+		desktopLogf(events, "launcher stopped: daemon log unavailable: %v", err)
+		return err
+	}
+	defer output.Close()
+	desktopLogf(events, "launcher started")
 	c := &desktopstate.Controller{Read: s.Read, Launch: func(_ context.Context, d desktopstate.Selection) (desktopstate.Child, error) {
 		if err := s.VerifySelection(ctx, d); err != nil {
+			desktopLogf(events, "managed daemon %s not started: %v", d.Version, err)
 			return nil, err
 		}
-		cmd := exec.Command(d.Binary, "desktop", "child", "--root", root)
-		// Inherit the explicit LaunchAgent GUI environment, including absolute
-		// configured agent paths. Never query a login shell or copy credentials.
-		cmd.Env = os.Environ()
-		input, err := cmd.StdinPipe()
+		child, err := desktopStartChild(d.Binary, root, output, events)
 		if err != nil {
+			desktopLogf(events, "managed daemon %s not started: %v", d.Version, err)
 			return nil, err
 		}
-		child := &desktopOwnedChild{input: input, done: make(chan struct{})}
-		if err := cmd.Start(); err != nil {
-			input.Close()
-			return nil, err
-		}
-		go func() { cmd.Wait(); close(child.done) }()
+		desktopLogf(events, "managed daemon %s started", d.Version)
 		return child, nil
 	}}
+	return desktopSupervise(ctx, c, events, time.Second)
+}
+
+// desktopSupervise runs the launcher's serial loop and records in events why
+// it ends, including the reason it stops restarting the daemon.
+func desktopSupervise(ctx context.Context, c *desktopstate.Controller, events io.Writer, every time.Duration) (err error) {
 	defer func() {
 		joinCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		err = errors.Join(err, c.Close(joinCtx))
+		if err != nil {
+			desktopLogf(events, "launcher stopped: %v", err)
+		} else {
+			desktopLogf(events, "launcher stopped")
+		}
 	}()
-	ticker := time.NewTicker(time.Second)
+	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	for {
 		if err := c.Tick(ctx); err != nil {

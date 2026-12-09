@@ -20,11 +20,15 @@ export async function waitForDaemon({ inspect, status, launcherRunning, version,
     // its launcher switched away says nothing about why its successor did not.
     other = false;
     if (answered !== undefined) {
-      try {
-        const next = checkedBinding(answered, version);
-        if (!instance || next.Instance === instance) return next;
-      } catch {
+      let next;
+      try { next = checkedBinding(answered, version); } catch {
         if (typeof answered?.Version === 'string' && answered.Version !== `hataori ${version}`) other = true;
+      }
+      if (next) {
+        // An answer from another installation is refused at once, so it is
+        // reported as an identity change, not waited out as a timeout.
+        if (instance && next.Instance !== instance) throw new Error('Installation identity changed');
+        return next;
       }
     }
     const state = await status();

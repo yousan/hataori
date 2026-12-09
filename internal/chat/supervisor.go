@@ -30,6 +30,7 @@ import (
 type svThread struct {
 	sv    bool   // a supervisor's thread
 	own   bool   // the supervisor's own thread, whose outage stops worker management
+	talk  bool   // a conversation sharing the supervisor's usage-limit stop
 	scope string // its scope
 }
 
@@ -49,6 +50,7 @@ func (f *FrontEnd) svThread(ctx context.Context, r *reader, thread control.Threa
 	}
 	t.sv = kind.Confined()
 	t.own = kind == control.KindSupervisor
+	t.talk = kind == control.KindConversation
 	if r.sv == nil {
 		r.sv = map[control.ThreadID]svThread{}
 	}
@@ -312,10 +314,12 @@ type namedPost struct {
 // mentions, and whether it is posted now. answer marks a wake's final
 // answer, which the scope's report may hold back: under "needed" one
 // that names nobody is not posted, under "digest" it is held for the next
-// digest. The person a post names is mentioned unless mention is "never";
-// during quiet hours nobody is, and the name is counted for the message at
-// their end. Quiet hours go by the front end's clock when it writes the
-// post, not by the event's time, which a restart may have left behind.
+// digest. Whether an answer names a person goes by its text, before a
+// marked conversation's limit on whom it may mention. The person a post
+// names is mentioned unless mention is "never"; during quiet hours nobody
+// is, and the name is counted for the message at their end. Quiet hours go
+// by the front end's clock when it writes the post, not by the event's
+// time, which a restart may have left behind.
 func (f *FrontEnd) svPost(ctx context.Context, r *reader, e control.Event, sv svThread, answer bool, text string) ([]string, bool, error) {
 	p := f.postsOf(sv.scope)
 	names := f.named(sv.scope, text)
@@ -328,6 +332,10 @@ func (f *FrontEnd) svPost(ctx context.Context, r *reader, e control.Event, sv sv
 			return nil, false, nil
 		}
 	}
+	var err error
+	if names, err = f.outsideNames(ctx, e, names); err != nil {
+		return nil, false, err
+	}
 	switch {
 	case p.Never || len(names) == 0:
 		return nil, true, nil
@@ -339,6 +347,57 @@ func (f *FrontEnd) svPost(ctx context.Context, r *reader, e control.Event, sv sv
 		return nil, true, nil
 	}
 	return f.ids(names), true, nil
+}
+
+// outsideNames uses the event's turn, not whichever conversation happens
+// to run when an outbox is rebuilt after a restart. A wake's closed mark
+// therefore still restricts its post, without restricting the next wake.
+func (f *FrontEnd) outsideNames(ctx context.Context, e control.Event, names []string) ([]string, error) {
+	person, marked, err := outsidePerson(ctx, f.Outbox.Store.DB, e.Thread, e.Pos)
+	if err != nil {
+		return nil, err
+	}
+	if !marked {
+		return names, nil
+	}
+	if slices.Contains(names, person) {
+		return []string{person}, nil
+	}
+	return nil, nil
+}
+
+// outsidePerson is also checked when a stored post is actually delivered:
+// a turn may have become marked while that post waited for a retry.
+func outsidePerson(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, thread control.ThreadID, pos uint64) (string, bool, error) {
+	var raw string
+	err := q.QueryRowContext(ctx, `SELECT u.outside FROM turns u JOIN sessions s ON s.id = u.session_id
+  WHERE s.thread_id = ? AND u.id = (SELECT json_extract(data, '$.turn') FROM events
+  WHERE thread_id = ? AND kind = 'turn_started' AND pos <= ? ORDER BY pos DESC LIMIT 1)`, int64(thread), int64(thread), pos).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	var marks []control.OutsideText
+	if err := json.Unmarshal([]byte(raw), &marks); err != nil {
+		return "", false, err
+	}
+	if len(marks) == 0 {
+		return "", false, nil
+	}
+	var person string
+	err = q.QueryRowContext(ctx, `SELECT json_extract(e.data, '$.principal') FROM events e
+  WHERE e.thread_id = ? AND e.pos <= ? AND e.kind IN ('input', 'answer')
+  AND coalesce(json_extract(e.data, '$.principal'), '') != ''
+  AND (e.kind = 'answer' OR EXISTS (SELECT 1 FROM turns u WHERE u.id = json_extract(e.data, '$.turn')
+   AND substr(u.trigger, 1, 8) != 'hataori-')) ORDER BY e.pos DESC LIMIT 1`, int64(thread), pos).Scan(&person)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", true, nil
+	}
+	return person, true, err
 }
 
 // quietNow reports whether no post of supervisor thread sv may mention
@@ -491,7 +550,7 @@ func (f *FrontEnd) flushHeld(ctx context.Context, now time.Time) error {
 				if p.Never {
 					q.notify = nil
 				}
-				every(q.thread, Row{Event: q.pos, Part: quietEndPart, Message: surface.Message{Text: q.text, Notify: q.notify}})
+				every(q.thread, Row{Event: q.pos, Part: quietEndPart, Message: surface.Message{Text: q.text, Notify: q.notify}, notifyAt: q.notifyAt})
 			}
 		}
 		for _, q := range ends {
@@ -569,6 +628,9 @@ type dueQuietEnd struct {
 	pos    uint64
 	text   string
 	notify []string
+	// notifyAt is the event that last named each id of notify, so each
+	// mention is checked again against its own turn when it is sent.
+	notifyAt map[string]uint64
 }
 
 // dueQuietEnds returns the messages at the ends of quiet hours due by now:
@@ -597,7 +659,7 @@ func (f *FrontEnd) dueQuietEnds(ctx context.Context, tx *store.Tx, now int64, af
 			return nil, err
 		}
 		if len(out) == 0 || k != last {
-			out = append(out, dueQuietEnd{thread: control.ThreadID(k.thread), end: k.end})
+			out = append(out, dueQuietEnd{thread: control.ThreadID(k.thread), end: k.end, notifyAt: map[string]uint64{}})
 			parts, names = append(parts, nil), append(names, nil)
 			last = k
 		}
@@ -608,7 +670,18 @@ func (f *FrontEnd) dueQuietEnds(ctx context.Context, tx *store.Tx, now int64, af
 			n = fmt.Sprintf("%d times", times)
 		}
 		parts[i] = append(parts[i], fmt.Sprintf("@%s %s", name, n))
-		names[i] = append(names[i], name)
+		person, marked, err := outsidePerson(ctx, tx, control.ThreadID(k.thread), uint64(pos))
+		if err != nil {
+			return nil, err
+		}
+		if !marked || person == name {
+			names[i] = append(names[i], name)
+			for _, id := range f.ids([]string{name}) {
+				if _, ok := out[i].notifyAt[id]; !ok {
+					out[i].notifyAt[id] = uint64(pos)
+				}
+			}
+		}
 	}
 	for i := range out {
 		out[i].text = "Quiet hours are over. Named during them: " + strings.Join(parts[i], ", ") + "."

@@ -108,6 +108,16 @@ test('a failed wait after a select says whether no launcher ran or the daemon ve
   for (const cli of [none, older, silent]) assert.ok(cli.clock >= 30000);
 });
 
+test('an answer of this version from another installation is refused at once as an identity change', async () => {
+  let clock = 0, inspected = 0;
+  const error = await waitForDaemon({ instance: 'bound', version: '1.1.0',
+    inspect: async () => { inspected++; return { Version: 'hataori 1.1.0', Root: '/fixture/root', Instance: 'other' }; },
+    status: async () => assert.fail('no retry'), launcherRunning: async () => assert.fail('no launcher probe'),
+    now: () => clock, sleep: async ms => { clock += ms; } }).then(() => assert.fail('foreign instance accepted'), e => e);
+  assert.equal(inspected, 1); assert.equal(clock, 0);
+  assert.match(plainReason(error), /changed identity while hataori was opening it/u);
+});
+
 test('the wait keeps persistent Stop and an unknown launcher state as before', async () => {
   const cli = fixture({ launcher: true, answers: false });
   cli.intent = 'stopped';

@@ -150,6 +150,9 @@ func object(props map[string]any, required ...string) map[string]any {
 	return s
 }
 
+// readPartsNote ends read_file's description (#2147).
+const readPartsNote = " One call reads at most 64 KB: of a longer file it reads a part, without the version, and says the offset to read the next part from."
+
 var number = map[string]any{"type": "integer", "description": "the thread's number, as list_threads shows it"}
 
 // The states list_threads takes, and how long ago an asleep thread changed
@@ -225,7 +228,9 @@ var tools = []tool{
 	{ToolCancelRemind, "Cancel an open reminder of this channel by its number: it wakes you no more.",
 		object(map[string]any{"number": map[string]any{"type": "integer", "description": "the reminder's number"}}, "number")},
 	{ToolFiles, "List the files of your directory, those of docs/ too: path and size.", object(map[string]any{})},
-	{ToolFile, "Read one file of your directory, with its version, which a write that replaces the file needs.", object(map[string]any{"path": filePathArg}, "path")},
+	{ToolFile, "Read one file of your directory, with its version, which a write that replaces the file needs." + readPartsNote,
+		object(map[string]any{"path": filePathArg,
+			"offset": map[string]any{"type": "integer", "description": "the byte to start reading at, as the part before it says; 0, the start, when left out"}}, "path")},
 	{ToolWrite, "Write one file of your directory, the whole of it: a new one, or, with the version you read, in the place of the one that is there. " +
 		"When the file is no longer of that version, or is there already, nothing is written, and the answer shows what is there now, with its version: put your change into that, and write it. " +
 		"To change a part, edit instead. You cannot write in docs/, nor a name that starts with a dot, and nothing removes a file.",
@@ -431,6 +436,9 @@ func (m *MCP) call(ctx context.Context, name string, raw json.RawMessage) (strin
 		}
 		got, e := api.DeferredSend(ctx, r)
 		if e != nil {
+			if name == ToolDefer {
+				return "", deferReason(e)
+			}
 			return "", reason(e)
 		}
 		out, e := json.Marshal(got)
@@ -594,6 +602,23 @@ func reason(err error) error {
 		return fmt.Errorf("not allowed: hataori does not answer this here: %v", err)
 	}
 	return fmt.Errorf("failed: %v", err)
+}
+
+// deferReason is reason for defer_to_thread. Deferring is meant for a
+// running worker, so its busy refusals say what really refused it: an
+// instruction already pending, or the worker's state. No turn's end is
+// announced for either.
+func deferReason(err error) error {
+	b, ok := core.DeferredBusyOf(err)
+	switch {
+	case !ok:
+		return reason(err)
+	case b.Number > 0:
+		return fmt.Errorf("busy: the thread already has deferred instruction %d pending; nothing was queued. Wait until that instruction ends (%s shows it), or cancel it with %s", b.Number, ToolDeferred, ToolCancelDeferred)
+	case b.Pending:
+		return fmt.Errorf("busy: the thread already has another caller's deferred instruction pending; nothing was queued. Wait until that instruction ends")
+	}
+	return fmt.Errorf("busy: the thread is %s, neither running nor idle; nothing was queued", b.State)
 }
 
 func newKey() string {

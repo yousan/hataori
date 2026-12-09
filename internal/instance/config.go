@@ -32,7 +32,8 @@ const ConfigFile = "config/hataori.json"
 
 // Config is an instance's config, parsed once at start-up.
 type Config struct {
-	Owner string // the name of the person who owns the instance
+	Owner    string // the name of the person who owns the instance
+	Language string // "language": chat message language, en when absent
 	// People resolves ids to people and says who may act in a scope
 	// (design, section 5.5). Never nil.
 	People *people.Directory
@@ -55,6 +56,9 @@ type Config struct {
 	// agent no longer has (section 4.5). "context_bytes"; 8192 when absent.
 	ContextBytes int
 	Scopes       []Scope
+	// Repositories sets the environment of local launches in each repository's
+	// workspaces. Addresses are matched exactly as in an order.
+	Repositories []Repository
 	// Machines includes the implicit local machine. These are configuration
 	// and identity records; worker execution and placement are separate.
 	Machines         []Machine
@@ -127,6 +131,12 @@ const (
 // AgentDefaults are the model and effort keys read from an adapter section.
 type AgentDefaults struct{ Model, Effort string }
 
+// Repository is one entry of the top-level "repositories" list.
+type Repository struct {
+	URL string            `json:"url"`
+	Env map[string]string `json:"env"`
+}
+
 // Scope is the config of one scope.
 type Scope struct {
 	// ProgressLogs inherits the global value unless explicitly overridden.
@@ -161,6 +171,9 @@ type Scope struct {
 	// the scope's threads when the thread goes asleep or is closed, where
 	// the chat service can archive (surface.Limits.SetThread).
 	ArchiveWhenAsleep bool
+	// Language is "language": the chat catalog language of messages shared
+	// in the scope's threads, "en" or "ja"; empty inherits Config.Language.
+	Language string
 }
 
 // Supervisor is the "supervisor" section of a scope.
@@ -169,10 +182,23 @@ type Supervisor struct {
 	Model        string // "model": the selected agent's model order when empty
 	Effort       string // "effort": supervisor.DefaultEffort when empty
 	Instructions string // "instructions": the config's instructions, last in the config's layer of the supervisor's (#656)
+	// "window_pace", "window_margin" (5 when absent) and "window_stop" (95
+	// when absent): the provider window pace (#1813). Margin and Stop are
+	// percentages.
+	WindowPace   bool
+	WindowMargin float64
+	WindowStop   float64
 	// Quiet is how long the supervisor's waker waits after the first event
 	// that wakes it, folding the events until then into one message.
 	// "quiet"; 30 seconds when absent.
 	Quiet time.Duration
+	// WakeEvery, when positive, holds a worker's routine turn end (it
+	// completed with nothing running, left no question open, and had no
+	// person's message in it) instead of waking the supervisor for it: the
+	// held ones wake it at most once per WakeEvery, or go with the next wake
+	// that something else starts. "wake_every"; 0 (each wakes, as any turn
+	// end) when absent.
+	WakeEvery time.Duration
 	// OutputMax caps, in bytes, each thread's last output in a wake
 	// message. "output_max"; 1024 when absent.
 	OutputMax int
@@ -187,6 +213,9 @@ type Supervisor struct {
 	TurnsPerHour int
 	SendsPerHour int
 	TokensPerDay int64
+	// QuietHoursShare optionally caps automatic wakes during QuietHours at
+	// this fraction of TokensPerDay; nil preserves the ordinary daily cap.
+	QuietHoursShare *float64
 	// LoopCycles is how many cycles with the supervisor a thread goes
 	// through, with no person's message in between, before it no longer
 	// wakes it. "loop_cycles"; 3 when absent; 0 turns the guard off.
@@ -337,7 +366,11 @@ type fileSupervisor struct {
 	Model          string   `json:"model"`
 	Effort         string   `json:"effort"`
 	Instructions   string   `json:"instructions"`
+	WindowPace     bool     `json:"window_pace"`
+	WindowMargin   *float64 `json:"window_margin"`
+	WindowStop     *float64 `json:"window_stop"`
 	Quiet          string   `json:"quiet"`
+	WakeEvery      string   `json:"wake_every"`
 	OutputMax      *int     `json:"output_max"`
 	ThreadsMax     *int     `json:"threads_max"`
 	TurnsPerHour   *int     `json:"turns_per_hour"`
@@ -360,6 +393,8 @@ type fileSupervisor struct {
 		Zone string `json:"zone"`
 	} `json:"quiet_hours"`
 	Workers json.RawMessage `json:"workers"`
+
+	QuietHoursShare *float64 `json:"quiet_hours_share"`
 }
 
 // Dashboard is the "dashboard" section of the config: a loopback listener,
@@ -406,16 +441,24 @@ type Cleanup struct {
 	// of a thread closed for longer is removed, through the same proof as
 	// hataori remove; "remove_closed_after". Zero, when absent: off.
 	RemoveClosedAfter time.Duration
+	// CheckTimeout bounds one removal check, the fetch of every remote's
+	// refs included; "check_timeout", DefaultCheckTimeout when absent.
+	CheckTimeout time.Duration
 }
 
 // DefaultTrashRetention is the trash retention of a config that names none.
 const DefaultTrashRetention = 7 * 24 * time.Hour
+
+// DefaultCheckTimeout is the removal check's limit of a config that names
+// none.
+const DefaultCheckTimeout = 2 * time.Minute
 
 type fileCleanup struct {
 	Disposable     []string `json:"disposable"`
 	TrashRetention string   `json:"trash_retention"`
 	OtherRoots     []string `json:"other_roots"`
 	RemoveClosed   string   `json:"remove_closed_after"`
+	CheckTimeout   string   `json:"check_timeout"`
 }
 
 type fileDashboard struct {
@@ -437,6 +480,7 @@ type fileWeb struct {
 
 // The config as written in the file.
 type fileConfig struct {
+	Language          json.RawMessage            `json:"language"`
 	ReportDSN         string                     `json:"report_dsn"`
 	ReportPrivacyNote string                     `json:"report_privacy_note"`
 	ProgressLogs      *bool                      `json:"progress_logs"`
@@ -467,6 +511,8 @@ type fileConfig struct {
 	Adapters          map[string]json.RawMessage `json:"adapters"`
 	AgentUpdates      json.RawMessage            `json:"agent_updates"`
 	Plugins           []json.RawMessage          `json:"plugins"`
+
+	Repositories []Repository `json:"repositories"`
 }
 
 type fileTerminalSize struct {
@@ -502,12 +548,15 @@ type fileScope struct {
 	Machines   []string        `json:"machines"`
 	// ArchiveWhenAsleep is "archive_when_asleep".
 	ArchiveWhenAsleep bool `json:"archive_when_asleep"`
+	// Language is decoded by configLanguage, as the top-level key.
+	Language json.RawMessage `json:"language"`
 }
 
 type filePerson struct {
-	Automation bool     `json:"automation"`
-	Name       string   `json:"name"`
-	IDs        []string `json:"ids"`
+	Language   json.RawMessage `json:"language"`
+	Automation bool            `json:"automation"`
+	Name       string          `json:"name"`
+	IDs        []string        `json:"ids"`
 }
 
 // ParseConfig parses a config. Every error is one line that names the key.
@@ -549,6 +598,12 @@ func ParseConfig(data []byte) (*Config, error) {
 		Drivers:           raw(f.Drivers),
 		Adapters:          raw(f.Adapters),
 		Plugins:           f.Plugins,
+	}
+	if c.Language, err = configLanguage(f.Language, "language"); err != nil {
+		return nil, err
+	}
+	if c.Language == "" {
+		c.Language = "en"
 	}
 	if utf8.RuneCountInString(c.ReportPrivacyNote) > 500 {
 		return nil, errors.New("config: key \"report_privacy_note\": exceeds 500 characters")
@@ -690,6 +745,9 @@ func ParseConfig(data []byte) (*Config, error) {
 	if c.Cleanup, err = cleanup(f.Cleanup); err != nil {
 		return nil, err
 	}
+	if c.Repositories, err = repositories(f.Repositories); err != nil {
+		return nil, err
+	}
 	if c.Machines, err = machineConfig(f.Machines, c.Adapters); err != nil {
 		return nil, err
 	}
@@ -709,6 +767,9 @@ func ParseConfig(data []byte) (*Config, error) {
 			Effort:            strings.TrimSpace(s.Effort),
 			Calls:             strings.TrimSpace(s.Calls),
 			Repo:              strings.TrimSpace(s.Repo),
+		}
+		if sc.Language, err = configLanguage(s.Language, key+".language"); err != nil {
+			return nil, err
 		}
 		if sc.Repo != "" {
 			if err := workspace.CheckAddress(sc.Repo); err != nil {
@@ -770,12 +831,22 @@ func ParseConfig(data []byte) (*Config, error) {
 					return nil, fmt.Errorf("config: key %q: %v", key+".supervisor.agent", err)
 				}
 			}
+			if err := sv.windowPacing(sc.Supervisor, key+".supervisor"); err != nil {
+				return nil, err
+			}
 			if q := strings.TrimSpace(sv.Quiet); q != "" {
 				d, err := time.ParseDuration(q)
 				if err != nil || d <= 0 {
 					return nil, fmt.Errorf("config: key %q: %q is not a positive duration such as \"30s\"", key+".supervisor.quiet", q)
 				}
 				sc.Supervisor.Quiet = d
+			}
+			if e := strings.TrimSpace(sv.WakeEvery); e != "" {
+				d, err := time.ParseDuration(e)
+				if err != nil || d < 0 {
+					return nil, fmt.Errorf("config: key %q: %q is not a duration such as \"10m\", or \"0\"", key+".supervisor.wake_every", e)
+				}
+				sc.Supervisor.WakeEvery = d
 			}
 			for _, n := range []struct {
 				name string
@@ -853,6 +924,12 @@ func ParseConfig(data []byte) (*Config, error) {
 			if err := sc.Supervisor.posts(sv, key+".supervisor"); err != nil {
 				return nil, err
 			}
+			if v := sv.QuietHoursShare; v != nil {
+				if *v < 0 || *v > 1 || sc.Supervisor.QuietHours == nil || sc.Supervisor.TokensPerDay == 0 {
+					return nil, fmt.Errorf("config: key %q: requires a fraction from 0 to 1, quiet_hours and positive tokens_per_day", key+".supervisor.quiet_hours_share")
+				}
+				sc.Supervisor.QuietHoursShare = v
+			}
 			if len(sv.Workers) != 0 {
 				if err := json.Unmarshal(sv.Workers, &sc.Supervisor.Workers); err != nil || sc.Supervisor.Workers < 0 {
 					return nil, fmt.Errorf("config: key %q must be a non-negative integer", key+".supervisor.workers")
@@ -927,7 +1004,7 @@ func ParseConfig(data []byte) (*Config, error) {
 
 // cleanup reads the "cleanup" section.
 func cleanup(f *fileCleanup) (Cleanup, error) {
-	c := Cleanup{TrashRetention: DefaultTrashRetention}
+	c := Cleanup{TrashRetention: DefaultTrashRetention, CheckTimeout: DefaultCheckTimeout}
 	if f == nil {
 		return c, nil
 	}
@@ -962,6 +1039,13 @@ func cleanup(f *fileCleanup) (Cleanup, error) {
 		}
 		c.RemoveClosedAfter = d
 	}
+	if r := strings.TrimSpace(f.CheckTimeout); r != "" {
+		d, err := time.ParseDuration(r)
+		if err != nil || d <= 0 {
+			return c, fmt.Errorf("config: key %q: %q is not a positive duration such as \"10m\"", "cleanup.check_timeout", r)
+		}
+		c.CheckTimeout = d
+	}
 	return c, nil
 }
 
@@ -972,6 +1056,10 @@ func (c *Config) people(list []filePerson, scopes []fileScope) error {
 	for i, fp := range list {
 		key := fmt.Sprintf("people[%d]", i)
 		p := people.Person{Name: strings.TrimSpace(fp.Name), Automation: fp.Automation}
+		var err error
+		if p.Language, err = configLanguage(fp.Language, key+".language"); err != nil {
+			return err
+		}
 		switch {
 		case p.Name == "":
 			return missing(key + ".name")
@@ -1115,6 +1203,11 @@ func walkNull(key string, v any) error {
 			if key != "" {
 				sub = key + "." + k
 			}
+			// Language is decoded separately so a structured value is
+			// refused at its exact entry, without exposing nested keys.
+			if strings.EqualFold(k, "language") && (key == "" || languageParent(key)) && e != nil {
+				continue
+			}
 			if err := walkNull(sub, e); err != nil {
 				return err
 			}
@@ -1127,6 +1220,13 @@ func walkNull(key string, v any) error {
 		}
 	}
 	return nil
+}
+
+// languageParent reports whether key is an entry of "people" or "scopes",
+// whose "language" is decoded by configLanguage.
+func languageParent(key string) bool {
+	lower := strings.ToLower(key)
+	return (strings.HasPrefix(lower, "people[") || strings.HasPrefix(lower, "scopes[")) && !strings.Contains(key, ".")
 }
 
 func missing(key string) error {
