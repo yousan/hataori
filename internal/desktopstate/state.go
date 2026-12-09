@@ -1,6 +1,7 @@
 // Package desktopstate manages only an explicitly selected desktop instance.
 // It does not edit chat configuration, acquire the daemon's lock, remove any
-// file or find/signal a process by a recorded PID.
+// file other than its own bounded logs' previous generation, or find/signal a
+// process by a recorded PID.
 package desktopstate
 
 import (
