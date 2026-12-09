@@ -213,6 +213,7 @@ type live struct {
 	io            machineio.Session
 	sources       map[string]machineio.Source
 	readErr       error
+	ioErrorOwned  bool // the stored io_error is this follower's: one it wrote, or a stale one it cleared
 	readMore      bool // complete retained source lines still precede live work
 	lineTooLong   bool // a source holds a line over the batch bound: the session is ended, never read again
 	warmPending   bool

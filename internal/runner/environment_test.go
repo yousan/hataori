@@ -50,12 +50,19 @@ func TestRepositoryEnvironmentReachesBothAdapters(t *testing.T) {
 	}
 	t.Setenv("GOFLAGS", "daemon-value")
 	t.Setenv("LANG", "daemon-lang")
+	// This checks how an accepted repository environment is layered on a
+	// real adapter's launch environment. The fake's policy accepts every
+	// name; Claude Code's and Codex's own policies refuse every name (see
+	// TestRepositoryEnvironmentLaunchRefusesUnpassedHelperInputs and
+	// TestRepositoryEnvironmentLaunchRefusesCodexCustomBindings), so GOFLAGS
+	// is not in pass_env here.
 	for _, newAdapter := range []struct {
-		name string
-		new  func([]byte) (agent.Adapter, error)
-	}{{"claude-code", claudecode.New}, {"codex", codex.New}} {
+		name, config string
+		passed       bool
+		new          func([]byte) (agent.Adapter, error)
+	}{{"claude-code", `{}`, false, claudecode.New}} {
 		t.Run(newAdapter.name, func(t *testing.T) {
-			real, err := newAdapter.new([]byte(`{"pass_env":["GOFLAGS"]}`))
+			real, err := newAdapter.new([]byte(newAdapter.config))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -131,7 +138,7 @@ func TestRepositoryEnvironmentReachesBothAdapters(t *testing.T) {
 			if err != nil || starts != 2 {
 				t.Fatalf("recorded starts: %d, %v; want 2 and B's environment", starts, err)
 			}
-			if !slices.Contains(env, "GOFLAGS=daemon-value") || !slices.Contains(env, "LANG=daemon-lang") || slices.Contains(env, "EMPTY=") {
+			if slices.Contains(env, "GOFLAGS=daemon-value") != newAdapter.passed || !slices.Contains(env, "LANG=daemon-lang") || slices.Contains(env, "EMPTY=") || slices.Contains(env, "GOFLAGS=new-value") {
 				t.Error("B received repository overrides")
 			}
 			var stored string
@@ -209,5 +216,93 @@ func TestRepositoryEnvironmentSkipsSupervisor(t *testing.T) {
 	}
 	if strings.Contains(string(b), "SHOULD_NOT_REACH_SUPERVISOR") {
 		t.Fatal("supervisor received repository environment")
+	}
+}
+
+// The launch check refuses what the startup check refuses, by name only,
+// so a config read before this policy cannot reach a session either.
+func TestRepositoryEnvironmentLaunchRefusesLoginSelectors(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		new   func([]byte) (agent.Adapter, error)
+		names []string
+	}{
+		{"claude-code", claudecode.New, []string{"ANTHROPIC_BASE_URL", "ANTHROPIC_FOUNDRY_AUTH_TOKEN", "ANTHROPIC_FOUNDRY_API_KEY", "ANTHROPIC_FOUNDRY_RESOURCE", "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD", "CLAUDE_CODE_USE_MANTLE", "ANTHROPIC_API_KEY"}},
+		{"codex", codex.New, []string{"OPENAI_BASE_URL", "OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ad, err := tc.new([]byte(`{}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range tc.names {
+				for _, value := range []string{"", "private-value"} {
+					err := checkRepositoryVariables(ad, map[string]string{name: value})
+					if err == nil || !strings.Contains(err.Error(), name) || strings.Contains(err.Error(), "private-value") {
+						t.Errorf("%s=%q: %v; want a refusal naming the variable without its value", name, value, err)
+					}
+				}
+			}
+			if err := checkRepositoryVariables(ad, nil); err != nil {
+				t.Fatalf("no repository environment: %v", err)
+			}
+		})
+	}
+}
+
+// Codex's configuration can bind any variable to a provider credential
+// (env_key) or a request header (env_http_headers). hataori does not read
+// it, so the launch check refuses every name, passed or not, set or empty.
+func TestRepositoryEnvironmentLaunchRefusesCodexCustomBindings(t *testing.T) {
+	for _, config := range []string{`{"pass_env":["TEAM_TENANT","GOFLAGS"]}`, `{}`} {
+		ad, err := codex.New([]byte(config))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"TEAM_TENANT", "GOFLAGS", "TEAM_LOGIN", "SERVICE_VALUE", "GIT_AUTHOR_NAME", "LANG", "TEAM_GATEWAY_TOKEN", "MISTRAL_API_KEY", "gateway_secret", "TEAM_AUTH", "SERVICE_PASSWORD"} {
+			for _, value := range []string{"", "private-value"} {
+				err := checkRepositoryVariables(ad, map[string]string{name: value})
+				if err == nil || !strings.Contains(err.Error(), name) || strings.Contains(err.Error(), "private-value") {
+					t.Errorf("%s: %s=%q: %v; want a refusal naming the variable without its value", config, name, value, err)
+				}
+			}
+		}
+	}
+}
+
+// A Claude Code credential helper (apiKeyHelper, the AWS and Google Cloud
+// helpers) runs with the session's environment, so a repository may not
+// replace or clear any variable the daemon passes.
+func TestRepositoryEnvironmentLaunchRefusesClaudeCodePassEnv(t *testing.T) {
+	ad, err := claudecode.New([]byte(`{"pass_env":["TEAM_VAULT_ROLE","GOFLAGS"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"TEAM_VAULT_ROLE", "GOFLAGS"} {
+		for _, value := range []string{"", "private-value"} {
+			err := checkRepositoryVariables(ad, map[string]string{name: value})
+			if err == nil || !strings.Contains(err.Error(), name) || strings.Contains(err.Error(), "private-value") {
+				t.Errorf("%s=%q: %v; want a refusal naming the variable without its value", name, value, err)
+			}
+		}
+	}
+}
+
+// The same helpers may read a variable the daemon does not pass: with
+// TEAM_VAULT_ROLE absent at admission's probe, a repository that adds it can
+// make a helper return another credential. hataori does not read the
+// settings, so the launch check refuses every name, set or empty.
+func TestRepositoryEnvironmentLaunchRefusesUnpassedHelperInputs(t *testing.T) {
+	ad, err := claudecode.New([]byte(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"TEAM_VAULT_ROLE", "TEAM_TENANT", "GOFLAGS", "LANG", "EMPTY", "HTTPS_PROXY", "GIT_AUTHOR_NAME"} {
+		for _, value := range []string{"", "private-value"} {
+			err := checkRepositoryVariables(ad, map[string]string{name: value})
+			if err == nil || !strings.Contains(err.Error(), name) || strings.Contains(err.Error(), "private-value") {
+				t.Errorf("%s=%q: %v; want a refusal naming the variable without its value", name, value, err)
+			}
+		}
 	}
 }

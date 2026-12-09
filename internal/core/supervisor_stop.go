@@ -40,8 +40,16 @@ func (c *Core) limitHeldTx(ctx context.Context, tx *store.Tx, scope string, id c
 	if caller.NoAnswer {
 		return false, fmt.Errorf("core: send to %v: its agent's usage limit stops it: %w", id, ErrBusy)
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO supervisor_held (scope, thread, principal, text, at) VALUES (?, ?, ?, ?, ?)`,
-		scope, int64(id), string(caller.Principal), in.Text+control.FileLines(in.Files), c.now().UnixMilli())
+	// Its outside sources stay with its text: the wake that carries it is
+	// marked with them before its agent reads it.
+	outside := []byte("[]")
+	if len(in.Outside) != 0 {
+		if outside, err = json.Marshal(in.Outside); err != nil {
+			return false, fmt.Errorf("core: send to %v: %w", id, err)
+		}
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO supervisor_held (scope, thread, principal, text, at, outside) VALUES (?, ?, ?, ?, ?, ?)`,
+		scope, int64(id), string(caller.Principal), in.Text+control.FileLines(in.Files), c.now().UnixMilli(), string(outside))
 	if err != nil {
 		return false, fmt.Errorf("core: send to %v: keeping it for the supervisor's next wake: %w", id, err)
 	}

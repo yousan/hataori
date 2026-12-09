@@ -80,6 +80,11 @@ func (d *DeferredInputs) answerProposal(ctx context.Context, a *api, req control
 			if e == nil {
 				_, e = d.targetTx(ctx, tx, r)
 			}
+			if isReadFailure(e) {
+				// Decided nothing: the record stays proposed, the proposal
+				// stays open, and the person can approve again.
+				return e
+			}
 			if e == nil {
 				outcome, next = proposalRun, "queued"
 			} else {

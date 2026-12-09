@@ -3,6 +3,7 @@ package host
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -231,5 +232,31 @@ func TestRelayRefusesACommand(t *testing.T) {
 		if _, err := Start(hostCommand(), t.TempDir(), spec); !errors.Is(err, errRelayCommand) {
 			t.Fatalf("Start(%+v): %v", spec, err)
 		}
+	}
+}
+
+// A relay never has an input capability; it proves its protocol through
+// relay-capability instead, and only a relay does. Asking changes nothing.
+func TestRelayCapabilityIsAnsweredOnlyByARelay(t *testing.T) {
+	relay := startRelay(t)
+	os.Chmod(relay, 0o700)
+	if _, err := ProbeInputCapability(context.Background(), relay); err == nil {
+		t.Fatal("a relay proved an input capability")
+	}
+	got, err := ProbeRelayCapability(context.Background(), relay)
+	if err != nil || got.Version != RelayVersion {
+		t.Fatalf("relay capability = %+v, %v", got, err)
+	}
+	if !Running(relay) {
+		t.Fatal("the relay stopped after the probe")
+	}
+	if _, err := ProbeRelayCapability(context.Background(), relay); err != nil {
+		t.Fatalf("the relay does not answer a second probe: %v", err)
+	}
+
+	ordinary := startHost(t, Spec{Argv: self("size")})
+	os.Chmod(ordinary, 0o700)
+	if _, err := ProbeRelayCapability(context.Background(), ordinary); err == nil {
+		t.Fatal("a host with a command proved the relay protocol")
 	}
 }
