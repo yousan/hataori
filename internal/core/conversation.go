@@ -93,7 +93,12 @@ func (c *Core) RetryConversation(ctx context.Context, caller control.Caller, id 
 				return err
 			}
 		}
-		first := FirstInput{AcceptedOperation: control.OpStart, Principal: a.caller.Principal, From: caller.From, Key: key, Text: in.Text, Link: in.Link, Before: in.Before, After: in.After, Via: a.caller.Via, Dir: launch.Dir, Context: launch.Context}
+		// The replacement session is marked with the text that is stored
+		// for it, before any agent sees that text, also when it waits.
+		if _, err := inputMark(ctx, tx, id, launch.Session, in.Outside); err != nil {
+			return err
+		}
+		first := FirstInput{AcceptedOperation: control.OpStart, Principal: a.caller.Principal, From: caller.From, Key: key, Text: in.Text, Link: in.Link, Before: in.Before, After: in.After, Via: a.caller.Via, Dir: launch.Dir, Context: launch.Context, Outside: in.Outside}
 		if waits {
 			if queuedRow != 0 {
 				b, _ := json.Marshal(first)
