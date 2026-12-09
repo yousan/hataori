@@ -38,15 +38,17 @@ func attachArg(o order) (string, bool) {
 // may attach, and whether the channel may show the thread, is the core's
 // to decide (Link); a refused attach makes nothing.
 func (f *FrontEnd) attach(ctx context.Context, conv surface.Conversation, author surface.Author, arg, key string, reply *surface.MessageRef) error {
-	answer := func(text string) error {
+	n, err := strconv.ParseInt(strings.TrimPrefix(arg, "#"), 10, 64)
+	thread := map[string]string{"thread": strconv.FormatInt(n, 10)}
+	// Each line is in the language of the channel it is posted in.
+	answer := func(id string, params map[string]string, english string) error {
 		if reply == nil {
 			return nil
 		}
-		return f.notice(ctx, conv, key, 0, surface.Message{Text: text, ReplyTo: reply})
+		return f.notice(ctx, conv, key, 0, surface.Message{Text: f.attachLine(conv.Channel, id, params, english), ReplyTo: reply})
 	}
-	n, err := strconv.ParseInt(strings.TrimPrefix(arg, "#"), 10, 64)
 	if err != nil || n <= 0 {
-		return answer("Usage: /attach <number>, the number of a hataori thread.")
+		return answer("command.attach.usage", nil, "Usage: /attach <number>, the number of a hataori thread.")
 	}
 	id := control.ThreadID(n)
 	// Whether the thread is shown in that channel here already: attaching
@@ -60,25 +62,25 @@ func (f *FrontEnd) attach(ctx context.Context, conv surface.Conversation, author
 	l, err := api.Link(ctx, id, control.LinkRef{Client: f.Name, Channel: conv.Channel, Thread: conv.Thread})
 	switch {
 	case errors.Is(err, control.ErrForbidden):
-		return answer("Not attached: thread #" + strconv.FormatInt(n, 10) + " cannot be shown here by you.")
+		return answer("command.attach.forbidden", thread, "Not attached: thread #"+strconv.FormatInt(n, 10)+" cannot be shown here by you.")
 	case errors.Is(err, control.ErrLinkedElsewhere):
-		return answer("Not attached: this conversation shows another thread.")
+		return answer("command.attach.elsewhere", nil, "Not attached: this conversation shows another thread.")
 	case err != nil && strings.Contains(err.Error(), "not found"):
-		return answer("Not attached: there is no thread #" + strconv.FormatInt(n, 10) + ".")
+		return answer("command.attach.not_found", thread, "Not attached: there is no thread #"+strconv.FormatInt(n, 10)+".")
 	case err != nil:
-		answer("Not attached: an error, which is in the log.")
+		answer("command.attach.error", nil, "Not attached: an error, which is in the log.")
 		return err
 	}
 	here := surface.Conversation{Channel: l.Channel, Thread: l.Thread}
 	if before > 0 {
-		return answer(fmt.Sprintf("Thread #%d is shown here already.", n))
+		return answer("command.attach.already", thread, fmt.Sprintf("Thread #%d is shown here already.", n))
 	}
 	if here != conv {
-		if err := f.notice(ctx, here, key, 1, surface.Message{Text: fmt.Sprintf("Thread #%d is shown here too.", n)}); err != nil {
+		if err := f.notice(ctx, here, key, 1, surface.Message{Text: f.attachLine(here.Channel, "command.attach.too", thread, fmt.Sprintf("Thread #%d is shown here too.", n))}); err != nil {
 			return err
 		}
 	}
-	return answer(fmt.Sprintf("Thread #%d is shown here.", n))
+	return answer("command.attach.shown", thread, fmt.Sprintf("Thread #%d is shown here.", n))
 }
 
 // notice writes one message that answers a request of key, not an event:

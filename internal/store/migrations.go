@@ -923,6 +923,15 @@ var migrations = []Migration{
 			until INTEGER NOT NULL
 		)`,
 	)},
+	// tools: the turn's tool_started events. tokens_*: the split of the
+	// report that gave the turn's highest total (turns.tokens).
+	{Name: "turns cost", Up: execAll(
+		`ALTER TABLE turns ADD COLUMN tools INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE turns ADD COLUMN tokens_input INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE turns ADD COLUMN tokens_cache_read INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE turns ADD COLUMN tokens_cache_write INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE turns ADD COLUMN tokens_output INTEGER NOT NULL DEFAULT 0`,
+	)},
 	// The conversation that set a reminder: it wakes that one, or the own
 	// thread when it is closed, failed or gone (#878). NULL for the own
 	// thread's: one it set, or one set before.
