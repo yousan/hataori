@@ -14,7 +14,8 @@ on:
       - go.mod
       - go.sum
   push:
-    branches: [main]
+    # Trains run it too, so a red result shows up before main.
+    branches: [main, 'train/**']
     paths:
       - .github/workflows/desktop-first-turn.yml
       - scripts/desktop-first-turn-proof.py
