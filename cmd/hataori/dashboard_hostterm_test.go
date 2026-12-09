@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -51,6 +52,10 @@ func orphanTerminal(file string) int {
 		return 1
 	}
 	defer f.Close()
+	stop := func() { // the command it started, before it gives up
+		cmd.Process.Kill()
+		cmd.Wait()
+	}
 	tty := "its terminal"
 	if in, ok := cmd.Stdin.(*os.File); ok {
 		tty = in.Name()
@@ -58,10 +63,12 @@ func orphanTerminal(file string) int {
 	step("the command runs on %s, pid %d", tty, cmd.Process.Pid)
 	if err := os.WriteFile(file+".tmp", []byte(fmt.Sprintf("%d %d", os.Getpid(), cmd.Process.Pid)), 0o600); err != nil {
 		step("writing the pids: %v", err)
+		stop()
 		return 1
 	}
 	if err := os.Rename(file+".tmp", file); err != nil {
 		step("renaming the pids into place: %v", err)
+		stop()
 		return 1
 	}
 	step("ready")
@@ -205,7 +212,9 @@ func orphanTerminalState(file string) string {
 		s = append(s, fmt.Sprintf("no pid of the holder (%v)", err))
 	} else if p, err := strconv.Atoi(strings.TrimSpace(string(b))); err != nil || p <= 1 {
 		s = append(s, fmt.Sprintf("the holder's pid file holds %q", b))
-	} else if err := syscall.Kill(p, 0); err != nil {
+	} else if err := syscall.Kill(p, 0); errors.Is(err, syscall.EPERM) {
+		s = append(s, fmt.Sprintf("the holder, pid %d, is gone; its pid is another user's process now", p))
+	} else if err != nil {
 		s = append(s, fmt.Sprintf("the holder, pid %d, is gone (%v)", p, err))
 	} else {
 		s = append(s, fmt.Sprintf("the holder, pid %d, still runs", p))
@@ -437,7 +446,14 @@ func TestOrphanTerminalSaysHowFarItGot(t *testing.T) {
 		if err := os.MkdirAll(filepath.Join(file, "in-the-way"), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { // the processes the holder started, and the holder
+		// The holder ends its command and itself once it has given up; only
+		// if the test stops before that are they still to be ended here, so
+		// no pid is killed after it may have been reused.
+		var done bool
+		t.Cleanup(func() {
+			if done {
+				return
+			}
 			for _, f := range []string{file + ".tmp", file + ".holder"} {
 				b, _ := os.ReadFile(f)
 				for _, w := range strings.Fields(string(b)) {
@@ -451,6 +467,7 @@ func TestOrphanTerminalSaysHowFarItGot(t *testing.T) {
 			t.Fatalf("ready: %v", err)
 		}
 		s := until(t, file, "holder: renaming the pids into place")
+		done = true // from here on it ends its command itself
 		for _, want := range []string{"the holder, pid ", "pids.tmp holds ", "holder: started, pid ", "holder: the command runs on "} {
 			if !strings.Contains(s, want) {
 				t.Errorf("no %q in %s", want, s)
