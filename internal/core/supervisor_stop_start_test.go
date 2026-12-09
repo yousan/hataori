@@ -117,6 +117,27 @@ func TestScopeLimitHoldsConversationStart(t *testing.T) {
 	}
 }
 
+// A call that starts a conversation during the stop keeps its outside
+// sources with its text, as a held message does (#1909): the wake that
+// carries it is marked with them.
+func TestScopeLimitHeldStartKeepsOutsideSources(t *testing.T) {
+	ctx := context.Background()
+	k := newKinds(t)
+	stopScope(t, k)
+	caller := control.Caller{Principal: "owner", Scopes: []string{"s"}, May: all}
+	in := control.Input{Text: "quoted", Outside: []control.OutsideText{{Kind: "message", ID: "m1"}}}
+	if _, err := k.core.StartConfined(ctx, caller, control.StartRequest{Key: "outside-call", Scope: "s", Thread: "outside-call", Input: in}, control.KindConversation, InDir(k.dir)); err != nil {
+		t.Fatal(err)
+	}
+	var outside string
+	if err := k.core.Store.DB.QueryRow(`SELECT outside FROM supervisor_held WHERE scope = 's'`).Scan(&outside); err != nil {
+		t.Fatal(err)
+	}
+	if want := `[{"kind":"message","id":"m1"}]`; outside != want {
+		t.Fatalf("held outside: %s, want %s", outside, want)
+	}
+}
+
 // A call that retries a conversation whose start failed launches nothing
 // while the stop lasts either; the thread stays failed, so a later call
 // retries it (#2034).
