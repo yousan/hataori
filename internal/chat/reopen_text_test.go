@@ -135,18 +135,19 @@ func (f *front) closedReplyIn(t *testing.T, th surface.Conversation, in surface.
 func TestReopenLinesFollowTheThreadsScope(t *testing.T) {
 	f := reopenFront(t)
 	for _, c := range []struct {
-		channel                       string
-		hint, label, done, ws, conver string
+		channel                               string
+		closed, hint, label, done, ws, conver string
 	}{
-		{channel, "開き直すと、このメッセージをエージェントに送信します。", "開き直す", "開き直しました。",
+		{channel, "このスレッドは閉じています。エージェントには何も送信されていません。",
+			"開き直すと、このメッセージをエージェントに送信します。", "開き直す", "開き直しました。",
 			"ディレクトリがなくなっていたため、作り直しました。通常のスレッドでは新しくクローンし、スーパーバイザーのスレッドでは空のディレクトリを作成しました。",
 			"以前の会話がないため、次のメッセージから同じディレクトリで新しい会話を開始します。以前のやり取りはこのチャットスレッドにあることをエージェントに伝えます。"},
-		{"c2", ReopenLine, "Reopen", ReopenedLine, RemadeLine, NewConversationLine},
+		{"c2", ClosedLine, ReopenLine, "Reopen", ReopenedLine, RemadeLine, NewConversationLine},
 	} {
 		id, th := f.closedIn(t, surface.Conversation{Channel: c.channel})
 		in := f.deliver(th, fake.Person(owner), "are you there")
 		reply := f.closedReplyIn(t, th, in)
-		if want := ClosedLine + "\n" + c.hint; reply.Message.Text != want {
+		if want := c.closed + "\n" + c.hint; reply.Message.Text != want {
 			t.Errorf("%s: closed reply %q, want %q", c.channel, reply.Message.Text, want)
 		}
 		if len(reply.Message.Choices) != 1 || reply.Message.Choices[0].Label != c.label {

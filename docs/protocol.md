@@ -19,7 +19,7 @@ Programs outside the daemon (the `hataori` command, a supervisor, a dashboard, p
 
 ## Versions
 
-The protocol version is `major.minor`, now **4.12**. Both hellos carry it.
+The protocol version is `major.minor`, now **4.13**. Both hellos carry it.
 
 - A client and a daemon whose **major** numbers differ refuse each other. The refusal names both versions, for example `protocol version mismatch: client speaks 2.0, daemon speaks 3.0`.
 - With the same major number and different minor numbers they work together.
@@ -1224,6 +1224,7 @@ One file the owner let through with `Trust`; since 3.28.
 | `kind` | string | optional | what it is to its scope, set at its start and never changed ([design section 5.1](design/overview.md#51-the-control-api)): `ordinary`; `supervisor`, a supervisor's own thread, which its wakes go to and of which a scope has one open at a time; `conversation`, one with the supervisor beside its own thread; or `lookup`, which answers one question for it and is never reopened. No operation sets it: `Start` always starts an `ordinary` thread. Always given since 3.38 |
 | `outside` | [`OutsideText`] | optional | sources permanently marking the current logical conversation; absent when unmarked; since 4.11 |
 | `last_outside` | [`OutsideText`] | optional | sources marking the last turn, retained when its wake conversation has ended; absent when unmarked; since 4.11 |
+| `last_turn` | `TurnCost` | optional | what the thread's last turn did, while it runs and after it ended; absent before its first turn; since 4.13 |
 
 ### Type `OutsideText`
 
@@ -1268,6 +1269,7 @@ The fields of `ThreadInfo`, and:
 | `kind` | string | optional | as in `ThreadInfo` |
 | `outside` | [`OutsideText`] | optional | as in `ThreadInfo` |
 | `last_outside` | [`OutsideText`] | optional | as in `ThreadInfo` |
+| `last_turn` | `TurnCost` | optional | as in `ThreadInfo` |
 | `requests` | [`Request`] | required | the open questions and approvals; a question the agent asked without stopping its work stays listed while the thread runs or is idle, as one that stops it is while the thread waits, and `Send` and `Answer` answer it then, a `Send` to a running thread only with `busy` 1 or 2, which interrupts nothing; open approvals asked here are listed whatever the thread state, and since 3.26 so are the open proposals shown here, and the approved ones whose outcome is not stored yet, as approvals with the choices Approve and Refuse; may be `null` |
 | `recent` | string | required | the end of its last output, at most the bytes asked for: its `text` events in order, each a whole message of the agent, with a blank line (`\n\n`) between two of them, also between two turns; cut at the start of a character, and with no part of a blank line left at the cut. Before 3.12 the messages were joined with nothing between them, and the cut could fall inside a character |
 | `events` | [`Event`] | optional | its last events, as many as `events` asked for, newest last, each as `Events` delivers it; since 1.5 |
@@ -1325,6 +1327,18 @@ A context use, in tokens; since 1.8.
 |---|---|---|---|
 | `used` | integer | required | tokens in the context |
 | `size` | integer | required | the context window |
+
+### Type `TurnCost`
+
+What one turn did: how many tools it called and the split of its tokens. The split is that of the `usage` report with the turn's highest total, so it adds up to the turn's total in `TokenCount.turn` when that turn is the last that reported usage. Since 4.13.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `tools` | integer | required | the turn's `tool_started` events, those of its subagents included |
+| `input` | integer | required | input tokens not read from a cache |
+| `cache_read` | integer | required | input tokens read from a cache |
+| `cache_write` | integer | required | input tokens written to a cache |
+| `output` | integer | required | output tokens |
 
 ### Type `TokenCount`
 
@@ -1901,7 +1915,7 @@ Exactly one per turn.
 | `by` | string | required | who started it, as in `turn_started` |
 | `principal` | string | optional | as in `turn_started` |
 | `from` | string | optional | as in `turn_started`; since 1.6 |
-| `outcome` | string | required | `completion`, `blocked` (on a question) or `failure` |
+| `outcome` | string | required | `completion`, `blocked` (on an approval or a question that stops the agent's work) or `failure`. A `completion` (or a `failure`) may leave a non-blocking question open (see `request`): a reader finds the open ones in `ThreadDetail`'s `requests`, or as the `request` events of the current session with no later `answer` or `request_withdrawn` that names them |
 | `reason` | string | optional | for a failure: `limit`, `login`, `api_error`, `crashed`, `interrupted`, `not delivered`, `the window took no input`, ...; since 3.45, `unavailable` means the provider rejected access, distinct from quota exhaustion or an expired login |
 | `detail` | string | optional | the agent's explanation of a failed turn, when supplied; text, omitted for a reader that may not read it; since 3.45 |
 | `background` | integer | required | background tasks still running; a reader that wants "really finished" waits for 0. After a failure it is the last count the agent gave, with the starts and ends learned since, an estimate until a turn completes |
@@ -2002,7 +2016,7 @@ Since 3.39. Input of a conversation with the supervisor waits for others (`Send`
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
 | `session` | integer | required | the session |
-| `turn` | integer | required | the turn the answer starts |
+| `turn` | integer | required | the turn the answer starts; an answer given while a turn runs, to a non-blocking question (see `request`), starts no turn and names the running turn, in which it is recorded |
 | `text` | string | optional | the answer |
 | `principal` | string | optional | the person who gave it; since 2.2 |
 | `from` | string | optional | the `<client>:<id>` it came from, as in `thread_created`; since 2.2 |
@@ -2160,7 +2174,7 @@ A deferred proposal's `failed` outcome carries no code yet.
 
 ### Event `request`
 
-The agent asks a question or an approval; the turn ends `blocked`.
+The agent asks a question or an approval. An approval, and a question that stops the agent's work, end the turn `blocked`: the thread waits for the answer. A question the agent asks without stopping its work (non-blocking, as Codex's asynchronous questions are) ends nothing: the turn goes on and usually ends `completion`, and the question can be answered while it runs or after it ended. Either way the question stays open until an `answer` or a `request_withdrawn` names it, or its session ends; while it is open, `ThreadDetail` lists it in `requests`.
 
 | Field | Type | Presence | Meaning |
 |---|---|---|---|

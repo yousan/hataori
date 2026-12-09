@@ -227,7 +227,10 @@ func (a *api) answerApproval(ctx context.Context, req control.RequestID, ans con
 			case err != nil:
 				return err
 			default:
-				outcome = "interrupted"
+				// The reason was taken and no interrupt was made: the
+				// approval is not recorded as interrupted (#1995).
+				outcome = "not_interrupted"
+				notInterrupted = fmt.Errorf("core: approved interrupt of thread %d: the reason was taken without an interrupt: %w", target, control.ErrNotInterrupted)
 			}
 		}
 	}

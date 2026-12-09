@@ -912,6 +912,9 @@ type ThreadInfo struct {
 	// Since protocol 4.11.
 	Outside     []OutsideText `json:"outside,omitempty"`
 	LastOutside []OutsideText `json:"last_outside,omitempty"`
+	// LastTurn is what the thread's last turn did: its tool calls and the
+	// split of its tokens. Absent before its first turn. Since 4.13.
+	LastTurn *TurnCost `json:"last_turn,omitempty"`
 }
 
 // MachineAvailability is an observation, never a session state or authority.
@@ -935,6 +938,17 @@ type Attachment struct {
 type Context struct {
 	Used int64 `json:"used"`
 	Size int64 `json:"size"` // the context window
+}
+
+// TurnCost is what one turn did: the tools it called, its subagents'
+// included, and the tokens of the agent's report with the turn's highest
+// total, split. Since 4.13.
+type TurnCost struct {
+	Tools      int64 `json:"tools"`       // the tool_started events of the turn
+	Input      int64 `json:"input"`       // tokens read without a cache
+	CacheRead  int64 `json:"cache_read"`  // tokens read from a cache
+	CacheWrite int64 `json:"cache_write"` // tokens written to a cache
+	Output     int64 `json:"output"`
 }
 
 // TokenCount counts tokens: input, output, cache reads and cache writes
