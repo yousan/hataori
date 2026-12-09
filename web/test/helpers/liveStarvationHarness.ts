@@ -25,6 +25,10 @@ export function starvationSnapshot(id: number) {
 }
 
 type Snapshot = ReturnType<typeof starvationSnapshot>;
+// Side is a read the page makes apart from the threads.
+export type Side = "limits" | "clients";
+// SideValue stands for what a side read returns: seq numbers the read.
+type SideValue = { seq: number | string }[];
 type Timer = { fn: () => void; at: number; interval: number };
 
 // Synthetic API values test hook coordination, not parsing of service output.
@@ -39,6 +43,17 @@ export function starvationDashboard() {
   let failure: Error | undefined;
   const counts = { starts: 0, completions: 0 };
   const applications: { at: number; threads: any; attention: any }[] = [];
+  const sideCalls: Record<Side, number> = { limits: 0, clients: 0 };
+  const sideQueued: Record<Side, Promise<SideValue>[]> = { limits: [], clients: [] };
+  let sideLatency = 0;
+  const sideApplications: { at: number; side: Side; seq: number | string | undefined }[] = [];
+  const sideRead = async (side: Side): Promise<SideValue> => {
+    const seq = ++sideCalls[side];
+    if (sideQueued[side].length) return await sideQueued[side].shift()!;
+    const value = [{ seq }];
+    if (!sideLatency) return value;
+    return await new Promise<SideValue>((resolve) => setTimer(() => resolve(value), sideLatency));
+  };
   const setTimer = (fn: () => void, delay: number, interval = 0) => {
     const id = ++nextTimer;
     timers.set(id, { fn, at: now + delay, interval });
@@ -70,7 +85,7 @@ export function starvationDashboard() {
       return result;
     },
     scopes: async () => [], layout: async () => [],
-    limits: async () => [], clients: async () => [],
+    limits: () => sideRead("limits"), clients: () => sideRead("clients"),
     thread: async (id: number) => ({
       id, state: "waiting", events: [],
       requests: [{ kind: 0, text: `question ${id}`, choices: [] }],
@@ -88,6 +103,9 @@ export function starvationDashboard() {
             state = update(state);
             if (state.threads !== previous.threads) {
               applications.push({ at: now, threads: state.threads, attention: state.attention });
+            }
+            for (const side of ["limits", "clients"] as const) {
+              if (state[side] !== previous[side]) sideApplications.push({ at: now, side, seq: state[side][0]?.seq });
             }
           }];
         },
@@ -107,10 +125,18 @@ export function starvationDashboard() {
   exports.useDashboard();
   const cleanup = effect!();
   return {
-    counts, applications, stream, SignedOut,
+    counts, applications, sideApplications, stream, SignedOut,
     get state() { return state; },
     get now() { return now; },
     latency(ms: number) { latency = ms; },
+    // sideLatency sets how long limits() and clients() take.
+    sideLatency(ms: number) { sideLatency = ms; },
+    // deferSide holds the next response of one side read until resolved.
+    deferSide(side: Side) {
+      const pending = deferredStarvation<SideValue>();
+      sideQueued[side].push(pending.promise);
+      return pending;
+    },
     fail(err = new Error("temporary failure")) { failure = err; },
     recover() { failure = undefined; },
     defer() {

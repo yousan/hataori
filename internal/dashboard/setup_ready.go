@@ -46,6 +46,10 @@ func (l *setupObservedListener) Accept() (net.Conn, error) {
 	return conn, err
 }
 
+// startupReadyWait bounds how long a sign-in waits for a listener that has
+// not started serving yet.
+const startupReadyWait = 5 * time.Second
+
 func (s *Server) localAcceptedLocked() chan struct{} {
 	if s.localAccepted == nil {
 		s.localAccepted = make(chan struct{})
@@ -70,7 +74,7 @@ func (s *Server) waitLocalAccepted(ctx context.Context, l *listener) error {
 		return ctx.Err()
 	default:
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, startupReadyWait)
 	defer cancel()
 	// Close also interrupts a dial or wait when Serve fails or shutdown starts.
 	if s.requestContext != nil {

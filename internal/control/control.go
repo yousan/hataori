@@ -60,7 +60,15 @@ var (
 // person, such as the open supervisor thread that keeps a closed one from
 // being reopened. Nothing changed. It matches ErrReopenRefused.
 type ReopenRefused struct {
+	// Reason is the English sentence, the error's text and the control
+	// socket's message.
 	Reason string
+	// Code names the reason, stable across versions, and Params are its
+	// named parameters, for a chat front end that renders the reason in
+	// the language of the thread's scope. Neither goes on the control
+	// socket. A refusal without a known code is shown as a generic one.
+	Code   string
+	Params map[string]string
 }
 
 func (e *ReopenRefused) Error() string { return "not reopened: " + e.Reason }
@@ -904,6 +912,9 @@ type ThreadInfo struct {
 	// Since protocol 4.11.
 	Outside     []OutsideText `json:"outside,omitempty"`
 	LastOutside []OutsideText `json:"last_outside,omitempty"`
+	// LastTurn is what the thread's last turn did: its tool calls and the
+	// split of its tokens. Absent before its first turn. Since 4.13.
+	LastTurn *TurnCost `json:"last_turn,omitempty"`
 }
 
 // MachineAvailability is an observation, never a session state or authority.
@@ -927,6 +938,17 @@ type Attachment struct {
 type Context struct {
 	Used int64 `json:"used"`
 	Size int64 `json:"size"` // the context window
+}
+
+// TurnCost is what one turn did: the tools it called, its subagents'
+// included, and the tokens of the agent's report with the turn's highest
+// total, split. Since 4.13.
+type TurnCost struct {
+	Tools      int64 `json:"tools"`       // the tool_started events of the turn
+	Input      int64 `json:"input"`       // tokens read without a cache
+	CacheRead  int64 `json:"cache_read"`  // tokens read from a cache
+	CacheWrite int64 `json:"cache_write"` // tokens written to a cache
+	Output     int64 `json:"output"`
 }
 
 // TokenCount counts tokens: input, output, cache reads and cache writes
@@ -1038,9 +1060,11 @@ type WorkspaceState struct {
 	// Fetched is when the remote-tracking refs were last updated, by a
 	// fetch, a push or the clone; absent when the repository does not say.
 	Fetched *time.Time `json:"fetched,omitempty"`
-	// FiltersDisabled says configured Git filters were disabled for this
-	// read. The file/line counts compare raw bytes; even an unchanged
-	// filter-managed file may appear modified after its cached times change.
+	// FiltersDisabled says a file the counts include is under a configured
+	// Git filter, which was disabled for this read. The file/line counts
+	// compare its raw bytes; even an unchanged filter-managed file may appear
+	// modified after its cached times change. A filter that no such file
+	// uses is disabled too, but does not set it.
 	FiltersDisabled bool `json:"filters_disabled,omitempty"`
 }
 

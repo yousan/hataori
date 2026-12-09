@@ -39,7 +39,10 @@ type reopenReasonExample struct {
 }
 
 type reopenReasonSite struct {
-	ID         string            `json:"id"`
+	ID string `json:"id"`
+	// Code is the stable code the site sets on the refusal: the ID's suffix,
+	// and the key of the chat's mapping to the entry.
+	Code       string            `json:"code"`
 	Case       string            `json:"case"`
 	Path       string            `json:"path"`
 	Function   string            `json:"function"`
@@ -55,6 +58,18 @@ type reopenReasonExclusion struct {
 	Why        string `json:"why"`
 }
 
+// reopenReasonFallback is an entry no producer's words came from: the chat
+// shows it for a refusal it cannot map, so it has no English-byte oracle.
+type reopenReasonFallback struct {
+	ID        string `json:"id"`
+	Consumers []struct {
+		Path       string `json:"path"`
+		Function   string `json:"function"`
+		Expression string `json:"expression"`
+	} `json:"consumers"`
+	Why string `json:"why"`
+}
+
 type reopenReasonInventory struct {
 	SHA      string `json:"sha"`
 	Consumer struct {
@@ -65,6 +80,7 @@ type reopenReasonInventory struct {
 	} `json:"consumer"`
 	Sites      []reopenReasonSite      `json:"sites"`
 	Exclusions []reopenReasonExclusion `json:"exclusions"`
+	Fallbacks  []reopenReasonFallback  `json:"fallbacks"`
 }
 
 const reopenReasonRoot = "../../../"
@@ -227,6 +243,9 @@ func TestReopenReasonDataExamples(t *testing.T) {
 type reopenReasonFound struct {
 	path, function, expression string
 	expr                       ast.Expr
+	// lit is the refusal the reason is built in; nil for a reason passed
+	// to a refuse closure that builds the refusal itself, which sets no code.
+	lit *ast.CompositeLit
 }
 
 func (f reopenReasonFound) key() string { return f.path + " " + f.function + " " + f.expression }
@@ -294,11 +313,13 @@ func reopenReasonProducers(t *testing.T) []reopenReasonFound {
 				})
 				ast.Inspect(fn.Body, func(n ast.Node) bool {
 					var reason ast.Expr
+					var refusal *ast.CompositeLit
 					switch x := n.(type) {
 					case *ast.CompositeLit:
 						if !isRefused(x) {
 							return true
 						}
+						refusal = x
 						for _, elt := range x.Elts {
 							if kv, ok := elt.(*ast.KeyValueExpr); ok && reopenReasonCode(t, kv.Key) == "Reason" {
 								reason = kv.Value
@@ -316,7 +337,7 @@ func reopenReasonProducers(t *testing.T) []reopenReasonFound {
 					default:
 						return true
 					}
-					found = append(found, reopenReasonFound{rel, fn.Name.Name, reopenReasonCode(t, reason), reason})
+					found = append(found, reopenReasonFound{rel, fn.Name.Name, reopenReasonCode(t, reason), reason, refusal})
 					return true
 				})
 			}
@@ -476,10 +497,145 @@ func reopenReasonCompare(t *testing.T, entries []reopenReasonEntry, examples []r
 			}
 		}
 	}
+	for _, fb := range inv.Fallbacks {
+		e, ok := byID[fb.ID]
+		if !ok || covered[fb.ID] || len(e.Params) != 0 || strings.TrimSpace(fb.Why) == "" || len(fb.Consumers) == 0 {
+			return fmt.Errorf("invalid fallback row %s", fb.ID)
+		}
+		covered[fb.ID] = true
+	}
 	if len(covered) != len(entries) {
 		return fmt.Errorf("entries without a producer site")
 	}
+	return reopenReasonCodes(t, byID, inv, found)
+}
+
+// reopenReasonCodes checks that every producer site sets its inventory code,
+// the ID's suffix, and exactly the entry's parameters, each built from the
+// operand the inventory binds to it; and that the chat maps exactly these
+// codes to their entries.
+func reopenReasonCodes(t *testing.T, byID map[string]reopenReasonEntry, inv reopenReasonInventory, found []reopenReasonFound) error {
+	t.Helper()
+	sites := map[string]reopenReasonSite{}
+	codes := map[string]string{}
+	for _, s := range inv.Sites {
+		if s.Code == "" || s.ID != "reopenreason."+s.Code {
+			return fmt.Errorf("%s: code %q does not name its entry", s.ID, s.Code)
+		}
+		// Sites with one expression are one reason: they share an ID.
+		sites[s.Path+" "+s.Function+" "+s.Expression] = s
+		codes[s.Code] = s.ID
+	}
+	for _, f := range found {
+		s, ok := sites[f.key()]
+		if !ok {
+			continue // an exclusion
+		}
+		if f.lit == nil {
+			return fmt.Errorf("%s: %s %s sets no code", s.ID, f.function, f.expression)
+		}
+		var code, params ast.Expr
+		for _, elt := range f.lit.Elts {
+			if kv, ok := elt.(*ast.KeyValueExpr); ok {
+				switch reopenReasonCode(t, kv.Key) {
+				case "Code":
+					code = kv.Value
+				case "Params":
+					params = kv.Value
+				}
+			}
+		}
+		if code == nil || reopenReasonCode(t, code) != strconv.Quote(s.Code) {
+			return fmt.Errorf("%s: %s %s does not set code %q", s.ID, f.function, f.expression, s.Code)
+		}
+		bound := map[string]string{}
+		for operand, param := range s.Operands {
+			bound[param] = operand
+		}
+		got := map[string]bool{}
+		if params != nil {
+			lit, ok := params.(*ast.CompositeLit)
+			if !ok || reopenReasonCode(t, lit.Type) != "map[string]string" {
+				return fmt.Errorf("%s: parameters are not a literal map", s.ID)
+			}
+			for _, elt := range lit.Elts {
+				kv, ok := elt.(*ast.KeyValueExpr)
+				if !ok {
+					return fmt.Errorf("%s: parameters are not a literal map", s.ID)
+				}
+				name, err := strconv.Unquote(reopenReasonCode(t, kv.Key))
+				operand, declared := bound[name]
+				if err != nil || !declared || got[name] {
+					return fmt.Errorf("%s: parameter %s is not the entry's", s.ID, reopenReasonCode(t, kv.Key))
+				}
+				got[name] = true
+				// The value is the operand the English formats, as it is or
+				// converted to a string.
+				uses := false
+				ast.Inspect(kv.Value, func(n ast.Node) bool {
+					if e, ok := n.(ast.Expr); ok && reopenReasonCode(t, e) == operand {
+						uses = true
+					}
+					return !uses
+				})
+				if !uses {
+					return fmt.Errorf("%s: parameter %s is not built from %s", s.ID, name, operand)
+				}
+			}
+		}
+		if len(got) != len(byID[s.ID].Params) {
+			return fmt.Errorf("%s: %s %s sets parameters %v, the entry declares %v", s.ID, f.function, f.expression, got, byID[s.ID].Params)
+		}
+	}
+	mapped, err := reopenReasonChatCodes(t)
+	if err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(mapped, codes) {
+		return fmt.Errorf("chat maps reopen codes %v; producers set %v", mapped, codes)
+	}
 	return nil
+}
+
+// reopenReasonChatCodes reads the chat's mapping of reopen codes to entries,
+// the map literal reopenReasonIDs.
+func reopenReasonChatCodes(t *testing.T) (map[string]string, error) {
+	t.Helper()
+	f, err := parser.ParseFile(token.NewFileSet(), reopenReasonRoot+"internal/chat/reopen_reason.go", nil, 0)
+	if err != nil {
+		return nil, err
+	}
+	for _, decl := range f.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.VAR {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			v := spec.(*ast.ValueSpec)
+			if len(v.Names) != 1 || v.Names[0].Name != "reopenReasonIDs" || len(v.Values) != 1 {
+				continue
+			}
+			lit, ok := v.Values[0].(*ast.CompositeLit)
+			if !ok {
+				return nil, fmt.Errorf("reopenReasonIDs is not a map literal")
+			}
+			m := map[string]string{}
+			for _, el := range lit.Elts {
+				kv, ok := el.(*ast.KeyValueExpr)
+				if !ok {
+					return nil, fmt.Errorf("reopenReasonIDs is not a map literal")
+				}
+				k, err1 := strconv.Unquote(reopenReasonCode(t, kv.Key))
+				id, err2 := strconv.Unquote(reopenReasonCode(t, kv.Value))
+				if err1 != nil || err2 != nil {
+					return nil, fmt.Errorf("reopenReasonIDs holds a value that is not a literal")
+				}
+				m[k] = id
+			}
+			return m, nil
+		}
+	}
+	return nil, fmt.Errorf("reopenReasonIDs disappeared")
 }
 
 // Check the inventory against the actual producers without importing
@@ -510,12 +666,34 @@ func TestReopenReasonDataSourceInventory(t *testing.T) {
 	if !consumed {
 		t.Fatalf("consumer %s %s no longer shows %s; review the wrapper", inv.Consumer.Path, inv.Consumer.Function, inv.Consumer.Expression)
 	}
+	for _, fb := range inv.Fallbacks {
+		for _, c := range fb.Consumers {
+			f, err := parser.ParseFile(token.NewFileSet(), reopenReasonRoot+c.Path, nil, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			shown := false
+			for _, decl := range f.Decls {
+				if fn, ok := decl.(*ast.FuncDecl); ok && fn.Name.Name == c.Function {
+					ast.Inspect(fn.Body, func(n ast.Node) bool {
+						if e, ok := n.(ast.Expr); ok && reopenReasonCode(t, e) == c.Expression {
+							shown = true
+						}
+						return true
+					})
+				}
+			}
+			if !shown {
+				t.Fatalf("fallback %s: %s %s no longer shows %s", fb.ID, c.Path, c.Function, c.Expression)
+			}
+		}
+	}
 }
 
 func TestReopenReasonDataDetectsDrift(t *testing.T) {
 	changes := map[string]func([]reopenReasonEntry, []reopenReasonExample, *reopenReasonInventory, []reopenReasonFound) []reopenReasonFound{
 		"new producer site": func(_ []reopenReasonEntry, _ []reopenReasonExample, _ *reopenReasonInventory, f []reopenReasonFound) []reopenReasonFound {
-			return append(f, reopenReasonFound{"internal/core/reopen.go", "reopen", `"a new reason"`, &ast.BasicLit{Kind: token.STRING, Value: `"a new reason"`}})
+			return append(f, reopenReasonFound{"internal/core/reopen.go", "reopen", `"a new reason"`, &ast.BasicLit{Kind: token.STRING, Value: `"a new reason"`}, nil})
 		},
 		"removed producer site": func(_ []reopenReasonEntry, _ []reopenReasonExample, _ *reopenReasonInventory, f []reopenReasonFound) []reopenReasonFound {
 			return f[1:]
@@ -540,8 +718,35 @@ func TestReopenReasonDataDetectsDrift(t *testing.T) {
 			ex[0].EN += " "
 			return f
 		},
-		"dropped exclusion": func(_ []reopenReasonEntry, _ []reopenReasonExample, inv *reopenReasonInventory, f []reopenReasonFound) []reopenReasonFound {
-			inv.Exclusions = inv.Exclusions[1:]
+		"added exclusion": func(_ []reopenReasonEntry, _ []reopenReasonExample, inv *reopenReasonInventory, f []reopenReasonFound) []reopenReasonFound {
+			inv.Exclusions = append(inv.Exclusions, reopenReasonExclusion{"internal/core/reopen.go", "reopen", "reason", "gone"})
+			return f
+		},
+		"wrong code": func(_ []reopenReasonEntry, _ []reopenReasonExample, inv *reopenReasonInventory, f []reopenReasonFound) []reopenReasonFound {
+			inv.Sites[0].Code = "changed"
+			return f
+		},
+		"site without a code": func(_ []reopenReasonEntry, _ []reopenReasonExample, _ *reopenReasonInventory, f []reopenReasonFound) []reopenReasonFound {
+			return reopenReasonEditLit(t, f, "reopenreason.occupied", func(lit *ast.CompositeLit) {
+				lit.Elts = slices.DeleteFunc(lit.Elts, func(e ast.Expr) bool { return reopenReasonCode(t, e.(*ast.KeyValueExpr).Key) == "Code" })
+			})
+		},
+		"site without its parameters": func(_ []reopenReasonEntry, _ []reopenReasonExample, _ *reopenReasonInventory, f []reopenReasonFound) []reopenReasonFound {
+			return reopenReasonEditLit(t, f, "reopenreason.not_closed", func(lit *ast.CompositeLit) {
+				lit.Elts = slices.DeleteFunc(lit.Elts, func(e ast.Expr) bool { return reopenReasonCode(t, e.(*ast.KeyValueExpr).Key) == "Params" })
+			})
+		},
+		"parameter from another operand": func(_ []reopenReasonEntry, _ []reopenReasonExample, _ *reopenReasonInventory, f []reopenReasonFound) []reopenReasonFound {
+			return reopenReasonEditLit(t, f, "reopenreason.restore_failed", func(lit *ast.CompositeLit) {
+				for _, e := range lit.Elts {
+					if kv := e.(*ast.KeyValueExpr); reopenReasonCode(t, kv.Key) == "Params" {
+						kv.Value.(*ast.CompositeLit).Elts[0].(*ast.KeyValueExpr).Value = ast.NewIdent("other")
+					}
+				}
+			})
+		},
+		"missing fallback": func(_ []reopenReasonEntry, _ []reopenReasonExample, inv *reopenReasonInventory, f []reopenReasonFound) []reopenReasonFound {
+			inv.Fallbacks = nil
 			return f
 		},
 	}
@@ -554,6 +759,34 @@ func TestReopenReasonDataDetectsDrift(t *testing.T) {
 			}
 		})
 	}
+}
+
+// reopenReasonEditLit returns found with a copy of the refusal literal of the
+// first site that builds reason id, changed by edit.
+func reopenReasonEditLit(t *testing.T, found []reopenReasonFound, id string, edit func(*ast.CompositeLit)) []reopenReasonFound {
+	t.Helper()
+	_, _, inv := reopenReasonLoad(t)
+	for _, s := range inv.Sites {
+		if s.ID != id {
+			continue
+		}
+		for i, f := range found {
+			if f.key() == s.Path+" "+s.Function+" "+s.Expression && f.lit != nil {
+				// Parse the literal again: the scan's tree is not shared.
+				expr, err := parser.ParseExpr(reopenReasonCode(t, f.lit))
+				if err != nil {
+					t.Fatal(err)
+				}
+				lit := expr.(*ast.CompositeLit)
+				edit(lit)
+				out := slices.Clone(found)
+				out[i].lit = lit
+				return out
+			}
+		}
+	}
+	t.Fatalf("no refusal literal builds %s", id)
+	return nil
 }
 
 func TestReopenReasonDataRejectsBrokenCatalog(t *testing.T) {

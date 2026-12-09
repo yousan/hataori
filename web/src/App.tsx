@@ -63,15 +63,15 @@ export function App() {
   const [views, setViews] = useState<ReadonlyMap<TabKey, View>>(new Map());
   const [split, setSplit] = useState<Split>(1);
   const [layout, setLayout] = useLayout();
-  const [showing, setShowing] = useShow();
-  // An explicit state selection searches all permitted threads. Choosing
-  // Active again returns to its implicit state/layout selection.
-  const chooseStates = (states: StateFilter[]) => {
-    setStateFilter(states);
-    if (states.length > 0) setShowing("all");
-  };
+  const [chosenShow, setChosenShow] = useShow();
+  // An explicit state selection searches all permitted threads: while
+  // states are selected the rows are those of All, without changing the
+  // person's kept Active/All choice, which applies again once the last
+  // state is cleared. Choosing Active clears the states.
+  const showing: Show = stateFilter.length > 0 ? "all" : chosenShow;
+  const chooseStates = (states: StateFilter[]) => setStateFilter(states);
   const chooseShow = (show: Show) => {
-    setShowing(show);
+    setChosenShow(show);
     if (show === "active") setStateFilter([]);
   };
   // What the chats' layout says is open in the chat: with it, the active

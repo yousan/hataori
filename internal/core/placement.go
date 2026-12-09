@@ -85,6 +85,9 @@ func (c *Core) RunPlacements(ctx context.Context) {
 
 type placementRequest struct {
 	Caller control.Caller `json:"caller"`
+	// Approver is the person who approved the proposal that made the start,
+	// if one did: the start still goes only where that person's could.
+	Approver *control.Caller `json:"approver,omitempty"`
 }
 
 func (c *Core) recoveryPlacementAuthority(ctx context.Context, scope, repo string, f FirstInput) error {
@@ -396,7 +399,11 @@ func (c *Core) dispatchPlacement(ctx context.Context, p store.PendingPlacement) 
 		return err
 	}
 	admission := c.As(caller).(*api)
+	admission.approver = req.Approver
 	allowed, loginErr := admission.subscriptionDestinations(ctx, "Start", scope, l.Agent, p.Machine)
+	if loginErr == nil {
+		allowed, loginErr = admission.approvedDestinations(ctx, scope, l.Agent, p.Machine, allowed)
+	}
 	if loginErr != nil {
 		_, err = c.cancelUnplaced(ctx, id, l.Session, f.Principal, PlacementCanceledReason)
 		return err
