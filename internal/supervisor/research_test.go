@@ -73,3 +73,16 @@ func TestResearchToolInformationRequiresLoadedCapability(t *testing.T) {
 	}
 	t.Fatal("start tool missing")
 }
+
+// The config's layer lists the agents start_thread may name, and the
+// scope's default among them (#2140).
+func TestConfigLayerListsWorkerAgents(t *testing.T) {
+	got := ConfigLayer(Scope{WorkerAgent: "codex", WorkerAgents: []string{"claude-code", "codex"}}, nil)
+	want := "- worker agents: claude-code, codex. A thread you start runs codex unless `start_thread`'s `agent` names another of these;"
+	if !strings.Contains(got, want) {
+		t.Fatalf("the config's layer lacks %q:\n%s", want, got)
+	}
+	if got := ConfigLayer(Scope{}, nil); strings.Contains(got, "worker agents") {
+		t.Fatalf("a scope without agents lists some:\n%s", got)
+	}
+}

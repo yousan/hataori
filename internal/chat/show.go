@@ -251,6 +251,7 @@ type eventData struct {
 	Deferred int64                 `json:"deferred"`
 	Action   string                `json:"action"`
 	Repo     string                `json:"repo"`
+	Agent    string                `json:"agent"` // proposal_made of a start: since 3.26
 	Model    string                `json:"model"`
 	Effort   string                `json:"effort"`
 	Question string                `json:"question"`
@@ -263,9 +264,12 @@ type eventData struct {
 }
 
 // proposalText is how a supervisor's proposal is put to a person: what it
-// would do, where, with which model and effort, and its text.
+// would do, where, with which agent, model and effort, and its text.
 func proposalText(d eventData) string {
 	var with []string
+	if d.Agent != "" {
+		with = append(with, "agent "+d.Agent)
+	}
 	if d.Model != "" {
 		with = append(with, "model "+d.Model)
 	}
