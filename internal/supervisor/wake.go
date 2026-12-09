@@ -234,6 +234,10 @@ type Waker struct {
 	Quiet      time.Duration     // the quiet period
 	OutputMax  int               // the cap, in bytes, of each thread's last output
 	ThreadsMax int               // the most threads a digest shows
+	// WakeEvery, when positive, holds routine turn ends (holdRoutine):
+	// they wake the supervisor at most once per WakeEvery, or go with the
+	// next wake that something else starts. 0 wakes for each as for any.
+	WakeEvery time.Duration
 	// Gates are asked in order about each wake: the loop guard (#274)
 	// comes before the budget, so that threads it drops spend nothing.
 	Gates []Gate
@@ -399,6 +403,14 @@ type waking struct {
 	stop   time.Time
 	stopAt <-chan time.Time
 	people int
+	// routine marks the turn ends in ended that are held for WakeEvery
+	// (holdRoutine), with the time of the thread's first held one; every is a step towards when they wake the supervisor
+	// by themselves, and everyDone the last such time that came. woke is
+	// when the last wake was given.
+	routine   map[control.ThreadID]time.Time
+	every     <-chan time.Time
+	everyDone time.Time
+	woke      time.Time
 }
 
 func (w *Waker) clock() Clock {
@@ -414,7 +426,7 @@ func (w *Waker) run(ctx context.Context) error {
 	caller := control.Caller{Principal: w.Owner, Scopes: []string{w.Scope}, May: control.OpRead | control.OpSend, NoAnswer: true}
 	r := &waking{w: w, ended: map[control.ThreadID]control.Event{}, before: map[control.ThreadID]control.Event{}, kinds: map[control.ThreadID]control.ThreadKind{},
 		waiting: map[control.ThreadID]control.Event{}, stale: map[control.ThreadID]control.Event{}, asks: map[control.ThreadID]bool{},
-		api: w.Core.As(caller)}
+		routine: map[control.ThreadID]time.Time{}, api: w.Core.As(caller)}
 	if w.Sleep != nil && w.target == 0 {
 		r.api = w.Core.AsFresh(caller)
 	}
@@ -510,6 +522,9 @@ func (w *Waker) run(ctx context.Context) error {
 		case <-r.bg:
 			r.bg = nil
 			r.background()
+		case <-r.every:
+			r.every = nil
+			err = r.routineStep(ctx)
 		case <-r.remindAt:
 			err = r.reminded(ctx)
 		case <-reminders:
@@ -521,6 +536,7 @@ func (w *Waker) run(ctx context.Context) error {
 		if err := r.checkpoint(ctx); err != nil {
 			return err
 		}
+		r.armEvery()
 	}
 }
 
@@ -686,8 +702,12 @@ func (r *waking) event(ctx context.Context, e control.Event) error {
 		}
 		return nil
 	}
+	_, had := r.ended[e.Thread]
 	if !Fold(r.ended, e, own) {
 		return nil
+	}
+	if held, err := r.holdRoutine(ctx, e, had); err != nil || held {
+		return err
 	}
 	// While a gate holds the wake, what comes waits for the hold's end,
 	// unless a person waits for it.
@@ -795,6 +815,7 @@ func (r *waking) failed(ctx context.Context, e control.Event) error {
 		r.before[e.Thread] = last
 	}
 	r.ended[e.Thread], r.asks[e.Thread] = e, true
+	delete(r.routine, e.Thread)
 	switch {
 	case r.quiet != nil || r.sending != nil:
 		return nil // into the wake being folded, or the one after it
@@ -966,7 +987,7 @@ func (r *waking) attempt(ctx context.Context) error {
 	if r.stopped() {
 		return nil // all of it waits for the stop's end (endStop)
 	}
-	if r.sending == nil && r.empty() {
+	if r.sending == nil && !r.wakes() {
 		r.held = false
 		return nil
 	}
@@ -1433,6 +1454,7 @@ func (r *waking) deliveredHeld(ctx context.Context, held func(*store.Tx) error) 
 	clear, given := r.clears(ctx, w.key, w.to), r.clearsReminders(ctx, w.key)
 	r.offered(w.stale)
 	r.sending, r.held = nil, false
+	r.woke = r.w.clock().Now()
 	only := WakeOnly(w.key)
 	if only == nil {
 		if err := r.advance(ctx, w.to, clear, given, held); err != nil {
@@ -1446,6 +1468,7 @@ func (r *waking) deliveredHeld(ctx context.Context, held func(*store.Tx) error) 
 	for _, id := range only {
 		if e, ok := r.ended[id]; ok && e.Pos <= w.to {
 			delete(r.ended, id)
+			delete(r.routine, id)
 		}
 		if e, ok := r.before[id]; ok && e.Pos <= w.to {
 			delete(r.before, id)
@@ -1819,6 +1842,7 @@ func (r *waking) advance(ctx context.Context, to uint64, also ...func(*store.Tx)
 	for id, e := range r.ended {
 		if e.Pos <= to {
 			delete(r.ended, id)
+			delete(r.routine, id)
 		}
 	}
 	for id, e := range r.before {
