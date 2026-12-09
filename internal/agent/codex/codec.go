@@ -281,7 +281,7 @@ func (c *codec) Tick(now time.Time) agent.Actions {
 			s.at = now
 		}
 		if !now.Before(s.at.Add(c.opts.InputTimeout)) {
-			c.emit(&a, agent.Event{Kind: agent.TurnEnded, Status: agent.Failed, Reason: agent.NotDelivered, Input: s.input.ID})
+			c.emit(&a, c.failedTurn(s.input.ID, agent.NotDelivered))
 			if s.request != 0 {
 				delete(c.requests, s.request)
 				if !s.steer {
@@ -441,7 +441,7 @@ func (c *codec) response(a *agent.Actions, m message, line []byte) {
 		case method == "turn/start":
 			for i, s := range c.sent {
 				if s.request == id {
-					c.emit(a, agent.Event{Kind: agent.TurnEnded, Status: agent.Failed, Reason: agent.APIError, Input: s.input.ID})
+					c.emit(a, c.failedTurn(s.input.ID, agent.APIError))
 					c.sent = append(c.sent[:i], c.sent[i+1:]...)
 					break
 				}
