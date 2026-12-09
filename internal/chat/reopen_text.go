@@ -8,7 +8,7 @@ import (
 	"github.com/yousan/hataori/internal/chat/textcatalog"
 )
 
-//go:embed textcatalog/data/thread.json
+//go:embed textcatalog/data/thread.json textcatalog/data/delivery.json
 var threadTextFiles embed.FS
 
 var loadThreadText = sync.OnceValues(func() (*textcatalog.Catalog, error) {
@@ -24,6 +24,12 @@ var loadThreadText = sync.OnceValues(func() (*textcatalog.Catalog, error) {
 // which the tests pin to the entry: it is the line when the language or
 // the embedded catalog cannot be read, which those tests rule out.
 func (f *FrontEnd) scopeLine(scope, id, english string) string {
+	return f.scopeText(scope, id, english, nil)
+}
+
+// scopeText is scopeLine for an entry of the thread or delivery catalog
+// with the parameters values.
+func (f *FrontEnd) scopeText(scope, id, english string, values map[string]string) string {
 	language, err := f.ScopeLanguage(scope)
 	if err != nil {
 		return english
@@ -32,7 +38,7 @@ func (f *FrontEnd) scopeLine(scope, id, english string) string {
 	if err != nil {
 		return english
 	}
-	text, err := catalog.Render(id, language, nil)
+	text, err := catalog.Render(id, language, values)
 	if err != nil {
 		return english
 	}
