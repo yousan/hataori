@@ -84,6 +84,16 @@ func ended(pos uint64, id control.ThreadID, minutes int, data string) control.Ev
 		Data: []byte("{" + d + "}")}
 }
 
+// started records in the log that a turn of thread id began at pos, with
+// the fields of data over one the supervisor started (turn 7 of session 3).
+func (et *everyTest) started(t *testing.T, pos uint64, id control.ThreadID, data string) {
+	t.Helper()
+	if data == "" {
+		data = `"by":"caller","from":"supervisor:c1","session":3,"turn":7`
+	}
+	exec(t, et.c, fmt.Sprintf(`INSERT INTO events (pos, scope, thread, thread_id, time, kind, data) VALUES (%d, 'c1', '', %d, 0, 'turn_started', '{%s}')`, pos, id, data))
+}
+
 // quiet runs the quiet period that r opened, as the loop does.
 func (et *everyTest) quiet(t *testing.T, r *waking) {
 	t.Helper()
@@ -135,6 +145,8 @@ func (et *everyTest) handled(t *testing.T) uint64 {
 // wake_every after that wake.
 func TestRoutineTurnEndsWakeOncePerWakeEvery(t *testing.T) {
 	et := newEveryTest(t)
+	et.started(t, 10, worker, "")
+	et.started(t, 11, another, "")
 	r := et.waking(t, nil)
 	read(t, r, ended(20, worker, 0, ""))
 	if r.quiet != nil || r.every == nil {
@@ -174,15 +186,20 @@ func TestRoutineTurnEndsWakeOncePerWakeEvery(t *testing.T) {
 // turn ends held so far.
 func TestTurnEndThatNeedsJudgmentCarriesTheHeldOnes(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		data string   // the turn end of thread another
-		log  []string // its events before it
+		name  string
+		start string   // the turn start of thread another
+		data  string   // its turn end
+		log   []string // its events between them
 	}{
 		{name: "question", data: `"by":"caller","from":"supervisor:c1","outcome":"blocked","background":0,"session":3,"turn":7`},
 		{name: "failure", data: `"by":"caller","from":"supervisor:c1","outcome":"failure","reason":"crashed","background":0,"session":3,"turn":7`},
 		{name: "limit stop", data: `"by":"caller","from":"supervisor:c1","outcome":"failure","reason":"limit","background":0,"session":3,"turn":7`},
-		{name: "person's turn", data: `"by":"caller","principal":"ann","from":"chat:ann","outcome":"completion","background":0,"session":3,"turn":7`},
-		{name: "person at the terminal", data: `"by":"terminal","outcome":"completion","background":0,"session":3,"turn":7`},
+		{name: "person's turn", start: `"by":"caller","principal":"ann","from":"chat:ann","session":3,"turn":7`,
+			data: `"by":"caller","principal":"ann","from":"chat:ann","outcome":"completion","background":0,"session":3,"turn":7`},
+		{name: "agent continues a person's turn", start: `"by":"caller","principal":"ann","from":"chat:ann","session":3,"turn":7`,
+			log:  []string{`'turn_started', '{"by":"agent","session":3,"turn":8}'`},
+			data: `"by":"agent","outcome":"completion","background":0,"session":3,"turn":8`},
+		{name: "person at the terminal", start: `"by":"terminal","session":3,"turn":7`, data: `"by":"terminal","outcome":"completion","background":0,"session":3,"turn":7`},
 		{name: "person's message in it", log: []string{`'input', '{"session":3,"turn":7,"text":"also this","from":"chat:ann"}'`}},
 		{name: "open question", log: []string{`'request', '{"session":3,"request":"q1","approval":false,"text":"which?"}'`}},
 		{name: "reminder"},
@@ -198,6 +215,8 @@ func TestTurnEndThatNeedsJudgmentCarriesTheHeldOnes(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			et.started(t, 10, worker, "")
+			et.started(t, 11, another, tc.start)
 			r := et.waking(t, reminders)
 			for i, l := range tc.log {
 				exec(t, et.c, fmt.Sprintf(`INSERT INTO events (pos, scope, thread, thread_id, time, kind, data) VALUES (%d, 'c1', '', %d, 0, %s)`, 22+i, another, l))
@@ -233,6 +252,8 @@ func TestHeldRoutineTurnEndsAcrossARestart(t *testing.T) {
 		t.Run(fmt.Sprintf("down %dm", down), func(t *testing.T) {
 			et := newEveryTest(t)
 			start := et.handled(t)
+			et.started(t, start+10, worker, "")
+			et.started(t, start+11, another, "")
 			first := et.waking(t, nil)
 			log := []control.Event{ended(start+20, worker, 0, ""), ended(start+21, another, 2, "")}
 			read(t, first, log...)
@@ -269,11 +290,27 @@ func TestHeldRoutineTurnEndsAcrossARestart(t *testing.T) {
 // Without wake_every each turn end wakes as any, after the quiet period.
 func TestRoutineTurnEndWithoutWakeEvery(t *testing.T) {
 	et := newEveryTest(t)
+	et.started(t, 10, worker, "")
 	r := et.waking(t, nil)
 	r.w.WakeEvery = 0
 	read(t, r, ended(20, worker, 0, ""))
 	et.quiet(t, r)
 	if len(et.sent) != 1 || len(r.routine) != 0 {
 		t.Fatalf("wakes %q, held %v; want one after the quiet period", et.sent, r.routine)
+	}
+}
+
+// A thread that keeps ending routine turns does not keep its own wake away:
+// wake_every counts from its first held turn end.
+func TestRoutineTurnEndsOfABusyThreadStillWake(t *testing.T) {
+	et := newEveryTest(t)
+	et.started(t, 10, worker, "")
+	r := et.waking(t, nil)
+	for i := 0; i < 12; i++ {
+		read(t, r, ended(uint64(20+i), worker, 5*i, ""))
+		et.until(t, r, 5*i+5)
+	}
+	if len(et.sent) < 4 || !names(et.sent[0], worker) {
+		t.Fatalf("an hour of routine turn ends every 5 minutes gave %d wakes; want one per wake_every", len(et.sent))
 	}
 }

@@ -404,10 +404,10 @@ type waking struct {
 	stopAt <-chan time.Time
 	people int
 	// routine marks the turn ends in ended that are held for WakeEvery
-	// (holdRoutine); every is a step towards when they wake the supervisor
+	// (holdRoutine), with the time of the thread's first held one; every is a step towards when they wake the supervisor
 	// by themselves, and everyDone the last such time that came. woke is
 	// when the last wake was given.
-	routine   map[control.ThreadID]bool
+	routine   map[control.ThreadID]time.Time
 	every     <-chan time.Time
 	everyDone time.Time
 	woke      time.Time
@@ -426,7 +426,7 @@ func (w *Waker) run(ctx context.Context) error {
 	caller := control.Caller{Principal: w.Owner, Scopes: []string{w.Scope}, May: control.OpRead | control.OpSend, NoAnswer: true}
 	r := &waking{w: w, ended: map[control.ThreadID]control.Event{}, before: map[control.ThreadID]control.Event{}, kinds: map[control.ThreadID]control.ThreadKind{},
 		waiting: map[control.ThreadID]control.Event{}, stale: map[control.ThreadID]control.Event{}, asks: map[control.ThreadID]bool{},
-		routine: map[control.ThreadID]bool{}, api: w.Core.As(caller)}
+		routine: map[control.ThreadID]time.Time{}, api: w.Core.As(caller)}
 	if w.Sleep != nil && w.target == 0 {
 		r.api = w.Core.AsFresh(caller)
 	}
