@@ -923,6 +923,11 @@ var migrations = []Migration{
 			until INTEGER NOT NULL
 		)`,
 	)},
+	// A message held for the supervisor's usage limit keeps its outside
+	// sources with its text, so that the wake carrying it is marked (#1909).
+	{Name: "supervisor_held.outside", Up: execAll(
+		`ALTER TABLE supervisor_held ADD COLUMN outside TEXT NOT NULL DEFAULT '[]'`,
+	)},
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {
