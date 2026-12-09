@@ -521,6 +521,10 @@ type api struct {
 	c            *Core
 	caller       control.Caller
 	fresh        bool // AsFresh
+	// approver is the person whose approval of a proposal this call carries
+	// out, when the call is that. A start that names no machine runs only
+	// where the approver's own start could (#2028).
+	approver *control.Caller
 }
 
 // check is the one authorization function: the caller must be allowed op,
@@ -1571,6 +1575,9 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 	if loginErr != nil {
 		return 0, loginErr
 	}
+	if subscriptionAllowed, loginErr = a.approvedDestinations(ctx, r.Scope, chosen, loginMachine, subscriptionAllowed); loginErr != nil {
+		return 0, loginErr
+	}
 	_, known := a.c.Agents[chosen]
 	if a.c.Agents == nil {
 		known = chosen == a.c.Agent
@@ -1835,7 +1842,7 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 		}
 		if !confined && a.c.Placement != nil {
 			if placementWait {
-				data, err := json.Marshal(placementRequest{Caller: a.caller})
+				data, err := json.Marshal(placementRequest{Caller: a.caller, Approver: a.approver})
 				if err != nil {
 					return err
 				}
