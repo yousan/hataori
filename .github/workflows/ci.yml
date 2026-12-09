@@ -84,6 +84,8 @@ jobs:
         run: python3 -m unittest discover -s .github/ci -p 'test_test_timing.py'
       - name: main diff base
         run: python3 -m unittest discover -s .github/ci -p 'test_main_diff_base.py'
+      - name: claude review routing
+        run: python3 -m unittest discover -s .github/ci -p 'test_claude_review.py'
       - name: core and adapter boundary and removal allow-list
         run: go test ./cmd/hataori -run '^(TestAdaptersOnlyUnderCmd|TestRemovalsAreAllowListed)$' -count=1
 

@@ -1,0 +1,1 @@
+{"base":{"ref":"trunk","repo":{"full_name":"cli/cli"},"sha":"a2e5290fb623f189fd78b631d755e295a454ee42"},"draft":false,"head":{"ref":"fix/api-host-gateway-go127","repo":{"full_name":"nitishhsinghhh/cli"},"sha":"170ccbfe762dc9398f59211bdf427e0b9dab7518"},"labels":[],"merged":false,"number":15251,"state":"open"}
