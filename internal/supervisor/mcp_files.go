@@ -2,6 +2,8 @@ package supervisor
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -136,10 +138,19 @@ func filesText(fs []control.ScopeFile) string {
 	return b.String()
 }
 
+// fingerprint names text, the whole of a file, in each part of it that
+// read_file answers (#2160): parts that name different ones are of
+// different texts. It is not the version, so that a part gives nothing a
+// write over the whole file takes.
+func fingerprint(text string) string {
+	sum := sha256.Sum256([]byte("hataori read_file part\x00" + text))
+	return hex.EncodeToString(sum[:8])
+}
+
 // fileText is f, with its text and version when they are given: the whole
 // text from offset 0 when it fits FileTextMax, and otherwise at most
-// FileTextMax bytes of it from offset, without the version, and where the
-// next part starts.
+// FileTextMax bytes of it from offset, without the version, with the whole
+// text's fingerprint, and where the next part starts.
 func fileText(f control.ScopeFile, offset int64) string {
 	head := fmt.Sprintf("%s (%d bytes", f.Path, f.Size)
 	n := int64(len(f.Text))
@@ -163,6 +174,7 @@ func fileText(f control.ScopeFile, offset int64) string {
 	if end < len(f.Text) {
 		more = fmt.Sprintf("To read on, call %s with offset %d.", ToolFile, end)
 	}
-	return head + fmt.Sprintf("): the part from offset %d to offset %d, as one call reads at most %d bytes, and without its version, since this is not the whole file. %s "+
-		"Change it with %s, not by writing it whole. This part is all that follows the next line.\n---\n", start, end, FileTextMax, more, ToolEdit) + f.Text[start:end]
+	return head + fmt.Sprintf("): the part from offset %d to offset %d, as one call reads at most %d bytes, and without its version, since this is not the whole file. "+
+		"The whole text's fingerprint is %s: when another part you read of it named another, the file changed between the reads, and the parts do not fit together, so read it again from offset 0. %s "+
+		"Change it with %s, not by writing it whole. This part is all that follows the next line.\n---\n", start, end, FileTextMax, fingerprint(f.Text), more, ToolEdit) + f.Text[start:end]
 }
