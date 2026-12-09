@@ -71,7 +71,7 @@ func TestOrdinaryAttachmentsShareRecoveryCapacity(t *testing.T) {
 	if err != nil || st.Size() != SessionLimit {
 		t.Fatal("retained work changed", err)
 	}
-	if _, _, err := m.Prepare(context.Background(), 1, "scope-file", []LocalFile{{Name: "brief.md", Data: []byte("new")}}); err == nil {
+	if _, _, _, err := m.Prepare(context.Background(), 1, "scope-file", []LocalFile{{Name: "brief.md", Data: []byte("new")}}); err == nil {
 		t.Fatal("scope copies ignored recovery capacity")
 	}
 }
