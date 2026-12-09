@@ -933,6 +933,8 @@ func (c *codec) resume() Actions {
 	if c.watch || !c.opened || c.closed {
 		return Actions{}
 	}
+	// The codec cannot tell whether the runner honours the request: when it
+	// does not, c.watch stays set, no output comes, and stillInBox stays false.
 	c.watch, c.scr = true, screenState{resumed: true, done: true, anyway: true}
 	return Actions{WatchScreen: true}
 }

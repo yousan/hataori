@@ -2,6 +2,8 @@ package runner
 
 import (
 	"bytes"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
@@ -65,6 +67,73 @@ func TestResumedScreenStartsAtTheTerminalEnd(t *testing.T) {
 	r.watchScreen(lv, &b)
 	if got := c.screen.String(); got != "later" || b.screenOffset != 22 {
 		t.Fatalf("given %q up to %d, want only what came after the request", got, b.screenOffset)
+	}
+}
+
+// A later input pasted from Input or Tick asks for the screen through do,
+// not through decode (#2051). The watch resumes from the terminal's end
+// before the keys go to the agent's holder, so the screen their Enter
+// makes the agent draw is given to the codec, and nothing before it.
+func TestPastedInputResumesTheScreenBeforeItsKeys(t *testing.T) {
+	dir := heldTerminal(t, "10", "earlier")
+	c := &scriptCodec{}
+	lv := &live{dir: dir, codec: c, seenTo: 3}
+	r := &Runner{Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	tried := false
+	a := agent.Actions{
+		WatchScreen: true,
+		Keys:        []agent.Part{{Paste: "a\u202eb"}},
+		// No host answers in dir: the keys fail at the hand-over, which
+		// is where they would have gone to the agent.
+		KeysFailed: func(bool) {
+			tried = true
+			if !lv.screen || lv.seenTo != 17 {
+				t.Errorf("at the hand-over: watch %v from %d, want from the end 17", lv.screen, lv.seenTo)
+			}
+		},
+	}
+	r.do(lv, a)
+	if !tried {
+		t.Fatal("the keys were not handed over")
+	}
+	f, err := os.OpenFile(filepath.Join(dir, host.TerminalLog), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString("later")
+	f.Close()
+	b := batch{screenOffset: lv.seenTo}
+	r.watchScreen(lv, &b)
+	if got := c.screen.String(); got != "later" || b.screenOffset != 22 {
+		t.Fatalf("given %q up to %d, want only what came after the request", got, b.screenOffset)
+	}
+}
+
+// do ignores the request, as decode does, for a session on another
+// machine, one taken in, and one whose host does not tell where its
+// terminal ends.
+func TestPastedInputScreenRequestIgnoredWithoutALocalStream(t *testing.T) {
+	for _, kind := range []string{"remote", "taken-in", "no-host"} {
+		t.Run(kind, func(t *testing.T) {
+			dir := heldTerminal(t, "0", "x")
+			lv := &live{dir: dir, codec: &scriptCodec{}, seenTo: 3}
+			switch kind {
+			case "remote":
+				lv.remote = true
+			case "taken-in":
+				lv.taken = &takenIn{}
+			case "no-host":
+				lv.dir = t.TempDir() // neither held nor a host's socket
+			}
+			r := &Runner{Poll: 1, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+			// No keys: what is checked is the request, not a transport.
+			if err := r.do(lv, agent.Actions{WatchScreen: true}); err != nil {
+				t.Fatal(err)
+			}
+			if lv.screen || lv.seenTo != 3 {
+				t.Fatalf("watch %v from %d", lv.screen, lv.seenTo)
+			}
+		})
 	}
 }
 
