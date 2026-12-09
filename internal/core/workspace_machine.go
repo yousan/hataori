@@ -22,7 +22,7 @@ type WorkerWorkspaces interface {
 func (c *Core) workspaceMachine(ctx context.Context, id control.ThreadID) (string, error) {
 	var machine string
 	err := c.Store.DB.QueryRowContext(ctx, `SELECT coalesce(machine,'') FROM threads WHERE id=?`, int64(id)).Scan(&machine)
-	return machine, err
+	return machine, readFailed(err)
 }
 
 func (c *Core) workspaceCycle(ctx context.Context, id control.ThreadID) (int64, error) {
