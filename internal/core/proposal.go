@@ -395,6 +395,8 @@ func (a *api) answerProposal(ctx context.Context, req control.RequestID, ans con
 	sender := a.c.As(control.Caller{From: from, Principal: control.Principal(principal), Scopes: []string{scope},
 		May: control.OpStart | control.OpSend, RefuseBusy: true, NoAnswer: question == "", OrdinaryOnly: true, Mark: mark,
 		Via: control.ViaProposal, Research: call.Research, AsksIn: thread}).(*api)
+	approver := a.caller
+	sender.approver = &approver
 	switch action {
 	case "send":
 		err = sender.send(ctx, control.ThreadID(target.Int64), key, control.Input{Text: call.Text, Attachments: call.Attachments}, control.Refuse,

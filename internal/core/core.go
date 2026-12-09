@@ -521,6 +521,10 @@ type api struct {
 	c            *Core
 	caller       control.Caller
 	fresh        bool // AsFresh
+	// approver is the person whose approval of a proposal this call carries
+	// out, when the call is that. A start that names no machine runs only
+	// where the approver's own start could (#2028).
+	approver *control.Caller
 }
 
 // check is the one authorization function: the caller must be allowed op,
@@ -1571,6 +1575,9 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 	if loginErr != nil {
 		return 0, loginErr
 	}
+	if subscriptionAllowed, loginErr = a.approvedDestinations(ctx, r.Scope, chosen, loginMachine, subscriptionAllowed); loginErr != nil {
+		return 0, loginErr
+	}
 	_, known := a.c.Agents[chosen]
 	if a.c.Agents == nil {
 		known = chosen == a.c.Agent
@@ -1835,7 +1842,7 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 		}
 		if !confined && a.c.Placement != nil {
 			if placementWait {
-				data, err := json.Marshal(placementRequest{Caller: a.caller})
+				data, err := json.Marshal(placementRequest{Caller: a.caller, Approver: a.approver})
 				if err != nil {
 					return err
 				}
@@ -2827,12 +2834,15 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 				return err
 			}
 		}
-		if guard == nil {
+		if guard == nil && question == "" {
 			// Kept for the supervisor's next wake while its usage limit
 			// stops it, with its files: nothing more is accepted. A guarded
 			// send never reaches a supervisor's thread: proposals and
 			// deferred inputs are OrdinaryOnly, and a machine's held actions
 			// are for remote runs, while confined threads stay local.
+			// An answer to the thread's open question is delivered as one,
+			// as Answer delivers it: kept, it would leave the question open
+			// and the thread waiting, and no wake reaches a waiting thread.
 			if held, err := a.c.limitHeldTx(ctx, tx, scope, id, a.caller, in); err != nil || held {
 				if held {
 					a.c.Log.Info("a message to the supervisor kept for its next wake: its agent's usage limit stops it", "scope", scope, "thread", int64(id))
