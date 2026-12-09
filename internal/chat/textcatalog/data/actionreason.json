@@ -56,6 +56,13 @@
     "kind": "text"
   },
   {
+    "id": "actionreason.proposal.unknown",
+    "en": "the call was refused",
+    "ja": "呼び出しは拒否されました",
+    "params": [],
+    "kind": "text"
+  },
+  {
     "id": "actionreason.proposal.deferred_changed",
     "en": "deferred authorization or target changed",
     "ja": "遅延指示の権限または宛先が変更されました",

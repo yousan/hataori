@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -39,15 +40,31 @@ func (a *api) allowChannelName(scope, op string, write bool) error {
 	}
 	// Reuse the owner's dashboard action permission without granting surface
 	// naming or host setup privileges to browser callers, agents or plugins.
-	if scope == "" || a.c.People == nil || a.caller.Principal == "" ||
-		string(a.caller.Principal) != a.c.People.Owner() || a.caller.Via != "dashboard" ||
-		a.caller.From != "" || a.caller.NoText || a.caller.Propose || !a.sees(scope) {
+	if !a.channelNameOwner(scope) {
 		return a.refused(op, scope, "only the scoped owner dashboard may configure its display name")
 	}
 	if _, ok := a.c.Scopes[scope]; !ok {
 		return ErrNotFound
 	}
 	return nil
+}
+
+func (a *api) channelNameOwner(scope string) bool {
+	return scope != "" && a.c.People != nil && a.caller.Principal != "" &&
+		string(a.caller.Principal) == a.c.People.Owner() && a.caller.Via == "dashboard" &&
+		a.caller.From == "" && !a.caller.NoText && !a.caller.Propose && a.sees(scope)
+}
+
+// ChannelDisplayName is an optional projection, not an explicit setting read.
+// Skip ineligible callers before invoking the audited setting operation. The
+// admitted read still performs all its ordinary checks and source validation.
+func (a *api) ChannelDisplayName(ctx context.Context, scope string) (string, error) {
+	if !a.channelNameOwner(scope) || !a.caller.May.Has(control.OpRead) ||
+		(a.caller.Limit != nil && !slices.Contains(a.caller.Limit.Operations, "ChannelName")) {
+		return "", nil
+	}
+	setting, err := a.ChannelName(ctx, scope)
+	return setting.Name, err
 }
 
 func (c *Core) readChannelName(ctx context.Context, q *store.Tx, scope string, observed channelNameSource) (control.ChannelName, int64, error) {

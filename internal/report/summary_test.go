@@ -113,6 +113,24 @@ func TestScrubSummaryRemovesSyntaxKeepsWords(t *testing.T) {
 	}
 }
 
+func TestScrubSummaryRemovesRelativeBackslashPaths(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{`Edited a\b and src\main.go.`, "Edited <path> and <path>"},
+		{`Edited Users\alice\Documents\acme-secret-plan today.`, "Edited <path> today."},
+		{`Checked .\clients\acme\contract and ..\alice\notes`, "Checked <path> and <path>"},
+		{`Opened ..\a, then "dir\file" again.`, `Opened <path> then "<path>" again.`},
+		{`Read C:\Users\alice\x and \\server\share\y.`, "Read <path> and <path>"},
+	} {
+		got := ScrubSummary(tc.in)
+		if got != tc.want {
+			t.Errorf("ScrubSummary(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+		if strings.Contains(got, `\`) {
+			t.Errorf("ScrubSummary(%q) kept a backslash: %q", tc.in, got)
+		}
+	}
+}
+
 func TestScrubSummaryStaysInTextBlock(t *testing.T) {
 	got := ScrubSummary("done\n```\n# heading\n[x](y)\n````")
 	if strings.ContainsAny(got, "`\n") {

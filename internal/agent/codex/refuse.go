@@ -31,7 +31,7 @@ func (c *codec) RefuseInput(ids []string, reason agent.Reason) agent.Actions {
 	}
 	c.queue = queue
 	for _, id := range ids {
-		c.emit(&a, agent.Event{Kind: agent.TurnEnded, Input: id, Status: agent.Failed, Reason: reason})
+		c.emit(&a, c.failedTurn(id, reason))
 	}
 	return a
 }

@@ -73,7 +73,7 @@ func Scrub(reason string) string {
 		}
 		return "file operation <path>: no such file or directory"
 	}
-	if summary := cloneExit(reason); summary != "" {
+	if summary := cloneExit(original, reason); summary != "" {
 		return summary
 	}
 	result := "<redacted>"

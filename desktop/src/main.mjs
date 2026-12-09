@@ -8,7 +8,7 @@ import { createWindow } from './window.mjs';
 import { verifyManifest } from './manifest.mjs';
 import { refusalMessage, actionMessage } from './refusal.mjs';
 import { protectDraftWindow, quitAfterSaving, reloadAfterSaving, checkDraftTransition } from './quit.mjs';
-import { command, checkedBinding, checkedRegistration, startLocal, launchLocal, desktopRequest, enableLogin, disableLogin, disableLauncher } from './lifecycle.mjs';
+import { command, checkedBinding, checkedRegistration, startLocal, launchLocal, desktopRequest, enableLogin, disableLogin, disableLauncher, waitForDaemon as waitForReady } from './lifecycle.mjs';
 
 const { app, protocol, dialog, Menu, Tray, nativeImage, Notification } = electron;
 protocol.registerSchemesAsPrivileged([{ scheme: 'hataori-desktop', privileges: {
@@ -117,21 +117,8 @@ async function display(next, setupMode = false) {
 async function inspect() {
   return checkedBinding(await command(helper, ['--inspect', '--root', root]), app.getVersion());
 }
-async function waitForDaemon() {
-  const end = Date.now() + 30000;
-  while (Date.now() < end && !quitting) {
-    try {
-      const next = await inspect();
-      if (binding && next.Instance !== binding.Instance) throw new Error('Installation identity changed');
-      return next;
-    } catch {
-      const state = await desktop('status');
-      if (state.intent !== 'running') throw new Error('Persistent stop retained');
-      await new Promise(resolve => setTimeout(resolve, 500));
-    }
-  }
-  throw new Error('Daemon readiness not established');
-}
+const waitForDaemon = () => waitForReady({ inspect, status: () => desktop('status'),
+  bound: () => binding, stopped: () => quitting });
 async function stage() { return desktop('stage', '--resources', resources); }
 async function start() {
   if (!managed) throw new Error('External instance is not app managed');

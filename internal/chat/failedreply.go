@@ -21,6 +21,9 @@ import (
 // sent later, also when a choice starts the thread again and the message is
 // delivered again.
 
+// FailedLine and NewThreadLine are the English of their thread catalog
+// entries, which are shown in the language of the thread's scope
+// (scopeLine).
 const (
 	// FailedLine starts the reply to a message in a thread that failed at
 	// its start.
@@ -28,6 +31,16 @@ const (
 	// NewThreadLine is the next step of a start that has no choices.
 	NewThreadLine = "What to do next: start the work in a new thread."
 )
+
+// failedLine is FailedLine in the language of scope, the thread's.
+func (f *FrontEnd) failedLine(scope string) string {
+	return f.scopeLine(scope, "thread.start.nothing_sent", FailedLine)
+}
+
+// newThreadLine is NewThreadLine in the language of scope, the thread's.
+func (f *FrontEnd) newThreadLine(scope string) string {
+	return f.scopeLine(scope, "thread.start.new_thread", NewThreadLine)
+}
 
 // failedReplyPart is the first part of the replies, rows of the failure's
 // state event, so that the choice made for it finds them (chosenRows). It is
@@ -67,7 +80,7 @@ func (f *FrontEnd) failedReply(ctx context.Context, in surface.Inbound, t contro
 		return fail(err)
 	}
 	var sf startFailed
-	m := surface.Message{Text: FailedLine + " " + NewThreadLine}
+	m := surface.Message{Text: f.failedLine(t.Scope) + " " + f.newThreadLine(t.Scope)}
 	if s := d.FailedStart; s != nil {
 		sf = startFailed{pos: s.Event, thread: t.ID, scope: t.Scope, session: s.Session,
 			reason: strings.TrimPrefix(s.Reason, "start: "), detail: s.Detail, trust: s.Trust}
@@ -112,12 +125,13 @@ func (f *FrontEnd) failedReply(ctx context.Context, in surface.Inbound, t contro
 }
 
 // failedReplyMessage is the reply for the failure sf; buttons offers a
-// blocked start's choices, as failedMessage does.
+// blocked start's choices, as failedMessage does. Its first and last lines
+// are in the language of the failed thread's scope.
 func (f *FrontEnd) failedReplyMessage(sf startFailed, repo string, buttons bool) surface.Message {
 	m := f.failedMessage(sf, repo, buttons)
-	m.Text = FailedLine + " " + m.Text
+	m.Text = f.failedLine(sf.scope) + " " + m.Text
 	if len(sf.trust) == 0 {
-		m.Text += "\n" + NewThreadLine
+		m.Text += "\n" + f.newThreadLine(sf.scope)
 	}
 	return m
 }

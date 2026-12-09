@@ -248,6 +248,45 @@ func TestAFailureWhosePromptIsLostIsPostedAfterTheWait(t *testing.T) {
 	}
 }
 
+// A conversation that a call opened has a trigger but never a prompt row:
+// its start failure is posted at once, replying to nothing, rather than
+// after promptWait and the outbox's retries for that row (#1823).
+func TestAFailureInACalledConversationDoesNotWaitForAPrompt(t *testing.T) {
+	defer func(w time.Duration) { promptWait = w }(promptWait)
+	promptWait = 3 * time.Second
+	f := conversationsFront(t)
+	if err := f.fe.handle(callMessage(chanConv, "channel-call", fake.Person(owner), "hello")); err != nil {
+		t.Fatal(err)
+	}
+	ths := f.threads()
+	if len(ths) != 1 {
+		t.Fatalf("%d threads", len(ths))
+	}
+	id := f.threadAt(t, ths[0].Opened)
+	f.showing(t)
+	start := time.Now()
+	pos := f.event(t, id, "state", map[string]any{"from": "creating", "to": "failed", "reason": "blocked at start"})
+	want := couldNotStart + "\n" + f.driver.Verbatim("blocked at start")
+	calls := f.postedUntil(t, id, want)
+	if took := time.Since(start); took > promptWait/3 {
+		t.Fatalf("the failure was posted after %v, want well under promptWait (%v)", took, promptWait)
+	}
+	if last := calls[len(calls)-1]; last.Message.ReplyTo != nil {
+		t.Fatalf("the failure replies to %+v, want nothing", *last.Message.ReplyTo)
+	}
+	var (
+		failures int
+		message  string
+	)
+	err := f.fe.Outbox.Store.DB.QueryRow(`SELECT failures, message FROM chat_outbox WHERE event = ? AND part = 0`, pos).Scan(&failures, &message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if failures != 0 || strings.Contains(message, "reply_row") {
+		t.Fatalf("the failure's row took %d retries and reads %s, want none and no reply row", failures, message)
+	}
+}
+
 // A start blocked by files says what to do next (#589, #590): on a surface
 // with buttons, the three choices, each explained, and the config entry
 // named with its scope; without buttons, the config entry alone.
