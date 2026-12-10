@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 
@@ -28,12 +29,12 @@ func reportSummaryHostMain(args []string, stderr io.Writer) int {
 	return 0
 }
 
-func requestedReportSummary(ctx context.Context, root string, cfg *instance.Config, db *sql.DB, thread int64, pos uint64, identity func(string) agent.ReportIdentity) (report.Draft, error) {
+func requestedReportSummary(ctx context.Context, root string, cfg *instance.Config, db *sql.DB, thread int64, pos uint64, identity func(string) agent.ReportIdentity, log *slog.Logger) (report.Draft, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
 		return report.Draft{}, err
 	}
-	return report.Summarize(ctx, db, thread, pos, identity, reportIssueURL, summaryTurn(abs, cfg))
+	return report.Summarize(ctx, db, thread, pos, identity, reportIssueURL, summaryTurn(abs, cfg, log))
 }
 
 // runSummaryTurn is reportturn.Run; tests replace it to see what a summary
@@ -44,8 +45,9 @@ var runSummaryTurn = reportturn.Run
 // instance under root's state directory. The model and effort are the ones
 // the config gives the agent in the failed thread's scope, replaced by ones
 // the adapter's confined launch accepts when it would refuse them: the turn
-// is always confined, and the owner did not choose its model.
-func summaryTurn(root string, cfg *instance.Config) report.SummaryTurn {
+// is always confined, and the owner did not choose its model. The turn's
+// isolated runner logs to log, the caller's (the daemon's) logger.
+func summaryTurn(root string, cfg *instance.Config, log *slog.Logger) report.SummaryTurn {
 	return func(ctx context.Context, name, scope, prompt string) (string, error) {
 		settings, ok := cfg.Adapters[name]
 		if !ok {
@@ -75,6 +77,6 @@ func summaryTurn(root string, cfg *instance.Config) report.SummaryTurn {
 		if err != nil {
 			return "", err
 		}
-		return runSummaryTurn(ctx, filepath.Join(root, "state"), host.Command{Path: exe, Args: []string{"report-summary-host"}}, name, ad, model, effort, prompt)
+		return runSummaryTurn(ctx, filepath.Join(root, "state"), host.Command{Path: exe, Args: []string{"report-summary-host"}}, name, ad, model, effort, prompt, log)
 	}
 }
