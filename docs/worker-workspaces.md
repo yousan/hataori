@@ -47,6 +47,7 @@ Add optional `workspaces` to the worker's private `config/worker.json`, alongsid
 | `roots_complete` | false | Operator assertion that every root is listed. False, a missing own-root entry or an absent main-machine entry refuses proof; completeness of all main-root paths remains operator-asserted. |
 | `proof_destinations` | empty | At most 128 exact independent addresses, each with canonical `machine`, absolute `path` and `independent: true`. No inferred aliases. |
 | `retention_seconds` | 0 | Positive retention after the completed removal before acknowledged trash can be purged; at most 365 days. Zero disables purge. |
+| `check_timeout_seconds` | 0 | How long one removal check may take, in seconds; zero means two minutes, at most one day. Each check fetches the full history of every ref of every proof destination, `refs/pull/*` of a hosting service included, into an empty repository, and this limit has to cover that download. A check that runs out of time during it is refused with a detail that names the remote. |
 
 Machine identities are operator-assigned canonical physical identities,
 separate from installation binding IDs. Use the same identity for every alias

@@ -47,7 +47,7 @@ func TestEventReceiptsRetryDuringCallbackAndReconnect(t *testing.T) {
 	// A replacement connection handler uses the driver's same ledger.
 	replacementConnection := l
 	receiptAdmit(t, replacementConnection, id, conv, eventReceiptInFlight)
-	if l.abandon(ticket) || l.begin(ticket) {
+	if l.abandon(ticket) != eventReceiptAbandonRefused || l.begin(ticket) {
 		t.Fatal("started delivery was released or started twice")
 	}
 	releaseOnce.Do(func() { close(release) })
@@ -55,7 +55,7 @@ func TestEventReceiptsRetryDuringCallbackAndReconnect(t *testing.T) {
 		t.Fatal("callback completion refused")
 	}
 	receiptAdmit(t, replacementConnection, id, conv, eventReceiptDelivered)
-	if l.abandon(ticket) || l.begin(ticket) || l.complete(ticket) {
+	if l.abandon(ticket) != eventReceiptAbandonRefused || l.begin(ticket) || l.complete(ticket) {
 		t.Fatal("completed receipt changed")
 	}
 	receiptAdmit(t, l, id, conv, eventReceiptDelivered)
@@ -74,21 +74,21 @@ func TestEventReceiptsAbandonKeepsBindingAndInvalidatesTicket(t *testing.T) {
 	copy := *ticket
 	other := receiptAdmit(t, &foreign, id, conv, eventReceiptNew)
 	for _, bad := range []*eventReceiptTicket{nil, &copy, other} {
-		if l.begin(bad) || l.complete(bad) || l.abandon(bad) {
+		if l.begin(bad) || l.complete(bad) || l.abandon(bad) != eventReceiptAbandonRefused {
 			t.Fatal("foreign or copied ticket accepted")
 		}
 	}
-	if !l.abandon(ticket) || l.abandon(ticket) {
+	if l.abandon(ticket) != eventReceiptAbandoned || l.abandon(ticket) != eventReceiptAbandonRefused {
 		t.Fatal("reservation release not explicit and single-use")
 	}
 	if a, err := l.admit(id, conflict); err == nil || a.Ticket != nil {
 		t.Fatal("abandon silently rebound identity")
 	}
 	next := receiptAdmit(t, &l, id, conv, eventReceiptNew)
-	if next == ticket || l.begin(ticket) || l.complete(ticket) || l.abandon(ticket) {
+	if next == ticket || l.begin(ticket) || l.complete(ticket) || l.abandon(ticket) != eventReceiptAbandonRefused {
 		t.Fatal("old admission controlled replacement")
 	}
-	if !l.begin(next) || l.abandon(next) {
+	if !l.begin(next) || l.abandon(next) != eventReceiptAbandonRefused {
 		t.Fatal("uncertain started delivery released")
 	}
 	receiptAdmit(t, &l, id, conv, eventReceiptInFlight)
@@ -98,6 +98,43 @@ func TestEventReceiptsAbandonKeepsBindingAndInvalidatesTicket(t *testing.T) {
 	receiptAdmit(t, &l, id, conv, eventReceiptDelivered)
 	if a, err := l.admit(id, conflict); err == nil || a.Ticket != nil {
 		t.Fatal("completed identity rebound")
+	}
+}
+
+// A duplicate turned away while the first copy is only reserved was
+// acknowledged and dropped, so no resend will come. Abandoning the reservation
+// afterwards must leave the first caller owning delivery, exactly once.
+func TestEventReceiptsDuplicateThenAbandonKeepsOwnership(t *testing.T) {
+	var l eventReceiptLedger
+	id := eventReceiptIdentity{Workspace: "workspace", Event: "event"}
+	conv := surface.Conversation{Channel: "channel", Thread: "thread"}
+	ticket := receiptAdmit(t, &l, id, conv, eventReceiptNew)
+	// The resend on a replacement connection is refused before begin.
+	receiptAdmit(t, &l, id, conv, eventReceiptInFlight)
+	// The first connection's ACK fails; its caller tries to give the event back.
+	if got := l.abandon(ticket); got != eventReceiptAbandonKept {
+		t.Fatalf("abandon=%v: reservation released after a duplicate was turned away", got)
+	}
+	// Ownership stayed with the first ticket: later copies are still refused,
+	// and only that ticket can deliver.
+	receiptAdmit(t, &l, id, conv, eventReceiptInFlight)
+	if got := l.abandon(ticket); got != eventReceiptAbandonKept {
+		t.Fatalf("second abandon=%v: kept reservation released", got)
+	}
+	if !l.begin(ticket) || !l.complete(ticket) {
+		t.Fatal("kept owner could not deliver")
+	}
+	receiptAdmit(t, &l, id, conv, eventReceiptDelivered)
+
+	// A released reservation does not carry an earlier refusal to the next ticket.
+	other := eventReceiptIdentity{Workspace: "workspace", Event: "other"}
+	first := receiptAdmit(t, &l, other, conv, eventReceiptNew)
+	if got := l.abandon(first); got != eventReceiptAbandoned {
+		t.Fatalf("abandon=%v without a duplicate", got)
+	}
+	next := receiptAdmit(t, &l, other, conv, eventReceiptNew)
+	if got := l.abandon(next); got != eventReceiptAbandoned {
+		t.Fatalf("fresh ticket inherited a refusal: abandon=%v", got)
 	}
 }
 
@@ -185,7 +222,7 @@ func TestEventReceiptsBeginAbandonRace(t *testing.T) {
 			gate := make(chan struct{})
 			began, abandoned := make(chan bool, 1), make(chan bool, 1)
 			go func() { <-gate; began <- l.begin(ticket) }()
-			go func() { <-gate; abandoned <- l.abandon(ticket) }()
+			go func() { <-gate; abandoned <- l.abandon(ticket) == eventReceiptAbandoned }()
 			close(gate)
 			start, release := <-began, <-abandoned
 			if start == release {
