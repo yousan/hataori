@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -69,6 +70,22 @@ type HeldMessage struct {
 	Principal string
 	Text      string
 	At        time.Time
+	// Outside is the message's outside sources: the wake that carries it is
+	// marked with them (#1909).
+	Outside []control.OutsideText
+}
+
+// heldOutside returns the outside sources of held, each once, in order.
+func heldOutside(held []HeldMessage) []control.OutsideText {
+	var out []control.OutsideText
+	for _, m := range held {
+		for _, source := range m.Outside {
+			if !slices.Contains(out, source) {
+				out = append(out, source)
+			}
+		}
+	}
+	return out
 }
 
 // withHeld adds the messages held during a stop to digest, a wake's text:
@@ -428,7 +445,7 @@ func (r *waking) countHeld(ctx context.Context) error {
 // wake carries yet, of those this reader gives, in order.
 func (r *waking) heldMessages(ctx context.Context) ([]HeldMessage, error) {
 	owns, args := r.ownsHeld()
-	rows, err := r.w.Core.Store.DB.QueryContext(ctx, `SELECT id, thread, principal, text, at FROM supervisor_held
+	rows, err := r.w.Core.Store.DB.QueryContext(ctx, `SELECT id, thread, principal, text, at, outside FROM supervisor_held
 		WHERE scope = ? AND wake IS NULL AND stopped IS NULL AND `+owns+` ORDER BY id`, append([]any{r.w.Scope}, args...)...)
 	if err != nil {
 		return nil, fmt.Errorf("supervisor: the messages held for the usage limit: %w", err)
@@ -437,17 +454,49 @@ func (r *waking) heldMessages(ctx context.Context) ([]HeldMessage, error) {
 	var out []HeldMessage
 	for rows.Next() {
 		var (
-			m      HeldMessage
-			thread int64
-			at     int64
+			m       HeldMessage
+			thread  int64
+			at      int64
+			outside string
 		)
-		if err := rows.Scan(&m.ID, &thread, &m.Principal, &m.Text, &at); err != nil {
+		if err := rows.Scan(&m.ID, &thread, &m.Principal, &m.Text, &at, &outside); err != nil {
 			return nil, fmt.Errorf("supervisor: the messages held for the usage limit: %w", err)
+		}
+		if err := json.Unmarshal([]byte(outside), &m.Outside); err != nil {
+			return nil, fmt.Errorf("supervisor: the outside sources of a message held for the usage limit: %w", err)
 		}
 		m.Thread, m.At = control.ThreadID(thread), time.UnixMilli(at)
 		out = append(out, m)
 	}
 	return out, rows.Err()
+}
+
+// carriedOutside reads the outside sources of the held messages the stored
+// wake key carries, for a wake stored by an earlier run.
+func (r *waking) carriedOutside(ctx context.Context, key string) ([]control.OutsideText, error) {
+	rows, err := r.w.Core.Store.DB.QueryContext(ctx, `SELECT outside FROM supervisor_held WHERE scope = ? AND wake = ? ORDER BY id`, r.w.Scope, key)
+	if err != nil {
+		return nil, fmt.Errorf("supervisor: the messages held for the usage limit: %w", err)
+	}
+	defer rows.Close()
+	var held []HeldMessage
+	for rows.Next() {
+		var (
+			m       HeldMessage
+			outside string
+		)
+		if err := rows.Scan(&outside); err != nil {
+			return nil, fmt.Errorf("supervisor: the messages held for the usage limit: %w", err)
+		}
+		if err := json.Unmarshal([]byte(outside), &m.Outside); err != nil {
+			return nil, fmt.Errorf("supervisor: the outside sources of a message held for the usage limit: %w", err)
+		}
+		held = append(held, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("supervisor: the messages held for the usage limit: %w", err)
+	}
+	return heldOutside(held), nil
 }
 
 // carriesHeld marks the held messages a wake about to be stored carries.
