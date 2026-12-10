@@ -42,8 +42,8 @@ const StartKey = "hataori-supervisor"
 // FirstInput is the first message of a supervisor's thread. Its first line
 // is the thread's title.
 const FirstInput = "Supervisor of this channel\n" +
-	"You are this channel's supervisor. Read your notes in notes/, your files AGENTS.md, SOUL.md, USER.md and IDENTITY.md, " +
-	"those that are there, and what is in docs/. " +
+	"You are this channel's supervisor. Read your index note " + NotesIndex + ", and the notes it names when you need them, not all of notes/; " +
+	"your files AGENTS.md, SOUL.md, USER.md and IDENTITY.md, those that are there; and what is in docs/. " +
 	"Then reply with one line saying you are ready, in the language your files or your instructions ask for."
 
 // DefaultEffort is the effort of a supervisor whose config names none.
