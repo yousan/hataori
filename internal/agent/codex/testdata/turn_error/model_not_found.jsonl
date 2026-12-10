@@ -1,0 +1,1 @@
+{"method":"error","params":{"error":{"message":"The 'claude-sonnet-5-5' model is not supported when using Codex with a ChatGPT account.","codexErrorInfo":"modelNotFound","additionalDetails":null}}}
