@@ -378,7 +378,7 @@ func (d *DeferredInputs) authorityTx(ctx context.Context, tx *store.Tx, r deferr
 	if c.ProposeOutside {
 		marks, err := store.BoundMarks(ctx, tx, r.issuer, c.ConversationKey)
 		if err != nil {
-			return control.Caller{}, err
+			return control.Caller{}, readFailed(err) // decided nothing: the record waits
 		}
 		c.Propose = c.Propose || len(marks) != 0
 	}

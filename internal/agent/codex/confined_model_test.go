@@ -255,3 +255,27 @@ func TestConfinedLegacyResumeEffortAndUnexpectedSelection(t *testing.T) {
 		}
 	}
 }
+
+func TestConfinedModelChoosesAnAcceptedSelection(t *testing.T) {
+	a, _ := New(nil)
+	chooser, ok := a.(agent.ConfinedModelChooser)
+	if !ok {
+		t.Fatal("adapter does not choose a confined model")
+	}
+	for _, c := range []struct{ model, effort, wantModel, wantEffort string }{
+		{confinedModel, "high", confinedModel, "high"},
+		{"gpt-6-astra", "ultra", "gpt-6-astra", "ultra"},
+		{"gpt-6-astra", "none", "gpt-6-astra", ""},
+		{"gpt-6.1-sol", "high", confinedModel, "high"},
+		{"gpt-6.1-sol", "ultra", confinedModel, ""},
+		{"", "", confinedModel, ""},
+	} {
+		model, effort := chooser.ConfinedModel(c.model, c.effort)
+		if model != c.wantModel || effort != c.wantEffort {
+			t.Errorf("%s/%s: got %s/%s, want %s/%s", c.model, c.effort, model, effort, c.wantModel, c.wantEffort)
+		}
+		if _, err := confinedModelCatalog(model, effort); err != nil {
+			t.Errorf("%s/%s: chosen %s/%s is refused: %v", c.model, c.effort, model, effort, err)
+		}
+	}
+}

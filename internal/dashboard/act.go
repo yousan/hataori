@@ -355,12 +355,23 @@ func (s *Server) choose(w http.ResponseWriter, r *http.Request) {
 // notBlocked is the answer to a choice that a start does not wait for.
 const notBlocked = "the thread no longer waits for this choice: nothing was changed"
 
+// RefusedHeader names, on a refused stop, why when the page needs to know
+// more than the status: RefusedNotRunning for a turn that was no longer
+// running, which therefore ended before the refusal.
+const (
+	RefusedHeader     = "Hataori-Refused"
+	RefusedNotRunning = "turn-not-running"
+)
+
 // actAnswer answers a send, an answer or a stop: 204, or the refusal with its
 // reason and its status.
 func (s *Server) actAnswer(w http.ResponseWriter, err error) {
 	if err == nil {
 		w.WriteHeader(http.StatusNoContent)
 		return
+	}
+	if errors.Is(err, hsession.ErrRefused) {
+		w.Header().Set(RefusedHeader, RefusedNotRunning)
 	}
 	code, reason := actStatus(err)
 	if code == http.StatusInternalServerError {

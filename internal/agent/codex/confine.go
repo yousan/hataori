@@ -68,6 +68,21 @@ func confinedModelCatalog(model, effort string) ([]byte, error) {
 	return nil, fmt.Errorf("requires a verified effort for the confined model")
 }
 
+// ConfinedModel keeps a selection the confined launch accepts. Otherwise it
+// keeps the model with its default effort when only the effort is refused,
+// and falls back to the verified confined model, keeping the effort when that
+// model supports it.
+func (a *Adapter) ConfinedModel(model, effort string) (string, string) {
+	for _, m := range []string{model, confinedModel} {
+		for _, e := range []string{effort, ""} {
+			if _, err := confinedModelCatalog(m, e); err == nil {
+				return m, e
+			}
+		}
+	}
+	return confinedModel, ""
+}
+
 // Recognize the exact previously generated catalogs so an existing session can
 // receive the new restriction on relaunch. This does not admit those catalogs
 // for execution: launch always writes the current verified catalog.

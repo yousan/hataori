@@ -2,13 +2,18 @@ package core
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yousan/hataori/internal/agent"
 	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/placement"
+	"github.com/yousan/hataori/internal/store"
 )
 
 // The login of a thread whose agent runs on an API key is shared; any other,
@@ -180,4 +185,123 @@ func TestSubscriptionProposedSendRefused(t *testing.T) {
 	}
 	login(t, f, target, sharedLogin)
 	proposalOf(t, proposer.Send(ctx, target, "k", control.Input{Text: "build it"}, control.Refuse))
+}
+
+// With placement, a start proposal that names no machine may go to any of
+// the scope's machines, and the supervisor who proposed it is not checked.
+// So the person who approves it limits where it runs: a person who is not
+// the owner starts it only on a machine whose agent uses a shared login,
+// now or when it waits for one; the owner may start it on any (#2028).
+func TestSubscriptionApproverOfAStartWithPlacement(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		approver     string
+		remoteReady  bool
+		wantMachine  string // "" while the thread waits for a machine
+		dispatchKeep bool   // after a dispatch pass, it still waits
+	}{
+		{name: "member/api-ready", approver: "member", remoteReady: true, wantMachine: "remote"},
+		{name: "member/api-busy", approver: "member", remoteReady: false, dispatchKeep: true},
+		{name: "owner", approver: "owner", remoteReady: false, wantMachine: "local"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			f, asksIn, _ := approverFixture(t)
+			if err := f.core.Store.SyncMachines(ctx, []store.MachineBinding{{Key: "remote", SSH: "worker", Root: "/worker/root"}}); err != nil {
+				t.Fatal(err)
+			}
+			remoteReady := tc.remoteReady
+			f.core.Placement = &MachinePlacement{Machines: map[string]PlacementMachine{"local": {}, "remote": {}},
+				// The daemon's grants are as they were when the start was accepted.
+				Caller: func(_ context.Context, c control.Caller, _, _ string) (control.Caller, error) { return c, nil },
+				Observe: func(_ context.Context, key, _ string) (placement.Observation, error) {
+					now := time.Now()
+					ready := key == "local" || remoteReady
+					return placement.Observation{Ready: ready, Reconciled: true, Known: true, Installed: true, LoggedIn: true,
+						At: now, HealthAt: now, ValidFor: time.Minute, Memory: 1024, Disk: 2048}, nil
+				}}
+			// remote's agent uses a shared (API) login; local's, the owner's
+			// subscription, except for the threads approverFixture made.
+			f.core.Subscriptions = &Subscriptions{Probe: func(_ context.Context, l LoginAccount) bool {
+				return l.ConfigDir == sharedLogin || l.Machine == "remote"
+			}}
+			proposer := f.core.As(control.Caller{From: "supervisor:s", Scopes: []string{"s"}, May: control.OpSend | control.OpStart,
+				AsksIn: asksIn, Mark: "supervisor", RefuseBusy: true, Propose: true})
+			_, err := proposer.Start(ctx, control.StartRequest{Key: "k", Scope: "s", Repo: "repo", Input: control.Input{Text: "build it"}})
+			proposalOf(t, err)
+			d, err := f.owner.Thread(ctx, asksIn, 0, 0)
+			if err != nil || len(d.Requests) != 1 || d.Requests[0].Kind != control.Approval {
+				t.Fatalf("requests: %+v %v", d.Requests, err)
+			}
+			approver := f.owner
+			if tc.approver == "member" {
+				approver = member(f, control.OpAnswer)
+			}
+			before := newestThreadMachine(t, f).id
+			if err := approver.Answer(ctx, d.Requests[0].ID, control.Answer{Choices: []string{"approve"}}); err != nil {
+				t.Fatalf("approval: %v", err)
+			}
+			started := newestThreadMachine(t, f)
+			if started.id == before {
+				t.Fatal("the approval started no thread")
+			}
+			if started.machine != tc.wantMachine {
+				t.Fatalf("started thread machine=%q, want %q", started.machine, tc.wantMachine)
+			}
+			if ev := eventsOf(t, f, asksIn, "proposal_answered"); len(ev) != 1 || !strings.Contains(ev[0], fmt.Sprintf(`"target":%d`, started.id)) {
+				t.Fatalf("proposal_answered: %v", ev)
+			}
+			if tc.approver == "member" {
+				if n := reservationsOn(t, f, "local"); n != 0 {
+					t.Fatalf("%d reservations on the subscription machine", n)
+				}
+			}
+			if tc.dispatchKeep {
+				if err := f.core.DispatchPlacements(ctx); err != nil {
+					t.Fatal(err)
+				}
+				if m := newestThreadMachine(t, f).machine; m != "" {
+					t.Fatalf("after dispatch the thread went to %q", m)
+				}
+				if n := count(t, f.core.Store, "pending_placements"); n != 1 {
+					t.Fatalf("after dispatch, %d starts wait for a machine, want 1", n)
+				}
+				if n := reservationsOn(t, f, "local"); n != 0 {
+					t.Fatalf("after dispatch, %d reservations on the subscription machine", n)
+				}
+				remoteReady = true
+				if err := f.core.DispatchPlacements(ctx); err != nil {
+					t.Fatal(err)
+				}
+				if m := newestThreadMachine(t, f).machine; m != "remote" {
+					t.Fatalf("once the API machine is ready the thread went to %q, want remote", m)
+				}
+			}
+		})
+	}
+}
+
+type threadMachine struct {
+	id      control.ThreadID
+	machine string
+}
+
+func newestThreadMachine(t *testing.T, f *fixture) threadMachine {
+	t.Helper()
+	var x threadMachine
+	var m sql.NullString
+	if err := f.core.Store.DB.QueryRow(`SELECT id, machine FROM threads ORDER BY id DESC LIMIT 1`).Scan(&x.id, &m); err != nil {
+		t.Fatal(err)
+	}
+	x.machine = m.String
+	return x
+}
+
+func reservationsOn(t *testing.T, f *fixture, machine string) int {
+	t.Helper()
+	var n int
+	if err := f.core.Store.DB.QueryRow(`SELECT count(*) FROM machine_reservations WHERE machine = ?`, machine).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
 }
