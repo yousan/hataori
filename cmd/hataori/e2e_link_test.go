@@ -84,7 +84,7 @@ func TestAttachAThreadOnASecondSurface(t *testing.T) {
 	r.connected(t)
 	eventually(t, "the second driver to connect", 10*time.Second, two.Connected)
 	time.Sleep(20 * time.Millisecond)
-	if cs := two.Commands(); len(cs) != 5 || cs[4].Name != "attach" {
+	if cs := two.Commands(); len(cs) != 6 || cs[4].Name != "attach" {
 		t.Fatalf("the second surface's commands: %+v", cs)
 	}
 	repo := bareRepo(t)

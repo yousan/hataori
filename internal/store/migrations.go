@@ -937,6 +937,7 @@ var migrations = []Migration{
 	{Name: "supervisor_held.outside", Up: execAll(
 		`ALTER TABLE supervisor_held ADD COLUMN outside TEXT NOT NULL DEFAULT '[]'`,
 	)},
+	supervisorFallbackMigration,
 	// The conversation that set a reminder: it wakes that one, or the own
 	// thread when it is closed, failed or gone (#878). NULL for the own
 	// thread's: one it set, or one set before.
