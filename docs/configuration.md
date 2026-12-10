@@ -462,10 +462,18 @@ instances. No chat-service locale is consulted. Surrounding whitespace is
 ignored; unsupported values, wrong types and null fail loading with the exact
 `language` or `people[index].language` key, without echoing its value.
 
-These settings prepare catalog selection; message producers adopt it in
-separate integration work tracked by #1643. Existing uncatalogued messages keep
-their current text. Agent replies and the dashboard's own language selection
-are independent. The old configuration form also accepts the instance default.
+Today the owner's language (the owner's `people[].language`, else the
+top-level `language`) selects the text of the notice that a launch was refused
+because the installed agent CLI is not the verified one, and of the
+failure-report offer and its tracker notices. A person who asks for a dashboard
+sign-in link or for dashboard setup gets the private replies that say no link
+was made, and the setup guidance, in their own language (their
+`people[].language`, else the top-level `language`). The top-level `language`
+selects the reason shown when an approved proposal fails. The messages that
+follow a scope's language are listed under `scopes[].language`. Other messages
+keep their English text until their producer is converted (#1643). Agent
+replies and the dashboard's own language selection are independent. The old
+configuration form also accepts the instance default.
 Language preferences grant no access, alter no identity or subscription policy,
 and do not change login secrecy, private delivery or dashboard authorization.
 Selection reads configuration only and logs no catalog text, parameter values,
