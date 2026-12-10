@@ -65,15 +65,32 @@ func TestLauncherLeaseIsSeparateAndPermanent(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
+	if running, err := s.LauncherRunning(); err != nil || running {
+		t.Fatal("launcher reported before any lease existed", running, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "state/desktop/launcher.lock")); !os.IsNotExist(err) {
+		t.Fatal("launcher probe created the lease")
+	}
 	lease, err := s.LockLauncher()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if running, err := s.LauncherRunning(); err != nil || !running {
+		t.Fatal("held launcher lease not reported", running, err)
 	}
 	if second, err := s.LockLauncher(); err == nil {
 		second.Close()
 		t.Fatal("second launcher admitted")
 	}
 	lease.Close()
+	if running, err := s.LauncherRunning(); err != nil || running {
+		t.Fatal("released launcher lease still reported", running, err)
+	}
+	if again, err := s.LockLauncher(); err != nil {
+		t.Fatal("launcher probe kept the lease", err)
+	} else {
+		again.Close()
+	}
 	if _, err := os.Stat(filepath.Join(root, "state/lock")); !os.IsNotExist(err) {
 		t.Fatal("launcher touched the daemon lock")
 	}

@@ -9,5 +9,6 @@ type ResearchCapability struct {
 
 func (s *Sessions) researchScope(scope string, sv Scope) Scope {
 	sv.WorkerResearch.Agent, sv.WorkerResearch.Supported = s.Core.ResearchCapability(scope)
+	sv.WorkerAgent, sv.WorkerAgents = s.Core.WorkerAgents(scope)
 	return sv
 }

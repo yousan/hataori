@@ -26,3 +26,29 @@ func Ended(pid int) bool {
 	const zombie = 5
 	return k.Proc.P_stat == zombie
 }
+
+// stopped reports whether process pid is stopped by a signal (SSTOP in
+// <sys/proc.h>).
+func stopped(pid int) bool {
+	k, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil || k.Proc.P_pid != int32(pid) {
+		return false
+	}
+	const stop = 4
+	return k.Proc.P_stat == stop
+}
+
+// children returns the processes whose parent is pid.
+func children(pid int) []int {
+	all, err := unix.SysctlKinfoProcSlice("kern.proc.all")
+	if err != nil {
+		return nil
+	}
+	var out []int
+	for _, k := range all {
+		if k.Eproc.Ppid == int32(pid) && k.Proc.P_pid > 1 {
+			out = append(out, int(k.Proc.P_pid))
+		}
+	}
+	return out
+}

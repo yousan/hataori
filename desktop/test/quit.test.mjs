@@ -127,3 +127,34 @@ test('replacement document can load its draft before loadURL completes while mut
     assert.throws(() => checkDraftTransition('load', true, false));
   }
 });
+
+test('Quit after the renderer is gone quits without a refusal; the next document must flush again', async () => {
+  for (const frameURL of [origin + '/', '']) {
+    const f = fixture(10);
+    f.contents.emit('render-process-gone', {}, { reason: 'crashed' });
+    f.contents.mainFrame.url = frameURL;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      let quitApproved = false, appQuit = false, dialogs = 0, closed = false;
+      const ended = await quitAfterSaving({ flush: f.gate.flush, join: async () => {}, check: f.gate.check,
+        close: () => { closed = true; }, quit: () => { quitApproved = true; appQuit = true; },
+        refuse: () => { dialogs++; f.gate.cancel(); } });
+      assert.equal(ended, true); assert.equal(closed, true);
+      assert.equal(appQuit, true); assert.equal(quitApproved, true); assert.equal(dialogs, 0);
+      assert.equal(f.sent.some(value => value[0] === 'hataori:desktop:flush'), false);
+      f.gate.cancel(); // macOS may cancel the approved quit; a later Quit starts over
+    }
+    // Reloading the gone window is not refused, and the replacement document
+    // is a live renderer that must acknowledge its own flush again.
+    let reloaded = false;
+    await reloadAfterSaving({ flush: f.gate.flush, join: async () => {}, check: f.gate.check,
+      reload: async () => { f.contents.mainFrame.url = origin + '/'; f.contents.emit('did-start-navigation', {}, origin + '/', false, true); reloaded = true; },
+      refuse: () => assert.fail('reload refused') });
+    assert.equal(reloaded, true);
+    let refused = false;
+    const ending = quitAfterSaving({ flush: f.gate.flush, join: async () => {}, check: f.gate.check,
+      close: () => {}, quit: () => assert.fail('quit without the new document saving'), refuse: () => { refused = true; f.gate.cancel(); } });
+    assert.equal(f.sent.filter(value => value[0] === 'hataori:desktop:flush').length, 1);
+    assert.equal(await ending, false); assert.equal(refused, true);
+    f.gate.dispose();
+  }
+});
