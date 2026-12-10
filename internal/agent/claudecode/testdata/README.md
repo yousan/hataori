@@ -146,10 +146,10 @@ None of these trusts a directory for an interactive session in advance:
 
 ## The folder-trust dialog in lower case (2.1.341, taken for #2177)
 
-Since 2.1.341 the dialog's footer is `enter to confirm · esc to cancel`; up to 2.1.340 it was `Enter to confirm · Esc to cancel`. The codec read only the old footer, so it never answered the dialog and every new start ended as blocked at start. The rest of the dialog's text is unchanged.
+Since 2.1.341 the dialog's footer is `enter to confirm · esc to cancel`; up to 2.1.340 it was `Enter to confirm · Esc to cancel`. The codec read only the old footer, so it never answered the dialog and every new start ended as blocked at start. The rest of the dialog's text is unchanged; only its "Security guide" line is now drawn as one terminal hyperlink (`ESC]8;id=...;<link> BEL`) instead of word by word.
 
 - `2.1.341/trust/terminal.raw`: by `capture.py RAW_DIR trust` with the setup above (160 columns). The dialog, never answered, then the CLI's questions to the terminal.
-- `2.1.341/trust_answered/`: by `TestLiveFolderTrust` with the codec's fix (80 columns), as for 2.1.326. `screen-04` is the dialog; `screen-01` to `-03` set up the terminal, and `screen-05` and `-06` are the CLI's questions to it; `screen-07` redraws the choices with the cursor on "Yes, I trust this folder". `keys.txt` holds Down after `screen-06` and Enter after `screen-07`; `hooks/` holds `SessionStart` (`source: startup`) and `SessionEnd` after `/exit`. The recorder names hook files by time only, so they were renamed `<time>-<event>.json` before `scrub.py` ran.
+- `2.1.341/trust_answered/`: by `TestLiveFolderTrust` with the codec's fix (80 columns), as for 2.1.326. `screen-04` is the dialog; `screen-01` to `-03` set up the terminal, and `screen-05` and `-06` are the CLI's questions to it; `screen-07` redraws the choices with the cursor on "Yes, I trust this folder". `keys.txt` holds Down after `screen-06` and Enter after `screen-07`; `hooks/` holds `SessionStart` (`source: startup`) and `SessionEnd` after `/exit`. The recorder names hook files by time only, so they were renamed `<time>-<event>.json` before `scrub.py` ran. 2.1.341 puts the scratchpad under `/tmp/claude-<uid>/s/<id>/` without the session id, which `scrub.py` does not replace; the id in the two hook files was set to `000000000000` by hand.
 
 ## The first Enter lost (2.1.327, taken for #178)
 

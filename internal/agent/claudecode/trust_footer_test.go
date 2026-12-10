@@ -29,9 +29,10 @@ func TestTrustDialogWithTheLowercaseFooter(t *testing.T) {
 // A real 2.1.341 start at the session host's 80 columns, answered by the
 // codec itself (TestLiveFolderTrust): the dialog and the CLI's questions to
 // the terminal, then the choices redrawn with the cursor on yes. One move,
-// then Enter, and the start does not end. The CLI then ran SessionStart
-// (hooks/01-SessionStart.json).
-func TestTrustDialogAnsweredAsCaptured2141(t *testing.T) {
+// then Enter, and the codec does not end the start itself. The CLI then ran
+// SessionStart (hooks/01-SessionStart.json); without the answer the runner
+// would have ended the start as blocked at start when it timed out.
+func TestTrustDialogAnswered2_1_341(t *testing.T) {
 	keys, events := replayTrustOf(t, "2.1.341", "trust_answered", agent.Spec{})
 	if keys != "down enter" || len(events) != 0 {
 		t.Fatalf("keys %q, events %+v; want down enter and no event", keys, events)
