@@ -11,10 +11,19 @@ constants, string concatenation and already formatted values. A producer change
 requires reinspection of this inventory and the corresponding examples.
 A record whose expression renders its own entry from this catalog
 (`catalog.Render`), as `thread.reopen.refused` in `reopenRefusedText` since
-#1961, has no English to reconstruct: the catalog's English is the text, and
+#1961 and `thread.stop.refused` in `stopRefusedText` since #2002, has no English to reconstruct: the catalog's English is the text, and
 the producer's own tests pin it to the words posted before.
 `examples.json` records the exact English and Japanese result for every ID.
 These are synthetic application wording examples, not service/agent captures.
+
+A record with `catalog` names the issue since which its producer renders the
+entry from this catalog, so the source no longer holds the expression. Such a
+record keeps the original expression, with the original constants it read in
+`constants`, as the English oracle: tests reconstruct the English example from
+them instead of the current source. Since #1964 the trust-button entries
+(`thread.button.without`, `.trust`, `.close` and every `thread.trust.*`) are
+rendered by `internal/chat/trustbutton.go` in the scope's language; the chat's
+own tests check the text it delivers.
 
 ## Parameters and composition
 

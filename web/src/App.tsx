@@ -62,17 +62,15 @@ export function App() {
   const [views, setViews] = useState<ReadonlyMap<TabKey, View>>(new Map());
   const [split, setSplit] = useState<Split>(1);
   const [layout, setLayout] = useLayout();
-  // chosen is the person's own Active/All choice, kept in this browser.
-  // An explicit state selection searches all permitted threads while it
-  // lasts, without changing that choice: clearing it shows the chosen view
-  // again. Host terminals have no state, so idle shell panes follow the
-  // chosen view only. Choosing Active again returns to its implicit
-  // state/layout selection.
-  const [chosen, setShowing] = useShow();
-  const showing: Show = stateFilter.length > 0 ? "all" : chosen;
+  const [chosenShow, setChosenShow] = useShow();
+  // An explicit state selection searches all permitted threads: while
+  // states are selected the rows are those of All, without changing the
+  // person's kept Active/All choice, which applies again once the last
+  // state is cleared. Choosing Active clears the states.
+  const showing: Show = stateFilter.length > 0 ? "all" : chosenShow;
   const chooseStates = (states: StateFilter[]) => setStateFilter(states);
   const chooseShow = (show: Show) => {
-    setShowing(show);
+    setChosenShow(show);
     if (show === "active") setStateFilter([]);
   };
   // What the chats' layout says is open in the chat: with it, the active
@@ -128,7 +126,7 @@ export function App() {
   // shell panes are hidden with asleep threads, and counted apart. A
   // pane's tab and details still find it in hosts. A state selection does
   // not show them: only the person's own choice does.
-  const shownHosts = hosts === null ? null : hosts.filter((h) => showsHost(chosen, h, now + hostSkew));
+  const shownHosts = hosts === null ? null : hosts.filter((h) => showsHost(chosenShow, h, now + hostSkew));
   // Counted apart: the threads the choice hides, and the idle shell panes.
   const hiddenHosts = (hosts?.length ?? 0) - (shownHosts?.length ?? 0);
   const host = (id: string) => hosts?.find((h) => hostID(h) === id);

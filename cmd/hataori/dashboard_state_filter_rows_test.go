@@ -172,6 +172,7 @@ func stateFilterRowsBrowser(t *testing.T, lang string, width int) {
 			document.querySelector('.counts [data-count=closed]').dataset.n === '1';
 	})()`)
 	b.click(`.filter-popover [popovertargetaction=hide]`)
+	stateSelectionKeepsShow(t, b, width)
 	mu.Lock()
 	defer mu.Unlock()
 	if len(unexpected) > 0 {
@@ -252,4 +253,43 @@ func stateFilterRowsMatch(t *testing.T, b *browser, state string, width int) {
 			count.querySelector('button').getAttribute('aria-pressed') === 'true' &&
 			count.textContent === option?.textContent;
 	})()`, state, rows))
+}
+
+// stateSelectionKeepsShow checks that a state selection overrides the
+// Active/All choice only while states are selected: clearing the last
+// state, in the footer or the popover, returns to the choice in effect
+// before, and neither a selection nor a reload changes the kept choice.
+func stateSelectionKeepsShow(t *testing.T, b *browser, width int) {
+	t.Helper()
+	const activeRows = `(() => {
+		const list = document.querySelector('.channel-narrow-list') ? '.narrow-list' : '.threads';
+		return document.querySelector('.show').dataset.show === 'active' &&
+			!document.querySelector('.counts button[aria-pressed=true]') &&
+			!document.querySelector(list+' .row[data-state=closed],'+list+' .row[data-state=removed],'+list+' .row[data-state=asleep]') &&
+			localStorage.getItem('hataori.show') === 'active';
+	})()`
+	const selected = `document.querySelector('.show').dataset.show === 'all' && localStorage.getItem('hataori.show') === 'active'`
+	b.chooseShow("active")
+	b.until("Active is the kept choice", activeRows)
+	b.click(`.counts [data-count=closed] button`)
+	b.until("a footer state shows All rows without keeping All", selected)
+	stateFilterRowsMatch(t, b, "closed", width)
+	b.click(`.counts [data-count=closed] button`)
+	b.until("clearing the footer state returns to Active", activeRows)
+	b.click(`[data-app-view=overview]`)
+	b.until("Overview is on Active again", `document.querySelector('[data-overview-show=active]').getAttribute('aria-pressed') === 'true'`)
+	b.click(`[data-app-view=work]`)
+	b.openSidebarFilters()
+	b.click(`[data-filter-state=closed]`)
+	b.click(`[data-filter-state=asleep]`)
+	b.until("popover states show All rows without keeping All", selected)
+	b.click(`[data-filter-state=closed]`)
+	b.click(`[data-filter-state=asleep]`)
+	b.click(`.filter-popover [popovertargetaction=hide]`)
+	b.until("clearing the last popover state returns to Active", activeRows)
+	b.click(`.counts [data-count=running] button`)
+	b.until("a selected state before reload", selected)
+	b.call("Page.reload", map[string]any{})
+	b.until("state counts after reload", `document.querySelectorAll('.counts [data-count]').length === 9`)
+	b.until("reload opens on the kept Active choice", activeRows)
 }
