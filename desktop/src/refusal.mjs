@@ -15,6 +15,8 @@ const reasons = [
   [/Incompatible desktop manifest|Untrusted bundled executable|checksum mismatch|Invalid private instance binding/iu,
     'This copy of hataori does not match the instance, or its bundled program could not be verified.', false],
   [/Persistent stop retained/iu, 'Its background service is stopped. Use Start daemon in the menu bar.', false],
+  [/Daemon version does not match/iu, 'Its background service runs a different hataori version than this app, and the window opens only with the same version.', false],
+  [/Daemon launcher not running/iu, 'Its background service was not started: no hataori launcher is running for it.', false],
   [/readiness not established/iu, 'Its background service did not become ready within 30 seconds.', false],
   [/identity changed/iu, 'The instance changed identity while hataori was opening it.', false],
 ];
