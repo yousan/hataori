@@ -369,7 +369,10 @@ func TestMemberBrowserWebReadinessRequiresAnObservedAcceptLoop(t *testing.T) {
 	if s.MemberReady(control.WayWeb) {
 		t.Fatal("merely bound web listener reported serving")
 	}
-	if _, e := s.NewMemberLink(context.Background(), g, control.WayWeb); e == nil {
+	// A member link waits, bounded, for the web listener to serve.
+	waitCtx, stopWait := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer stopWait()
+	if _, e := s.NewMemberLink(waitCtx, g, control.WayWeb); e == nil {
 		t.Fatal("unserved web listener minted")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
