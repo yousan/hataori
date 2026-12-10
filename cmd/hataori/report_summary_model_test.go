@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"database/sql"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -20,9 +22,11 @@ import (
 // model the confined launch refuses gets the verified confined model, and
 // one whose model it accepts keeps it. Both summary paths choose the same.
 //
+// The turn's runner gets the caller's logger.
+//
 // Not parallel: it replaces runSummaryTurn and the process environment.
 func TestSummaryTurnUsesAConfinedModel(t *testing.T) {
-	paths := map[string]func(context.Context, string, *instance.Config, *sql.DB, int64, uint64, func(string) agent.ReportIdentity) (report.Draft, error){
+	paths := map[string]func(context.Context, string, *instance.Config, *sql.DB, int64, uint64, func(string) agent.ReportIdentity, *slog.Logger) (report.Draft, error){
 		"tracker":   requestedTrackerSummary,
 		"requested": requestedReportSummary,
 	}
@@ -46,19 +50,24 @@ func TestSummaryTurnUsesAConfinedModel(t *testing.T) {
 					model, effort string
 					launch        agent.Launch
 					err           error
+					log           *slog.Logger
 				}
 				saved := runSummaryTurn
 				t.Cleanup(func() { runSummaryTurn = saved })
-				runSummaryTurn = func(_ context.Context, _ string, _ host.Command, name string, ad agent.Adapter, model, effort, _ string) (string, error) {
-					got.called, got.model, got.effort = true, model, effort
+				runSummaryTurn = func(_ context.Context, _ string, _ host.Command, name string, ad agent.Adapter, model, effort, _ string, log *slog.Logger) (string, error) {
+					got.called, got.model, got.effort, got.log = true, model, effort, log
 					if launchable.ok {
 						state := t.TempDir()
 						got.launch, got.err = ad.Launch(agent.Spec{Dir: t.TempDir(), StateDir: state, Model: model, Effort: effort, Confine: &agent.Confinement{}})
 					}
 					return "operation-first", nil
 				}
-				if _, err := summarize(context.Background(), root, cfg, st.DB, 1, pos, func(string) agent.ReportIdentity { return agent.ReportIdentity{} }); err != nil {
+				daemonLog := slog.New(slog.NewTextHandler(io.Discard, nil))
+				if _, err := summarize(context.Background(), root, cfg, st.DB, 1, pos, func(string) agent.ReportIdentity { return agent.ReportIdentity{} }, daemonLog); err != nil {
 					t.Fatal(err)
+				}
+				if got.log != daemonLog {
+					t.Fatal("summary turn did not get the caller's logger")
 				}
 				if !got.called || got.model != want || got.effort != "high" {
 					t.Fatalf("summary turn got model %q effort %q, want %q high", got.model, got.effort, want)
