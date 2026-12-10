@@ -9,6 +9,7 @@ import { verifyManifest } from './manifest.mjs';
 import { refusalMessage } from './refusal.mjs';
 import { protectDraftWindow, quitAfterSaving, reloadAfterSaving, checkDraftTransition } from './quit.mjs';
 import { command, checkedBinding, checkedRegistration, startLocal, launchLocal, desktopRequest, enableLogin, disableLogin } from './lifecycle.mjs';
+import { waitForDaemon as waitForBinding, useInstalled, openSelected } from './opening.mjs';
 
 const { app, protocol, dialog, Menu, Tray, nativeImage, Notification } = electron;
 protocol.registerSchemesAsPrivileged([{ scheme: 'hataori-desktop', privileges: {
@@ -109,29 +110,18 @@ async function display(next, setupMode = false) {
   }
   show();
 }
-async function inspect() {
-  return checkedBinding(await command(helper, ['--inspect', '--root', root]), app.getVersion());
-}
 async function waitForDaemon() {
-  const end = Date.now() + 30000;
-  while (Date.now() < end && !quitting) {
-    try {
-      const next = await inspect();
-      if (binding && next.Instance !== binding.Instance) throw new Error('Installation identity changed');
-      return next;
-    } catch {
-      const state = await desktop('status');
-      if (state.intent !== 'running') throw new Error('Persistent stop retained');
-      await new Promise(resolve => setTimeout(resolve, 500));
-    }
-  }
-  throw new Error('Daemon readiness not established');
+  return waitForBinding({ inspect: () => command(helper, ['--inspect', '--root', root]),
+    status: () => desktop('status'), launcherRunning: () => desktop('launcher-status'),
+    version: app.getVersion(), instance: binding?.Instance, stopping: () => quitting });
 }
+const bind = async () => display(await waitForDaemon());
+const launch = () => launchLocal(binary, root);
 async function stage() { return desktop('stage', '--resources', resources); }
 async function start() {
   if (!managed) throw new Error('External instance is not app managed');
   const next = await startLocal({ persistStart: () => desktop('start'),
-    launch: () => launchLocal(binary, root), ready: waitForDaemon });
+    launch, ready: waitForDaemon });
   await display(next); notify('Daemon started.');
 }
 async function stop() {
@@ -141,17 +131,26 @@ async function stop() {
   transport?.close(); transport = null; window?.hide();
   notify('Daemon stop requested. Session hosts are retained.');
 }
-async function update() {
-  if (!managed) throw new Error('External instance is not app managed');
-  const current = await desktop('status');
+const select = next => desktop('select', '--version', next.version, '--binary', next.binary);
+async function askUpdate(current) {
   const choice = await dialog.showMessageBox({ type: 'question', title: 'hataori',
     message: `Use the installed app's daemon (${app.getVersion()}) instead of ${current.version}?`,
     detail: 'Only the daemon is replaced. Configuration, session hosts, old binaries and persistent Stop are retained. Incompatible schema or host protocols are refused.',
     buttons: ['Cancel', 'Use installed version'], defaultId: 0, cancelId: 0 });
-  if (choice.response !== 1) return;
-  const next = await stage();
-  await desktop('select', '--version', next.version, '--binary', next.binary);
-  if (current.intent === 'running') await display(await waitForDaemon());
+  return choice.response === 1;
+}
+async function explainDeclined(current) {
+  const choice = await dialog.showMessageBox({ type: 'warning', title: 'hataori',
+    message: `This app (${app.getVersion()}) cannot open the window of the daemon ${current.version}.`,
+    detail: 'The window opens only with the daemon of the same version. The selected daemon keeps its configuration, session hosts and persistent Start/Stop. Use the installed version now, or later with Use installed app’s daemon version in the menu bar.',
+    buttons: ['Not now', 'Use installed version'], defaultId: 0, cancelId: 0 });
+  return choice.response === 1;
+}
+async function update() {
+  if (!managed) throw new Error('External instance is not app managed');
+  const current = await desktop('status');
+  if (!await askUpdate(current)) return;
+  await useInstalled({ current, stage, select, launch, bind });
   notify('Installed daemon version selected. Persistent Start/Stop was retained.');
 }
 async function uninstall() {
@@ -197,16 +196,11 @@ async function open() {
     },
   });
   menu();
-  if (state.version !== app.getVersion()) { await update(); state = await desktop('status'); }
-    if (state.intent === 'stopped') {
-      await dialog.showMessageBox({ title: 'hataori', message: 'Daemon remains stopped. Use Start daemon in the menu bar when ready.', buttons: ['OK'] });
-      return;
-    }
   // The launcher comes only from this verified app. A persisted selection is
   // data until its private manifest/hash/compatibility check inside launcher.
-  if (quitting) return;
-  await launchLocal(binary, root);
-  await display(await waitForDaemon());
+  await openSelected({ state, version: app.getVersion(), ask: askUpdate, explain: explainDeclined,
+    stage, select, status: () => desktop('status'), launch, bind, quitting: () => quitting,
+    stopped: () => dialog.showMessageBox({ title: 'hataori', message: 'Daemon remains stopped. Use Start daemon in the menu bar when ready.', buttons: ['OK'] }) });
 }
 
 // Coordination only shows this window; argv/extra data never select authority.
@@ -214,6 +208,9 @@ if (process.argv.includes('--desktop-build-version')) { console.log(app.getVersi
 else if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', show); app.on('activate', show);
+  // A tray app: closing or destroying the only window (a failed first load
+  // destroys it) must not quit. Only Quit, through before-quit, ends the app.
+  app.on('window-all-closed', () => {});
   app.on('before-quit', event => {
     if (quitApproved) return;
     event.preventDefault();

@@ -133,7 +133,7 @@ func channelSelectorBrowser(t *testing.T, lang, scheme string, sidebar bool) {
 			}
 			answer(scopes)
 		case "/api/layout":
-			channels := []any{map[string]any{"id": "lobby", "name": "#Lobby", "threads": []any{}}, map[string]any{"id": "build", "name": "#Builds", "scope": "build", "threads": []any{map[string]any{"id": "open", "thread": 1}}}}
+			channels := []any{map[string]any{"id": "lobby", "name": "#Lobby", "threads": []any{}}, map[string]any{"id": "build", "name": "#Builds", "scope": "build", "threads": []any{map[string]any{"id": "open", "thread": 1}, map[string]any{"id": "chat-only", "name": "Synthetic chat thread", "url": "https://chat.example.test/chat-only"}}}}
 			if !revoked {
 				channels = append(channels, map[string]any{"id": "design", "name": "#設計", "scope": "design", "threads": []any{map[string]any{"id": "review", "thread": 3}}})
 			}

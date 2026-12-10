@@ -153,9 +153,11 @@ func newRoot(t *testing.T) string {
 func killSessions(root string) {
 	dirs, _ := filepath.Glob(filepath.Join(root, "state", "sessions", "*"))
 	for _, d := range dirs {
-		for _, f := range []string{host.PIDFile, host.HostPIDFile} {
-			proctest.Kill(filepath.Join(d, f)) // only while the pid is still the session's
-		}
+		// The host first, with the command it started and has not recorded
+		// yet (#2024); then the command, which a host that ended before
+		// may have left. Each only while the pid is still the session's.
+		proctest.KillHost(filepath.Join(d, host.HostPIDFile))
+		proctest.Kill(filepath.Join(d, host.PIDFile))
 		if sock := filepath.Dir(host.SocketPath(d)); strings.HasPrefix(filepath.Base(sock), "hataori-host-") {
 			os.RemoveAll(sock) // left outside root by a killed host
 		}
