@@ -246,10 +246,10 @@ func questionRecipe(t *testing.T, raw json.RawMessage, lang string, rows map[str
 }
 
 type questionEvent struct {
-	Action, Outcome, Principal, Reason, Repo, Model, Effort, Machine, Question string
-	Number, Target, Deferred                                                   int64
-	Research                                                                   bool
-	Outside                                                                    []questionOutsideText
+	Action, Outcome, Principal, Reason, Repo, Agent, Model, Effort, Machine, Question string
+	Number, Target, Deferred                                                          int64
+	Research                                                                          bool
+	Outside                                                                           []questionOutsideText
 }
 
 func TestQuestionExamples(t *testing.T) {
@@ -270,8 +270,8 @@ func TestQuestionExamples(t *testing.T) {
 		JA       string          `json:"ja"`
 	}
 	questionReadJSON(t, "testdata/question/examples.json", &examples)
-	if len(examples) != 105 {
-		t.Fatalf("expected 105 scoped examples, got %d", len(examples))
+	if len(examples) != 107 {
+		t.Fatalf("expected 107 scoped examples, got %d", len(examples))
 	}
 	used, names := map[string]bool{}, map[string]bool{}
 	for _, ex := range examples {
@@ -394,9 +394,13 @@ func TestQuestionSourceInventory(t *testing.T) {
 	}
 }
 
-// Copied from internal/chat/show.go at 2cdb8975e0fdfaeb5796356b6d59e3a24c611b01.
+// Copied from internal/chat/show.go at 2cdb8975e0fdfaeb5796356b6d59e3a24c611b01,
+// with the agent shown first since #2140.
 func questionEnglishProposalText(d questionEvent) string {
 	var with []string
+	if d.Agent != "" {
+		with = append(with, "agent "+d.Agent)
+	}
 	if d.Model != "" {
 		with = append(with, "model "+d.Model)
 	}
