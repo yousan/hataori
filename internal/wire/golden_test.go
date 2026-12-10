@@ -35,17 +35,17 @@ var (
 	exampleInfo     = control.ThreadInfo{Machine: "build", PlacementPending: true, PlacementReason: "waiting for room", Availability: &control.MachineAvailability{State: "ready", At: exampleTime}, ID: exampleID, Scope: "C0123", Links: []control.ThreadLink{{LinkRef: exampleLink, Opened: true}, {LinkRef: exampleAttached}}, Title: "Fix the build", Name: "Build fix, take two", Repo: "https://example.com/repo.git",
 		State: control.Running, StartedBy: "webhook:W1", Created: exampleTime, Updated: exampleTime,
 		Agent: "claude-code", Model: "opus", Effort: "high", Turns: 12, Last: "Running the tests...", Background: 1,
-		Context: &control.Context{Used: 45000, Size: 200000}, Tokens: &control.TokenCount{Turn: 2450, Today: 98000}, Terminal: "/dev/pts/3", Kind: control.KindOrdinary}
+		Context: &control.Context{Used: 45000, Size: 200000}, Tokens: &control.TokenCount{Turn: 2450, Today: 98000}, LastTurn: &control.TurnCost{Tools: 7, Input: 150, CacheRead: 2000, CacheWrite: 200, Output: 100}, Terminal: "/dev/pts/3", Kind: control.KindOrdinary}
 	exampleConfined = control.ThreadInfo{ID: 2, Scope: "C0123", Links: []control.ThreadLink{{LinkRef: control.LinkRef{Client: "discord", Channel: "C0123", Thread: "T0455"}, Opened: true}}, Title: "Supervisor of this channel",
-		State: control.Idle, StartedBy: "owner", Created: exampleTime, Updated: exampleTime, Confined: true, Kind: control.KindSupervisor}
+		State: control.Idle, StartedBy: "owner", Created: exampleTime, Updated: exampleTime, Confined: true, Kind: control.KindSupervisor, Outside: []control.OutsideText{{Kind: "message", ID: "message-outside"}}, LastOutside: []control.OutsideText{{Kind: "file", ID: "file-outside"}}}
 )
 
 // eventData is an example of every event kind's data.
 var eventData = map[control.EventKind]string{
-	"approval_asked":       `{"request":"approval-1","action":"interrupt","target":8,"turn":12,"reason":"urgent","principal":"sv1","from":"supervisor:C0123"}`,
+	"approval_asked":       `{"request":"approval-1","action":"interrupt","target":8,"turn":12,"reason":"urgent","principal":"sv1","from":"supervisor:C0123","outside":[{"kind":"message","id":"message-outside"}]}`,
 	"approval_answered":    `{"request":"approval-1","allow":true,"outcome":"not_interrupted","target":8,"principal":"alice","from":"discord:W1","link":{"client":"discord","channel":"C0123","thread":"T0456"},"via":"dashboard"}`,
-	"proposal_made":        `{"deferred":9,"action":"send","machine":"build","agent":"claude-code","effort":"high","from":"supervisor:C0123","model":"opus","number":3,"principal":"sv1","question":"request-1","repo":"https://example.com/repo.git","research":true,"request":"proposal-1","target":8,"text":"Run the tests."}`,
-	"proposal_answered":    `{"deferred":9,"action":"send","allow":true,"from":"discord:W1","link":{"client":"discord","channel":"C0123","thread":"T0456"},"number":3,"outcome":"failed","principal":"alice","reason":"not allowed","request":"proposal-1","target":8,"via":"dashboard"}`,
+	"proposal_made":        `{"deferred":9,"action":"send","machine":"build","agent":"claude-code","effort":"high","from":"supervisor:C0123","model":"opus","number":3,"principal":"sv1","question":"request-1","repo":"https://example.com/repo.git","research":true,"request":"proposal-1","target":8,"text":"Run the tests.","outside":[{"kind":"file","id":"file-outside"}]}`,
+	"proposal_answered":    `{"deferred":9,"action":"send","allow":true,"from":"discord:W1","link":{"client":"discord","channel":"C0123","thread":"T0456"},"number":3,"outcome":"failed","principal":"alice","reason":"the plugin guard stopped it at before_agent_run","reason_code":"plugin_stopped","reason_params":{"plugin":"guard","point":"before_agent_run"},"request":"proposal-1","target":8,"via":"dashboard"}`,
 	"thread_created":       `{"effort":"high","from":"discord:W1","kind":"ordinary","model":"opus","principal":"dispatch","repo":"https://example.com/repo.git","research":true,"session":3,"thread":7,"via":"proposal"}`,
 	"state":                `{"detail":"the folder-trust dialog names .mcp.json","from":"creating","reason":"blocked at start","session":3,"to":"failed","trust":[".mcp.json"]}`,
 	"turn_started":         `{"by":"caller","from":"discord:W1","key":"M0789","principal":"dispatch","session":3,"turn":12}`,
@@ -53,11 +53,11 @@ var eventData = map[control.EventKind]string{
 	"post_sent":            `{"event":41,"link":{"channel":"C0123","client":"discord","thread":"T0456"},"message":"M0999","part":0,"text":"All tests pass."}`,
 	"post_cancelled":       `{"edit":true,"event":41,"failed":true,"link":{"channel":"C0123","client":"discord","thread":"T0456"},"part":0,"plugin":"secret-scan","reason":"it did not answer within 5s"}`,
 	"post_refused":         `{"event":41,"link":{"channel":"C0123","client":"discord","thread":"T0456"},"message":"M0999","part":0,"reason":"discord: post: 403 Missing Access (code 50001)"}`,
-	"input":                `{"files":[{"name":"picture.png","path":"m-message-0-picture.png"},{"name":"archive.zip","reason":"unsupported file type"}],"after":"Say which tests failed.","before":"Answer in English.","from":"discord:W1","link":{"channel":"C0123","client":"discord","thread":"T0456"},"principal":"dispatch","session":3,"text":"Run the tests.","turn":12,"via":"dashboard"}`,
+	"input":                `{"files":[{"name":"picture.png","path":"m-message-0-picture.png","size":123,"sha256":"527eed0ee7bad274b51cb93299ac76645fdb7be3afa6b1e4589f8ebeb87dc9da"},{"name":"archive.zip","reason":"unsupported file type"}],"after":"Say which tests failed.","before":"Answer in English.","from":"discord:W1","link":{"channel":"C0123","client":"discord","thread":"T0456"},"principal":"dispatch","session":3,"text":"Run the tests.","turn":12,"via":"dashboard"}`,
 	"input_waiting":        `{"session":3,"input":"42","reason":"Enter could not be handed to the agent's window"}`,
 	"input_waits":          `{"running":[12,15],"session":3}`,
 	"input_failed":         `{"from":"discord:W1","input":"42","key":"M0789","link":{"channel":"C0123","client":"discord","thread":"T0456"},"principal":"dispatch","reason":"not delivered","session":3,"text":"Run the tests.","via":"dashboard"}`,
-	"answer":               `{"files":[{"name":"picture.png","path":"m-message-0-picture.png"},{"name":"archive.zip","reason":"unsupported file type"}],"from":"discord:W1","link":{"channel":"C0123","client":"discord","thread":"T0456"},"principal":"dispatch","request":"3:toolu_2","session":3,"text":"blue","turn":13,"via":"dashboard"}`,
+	"answer":               `{"files":[{"name":"picture.png","path":"m-message-0-picture.png","size":123,"sha256":"527eed0ee7bad274b51cb93299ac76645fdb7be3afa6b1e4589f8ebeb87dc9da"},{"name":"archive.zip","reason":"unsupported file type"}],"from":"discord:W1","link":{"channel":"C0123","client":"discord","thread":"T0456"},"principal":"dispatch","request":"3:toolu_2","session":3,"text":"blue","turn":13,"via":"dashboard"}`,
 	"stop":                 `{"from":"discord:W1","principal":"alice","session":3,"turn":12,"via":"dashboard"}`,
 	"text":                 `{"final":true,"session":3,"text":"All tests pass."}`,
 	"tool_started":         `{"activity":"arguments: echo hello","id":"toolu_1","parent":"agent_1","session":3,"tool":"Bash"}`,
@@ -120,8 +120,8 @@ func examples(t *testing.T) map[string]any {
 				Threads: []control.LayoutThread{{ID: "T0456", Name: "Fix the build", URL: "https://chat.example.com/T0456"}}}}},
 		}},
 		"Start": control.StartRequest{Machine: "build", Agent: "codex", Key: "M0789", Scope: "C0123", Repo: "https://example.com/repo.git",
-			Input: control.Input{Text: "Fix the build."}, Model: "opus", Effort: "high", Research: true},
-		"Send":                 sendArgs{ID: exampleID, Key: "M0790", Input: control.Input{Text: "And the docs.", Link: &exampleLink}, Busy: control.Deliver},
+			Input: control.Input{Text: "Fix the build.", ScopeFiles: []string{"notes/brief.md"}}, Model: "opus", Effort: "high", Research: true},
+		"Send":                 sendArgs{ID: exampleID, Key: "M0790", Input: control.Input{Text: "And the docs.", ScopeFiles: []string{"notes/brief.md"}, Link: &exampleLink}, Busy: control.Deliver},
 		"AskInterrupt":         askInterruptArgs{ID: exampleID, Key: "ask-1", Reason: "urgent"},
 		"Answer":               answerArgs{Request: "3:toolu_2", Answer: control.Answer{Text: "blue", Choices: []string{"blue"}, Link: &exampleLink}},
 		"Stop":                 stopArgs{ID: exampleID, Turn: 12},
@@ -187,7 +187,7 @@ func examples(t *testing.T) map[string]any {
 		"AskInterrupt": control.RequestID("approval-1"),
 		"Link":         control.LinkRef{Client: "discord", Channel: "C0999", Thread: "T0999"},
 		"Workspace": control.WorkspaceState{Branch: "fix-build", Base: "9fceb02d0ae598e95dc970b74767f19372d61af8",
-			Added: 12, Removed: 3, Uncommitted: 2, Unpushed: 1, Fetched: &exampleTime},
+			Added: 12, Removed: 3, Uncommitted: 2, Unpushed: 1, Fetched: &exampleTime, FiltersDisabled: true},
 		"SignInLink":     "https://dashboard.example.com/signin#t=Q2hhbmdlIG1lIGV2ZXJ5IHRpbWU",
 		"DashboardSetup": control.DashboardSetupStatus{Reference: "intent-fixture", Version: exampleVersion, State: "requested", Listen: "127.0.0.1:7466", Change: true, Message: "Inspect the exact plan before applying."},
 		"HostTerminals": []control.HostTerminal{

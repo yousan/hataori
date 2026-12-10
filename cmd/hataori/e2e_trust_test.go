@@ -29,6 +29,7 @@ import (
 //   - "Do not start": a guest's press changes nothing; one of the scope's
 //     people closes the thread.
 func TestTheChoicesOfABlockedStart(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, func(cfg map[string]any) {
 		cfg["idle"] = "2s"
 		cfg["adapters"] = map[string]any{fake.Name: fake.Config{Command: []string{os.Args[0], "fake"},
@@ -96,7 +97,19 @@ func TestTheChoicesOfABlockedStart(t *testing.T) {
 	}
 	r.driver.Inject(c1, fakesurface.Webhook(e2eHook), "!go repo:"+repo+" reply second answer")
 	thC := r.thread(t, 2)
-	r.posted(t, thC, "second answer")
+	db := r.db(t)
+	r.postedOr(t, thC, "second answer", func() string {
+		state := "unknown (no thread linked)"
+		if numberOf(t, r.root, thC) != "" {
+			state = r.state(t, thC)
+		}
+		choices := "no"
+		if r.hasButton(thC) {
+			choices = "yes"
+		}
+		return postFacts(db, fakeSurface, thC, r.driver.Calls(thC), "second answer") +
+			"; thread state: " + state + "; blocked-start choices: " + choices
+	})
 	if r.hasButton(thC) {
 		t.Fatal("a thread on the trusted repository got the choices")
 	}

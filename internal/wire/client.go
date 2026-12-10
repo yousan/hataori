@@ -112,6 +112,7 @@ func (c *Client) open(ctx context.Context) error {
 // connect opens a connection and exchanges hellos, and returns the
 // version the daemon speaks.
 func (c *Client) connect(ctx context.Context) (net.Conn, *json.Decoder, string, error) {
+	parent := ctx
 	if c.dialWait > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, c.dialWait)
@@ -126,12 +127,12 @@ func (c *Client) connect(ctx context.Context) (net.Conn, *json.Decoder, string, 
 	dec := json.NewDecoder(bufio.NewReader(conn))
 	if err := json.NewEncoder(conn).Encode(hello{Version: c.version, Token: c.token}); err != nil {
 		conn.Close()
-		return nil, nil, "", fmt.Errorf("wire: hello: %w", err)
+		return nil, nil, "", c.helloError(parent, ctx, err)
 	}
 	var h hello
 	if err := dec.Decode(&h); err != nil {
 		conn.Close()
-		return nil, nil, "", fmt.Errorf("wire: hello: %w", err)
+		return nil, nil, "", c.helloError(parent, ctx, err)
 	}
 	if h.Error != "" {
 		conn.Close()
@@ -249,11 +250,17 @@ func (c *Client) Start(ctx context.Context, r control.StartRequest) (control.Thr
 	if r.Machine != "" {
 		since, feature = "3.46", "machine placement"
 	}
+	if len(r.Input.ScopeFiles) > 0 {
+		since, feature = "4.10", "scope file copies"
+	}
 	err := c.callSince(ctx, since, feature, "Start", r, &out)
 	return out, err
 }
 
 func (c *Client) Send(ctx context.Context, id control.ThreadID, key string, in control.Input, busy control.Busy) error {
+	if len(in.ScopeFiles) > 0 {
+		return c.callSince(ctx, "4.10", "scope file copies", "Send", sendArgs{ID: id, Key: key, Input: in, Busy: busy}, nil)
+	}
 	return c.call(ctx, "Send", sendArgs{ID: id, Key: key, Input: in, Busy: busy}, nil)
 }
 

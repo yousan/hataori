@@ -1,0 +1,86 @@
+[
+  {
+    "id": "activity.progress",
+    "en": "Still working: {{.elapsed}} without output.",
+    "ja": "作業中: {{.elapsed}} の間、出力がありません。",
+    "params": [
+      "elapsed"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "activity.progress_running",
+    "en": "Still working: {{.elapsed}} without output. Running {{.tool}}.",
+    "ja": "作業中: {{.elapsed}} の間、出力がありません。{{.tool}} を実行中です。",
+    "params": [
+      "elapsed",
+      "tool"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "activity.subagent_started",
+    "en": "Subagent {{.name}} started.",
+    "ja": "サブエージェント {{.name}} を開始しました。",
+    "params": [
+      "name"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "activity.subagent_ended",
+    "en": "Subagent {{.name}} ended{{.how}} after {{.elapsed}}, {{.calls}}.",
+    "ja": "サブエージェント {{.name}} は {{.elapsed}} 後に{{.how}}終了しました。{{.calls}}。",
+    "params": [
+      "name",
+      "how",
+      "elapsed",
+      "calls"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "activity.ended_with_turn",
+    "en": " with its turn",
+    "ja": "ターンとともに",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "activity.ended_with_agent",
+    "en": " with its agent",
+    "ja": "エージェントとともに",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "activity.tool_call",
+    "en": "1 tool call",
+    "ja": "ツール呼び出し 1 回",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "activity.tool_calls",
+    "en": "{{.count}} tool calls",
+    "ja": "ツール呼び出し {{.count}} 回",
+    "params": [
+      "count"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "activity.attachment_failed",
+    "en": "Detailed activity could not be attached.",
+    "ja": "詳細なアクティビティを添付できませんでした。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "activity.consolidated",
+    "en": "Final consolidated activity (bounded full turn).",
+    "ja": "最終的なアクティビティのまとめ（上限内のターン全体）。",
+    "params": [],
+    "kind": "text"
+  }
+]

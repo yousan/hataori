@@ -94,12 +94,12 @@ func (f *FrontEnd) pressStop(s surface.Selection, rest string) {
 		ignored("the turn is being stopped", err)
 		return
 	}
-	api := f.API(control.Caller{From: f.from(s.Author), Scopes: f.scopesIn(s.Ref.Conv.Channel), May: control.OpRead | control.OpStop})
+	api := f.API(control.Caller{Webhook: s.Author.Kind == surface.Webhook, From: f.from(s.Author), Scopes: f.scopesIn(s.Ref.Conv.Channel), May: control.OpRead | control.OpStop})
 	// The turn may end, and the next start, between the lookup and this
 	// call: Stop names the turn, and the core then stops nothing.
 	if err := api.Stop(ctx, thread, number); err != nil {
 		if errors.Is(err, control.ErrNotInterrupted) {
-			m := surface.Message{Text: "Nothing was stopped: " + err.Error() + ".", ReplyTo: &s.Ref, Notify: []string{s.Author.ID}}
+			m := surface.Message{Text: f.stopRefusedText(t.Scope, err.Error()), ReplyTo: &s.Ref, Notify: []string{s.Author.ID}}
 			if noticeErr := f.notice(ctx, s.Ref.Conv, key+":"+s.Author.ID+":refused", 0, m); noticeErr != nil {
 				ignored("the refusal could not be shown", noticeErr)
 			}
@@ -113,6 +113,27 @@ func (f *FrontEnd) pressStop(s surface.Selection, rest string) {
 		f.Log.Warn("stop button: the press could not be recorded", "thread", int64(thread), "err", err)
 	}
 	f.Log.Info("stop button pressed", "thread", int64(thread), "client", f.Name, "id", s.Author.ID)
+}
+
+// stopRefusedText answers a Stop press the core refused, in the language of
+// scope, the thread's (#2002). reason is the core's, put in as it is. The
+// English words are the line when the language or the embedded catalog
+// cannot be read, which the tests rule out.
+func (f *FrontEnd) stopRefusedText(scope, reason string) string {
+	english := "Nothing was stopped: " + reason + "."
+	language, err := f.ScopeLanguage(scope)
+	if err != nil {
+		return english
+	}
+	catalog, err := loadThreadText()
+	if err != nil {
+		return english
+	}
+	text, err := catalog.Render("thread.stop.refused", language, map[string]string{"reason": reason})
+	if err != nil {
+		return english
+	}
+	return text
 }
 
 // turnOpen returns the number of the turn whose turn_started is at position

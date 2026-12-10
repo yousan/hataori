@@ -38,7 +38,7 @@ func TestLayerIsFirst(t *testing.T) {
 }
 
 // notTools are the names that hataori's layer quotes and that are no tools.
-var notTools = []string{"AGENTS.md", "SOUL.md", "USER.md", "IDENTITY.md", "notes/", "docs/", "(quiet)", "@<name>",
+var notTools = []string{"AGENTS.md", "SOUL.md", "USER.md", "IDENTITY.md", "notes/", "notes/index.md", "docs/", "files", "notes/design.png", "notes/brief.md", "(quiet)", "@<name>",
 	"autonomy", "report", "repos", "propose", "act", "watch", "research", "state", "all"}
 
 // Every tool that hataori's layer names is in tools/list, and every tool in
@@ -79,6 +79,22 @@ func TestLayerNamesTheTools(t *testing.T) {
 				t.Errorf("%q, which is no tool, in: %s", w, s)
 			}
 		}
+	}
+}
+
+// A wake starts from its text and one index note, which the layer bounds,
+// and opens other notes by name only when it needs them (#2147).
+func TestLayerBoundsWhatAWakeReads(t *testing.T) {
+	for _, want := range []string{
+		"A wake starts from its own text and `" + NotesIndex + "`, your one index note, and reads no more until it needs more: then it opens another note, or a file of `docs/`, by its name. It does not list `notes/` or read every note.",
+		"Keep `" + NotesIndex + "` up to date and at most 8 KB:",
+	} {
+		if !strings.Contains(Layer, want) {
+			t.Errorf("hataori's layer does not say: %s", want)
+		}
+	}
+	if NotesIndexMax != 8<<10 {
+		t.Errorf("NotesIndexMax %d, want 8 KB", NotesIndexMax)
 	}
 }
 

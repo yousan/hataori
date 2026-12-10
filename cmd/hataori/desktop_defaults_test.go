@@ -22,6 +22,7 @@ import (
 )
 
 func TestDesktopDefaultsUnsafeRootKeepsNativeContext(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	if err := os.Chmod(root, 0o755); err != nil {
 		t.Fatal(err)

@@ -92,7 +92,7 @@ func examples(t *testing.T) map[string]any {
 		"resolve_repository": RepositoryReference{Repository: "repo-A"},
 		"workspace_status":   WorkspaceStatus{Workspace: "workspace-A", State: "trashed", Trash: "trash-A"},
 		"describe":           RunMetadata{AgentConfig: agentConfig, Dir: "/worker/workspace", StateDir: "/worker/session", ConfigDir: "", Terminal: true, State: "running", Waiting: []WaitingHook{}},
-		"health":             Health{Boot: "boot-A", Ready: true, Agents: []AgentHealth{{AgentConfig: agentConfig, ConfigDir: "/worker/agent-profile", Installed: true, Login: "logged_in", Installation: "installed"}}, Telemetry: Telemetry{ObservedMS: 1000, ValidMS: 5000, Known: true, MemoryFree: 1024, DiskFree: 2048, Load: 0.5}},
+		"health":             Health{Boot: "boot-A", Ready: true, Agents: []AgentHealth{{AgentConfig: agentConfig, ConfigDir: "/worker/agent-profile", SharedLogin: true, Installed: true, Login: "logged_in", Installation: "installed"}}, Telemetry: Telemetry{ObservedMS: 1000, ValidMS: 5000, Known: true, MemoryFree: 1024, DiskFree: 2048, Load: 0.5}},
 		"inventory":          Inventory{Boot: "boot-A", Complete: true, Hosts: []HostRecord{{Target: target, State: "running", Turn: "turn-A", Hooks: []string{"request-A"}}}},
 		"probe":              AgentHealth{AgentConfig: agentConfig, ConfigDir: "/worker/agent-profile", Installed: true, Login: "logged_out", Installation: "installed"},
 		"attach":             Attachment{Handle: "attachment-A", Cols: 80, Rows: 24},

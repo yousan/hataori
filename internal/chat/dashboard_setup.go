@@ -3,7 +3,6 @@ package chat
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/yousan/hataori/internal/control"
@@ -48,18 +47,19 @@ func textDashboardArgs(prompt string) ([]surface.Arg, bool) {
 }
 
 func (f *FrontEnd) dashboardSetup(ctx context.Context, c surface.Command, action string) error {
-	api := f.API(control.Caller{From: f.from(c.Author), May: control.OpSetup})
+	api := f.API(control.Caller{Webhook: c.Author.Kind == surface.Webhook, From: f.from(c.Author), May: control.OpSetup})
 	r := control.DashboardSetupRequest{Action: action, Key: c.Conv.Channel + ":" + c.ID, Reference: argOf(c, "reference"), Version: argOf(c, "version"), Listen: argOf(c, "listen")}
 	s, err := api.DashboardSetup(ctx, r)
 	if errors.Is(err, control.ErrForbidden) {
-		return f.answer(ctx, c, "Only the current owner may inspect or apply local dashboard setup.")
+		return f.answer(ctx, c, renderDashboardSetup(f.dashboardSetupPublicLanguage(c), setupForbidden, nil))
 	}
 	if errors.Is(err, control.ErrNotSupported) && action == "help" {
 		return f.dashboardGuidance(ctx, c, dashboardSetupHelp(f))
 	}
+	language := f.dashboardSetupPrivateLanguage(c)
 	if err != nil {
 		// Never echo a source/service error into a public reply or log.
-		return f.dashboardGuidance(ctx, c, "Dashboard setup was not applied: the request may be stale, cancelled, invalid or unavailable. Use this bot's dashboard status action to resume your latest private request, or plan a fresh loopback-only change.\n\n"+dashboardSetupHelp(f))
+		return f.dashboardGuidance(ctx, c, renderDashboardSetup(language, setupFailed, map[string]string{"help": dashboardSetupHelp(f)}))
 	}
 	if action == "resume" && s.Ready {
 		// Another current authorization and exact selected-listener observation
@@ -70,19 +70,20 @@ func (f *FrontEnd) dashboardSetup(ctx context.Context, c surface.Command, action
 		}
 		s.Ready = false
 		s.State = "not_ready"
-		s.Message = "The selected local listener or current access changed. Resume again after the operator checks it."
+		s.Message = renderDashboardSetup(language, setupChanged, nil)
 	}
 	text := s.Message
 	if s.Reference != "" {
-		text = fmt.Sprintf("Local dashboard setup %s\nState: %s\nListen: %s\nVersion: %s\n%s", s.Reference, s.State, s.Listen, s.Version, s.Message)
+		text = renderDashboardSetup(language, setupStatus, map[string]string{
+			"reference": s.Reference, "state": s.State, "listen": s.Listen, "version": s.Version, "message": s.Message})
 	}
 	if action == "help" {
 		text += "\n\n" + dashboardPrivateRouteHelp()
 	}
-	route := "this bot's dashboard command with action, reference and version options"
+	route := renderDashboardSetup(language, setupCommandRoute, nil)
 	if !f.Driver.Limits().Commands {
-		route = f.Trigger + " dashboard <action> [reference] [version]"
+		route = renderDashboardSetup(language, setupTextRoute, map[string]string{"trigger": f.Trigger})
 	}
-	text += "\nActions: help, plan, apply, status, resume, cancel. Use " + route + ". Status/resume without a reference finds your latest request. Local CLI: hataori dashboard-setup --root <instance-root> <action> [reference] [version]."
+	text += renderDashboardSetup(language, setupActions, map[string]string{"route": route})
 	return f.dashboardGuidance(ctx, c, text)
 }

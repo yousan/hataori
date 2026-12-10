@@ -28,12 +28,25 @@ func reportSummaryHostMain(args []string, stderr io.Writer) int {
 	return 0
 }
 
-func requestedReportSummary(ctx context.Context, root string, cfg *instance.Config, db *sql.DB, thread int64, pos uint64) (report.Draft, error) {
+func requestedReportSummary(ctx context.Context, root string, cfg *instance.Config, db *sql.DB, thread int64, pos uint64, identity func(string) agent.ReportIdentity) (report.Draft, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
 		return report.Draft{}, err
 	}
-	return report.Summarize(ctx, db, thread, pos, reportIdentity, reportIssueURL, func(ctx context.Context, name, scope, prompt string) (string, error) {
+	return report.Summarize(ctx, db, thread, pos, identity, reportIssueURL, summaryTurn(abs, cfg))
+}
+
+// runSummaryTurn is reportturn.Run; tests replace it to see what a summary
+// turn is launched with.
+var runSummaryTurn = reportturn.Run
+
+// summaryTurn runs a summary turn of the failed thread's agent in a private
+// instance under root's state directory. The model and effort are the ones
+// the config gives the agent in the failed thread's scope, replaced by ones
+// the adapter's confined launch accepts when it would refuse them: the turn
+// is always confined, and the owner did not choose its model.
+func summaryTurn(root string, cfg *instance.Config) report.SummaryTurn {
+	return func(ctx context.Context, name, scope, prompt string) (string, error) {
 		settings, ok := cfg.Adapters[name]
 		if !ok {
 			return "", errors.New("failed thread's agent is no longer configured")
@@ -57,10 +70,11 @@ func requestedReportSummary(ctx context.Context, root string, cfg *instance.Conf
 				break
 			}
 		}
+		model, effort = agent.ConfinedModel(ad, model, effort)
 		exe, err := os.Executable()
 		if err != nil {
 			return "", err
 		}
-		return reportturn.Run(ctx, filepath.Join(abs, "state"), host.Command{Path: exe, Args: []string{"report-summary-host"}}, name, ad, model, effort, prompt)
-	})
+		return runSummaryTurn(ctx, filepath.Join(root, "state"), host.Command{Path: exe, Args: []string{"report-summary-host"}}, name, ad, model, effort, prompt)
+	}
 }

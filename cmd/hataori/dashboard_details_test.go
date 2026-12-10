@@ -26,6 +26,7 @@ import (
 // field, one with fields left out, a question and a failure; and the
 // recent events follow the event stream.
 func TestDashboardDetailsPanel(t *testing.T) {
+	t.Parallel()
 	root := terminalRoot(t)
 	// The fake agent's first start exits at once while its session is
 	// being created: that thread fails. Later starts run the fake agent.
@@ -216,9 +217,11 @@ func TestDashboardDetailsPanel(t *testing.T) {
 	matches := func(id control.ThreadID, what string) {
 		t.Helper()
 		var got, want map[string]string
+		seen := apiValuesSeen{}
 		for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(100 * time.Millisecond) {
 			x := apiThread(id)
 			want = expect(x)
+			seen.add(want)
 			got = map[string]string{}
 			for k := range want {
 				got[k] = field(k)
@@ -230,7 +233,7 @@ func TestDashboardDetailsPanel(t *testing.T) {
 				return
 			}
 			if time.Now().After(deadline) {
-				t.Fatalf("%s: the panel shows\n%q\nthe API has\n%q\n(created %q, want %v)", what, got, want, created, x.Created)
+				t.Fatalf("%s: the panel shows\n%q\nthe API has\n%q\n(created %q, want %v)\n%s", what, got, want, created, x.Created, seen.mismatchFacts(got, want))
 			}
 		}
 	}

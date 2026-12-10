@@ -169,6 +169,12 @@ func (r *Runner) finishSessionCatchup(lv *live) bool {
 }
 
 func (r *Runner) noteRemoteReadFailure(lv *live) {
+	r.noteRemoteFailure(lv, lv.readErr)
+}
+
+// noteRemoteFailure reports cause to the machine once and takes it out of
+// ready until every session on it has caught up again.
+func (r *Runner) noteRemoteFailure(lv *live, cause error) {
 	if !r.AwayEnabled || !lv.remote {
 		return
 	}
@@ -178,7 +184,7 @@ func (r *Runner) noteRemoteReadFailure(lv *live) {
 	}
 	c := r.connection(key)
 	if m := r.Remotes[key]; m.Failed != nil {
-		m.Failed(lv.readErr)
+		m.Failed(cause)
 	}
 	c = r.connection(key)
 	r.Store.ObserveConnection(context.Background(), key, false, c.Token, "retained worker I/O is unavailable", c.Immediate, r.awayGrace(), time.Now())
@@ -260,7 +266,7 @@ func (r *Runner) writtenClock(lv *live, at int64) time.Time {
 }
 
 func (r *Runner) tickCodec(lv *live) agent.Actions {
-	if lv.deferredBlocked || (r.Deferred != nil && lv.warmPending) {
+	if lv.readMore || lv.deferredBlocked || (r.Deferred != nil && lv.warmPending) {
 		return agent.Actions{}
 	}
 	if c, ok := lv.codec.(agent.ClockedTicker); ok {
@@ -348,9 +354,11 @@ func (r *Runner) recordActionResolution(lv *live, action int64, raw, state strin
 		return err
 	}
 	var retryAnswer int64
+	var retiredAnswers []int64
 	var unsent []string
 	ctx := context.Background()
 	err := r.Store.Update(ctx, func(tx *store.Tx) error {
+		retiredAnswers = nil
 		if action != 0 {
 			if _, err := tx.ExecContext(ctx, `UPDATE session_machine_actions SET state=? WHERE id=?`, state, action); err != nil {
 				return err
@@ -384,6 +392,9 @@ func (r *Runner) recordActionResolution(lv *live, action int64, raw, state strin
 				} else if err := r.refusePendingAnswerTx(ctx, tx, lv.id, id); err != nil {
 					return err
 				}
+				if state == "complete" || len(retryUnavailable) == 0 || !retryUnavailable[0] {
+					retiredAnswers = append(retiredAnswers, id)
+				}
 			} else if state == "refused" {
 				unsent = append(unsent, in)
 			}
@@ -392,6 +403,9 @@ func (r *Runner) recordActionResolution(lv *live, action int64, raw, state strin
 	})
 	if err != nil {
 		return err
+	}
+	for _, id := range retiredAnswers {
+		delete(lv.handed, id)
 	}
 	if err := r.Store.DB.QueryRow(`SELECT last_seq FROM sessions WHERE id=?`, lv.id).Scan(&lv.seq); err != nil {
 		return err

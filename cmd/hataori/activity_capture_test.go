@@ -73,6 +73,7 @@ func capturedActivityFront(t *testing.T) (*session.Machine, *chat.FrontEnd, *fak
 // Replay committed provider records through the actual machine, event store,
 // front end and outbox, using a fake linked chat service. No provider runs.
 func TestCapturedActivityThroughMachineAndOutbox(t *testing.T) {
+	t.Parallel()
 	for _, provider := range []string{"codex", "claude"} {
 		t.Run(provider, func(t *testing.T) {
 			m, fe, driver, conv := capturedActivityFront(t)

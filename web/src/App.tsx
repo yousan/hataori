@@ -18,11 +18,12 @@ import { useTheme } from "./theme";
 import type { HostKey } from "./keys";
 import { Operation, type OpState, useMayOperate } from "./operate";
 import { displayTitle } from "./format";
-import { hiddenCount, showsHost, useShow } from "./show";
+import { hiddenCount, showsHost, useShow, type Show } from "./show";
 import { openInChat } from "./chatTree";
 import { type Density, Tree } from "./Tree";
 import { type Me, me as readMe } from "./api";
 import { useChannelFilter } from "./useChannelFilter";
+import type { StateFilter } from "./stateFilter";
 import { ChannelNarrowList } from "./ChannelNarrowList";
 import { ApplicationFrame, type ApplicationView } from "./ApplicationFrame";
 import { DashboardOverview } from "./DashboardOverview";
@@ -51,6 +52,7 @@ export function App() {
     panel: <PluginDashboard view={item} active={!d.signedOut && appView === pluginViewKey(item)} revision={pluginViews.revision} onRefused={pluginViews.clear} /> }));
   const now = useNow(1000);
   const [filter, setFilter] = useState("");
+  const [stateFilter, setStateFilter] = useState<StateFilter[]>([]);
   const [density, setDensity] = useState<Density>(savedDensity);
   const [tabs, setTabs] = useState<Tabs>(initialTabs);
   // Clock renders must not reset TabBar's deliberate overflow scroll.
@@ -60,7 +62,17 @@ export function App() {
   const [views, setViews] = useState<ReadonlyMap<TabKey, View>>(new Map());
   const [split, setSplit] = useState<Split>(1);
   const [layout, setLayout] = useLayout();
-  const [showing, setShowing] = useShow();
+  const [chosenShow, setChosenShow] = useShow();
+  // An explicit state selection searches all permitted threads: while
+  // states are selected the rows are those of All, without changing the
+  // person's kept Active/All choice, which applies again once the last
+  // state is cleared. Choosing Active clears the states.
+  const showing: Show = stateFilter.length > 0 ? "all" : chosenShow;
+  const chooseStates = (states: StateFilter[]) => setStateFilter(states);
+  const chooseShow = (show: Show) => {
+    setChosenShow(show);
+    if (show === "active") setStateFilter([]);
+  };
   // What the chats' layout says is open in the chat: with it, the active
   // threads of a scope it covers are those the chat shows (show.tsx).
   const open = useMemo(() => openInChat(d.layout, d.threads ?? []), [d.layout, d.threads]);
@@ -302,7 +314,7 @@ export function App() {
       if (narrow) { setOpenedHost(null); openNarrow(n); }
       else openWorkThread(n);
       setAppView("work");
-    }} show={showing} open={open} onShow={setShowing} scopes={d.scopes} />;
+    }} show={showing} open={open} onShow={chooseShow} scopes={d.scopes} />;
   const settings = <DashboardSettings theme={theme} onTheme={setTheme} density={density}
     onDensity={pickDensity} layout={layout} onLayout={setLayout} me={me} signedOut={d.signedOut}
     clients={d.clients} scopes={d.scopes} threads={d.threads} limits={d.limits} now={now} />;
@@ -346,6 +358,10 @@ export function App() {
             <ChannelNarrowList
               threads={d.threads}
               channels={channels}
+              filter={filter}
+              onFilter={setFilter}
+              stateFilter={stateFilter}
+              onStateFilter={chooseStates}
               attention={d.attention}
               now={now}
               onOpen={openNarrow}
@@ -353,7 +369,7 @@ export function App() {
               onOpenHost={openNarrowHost}
               show={showing}
               open={open}
-              onShow={setShowing}
+              onShow={chooseShow}
               hidden={hiddenThreads}
               hiddenHosts={hiddenHosts}
             />
@@ -395,6 +411,10 @@ export function App() {
             onSelect={openWorkThread}
             show={showing}
             hidden={hiddenThreads}
+            hiddenHosts={hiddenHosts}
+            onShow={chooseShow}
+            stateFilter={stateFilter}
+            onStateFilter={chooseStates}
             hosts={shownHosts}
             selectedHost={currentHost}
             onOpenHost={openHost}
@@ -420,10 +440,6 @@ export function App() {
             onLayout={setLayout}
             theme={theme}
             onTheme={setTheme}
-            show={showing}
-            onShow={setShowing}
-            hidden={hiddenThreads}
-            hiddenHosts={hiddenHosts}
           />
           <main className="panes" data-split={split}>
             {panes(tabs, split).map((k, i) => (

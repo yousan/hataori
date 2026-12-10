@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -35,8 +37,7 @@ func newReportTest(t *testing.T, keys map[string]any) *reportTest {
 			sv[k] = v
 		}
 	})
-	frontEndHook = func(fe *chat.FrontEnd) { fe.Now, fe.Tick = wt.clk.Now, 10*time.Millisecond }
-	t.Cleanup(func() { frontEndHook = nil })
+	hooksAt(t, wt.r.root).frontEnd = func(fe *chat.FrontEnd) { fe.Now, fe.Tick = wt.clk.Now, 10*time.Millisecond }
 	return &reportTest{wakeTest: wt}
 }
 
@@ -79,9 +80,16 @@ func texts(d *fakesurface.Driver, conv surface.Conversation) []string {
 	return out
 }
 
+type reportPostHook func(context.Context, control.HookCall) control.HookResult
+
+func (h reportPostHook) Run(ctx context.Context, call control.HookCall) control.HookResult {
+	return h(ctx, call)
+}
+
 // Under "needed", a wake's answer that names nobody is not posted and one
 // that names a person is; a person's turn is posted.
 func TestReportNeeded(t *testing.T) {
+	t.Parallel()
 	rt := newReportTest(t, map[string]any{"report": "needed"})
 	stop, owner, sv, conv := rt.started(t)
 	defer stop()
@@ -103,6 +111,7 @@ func TestReportNeeded(t *testing.T) {
 // that name nobody, in one period, are posted together as one message at
 // its end, once, also with a restart during the period and one after.
 func TestReportDigestAcrossARestart(t *testing.T) {
+	t.Parallel()
 	rt := newReportTest(t, map[string]any{"report": "digest", "report_every": "1h"})
 	stop, owner, sv, conv := rt.started(t)
 	before := len(postsIn(rt.r.driver, conv))
@@ -154,6 +163,7 @@ func TestReportDigestAcrossARestart(t *testing.T) {
 // Under mention "never", no post in the thread mentions anyone: not an
 // answer that names a person, and not the ping of a failed turn.
 func TestMentionNever(t *testing.T) {
+	t.Parallel()
 	rt := newReportTest(t, map[string]any{"mention": "never"})
 	stop, owner, sv, conv := rt.started(t)
 	defer stop()
@@ -172,6 +182,7 @@ func TestMentionNever(t *testing.T) {
 // each person named during them, with how many times; after it, a name
 // mentions again.
 func TestQuietHoursAcrossMidnightInAnotherZone(t *testing.T) {
+	t.Parallel()
 	// A zone where the clock's start is 23:00, or 01:00 if that is the
 	// daemon's own offset: the span 22:00 to 01:00, or 23:00 to 02:00,
 	// holds it, across midnight, and ends two hours after it.
@@ -192,12 +203,44 @@ func TestQuietHoursAcrossMidnightInAnotherZone(t *testing.T) {
 		t.Fatalf("zone %s: %v, %v", zone, wakeBase.In(z), err)
 	}
 	rt := newReportTest(t, map[string]any{"quiet_hours": map[string]any{"from": from, "to": to, "zone": zone}})
+	// Hold the second answer's delivery while the failed turn ends. Both
+	// lamps then queue before the outbox drains, as on a busy CI runner.
+	held, release := make(chan struct{}, 1), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	frontEnd := hooksAt(t, rt.r.root).frontEnd
+	hooksAt(t, rt.r.root).frontEnd = func(fe *chat.FrontEnd) {
+		frontEnd(fe)
+		fe.Outbox.Hooks = reportPostHook(func(ctx context.Context, call control.HookCall) control.HookResult {
+			if call.Text == "@boss and @dispatch, two" {
+				select {
+				case held <- struct{}{}:
+				default:
+				}
+				select {
+				case <-release:
+				case <-ctx.Done():
+				}
+			}
+			return control.HookResult{Text: call.Text}
+		})
+	}
 	stop, owner, sv, conv := rt.started(t)
 	defer stop()
 	rt.wake(t, owner, sv, "@boss one")
 	rt.wake(t, owner, sv, "@boss and @dispatch, two")
+	eventually(t, "the second answer to hold the outbox", 15*time.Second, func() bool { return len(held) > 0 })
 	failing := rt.r.driver.Inject(conv, fakesurface.Person(e2eOwner), "fail api_error")
-	quietHoursLampAssertion(t, 15*time.Second, lampsAre(rt.r.driver, failing.Ref, working, failed), func() string {
+	eventually(t, "both failed-turn lamps to queue", 15*time.Second, func() bool {
+		var n int
+		err := rt.db.QueryRow(`SELECT count(*) FROM chat_outbox WHERE client = ? AND channel = ? AND thread = ?
+			AND json_extract(message, '$.op') = 'lamp' AND json_extract(message, '$.on.id') = ? AND state = 'pending'`,
+			fakeSurface, conv.Channel, conv.Thread, failing.Ref.ID).Scan(&n)
+		return err == nil && n == 2
+	})
+	unblock()
+	// The later failed lamp supersedes the unsent working lamp.
+	quietHoursLampAssertion(t, 15*time.Second, lampsAre(rt.r.driver, failing.Ref, failed), func() string {
 		return quietHoursLampObservation(rt, sv.ID, failing.Ref)
 	})
 	rt.r.posted(t, conv, "@boss and @dispatch, two")

@@ -14,7 +14,8 @@ on:
       - go.mod
       - go.sum
   push:
-    branches: [main]
+    # Trains run it too, so a red result shows up before main.
+    branches: [main, 'train/**']
     paths:
       - .github/workflows/desktop-first-turn.yml
       - scripts/desktop-first-turn-proof.py
@@ -30,15 +31,17 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
 jobs:
+  # Source-only and Ubuntu-only: it costs no macOS runner, so every ready
+  # same-repository PR runs it and composition breaks surface before merge.
   source-preflight:
     if: >-
       github.repository == 'yousan/hataori' &&
       (github.event_name == 'push' ||
-        ((github.event.pull_request.number == 1195 || github.event.pull_request.number == 1504) && !github.event.pull_request.draft &&
+        (github.event_name == 'pull_request' && !github.event.pull_request.draft &&
          github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -73,8 +76,10 @@ jobs:
                   Path(os.environ["RUNNER_TEMP"]) / "first-local-preflight", os.environ["PROOF_HEAD"])
           PYTHON
 
+  # The native proof stays off pull requests: only main pushes take macOS.
   first-local-turn:
     needs: source-preflight
+    if: github.event_name == 'push'
     runs-on: macos-15
     timeout-minutes: 20
     env:

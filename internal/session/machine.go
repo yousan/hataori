@@ -166,7 +166,7 @@ func (m *Machine) ApplyTx(ctx context.Context, tx *store.Tx, sessionID int64, in
 			// A conversation set aside for one input's own (sessions.set_aside)
 			// is the session's again: the next wake resumes it.
 			if aside.Valid {
-				if _, err := tx.ExecContext(ctx, `UPDATE sessions SET agent_session_id = set_aside, set_aside = NULL WHERE id = ?`,
+				if _, err := tx.ExecContext(ctx, `UPDATE sessions SET agent_session_id = set_aside, set_aside = NULL, outside_key = '' WHERE id = ?`,
 					sessionID); err != nil {
 					return err
 				}
@@ -198,10 +198,15 @@ func (m *Machine) ApplyTx(ctx context.Context, tx *store.Tx, sessionID int64, in
 	}
 	endedTurn := turnID
 	if r.Start != nil {
+		marks, err := store.CurrentMarks(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		outside, _ := json.Marshal(marks)
 		// Whether it runs in the conversation set aside's place is known
 		// from before: r.State may have ended that conversation.
-		res, err := tx.ExecContext(ctx, `INSERT INTO turns (session_id, started_by, principal, from_id, trigger, started_at, aside) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			sessionID, r.Start.By, string(r.Start.Principal), r.Start.From, r.Key, now, aside.Valid)
+		res, err := tx.ExecContext(ctx, `INSERT INTO turns (session_id, started_by, principal, from_id, trigger, started_at, aside, outside) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			sessionID, r.Start.By, string(r.Start.Principal), r.Start.From, r.Key, now, aside.Valid, string(outside))
 		if err != nil {
 			return err
 		}
@@ -210,7 +215,11 @@ func (m *Machine) ApplyTx(ctx context.Context, tx *store.Tx, sessionID int64, in
 		}
 	}
 
+	var tools int64 // the tool calls of the open turn among r.Out
 	for _, o := range r.Out {
+		if o.Kind == agentKinds[agent.ToolStarted] {
+			tools++
+		}
 		data := map[string]any{"session": sessionID}
 		for k, v := range o.Data {
 			data[k] = v
@@ -236,6 +245,11 @@ func (m *Machine) ApplyTx(ctx context.Context, tx *store.Tx, sessionID int64, in
 		}
 		if _, err := tx.Append(ctx, control.Event{Thread: id, Time: at, Kind: o.Kind, Data: b}); err != nil {
 			return err
+		}
+	}
+	if tools > 0 && turnID != 0 {
+		if _, err := tx.ExecContext(ctx, `UPDATE turns SET tools = tools + ? WHERE id = ?`, tools, turnID); err != nil {
+			return fmt.Errorf("session: tools: %w", err)
 		}
 	}
 	if in.Kind == AgentEvent && in.Agent.Kind == agent.Usage && in.Agent.Usage != nil {
@@ -267,7 +281,8 @@ func DayOf(t time.Time, zone *time.Location) string {
 // of the report: a turn that runs past midnight counts in both days. A
 // count that goes down adds nothing, and the turn keeps its highest. A
 // report outside a turn belongs to no turn's total: only its context use
-// is kept.
+// is kept. The turn keeps the split of the report that gave its highest
+// total.
 func recordUsage(ctx context.Context, tx *store.Tx, thread, turn int64, u agent.UsageCount, day string) error {
 	if u.ContextSize > 0 {
 		if _, err := tx.ExecContext(ctx, `UPDATE threads SET context_used = ?, context_size = ? WHERE id = ?`,
@@ -284,8 +299,12 @@ func recordUsage(ctx context.Context, tx *store.Tx, thread, turn int64, u agent.
 		return fmt.Errorf("session: usage: %w", err)
 	}
 	highest := max(total, before)
-	if _, err := tx.ExecContext(ctx, `UPDATE turns SET tokens = ? WHERE id = ?`, highest, turn); err != nil {
-		return fmt.Errorf("session: usage: %w", err)
+	if total >= before { // the turn's split is that of its highest report
+		if _, err := tx.ExecContext(ctx, `UPDATE turns SET tokens = ?, tokens_input = ?, tokens_cache_read = ?,
+			tokens_cache_write = ?, tokens_output = ? WHERE id = ?`,
+			total, u.Input, u.CacheRead, u.CacheWrite, u.Output, turn); err != nil {
+			return fmt.Errorf("session: usage: %w", err)
+		}
 	}
 	added := highest - before
 	if _, err := tx.ExecContext(ctx, `UPDATE threads SET tokens_turn = ?,

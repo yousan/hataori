@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yousan/hataori/internal/approvaltext"
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/session"
 	"github.com/yousan/hataori/internal/store"
@@ -20,13 +21,14 @@ import (
 // send's text, or a start's repository, agent, model, effort and first
 // text. The model and the effort are those the proposal showed.
 type proposalCall struct {
-	Deferred int64  `json:"deferred,omitempty"`
-	Machine  string `json:"machine,omitempty"`
-	Text     string `json:"text"`
-	Repo     string `json:"repo,omitempty"`
-	Agent    string `json:"agent,omitempty"`
-	Model    string `json:"model,omitempty"`
-	Effort   string `json:"effort,omitempty"`
+	Attachments []control.IncomingFile `json:"attachments,omitempty"`
+	Deferred    int64                  `json:"deferred,omitempty"`
+	Machine     string                 `json:"machine,omitempty"`
+	Text        string                 `json:"text"`
+	Repo        string                 `json:"repo,omitempty"`
+	Agent       string                 `json:"agent,omitempty"`
+	Model       string                 `json:"model,omitempty"`
+	Effort      string                 `json:"effort,omitempty"`
 	// Research is the start's (control.StartRequest.Research), kept from a
 	// caller that may ask for it.
 	Research bool `json:"research,omitempty"`
@@ -41,6 +43,17 @@ const (
 	proposalClosed  = "closed"  // approved; the thread was closed or removed
 	proposalFailed  = "failed"  // approved; the call was refused for another reason, said in reason
 )
+
+// proposalReason is why an approved proposal failed: a stable code, its
+// named parameters, and the same reason in hataori's English words, which
+// the event keeps for readers that know no code. The codes are listed in
+// docs/protocol.md (proposal_answered); chat front ends choose the words
+// they show from the code. The zero value is no reason.
+type proposalReason struct {
+	code   string
+	params map[string]string
+	text   string
+}
 
 // asksHere checks that the caller has a thread to ask in, of scope.
 func (a *api) asksHere(ctx context.Context, name, scope string) error {
@@ -61,7 +74,7 @@ func (a *api) proposeStart(ctx context.Context, r control.StartRequest, agent, m
 	if err := a.asksHere(ctx, "Start", r.Scope); err != nil {
 		return err
 	}
-	call := proposalCall{Machine: r.Machine, Text: r.Input.Text, Repo: r.Repo, Agent: agent, Model: model, Effort: effort, Research: r.Research}
+	call := proposalCall{Attachments: r.Input.Attachments, Machine: r.Machine, Text: r.Input.Text, Repo: r.Repo, Agent: agent, Model: model, Effort: effort, Research: r.Research}
 	return a.propose(ctx, "start", r.Key, call, func(tx *store.Tx, d map[string]any) (control.ThreadID, string, error) {
 		d["repo"], d["agent"], d["model"], d["effort"] = r.Repo, agent, model, effort
 		if r.Machine != "" {
@@ -85,7 +98,7 @@ func (a *api) proposeSend(ctx context.Context, scope string, id control.ThreadID
 	if id == a.caller.AsksIn {
 		return a.refused("Send", scope, "cannot propose a send to the thread it proposes in")
 	}
-	call := proposalCall{Text: in.Text}
+	call := proposalCall{Text: in.Text, Attachments: in.Attachments}
 	return a.propose(ctx, "send", key, call, func(tx *store.Tx, d map[string]any) (control.ThreadID, string, error) {
 		sid, state, err := a.c.current(ctx, tx, id)
 		if err != nil {
@@ -99,7 +112,7 @@ func (a *api) proposeSend(ctx context.Context, scope string, id control.ThreadID
 			return 0, "", fmt.Errorf("core: send to %v: the thread failed: %w", id, session.ErrRefused)
 		}
 		var question string
-		if state == control.Waiting {
+		if questionOpen(state) {
 			err := tx.QueryRowContext(ctx, `SELECT handle FROM requests WHERE session_id = ? AND state = 'open' ORDER BY id DESC LIMIT 1`, sid).Scan(&question)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return 0, "", fmt.Errorf("core: request: %w", err)
@@ -130,6 +143,9 @@ func (a *api) proposeSend(ctx context.Context, scope string, id control.ThreadID
 // of action.
 func (a *api) propose(ctx context.Context, action, key string, call proposalCall,
 	what func(tx *store.Tx, d map[string]any) (control.ThreadID, string, error)) error {
+	if err := approvaltext.Validate(call.Text); err != nil {
+		return fmt.Errorf("core: proposal text: %v: %w", err, session.ErrRefused)
+	}
 	var askKey any
 	if key != "" {
 		askKey = action + ":" + key
@@ -146,9 +162,28 @@ func (a *api) propose(ctx context.Context, action, key string, call proposalCall
 			}
 		}
 		d := map[string]any{"action": action, "text": call.Text, "principal": string(a.caller.Principal), "from": a.caller.From}
+		if err := a.requestMarks(ctx, tx, a.caller.AsksIn, d); err != nil {
+			return err
+		}
+		if d["outside"] != nil {
+			var scope string
+			if err := tx.QueryRowContext(ctx, `SELECT scope FROM threads WHERE id = ?`, int64(a.caller.AsksIn)).Scan(&scope); err != nil {
+				return err
+			}
+			if err := store.OutsideQuota(ctx, tx, scope, a.c.now(), a.caller.OutsideSends); err != nil {
+				return err
+			}
+		}
 		target, question, err := what(tx, d)
 		if err != nil {
 			return err
+		}
+		for _, name := range []string{"repo", "agent", "model", "effort", "machine"} {
+			if text, ok := d[name].(string); ok {
+				if err := approvaltext.Validate(text); err != nil {
+					return fmt.Errorf("core: proposal %s: %v: %w", name, err, session.ErrRefused)
+				}
+			}
 		}
 		for k, v := range d {
 			if s, ok := v.(string); ok && s == "" && k != "text" {
@@ -223,7 +258,10 @@ func (a *api) answerProposal(ctx context.Context, req control.RequestID, ans con
 		a.hidden("Answer", "request", string(req), scope)
 		return noRequestErr(req)
 	}
-	if err := a.act(control.OpAnswer, "Answer", scope); err != nil {
+	if err := a.act(ctx, control.OpAnswer, "Answer", scope); err != nil {
+		return err
+	}
+	if err := a.subscriptionThread(ctx, "Answer", scope, thread); err != nil {
 		return err
 	}
 	if err := a.ordinaryOnly(ctx, "Answer", scope, thread); err != nil {
@@ -236,6 +274,15 @@ func (a *api) answerProposal(ctx context.Context, req control.RequestID, ans con
 	if err := json.Unmarshal([]byte(callJSON), &call); err != nil {
 		return fmt.Errorf("core: proposal %d: %w", number, err)
 	}
+	if target.Valid {
+		if err := a.subscriptionThread(ctx, "Answer", scope, control.ThreadID(target.Int64)); err != nil {
+			return err
+		}
+	} else if action == "start" {
+		if err := a.subscriptionStart(ctx, "Answer", scope, cmp.Or(call.Agent, a.c.Scopes[scope].Agent, a.c.Agent), call.Machine); err != nil {
+			return err
+		}
+	}
 	if call.Deferred != 0 {
 		if a.c.Deferred == nil {
 			return control.ErrNotSupported
@@ -243,7 +290,7 @@ func (a *api) answerProposal(ctx context.Context, req control.RequestID, ans con
 		return a.c.Deferred.answerProposal(ctx, a, req, ans, number, thread, call.Deferred)
 	}
 	// The outcome is written whatever the caller's context says by now.
-	record := func(outcome, reason string, allow bool, by decider, was string) error {
+	record := func(outcome string, reason proposalReason, allow bool, by decider, was string) error {
 		ctx := context.WithoutCancel(ctx)
 		return a.c.Store.Update(ctx, func(tx *store.Tx) error {
 			var targetCol any
@@ -275,8 +322,14 @@ func (a *api) answerProposal(ctx context.Context, req control.RequestID, ans con
 			if target.Valid {
 				d["target"] = target.Int64
 			}
-			if reason != "" {
-				d["reason"] = reason
+			if reason.text != "" {
+				d["reason"] = reason.text
+			}
+			if reason.code != "" {
+				d["reason_code"] = reason.code
+			}
+			if len(reason.params) > 0 {
+				d["reason_params"] = reason.params
 			}
 			data, _ := json.Marshal(d)
 			_, err = tx.Append(ctx, control.Event{Thread: thread, Time: a.c.now(), Kind: "proposal_answered", Data: data})
@@ -305,7 +358,7 @@ func (a *api) answerProposal(ctx context.Context, req control.RequestID, ans con
 		if approvedLink.Valid {
 			json.Unmarshal([]byte(approvedLink.String), &approved.link)
 		}
-		return record(proposalRun, "", true, approved, "approved")
+		return record(proposalRun, proposalReason{}, true, approved, "approved")
 	}
 	link, err := a.c.ownLink(ctx, a.c.Store.DB, thread, ans.Link, a.caller.From)
 	if err != nil {
@@ -313,7 +366,7 @@ func (a *api) answerProposal(ctx context.Context, req control.RequestID, ans con
 	}
 	approved = decider{principal: string(a.caller.Principal), from: a.caller.From, via: a.caller.Via, link: link}
 	if !(ans.Allow || (len(ans.Choices) == 1 && ans.Choices[0] == "approve")) {
-		return record(proposalRefused, "", false, approved, state)
+		return record(proposalRefused, proposalReason{}, false, approved, state)
 	}
 	// Stored before the call: what the call does is this approval's,
 	// whatever answer comes after a daemon that died before the outcome.
@@ -341,10 +394,12 @@ func (a *api) answerProposal(ctx context.Context, req control.RequestID, ans con
 	// ordinary thread only.
 	sender := a.c.As(control.Caller{From: from, Principal: control.Principal(principal), Scopes: []string{scope},
 		May: control.OpStart | control.OpSend, RefuseBusy: true, NoAnswer: question == "", OrdinaryOnly: true, Mark: mark,
-		Via: control.ViaProposal, Research: call.Research}).(*api)
+		Via: control.ViaProposal, Research: call.Research, AsksIn: thread}).(*api)
+	approver := a.caller
+	sender.approver = &approver
 	switch action {
 	case "send":
-		err = sender.send(ctx, control.ThreadID(target.Int64), key, control.Input{Text: call.Text}, control.Refuse,
+		err = sender.send(ctx, control.ThreadID(target.Int64), key, control.Input{Text: call.Text, Attachments: call.Attachments}, control.Refuse,
 			&sendGuard{proposal: true, question: question})
 	case "start":
 		if a.c.ApprovedStart != nil {
@@ -354,7 +409,7 @@ func (a *api) answerProposal(ctx context.Context, req control.RequestID, ans con
 		}
 		var id control.ThreadID
 		id, err = sender.start(ctx, control.StartRequest{Machine: call.Machine, Key: key, Scope: scope, Repo: call.Repo, Agent: call.Agent,
-			Model: call.Model, Effort: call.Effort, Input: control.Input{Text: call.Text}, Research: call.Research}, control.KindOrdinary, nil)
+			Model: call.Model, Effort: call.Effort, Input: control.Input{Text: call.Text, Attachments: call.Attachments}, Research: call.Research}, control.KindOrdinary, nil)
 		if id != 0 {
 			// The thread is made; a launch that failed is the thread's own
 			// failure, which its events show.
@@ -414,38 +469,41 @@ func (c *Core) proposalRan(ctx context.Context, action, scope, key string, targe
 }
 
 // proposalOutcome is the outcome of an approved proposal whose call
-// returned err, and for failed the reason, in hataori's words; "" when err
-// may pass if the call is made again, so the proposal stays open.
-func proposalOutcome(err error) (outcome, reason string) {
+// returned err, and for failed the reason; outcome "" when err may pass if
+// the call is made again, so the proposal stays open.
+func proposalOutcome(err error) (outcome string, reason proposalReason) {
 	var stopped *control.Stopped
 	switch {
 	case err == nil:
-		return proposalRun, ""
+		return proposalRun, proposalReason{}
 	case errors.Is(err, ErrBusy):
-		return proposalBusy, ""
+		return proposalBusy, proposalReason{}
 	case errors.Is(err, errGuardEnded):
-		return proposalEnded, ""
+		return proposalEnded, proposalReason{}
 	case errors.Is(err, ErrClosed):
-		return proposalClosed, ""
+		return proposalClosed, proposalReason{}
 	case errors.As(err, &stopped) && !stopped.Failed:
 		// The same input would be stopped again.
-		return proposalFailed, fmt.Sprintf("the plugin %s stopped it at %s", stopped.Plugin, stopped.Point)
+		return proposalFailed, proposalReason{"plugin_stopped", map[string]string{"plugin": stopped.Plugin, "point": stopped.Point},
+			fmt.Sprintf("the plugin %s stopped it at %s", stopped.Plugin, stopped.Point)}
 	case errors.Is(err, ErrForbidden):
-		return proposalFailed, "not allowed"
+		return proposalFailed, proposalReason{"not_allowed", nil, "not allowed"}
 	case errors.Is(err, ErrDisabled):
-		return proposalFailed, "the channel is not enabled"
+		return proposalFailed, proposalReason{"channel_disabled", nil, "the channel is not enabled"}
 	case errors.Is(err, ErrNotFound):
-		return proposalFailed, "no such thread"
+		return proposalFailed, proposalReason{"no_thread", nil, "no such thread"}
 	case errors.Is(err, control.ErrUnknownAgent):
-		return proposalFailed, "unknown agent"
+		return proposalFailed, proposalReason{"unknown_agent", nil, "unknown agent"}
 	case errors.Is(err, control.ErrUnknownEffort):
-		return proposalFailed, "unknown effort"
+		return proposalFailed, proposalReason{"unknown_effort", nil, "unknown effort"}
+	case errors.Is(err, errInputCopies):
+		return proposalFailed, proposalReason{"input_copies", nil, errInputCopies.Error()}
 	case errors.Is(err, session.ErrRefused):
 		// The thread's session takes no input in its state, as one that
 		// failed or is not started yet.
-		return proposalFailed, "the thread takes no input in its state"
+		return proposalFailed, proposalReason{"no_input", nil, "the thread takes no input in its state"}
 	}
-	return "", ""
+	return "", proposalReason{}
 }
 
 // openProposals appends to reqs the open proposals shown in thread id, as

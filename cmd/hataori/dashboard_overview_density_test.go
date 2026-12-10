@@ -13,6 +13,7 @@ import (
 
 // Only synthetic same-origin responses: no daemon, account, config or provider.
 func TestDashboardOverviewDensity(t *testing.T) {
+	t.Parallel()
 	for _, lang := range []string{"en", "ja"} {
 		t.Run(lang, func(t *testing.T) {
 			t.Run("with-output", func(t *testing.T) { dashboardOverviewDensity(t, lang, true) })

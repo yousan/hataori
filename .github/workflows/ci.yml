@@ -10,36 +10,49 @@ permissions:
   contents: read
 
 concurrency:
-  # A PR identifies its source branch, including PRs from forks. Every
-  # non-PR run gets its own group, so even pending main/tag runs survive.
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Superseded PR and main push runs cancel within their workflow; a main
+  # run then diffs from the newest successful main run (job changes).
+  # Other events keep a separate group per run, including train/tag pushes.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
 jobs:
   changes:
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: read
       pull-requests: read
     outputs:
-      code: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/train/')) || steps.filter.outputs.code == 'true' || steps.filter.outputs.policy == 'true' }}
+      # Train pushes, and main pushes without a proven base, run everything.
+      code: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/train/')) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.mainbase.outputs.base == '') || steps.filter.outputs.code == 'true' || steps.filter.outputs.policy == 'true' }}
     steps:
       - uses: actions/checkout@v4
-      - name: Require complete diff base
-        if: (github.event_name == 'pull_request' || github.event_name == 'push') && !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/train/'))
+      # A main push cancels earlier main runs, so github.event.before may be
+      # a commit no full suite ran on. Diff from the head of the newest
+      # successful main run of this workflow instead (#1951).
+      - name: Find the newest successful main run
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        id: mainbase
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/ci/main_diff_base.py
+      - name: Require complete diff base
+        if: github.event_name == 'pull_request' || steps.mainbase.outputs.base != ''
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || steps.mainbase.outputs.base }}
         run: '[[ "$BASE_SHA" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ && "$BASE_SHA" =~ [1-9a-f] ]]'
       - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3
         # Train pushes always run full gates, including new branches whose
         # before SHA is zero and cannot serve as a diff base.
-        if: github.event_name != 'push' || !startsWith(github.ref, 'refs/heads/train/')
+        if: github.event_name == 'pull_request' || steps.mainbase.outputs.base != ''
         id: filter
         with:
           # The PR files API truncates at 3,000 entries. Use Git for every
-          # event; compare PRs to their frozen base, pushes to the full range.
+          # event; compare PRs to their frozen base, main pushes to the range
+          # since the newest successful main run.
           token: ''
-          base: ${{ github.event.pull_request.base.sha || github.event.before || github.ref }}
+          base: ${{ github.event.pull_request.base.sha || steps.mainbase.outputs.base }}
           predicate-quantifier: every
           filters: .github/filters.yml
 
@@ -67,8 +80,12 @@ jobs:
         run: CGO_ENABLED=0 go build ./...
       - name: compile tests without running them
         run: go test -exec /bin/true ./...
-      - name: core and adapter boundary
-        run: go test ./cmd/hataori -run '^TestAdaptersOnlyUnderCmd$' -count=1
+      - name: test timing summary
+        run: python3 -m unittest discover -s .github/ci -p 'test_test_timing.py'
+      - name: main diff base
+        run: python3 -m unittest discover -s .github/ci -p 'test_main_diff_base.py'
+      - name: core and adapter boundary and removal allow-list
+        run: go test ./cmd/hataori -run '^(TestAdaptersOnlyUnderCmd|TestRemovalsAreAllowListed)$' -count=1
 
   # The full suites run on pushes to main and train/**. A pull request gates on the
   # cheap checks above plus a local run of its merge result (docs/testing.md).
@@ -101,13 +118,30 @@ jobs:
       - name: isolated worker SSH scenarios
         run: go test -v -count=1 -timeout 2m ./internal/workerssh
       # cmd/hataori runs the daemon, session hosts and a browser for each
-      # end-to-end test, and takes close to 30 minutes on macOS (#625, #1520).
+      # end-to-end test (#625, #1520). Most of its parallel tests wait on
+      # timers and processes, not on the CPU, so more of them run at once
+      # than the runner has cores (#1655). The log shows the run as plain
+      # go test does; each test's times are kept as an artifact (#1655).
+      # sudo drops every variable it is not told to keep, and a test gated
+      # on CI or GITHUB_ACTIONS then skips while the job passes. Each
+      # --require names such a test that must run and pass here (#1952).
       - name: go test in a private process namespace
+        id: gotest
         run: |
-          sudo --preserve-env=HOME,CI unshare --pid --fork --mount-proc \
+          mkdir -p "$RUNNER_TEMP/test-timing"
+          bash .github/ci/go-test-timing.sh all "$RUNNER_TEMP/test-timing/linux-all.json" \
+            --require github.com/yousan/hataori/internal/runner.TestDeferredOwnedHostRecoveryCI -- \
+            sudo --preserve-env=HOME,CI,GITHUB_ACTIONS unshare --pid --fork --mount-proc \
             setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups \
             env "PATH=$PATH" "LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}" \
-            tini -- go test -p 1 -timeout 45m ./...
+            tini -- go test -json -p 1 -parallel 8 -timeout 45m ./...
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.gotest.outcome != 'skipped'
+        with:
+          name: test-timing-linux-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/test-timing/
+          if-no-files-found: error
+          retention-days: 14
 
   # The same code runs on macOS (design, section 6.4).
   test-macos:
@@ -148,8 +182,30 @@ jobs:
         run: go test -v -count=1 -timeout 2m ./internal/workerssh
       - name: build without cgo
         run: CGO_ENABLED=0 go build ./...
+      # cmd/hataori first and alone, then the other packages: beside
+      # internal/workspace and internal/runner on the runner's three cores,
+      # its browser tests took several times as long (#1655). Its tests run
+      # at the default parallelism here: with more at once they only waited
+      # longer for the CPU. Each test's times are kept as in the test job,
+      # and the same --require tests must run and pass (#1952).
       - name: go test
-        run: go test -timeout 45m ./... # as in the test job (#625, #1520)
+        id: gotest
+        run: |
+          mkdir -p "$RUNNER_TEMP/test-timing"
+          status=0
+          bash .github/ci/go-test-timing.sh cmd "$RUNNER_TEMP/test-timing/macos-cmd.json" -- \
+            go test -json -timeout 45m ./cmd/hataori || status=$?
+          bash .github/ci/go-test-timing.sh rest "$RUNNER_TEMP/test-timing/macos-rest.json" \
+            --require github.com/yousan/hataori/internal/runner.TestDeferredOwnedHostRecoveryCI -- \
+            go test -json -timeout 45m $(go list ./... | grep -v '/cmd/hataori$') || status=$?
+          exit $status
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.gotest.outcome != 'skipped'
+        with:
+          name: test-timing-macos-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/test-timing/
+          if-no-files-found: error
+          retention-days: 14
       - name: let the copy of Chrome be removed
         if: always()
         run: chmod -R u+w "$RUNNER_TEMP/chrome" 2>/dev/null || true

@@ -11,12 +11,15 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
 jobs:
   desktop-inputs:
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
     outputs:
       relevant: ${{ steps.paths.outputs.relevant }}
     steps:
@@ -28,17 +31,27 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version-file: desktop/.nvmrc
+      # A main push cancels earlier main runs, so github.event.before may be
+      # a commit the desktop jobs never ran on. Diff from the head of the
+      # newest successful main run of this workflow instead (#1951).
+      - name: Find the newest successful main run
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        id: mainbase
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/ci/main_diff_base.py
       - name: Classify the complete frozen PR or push range
         id: paths
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || steps.mainbase.outputs.base }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
           [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$HEAD_SHA"
           if [[ "$GITHUB_REF" == refs/tags/* ]] ||
-            [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/train/* ]]; then
+            [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/train/* ]] ||
+            [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main && -z "$BASE_SHA" ]]; then
             echo 'relevant=true' >> "$GITHUB_OUTPUT"
           else
             [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$BASE_SHA" =~ [1-9a-f] ]]

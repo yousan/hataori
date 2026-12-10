@@ -45,6 +45,19 @@ func (f *FrontEnd) questionMessage(request, text string, choices []string, multi
 	return m
 }
 
+// confirmationMessage shows exactly the stored text, with its target and
+// other metadata outside it. Drivers split long posts and put choices only
+// on the last part. Lookup and release requests use this same presentation.
+func (f *FrontEnd) confirmationMessage(request, heading, text string) surface.Message {
+	choices := []string{"Approve", "Refuse"}
+	m := f.questionMessage(request, "", choices, false)
+	m.Text = heading + "\n" + f.verbatim(text)
+	if !f.withButtons(choices, false) {
+		m.Text += "\nThis chat service shows no buttons, so this cannot be approved here."
+	}
+	return m
+}
+
 // questionDone returns the row that edits the question with request id,
 // shown with choices, once e answered or withdrew it: the question stays,
 // its choices go, and a line says how it ended. A question shown as text
@@ -71,12 +84,13 @@ func (f *FrontEnd) questionDone(ctx context.Context, r *reader, e control.Event,
 	if err != nil || pos == 0 || q.Approval || !f.withButtons(q.Choices, q.Multi) || answered {
 		return nil, err
 	}
-	end := "(No longer waiting for an answer.)"
+	var answer string
 	if e.Kind == "answer" {
 		var d eventData
 		jsonInto(e.Data, &d)
-		end = "Answered: " + strings.TrimSpace(d.Text)
+		answer = strings.TrimSpace(d.Text)
 	}
+	end := f.questionEnd(e.Scope, e.Kind == "answer", answer)
 	// An edit is not split as a post is: it fits one message. It is a
 	// decoration, so one the service refuses never holds back what follows.
 	m := surface.Message{Text: fitted(strings.TrimSpace(q.Text), end, f.Driver.Limits().MaxText)}
@@ -184,7 +198,7 @@ func (f *FrontEnd) press(s surface.Selection, rest string) {
 		ignored("the press could not be recorded", err)
 		return
 	}
-	api := f.API(control.Caller{From: f.from(s.Author), Scopes: f.scopesIn(conv.Channel), May: control.OpRead | control.OpAnswer})
+	api := f.API(control.Caller{Webhook: s.Author.Kind == surface.Webhook, From: f.from(s.Author), Scopes: f.scopesIn(conv.Channel), May: control.OpRead | control.OpAnswer})
 	err = api.Answer(ctx, request, control.Answer{Text: strings.Join(chosen, ", "), Choices: chosen,
 		Link: &control.LinkRef{Client: f.Name, Channel: conv.Channel, Thread: conv.Thread}})
 	switch {
