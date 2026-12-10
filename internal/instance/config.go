@@ -167,6 +167,10 @@ type Scope struct {
 	// Supervisor is the scope's supervisor (design, section 7.1); nil when
 	// the scope names none.
 	Supervisor *Supervisor
+	// Fallback is "fallback": the agent that the scope's worker threads are
+	// to move to when their own agent's usage window is used up (#2144);
+	// nil when the scope names none. Nothing acts on it yet.
+	Fallback *WorkerFallback
 	// ArchiveWhenAsleep archives the chat threads that hataori opened for
 	// the scope's threads when the thread goes asleep or is closed, where
 	// the chat service can archive (surface.Limits.SetThread).
@@ -174,6 +178,13 @@ type Scope struct {
 	// Language is "language": the chat catalog language of messages shared
 	// in the scope's threads, "en" or "ja"; empty inherits Config.Language.
 	Language string
+}
+
+// WorkerFallback is a scope's "fallback" section.
+type WorkerFallback struct {
+	Agent  string // "agent": a name under "adapters"; required
+	Model  string // "model": empty for the agent's own default
+	Effort string // "effort": empty for the agent's own default
 }
 
 // Supervisor is the "supervisor" section of a scope.
@@ -543,6 +554,7 @@ type fileScope struct {
 	People     []string        `json:"people"`
 	Posters    []string        `json:"posters"`
 	Supervisor *fileSupervisor `json:"supervisor"`
+	Fallback   json.RawMessage `json:"fallback"` // decoded by workerFallback, to name its exact key
 	ShowIn     []string        `json:"show_in"`
 	TrustFiles []string        `json:"trust_files"`
 	Machines   []string        `json:"machines"`
@@ -798,6 +810,9 @@ func ParseConfig(data []byte) (*Config, error) {
 			if _, ok := c.Adapters[sc.Agent]; !ok {
 				return nil, fmt.Errorf("config: key %q: %q is not configured under %q", key+".agent", sc.Agent, "adapters")
 			}
+		}
+		if sc.Fallback, err = workerFallback(s.Fallback, c.Adapters, key+".fallback"); err != nil {
+			return nil, err
 		}
 		if sc.Key == "" {
 			return nil, missing(key + ".key")
@@ -1254,6 +1269,43 @@ func decodeError(err error) error {
 		return fmt.Errorf("config: syntax error at byte %d: %v", se.Offset, err)
 	}
 	return fmt.Errorf("config: %v", err)
+}
+
+// workerFallback decodes a scope's "fallback" section, raw, the value of
+// key: nil when absent. Every error names key or a key inside it.
+func workerFallback(raw json.RawMessage, adapters map[string][]byte, key string) (*WorkerFallback, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	var f struct {
+		Agent  string `json:"agent"`
+		Model  string `json:"model"`
+		Effort string `json:"effort"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&f); err != nil {
+		var te *json.UnmarshalTypeError
+		if errors.As(err, &te) {
+			k := key
+			if te.Field != "" {
+				k += "." + te.Field
+			}
+			return nil, fmt.Errorf("config: key %q must be %s, not %s", k, kindName(te.Type.Kind().String()), te.Value)
+		}
+		if msg, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
+			return nil, fmt.Errorf("config: key %q: unknown key %s", key, msg)
+		}
+		return nil, fmt.Errorf("config: key %q: %v", key, err)
+	}
+	fb := &WorkerFallback{Agent: strings.TrimSpace(f.Agent), Model: strings.TrimSpace(f.Model), Effort: strings.TrimSpace(f.Effort)}
+	if fb.Agent == "" {
+		return nil, missing(key + ".agent")
+	}
+	if _, ok := adapters[fb.Agent]; !ok {
+		return nil, fmt.Errorf("config: key %q: %q is not configured under %q", key+".agent", fb.Agent, "adapters")
+	}
+	return fb, nil
 }
 
 func kindName(k string) string {
