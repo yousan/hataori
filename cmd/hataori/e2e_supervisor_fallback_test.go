@@ -2,15 +2,20 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/yousan/hataori/internal/agent/fake"
 	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/core"
 	"github.com/yousan/hataori/internal/people"
+	"github.com/yousan/hataori/internal/store"
 	"github.com/yousan/hataori/internal/supervisor"
 	"github.com/yousan/hataori/internal/surface"
 	fakesurface "github.com/yousan/hataori/internal/surface/fake"
@@ -253,4 +258,110 @@ func TestSupervisorFallbackRequiresLimitAndKnownFallbackAvailability(t *testing.
 	wt.quiet(t)
 	wt.clock().advance(time.Minute)
 	wt.noTurn(t, sv.ID, 4, "without established fallback availability")
+}
+
+// A message held during the main agent's limit keeps its outside sources
+// (#1909), and when the next wake that carries it runs on the fallback in a
+// new conversation, that conversation is marked before its agent reads it.
+// It stays marked after the fallback's next own wake restores it. A message
+// written in a separate conversation with the supervisor marks only that
+// conversation when it is held, so only the wake can mark the fallback's.
+// Without sources, nothing is marked.
+func TestSupervisorFallbackHeldMessageMarksTheFallbackConversation(t *testing.T) {
+	source := control.OutsideText{Kind: "web", ID: "https://example.invalid/held"}
+	for _, tc := range []struct {
+		name         string
+		conversation bool
+		outside      []control.OutsideText
+	}{
+		{"marked, written in a conversation", true, []control.OutsideText{source}},
+		{"marked, written in its thread", false, []control.OutsideText{source}},
+		{"unmarked, written in a conversation", true, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			wt := newWakeTest(t, func(cfg map[string]any) {
+				cfg["agent"] = fake.Name
+				cfg["adapters"].(map[string]any)[secondAgent] = fake.Config{Command: []string{os.Args[0], "fake"}, Env: []string{"PATH=" + os.Getenv("PATH")}, Confines: true}
+				cfg["scopes"].([]map[string]any)[0]["supervisor"].(map[string]any)["fallback"] = map[string]any{"agent": secondAgent}
+			})
+			var running atomic.Pointer[core.Core]
+			prev := hooksAt(t, wt.r.root).core
+			hooksAt(t, wt.r.root).core = func(c *core.Core) { prev(c); running.Store(c) }
+			sessions := supervisors(t, wt.r.root)
+			stop, owner, sv := wt.start(t)
+			defer func() { owner.Close(); stop() }()
+			id, err := owner.Start(ctx, control.StartRequest{Key: "fallback-sample", Scope: "c2", Thread: "sample", Agent: secondAgent, Repo: wt.repo, Input: control.Input{Text: fallbackUsageScript(wt.clock().Now(), 40)}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			wt.ended(t, id, 1)
+			written := sv.ID
+			if tc.conversation {
+				talk, err := sessions.Load().Converse(ctx, supervisor.Call{Scope: "c1", Key: "separate", From: people.Join(fakeSurface, e2eOwner), Text: "whoami"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				wt.ended(t, talk, 1)
+				written = talk
+			}
+			sendAndRead(t, owner, sv.ID, "main-limit", fallbackUsageScript(wt.clock().Now(), 100)+"\nfail limit")
+			wt.read(t, wt.ended(t, sv.ID, 2))
+
+			caller := control.Caller{Principal: "boss", Scopes: []string{"c1"}, May: control.OpRead | control.OpSend}
+			if err := running.Load().As(caller).Send(ctx, written, "held", control.Input{Text: "reply held-marked-payload", Outside: tc.outside}, control.Deliver); err != nil {
+				t.Fatal(err)
+			}
+			if n := wt.heldCount(); n != 1 {
+				t.Fatalf("%d messages kept during the stop, want 1", n)
+			}
+			marks := func(what string) {
+				t.Helper()
+				current, err := store.CurrentMarks(ctx, wt.db, sv.ID)
+				if err != nil || !slices.Equal(current, tc.outside) {
+					t.Fatalf("%s: the supervisor's conversation is marked by %v (%v), want %v", what, current, err, tc.outside)
+				}
+				var raw string
+				if err := wt.db.QueryRow(`SELECT u.outside FROM turns u JOIN sessions s ON s.id = u.session_id
+					WHERE s.thread_id = ? ORDER BY u.id DESC LIMIT 1`, int64(sv.ID)).Scan(&raw); err != nil {
+					t.Fatal(err)
+				}
+				var turn []control.OutsideText
+				if err := json.Unmarshal([]byte(raw), &turn); err != nil || !slices.Equal(turn, tc.outside) {
+					t.Fatalf("%s: the last turn is marked by %s (%v), want %v", what, raw, err, tc.outside)
+				}
+			}
+
+			_, pos := wt.worker(t, owner, "c1", "fallback-trigger", "reply worker-completed")
+			wt.read(t, pos)
+			got := wt.fallbackWake(t, owner, sv.ID, 1)
+			if !strings.Contains(got[0], "held-marked-payload") {
+				t.Fatalf("the fallback wake does not give the held message:\n%s", got[0])
+			}
+			var agent, key string
+			if err := wt.db.QueryRow(`SELECT agent, outside_key FROM sessions WHERE thread_id=? ORDER BY id DESC LIMIT 1`, int64(sv.ID)).Scan(&agent, &key); err != nil {
+				t.Fatal(err)
+			}
+			if agent != secondAgent || key != "" {
+				t.Fatalf("the held message's wake ran on %s in conversation %q, want %s in the thread's", agent, key, secondAgent)
+			}
+			marks("the fallback's first wake")
+
+			// The fallback's next wake runs in its own conversation and
+			// then restores the first one: it keeps its marks.
+			_, pos = wt.worker(t, owner, "c1", "fallback-again", "reply more-work")
+			wt.read(t, pos)
+			wt.fallbackWake(t, owner, sv.ID, 2)
+			if err := wt.db.QueryRow(`SELECT agent, outside_key FROM sessions WHERE thread_id=? ORDER BY id DESC LIMIT 1`, int64(sv.ID)).Scan(&agent, &key); err != nil {
+				t.Fatal(err)
+			}
+			if agent != secondAgent || key != "" {
+				t.Fatalf("after the fallback's own wake: %s in conversation %q", agent, key)
+			}
+			current, err := store.CurrentMarks(ctx, wt.db, sv.ID)
+			if err != nil || !slices.Equal(current, tc.outside) {
+				t.Fatalf("the restored fallback conversation is marked by %v (%v), want %v", current, err, tc.outside)
+			}
+		})
+	}
 }

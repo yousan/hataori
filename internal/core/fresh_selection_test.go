@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/yousan/hataori/internal/control"
@@ -163,6 +164,100 @@ func TestFreshSelectionDoesNotEscapeBusyAndAdmissionGates(t *testing.T) {
 			}
 			if selected != 0 || candidates != 0 || k.session(t, id) != old {
 				t.Fatalf("gate switched: selections=%d candidates=%d", selected, candidates)
+			}
+		})
+	}
+}
+
+// A wake's outside sources mark the conversation a newly selected agent
+// starts with, in the transaction that accepts the wake and before the
+// agent is launched. That conversation carries the earlier context and is
+// not set aside, so it keeps the thread's earlier marks too (#1909).
+func TestFreshSelectionMarksTheSelectedConversation(t *testing.T) {
+	earlier := control.OutsideText{Kind: "message", ID: "earlier"}
+	wake := control.OutsideText{Kind: "web", ID: "https://example.invalid/held"}
+	for _, tc := range []struct {
+		name          string
+		before, given []control.OutsideText
+		want          []control.OutsideText
+		refused       bool
+	}{
+		{name: "marked", given: []control.OutsideText{wake}, want: []control.OutsideText{wake}},
+		{name: "marked with earlier marks", before: []control.OutsideText{earlier}, given: []control.OutsideText{wake}, want: []control.OutsideText{earlier, wake}},
+		{name: "earlier marks only", before: []control.OutsideText{earlier}, want: []control.OutsideText{earlier}},
+		{name: "unmarked"},
+		{name: "invalid source", given: []control.OutsideText{wake, {}}, refused: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			k := newTalks(t, 2)
+			id := k.kind(t, control.KindSupervisor, "own")
+			k.ready(t, id)
+			k.ends(t, id)
+			k.sleeps(t, id)
+			old := k.session(t, id)
+			if len(tc.before) != 0 {
+				if err := k.core.Store.Update(ctx, func(tx *store.Tx) error {
+					return store.MarkConversation(ctx, tx, id, "", tc.before)
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r := &retiringSelectionRunner{fakeRunner: k.runner}
+			k.core.Runner = r
+			var selectedMarks []control.OutsideText
+			k.core.SelectFresh = func(_ context.Context, tx *store.Tx, _ control.ThreadID, _ int64, _ string) (*FreshSelection, error) {
+				return &FreshSelection{Agent: "other", Selected: func(int64) error {
+					// The marks are bound in the accepting transaction,
+					// before the selection's receipt.
+					var err error
+					selectedMarks, err = store.ConversationMarks(ctx, tx, id, "")
+					return err
+				}}, nil
+			}
+			fresh := k.core.AsFresh(control.Caller{Principal: "owner", Scopes: []string{"s"}, May: all, NoAnswer: true})
+			err := fresh.Send(ctx, id, "wake", control.Input{Text: "digest", Outside: tc.given}, control.Refuse)
+			if tc.refused {
+				if err == nil {
+					t.Fatal("invalid outside source accepted")
+				}
+				marks, err := store.ConversationMarks(ctx, k.core.Store.DB, id, "")
+				if err != nil || len(marks) != len(tc.before) || k.session(t, id) != old || len(r.started) != 0 {
+					t.Fatalf("refused selection left marks=%v (%v) session=%d starts=%v", marks, err, k.session(t, id), r.started)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			next := k.session(t, id)
+			if next == old || len(r.started) != 1 || r.started[0].Session != next {
+				t.Fatalf("no selected launch: old=%d next=%d starts=%+v", old, next, r.started)
+			}
+			if !slices.Equal(selectedMarks, tc.want) {
+				t.Fatalf("marks at the selection's receipt %v, want %v", selectedMarks, tc.want)
+			}
+			var key, raw string
+			if err := k.core.Store.DB.QueryRow(`SELECT outside_key, first_input FROM sessions WHERE id=?`, next).Scan(&key, &raw); err != nil {
+				t.Fatal(err)
+			}
+			if key != "" {
+				t.Fatalf("selected conversation key %q, want the thread's", key)
+			}
+			var first FirstInput
+			if err := json.Unmarshal([]byte(raw), &first); err != nil {
+				t.Fatal(err)
+			}
+			wantContext := "earlier scope context\n"
+			if len(tc.want) != 0 {
+				wantContext = store.OutsideLine(tc.want) + "\n" + wantContext
+			}
+			if first.Context != wantContext || r.started[0].Context != wantContext {
+				t.Fatalf("first input context %q, launch context %q, want %q", first.Context, r.started[0].Context, wantContext)
+			}
+			current, err := store.CurrentMarks(ctx, k.core.Store.DB, id)
+			if err != nil || !slices.Equal(current, tc.want) {
+				t.Fatalf("current marks %v (%v), want %v", current, err, tc.want)
 			}
 		})
 	}

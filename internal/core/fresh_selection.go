@@ -60,6 +60,21 @@ func (c *Core) selectFreshTx(ctx context.Context, tx *store.Tx, thread control.T
 		return nil, err
 	}
 	in.Context = owed + in.Context
+	// The selected agent's first conversation is not set aside: it becomes
+	// the session's resumable conversation and carries the earlier context.
+	// So the wake's outside sources (#1909) mark the thread's conversation
+	// key, with the input, before the agent reads either.
+	if err := store.MarkConversation(ctx, tx, thread, "", in.Outside); err != nil {
+		return nil, err
+	}
+	marks, err := store.ConversationMarks(ctx, tx, thread, "")
+	if err != nil {
+		return nil, err
+	}
+	if len(marks) != 0 {
+		in.Context = store.OutsideLine(marks) + "\n" + in.Context
+	}
+	in.ConversationKey = ""
 	in.Dir, in.PreviousSession, in.AcceptedOperation = dir, sid, control.OpSend
 	in.Wake = false
 	// Closing and replacing are atomic. Shut only drains the already closed
@@ -72,8 +87,8 @@ func (c *Core) selectFreshTx(ctx context.Context, tx *store.Tx, thread control.T
 		return nil, err
 	}
 	now := c.now().UnixMilli()
-	res, err := tx.ExecContext(ctx, `INSERT INTO sessions (thread_id,agent,state,model,effort,first_input,launch,created_at,updated_at)
-		VALUES (?,?,'creating',?,?,?,1,?,?)`, int64(thread), choice.Agent, choice.Model, choice.Effort, string(raw), now, now)
+	res, err := tx.ExecContext(ctx, `INSERT INTO sessions (thread_id,agent,state,model,effort,first_input,launch,created_at,updated_at,outside_key)
+		VALUES (?,?,'creating',?,?,?,1,?,?,'')`, int64(thread), choice.Agent, choice.Model, choice.Effort, string(raw), now, now)
 	if err != nil {
 		return nil, err
 	}
