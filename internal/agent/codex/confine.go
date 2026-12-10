@@ -106,6 +106,20 @@ var confinedFeatures = []string{"shell_tool", "unified_exec", "multi_agent", "go
 
 const confinedInputNote = "In input, (at) stands for @ and (dollar) stands for $. These characters are neutralized before input reaches the CLI so it cannot attach resources or invoke skills. Restore them only in your own answers or arguments to the supplied tools."
 
+// CheckConfined checks the static part of confined launch admission. The
+// executable, login and sandbox are checked at the actual launch.
+func (*Adapter) CheckConfined(model, effort string) error {
+	_, err := confinedLaunchCatalog(model, effort)
+	return err
+}
+
+func confinedLaunchCatalog(model, effort string) ([]byte, error) {
+	if runtime.GOOS != "linux" {
+		return nil, fmt.Errorf("only the captured Linux launch is supported")
+	}
+	return confinedModelCatalog(model, effort)
+}
+
 // confinedLaunch uses no native environment on every turn (codec.go). The
 // outer Linux namespace isolates mutable CLI state and exposes existing CLI
 // authentication read-only: a refresh cannot overwrite the original authentication file. Only
@@ -122,10 +136,7 @@ func (a *Adapter) confinedLaunch(spec agent.Spec) (launch agent.Launch, launchEr
 	refuse := func(why string) (agent.Launch, error) {
 		return agent.Launch{}, fmt.Errorf("%s: confined launch refused: %s", Name, why)
 	}
-	if runtime.GOOS != "linux" {
-		return refuse("only the captured Linux launch is supported")
-	}
-	catalog, err := confinedModelCatalog(spec.Model, spec.Effort)
+	catalog, err := confinedLaunchCatalog(spec.Model, spec.Effort)
 	if err != nil {
 		return refuse(err.Error())
 	}

@@ -169,7 +169,7 @@ func ConfigLayer(sv Scope, forges map[string]forge.Forge) string {
 			}
 			fmt.Fprintf(&b, " No forge answers for %s: there the forge tools, `%s` included, are refused, so do not call them. "+
 				"Say what a thread claims, and that you did not check it", strings.Join(unserved, ", "), ToolDeployed)
-			if autonomy != Watch && sv.WorkerResearch.Supported {
+			if autonomy != Watch && sv.WorkerResearch.Available() {
 				b.WriteString("; when a person needs the check, start a `research` thread for it")
 			}
 			b.WriteString(".")
@@ -181,14 +181,22 @@ func ConfigLayer(sv Scope, forges map[string]forge.Forge) string {
 			"name one when the default's usage window is used up or ahead of pace, with a model it runs or none. Any other agent is refused, and nothing is started.\n",
 			strings.Join(sv.WorkerAgents, ", "), cmp.Or(sv.WorkerAgent, "the default agent"), ToolStart)
 	}
-	if sv.WorkerResearch.Agent == "" {
+	if sv.WorkerResearch.Agent == "" && len(sv.WorkerResearch.Agents) == 0 {
 		b.WriteString("- settings-free research: ordinary-worker adapter capability is not established. Do not request research.\n")
 	} else if sv.WorkerResearch.Supported {
 		fmt.Fprintf(&b, "- settings-free research: ordinary-worker adapter %q supports omitting repository project settings and hooks. Research starts still require the allowed repository, autonomy, approval and budget.\n", sv.WorkerResearch.Agent)
+	} else if len(sv.WorkerResearch.Agents) > 0 {
+		def := "the default ordinary-worker adapter"
+		if sv.WorkerResearch.Agent != "" {
+			def = fmt.Sprintf("ordinary-worker adapter %q", sv.WorkerResearch.Agent)
+		}
+		fmt.Fprintf(&b, "- settings-free research: %s cannot omit repository project settings and hooks, so a research start that names no agent is refused before creating a worker. "+
+			"%s can: a research start runs only when `%s`'s `agent` names one of these. Research starts still require the allowed repository, autonomy, approval and budget. Do not weaken settings isolation.\n",
+			def, strings.Join(sv.WorkerResearch.Agents, ", "), ToolStart)
 	} else {
 		fmt.Fprintf(&b, "- settings-free research: ordinary-worker adapter %q cannot omit repository project settings and hooks. Research starts are refused before creating a worker; this is an adapter capability limit, not a missing repository. Do not retry them or switch providers or weaken settings isolation.\n", sv.WorkerResearch.Agent)
 	}
-	if !sv.WorkerResearch.Supported {
+	if !sv.WorkerResearch.Available() {
 		b.WriteString("If no configured forge can supply the check, use existing worker evidence attributed to that worker; when an independent check is needed, ask the operator for a bounded read-only check and attribute its result. Do not claim an independent verification without that evidence.\n")
 	}
 	// What Budget's API refuses and its Admit holds.
