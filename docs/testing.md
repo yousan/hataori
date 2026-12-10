@@ -1,7 +1,8 @@
 # Testing
 
-On Linux, removal refuses when `lsof` cannot inspect any process it lists,
-including processes unrelated to hataori. Run the suite in a private PID
+On Linux, removal can refuse when `lsof` cannot inspect a process it lists,
+including processes unrelated to hataori (see the bounded exceptions in
+[cleanup configuration](configuration.md#cleanup)). Run the suite in a private PID
 namespace with its own `/proc` when the host has protected processes. CI
 does this with `unshare` and `tini`, dropping privileges to the runner's
 user before starting the reaper and tests. The reaper collects orphaned
