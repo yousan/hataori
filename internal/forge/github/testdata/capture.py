@@ -53,6 +53,15 @@ COMPARES = [
 ]
 
 
+# A conversation longer than the adapter reads: golang/go pull request 51679
+# has more than 300 comments, so its list has pages past the adapter's three.
+# The pages are the adapter's own requests with the page size the test sets.
+NEWEST = [
+    ("long-issue.json", "/repos/golang/go/issues/51679"),
+    ("long-comments-page-1.json", "/repos/golang/go/issues/51679/comments?page=1&per_page=5"),
+]
+
+
 class CaptureError(Exception):
     pass
 
@@ -104,8 +113,8 @@ def scrub_message(message):
 
 
 def main():
-    if len(sys.argv) != 3 or sys.argv[1] not in ("answers", "compare", "ratelimit"):
-        raise CaptureError("Usage: python3 -I capture.py <answers|compare|ratelimit> <out-dir>")
+    if len(sys.argv) != 3 or sys.argv[1] not in ("answers", "compare", "newest", "ratelimit"):
+        raise CaptureError("Usage: python3 -I capture.py <answers|compare|newest|ratelimit> <out-dir>")
     step, directory = sys.argv[1], Path(sys.argv[2])
     token_file = os.environ.get("HATAORI_GITHUB_TOKEN_FILE")
     if step == "ratelimit" and token_file is not None:
@@ -121,6 +130,19 @@ def main():
     if step == "compare":
         for name, path in COMPARES:
             save(directory, name, fetch(opener, path, headers))
+    elif step == "newest":
+        for name, path in NEWEST:
+            answer = fetch(opener, path, headers)
+            save(directory, name, answer)
+        # Read the last two pages that the first page's rel="last" names.
+        links = answer["headers"].get("link", "")
+        match = re.search(r'[?&]page=(\d+)&per_page=5>; rel="last"', links)
+        if match is None:
+            raise CaptureError("First page names no last page")
+        last = int(match.group(1))
+        for number in (last - 1, last):
+            path = f"/repos/golang/go/issues/51679/comments?page={number}&per_page=5"
+            save(directory, f"long-comments-page-{number}.json", fetch(opener, path, headers))
     elif step == "answers":
         sha = None
         for name, path in REQUESTS:

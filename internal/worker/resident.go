@@ -525,7 +525,7 @@ func (r *Resident) probe(ctx context.Context, key workerproto.AgentConfig) worke
 	h.ConfigDir = cfg.ConfigDir
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	state, err := a.Probe(ctx, agent.Spec{ConfigDir: cfg.ConfigDir, NoProjectSettings: true})
+	state, err := a.Probe(ctx, agent.Spec{ConfigDir: cfg.ConfigDir})
 	h.Installed = state.Installed
 	if state.Installed {
 		h.Installation = "installed"
