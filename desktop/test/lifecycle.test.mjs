@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
-import { checkedBinding, checkedRegistration, guiEnvironment, startSetup, startManaged, startLocal, desktopRequest, enableLogin, disableLogin } from '../src/lifecycle.mjs';
+import { checkedBinding, checkedRegistration, guiEnvironment, startSetup, startManaged, startLocal, desktopRequest, enableLogin, disableLogin, waitForDaemon } from '../src/lifecycle.mjs';
+import { refusalMessage } from '../src/refusal.mjs';
 
 test('local Start is independent of login registration and sends private drafts only through stdin', async () => {
   const calls = [];
@@ -78,4 +79,52 @@ test('login actions name only a verified exact service and preserve daemon owner
   assert.equal(calls.flat().includes('-k'), false);
   calls.length = 0; await disableLogin(reg, 501, run);
   assert.deepEqual(calls, [['disable', `gui/501/${label}`], ['bootout', `gui/501/${label}`]]);
+});
+
+// A fake clock: sleep advances it, so the 30 s deadline runs instantly.
+function clock() {
+  let time = 0;
+  return { now: () => time, sleep: async ms => { time += ms; } };
+}
+
+test('an answer from another installation is refused at once as an identity change', async () => {
+  const { now, sleep } = clock(); let inspected = 0, statuses = 0;
+  const waiting = waitForDaemon({ now, sleep, bound: () => ({ Instance: 'bound' }),
+    inspect: async () => { inspected++; return { Instance: 'other' }; },
+    status: async () => { statuses++; return { intent: 'running' }; } });
+  const error = await waiting.then(() => assert.fail('foreign instance accepted'), e => e);
+  assert.equal(inspected, 1); assert.equal(statuses, 0); assert.equal(now(), 0);
+  assert.match(refusalMessage('/fixture/root', error).detail, /Why: The instance changed identity while hataori was opening it\./u);
+});
+
+test('the bound installation, or any when none is bound yet, is ready', async () => {
+  const { now, sleep } = clock();
+  const ready = { Instance: 'bound' };
+  assert.equal(await waitForDaemon({ now, sleep, bound: () => ready, inspect: async () => ready, status: async () => assert.fail('no retry') }), ready);
+  assert.equal(await waitForDaemon({ now, sleep, bound: () => undefined, inspect: async () => ready, status: async () => assert.fail('no retry') }), ready);
+});
+
+test('an unanswered inspect is retried while running until the deadline, then reported as a timeout', async () => {
+  const { now, sleep } = clock(); let inspected = 0;
+  const error = await waitForDaemon({ now, sleep, bound: () => ({ Instance: 'bound' }),
+    inspect: async () => { inspected++; throw new Error('connection refused'); },
+    status: async () => ({ intent: 'running' }) }).then(() => assert.fail('ready without an answer'), e => e);
+  assert.equal(inspected, 60); assert.equal(now(), 30000);
+  assert.match(refusalMessage('/fixture/root', error).detail, /did not become ready within 30 seconds/u);
+});
+
+test('a transient inspect failure is retried until the daemon answers', async () => {
+  const { now, sleep } = clock(); let inspected = 0;
+  const ready = { Instance: 'bound' };
+  assert.equal(await waitForDaemon({ now, sleep, bound: () => ready,
+    inspect: async () => { if (++inspected < 3) throw new Error('connection refused'); return ready; },
+    status: async () => ({ intent: 'running' }) }), ready);
+  assert.equal(inspected, 3); assert.equal(now(), 1000);
+});
+
+test('an unanswered inspect after a persistent stop is reported as stopped', async () => {
+  const { now, sleep } = clock();
+  await assert.rejects(waitForDaemon({ now, sleep, bound: () => undefined,
+    inspect: async () => { throw new Error('connection refused'); },
+    status: async () => ({ intent: 'stopped' }) }), /Persistent stop retained/u);
 });

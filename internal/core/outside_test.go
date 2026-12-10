@@ -78,7 +78,7 @@ func TestOutsideActChangesWithinTheSameTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	proposalOf(t, api.Send(ctx, target, "after-answer", control.Input{Text: "AFTER-ANSWER"}, control.Refuse))
-	_, err := api.Start(ctx, control.StartRequest{Scope: "s", Key: "after-start", Input: control.Input{Text: "AFTER-START"}})
+	_, err := api.Start(ctx, control.StartRequest{Scope: "s", Key: "after-start", Thread: "after-start", Input: control.Input{Text: "AFTER-START"}})
 	proposalOf(t, err)
 	if strings.Contains(f.runner.Calls(), "AFTER") {
 		t.Fatalf("marked action reached runner: %s", f.runner.Calls())
@@ -445,6 +445,122 @@ func TestOutsideSendMarkBetweenPolicyAndAcceptance(t *testing.T) {
 				if got := count(t, f.core.Store, table); got != want {
 					t.Errorf("%s: got %d, want %d", table, got, want)
 				}
+			}
+		})
+	}
+}
+
+// marksAtLaunch records the conversation's marks as each launch reaches the
+// runner, before any agent sees the launch's text.
+type marksAtLaunch struct {
+	*earlierRunner
+	c     *Core
+	marks [][]control.OutsideText
+}
+
+func (r *marksAtLaunch) Start(ctx context.Context, l Launch) error {
+	marks, err := store.CurrentMarks(ctx, r.c.Store.DB, l.Thread)
+	if err != nil {
+		return err
+	}
+	r.marks = append(r.marks, marks)
+	return r.earlierRunner.Start(ctx, l)
+}
+
+// A retried failed conversation is marked by the outside text it is given,
+// in the transaction that stores that text, also while it waits for a place.
+func TestOutsideRetryOfAFailedConversationMarksIt(t *testing.T) {
+	for _, tc := range []struct{ queued, outside bool }{{false, true}, {true, true}, {false, false}, {true, false}} {
+		t.Run(fmt.Sprintf("queued=%t/outside=%t", tc.queued, tc.outside), func(t *testing.T) {
+			ctx := context.Background()
+			k := newKinds(t)
+			sc := k.core.Scopes["s"]
+			sc.ConversationsAtOnce = 1
+			k.core.Scopes["s"] = sc
+			r := &marksAtLaunch{earlierRunner: &earlierRunner{fakeRunner: k.runner}, c: k.core}
+			k.core.Runner = r
+			id := k.start(t, control.KindConversation, "resuming")
+			sid := k.session(t, id)
+			if _, err := k.core.Store.DB.Exec(`UPDATE sessions SET state = 'creating', first_input = json_set(first_input, '$.wake', json('true')) WHERE id = ?`, sid); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := k.core.Store.DB.Exec(`UPDATE threads SET state = 'creating' WHERE id = ?`, int64(id)); err != nil {
+				t.Fatal(err)
+			}
+			if err := k.core.Machine.Apply(ctx, sid, session.Input{Kind: session.Exit, Reason: "resume: conversation unavailable"}); err != nil {
+				t.Fatal(err)
+			}
+			var blocker control.ThreadID
+			if tc.queued {
+				blocker = k.start(t, control.KindConversation, "blocker")
+				if err := k.owner.Send(ctx, blocker, "busy", control.Input{Text: "busy"}, control.Deliver); err != nil {
+					t.Fatal(err)
+				}
+			}
+			in := control.Input{Text: "OUTSIDE-RETRY"}
+			if tc.outside {
+				in.Outside = outsideSource
+			}
+			before := len(r.launches)
+			if err := k.core.RetryConversation(ctx, control.Caller{Principal: "owner", Scopes: []string{"s"}, May: all}, id, "retry", in); err != nil {
+				t.Fatal(err)
+			}
+			wantMarks := 0
+			if tc.outside {
+				wantMarks = 1
+			}
+			marks, err := store.CurrentMarks(ctx, k.core.Store.DB, id)
+			if err != nil || len(marks) != wantMarks {
+				t.Fatalf("marks after the retry was accepted: %v, %v", marks, err)
+			}
+			if tc.queued {
+				if len(r.launches) != before {
+					t.Fatal("retry did not wait for a place")
+				}
+				var raw string
+				if err := k.core.Store.DB.QueryRow(`SELECT input FROM waiting_inputs WHERE thread_id = ? ORDER BY id LIMIT 1`, int64(id)).Scan(&raw); err != nil {
+					t.Fatal(err)
+				}
+				var waiting FirstInput
+				if err := json.Unmarshal([]byte(raw), &waiting); err != nil {
+					t.Fatal(err)
+				}
+				if waiting.Text != "OUTSIDE-RETRY" || len(waiting.Outside) != wantMarks {
+					t.Fatalf("waiting retry lost its sources: %+v", waiting)
+				}
+				bs := k.session(t, blocker)
+				k.agentEvent(t, bs, 2, agent.Event{Kind: agent.TurnEnded, Status: agent.Completed})
+				next, hand, err := k.core.giveNext(ctx, "s", nil)
+				if err != nil || next != id || hand == nil {
+					t.Fatalf("waiting retry: %d, %v", next, err)
+				}
+				if err := hand(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if len(r.launches) != before+1 {
+				t.Fatalf("retry launches: %d, want %d", len(r.launches), before+1)
+			}
+			last := r.launches[len(r.launches)-1]
+			if last.Input.Text != "OUTSIDE-RETRY" || len(last.Input.Outside) != wantMarks || len(r.marks[len(r.marks)-1]) != wantMarks {
+				t.Fatalf("launch %+v saw marks %v", last.Input, r.marks[len(r.marks)-1])
+			}
+			// Under act, the retried conversation's own start and send are
+			// proposals once it is marked.
+			caller := control.Caller{Principal: "owner", Scopes: []string{"s"}, May: all, AsksIn: id, ProposeOutside: true}
+			other := k.start(t, control.KindConversation, "other")
+			_, startErr := k.core.As(caller).Start(ctx, control.StartRequest{Scope: "s", Key: "after-start", Thread: "after-start", Input: control.Input{Text: "AFTER-START"}})
+			sendErr := k.core.As(caller).Send(ctx, other, "after-send", control.Input{Text: "AFTER-SEND"}, control.Deliver)
+			if !tc.outside {
+				if startErr != nil || sendErr != nil {
+					t.Fatalf("unmarked retry acted through proposals: %v, %v", startErr, sendErr)
+				}
+				return
+			}
+			proposalOf(t, startErr)
+			proposalOf(t, sendErr)
+			if strings.Contains(k.runner.Calls(), "AFTER") {
+				t.Fatalf("marked action reached runner: %s", k.runner.Calls())
 			}
 		})
 	}
