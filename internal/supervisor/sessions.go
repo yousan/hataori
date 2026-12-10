@@ -42,8 +42,8 @@ const StartKey = "hataori-supervisor"
 // FirstInput is the first message of a supervisor's thread. Its first line
 // is the thread's title.
 const FirstInput = "Supervisor of this channel\n" +
-	"You are this channel's supervisor. Read your notes in notes/, your files AGENTS.md, SOUL.md, USER.md and IDENTITY.md, " +
-	"those that are there, and what is in docs/. " +
+	"You are this channel's supervisor. Read your index note " + NotesIndex + ", and the notes it names when you need them, not all of notes/; " +
+	"your files AGENTS.md, SOUL.md, USER.md and IDENTITY.md, those that are there; and what is in docs/. " +
 	"Then reply with one line saying you are ready, in the language your files or your instructions ask for."
 
 // DefaultEffort is the effort of a supervisor whose config names none.
@@ -75,6 +75,11 @@ type Scope struct {
 	// WorkerResearch is derived from loaded ordinary-worker adapter metadata,
 	// independently of Agent, before assembling instructions/config digests.
 	WorkerResearch ResearchCapability
+	// WorkerAgent is the agent a thread it starts runs when its start names
+	// none, and WorkerAgents every agent a start may name (core's
+	// WorkerAgents); derived like WorkerResearch.
+	WorkerAgent  string
+	WorkerAgents []string
 	// Autonomy is Watch, Propose or Act: what its token's connection may
 	// do on its own (Caller). It is read when the token is bound, at each
 	// launch and after a restart.

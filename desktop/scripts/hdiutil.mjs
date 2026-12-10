@@ -18,12 +18,18 @@ export async function retryHdiutil(args, {
   log = message => console.error(message),
   // A busy detach can finish unmounting before its failed command returns.
   onBusy = async () => false,
+  // Called immediately before each attempt after the first, after the wait:
+  // the arguments for that attempt, or null when nothing is left to do.
+  retryArgs = async () => args,
 } = {}) {
   const command = args[0];
   for (let attempt = 1; attempt <= 4; attempt++) {
     const force = command === 'detach' && attempt === 4;
+    const current = attempt === 1 ? args : await retryArgs();
+    if (current === null) return;
+    if (!Array.isArray(current) || current[0] !== command) throw new Error('hdiutil retries must repeat the same command');
     try {
-      return run(...(force ? ['detach', '-force', ...args.slice(1)] : args));
+      return run(...(force ? ['detach', '-force', ...current.slice(1)] : current));
     } catch (error) {
       const busy = error.status === 16 || /resource busy/iu.test(`${error.stderr ?? ''}\n${error.stdout ?? ''}`);
       // Hosted convert can return exit 1 with this exact captured diagnostic.

@@ -10,9 +10,10 @@
 // the numbers go on across restarts.
 //
 // The runner names no agent. It reads an agent's terminal only for a codec
-// whose Open asked to watch it (agent.Actions.WatchScreen), and only until
-// the codec ends the watch (agent.Actions.StopScreen); otherwise the end of
-// a terminal log is asked of the host only to be shown to a person.
+// that asked to watch it (agent.Actions.WatchScreen), at Open or again for
+// a later input of a local session, and only until the codec ends the watch
+// (agent.Actions.StopScreen); otherwise the end of a terminal log is asked
+// of the host only to be shown to a person.
 package runner
 
 import (
@@ -193,7 +194,7 @@ type live struct {
 	failed bool   // the start timed out; the session is being stopped
 	ended  bool   // the follower finished; delayed dispatch must not use its codec
 	asleep bool   // put to sleep: its agent is being stopped, and nothing more is read
-	screen bool   // the codec watches the terminal; until it says StopScreen
+	screen bool   // the codec watches the terminal: from WatchScreen until it says StopScreen
 	seenTo uint64 // the position in the host's run up to which the codec was given its terminal
 	// stale: the session was launched with another config than a launch
 	// would be given now, and is put to sleep once it is idle (compare, set
@@ -2199,15 +2200,43 @@ func (r *Runner) watchScreen(lv *live, b *batch) {
 		r.watchRemoteScreen(lv, b)
 		return
 	}
-	since := func(from uint64) ([]byte, uint64) { return r.own().Since(r.window(lv.dir), from) }
-	if _, ok := heldOf(lv.dir); ok {
-		since = func(from uint64) ([]byte, uint64) { return heldScreen(lv.dir, from) }
-	}
-	data, next := since(lv.seenTo)
+	// From the batch's offset: a watch resumed in this batch (resumeScreen)
+	// starts where the terminal stood then.
+	data, next := r.screenSince(lv, b.screenOffset)
 	b.screenOffset = next
 	if len(data) > 0 {
 		r.decode(lv, b, agent.Screen, data)
 	}
+}
+
+// screenSince returns what the agent wrote to its local terminal after
+// position from, and the position after it.
+func (r *Runner) screenSince(lv *live, from uint64) ([]byte, uint64) {
+	if _, ok := heldOf(lv.dir); ok {
+		return heldScreen(lv.dir, from)
+	}
+	return r.own().Since(r.window(lv.dir), from)
+}
+
+// resumeScreen watches the terminal again for a codec that asked for it
+// after Open (agent.Actions.WatchScreen), from where the terminal stands
+// now: output written before it is not given. It reports the position, and
+// false when the watch is not resumed: it is watched already, or the
+// session's terminal cannot be given from now on. A session on another
+// machine is not: its screen is a retained source replayed from where it
+// was first read, and a read from later would keep all of it. A taken-in
+// window is not either: its codec reads no stream. Neither does the host
+// tell where its terminal ends.
+func (r *Runner) resumeScreen(lv *live) (uint64, bool) {
+	if lv.screen || lv.remote || lv.taken != nil {
+		return 0, false
+	}
+	_, end := r.screenSince(lv, math.MaxUint64)
+	if end == math.MaxUint64 {
+		return 0, false // the host did not answer: the watch reads nothing
+	}
+	lv.screen = true
+	return end, true
 }
 
 // decode runs one line through the codec and keeps what it gave.
@@ -2219,6 +2248,13 @@ func (r *Runner) decode(lv *live, b *batch, src agent.Source, l []byte) {
 	a := lv.codec.Decode(src, l)
 	if a.StopScreen {
 		lv.screen = false
+	}
+	if a.WatchScreen {
+		// Now, as StopScreen is: a later line of this batch may end it again.
+		if end, ok := r.resumeScreen(lv); ok {
+			b.screenOffset = end
+		}
+		a.WatchScreen = false
 	}
 	for _, e := range a.Events {
 		if e.Kind == agent.Unknown {
@@ -2668,6 +2704,13 @@ func (r *Runner) do(lv *live, a agent.Actions) error {
 // act hands input to the agent through its holder and answers waiting hook
 // calls. It returns the first error, which it has logged.
 func (r *Runner) act(lv *live, a agent.Actions) error {
+	if a.WatchScreen {
+		// Before the keys: what they make the agent draw is read.
+		if end, ok := r.resumeScreen(lv); ok {
+			lv.seenTo = end
+		}
+		a.WatchScreen = false
+	}
 	if err := r.revalidateActions(lv, a); err != nil {
 		if a.KeysFailed != nil {
 			a.KeysFailed(true)

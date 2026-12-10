@@ -125,6 +125,18 @@ type deferredReader interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
+// undecodableDeferred marks a stored deferred record that was read but whose
+// data or batch does not decode. Unlike a failed read it is decided: no retry
+// can decode it. The record's id and state are still filled in.
+type undecodableDeferred struct{ error }
+
+func (e undecodableDeferred) Unwrap() error { return e.error }
+
+func isUndecodableDeferred(err error) bool {
+	var u undecodableDeferred
+	return errors.As(err, &u)
+}
+
 func readDeferred(ctx context.Context, q deferredReader, where string, args ...any) (r deferredRecord, err error) {
 	var raw, batch string
 	var created, updated int64
@@ -134,11 +146,11 @@ func readDeferred(ctx context.Context, q deferredReader, where string, args ...a
 		return r, readFailed(err)
 	}
 	if err = json.Unmarshal([]byte(raw), &r.payload); err != nil {
-		return r, err
+		return r, undecodableDeferred{err}
 	}
 	if batch != "" {
 		if err = json.Unmarshal([]byte(batch), &r.batch); err != nil {
-			return r, err
+			return r, undecodableDeferred{err}
 		}
 	}
 	r.Text = r.payload.Text
