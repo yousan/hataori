@@ -16,8 +16,8 @@ export async function retryHdiutil(args, {
   run = hdiutil,
   sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
   log = message => console.error(message),
-  // A busy detach can finish unmounting before its failed command returns.
-  onBusy = async () => false,
+  // Detach can fail after the image has already gone, even without busy.
+  onError = async () => false,
   // Called immediately before each attempt after the first, after the wait:
   // the arguments for that attempt, or null when nothing is left to do.
   retryArgs = async () => args,
@@ -31,13 +31,13 @@ export async function retryHdiutil(args, {
     try {
       return run(...(force ? ['detach', '-force', ...current.slice(1)] : current));
     } catch (error) {
+      if (await onError()) return;
       const busy = error.status === 16 || /resource busy/iu.test(`${error.stderr ?? ''}\n${error.stdout ?? ''}`);
       // Hosted convert can return exit 1 with this exact captured diagnostic.
       // Do not generalize exit 1, EAGAIN text, or other commands to busy.
       const convertUnavailable = command === 'convert' && error.status === 1 &&
         error.stderr?.trim() === 'hdiutil: convert failed - Resource temporarily unavailable';
       if (!['create', 'convert', 'detach'].includes(command) || !(busy || convertUnavailable)) throw error;
-      if (await onBusy()) return;
       if (attempt === 4) throw error;
       const delay = attempt * 1000;
       const nextForce = command === 'detach' && attempt === 3 ? ' with -force' : '';

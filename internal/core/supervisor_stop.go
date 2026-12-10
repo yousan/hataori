@@ -25,7 +25,7 @@ import (
 // for the limit until the waker read it, so that nothing gets in between.
 // A caller that may not answer, the waker itself, has its input refused as
 // busy instead: its wake is made again once the stop ends.
-func (c *Core) limitHeldTx(ctx context.Context, tx *store.Tx, scope string, id control.ThreadID, caller control.Caller, in control.Input) (bool, error) {
+func (c *Core) limitHeldTx(ctx context.Context, tx *store.Tx, scope string, id control.ThreadID, caller control.Caller, in control.Input, selectedStop uint64) (bool, error) {
 	var kind string
 	if err := tx.QueryRowContext(ctx, `SELECT kind FROM threads WHERE id = ?`, int64(id)).Scan(&kind); err != nil {
 		return false, fmt.Errorf("core: send to %v: %w", id, err)
@@ -36,6 +36,15 @@ func (c *Core) limitHeldTx(ctx context.Context, tx *store.Tx, scope string, id c
 	stopped, err := limitStoppedTx(ctx, tx, scope, id)
 	if err != nil || !stopped {
 		return false, err
+	}
+	if caller.NoAnswer && selectedStop != 0 {
+		var exact bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM supervisor_stops WHERE scope=? AND pos=? AND active=1)`, scope, int64(selectedStop)).Scan(&exact); err != nil {
+			return false, err
+		}
+		if exact {
+			return false, nil
+		}
 	}
 	if caller.NoAnswer {
 		return false, fmt.Errorf("core: send to %v: its agent's usage limit stops it: %w", id, ErrBusy)

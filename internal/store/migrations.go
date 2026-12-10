@@ -937,6 +937,7 @@ var migrations = []Migration{
 	{Name: "supervisor_held.outside", Up: execAll(
 		`ALTER TABLE supervisor_held ADD COLUMN outside TEXT NOT NULL DEFAULT '[]'`,
 	)},
+	supervisorFallbackMigration,
 	supervisorHeldResetMigration,
 }
 

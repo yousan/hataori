@@ -10,6 +10,7 @@ Real output of the interactive `claude` CLI, for testing the adapter's codec. Th
 - `2.1.330/`: Claude Code 2.1.330, on 2026-11-23 (also in `2.1.330/VERSION`), on Linux: `usage`, taken by `capture.py` for #675, with the transcript's line count at each hook call (see below).
 - `2.1.331/`: Claude Code 2.1.331, on 2026-11-25 (also in `2.1.331/VERSION`), on Linux: `held_notification`, taken by `capture.py` for #593, `failure_background`, `interrupt_background`, `failure_resumed` and `failure_monitor`, taken by it for #801 (see "Turns that end without the list of background tasks"), `trust_notice_*`, taken by `TestLiveTrustFiles` for #707 (see "The folder-trust dialog below a notice"), and `trust_permissions_*`, taken by it for #596 (see "The folder-trust dialog with a permission warning").
 - `2.1.332/`: Claude Code 2.1.332, on 2026-11-25 (also in `2.1.332/VERSION`), on Linux: `trust_notice_off_*`, taken by `TestLiveTrustFiles` for #728 (see "The folder-trust dialog below a notice"), `trust_files_env` and `trust_line_*`, taken by it for #730 and #758 (see "The folder-trust dialog that names files"), `trust_warnings_*`, taken by it for #752, and `trust_marks_*`, taken by it for #760 (see "The folder-trust dialog with several warnings"); `mention_*`, taken by `mention.py` for #887 (see "Mentions in a pasted text"); `writes_*`, taken by `writes.py` for #868 on 2026-11-26 (see "What a confined session can write with").
+- `2.1.341/`: Claude Code 2.1.341, on 2026-12-10 (also in `2.1.341/VERSION`), on Linux: `trust`, taken by `capture.py`, and `trust_answered`, taken by `TestLiveFolderTrust`, for #2177 (see "The folder-trust dialog in lower case").
 - `capture.py` took them (`confine.py`, the `confine_*` ones, `mention.py`, the `mention_*` ones, and `writes.py`, the `writes_*` ones); `scrub.py` made them committable. `captures_test.go` in the package fails when a capture holds a home directory path, an e-mail address, an unscrubbed UUID or something shaped like a token.
 
 ## How they were taken
@@ -142,6 +143,13 @@ None of these trusts a directory for an interactive session in advance:
 - The security documentation (code.claude.com/docs/en/security): the trust dialog appears in an interactive session for a folder not trusted. In the home directory, trust is held for the session only, and "there is no setting to persist it".
 - The permissions documentation (code.claude.com/docs/en/permissions): trusting a parent folder does not cover a nested repository, so a clone inside a trusted directory still gets the dialog.
 - The environment-variable documentation (code.claude.com/docs/en/env-vars): the only trust-related variable is `CLAUDE_CODE_DISABLE_ULTRAREVIEW_TRUST_CHECK`, for `claude ultrareview` alone. The binary also holds `CLAUDE_CODE_IGNORE_PERSISTED_TRUST`, which does the opposite, and variables of background sessions; none of them is documented for this.
+
+## The folder-trust dialog in lower case (2.1.341, taken for #2177)
+
+Since 2.1.341 the dialog's footer is `enter to confirm · esc to cancel`; up to 2.1.340 it was `Enter to confirm · Esc to cancel`. The codec read only the old footer, so it never answered the dialog and every new start ended as blocked at start. The rest of the dialog's text is unchanged; only its "Security guide" line is now drawn as one terminal hyperlink (`ESC]8;id=...;<link> BEL`) instead of word by word.
+
+- `2.1.341/trust/terminal.raw`: by `capture.py RAW_DIR trust` with the setup above (160 columns). The dialog, never answered, then the CLI's questions to the terminal.
+- `2.1.341/trust_answered/`: by `TestLiveFolderTrust` with the codec's fix (80 columns), as for 2.1.326. `screen-04` is the dialog; `screen-01` to `-03` set up the terminal, and `screen-05` and `-06` are the CLI's questions to it; `screen-07` redraws the choices with the cursor on "Yes, I trust this folder". `keys.txt` holds Down after `screen-06` and Enter after `screen-07`; `hooks/` holds `SessionStart` (`source: startup`) and `SessionEnd` after `/exit`. The recorder names hook files by time only, so they were renamed `<time>-<event>.json` before `scrub.py` ran. 2.1.341 puts the scratchpad under `/tmp/claude-<uid>/s/<id>/` without the session id, which `scrub.py` does not replace; the id in the two hook files was set to `000000000000` by hand.
 
 ## The first Enter lost (2.1.327, taken for #178)
 
