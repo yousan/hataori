@@ -123,6 +123,9 @@ type Remover struct {
 	// any path segment; one with a slash matches the path from the top of
 	// the repository, or a leading part of it. Both use path.Match.
 	Disposable []string
+	// UnreadableIgnore names Linux commands that the operator guarantees
+	// never work in workspaces. It applies only to unreadable own-user files.
+	UnreadableIgnore []string
 	// OtherRoots are the other hataori roots on this host. A remote under
 	// any of them, or under Maker.Root, does not count.
 	OtherRoots []string
@@ -708,6 +711,8 @@ type checker struct {
 	// those of linked worktrees, what is left of one, and repositories with a
 	// commondir.
 	parts []string
+	// procRoot replaces /proc in Linux process-policy tests.
+	procRoot string
 	// trees and gitDirs are the work trees and the git directories find
 	// returned; the git directory of a work tree is its .git.
 	trees, gitDirs map[string]bool
@@ -2687,7 +2692,8 @@ func readGitfile(p string) (string, error) {
 // failing lsof refuses, and so does one that does not report a directory
 // this check holds open, the workspace itself: that shows that the names
 // and the inode numbers lsof prints are the ones compared with. Files
-// lsof cannot inspect refuse too: even root may lack permission.
+// lsof cannot inspect refuse too, except for the bounded Linux policy
+// described by unreadableProcess: even root may lack permission.
 func (c *checker) processes() error {
 	top, ok := lsofName(c.top)
 	if !ok {
@@ -2736,7 +2742,15 @@ func (c *checker) processes() error {
 						retry = true
 						continue
 					}
-					return &Refusal{Reason: UnknownUse, Detail: "lsof cannot inspect what " + f.use()}
+					ignore, command := c.unreadableProcess(f)
+					if ignore {
+						continue
+					}
+					detail := "lsof cannot inspect what " + f.use()
+					if command != "" {
+						detail += " (command " + strconv.Quote(command) + ")"
+					}
+					return &Refusal{Reason: UnknownUse, Detail: detail}
 				}
 				id, hasID := f.id()
 				if f.name == top || strings.HasPrefix(f.name, top+"/") || strings.HasPrefix(f.name, top+" ") {

@@ -10,9 +10,10 @@
 // the numbers go on across restarts.
 //
 // The runner names no agent. It reads an agent's terminal only for a codec
-// whose Open asked to watch it (agent.Actions.WatchScreen), and only until
-// the codec ends the watch (agent.Actions.StopScreen); otherwise the end of
-// a terminal log is asked of the host only to be shown to a person.
+// that asked to watch it (agent.Actions.WatchScreen), at Open or again for
+// a later input of a local session, and only until the codec ends the watch
+// (agent.Actions.StopScreen); otherwise the end of a terminal log is asked
+// of the host only to be shown to a person.
 package runner
 
 import (
@@ -91,6 +92,10 @@ type Runner struct {
 	// BackgroundWait is how long the count of a turn that did not complete
 	// holds (background); session.BackgroundWait when zero.
 	BackgroundWait time.Duration
+	// CompletedBackgroundWait is how long the count of a turn that
+	// completed holds (background); session.CompletedBackgroundWait when
+	// zero.
+	CompletedBackgroundWait time.Duration
 	// UsageDrain is usageDrain's bound; 2 s when zero.
 	UsageDrain   time.Duration
 	ContextBytes int // the cap on the earlier context a replacing session starts with; 8192 when zero
@@ -190,7 +195,7 @@ type live struct {
 	failed bool   // the start timed out; the session is being stopped
 	ended  bool   // the follower finished; delayed dispatch must not use its codec
 	asleep bool   // put to sleep: its agent is being stopped, and nothing more is read
-	screen bool   // the codec watches the terminal; until it says StopScreen
+	screen bool   // the codec watches the terminal: from WatchScreen until it says StopScreen
 	seenTo uint64 // the position in the host's run up to which the codec was given its terminal
 	// stale: the session was launched with another config than a launch
 	// would be given now, and is put to sleep once it is idle (compare, set
@@ -254,32 +259,59 @@ func (r *Runner) backgroundWait() time.Duration {
 	return session.BackgroundWait
 }
 
+// backgroundWaitFor is how long the count of a turn that ended with
+// outcome holds without news (background).
+func (r *Runner) backgroundWaitFor(outcome string) time.Duration {
+	if outcome == session.Failure {
+		return r.backgroundWait()
+	}
+	return r.completedBackgroundWait()
+}
+
+func (r *Runner) completedBackgroundWait() time.Duration {
+	if r.CompletedBackgroundWait > 0 {
+		return r.CompletedBackgroundWait
+	}
+	return session.CompletedBackgroundWait
+}
+
 // background returns how many background tasks the session's last turn in
 // its current agent process left running, 0 without such a turn. The count
-// of a turn that completed holds until the next turn ends. That of a turn
-// that failed, was stopped or met a usage limit holds only until the
-// session reported nothing for backgroundWait: whether its tasks still run
-// may never be learned, as when the turn that would say so fails too.
+// of a turn that completed holds until the next turn ends, or until the
+// session reported nothing for completedBackgroundWait: a task that never
+// ends, such as a watch loop that matches itself, would otherwise keep the
+// agent running without a bound (#2189). That of a turn that failed, was
+// stopped or met a usage limit holds only until the session reported
+// nothing for backgroundWait: whether its tasks still run may never be
+// learned, as when the turn that would say so fails too.
 // stopped says that somebody stopped the turn (Stop), and that it ended by that.
 // The subagents' ends reported since the turn lower the count, unless the
 // session's agent reports each end in a turn of its own: then the task's
 // work is not done before that turn (agent.ReportsBackgroundEnds).
 func (r *Runner) background(ctx context.Context, tx *store.Tx, id int64) (n int, stopped bool, err error) {
+	n, _, stopped, err = r.backgroundStale(ctx, tx, id)
+	return n, stopped, err
+}
+
+// backgroundStale is background, with stale the count it took as ended for
+// want of news: the tasks of a turn that the session reported nothing for
+// since its wait.
+func (r *Runner) backgroundStale(ctx context.Context, tx *store.Tx, id int64) (n, stale int, stopped bool, err error) {
 	var outcome, reason, by, name string
 	var updated int64
 	err = tx.QueryRowContext(ctx, `SELECT t.background, t.status, t.reason, t.stopped_by, s.updated_at, s.agent FROM turns t
 		JOIN sessions s ON s.id = t.session_id WHERE t.session_id = ? AND t.id > s.agent_after_turn
 		ORDER BY t.id DESC LIMIT 1`, id).Scan(&n, &outcome, &reason, &by, &updated, &name)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, false, nil
+		return 0, 0, false, nil
 	}
 	if err == nil && !agent.ReportsBackgroundEnds(r.Adapters[name]) {
 		n, err = remainingBackground(ctx, tx, id, n)
 	}
-	if err == nil && outcome == session.Failure && r.activeAge(ctx, tx, id, time.UnixMilli(updated)) >= r.backgroundWait() {
-		n = 0
+	if err == nil && n > 0 && r.activeAge(ctx, tx, id, time.UnixMilli(updated)) >= r.backgroundWaitFor(outcome) {
+		n, stale = 0, n
 	}
-	return n, reason == session.ReasonInterrupted && by != "", err
+	return n, stale, reason == session.ReasonInterrupted && by != "", err
 }
 
 // usageDrain bounds how long the agent of a session that hataori puts to
@@ -2190,15 +2222,43 @@ func (r *Runner) watchScreen(lv *live, b *batch) {
 		r.watchRemoteScreen(lv, b)
 		return
 	}
-	since := func(from uint64) ([]byte, uint64) { return r.own().Since(r.window(lv.dir), from) }
-	if _, ok := heldOf(lv.dir); ok {
-		since = func(from uint64) ([]byte, uint64) { return heldScreen(lv.dir, from) }
-	}
-	data, next := since(lv.seenTo)
+	// From the batch's offset: a watch resumed in this batch (resumeScreen)
+	// starts where the terminal stood then.
+	data, next := r.screenSince(lv, b.screenOffset)
 	b.screenOffset = next
 	if len(data) > 0 {
 		r.decode(lv, b, agent.Screen, data)
 	}
+}
+
+// screenSince returns what the agent wrote to its local terminal after
+// position from, and the position after it.
+func (r *Runner) screenSince(lv *live, from uint64) ([]byte, uint64) {
+	if _, ok := heldOf(lv.dir); ok {
+		return heldScreen(lv.dir, from)
+	}
+	return r.own().Since(r.window(lv.dir), from)
+}
+
+// resumeScreen watches the terminal again for a codec that asked for it
+// after Open (agent.Actions.WatchScreen), from where the terminal stands
+// now: output written before it is not given. It reports the position, and
+// false when the watch is not resumed: it is watched already, or the
+// session's terminal cannot be given from now on. A session on another
+// machine is not: its screen is a retained source replayed from where it
+// was first read, and a read from later would keep all of it. A taken-in
+// window is not either: its codec reads no stream. Neither does the host
+// tell where its terminal ends.
+func (r *Runner) resumeScreen(lv *live) (uint64, bool) {
+	if lv.screen || lv.remote || lv.taken != nil {
+		return 0, false
+	}
+	_, end := r.screenSince(lv, math.MaxUint64)
+	if end == math.MaxUint64 {
+		return 0, false // the host did not answer: the watch reads nothing
+	}
+	lv.screen = true
+	return end, true
 }
 
 // decode runs one line through the codec and keeps what it gave.
@@ -2210,6 +2270,13 @@ func (r *Runner) decode(lv *live, b *batch, src agent.Source, l []byte) {
 	a := lv.codec.Decode(src, l)
 	if a.StopScreen {
 		lv.screen = false
+	}
+	if a.WatchScreen {
+		// Now, as StopScreen is: a later line of this batch may end it again.
+		if end, ok := r.resumeScreen(lv); ok {
+			b.screenOffset = end
+		}
+		a.WatchScreen = false
 	}
 	for _, e := range a.Events {
 		if e.Kind == agent.Unknown {
@@ -2659,6 +2726,13 @@ func (r *Runner) do(lv *live, a agent.Actions) error {
 // act hands input to the agent through its holder and answers waiting hook
 // calls. It returns the first error, which it has logged.
 func (r *Runner) act(lv *live, a agent.Actions) error {
+	if a.WatchScreen {
+		// Before the keys: what they make the agent draw is read.
+		if end, ok := r.resumeScreen(lv); ok {
+			lv.seenTo = end
+		}
+		a.WatchScreen = false
+	}
 	if err := r.revalidateActions(lv, a); err != nil {
 		if a.KeysFailed != nil {
 			a.KeysFailed(true)
@@ -2823,8 +2897,9 @@ func (r *Runner) checkIdle(lv *live) {
 		return
 	}
 	slept := false
+	var background, stale int
 	err := r.Store.Update(ctx, func(tx *store.Tx) error {
-		slept = false
+		slept, stale = false, 0
 		var state string
 		var updated int64
 		if err := tx.QueryRowContext(ctx, `SELECT state, updated_at FROM sessions WHERE id = ?`, lv.id).Scan(&state, &updated); err != nil {
@@ -2834,7 +2909,8 @@ func (r *Runner) checkIdle(lv *live) {
 			return nil
 		}
 		var open int
-		background, _, err := r.background(ctx, tx, lv.id)
+		var err error
+		background, stale, _, err = r.backgroundStale(ctx, tx, lv.id)
 		if err != nil {
 			return err
 		}
@@ -2855,6 +2931,7 @@ func (r *Runner) checkIdle(lv *live) {
 		return
 	}
 	if slept {
+		r.logStaleBackground(lv.id, stale)
 		lv.asleep = true
 		r.at("before idle stop")
 		go r.stop(lv.dir, time.Second, 2*time.Second)
@@ -2910,9 +2987,9 @@ func (r *Runner) sleepIfIdleAt(ctx context.Context, lv *live, idleAt int64) (boo
 	if r.attached(lv) {
 		return false, nil
 	}
-	slept := false
+	slept, stale := false, 0
 	err := r.Store.Update(ctx, func(tx *store.Tx) error {
-		slept = false
+		slept, stale = false, 0
 		var state string
 		var updated, attachRequested int64
 		if err := tx.QueryRowContext(ctx, `SELECT state, updated_at, attach_requested_at FROM sessions WHERE id = ?`, id).Scan(&state, &updated, &attachRequested); err != nil {
@@ -2924,10 +3001,11 @@ func (r *Runner) sleepIfIdleAt(ctx context.Context, lv *live, idleAt int64) (boo
 		if attachRequested > 0 && time.Since(time.UnixMilli(attachRequested)) < r.idlePeriod() {
 			return nil
 		}
-		background, _, err := r.background(ctx, tx, id)
+		background, n, _, err := r.backgroundStale(ctx, tx, id)
 		if err != nil {
 			return err
 		}
+		stale = n
 		// Input this run's agent was given and no turn has reported yet, as
 		// a message the codec held until the last turn ended. A row an
 		// earlier run left, which nothing reports any more, does not count.
@@ -2951,9 +3029,19 @@ func (r *Runner) sleepIfIdleAt(ctx context.Context, lv *live, idleAt int64) (boo
 		return false, fmt.Errorf("runner: putting session %d to sleep: %w", id, err)
 	}
 	if slept {
+		r.logStaleBackground(id, stale)
 		lv.drain = time.Now().Add(r.usageDrain())
 	}
 	return slept, nil
+}
+
+// logStaleBackground records, for a session put to sleep, that it was put
+// to sleep with stale background tasks of its last turn: tasks it reported
+// nothing for since their wait (background), whose end it never learned.
+func (r *Runner) logStaleBackground(id int64, stale int) {
+	if stale > 0 {
+		r.Log.Info("asleep with background tasks that gave no news", "session", id, "background", stale)
+	}
 }
 
 // attached reports whether a person's terminal is attached to the

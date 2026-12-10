@@ -76,7 +76,7 @@ func (f *FrontEnd) trackerMessage(ctx context.Context, o reportOffer) (surface.M
 			status = text.render(key, "host", send.host)
 		} else {
 			switch send.state {
-			case "summarizing", "sending", "no", "limited", "summary_failed", "unconfirmed", "stopped":
+			case "summarizing", "sending", "no", "limited", "summary_failed", "unconfirmed", "stopped", "owner_changed":
 				status = text.render("tracker.status." + send.state)
 			}
 			status += text.render("tracker.attempt_destination", "host", send.host)
@@ -278,9 +278,6 @@ func (f *FrontEnd) chooseReportSend(ctx context.Context, id int64, action string
 	var reserved bool
 	err = f.Outbox.Store.Update(ctx, func(tx *store.Tx) error {
 		state := "sending"
-		if f.reportOwnerProvenance() != provenance {
-			state = "stopped"
-		}
 		if action == "auto" || action == "always" {
 			generation, _, err := f.reportConsent(ctx, tx)
 			if err != nil {
@@ -289,6 +286,11 @@ func (f *FrontEnd) chooseReportSend(ctx context.Context, id int64, action string
 			if generation == 0 || generation != sharingGeneration {
 				state = "stopped"
 			}
+		}
+		// A changed identity mapping also voids automatic consent; name
+		// the cause, which applies to a one-time send as well.
+		if f.reportOwnerProvenance() != provenance {
+			state = "owner_changed"
 		}
 		var attempts int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM report_sends WHERE reserved_at>?`, f.now().Add(-time.Hour).UnixMilli()).Scan(&attempts); err != nil {

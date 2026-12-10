@@ -16,9 +16,7 @@ var layerFile string
 var Layer = strings.TrimSuffix(layerFile, "\n")
 
 // NotesIndex is the one note that a wake starts from, besides its own text,
-// as the layer tells it; the supervisor keeps it within NotesIndexMax and
-// opens its other notes by name when a wake needs them (#2147).
-const (
-	NotesIndex    = "notes/index.md"
-	NotesIndexMax = 8 << 10
-)
+// as the layer tells it; the supervisor keeps it within the size the layer
+// names and opens its other notes by name when a wake needs them (#2147).
+// Nothing in hataori enforces that size: the layer alone states it.
+const NotesIndex = "notes/index.md"
