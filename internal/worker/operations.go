@@ -81,7 +81,7 @@ func (r *Resident) Dispatch(ctx context.Context, c *workerproto.Connection, data
 	case "health":
 		return finish(r.health(ctx))
 	case "inventory":
-		return finish(r.inventory())
+		return finish(r.inventory(ctx))
 	case "probe":
 		var key workerproto.AgentConfig
 		json.Unmarshal(m.Body, &key)
@@ -525,7 +525,7 @@ func (r *Resident) end(m workerproto.Message) *workerproto.Refusal {
 }
 
 // hostExitWait bounds the grace period for an unreachable host to record its
-// end. Inventory shares this period across all hosts it checks.
+// end when ending it. Inventory keeps to its shorter inventoryWait instead.
 const hostExitWait = 2 * time.Second
 
 // exitRecorded reports whether an owned host that can no longer be reached

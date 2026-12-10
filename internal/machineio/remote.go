@@ -135,11 +135,18 @@ func (r *Remote) Effect(ctx context.Context, m workerproto.Message) (workerproto
 	case "complete":
 		return *rec.Result, nil
 	case "refused":
-		return workerproto.Effect{}, &holder.NotSent{Err: rec.Refusal}
+		return workerproto.Effect{}, &holder.NotSent{Err: &Refused{Refusal: rec.Refusal}}
 	default:
 		return workerproto.Effect{}, ErrUnknown
 	}
 }
+
+// Refused is a worker's complete, correlated "refused" receipt for one effect.
+// Unlike a refusal met while connecting or decoding, it proves the worker was
+// reached and answered for exactly this request.
+type Refused struct{ *workerproto.Refusal }
+
+func (e *Refused) Unwrap() error { return e.Refusal }
 
 func (r *Remote) Info(ctx context.Context) (workerproto.RunMetadata, error) {
 	var info workerproto.RunMetadata
