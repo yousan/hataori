@@ -176,6 +176,11 @@ func ConfigLayer(sv Scope, forges map[string]forge.Forge) string {
 		}
 		b.WriteString("\n")
 	}
+	if len(sv.WorkerAgents) > 0 {
+		fmt.Fprintf(&b, "- worker agents: %s. A thread you start runs %s unless `%s`'s `agent` names another of these; "+
+			"name one when the default's usage window is used up or ahead of pace, with a model it runs or none. Any other agent is refused, and nothing is started.\n",
+			strings.Join(sv.WorkerAgents, ", "), cmp.Or(sv.WorkerAgent, "the default agent"), ToolStart)
+	}
 	if sv.WorkerResearch.Agent == "" {
 		b.WriteString("- settings-free research: ordinary-worker adapter capability is not established. Do not request research.\n")
 	} else if sv.WorkerResearch.Supported {
