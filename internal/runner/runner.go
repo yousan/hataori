@@ -127,6 +127,9 @@ type Runner struct {
 	// to sleep at its first idle moment (follow). nil: a launch takes what
 	// the session was started with, and nothing is compared.
 	ConfinedConfig func(scope, agent string) (LaunchConfig, bool)
+	// SessionConfig refines a confined launch for one session, without changing
+	// other conversations on the same scope and adapter.
+	SessionConfig func(context.Context, int64, LaunchConfig) (LaunchConfig, error)
 	// TrustFiles gives each launch the files of its scope that a start-up
 	// dialog may name and the session may be let past it for
 	// (agent.Spec.TrustFiles), for a thread of the scope on the repository
@@ -463,6 +466,12 @@ func (r *Runner) launch(ctx context.Context, id int64, agentName string, ad agen
 	var config *LaunchConfig
 	if spec.Confine != nil && r.ConfinedConfig != nil {
 		if c, ok := r.ConfinedConfig(scope, agentName); ok {
+			if r.SessionConfig != nil {
+				c, err = r.SessionConfig(ctx, id, c)
+				if err != nil {
+					return agent.Spec{}, err
+				}
+			}
 			config = &c
 			spec.Model, spec.Effort = c.Model, c.Effort
 		}
@@ -3226,6 +3235,16 @@ func (r *Runner) Shut(ctx context.Context, id int64, reason string, also ...func
 		}
 	}
 	return nil
+}
+
+// Retire drains an already closed session before another adapter can use
+// its directory. Unlike a new SID's endEarlier, this waits on the old host
+// and any outstanding old-identity stop, including after daemon recovery.
+func (r *Runner) Retire(ctx context.Context, id int64) error {
+	if err := r.Shut(ctx, id, "fresh selection"); err != nil {
+		return err
+	}
+	return r.endEarlier(ctx, id, StateDir(r.Root, id))
 }
 
 // replacement is a session replaceTx inserted, to be launched once its
