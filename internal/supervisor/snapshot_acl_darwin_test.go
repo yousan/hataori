@@ -4,7 +4,7 @@ package supervisor
 
 import (
 	"os"
-	"os/exec"
+	osexec "os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -60,7 +60,7 @@ func snapshotDarwinFixtureTool(t *testing.T) string {
 		t.Fatal(err)
 	}
 	tool := filepath.Join(dir, "fixture")
-	if out, err := exec.Command("cc", "-Wall", "-Werror", source, "-o", tool).CombinedOutput(); err != nil {
+	if out, err := osexec.Command("cc", "-Wall", "-Werror", source, "-o", tool).CombinedOutput(); err != nil {
 		t.Fatalf("compile OS ACL fixture: %v: %s", err, out)
 	}
 	return tool
@@ -68,7 +68,7 @@ func snapshotDarwinFixtureTool(t *testing.T) string {
 
 func snapshotDarwinSetFixture(t *testing.T, tool string, f *os.File, acl string) {
 	t.Helper()
-	cmd := exec.Command(tool, acl)
+	cmd := osexec.Command(tool, acl)
 	cmd.ExtraFiles = []*os.File{f}
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("set OS ACL fixture: %v: %s", err, out)
@@ -302,7 +302,7 @@ int main(int argc, char **argv) {
 		t.Fatal(err)
 	}
 	tool := filepath.Join(dir, "unverifiable")
-	if out, err := exec.Command("cc", "-Wall", "-Werror", "-Wno-unused-function", source, "-o", tool).CombinedOutput(); err != nil {
+	if out, err := osexec.Command("cc", "-Wall", "-Werror", "-Wno-unused-function", source, "-o", tool).CombinedOutput(); err != nil {
 		t.Fatalf("compile production C checker: %v: %s", err, out)
 	}
 	f := snapshotDarwinObject(t, false)
