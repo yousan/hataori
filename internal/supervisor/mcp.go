@@ -158,7 +158,7 @@ const (
 )
 
 // readPartsNote ends read_file's description (#2147).
-const readPartsNote = " One call reads at most 64 KB: of a longer file it reads a part, without the version, and says the offset to read the next part from."
+const readPartsNote = " One call reads at most 64 KB: of a longer file it reads a part, without the version, and says the offset to read the next part from, and the fingerprint of the whole text: when two parts name different ones, the file changed between them, so read it again from offset 0."
 
 var number = map[string]any{"type": "integer", "description": "the thread's number, as list_threads shows it"}
 
