@@ -18,11 +18,11 @@ func configureVersionNotices(r *runner.Runner, fronts []*chat.FrontEnd, timeout 
 		}
 		owners = append(owners, fe)
 	}
-	r.TellOwner = func(ctx context.Context, key, text string) error {
+	r.TellOwner = func(ctx context.Context, key string, n runner.UnverifiedCLI) error {
 		var errs []error
 		for _, fe := range owners {
 			tctx, cancel := context.WithTimeout(ctx, timeout)
-			errs = append(errs, fe.TellOwner(tctx, key, text))
+			errs = append(errs, fe.TellOwnerUnverifiedCLI(tctx, key, n.Agent, n.Installed, n.Verified))
 			cancel()
 		}
 		return errors.Join(errs...)

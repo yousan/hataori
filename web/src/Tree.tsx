@@ -379,9 +379,11 @@ export function Tree(props: Props) {
   const shown = visible.filter((x) => matches(x, filter) && matchesState(x, props.stateFilter, attention));
   const waiting = all.filter((x) => needsAttention(x, attention));
   const channelShown = shown.filter((x) => !props.channels || props.channels.selected.has(`scope:${x.scope}`));
+  // The text filter or a state filter narrows the tree to what they find.
+  const narrowing = filtering || props.stateFilter.length > 0;
 
   // One node per scope the caller may see, also one with no thread; while
-  // filtering, only those with a thread the filter finds.
+  // narrowing, only those with a thread the filters find.
   const lists = new Map<string, ThreadInfo[]>();
   for (const s of scopes ?? []) lists.set(s.key, []);
   for (const x of all) if (!lists.has(x.scope)) lists.set(x.scope, []);
@@ -390,7 +392,7 @@ export function Tree(props: Props) {
   // With the chats' layout, its groups, channels and threads first, in
   // the chat's order; the scopes whose channel it does not lay out after
   // them, as before.
-  const chat = channelTree(chatTree(layout, all, (x) => shows(show, x, openInChat), filter, (x) => matches(x, filter) && matchesState(x, props.stateFilter, attention)), props.channels?.selected);
+  const chat = channelTree(chatTree(layout, all, (x) => shows(show, x, openInChat), filter, (x) => matches(x, filter) && matchesState(x, props.stateFilter, attention), props.stateFilter.length > 0), props.channels?.selected);
   // With the chat's layout, the tree shows its channels, threads or not:
   // the messages say only that the filter found nothing in it.
   const hasLayout = (layout ?? []).some((l) => l.groups.length > 0);
@@ -398,7 +400,7 @@ export function Tree(props: Props) {
   const nodes = [...lists]
     .filter(([scope]) => !props.channels || props.channels.selected.has(`scope:${scope}`))
     .filter(([scope]) => !chat?.scopes.has(scope))
-    .filter(([, list]) => !filtering || list.length > 0)
+    .filter(([, list]) => !narrowing || list.length > 0)
     .map(([scope, list]) => ({ scope, label: label(scope), list: [...list].sort(newestFirst) }))
     .sort((a, b) => a.label.localeCompare(b.label) || a.scope.localeCompare(b.scope));
   const hostsShown = hosts?.filter((h) => hostMatches(h, filter)) ?? [];
@@ -546,7 +548,7 @@ export function Tree(props: Props) {
           <div data-section="threads" role="none">
             {!hasLayout && all.length === 0 && threads !== null && <p className="none">{t("tree.none")}</p>}
             {!hasLayout && all.length > 0 && visible.length === 0 && <p className="none">{t("tree.noActive", { n: hidden })}</p>}
-            {(!props.channels || props.channels.selected.size > 0) && (hasLayout ? filtering && !laidOut && channelShown.length === 0 : visible.length > 0 && channelShown.length === 0) && (
+            {(!props.channels || props.channels.selected.size > 0) && (hasLayout ? narrowing && !laidOut && channelShown.length === 0 : visible.length > 0 && channelShown.length === 0) && (
               <p className="none">{hidden > 0 ? t("tree.noMatchHidden", { n: hidden }) : t("tree.noMatch")}</p>
             )}
             <ul role="none">

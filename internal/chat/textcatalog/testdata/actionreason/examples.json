@@ -59,6 +59,13 @@
     "ja": "スレッドは現在の状態では入力を受け付けません"
   },
   {
+    "name": "actionreason.proposal.unknown",
+    "id": "actionreason.proposal.unknown",
+    "values": {},
+    "en": "the call was refused",
+    "ja": "呼び出しは拒否されました"
+  },
+  {
     "name": "actionreason.proposal.deferred_changed",
     "id": "actionreason.proposal.deferred_changed",
     "values": {},

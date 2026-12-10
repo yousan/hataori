@@ -8,6 +8,7 @@ import (
 
 	"github.com/yousan/hataori/internal/agent"
 	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/session"
 	"github.com/yousan/hataori/internal/store"
 )
 
@@ -39,7 +40,7 @@ func TestScopeLimitHoldsOnlySupervisorAndConversationInputs(t *testing.T) {
 					return err
 				}
 				in := control.Input{Text: "retained human text", Files: []control.InputFile{{Name: "held.txt", Reason: "fixture unavailable"}}}
-				held, err := f.core.limitHeldTx(ctx, tx, tc.scope, id, control.Caller{Principal: "owner", NoAnswer: tc.noAnswer}, in)
+				held, err := f.core.limitHeldTx(ctx, tx, tc.scope, id, control.Caller{Principal: "owner", NoAnswer: tc.noAnswer}, in, 0)
 				if held != tc.wantHeld || errors.Is(err, ErrBusy) != tc.wantBusy {
 					t.Fatalf("held=%v err=%v", held, err)
 				}
@@ -218,11 +219,11 @@ func TestScopeLimitUnreadFailureOrdering(t *testing.T) {
 			}
 			in := control.Input{Text: "retained", Files: []control.InputFile{{Name: "held.txt", Reason: "unavailable"}}}
 			if err := f.core.Store.Update(ctx, func(tx *store.Tx) error {
-				held, err := f.core.limitHeldTx(ctx, tx, "s", target, control.Caller{Principal: "owner"}, in)
+				held, err := f.core.limitHeldTx(ctx, tx, "s", target, control.Caller{Principal: "owner"}, in, 0)
 				if err != nil || held != tc.want {
 					t.Fatalf("human held=%v, %v; want %v", held, err, tc.want)
 				}
-				_, err = f.core.limitHeldTx(ctx, tx, "s", target, control.Caller{Principal: "owner", NoAnswer: true}, in)
+				_, err = f.core.limitHeldTx(ctx, tx, "s", target, control.Caller{Principal: "owner", NoAnswer: true}, in, 0)
 				if errors.Is(err, ErrBusy) != tc.want {
 					t.Fatalf("wake refusal=%v; want busy=%v", err, tc.want)
 				}
@@ -239,5 +240,56 @@ func TestScopeLimitUnreadFailureOrdering(t *testing.T) {
 				t.Fatalf("held rows=%d text=%q", count, text)
 			}
 		})
+	}
+}
+
+// A typed answer to the open question of a supervisor or conversation thread
+// is handled as Answer handles it while another thread's usage limit stops
+// the scope: delivered as the answer, not kept as a held message that leaves
+// the question open and the thread waiting, which no wake reaches (#2030).
+func TestScopeLimitTypedAnswerDeliveredAsAnswer(t *testing.T) {
+	for _, kind := range []control.ThreadKind{control.KindSupervisor, control.KindConversation} {
+		for _, via := range []string{"send", "answer"} {
+			t.Run(string(kind)+"/"+via, func(t *testing.T) {
+				ctx := context.Background()
+				f := newFixture(t, fakeOwner{key: "new"})
+				other, _ := f.running(t, "other")
+				id, sid := f.running(t, "target")
+				if _, err := f.core.Store.DB.Exec(`UPDATE threads SET kind = ?, scope = 's' WHERE id = ?`, string(kind), id); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := f.core.Store.DB.Exec(`UPDATE threads SET kind = 'conversation' WHERE id = ?`, other); err != nil {
+					t.Fatal(err)
+				}
+				f.agentEvent(t, sid, 2, agent.Event{Kind: agent.Request, Request: &agent.RequestInfo{ID: "q1", Text: "which branch?"}})
+				if _, err := f.core.Store.DB.Exec(`INSERT INTO supervisor_stops (scope, thread, pos, until, known, active) VALUES ('s', ?, 1, 9999999999999, 1, 1)`, other); err != nil {
+					t.Fatal(err)
+				}
+				if got := f.threadState(t, id); got != control.Waiting {
+					t.Fatalf("state before the answer: %v", got)
+				}
+				var err error
+				if via == "send" {
+					err = f.owner.Send(ctx, id, "typed", control.Input{Text: "main please"}, control.Deliver)
+				} else {
+					err = f.owner.Answer(ctx, session.RequestHandle(sid, "q1"), control.Answer{Text: "main please"})
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				var held int
+				var request string
+				if err := f.core.Store.DB.QueryRow(`SELECT count(*) FROM supervisor_held`).Scan(&held); err != nil {
+					t.Fatal(err)
+				}
+				if err := f.core.Store.DB.QueryRow(`SELECT state FROM requests WHERE session_id = ? AND request = 'q1'`, sid).Scan(&request); err != nil {
+					t.Fatal(err)
+				}
+				state := f.threadState(t, id)
+				if held != 0 || request == "open" || state == control.Waiting || !strings.Contains(f.runner.Calls(), "answer q1") {
+					t.Fatalf("held=%d request=%s state=%v runner=%q", held, request, state, f.runner.Calls())
+				}
+			})
+		}
 	}
 }

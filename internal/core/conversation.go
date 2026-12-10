@@ -53,7 +53,7 @@ func (c *Core) RetryConversation(ctx context.Context, caller control.Caller, id 
 		return err
 	}
 	var launch Launch
-	var waits bool
+	var waits, held bool
 	err = c.Store.Update(ctx, func(tx *store.Tx) error {
 		sid, state, err := c.current(ctx, tx, id)
 		if err != nil {
@@ -67,6 +67,13 @@ func (c *Core) RetryConversation(ctx context.Context, caller control.Caller, id 
 			return err
 		}
 		if in.Link, err = c.ownLink(ctx, tx, id, in.Link, caller.From); err != nil {
+			return err
+		}
+		// While the supervisor's usage limit stops the conversation, the
+		// call launches nothing: it is kept for the supervisor's first wake
+		// after the stop, and the thread stays failed, so that a later
+		// call retries it.
+		if held, err = c.limitHeldTx(ctx, tx, scope, id, a.caller, in, 0); err != nil || held {
 			return err
 		}
 		launch, waits, err = c.again(ctx, tx, id, scope, sid, c.now(), "conversation called again")
@@ -93,7 +100,12 @@ func (c *Core) RetryConversation(ctx context.Context, caller control.Caller, id 
 				return err
 			}
 		}
-		first := FirstInput{AcceptedOperation: control.OpStart, Principal: a.caller.Principal, From: caller.From, Key: key, Text: in.Text, Link: in.Link, Before: in.Before, After: in.After, Via: a.caller.Via, Dir: launch.Dir, Context: launch.Context}
+		// The replacement session is marked with the text that is stored
+		// for it, before any agent sees that text, also when it waits.
+		if _, err := inputMark(ctx, tx, id, launch.Session, in.Outside); err != nil {
+			return err
+		}
+		first := FirstInput{AcceptedOperation: control.OpStart, Principal: a.caller.Principal, From: caller.From, Key: key, Text: in.Text, Link: in.Link, Before: in.Before, After: in.After, Via: a.caller.Via, Dir: launch.Dir, Context: launch.Context, Outside: in.Outside}
 		if waits {
 			if queuedRow != 0 {
 				b, _ := json.Marshal(first)
@@ -124,6 +136,10 @@ func (c *Core) RetryConversation(ctx context.Context, caller control.Caller, id 
 	})
 	if err != nil {
 		return err
+	}
+	if held {
+		c.Log.Info("a call to the supervisor kept for its next wake: its agent's usage limit stops it", "scope", scope, "thread", int64(id))
+		return nil
 	}
 	if waits {
 		c.places.tell()

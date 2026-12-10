@@ -80,6 +80,11 @@ func (d *DeferredInputs) answerProposal(ctx context.Context, a *api, req control
 			if e == nil {
 				_, e = d.targetTx(ctx, tx, r)
 			}
+			if isReadFailure(e) {
+				// Decided nothing: the record stays proposed, the proposal
+				// stays open, and the person can approve again.
+				return e
+			}
 			if e == nil {
 				outcome, next = proposalRun, "queued"
 			} else {
@@ -140,6 +145,17 @@ func (d *DeferredInputs) RevalidateTx(ctx context.Context, tx *store.Tx, sid int
 	if isMissingDeferred(err) {
 		return nil
 	}
+	if isUndecodableDeferred(err) && r.State != "handoff" {
+		// No retry can decode it: refuse it once rather than keep the
+		// session's queue waiting on it forever. A frozen handoff is
+		// reconciled from its batch, so it is left to that path.
+		if r.State == "accepted" {
+			if e := d.transitionTx(ctx, tx, &r, "refused", "stored deferred instruction could not be decoded"); e != nil {
+				return e
+			}
+		}
+		return fmt.Errorf("deferred instruction %d is %s: %w: %w", r.Number, r.State, err, ErrForbidden)
+	}
 	if err != nil {
 		return err
 	}
@@ -152,6 +168,9 @@ func (d *DeferredInputs) RevalidateTx(ctx context.Context, tx *store.Tx, sid int
 	_, err = d.authorityTx(ctx, tx, r, true)
 	if err == nil {
 		_, err = d.targetTx(ctx, tx, r)
+	}
+	if isReadFailure(err) {
+		return err // decided nothing: the accepted record and its input wait
 	}
 	if err != nil {
 		if e := d.transitionTx(ctx, tx, &r, "refused", "deferred authorization, target or question changed before handoff"); e != nil {

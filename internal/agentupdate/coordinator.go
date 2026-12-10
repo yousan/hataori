@@ -173,8 +173,11 @@ func (c *Coordinator) SetAdapterPolicy(name string, p AdapterPolicy) error {
 	return nil
 }
 
-// Caller holds mu and publication. No stage can publish between invalidation and
-// cancellation; a noncooperative installer can finish only into private staging.
+// Caller holds mu. Publication re-checks generation and closed under mu while it
+// holds the publication lock, so no stage can publish after invalidation unless
+// it passed that check before; a noncooperative installer can finish only into
+// private staging. Policy setters also hold publication, so they return only
+// after such an already-started publication; Close joins it instead.
 func (c *Coordinator) invalidate(a *updateState) {
 	a.generation++
 	if a.cancel != nil {
@@ -429,13 +432,15 @@ func (c *Coordinator) Acquire(parent context.Context, name string, kind Selectio
 	return lease, nil
 }
 
-// Close invalidates and cancels all work, then joins it. If the caller's context
-// expires, joining is incomplete: a replacement daemon must not start automatic
-// work yet. Existing leases remain usable and are owned by their sessions.
+// Close stops admission and invalidates and cancels all work before it waits for
+// anything, then joins it. The caller's context bounds only the join, so Close
+// cancels even when ctx is already done. nil means every update has finished.
+// ReasonCanceled means work is canceled but joining is incomplete: a replacement
+// daemon must not start automatic work yet, and calling Close again continues
+// the join. Close does not wait for the publication lock: a publication that
+// passed its final check before Close may still commit, and joining waits for
+// it. Existing leases remain usable and are owned by their sessions.
 func (c *Coordinator) Close(ctx context.Context) error {
-	if !c.publication.lockContext(ctx) {
-		return ReasonCanceled
-	}
 	c.mu.Lock()
 	c.closed = true
 	var pending []<-chan struct{}
@@ -446,8 +451,14 @@ func (c *Coordinator) Close(ctx context.Context) error {
 		}
 	}
 	c.mu.Unlock()
-	c.publication.Unlock()
 	for _, done := range pending {
+		// Prefer a finished update over a done context, so a full join is
+		// reported as one even when ctx was done on entry.
+		select {
+		case <-done:
+			continue
+		default:
+		}
 		select {
 		case <-done:
 		case <-ctx.Done():

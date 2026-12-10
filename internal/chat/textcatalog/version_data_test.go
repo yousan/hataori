@@ -4,9 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"io"
 	"os"
 	"reflect"
@@ -118,57 +115,21 @@ func versionValidate(entries []versionCatalogEntry) error {
 	return nil
 }
 
-// Read the actual producer's format without importing or executing runner code.
-// An independent fmt.Sprintf call then supplies the byte-compatibility oracle.
+// versionEnglishFormat is the producer's English format before the notice
+// was rendered from this catalog, as the inventory in testdata/version records
+// it. It stays an independent byte-for-byte oracle for the English text.
+const versionEnglishFormat = "%s confined launch refused: installed CLI %q; verified CLI %q. Pin the verified executable and apply any adapter command change using your normal operations procedure before closing and reopening the failed thread."
+
 func versionProducerFormat(t *testing.T) string {
 	t.Helper()
-	f, err := parser.ParseFile(token.NewFileSet(), "../../runner/version_notice.go", nil, 0)
+	b, err := os.ReadFile("testdata/version/README.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var formats []string
-	for _, decl := range f.Decls {
-		fn, ok := decl.(*ast.FuncDecl)
-		if !ok || fn.Name.Name != "sendVersionNotices" {
-			continue
-		}
-		ast.Inspect(fn.Body, func(n ast.Node) bool {
-			a, ok := n.(*ast.AssignStmt)
-			if !ok || len(a.Lhs) != 1 || len(a.Rhs) != 1 {
-				return true
-			}
-			name, ok := a.Lhs[0].(*ast.Ident)
-			if !ok || name.Name != "text" {
-				return true
-			}
-			call, ok := a.Rhs[0].(*ast.CallExpr)
-			if !ok || len(call.Args) != 4 {
-				return true
-			}
-			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok || sel.Sel.Name != "Sprintf" {
-				return true
-			}
-			pkg, ok := sel.X.(*ast.Ident)
-			if !ok || pkg.Name != "fmt" {
-				return true
-			}
-			lit, ok := call.Args[0].(*ast.BasicLit)
-			if !ok || lit.Kind != token.STRING {
-				return true
-			}
-			format, err := strconv.Unquote(lit.Value)
-			if err != nil {
-				t.Fatal(err)
-			}
-			formats = append(formats, format)
-			return true
-		})
+	if !strings.Contains(string(b), "\n```text\n"+versionEnglishFormat+"\n```\n") {
+		t.Fatal("the inventory does not record the English oracle format")
 	}
-	if len(formats) != 1 {
-		t.Fatalf("expected one sendVersionNotices message format, got %d", len(formats))
-	}
-	return formats[0]
+	return versionEnglishFormat
 }
 
 func TestVersionCatalogExamples(t *testing.T) {
@@ -207,7 +168,7 @@ func TestVersionCatalogExamples(t *testing.T) {
 						t.Fatalf("rendered bytes differ:\ngot  %q\nwant %q", got, lang.want)
 					}
 					if lang.name == "en" && got != fmt.Sprintf(format, ex.Agent, ex.Installed, ex.Verified) {
-						t.Fatalf("English differs from sendVersionNotices fmt.Sprintf output: %q", got)
+						t.Fatalf("English differs from the recorded fmt.Sprintf output: %q", got)
 					}
 					for name, value := range values {
 						if !strings.Contains(got, value) {

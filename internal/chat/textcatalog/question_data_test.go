@@ -246,10 +246,10 @@ func questionRecipe(t *testing.T, raw json.RawMessage, lang string, rows map[str
 }
 
 type questionEvent struct {
-	Action, Outcome, Principal, Reason, Repo, Model, Effort, Machine, Question string
-	Number, Target, Deferred                                                   int64
-	Research                                                                   bool
-	Outside                                                                    []questionOutsideText
+	Action, Outcome, Principal, Reason, Repo, Agent, Model, Effort, Machine, Question string
+	Number, Target, Deferred                                                          int64
+	Research                                                                          bool
+	Outside                                                                           []questionOutsideText
 }
 
 func TestQuestionExamples(t *testing.T) {
@@ -270,8 +270,8 @@ func TestQuestionExamples(t *testing.T) {
 		JA       string          `json:"ja"`
 	}
 	questionReadJSON(t, "testdata/question/examples.json", &examples)
-	if len(examples) != 105 {
-		t.Fatalf("expected 105 scoped examples, got %d", len(examples))
+	if len(examples) != 107 {
+		t.Fatalf("expected 107 scoped examples, got %d", len(examples))
 	}
 	used, names := map[string]bool{}, map[string]bool{}
 	for _, ex := range examples {
@@ -292,7 +292,7 @@ func TestQuestionExamples(t *testing.T) {
 					case "proposalText":
 						want = questionEnglishProposalText(ex.Event)
 					case "proposalDone":
-						want = questionEnglishProposalDone(ex.Event)
+						want = questionEnglishProposalDone("", ex.Event)
 					case "":
 					default:
 						t.Fatalf("unknown producer %s", ex.Producer)
@@ -394,9 +394,13 @@ func TestQuestionSourceInventory(t *testing.T) {
 	}
 }
 
-// Copied from internal/chat/show.go at 2cdb8975e0fdfaeb5796356b6d59e3a24c611b01.
+// Copied from internal/chat/show.go at 2cdb8975e0fdfaeb5796356b6d59e3a24c611b01,
+// with the agent shown first since #2140.
 func questionEnglishProposalText(d questionEvent) string {
 	var with []string
+	if d.Agent != "" {
+		with = append(with, "agent "+d.Agent)
+	}
 	if d.Model != "" {
 		with = append(with, "model "+d.Model)
 	}
@@ -429,8 +433,10 @@ func questionEnglishProposalText(d questionEvent) string {
 	return text
 }
 
-// Copied from internal/chat/show.go at f128917d6d2bc4b339cd834ce1747aa60bde8c77.
-func questionEnglishProposalDone(d questionEvent) string {
+// Copied from internal/chat/show.go at f128917d6d2bc4b339cd834ce1747aa60bde8c77,
+// with the failed reason rendered from its code since #1919, in the thread's
+// scope language since #2131.
+func questionEnglishProposalDone(scope string, d questionEvent) string {
 	if d.Deferred != 0 {
 		if d.Outcome == "run" {
 			return fmt.Sprintf("Approved by %s: deferred instruction %d is queued for the same worker of thread %d; delivery is not yet confirmed.", d.Principal, d.Deferred, d.Target)
@@ -456,13 +462,20 @@ func questionEnglishProposalDone(d questionEvent) string {
 	case "closed":
 		return fmt.Sprintf("Approved by %s, but thread %d is closed: proposal %d %s.", d.Principal, d.Target, d.Number, not)
 	}
-	return fmt.Sprintf("Approved by %s, but proposal %d %s: %s.", d.Principal, d.Number, not, d.Reason)
+	return fmt.Sprintf("Approved by %s, but proposal %d %s: %s.", d.Principal, d.Number, not, f.proposalReason(scope, d))
 }
 
 // A test-only namespace keeps the copied producer body verbatim while this
 // family stays standalone and standard-library-only. The helper is AST-checked
 // against store.OutsideLine above; it does not call the runtime or loader.
 type questionOutsideText struct{ Kind, ID string }
+
+// The copied proposalDone body asks the front end for a failed proposal's
+// reason, which the actionreason family renders from its code. Here an
+// example's reason is that already rendered English reason.
+var f = struct {
+	proposalReason func(string, questionEvent) string
+}{func(_ string, d questionEvent) string { return d.Reason }}
 
 var store = struct {
 	OutsideLine func([]questionOutsideText) string

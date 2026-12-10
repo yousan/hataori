@@ -103,7 +103,7 @@ func TestOutsideReplacementRetainsTheFailedWakeKey(t *testing.T) {
 			return err
 		}
 		var err error
-		rep, err = r.replaceTx(ctx, tx, &live{id: 1, spec: agent.Spec{Dir: t.TempDir()}})
+		rep, err = r.replaceTx(ctx, tx, &live{id: 1, spec: agent.Spec{Dir: t.TempDir()}}, 0)
 		return err
 	}); err != nil || rep == nil {
 		t.Fatalf("replacement: %+v, %v", rep, err)
