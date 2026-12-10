@@ -11,6 +11,7 @@ import (
 	"sort"
 
 	"github.com/yousan/hataori/internal/agent"
+	"github.com/yousan/hataori/internal/core"
 	"github.com/yousan/hataori/internal/machineio"
 	"github.com/yousan/hataori/internal/session"
 	"github.com/yousan/hataori/internal/store"
@@ -192,12 +193,16 @@ func (r *Runner) lineTooLongEvents(lv *live) {
 
 func (r *Runner) pauseIO(lv *live, err error) {
 	if err == nil && lv.readErr == nil {
+		if !lv.ioErrorOwned {
+			r.clearStaleIOError(lv)
+		}
 		return
 	}
 	if err != nil && lv.readErr != nil && err.Error() == lv.readErr.Error() {
 		return
 	}
 	lv.readErr = err
+	lv.ioErrorOwned = true
 	reason := ""
 	if err != nil {
 		reason = err.Error()
@@ -208,6 +213,24 @@ func (r *Runner) pauseIO(lv *live, err error) {
 			r.Log.Error("recording session I/O pause", "session", lv.id, "err", e)
 		}
 	}
+}
+
+// clearStaleIOError clears, on a follower's first step without a read
+// error, an io_error it did not record. A follower starts with no read error,
+// so one stored before it (an earlier agent's oversize source line, an
+// incomplete take-in, a read error from before a daemon restart) would
+// otherwise stay while the session works (#2048). Placement reasons belong to
+// core and are cleared by a launch, not by a read. A failed clear is retried
+// on the next clean step.
+func (r *Runner) clearStaleIOError(lv *live) {
+	if r.Store != nil {
+		if _, e := r.Store.DB.Exec(`UPDATE sessions SET io_error='' WHERE id=? AND io_error NOT IN ('',?,?)`,
+			lv.id, core.ErrPlacementWait.Error(), core.PlacementCanceledReason); e != nil {
+			r.Log.Error("clearing a stale session I/O pause", "session", lv.id, "err", e)
+			return
+		}
+	}
+	lv.ioErrorOwned = true
 }
 
 // warmIO preflights all retained ranges before decoding any. Replay has no

@@ -5,10 +5,34 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
 )
+
+// hostEnv makes the test binary a host that has started its command and
+// not recorded it yet: it starts sleep in a process group of its own, as a
+// host starts its command, writes the command's pid to the file the
+// variable names, for the test only, and waits.
+const hostEnv = "HATAORI_PROCTEST_HOST"
+
+func TestMain(m *testing.M) {
+	if out := os.Getenv(hostEnv); out != "" {
+		cmd := exec.Command("sleep", "60")
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		if err := cmd.Start(); err != nil {
+			os.Exit(1)
+		}
+		tmp := out + ".tmp"
+		if os.WriteFile(tmp, []byte(strconv.Itoa(cmd.Process.Pid)), 0o600) != nil || os.Rename(tmp, out) != nil {
+			os.Exit(1)
+		}
+		time.Sleep(60 * time.Second)
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
 
 // sleeper starts a process that leads its own group, as a host or an agent
 // does, and returns it and a channel that gets its end.
@@ -65,5 +89,44 @@ func TestKillOnlyTheProcessThePIDFileWasWrittenFor(t *testing.T) {
 	}
 	if Ended(other.Process.Pid) {
 		t.Fatal("Ended: the other process runs")
+	}
+}
+
+// A host writes its command's pid file only after the command started, in
+// a process group of its own. KillHost, given the host's pid file, kills a
+// command that no pid file names yet, and returns once it ended (#2024).
+func TestKillHostKillsTheCommandItHasNotRecorded(t *testing.T) {
+	dir := t.TempDir()
+	child := filepath.Join(dir, "child")
+	hostCmd := exec.Command(os.Args[0], "-test.run=^$")
+	hostCmd.Env = append(os.Environ(), hostEnv+"="+child)
+	hostCmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // as a host runs
+	if err := hostCmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	host := hostCmd.Process.Pid
+	t.Cleanup(func() { syscall.Kill(-host, syscall.SIGKILL) })
+	go hostCmd.Wait()
+	var command int
+	for deadline := time.Now().Add(10 * time.Second); command == 0; time.Sleep(10 * time.Millisecond) {
+		if b, err := os.ReadFile(child); err == nil {
+			command, _ = strconv.Atoi(strings.TrimSpace(string(b)))
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the host did not start its command")
+		}
+	}
+	t.Cleanup(func() { syscall.Kill(-command, syscall.SIGKILL) })
+	hostPID := filepath.Join(dir, "host.pid")
+	if err := os.WriteFile(hostPID, []byte(strconv.Itoa(host)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	KillHost(hostPID)
+	if !Ended(host) {
+		t.Error("KillHost returned while the host runs")
+	}
+	if !Ended(command) {
+		t.Error("KillHost returned while the command the host started, and named in no pid file, runs")
 	}
 }

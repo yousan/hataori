@@ -2,6 +2,8 @@ package discord
 
 import (
 	"context"
+	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -100,5 +102,52 @@ func TestReportJapaneseCapturedRequestShape(t *testing.T) {
 	body, _ = content(t, r.requests(editKey)[2])
 	if body["content"] != m.AttachmentText {
 		t.Fatal("plain offer fallback not localized")
+	}
+}
+
+// English producers supply finished attachment text too. It replaces the
+// content only when the message overflows; a message that fits is unchanged.
+func TestReportEnglishAttachmentTextOnlyOnOverflow(t *testing.T) {
+	catalog, err := textcatalog.Load(os.DirFS("../../chat/textcatalog/data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	render := func(id string) string {
+		t.Helper()
+		s, err := catalog.Render(id, "en", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	r := newFakeREST(t)
+	dm := payload(t, "person/rest-open-direct.json")
+	conv := surface.Conversation{Channel: id(dm["id"])}
+	postKey := "POST /channels/" + conv.Channel + "/messages"
+	r.serve(t, postKey, "person/rest-post-button.json")
+	d := testDriver(t, botID(t), r, nil)
+	reply := surface.Message{Text: "Requested agent summary for #42. Review before filing; nothing is submitted automatically.\n\n- Operation: start", Links: []surface.Link{{Label: "Review issue draft", URL: "https://example.invalid/draft"}}}
+	withText := reply
+	withText.AttachmentText = render("reportdisplay.attachment_review") + render("reportdisplay.download")
+	for i, m := range []surface.Message{reply, withText} {
+		if _, err := d.Post(context.Background(), conv, fmt.Sprintf("report.%d", i), m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	short := r.requests(postKey)
+	strip := func(b []byte) string {
+		return regexp.MustCompile(`"nonce":"[0-9a-f]+"`).ReplaceAllString(string(b), "")
+	}
+	if short[0].contentType != short[1].contentType || strip(short[0].body) != strip(short[1].body) {
+		t.Fatalf("attachment text changed a message that fits:\n%s\n%s", short[0].body, short[1].body)
+	}
+	// A summary reply has no summary choice, so its fallback offers none.
+	withText.Text = strings.Repeat("Summary line.\n", 200)
+	if _, err := d.Post(context.Background(), conv, "report.2", withText); err != nil {
+		t.Fatal(err)
+	}
+	body, names := content(t, r.requests(postKey)[2])
+	if body["content"] != withText.AttachmentText || len(names) != 1 || names[0] != "report-draft.txt" || strings.Contains(body["content"].(string), "summary") {
+		t.Fatalf("summary reply fallback: %v %v", body, names)
 	}
 }

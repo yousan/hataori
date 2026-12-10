@@ -521,6 +521,10 @@ type api struct {
 	c            *Core
 	caller       control.Caller
 	fresh        bool // AsFresh
+	// approver is the person whose approval of a proposal this call carries
+	// out, when the call is that. A start that names no machine runs only
+	// where the approver's own start could (#2028).
+	approver *control.Caller
 }
 
 // check is the one authorization function: the caller must be allowed op,
@@ -1045,6 +1049,16 @@ func (a *api) summary(ctx context.Context, t *control.ThreadInfo) (int64, error)
 	if used.Valid && size.Valid {
 		t.Context = &control.Context{Used: used.Int64, Size: size.Int64}
 	}
+	var last control.TurnCost
+	err = db.QueryRowContext(ctx, `SELECT u.tools, u.tokens_input, u.tokens_cache_read, u.tokens_cache_write, u.tokens_output
+		FROM turns u JOIN sessions v ON v.id = u.session_id WHERE v.thread_id = ? ORDER BY u.id DESC LIMIT 1`,
+		int64(t.ID)).Scan(&last.Tools, &last.Input, &last.CacheRead, &last.CacheWrite, &last.Output)
+	switch {
+	case err == nil:
+		t.LastTurn = &last
+	case !errors.Is(err, sql.ErrNoRows):
+		return 0, fmt.Errorf("core: thread summary: %w", err)
+	}
 	var data []byte
 	err = db.QueryRowContext(ctx, `SELECT data FROM events WHERE thread_id = ? AND kind = 'turn_ended'
 		ORDER BY pos DESC LIMIT 1`, int64(t.ID)).Scan(&data)
@@ -1553,6 +1567,14 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 	if confined {
 		chosen = cmp.Or(r.Agent, a.c.Agent)
 	}
+	// Before anything else about the agent: a start that names one the
+	// instance does not run says which it may name.
+	if !a.c.knownAgent(chosen) {
+		_, agents := a.c.WorkerAgents(r.Scope)
+		a.c.Log.Warn("start refused", "scope", r.Scope, "agent", chosen, "reason", "unknown agent")
+		return 0, fmt.Errorf("core: start in %q: agent %q is not one this scope may start threads on (it may use: %s): %w",
+			r.Scope, chosen, agentList(agents), control.ErrUnknownAgent)
+	}
 	loginMachine := r.Machine
 	if confined {
 		loginMachine = store.LocalMachine
@@ -1561,13 +1583,8 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 	if loginErr != nil {
 		return 0, loginErr
 	}
-	_, known := a.c.Agents[chosen]
-	if a.c.Agents == nil {
-		known = chosen == a.c.Agent
-	}
-	if !known {
-		a.c.Log.Warn("start refused", "scope", r.Scope, "agent", chosen, "reason", "unknown agent")
-		return 0, fmt.Errorf("core: start in %q: agent %q: %w", r.Scope, chosen, control.ErrUnknownAgent)
+	if subscriptionAllowed, loginErr = a.approvedDestinations(ctx, r.Scope, chosen, loginMachine, subscriptionAllowed); loginErr != nil {
+		return 0, loginErr
 	}
 	if r.Research && (a.c.CanOmitProjectSettings == nil || !a.c.CanOmitProjectSettings(chosen)) {
 		return 0, fmt.Errorf("core: settings-free research is unsupported by agent %q: it cannot omit the repository's project settings; no worker was created: %w", chosen, session.ErrRefused)
@@ -1691,6 +1708,11 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 		id        control.ThreadID
 		sessionID int64
 		waits     bool // a conversation that finds no place: it is started by GiveWaiting
+		// A conversation called while its supervisor's usage limit stops
+		// it: its agent is not launched, and the call is kept for the
+		// supervisor's first wake after the stop (limitHeldTx). The
+		// conversation's next input after that launches it.
+		held bool
 	)
 	errDup := errors.New("the key was accepted before")
 	err = a.c.Store.Update(ctx, func(tx *store.Tx) error {
@@ -1731,10 +1753,18 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 		}
 		if kind == control.KindConversation {
 			var err error
-			if waits, err = a.c.noPlace(ctx, tx, r.Scope); err != nil {
+			if held, err = limitStoppedTx(ctx, tx, r.Scope, 0); err != nil {
 				return err
 			}
-			if waits {
+			if held && a.caller.NoAnswer {
+				return fmt.Errorf("core: start in %q: its supervisor's usage limit stops it: %w", r.Scope, ErrBusy)
+			}
+			if !held {
+				if waits, err = a.c.noPlace(ctx, tx, r.Scope); err != nil {
+					return err
+				}
+			}
+			if waits || held {
 				state, launch = control.Asleep, 0
 			}
 		}
@@ -1789,7 +1819,7 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 		first := FirstInput{Webhook: a.caller.Webhook, AcceptedOperation: control.OpStart, Principal: a.caller.Principal, From: a.caller.From, Key: r.Key, Text: r.Input.Text, Link: r.Input.Link,
 			Before: r.Input.Before, After: r.Input.After, Via: r.Input.Via, Dir: dir, Attachments: r.Input.Attachments, Files: r.Input.Files, Outside: r.Input.Outside}
 		kept := first
-		if waits {
+		if waits || held {
 			first = FirstInput{Dir: dir}
 		}
 		fi, _ := json.Marshal(first)
@@ -1825,7 +1855,7 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 		}
 		if !confined && a.c.Placement != nil {
 			if placementWait {
-				data, err := json.Marshal(placementRequest{Caller: a.caller})
+				data, err := json.Marshal(placementRequest{Caller: a.caller, Approver: a.approver})
 				if err != nil {
 					return err
 				}
@@ -1860,6 +1890,9 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 				machineKey = machine.(string)
 			}
 			err = placementEvent(ctx, tx, id, machineKey, placementReason, placementWait, a.c.now())
+		}
+		if err == nil && held {
+			return a.c.holdTx(ctx, tx, r.Scope, id, a.caller, r.Input)
 		}
 		if err != nil || !waits || placementWait {
 			return err
@@ -1898,6 +1931,10 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 	}
 	if err != nil {
 		return 0, err
+	}
+	if held {
+		a.c.Log.Info("a call to the supervisor kept for its next wake: its agent's usage limit stops it", "scope", r.Scope, "thread", int64(id))
+		return id, nil
 	}
 	if waits {
 		a.c.places.tell()
@@ -2678,13 +2715,14 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 		answer    string        // the agent's id of the open question this input answers
 		wake      bool          // the session is asleep: its agent starts again
 		first     FirstInput    // a woken session's input
+		begin     *Launch       // the first launch of a conversation whose agent never started
 		hand      control.Input // what a running session's agent is given
 	)
 	// The state is read in the write transaction, so it cannot change
 	// between the Busy decision and the input.
 	take := func(tx *store.Tx) error {
 		accepted, interrupt, waits, wake = false, false, false, false
-		pending, running, answer = 0, 0, ""
+		pending, running, answer, begin = 0, 0, "", nil
 		var state control.State
 		var err error
 		sid, state, err = a.c.current(ctx, tx, id)
@@ -2817,12 +2855,15 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 				return err
 			}
 		}
-		if guard == nil {
+		if guard == nil && question == "" {
 			// Kept for the supervisor's next wake while its usage limit
 			// stops it, with its files: nothing more is accepted. A guarded
 			// send never reaches a supervisor's thread: proposals and
 			// deferred inputs are OrdinaryOnly, and a machine's held actions
 			// are for remote runs, while confined threads stay local.
+			// An answer to the thread's open question is delivered as one,
+			// as Answer delivers it: kept, it would leave the question open
+			// and the thread waiting, and no wake reaches a waiting thread.
 			if held, err := a.c.limitHeldTx(ctx, tx, scope, id, a.caller, in); err != nil || held {
 				if held {
 					a.c.Log.Info("a message to the supervisor kept for its next wake: its agent's usage limit stops it", "scope", scope, "thread", int64(id))
@@ -2852,6 +2893,25 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 				}
 			}
 			return keep(ctx, tx, id, marked, a.caller.NoAnswer)
+		}
+		if state == control.Asleep && !a.fresh {
+			// A conversation started while its supervisor's usage limit
+			// stopped it has no agent to resume: this input starts it.
+			var (
+				kind                          control.ThreadKind
+				begun                         bool
+				started, agent, model, effort string
+			)
+			if err := tx.QueryRowContext(ctx, `SELECT t.kind, s.spec != '', s.first_input, s.agent, s.model, s.effort FROM sessions s JOIN threads t ON t.id = s.thread_id WHERE s.id = ?`,
+				sid).Scan(&kind, &begun, &started, &agent, &model, &effort); err != nil {
+				return fmt.Errorf("core: send to %v: %w", id, err)
+			}
+			if kind == control.KindConversation && !begun {
+				marked.AcceptedOperation = control.OpSend
+				l, err := a.c.firstLaunchTx(ctx, tx, id, sid, started, agent, model, effort, marked)
+				begin = &l
+				return err
+			}
 		}
 		if state == control.Asleep {
 			wake = true
@@ -2926,6 +2986,12 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 	}
 	if answer != "" {
 		return a.c.Runner.Answer(ctx, sid, pending, answer, control.Answer{Text: given.Text + control.FileLines(given.Files)})
+	}
+	if begin != nil {
+		if err := a.c.launch(ctx, *begin, ""); err != nil {
+			return fmt.Errorf("core: send to %v: %w", id, err)
+		}
+		return nil
 	}
 	if wake {
 		if err := a.c.resume(ctx, sid, first); err != nil {
