@@ -87,10 +87,10 @@ const desktopChildFixtureEnv = "HATAORI_DESKTOP_CHILD_FIXTURE"
 
 // As the launcher's managed daemon, this test binary runs the real
 // `hataori desktop child`, whose `hataori run --native` refuses an instance
-// root without a config.
+// root without a config, and says why on stderr.
 func init() {
 	if os.Getenv(desktopChildFixtureEnv) == "1" && len(os.Args) > 1 && os.Args[1] == "desktop" {
-		os.Exit(desktopMain(context.Background(), os.Args[2:], os.Stdin, os.Stdout, io.Discard))
+		os.Exit(desktopMain(context.Background(), os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
 }
 
@@ -110,7 +110,7 @@ func TestDesktopLauncherRestartsFailedDaemonAfterBackoff(t *testing.T) {
 			return desktopstate.Selection{Intent: desktopstate.Running, Version: "test", Binary: filepath.Clean(binary)}, nil
 		},
 		Launch: func(_ context.Context, d desktopstate.Selection) (desktopstate.Child, error) {
-			child, err := desktopStartChild(d.Binary, root)
+			child, err := desktopStartChild(d.Binary, root, io.Discard, io.Discard)
 			if err == nil {
 				children = append(children, child)
 			}

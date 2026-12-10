@@ -10,9 +10,10 @@
 // the numbers go on across restarts.
 //
 // The runner names no agent. It reads an agent's terminal only for a codec
-// whose Open asked to watch it (agent.Actions.WatchScreen), and only until
-// the codec ends the watch (agent.Actions.StopScreen); otherwise the end of
-// a terminal log is asked of the host only to be shown to a person.
+// that asked to watch it (agent.Actions.WatchScreen), at Open or again for
+// a later input of a local session, and only until the codec ends the watch
+// (agent.Actions.StopScreen); otherwise the end of a terminal log is asked
+// of the host only to be shown to a person.
 package runner
 
 import (
@@ -25,6 +26,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -189,7 +191,7 @@ type live struct {
 	failed bool   // the start timed out; the session is being stopped
 	ended  bool   // the follower finished; delayed dispatch must not use its codec
 	asleep bool   // put to sleep: its agent is being stopped, and nothing more is read
-	screen bool   // the codec watches the terminal; until it says StopScreen
+	screen bool   // the codec watches the terminal: from WatchScreen until it says StopScreen
 	seenTo uint64 // the position in the host's run up to which the codec was given its terminal
 	// stale: the session was launched with another config than a launch
 	// would be given now, and is put to sleep once it is idle (compare, set
@@ -212,6 +214,7 @@ type live struct {
 	io            machineio.Session
 	sources       map[string]machineio.Source
 	readErr       error
+	ioErrorOwned  bool // the stored io_error is this follower's: one it wrote, or a stale one it cleared
 	readMore      bool // complete retained source lines still precede live work
 	lineTooLong   bool // a source holds a line over the batch bound: the session is ended, never read again
 	warmPending   bool
@@ -1539,6 +1542,12 @@ func (r *Runner) revalidatePending(lv *live, pending int64, answer bool) error {
 	if r.RevalidatePending != nil {
 		if err := r.RevalidatePending(context.Background(), lv.id, pending); err != nil {
 			if errors.Is(err, core.ErrMachineUnchecked) {
+				if errors.Is(err, core.ErrPendingCheckFailed) {
+					// A failed read is no refusal: the row stays queued.
+					// Recheck it at the next poll, and let no later row
+					// overtake it meanwhile.
+					lv.warmPending, lv.pending = true, true
+				}
 				return err
 			}
 			data, _ := json.Marshal(map[string]any{"action": "pending input", "state": "refused", "reason": "authorization or scope changed; queued delivery was withdrawn"})
@@ -2182,15 +2191,43 @@ func (r *Runner) watchScreen(lv *live, b *batch) {
 		r.watchRemoteScreen(lv, b)
 		return
 	}
-	since := func(from uint64) ([]byte, uint64) { return r.own().Since(r.window(lv.dir), from) }
-	if _, ok := heldOf(lv.dir); ok {
-		since = func(from uint64) ([]byte, uint64) { return heldScreen(lv.dir, from) }
-	}
-	data, next := since(lv.seenTo)
+	// From the batch's offset: a watch resumed in this batch (resumeScreen)
+	// starts where the terminal stood then.
+	data, next := r.screenSince(lv, b.screenOffset)
 	b.screenOffset = next
 	if len(data) > 0 {
 		r.decode(lv, b, agent.Screen, data)
 	}
+}
+
+// screenSince returns what the agent wrote to its local terminal after
+// position from, and the position after it.
+func (r *Runner) screenSince(lv *live, from uint64) ([]byte, uint64) {
+	if _, ok := heldOf(lv.dir); ok {
+		return heldScreen(lv.dir, from)
+	}
+	return r.own().Since(r.window(lv.dir), from)
+}
+
+// resumeScreen watches the terminal again for a codec that asked for it
+// after Open (agent.Actions.WatchScreen), from where the terminal stands
+// now: output written before it is not given. It reports the position, and
+// false when the watch is not resumed: it is watched already, or the
+// session's terminal cannot be given from now on. A session on another
+// machine is not: its screen is a retained source replayed from where it
+// was first read, and a read from later would keep all of it. A taken-in
+// window is not either: its codec reads no stream. Neither does the host
+// tell where its terminal ends.
+func (r *Runner) resumeScreen(lv *live) (uint64, bool) {
+	if lv.screen || lv.remote || lv.taken != nil {
+		return 0, false
+	}
+	_, end := r.screenSince(lv, math.MaxUint64)
+	if end == math.MaxUint64 {
+		return 0, false // the host did not answer: the watch reads nothing
+	}
+	lv.screen = true
+	return end, true
 }
 
 // decode runs one line through the codec and keeps what it gave.
@@ -2202,6 +2239,13 @@ func (r *Runner) decode(lv *live, b *batch, src agent.Source, l []byte) {
 	a := lv.codec.Decode(src, l)
 	if a.StopScreen {
 		lv.screen = false
+	}
+	if a.WatchScreen {
+		// Now, as StopScreen is: a later line of this batch may end it again.
+		if end, ok := r.resumeScreen(lv); ok {
+			b.screenOffset = end
+		}
+		a.WatchScreen = false
 	}
 	for _, e := range a.Events {
 		if e.Kind == agent.Unknown {
@@ -2276,7 +2320,29 @@ func (r *Runner) commit(lv *live, b batch) (*firstInput, error) {
 			return err
 		}
 		appliedEvents = applied
+		// A session whose agent no longer has the conversation is replaced
+		// in the transaction that stores its failure, so a daemon that stops
+		// after it still replaces it once (#527). A window taken in is not:
+		// its agent ending means the window closed.
+		replace := lv.taken == nil && cannotResume(b.events) && !noReplacement
+		var replaceID int64
 		for _, e := range applied {
+			if replace && replaceID == 0 && e.Kind == agent.SessionEnded && e.Reason == agent.CannotResume {
+				// The new session's number is chosen before the failure is
+				// stored, so that one that cannot be had is said in it: the
+				// failure is still stored, with no new session (#1876).
+				id, err := r.replacementID(ctx, tx, lv.id)
+				switch {
+				case errors.Is(err, errNoReplacementID):
+					r.Log.Error("no new session for a session that cannot resume", "session", lv.id, "err", err)
+					replace = false
+					e.Text = strings.TrimSpace(e.Text + "\n" + noReplacementDetail)
+				case err != nil:
+					return err
+				default:
+					replaceID = id
+				}
+			}
 			if attributable && e.Kind == agent.RequestWithdrawn && e.NativeTurn == "" && attribution.Waiting {
 				e.NativeTurn = attribution.Native
 			}
@@ -2309,13 +2375,16 @@ func (r *Runner) commit(lv *live, b batch) (*firstInput, error) {
 				}
 			}
 		}
-		// A session whose agent no longer has the conversation is replaced
-		// in the transaction that stores its failure, so a daemon that stops
-		// after it still replaces it once (#527). A window taken in is not:
-		// its agent ending means the window closed.
-		if lv.taken == nil && cannotResume(b.events) && !noReplacement {
+		if replace {
 			var err error
-			if rep, err = r.replaceTx(ctx, tx, lv); err != nil {
+			rep, err = r.replaceTx(ctx, tx, lv, replaceID)
+			if errors.Is(err, errNoReplacementID) {
+				// Its failure was stored before this step, or the event that
+				// says so was not applied: it stays failed, with no new session.
+				r.Log.Error("no new session for a session that cannot resume", "session", lv.id, "err", err)
+				rep, err = nil, nil
+			}
+			if err != nil {
 				return fmt.Errorf("replacing a session that cannot resume: %w", err)
 			}
 		}
@@ -2626,6 +2695,13 @@ func (r *Runner) do(lv *live, a agent.Actions) error {
 // act hands input to the agent through its holder and answers waiting hook
 // calls. It returns the first error, which it has logged.
 func (r *Runner) act(lv *live, a agent.Actions) error {
+	if a.WatchScreen {
+		// Before the keys: what they make the agent draw is read.
+		if end, ok := r.resumeScreen(lv); ok {
+			lv.seenTo = end
+		}
+		a.WatchScreen = false
+	}
 	if err := r.revalidateActions(lv, a); err != nil {
 		if a.KeysFailed != nil {
 			a.KeysFailed(true)
@@ -3120,8 +3196,10 @@ type replacement struct {
 // has not failed or its thread already has a newer session. The new session
 // is inserted with its first input and launch 1: a daemon that stops before
 // the launch launches it when it comes back (core.Core.Recover), and the
-// input, whose key was accepted, reaches the agent once.
-func (r *Runner) replaceTx(ctx context.Context, tx *store.Tx, lv *live) (*replacement, error) {
+// input, whose key was accepted, reaches the agent once. It gets number id,
+// or, when id is 0, one replacementID chooses; when none can be had, it
+// returns errNoReplacementID and inserts nothing.
+func (r *Runner) replaceTx(ctx context.Context, tx *store.Tx, lv *live, id int64) (*replacement, error) {
 	var (
 		l         core.Launch
 		state, fi string
@@ -3166,26 +3244,19 @@ func (r *Runner) replaceTx(ctx context.Context, tx *store.Tx, lv *live) (*replac
 	}
 	first := firstInput{Webhook: old.Webhook, AcceptedOperation: old.AcceptedOperation, Principal: old.Principal, From: old.From, Key: old.Key, Text: old.Text, Link: old.Link,
 		Before: old.Before, After: old.After, Via: old.Via, Files: old.Files, Attachments: old.Attachments, Context: earlier, Dir: dir, NoInput: old.NoInput, ConversationKey: old.ConversationKey}
-	fb, _ := json.Marshal(first)
-	now := time.Now().UnixMilli()
-	res, err := tx.ExecContext(ctx, `INSERT INTO sessions (thread_id, agent, state, model, effort, first_input, launch, created_at, updated_at, outside_key, set_aside)
-		VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, CASE WHEN ? != '' THEN (SELECT agent_session_id FROM sessions WHERE id = ?) END)`,
-		tid, l.Agent, string(control.Creating), l.Model, l.Effort, string(fb), now, now, first.ConversationKey, first.ConversationKey, lv.id)
-	if err != nil {
-		return nil, err
-	}
-	if l.Session, err = res.LastInsertId(); err != nil {
-		return nil, err
-	}
-	next, err := attachments.FreshSessionID(ctx, r.Root, l.Session)
-	if err != nil {
-		return nil, err
-	}
-	if next != l.Session {
-		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET id=? WHERE id=?`, next, l.Session); err != nil {
+	if id == 0 {
+		var err error
+		if id, err = r.replacementID(ctx, tx, lv.id); err != nil {
 			return nil, err
 		}
-		l.Session = next
+	}
+	l.Session = id
+	fb, _ := json.Marshal(first)
+	now := time.Now().UnixMilli()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (id, thread_id, agent, state, model, effort, first_input, launch, created_at, updated_at, outside_key, set_aside)
+		VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, CASE WHEN ? != '' THEN (SELECT agent_session_id FROM sessions WHERE id = ?) END)`,
+		l.Session, tid, l.Agent, string(control.Creating), l.Model, l.Effort, string(fb), now, now, first.ConversationKey, first.ConversationKey, lv.id); err != nil {
+		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE threads SET state = ?, updated_at = ? WHERE id = ?`,
 		string(control.Creating), now, tid); err != nil {
@@ -3196,6 +3267,49 @@ func (r *Runner) replaceTx(ctx context.Context, tx *store.Tx, lv *live) (*replac
 		return nil, err
 	}
 	return &replacement{l: l, first: first}, nil
+}
+
+// errNoReplacementID is replacementID's error when no number free of
+// leftover attachment state can be had for a new session (#1508): an
+// operator's to clear, so a later step would meet it again.
+var errNoReplacementID = errors.New("no session number free of attachment state")
+
+// noReplacementDetail is the detail of the failure of a session that
+// cannot resume and that no new session replaced, for errNoReplacementID:
+// text for a person, shown in the chat thread.
+const noReplacementDetail = "No new session was started in its place: attachment copies could not be verified or stored."
+
+// replacementID returns, in tx, the number of the session that is to
+// replace session sid, which cannot resume: one past every session's, and
+// past leftover attachment state (attachments.FreshSessionID). It returns 0
+// when the thread already has a newer session, which replaceTx leaves alone,
+// and errNoReplacementID when no number can be had. The store's write
+// transactions exclude one another, so no other session takes the number
+// before tx inserts it.
+func (r *Runner) replacementID(ctx context.Context, tx *store.Tx, sid int64) (int64, error) {
+	var newer int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM sessions WHERE thread_id = (SELECT thread_id FROM sessions WHERE id = ?) AND id > ?`,
+		sid, sid).Scan(&newer); err != nil {
+		return 0, err
+	}
+	if newer > 0 {
+		return 0, nil
+	}
+	var last int64
+	if err := tx.QueryRowContext(ctx, `SELECT coalesce(max(id), 0) FROM sessions`).Scan(&last); err != nil {
+		return 0, err
+	}
+	if last == math.MaxInt64 {
+		return 0, errNoReplacementID
+	}
+	next, err := attachments.FreshSessionID(ctx, r.Root, last+1)
+	if err != nil {
+		if ctx.Err() != nil {
+			return 0, ctx.Err()
+		}
+		return 0, fmt.Errorf("%w: %w", errNoReplacementID, err)
+	}
+	return next, nil
 }
 
 // launchReplacement starts a session replaceTx inserted.

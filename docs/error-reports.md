@@ -82,7 +82,9 @@ With a destination, the owner has three choices:
   service identities bind the grant. Replacing, adding or removing an owner
   identity requires fresh consent; reordering the same identities does not.
   The same mapping shares consent across front ends. Display, automatic claim
-  and send reservation validate provenance. Unverifiable older grants are
+  and send reservation validate provenance. A send whose owner identities
+  changed while it was summarized is not sent, and its notice says the
+  identities changed. Unverifiable older grants are
   inactive; observing an invalid grant durably retires it, so restoring a prior
   mapping cannot silently revive it. Changing the owner or destination, clearing
   the destination or disabling report offers also retires old grants at startup,
@@ -119,7 +121,10 @@ reason, not recent events or private thread metadata. It selects operation-first
 or cause-first presentation of these facts. The application renders and validates
 the complete sentences; free prose cannot contribute words. If the agent returns
 anything else, a nonempty summary of this failure's operation, state and cause is
-used, explicitly prefixed `Fact summary (agent prose not accepted):`. This is a
+used, explicitly prefixed `Fact summary (agent prose not accepted):`. A valid
+choice is rendered from the saved facts that are sent, even when those differ
+from the facts the turn was shown (for example, a reason an earlier build
+scrubbed). This is a
 fact-dependent fallback, not a claim about attempts or remedies absent from the
 draft. The summary bounds the displayed cause to 350 characters with an explicit
 truncation marker; the event's full draft reason remains unchanged.
