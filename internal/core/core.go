@@ -521,6 +521,10 @@ type api struct {
 	c            *Core
 	caller       control.Caller
 	fresh        bool // AsFresh
+	// approver is the person whose approval of a proposal this call carries
+	// out, when the call is that. A start that names no machine runs only
+	// where the approver's own start could (#2028).
+	approver *control.Caller
 }
 
 // check is the one authorization function: the caller must be allowed op,
@@ -1045,6 +1049,16 @@ func (a *api) summary(ctx context.Context, t *control.ThreadInfo) (int64, error)
 	if used.Valid && size.Valid {
 		t.Context = &control.Context{Used: used.Int64, Size: size.Int64}
 	}
+	var last control.TurnCost
+	err = db.QueryRowContext(ctx, `SELECT u.tools, u.tokens_input, u.tokens_cache_read, u.tokens_cache_write, u.tokens_output
+		FROM turns u JOIN sessions v ON v.id = u.session_id WHERE v.thread_id = ? ORDER BY u.id DESC LIMIT 1`,
+		int64(t.ID)).Scan(&last.Tools, &last.Input, &last.CacheRead, &last.CacheWrite, &last.Output)
+	switch {
+	case err == nil:
+		t.LastTurn = &last
+	case !errors.Is(err, sql.ErrNoRows):
+		return 0, fmt.Errorf("core: thread summary: %w", err)
+	}
 	var data []byte
 	err = db.QueryRowContext(ctx, `SELECT data FROM events WHERE thread_id = ? AND kind = 'turn_ended'
 		ORDER BY pos DESC LIMIT 1`, int64(t.ID)).Scan(&data)
@@ -1561,6 +1575,9 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 	if loginErr != nil {
 		return 0, loginErr
 	}
+	if subscriptionAllowed, loginErr = a.approvedDestinations(ctx, r.Scope, chosen, loginMachine, subscriptionAllowed); loginErr != nil {
+		return 0, loginErr
+	}
 	_, known := a.c.Agents[chosen]
 	if a.c.Agents == nil {
 		known = chosen == a.c.Agent
@@ -1825,7 +1842,7 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 		}
 		if !confined && a.c.Placement != nil {
 			if placementWait {
-				data, err := json.Marshal(placementRequest{Caller: a.caller})
+				data, err := json.Marshal(placementRequest{Caller: a.caller, Approver: a.approver})
 				if err != nil {
 					return err
 				}
@@ -2581,6 +2598,14 @@ type sendGuard struct {
 	question string
 }
 
+// interruptsTurn says the send is an approved interrupt of the turn the
+// guard names. It never answers an open question: the approver approved an
+// interrupt, so the turn is interrupted and the reason is given as the
+// approval's marked input, also while a non-blocking question is open (#1995).
+func (g *sendGuard) interruptsTurn() bool {
+	return g != nil && !g.proposal && g.deferred == 0
+}
+
 func sendInboxKey(scope, key string, guard *sendGuard) string {
 	if guard != nil && guard.approval != "" {
 		return store.ApprovalInputPrefix + string(guard.approval)
@@ -2752,9 +2777,9 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 		// The input answers the open question; a non-blocking one is open
 		// while the thread runs or is idle too (#1111). An answer never
 		// waits; into a running turn it goes only as busy allows, and it
-		// interrupts nothing.
+		// interrupts nothing. An approved interrupt answers nothing (#1995).
 		var question string
-		if questionOpen(state) && !a.caller.NoAnswer {
+		if questionOpen(state) && !a.caller.NoAnswer && !guard.interruptsTurn() {
 			err := tx.QueryRowContext(ctx, `SELECT request FROM requests WHERE session_id = ? AND state = 'open' ORDER BY id DESC LIMIT 1`, sid).Scan(&question)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return fmt.Errorf("core: request: %w", err)
@@ -2809,12 +2834,15 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 				return err
 			}
 		}
-		if guard == nil {
+		if guard == nil && question == "" {
 			// Kept for the supervisor's next wake while its usage limit
 			// stops it, with its files: nothing more is accepted. A guarded
 			// send never reaches a supervisor's thread: proposals and
 			// deferred inputs are OrdinaryOnly, and a machine's held actions
 			// are for remote runs, while confined threads stay local.
+			// An answer to the thread's open question is delivered as one,
+			// as Answer delivers it: kept, it would leave the question open
+			// and the thread waiting, and no wake reaches a waiting thread.
 			if held, err := a.c.limitHeldTx(ctx, tx, scope, id, a.caller, in); err != nil || held {
 				if held {
 					a.c.Log.Info("a message to the supervisor kept for its next wake: its agent's usage limit stops it", "scope", scope, "thread", int64(id))
@@ -3121,7 +3149,7 @@ func (a *api) sendHooks(ctx context.Context, id control.ThreadID, scope, key str
 	if err == nil && state == control.Failed {
 		return in, false, fmt.Errorf("core: send to %v: the thread is failed: %w", id, session.ErrRefused)
 	}
-	if err == nil && questionOpen(state) && !a.caller.NoAnswer {
+	if err == nil && questionOpen(state) && !a.caller.NoAnswer && !guard.interruptsTurn() {
 		var open int
 		if err := a.c.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM requests WHERE session_id = ? AND state = 'open'`, sid).Scan(&open); err != nil {
 			return in, false, fmt.Errorf("core: request: %w", readFailed(err))
