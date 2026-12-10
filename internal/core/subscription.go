@@ -98,6 +98,33 @@ func (a *api) subscriptionDestinations(ctx context.Context, op, scope, agent, ma
 	}
 	return allowed, nil
 }
+
+// approvedDestinations narrows allowed, the machines a start may use for the
+// caller (nil: any), to those the approver of the proposal it carries out may
+// use. The caller of such a start is the proposer, often exempt from the
+// subscription check; without this, approving it would start on a machine
+// the approver may not start on (#2028).
+func (a *api) approvedDestinations(ctx context.Context, scope, agent, machine string, allowed map[string]bool) (map[string]bool, error) {
+	if a.approver == nil {
+		return allowed, nil
+	}
+	by := a.c.As(*a.approver).(*api)
+	approved, err := by.subscriptionDestinations(ctx, "Start", scope, agent, machine)
+	if err != nil || approved == nil {
+		return allowed, err
+	}
+	if allowed == nil {
+		return approved, nil
+	}
+	both := map[string]bool{}
+	for key := range approved {
+		if allowed[key] {
+			both[key] = true
+		}
+	}
+	return both, nil
+}
+
 func filterSubscriptionMachines(observations map[string]placement.Observation, allowed map[string]bool) {
 	if allowed == nil {
 		return
