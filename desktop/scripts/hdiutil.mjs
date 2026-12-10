@@ -16,14 +16,20 @@ export async function retryHdiutil(args, {
   run = hdiutil,
   sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
   log = message => console.error(message),
-  // Detach can fail after the mount has already disappeared, even without busy.
+  // Detach can fail after the image has already gone, even without busy.
   onError = async () => false,
+  // Called immediately before each attempt after the first, after the wait:
+  // the arguments for that attempt, or null when nothing is left to do.
+  retryArgs = async () => args,
 } = {}) {
   const command = args[0];
   for (let attempt = 1; attempt <= 4; attempt++) {
     const force = command === 'detach' && attempt === 4;
+    const current = attempt === 1 ? args : await retryArgs();
+    if (current === null) return;
+    if (!Array.isArray(current) || current[0] !== command) throw new Error('hdiutil retries must repeat the same command');
     try {
-      return run(...(force ? ['detach', '-force', ...args.slice(1)] : args));
+      return run(...(force ? ['detach', '-force', ...current.slice(1)] : current));
     } catch (error) {
       if (await onError()) return;
       const busy = error.status === 16 || /resource busy/iu.test(`${error.stderr ?? ''}\n${error.stdout ?? ''}`);
