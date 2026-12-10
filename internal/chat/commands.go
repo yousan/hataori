@@ -75,6 +75,10 @@ func (f *FrontEnd) Commands() []surface.CommandSpec {
 		Description: "Show a hataori thread here too",
 		Args:        []surface.ArgSpec{{Name: "number", Description: "The thread's number", Required: true}},
 		Private:     true,
+	}, {
+		Name:        agentCommand,
+		Description: "Show the agent, model and effort of this hataori thread",
+		Private:     true,
 	}}
 }
 
@@ -114,6 +118,8 @@ func (f *FrontEnd) command(ctx context.Context, c surface.Command) error {
 		return f.attach(ctx, c.Conv, c.Author, argOf(c, "number"), c.ID, c.Reply)
 	case dashboardCommand:
 		return f.dashboardLink(ctx, c)
+	case agentCommand:
+		return f.agentShow(ctx, c)
 	}
 	return nil
 }
