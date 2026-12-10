@@ -69,9 +69,13 @@ func TestReportLanguageDelivery(t *testing.T) {
 					}
 				} else {
 					want := surface.Message{Text: fmt.Sprintf("Failure report available (%d failures). Latest thread: %s\n\n%s\nReview the draft before filing. Nothing is submitted automatically.", o.count, o.notice.Thread, o.notice.Draft.Markdown), Links: []surface.Link{{Label: "Review issue draft", URL: o.notice.Draft.URL}}}
+					// Only an oversized message shows AttachmentText; it mentions a
+					// summary exactly when the message carries the summary choice.
+					want.AttachmentText = "This download is private; review it before sharing. Nothing is submitted automatically.\nDownload report-draft.txt for the complete report."
 					if summary {
 						want.Text += "\nOptional summary: sends recent thread events to your configured agent and uses your agent quota. Only if you request it."
 						want.Choices = []surface.Choice{{Label: "Request agent summary", Token: fmt.Sprintf("report-summary:%d:%d", o.id, o.notice.Position)}}
+						want.AttachmentText = "This download is private; review it before sharing. Nothing is submitted automatically.\nOptional summary: sends recent thread events to your configured agent and uses your agent quota. Only if you request it.\nDownload report-draft.txt for the complete report."
 					}
 					if !reflect.DeepEqual(m, fakeReportLinks(want)) {
 						t.Fatalf("English changed:\ngot %+v\nwant %+v", m, want)
@@ -227,7 +231,8 @@ func TestReportLanguageSummaryResults(t *testing.T) {
 				} else {
 					want := surface.Message{Text: "The report summary could not be completed. Nothing was submitted. To explicitly try again, use hataori report THREAD --summary with the thread number from the offer."}
 					if !failed {
-						want = surface.Message{Text: fmt.Sprintf("Requested agent summary for #%d. Review before filing; nothing is submitted automatically.\n\n", e.Thread) + draft.Markdown, Links: []surface.Link{{Label: "Review issue draft", URL: draft.URL}}}
+						// The summary was already made: an oversized reply offers no summary.
+						want = surface.Message{Text: fmt.Sprintf("Requested agent summary for #%d. Review before filing; nothing is submitted automatically.\n\n", e.Thread) + draft.Markdown, Links: []surface.Link{{Label: "Review issue draft", URL: draft.URL}}, AttachmentText: "This download is private; review it before sharing. Nothing is submitted automatically.\nDownload report-draft.txt for the complete report."}
 					}
 					if !reflect.DeepEqual(m, fakeReportLinks(want)) {
 						t.Fatalf("English summary changed: %+v", m)

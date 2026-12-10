@@ -74,6 +74,15 @@ class CompositionDiagnosticsTest(unittest.TestCase):
                 self.assertEqual((repo / path).read_bytes(), reviewed,
                                  "update the reviewed desktop pin before native proof")
 
+    def test_preflight_runs_on_ready_prs_and_native_proof_only_on_push(self):
+        repo = Path(__file__).resolve().parents[1]
+        workflow = (repo / ".github/workflows/desktop-first-turn.yml").read_text()
+        self.assertNotIn("pull_request.number ==", workflow)
+        jobs = workflow.split("\njobs:\n", 1)[1]
+        preflight, native = jobs.split("\n  first-local-turn:\n", 1)
+        self.assertIn("github.event_name == 'pull_request' && !github.event.pull_request.draft", preflight)
+        self.assertIn("\n    if: github.event_name == 'push'\n", native)
+
     def test_real_merge_conflict_and_successful_composition(self):
         for conflict in [True, False]:
             with self.subTest(conflict=conflict), tempfile.TemporaryDirectory() as tmp:
