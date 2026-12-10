@@ -1,6 +1,7 @@
 // Package github reads repository data through the GitHub REST API.
 //
 // Its complete list of request paths is:
+//   - /repos/<owner>/<repo>/collaborators/<login>/permission
 //   - /repos/<owner>/<repo>/issues
 //   - /repos/<owner>/<repo>/issues/<number>
 //   - /repos/<owner>/<repo>/issues/<number>/comments
@@ -27,6 +28,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -55,6 +57,8 @@ type client struct {
 	listLimit   int            // issues or pull requests returned by a list
 	pages       int            // maximum pages per paged read
 	detailLimit int            // maximum items per detail read
+
+	permissionBudget time.Duration // total time of one read's permission lookups
 }
 
 // Format keeps all formatted client representations free of credentials.
@@ -185,7 +189,7 @@ func (c *client) Serves(address string) (forge.Repo, bool) {
 func newClient(token string, transport http.RoundTripper) *client {
 	u, _ := url.Parse(apiBase)
 	guard := &authTransport{token: token, inner: transport}
-	return &client{guard: guard, base: u, http: &http.Client{Transport: guard, Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, pageSize: 100, listLimit: 100, pages: 3, detailLimit: 300}
+	return &client{guard: guard, base: u, http: &http.Client{Transport: guard, Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, pageSize: 100, listLimit: 100, pages: 3, detailLimit: 300, permissionBudget: permissionBudget}
 }
 
 // clean removes the token from an error while preserving safe errors.
@@ -202,30 +206,81 @@ func (c *client) clean(err error) error {
 	return errors.New(strings.ReplaceAll(err.Error(), c.guard.token, "[token]"))
 }
 
+// pageLinks holds what an answer's Link header says about the list's pages:
+// whether a next page exists, and the number of the last page, or 0 when
+// the header names none that the adapter understands.
+type pageLinks struct {
+	next bool
+	last int
+}
+
+// lastPage reads the page number of a Link header's rel="last" entry. It
+// takes nothing else from that address, and refuses a page counted in
+// another page size than the one the adapter asked for.
+func lastPage(header string, size int) int {
+	for _, entry := range strings.Split(header, ",") {
+		target, params, ok := strings.Cut(strings.TrimSpace(entry), ";")
+		if !ok || len(target) < 2 || target[0] != '<' || target[len(target)-1] != '>' {
+			continue
+		}
+		last := false
+		for _, p := range strings.Split(params, ";") {
+			k, v, ok := strings.Cut(strings.TrimSpace(p), "=")
+			if ok && strings.EqualFold(strings.TrimSpace(k), "rel") && slices.Contains(strings.Fields(strings.Trim(strings.TrimSpace(v), `"`)), "last") {
+				last = true
+			}
+		}
+		if !last {
+			continue
+		}
+		u, err := url.Parse(target[1 : len(target)-1])
+		if err != nil {
+			return 0
+		}
+		q := u.Query()
+		if q.Get("per_page") != strconv.Itoa(size) {
+			return 0
+		}
+		if n, err := strconv.Atoi(q.Get("page")); err == nil && n > 0 {
+			return n
+		}
+		return 0
+	}
+	return 0
+}
+
 // get sends one bounded read and decodes its answer.
 func (c *client) get(ctx context.Context, path string, q url.Values, out any) (next bool, err error) {
+	links, err := c.getPage(ctx, path, q, out)
+	return links.next, err
+}
+
+// getPage sends one bounded read, decodes its answer and reports its page links.
+func (c *client) getPage(ctx context.Context, path string, q url.Values, out any) (links pageLinks, err error) {
 	defer func() { err = c.clean(err) }()
 	u := *c.base
 	u.Path = path
 	u.RawQuery = q.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return false, err
+		return pageLinks{}, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	req.Header.Set("User-Agent", "hataori")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return false, err
+		return pageLinks{}, err
 	}
 	defer resp.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-	if err != nil {
-		return false, err
+	b, readErr := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	// Preserve refusal headers even when its body cannot be read. Successful
+	// responses still require a complete body before decoding any evidence.
+	if readErr != nil {
+		b = nil
 	}
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-		return false, errors.New("forge answered with a redirect")
+		return pageLinks{}, errors.New("forge answered with a redirect")
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var body struct {
@@ -253,12 +308,16 @@ func (c *client) get(ctx context.Context, path string, q url.Values, out any) (n
 				e.Reset = time.Unix(seconds, 0)
 			}
 		}
-		return false, e
+		return pageLinks{}, e
+	}
+	if readErr != nil {
+		return pageLinks{}, readErr
 	}
 	if err := json.Unmarshal(b, out); err != nil {
-		return false, err
+		return pageLinks{}, err
 	}
-	return strings.Contains(resp.Header.Get("Link"), `rel="next"`), nil
+	link := resp.Header.Get("Link")
+	return pageLinks{next: strings.Contains(link, `rel="next"`), last: lastPage(link, c.pageSize)}, nil
 }
 
 // repoPath validates a repository and builds its API prefix.
@@ -314,9 +373,9 @@ type textAuthor struct {
 	Association string `json:"author_association"`
 }
 
-// author maps the association to repository write access.
+// author preserves identity only. Association does not prove repository permission.
 func (a textAuthor) author() forge.Author {
-	return forge.Author{Login: a.User.Login, Write: a.Association == "OWNER" || a.Association == "MEMBER" || a.Association == "COLLABORATOR"}
+	return forge.Author{Login: a.User.Login}
 }
 
 // issue holds the fields read from an issue answer.
@@ -408,6 +467,23 @@ type file struct {
 
 // pages reads a bounded list, optionally filtering its items.
 func pages[T any](ctx context.Context, c *client, path string, limit int, extra url.Values, keep func(T) bool) (forge.List[T], error) {
+	return readPages(ctx, c, path, limit, extra, keep, false)
+}
+
+// newestPages reads a bounded list that the forge returns oldest first.
+// When the list has more pages than the adapter reads, it reads the newest
+// pages instead of the oldest: the first page's rel="last" names the last
+// page, and the requests left after the first read the pages that end
+// there. The first page is then dropped, so the items stay one unbroken run,
+// oldest first, with More set. A list that fits takes the same requests as
+// pages. A forge that names no last page, or a client that reads one page,
+// also reads as pages does.
+func newestPages[T any](ctx context.Context, c *client, path string, limit int) (forge.List[T], error) {
+	return readPages[T](ctx, c, path, limit, nil, nil, true)
+}
+
+// readPages reads the first pages of a list, or with newest, as newestPages says.
+func readPages[T any](ctx context.Context, c *client, path string, limit int, extra url.Values, keep func(T) bool, newest bool) (forge.List[T], error) {
 	var out forge.List[T]
 	for p := 1; p <= c.pages; p++ {
 		q := page(p, c.pageSize)
@@ -415,10 +491,14 @@ func pages[T any](ctx context.Context, c *client, path string, limit int, extra 
 			q[k] = v
 		}
 		var items []T
-		next, e := c.get(ctx, path, q, &items)
+		links, e := c.getPage(ctx, path, q, &items)
 		if e != nil {
 			return out, e
 		}
+		if newest && p == 1 && c.pages > 1 && links.next && links.last > c.pages {
+			return lastPages[T](ctx, c, path, limit, links.last)
+		}
+		next := links.next
 		for i, v := range items {
 			if keep != nil && !keep(v) {
 				continue
@@ -443,6 +523,28 @@ func pages[T any](ctx context.Context, c *client, path string, limit int, extra 
 	return out, nil
 }
 
+// lastPages reads the pages that end at last, as many as the page bound
+// leaves after the first request, and keeps the newest limit items. The
+// caller passes last > c.pages. The loop counts its requests rather than
+// stepping a page number up to last, so a last page at the largest int
+// cannot wrap around into more requests or a page below 1.
+func lastPages[T any](ctx context.Context, c *client, path string, limit, last int) (forge.List[T], error) {
+	out := forge.List[T]{More: true}
+	n := c.pages - 1
+	first := last - (n - 1)
+	for i := range n {
+		var items []T
+		if _, e := c.getPage(ctx, path, page(first+i, c.pageSize), &items); e != nil {
+			return forge.List[T]{}, e
+		}
+		out.Items = append(out.Items, items...)
+	}
+	if len(out.Items) > limit {
+		out.Items = out.Items[len(out.Items)-limit:]
+	}
+	return out, nil
+}
+
 // Issues lists repository issues, excluding pull requests.
 func (c *client) Issues(ctx context.Context, r forge.Repo, s forge.State) (forge.List[forge.Issue], error) {
 	var out forge.List[forge.Issue]
@@ -454,9 +556,14 @@ func (c *client) Issues(ctx context.Context, r forge.Repo, s forge.State) (forge
 		return out, errors.New("forge: invalid state")
 	}
 	a, e := pages(ctx, c, p+"/issues", c.listLimit, url.Values{"state": {string(s)}, "sort": {"updated"}, "direction": {"desc"}}, func(i issue) bool { return len(i.PR) == 0 })
+	resolve := c.authorResolver(ctx, r)
 	out.More = a.More
 	for _, v := range a.Items {
-		out.Items = append(out.Items, v.item())
+		item := v.item()
+		if e == nil {
+			resolve(&item.Author)
+		}
+		out.Items = append(out.Items, item)
 	}
 	return out, e
 }
@@ -472,20 +579,29 @@ func (c *client) Pulls(ctx context.Context, r forge.Repo, s forge.State) (forge.
 		return out, errors.New("forge: invalid state")
 	}
 	a, e := pages[pull](ctx, c, p+"/pulls", c.listLimit, url.Values{"state": {string(s)}, "sort": {"updated"}, "direction": {"desc"}}, nil)
+	resolve := c.authorResolver(ctx, r)
 	out.More = a.More
 	for _, v := range a.Items {
-		out.Items = append(out.Items, v.item())
+		item := v.item()
+		if e == nil {
+			resolve(&item.Author)
+		}
+		out.Items = append(out.Items, item)
 	}
 	return out, e
 }
 
 // comments reads a bounded list of conversation or review comments.
-func (c *client) comments(ctx context.Context, p string) (forge.List[forge.Comment], error) {
+func (c *client) comments(ctx context.Context, p string, resolve func(*forge.Author)) (forge.List[forge.Comment], error) {
 	var out forge.List[forge.Comment]
-	a, e := pages[comment](ctx, c, p, c.detailLimit, nil, nil)
+	a, e := newestPages[comment](ctx, c, p, c.detailLimit)
 	out.More = a.More
 	for _, v := range a.Items {
-		out.Items = append(out.Items, v.item())
+		item := v.item()
+		if e == nil {
+			resolve(&item.Author)
+		}
+		out.Items = append(out.Items, item)
 	}
 	return out, e
 }
@@ -501,9 +617,11 @@ func (c *client) Issue(ctx context.Context, r forge.Repo, n int) (forge.IssueDet
 	if _, e = c.get(ctx, p, nil, &i); e != nil {
 		return out, e
 	}
+	resolve := c.authorResolver(ctx, r)
 	out.Issue = i.item()
+	resolve(&out.Author)
 	out.Body = i.Body
-	out.Comments, e = c.comments(ctx, p+"/comments")
+	out.Comments, e = c.comments(ctx, p+"/comments", resolve)
 	return out, e
 }
 
@@ -518,7 +636,9 @@ func (c *client) Pull(ctx context.Context, r forge.Repo, n int) (forge.PullDetai
 	if _, e = c.get(ctx, p, nil, &x); e != nil {
 		return out, e
 	}
+	resolve := c.authorResolver(ctx, r)
 	out.Pull = x.item()
+	resolve(&out.Author)
 	out.Body = x.Body
 	out.Head = x.Head.SHA
 	out.Merged = x.Merged || x.MergedAt != nil
@@ -526,19 +646,21 @@ func (c *client) Pull(ctx context.Context, r forge.Repo, n int) (forge.PullDetai
 	if out.Merged {
 		out.MergeCommit = x.MergeCommit
 	}
-	reviews, e := pages[review](ctx, c, p+"/reviews", c.detailLimit, nil, nil)
+	reviews, e := newestPages[review](ctx, c, p+"/reviews", c.detailLimit)
 	if e != nil {
 		return out, e
 	}
 	out.Reviews.More = reviews.More
 	for _, v := range reviews.Items {
-		out.Reviews.Items = append(out.Reviews.Items, forge.Review{Author: v.author(), State: v.State, Body: v.Body, Submitted: v.Submitted, URL: v.URL})
+		a := v.author()
+		resolve(&a)
+		out.Reviews.Items = append(out.Reviews.Items, forge.Review{Author: a, State: v.State, Body: v.Body, Submitted: v.Submitted, URL: v.URL})
 	}
 	ip, _ := numberPath(r, n, "issues")
-	if out.Comments, e = c.comments(ctx, ip+"/comments"); e != nil {
+	if out.Comments, e = c.comments(ctx, ip+"/comments", resolve); e != nil {
 		return out, e
 	}
-	if out.ReviewComments, e = c.comments(ctx, p+"/comments"); e != nil {
+	if out.ReviewComments, e = c.comments(ctx, p+"/comments", resolve); e != nil {
 		return out, e
 	}
 	files, e := pages[file](ctx, c, p+"/files", c.detailLimit, nil, nil)

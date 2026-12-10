@@ -182,7 +182,12 @@ func (c *Core) RevalidatePending(ctx context.Context, sid, pending int64) error 
 			return refused
 		})
 		if err != nil {
-			return err
+			// Only a failed read or write, or a frozen handoff that no longer
+			// decodes, reaches here: RevalidateTx turns a decided refusal,
+			// including an accepted record that no longer decodes, into
+			// ErrForbidden, which commits, and returns a failed read without
+			// recording anything.
+			return pendingCheckFailed(err)
 		}
 		if refused != nil {
 			return refused
@@ -194,7 +199,7 @@ func (c *Core) RevalidatePending(ctx context.Context, sid, pending int64) error 
 	var raw, scope, repo, machine string
 	var id control.ThreadID
 	if err := c.Store.DB.QueryRowContext(ctx, `SELECT p.authority,t.scope,t.repo,t.machine,t.id FROM pending_inputs p JOIN sessions s ON s.id=p.session_id JOIN threads t ON t.id=s.thread_id WHERE p.id=? AND p.session_id=?`, pending, sid).Scan(&raw, &scope, &repo, &machine, &id); err != nil {
-		return err
+		return pendingCheckFailed(err)
 	}
 	if machine == store.LocalMachine {
 		return nil
@@ -222,10 +227,12 @@ func (c *Core) RevalidatePending(ctx context.Context, sid, pending int64) error 
 	}
 	// Billing was checked above, where refusals archive the accepted payload.
 	// A second probe here could withdraw work without preserving it.
+	// A thread read that fails decides nothing: keep the input for a later
+	// check. Grants, hidden scopes and confined threads still refuse.
 	if _, err := api.actThreadGrant(ctx, a.Operation, name, id); err != nil {
-		return err
+		return pendingReadFailed(err)
 	}
-	return api.ordinaryOnly(ctx, name, scope, id)
+	return pendingReadFailed(api.ordinaryOnly(ctx, name, scope, id))
 }
 
 func (c *Core) machineStatus(ctx context.Context, id control.ThreadID) (string, control.MachineAvailability, error) {
@@ -280,11 +287,11 @@ func (a *api) hold(ctx context.Context, id control.ThreadID, kind, key, request 
 			return nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
-			return err
+			return readFailed(err)
 		}
 		var pending int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM machine_held_actions WHERE thread_id=? AND state IN ('pending','dispatching')`, int64(id)).Scan(&pending); err != nil {
-			return err
+			return readFailed(err)
 		}
 		if status.State == "ready" && pending == 0 {
 			return nil
@@ -322,7 +329,7 @@ func (a *api) hold(ctx context.Context, id control.ThreadID, kind, key, request 
 			}
 			request = ""
 		}
-		if kind == "send" && state == control.Waiting && !a.caller.NoAnswer {
+		if kind == "send" && questionOpen(state) && !a.caller.NoAnswer {
 			if err := tx.QueryRowContext(ctx, `SELECT handle FROM requests WHERE session_id=? AND state='open' ORDER BY id DESC LIMIT 1`, sid).Scan(&request); err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}

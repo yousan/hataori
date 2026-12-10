@@ -10,7 +10,9 @@ import (
 	"sort"
 
 	"github.com/yousan/hataori/internal/agent"
+	"github.com/yousan/hataori/internal/core"
 	"github.com/yousan/hataori/internal/machineio"
+	"github.com/yousan/hataori/internal/session"
 	"github.com/yousan/hataori/internal/store"
 )
 
@@ -134,14 +136,46 @@ func (r *Runner) readLines(lv *live, path string, off int64) ([][]byte, int64, r
 	return lines(data, 0, end), off + end, proof, nil
 }
 
+// endLineTooLong ends a session whose source holds a line longer than one
+// retained batch. No later step can read past that line: reading it again
+// would only repeat the error (#1831). So its io_error keeps err, its agent
+// is stopped (a window taken in is let go, as on its exit), and its end is
+// recorded as the agent's exit. It reports whether the end was recorded;
+// until then each step retries only that, reading nothing. err is nil on a
+// retry.
+func (r *Runner) endLineTooLong(lv *live, err error) bool {
+	if !lv.lineTooLong {
+		lv.lineTooLong = true
+		r.pauseIO(lv, err)
+		if lv.taken != nil {
+			if e := r.letGo(context.Background(), lv.id, lv.dir, *lv.taken, nil); e != nil {
+				r.Log.Error("letting a window taken in go", "session", lv.id, "err", e)
+			}
+		} else {
+			// Registered before the end is recorded, so a wake waits for
+			// this stop instead of meeting it late (endEarlier).
+			r.stopEarlier(lv.id, lv.dir)
+		}
+	}
+	if e := r.Machine.Apply(context.Background(), lv.id, session.Input{Kind: session.Exit}); e != nil && !errors.Is(e, session.ErrRefused) {
+		r.Log.Error("ending a session after an oversize source line", "session", lv.id, "err", e)
+		return false
+	}
+	return true
+}
+
 func (r *Runner) pauseIO(lv *live, err error) {
 	if err == nil && lv.readErr == nil {
+		if !lv.ioErrorOwned {
+			r.clearStaleIOError(lv)
+		}
 		return
 	}
 	if err != nil && lv.readErr != nil && err.Error() == lv.readErr.Error() {
 		return
 	}
 	lv.readErr = err
+	lv.ioErrorOwned = true
 	reason := ""
 	if err != nil {
 		reason = err.Error()
@@ -152,6 +186,24 @@ func (r *Runner) pauseIO(lv *live, err error) {
 			r.Log.Error("recording session I/O pause", "session", lv.id, "err", e)
 		}
 	}
+}
+
+// clearStaleIOError clears, on a follower's first step without a read
+// error, an io_error it did not record. A follower starts with no read error,
+// so one stored before it (an earlier agent's oversize source line, an
+// incomplete take-in, a read error from before a daemon restart) would
+// otherwise stay while the session works (#2048). Placement reasons belong to
+// core and are cleared by a launch, not by a read. A failed clear is retried
+// on the next clean step.
+func (r *Runner) clearStaleIOError(lv *live) {
+	if r.Store != nil {
+		if _, e := r.Store.DB.Exec(`UPDATE sessions SET io_error='' WHERE id=? AND io_error NOT IN ('',?,?)`,
+			lv.id, core.ErrPlacementWait.Error(), core.PlacementCanceledReason); e != nil {
+			r.Log.Error("clearing a stale session I/O pause", "session", lv.id, "err", e)
+			return
+		}
+	}
+	lv.ioErrorOwned = true
 }
 
 // warmIO preflights all retained ranges before decoding any. Replay has no

@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yousan/hataori/internal/host"
 	"github.com/yousan/hataori/internal/instance"
@@ -38,7 +40,24 @@ func identityFilesystem(t *testing.T) bool {
 		run("create", "-size", "64m", "-type", "SPARSE", "-fs", "HFS+", "-volname", "identity-fixture", image)
 		run("attach", "-nobrowse", "-owners", "on", "-mountpoint", mount, image)
 		// Registered before fixture creation, so their open roots close first.
-		t.Cleanup(func() { run("detach", mount) })
+		t.Cleanup(func() {
+			// Leave room for WaitDelay to close output pipes before one minute.
+			ctx, cancel := context.WithTimeout(context.Background(), 55*time.Second)
+			defer cancel()
+			err := retryIdentityDetach(ctx, func(ctx context.Context) identityDetachResult {
+				cmd := exec.CommandContext(ctx, "/usr/bin/hdiutil", "detach", mount)
+				cmd.WaitDelay = time.Second
+				out, err := cmd.CombinedOutput()
+				code := -1
+				if cmd.ProcessState != nil {
+					code = cmd.ProcessState.ExitCode()
+				}
+				return identityDetachResult{code, string(out), err}
+			}, waitIdentityDetach)
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
 		dir = mount
 	}
 	t.Setenv("TMPDIR", dir)
@@ -67,6 +86,109 @@ func identityFilesystem(t *testing.T) bool {
 		}
 	}
 	return caseAliases
+}
+
+// Keep this fixture independent of workspace's disposable image cleanup.
+type identityDetachResult struct {
+	exitCode int
+	output   string
+	err      error
+}
+
+func retryIdentityDetach(ctx context.Context, detach func(context.Context) identityDetachResult, wait func(context.Context, time.Duration) error) error {
+	var attempts []string
+	for attempt := 1; attempt <= 5; attempt++ {
+		if ctx.Err() != nil {
+			break
+		}
+		result := detach(ctx)
+		attempts = append(attempts, fmt.Sprintf("attempt %d: exit %d: %v: %s", attempt, result.exitCode, result.err, result.output))
+		if result.err == nil && ctx.Err() == nil {
+			return nil
+		}
+		if result.exitCode != 16 || attempt == 5 || ctx.Err() != nil {
+			break
+		}
+		if err := wait(ctx, time.Second<<(attempt-1)); err != nil {
+			break
+		}
+	}
+	return fmt.Errorf("hdiutil detach failed (timeout: %v):\n%s", ctx.Err(), strings.Join(attempts, "\n"))
+}
+
+func waitIdentityDetach(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func TestIdentityDetachRetry(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		codes   []int
+		wantErr bool
+	}{
+		{"Success", []int{0}, false},
+		{"BusyThenSuccess", []int{16, 0}, false},
+		{"BusyThenOtherFailure", []int{16, 1}, true},
+		{"FiveBusyAttempts", []int{16, 16, 16, 16, 16}, true},
+		{"OtherFailure", []int{1}, true},
+		{"StartFailure", []int{-1}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls, waits := 0, 0
+			err := retryIdentityDetach(context.Background(), func(context.Context) identityDetachResult {
+				if calls >= len(tc.codes) {
+					t.Fatal("unexpected detach attempt")
+				}
+				code := tc.codes[calls]
+				calls++
+				var err error
+				if code != 0 {
+					err = fmt.Errorf("detach exit %d", code)
+				}
+				return identityDetachResult{code, fmt.Sprintf("output %d", calls), err}
+			}, func(_ context.Context, delay time.Duration) error {
+				if want := time.Second << waits; delay != want {
+					t.Fatalf("backoff = %s, want %s", delay, want)
+				}
+				waits++
+				return nil
+			})
+			if (err != nil) != tc.wantErr || calls != len(tc.codes) || waits != calls-1 {
+				t.Fatalf("detach: calls=%d waits=%d err=%v", calls, waits, err)
+			}
+			if err != nil {
+				for i, code := range tc.codes {
+					want := fmt.Sprintf("attempt %d: exit %d: detach exit %d: output %d", i+1, code, code, i+1)
+					if !strings.Contains(err.Error(), want) {
+						t.Fatalf("missing attempt diagnostic %q: %v", want, err)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestIdentityDetachDeadline(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	calls := 0
+	err := retryIdentityDetach(ctx, func(context.Context) identityDetachResult {
+		calls++
+		return identityDetachResult{16, "busy output", errors.New("busy")}
+	}, func(ctx context.Context, _ time.Duration) error {
+		// Keep the backoff timer later than the deadline to avoid a timer race.
+		return waitIdentityDetach(ctx, 2*time.Second)
+	})
+	if err == nil || calls != 1 || !strings.Contains(err.Error(), "timeout: context deadline exceeded") || !strings.Contains(err.Error(), "attempt 1: exit 16: busy: busy output") {
+		t.Fatalf("deadline did not stop retries with diagnostics: calls=%d err=%v", calls, err)
+	}
 }
 
 // Keep an actual numeric workspace with an unpushed commit and an untracked

@@ -28,8 +28,12 @@ type Service struct {
 	Now        func() time.Time
 	Notify     func(context.Context, AccessNotice) string
 	GrantReady func(control.Way) bool
-	mu         sync.Mutex
-	grantMu    sync.Mutex
+	// GrantWait waits, bounded, for the listener of a way to start serving
+	// and reports whether it is. A request-resume calls it, without the
+	// service lock, when an approval is current but GrantReady is false.
+	GrantWait func(context.Context, control.Way) bool
+	mu        sync.Mutex
+	grantMu   sync.Mutex
 	// Failed invalidations remain denied until their durable write succeeds.
 	// These are non-bearer descriptors, never links or session credentials.
 	invalidGrants map[control.DashboardGrant]struct{}

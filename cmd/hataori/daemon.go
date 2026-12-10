@@ -99,6 +99,9 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	if len(adapters) == 0 && !desktopLocal {
 		return fmt.Errorf("config: key %q: name at least one agent adapter", "adapters")
 	}
+	if err := checkRepositoryEnvironment(cfg, adapters); err != nil {
+		return err
+	}
 	agentName := cfg.Agent
 	// The scopes that name a supervisor (design, section 7.1). It runs on the
 	// explicitly selected adapter, or the instance default.
@@ -124,8 +127,10 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		}
 		supervisors[s.Key] = supervisor.Scope{Agent: sv.Agent, Model: sv.Model, Effort: sv.Effort, Instructions: sv.Instructions, Repos: repos,
 			Autonomy: sv.Autonomy, Trusted: sv.TrustedAuthors,
-			Limits:       supervisor.Limits{Turns: sv.TurnsPerHour, Sends: sv.SendsPerHour, Tokens: sv.TokensPerDay},
-			RemindersMax: sv.RemindersMax, Report: sv.Report, ReportEvery: sv.ReportEvery, Mention: sv.Mention, QuietHours: sv.QuietHours,
+			Limits:          supervisor.Limits{Turns: sv.TurnsPerHour, Sends: sv.SendsPerHour, Tokens: sv.TokensPerDay},
+			QuietHoursShare: sv.QuietHoursShare,
+			WindowPolicy:    windowPolicy(sv),
+			RemindersMax:    sv.RemindersMax, Report: sv.Report, ReportEvery: sv.ReportEvery, Mention: sv.Mention, QuietHours: sv.QuietHours,
 			Files: sv.Files, Conversations: sv.Conversations}
 	}
 	// The forges the supervisors read (design, section 7.1), each made from
@@ -204,6 +209,10 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			closeLocal()
 		}
 	}()
+	r.RepositoryEnv = map[string]map[string]string{}
+	for _, repo := range cfg.Repositories {
+		r.RepositoryEnv[repo.URL] = repo.Env
+	}
 	connections, err := startMachineConnections(ctx, abs, cfg, st, r)
 	if err != nil {
 		return err
@@ -259,8 +268,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	sort.Strings(keys)
 	maker := workspace.Maker{Root: abs}
 	// The only way the daemon removes a workspace (design, section 4.6).
-	remover := workspace.Remover{Maker: maker, Disposable: cfg.Cleanup.Disposable, OtherRoots: cfg.Cleanup.OtherRoots,
-		Retention: cfg.Cleanup.TrashRetention}
+	remover := daemonRemover(maker, cfg.Cleanup)
 	agents := make(map[string]core.AgentDefaults, len(adapters))
 	for name := range adapters {
 		d := cfg.AgentDefaults[name]
@@ -298,6 +306,8 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	if h := hooksFor(abs).core; h != nil {
 		h(c)
 	}
+	// Optional label observation failure does not stop recovery or startup.
+	c.ObserveChannelNames(ctx)
 
 	// The names hataori's own processes are told by, whose panes are never
 	// typed into. Names that may be missing turn host input off.
@@ -480,7 +490,14 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			}
 			tellIn[s.Key] = tell
 			budgets[s.Key] = &supervisor.Budget{Core: c, Scope: s.Key, Zone: m.Zone, Log: lg,
+				QuietHours: sv.QuietHours, QuietHoursShare: sv.QuietHoursShare,
 				Limits: supervisor.Limits{Turns: sv.TurnsPerHour, Sends: sv.SendsPerHour, Tokens: sv.TokensPerDay}, Tell: tell}
+			// Its provider window pace (#1813): at the call, around the
+			// budget's count, and as the waker's last gate.
+			if p := windowPolicy(sv); p.Enabled {
+				b := budgets[s.Key]
+				b.Window = &supervisor.WindowPacer{Budget: b, Policy: p}
+			}
 			reminders[s.Key] = supervisor.NewReminders(c, s.Key, sv.RemindersMax, lg)
 			guards[s.Key] = &supervisor.LoopGuard{Core: c, Scope: s.Key, Cycles: sv.LoopCycles, Tell: tell, Log: lg}
 		}
@@ -565,6 +582,16 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	// The login relay (section 4.7). It starts flows only once a client of
 	// the owner takes its updates: the chat front end sets Notify.
 	lr := &relay.Relay{Store: st, Adapters: adapters, People: cfg.People, Off: !cfg.LoginRelay, Log: lg, Guard: []string{exe, "login-guard"}}
+	var consentTracker *report.Tracker
+	if cfg.ReportOffers {
+		consentTracker, err = report.NewTracker(cfg.ReportDSN)
+		if err != nil {
+			return err
+		}
+	}
+	if err := chat.ReconcileReportConsent(ctx, st, cfg.People, consentTracker); err != nil {
+		return err
+	}
 	var fronts []*chat.FrontEnd
 	if len(cfg.Drivers) > 0 {
 		confDir, err := in.Root.OpenRoot("config")
@@ -660,9 +687,15 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			}
 			// The loop guard goes before the budget, so that the threads it
 			// drops spend nothing.
+			// The window pace goes after it, so that its hard stop holds the
+			// budget's exceptions too.
 			b := budgets[s.Key]
+			gates := []supervisor.Gate{guards[s.Key], b}
+			if b.Window != nil {
+				gates = append(gates, b.Window)
+			}
 			w := &supervisor.Waker{Core: c, Scope: s.Key, Owner: control.Principal(cfg.Owner), Quiet: s.Supervisor.Quiet,
-				OutputMax: s.Supervisor.OutputMax, ThreadsMax: s.Supervisor.ThreadsMax, Gates: []supervisor.Gate{guards[s.Key], b}, Budget: b, Log: lg,
+				WakeEvery: s.Supervisor.WakeEvery, OutputMax: s.Supervisor.OutputMax, ThreadsMax: s.Supervisor.ThreadsMax, Gates: gates, Budget: b, Log: lg,
 				Files: sv, Tell: tellIn[s.Key], Sleep: r.Sleep, Reminders: reminders[s.Key]}
 			// Each wake finds the current content of the scope's files in
 			// docs/ (#640).
@@ -787,6 +820,13 @@ type daemonServiceError struct{ error }
 // removalPass runs the automatic removal pass until ctx ends: at the start
 // and then every quarter of age, at least every second and at most every
 // ten minutes.
+// daemonRemover is the daemon's remover, set up by the config's cleanup
+// section.
+func daemonRemover(maker workspace.Maker, c instance.Cleanup) workspace.Remover {
+	return workspace.Remover{Maker: maker, Disposable: c.Disposable, OtherRoots: c.OtherRoots,
+		Retention: c.TrashRetention, Timeout: c.CheckTimeout}
+}
+
 func removalPass(ctx context.Context, c *core.Core, age time.Duration, lg *slog.Logger) {
 	every := min(max(age/4, time.Second), 10*time.Minute)
 	for {
@@ -981,6 +1021,12 @@ func sessionKey(root *os.Root) ([]byte, error) {
 	return key, nil
 }
 
+// windowPolicy is a scope's provider window pace (#1813); off unless its
+// supervisor section sets window_pace.
+func windowPolicy(sv *instance.Supervisor) supervisor.WindowPolicy {
+	return supervisor.WindowPolicy{Enabled: sv.WindowPace, Margin: sv.WindowMargin, Stop: sv.WindowStop}
+}
+
 // supervisorPosts is what a scope's supervisor section says the chat front
 // end does with its posts; the zero Posts without one.
 func supervisorPosts(sv *instance.Supervisor) chat.Posts {
@@ -999,6 +1045,10 @@ func supervisorPosts(sv *instance.Supervisor) chat.Posts {
 // whose client has the driver's name. Scopes of other clients keep no
 // owner here.
 func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.Store, c *core.Core, lr *relay.Relay, lg *slog.Logger) ([]*chat.FrontEnd, error) {
+	tracker, err := report.NewTracker(cfg.ReportDSN)
+	if err != nil {
+		return nil, err
+	}
 	var names []string
 	for name := range cfg.Drivers {
 		names = append(names, name)
@@ -1021,7 +1071,7 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 			if s.Client != name {
 				continue
 			}
-			scopes[s.Key] = chat.Scope{Enabled: s.Enabled, Calls: s.Calls, Repo: s.Repo, Conversations: s.Supervisor != nil && s.Supervisor.Conversations}
+			scopes[s.Key] = chat.Scope{Enabled: s.Enabled, Calls: s.Calls, Repo: s.Repo, Language: s.Language, Conversations: s.Supervisor != nil && s.Supervisor.Conversations}
 		}
 		// What a supervisor's thread posts, for the scopes of every
 		// client, as archive below.
@@ -1040,6 +1090,11 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 				archive[s.Key] = true
 			}
 		}
+		// The language of the scopes of every client, as archive above.
+		languages := map[string]string{}
+		for _, s := range cfg.Scopes {
+			languages[s.Key] = s.Language
+		}
 		// The channels of this client that may show other scopes' threads.
 		showIn := map[string][]string{}
 		for _, s := range cfg.Scopes {
@@ -1055,10 +1110,10 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 			progressLogs[s.Key] = s.ProgressLogs
 			progressModes[s.Key] = s.ProgressLogMode
 		}
-		fe := &chat.FrontEnd{Name: name, Driver: d, API: c.As, Trigger: cfg.Trigger, People: cfg.People,
-			Scopes: scopes, ShowIn: showIn, ArchiveWhenAsleep: archive, Supervisors: posts, Supervisor: c.SupervisorThread, Log: lg.With("client", name), Instance: filepath.Base(root),
+		fe := &chat.FrontEnd{Name: name, Driver: d, API: c.As, Trigger: cfg.Trigger, People: cfg.People, Language: cfg.Language,
+			Scopes: scopes, ShowIn: showIn, ArchiveWhenAsleep: archive, Supervisors: posts, Languages: languages, Supervisor: c.SupervisorThread, Log: lg.With("client", name), Instance: filepath.Base(root),
 			Drivers:          func(client string) surface.Driver { return drivers[client] },
-			Outbox:           &chat.Outbox{Store: st, Client: name, Driver: d, Log: lg.With("client", name)},
+			Outbox:           &chat.Outbox{Store: st, Client: name, Driver: d, People: cfg.People, Log: lg.With("client", name)},
 			ProgressLogs:     progressLogs,
 			ProgressLogModes: progressModes,
 			FileDir:          filepath.Join(root, "state", "chat", name, "files"),
@@ -1070,10 +1125,15 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 				return []string{dir, runner.StateDir(root, session)}, nil
 			}}
 		if cfg.ReportOffers {
+			fe.ReportTracker = tracker
+			fe.ReportPrivacyNote = cfg.ReportPrivacyNote
 			fe.ReportDraft = func(ctx context.Context, id int64, pos uint64) (report.Draft, uint64, error) {
 				return report.LoadFailure(ctx, st.DB, id, pos, liveReportIdentity(c.Runner), reportIssueURL)
 			}
 			fe.ReportSummary = func(ctx context.Context, id int64, pos uint64) (report.Draft, error) {
+				if tracker != nil {
+					return requestedTrackerSummary(ctx, root, cfg, st.DB, id, pos, liveReportIdentity(c.Runner))
+				}
 				return requestedReportSummary(ctx, root, cfg, st.DB, id, pos, liveReportIdentity(c.Runner))
 			}
 		}

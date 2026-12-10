@@ -1,0 +1,103 @@
+{
+  "provenance": "App-owned English strings inspected at the pinned main SHA. Examples are synthetic app-template inputs, not captured service payloads or agent output.",
+  "sources": [
+    {
+      "id": "report.offer",
+      "inspected_sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "file": "internal/chat/report.go",
+      "function": "(reportNotice).message",
+      "english": "Failure report available ({{.count}} failures). Latest thread: {{.thread}}\n\n{{.draft}}\nReview the draft before filing. Nothing is submitted automatically.",
+      "original": "Failure report available (%d failures). Latest thread: %s\n\n%s\nReview the draft before filing. Nothing is submitted automatically."
+    },
+    {
+      "id": "report.review_draft",
+      "inspected_sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "file": "internal/chat/report.go",
+      "function": "(reportNotice).message",
+      "english": "Review issue draft",
+      "original": "Review issue draft",
+      "also_used_at": {
+        "file": "internal/chat/report_summary.go",
+        "function": "(*FrontEnd).pressReportSummary",
+        "inspected_sha": "d27bc14e912b6235038aea1919c30ddace669d7d"
+      }
+    },
+    {
+      "id": "report.summary_offer",
+      "inspected_sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "file": "internal/chat/report.go",
+      "function": "(*FrontEnd).deliverReportOffer",
+      "english": "\nOptional summary: sends recent thread events to your configured agent and uses your agent quota. Only if you request it.",
+      "original": "\nOptional summary: sends recent thread events to your configured agent and uses your agent quota. Only if you request it."
+    },
+    {
+      "id": "report.request_summary",
+      "inspected_sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "file": "internal/chat/report.go",
+      "function": "(*FrontEnd).deliverReportOffer",
+      "english": "Request agent summary",
+      "original": "Request agent summary"
+    },
+    {
+      "id": "report.summary_success",
+      "inspected_sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "file": "internal/chat/report_summary.go",
+      "function": "(*FrontEnd).pressReportSummary",
+      "english": "Requested agent summary for {{.thread}}. Review before filing; nothing is submitted automatically.\n\n{{.draft}}",
+      "original": "Requested agent summary for %s. Review before filing; nothing is submitted automatically.\n\n%s"
+    },
+    {
+      "id": "report.summary_failure",
+      "inspected_sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "file": "internal/chat/report_summary.go",
+      "function": "(*FrontEnd).pressReportSummary",
+      "english": "The report summary could not be completed. Nothing was submitted. To explicitly try again, use hataori report THREAD --summary with the thread number from the offer.",
+      "original": "The report summary could not be completed. Nothing was submitted. To explicitly try again, use hataori report THREAD --summary with the thread number from the offer."
+    }
+  ],
+  "exclusions": [
+    {
+      "file": "internal/report/draft.go",
+      "function": "Build; Draft",
+      "content": "Draft.Title, Draft.Markdown and Draft.URL (issue title, body and destination)",
+      "reason": "Already scrubbed opaque content: preserve exact bytes in both languages; no translation, re-scrubbing, template evaluation or URL rewriting."
+    },
+    {
+      "file": "internal/report/summary.go",
+      "function": "Summarize; WithSummary",
+      "content": "English summary prompt, event JSON, scrubbed summary and draft body labels",
+      "reason": "Maintainer-facing English opaque content; localize only the surrounding chat message."
+    },
+    {
+      "file": "internal/chat/report_summary.go",
+      "function": "(*FrontEnd).pressReportSummary",
+      "content": "Private error cause and diagnostic log messages",
+      "reason": "Never substitute private errors into the generic user-facing failure wrapper; logs are not localized."
+    },
+    {
+      "file": "internal/chat/report.go; internal/chat/report_summary.go",
+      "function": "Report delivery and summary selection",
+      "content": "Thread/link/URL values, opaque choice tokens, offer IDs and positions",
+      "reason": "Already formatted values and routing identity remain literal; no translation or evaluation."
+    },
+    {
+      "file": "PR #1518 (not part of inspected main)",
+      "function": "Tracker/automatic-consent integration for #1517",
+      "content": "Tracker notices, consent choices, automatic-send status, send results and rate-limit refusals",
+      "reason": "Reserved producer hunks belong to the dependent #1732 integration, not this catalog asset."
+    }
+  ],
+  "button_limits": [
+    {
+      "file": "internal/surface/discord/direct.go",
+      "function": "components; maxButtonLabel",
+      "max_code_points": 80
+    },
+    {
+      "file": "internal/surface/slack/choice_blocks.go",
+      "function": "buildChoiceBlock; validChoiceString",
+      "max_code_points": 75
+    }
+  ],
+  "runtime_boundary": "This asset and its test-only renderer enable no runtime selection or delivery. Tests use only the standard library and this family; #1722 and sibling assets are not prerequisites."
+}

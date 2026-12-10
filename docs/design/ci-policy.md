@@ -24,9 +24,18 @@ its operator checks remain separate and unchanged.
 
 Keep main's applicable full Linux/macOS suites and compatibility checks.
 Keep full applicable suites for ready PRs targeting main during transition.
-Preserve a unique concurrency group for every non-PR run, including main;
-never coalesce or cancel separate main runs. Superseded runs of one PR may
-cancel, including a ready run when that PR returns to draft.
+Train, tag and other non-PR runs keep a unique concurrency group per run.
+A newer push to main cancels the superseded main runs of the same workflow
+in the five workflows with macOS jobs (#1687). CI and Desktop therefore do
+not classify a main push from `github.event.before`: they diff from the head
+of the newest main push run of the same workflow that concluded `success`
+and was created earlier, so the commits of cancelled, failed or otherwise
+unsuccessful runs stay in the range. When no such run is an ancestor of the
+pushed head, or the API cannot be read, the main run runs every suite
+(#1951). The other three, triggered by paths, have no such base: a
+cancelled run of one is covered only by the next main push that triggers it.
+Superseded runs of one PR may cancel, including a ready run when
+that PR returns to draft.
 
 Draft code PRs run inexpensive formatting, static analysis, compilation,
 the source-only core/adapter architecture test, cross-compilation and web checks. Their full Linux/macOS suites and tmux
@@ -49,7 +58,7 @@ also remain code (the shared filter names them explicitly). Other research
 captures remain documentation; runtime/test fixtures in package trees, and embedded Markdown
 such as `internal/supervisor/layer.md`, remain code regardless of extension.
 Unknown paths, dependencies and generated assets outside the documentation
-allowlist remain code. Evaluate the complete PR diff, or the entire pushed main range;
+allowlist remain code. Evaluate the complete PR diff, or the main range since the newest successful main run;
 renames include both old and new paths. The last docs-only commit cannot
 hide an earlier code change. Docs-only changes skip unrelated runtime and
 build jobs through job conditions, retaining their check names.

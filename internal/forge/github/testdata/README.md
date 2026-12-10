@@ -6,6 +6,8 @@ The two lists come from urfave/cli with `per_page=5`; the issue list's two pages
 
 The comparisons come from cli/cli: pull request 14910's merge commit with the trunk commit four commits after it, each way, with itself, and with a commit of the branch merged there, which does not contain it; and with a commit that does not exist.
 
+The long conversation comes from golang/go pull request 51679, which has 384 comments: the pull request read as an issue, and the first page and the last two pages of its comments with `per_page=5`, the last page named by the first page's `Link` header.
+
 They were taken unauthenticated and hold no token. The rate-limit answer's IP address was replaced with a documentation address.
 
 Taken on 2026-11-23 with API version `2022-11-28`.
@@ -18,7 +20,11 @@ python3 -I capture.py ratelimit <dir>
 python3 -I capture.py compare <dir>
 ```
 
-The comparisons were taken later the same day, with `compare`.
+The comparisons were taken later the same day, with `compare`. The long conversation was taken on 2026-12-08, with:
+
+```sh
+python3 -I capture.py newest <dir>
+```
 
 ## Captures by read
 
@@ -30,4 +36,28 @@ The comparisons were taken later the same day, with `compare`.
 | Pull request | `pull.json`, `pull-reviews.json`, `pull-comments.json`, `pull-review-comments.json`, `pull-files.json`, `pull-check-runs.json`, `pull-status.json` |
 | Ref checks | `ref-check-runs.json`, `ref-status.json` |
 | Comparison of two commits | `compare-ahead.json`, `compare-behind.json`, `compare-identical.json`, `compare-diverged.json`, `compare-not-found.json` |
+| Long conversation | `long-issue.json`, `long-comments-page-1.json`, `long-comments-page-76.json`, `long-comments-page-77.json` |
 | Refusals | `not-found.json`, `rate-limited.json` |
+
+## Repository permission projection
+
+`permission.json` stores the sanitized public response projection supplied in
+[#1254](https://github.com/yousan/hataori/issues/1254), captured on 2026-12-02
+from `GET /repos/yousan/hataori/collaborators/yousan/permission`. Its body keeps
+the permission facts verbatim, normalizes the login to `fixture-owner`, and
+omits unrelated profile and ID fields. The request repository is normalized
+to `fixture/repository`; the envelope is test metadata, not captured headers.
+No credential or private-account capture is included.
+
+Tests derive read/triage/write/maintain, missing, malformed and failure cases
+from this projection and the existing text captures. These are generated
+invariant cases, not live organization or custom-role captures. Missing
+permission captures in older text fixtures now mean unverified authors,
+including authors with MEMBER or COLLABORATOR association.
+
+Contract: [Get repository permissions for a user](https://docs.github.com/en/rest/collaborators/collaborators#get-repository-permissions-for-a-user).
+The legacy `permission` maps maintain to write and triage to read. The adapter
+also requires the matching login, an understood write/maintain/admin role,
+and explicit `user.permissions.push` capability; absent evidence and unknown
+custom roles remain unprivileged. The existing scope's `trusted_authors`
+remains an explicit alternative when verification is unavailable.

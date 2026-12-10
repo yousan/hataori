@@ -1,8 +1,11 @@
 package runner
 
 import (
+	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +14,7 @@ import (
 
 	"github.com/yousan/hataori/internal/agent"
 	"github.com/yousan/hataori/internal/agent/fake"
+	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/holder/tmux"
 	"github.com/yousan/hataori/internal/host"
 	"github.com/yousan/hataori/internal/session"
@@ -291,5 +295,174 @@ func TestTakeInRecoveryDeferredCleanupOfDeadRelay(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(f.spec.StateDir, TakenFile)); !os.IsNotExist(err) {
 		t.Fatalf("failed attachment note not cleaned: %v", err)
+	}
+}
+
+// finishedTakeIn is a take-in fixture that finished starting: its session
+// and thread are in state, with a complete route.
+func finishedTakeIn(t *testing.T, state string) *takeInRecoveryFixture {
+	t.Helper()
+	f := newTakeInRecovery(t, 6)
+	for _, q := range []string{`UPDATE sessions SET state=? WHERE id=1`, `UPDATE threads SET state=? WHERE id=1`} {
+		if _, err := f.r.Store.DB.Exec(q, state); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return f
+}
+
+func (f *takeInRecoveryFixture) endRelay(t *testing.T) {
+	t.Helper()
+	if _, err := host.Stop(f.spec.StateDir, time.Second, time.Second); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// waitFollower waits until the follower of session 1, if any, has ended.
+func (f *takeInRecoveryFixture) waitFollower(t *testing.T) {
+	t.Helper()
+	if lv, err := f.r.get(1); err == nil {
+		select {
+		case <-lv.done:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the follower of an ended relay did not end")
+		}
+	}
+}
+
+// A take-in that finished starting, whose relay died while the daemon was
+// down, is no incomplete take-in: one Reconnect lets its window go (#1874).
+func TestTakeInRecoveryEndedRelayOfFinishedTakeIn(t *testing.T) {
+	for _, state := range []string{"idle", "running", "waiting"} {
+		t.Run(state, func(t *testing.T) {
+			f := finishedTakeIn(t, state)
+			f.endRelay(t)
+			if err := f.r.Reconnect(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			f.waitFollower(t)
+			if _, ok, err := window.ReadRecord(f.r.Root, f.rep.Server, f.rep.Pane); err != nil || ok {
+				t.Fatalf("hook routing record left: %v %v", ok, err)
+			}
+			if _, err := os.Stat(filepath.Join(f.spec.StateDir, TakenFile)); !os.IsNotExist(err) {
+				t.Fatalf("window note left: %v", err)
+			}
+			got, reason := f.state(t)
+			if got != "asleep" || strings.Contains(reason, "incomplete take-in") {
+				t.Fatalf("state=%q io_error=%q", got, reason)
+			}
+			var n int
+			if err := f.r.Store.DB.QueryRow(`SELECT count(*) FROM events WHERE kind='state' AND CAST(data AS TEXT) LIKE '%incomplete take-in%'`).Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			if n != 0 {
+				t.Fatalf("ended as an incomplete take-in: %d state events", n)
+			}
+		})
+	}
+}
+
+// Letting an ended take-in go removes only its own route: a record another
+// session holds for the window stays.
+func TestTakeInRecoveryEndedRelayKeepsForeignRoute(t *testing.T) {
+	f := finishedTakeIn(t, "idle")
+	f.rec.Session = 2
+	if err := window.WriteRecord(f.r.Root, f.rec); err != nil {
+		t.Fatal(err)
+	}
+	f.endRelay(t)
+	if err := f.r.Reconnect(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	f.waitFollower(t)
+	rec, ok, err := window.ReadRecord(f.r.Root, f.rep.Server, f.rep.Pane)
+	if err != nil || !ok || rec != f.rec {
+		t.Fatalf("foreign route changed: %+v %v %v", rec, ok, err)
+	}
+}
+
+// The ended take-in exception needs a state read that says the take-in
+// finished, a note that identifies its window and a relay that definitely
+// ended. Anything less is refused as before, with the note and the route
+// left as they were and no follower.
+func TestTakeInRecoveryEndedRelayRefusals(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		state string                        // the stored state
+		read  func() (control.State, error) // replaces the state read of endedTakeIn
+		note  func(*takenIn)                // changes the stored note
+		relay bool                          // the relay still runs
+		route func(*window.Record)          // changes the stored route
+	}{
+		{name: "state-read-fails", state: "idle", read: func() (control.State, error) { return "", errors.New("database is locked") }},
+		{name: "state-no-row", state: "idle", read: func() (control.State, error) { return "", sql.ErrNoRows }},
+		{name: "state-unknown", state: "idle", read: func() (control.State, error) { return "", nil }},
+		{name: "state-read-creating", state: "idle", read: func() (control.State, error) { return control.Creating, nil }},
+		{name: "stored-creating", state: "creating"},
+		{name: "note-owned", state: "idle", note: func(n *takenIn) { n.Window.Owned = true }},
+		{name: "note-ref", state: "idle", note: func(n *takenIn) { n.Window.Ref += "-other" }},
+		{name: "note-process", state: "idle", note: func(n *takenIn) { n.Window.Process++ }},
+		{name: "own-route-mismatch", state: "idle", route: func(r *window.Record) { r.Socket += ".other" }},
+		{name: "note-no-process", state: "idle", note: func(n *takenIn) { n.Window.Process = 0 }},
+		{name: "live-relay", state: "idle", relay: true, route: func(r *window.Record) { r.Thread++ }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := finishedTakeIn(t, c.state)
+			if c.read != nil {
+				orig := takeInState
+				reads := 0
+				takeInState = func(*Runner, int64) (control.State, error) { reads++; return c.read() }
+				t.Cleanup(func() {
+					takeInState = orig
+					if reads == 0 {
+						t.Error("the state read of endedTakeIn was not reached")
+					}
+				})
+			}
+			if c.note != nil {
+				c.note(&f.note)
+				b, _ := json.Marshal(f.note)
+				if err := writeAtomic(filepath.Join(f.spec.StateDir, TakenFile), b); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.route != nil {
+				c.route(&f.rec)
+				if err := window.WriteRecord(f.r.Root, f.rec); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !c.relay {
+				f.endRelay(t)
+			}
+			note, err := os.ReadFile(filepath.Join(f.spec.StateDir, TakenFile))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := f.r.follow(1, f.r.Adapters["test"], f.spec, reconnect); err == nil || !strings.Contains(err.Error(), "incomplete take-in") {
+				t.Fatalf("not refused: %v", err)
+			}
+			if _, err := f.r.get(1); err == nil {
+				t.Fatal("a refused take-in is followed")
+			}
+			state, reason := f.state(t)
+			if state == "idle" || !strings.Contains(reason, "incomplete take-in") {
+				t.Fatalf("state=%q reason=%q", state, reason)
+			}
+			if b, err := os.ReadFile(filepath.Join(f.spec.StateDir, TakenFile)); err != nil || !bytes.Equal(b, note) {
+				t.Fatalf("window note changed: %q %v", b, err)
+			}
+			rec, ok, err := window.ReadRecord(f.r.Root, f.rep.Server, f.rep.Pane)
+			if err != nil || !ok || rec != f.rec {
+				t.Fatalf("routing changed: %+v %v %v", rec, ok, err)
+			}
+			if c.relay {
+				c, err := host.Dial(f.spec.StateDir)
+				if err != nil {
+					t.Fatalf("recovery stopped the relay: %v", err)
+				}
+				c.Close()
+			}
+		})
 	}
 }

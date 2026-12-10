@@ -12,6 +12,7 @@ var (
 	errDispatchFull     = errors.New("slack: dispatch queue is full")
 	errDispatchInvalid  = errors.New("slack: dispatch requires a conversation and callback")
 	errDispatchCanceled = errors.New("slack: dispatch canceled before invocation")
+	errDispatchRole     = errors.New("slack: a delivery queue does not run inbound callbacks")
 )
 
 // dispatchQueue orders already-normalized callbacks for one workspace. It owns
@@ -24,13 +25,19 @@ var (
 // holds no queue lock. Workers exit as soon as their conversations become idle.
 // Capacity is global: when full, even another conversation is refused promptly.
 // This helper reserves no per-conversation quota; overload handling is the caller's.
+//
+// A queue has one role, fixed when it is made. newDispatchQueue makes an inbound
+// queue for acknowledged callbacks; newDeliveryQueue makes a queue that carries
+// only deliveryExecutor work. Inbound callbacks await deliveries, so the two must
+// never share a queue: see deliveryExecutor.
 type dispatchQueue struct {
-	mu       sync.Mutex
-	capacity int
-	pending  int
-	closed   bool
-	lanes    map[surface.Conversation]*dispatchLane
-	done     chan struct{}
+	mu         sync.Mutex
+	capacity   int
+	pending    int
+	closed     bool
+	deliveries bool // immutable after construction
+	lanes      map[surface.Conversation]*dispatchLane
+	done       chan struct{}
 }
 
 type dispatchLane struct {
@@ -52,6 +59,14 @@ func newDispatchQueue(capacity int) *dispatchQueue {
 		lanes:    make(map[surface.Conversation]*dispatchLane),
 		done:     make(chan struct{}),
 	}
+}
+
+// newDeliveryQueue makes a queue for one deliveryExecutor. It refuses
+// acknowledged inbound callbacks, and only it is accepted by deliver.
+func newDeliveryQueue(capacity int) *dispatchQueue {
+	q := newDispatchQueue(capacity)
+	q.deliveries = true
+	return q
 }
 
 // admit never waits for callback execution or a free slot. Successful admissions

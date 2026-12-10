@@ -1,0 +1,8 @@
+Requested agent summary for #42. Review before filing; nothing is submitted automatically.
+
+- Operation: turn
+- Failure reason:
+
+```text
+example failure; literal {{.thread}} and "quoted" text
+```

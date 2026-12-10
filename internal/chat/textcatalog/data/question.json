@@ -1,0 +1,305 @@
+[
+  {
+    "id": "question.approve",
+    "en": "Approve",
+    "ja": "承認",
+    "params": [],
+    "kind": "button"
+  },
+  {
+    "id": "question.refuse",
+    "en": "Refuse",
+    "ja": "拒否",
+    "params": [],
+    "kind": "button"
+  },
+  {
+    "id": "question.no_buttons",
+    "en": "\nThis chat service shows no buttons, so this cannot be approved here.",
+    "ja": "\nこのチャットサービスにはボタンが表示されないため、ここでは承認できません。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "question.withdrawn",
+    "en": "(No longer waiting for an answer.)",
+    "ja": "（回答待ちは終了しました。）",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "question.answered",
+    "en": "Answered: {{.answer}}",
+    "ja": "回答済み: {{.answer}}",
+    "params": [
+      "answer"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "question.interrupt.confirm",
+    "en": "Interrupt thread {{.thread}}?",
+    "ja": "スレッド {{.thread}} に割り込みますか？",
+    "params": [
+      "thread"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "question.interrupt.interrupted",
+    "en": "Approved by {{.principal}}: thread {{.thread}}'s turn was interrupted, and it got the reason.",
+    "ja": "{{.principal}} が承認: スレッド {{.thread}} のターンに割り込み、理由を伝えました。",
+    "params": [
+      "principal",
+      "thread"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "question.interrupt.ended",
+    "en": "Approved by {{.principal}}, but thread {{.thread}}'s turn had already ended: nothing was interrupted.",
+    "ja": "{{.principal}} が承認しましたが、スレッド {{.thread}} のターンはすでに終了していたため、割り込みは行われませんでした。",
+    "params": [
+      "principal",
+      "thread"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "question.interrupt.not_interrupted",
+    "en": "Approved by {{.principal}}, but thread {{.thread}}'s window did not take the interrupt: the reason was accepted and waits for the turn to end.",
+    "ja": "{{.principal}} が承認しましたが、スレッド {{.thread}} のウィンドウは割り込みを受け付けませんでした。理由は受理され、ターンの終了を待っています。",
+    "params": [
+      "principal",
+      "thread"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "question.interrupt.refused",
+    "en": "Refused by {{.principal}}: thread {{.thread}} was not interrupted.",
+    "ja": "{{.principal}} が拒否: スレッド {{.thread}} への割り込みは行われませんでした。",
+    "params": [
+      "principal",
+      "thread"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "question.proposal.heading",
+    "en": "Proposal {{.proposal}} of the supervisor:\n{{.target}}",
+    "ja": "スーパーバイザーの提案 {{.proposal}}:\n{{.target}}",
+    "params": [
+      "proposal",
+      "target"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "question.target.start",
+    "en": "start a thread in {{.repo}}",
+    "ja": "{{.repo}} でスレッドを開始する",
+    "params": [
+      "repo"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "question.target.research",
+    "en": "start a read-only research thread, without the repository's settings, in {{.repo}}",
+    "ja": "{{.repo}} でリポジトリの設定を使わず、読み取り専用の調査スレッドを開始する",
+    "params": [
+      "repo"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "question.target.send",
+    "en": "send to thread {{.thread}}",
+    "ja": "スレッド {{.thread}} に送信する",
+    "params": [
+      "thread"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "question.target.deferred",
+    "en": "queue deferred instruction {{.deferred}} for the same worker of thread {{.thread}}",
+    "ja": "スレッド {{.thread}} の同じワーカー宛てに遅延指示 {{.deferred}} をキュー登録する",
+    "params": [
+      "deferred",
+      "thread"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "question.target.answer_suffix",
+    "en": ", as the answer to its open question",
+    "ja": "（未回答の質問への回答として）",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "question.setting.agent",
+    "en": "agent {{.agent}}",
+    "ja": "エージェント {{.agent}}",
+    "params": [
+      "agent"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "question.setting.model",
+    "en": "model {{.model}}",
+    "ja": "モデル {{.model}}",
+    "params": [
+      "model"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "question.setting.effort",
+    "en": "effort {{.effort}}",
+    "ja": "推論の強度 {{.effort}}",
+    "params": [
+      "effort"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "question.setting.machine",
+    "en": "machine {{.machine}}",
+    "ja": "マシン {{.machine}}",
+    "params": [
+      "machine"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "question.result.not_started",
+    "en": "was not started",
+    "ja": "開始されませんでした",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "question.result.not_sent",
+    "en": "was not sent",
+    "ja": "送信されませんでした",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "question.proposal.sent",
+    "en": "Approved by {{.principal}}: proposal {{.proposal}} was sent to thread {{.thread}}.",
+    "ja": "{{.principal}} が承認: 提案 {{.proposal}} をスレッド {{.thread}} に送信しました。",
+    "params": [
+      "principal",
+      "proposal",
+      "thread"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "question.proposal.started",
+    "en": "Approved by {{.principal}}: proposal {{.proposal}} started thread {{.thread}}.",
+    "ja": "{{.principal}} が承認: 提案 {{.proposal}} によりスレッド {{.thread}} を開始しました。",
+    "params": [
+      "principal",
+      "proposal",
+      "thread"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "question.proposal.refused",
+    "en": "Refused by {{.principal}}: proposal {{.proposal}} {{.result}}.",
+    "ja": "{{.principal}} が拒否: 提案 {{.proposal}} は{{.result}}。",
+    "params": [
+      "principal",
+      "proposal",
+      "result"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "question.proposal.busy",
+    "en": "Approved by {{.principal}}, but thread {{.thread}} was running a turn or waiting on a question: proposal {{.proposal}} {{.result}}.",
+    "ja": "{{.principal}} が承認しましたが、スレッド {{.thread}} はターンの実行中または回答待ちのため、提案 {{.proposal}} は{{.result}}。",
+    "params": [
+      "principal",
+      "thread",
+      "proposal",
+      "result"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "question.proposal.ended",
+    "en": "Approved by {{.principal}}, but the question of thread {{.thread}} it answered was no longer open: proposal {{.proposal}} {{.result}}.",
+    "ja": "{{.principal}} が承認しましたが、回答先のスレッド {{.thread}} の質問はすでに終了していたため、提案 {{.proposal}} は{{.result}}。",
+    "params": [
+      "principal",
+      "thread",
+      "proposal",
+      "result"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "question.proposal.closed",
+    "en": "Approved by {{.principal}}, but thread {{.thread}} is closed: proposal {{.proposal}} {{.result}}.",
+    "ja": "{{.principal}} が承認しましたが、スレッド {{.thread}} は閉じられているため、提案 {{.proposal}} は{{.result}}。",
+    "params": [
+      "principal",
+      "thread",
+      "proposal",
+      "result"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "question.proposal.failed",
+    "en": "Approved by {{.principal}}, but proposal {{.proposal}} {{.result}}: {{.reason}}.",
+    "ja": "{{.principal}} が承認しましたが、提案 {{.proposal}} は{{.result}}: {{.reason}}。",
+    "params": [
+      "principal",
+      "proposal",
+      "result",
+      "reason"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "question.proposal.deferred_queued",
+    "en": "Approved by {{.principal}}: deferred instruction {{.deferred}} is queued for the same worker of thread {{.thread}}; delivery is not yet confirmed.",
+    "ja": "{{.principal}} が承認: 遅延指示 {{.deferred}} をスレッド {{.thread}} の同じワーカー宛てにキュー登録しました。配送はまだ確認されていません。",
+    "params": [
+      "principal",
+      "deferred",
+      "thread"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "question.proposal.deferred_not_queued",
+    "en": "Deferred instruction {{.deferred}} was not queued: proposal {{.proposal}} outcome {{.outcome}}. {{.reason}}",
+    "ja": "遅延指示 {{.deferred}} はキュー登録されませんでした: 提案 {{.proposal}} の結果 {{.outcome}}。{{.reason}}",
+    "params": [
+      "deferred",
+      "proposal",
+      "outcome",
+      "reason"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "question.outside.notice",
+    "en": "hataori: this conversation is marked by outside text: {{.sources}}. Starts, sends and answers require a person's approval, including under act.",
+    "ja": "hataori: この会話には外部テキストによるマークがあります: {{.sources}}。act でも、開始・送信・回答には人の承認が必要です。",
+    "params": [
+      "sources"
+    ],
+    "kind": "text"
+  }
+]

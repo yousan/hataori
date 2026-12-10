@@ -141,6 +141,7 @@ func TestDashboardThroughAForwardedPort(t *testing.T) {
 	}{
 		{"localhost:" + port, "http://localhost:" + port, http.StatusOK},
 		{"127.0.0.1:" + port, "", http.StatusOK},
+		{"[::1]:" + port, "http://[::1]:" + port, http.StatusOK},
 		{"evil.example.com:" + port, "", http.StatusForbidden},
 		{"dash.localhost:" + port, "", http.StatusForbidden},
 		{"localhost:" + port, "http://localhost:1", http.StatusForbidden}, // another loopback port: another service

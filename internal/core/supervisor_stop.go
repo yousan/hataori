@@ -28,7 +28,7 @@ func (c *Core) limitHeldTx(ctx context.Context, tx *store.Tx, scope string, id c
 	if err := tx.QueryRowContext(ctx, `SELECT kind FROM threads WHERE id = ?`, int64(id)).Scan(&kind); err != nil {
 		return false, fmt.Errorf("core: send to %v: %w", id, err)
 	}
-	if control.ThreadKind(kind) != control.KindSupervisor {
+	if control.ThreadKind(kind) != control.KindSupervisor && control.ThreadKind(kind) != control.KindConversation {
 		return false, nil
 	}
 	stopped, err := limitStoppedTx(ctx, tx, scope, id)
@@ -38,19 +38,37 @@ func (c *Core) limitHeldTx(ctx context.Context, tx *store.Tx, scope string, id c
 	if caller.NoAnswer {
 		return false, fmt.Errorf("core: send to %v: its agent's usage limit stops it: %w", id, ErrBusy)
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO supervisor_held (scope, thread, principal, text, at) VALUES (?, ?, ?, ?, ?)`,
-		scope, int64(id), string(caller.Principal), in.Text+control.FileLines(in.Files), c.now().UnixMilli())
-	if err != nil {
-		return false, fmt.Errorf("core: send to %v: keeping it for the supervisor's next wake: %w", id, err)
+	if err := c.holdTx(ctx, tx, scope, id, caller, in); err != nil {
+		return false, err
 	}
 	return true, nil
 }
 
+// holdTx keeps in, which caller wrote to thread id of scope, with the lines
+// of its files, for the supervisor's first wake after its usage limit's stop.
+func (c *Core) holdTx(ctx context.Context, tx *store.Tx, scope string, id control.ThreadID, caller control.Caller, in control.Input) error {
+	// Its outside sources stay with its text: the wake that carries it is
+	// marked with them before its agent reads it.
+	outside := []byte("[]")
+	if len(in.Outside) != 0 {
+		var err error
+		if outside, err = json.Marshal(in.Outside); err != nil {
+			return fmt.Errorf("core: input of %v: %w", id, err)
+		}
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO supervisor_held (scope, thread, principal, text, at, outside) VALUES (?, ?, ?, ?, ?, ?)`,
+		scope, int64(id), string(caller.Principal), in.Text+control.FileLines(in.Files), c.now().UnixMilli(), string(outside))
+	if err != nil {
+		return fmt.Errorf("core: input of %v: keeping it for the supervisor's next wake: %w", id, err)
+	}
+	return nil
+}
+
 // limitStoppedTx reports whether the usage limit stops thread id of scope:
-// the waker's stop is active, or the thread's last turn end failed for the
+// the waker's stop is active, or a supervisor/conversation turn end failed for the
 // limit after the stop the waker stored last and after the waker's
 // position, so that it will read it and store its stop.
-func limitStoppedTx(ctx context.Context, tx *store.Tx, scope string, id control.ThreadID) (bool, error) {
+func limitStoppedTx(ctx context.Context, tx querier, scope string, id control.ThreadID) (bool, error) {
 	var (
 		active int
 		stop   int64
@@ -66,7 +84,13 @@ func limitStoppedTx(ctx context.Context, tx *store.Tx, scope string, id control.
 		pos  int64
 		data []byte
 	)
-	err = tx.QueryRowContext(ctx, `SELECT pos, data FROM events WHERE thread_id = ? AND kind = 'turn_ended' ORDER BY pos DESC LIMIT 1`, int64(id)).Scan(&pos, &data)
+	// Match the owner's transitions in limited: only completion releases a
+	// limit failure. An unrelated failure or blocked turn leaves it stopped.
+	err = tx.QueryRowContext(ctx, `SELECT pos, data FROM events WHERE kind = 'turn_ended'
+		AND thread_id IN (SELECT id FROM threads WHERE scope = ? AND kind IN ('supervisor', 'conversation'))
+		AND (json_extract(data, '$.outcome') = 'completion'
+			OR (json_extract(data, '$.outcome') = 'failure' AND json_extract(data, '$.reason') = 'limit'))
+		ORDER BY pos DESC LIMIT 1`, scope).Scan(&pos, &data)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -96,4 +120,16 @@ func limitStoppedTx(ctx context.Context, tx *store.Tx, scope string, id control.
 	}
 	json.Unmarshal(data, &d) // the store checked the event against its schema
 	return d.Outcome == "failure" && d.Reason == "limit", nil
+}
+
+// SupervisorLimitStopped lets a conversation's home reader observe the same
+// barrier as Send, including a failure the scope reader has not stored yet.
+// This is a snapshot; Send checks again inside its acceptance transaction.
+func (c *Core) SupervisorLimitStopped(ctx context.Context, scope string, id control.ThreadID) (bool, error) {
+	tx, err := c.Store.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	return limitStoppedTx(ctx, tx, scope, id)
 }

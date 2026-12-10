@@ -247,20 +247,29 @@ type eventData struct {
 	Request string `json:"request"`
 	Multi   bool   `json:"multi"` // request: several choices at once, since 3.8
 	// proposal_made, proposal_answered: since 3.26
-	Number   int64  `json:"number"`
-	Deferred int64  `json:"deferred"`
-	Action   string `json:"action"`
-	Repo     string `json:"repo"`
-	Model    string `json:"model"`
-	Effort   string `json:"effort"`
-	Question string `json:"question"`
-	Research bool   `json:"research"` // proposal_made: since 3.34
+	Number   int64                 `json:"number"`
+	Deferred int64                 `json:"deferred"`
+	Action   string                `json:"action"`
+	Repo     string                `json:"repo"`
+	Agent    string                `json:"agent"` // proposal_made of a start: since 3.26
+	Model    string                `json:"model"`
+	Effort   string                `json:"effort"`
+	Question string                `json:"question"`
+	Research bool                  `json:"research"` // proposal_made: since 3.34
+	Outside  []control.OutsideText `json:"outside"`  // since 4.11
+	// proposal_answered: why a failed one failed, as a code and its
+	// parameters; since 4.12
+	ReasonCode   string            `json:"reason_code"`
+	ReasonParams map[string]string `json:"reason_params"`
 }
 
 // proposalText is how a supervisor's proposal is put to a person: what it
-// would do, where, with which model and effort, and its text.
+// would do, where, with which agent, model and effort, and its text.
 func proposalText(d eventData) string {
 	var with []string
+	if d.Agent != "" {
+		with = append(with, "agent "+d.Agent)
+	}
 	if d.Model != "" {
 		with = append(with, "model "+d.Model)
 	}
@@ -286,12 +295,16 @@ func proposalText(d eventData) string {
 	if len(with) > 0 {
 		what += " (" + strings.Join(with, ", ") + ")"
 	}
-	return what + "?"
+	text := what + "?"
+	if line := store.OutsideLine(d.Outside); line != "" {
+		text = line + "\n" + text
+	}
+	return text
 }
 
 // proposalDone is the line that says how a proposal was decided, and what
-// came of it.
-func proposalDone(d eventData) string {
+// came of it, posted in a thread of scope.
+func (f *FrontEnd) proposalDone(scope string, d eventData) string {
 	if d.Deferred != 0 {
 		if d.Outcome == "run" {
 			return fmt.Sprintf("Approved by %s: deferred instruction %d is queued for the same worker of thread %d; delivery is not yet confirmed.", d.Principal, d.Deferred, d.Target)
@@ -317,7 +330,7 @@ func proposalDone(d eventData) string {
 	case "closed":
 		return fmt.Sprintf("Approved by %s, but thread %d is closed: proposal %d %s.", d.Principal, d.Target, d.Number, not)
 	}
-	return fmt.Sprintf("Approved by %s, but proposal %d %s: %s.", d.Principal, d.Number, not, d.Reason)
+	return fmt.Sprintf("Approved by %s, but proposal %d %s: %s.", d.Principal, d.Number, not, f.proposalReason(scope, d))
 }
 
 // typedAtTerminal is the line that goes before the final answer of a turn a
@@ -350,7 +363,7 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 	case "reopened":
 		var d struct{ Workspace, Conversation string }
 		json.Unmarshal(e.Data, &d)
-		return []Row{{Event: e.Pos, Conv: conv, Message: surface.Message{Text: reopenedText(d.Workspace, d.Conversation)}}}, nil
+		return []Row{{Event: e.Pos, Conv: conv, Message: surface.Message{Text: f.reopenedText(e.Scope, d.Workspace, d.Conversation)}}}, nil
 	case "start_chosen":
 		return f.chosenRows(ctx, r, e, conv)
 	case "session_replaced":
@@ -377,8 +390,18 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 		if err != nil {
 			return nil, err
 		}
+		sv, err := f.svThread(ctx, r, e.Thread)
+		if err != nil {
+			return nil, err
+		}
 		if sf.session != r.session[e.Thread] {
 			first = 0 // a later session's: the prompt is long posted
+		} else if sv.sv {
+			// A confined thread, such as a conversation a call opened, is
+			// never started with a prompt row (FrontEnd.start): the failure
+			// replies to nothing, and waiting for that row would hold every
+			// thread's events back for promptWait (#1823).
+			first = 0
 		} else if err := f.awaitPrompt(ctx, conv, first, e.Time); err != nil {
 			return nil, err
 		}
@@ -413,7 +436,11 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 		}
 		return row(m), nil
 	case "approval_asked":
-		return row(f.confirmationMessage(d.Request, fmt.Sprintf("Interrupt thread %d?", d.Target), d.Reason)), nil
+		reason := d.Reason
+		if line := store.OutsideLine(d.Outside); line != "" {
+			reason = line + "\n" + reason
+		}
+		return row(f.confirmationMessage(d.Request, fmt.Sprintf("Interrupt thread %d?", d.Target), reason)), nil
 	case "approval_answered":
 		var text string
 		switch d.Outcome {
@@ -430,7 +457,7 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 	case "proposal_made":
 		return row(f.confirmationMessage(d.Request, fmt.Sprintf("Proposal %d of the supervisor:\n", d.Number)+f.verbatim(proposalText(d)), d.Text)), nil
 	case "proposal_answered":
-		return row(surface.Message{Text: proposalDone(d)}), nil
+		return row(surface.Message{Text: f.proposalDone(e.Scope, d)}), nil
 	case "placement":
 		if d.Pending {
 			return row(surface.Message{Text: "Waiting for machine placement: " + d.Reason}), nil

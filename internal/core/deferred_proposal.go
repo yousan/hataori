@@ -11,7 +11,7 @@ import (
 	"github.com/yousan/hataori/internal/store"
 )
 
-func (d *DeferredInputs) proposeTx(ctx context.Context, tx *store.Tx, r *deferredRecord) error {
+func (d *DeferredInputs) proposeTx(ctx context.Context, tx *store.Tx, r *deferredRecord, caller control.Caller) error {
 	if err := approvaltext.Validate(r.Text); err != nil {
 		return fmt.Errorf("core: deferred proposal text: %v: %w", err, session.ErrRefused)
 	}
@@ -32,8 +32,18 @@ func (d *DeferredInputs) proposeTx(ctx context.Context, tx *store.Tx, r *deferre
 	if _, err = tx.ExecContext(ctx, `UPDATE deferred_sends SET proposal=? WHERE id=?`, r.Proposal, r.Number); err != nil {
 		return err
 	}
-	data, _ := json.Marshal(map[string]any{"action": "send", "text": r.Text, "principal": r.payload.Principal, "from": r.payload.From, "target": r.Target, "request": handle, "number": r.Proposal, "deferred": r.Number})
-	_, err = tx.Append(ctx, control.Event{Thread: r.issuer, Time: d.Core.now(), Kind: "proposal_made", Data: data})
+	data := map[string]any{"action": "send", "text": r.Text, "principal": r.payload.Principal, "from": r.payload.From, "target": r.Target, "request": handle, "number": r.Proposal, "deferred": r.Number}
+	a := d.Core.As(caller).(*api)
+	if err := a.requestMarks(ctx, tx, r.issuer, data); err != nil {
+		return err
+	}
+	if data["outside"] != nil {
+		if err := store.OutsideQuota(ctx, tx, r.scope, d.Core.now(), caller.OutsideSends); err != nil {
+			return err
+		}
+	}
+	encoded, _ := json.Marshal(data)
+	_, err = tx.Append(ctx, control.Event{Thread: r.issuer, Time: d.Core.now(), Kind: "proposal_made", Data: encoded})
 	return err
 }
 
@@ -69,6 +79,11 @@ func (d *DeferredInputs) answerProposal(ctx context.Context, a *api, req control
 			_, e = d.authorityTx(ctx, tx, r, true)
 			if e == nil {
 				_, e = d.targetTx(ctx, tx, r)
+			}
+			if isReadFailure(e) {
+				// Decided nothing: the record stays proposed, the proposal
+				// stays open, and the person can approve again.
+				return e
 			}
 			if e == nil {
 				outcome, next = proposalRun, "queued"
@@ -130,6 +145,17 @@ func (d *DeferredInputs) RevalidateTx(ctx context.Context, tx *store.Tx, sid int
 	if isMissingDeferred(err) {
 		return nil
 	}
+	if isUndecodableDeferred(err) && r.State != "handoff" {
+		// No retry can decode it: refuse it once rather than keep the
+		// session's queue waiting on it forever. A frozen handoff is
+		// reconciled from its batch, so it is left to that path.
+		if r.State == "accepted" {
+			if e := d.transitionTx(ctx, tx, &r, "refused", "stored deferred instruction could not be decoded"); e != nil {
+				return e
+			}
+		}
+		return fmt.Errorf("deferred instruction %d is %s: %w: %w", r.Number, r.State, err, ErrForbidden)
+	}
 	if err != nil {
 		return err
 	}
@@ -142,6 +168,9 @@ func (d *DeferredInputs) RevalidateTx(ctx context.Context, tx *store.Tx, sid int
 	_, err = d.authorityTx(ctx, tx, r, true)
 	if err == nil {
 		_, err = d.targetTx(ctx, tx, r)
+	}
+	if isReadFailure(err) {
+		return err // decided nothing: the accepted record and its input wait
 	}
 	if err != nil {
 		if e := d.transitionTx(ctx, tx, &r, "refused", "deferred authorization, target or question changed before handoff"); e != nil {

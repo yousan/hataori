@@ -16,6 +16,7 @@ import (
 // Person is one entry of the config's people.
 type Person struct {
 	Name       string
+	Language   string   // Optional chat language override; never an authorization grant.
 	IDs        []string // "<client>:<id>"
 	Automation bool     // Operator annotation for notices only; never an authorization grant.
 }
@@ -25,6 +26,7 @@ type Person struct {
 type Directory struct {
 	owner       string
 	automations map[string]bool
+	languages   map[string]string          // name → optional chat language
 	byID        map[string]string          // id → name
 	ids         map[string][]string        // name → ids, in config order
 	scopes      map[string]map[string]bool // scope → names
@@ -34,9 +36,11 @@ type Directory struct {
 // id is listed once, and owner and every scope's names are listed people.
 func New(people []Person, owner string, scopes map[string][]string) *Directory {
 	d := &Directory{owner: owner, automations: map[string]bool{}, byID: map[string]string{}, ids: map[string][]string{}, scopes: map[string]map[string]bool{}}
+	d.languages = map[string]string{}
 	for _, p := range people {
 		d.ids[p.Name] = slices.Clone(p.IDs)
 		d.automations[p.Name] = p.Automation
+		d.languages[p.Name] = p.Language
 		for _, id := range p.IDs {
 			d.byID[id] = p.Name
 		}
@@ -172,8 +176,26 @@ func (d *Directory) IDs(name, client string) []string {
 	return out
 }
 
+// Identities returns a copy of the person's fully qualified service identities.
+// Callers must not use the reusable configuration name as identity provenance.
+func (d *Directory) Identities(name string) []string {
+	if d == nil {
+		return nil
+	}
+	return slices.Clone(d.ids[name])
+}
+
 // Automation reports an explicit operator annotation, for notification classification only.
 // It never establishes webhook provenance or exempts a caller from authorization.
 func (d *Directory) Automation(name string) bool {
 	return d != nil && d.automations[name]
+}
+
+// Language returns the person's configured chat language override, or empty
+// for an unknown person or an inherited preference. It establishes no identity.
+func (d *Directory) Language(name string) string {
+	if d == nil {
+		return ""
+	}
+	return d.languages[name]
 }

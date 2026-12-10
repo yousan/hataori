@@ -21,8 +21,9 @@ printable characters and turns backticks into apostrophes, so the text cannot
 close the code block it is shown in. The summary is at most 600 characters,
 with an explicit marker when the agent exceeds that bound.
 
-The scrubber is deliberately broad where it can be: any word with a slash,
-any dotted word (`e.g.`, `file.txt`, `v1.2.3`) and any run of two colons
+The scrubber is deliberately broad where it can be: any word with a slash
+or a backslash (so relative Windows paths such as `src\main.go`, `.\a\b` and
+`..\a` are covered), any dotted word in any script (`e.g.`, `file.txt`, `v1.2.3`, `café.example`) and any run of two colons
 between hex digits (`12:30:45`) is replaced, which can make ordinary prose
 harder to read.
 
@@ -30,7 +31,14 @@ The risk that remains is in the words. A person's name, a password written as
 a word, a short secret under 24 characters, a repository name or a host name
 without a dot has no syntax to recognize and passes through. So do look-alike
 forms of the removed syntax, such as full-width characters, `example[.]com`
-or HTML-escaped text. The prompt asks the agent to leave such things
+or HTML-escaped text. In a script written without spaces (Han, Kana, Hangul, Thai and
+similar), a dotted word takes the unspaced text around it
+(`サーバー例え.テストに接続` becomes one `<host>`, as does an ASCII period
+followed by such text, `Done.次へ`). The unspaced text written directly before a
+host, with any letters written against it, is removed with it, because a label
+may start in that script (`接続先は例え2.jpです` and `münchen例え2.jpです` become
+`<host>です`, and `サーバーexample.comに接続` becomes `<host>に接続`); the text
+after it is kept. The prompt asks the agent to leave such things
 out, but that is a request, not a guarantee. The owner reads the text in the
 draft before opening or submitting anything, and removes what should not be
 public. The failure reason itself keeps the stricter scrubber.

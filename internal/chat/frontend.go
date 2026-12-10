@@ -31,6 +31,9 @@ type Scope struct {
 	Repo    string
 	// Conversations allows new conversations; existing ones keep accepting input.
 	Conversations bool
+	// Language is the scope's chat language, "en" or "ja"; empty inherits
+	// the front end's Language.
+	Language string
 }
 
 // FrontEnd shows threads in one chat service. It is the surface.Sink of its
@@ -40,17 +43,20 @@ type FrontEnd struct {
 	// private report metadata, never conversation contents.
 	ReportDraft func(context.Context, int64, uint64) (report.Draft, uint64, error)
 	// ReportSummary runs only for an authenticated owner choice on its offer.
-	ReportSummary func(context.Context, int64, uint64) (report.Draft, error)
-	Name          string // the client's name, as scopes name their owner
-	Driver        surface.Driver
-	Outbox        *Outbox
-	API           func(control.Caller) control.API // the core, as one caller
-	Trigger       string                           // the word that starts a thread
+	ReportSummary     func(context.Context, int64, uint64) (report.Draft, error)
+	ReportTracker     *report.Tracker
+	ReportPrivacyNote string
+	Name              string // the client's name, as scopes name their owner
+	Driver            surface.Driver
+	Outbox            *Outbox
+	API               func(control.Caller) control.API // the core, as one caller
+	Trigger           string                           // the word that starts a thread
+	Language          string                           // instance chat language; empty inherits en
 	// People is the instance's people config. The front end uses it only
 	// to find the owner: whether a direct message is the owner's, the
 	// owner's id on this service to send the login alert to, and whose
-	// message in a closed thread is held with a Reopen button. It checks no
-	// input against it.
+	// message in a closed thread is held with a Reopen button, and a known
+	// recipient's chat language. It checks no input against it.
 	People *people.Directory
 	Scopes map[string]Scope // by channel
 	// ShowIn lists, by channel of this client, the scopes of other channels
@@ -66,6 +72,10 @@ type FrontEnd struct {
 	// scope's supervisor, by scope, of any client: a link here may show
 	// another client's scope (#657).
 	Supervisors map[string]Posts
+	// Languages is the configured language of each scope, of any client,
+	// by scope: a link here may show another client's scope, whose
+	// messages are in its language (ScopeLanguage).
+	Languages map[string]string
 	// CheckCall authorizes before the front end asks the service or stores a call.
 	CheckCall func(scope, from string) error
 	// Converse starts or retries a conversation as the message's author.
@@ -371,24 +381,11 @@ func (f *FrontEnd) refuseEffort(ctx context.Context, r request, o order, n int64
 // is.
 func (f *FrontEnd) refuseStopped(ctx context.Context, r request, n int64, err error) error {
 	err = f.Outbox.Write(ctx, Row{Event: 0, Part: int(n), Conv: r.conv, Message: surface.Message{
-		Text: "Nothing was started: " + StoppedLine(err), ReplyTo: r.reply}})
+		Text: f.stoppedNotice(r.conv.Channel, stoppedStart, err), ReplyTo: r.reply}})
 	if err != nil {
 		f.Log.Error("trigger: writing the refusal", "message", r.key, "err", err)
 	}
 	return err
-}
-
-// StoppedLine says which plugin stopped an input and why, from the error
-// of a Start or Send that a plugin stopped.
-func StoppedLine(err error) string {
-	var s *control.Stopped
-	if !errors.As(err, &s) {
-		return "a plugin stopped it."
-	}
-	if s.Failed {
-		return fmt.Sprintf("the plugin %s failed (%s), and its policy blocks the input.", s.Plugin, s.Reason)
-	}
-	return fmt.Sprintf("the plugin %s stopped it: %s", s.Plugin, s.Reason)
 }
 
 // stored returns the text of a trigger message as it was first received.
@@ -826,7 +823,22 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 		return f.closedReply(ctx, in, t)
 	}
 	if errors.Is(err, control.ErrStopped) {
-		return f.refusedNotice(ctx, in, "Not sent to the agent: "+StoppedLine(err)) // the core logged it
+		return f.refusedNotice(ctx, in, f.stoppedNotice(t.Scope, stoppedNotSent, err)) // the core logged it
+	}
+	if errors.Is(err, control.ErrWakeRunning) {
+		// Keep the retry and cursor unchanged. The durable marker only
+		// suppresses repeated logs, including after a daemon restart.
+		first, logErr := f.once(ctx, conv.Channel, "wake-wait:"+conv.Thread+"\x00"+in.Ref.ID, true)
+		if logErr != nil {
+			f.Log.Error("follow-up: recording turn wait", "scope", conv.Channel, "thread", conv.Thread,
+				"message", in.Ref.ID, "err", logErr)
+			return logErr
+		}
+		if first {
+			f.Log.Info("follow-up: waiting for the wake's turn to end", "scope", conv.Channel,
+				"thread", conv.Thread, "message", in.Ref.ID)
+		}
+		return err
 	}
 	if errors.Is(err, session.ErrRefused) {
 		now, ok, terr := f.threadIn(ctx, api, conv)
