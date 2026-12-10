@@ -206,7 +206,7 @@ func (m *MCP) work(ctx context.Context, raw json.RawMessage) (string, error) {
 	if err := workRefs(ctx, api, m.Scope, r); err != nil {
 		return "", err
 	}
-	return fileText(*ans.File), nil
+	return fileText(*ans.File, 0), nil
 }
 
 // workContext is added only after the existing wake gates admitted a turn.

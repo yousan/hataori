@@ -49,6 +49,27 @@ export async function launchLocal(binary, root, spawnChild = spawn) {
   child.unref();
 }
 
+// Readiness polls until the daemon answers or the deadline passes. Only an
+// unanswered inspect is retried: an answer from another installation is
+// refused at once, so it is reported as an identity change, not a timeout.
+export async function waitForDaemon({ inspect, status, bound, stopped = () => false,
+  timeout = 30000, now = Date.now, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
+  const end = now() + timeout;
+  while (now() < end && !stopped()) {
+    let next;
+    try { next = await inspect(); } catch {
+      const state = await status();
+      if (state.intent !== 'running') throw new Error('Persistent stop retained');
+      await sleep(500);
+      continue;
+    }
+    const binding = bound();
+    if (binding && next.Instance !== binding.Instance) throw new Error('Installation identity changed');
+    return next;
+  }
+  throw new Error('Daemon readiness not established');
+}
+
 export async function startLocal({ persistStart, launch, ready }) {
   await persistStart(); await launch(); return ready();
 }

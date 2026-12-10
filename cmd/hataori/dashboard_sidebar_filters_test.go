@@ -73,6 +73,16 @@ func sidebarFiltersBrowser(t *testing.T, b *browser, lang, scheme string) {
 	b.click(`.counts [data-count=running] button`)
 	b.until("footer narrows to running and retains attention", `document.querySelector('.counts [data-count=running] button').getAttribute('aria-pressed') === 'true' && !document.querySelector('[data-archived]') && !document.querySelector('.threads .row[data-thread="3"]') && !!document.querySelector('[data-section=attention] .row[data-thread="3"]')`)
 	channelScreenshot(t, b, "filtered-"+name)
+	// A state filter narrows the chat layout as the text filter does: no
+	// chat-only thread and no channel without a thread in the state (#1861).
+	b.until("state filter hides chat-only threads and empty channels", `!!document.querySelector('[data-tree-item="scope:build"]') && !document.querySelector('.threads .chat-link') && !document.querySelector('[data-tree-item="chan:fixture/lobby"]') && !document.querySelector('[data-tree-item="scope:design"]') && !document.querySelector('[data-section="threads"] .none')`)
+	b.openSidebarFilters()
+	b.click(`.channel-filter summary`)
+	b.click(`[data-channel-option="scope:build"] input`)
+	b.until("a state filter that finds nothing says so", `!document.querySelector('[data-tree-item^="scope:"], [data-tree-item^="chan:"]') && !!document.querySelector('[data-section="threads"] .none')`)
+	b.click(`[data-channel-option="scope:build"] input`)
+	b.until("channel shown again", `!!document.querySelector('[data-tree-item="scope:build"]') && !document.querySelector('[data-section="threads"] .none')`)
+	b.click(`.filter-popover [popovertargetaction=hide]`)
 	b.click(`.counts [data-count=running] button`)
 	b.until("clicking footer twice clears selection", `!document.querySelector('.counts button[aria-pressed=true]') && !!document.querySelector('.threads .row[data-thread="3"]')`)
 	// A pressed footer count toggles off its own state even when other states

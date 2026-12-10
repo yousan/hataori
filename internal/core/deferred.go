@@ -125,20 +125,32 @@ type deferredReader interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
+// undecodableDeferred marks a stored deferred record that was read but whose
+// data or batch does not decode. Unlike a failed read it is decided: no retry
+// can decode it. The record's id and state are still filled in.
+type undecodableDeferred struct{ error }
+
+func (e undecodableDeferred) Unwrap() error { return e.error }
+
+func isUndecodableDeferred(err error) bool {
+	var u undecodableDeferred
+	return errors.As(err, &u)
+}
+
 func readDeferred(ctx context.Context, q deferredReader, where string, args ...any) (r deferredRecord, err error) {
 	var raw, batch string
 	var created, updated int64
 	err = q.QueryRowContext(ctx, `SELECT id,scope,issuer,key,target,session,state,reason,data,proposal,input_ref,handoff,created_at,updated_at
 		FROM deferred_sends WHERE `+where, args...).Scan(&r.Number, &r.scope, &r.issuer, &r.key, &r.Target, &r.Session, &r.State, &r.Reason, &raw, &r.Proposal, &r.input, &batch, &created, &updated)
 	if err != nil {
-		return r, err
+		return r, readFailed(err)
 	}
 	if err = json.Unmarshal([]byte(raw), &r.payload); err != nil {
-		return r, err
+		return r, undecodableDeferred{err}
 	}
 	if batch != "" {
 		if err = json.Unmarshal([]byte(batch), &r.batch); err != nil {
-			return r, err
+			return r, undecodableDeferred{err}
 		}
 	}
 	r.Text = r.payload.Text
@@ -378,7 +390,7 @@ func (d *DeferredInputs) authorityTx(ctx context.Context, tx *store.Tx, r deferr
 	if c.ProposeOutside {
 		marks, err := store.BoundMarks(ctx, tx, r.issuer, c.ConversationKey)
 		if err != nil {
-			return control.Caller{}, err
+			return control.Caller{}, readFailed(err) // decided nothing: the record waits
 		}
 		c.Propose = c.Propose || len(marks) != 0
 	}
@@ -390,7 +402,10 @@ func (d *DeferredInputs) authorityTx(ctx context.Context, tx *store.Tx, r deferr
 	var state, scope string
 	var confined bool
 	if err = tx.QueryRowContext(ctx, `SELECT s.id,s.state,t.scope,t.confined FROM threads t JOIN sessions s ON s.thread_id=t.id WHERE t.id=? ORDER BY s.id DESC LIMIT 1`, r.issuer).Scan(&sid, &state, &scope, &confined); err != nil {
-		return refuse()
+		if errors.Is(err, sql.ErrNoRows) {
+			return refuse()
+		}
+		return control.Caller{}, readFailed(err)
 	}
 	if sid != r.payload.SourceSession || scope != r.scope || !confined || state == string(control.Closed) || state == string(control.Removed) || state == string(control.Failed) {
 		return refuse()
@@ -422,7 +437,7 @@ func (d *DeferredInputs) targetTx(ctx context.Context, tx *store.Tx, r deferredR
 		return state, fmt.Errorf("worker metadata is unavailable; retry after the existing worker metadata is restored: %w", control.ErrNotSupported)
 	}
 	if err != nil {
-		return state, err
+		return state, readFailed(err)
 	}
 	// Old receipts bind only a positive legacy row id. Keep that guard;
 	// never upgrade an unbound receipt from the target's current metadata.
@@ -437,7 +452,7 @@ func (d *DeferredInputs) targetTx(ctx context.Context, tx *store.Tx, r deferredR
 	}
 	var questions int
 	if err = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM requests WHERE session_id=? AND state='open') + (SELECT count(*) FROM events WHERE thread_id=? AND kind='request' AND pos>?)`, sid, r.Target, r.payload.QuestionPos).Scan(&questions); err != nil {
-		return state, err
+		return state, readFailed(err)
 	}
 	if questions != 0 || state == control.Waiting {
 		return state, fmt.Errorf("a question invalidated the deferred instruction: %w", session.ErrRefused)
@@ -537,6 +552,9 @@ func (d *DeferredInputs) dispatch(ctx context.Context, n int64) error {
 		if e == nil {
 			state, e = d.targetTx(ctx, tx, r)
 		}
+		if isReadFailure(e) {
+			return e // decided nothing: the record waits for the next dispatch
+		}
 		if e != nil {
 			return d.transitionTx(ctx, tx, &r, "refused", e.Error())
 		}
@@ -557,7 +575,7 @@ func (d *DeferredInputs) dispatch(ctx context.Context, n int64) error {
 	a := d.Core.As(caller).(*api)
 	a.deferredID = r.Number
 	err = a.send(ctx, r.Target, DeferredKeyPrefix+strconv.FormatInt(r.Number, 10), control.Input{Text: r.payload.Text}, control.Refuse, &sendGuard{deferred: r.Number})
-	if err == nil || errors.Is(err, ErrBusy) || errors.Is(err, ErrMachineUnchecked) {
+	if err == nil || errors.Is(err, ErrBusy) || errors.Is(err, ErrMachineUnchecked) || isReadFailure(err) {
 		return nil
 	}
 	return d.Core.Store.Update(ctx, func(tx *store.Tx) error {
@@ -592,7 +610,7 @@ func (d *DeferredInputs) guardTx(ctx context.Context, tx *store.Tx, n int64, id 
 	}
 	var pending int
 	if err = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM pending_inputs WHERE session_id=?) + (SELECT count(*) FROM pending_placements WHERE thread_id=?) + (SELECT count(*) FROM machine_held_actions WHERE thread_id=? AND state IN ('pending','dispatching')) + (SELECT count(*) FROM sessions WHERE id=? AND (first_input!='' OR set_aside IS NOT NULL)) + (SELECT count(*) FROM turns WHERE session_id=? AND ended_at IS NULL)`, r.Session, r.Target, r.Target, r.Session, r.Session).Scan(&pending); err != nil {
-		return err
+		return readFailed(err) // decided nothing: the record stays queued
 	}
 	if pending != 0 {
 		return ErrBusy

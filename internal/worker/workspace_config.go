@@ -31,6 +31,9 @@ type WorkspaceConfig struct {
 	RootsComplete     bool               `json:"roots_complete"`
 	ProofDestinations []ProofDestination `json:"proof_destinations"`
 	RetentionSeconds  int64              `json:"retention_seconds"`
+	// CheckTimeoutSeconds bounds one removal check, the fetch of every
+	// remote's refs included; 0 means workspace.DefaultCheckTimeout.
+	CheckTimeoutSeconds int64 `json:"check_timeout_seconds"`
 }
 
 func canonicalPath(path string) bool {
@@ -40,7 +43,7 @@ func inside(path, root string) bool {
 	return path == root || strings.HasPrefix(path, root+string(filepath.Separator))
 }
 func (r *Resident) configureWorkspaces(c WorkspaceConfig) error {
-	if len(c.Repositories) > 128 || len(c.Roots) > 128 || len(c.ProofDestinations) > 128 || c.RetentionSeconds < 0 || c.RetentionSeconds > 365*24*3600 {
+	if len(c.Repositories) > 128 || len(c.Roots) > 128 || len(c.ProofDestinations) > 128 || c.RetentionSeconds < 0 || c.RetentionSeconds > 365*24*3600 || c.CheckTimeoutSeconds < 0 || c.CheckTimeoutSeconds > 24*3600 {
 		return errors.New("worker: workspace configuration exceeds bounds")
 	}
 	if c.RootsComplete && (!validHandle(c.Machine) || !validHandle(c.MainMachine)) {
@@ -100,7 +103,8 @@ func (r *Resident) remover() workspace.Remover {
 			other = append(other, root.Path)
 		}
 	}
-	return workspace.Remover{Maker: r.maker(), OtherRoots: other, Retention: time.Duration(r.workspaceConfig.RetentionSeconds) * time.Second, Now: r.options.Now, AuthorizeProof: r.authorizeProof}
+	return workspace.Remover{Maker: r.maker(), OtherRoots: other, Retention: time.Duration(r.workspaceConfig.RetentionSeconds) * time.Second,
+		Timeout: time.Duration(r.workspaceConfig.CheckTimeoutSeconds) * time.Second, Now: r.options.Now, AuthorizeProof: r.authorizeProof}
 }
 func (r *Resident) authorizeProof(ctx context.Context, original, effective string) error {
 	if ctx.Err() != nil {
