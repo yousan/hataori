@@ -27,10 +27,13 @@ const stopTurnReadsScript = `{
 			window.stopTurnEvidence.requests.push({ body: JSON.parse(args[1].body), status: r.status });
 		}
 		if (hold && url.pathname === '/api/thread' && url.searchParams.get('events') === '40') {
-			const d = await r.clone().json();
 			if (kept.length >= 32) throw new Error('too many held Stop reads');
+			// Join the held reads before reading the body: a release that comes
+			// while the body is read must still let this read go.
+			const held = new Promise(go => kept.push(go));
+			const d = await r.clone().json();
 			window.stopTurnEvidence.reads.push({ state: d.state, turns: (d.events ?? []).filter(e => e.kind === 'turn_started' || e.kind === 'turn_ended').map(e => ({ kind: e.kind, turn: e.data.turn })) });
-			await new Promise(go => kept.push(go));
+			await held;
 		}
 		return r;
 	};

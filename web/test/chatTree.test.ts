@@ -80,6 +80,22 @@ test("the filter keeps what it finds, and the channels and groups that hold it",
   assert.deepEqual(tr.groups.map((g) => g.channels.map((c) => [c.items.length, c.archived.map((x) => x.id)])), [[[0, [1]]]]);
 });
 
+test("a state filter leaves out the chat's other threads and the channels where it finds nothing (#1861)", () => {
+  const state = (...ss: ThreadInfo["state"][]) => (x: ThreadInfo) => ss.includes(x.state);
+  // #builds holds a running thread (3) and a chat-only thread (p1); #lobby
+  // holds only a chat-only thread (l1).
+  let tr = chatTree(layout, all, activeOnly, "", state("running"), true)!;
+  assert.deepEqual(tr.groups.map((g) => g.channels.map((c) => [c.key, c.items.map((i) => (i.kind === "thread" ? i.x.id : i.key))])), [
+    [["scope:c1", [3]]],
+  ]);
+  // Nothing in the chosen states: no channel, no group.
+  tr = chatTree(layout, all, activeOnly, "", state("waiting"), true)!;
+  assert.deepEqual(tr.groups, []);
+  // With the text filter as well, a channel's name alone does not keep it.
+  tr = chatTree(layout, all, activeOnly, "lobby", (x) => title("lobby")(x) && state("running")(x), true)!;
+  assert.deepEqual(tr.groups, []);
+});
+
 test("a thread linked into another channel is a row only in its own scope", () => {
   const linked = thread(5, "c1", "running", "2026-11-23T04:00:00Z", "linked elsewhere");
   const ts = [...all, linked];

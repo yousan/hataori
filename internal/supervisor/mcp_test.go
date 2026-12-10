@@ -147,6 +147,16 @@ func TestClaudeCodeToolsList(t *testing.T) {
 					}
 					delete(props, "files") // additive option; preserve the real capture
 				}
+				if x["name"] == ToolFile { // offset, and its note, are additive (#2147)
+					props := x["inputSchema"].(map[string]any)["properties"].(map[string]any)
+					offset, ok := props["offset"].(map[string]any)
+					description, _ := x["description"].(string)
+					if !ok || offset["type"] != "integer" || !strings.HasSuffix(description, readPartsNote) {
+						t.Fatal("read_file lacks its bounded parts")
+					}
+					delete(props, "offset")
+					x["description"] = strings.TrimSuffix(description, readPartsNote)
+				}
 				if x["name"] == ToolStart {
 					props := x["inputSchema"].(map[string]any)["properties"].(map[string]any)
 					machine, ok := props["machine"].(map[string]any)
@@ -154,6 +164,11 @@ func TestClaudeCodeToolsList(t *testing.T) {
 						t.Fatal("start lacks typed machine option")
 					}
 					delete(props, "machine")
+					agent, ok := props["agent"].(map[string]any)
+					if !ok || agent["type"] != "string" {
+						t.Fatal("start lacks typed agent option")
+					}
+					delete(props, "agent") // additive option (#2140)
 					research := props["research"].(map[string]any)
 					description := research["description"].(string)
 					if !strings.HasSuffix(description, researchCapabilityNote) {
