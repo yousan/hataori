@@ -13,3 +13,21 @@ func (c *Core) ResearchCapability(scope string) (string, bool) {
 	}
 	return name, known && c.CanOmitProjectSettings != nil && c.CanOmitProjectSettings(name)
 }
+
+// ResearchAgents returns the agents a research start in scope may name:
+// those of WorkerAgents that can omit project settings, sorted by name. A
+// research start is checked against the agent it chooses (Start), so these
+// work even when the scope's default does not.
+func (c *Core) ResearchAgents(scope string) []string {
+	if c.CanOmitProjectSettings == nil {
+		return nil
+	}
+	_, agents := c.WorkerAgents(scope)
+	var names []string
+	for _, name := range agents {
+		if c.CanOmitProjectSettings(name) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
