@@ -431,6 +431,9 @@ type Cleanup struct {
 	// Disposable lists the patterns of ignored files that are not work;
 	// "disposable". Any other ignored file stops a removal.
 	Disposable []string
+	// UnreadableIgnore lists Linux command names guaranteed never to work
+	// in workspaces; "unreadable_ignore". Empty by default.
+	UnreadableIgnore []string
 	// TrashRetention is how long a removed workspace stays in trash/;
 	// "trash_retention", seven days when absent.
 	TrashRetention time.Duration
@@ -454,11 +457,12 @@ const DefaultTrashRetention = 7 * 24 * time.Hour
 const DefaultCheckTimeout = 2 * time.Minute
 
 type fileCleanup struct {
-	Disposable     []string `json:"disposable"`
-	TrashRetention string   `json:"trash_retention"`
-	OtherRoots     []string `json:"other_roots"`
-	RemoveClosed   string   `json:"remove_closed_after"`
-	CheckTimeout   string   `json:"check_timeout"`
+	UnreadableIgnore []string `json:"unreadable_ignore"`
+	Disposable       []string `json:"disposable"`
+	TrashRetention   string   `json:"trash_retention"`
+	OtherRoots       []string `json:"other_roots"`
+	RemoveClosed     string   `json:"remove_closed_after"`
+	CheckTimeout     string   `json:"check_timeout"`
 }
 
 type fileDashboard struct {
@@ -1007,6 +1011,13 @@ func cleanup(f *fileCleanup) (Cleanup, error) {
 	c := Cleanup{TrashRetention: DefaultTrashRetention, CheckTimeout: DefaultCheckTimeout}
 	if f == nil {
 		return c, nil
+	}
+	for i, name := range f.UnreadableIgnore {
+		key := fmt.Sprintf("cleanup.unreadable_ignore[%d]", i)
+		if name == "" || strings.TrimSpace(name) != name || strings.ContainsAny(name, "/\x00\n\r") {
+			return c, fmt.Errorf("config: key %q: expected a nonempty exact Linux command name, without a path or surrounding whitespace", key)
+		}
+		c.UnreadableIgnore = append(c.UnreadableIgnore, name)
 	}
 	for i, p := range f.Disposable {
 		key := fmt.Sprintf("cleanup.disposable[%d]", i)
