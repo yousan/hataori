@@ -1,0 +1,644 @@
+[
+  {
+    "id": "command.description.new",
+    "path": "internal/chat/commands.go",
+    "symbol": "Commands",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"Start a hataori thread\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.description.new.repository",
+    "path": "internal/chat/commands.go",
+    "symbol": "Commands",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"The repository to clone\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.description.new.prompt",
+    "path": "internal/chat/commands.go",
+    "symbol": "Commands",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"What the agent should do\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.description.new.machine",
+    "path": "internal/chat/commands.go",
+    "symbol": "Commands",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"The eligible machine; automatic when left out\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.description.new.model",
+    "path": "internal/chat/commands.go",
+    "symbol": "Commands",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"The model; the channel's default when left out\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.description.new.effort",
+    "path": "internal/chat/commands.go",
+    "symbol": "Commands",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"The effort: \" + strings.Join(Efforts, \", \")",
+    "bindings": {
+      "strings.Join(Efforts, \", \")": "efforts"
+    },
+    "format_params": []
+  },
+  {
+    "id": "command.description.stop",
+    "path": "internal/chat/commands.go",
+    "symbol": "Commands",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"Stop the running turn of this hataori thread\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.description.status",
+    "path": "internal/chat/commands.go",
+    "symbol": "Commands",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"Show this hataori thread, or the threads of this channel\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.description.dashboard",
+    "path": "internal/chat/commands.go",
+    "symbol": "Commands",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"Get a dashboard sign-in link in a direct message\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.description.dashboard.action",
+    "path": "internal/chat/commands.go",
+    "symbol": "Commands",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"Setup/member request or owner request-review/approve/deny/revoke; omit for a link\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.description.dashboard.reference",
+    "path": "internal/chat/commands.go",
+    "symbol": "Commands",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"Your private pending request or setup reference\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.description.dashboard.version",
+    "path": "internal/chat/commands.go",
+    "symbol": "Commands",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"The exact plan version for apply or cancel\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.description.dashboard.listen",
+    "path": "internal/chat/commands.go",
+    "symbol": "Commands",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"Explicit loopback address for a local plan\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.description.dashboard.scope",
+    "path": "internal/chat/commands.go",
+    "symbol": "Commands",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"Requested scope where you already have permission\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.description.dashboard.route",
+    "path": "internal/chat/commands.go",
+    "symbol": "Commands",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"Requested local or web route; grants no access\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.description.attach",
+    "path": "internal/chat/commands.go",
+    "symbol": "Commands",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"Show a hataori thread here too\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.description.attach.number",
+    "path": "internal/chat/commands.go",
+    "symbol": "Commands",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"The thread's number\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.not_served",
+    "path": "internal/chat/commands.go",
+    "symbol": "notServed",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"This hataori instance does not serve this channel: nothing was done. Use the command of the bot that serves it.\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.new.started",
+    "path": "internal/chat/commands.go",
+    "symbol": "newThread",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"Started thread #%d.\"",
+    "bindings": {},
+    "format_params": [
+      "thread"
+    ]
+  },
+  {
+    "id": "command.stop.not_thread",
+    "path": "internal/chat/commands.go",
+    "symbol": "stopTurn",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"This is no hataori thread: nothing was stopped.\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.stop.pending",
+    "path": "internal/chat/commands.go",
+    "symbol": "stopTurn",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"Stop for thread #%d is pending machine reconciliation. Nothing has been stopped yet.\"",
+    "bindings": {},
+    "format_params": [
+      "thread"
+    ]
+  },
+  {
+    "id": "command.stop.not_interrupted",
+    "path": "internal/chat/commands.go",
+    "symbol": "stopTurn",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"Not stopped: the window of thread #%d's agent did not take the interrupt. The turn goes on.\"",
+    "bindings": {},
+    "format_params": [
+      "thread"
+    ]
+  },
+  {
+    "id": "command.stop.error",
+    "path": "internal/chat/commands.go",
+    "symbol": "stopTurn",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"Not stopped: an error, which is in the log.\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.stop.stopped",
+    "path": "internal/chat/commands.go",
+    "symbol": "stopTurn",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"Stopped the running turn of thread #%d.\"",
+    "bindings": {},
+    "format_params": [
+      "thread"
+    ]
+  },
+  {
+    "id": "command.stop.not_running",
+    "path": "internal/chat/commands.go",
+    "symbol": "stopTurn",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"Thread #%d has no running turn: it is %s.\"",
+    "bindings": {},
+    "format_params": [
+      "thread",
+      "state"
+    ]
+  },
+  {
+    "id": "command.status.not_thread",
+    "path": "internal/chat/commands.go",
+    "symbol": "status",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"This is no hataori thread.\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.status.no_scope_threads",
+    "path": "internal/chat/commands.go",
+    "symbol": "status",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"This channel has no hataori threads of its own.\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.status.thread",
+    "path": "internal/chat/commands.go",
+    "symbol": "threadStatus",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"Thread #%d: %s\"",
+    "bindings": {},
+    "format_params": [
+      "thread",
+      "state"
+    ]
+  },
+  {
+    "id": "command.status.thread_unavailable",
+    "path": "internal/chat/commands.go",
+    "symbol": "threadStatus",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"Thread #%d: %s since %s; last known %s\"",
+    "bindings": {},
+    "format_params": [
+      "thread",
+      "availability",
+      "since",
+      "state"
+    ]
+  },
+  {
+    "id": "command.status.last_known_at",
+    "path": "internal/chat/commands.go",
+    "symbol": "threadStatus",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\" at %s\"",
+    "bindings": {},
+    "format_params": [
+      "at"
+    ]
+  },
+  {
+    "id": "command.status.placement",
+    "path": "internal/chat/commands.go",
+    "symbol": "threadStatus",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"\\nWaiting for machine placement: %s\"",
+    "bindings": {},
+    "format_params": [
+      "reason"
+    ]
+  },
+  {
+    "id": "command.status.machine",
+    "path": "internal/chat/commands.go",
+    "symbol": "threadStatus",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"\\nMachine: %s\"",
+    "bindings": {},
+    "format_params": [
+      "machine"
+    ]
+  },
+  {
+    "id": "command.status.unavailable",
+    "path": "internal/chat/commands.go",
+    "symbol": "threadStatus",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"\\nMachine unavailable: %s\"",
+    "bindings": {},
+    "format_params": [
+      "reason"
+    ]
+  },
+  {
+    "id": "command.status.model",
+    "path": "internal/chat/commands.go",
+    "symbol": "threadStatus",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"\\nModel: %s\"",
+    "bindings": {},
+    "format_params": [
+      "model"
+    ]
+  },
+  {
+    "id": "command.status.effort",
+    "path": "internal/chat/commands.go",
+    "symbol": "threadStatus",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\", effort %s\"",
+    "bindings": {},
+    "format_params": [
+      "effort"
+    ]
+  },
+  {
+    "id": "command.status.last",
+    "path": "internal/chat/commands.go",
+    "symbol": "threadStatus",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"\\nLast: %s\"",
+    "bindings": {},
+    "format_params": [
+      "last"
+    ]
+  },
+  {
+    "id": "command.status.no_open",
+    "path": "internal/chat/commands.go",
+    "symbol": "channelStatus",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"No open threads here.\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.status.heading",
+    "path": "internal/chat/commands.go",
+    "symbol": "channelStatus",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"Threads here:\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.status.older",
+    "path": "internal/chat/commands.go",
+    "symbol": "channelStatus",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"\\n(%d older ones not shown)\"",
+    "bindings": {},
+    "format_params": [
+      "count"
+    ]
+  },
+  {
+    "id": "command.status.row",
+    "path": "internal/chat/commands.go",
+    "symbol": "channelStatus",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"\\n#%d %s\"",
+    "bindings": {},
+    "format_params": [
+      "thread",
+      "state"
+    ]
+  },
+  {
+    "id": "command.status.row_unavailable",
+    "path": "internal/chat/commands.go",
+    "symbol": "channelStatus",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"\\n#%d %s since %s (last known %s)\"",
+    "bindings": {},
+    "format_params": [
+      "thread",
+      "availability",
+      "since",
+      "state"
+    ]
+  },
+  {
+    "id": "command.status.row_placement",
+    "path": "internal/chat/commands.go",
+    "symbol": "channelStatus",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\" (waiting for placement)\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.status.row_machine",
+    "path": "internal/chat/commands.go",
+    "symbol": "channelStatus",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\" on %s\"",
+    "bindings": {},
+    "format_params": [
+      "machine"
+    ]
+  },
+  {
+    "id": "command.status.row_machine_unavailable",
+    "path": "internal/chat/commands.go",
+    "symbol": "channelStatus",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\" (machine unavailable)\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.status.row_title",
+    "path": "internal/chat/commands.go",
+    "symbol": "channelStatus",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\": %s\"",
+    "bindings": {},
+    "format_params": [
+      "title"
+    ]
+  },
+  {
+    "id": "command.status.closed",
+    "path": "internal/chat/commands.go",
+    "symbol": "channelStatus",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"\\nAnd %d closed.\"",
+    "bindings": {},
+    "format_params": [
+      "count"
+    ]
+  },
+  {
+    "id": "command.state.creating",
+    "path": "internal/control/control.go",
+    "symbol": "Creating",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"creating\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.state.idle",
+    "path": "internal/control/control.go",
+    "symbol": "Idle",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"idle\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.state.running",
+    "path": "internal/control/control.go",
+    "symbol": "Running",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"running\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.state.waiting",
+    "path": "internal/control/control.go",
+    "symbol": "Waiting",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"waiting\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.state.asleep",
+    "path": "internal/control/control.go",
+    "symbol": "Asleep",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"asleep\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.state.closed",
+    "path": "internal/control/control.go",
+    "symbol": "Closed",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"closed\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.state.removed",
+    "path": "internal/control/control.go",
+    "symbol": "Removed",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"removed\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.state.failed",
+    "path": "internal/control/control.go",
+    "symbol": "Failed",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"failed\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.attach.usage",
+    "path": "internal/chat/attach.go",
+    "symbol": "attach",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"Usage: /attach <number>, the number of a hataori thread.\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.attach.forbidden",
+    "path": "internal/chat/attach.go",
+    "symbol": "attach",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"Not attached: thread #\" + strconv.FormatInt(n, 10) + \" cannot be shown here by you.\"",
+    "bindings": {
+      "strconv.FormatInt(n, 10)": "thread"
+    },
+    "format_params": []
+  },
+  {
+    "id": "command.attach.elsewhere",
+    "path": "internal/chat/attach.go",
+    "symbol": "attach",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"Not attached: this conversation shows another thread.\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.attach.not_found",
+    "path": "internal/chat/attach.go",
+    "symbol": "attach",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"Not attached: there is no thread #\" + strconv.FormatInt(n, 10) + \".\"",
+    "bindings": {
+      "strconv.FormatInt(n, 10)": "thread"
+    },
+    "format_params": []
+  },
+  {
+    "id": "command.attach.error",
+    "path": "internal/chat/attach.go",
+    "symbol": "attach",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"Not attached: an error, which is in the log.\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.attach.already",
+    "path": "internal/chat/attach.go",
+    "symbol": "attach",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"Thread #%d is shown here already.\"",
+    "bindings": {},
+    "format_params": [
+      "thread"
+    ]
+  },
+  {
+    "id": "command.attach.too",
+    "path": "internal/chat/attach.go",
+    "symbol": "attach",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"Thread #%d is shown here too.\"",
+    "bindings": {},
+    "format_params": [
+      "thread"
+    ]
+  },
+  {
+    "id": "command.attach.shown",
+    "path": "internal/chat/attach.go",
+    "symbol": "attach",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"Thread #%d is shown here.\"",
+    "bindings": {},
+    "format_params": [
+      "thread"
+    ]
+  },
+  {
+    "id": "command.new.invalid_effort",
+    "path": "internal/chat/frontend.go",
+    "symbol": "refuseEffort",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"Nothing was started: effort \" + strconv.Quote(o.Effort) + \" is not one of \" + strings.Join(Efforts, \", \") + \".\"",
+    "bindings": {
+      "strconv.Quote(o.Effort)": "effort",
+      "strings.Join(Efforts, \", \")": "efforts"
+    },
+    "format_params": []
+  },
+  {
+    "id": "command.new.refused",
+    "path": "internal/chat/frontend.go",
+    "symbol": "start",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"Nothing was started: \" + startErr.Error()",
+    "bindings": {
+      "startErr.Error()": "reason"
+    },
+    "format_params": []
+  }
+]

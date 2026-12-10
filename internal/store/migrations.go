@@ -879,6 +879,64 @@ var migrations = []Migration{
 	{Name: "sessions.agent_after_turn", Up: execAll(
 		`ALTER TABLE sessions ADD COLUMN agent_after_turn INTEGER NOT NULL DEFAULT 0`,
 	)},
+	{Name: "chat_call_retries", Up: execAll(
+		`CREATE TABLE chat_call_retries (
+			client TEXT NOT NULL,
+			channel TEXT NOT NULL,
+			thread TEXT NOT NULL,
+			message TEXT NOT NULL,
+			at INTEGER NOT NULL,
+			PRIMARY KEY (client, channel, thread, message)
+		)`,
+	)},
+	// The attach API precedes the terminal reaching its host. Protect that
+	// preparation for the idle period, also across daemon reconnects (#826).
+	{Name: "sessions.attach_requested_at", Up: execAll(
+		`ALTER TABLE sessions ADD COLUMN attach_requested_at INTEGER NOT NULL DEFAULT 0`,
+	)},
+	// Older binaries must not silently drop daemon-only copy capabilities
+	// from pending inputs or approved proposals stored by this version.
+	{Name: "scope file copy receipts", Up: execAll()},
+	channelNamesMigration,
+	reportTrackerMigration,
+	reportConsentMigration,
+	reportContextMigration,
+	// A conversation is the thread's own (key ''), or one own-thread
+	// wake's (its key). Agent conversation IDs are deliberately not used:
+	// none is known at first input, and a replacement must keep the mark.
+	{Name: "conversation_marks", Up: execAll(
+		`CREATE TABLE conversation_marks (
+			thread_id INTEGER NOT NULL REFERENCES threads(id),
+			key TEXT NOT NULL,
+			source TEXT NOT NULL,
+			PRIMARY KEY (thread_id, key, source)
+		)`,
+		`ALTER TABLE sessions ADD COLUMN outside_key TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE sessions ADD COLUMN tool_key TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE turns ADD COLUMN outside TEXT NOT NULL DEFAULT '[]'`,
+		`ALTER TABLE supervisor_reminders ADD COLUMN outside TEXT NOT NULL DEFAULT '[]'`,
+	)},
+	{Name: "supervisor_quiet_budget_holds", Up: execAll(
+		`CREATE TABLE supervisor_quiet_budget_holds (
+			scope TEXT PRIMARY KEY,
+			policy TEXT NOT NULL,
+			until INTEGER NOT NULL
+		)`,
+	)},
+	// tools: the turn's tool_started events. tokens_*: the split of the
+	// report that gave the turn's highest total (turns.tokens).
+	{Name: "turns cost", Up: execAll(
+		`ALTER TABLE turns ADD COLUMN tools INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE turns ADD COLUMN tokens_input INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE turns ADD COLUMN tokens_cache_read INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE turns ADD COLUMN tokens_cache_write INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE turns ADD COLUMN tokens_output INTEGER NOT NULL DEFAULT 0`,
+	)},
+	// A message held for the supervisor's usage limit keeps its outside
+	// sources with its text, so that the wake carrying it is marked (#1909).
+	{Name: "supervisor_held.outside", Up: execAll(
+		`ALTER TABLE supervisor_held ADD COLUMN outside TEXT NOT NULL DEFAULT '[]'`,
+	)},
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {

@@ -123,10 +123,40 @@ func TestClaudeCodeToolsList(t *testing.T) {
 				t.Fatalf("tools/list gives %v, want the current tools %v", names, current)
 			}
 			// Keep the external capture immutable. Placement adds one optional
-			// property; research adds an explicit capability qualification. All
-			// other captured fields still match, including the original wording.
+			// property; research adds an explicit capability qualification. The
+			// four forge descriptions qualify write access as verified. Assert
+			// that exact suffix before restoring its captured wording; all other
+			// captured fields still match literally.
 			for _, tool := range r["result"].(map[string]any)["tools"].([]any) {
 				x := tool.(map[string]any)
+				switch x["name"] {
+				case ToolIssues, ToolIssue, ToolPulls, ToolPull:
+					const originalNote = " Text by an author without write access to the repository is withheld, unless this channel trusts them; the answer names the author."
+					const verifiedNote = " Text by an author without verified write access to the repository is withheld, unless this channel trusts them; the answer names the author."
+					description, ok := x["description"].(string)
+					if !ok || !strings.HasSuffix(description, verifiedNote) {
+						t.Fatalf("%v lacks the exact verified-access qualification", x["name"])
+					}
+					x["description"] = strings.TrimSuffix(description, verifiedNote) + originalNote
+				}
+				if x["name"] == ToolStart || x["name"] == ToolSend {
+					props := x["inputSchema"].(map[string]any)["properties"].(map[string]any)
+					files, ok := props["files"].(map[string]any)
+					if !ok || files["type"] != "array" || files["maxItems"] != float64(10) {
+						t.Fatal("worker input lacks bounded files option")
+					}
+					delete(props, "files") // additive option; preserve the real capture
+				}
+				if x["name"] == ToolFile { // offset, and its note, are additive (#2147)
+					props := x["inputSchema"].(map[string]any)["properties"].(map[string]any)
+					offset, ok := props["offset"].(map[string]any)
+					description, _ := x["description"].(string)
+					if !ok || offset["type"] != "integer" || !strings.HasSuffix(description, readPartsNote) {
+						t.Fatal("read_file lacks its bounded parts")
+					}
+					delete(props, "offset")
+					x["description"] = strings.TrimSuffix(description, readPartsNote)
+				}
 				if x["name"] == ToolStart {
 					props := x["inputSchema"].(map[string]any)["properties"].(map[string]any)
 					machine, ok := props["machine"].(map[string]any)

@@ -223,33 +223,31 @@ export function useDashboard(): Dashboard {
         }
       }
     };
-    // readLimits reads the remaining usage apart from the threads: a server
-    // that cannot answer it holds nothing else back, and the last usage read
-    // stays. Only the newest read is kept.
-    let limitReads = 0;
-    const readLimits = async () => {
-      if (closed || out) return;
-      const n = ++limitReads;
-      try {
-        const ls = await limits();
-        if (!closed && n === limitReads) setState((s) => ({ ...s, limits: ls }));
-      } catch (err) {
-        if (err instanceof SignedOut) signedOut();
-      }
+    // latest makes a reader of something read apart from the threads: a
+    // server that cannot answer it holds nothing else back, and the last
+    // value read stays. As with read, a response is kept unless a newer one
+    // has been kept already, so a steady flow of events (each starting a
+    // read) cannot drop them all, and an older one never replaces a newer.
+    const latest = <T,>(get: () => Promise<T>, apply: (v: T) => void) => {
+      let started = 0; // the number of the newest read started
+      let kept = 0; // the number of the newest read kept
+      return async () => {
+        if (closed || out) return;
+        const n = ++started;
+        try {
+          const v = await get();
+          if (closed || out || n < kept) return;
+          kept = n;
+          apply(v);
+        } catch (err) {
+          if (err instanceof SignedOut) signedOut();
+        }
+      };
     };
-    // readClients reads whether the chat clients are connected, as
-    // readLimits reads the usage.
-    let clientReads = 0;
-    const readClients = async () => {
-      if (closed || out) return;
-      const n = ++clientReads;
-      try {
-        const cs = await clients();
-        if (!closed && n === clientReads) setState((s) => ({ ...s, clients: cs }));
-      } catch (err) {
-        if (err instanceof SignedOut) signedOut();
-      }
-    };
+    // readLimits reads the remaining usage.
+    const readLimits = latest(limits, (ls) => setState((s) => ({ ...s, limits: ls })));
+    // readClients reads whether the chat clients are connected.
+    const readClients = latest(clients, (cs) => setState((s) => ({ ...s, clients: cs })));
     // later reads once after the events of the next refreshDelay, however
     // many come: a steady flow of events does not hold the read back.
     // A failed refresh uses the same single timer, so retries cannot pile up.

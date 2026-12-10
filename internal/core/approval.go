@@ -81,7 +81,11 @@ func (a *api) AskInterrupt(ctx context.Context, id control.ThreadID, key, reason
 		if err != nil {
 			return err
 		}
-		data, _ := json.Marshal(map[string]any{"request": handle, "action": "interrupt", "target": id, "turn": turn, "reason": reason, "principal": a.caller.Principal, "from": a.caller.From})
+		d := map[string]any{"request": handle, "action": "interrupt", "target": id, "turn": turn, "reason": reason, "principal": a.caller.Principal, "from": a.caller.From}
+		if err := a.requestMarks(ctx, tx, a.caller.AsksIn, d); err != nil {
+			return err
+		}
+		data, _ := json.Marshal(d)
 		_, err = tx.Append(ctx, control.Event{Thread: a.caller.AsksIn, Kind: "approval_asked", Data: data})
 		return err
 	})
@@ -223,7 +227,10 @@ func (a *api) answerApproval(ctx context.Context, req control.RequestID, ans con
 			case err != nil:
 				return err
 			default:
-				outcome = "interrupted"
+				// The reason was taken and no interrupt was made: the
+				// approval is not recorded as interrupted (#1995).
+				outcome = "not_interrupted"
+				notInterrupted = fmt.Errorf("core: approved interrupt of thread %d: the reason was taken without an interrupt: %w", target, control.ErrNotInterrupted)
 			}
 		}
 	}

@@ -1,0 +1,1302 @@
+{
+  "inspected_sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+  "files": {
+    "internal/chat/dashboard.go": "0b7de1dfdf4015d30f0bc189ef06fc198409270a6b2440ba1683f013f99e3e98",
+    "internal/chat/dashboard_access.go": "e7c69525691f66611d8ed3189e8b79cd1330a1ccefe8c858d13b07d37668b130",
+    "internal/chat/dashboard_decision.go": "bd220bfaea580cc84dc43aab8766e2b1f5c738a277c5e035d860727f9dec1573",
+    "internal/chat/dashboard_guidance.go": "800d4626ab1023de40a531fd3d1c38cb039bf4da6da9936dcab38fd3159e78fe",
+    "internal/chat/dashboard_setup.go": "b87c0a892f5174e6fdae308c4a8f1292c00db3a7df4bf0d0161d58b0821a60fb",
+    "internal/dashboardsetup/access.go": "82095f305f8ae55f97efcbbacd685a74732d878cf41f6495943ede586fc9e4ce",
+    "internal/dashboardsetup/decisions.go": "509f2979085d4604f8fd9d1bbab35be93313723d2367fcbce85970cc20929540",
+    "internal/dashboardsetup/setup.go": "6a214b67fe50952933e8143d4c96f4de5e99939afc00181302ad0a029084f137",
+    "cmd/hataori/dashboard_access.go": "6a65284854c8f1817f70d98dcbff3f1eacfa05a283811c6a0a99b4b7eed6324b",
+    "internal/store/dashboard_decision_policy.go": "7b2c12ff83ca6f1d0ae9bab754b6d595c5e3bf54077445370b3d7ff9247d5316",
+    "internal/store/dashboard_access_policy.go": "5e78bfeb568a625ddc8cd6fb94bdb039aa31d1abd5bcb7154d1ae1e37a15bb90"
+  },
+  "entries": [
+    {
+      "id": "dashboard.link.approval_unavailable",
+      "file": "internal/chat/dashboard.go",
+      "function": "func (f *FrontEnd) sendDashboardLinkWithGrant(ctx context.Context, c surface.Command, way control.Way, g *control.DashboardGrant) error",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        58
+      ],
+      "source_literals": [
+        "No personal link was issued: current approval or the selected running listener is unavailable. Your request is retained; use request-status, then explicitly resume after the owner/operator checks it."
+      ],
+      "english": "No personal link was issued: current approval or the selected running listener is unavailable. Your request is retained; use request-status, then explicitly resume after the owner/operator checks it.",
+      "source_expression": "return f.dashboardAccessGuidance(ctx, c, \"No personal link was issued: current approval or the selected running listener is unavailable. Your request is retained; use request-status, then explicitly resume after the owner/operator checks it.\")"
+    },
+    {
+      "id": "dashboard.link.request_access",
+      "file": "internal/chat/dashboard.go",
+      "function": "func (f *FrontEnd) sendDashboardLinkWithGrant(ctx context.Context, c surface.Command, way control.Way, g *control.DashboardGrant) error",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        63
+      ],
+      "source_literals": [
+        "You may not sign in to this dashboard. A named member already allowed in this scope can use this bot's dashboard command with action request to record a private pending request. This does not grant access."
+      ],
+      "english": "You may not sign in to this dashboard. A named member already allowed in this scope can use this bot's dashboard command with action request to record a private pending request. This does not grant access.",
+      "source_expression": "return f.dashboardAccessGuidance(ctx, c, \"You may not sign in to this dashboard. A named member already allowed in this scope can use this bot's dashboard command with action request to record a private pending request. This does not grant access.\")"
+    },
+    {
+      "id": "dashboard.link.forbidden",
+      "file": "internal/chat/dashboard.go",
+      "function": "func (f *FrontEnd) sendDashboardLinkWithGrant(ctx context.Context, c surface.Command, way control.Way, g *control.DashboardGrant) error",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        65
+      ],
+      "source_literals": [
+        "You may not sign in to this dashboard."
+      ],
+      "english": "You may not sign in to this dashboard.",
+      "source_expression": "return f.answer(ctx, c, \"You may not sign in to this dashboard.\")"
+    },
+    {
+      "id": "dashboard.link.dm_failed",
+      "file": "internal/chat/dashboard.go",
+      "function": "func (f *FrontEnd) sendDashboardLinkWithGrant(ctx context.Context, c surface.Command, way control.Way, g *control.DashboardGrant) error",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        86
+      ],
+      "source_literals": [
+        "No link: a direct message could not be sent to you."
+      ],
+      "english": "No link: a direct message could not be sent to you.",
+      "source_expression": "return f.answer(ctx, c, \"No link: a direct message could not be sent to you.\")"
+    },
+    {
+      "id": "dashboard.link.no_dashboard",
+      "file": "internal/chat/dashboard.go",
+      "function": "func (f *FrontEnd) sendDashboardLinkWithGrant(ctx context.Context, c surface.Command, way control.Way, g *control.DashboardGrant) error",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        67
+      ],
+      "source_literals": [
+        "This hataori instance has no dashboard.\n\n"
+      ],
+      "english": "This hataori instance has no dashboard.\n\n{{.help}}",
+      "source_expression": "return f.dashboardGuidance(ctx, c, \"This hataori instance has no dashboard.\\n\\n\"+dashboardSetupHelp(f))"
+    },
+    {
+      "id": "dashboard.link.listener_unavailable",
+      "file": "internal/chat/dashboard.go",
+      "function": "func (f *FrontEnd) sendDashboardLinkWithGrant(ctx context.Context, c surface.Command, way control.Way, g *control.DashboardGrant) error",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        70
+      ],
+      "source_literals": [
+        "No link: the selected dashboard listener is unavailable or could not create a sign-in link.\n\n"
+      ],
+      "english": "No link: the selected dashboard listener is unavailable or could not create a sign-in link.\n\n{{.help}}",
+      "source_expression": "return f.dashboardGuidance(ctx, c, \"No link: the selected dashboard listener is unavailable or could not create a sign-in link.\\n\\n\"+dashboardSetupHelp(f))"
+    },
+    {
+      "id": "dashboard.link.invalid_url",
+      "file": "internal/chat/dashboard.go",
+      "function": "func (f *FrontEnd) sendDashboardLinkWithGrant(ctx context.Context, c surface.Command, way control.Way, g *control.DashboardGrant) error",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        74
+      ],
+      "source_literals": [
+        "No link: the dashboard did not return a usable listener URL.\n\n"
+      ],
+      "english": "No link: the dashboard did not return a usable listener URL.\n\n{{.help}}",
+      "source_expression": "return f.dashboardGuidance(ctx, c, \"No link: the dashboard did not return a usable listener URL.\\n\\n\"+dashboardSetupHelp(f))"
+    },
+    {
+      "id": "dashboard.access.forbidden",
+      "file": "internal/chat/dashboard_access.go",
+      "function": "func (f *FrontEnd) dashboardAccess(ctx context.Context, c surface.Command, action string) error",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        20
+      ],
+      "source_literals": [
+        "Only a named person already allowed in the requested scope may inspect their own pending request. A reference grants no permission. No dashboard access was granted."
+      ],
+      "english": "Only a named person already allowed in the requested scope may inspect their own pending request. A reference grants no permission. No dashboard access was granted.",
+      "source_expression": "return f.dashboardAccessGuidance(ctx, c, \"Only a named person already allowed in the requested scope may inspect their own pending request. A reference grants no permission. No dashboard access was granted.\")"
+    },
+    {
+      "id": "dashboard.access.unconfirmed",
+      "file": "internal/chat/dashboard_access.go",
+      "function": "func (f *FrontEnd) dashboardAccess(ctx context.Context, c surface.Command, action string) error",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        23
+      ],
+      "source_literals": [
+        "Dashboard request status could not be confirmed. Use this bot's request-status action to recover your latest authenticated request; do not forward another person's link."
+      ],
+      "english": "Dashboard request status could not be confirmed. Use this bot's request-status action to recover your latest authenticated request; do not forward another person's link.",
+      "source_expression": "return f.dashboardAccessGuidance(ctx, c, \"Dashboard request status could not be confirmed. Use this bot's request-status action to recover your latest authenticated request; do not forward another person's link.\")"
+    },
+    {
+      "id": "dashboard.access.status",
+      "file": "internal/chat/dashboard_access.go",
+      "function": "func (f *FrontEnd) dashboardAccess(ctx context.Context, c surface.Command, action string) error",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        30
+      ],
+      "source_literals": [
+        "Dashboard access request %s\nScope: %q\nRoute: %s\nVersion: %s\nState: %s\nApproval: %t\nSelected listener observed ready: %t\nOwner notification: %s\nLast delivery outcome: %s\nAttempts: %d\n%s"
+      ],
+      "english": "Dashboard access request {{.reference}}\nScope: {{.scopeQuoted}}\nRoute: {{.route}}\nVersion: {{.version}}\nState: {{.state}}\nApproval: {{.approved}}\nSelected listener observed ready: {{.listenerReady}}\nOwner notification: {{.notification}}\nLast delivery outcome: {{.outcome}}\nAttempts: {{.attempts}}\n{{.message}}",
+      "source_expression": "text = fmt.Sprintf(\"Dashboard access request %s\\nScope: %q\\nRoute: %s\\nVersion: %s\\nState: %s\\nApproval: %t\\nSelected listener observed ready: %t\\nOwner notification: %s\\nLast delivery outcome: %s\\nAttempts: %d\\n%s\", s.Reference, s.Scope, s.Route, s.Version, s.State, s.Granted, s.Ready, s.Notification, s.NotificationOutcome, s.Attempts, s.Message)"
+    },
+    {
+      "id": "dashboard.access.retry_at",
+      "file": "internal/chat/dashboard_access.go",
+      "function": "func (f *FrontEnd) dashboardAccess(ctx context.Context, c surface.Command, action string) error",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        33
+      ],
+      "source_literals": [
+        "\nretry_at: %d (Unix seconds)"
+      ],
+      "english": "\nretry_at: {{.retryAt}} (Unix seconds)",
+      "source_expression": "text += fmt.Sprintf(\"\\nretry_at: %d (Unix seconds)\", s.RetryAt)"
+    },
+    {
+      "id": "dashboard.access.command_route",
+      "file": "internal/chat/dashboard_access.go",
+      "function": "func (f *FrontEnd) dashboardAccess(ctx context.Context, c surface.Command, action string) error",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        35
+      ],
+      "source_literals": [
+        "this bot's dashboard command with action request-status or request-resume"
+      ],
+      "english": "this bot's dashboard command with action request-status or request-resume",
+      "source_expression": "route := \"this bot's dashboard command with action request-status or request-resume\""
+    },
+    {
+      "id": "dashboard.access.text_route",
+      "file": "internal/chat/dashboard_access.go",
+      "function": "func (f *FrontEnd) dashboardAccess(ctx context.Context, c surface.Command, action string) error",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        37
+      ],
+      "source_literals": [
+        " dashboard request-status [reference] or ",
+        " dashboard request-resume [reference]"
+      ],
+      "english": "{{.trigger}} dashboard request-status [reference] or {{.trigger}} dashboard request-resume [reference]",
+      "source_expression": "route = f.Trigger + \" dashboard request-status [reference] or \" + f.Trigger + \" dashboard request-resume [reference]\""
+    },
+    {
+      "id": "dashboard.access.resume_help",
+      "file": "internal/chat/dashboard_access.go",
+      "function": "func (f *FrontEnd) dashboardAccess(ctx context.Context, c surface.Command, action string) error",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        39
+      ],
+      "source_literals": [
+        "\nUse ",
+        ". Without a reference, these recover your latest request in the current authenticated scope. Status sends no owner notice; resume can retry only a confirmed non-delivery within finite limits."
+      ],
+      "english": "\nUse {{.route}}. Without a reference, these recover your latest request in the current authenticated scope. Status sends no owner notice; resume can retry only a confirmed non-delivery within finite limits.",
+      "source_expression": "text += \"\\nUse \" + route + \". Without a reference, these recover your latest request in the current authenticated scope. Status sends no owner notice; resume can retry only a confirmed non-delivery within finite limits.\""
+    },
+    {
+      "id": "dashboard.access.recovery",
+      "file": "internal/chat/dashboard_access.go",
+      "function": "func (f *FrontEnd) dashboardAccessFailureHint(ctx context.Context, c surface.Command) error",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        57
+      ],
+      "source_literals": [
+        "request-status or request-resume"
+      ],
+      "english": "request-status or request-resume",
+      "source_expression": "recovery := \"request-status or request-resume\""
+    },
+    {
+      "id": "dashboard.access.owner_recovery",
+      "file": "internal/chat/dashboard_access.go",
+      "function": "func (f *FrontEnd) dashboardAccessFailureHint(ctx context.Context, c surface.Command) error",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        59
+      ],
+      "source_literals": [
+        "request-review with the exact reference/version you retained privately"
+      ],
+      "english": "request-review with the exact reference/version you retained privately",
+      "source_expression": "recovery = \"request-review with the exact reference/version you retained privately\""
+    },
+    {
+      "id": "dashboard.access.dm_failed",
+      "file": "internal/chat/dashboard_access.go",
+      "function": "func (f *FrontEnd) dashboardAccessFailureHint(ctx context.Context, c surface.Command) error",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        61
+      ],
+      "source_literals": [
+        "Dashboard response could not be delivered privately. This delivery failure does not confirm the current access decision. Allow direct messages and use this bot's dashboard ",
+        " command to check the current private state."
+      ],
+      "english": "Dashboard response could not be delivered privately. This delivery failure does not confirm the current access decision. Allow direct messages and use this bot's dashboard {{.recovery}} command to check the current private state.",
+      "source_expression": "hint := \"Dashboard response could not be delivered privately. This delivery failure does not confirm the current access decision. Allow direct messages and use this bot's dashboard \" + recovery + \" command to check the current private state.\""
+    },
+    {
+      "id": "dashboard.decision.unconfirmed",
+      "file": "internal/chat/dashboard_decision.go",
+      "function": "func (f *FrontEnd) dashboardDecision(ctx context.Context, c surface.Command, action string) error",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        15
+      ],
+      "source_literals": [
+        "The decision could not be confirmed. Only the current owner may privately decide an exact current request/version. Use request-review to inspect it; stale, superseded, denied or revoked actions cannot grant access."
+      ],
+      "english": "The decision could not be confirmed. Only the current owner may privately decide an exact current request/version. Use request-review to inspect it; stale, superseded, denied or revoked actions cannot grant access.",
+      "source_expression": "return f.dashboardAccessGuidance(ctx, c, \"The decision could not be confirmed. Only the current owner may privately decide an exact current request/version. Use request-review to inspect it; stale, superseded, denied or revoked actions cannot grant access.\")"
+    },
+    {
+      "id": "dashboard.decision.status",
+      "file": "internal/chat/dashboard_decision.go",
+      "function": "func (f *FrontEnd) dashboardDecision(ctx context.Context, c surface.Command, action string) error",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        17
+      ],
+      "source_literals": [
+        "Dashboard request %s\nVersion: %s\nRequester: %q\nDistinct identity: %q\nScope: %q\nRoute: %s\nDecision: %s\n%s\nUse this bot's dashboard request-review, approve, deny or revoke action with the exact reference/version. The requester resumes privately for their own link; never forward yours."
+      ],
+      "english": "Dashboard request {{.reference}}\nVersion: {{.version}}\nRequester: {{.requesterQuoted}}\nDistinct identity: {{.identityQuoted}}\nScope: {{.scopeQuoted}}\nRoute: {{.route}}\nDecision: {{.decision}}\n{{.message}}\nUse this bot's dashboard request-review, approve, deny or revoke action with the exact reference/version. The requester resumes privately for their own link; never forward yours.",
+      "source_expression": "text := fmt.Sprintf(\"Dashboard request %s\\nVersion: %s\\nRequester: %q\\nDistinct identity: %q\\nScope: %q\\nRoute: %s\\nDecision: %s\\n%s\\nUse this bot's dashboard request-review, approve, deny or revoke action with the exact reference/version. The requester resumes privately for their own link; never forward yours.\", s.Reference, s.Version, s.Requester, s.Identity, s.Scope, s.Route, s.State, s.Message)"
+    },
+    {
+      "id": "dashboard.setup.help_command",
+      "file": "internal/chat/dashboard_guidance.go",
+      "function": "func dashboardSetupHelp(f *FrontEnd) string",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        16
+      ],
+      "source_literals": [
+        "this bot's dashboard command with action set to help",
+        "this bot's dashboard command"
+      ],
+      "english": "this bot's dashboard command with action set to help",
+      "source_expression": "help, again := \"this bot's dashboard command with action set to help\", \"this bot's dashboard command\""
+    },
+    {
+      "id": "dashboard.setup.again_command",
+      "file": "internal/chat/dashboard_guidance.go",
+      "function": "func dashboardSetupHelp(f *FrontEnd) string",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        16
+      ],
+      "source_literals": [
+        "this bot's dashboard command with action set to help",
+        "this bot's dashboard command"
+      ],
+      "english": "this bot's dashboard command",
+      "source_expression": "help, again := \"this bot's dashboard command with action set to help\", \"this bot's dashboard command\""
+    },
+    {
+      "id": "dashboard.setup.text_help",
+      "file": "internal/chat/dashboard_guidance.go",
+      "function": "func dashboardSetupHelp(f *FrontEnd) string",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        18
+      ],
+      "source_literals": [
+        " dashboard help",
+        " dashboard"
+      ],
+      "english": "{{.trigger}} dashboard help",
+      "source_expression": "help, again = f.Trigger+\" dashboard help\", f.Trigger+\" dashboard\""
+    },
+    {
+      "id": "dashboard.setup.text_again",
+      "file": "internal/chat/dashboard_guidance.go",
+      "function": "func dashboardSetupHelp(f *FrontEnd) string",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        18
+      ],
+      "source_literals": [
+        " dashboard help",
+        " dashboard"
+      ],
+      "english": "{{.trigger}} dashboard",
+      "source_expression": "help, again = f.Trigger+\" dashboard help\", f.Trigger+\" dashboard\""
+    },
+    {
+      "id": "dashboard.setup.help",
+      "file": "internal/chat/dashboard_guidance.go",
+      "function": "func dashboardSetupHelp(f *FrontEnd) string",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        20,
+        21,
+        22
+      ],
+      "source_literals": [
+        "For local-only setup, ask the instance operator to add or merge \"dashboard\": {\"listen\": \"127.0.0.1:7466\"} in this instance's config/hataori.json, preserving any existing dashboard.web settings, then apply the configuration and restart the instance. ",
+        "This request changes no configuration and starts no listener. On the instance host, hataori signin --root <instance-root> checks the local listener; hataori signin --web --root <instance-root> keeps an explicitly configured web selection. ",
+        "For setup help from chat, use ",
+        ". After setup, use ",
+        " again to check the selected listener and request a personal link. This does not verify access from another device.\n\n"
+      ],
+      "english": "For local-only setup, ask the instance operator to add or merge \"dashboard\": {\"listen\": \"127.0.0.1:7466\"} in this instance's config/hataori.json, preserving any existing dashboard.web settings, then apply the configuration and restart the instance. This request changes no configuration and starts no listener. On the instance host, hataori signin --root <instance-root> checks the local listener; hataori signin --web --root <instance-root> keeps an explicitly configured web selection. For setup help from chat, use {{.helpCommand}}. After setup, use {{.againCommand}} again to check the selected listener and request a personal link. This does not verify access from another device.\n\n{{.privateRouteHelp}}",
+      "source_expression": "return \"For local-only setup, ask the instance operator to add or merge \\\"dashboard\\\": {\\\"listen\\\": \\\"127.0.0.1:7466\\\"} in this instance's config/hataori.json, preserving any existing dashboard.web settings, then apply the configuration and restart the instance. \" +"
+    },
+    {
+      "id": "dashboard.route.help",
+      "file": "internal/chat/dashboard_guidance.go",
+      "function": "func dashboardPrivateRouteHelp() string",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        26,
+        27,
+        28,
+        29
+      ],
+      "source_literals": [
+        "This instance machine: open an instance localhost URL on the machine running hataori. localhost refers to the device where the browser runs.\n",
+        "Another computer: with hataori and SSH available, run hataori connect <instance-ssh-host> --root <instance-root> there, using the root path on the instance machine, or ask the operator about SSH forwarding. An SSH-forwarded localhost URL works on the client computer running the SSH forward; keep that connection open. It is not a phone URL.\n",
+        "Phone: ask the operator about a private VPN or an internal HTTPS dashboard address configured for this instance and reachable from the phone. This does not require phone SSH or a particular VPN product.\n",
+        "This help does not verify remote reachability, grant access or configure a route; it starts no listener or proxy. Keep the route private. Never forward someone else's personal sign-in link."
+      ],
+      "english": "This instance machine: open an instance localhost URL on the machine running hataori. localhost refers to the device where the browser runs.\nAnother computer: with hataori and SSH available, run hataori connect <instance-ssh-host> --root <instance-root> there, using the root path on the instance machine, or ask the operator about SSH forwarding. An SSH-forwarded localhost URL works on the client computer running the SSH forward; keep that connection open. It is not a phone URL.\nPhone: ask the operator about a private VPN or an internal HTTPS dashboard address configured for this instance and reachable from the phone. This does not require phone SSH or a particular VPN product.\nThis help does not verify remote reachability, grant access or configure a route; it starts no listener or proxy. Keep the route private. Never forward someone else's personal sign-in link.",
+      "source_expression": "return \"This instance machine: open an instance localhost URL on the machine running hataori. localhost refers to the device where the browser runs.\\n\" +"
+    },
+    {
+      "id": "dashboard.help.dm_failed",
+      "file": "internal/chat/dashboard_guidance.go",
+      "function": "func (f *FrontEnd) dashboardGuidance(ctx context.Context, c surface.Command, text string) error",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        41
+      ],
+      "source_literals": [
+        "Dashboard help could not be delivered privately. Allow direct messages and try the dashboard command again."
+      ],
+      "english": "Dashboard help could not be delivered privately. Allow direct messages and try the dashboard command again.",
+      "source_expression": "return f.answer(ctx, c, \"Dashboard help could not be delivered privately. Allow direct messages and try the dashboard command again.\")"
+    },
+    {
+      "id": "dashboard.link.intro",
+      "file": "internal/chat/dashboard_guidance.go",
+      "function": "func (f *FrontEnd) dashboardLinkText(link string) (string, bool)",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        51
+      ],
+      "source_literals": [
+        "Your personal dashboard sign-in link. It works once, and only for a short while.\n"
+      ],
+      "english": "Your personal dashboard sign-in link. It works once, and only for a short while.\n",
+      "source_expression": "text := \"Your personal dashboard sign-in link. It works once, and only for a short while.\\n\""
+    },
+    {
+      "id": "dashboard.link.unknown_host",
+      "file": "internal/chat/dashboard_guidance.go",
+      "function": "func (f *FrontEnd) dashboardLinkText(link string) (string, bool)",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        57
+      ],
+      "source_literals": [
+        "The instance host name is unavailable. Open this URL on the machine running this hataori instance. "
+      ],
+      "english": "The instance host name is unavailable. Open this URL on the machine running this hataori instance. ",
+      "source_expression": "text += \"The instance host name is unavailable. Open this URL on the machine running this hataori instance. \""
+    },
+    {
+      "id": "dashboard.link.instance_host",
+      "file": "internal/chat/dashboard_guidance.go",
+      "function": "func (f *FrontEnd) dashboardLinkText(link string) (string, bool)",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        59
+      ],
+      "source_literals": [
+        "Open this URL on the instance host ",
+        ", where this hataori instance is running. "
+      ],
+      "english": "Open this URL on the instance host {{.host}}, where this hataori instance is running. ",
+      "source_expression": "text += \"Open this URL on the instance host \" + label + \", where this hataori instance is running. \""
+    },
+    {
+      "id": "dashboard.link.local_device",
+      "file": "internal/chat/dashboard_guidance.go",
+      "function": "func (f *FrontEnd) dashboardLinkText(link string) (string, bool)",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        61
+      ],
+      "source_literals": [
+        "localhost on another computer or phone refers to that device, not this instance.\n"
+      ],
+      "english": "localhost on another computer or phone refers to that device, not this instance.\n",
+      "source_expression": "text += \"localhost on another computer or phone refers to that device, not this instance.\\n\""
+    },
+    {
+      "id": "dashboard.link.web",
+      "file": "internal/chat/dashboard_guidance.go",
+      "function": "func (f *FrontEnd) dashboardLinkText(link string) (string, bool)",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        63
+      ],
+      "source_literals": [
+        "This keeps the selected web listener. Its remote reachability is not verified by this command.\n"
+      ],
+      "english": "This keeps the selected web listener. Its remote reachability is not verified by this command.\n",
+      "source_expression": "text += \"This keeps the selected web listener. Its remote reachability is not verified by this command.\\n\""
+    },
+    {
+      "id": "dashboard.link.compose",
+      "file": "internal/chat/dashboard_guidance.go",
+      "function": "func (f *FrontEnd) dashboardLinkText(link string) (string, bool)",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        65
+      ],
+      "source_literals": [],
+      "english": "{{.guidance}}{{.link}}",
+      "source_expression": "return text + link, true"
+    },
+    {
+      "id": "dashboard.setup.forbidden",
+      "file": "internal/chat/dashboard_setup.go",
+      "function": "func (f *FrontEnd) dashboardSetup(ctx context.Context, c surface.Command, action string) error",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        55
+      ],
+      "source_literals": [
+        "Only the current owner may inspect or apply local dashboard setup."
+      ],
+      "english": "Only the current owner may inspect or apply local dashboard setup.",
+      "source_expression": "return f.answer(ctx, c, \"Only the current owner may inspect or apply local dashboard setup.\")"
+    },
+    {
+      "id": "dashboard.setup.failed",
+      "file": "internal/chat/dashboard_setup.go",
+      "function": "func (f *FrontEnd) dashboardSetup(ctx context.Context, c surface.Command, action string) error",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        62
+      ],
+      "source_literals": [
+        "Dashboard setup was not applied: the request may be stale, cancelled, invalid or unavailable. Use this bot's dashboard status action to resume your latest private request, or plan a fresh loopback-only change.\n\n"
+      ],
+      "english": "Dashboard setup was not applied: the request may be stale, cancelled, invalid or unavailable. Use this bot's dashboard status action to resume your latest private request, or plan a fresh loopback-only change.\n\n{{.help}}",
+      "source_expression": "return f.dashboardGuidance(ctx, c, \"Dashboard setup was not applied: the request may be stale, cancelled, invalid or unavailable. Use this bot's dashboard status action to resume your latest private request, or plan a fresh loopback-only change.\\n\\n\"+dashboardSetupHelp(f))"
+    },
+    {
+      "id": "dashboard.setup.changed",
+      "file": "internal/chat/dashboard_setup.go",
+      "function": "func (f *FrontEnd) dashboardSetup(ctx context.Context, c surface.Command, action string) error",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        73
+      ],
+      "source_literals": [
+        "The selected local listener or current access changed. Resume again after the operator checks it."
+      ],
+      "english": "The selected local listener or current access changed. Resume again after the operator checks it.",
+      "source_expression": "s.Message = \"The selected local listener or current access changed. Resume again after the operator checks it.\""
+    },
+    {
+      "id": "dashboard.setup.status",
+      "file": "internal/chat/dashboard_setup.go",
+      "function": "func (f *FrontEnd) dashboardSetup(ctx context.Context, c surface.Command, action string) error",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        77
+      ],
+      "source_literals": [
+        "Local dashboard setup %s\nState: %s\nListen: %s\nVersion: %s\n%s"
+      ],
+      "english": "Local dashboard setup {{.reference}}\nState: {{.state}}\nListen: {{.listen}}\nVersion: {{.version}}\n{{.message}}",
+      "source_expression": "text = fmt.Sprintf(\"Local dashboard setup %s\\nState: %s\\nListen: %s\\nVersion: %s\\n%s\", s.Reference, s.State, s.Listen, s.Version, s.Message)"
+    },
+    {
+      "id": "dashboard.setup.command_route",
+      "file": "internal/chat/dashboard_setup.go",
+      "function": "func (f *FrontEnd) dashboardSetup(ctx context.Context, c surface.Command, action string) error",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        82
+      ],
+      "source_literals": [
+        "this bot's dashboard command with action, reference and version options"
+      ],
+      "english": "this bot's dashboard command with action, reference and version options",
+      "source_expression": "route := \"this bot's dashboard command with action, reference and version options\""
+    },
+    {
+      "id": "dashboard.setup.text_route",
+      "file": "internal/chat/dashboard_setup.go",
+      "function": "func (f *FrontEnd) dashboardSetup(ctx context.Context, c surface.Command, action string) error",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        84
+      ],
+      "source_literals": [
+        " dashboard <action> [reference] [version]"
+      ],
+      "english": "{{.trigger}} dashboard <action> [reference] [version]",
+      "source_expression": "route = f.Trigger + \" dashboard <action> [reference] [version]\""
+    },
+    {
+      "id": "dashboard.setup.actions",
+      "file": "internal/chat/dashboard_setup.go",
+      "function": "func (f *FrontEnd) dashboardSetup(ctx context.Context, c surface.Command, action string) error",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        86
+      ],
+      "source_literals": [
+        "\nActions: help, plan, apply, status, resume, cancel. Use ",
+        ". Status/resume without a reference finds your latest request. Local CLI: hataori dashboard-setup --root <instance-root> <action> [reference] [version]."
+      ],
+      "english": "\nActions: help, plan, apply, status, resume, cancel. Use {{.route}}. Status/resume without a reference finds your latest request. Local CLI: hataori dashboard-setup --root <instance-root> <action> [reference] [version].",
+      "source_expression": "text += \"\\nActions: help, plan, apply, status, resume, cancel. Use \" + route + \". Status/resume without a reference finds your latest request. Local CLI: hataori dashboard-setup --root <instance-root> <action> [reference] [version].\""
+    },
+    {
+      "id": "dashboard.access.queue_full",
+      "file": "internal/dashboardsetup/access.go",
+      "function": "func (s *Service) handleAccess(ctx context.Context, caller control.Caller, r control.DashboardSetupRequest) (control.DashboardSetupStatus, error)",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        112
+      ],
+      "source_literals": [
+        "not_recorded",
+        "queue_full",
+        "Pending request capacity is full. This request was not recorded; retry later. Access has not been granted."
+      ],
+      "english": "Pending request capacity is full. This request was not recorded; retry later. Access has not been granted.",
+      "source_expression": "return control.DashboardSetupStatus{State: \"not_recorded\", Scope: r.Scope, Route: route, Notification: \"queue_full\", Message: \"Pending request capacity is full. This request was not recorded; retry later. Access has not been granted.\"}, nil"
+    },
+    {
+      "id": "dashboard.access.recorded",
+      "file": "internal/dashboardsetup/access.go",
+      "function": "func (s *Service) handleAccess(ctx context.Context, caller control.Caller, r control.DashboardSetupRequest) (control.DashboardSetupStatus, error)",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        136
+      ],
+      "source_literals": [
+        "Request recorded only. Dashboard sign-in requires the current owner's explicit decision; notification alone grants nothing. Use request-status or request-resume with this bot. Edited commands keep their first intent; send a new request to change it."
+      ],
+      "english": "Request recorded only. Dashboard sign-in requires the current owner's explicit decision; notification alone grants nothing. Use request-status or request-resume with this bot. Edited commands keep their first intent; send a new request to change it.",
+      "source_expression": "out := control.DashboardSetupStatus{Reference: p.Reference, Version: p.Version, State: p.State, Scope: p.Scope, Route: p.Route, Message: \"Request recorded only. Dashboard sign-in requires the current owner's explicit decision; notification alone grants nothing. Use request-status or request-resume with this bot. Edited commands keep their first intent; send a new request to change it.\"}"
+    },
+    {
+      "id": "dashboard.access.superseded",
+      "file": "internal/dashboardsetup/access.go",
+      "function": "func (s *Service) handleAccess(ctx context.Context, caller control.Caller, r control.DashboardSetupRequest) (control.DashboardSetupStatus, error)",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        139
+      ],
+      "source_literals": [
+        "This request version was superseded by a changed intent. No permission was granted."
+      ],
+      "english": "This request version was superseded by a changed intent. No permission was granted.",
+      "source_expression": "out.Message = \"This request version was superseded by a changed intent. No permission was granted.\""
+    },
+    {
+      "id": "dashboard.access.authorization_changed",
+      "file": "internal/dashboardsetup/access.go",
+      "function": "func (s *Service) handleAccess(ctx context.Context, caller control.Caller, r control.DashboardSetupRequest) (control.DashboardSetupStatus, error)",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        151
+      ],
+      "source_literals": [
+        "Current authorization changed. This approval is no longer usable; no link was issued."
+      ],
+      "english": "Current authorization changed. This approval is no longer usable; no link was issued.",
+      "source_expression": "out.Message = \"Current authorization changed. This approval is no longer usable; no link was issued.\""
+    },
+    {
+      "id": "dashboard.access.approved",
+      "file": "internal/dashboardsetup/access.go",
+      "function": "func (s *Service) handleAccess(ctx context.Context, caller control.Caller, r control.DashboardSetupRequest) (control.DashboardSetupStatus, error)",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        155
+      ],
+      "source_literals": [
+        "Approved for this distinct identity and scope only. Resume explicitly for a newly revalidated personal link."
+      ],
+      "english": "Approved for this distinct identity and scope only. Resume explicitly for a newly revalidated personal link.",
+      "source_expression": "out.Message = \"Approved for this distinct identity and scope only. Resume explicitly for a newly revalidated personal link.\""
+    },
+    {
+      "id": "dashboard.access.listener_not_ready",
+      "file": "internal/dashboardsetup/access.go",
+      "function": "func (s *Service) handleAccess(ctx context.Context, caller control.Caller, r control.DashboardSetupRequest) (control.DashboardSetupStatus, error)",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        157
+      ],
+      "source_literals": [
+        " The selected listener is not observed serving. Ask the operator to check it, then resume this same request."
+      ],
+      "english": " The selected listener is not observed serving. Ask the operator to check it, then resume this same request.",
+      "source_expression": "out.Message += \" The selected listener is not observed serving. Ask the operator to check it, then resume this same request.\""
+    },
+    {
+      "id": "dashboard.access.configuration_changed",
+      "file": "internal/dashboardsetup/access.go",
+      "function": "func (s *Service) handleAccess(ctx context.Context, caller control.Caller, r control.DashboardSetupRequest) (control.DashboardSetupStatus, error)",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        167
+      ],
+      "source_literals": [
+        "Current configuration or authorization changed. Send a fresh request; this old version cannot notify or grant access."
+      ],
+      "english": "Current configuration or authorization changed. Send a fresh request; this old version cannot notify or grant access.",
+      "source_expression": "out.Message = \"Current configuration or authorization changed. Send a fresh request; this old version cannot notify or grant access.\""
+    },
+    {
+      "id": "dashboard.access.intent_changed",
+      "file": "internal/dashboardsetup/access.go",
+      "function": "func (s *Service) handleAccess(ctx context.Context, caller control.Caller, r control.DashboardSetupRequest) (control.DashboardSetupStatus, error)",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        208
+      ],
+      "source_literals": [
+        "Authorization changed after this intent. It remains recorded, but cannot notify or grant access; submit a fresh request."
+      ],
+      "english": "Authorization changed after this intent. It remains recorded, but cannot notify or grant access; submit a fresh request.",
+      "source_expression": "out.Message = \"Authorization changed after this intent. It remains recorded, but cannot notify or grant access; submit a fresh request.\""
+    },
+    {
+      "id": "dashboard.access.deferred",
+      "file": "internal/dashboardsetup/access.go",
+      "function": "func (s *Service) handleAccess(ctx context.Context, caller control.Caller, r control.DashboardSetupRequest) (control.DashboardSetupStatus, error)",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        222
+      ],
+      "source_literals": [
+        " Owner notification is deferred; resume at or after retry_at. Status alone sends nothing."
+      ],
+      "english": " Owner notification is deferred; resume at or after retry_at. Status alone sends nothing.",
+      "source_expression": "out.Message += \" Owner notification is deferred; resume at or after retry_at. Status alone sends nothing.\""
+    },
+    {
+      "id": "dashboard.access.delivery_unknown",
+      "file": "internal/dashboardsetup/access.go",
+      "function": "func (s *Service) handleAccess(ctx context.Context, caller control.Caller, r control.DashboardSetupRequest) (control.DashboardSetupStatus, error)",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        225
+      ],
+      "source_literals": [
+        " Owner delivery is unconfirmed. It is not automatically repeated after restart or ambiguous failure; an operator must check delivery. The pending request is retained."
+      ],
+      "english": " Owner delivery is unconfirmed. It is not automatically repeated after restart or ambiguous failure; an operator must check delivery. The pending request is retained.",
+      "source_expression": "out.Message += \" Owner delivery is unconfirmed. It is not automatically repeated after restart or ambiguous failure; an operator must check delivery. The pending request is retained.\""
+    },
+    {
+      "id": "dashboard.access.retry_exhausted",
+      "file": "internal/dashboardsetup/access.go",
+      "function": "func (s *Service) handleAccess(ctx context.Context, caller control.Caller, r control.DashboardSetupRequest) (control.DashboardSetupStatus, error)",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        228
+      ],
+      "source_literals": [
+        " Owner notification retry limit reached. Delivery is not confirmed; the pending request is retained."
+      ],
+      "english": " Owner notification retry limit reached. Delivery is not confirmed; the pending request is retained.",
+      "source_expression": "out.Message += \" Owner notification retry limit reached. Delivery is not confirmed; the pending request is retained.\""
+    },
+    {
+      "id": "dashboard.access.terminal",
+      "file": "internal/dashboardsetup/access.go",
+      "function": "func (s *Service) handleAccess(ctx context.Context, caller control.Caller, r control.DashboardSetupRequest) (control.DashboardSetupStatus, error)",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        145
+      ],
+      "source_literals": [
+        "This request is ",
+        ". It cannot send another owner notice or reuse a denied/revoked approval."
+      ],
+      "english": "This request is {{.decision}}. It cannot send another owner notice or reuse a denied/revoked approval.",
+      "source_expression": "out.Message = \"This request is \" + p.Decision + \". It cannot send another owner notice or reuse a denied/revoked approval.\""
+    },
+    {
+      "id": "dashboard.decision.durable",
+      "file": "internal/dashboardsetup/decisions.go",
+      "function": "func decisionStatus(p store.AccessRequest) control.DashboardSetupStatus",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        22
+      ],
+      "source_literals": [
+        "approved",
+        "This exact request's decision is durable. Approval adds no scope or owner capability and does not prove listener readiness. The requester must resume privately for a revalidated personal link."
+      ],
+      "english": "This exact request's decision is durable. Approval adds no scope or owner capability and does not prove listener readiness. The requester must resume privately for a revalidated personal link.",
+      "source_expression": "return control.DashboardSetupStatus{Reference: p.Reference, Version: p.Version, State: p.Decision, Requester: p.Requester, Identity: p.Identity, Scope: p.Scope, Route: p.Route, Granted: p.Decision == \"approved\", Message: \"This exact request's decision is durable. Approval adds no scope or owner capability and does not prove listener readiness. The requester must resume privately for a revalidated personal link.\"}"
+    },
+    {
+      "id": "dashboard.setup.plan_help",
+      "file": "internal/dashboardsetup/setup.go",
+      "function": "func (s *Service) Handle(ctx context.Context, caller control.Caller, r control.DashboardSetupRequest) (control.DashboardSetupStatus, error)",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        108
+      ],
+      "source_literals": [
+        "instructions_shown",
+        "Plan local-only dashboard setup, inspect its reference and version, then explicitly apply that exact version. Apply saves an exact-source-version loopback setting in instance state; it does not edit config/hataori.json or start a listener. Ask the operator to restart, then resume the same reference. Alternatively merge the proposed loopback listen value into config/hataori.json, preserving all other settings, restart and resume. Any source-file edit invalidates a state-based override. No dashboard or settings page is needed."
+      ],
+      "english": "Plan local-only dashboard setup, inspect its reference and version, then explicitly apply that exact version. Apply saves an exact-source-version loopback setting in instance state; it does not edit config/hataori.json or start a listener. Ask the operator to restart, then resume the same reference. Alternatively merge the proposed loopback listen value into config/hataori.json, preserving all other settings, restart and resume. Any source-file edit invalidates a state-based override. No dashboard or settings page is needed.",
+      "source_expression": "return control.DashboardSetupStatus{State: \"instructions_shown\", Message: \"Plan local-only dashboard setup, inspect its reference and version, then explicitly apply that exact version. Apply saves an exact-source-version loopback setting in instance state; it does not edit config/hataori.json or start a listener. Ask the operator to restart, then resume the same reference. Alternatively merge the proposed loopback listen value into config/hataori.json, preserving all other settings, restart and resume. Any source-file edit invalidates a state-based override. No dashboard or settings page is needed.\"}, nil"
+    },
+    {
+      "id": "dashboard.setup.requested",
+      "file": "internal/dashboardsetup/setup.go",
+      "function": "func (s *Service) status(data []byte, p store.DashboardSetup) control.DashboardSetupStatus",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        218
+      ],
+      "source_literals": [
+        "requested",
+        "Inspect this loopback-only plan, then apply its exact reference/version. Or add the same listen value to config/hataori.json without changing other settings, restart and resume this reference."
+      ],
+      "english": "Inspect this loopback-only plan, then apply its exact reference/version. Or add the same listen value to config/hataori.json without changing other settings, restart and resume this reference.",
+      "source_expression": "out := control.DashboardSetupStatus{Reference: p.Reference, Version: p.Version, Listen: p.Listen, Change: p.Change, Applied: p.Applied, State: \"requested\", Message: \"Inspect this loopback-only plan, then apply its exact reference/version. Or add the same listen value to config/hataori.json without changing other settings, restart and resume this reference.\"}"
+    },
+    {
+      "id": "dashboard.setup.cancelled",
+      "file": "internal/dashboardsetup/setup.go",
+      "function": "func (s *Service) status(data []byte, p store.DashboardSetup) control.DashboardSetupStatus",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        221
+      ],
+      "source_literals": [
+        "Continuation cancelled. Any already applied setting is retained; cancellation does not undo configuration."
+      ],
+      "english": "Continuation cancelled. Any already applied setting is retained; cancellation does not undo configuration.",
+      "source_expression": "out.Message = \"Continuation cancelled. Any already applied setting is retained; cancellation does not undo configuration.\""
+    },
+    {
+      "id": "dashboard.setup.conflict",
+      "file": "internal/dashboardsetup/setup.go",
+      "function": "func (s *Service) status(data []byte, p store.DashboardSetup) control.DashboardSetupStatus",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        236
+      ],
+      "source_literals": [
+        "Source configuration changed. Nothing is overwritten; inspect a fresh plan."
+      ],
+      "english": "Source configuration changed. Nothing is overwritten; inspect a fresh plan.",
+      "source_expression": "out.Message = \"Source configuration changed. Nothing is overwritten; inspect a fresh plan.\""
+    },
+    {
+      "id": "dashboard.setup.restart_required",
+      "file": "internal/dashboardsetup/setup.go",
+      "function": "func (s *Service) status(data []byte, p store.DashboardSetup) control.DashboardSetupStatus",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        243
+      ],
+      "source_literals": [
+        "The local setting is applied or present in config. Ask the operator to restart, then resume; no running listener has been verified. Source-file edits invalidate state-based settings."
+      ],
+      "english": "The local setting is applied or present in config. Ask the operator to restart, then resume; no running listener has been verified. Source-file edits invalidate state-based settings.",
+      "source_expression": "out.Message = \"The local setting is applied or present in config. Ask the operator to restart, then resume; no running listener has been verified. Source-file edits invalidate state-based settings.\""
+    },
+    {
+      "id": "dashboard.setup.ready",
+      "file": "internal/dashboardsetup/setup.go",
+      "function": "func (s *Service) status(data []byte, p store.DashboardSetup) control.DashboardSetupStatus",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        248
+      ],
+      "source_literals": [
+        "The selected running loopback listener was observed. Resume can now request your personal sign-in link after another access/listener check."
+      ],
+      "english": "The selected running loopback listener was observed. Resume can now request your personal sign-in link after another access/listener check.",
+      "source_expression": "out.Message = \"The selected running loopback listener was observed. Resume can now request your personal sign-in link after another access/listener check.\""
+    },
+    {
+      "id": "dashboard.owner.notice",
+      "file": "cmd/hataori/dashboard_access.go",
+      "function": "func configureDashboardAccessNotices(c *core.Core, fronts []*chat.FrontEnd)",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        40
+      ],
+      "source_literals": [
+        "Pending dashboard access request\nRequester: %q\nDistinct surface identity: %q\nRequested scope: %q\nRoute: %s\nRequest: %s\nVersion: %s\nNotification only; no permission was granted. Review this exact reference/version privately with request-review, then approve or deny; use revoke to withdraw approval."
+      ],
+      "english": "Pending dashboard access request\nRequester: {{.requesterQuoted}}\nDistinct surface identity: {{.identityQuoted}}\nRequested scope: {{.scopeQuoted}}\nRoute: {{.route}}\nRequest: {{.reference}}\nVersion: {{.version}}\nNotification only; no permission was granted. Review this exact reference/version privately with request-review, then approve or deny; use revoke to withdraw approval.",
+      "source_expression": "text := fmt.Sprintf(\"Pending dashboard access request\\nRequester: %q\\nDistinct surface identity: %q\\nRequested scope: %q\\nRoute: %s\\nRequest: %s\\nVersion: %s\\nNotification only; no permission was granted. Review this exact reference/version privately with request-review, then approve or deny; use revoke to withdraw approval.\", n.Requester, n.Identity, n.Scope, n.Route, n.Reference, n.Version)"
+    },
+    {
+      "id": "dashboard.state.pending",
+      "file": "internal/dashboardsetup/access.go",
+      "function": "func (s *Service) handleAccess(ctx context.Context, caller control.Caller, r control.DashboardSetupRequest) (control.DashboardSetupStatus, error)",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        137
+      ],
+      "source_literals": [
+        "pending"
+      ],
+      "english": "pending",
+      "source_expression": "if p.State != \"pending\" {"
+    },
+    {
+      "id": "dashboard.state.approved",
+      "file": "internal/dashboardsetup/access.go",
+      "function": "func (s *Service) handleAccess(ctx context.Context, caller control.Caller, r control.DashboardSetupRequest) (control.DashboardSetupStatus, error)",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        146
+      ],
+      "source_literals": [
+        "approved"
+      ],
+      "english": "approved",
+      "source_expression": "if p.Decision == \"approved\" {"
+    },
+    {
+      "id": "dashboard.state.denied",
+      "file": "internal/store/dashboard_decision_policy.go",
+      "function": "func AccessDecisionTransition(state, current, action string) (next string, changed bool, err error)",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        18
+      ],
+      "source_literals": [
+        "denied"
+      ],
+      "english": "denied",
+      "source_expression": "target = \"denied\""
+    },
+    {
+      "id": "dashboard.state.revoked",
+      "file": "internal/dashboardsetup/decisions.go",
+      "function": "func (s *Service) handleDecision(ctx context.Context, caller control.Caller, r control.DashboardSetupRequest) (control.DashboardSetupStatus, error)",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        45
+      ],
+      "source_literals": [
+        "revoked"
+      ],
+      "english": "revoked",
+      "source_expression": "out.State = \"revoked\""
+    },
+    {
+      "id": "dashboard.state.superseded",
+      "file": "internal/dashboardsetup/access.go",
+      "function": "func (s *Service) handleAccess(ctx context.Context, caller control.Caller, r control.DashboardSetupRequest) (control.DashboardSetupStatus, error)",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        138
+      ],
+      "source_literals": [
+        "superseded"
+      ],
+      "english": "superseded",
+      "source_expression": "out.Notification = \"superseded\""
+    },
+    {
+      "id": "dashboard.state.authorization_changed",
+      "file": "internal/dashboardsetup/access.go",
+      "function": "func (s *Service) handleAccess(ctx context.Context, caller control.Caller, r control.DashboardSetupRequest) (control.DashboardSetupStatus, error)",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        150
+      ],
+      "source_literals": [
+        "authorization_changed"
+      ],
+      "english": "authorization_changed",
+      "source_expression": "out.State = \"authorization_changed\""
+    },
+    {
+      "id": "dashboard.state.not_recorded",
+      "file": "internal/dashboardsetup/access.go",
+      "function": "func (s *Service) handleAccess(ctx context.Context, caller control.Caller, r control.DashboardSetupRequest) (control.DashboardSetupStatus, error)",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        112
+      ],
+      "source_literals": [
+        "not_recorded",
+        "queue_full",
+        "Pending request capacity is full. This request was not recorded; retry later. Access has not been granted."
+      ],
+      "english": "not_recorded",
+      "source_expression": "return control.DashboardSetupStatus{State: \"not_recorded\", Scope: r.Scope, Route: route, Notification: \"queue_full\", Message: \"Pending request capacity is full. This request was not recorded; retry later. Access has not been granted.\"}, nil"
+    },
+    {
+      "id": "dashboard.state.instructions_shown",
+      "file": "internal/dashboardsetup/setup.go",
+      "function": "func (s *Service) Handle(ctx context.Context, caller control.Caller, r control.DashboardSetupRequest) (control.DashboardSetupStatus, error)",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        108
+      ],
+      "source_literals": [
+        "instructions_shown",
+        "Plan local-only dashboard setup, inspect its reference and version, then explicitly apply that exact version. Apply saves an exact-source-version loopback setting in instance state; it does not edit config/hataori.json or start a listener. Ask the operator to restart, then resume the same reference. Alternatively merge the proposed loopback listen value into config/hataori.json, preserving all other settings, restart and resume. Any source-file edit invalidates a state-based override. No dashboard or settings page is needed."
+      ],
+      "english": "instructions_shown",
+      "source_expression": "return control.DashboardSetupStatus{State: \"instructions_shown\", Message: \"Plan local-only dashboard setup, inspect its reference and version, then explicitly apply that exact version. Apply saves an exact-source-version loopback setting in instance state; it does not edit config/hataori.json or start a listener. Ask the operator to restart, then resume the same reference. Alternatively merge the proposed loopback listen value into config/hataori.json, preserving all other settings, restart and resume. Any source-file edit invalidates a state-based override. No dashboard or settings page is needed.\"}, nil"
+    },
+    {
+      "id": "dashboard.state.requested",
+      "file": "internal/dashboardsetup/setup.go",
+      "function": "func (s *Service) status(data []byte, p store.DashboardSetup) control.DashboardSetupStatus",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        218
+      ],
+      "source_literals": [
+        "requested",
+        "Inspect this loopback-only plan, then apply its exact reference/version. Or add the same listen value to config/hataori.json without changing other settings, restart and resume this reference."
+      ],
+      "english": "requested",
+      "source_expression": "out := control.DashboardSetupStatus{Reference: p.Reference, Version: p.Version, Listen: p.Listen, Change: p.Change, Applied: p.Applied, State: \"requested\", Message: \"Inspect this loopback-only plan, then apply its exact reference/version. Or add the same listen value to config/hataori.json without changing other settings, restart and resume this reference.\"}"
+    },
+    {
+      "id": "dashboard.state.cancelled",
+      "file": "internal/dashboardsetup/setup.go",
+      "function": "func (s *Service) status(data []byte, p store.DashboardSetup) control.DashboardSetupStatus",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        220
+      ],
+      "source_literals": [
+        "cancelled"
+      ],
+      "english": "cancelled",
+      "source_expression": "out.State = \"cancelled\""
+    },
+    {
+      "id": "dashboard.state.conflict",
+      "file": "internal/dashboardsetup/setup.go",
+      "function": "func (s *Service) status(data []byte, p store.DashboardSetup) control.DashboardSetupStatus",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        235
+      ],
+      "source_literals": [
+        "conflict"
+      ],
+      "english": "conflict",
+      "source_expression": "out.State = \"conflict\""
+    },
+    {
+      "id": "dashboard.state.restart_required",
+      "file": "internal/dashboardsetup/setup.go",
+      "function": "func (s *Service) status(data []byte, p store.DashboardSetup) control.DashboardSetupStatus",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        242
+      ],
+      "source_literals": [
+        "restart_required"
+      ],
+      "english": "restart_required",
+      "source_expression": "out.State = \"restart_required\""
+    },
+    {
+      "id": "dashboard.state.ready",
+      "file": "internal/dashboardsetup/setup.go",
+      "function": "func (s *Service) status(data []byte, p store.DashboardSetup) control.DashboardSetupStatus",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        247
+      ],
+      "source_literals": [
+        "ready"
+      ],
+      "english": "ready",
+      "source_expression": "out.State = \"ready\""
+    },
+    {
+      "id": "dashboard.state.not_ready",
+      "file": "internal/chat/dashboard_setup.go",
+      "function": "func (f *FrontEnd) dashboardSetup(ctx context.Context, c surface.Command, action string) error",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        72
+      ],
+      "source_literals": [
+        "not_ready"
+      ],
+      "english": "not_ready",
+      "source_expression": "s.State = \"not_ready\""
+    },
+    {
+      "id": "dashboard.notification.queue_full",
+      "file": "internal/dashboardsetup/access.go",
+      "function": "func (s *Service) handleAccess(ctx context.Context, caller control.Caller, r control.DashboardSetupRequest) (control.DashboardSetupStatus, error)",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        112
+      ],
+      "source_literals": [
+        "not_recorded",
+        "queue_full",
+        "Pending request capacity is full. This request was not recorded; retry later. Access has not been granted."
+      ],
+      "english": "queue_full",
+      "source_expression": "return control.DashboardSetupStatus{State: \"not_recorded\", Scope: r.Scope, Route: route, Notification: \"queue_full\", Message: \"Pending request capacity is full. This request was not recorded; retry later. Access has not been granted.\"}, nil"
+    },
+    {
+      "id": "dashboard.notification.superseded",
+      "file": "internal/dashboardsetup/access.go",
+      "function": "func (s *Service) handleAccess(ctx context.Context, caller control.Caller, r control.DashboardSetupRequest) (control.DashboardSetupStatus, error)",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        138
+      ],
+      "source_literals": [
+        "superseded"
+      ],
+      "english": "superseded",
+      "source_expression": "out.Notification = \"superseded\""
+    },
+    {
+      "id": "dashboard.notification.deferred",
+      "file": "internal/dashboardsetup/access.go",
+      "function": "func (s *Service) handleAccess(ctx context.Context, caller control.Caller, r control.DashboardSetupRequest) (control.DashboardSetupStatus, error)",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        221
+      ],
+      "source_literals": [
+        "pending",
+        "deferred"
+      ],
+      "english": "deferred",
+      "source_expression": "if out.State == \"pending\" && d.State == \"deferred\" {"
+    },
+    {
+      "id": "dashboard.notification.delivery_unknown",
+      "file": "internal/dashboardsetup/access.go",
+      "function": "func (s *Service) handleAccess(ctx context.Context, caller control.Caller, r control.DashboardSetupRequest) (control.DashboardSetupStatus, error)",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        224
+      ],
+      "source_literals": [
+        "delivery_unknown"
+      ],
+      "english": "delivery_unknown",
+      "source_expression": "if d.State == \"delivery_unknown\" {"
+    },
+    {
+      "id": "dashboard.notification.retry_exhausted",
+      "file": "internal/dashboardsetup/access.go",
+      "function": "func (s *Service) handleAccess(ctx context.Context, caller control.Caller, r control.DashboardSetupRequest) (control.DashboardSetupStatus, error)",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        227
+      ],
+      "source_literals": [
+        "retry_exhausted"
+      ],
+      "english": "retry_exhausted",
+      "source_expression": "if d.State == \"retry_exhausted\" {"
+    },
+    {
+      "id": "dashboard.notification.delivered",
+      "file": "internal/dashboardsetup/access.go",
+      "function": "func (s *Service) handleAccess(ctx context.Context, caller control.Caller, r control.DashboardSetupRequest) (control.DashboardSetupStatus, error)",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        190
+      ],
+      "source_literals": [
+        "delivered",
+        "not_delivered",
+        "owner_unreachable",
+        "delivery_unknown"
+      ],
+      "english": "delivered",
+      "source_expression": "case \"delivered\", \"not_delivered\", \"owner_unreachable\", \"delivery_unknown\":"
+    },
+    {
+      "id": "dashboard.notification.not_delivered",
+      "file": "internal/dashboardsetup/access.go",
+      "function": "func (s *Service) handleAccess(ctx context.Context, caller control.Caller, r control.DashboardSetupRequest) (control.DashboardSetupStatus, error)",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        179
+      ],
+      "source_literals": [
+        "not_delivered"
+      ],
+      "english": "not_delivered",
+      "source_expression": "outcome = \"not_delivered\""
+    },
+    {
+      "id": "dashboard.notification.owner_unreachable",
+      "file": "internal/dashboardsetup/access.go",
+      "function": "func (s *Service) handleAccess(ctx context.Context, caller control.Caller, r control.DashboardSetupRequest) (control.DashboardSetupStatus, error)",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        175
+      ],
+      "source_literals": [
+        "owner_unreachable"
+      ],
+      "english": "owner_unreachable",
+      "source_expression": "outcome := \"owner_unreachable\""
+    },
+    {
+      "id": "dashboard.notification.queued",
+      "file": "internal/store/dashboard_access_policy.go",
+      "function": "func AccessNoticePolicy(now time.Time, reference, identity, owner string, attempts []AccessNoticeAttempt) AccessNoticeDisposition",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        83
+      ],
+      "source_literals": [
+        "queued"
+      ],
+      "english": "queued",
+      "source_expression": "return result(\"queued\", true, time.Time{})"
+    },
+    {
+      "id": "dashboard.notification.sending",
+      "file": "internal/store/dashboard_access_policy.go",
+      "function": "func AccessNoticePolicy(now time.Time, reference, identity, owner string, attempts []AccessNoticeAttempt) AccessNoticeDisposition",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "lines": [
+        58
+      ],
+      "source_literals": [
+        "sending",
+        "delivery_unknown"
+      ],
+      "english": "sending",
+      "source_expression": "case \"sending\", \"delivery_unknown\":"
+    }
+  ],
+  "exclusions": [
+    {
+      "file": "internal/chat/dashboard.go",
+      "function": "dashboardLink/dashboardDelivered/finishDashboard",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "reason": "Deduplication receipts, SQL, log fields/messages, and command routing identifiers are not user guidance. No link persistence, retry, or delivery code is added."
+    },
+    {
+      "file": "internal/chat/dashboard_access.go",
+      "function": "dashboardAccessGuidance",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "reason": "Transport errors and log diagnostics are deliberately not translated or exposed. Composed route/message values are already formatted strings."
+    },
+    {
+      "file": "internal/chat/dashboard_setup.go",
+      "function": "textDashboardArgs",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "reason": "Action/argument names and parser sentinels are opaque command syntax, not translated labels. Literal command examples remain unchanged."
+    },
+    {
+      "file": "internal/chat/dashboard_guidance.go",
+      "function": "validDashboardHost/dashboardLinkText",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "reason": "Host/URL validation constants are not language assets. Link and host parameters are opaque; final composition keeps them exact and is only for later ephemeral private delivery."
+    },
+    {
+      "file": "internal/chat/commands.go",
+      "function": "Commands and other command handlers",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "reason": "All registered command/option descriptions, including dashboard descriptions, are intentionally excluded: parent #1643 defers slash-command descriptions and command replies. Private guidance keeps exact command examples. new/stop/status/attach and unserved/general reply text belong to sibling work. dashboard/action/reference/version/listen/scope/route argument names are not translated."
+    },
+    {
+      "file": "internal/dashboardsetup/access.go",
+      "function": "AuthorizeAccessNotice/accessSource/handleAccess",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "reason": "All returned errors, fingerprints, SQL, permission checks, status booleans/counters, route identifiers local/web and empty unset notification/outcome fields remain machine data. Only visible Message strings and nonempty displayed state/outcome labels are cataloged."
+    },
+    {
+      "file": "internal/dashboardsetup/decisions.go",
+      "function": "handleDecision/VerifyGrant/AuthorizeMemberLink and grant helpers",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "reason": "Returned errors, permission/data validation, hashes, and grant descriptors are not guidance. No new authorization or decision logic is introduced."
+    },
+    {
+      "file": "internal/dashboardsetup/setup.go",
+      "function": "authorize/Authorize/Effective/Handle/status",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "reason": "Returned errors, config mutations, request keys, hashes, and numeric/boolean protocol fields are excluded. Only help/status messages and visible state labels are cataloged."
+    },
+    {
+      "file": "internal/store/dashboard_access_policy.go",
+      "function": "AccessNoticePolicy",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "reason": "The visible queued label and sending last-outcome label are sourced here. sending is reduced to delivery_unknown for notification state but can remain visible as the previous attempt outcome; empty previous outcome means no attempt, not a translatable message. No store or policy file is edited."
+    },
+    {
+      "file": "internal/store/dashboard_decision_policy.go",
+      "function": "AccessDecisionTransition",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "reason": "Only the displayed denied value is sourced here, with the other decision labels mapped at their service use. approve/deny/revoke remain exact action names."
+    },
+    {
+      "file": "cmd/hataori/dashboard_access.go",
+      "function": "configureDashboardAccessNotices",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "reason": "Only the owner-private notice text is included. Deduplication keys, raw delivery outcomes, byte limits, and transport/authorization logic remain unchanged."
+    },
+    {
+      "file": "internal/surface/discord/direct.go and internal/surface/slack/choice_blocks.go",
+      "function": "button encoders",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "reason": "No dashboard button labels exist in the inspected guidance path, so this asset invents none. Tests enforce the committed 80/75-code-point limits for any button row using the stricter 75, and exercise the limit with test-only synthetic labels."
+    },
+    {
+      "file": "cmd/hataori/dashboard_setup.go, internal/dashboard/, web/",
+      "function": "CLI, HTTP and dashboard UI",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "reason": "Standalone CLI diagnostics/output, HTTP errors and browser UI are outside this chat family. Chat-visible service messages and owner notices are included; no CLI, HTTP or UI integration is claimed."
+    },
+    {
+      "file": "internal/chat/dashboard_setup.go",
+      "function": "dashboardSetup help composition",
+      "sha": "d27bc14e912b6235038aea1919c30ddace669d7d",
+      "reason": "The existing two-newline join before private-route help is formatting, not a separate translatable string. Examples preserve it. Reusable paragraph and final-link compositions keep existing separators."
+    }
+  ]
+}

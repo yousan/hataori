@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -69,6 +70,22 @@ type HeldMessage struct {
 	Principal string
 	Text      string
 	At        time.Time
+	// Outside is the message's outside sources: the wake that carries it is
+	// marked with them (#1909).
+	Outside []control.OutsideText
+}
+
+// heldOutside returns the outside sources of held, each once, in order.
+func heldOutside(held []HeldMessage) []control.OutsideText {
+	var out []control.OutsideText
+	for _, m := range held {
+		for _, source := range m.Outside {
+			if !slices.Contains(out, source) {
+				out = append(out, source)
+			}
+		}
+	}
+	return out
 }
 
 // withHeld adds the messages held during a stop to digest, a wake's text:
@@ -263,6 +280,11 @@ func (r *waking) resets(ctx context.Context, e control.Event, now time.Time) (ti
 
 // endStop ends the stop: the supervisor may be woken again, with what waited.
 func (r *waking) endStop(ctx context.Context) error {
+	if r.w.target != 0 {
+		// Only the scope's own reader owns the stop and its notice. A home
+		// must observe that owner's transition, never clear a newer stop.
+		return r.attempt(ctx)
+	}
 	err := r.w.Core.Store.Update(ctx, func(tx *store.Tx) error {
 		_, err := tx.ExecContext(ctx, `UPDATE supervisor_stops SET active = 0 WHERE scope = ?`, r.w.Scope)
 		return err
@@ -294,13 +316,34 @@ func (r *waking) loadStop(ctx context.Context) error {
 	err := r.w.Core.Store.DB.QueryRowContext(ctx, `SELECT pos, until, known, thread FROM supervisor_stops WHERE scope = ? AND active = 1`, r.w.Scope).
 		Scan(&pos, &until, &known, &thread)
 	if errors.Is(err, sql.ErrNoRows) {
+		r.stop, r.stopAt = time.Time{}, nil
+		if r.w.target != 0 {
+			pending, err := r.w.Core.SupervisorLimitStopped(ctx, r.w.Scope, r.w.target)
+			if err != nil {
+				return err
+			}
+			if pending {
+				// The scope reader has not stored its stop yet (or stored
+				// it after our first read). Retain a timer as well as the
+				// barrier, so a refused wake cannot wait forever.
+				r.stop = r.w.clock().Now().Add(time.Second)
+				r.stopAt = r.w.clock().After(time.Second)
+			}
+		}
 		return r.countHeld(ctx)
 	}
 	if err != nil {
 		return fmt.Errorf("supervisor: the usage limit's stop: %w", err)
 	}
-	if err := r.tellStop(ctx, uint64(pos), control.ThreadID(thread), time.UnixMilli(until), known == 1); err != nil {
-		return err
+	if r.w.target == 0 {
+		if err := r.tellStop(ctx, uint64(pos), control.ThreadID(thread), time.UnixMilli(until), known == 1); err != nil {
+			return err
+		}
+	} else {
+		r.stop = time.UnixMilli(until)
+		// Refresh even before the deadline: the owner may have observed a
+		// successful turn, or a later failure with a different reset.
+		r.stopAt = r.w.clock().After(max(time.Second, min(r.stop.Sub(r.w.clock().Now()), holdStep)))
 	}
 	return r.countHeld(ctx)
 }
@@ -325,7 +368,7 @@ func (r *waking) heldMessages(ctx context.Context) ([]HeldMessage, error) {
 	if r.w.target != 0 {
 		return nil, nil
 	}
-	rows, err := r.w.Core.Store.DB.QueryContext(ctx, `SELECT id, thread, principal, text, at FROM supervisor_held
+	rows, err := r.w.Core.Store.DB.QueryContext(ctx, `SELECT id, thread, principal, text, at, outside FROM supervisor_held
 		WHERE scope = ? AND wake IS NULL AND stopped IS NULL ORDER BY id`, r.w.Scope)
 	if err != nil {
 		return nil, fmt.Errorf("supervisor: the messages held for the usage limit: %w", err)
@@ -334,17 +377,52 @@ func (r *waking) heldMessages(ctx context.Context) ([]HeldMessage, error) {
 	var out []HeldMessage
 	for rows.Next() {
 		var (
-			m      HeldMessage
-			thread int64
-			at     int64
+			m       HeldMessage
+			thread  int64
+			at      int64
+			outside string
 		)
-		if err := rows.Scan(&m.ID, &thread, &m.Principal, &m.Text, &at); err != nil {
+		if err := rows.Scan(&m.ID, &thread, &m.Principal, &m.Text, &at, &outside); err != nil {
 			return nil, fmt.Errorf("supervisor: the messages held for the usage limit: %w", err)
+		}
+		if err := json.Unmarshal([]byte(outside), &m.Outside); err != nil {
+			return nil, fmt.Errorf("supervisor: the outside sources of a message held for the usage limit: %w", err)
 		}
 		m.Thread, m.At = control.ThreadID(thread), time.UnixMilli(at)
 		out = append(out, m)
 	}
 	return out, rows.Err()
+}
+
+// carriedOutside reads the outside sources of the held messages the stored
+// wake key carries, for a wake stored by an earlier run.
+func (r *waking) carriedOutside(ctx context.Context, key string) ([]control.OutsideText, error) {
+	if r.w.target != 0 {
+		return nil, nil
+	}
+	rows, err := r.w.Core.Store.DB.QueryContext(ctx, `SELECT outside FROM supervisor_held WHERE scope = ? AND wake = ? ORDER BY id`, r.w.Scope, key)
+	if err != nil {
+		return nil, fmt.Errorf("supervisor: the messages held for the usage limit: %w", err)
+	}
+	defer rows.Close()
+	var held []HeldMessage
+	for rows.Next() {
+		var (
+			m       HeldMessage
+			outside string
+		)
+		if err := rows.Scan(&outside); err != nil {
+			return nil, fmt.Errorf("supervisor: the messages held for the usage limit: %w", err)
+		}
+		if err := json.Unmarshal([]byte(outside), &m.Outside); err != nil {
+			return nil, fmt.Errorf("supervisor: the outside sources of a message held for the usage limit: %w", err)
+		}
+		held = append(held, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("supervisor: the messages held for the usage limit: %w", err)
+	}
+	return heldOutside(held), nil
 }
 
 // carriesHeld marks the held messages a wake about to be stored carries.

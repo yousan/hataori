@@ -1,0 +1,411 @@
+{
+  "provenance": "App-owned English strings inspected at the pinned main SHA. Examples are synthetic app-template inputs, not captured service payloads or agent output. Runtime integration in #1732 freezes the pre-localization trackerMessage source in english-producer.go.txt for the independent English oracle; runtime regressions cover the localized producer.",
+  "sources": [
+    {
+      "id": "tracker.disabled",
+      "inspected_sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "file": "internal/chat/report_tracker.go",
+      "function": "trackerMessage",
+      "original": [
+        "\"Tracker sending is disabled.\""
+      ],
+      "consumer": "notice: start of m.Text and of m.AttachmentNotice (internal/chat/report.go deliverReportOffer posts or edits the message)",
+      "bindings": {}
+    },
+    {
+      "id": "tracker.destination",
+      "inspected_sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "file": "internal/chat/report_tracker.go",
+      "function": "trackerMessage",
+      "original": [
+        "\"Destination: \" + f.ReportTracker.Host() + \". Summarizing uses your configured agent and agent quota.\""
+      ],
+      "consumer": "notice: start of m.Text and of m.AttachmentNotice (internal/chat/report.go deliverReportOffer posts or edits the message)",
+      "bindings": {
+        "f.ReportTracker.Host()": "host"
+      }
+    },
+    {
+      "id": "tracker.previous_destination",
+      "inspected_sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "file": "internal/chat/report_tracker.go",
+      "function": "trackerMessage",
+      "original": [
+        "\"the previous destination (host unavailable)\""
+      ],
+      "consumer": "send.host when no destination host is known: the host value of tracker.status.sent, tracker.status.sent_automatically and tracker.attempt_destination",
+      "bindings": {}
+    },
+    {
+      "id": "tracker.available",
+      "inspected_sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "file": "internal/chat/report_tracker.go",
+      "function": "trackerMessage",
+      "original": [
+        "fmt.Sprintf(\"\\n\\nFailure report available (%d failures). Latest thread: %s\\n\\n\", o.count, o.notice.Thread)"
+      ],
+      "consumer": "m.Text after the notice (and the optional privacy note)",
+      "bindings": {
+        "o.count": "count",
+        "o.notice.Thread": "thread"
+      }
+    },
+    {
+      "id": "tracker.available_brief",
+      "inspected_sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "file": "internal/chat/report_tracker.go",
+      "function": "trackerMessage",
+      "original": [
+        "fmt.Sprintf(\"Failure report available (%d failures).\", o.count)"
+      ],
+      "consumer": "brief: m.AttachmentNotice after the notice while no send is recorded and no automatic report is pending",
+      "bindings": {
+        "o.count": "count"
+      }
+    },
+    {
+      "id": "tracker.first_failure",
+      "inspected_sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "file": "internal/chat/report_tracker.go",
+      "function": "trackerMessage",
+      "original": [
+        "\"Report for the first failure in this group:\\n\" + d.Markdown"
+      ],
+      "consumer": "m.Text while no send is recorded (state empty)",
+      "bindings": {
+        "d.Markdown": "draft"
+      }
+    },
+    {
+      "id": "tracker.send_once",
+      "inspected_sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "file": "internal/chat/report_tracker.go",
+      "function": "trackerMessage",
+      "original": [
+        "\"Summarize and send\""
+      ],
+      "consumer": "m.Choices label (token action once)",
+      "bindings": {}
+    },
+    {
+      "id": "tracker.send_always",
+      "inspected_sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "file": "internal/chat/report_tracker.go",
+      "function": "trackerMessage",
+      "original": [
+        "\"Summarize and send (always)\""
+      ],
+      "consumer": "m.Choices label (token action always)",
+      "bindings": {}
+    },
+    {
+      "id": "tracker.send_no",
+      "inspected_sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "file": "internal/chat/report_tracker.go",
+      "function": "trackerMessage",
+      "original": [
+        "\"Don't send\""
+      ],
+      "consumer": "m.Choices label (token action no)",
+      "bindings": {}
+    },
+    {
+      "id": "tracker.automatic_pending",
+      "inspected_sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "file": "internal/chat/report_tracker.go",
+      "function": "trackerMessage",
+      "original": [
+        "\"Automatic report pending.\""
+      ],
+      "consumer": "brief: m.Text after a newline and m.AttachmentNotice, replacing the choices while automatic sharing covers the offer",
+      "bindings": {},
+      "outcome": "pending"
+    },
+    {
+      "id": "tracker.stop_automatic",
+      "inspected_sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "file": "internal/chat/report_tracker.go",
+      "function": "trackerMessage",
+      "original": [
+        "\"Stop sending automatically\""
+      ],
+      "consumer": "m.Choices label (stop token) while automatic sharing is granted",
+      "bindings": {}
+    },
+    {
+      "id": "tracker.status.summarizing",
+      "inspected_sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "file": "internal/chat/report_tracker.go",
+      "function": "trackerMessage",
+      "original": [
+        "\"Summary requested. If interrupted, it will not be repeated and nothing will be sent.\""
+      ],
+      "consumer": "status: m.Text and brief, followed by tracker.attempt_destination",
+      "bindings": {},
+      "state": "summarizing",
+      "outcome": "pending"
+    },
+    {
+      "id": "tracker.status.sending",
+      "inspected_sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "file": "internal/chat/report_tracker.go",
+      "function": "trackerMessage",
+      "original": [
+        "\"Delivery is unconfirmed. This attempt will not be repeated.\""
+      ],
+      "consumer": "status: m.Text and brief, followed by tracker.attempt_destination",
+      "bindings": {},
+      "state": "sending",
+      "outcome": "unconfirmed"
+    },
+    {
+      "id": "tracker.status.sent",
+      "inspected_sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "file": "internal/chat/report_tracker.go",
+      "function": "trackerMessage",
+      "original": [
+        "\"Sent\"",
+        "\" to \" + send.host + \".\""
+      ],
+      "consumer": "status: m.Text and brief (state sent, not automatic)",
+      "bindings": {
+        "send.host": "host"
+      },
+      "state": "sent",
+      "outcome": "sent"
+    },
+    {
+      "id": "tracker.status.sent_automatically",
+      "inspected_sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "file": "internal/chat/report_tracker.go",
+      "function": "trackerMessage",
+      "original": [
+        "\"Sent automatically\"",
+        "\" to \" + send.host + \".\""
+      ],
+      "consumer": "status: m.Text and brief (state sent, automatic)",
+      "bindings": {
+        "send.host": "host"
+      },
+      "outcome": "sent"
+    },
+    {
+      "id": "tracker.status.no",
+      "inspected_sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "file": "internal/chat/report_tracker.go",
+      "function": "trackerMessage",
+      "original": [
+        "\"Nothing was sent.\""
+      ],
+      "consumer": "status: m.Text and brief, followed by tracker.attempt_destination",
+      "bindings": {},
+      "state": "no",
+      "outcome": "not_sent"
+    },
+    {
+      "id": "tracker.status.limited",
+      "inspected_sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "file": "internal/chat/report_tracker.go",
+      "function": "trackerMessage",
+      "original": [
+        "\"Hourly report limit reached (20 attempts). Nothing was sent.\""
+      ],
+      "consumer": "status: m.Text and brief, followed by tracker.attempt_destination",
+      "bindings": {},
+      "state": "limited",
+      "outcome": "not_sent"
+    },
+    {
+      "id": "tracker.status.summary_failed",
+      "inspected_sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "file": "internal/chat/report_tracker.go",
+      "function": "trackerMessage",
+      "original": [
+        "\"The summary could not be completed. Nothing was sent.\""
+      ],
+      "consumer": "status: m.Text and brief, followed by tracker.attempt_destination",
+      "bindings": {},
+      "state": "summary_failed",
+      "outcome": "not_sent"
+    },
+    {
+      "id": "tracker.status.unconfirmed",
+      "inspected_sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "file": "internal/chat/report_tracker.go",
+      "function": "trackerMessage",
+      "original": [
+        "\"Tracker delivery failed or is unconfirmed. Not retried.\""
+      ],
+      "consumer": "status: m.Text and brief, followed by tracker.attempt_destination",
+      "bindings": {},
+      "state": "unconfirmed",
+      "outcome": "unconfirmed"
+    },
+    {
+      "id": "tracker.status.stopped",
+      "inspected_sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "file": "internal/chat/report_tracker.go",
+      "function": "trackerMessage",
+      "original": [
+        "\"Automatic sending was stopped. Nothing was sent.\""
+      ],
+      "consumer": "status: m.Text and brief, followed by tracker.attempt_destination",
+      "bindings": {},
+      "state": "stopped",
+      "outcome": "not_sent"
+    },
+    {
+      "id": "tracker.attempt_destination",
+      "inspected_sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "file": "internal/chat/report_tracker.go",
+      "function": "trackerMessage",
+      "original": [
+        "\" Attempt destination: \" + send.host + \".\""
+      ],
+      "consumer": "status suffix for every recorded state except sent (alone for a state without a status)",
+      "bindings": {
+        "send.host": "host"
+      }
+    },
+    {
+      "id": "tracker.exact_event",
+      "inspected_sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+      "file": "internal/chat/report_tracker.go",
+      "function": "trackerMessage",
+      "original": [
+        "\"\\n\\nExact event for this attempt (delivery may be unconfirmed):\\n```json\\n\" + send.payload + \"\\n```\""
+      ],
+      "consumer": "m.Text after the status when a payload was reserved",
+      "bindings": {
+        "send.payload": "event"
+      }
+    }
+  ],
+  "excluded_literals": [
+    {
+      "literal": "SELECT state,payload,destination,automatic,host FROM report_sends WHERE offer=?",
+      "reason": "SQL, not chat text"
+    },
+    {
+      "literal": "",
+      "reason": "Empty-value comparisons (state, host, privacy note, payload)"
+    },
+    {
+      "literal": "\n",
+      "reason": "Layout joiner: notice/privacy note, brief and attachment notice lines; kept outside both languages"
+    },
+    {
+      "literal": "%s%s:%d:%s:%d",
+      "reason": "Choice token format, routing identity"
+    },
+    {
+      "literal": "%sstop:%d:%s:%d",
+      "reason": "Stop token format, routing identity"
+    },
+    {
+      "literal": "once",
+      "reason": "Choice token action"
+    },
+    {
+      "literal": "always",
+      "reason": "Choice token action"
+    },
+    {
+      "literal": "no",
+      "reason": "Choice token action and stored state key"
+    },
+    {
+      "literal": "summarizing",
+      "reason": "Stored state key"
+    },
+    {
+      "literal": "sending",
+      "reason": "Stored state key"
+    },
+    {
+      "literal": "sent",
+      "reason": "Stored state key"
+    },
+    {
+      "literal": "limited",
+      "reason": "Stored state key"
+    },
+    {
+      "literal": "summary_failed",
+      "reason": "Stored state key"
+    },
+    {
+      "literal": "unconfirmed",
+      "reason": "Stored state key"
+    },
+    {
+      "literal": "stopped",
+      "reason": "Stored state key"
+    }
+  ],
+  "exclusions": [
+    {
+      "file": "internal/chat/report_tracker.go",
+      "function": "trackerMessage",
+      "content": "f.ReportPrivacyNote",
+      "reason": "Configured privacy-note value: appended after a newline unchanged in both languages."
+    },
+    {
+      "file": "internal/report/draft.go",
+      "function": "Build (Draft.Markdown)",
+      "content": "English report draft (d.Markdown)",
+      "reason": "Opaque English draft: the draft parameter keeps its exact bytes; no translation or re-scrubbing."
+    },
+    {
+      "file": "internal/report/tracker.go",
+      "function": "Event",
+      "content": "Tracker event JSON (send.payload)",
+      "reason": "Exact event bytes: the event parameter is inserted once, unchanged."
+    },
+    {
+      "file": "internal/report/tracker_summary.go",
+      "function": "SummarizeTracker; TrackerSummary",
+      "content": "English summary prompt and summary",
+      "reason": "Maintainer-facing English content; not chat text."
+    },
+    {
+      "file": "internal/chat/report_tracker.go",
+      "function": "pressReportSend; chooseReportSend; finishReportSend; automaticReports",
+      "content": "Stored states, tokens, consent generations and the log line \"report tracker choice incomplete\"",
+      "reason": "No user-facing text: they only record states that trackerMessage renders; logs are not localized."
+    },
+    {
+      "file": "internal/surface/discord/links.go",
+      "function": "attachment fallback",
+      "content": "\"\\nDownload report-draft.txt for the complete report.\"",
+      "reason": "Driver-owned suffix after m.AttachmentNotice; outside this family and its file boundary."
+    },
+    {
+      "file": "internal/chat/textcatalog/data/report.json",
+      "function": "report.offer; report.summary_offer; report.summary_failure",
+      "content": "Existing report offer/summary keys",
+      "reason": "Not reused: no existing key has the same complete text and parameters as a tracker message; the report family is not copied or changed."
+    }
+  ],
+  "composition": [
+    "m.Text = notice [+ \"\\n\" + privacy note] + tracker.available + (no recorded send: tracker.first_failure [+ \"\\n\" + tracker.automatic_pending] | recorded send: status [+ tracker.exact_event])",
+    "notice = tracker.destination (tracker configured) or tracker.disabled",
+    "status = tracker.status.sent or tracker.status.sent_automatically for state sent; otherwise the state's tracker.status.* entry (none for an unknown state) + tracker.attempt_destination",
+    "host of a status = the stored host, the configured host for the same destination, or tracker.previous_destination rendered in the same language",
+    "choices (no recorded send, no pending automatic report) = tracker.send_once, tracker.send_always, tracker.send_no; tracker.stop_automatic is appended while sharing is granted",
+    "m.AttachmentNotice = notice [+ \"\\n\" + privacy note] + \"\\n\" + brief; brief = tracker.available_brief, tracker.automatic_pending or the status"
+  ],
+  "button_limits": [
+    {
+      "file": "internal/surface/discord/direct.go",
+      "function": "maxButtonLabel",
+      "max_code_points": 80
+    },
+    {
+      "file": "internal/surface/slack/choice_blocks.go",
+      "function": "buildChoiceBlock; validChoiceString",
+      "max_code_points": 75
+    }
+  ],
+  "runtime_boundary": "This asset and its test-only renderer enable no runtime selection or delivery. Recipient selection, consent and delivery wiring remain with parent #1732."
+}

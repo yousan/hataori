@@ -212,6 +212,11 @@ type Server struct {
 	requestContext context.Context
 	cancelRequests context.CancelFunc
 
+	localAccepted   chan struct{} // closed only after a successful local Accept
+	localAcceptOnce sync.Once
+	webEntered      chan struct{} // closed once the web listener enters Accept
+	webEnteredOnce  sync.Once
+
 	// Passkeys: the web listener's relying party, nil when there is none
 	// (rpOff says why), and where they are kept, nil for nowhere.
 	rp    *webauthn.WebAuthn

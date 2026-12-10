@@ -1,0 +1,173 @@
+[
+  {
+    "id": "tracker.disabled",
+    "en": "Tracker sending is disabled.",
+    "ja": "トラッカーへの送信は無効です。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "tracker.destination",
+    "en": "Destination: {{.host}}. Summarizing uses your configured agent and agent quota.",
+    "ja": "送信先: {{.host}}。要約には設定済みのエージェントとその利用枠を使います。",
+    "params": [
+      "host"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "tracker.previous_destination",
+    "en": "the previous destination (host unavailable)",
+    "ja": "以前の送信先（ホスト名は不明）",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "tracker.available",
+    "en": "\n\nFailure report available ({{.count}} failures). Latest thread: {{.thread}}\n\n",
+    "ja": "\n\n失敗レポートを作成できます（失敗 {{.count}} 件）。最新のスレッド: {{.thread}}\n\n",
+    "params": [
+      "count",
+      "thread"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "tracker.available_brief",
+    "en": "Failure report available ({{.count}} failures).",
+    "ja": "失敗レポートを作成できます（失敗 {{.count}} 件）。",
+    "params": [
+      "count"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "tracker.first_failure",
+    "en": "Report for the first failure in this group:\n{{.draft}}",
+    "ja": "このグループで最初の失敗のレポート:\n{{.draft}}",
+    "params": [
+      "draft"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "tracker.send_once",
+    "en": "Summarize and send",
+    "ja": "要約して送信",
+    "params": [],
+    "kind": "button"
+  },
+  {
+    "id": "tracker.send_always",
+    "en": "Summarize and send (always)",
+    "ja": "要約して送信（今後も常に）",
+    "params": [],
+    "kind": "button"
+  },
+  {
+    "id": "tracker.send_no",
+    "en": "Don't send",
+    "ja": "送信しない",
+    "params": [],
+    "kind": "button"
+  },
+  {
+    "id": "tracker.automatic_pending",
+    "en": "Automatic report pending.",
+    "ja": "自動レポートはまだ送信されていません（送信待ち）。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "tracker.stop_automatic",
+    "en": "Stop sending automatically",
+    "ja": "自動送信を停止",
+    "params": [],
+    "kind": "button"
+  },
+  {
+    "id": "tracker.status.summarizing",
+    "en": "Summary requested. If interrupted, it will not be repeated and nothing will be sent.",
+    "ja": "要約を依頼しました。中断された場合は繰り返さず、何も送信しません。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "tracker.status.sending",
+    "en": "Delivery is unconfirmed. This attempt will not be repeated.",
+    "ja": "配信は未確認です。この試行は繰り返しません。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "tracker.status.sent",
+    "en": "Sent to {{.host}}.",
+    "ja": "{{.host}} に送信しました。",
+    "params": [
+      "host"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "tracker.status.sent_automatically",
+    "en": "Sent automatically to {{.host}}.",
+    "ja": "{{.host}} に自動で送信しました。",
+    "params": [
+      "host"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "tracker.status.no",
+    "en": "Nothing was sent.",
+    "ja": "何も送信されていません。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "tracker.status.limited",
+    "en": "Hourly report limit reached (20 attempts). Nothing was sent.",
+    "ja": "1 時間あたりのレポート上限（20 回の試行）に達しました。何も送信されていません。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "tracker.status.summary_failed",
+    "en": "The summary could not be completed. Nothing was sent.",
+    "ja": "要約を完了できませんでした。何も送信されていません。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "tracker.status.unconfirmed",
+    "en": "Tracker delivery failed or is unconfirmed. Not retried.",
+    "ja": "トラッカーへの配信は失敗したか、未確認です。再試行しません。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "tracker.status.stopped",
+    "en": "Automatic sending was stopped. Nothing was sent.",
+    "ja": "自動送信は停止されました。何も送信されていません。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "tracker.attempt_destination",
+    "en": " Attempt destination: {{.host}}.",
+    "ja": "試行した送信先: {{.host}}。",
+    "params": [
+      "host"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "tracker.exact_event",
+    "en": "\n\nExact event for this attempt (delivery may be unconfirmed):\n```json\n{{.event}}\n```",
+    "ja": "\n\nこの試行のイベント全文（配信は未確認の場合があります）:\n```json\n{{.event}}\n```",
+    "params": [
+      "event"
+    ],
+    "kind": "text"
+  }
+]

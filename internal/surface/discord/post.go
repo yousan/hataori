@@ -383,7 +383,7 @@ func nonce(key string, i int) string {
 // Edit replaces the text of a posted message. A text longer than one
 // message is refused: an edit cannot become several messages.
 func (d *Driver) Edit(ctx context.Context, ref surface.MessageRef, m surface.Message) error {
-	hadLinks := len(m.Links) > 0
+	hadReport := len(m.Links) > 0 || m.AttachmentNotice != "" || m.AttachmentText != ""
 	var renderErr error
 	m, renderErr = d.renderLinks(m)
 	if renderErr != nil {
@@ -412,7 +412,7 @@ func (d *Driver) Edit(ctx context.Context, ref surface.MessageRef, m surface.Mes
 	// An edit replaces the message: no choices remove its buttons and its
 	// menu.
 	body := map[string]any{"content": m.Text, "components": buttons}
-	if hadLinks {
+	if hadReport {
 		body["attachments"] = []any{}
 	} // Replace any previous downloadable report.
 	return wrap("edit", d.client.Do(rest.UpdateMessage.Compile(nil, ch, id), body, nil, rest.WithCtx(ctx)))

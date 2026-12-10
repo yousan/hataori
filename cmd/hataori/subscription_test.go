@@ -92,7 +92,7 @@ func TestSubscriptionStartupOneCombinedOwnerMessage(t *testing.T) {
 				d := fake.New()
 				fronts = append(fronts, &chat.FrontEnd{Name: name, People: people, Driver: d, Log: lg, Outbox: &chat.Outbox{Store: st, Client: name, Driver: d, Log: lg}})
 			}
-			subscriptionStartupNotice(context.Background(), c, fronts, "start-one")
+			subscriptionStartupNotice(context.Background(), c, fronts)
 			var count int
 			if err := st.DB.QueryRow(`SELECT count(*) FROM chat_outbox`).Scan(&count); err != nil {
 				t.Fatal(err)
@@ -118,10 +118,10 @@ func TestSubscriptionStartupOneCombinedOwnerMessage(t *testing.T) {
 				if !strings.Contains(message, "a: member") || !strings.Contains(message, "b: member") {
 					t.Fatalf("combined message: %s", message)
 				}
-				subscriptionStartupNotice(context.Background(), c, fronts, "start-two")
+				subscriptionStartupNotice(context.Background(), c, fronts)
 				st.DB.QueryRow(`SELECT count(*) FROM chat_outbox`).Scan(&count)
-				if count != 2 {
-					t.Fatalf("new daemon did not notify: %d", count)
+				if count != 1 {
+					t.Fatalf("unchanged set was notified again: %d", count)
 				}
 			}
 		})

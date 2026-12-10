@@ -1,0 +1,349 @@
+{
+  "sha": "f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8",
+  "sources": [
+    {
+      "id": "actionreason.proposal.plugin_stopped",
+      "code": "plugin_stopped",
+      "path": "internal/core/proposal.go",
+      "symbol": "proposalOutcome",
+      "statement": "return proposalFailed, proposalReason{\"plugin_stopped\", map[string]string{\"plugin\": stopped.Plugin, \"point\": stopped.Point}, fmt.Sprintf(\"the plugin %s stopped it at %s\", stopped.Plugin, stopped.Point)}",
+      "expression": "fmt.Sprintf(\"the plugin %s stopped it at %s\", stopped.Plugin, stopped.Point)",
+      "when": "errors.As(err, &stopped) && !stopped.Failed",
+      "bindings": {
+        "stopped.Plugin": "plugin",
+        "stopped.Point": "point"
+      },
+      "resolve": {},
+      "consumers": [
+        {
+          "path": "internal/chat/show.go",
+          "symbol": "proposalDone",
+          "expression": "fmt.Sprintf(\"Approved by %s, but proposal %d %s: %s.\", d.Principal, d.Number, not, f.proposalReason(d))"
+        },
+        {
+          "path": "internal/chat/proposal_reason.go",
+          "symbol": "proposalReason",
+          "expression": "catalog.Render(id, language, params)"
+        }
+      ]
+    },
+    {
+      "id": "actionreason.proposal.not_allowed",
+      "code": "not_allowed",
+      "path": "internal/core/proposal.go",
+      "symbol": "proposalOutcome",
+      "statement": "return proposalFailed, proposalReason{\"not_allowed\", nil, \"not allowed\"}",
+      "expression": "\"not allowed\"",
+      "when": "errors.Is(err, ErrForbidden)",
+      "bindings": {},
+      "resolve": {},
+      "consumers": [
+        {
+          "path": "internal/chat/show.go",
+          "symbol": "proposalDone",
+          "expression": "fmt.Sprintf(\"Approved by %s, but proposal %d %s: %s.\", d.Principal, d.Number, not, f.proposalReason(d))"
+        },
+        {
+          "path": "internal/chat/proposal_reason.go",
+          "symbol": "proposalReason",
+          "expression": "catalog.Render(id, language, params)"
+        }
+      ]
+    },
+    {
+      "id": "actionreason.proposal.channel_disabled",
+      "code": "channel_disabled",
+      "path": "internal/core/proposal.go",
+      "symbol": "proposalOutcome",
+      "statement": "return proposalFailed, proposalReason{\"channel_disabled\", nil, \"the channel is not enabled\"}",
+      "expression": "\"the channel is not enabled\"",
+      "when": "errors.Is(err, ErrDisabled)",
+      "bindings": {},
+      "resolve": {},
+      "consumers": [
+        {
+          "path": "internal/chat/show.go",
+          "symbol": "proposalDone",
+          "expression": "fmt.Sprintf(\"Approved by %s, but proposal %d %s: %s.\", d.Principal, d.Number, not, f.proposalReason(d))"
+        },
+        {
+          "path": "internal/chat/proposal_reason.go",
+          "symbol": "proposalReason",
+          "expression": "catalog.Render(id, language, params)"
+        }
+      ]
+    },
+    {
+      "id": "actionreason.proposal.no_thread",
+      "code": "no_thread",
+      "path": "internal/core/proposal.go",
+      "symbol": "proposalOutcome",
+      "statement": "return proposalFailed, proposalReason{\"no_thread\", nil, \"no such thread\"}",
+      "expression": "\"no such thread\"",
+      "when": "errors.Is(err, ErrNotFound)",
+      "bindings": {},
+      "resolve": {},
+      "consumers": [
+        {
+          "path": "internal/chat/show.go",
+          "symbol": "proposalDone",
+          "expression": "fmt.Sprintf(\"Approved by %s, but proposal %d %s: %s.\", d.Principal, d.Number, not, f.proposalReason(d))"
+        },
+        {
+          "path": "internal/chat/proposal_reason.go",
+          "symbol": "proposalReason",
+          "expression": "catalog.Render(id, language, params)"
+        }
+      ]
+    },
+    {
+      "id": "actionreason.proposal.unknown_agent",
+      "code": "unknown_agent",
+      "path": "internal/core/proposal.go",
+      "symbol": "proposalOutcome",
+      "statement": "return proposalFailed, proposalReason{\"unknown_agent\", nil, \"unknown agent\"}",
+      "expression": "\"unknown agent\"",
+      "when": "errors.Is(err, control.ErrUnknownAgent)",
+      "bindings": {},
+      "resolve": {},
+      "consumers": [
+        {
+          "path": "internal/chat/show.go",
+          "symbol": "proposalDone",
+          "expression": "fmt.Sprintf(\"Approved by %s, but proposal %d %s: %s.\", d.Principal, d.Number, not, f.proposalReason(d))"
+        },
+        {
+          "path": "internal/chat/proposal_reason.go",
+          "symbol": "proposalReason",
+          "expression": "catalog.Render(id, language, params)"
+        }
+      ]
+    },
+    {
+      "id": "actionreason.proposal.unknown_effort",
+      "code": "unknown_effort",
+      "path": "internal/core/proposal.go",
+      "symbol": "proposalOutcome",
+      "statement": "return proposalFailed, proposalReason{\"unknown_effort\", nil, \"unknown effort\"}",
+      "expression": "\"unknown effort\"",
+      "when": "errors.Is(err, control.ErrUnknownEffort)",
+      "bindings": {},
+      "resolve": {},
+      "consumers": [
+        {
+          "path": "internal/chat/show.go",
+          "symbol": "proposalDone",
+          "expression": "fmt.Sprintf(\"Approved by %s, but proposal %d %s: %s.\", d.Principal, d.Number, not, f.proposalReason(d))"
+        },
+        {
+          "path": "internal/chat/proposal_reason.go",
+          "symbol": "proposalReason",
+          "expression": "catalog.Render(id, language, params)"
+        }
+      ]
+    },
+    {
+      "id": "actionreason.proposal.input_copies",
+      "code": "input_copies",
+      "path": "internal/core/proposal.go",
+      "symbol": "proposalOutcome",
+      "statement": "return proposalFailed, proposalReason{\"input_copies\", nil, errInputCopies.Error()}",
+      "expression": "errInputCopies.Error()",
+      "when": "errors.Is(err, errInputCopies)",
+      "bindings": {},
+      "resolve": {
+        "errInputCopies": "internal/core/attachments.go"
+      },
+      "consumers": [
+        {
+          "path": "internal/chat/show.go",
+          "symbol": "proposalDone",
+          "expression": "fmt.Sprintf(\"Approved by %s, but proposal %d %s: %s.\", d.Principal, d.Number, not, f.proposalReason(d))"
+        },
+        {
+          "path": "internal/chat/proposal_reason.go",
+          "symbol": "proposalReason",
+          "expression": "catalog.Render(id, language, params)"
+        }
+      ]
+    },
+    {
+      "id": "actionreason.proposal.no_input",
+      "code": "no_input",
+      "path": "internal/core/proposal.go",
+      "symbol": "proposalOutcome",
+      "statement": "return proposalFailed, proposalReason{\"no_input\", nil, \"the thread takes no input in its state\"}",
+      "expression": "\"the thread takes no input in its state\"",
+      "when": "errors.Is(err, session.ErrRefused)",
+      "bindings": {},
+      "resolve": {},
+      "consumers": [
+        {
+          "path": "internal/chat/show.go",
+          "symbol": "proposalDone",
+          "expression": "fmt.Sprintf(\"Approved by %s, but proposal %d %s: %s.\", d.Principal, d.Number, not, f.proposalReason(d))"
+        },
+        {
+          "path": "internal/chat/proposal_reason.go",
+          "symbol": "proposalReason",
+          "expression": "catalog.Render(id, language, params)"
+        }
+      ]
+    },
+    {
+      "id": "actionreason.proposal.deferred_changed",
+      "path": "internal/core/deferred_proposal.go",
+      "symbol": "answerProposal",
+      "statement": "outcome, reason = proposalFailed, \"deferred authorization or target changed\"",
+      "expression": "\"deferred authorization or target changed\"",
+      "when": "an approved deferred proposal whose authorityTx or targetTx refused",
+      "bindings": {},
+      "resolve": {},
+      "consumers": [
+        {
+          "path": "internal/chat/show.go",
+          "symbol": "proposalDone",
+          "expression": "fmt.Sprintf(\"Deferred instruction %d was not queued: proposal %d outcome %s. %s\", d.Deferred, d.Number, d.Outcome, d.Reason)"
+        }
+      ]
+    },
+    {
+      "id": "actionreason.held.unauthorized",
+      "path": "internal/core/away.go",
+      "symbol": "heldRefusalReason",
+      "statement": "return \"current person, scope or operation no longer authorizes this action\"",
+      "expression": "\"current person, scope or operation no longer authorizes this action\"",
+      "when": "errors.Is(err, ErrForbidden), errors.Is(err, ErrDisabled)",
+      "bindings": {},
+      "resolve": {},
+      "consumers": [
+        {
+          "path": "internal/chat/show.go",
+          "symbol": "rowsFor",
+          "expression": "\"Queued machine action refused: \" + d.Reason"
+        }
+      ]
+    },
+    {
+      "id": "actionreason.held.not_open",
+      "path": "internal/core/away.go",
+      "symbol": "heldRefusalReason",
+      "statement": "return \"the original request is no longer open\"",
+      "expression": "\"the original request is no longer open\"",
+      "when": "errors.Is(err, ErrNotOpen)",
+      "bindings": {},
+      "resolve": {},
+      "consumers": [
+        {
+          "path": "internal/chat/show.go",
+          "symbol": "rowsFor",
+          "expression": "\"Queued machine action refused: \" + d.Reason"
+        }
+      ]
+    },
+    {
+      "id": "actionreason.held.changed",
+      "path": "internal/core/away.go",
+      "symbol": "heldRefusalReason",
+      "statement": "return \"the original session, run, turn or request changed\"",
+      "expression": "\"the original session, run, turn or request changed\"",
+      "when": "errors.Is(err, errGuardEnded), errors.Is(err, session.ErrRefused)",
+      "bindings": {},
+      "resolve": {},
+      "consumers": [
+        {
+          "path": "internal/chat/show.go",
+          "symbol": "rowsFor",
+          "expression": "\"Queued machine action refused: \" + d.Reason"
+        }
+      ]
+    },
+    {
+      "id": "actionreason.held.unsafe",
+      "path": "internal/core/away.go",
+      "symbol": "heldRefusalReason",
+      "statement": "return \"the queued action could not safely target its original operation; it was not retried\"",
+      "expression": "\"the queued action could not safely target its original operation; it was not retried\"",
+      "when": "default",
+      "bindings": {},
+      "resolve": {},
+      "consumers": [
+        {
+          "path": "internal/chat/show.go",
+          "symbol": "rowsFor",
+          "expression": "\"Queued machine action refused: \" + d.Reason"
+        }
+      ]
+    },
+    {
+      "id": "actionreason.held.refused_notice",
+      "path": "internal/chat/show.go",
+      "symbol": "rowsFor",
+      "statement": "Text: \"Queued machine action refused: \" + d.Reason",
+      "expression": "\"Queued machine action refused: \" + d.Reason",
+      "when": "case \"machine_action\" with d.State == \"refused\"",
+      "bindings": {
+        "d.Reason": "reason"
+      },
+      "resolve": {},
+      "consumers": []
+    }
+  ],
+  "exclusions": [
+    {
+      "path": "internal/core/proposal.go",
+      "symbol": "proposalOutcome",
+      "statement": "return proposalRun, proposalReason{}",
+      "why": "the call ran; no refusal reason exists"
+    },
+    {
+      "path": "internal/core/proposal.go",
+      "symbol": "proposalOutcome",
+      "statement": "return proposalBusy, proposalReason{}",
+      "why": "busy: the outcome has no reason text; its chat sentence is a question/approval wrapper owned by #1760 / PR #1768"
+    },
+    {
+      "path": "internal/core/proposal.go",
+      "symbol": "proposalOutcome",
+      "statement": "return proposalEnded, proposalReason{}",
+      "why": "ended: the outcome has no reason text; its chat sentence is a question/approval wrapper owned by #1760 / PR #1768"
+    },
+    {
+      "path": "internal/core/proposal.go",
+      "symbol": "proposalOutcome",
+      "statement": "return proposalClosed, proposalReason{}",
+      "why": "closed: the outcome has no reason text; its chat sentence is a question/approval wrapper owned by #1760 / PR #1768"
+    },
+    {
+      "path": "internal/core/proposal.go",
+      "symbol": "proposalOutcome",
+      "statement": "return \"\", proposalReason{}",
+      "why": "the error may pass when retried; the proposal stays open and nothing is shown"
+    },
+    {
+      "path": "internal/core/deferred_proposal.go",
+      "symbol": "answerProposal",
+      "statement": "outcome, reason, next := proposalRefused, \"\", \"refused\"",
+      "why": "refused by a person (or approval succeeded): no reason text; the refused/queued wrappers are owned by #1760 / PR #1768"
+    },
+    {
+      "path": "internal/chat/show.go",
+      "symbol": "rowsFor",
+      "statement": "Text: d.Reason",
+      "why": "pending machine-action notice: its text is the runner's waiting reason, retained by #1735; not a refusal"
+    }
+  ],
+  "fallbacks": [
+    {
+      "id": "actionreason.proposal.unknown",
+      "consumers": [
+        {
+          "path": "internal/chat/proposal_reason.go",
+          "symbol": "proposalReason",
+          "expression": "catalog.Render(proposalReasonGeneric, language, map[string]string{})"
+        }
+      ],
+      "why": "an approved proposal's failure without a known reason_code (stored before codes, or from a newer daemon): a bounded generic reason, never a translation guessed from the stored English reason"
+    }
+  ]
+}

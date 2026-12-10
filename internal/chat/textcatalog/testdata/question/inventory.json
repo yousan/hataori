@@ -1,0 +1,266 @@
+{
+  "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01",
+  "entries": [
+    {
+      "id": "question.approve",
+      "path": "internal/chat/questions.go",
+      "function": "confirmationMessage",
+      "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01",
+      "source": "\"Approve\""
+    },
+    {
+      "id": "question.refuse",
+      "path": "internal/chat/questions.go",
+      "function": "confirmationMessage",
+      "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01",
+      "source": "\"Refuse\""
+    },
+    {
+      "id": "question.no_buttons",
+      "path": "internal/chat/questions.go",
+      "function": "confirmationMessage",
+      "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01",
+      "source": "\"\\nThis chat service shows no buttons, so this cannot be approved here.\""
+    },
+    {
+      "id": "question.withdrawn",
+      "path": "internal/chat/question_text.go",
+      "function": "questionEnd",
+      "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01",
+      "source": "\"(No longer waiting for an answer.)\""
+    },
+    {
+      "id": "question.answered",
+      "path": "internal/chat/question_text.go",
+      "function": "questionEnd",
+      "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01",
+      "source": "\"Answered: \"+answer"
+    },
+    {
+      "id": "question.interrupt.confirm",
+      "path": "internal/chat/show.go",
+      "function": "rowsFor",
+      "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01",
+      "source": "fmt.Sprintf(\"Interrupt thread %d?\", d.Target)"
+    },
+    {
+      "id": "question.interrupt.interrupted",
+      "path": "internal/chat/show.go",
+      "function": "rowsFor",
+      "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01",
+      "source": "fmt.Sprintf(\"Approved by %s: thread %d's turn was interrupted, and it got the reason.\", d.Principal, d.Target)"
+    },
+    {
+      "id": "question.interrupt.ended",
+      "path": "internal/chat/show.go",
+      "function": "rowsFor",
+      "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01",
+      "source": "fmt.Sprintf(\"Approved by %s, but thread %d's turn had already ended: nothing was interrupted.\", d.Principal, d.Target)"
+    },
+    {
+      "id": "question.interrupt.not_interrupted",
+      "path": "internal/chat/show.go",
+      "function": "rowsFor",
+      "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01",
+      "source": "fmt.Sprintf(\"Approved by %s, but thread %d's window did not take the interrupt: the reason was accepted and waits for the turn to end.\", d.Principal, d.Target)"
+    },
+    {
+      "id": "question.interrupt.refused",
+      "path": "internal/chat/show.go",
+      "function": "rowsFor",
+      "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01",
+      "source": "fmt.Sprintf(\"Refused by %s: thread %d was not interrupted.\", d.Principal, d.Target)"
+    },
+    {
+      "id": "question.proposal.heading",
+      "path": "internal/chat/show.go",
+      "function": "rowsFor",
+      "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01",
+      "source": "fmt.Sprintf(\"Proposal %d of the supervisor:\\n\", d.Number)+f.verbatim(proposalText(d))"
+    },
+    {
+      "id": "question.target.start",
+      "path": "internal/chat/show.go",
+      "function": "proposalText",
+      "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01",
+      "source": "fmt.Sprintf(\"start a thread in %s\", d.Repo)"
+    },
+    {
+      "id": "question.target.research",
+      "path": "internal/chat/show.go",
+      "function": "proposalText",
+      "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01",
+      "source": "fmt.Sprintf(\"start a read-only research thread, without the repository's settings, in %s\", d.Repo)"
+    },
+    {
+      "id": "question.target.send",
+      "path": "internal/chat/show.go",
+      "function": "proposalText",
+      "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01",
+      "source": "fmt.Sprintf(\"send to thread %d\", d.Target)"
+    },
+    {
+      "id": "question.target.deferred",
+      "path": "internal/chat/show.go",
+      "function": "proposalText",
+      "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01",
+      "source": "fmt.Sprintf(\"queue deferred instruction %d for the same worker of thread %d\", d.Deferred, d.Target)"
+    },
+    {
+      "id": "question.target.answer_suffix",
+      "path": "internal/chat/show.go",
+      "function": "proposalText",
+      "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01",
+      "source": "\", as the answer to its open question\""
+    },
+    {
+      "id": "question.setting.model",
+      "path": "internal/chat/show.go",
+      "function": "proposalText",
+      "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01",
+      "source": "\"model \"+d.Model"
+    },
+    {
+      "id": "question.setting.effort",
+      "path": "internal/chat/show.go",
+      "function": "proposalText",
+      "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01",
+      "source": "\"effort \"+d.Effort"
+    },
+    {
+      "id": "question.setting.machine",
+      "path": "internal/chat/show.go",
+      "function": "proposalText",
+      "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01",
+      "source": "\"machine \"+d.Machine"
+    },
+    {
+      "id": "question.result.not_started",
+      "path": "internal/chat/show.go",
+      "function": "proposalDone",
+      "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01",
+      "source": "\"was not started\""
+    },
+    {
+      "id": "question.result.not_sent",
+      "path": "internal/chat/show.go",
+      "function": "proposalDone",
+      "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01",
+      "source": "\"was not sent\""
+    },
+    {
+      "id": "question.proposal.sent",
+      "path": "internal/chat/show.go",
+      "function": "proposalDone",
+      "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01",
+      "source": "fmt.Sprintf(\"Approved by %s: proposal %d was sent to thread %d.\", d.Principal, d.Number, d.Target)"
+    },
+    {
+      "id": "question.proposal.started",
+      "path": "internal/chat/show.go",
+      "function": "proposalDone",
+      "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01",
+      "source": "fmt.Sprintf(\"Approved by %s: proposal %d started thread %d.\", d.Principal, d.Number, d.Target)"
+    },
+    {
+      "id": "question.proposal.refused",
+      "path": "internal/chat/show.go",
+      "function": "proposalDone",
+      "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01",
+      "source": "fmt.Sprintf(\"Refused by %s: proposal %d %s.\", d.Principal, d.Number, not)"
+    },
+    {
+      "id": "question.proposal.busy",
+      "path": "internal/chat/show.go",
+      "function": "proposalDone",
+      "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01",
+      "source": "fmt.Sprintf(\"Approved by %s, but thread %d was running a turn or waiting on a question: proposal %d %s.\", d.Principal, d.Target, d.Number, not)"
+    },
+    {
+      "id": "question.proposal.ended",
+      "path": "internal/chat/show.go",
+      "function": "proposalDone",
+      "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01",
+      "source": "fmt.Sprintf(\"Approved by %s, but the question of thread %d it answered was no longer open: proposal %d %s.\", d.Principal, d.Target, d.Number, not)"
+    },
+    {
+      "id": "question.proposal.closed",
+      "path": "internal/chat/show.go",
+      "function": "proposalDone",
+      "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01",
+      "source": "fmt.Sprintf(\"Approved by %s, but thread %d is closed: proposal %d %s.\", d.Principal, d.Target, d.Number, not)"
+    },
+    {
+      "id": "question.proposal.failed",
+      "path": "internal/chat/show.go",
+      "function": "proposalDone",
+      "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01",
+      "source": "fmt.Sprintf(\"Approved by %s, but proposal %d %s: %s.\", d.Principal, d.Number, not, f.proposalReason(d))"
+    },
+    {
+      "id": "question.proposal.deferred_queued",
+      "path": "internal/chat/show.go",
+      "function": "proposalDone",
+      "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01",
+      "source": "fmt.Sprintf(\"Approved by %s: deferred instruction %d is queued for the same worker of thread %d; delivery is not yet confirmed.\", d.Principal, d.Deferred, d.Target)"
+    },
+    {
+      "id": "question.proposal.deferred_not_queued",
+      "path": "internal/chat/show.go",
+      "function": "proposalDone",
+      "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01",
+      "source": "fmt.Sprintf(\"Deferred instruction %d was not queued: proposal %d outcome %s. %s\", d.Deferred, d.Number, d.Outcome, d.Reason)"
+    },
+    {
+      "id": "question.outside.notice",
+      "path": "internal/store/outside.go",
+      "function": "OutsideLine",
+      "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01",
+      "source": "\"hataori: this conversation is marked by outside text: \""
+    }
+  ],
+  "exclusions": [
+    {
+      "path": "internal/chat/questions.go",
+      "function": "questionMessage/press",
+      "reason": "Agent-authored question/options and ask:<request>#<index> tokens are opaque. Approve/Refuse are display labels only; choice indices, stored choices and answer tokens never change.",
+      "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01"
+    },
+    {
+      "path": "internal/chat/questions.go",
+      "function": "confirmationMessage/questionDone/fitted/cut",
+      "reason": "Verbatim quoting, button capability checks, trimming, rune limits, truncation ellipsis and newline joins remain producer formatting, not translation policy. Examples use already formatted values and preserve all joins, including the no-buttons leading newline.",
+      "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01"
+    },
+    {
+      "path": "internal/chat/show.go",
+      "function": "proposalText",
+      "reason": "Model/effort/machine/repository values and the question identifier are opaque. Commas, parentheses and final ASCII question mark remain formatting, reproduced in examples. The question identifier selects the existing suffix but is never rendered.",
+      "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01"
+    },
+    {
+      "path": "internal/chat/show.go",
+      "function": "proposalDone/rowsFor",
+      "reason": "Principal, reason, proposal/target/deferred IDs and unknown outcome strings are already formatted opaque values. Empty or unknown approval_answered outcomes yield no wording, not a new message. deferred run means queued with delivery unconfirmed; no delivered deferred-proposal wording exists in merged source, so none is invented. Ordinary send/run retains its sent wording.",
+      "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01"
+    },
+    {
+      "path": "internal/chat/show.go",
+      "function": "rowsFor and lifecycle helpers",
+      "reason": "Existing thread.* Reopen/Stop/trust/lifecycle entries and all unrelated event wrappers belong to sibling families (#1727/#1728). Agent question/options/reason/body text is excluded.",
+      "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01"
+    },
+    {
+      "path": "internal/chat/frontend.go",
+      "function": "verbatim",
+      "reason": "Surface-specific escaping/quoting is applied before opaque substitution. No runtime loader, language selection, events/reason codes, delivery, permission, adapter, or producer changes are made; parent integration and evidence remain with their owners.",
+      "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01"
+    },
+    {
+      "path": "internal/store/outside.go",
+      "function": "OutsideLine",
+      "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01",
+      "reason": "Source kind/id values are daemon-owned opaque identifiers, quoted with %q and joined before substitution; the notice does not include the outside text. Examples retain quoting, embedded newline escapes and literal template-like values."
+    }
+  ]
+}
