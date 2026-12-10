@@ -121,6 +121,13 @@
     "kind": "description"
   },
   {
+    "id": "command.description.agent",
+    "en": "Show the agent, model and effort of this hataori thread",
+    "ja": "この hataori スレッドのエージェント、モデル、推論の強度を表示",
+    "params": [],
+    "kind": "description"
+  },
+  {
     "id": "command.not_served",
     "en": "This hataori instance does not serve this channel: nothing was done. Use the command of the bot that serves it.",
     "ja": "この hataori インスタンスはこのチャンネルを担当していないため、何も実行していません。担当するボットのコマンドを使用してください。",
