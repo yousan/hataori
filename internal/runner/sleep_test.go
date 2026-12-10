@@ -256,7 +256,7 @@ func TestResumedAgentIgnoresEarlierBackgroundTasks(t *testing.T) {
 // A turn that failed, or was stopped, and left background tasks whose end is
 // never learned: they keep the session awake, against the idle period and a
 // Sleep, for the background wait after its last news. Tasks that a completed
-// turn left do so without a bound.
+// turn left do so for the longer completed wait (TestCompletedTurnsBackground*).
 func TestTasksAFailedTurnLeftKeepTheSessionAwakeForTheWait(t *testing.T) {
 	const wait = 3 * time.Second
 	for name, tc := range map[string]struct {
