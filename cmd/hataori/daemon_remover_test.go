@@ -28,3 +28,16 @@ func TestDaemonRemoverTakesCheckTimeout(t *testing.T) {
 		}
 	}
 }
+
+// The config's cleanup.unreadable_ignore reaches the daemon's remover
+// (#2134).
+func TestDaemonRemoverTakesUnreadableIgnore(t *testing.T) {
+	cfg, err := instance.ParseConfig([]byte(`{"owner": "o", "trigger": "!go", "idle": "30m", "cleanup": {"unreadable_ignore": ["gpg-agent"]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := daemonRemover(workspace.Maker{Root: t.TempDir()}, cfg.Cleanup)
+	if len(r.UnreadableIgnore) != 1 || r.UnreadableIgnore[0] != "gpg-agent" {
+		t.Errorf("unreadable ignore %q, want [gpg-agent]", r.UnreadableIgnore)
+	}
+}

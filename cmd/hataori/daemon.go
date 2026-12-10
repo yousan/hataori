@@ -824,7 +824,7 @@ type daemonServiceError struct{ error }
 // section.
 func daemonRemover(maker workspace.Maker, c instance.Cleanup) workspace.Remover {
 	return workspace.Remover{Maker: maker, Disposable: c.Disposable, OtherRoots: c.OtherRoots,
-		Retention: c.TrashRetention, Timeout: c.CheckTimeout}
+		Retention: c.TrashRetention, Timeout: c.CheckTimeout, UnreadableIgnore: c.UnreadableIgnore}
 }
 
 func removalPass(ctx context.Context, c *core.Core, age time.Duration, lg *slog.Logger) {
