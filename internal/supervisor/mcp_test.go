@@ -171,6 +171,11 @@ func TestClaudeCodeToolsList(t *testing.T) {
 						t.Fatal("start lacks typed machine option")
 					}
 					delete(props, "machine")
+					agent, ok := props["agent"].(map[string]any)
+					if !ok || agent["type"] != "string" {
+						t.Fatal("start lacks typed agent option")
+					}
+					delete(props, "agent") // additive option (#2140)
 					research := props["research"].(map[string]any)
 					description := research["description"].(string)
 					if !strings.HasSuffix(description, researchCapabilityNote) {

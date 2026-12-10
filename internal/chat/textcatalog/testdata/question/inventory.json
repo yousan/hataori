@@ -114,6 +114,13 @@
       "source": "\", as the answer to its open question\""
     },
     {
+      "id": "question.setting.agent",
+      "path": "internal/chat/show.go",
+      "function": "proposalText",
+      "inspected_sha": "2cdb8975e0fdfaeb5796356b6d59e3a24c611b01",
+      "source": "\"agent \"+d.Agent"
+    },
+    {
       "id": "question.setting.model",
       "path": "internal/chat/show.go",
       "function": "proposalText",
