@@ -1567,6 +1567,14 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 	if confined {
 		chosen = cmp.Or(r.Agent, a.c.Agent)
 	}
+	// Before anything else about the agent: a start that names one the
+	// instance does not run says which it may name.
+	if !a.c.knownAgent(chosen) {
+		_, agents := a.c.WorkerAgents(r.Scope)
+		a.c.Log.Warn("start refused", "scope", r.Scope, "agent", chosen, "reason", "unknown agent")
+		return 0, fmt.Errorf("core: start in %q: agent %q is not one this scope may start threads on (it may use: %s): %w",
+			r.Scope, chosen, agentList(agents), control.ErrUnknownAgent)
+	}
 	loginMachine := r.Machine
 	if confined {
 		loginMachine = store.LocalMachine
@@ -1577,14 +1585,6 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 	}
 	if subscriptionAllowed, loginErr = a.approvedDestinations(ctx, r.Scope, chosen, loginMachine, subscriptionAllowed); loginErr != nil {
 		return 0, loginErr
-	}
-	_, known := a.c.Agents[chosen]
-	if a.c.Agents == nil {
-		known = chosen == a.c.Agent
-	}
-	if !known {
-		a.c.Log.Warn("start refused", "scope", r.Scope, "agent", chosen, "reason", "unknown agent")
-		return 0, fmt.Errorf("core: start in %q: agent %q: %w", r.Scope, chosen, control.ErrUnknownAgent)
 	}
 	if r.Research && (a.c.CanOmitProjectSettings == nil || !a.c.CanOmitProjectSettings(chosen)) {
 		return 0, fmt.Errorf("core: settings-free research is unsupported by agent %q: it cannot omit the repository's project settings; no worker was created: %w", chosen, session.ErrRefused)

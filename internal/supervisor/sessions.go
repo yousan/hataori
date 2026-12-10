@@ -74,6 +74,11 @@ type Scope struct {
 	// WorkerResearch is derived from loaded ordinary-worker adapter metadata,
 	// independently of Agent, before assembling instructions/config digests.
 	WorkerResearch ResearchCapability
+	// WorkerAgent is the agent a thread it starts runs when its start names
+	// none, and WorkerAgents every agent a start may name (core's
+	// WorkerAgents); derived like WorkerResearch.
+	WorkerAgent  string
+	WorkerAgents []string
 	// Autonomy is Watch, Propose or Act: what its token's connection may
 	// do on its own (Caller). It is read when the token is bound, at each
 	// launch and after a restart.
