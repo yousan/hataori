@@ -1,0 +1,58 @@
+[
+  {
+    "id": "agentswitch.moved",
+    "en": "This thread moved to {{.agent}} because its agent's usage window is used up.",
+    "ja": "エージェントの利用枠を使い切ったため、このスレッドは {{.agent}} に移りました。",
+    "params": [
+      "agent"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "agentswitch.pending",
+    "en": "This thread will switch to {{.agent}} when the current turn ends.",
+    "ja": "現在のターンが終わったら、このスレッドは {{.agent}} に切り替わります。",
+    "params": [
+      "agent"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "agentswitch.not_applied",
+    "en": "The switch to {{.agent}} was not applied: {{.reason}}",
+    "ja": "{{.agent}} への切り替えは行われませんでした: {{.reason}}",
+    "params": [
+      "agent",
+      "reason"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "agentswitch.reason_not_configured",
+    "en": "the agent is no longer configured.",
+    "ja": "そのエージェントは設定から外れています。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "agentswitch.reason_unavailable",
+    "en": "the agent is not available on this thread's machine.",
+    "ja": "このスレッドのマシンではそのエージェントを使えません。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "agentswitch.reason_not_allowed",
+    "en": "the switch is not allowed.",
+    "ja": "この切り替えは許可されていません。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "agentswitch.reason_unknown",
+    "en": "the reason is not one this version can show.",
+    "ja": "この版では表示できない理由です。",
+    "params": [],
+    "kind": "text"
+  }
+]
