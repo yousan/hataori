@@ -85,13 +85,13 @@ func TestUncheckedCLINoticeLanguage(t *testing.T) {
 	for _, tc := range []struct {
 		instance, person, want string
 	}{
-		{"", "", "The configured claude-code CLI is version 2.1.999, which this hataori build has not been checked against. New threads may fail at start until this version is checked."},
-		{"en", "ja", "設定された claude-code の CLI はバージョン 2.1.999 で、この hataori のビルドでは確認していないバージョンです。確認が済むまで、新しいスレッドが開始時に失敗することがあります。"},
+		{"", "", "The configured agent-x CLI is version 2.1.999, which this hataori build has not been checked against. New threads may fail at start until this version is checked."},
+		{"en", "ja", "設定された agent-x の CLI はバージョン 2.1.999 で、この hataori のビルドでは確認していないバージョンです。確認が済むまで、新しいスレッドが開始時に失敗することがあります。"},
 	} {
 		t.Run(fmt.Sprintf("%q/%q", tc.instance, tc.person), func(t *testing.T) {
 			f := newFront(t, workspaces{})
 			reportLanguage(f, tc.instance, tc.person)
-			if err := f.fe.TellOwnerUncheckedCLI(context.Background(), "unchecked-cli:claude-code:2.1.999", "claude-code", "2.1.999"); err != nil {
+			if err := f.fe.TellOwnerUncheckedCLI(context.Background(), "unchecked-cli:agent-x:2.1.999", "agent-x", "2.1.999"); err != nil {
 				t.Fatal(err)
 			}
 			var posts []surface.Message
