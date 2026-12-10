@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Constructed, not captured: the layout of `hdiutil info -plist` with the
+     captured attach of detach-eject-busy.json and one unrelated image. Replace
+     it with a real capture when one exists. package.mjs checks the real listing
+     against the attach output on every build before detach relies on it. -->
+<plist version="1.0">
+<dict>
+	<key>framework</key>
+	<string>671.100.2</string>
+	<key>images</key>
+	<array>
+		<dict>
+			<key>autodiskmount</key>
+			<true/>
+			<key>image-encrypted</key>
+			<false/>
+			<key>image-path</key>
+			<string>/Library/Developer/CoreSimulator/Images/Runtime &amp; Tools.dmg</string>
+			<key>image-type</key>
+			<string>read-only disk image</string>
+			<key>owner-uid</key>
+			<integer>0</integer>
+			<key>removable</key>
+			<true/>
+			<key>system-entities</key>
+			<array>
+				<dict>
+					<key>content-hint</key>
+					<string>GUID_partition_scheme</string>
+					<key>dev-entry</key>
+					<string>/dev/disk3</string>
+					<key>potentially-mountable</key>
+					<false/>
+				</dict>
+				<dict>
+					<key>content-hint</key>
+					<string>41504653-0000-11AA-AA11-00306543ECAC</string>
+					<key>dev-entry</key>
+					<string>/dev/disk3s1</string>
+					<key>mount-point</key>
+					<string>/Library/Developer/CoreSimulator/Volumes/Runtime</string>
+					<key>potentially-mountable</key>
+					<true/>
+					<key>volume-kind</key>
+					<string>apfs</string>
+				</dict>
+			</array>
+			<key>writeable</key>
+			<false/>
+		</dict>
+		<dict>
+			<key>autodiskmount</key>
+			<true/>
+			<key>image-encrypted</key>
+			<false/>
+			<key>image-path</key>
+			<string>/Users/runner/work/hataori/hataori/desktop/out/dmg-layout-XITFDV/layout.dmg</string>
+			<key>image-type</key>
+			<string>read/write disk image</string>
+			<key>owner-uid</key>
+			<integer>501</integer>
+			<key>removable</key>
+			<true/>
+			<key>system-entities</key>
+			<array>
+				<dict>
+					<key>content-hint</key>
+					<string>GUID_partition_scheme</string>
+					<key>dev-entry</key>
+					<string>/dev/disk2</string>
+					<key>potentially-mountable</key>
+					<false/>
+				</dict>
+				<dict>
+					<key>content-hint</key>
+					<string>Apple_HFS</string>
+					<key>dev-entry</key>
+					<string>/dev/disk2s1</string>
+					<key>mount-point</key>
+					<string>/Users/runner/work/hataori/hataori/desktop/out/dmg-layout-XITFDV/mount</string>
+					<key>potentially-mountable</key>
+					<true/>
+					<key>volume-kind</key>
+					<string>hfs</string>
+				</dict>
+			</array>
+			<key>writeable</key>
+			<true/>
+		</dict>
+	</array>
+	<key>revision</key>
+	<string>671.100.2</string>
+	<key>vendor</key>
+	<string>Apple</string>
+</dict>
+</plist>

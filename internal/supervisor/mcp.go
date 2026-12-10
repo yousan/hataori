@@ -151,7 +151,7 @@ func object(props map[string]any, required ...string) map[string]any {
 }
 
 // readPartsNote ends read_file's description (#2147).
-const readPartsNote = " One call reads at most 64 KB: of a longer file it reads a part, without the version, and says the offset to read the next part from."
+const readPartsNote = " One call reads at most 64 KB: of a longer file it reads a part, without the version, and says the offset to read the next part from, and the fingerprint of the whole text: when two parts name different ones, the file changed between them, so read it again from offset 0."
 
 var number = map[string]any{"type": "integer", "description": "the thread's number, as list_threads shows it"}
 
@@ -198,6 +198,7 @@ var tools = []tool{
 			"machine": map[string]any{"type": "string", "description": "optional configured eligible machine key; refuses without fallback"},
 			"files":   workerFilesArg,
 			"text":    map[string]any{"type": "string", "description": "the first message; its first line becomes the title"},
+			"agent":   map[string]any{"type": "string", "description": "the coding agent the thread runs, one of those your instructions list for this channel; leave out for the channel's default. Name a model that agent runs, or leave model out"},
 			"model":   map[string]any{"type": "string", "description": "the model; leave out for the channel's default"},
 			"effort":  map[string]any{"type": "string", "description": "the effort; leave out for the channel's default", "enum": control.Efforts},
 			"research": map[string]any{"type": "boolean", "description": "true for a thread that only reads, to look something up: it starts without the repository's own settings and hooks, so that no dialog about them blocks it; " +
@@ -365,6 +366,7 @@ func (m *MCP) call(ctx context.Context, name string, raw json.RawMessage) (strin
 		Reason  string   `json:"reason"`
 		Repo    string   `json:"repo"`
 		Machine string   `json:"machine"`
+		Agent   string   `json:"agent"`
 		Model   string   `json:"model"`
 		Effort  string   `json:"effort"`
 		State   string   `json:"state"`
@@ -495,7 +497,7 @@ func (m *MCP) call(ctx context.Context, name string, raw json.RawMessage) (strin
 			return "", errors.New("bad arguments: repo and text are required")
 		}
 		id, err := api.Start(ctx, control.StartRequest{Machine: a.Machine, Key: newKey(), Scope: m.Scope, Repo: a.Repo,
-			Input: control.Input{Text: a.Text, ScopeFiles: a.Files}, Model: a.Model, Effort: a.Effort, Research: a.Research})
+			Input: control.Input{Text: a.Text, ScopeFiles: a.Files}, Agent: a.Agent, Model: a.Model, Effort: a.Effort, Research: a.Research})
 		if p := proposed(err); p != nil {
 			return fmt.Sprintf("Proposed as proposal %d: nothing is started until a person in this channel approves it in your thread. "+
 				"A wake tells you whether it was approved and what came of it.", p.Number), nil

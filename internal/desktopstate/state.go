@@ -308,6 +308,31 @@ func (s *State) LockLauncher() (*os.File, error) {
 	return f, nil
 }
 
+// LauncherRunning reports whether a launcher holds this instance's lease. It
+// briefly takes a shared probe lock, and a launcher starting in that instant
+// refuses as if another launcher were running, so use it only to explain a
+// failure that already happened. It never creates, removes or steals the lease.
+func (s *State) LauncherRunning() (bool, error) {
+	if err := RefuseCollision(s.desktop.Name(), "launcher.lock"); err != nil {
+		return false, err
+	}
+	f, err := nativehttp.OpenPrivateFile(s.desktop, "launcher.lock", os.O_RDONLY)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err != nil {
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return true, nil
+		}
+		return false, err
+	}
+	return false, syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+}
+
 func validSelection(d Selection) error {
 	if d.Intent != Running && d.Intent != Stopped || !filepath.IsAbs(d.Binary) || filepath.Clean(d.Binary) != d.Binary || d.Version == "" || len(d.Version) > 128 || strings.ContainsAny(d.Version, "/\\\x00\r\n") {
 		return errors.New("desktop: invalid managed selection")

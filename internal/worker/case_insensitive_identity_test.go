@@ -25,8 +25,12 @@ func identityFilesystem(t *testing.T) bool {
 	t.Helper()
 	dir := t.TempDir()
 	if runtime.GOOS == "darwin" {
-		image := filepath.Join(dir, "identity.sparseimage")
-		mount := filepath.Join(dir, "volume")
+		resolved, err := identityDirectory(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		image := filepath.Join(resolved, "identity.sparseimage")
+		mount := filepath.Join(resolved, "volume")
 		if err := os.Mkdir(mount, 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -41,11 +45,10 @@ func identityFilesystem(t *testing.T) bool {
 		run("attach", "-nobrowse", "-owners", "on", "-mountpoint", mount, image)
 		// Registered before fixture creation, so their open roots close first.
 		t.Cleanup(func() {
-			// Leave room for WaitDelay to close output pipes before one minute.
-			ctx, cancel := context.WithTimeout(context.Background(), 55*time.Second)
+			detachCtx, infoCtx, cancel := identityCleanupContexts(context.Background())
 			defer cancel()
-			err := retryIdentityDetach(ctx, func(ctx context.Context) identityDetachResult {
-				cmd := exec.CommandContext(ctx, "/usr/bin/hdiutil", "detach", mount)
+			hdiutil := func(ctx context.Context, args ...string) identityDetachResult {
+				cmd := exec.CommandContext(ctx, "/usr/bin/hdiutil", args...)
 				cmd.WaitDelay = time.Second
 				out, err := cmd.CombinedOutput()
 				code := -1
@@ -53,8 +56,13 @@ func identityFilesystem(t *testing.T) bool {
 					code = cmd.ProcessState.ExitCode()
 				}
 				return identityDetachResult{code, string(out), err}
-			}, waitIdentityDetach)
-			if err != nil {
+			}
+			detach := func(ctx context.Context) identityDetachResult { return hdiutil(ctx, "detach", mount) }
+			info := func(ctx context.Context) (string, error) {
+				result := hdiutil(ctx, "info")
+				return result.output, result.err
+			}
+			if err := detachIdentityFilesystem(detachCtx, infoCtx, mount, image, detach, info, os.Stat, waitIdentityDetach, t.Logf); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -95,8 +103,41 @@ type identityDetachResult struct {
 	err      error
 }
 
-func retryIdentityDetach(ctx context.Context, detach func(context.Context) identityDetachResult, wait func(context.Context, time.Duration) error) error {
+// hdiutil info reports canonical absolute image paths, even when TMPDIR is
+// relative or passes through a symlink.
+func identityDirectory(dir string) (string, error) {
+	if !filepath.IsAbs(dir) {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		// Keep symlink/.. semantics, including a logical PWD: Abs and Join
+		// would clean away .. before the symlink is resolved.
+		dir = cwd + string(filepath.Separator) + dir
+	}
+	return filepath.EvalSymlinks(dir)
+}
+
+// Keep the 55-second limit, which leaves WaitDelay room before one minute, and
+// reserve its last five seconds to record image state after a detach deadline.
+func identityCleanupContexts(parent context.Context) (context.Context, context.Context, context.CancelFunc) {
+	infoCtx, cancelInfo := context.WithTimeout(parent, 55*time.Second)
+	deadline, _ := infoCtx.Deadline()
+	detachCtx, cancelDetach := context.WithDeadline(infoCtx, deadline.Add(-5*time.Second))
+	return detachCtx, infoCtx, func() {
+		cancelDetach()
+		cancelInfo()
+	}
+}
+
+// The decision takes its commands and observations as arguments, so Linux
+// also exercises the macOS cleanup policy.
+func detachIdentityFilesystem(ctx, infoCtx context.Context, mount, image string,
+	detach func(context.Context) identityDetachResult, info func(context.Context) (string, error),
+	stat func(string) (os.FileInfo, error), wait func(context.Context, time.Duration) error, logf func(string, ...any),
+) error {
 	var attempts []string
+	busy := false
 	for attempt := 1; attempt <= 5; attempt++ {
 		if ctx.Err() != nil {
 			break
@@ -109,11 +150,48 @@ func retryIdentityDetach(ctx context.Context, detach func(context.Context) ident
 		if result.exitCode != 16 || attempt == 5 || ctx.Err() != nil {
 			break
 		}
+		busy = true
 		if err := wait(ctx, time.Second<<(attempt-1)); err != nil {
 			break
 		}
 	}
-	return fmt.Errorf("hdiutil detach failed (timeout: %v):\n%s", ctx.Err(), strings.Join(attempts, "\n"))
+	// Every failure records the raw image state, busy or not.
+	state, infoErr := info(infoCtx)
+	var unmounted bool
+	var mountErr error
+	// A failure counts as a finished cleanup only after a busy attempt, when a
+	// later attempt failed and both the mount and the image are verified gone.
+	if busy && len(attempts) > 1 {
+		unmounted, mountErr = identityMountAbsent(mount, stat)
+		if unmounted && mountErr == nil && infoErr == nil && !strings.Contains(state, image) {
+			logf("hdiutil detach: volume was verified detached:\n%s\nhdiutil info:\n%s", strings.Join(attempts, "\n"), state)
+			return nil
+		}
+	}
+	return fmt.Errorf("hdiutil detach failed (timeout: %v; not mounted: %t; mount check: %v):\n%s\nhdiutil info (error: %v):\n%s",
+		ctx.Err(), unmounted, mountErr, strings.Join(attempts, "\n"), infoErr, state)
+}
+
+// The mount path is no longer a mount point when it does not exist or has its
+// parent directory's device. Any other error leaves it unknown.
+func identityMountAbsent(mount string, stat func(string) (os.FileInfo, error)) (bool, error) {
+	mounted, err := stat(mount)
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	parent, err := stat(filepath.Dir(mount))
+	if err != nil {
+		return false, err
+	}
+	device, _, ok := fileIdentity(mounted)
+	parentDevice, _, parentOK := fileIdentity(parent)
+	if !ok || !parentOK {
+		return false, errors.New("filesystem device identity unavailable")
+	}
+	return device == parentDevice, nil
 }
 
 func waitIdentityDetach(ctx context.Context, delay time.Duration) error {
@@ -124,70 +202,6 @@ func waitIdentityDetach(ctx context.Context, delay time.Duration) error {
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
-	}
-}
-
-func TestIdentityDetachRetry(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		codes   []int
-		wantErr bool
-	}{
-		{"Success", []int{0}, false},
-		{"BusyThenSuccess", []int{16, 0}, false},
-		{"BusyThenOtherFailure", []int{16, 1}, true},
-		{"FiveBusyAttempts", []int{16, 16, 16, 16, 16}, true},
-		{"OtherFailure", []int{1}, true},
-		{"StartFailure", []int{-1}, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			calls, waits := 0, 0
-			err := retryIdentityDetach(context.Background(), func(context.Context) identityDetachResult {
-				if calls >= len(tc.codes) {
-					t.Fatal("unexpected detach attempt")
-				}
-				code := tc.codes[calls]
-				calls++
-				var err error
-				if code != 0 {
-					err = fmt.Errorf("detach exit %d", code)
-				}
-				return identityDetachResult{code, fmt.Sprintf("output %d", calls), err}
-			}, func(_ context.Context, delay time.Duration) error {
-				if want := time.Second << waits; delay != want {
-					t.Fatalf("backoff = %s, want %s", delay, want)
-				}
-				waits++
-				return nil
-			})
-			if (err != nil) != tc.wantErr || calls != len(tc.codes) || waits != calls-1 {
-				t.Fatalf("detach: calls=%d waits=%d err=%v", calls, waits, err)
-			}
-			if err != nil {
-				for i, code := range tc.codes {
-					want := fmt.Sprintf("attempt %d: exit %d: detach exit %d: output %d", i+1, code, code, i+1)
-					if !strings.Contains(err.Error(), want) {
-						t.Fatalf("missing attempt diagnostic %q: %v", want, err)
-					}
-				}
-			}
-		})
-	}
-}
-
-func TestIdentityDetachDeadline(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	calls := 0
-	err := retryIdentityDetach(ctx, func(context.Context) identityDetachResult {
-		calls++
-		return identityDetachResult{16, "busy output", errors.New("busy")}
-	}, func(ctx context.Context, _ time.Duration) error {
-		// Keep the backoff timer later than the deadline to avoid a timer race.
-		return waitIdentityDetach(ctx, 2*time.Second)
-	})
-	if err == nil || calls != 1 || !strings.Contains(err.Error(), "timeout: context deadline exceeded") || !strings.Contains(err.Error(), "attempt 1: exit 16: busy: busy output") {
-		t.Fatalf("deadline did not stop retries with diagnostics: calls=%d err=%v", calls, err)
 	}
 }
 
