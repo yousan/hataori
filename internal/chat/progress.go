@@ -205,3 +205,16 @@ func terminalURL(base string, id control.ThreadID) string {
 	u.RawQuery = q.Encode()
 	return u.String()
 }
+
+// progressText is the English text of the quiet-gap progress line. Status
+// cards replaced the line, so no front end posts it any more; it stays as the
+// source of the English text that internal/chat/textcatalog and
+// progressLineText check against.
+func progressText(el time.Duration, tools []tool) string {
+	el = el.Truncate(time.Second)
+	s := "Still working: " + duration(el) + " without output."
+	if len(tools) > 0 {
+		s += " Running " + tools[len(tools)-1].name + "."
+	}
+	return s
+}

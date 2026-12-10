@@ -233,13 +233,13 @@
   },
   {
     "id": "thread.reopen.refused",
-    "path": "internal/chat/reopen.go",
-    "symbol": "pressReopen",
-    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "path": "internal/chat/reopen_reason.go",
+    "symbol": "reopenRefusedText",
+    "sha": "81f96bcbdd115f04309a465b90d447a43bf673df",
     "literals": [
-      "Not reopened: "
+      "thread.reopen.refused"
     ],
-    "expression": "\"Not reopened: \" + refusal.Reason"
+    "expression": "catalog.Render(\"thread.reopen.refused\", language, map[string]string{\"reason\": reason})"
   },
   {
     "id": "thread.button.reopen",
@@ -269,7 +269,11 @@
     "literals": [
       "Start without this repository's settings"
     ],
-    "expression": "labelWithout"
+    "expression": "labelWithout",
+    "catalog": "#1964",
+    "constants": {
+      "labelWithout": "\"Start without this repository's settings\""
+    }
   },
   {
     "id": "thread.button.trust",
@@ -279,7 +283,11 @@
     "literals": [
       "Trust and start"
     ],
-    "expression": "labelTrust"
+    "expression": "labelTrust",
+    "catalog": "#1964",
+    "constants": {
+      "labelTrust": "\"Trust and start\""
+    }
   },
   {
     "id": "thread.button.close",
@@ -289,7 +297,11 @@
     "literals": [
       "Do not start"
     ],
-    "expression": "labelClose"
+    "expression": "labelClose",
+    "catalog": "#1964",
+    "constants": {
+      "labelClose": "\"Do not start\""
+    }
   },
   {
     "id": "thread.trust.config",
@@ -302,7 +314,11 @@
       "\" in hataori's config, and start again.",
       "\nWhat to do next: "
     ],
-    "expression": "\"\\nWhat to do next: \" + config"
+    "expression": "\"\\nWhat to do next: \" + config",
+    "catalog": "#1964",
+    "constants": {
+      "config": "`list ` + files + ` under \"trust_files\" of the scope \"` + sf.scope + `\" in hataori's config, and start again.`"
+    }
   },
   {
     "id": "thread.trust.choices",
@@ -323,7 +339,14 @@
       ": close this thread.",
       "\nOr "
     ],
-    "expression": "\"\\nWhat to do next: choose below.\" + \"\\n- \" + labelWithout + \": the thread runs without the repository's own settings files, so their hooks and commands never run; \" + \"it still reads the code and its instructions. Every later start of this thread does the same.\" + \"\\n- \" + labelTrust + \" (the owner only): trust \" + files + \" for this channel's threads on \" + repo + \", and start.\" + \"\\n- \" + labelClose + \": close this thread.\" + \"\\nOr \" + config"
+    "expression": "\"\\nWhat to do next: choose below.\" + \"\\n- \" + labelWithout + \": the thread runs without the repository's own settings files, so their hooks and commands never run; \" + \"it still reads the code and its instructions. Every later start of this thread does the same.\" + \"\\n- \" + labelTrust + \" (the owner only): trust \" + files + \" for this channel's threads on \" + repo + \", and start.\" + \"\\n- \" + labelClose + \": close this thread.\" + \"\\nOr \" + config",
+    "catalog": "#1964",
+    "constants": {
+      "labelWithout": "\"Start without this repository's settings\"",
+      "labelTrust": "\"Trust and start\"",
+      "labelClose": "\"Do not start\"",
+      "config": "`list ` + files + ` under \"trust_files\" of the scope \"` + sf.scope + `\" in hataori's config, and start again.`"
+    }
   },
   {
     "id": "thread.trust.chosen_without",
@@ -334,7 +357,8 @@
       "Started without this repository's settings by ",
       "."
     ],
-    "expression": "\"Started without this repository's settings by \" + who + \".\""
+    "expression": "\"Started without this repository's settings by \" + who + \".\"",
+    "catalog": "#1964"
   },
   {
     "id": "thread.trust.chosen_trusted",
@@ -346,7 +370,8 @@
       " for this channel's threads on ",
       ": starting again."
     ],
-    "expression": "\"Trusted by \" + who + \" for this channel's threads on \" + repo + \": starting again.\""
+    "expression": "\"Trusted by \" + who + \" for this channel's threads on \" + repo + \": starting again.\"",
+    "catalog": "#1964"
   },
   {
     "id": "thread.trust.chosen_closed",
@@ -357,7 +382,8 @@
       "Not started: closed by ",
       "."
     ],
-    "expression": "\"Not started: closed by \" + who + \".\""
+    "expression": "\"Not started: closed by \" + who + \".\"",
+    "catalog": "#1964"
   },
   {
     "id": "thread.trust.unknown_person",
@@ -367,7 +393,8 @@
     "literals": [
       "a person"
     ],
-    "expression": "\"a person\""
+    "expression": "\"a person\"",
+    "catalog": "#1964"
   },
   {
     "id": "thread.stop.stopping",
@@ -382,12 +409,11 @@
   {
     "id": "thread.stop.refused",
     "path": "internal/chat/stopbutton.go",
-    "symbol": "pressStop",
-    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "symbol": "stopRefusedText",
+    "sha": "9d74ca322b85cef48cdaef92c7850ca157d015fc",
     "literals": [
-      "Nothing was stopped: ",
-      "."
+      "thread.stop.refused"
     ],
-    "expression": "\"Nothing was stopped: \" + err.Error() + \".\""
+    "expression": "catalog.Render(\"thread.stop.refused\", language, map[string]string{\"reason\": reason})"
   }
 ]

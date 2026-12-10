@@ -60,7 +60,15 @@ var (
 // person, such as the open supervisor thread that keeps a closed one from
 // being reopened. Nothing changed. It matches ErrReopenRefused.
 type ReopenRefused struct {
+	// Reason is the English sentence, the error's text and the control
+	// socket's message.
 	Reason string
+	// Code names the reason, stable across versions, and Params are its
+	// named parameters, for a chat front end that renders the reason in
+	// the language of the thread's scope. Neither goes on the control
+	// socket. A refusal without a known code is shown as a generic one.
+	Code   string
+	Params map[string]string
 }
 
 func (e *ReopenRefused) Error() string { return "not reopened: " + e.Reason }
@@ -482,6 +490,17 @@ type Caller struct {
 	// the effort the proposal showed. The daemon sets it when it binds the
 	// caller; zero AsksIn refuses every Start and Send. Since protocol 3.26.
 	Propose bool
+	// ProposeOutside also requires proposals while the conversation in
+	// AsksIn has outside text. Checked at every call, never cached with a
+	// token. This is daemon-owned policy, not a socket argument.
+	ProposeOutside bool
+	// ConversationKey binds tools to the logical conversation of their
+	// launch, including while its finished agent drains late reports. Nil
+	// is the current conversation. It is never supplied on the socket.
+	ConversationKey *string
+	// OutsideSends bounds marked proposals in an hour; zero leaves this
+	// policy off and a negative value permits none. Daemon-owned.
+	OutsideSends int
 	// OrdinaryOnly refuses, with ErrForbidden, the caller's input to a
 	// confined thread, whichever it is, its own included (ThreadKind): its
 	// Send, whether it runs or is a proposal, its AskInterrupt of one, and
@@ -696,6 +715,10 @@ type Input struct {
 	Attachments []IncomingFile `json:"-"`
 	Files       []InputFile    `json:"-"`
 	Text        string         `json:"text"`
+	// Outside is set only inside the daemon by the part giving outside
+	// text. It is committed with the input, before any agent sees it. No
+	// socket client or session tool can supply it.
+	Outside []OutsideText `json:"-"`
 	// Link is the conversation the input came through, a link of the
 	// thread; absent for input from outside chat. The core keeps it only
 	// when it is one of the thread's links, and the input event names it,
@@ -884,6 +907,14 @@ type ThreadInfo struct {
 	// Kind is what the thread is to its scope; empty from a daemon of
 	// before 3.38.
 	Kind ThreadKind `json:"kind,omitempty"`
+	// Outside identifies the current conversation's permanent mark.
+	// LastOutside keeps the last turn's mark when its conversation ended.
+	// Since protocol 4.11.
+	Outside     []OutsideText `json:"outside,omitempty"`
+	LastOutside []OutsideText `json:"last_outside,omitempty"`
+	// LastTurn is what the thread's last turn did: its tool calls and the
+	// split of its tokens. Absent before its first turn. Since 4.13.
+	LastTurn *TurnCost `json:"last_turn,omitempty"`
 }
 
 // MachineAvailability is an observation, never a session state or authority.
@@ -907,6 +938,17 @@ type Attachment struct {
 type Context struct {
 	Used int64 `json:"used"`
 	Size int64 `json:"size"` // the context window
+}
+
+// TurnCost is what one turn did: the tools it called, its subagents'
+// included, and the tokens of the agent's report with the turn's highest
+// total, split. Since 4.13.
+type TurnCost struct {
+	Tools      int64 `json:"tools"`       // the tool_started events of the turn
+	Input      int64 `json:"input"`       // tokens read without a cache
+	CacheRead  int64 `json:"cache_read"`  // tokens read from a cache
+	CacheWrite int64 `json:"cache_write"` // tokens written to a cache
+	Output     int64 `json:"output"`
 }
 
 // TokenCount counts tokens: input, output, cache reads and cache writes
@@ -1018,9 +1060,11 @@ type WorkspaceState struct {
 	// Fetched is when the remote-tracking refs were last updated, by a
 	// fetch, a push or the clone; absent when the repository does not say.
 	Fetched *time.Time `json:"fetched,omitempty"`
-	// FiltersDisabled says configured Git filters were disabled for this
-	// read. The file/line counts compare raw bytes; even an unchanged
-	// filter-managed file may appear modified after its cached times change.
+	// FiltersDisabled says a file the counts include is under a configured
+	// Git filter, which was disabled for this read. The file/line counts
+	// compare its raw bytes; even an unchanged filter-managed file may appear
+	// modified after its cached times change. A filter that no such file
+	// uses is disabled too, but does not set it.
 	FiltersDisabled bool `json:"filters_disabled,omitempty"`
 }
 

@@ -410,7 +410,7 @@ func (d *Driver) EditDecoration(ctx context.Context, ref surface.MessageRef, m s
 }
 
 func (d *Driver) edit(ctx context.Context, ref surface.MessageRef, m surface.Message, client rest.Client) error {
-	hadReport := len(m.Links) > 0 || m.AttachmentNotice != ""
+	hadReport := len(m.Links) > 0 || m.AttachmentNotice != "" || m.AttachmentText != ""
 	var renderErr error
 	m, renderErr = d.renderLinks(m)
 	if renderErr != nil {
