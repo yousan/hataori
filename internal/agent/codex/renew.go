@@ -22,6 +22,9 @@ import (
 // inside the confinement it cannot, as the login is read-only there (#2197).
 const loginRenewAge = 7 * 24 * time.Hour
 
+// renewTimeout bounds one refresh; tests shorten it.
+var renewTimeout = 30 * time.Second
+
 // renewMu keeps two launches from refreshing at once: a refresh token is
 // used once, and a second refresh with the same one fails.
 var renewMu sync.Mutex
@@ -39,7 +42,7 @@ func (a *Adapter) renewLogin(spec agent.Spec, auth string) error {
 	if time.Since(before.ModTime()) < loginRenewAge {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), renewTimeout)
 	defer cancel()
 	if err := a.refreshLogin(ctx, spec); err != nil {
 		return fmt.Errorf("it is %d days old, and refreshing it failed: %w", int(time.Since(before.ModTime())/(24*time.Hour)), err)
@@ -76,6 +79,11 @@ func (a *Adapter) refreshLogin(ctx context.Context, spec agent.Spec) error {
 		cmd.Wait()
 		stop.Stop()
 	}()
+	// The context's end kills only the process started; a child of it (a
+	// launcher's real binary) may keep the pipes open, so close them too, or
+	// a hung refresh would block the read, and renewMu, for good.
+	unblock := context.AfterFunc(ctx, func() { stdout.Close(); stdin.Close() })
+	defer unblock()
 	lines := bufio.NewScanner(stdout)
 	lines.Buffer(make([]byte, 64*1024), 4*1024*1024)
 	send := func(m map[string]any) error {

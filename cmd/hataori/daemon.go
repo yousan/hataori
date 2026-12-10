@@ -1130,7 +1130,8 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 			fe.ReportDraft = func(ctx context.Context, id int64, pos uint64) (report.Draft, uint64, error) {
 				return report.LoadFailure(ctx, st.DB, id, pos, liveReportIdentity(c.Runner), reportIssueURL)
 			}
-			fe.ReportSummary = func(ctx context.Context, id int64, pos uint64) (report.Draft, error) {
+			fe.ReportSummary = func(ctx context.Context, id int64, pos uint64) (d report.Draft, err error) {
+				defer func() { summaryLoginLost(ctx, c.Machine, id, err, lg) }()
 				if tracker != nil {
 					return requestedTrackerSummary(ctx, root, cfg, st.DB, id, pos, liveReportIdentity(c.Runner))
 				}

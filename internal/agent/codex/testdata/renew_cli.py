@@ -9,13 +9,16 @@ Next to the login directory ($CODEX_HOME/..):
   fixture-mode            "refresh" (default): an account/read that asks for a
                           refresh rewrites auth.json, as the CLI does;
                           "fail": it ends with status 1 and answers nothing;
-                          "stale": it answers and leaves auth.json as it is
+                          "stale": it answers and leaves auth.json as it is;
+                          "hang": it never answers, and leaves a child that
+                          holds its output open until its input closes
   fixture-refreshes       one line per account/read that asked for a refresh
   fixture-requests.jsonl  every line app-server was sent
 """
 import json
 import os
 import sys
+import time
 
 here = os.path.dirname(os.path.abspath(__file__))
 capture = os.path.join(here, "0.163.0", "login_status")
@@ -52,6 +55,11 @@ def app_server():
                 m = mode()
                 if m == "fail":
                     return 1
+                if m == "hang":
+                    if os.fork() == 0:
+                        sys.stdin.read()
+                        os._exit(0)
+                    time.sleep(3600)
                 if m != "stale":
                     auth = os.path.join(login, "auth.json")
                     with open(auth + ".tmp", "w") as a:

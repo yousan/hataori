@@ -7,14 +7,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/yousan/hataori/internal/agent"
 	"github.com/yousan/hataori/internal/host"
 	"github.com/yousan/hataori/internal/instance"
 	"github.com/yousan/hataori/internal/report"
 	"github.com/yousan/hataori/internal/reportturn"
+	"github.com/yousan/hataori/internal/session"
 )
 
 func reportSummaryHostMain(args []string, stderr io.Writer) int {
@@ -34,6 +37,22 @@ func requestedReportSummary(ctx context.Context, root string, cfg *instance.Conf
 		return report.Draft{}, err
 	}
 	return report.Summarize(ctx, db, thread, pos, identity, reportIssueURL, summaryTurn(abs, cfg))
+}
+
+// summaryLoginLost records on the live machine m that the summary turn for
+// the thread was refused because its agent's stored login cannot be used
+// (agent.LoginError), so the owner is told as for any expired login. The
+// turn runs on a private store, which the login relay does not watch.
+func summaryLoginLost(ctx context.Context, m *session.Machine, thread int64, err error, log *slog.Logger) {
+	var lost *agent.LoginError
+	if m == nil || !errors.As(err, &lost) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if e := m.LoginRefusedFor(ctx, lost.Agent, thread); e != nil {
+		log.Error("report summary: recording a login outage", "thread", thread, "err", e)
+	}
 }
 
 // runSummaryTurn is reportturn.Run; tests replace it to see what a summary

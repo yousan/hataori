@@ -104,25 +104,33 @@ func (m *Machine) recordLogin(ctx context.Context, tx *store.Tx, agentName strin
 
 	switch {
 	case e.Outcome == Failure && e.Reason == string(agent.Login):
-		if !open {
-			res, err := tx.ExecContext(ctx, `INSERT INTO login_outages (machine, agent, config_dir, opened_at) VALUES (?, ?, ?, ?)`, machine, l.Agent, l.Dir, now)
-			if err != nil {
-				return fmt.Errorf("session: open login outage: %w", err)
-			}
-			outage, _ = res.LastInsertId()
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO login_outage_threads (outage_id, thread_id) VALUES (?, ?)`,
-			outage, thread); err != nil {
-			return fmt.Errorf("session: login outage: %w", err)
-		}
-		if open {
-			return nil
-		}
-		return appendLogin(ctx, tx, id, KindLoginLost, map[string]any{"agent": agentName, "outage": outage, "thread": thread})
+		return loginLost(ctx, tx, l, machine, outage, thread, id, now)
 	case e.Outcome != Failure && open:
 		return closeOutage(ctx, tx, agentName, outage, id, now)
 	}
 	return nil
+}
+
+// loginLost opens the login's outage on machine, or joins outage when it is
+// already open (not 0), for the thread; login_lost is written only when it
+// opens the outage.
+func loginLost(ctx context.Context, tx *store.Tx, l Login, machine string, outage, thread int64, id control.ThreadID, now int64) error {
+	open := outage != 0
+	if !open {
+		res, err := tx.ExecContext(ctx, `INSERT INTO login_outages (machine, agent, config_dir, opened_at) VALUES (?, ?, ?, ?)`, machine, l.Agent, l.Dir, now)
+		if err != nil {
+			return fmt.Errorf("session: open login outage: %w", err)
+		}
+		outage, _ = res.LastInsertId()
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO login_outage_threads (outage_id, thread_id) VALUES (?, ?)`,
+		outage, thread); err != nil {
+		return fmt.Errorf("session: login outage: %w", err)
+	}
+	if open {
+		return nil
+	}
+	return appendLogin(ctx, tx, id, KindLoginLost, map[string]any{"agent": l.Agent, "outage": outage, "thread": thread})
 }
 
 // LoginRefused records that a launch of the session was refused because its
@@ -135,6 +143,26 @@ func (m *Machine) LoginRefused(ctx context.Context, agentName string, sessionID 
 			return fmt.Errorf("session: login: %w", err)
 		}
 		return m.recordLogin(ctx, tx, agentName, sessionID, thread, control.ThreadID(thread), Ended{Outcome: Failure, Reason: string(agent.Login)})
+	})
+}
+
+// LoginRefusedFor records that a launch outside any session of the store,
+// on this machine, was refused because the agent's default login (the one of
+// a session with no directory of its own) cannot be used: it opens, or
+// joins, that login's outage for the thread the launch was made for, so the
+// login relay offers a new login as it does for a turn failing with reason
+// login.
+func (m *Machine) LoginRefusedFor(ctx context.Context, agentName string, thread int64) error {
+	l := Login{Agent: agentName}
+	if m.LoginDir != nil {
+		l.Dir = m.LoginDir(agentName, agent.Spec{})
+	}
+	return m.Store.Update(ctx, func(tx *store.Tx) error {
+		outage, err := openMachineOutage(ctx, tx, l, store.LocalMachine)
+		if err != nil {
+			return err
+		}
+		return loginLost(ctx, tx, l, store.LocalMachine, outage, thread, control.ThreadID(thread), time.Now().UnixMilli())
 	})
 }
 

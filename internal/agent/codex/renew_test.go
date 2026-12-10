@@ -155,6 +155,31 @@ func TestConfinedLaunchRefusedWhenRenewalFails(t *testing.T) {
 	}
 }
 
+// A refresh that hangs ends at the timeout as a login failure, even when a
+// child of the CLI still holds its output open: the launch does not hang.
+func TestConfinedLaunchRenewalTimesOut(t *testing.T) {
+	f := newRenewFixture(t, 9*24*time.Hour, "hang")
+	defer func(d time.Duration) { renewTimeout = d }(renewTimeout)
+	renewTimeout = time.Second
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.adapter.Launch(f.spec())
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		var lost *agent.LoginError
+		if !errors.As(err, &lost) {
+			t.Fatalf("want a login error, got %v", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the launch hangs on a refresh that does not answer")
+	}
+	if b, _ := os.ReadFile(f.auth); string(b) != "synthetic-auth" {
+		t.Fatal("stored login changed")
+	}
+}
+
 // A login not near its expiry is used as it is: app-server is not started.
 func TestConfinedLaunchKeepsRecentLogin(t *testing.T) {
 	f := newRenewFixture(t, time.Hour, "refresh")
