@@ -139,11 +139,18 @@ var fullscreenNotices = []string{
 }
 
 const (
-	trustYes    = "Yes, I trust this folder"
-	trustNo     = "No, exit"
-	trustFooter = "Enter to confirm · Esc to cancel"
-	cursorMark  = "❯"
+	trustYes   = "Yes, I trust this folder"
+	trustNo    = "No, exit"
+	cursorMark = "❯"
 )
+
+// trustFooters are the dialog's last line as the CLI is known to write it:
+// up to 2.1.340 (testdata/2.1.322/trust and later), and in lower case since
+// 2.1.341 (#2177, testdata/2.1.341/trust). Only these are read.
+var trustFooters = []string{
+	"Enter to confirm · Esc to cancel",
+	"enter to confirm · esc to cancel",
+}
 
 // The keys the codec sends: one move toward the line that says yes at a
 // time, then Enter once the cursor is on it.
@@ -187,7 +194,7 @@ func trustDialog(screen []screenLine, dir string) (cursor, yes int, files []stri
 	lines := trimLines(lineTexts(raw)) // the same lines: raw has no blank ones at its ends
 	footer := -1
 	for i, l := range lines {
-		if l == trustFooter {
+		if slices.Contains(trustFooters, l) {
 			footer = i
 		}
 	}
