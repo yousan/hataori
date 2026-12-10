@@ -69,3 +69,49 @@ func Kill(path string) {
 	}
 	syscall.Kill(-pid, syscall.SIGKILL)
 }
+
+// waitEnd bounds how long KillHost waits for a host to stop, and for what
+// it killed to end.
+const waitEnd = 5 * time.Second
+
+// KillHost is Kill for the pid file of a host, which starts a command in a
+// process group of its own and records the command's pid in its own file
+// only once the command started. Killed in between, the host would leave a
+// command that no pid file names, and that runs on in the test's
+// directories (#2024). So a host that still runs is stopped first, so that
+// it starts nothing more; then its children are killed, each with the group
+// it leads, and then the host. KillHost returns once all of them ended, or
+// after a few seconds.
+func KillHost(path string) {
+	pid, ok := PID(path)
+	if !ok {
+		return
+	}
+	if errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
+		Kill(path) // what a gone host left in its group
+		return
+	}
+	syscall.Kill(pid, syscall.SIGSTOP)
+	deadline := time.Now().Add(waitEnd)
+	for !stopped(pid) && !Ended(pid) && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	killed := []int{pid}
+	for _, c := range children(pid) {
+		if pg, err := syscall.Getpgid(c); err == nil && pg == c {
+			syscall.Kill(-c, syscall.SIGKILL)
+		}
+		syscall.Kill(c, syscall.SIGKILL)
+		killed = append(killed, c)
+	}
+	if pg, err := syscall.Getpgid(pid); err == nil && pg != pid {
+		syscall.Kill(pid, syscall.SIGKILL)
+	} else {
+		syscall.Kill(-pid, syscall.SIGKILL)
+	}
+	for _, p := range killed {
+		for !Ended(p) && time.Now().Before(deadline.Add(waitEnd)) {
+			time.Sleep(time.Millisecond)
+		}
+	}
+}
