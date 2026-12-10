@@ -52,19 +52,23 @@ export interface ChatTree {
 // reported one (a surface without a layout): the page then draws the
 // scopes as before. all is every thread the caller may see; shown says
 // whether the choice of threads shows a thread (shows, with openInChat);
-// matches whether the filter q finds a thread.
+// matches whether the filters, the text q and the states, find a thread.
+// states says whether a state filter is on: it finds only hataori
+// threads, so the chat's other threads, which have no state, and the
+// channels where it finds nothing are left out (#1861).
 export function chatTree(
   layouts: readonly ChatLayout[] | null,
   all: readonly ThreadInfo[],
   shown: (x: ThreadInfo) => boolean,
   q: string,
   matches: (x: ThreadInfo) => boolean,
+  states = false,
 ): ChatTree | null {
   const ls = (layouts ?? []).filter((l) => l.groups.length > 0);
   if (ls.length === 0) return null;
-  const filtering = q.trim() !== "";
+  const filtering = q.trim() !== "" || states;
   const f = q.trim().toLowerCase();
-  const named = (name: string | undefined) => !filtering || (name ?? "").toLowerCase().includes(f);
+  const named = (name: string | undefined) => f === "" || (name ?? "").toLowerCase().includes(f);
   const byID = new Map(all.map((x) => [x.id, x]));
   const inChat = new Set<number>();
   const scopes = new Set<string>();
@@ -87,7 +91,7 @@ export function chatTree(
           const x = ownThread(th.thread, c.scope, byID) ? byID.get(th.thread!) : undefined;
           if (x) {
             if (x.state !== "asleep" && shown(x) && matches(x)) items.push({ kind: "thread", x });
-          } else if (named(th.name)) {
+          } else if (!states && named(th.name)) {
             items.push({ kind: "chat", key: `chat:${l.client}/${th.id}`, name: th.name ?? "", url: th.url });
           }
         }
@@ -101,7 +105,7 @@ export function chatTree(
           for (const x of rest) items.push({ kind: "thread", x });
           archived = all.filter((x) => x.scope === c.scope && x.state === "asleep" && matches(x)).sort(newestFirst);
         }
-        if (filtering && items.length === 0 && archived.length === 0 && (c.scope || !named(c.name))) continue;
+        if (filtering && items.length === 0 && archived.length === 0 && (c.scope || states || !named(c.name))) continue;
         channels.push({
           key: c.scope ? `scope:${c.scope}` : `chan:${l.client}/${c.id}`,
           scope: c.scope,
