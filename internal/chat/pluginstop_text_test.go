@@ -3,10 +3,13 @@ package chat
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/surface"
@@ -178,16 +181,49 @@ func TestStoppedInputIsReportedInTheScopesLanguage(t *testing.T) {
 				fe.Scopes = map[string]Scope{channel: {Enabled: true, Language: tc.language}}
 			})
 			id := f.runningThread(t)
-			conv := f.conv(id)
-			before := len(postsIn(f.driver, conv))
-			api := f.fe.API
-			f.fe.API = func(c control.Caller) control.API { return stopAll{api(c), stop} }
-			in := f.deliver(conv, fake.Webhook(hook), "also this")
-			f.fe.Message(in) // delivered again: one notice
-			waitFor(t, "the notice", func() bool { return len(postsIn(f.driver, conv)) > before })
-			if got := postsIn(f.driver, conv)[before:]; len(got) != 1 || got[0] != tc.want {
+			if got := f.stoppedFollowUp(t, id, stop)(); len(got) != 1 || got[0] != tc.want {
 				t.Errorf("thread shows %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// stoppedFollowUp delivers, twice, a follow-up into thread id that stop
+// refuses, waits for a post of it, and returns what the thread shows since
+// the follow-up. The outbox posts the thread's prompt in its own time, so the
+// prompt is waited for first: posted late, it would count as the follow-up's.
+func (f *front) stoppedFollowUp(t *testing.T, id control.ThreadID, stop error) (since func() []string) {
+	t.Helper()
+	conv := f.conv(id)
+	waitFor(t, "the prompt", func() bool { return slices.Contains(postsIn(f.driver, conv), "the prompt") })
+	before := len(postsIn(f.driver, conv))
+	api := f.fe.API
+	f.fe.API = func(c control.Caller) control.API { return stopAll{api(c), stop} }
+	in := f.deliver(conv, fake.Webhook(hook), "also this")
+	f.fe.Message(in) // delivered again: one notice
+	waitFor(t, "the notice", func() bool { return len(postsIn(f.driver, conv)) > before })
+	return func() []string { return postsIn(f.driver, conv)[before:] }
+}
+
+// A thread's prompt that reaches the chat service only after the thread is
+// running is not taken for the notice of a refused follow-up.
+func TestStoppedFollowUpAfterALatePrompt(t *testing.T) {
+	f := newFront(t, workspaces{}, func(fe *FrontEnd) {
+		fe.Scopes = map[string]Scope{channel: {Enabled: true, Language: "ja"}}
+	})
+	f.driver.Fail(fake.OpPost, 1<<30, errors.New("network is unreachable"))
+	id := f.runningThread(t)
+	conv := f.conv(id)
+	if got := postsIn(f.driver, conv); len(got) != 0 {
+		t.Fatalf("thread shows %q while posts fail", got)
+	}
+	// The posts get through only once stoppedFollowUp has started.
+	time.AfterFunc(50*time.Millisecond, func() { f.driver.Fail(fake.OpPost, 0, nil) })
+	stop := &control.Stopped{Point: "input", Plugin: "guard", Reason: "{secret} を含みます"}
+	want := "エージェントに送信していません: プラグイン guard が処理を停止しました: {secret} を含みます"
+	since := f.stoppedFollowUp(t, id, stop)
+	waitFor(t, "the prompt and the notice", func() bool { return len(postsIn(f.driver, conv)) >= 2 })
+	if got := since(); len(got) != 1 || got[0] != want {
+		t.Errorf("thread shows %q since the follow-up, want %q", got, want)
 	}
 }
