@@ -95,7 +95,7 @@ test('retries are chosen after each wait and may change arguments but not the co
   await retryHdiutil(['detach', 'first'], {
     retryArgs: async () => { steps.push('choose'); return ['detach', 'later']; },
     run: (...args) => { steps.push(args); failBusy(); },
-    onBusy: async () => steps.length === 4,
+    onError: async () => steps.length === 4,
     sleep: async () => { steps.push('wait'); }, log: () => {},
   });
   assert.deepEqual(steps, [['detach', 'first'], 'wait', 'choose', ['detach', 'later']]);
