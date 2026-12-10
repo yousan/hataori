@@ -182,9 +182,11 @@ func (c *Core) RevalidatePending(ctx context.Context, sid, pending int64) error 
 			return refused
 		})
 		if err != nil {
-			// Only a failed read or write reaches here: RevalidateTx turns a
-			// decided refusal into ErrForbidden, which commits, and returns a
-			// failed read without recording anything.
+			// Only a failed read or write, or a frozen handoff that no longer
+			// decodes, reaches here: RevalidateTx turns a decided refusal,
+			// including an accepted record that no longer decodes, into
+			// ErrForbidden, which commits, and returns a failed read without
+			// recording anything.
 			return pendingCheckFailed(err)
 		}
 		if refused != nil {
