@@ -292,7 +292,7 @@ func TestQuestionExamples(t *testing.T) {
 					case "proposalText":
 						want = questionEnglishProposalText(ex.Event)
 					case "proposalDone":
-						want = questionEnglishProposalDone(ex.Event)
+						want = questionEnglishProposalDone("", ex.Event)
 					case "":
 					default:
 						t.Fatalf("unknown producer %s", ex.Producer)
@@ -430,8 +430,9 @@ func questionEnglishProposalText(d questionEvent) string {
 }
 
 // Copied from internal/chat/show.go at f128917d6d2bc4b339cd834ce1747aa60bde8c77,
-// with the failed reason rendered from its code since #1919.
-func questionEnglishProposalDone(d questionEvent) string {
+// with the failed reason rendered from its code since #1919, in the thread's
+// scope language since #2131.
+func questionEnglishProposalDone(scope string, d questionEvent) string {
 	if d.Deferred != 0 {
 		if d.Outcome == "run" {
 			return fmt.Sprintf("Approved by %s: deferred instruction %d is queued for the same worker of thread %d; delivery is not yet confirmed.", d.Principal, d.Deferred, d.Target)
@@ -457,7 +458,7 @@ func questionEnglishProposalDone(d questionEvent) string {
 	case "closed":
 		return fmt.Sprintf("Approved by %s, but thread %d is closed: proposal %d %s.", d.Principal, d.Target, d.Number, not)
 	}
-	return fmt.Sprintf("Approved by %s, but proposal %d %s: %s.", d.Principal, d.Number, not, f.proposalReason(d))
+	return fmt.Sprintf("Approved by %s, but proposal %d %s: %s.", d.Principal, d.Number, not, f.proposalReason(scope, d))
 }
 
 // A test-only namespace keeps the copied producer body verbatim while this
@@ -469,8 +470,8 @@ type questionOutsideText struct{ Kind, ID string }
 // reason, which the actionreason family renders from its code. Here an
 // example's reason is that already rendered English reason.
 var f = struct {
-	proposalReason func(questionEvent) string
-}{func(d questionEvent) string { return d.Reason }}
+	proposalReason func(string, questionEvent) string
+}{func(_ string, d questionEvent) string { return d.Reason }}
 
 var store = struct {
 	OutsideLine func([]questionOutsideText) string

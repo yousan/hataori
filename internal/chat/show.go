@@ -299,8 +299,8 @@ func proposalText(d eventData) string {
 }
 
 // proposalDone is the line that says how a proposal was decided, and what
-// came of it.
-func (f *FrontEnd) proposalDone(d eventData) string {
+// came of it, posted in a thread of scope.
+func (f *FrontEnd) proposalDone(scope string, d eventData) string {
 	if d.Deferred != 0 {
 		if d.Outcome == "run" {
 			return fmt.Sprintf("Approved by %s: deferred instruction %d is queued for the same worker of thread %d; delivery is not yet confirmed.", d.Principal, d.Deferred, d.Target)
@@ -326,7 +326,7 @@ func (f *FrontEnd) proposalDone(d eventData) string {
 	case "closed":
 		return fmt.Sprintf("Approved by %s, but thread %d is closed: proposal %d %s.", d.Principal, d.Target, d.Number, not)
 	}
-	return fmt.Sprintf("Approved by %s, but proposal %d %s: %s.", d.Principal, d.Number, not, f.proposalReason(d))
+	return fmt.Sprintf("Approved by %s, but proposal %d %s: %s.", d.Principal, d.Number, not, f.proposalReason(scope, d))
 }
 
 // typedAtTerminal is the line that goes before the final answer of a turn a
@@ -453,7 +453,7 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 	case "proposal_made":
 		return row(f.confirmationMessage(d.Request, fmt.Sprintf("Proposal %d of the supervisor:\n", d.Number)+f.verbatim(proposalText(d)), d.Text)), nil
 	case "proposal_answered":
-		return row(surface.Message{Text: f.proposalDone(d)}), nil
+		return row(surface.Message{Text: f.proposalDone(e.Scope, d)}), nil
 	case "placement":
 		if d.Pending {
 			return row(surface.Message{Text: "Waiting for machine placement: " + d.Reason}), nil
