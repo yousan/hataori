@@ -223,7 +223,7 @@ func TestDashboardMachineViews(t *testing.T) {
 			b.until("cached workspace retains counts and states its age", `document.querySelector('.details [data-workspace-unavailable]')?.textContent.includes('(') && document.querySelector('.details [data-field=lines] dd')?.textContent.includes('7') && document.querySelector('[data-output-unavailable]')?.textContent.includes('(')`)
 			b.until("statistics age uses the last browser read, not the state timestamp", `(() => { const el = document.querySelector('.details [data-stats-cached]'); const at = el?.dataset.snapshotRead; return Date.parse(at) > Date.now() - 10000 && el.textContent.includes(new Date(at).toLocaleString(document.documentElement.lang, {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'})); })()`)
 			b.until("away excluded from current running counts and tab", `!document.querySelector('.counts [data-count=running]') && !document.querySelector('.tab .state-running') && !document.querySelector('.tab .elapsed')`)
-			b.click(`[data-tab=all] .tab-main`)
+			b.click(`[data-app-view=overview]`)
 			b.until("away table row with retained cache", `document.querySelector('.all-threads [data-thread="1"] [data-availability="away"]') && document.querySelector('.all-threads [data-thread="1"] [data-workspace-unavailable]') && !document.querySelector('.all-threads .state-running')`)
 			b.click(`.tree [data-thread="2"]`)
 			for _, selector := range []string{`.tree [data-thread="2"]`, `.details [data-details="2"]`, `.status [data-selected="2"]`, `.pane-head`} {
