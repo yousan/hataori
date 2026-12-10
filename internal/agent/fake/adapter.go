@@ -85,6 +85,14 @@ const ProjectHookFile = ".project-hook-ran"
 // Adapter is the fake agent.
 type Adapter struct{ c Config }
 
+// CheckConfined reports the confinement support configured by the fixture.
+func (a *Adapter) CheckConfined(model, effort string) error {
+	if !a.c.Confines {
+		return fmt.Errorf("%s: confinement disabled", Name)
+	}
+	return nil
+}
+
 var _ agent.Adapter = (*Adapter)(nil)
 
 // New makes the fake from its config section (JSON).
