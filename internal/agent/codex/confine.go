@@ -110,7 +110,8 @@ const confinedInputNote = "In input, (at) stands for @ and (dollar) stands for $
 // outer Linux namespace isolates mutable CLI state and exposes existing CLI
 // authentication read-only: a refresh cannot overwrite the original authentication file. Only
 // explicit runtime paths and supplied MCP commands/absolute arguments are
-// mounted. No authentication bytes are read or copied by hataori.
+// mounted. No authentication bytes are read or copied by hataori. An old
+// login is refreshed first, outside, by the CLI itself (renewLogin).
 func (a *Adapter) confinedLaunch(spec agent.Spec) (launch agent.Launch, launchErr error) {
 	versionVerified := false
 	defer func() {
@@ -310,6 +311,10 @@ func (a *Adapter) confinedLaunch(spec agent.Spec) (launch agent.Launch, launchEr
 		argv = append(argv, "--setenv", k, v)
 	}
 	argv = append(argv, cli, "app-server")
+	// Last, so that only a launch about to start renews the login.
+	if err := a.renewLogin(spec, auth); err != nil {
+		return agent.Launch{}, &agent.LoginError{Agent: Name, Err: err}
+	}
 	return agent.Launch{Argv: argv, Env: env, Files: map[string][]byte{confinedHome + "/config.toml": []byte(config), confinedInstructions: []byte(instructions), confinedCatalogFile: catalog}, Confined: true, NoWriteTools: true, NoCommands: true, NoMentions: true}, nil
 }
 

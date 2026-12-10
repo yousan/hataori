@@ -510,6 +510,16 @@ func (r *Runner) launch(ctx context.Context, id int64, agentName string, ad agen
 	if run.Confine != nil {
 		r.recordVersionResult(ctx, agentName, launch, err)
 	}
+	var lost *agent.LoginError
+	if errors.As(err, &lost) && r.Machine != nil {
+		// Recorded before the caller records the failed start, also when
+		// its request was cancelled.
+		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		if e := r.Machine.LoginRefused(dctx, agentName, id); e != nil {
+			r.Log.Error("runner: recording a login outage", "session", id, "err", e)
+		}
+		cancel()
+	}
 	if err != nil {
 		return agent.Spec{}, fmt.Errorf("runner: %w", err)
 	}

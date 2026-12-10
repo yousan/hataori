@@ -125,6 +125,19 @@ func (m *Machine) recordLogin(ctx context.Context, tx *store.Tx, agentName strin
 	return nil
 }
 
+// LoginRefused records that a launch of the session was refused because its
+// agent's stored login cannot be used (agent.LoginError): it opens, or
+// joins, the login's outage, as a turn that fails with reason login does.
+func (m *Machine) LoginRefused(ctx context.Context, agentName string, sessionID int64) error {
+	return m.Store.Update(ctx, func(tx *store.Tx) error {
+		var thread int64
+		if err := tx.QueryRowContext(ctx, `SELECT thread_id FROM sessions WHERE id = ?`, sessionID).Scan(&thread); err != nil {
+			return fmt.Errorf("session: login: %w", err)
+		}
+		return m.recordLogin(ctx, tx, agentName, sessionID, thread, control.ThreadID(thread), Ended{Outcome: Failure, Reason: string(agent.Login)})
+	})
+}
+
 // CloseLoginOutage closes the login's open outage, if there is one, and
 // writes login_restored on the first thread it stopped. It reports whether an
 // outage was open. The login relay calls it once a login of its own has
