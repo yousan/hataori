@@ -192,6 +192,13 @@ type Supervisor struct {
 	// that wakes it, folding the events until then into one message.
 	// "quiet"; 30 seconds when absent.
 	Quiet time.Duration
+	// WakeEvery, when positive, holds a worker's routine turn end (it
+	// completed with nothing running, left no question open, and had no
+	// person's message in it) instead of waking the supervisor for it: the
+	// held ones wake it at most once per WakeEvery, or go with the next wake
+	// that something else starts. "wake_every"; 0 (each wakes, as any turn
+	// end) when absent.
+	WakeEvery time.Duration
 	// OutputMax caps, in bytes, each thread's last output in a wake
 	// message. "output_max"; 1024 when absent.
 	OutputMax int
@@ -363,6 +370,7 @@ type fileSupervisor struct {
 	WindowMargin   *float64 `json:"window_margin"`
 	WindowStop     *float64 `json:"window_stop"`
 	Quiet          string   `json:"quiet"`
+	WakeEvery      string   `json:"wake_every"`
 	OutputMax      *int     `json:"output_max"`
 	ThreadsMax     *int     `json:"threads_max"`
 	TurnsPerHour   *int     `json:"turns_per_hour"`
@@ -436,10 +444,17 @@ type Cleanup struct {
 	// of a thread closed for longer is removed, through the same proof as
 	// hataori remove; "remove_closed_after". Zero, when absent: off.
 	RemoveClosedAfter time.Duration
+	// CheckTimeout bounds one removal check, the fetch of every remote's
+	// refs included; "check_timeout", DefaultCheckTimeout when absent.
+	CheckTimeout time.Duration
 }
 
 // DefaultTrashRetention is the trash retention of a config that names none.
 const DefaultTrashRetention = 7 * 24 * time.Hour
+
+// DefaultCheckTimeout is the removal check's limit of a config that names
+// none.
+const DefaultCheckTimeout = 2 * time.Minute
 
 type fileCleanup struct {
 	UnreadableIgnore []string `json:"unreadable_ignore"`
@@ -447,6 +462,7 @@ type fileCleanup struct {
 	TrashRetention   string   `json:"trash_retention"`
 	OtherRoots       []string `json:"other_roots"`
 	RemoveClosed     string   `json:"remove_closed_after"`
+	CheckTimeout     string   `json:"check_timeout"`
 }
 
 type fileDashboard struct {
@@ -829,6 +845,13 @@ func ParseConfig(data []byte) (*Config, error) {
 				}
 				sc.Supervisor.Quiet = d
 			}
+			if e := strings.TrimSpace(sv.WakeEvery); e != "" {
+				d, err := time.ParseDuration(e)
+				if err != nil || d < 0 {
+					return nil, fmt.Errorf("config: key %q: %q is not a duration such as \"10m\", or \"0\"", key+".supervisor.wake_every", e)
+				}
+				sc.Supervisor.WakeEvery = d
+			}
 			for _, n := range []struct {
 				name string
 				v    *int
@@ -985,7 +1008,7 @@ func ParseConfig(data []byte) (*Config, error) {
 
 // cleanup reads the "cleanup" section.
 func cleanup(f *fileCleanup) (Cleanup, error) {
-	c := Cleanup{TrashRetention: DefaultTrashRetention}
+	c := Cleanup{TrashRetention: DefaultTrashRetention, CheckTimeout: DefaultCheckTimeout}
 	if f == nil {
 		return c, nil
 	}
@@ -1026,6 +1049,13 @@ func cleanup(f *fileCleanup) (Cleanup, error) {
 			return c, fmt.Errorf("config: key %q: %q is not a positive duration such as \"720h\"", "cleanup.remove_closed_after", r)
 		}
 		c.RemoveClosedAfter = d
+	}
+	if r := strings.TrimSpace(f.CheckTimeout); r != "" {
+		d, err := time.ParseDuration(r)
+		if err != nil || d <= 0 {
+			return c, fmt.Errorf("config: key %q: %q is not a positive duration such as \"10m\"", "cleanup.check_timeout", r)
+		}
+		c.CheckTimeout = d
 	}
 	return c, nil
 }

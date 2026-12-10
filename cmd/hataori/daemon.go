@@ -268,8 +268,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	sort.Strings(keys)
 	maker := workspace.Maker{Root: abs}
 	// The only way the daemon removes a workspace (design, section 4.6).
-	remover := workspace.Remover{Maker: maker, Disposable: cfg.Cleanup.Disposable, OtherRoots: cfg.Cleanup.OtherRoots,
-		Retention: cfg.Cleanup.TrashRetention, UnreadableIgnore: cfg.Cleanup.UnreadableIgnore}
+	remover := daemonRemover(maker, cfg.Cleanup)
 	agents := make(map[string]core.AgentDefaults, len(adapters))
 	for name := range adapters {
 		d := cfg.AgentDefaults[name]
@@ -696,7 +695,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 				gates = append(gates, b.Window)
 			}
 			w := &supervisor.Waker{Core: c, Scope: s.Key, Owner: control.Principal(cfg.Owner), Quiet: s.Supervisor.Quiet,
-				OutputMax: s.Supervisor.OutputMax, ThreadsMax: s.Supervisor.ThreadsMax, Gates: gates, Budget: b, Log: lg,
+				WakeEvery: s.Supervisor.WakeEvery, OutputMax: s.Supervisor.OutputMax, ThreadsMax: s.Supervisor.ThreadsMax, Gates: gates, Budget: b, Log: lg,
 				Files: sv, Tell: tellIn[s.Key], Sleep: r.Sleep, Reminders: reminders[s.Key]}
 			// Each wake finds the current content of the scope's files in
 			// docs/ (#640).
@@ -821,6 +820,13 @@ type daemonServiceError struct{ error }
 // removalPass runs the automatic removal pass until ctx ends: at the start
 // and then every quarter of age, at least every second and at most every
 // ten minutes.
+// daemonRemover is the daemon's remover, set up by the config's cleanup
+// section.
+func daemonRemover(maker workspace.Maker, c instance.Cleanup) workspace.Remover {
+	return workspace.Remover{Maker: maker, Disposable: c.Disposable, OtherRoots: c.OtherRoots,
+		Retention: c.TrashRetention, Timeout: c.CheckTimeout, UnreadableIgnore: c.UnreadableIgnore}
+}
+
 func removalPass(ctx context.Context, c *core.Core, age time.Duration, lg *slog.Logger) {
 	every := min(max(age/4, time.Second), 10*time.Minute)
 	for {
@@ -1084,6 +1090,11 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 				archive[s.Key] = true
 			}
 		}
+		// The language of the scopes of every client, as archive above.
+		languages := map[string]string{}
+		for _, s := range cfg.Scopes {
+			languages[s.Key] = s.Language
+		}
 		// The channels of this client that may show other scopes' threads.
 		showIn := map[string][]string{}
 		for _, s := range cfg.Scopes {
@@ -1100,7 +1111,7 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 			progressModes[s.Key] = s.ProgressLogMode
 		}
 		fe := &chat.FrontEnd{Name: name, Driver: d, API: c.As, Trigger: cfg.Trigger, People: cfg.People, Language: cfg.Language,
-			Scopes: scopes, ShowIn: showIn, ArchiveWhenAsleep: archive, Supervisors: posts, Supervisor: c.SupervisorThread, Log: lg.With("client", name), Instance: filepath.Base(root),
+			Scopes: scopes, ShowIn: showIn, ArchiveWhenAsleep: archive, Supervisors: posts, Languages: languages, Supervisor: c.SupervisorThread, Log: lg.With("client", name), Instance: filepath.Base(root),
 			Drivers:          func(client string) surface.Driver { return drivers[client] },
 			Outbox:           &chat.Outbox{Store: st, Client: name, Driver: d, People: cfg.People, Log: lg.With("client", name)},
 			ProgressLogs:     progressLogs,

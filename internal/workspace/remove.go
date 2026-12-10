@@ -42,6 +42,9 @@ const scratchDir = "state/removal"
 // time it was moved there. The purge deletes nothing else.
 const trashStamp = "20060102T150405Z"
 
+// DefaultCheckTimeout bounds one removal check when Remover.Timeout is 0.
+const DefaultCheckTimeout = 2 * time.Minute
+
 // Reason says why a workspace may not be removed.
 type Reason string
 
@@ -134,7 +137,8 @@ type Remover struct {
 	// deletes it. The purge refuses to run with zero.
 	Retention time.Duration
 	// Timeout bounds one check, every git and lsof run included; zero
-	// means two minutes.
+	// means DefaultCheckTimeout. It has to cover fetching the full history
+	// of every ref of every remote into an empty repository (section 4.6).
 	Timeout time.Duration
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
@@ -625,7 +629,7 @@ func (r Remover) Check(ctx context.Context, dir string) error {
 func (r Remover) check(ctx context.Context, abs, root string) error {
 	timeout := r.Timeout
 	if timeout == 0 {
-		timeout = 2 * time.Minute
+		timeout = DefaultCheckTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -638,7 +642,13 @@ func (r Remover) check(ctx context.Context, abs, root string) error {
 		return nil
 	}
 	if ctx.Err() != nil {
-		return &Refusal{Reason: Timeout, Detail: ctx.Err().Error()}
+		ref := &Refusal{Reason: Timeout, Detail: ctx.Err().Error()}
+		// A slow remote is told apart from a stuck local step.
+		if f := c.fetching; f != nil {
+			ref.Repo, ref.Kind = f.Repo, f.Kind
+			ref.Detail = f.Detail + ": " + ref.Detail + "; the check's limit is " + timeout.String()
+		}
+		return ref
 	}
 	var ref *Refusal
 	if errors.As(err, &ref) {
@@ -706,6 +716,9 @@ type checker struct {
 	// trees and gitDirs are the work trees and the git directories find
 	// returned; the git directory of a work tree is its .git.
 	trees, gitDirs map[string]bool
+	// fetching names the remote whose refs ask is fetching, nil when none:
+	// a timeout during that fetch says so.
+	fetching *Refusal
 }
 
 // repo is a repository found in the workspace.
@@ -1352,7 +1365,7 @@ func (c *checker) commits(g *reader, rp repo) error {
 	if err != nil {
 		return err
 	}
-	var urls []string
+	var names, urls []string
 	var skipped *Refusal
 	for _, name := range strings.Fields(string(out)) {
 		if strings.HasPrefix(name, "-") {
@@ -1378,7 +1391,7 @@ func (c *checker) commits(g *reader, rp repo) error {
 			}
 			continue
 		}
-		urls = append(urls, addr)
+		names, urls = append(names, name), append(urls, addr)
 	}
 
 	objects, err := g.gitPath(c.ctx, "objects")
@@ -1388,7 +1401,7 @@ func (c *checker) commits(g *reader, rp repo) error {
 	if err := c.objects(objects); err != nil {
 		return err
 	}
-	tips, scratch, rewritten, err := c.ask(rp, urls)
+	tips, scratch, rewritten, err := c.ask(rp, names, urls)
 	if scratch != "" {
 		defer os.RemoveAll(scratch)
 	}
@@ -2044,9 +2057,12 @@ func (c *checker) emptyTree() (string, error) {
 // ask fetches every ref of each remote into a scratch repository of its
 // own, under the instance's state. It must obtain the objects independently:
 // borrowing workspace objects would let a remote that only advertises them
-// count as a backup. It returns one "^<object>" line per object a remote ref
-// names, and the scratch repository, which the caller removes.
-func (c *checker) ask(rp repo, urls []string) (tips, scratch string, rewritten *Refusal, err error) {
+// count as a backup. So each check downloads the full history of every
+// advertised ref, refs/pull/* of a hosting service included. It returns one
+// "^<object>" line per object a remote ref names, and the scratch
+// repository, which the caller removes. names are the remotes' names, one
+// for each of urls.
+func (c *checker) ask(rp repo, names, urls []string) (tips, scratch string, rewritten *Refusal, err error) {
 	base, err := c.scratchBase()
 	if err != nil {
 		return "", "", nil, err
@@ -2088,11 +2104,14 @@ func (c *checker) ask(rp repo, urls []string) (tips, scratch string, rewritten *
 				return "", scratch, nil, err
 			}
 		}
-		if _, _, err := s.run(c.ctx, "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+		c.fetching = &Refusal{Repo: rp.rel, Kind: rp.kind, Detail: "fetching every ref of remote " + names[i] + " (" + redact(u) + ")"}
+		_, _, err := s.run(c.ctx, "-c", "gc.auto=0", "-c", "maintenance.auto=false",
 			"fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules",
-			"--", u, fmt.Sprintf("+refs/*:refs/r%d/*", i)); err != nil {
+			"--", u, fmt.Sprintf("+refs/*:refs/r%d/*", i))
+		if err != nil {
 			return "", scratch, nil, err
 		}
+		c.fetching = nil
 	}
 	out, _, err := s.run(c.ctx, "for-each-ref", "--format=%(objectname)")
 	if err != nil {
