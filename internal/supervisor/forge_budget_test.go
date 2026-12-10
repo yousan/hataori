@@ -198,8 +198,8 @@ func TestForgeBudgetKeepsNewestComments(t *testing.T) {
 	if kept < 2 {
 		t.Fatalf("kept %d comments; want the newest of both lists:\n%s", kept, got)
 	}
-	if !strings.Contains(got, "review-0-end") {
-		t.Errorf("the reviews are not shown from their beginning")
+	if !strings.Contains(got, "review-5-end") || strings.Contains(got, "review-0\n") {
+		t.Errorf("the reviews do not keep the newest and leave out the oldest")
 	}
 	for n := range 30 - kept {
 		if strings.Contains(got, fmt.Sprintf("comment-%d\n", n)) {
@@ -218,6 +218,78 @@ func TestForgeBudgetKeepsNewestComments(t *testing.T) {
 	}
 	if strings.Contains(got, "huge-review-end") || strings.Contains(got, "pull-body-end") {
 		t.Errorf("an oversized body or review is whole")
+	}
+}
+
+// A pull request whose reviews do not all fit keeps the newest ones, the
+// newest whole, and says how many of the oldest are left out.
+func TestForgeBudgetKeepsNewestReviews(t *testing.T) {
+	r := control.ForgeRequest{Repo: "owner/repo"}
+	for _, body := range []string{"", budgetText("pull-body", 30000)} {
+		t.Run(fmt.Sprintf("body %d bytes", len(body)), func(t *testing.T) {
+			a := budgetPull(body, 30, 2, 800)
+			if len(forgeText(a, r)) <= ForgeMax {
+				t.Fatal("the answer fits; the test needs one that does not")
+			}
+			got := forgeBudgetText(a, r, ForgeMax)
+			checkBudgetText(t, got, ForgeMax)
+			if !strings.Contains(got, "comment-1\n") || !strings.Contains(got, "comment-1-end") {
+				t.Errorf("the newest comment is not whole:\n%s", got)
+			}
+			kept := 0
+			for n := 29; n >= 0 && strings.Contains(got, fmt.Sprintf("review-%d\n", n)); n-- {
+				if !strings.Contains(got, fmt.Sprintf("review-%d-end", n)) {
+					t.Errorf("review-%d is not whole", n)
+				}
+				kept++
+			}
+			if kept == 0 {
+				t.Fatalf("the newest review is left out:\n%s", got)
+			}
+			if kept == 30 {
+				t.Fatal("no review is left out; the test needs some to be")
+			}
+			for n := range 30 - kept {
+				if strings.Contains(got, fmt.Sprintf("review-%d\n", n)) {
+					t.Errorf("older review-%d is kept while a newer one is left out", n)
+				}
+			}
+			if note := fmt.Sprintf(reviewsNote, 30-kept); strings.Count(got, note) != 1 {
+				t.Errorf("answer lacks %q once", note)
+			}
+			if strings.Contains(got, listNote) {
+				t.Errorf("the reviews are cut to their beginning")
+			}
+		})
+	}
+}
+
+// The newest review is the one submitted last, wherever the forge lists
+// it; too long to fit, its beginning is kept.
+func TestForgeBudgetNewestReviewBySubmitted(t *testing.T) {
+	r := control.ForgeRequest{}
+	a := budgetPull(budgetText("pull-body", 30000), 30, 2, 800)
+	a.Pull.Reviews.Items[3].Submitted = budgetT0.Add(time.Hour)
+	a.Pull.Reviews.Items[3].State = "APPROVED"
+	got := forgeBudgetText(a, r, ForgeMax)
+	checkBudgetText(t, got, ForgeMax)
+	if !strings.Contains(got, "- APPROVED by") || !strings.Contains(got, "review-3-end") {
+		t.Errorf("the review submitted last is not whole:\n%s", got)
+	}
+	if strings.Contains(got, "review-0\n") {
+		t.Errorf("the oldest review is kept")
+	}
+
+	a.Pull.Reviews.Items[3].Body = "最新の判定\n" + strings.Repeat("日本語の指摘🙂", 3000)
+	for _, limit := range []int{ForgeMax, ForgeMax - 1, ForgeMax - 2, ForgeMax - 3} {
+		got := forgeBudgetText(a, r, limit)
+		checkBudgetText(t, got, limit)
+		if !strings.Contains(got, "    最新の判定\n") || !strings.Contains(got, reviewNote) {
+			t.Errorf("limit %d: the oversized newest review's beginning is missing:\n%s", limit, got)
+		}
+		if note := fmt.Sprintf(reviewsNote, 29); !strings.Contains(got, note) {
+			t.Errorf("limit %d: answer lacks %q", limit, note)
+		}
 	}
 }
 

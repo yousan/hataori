@@ -270,7 +270,7 @@ func (f *FrontEnd) chooseReportSend(ctx context.Context, id int64, action string
 	if legacy {
 		facts = legacyTrackerDraft(current, facts, legacyPosition == pos)
 	}
-	facts.Summary = report.TrackerSummary(facts, d.Summary)
+	facts.Summary = report.TrackerSummaryFor(facts, d)
 	payload, err := report.Event(facts, fingerprint)
 	if err != nil {
 		return f.finishReportSend(ctx, id, "summary_failed")

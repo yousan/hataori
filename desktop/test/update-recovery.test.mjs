@@ -82,6 +82,19 @@ test('known pending state requires unchanged pre-update revision and ordered sta
   assert.equal(classifyUpdateRecovery(input).reason, 'switch_pending');
 });
 
+test('a switch not yet confirmed must still observe the previous selection, not the candidate', () => {
+  // The candidate is selected under the pre-update revision. Only the state
+  // shows the switch may have happened, so this must not read as "pending".
+  const input = fixture();
+  input.observation.stages.switch = 'pending';
+  input.observation.stages.settlement = 'pending';
+  input.observation.selection = {
+    state: 'candidate', revision: input.attempt.previousSelectionRevision,
+    attemptIdentity: input.attempt.attemptIdentity, candidateIdentity: input.attempt.candidateIdentity,
+  };
+  assert.deepEqual(classifyUpdateRecovery(input), { state: 'reconciliation_required', reason: 'selection_mismatch', intent: 'running' });
+});
+
 test('changed Stop or unknown intent reconciles without supplying Start authority', () => {
   const input = fixture(); input.observation.intent = 'stopped';
   assert.deepEqual(classifyUpdateRecovery(input), { state: 'reconciliation_required', reason: 'intent_changed', intent: 'stopped' });

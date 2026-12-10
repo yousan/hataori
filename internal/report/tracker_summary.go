@@ -33,6 +33,24 @@ func TrackerSummary(d Draft, output string) string {
 	}
 }
 
+// TrackerSummaryFor renders the summary turn's choice from the facts that are
+// sent. The turn chose between presentations of the draft it was given
+// (summarized); the sent facts may be an older saved snapshot whose fields,
+// such as a reason scrubbed by an earlier build, differ from that draft. A
+// valid choice keeps its order and is rendered from sent; anything else gets
+// sent's fallback.
+func TrackerSummaryFor(sent, summarized Draft) string {
+	operation, cause := trackerPresentations(summarized)
+	sentOperation, sentCause := trackerPresentations(sent)
+	switch summarized.Summary {
+	case operation:
+		return sentOperation
+	case cause:
+		return sentCause
+	}
+	return TrackerSummary(sent, summarized.Summary)
+}
+
 // SummarizeTracker uses the existing confined turn mechanism with draft facts
 // only. It does not query conversation events, thread titles, repositories,
 // identities, workspace paths or attachments. Agent/scope select local adapter

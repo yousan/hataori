@@ -13,10 +13,11 @@ import (
 	"github.com/yousan/hataori/internal/control"
 )
 
-// FileTextMax is the most bytes of a file's text that the file tools
-// return, enough for each of the user's files. A longer text is left out
-// with its version: what was not read whole is not to be written over.
-const FileTextMax = UserFileMax
+// FileTextMax is the most bytes of a file's text that one answer of the
+// file tools holds (#2147). Of a longer text it holds a part, from an
+// offset, without the version: what was not read whole is not to be
+// written over.
+const FileTextMax = 64 << 10
 
 // fileOps are the operations of the file tools.
 var fileOps = map[string]string{
@@ -34,6 +35,7 @@ func (m *MCP) file(ctx context.Context, op string, raw json.RawMessage) (string,
 		Version string  `json:"version"`
 		Old     string  `json:"old"`
 		New     *string `json:"new"`
+		Offset  int64   `json:"offset"`
 	}
 	if !utf8.Valid(raw) || halfRune(raw) { // encoding/json would change it
 		return "", errors.New("bad arguments: not UTF-8")
@@ -42,6 +44,9 @@ func (m *MCP) file(ctx context.Context, op string, raw json.RawMessage) (string,
 		if err := json.Unmarshal(raw, &a); err != nil {
 			return "", fmt.Errorf("bad arguments: %v", err)
 		}
+	}
+	if a.Offset < 0 {
+		return "", errors.New("bad arguments: offset is negative")
 	}
 	r := control.FilesRequest{Op: op}
 	if op != control.FilesList {
@@ -76,11 +81,11 @@ func (m *MCP) file(ctx context.Context, op string, raw json.RawMessage) (string,
 	case ans.Refused != "" && ans.File == nil:
 		return "Nothing was written: " + ans.Refused + ". No file is there now.", nil
 	case ans.Refused != "":
-		return "Nothing was written: " + ans.Refused + ". What is there now:\n" + fileText(*ans.File), nil
+		return "Nothing was written: " + ans.Refused + ". What is there now:\n" + fileText(*ans.File, 0), nil
 	case ans.File == nil:
 		return "", errors.New("failed: hataori answered nothing")
 	case op == control.FilesRead:
-		return fileText(*ans.File), nil
+		return fileText(*ans.File, a.Offset), nil
 	case op == control.FilesWrite:
 		return fmt.Sprintf("Written: %s (%d bytes), version %s.", ans.File.Path, ans.File.Size, ans.File.Version), nil
 	}
@@ -131,15 +136,33 @@ func filesText(fs []control.ScopeFile) string {
 	return b.String()
 }
 
-// fileText is f, with its text and version when they are given and not too
-// long.
-func fileText(f control.ScopeFile) string {
+// fileText is f, with its text and version when they are given: the whole
+// text from offset 0 when it fits FileTextMax, and otherwise at most
+// FileTextMax bytes of it from offset, without the version, and where the
+// next part starts.
+func fileText(f control.ScopeFile, offset int64) string {
 	head := fmt.Sprintf("%s (%d bytes", f.Path, f.Size)
+	n := int64(len(f.Text))
 	switch {
 	case f.Version == "":
 		return head + "): not for these tools, too large, or not UTF-8 text."
-	case len(f.Text) > FileTextMax:
-		return head + fmt.Sprintf("): longer than the %d bytes that this tool shows. Read it in parts with your other file tools, and edit it in parts.", FileTextMax)
+	case offset == 0 && n <= FileTextMax:
+		return head + "), version " + f.Version + ". Its text is all that follows the next line.\n---\n" + f.Text
+	case offset >= n:
+		return head + fmt.Sprintf("): offset %d is at or past its end, so there is nothing more to read.", offset)
 	}
-	return head + "), version " + f.Version + ". Its text is all that follows the next line.\n---\n" + f.Text
+	start := int(offset)
+	for start > 0 && !utf8.RuneStart(f.Text[start]) { // not within a character
+		start--
+	}
+	end := min(start+FileTextMax, len(f.Text))
+	for end < len(f.Text) && !utf8.RuneStart(f.Text[end]) {
+		end--
+	}
+	more := "This part reaches its end."
+	if end < len(f.Text) {
+		more = fmt.Sprintf("To read on, call %s with offset %d.", ToolFile, end)
+	}
+	return head + fmt.Sprintf("): the part from offset %d to offset %d, as one call reads at most %d bytes, and without its version, since this is not the whole file. %s "+
+		"Change it with %s, not by writing it whole. This part is all that follows the next line.\n---\n", start, end, FileTextMax, more, ToolEdit) + f.Text[start:end]
 }

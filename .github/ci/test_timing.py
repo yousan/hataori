@@ -18,6 +18,13 @@ not such an event, cut short or not JSON at all, a number that is not
 finite, or a summary that cannot be written), every line is still shown, no
 summary is written, and the exit status is not 0. A run that stops between
 two events is summarized: what never finished is incomplete.
+
+Each --require PACKAGE.TEST names a top-level test that must run and pass,
+with every subtest it starts passing too (#1952). A test that skips, fails,
+never finishes or never runs is told on stderr, the summary keeps each
+required test's result, and the exit status is 3. A test gated on the CI
+environment skips quietly when the job's environment stops reaching it;
+this is what makes such a skip fail the job.
 """
 
 import argparse
@@ -39,6 +46,7 @@ DONE = ("pass", "fail", "skip")
 MAX_EVENTS = 64
 TIME = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?(Z|[+-]\d\d:\d\d)\Z")
 RESULT_LINE = re.compile(r"(ok|FAIL)\s")
+UNMET = 3  # exit status when a required test did not pass
 
 
 class Malformed(Exception):
@@ -64,8 +72,10 @@ def elapsed_of(event):
 
 
 class Collector:
-    def __init__(self, tests_for, write):
+    def __init__(self, tests_for, write, required=()):
         self.tests_for = tests_for
+        # (package, test) -> its result and its subtests' results
+        self.required = {key: {"result": "missing", "subtests": {}} for key in required}
         self.write = write  # shows one piece of the log
         self.packages = {}
         self.rejected_packages = set()
@@ -121,6 +131,28 @@ class Collector:
                 self.write(text)
         if valid and name == self.tests_for:
             self.test_event(self.package(name), test, action, at, elapsed)
+        self.required_event(name, test, action)
+
+    def required_event(self, name, test, action):
+        top, _, sub = test.partition("/")
+        r = self.required.get((name, top))
+        if r is None or action not in ("run",) + DONE:
+            return
+        if not sub:
+            r["result"] = "incomplete" if action == "run" else action
+        else:
+            r["subtests"][sub] = "incomplete" if action == "run" else action
+
+    def unmet(self):
+        """Each required test that did not pass, with why, in the given order."""
+        out = []
+        for (name, test), r in self.required.items():
+            counts = required_counts(r)
+            bad = {k: v for k, v in counts.items() if k != "pass"}
+            if r["result"] != "pass" or bad:
+                why = r["result"] + "".join(f", {n} subtest {k}" for k, n in sorted(bad.items()))
+                out.append((f"{name}.{test}", why))
+        return out
 
     def show(self, name, test, output):
         if test is not None:
@@ -187,7 +219,26 @@ class Collector:
                 entry["subtests"] = len(p["subtests"])
                 entry["rejected_names"] = len(p["rejected_names"])
             packages[name] = entry
-        return dict(meta, packages=packages, rejected_packages=len(self.rejected_packages))
+        required = {f"{name}.{test}": {"result": r["result"], "subtests": required_counts(r)}
+                    for (name, test), r in sorted(self.required.items())}
+        return dict(meta, packages=packages, rejected_packages=len(self.rejected_packages),
+                    required=required)
+
+
+def required_counts(r):
+    """How many of a required test's subtests ended each way; no names."""
+    counts = {}
+    for result in r["subtests"].values():
+        counts[result] = counts.get(result, 0) + 1
+    return counts
+
+
+def required_test(value):
+    """PACKAGE.TEST: a package path, then a top-level test's name."""
+    name, _, test = value.rpartition(".")
+    if not PACKAGE.match(name) or not TEST_NAME.match(test):
+        raise argparse.ArgumentTypeError(f"not PACKAGE.TEST: {value!r}")
+    return name, test
 
 
 def parse_event(raw):
@@ -219,6 +270,8 @@ def main(argv=None, stdin=None, stdout=None, env=None):
     parser.add_argument("--run", required=True, choices=("all", "cmd", "rest"))
     parser.add_argument("--out", required=True)
     parser.add_argument("--tests-for", default="github.com/yousan/hataori/cmd/hataori")
+    parser.add_argument("--require", action="append", default=[], type=required_test,
+                        metavar="PACKAGE.TEST", help="a top-level test that must run and pass")
     args = parser.parse_args(argv)
     stdin = stdin or sys.stdin.buffer
     stdout = stdout or sys.stdout
@@ -229,7 +282,7 @@ def main(argv=None, stdin=None, stdout=None, env=None):
             stdout.write(text if text.endswith("\n") else text + "\n")
             stdout.flush()
 
-    collector = Collector(args.tests_for, write)
+    collector = Collector(args.tests_for, write, args.require)
     failure = None
     for raw in stdin:
         text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw
@@ -252,9 +305,13 @@ def main(argv=None, stdin=None, stdout=None, env=None):
             with open(tmp, "w", encoding="utf-8") as f:
                 f.write(body + "\n")
             os.replace(tmp, args.out)
-            return 0
         except Exception as e:
             failure = e
+    if failure is None:
+        unmet = collector.unmet()
+        for test, why in unmet:
+            sys.stderr.write(f"test_timing: required test {test} did not pass: {why}\n")
+        return UNMET if unmet else 0
     # Only the kind of failure: its message could carry test output.
     sys.stderr.write(f"test_timing: no summary written: {type(failure).__name__}\n")
     return 2
