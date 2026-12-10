@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtemp, mkdir, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { detach, isMounted } from '../scripts/dmg-detach.mjs';
 
 const busy = Object.assign(new Error('fake detach failure'), { status: 16 });
+const captured = JSON.parse(await readFile(new URL('testdata/detach-busy-missing.json', import.meta.url), 'utf8'));
+const [recordedBusy, missing] = captured.failures.map(fields => Object.assign(new Error('recorded detach failure'), fields));
 
 test('a missing mount point or an ordinary directory is already detached', async t => {
   const root = await mkdtemp(path.join(tmpdir(), 'hataori-dmg-detach-'));
@@ -26,7 +28,7 @@ test('the recorded busy then missing sequence succeeds when the mount disappears
   const calls = [];
   let mounted = true;
   await detach('/fixture/mount', {
-    hdiutil: (...args) => { calls.push(args); throw busy; },
+    hdiutil: (...args) => { calls.push(args); throw calls.length === 1 ? recordedBusy : missing; },
     mounted: async () => mounted,
     sleep: async () => { mounted = false; },
   });
@@ -49,12 +51,14 @@ test('a mount still attached after every retry and force detach fails', async ()
 
 test('force detach may report failure after the mount has disappeared', async () => {
   let checks = 0;
+  const calls = [];
   await detach('/fixture/mount', {
-    hdiutil: () => { throw busy; },
+    hdiutil: (...args) => { calls.push(args); throw calls.length === 4 ? missing : recordedBusy; },
     mounted: async () => ++checks <= 3,
     sleep: async () => {},
   });
   assert.equal(checks, 4);
+  assert.deepEqual(calls[3], ['detach', '-force', '/fixture/mount']);
 });
 
 test('mount inspection distinguishes device IDs and refuses unknown state', async () => {
@@ -76,13 +80,45 @@ test('successful detach needs no retry or mount inspection', async () => {
   });
 });
 
-test('a non-busy detach failure is immediate even if the mount disappeared', async () => {
+test('any detach failure succeeds when the mount has disappeared', async () => {
+  const failures = [missing, Object.assign(new Error('permission denied'), { status: 1 }),
+    Object.assign(new Error('spawn failed'), { code: 'ENOENT' })];
+  for (const failure of failures) {
+    let calls = 0, checks = 0;
+    await detach('/fixture/mount', {
+      hdiutil: () => { calls++; throw failure; },
+      mounted: async () => { checks++; return false; },
+      sleep: () => assert.fail('already detached must not retry'),
+    });
+    assert.equal(calls, 1);
+    assert.equal(checks, 1);
+  }
+});
+
+test('a non-busy detach failure is immediate while the mount remains', async () => {
   const denied = Object.assign(new Error('permission denied'), { status: 1 });
-  let calls = 0;
+  let calls = 0, checks = 0;
   await assert.rejects(detach('/fixture/mount', {
     hdiutil: () => { calls++; throw denied; },
-    mounted: () => assert.fail('non-busy failure must propagate without inspection'),
+    mounted: async () => { checks++; return true; },
     sleep: () => assert.fail('non-busy failure must not retry'),
   }), error => error === denied);
   assert.equal(calls, 1);
+  assert.equal(checks, 1);
+});
+
+test('a non-busy forced detach failure propagates while the mount remains', async () => {
+  let calls = 0, checks = 0;
+  await assert.rejects(detach('/fixture/mount', {
+    hdiutil: (...args) => {
+      calls++;
+      if (calls === 4) assert.deepEqual(args, ['detach', '-force', '/fixture/mount']);
+      throw calls === 4 ? missing : recordedBusy;
+    },
+    mounted: async () => { checks++; return true; },
+    sleep: async () => {},
+    log: () => {},
+  }), error => error === missing);
+  assert.equal(calls, 4);
+  assert.equal(checks, 4);
 });

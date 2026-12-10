@@ -23,6 +23,6 @@ export async function detach(mountpoint, {
 } = {}) {
   return retryHdiutil(['detach', mountpoint], {
     run: hdiutil, sleep, log,
-    onBusy: async () => !await mounted(mountpoint),
+    onError: async () => !await mounted(mountpoint),
   });
 }
