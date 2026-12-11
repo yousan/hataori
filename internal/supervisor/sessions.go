@@ -66,11 +66,12 @@ type Tokens interface {
 
 // Scope is a scope's supervisor, as the config names it.
 type Scope struct {
-	Agent        string // the selected adapter; the instance default when empty
-	Model        string // the model; when empty, what the selected agent's model order gives a thread of the scope
-	Effort       string // the effort; DefaultEffort when empty
-	Instructions string // the config's instructions, last in the config's layer (ConfigLayer)
-	Repos        []Repo // the only repositories its Start may clone; none: it starts nothing
+	Agent        string                       // the selected adapter; the instance default when empty
+	Model        string                       // the model; when empty, what the selected agent's model order gives a thread of the scope
+	Effort       string                       // the effort; DefaultEffort when empty
+	Fallback     *instance.SupervisorFallback // explicit alternative for its own thread
+	Instructions string                       // the config's instructions, last in the config's layer (ConfigLayer)
+	Repos        []Repo                       // the only repositories its Start may clone; none: it starts nothing
 	// WorkerResearch is derived from loaded ordinary-worker adapter metadata,
 	// independently of Agent, before assembling instructions/config digests.
 	WorkerResearch ResearchCapability
@@ -120,12 +121,13 @@ type Sessions struct {
 	// hostSource replaces OS reads in tests; production binds the local host.
 	hostSource *hostStatusSource
 
-	Core    *core.Core
-	Tokens  Tokens
-	Root    string            // the instance root, for `hataori mcp --root`
-	Hataori string            // the hataori binary that runs `hataori mcp`
-	Scopes  map[string]Scope  // the scopes that name a supervisor, by key
-	Owner   control.Principal // whose Start makes the threads: the instance's owner
+	Adapters map[string]agent.Adapter // loaded adapters, for local confinement and account facts
+	Core     *core.Core
+	Tokens   Tokens
+	Root     string            // the instance root, for `hataori mcp --root`
+	Hataori  string            // the hataori binary that runs `hataori mcp`
+	Scopes   map[string]Scope  // the scopes that name a supervisor, by key
+	Owner    control.Principal // whose Start makes the threads: the instance's owner
 	// Budgets are the scopes' budgets, by key: a scope's sends and starts
 	// are counted, and refused over budget, on its token's connection.
 	Budgets map[string]*Budget
