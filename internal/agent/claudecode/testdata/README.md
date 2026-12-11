@@ -13,6 +13,7 @@ Each version folder here is a version this build was checked against: add it to 
 - `2.1.331/`: Claude Code 2.1.331, on 2026-11-25 (also in `2.1.331/VERSION`), on Linux: `held_notification`, taken by `capture.py` for #593, `failure_background`, `interrupt_background`, `failure_resumed` and `failure_monitor`, taken by it for #801 (see "Turns that end without the list of background tasks"), `trust_notice_*`, taken by `TestLiveTrustFiles` for #707 (see "The folder-trust dialog below a notice"), and `trust_permissions_*`, taken by it for #596 (see "The folder-trust dialog with a permission warning").
 - `2.1.332/`: Claude Code 2.1.332, on 2026-11-25 (also in `2.1.332/VERSION`), on Linux: `trust_notice_off_*`, taken by `TestLiveTrustFiles` for #728 (see "The folder-trust dialog below a notice"), `trust_files_env` and `trust_line_*`, taken by it for #730 and #758 (see "The folder-trust dialog that names files"), `trust_warnings_*`, taken by it for #752, and `trust_marks_*`, taken by it for #760 (see "The folder-trust dialog with several warnings"); `mention_*`, taken by `mention.py` for #887 (see "Mentions in a pasted text"); `writes_*`, taken by `writes.py` for #868 on 2026-11-26 (see "What a confined session can write with").
 - `2.1.341/`: Claude Code 2.1.341, on 2026-12-10 (also in `2.1.341/VERSION`), on Linux: `trust`, taken by `capture.py`, and `trust_answered`, taken by `TestLiveFolderTrust`, for #2177 (see "The folder-trust dialog in lower case").
+- `2.1.345/`: Claude Code 2.1.345, on 2026-12-11 (also in `2.1.345/VERSION`), on Linux: every scenario of `TestLiveFolderTrust` and `TestLiveTrustFiles`, taken for #2219 (see "Claude Code 2.1.345" below): `trust_answered`, `trust_notice_*`, `trust_hooks_*`, `trust_permissions_*`, `trust_warnings_*`, `trust_marks_*`, `trust_files_*` and `trust_line_*`.
 - `capture.py` took them (`confine.py`, the `confine_*` ones, `mention.py`, the `mention_*` ones, and `writes.py`, the `writes_*` ones); `scrub.py` made them committable. `captures_test.go` in the package fails when a capture holds a home directory path, an e-mail address, an unscrubbed UUID or something shaped like a token.
 
 ## How they were taken
@@ -152,6 +153,19 @@ Since 2.1.341 the dialog's footer is `enter to confirm · esc to cancel`; up to 
 
 - `2.1.341/trust/terminal.raw`: by `capture.py RAW_DIR trust` with the setup above (160 columns). The dialog, never answered, then the CLI's questions to the terminal.
 - `2.1.341/trust_answered/`: by `TestLiveFolderTrust` with the codec's fix (80 columns), as for 2.1.326. `screen-04` is the dialog; `screen-01` to `-03` set up the terminal, and `screen-05` and `-06` are the CLI's questions to it; `screen-07` redraws the choices with the cursor on "Yes, I trust this folder". `keys.txt` holds Down after `screen-06` and Enter after `screen-07`; `hooks/` holds `SessionStart` (`source: startup`) and `SessionEnd` after `/exit`. The recorder names hook files by time only, so they were renamed `<time>-<event>.json` before `scrub.py` ran. 2.1.341 puts the scratchpad under `/tmp/claude-<uid>/s/<id>/` without the session id, which `scrub.py` does not replace; the id in the two hook files was set to `000000000000` by hand.
+
+## Claude Code 2.1.345 (taken for #2219)
+
+2.1.345 is the build production runs. It passes the real-CLI start tests; this only records it, so that the capture tests cover the version in use. `2.1.345/` holds every scenario of `TestLiveFolderTrust` (`trust_answered`) and `TestLiveTrustFiles` (the others), taken together on 2026-12-11 with the read-only copy of 2.1.345 first on `PATH`:
+
+```sh
+HATAORI_REAL_CLAUDE=1 HATAORI_CAPTURE_DIR=<new empty dir> GOMAXPROCS=4 go test -run '^TestLive(FolderTrust|TrustFiles)$' -count=1 -v ./internal/agent/claudecode
+python3 scrub.py RAW_DIR 2.1.345
+```
+
+All 39 scenarios passed (`trust_answered` and 38 of `TestLiveTrustFiles`). Setup, privacy and the dialogs' wording are as described for 2.1.326 to 2.1.341 above; the footer is the lower case one of 2.1.341. Before `scrub.py` ran: `trust_answered`'s two hook files were renamed `<time>-<event>.json`, as for 2.1.341; the `after-NN.raw` files that `interruptedStart` leaves in the raw directory were left out (they are not a scenario); and `VERSION` was written by hand. After it, the scratchpad id in `trust_answered`'s hook files was set to `000000000000` by hand, as for 2.1.341.
+
+`TestTrustDialogsOf2_1_345` replays each scenario and requires the keys and the event that `keys.txt` and `events.txt` recorded from the live run. With the lower case footer left out of the codec, it fails for 35 scenarios.
 
 ## The first Enter lost (2.1.327, taken for #178)
 
