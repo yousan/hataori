@@ -1,3 +1,4 @@
+import { unavailable, visibleState } from "./machine";
 import { useEffect, useState } from "react";
 import type { ChatLayout, Event, HostTerminal, ScopeInfo, ThreadInfo } from "./api";
 import { hostLabel } from "./hostTerminals";
@@ -38,6 +39,7 @@ interface ListProps {
   show: Show; // the active threads or all of them
   open: OpenInChat | null; // what the chats' layout says is open in the chat
   hidden: number; // how many threads the choice hides
+  filtered?: boolean; // there are threads, but the page's filters hide every one
 }
 
 // NarrowList is the page on a narrow screen: the threads that need
@@ -45,13 +47,15 @@ interface ListProps {
 // on is read), then those running, then the rest folded. The rows are the
 // tree's. The choice between the active threads and all of them is the
 // wide page's, kept in the same place.
-export function NarrowList({ threads, attention, now, onOpen, hosts, onOpenHost, show, open, hidden }: ListProps) {
+export function NarrowList({ threads, attention, now, onOpen, hosts, onOpenHost, show, open, hidden, filtered }: ListProps) {
   const every = threads ?? [];
   const all = every.filter((x) => needsAttention(x, attention) || shows(show, x, open));
   const needs = (x: ThreadInfo) => needsAttention(x, attention);
   const waiting = all.filter(needs);
-  const running = all.filter((x) => x.state === "running");
-  const rest = all.filter((x) => !needs(x) && x.state !== "running");
+  const running = all.filter((x) => visibleState(x) === "running");
+  const away = all.filter(unavailable);
+  const pending = all.filter((x) => !unavailable(x) && x.placement_pending);
+  const rest = all.filter((x) => !needs(x) && visibleState(x) !== "running" && !unavailable(x) && !x.placement_pending);
   const rows = (list: ThreadInfo[], why: boolean, label: string) => (
     <ul role="listbox" aria-label={label}>
       {list.map((x) => (
@@ -61,7 +65,7 @@ export function NarrowList({ threads, attention, now, onOpen, hosts, onOpenHost,
   );
   return (
     <nav className="narrow-list tree density-dense" aria-label={t("narrow.label")}>
-      {threads !== null && every.length === 0 && <p className="none">{t("narrow.none")}</p>}
+      {threads !== null && every.length === 0 && <p className="none">{t(filtered ? "tree.noMatch" : "narrow.none")}</p>}
       {every.length > 0 && all.length === 0 && <p className="none">{t("tree.noActive", { n: hidden })}</p>}
       {waiting.length > 0 && (
         <section data-section="attention">
@@ -75,6 +79,8 @@ export function NarrowList({ threads, attention, now, onOpen, hosts, onOpenHost,
           {rows(running, false, t("narrow.running"))}
         </section>
       )}
+      {away.length > 0 && <section data-section="unavailable"><h2>{t("machine.unavailable")}</h2>{rows(away, false, t("machine.unavailable"))}</section>}
+      {pending.length > 0 && <section data-section="pending"><h2>{t("machine.pending")}</h2>{rows(pending, false, t("machine.pending"))}</section>}
       {rest.length > 0 && (
         <details data-section="rest">
           <summary>{t("narrow.rest", { n: rest.length })}</summary>
@@ -138,7 +144,7 @@ export function NarrowThread({ x, attention, workspace, subscribe, opens, scopes
       <div className="narrow-pane">
         <ThreadPane x={x} now={now} subscribe={subscribe} opens={opens} view={view} onView={onView} mayAct={mayAct} narrow onOpen={onOpen} />
       </div>
-      <Details x={x} attention={attention} workspace={workspace} subscribe={subscribe} opens={opens} scopes={scopes} layout={layout} withWaiting={false} />
+      <Details now={now} x={x} attention={attention} workspace={workspace} subscribe={subscribe} opens={opens} scopes={scopes} layout={layout} withWaiting={false} />
     </div>
   );
 }

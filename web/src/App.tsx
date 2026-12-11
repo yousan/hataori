@@ -1,3 +1,4 @@
+import { unavailable } from "./machine";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { lang, t } from "./catalog";
 import { useLayout } from "./layout";
@@ -62,15 +63,15 @@ export function App() {
   const [views, setViews] = useState<ReadonlyMap<TabKey, View>>(new Map());
   const [split, setSplit] = useState<Split>(1);
   const [layout, setLayout] = useLayout();
-  const [showing, setShowing] = useShow();
-  // An explicit state selection searches all permitted threads. Choosing
-  // Active again returns to its implicit state/layout selection.
-  const chooseStates = (states: StateFilter[]) => {
-    setStateFilter(states);
-    if (states.length > 0) setShowing("all");
-  };
+  const [chosenShow, setChosenShow] = useShow();
+  // An explicit state selection searches all permitted threads: while
+  // states are selected the rows are those of All, without changing the
+  // person's kept Active/All choice, which applies again once the last
+  // state is cleared. Choosing Active clears the states.
+  const showing: Show = stateFilter.length > 0 ? "all" : chosenShow;
+  const chooseStates = (states: StateFilter[]) => setStateFilter(states);
   const chooseShow = (show: Show) => {
-    setShowing(show);
+    setChosenShow(show);
     if (show === "active") setStateFilter([]);
   };
   // What the chats' layout says is open in the chat: with it, the active
@@ -124,8 +125,9 @@ export function App() {
   const [hosts, hostSkew] = useHostTerminals();
   // The rows of host terminals the tree and the narrow list show: idle
   // shell panes are hidden with asleep threads, and counted apart. A
-  // pane's tab and details still find it in hosts.
-  const shownHosts = hosts === null ? null : hosts.filter((h) => showsHost(showing, h, now + hostSkew));
+  // pane's tab and details still find it in hosts. A state selection does
+  // not show them: only the person's own choice does.
+  const shownHosts = hosts === null ? null : hosts.filter((h) => showsHost(chosenShow, h, now + hostSkew));
   // Counted apart: the threads the choice hides, and the idle shell panes.
   const hiddenHosts = (hosts?.length ?? 0) - (shownHosts?.length ?? 0);
   const host = (id: string) => hosts?.find((h) => hostID(h) === id);
@@ -199,14 +201,18 @@ export function App() {
   };
   const typingFor = (k: TabKey, n: number): Typing => {
     const phase = atts.get(k)?.phase;
+    const x = d.threads?.find((x) => x.id === n);
+    const ready = !!x && !unavailable(x) && !x.placement_pending;
     return {
-      allowed: mayAct && (!web() || phase === "on" || phase === "starting"),
-      attached: mayAct && phase === "on",
+      allowed: ready && mayAct && (!web() || phase === "on" || phase === "starting"),
+      attached: ready && mayAct && phase === "on",
       onResize: (cols, rows) => {
+        if (!ready) return;
         const a = attachments.current.get(k);
         if (a?.live) a.resize(cols, rows);
       },
       onKeys: (keys) => {
+        if (!ready) return;
         let a = attachments.current.get(k);
         if (!a?.live) {
           if (web()) return; // the switch is off
@@ -219,18 +225,29 @@ export function App() {
       },
     };
   };
-  const switchFor = (k: TabKey, n: number): AttachSwitch | undefined =>
-    mayAct && web()
+  const switchFor = (k: TabKey, n: number): AttachSwitch | undefined => {
+    const x = d.threads?.find((x) => x.id === n);
+    const blocked = !x || unavailable(x) || !!x.placement_pending;
+    return mayAct
       ? {
           state: atts.get(k),
+          canSwitch: web(),
+          disabled: blocked,
           onSwitch: () => {
             const now = attachments.current.get(k);
             if (now?.live) now.stop();
-            else attach(k, n);
+            else if (!blocked) attach(k, n);
           },
         }
       : undefined;
+  };
   useEffect(() => () => attachments.current.forEach((a) => a.close()), []);
+  useEffect(() => {
+    for (const [k, a] of attachments.current) {
+      const x = d.threads?.find((x) => x.id === threadOf(k));
+      if (x && (unavailable(x) || x.placement_pending)) a.lost();
+    }
+  }, [d.threads]);
   const attached = [...atts.values()].find((s) => s.phase === "on")?.thread;
 
   const paneThread = (k: TabKey) => {
@@ -501,6 +518,7 @@ export function App() {
               host(currentHost) ? <HostDetails h={host(currentHost)!} now={now} /> : <p className="empty">{t("host.gone")}</p>
             ) : (
             <Details
+              now={now}
               x={current === null ? undefined : thread(current)}
               attention={current === null ? undefined : d.attention.get(current)}
               workspace={current === null ? undefined : workspaces.get(current)}

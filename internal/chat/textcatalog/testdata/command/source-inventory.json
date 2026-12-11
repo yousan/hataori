@@ -155,6 +155,15 @@
     "format_params": []
   },
   {
+    "id": "command.description.agent",
+    "path": "internal/chat/commands.go",
+    "symbol": "Commands",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"Show the agent, model and effort of this hataori thread\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
     "id": "command.not_served",
     "path": "internal/chat/commands.go",
     "symbol": "notServed",
@@ -619,6 +628,38 @@
     ]
   },
   {
+    "id": "command.agent.status",
+    "path": "internal/chat/agent.go",
+    "symbol": "agentStatus",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"Thread #%d\\nAgent: %s\\nModel: %s\\nEffort: %s\"",
+    "bindings": {},
+    "format_params": [
+      "thread",
+      "agent",
+      "model",
+      "effort"
+    ]
+  },
+  {
+    "id": "command.agent.default",
+    "path": "internal/chat/agent.go",
+    "symbol": "agentStatus",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"the agent's default\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.agent.not_worker",
+    "path": "internal/chat/agent.go",
+    "symbol": "notWorker",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"This is no worker thread: /agent shows the agent of a hataori worker thread. Nothing was changed.\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
     "id": "command.new.invalid_effort",
     "path": "internal/chat/frontend.go",
     "symbol": "refuseEffort",
@@ -639,16 +680,6 @@
     "bindings": {
       "startErr.Error()": "reason"
     },
-    "format_params": [],
-    "also_in": [
-      {
-        "path": "internal/chat/frontend.go",
-        "symbol": "refuseStopped",
-        "expression": "\"Nothing was started: \" + StoppedLine(err)",
-        "bindings": {
-          "StoppedLine(err)": "reason"
-        }
-      }
-    ]
+    "format_params": []
   }
 ]

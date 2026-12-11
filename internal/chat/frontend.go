@@ -72,6 +72,10 @@ type FrontEnd struct {
 	// scope's supervisor, by scope, of any client: a link here may show
 	// another client's scope (#657).
 	Supervisors map[string]Posts
+	// Languages is the configured language of each scope, of any client,
+	// by scope: a link here may show another client's scope, whose
+	// messages are in its language (ScopeLanguage).
+	Languages map[string]string
 	// CheckCall authorizes before the front end asks the service or stores a call.
 	CheckCall func(scope, from string) error
 	// Converse starts or retries a conversation as the message's author.
@@ -377,24 +381,11 @@ func (f *FrontEnd) refuseEffort(ctx context.Context, r request, o order, n int64
 // is.
 func (f *FrontEnd) refuseStopped(ctx context.Context, r request, n int64, err error) error {
 	err = f.Outbox.Write(ctx, Row{Event: 0, Part: int(n), Conv: r.conv, Message: surface.Message{
-		Text: "Nothing was started: " + StoppedLine(err), ReplyTo: r.reply}})
+		Text: f.stoppedNotice(r.conv.Channel, stoppedStart, err), ReplyTo: r.reply}})
 	if err != nil {
 		f.Log.Error("trigger: writing the refusal", "message", r.key, "err", err)
 	}
 	return err
-}
-
-// StoppedLine says which plugin stopped an input and why, from the error
-// of a Start or Send that a plugin stopped.
-func StoppedLine(err error) string {
-	var s *control.Stopped
-	if !errors.As(err, &s) {
-		return "a plugin stopped it."
-	}
-	if s.Failed {
-		return fmt.Sprintf("the plugin %s failed (%s), and its policy blocks the input.", s.Plugin, s.Reason)
-	}
-	return fmt.Sprintf("the plugin %s stopped it: %s", s.Plugin, s.Reason)
 }
 
 // stored returns the text of a trigger message as it was first received.
@@ -444,7 +435,9 @@ func (f *FrontEnd) start(ctx context.Context, r request, o order, n int64) (cont
 	id, startErr := api.Start(ctx, control.StartRequest{Machine: o.Machine, Key: r.key, Scope: channel, Thread: r.thread, Repo: o.Repo,
 		Agent: o.Agent, Model: o.Model, Effort: o.Effort, Input: control.Input{Text: o.Prompt, Attachments: r.files}, Since: r.at})
 	switch {
-	case errors.Is(startErr, control.ErrForbidden), errors.Is(startErr, control.ErrUnknownAgent):
+	// An agent local's machines[].agents forbids is refused too, and is
+	// handled below as before.
+	case errors.Is(startErr, control.ErrForbidden), errors.Is(startErr, control.ErrUnknownAgent) && !errors.Is(startErr, session.ErrRefused):
 		return 0, nil // the core logged it; nothing is shown to the author
 	case errors.Is(startErr, control.ErrUnknownEffort):
 		return 0, f.refuseEffort(ctx, r, o, n)
@@ -832,7 +825,7 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 		return f.closedReply(ctx, in, t)
 	}
 	if errors.Is(err, control.ErrStopped) {
-		return f.refusedNotice(ctx, in, "Not sent to the agent: "+StoppedLine(err)) // the core logged it
+		return f.refusedNotice(ctx, in, f.stoppedNotice(t.Scope, stoppedNotSent, err)) // the core logged it
 	}
 	if errors.Is(err, control.ErrWakeRunning) {
 		// Keep the retry and cursor unchanged. The durable marker only

@@ -1,3 +1,4 @@
+import { unavailable } from "./machine";
 // useDashboard keeps the page's picture of the threads: the list from the
 // server, what each thread that needs attention is waiting on, and the
 // event stream that says when to read them again. The server is the only
@@ -143,6 +144,7 @@ export function useDashboard(): Dashboard {
     opens: 0,
   });
   const reads = useRef(0);
+  const snapshotTimes = useRef(new Map<number, string>());
   const listeners = useRef(new Set<(e: Event) => void>());
   const subscribe = useRef((f: (e: Event) => void) => {
     listeners.current.add(f);
@@ -186,7 +188,15 @@ export function useDashboard(): Dashboard {
         readClients();
         // The layout is read with the list: a layout event, like any other,
         // brings a read.
-        const [ts, ss, ls] = await Promise.all([threads(), scopes(), layout()]);
+        const [received, ss, ls] = await Promise.all([threads(), scopes(), layout()]);
+        if (closed || out || n < kept) return; // a newer read is kept already
+        const at = new Date().toISOString();
+        const listed = new Set(received.map((x) => x.id));
+        for (const id of snapshotTimes.current.keys()) if (!listed.has(id)) snapshotTimes.current.delete(id);
+        const ts = received.map((x) => {
+          if (!unavailable(x) && !x.placement_pending) snapshotTimes.current.set(x.id, at);
+          return { ...x, snapshotReadAt: snapshotTimes.current.get(x.id) };
+        });
         // A thread that goes away between the list and its detail keeps
         // the list good: it shows without what it waits on until the next
         // read. Detail failures alone do not schedule list recovery.
@@ -217,33 +227,31 @@ export function useDashboard(): Dashboard {
         }
       }
     };
-    // readLimits reads the remaining usage apart from the threads: a server
-    // that cannot answer it holds nothing else back, and the last usage read
-    // stays. Only the newest read is kept.
-    let limitReads = 0;
-    const readLimits = async () => {
-      if (closed || out) return;
-      const n = ++limitReads;
-      try {
-        const ls = await limits();
-        if (!closed && n === limitReads) setState((s) => ({ ...s, limits: ls }));
-      } catch (err) {
-        if (err instanceof SignedOut) signedOut();
-      }
+    // latest makes a reader of something read apart from the threads: a
+    // server that cannot answer it holds nothing else back, and the last
+    // value read stays. As with read, a response is kept unless a newer one
+    // has been kept already, so a steady flow of events (each starting a
+    // read) cannot drop them all, and an older one never replaces a newer.
+    const latest = <T,>(get: () => Promise<T>, apply: (v: T) => void) => {
+      let started = 0; // the number of the newest read started
+      let kept = 0; // the number of the newest read kept
+      return async () => {
+        if (closed || out) return;
+        const n = ++started;
+        try {
+          const v = await get();
+          if (closed || out || n < kept) return;
+          kept = n;
+          apply(v);
+        } catch (err) {
+          if (err instanceof SignedOut) signedOut();
+        }
+      };
     };
-    // readClients reads whether the chat clients are connected, as
-    // readLimits reads the usage.
-    let clientReads = 0;
-    const readClients = async () => {
-      if (closed || out) return;
-      const n = ++clientReads;
-      try {
-        const cs = await clients();
-        if (!closed && n === clientReads) setState((s) => ({ ...s, clients: cs }));
-      } catch (err) {
-        if (err instanceof SignedOut) signedOut();
-      }
-    };
+    // readLimits reads the remaining usage.
+    const readLimits = latest(limits, (ls) => setState((s) => ({ ...s, limits: ls })));
+    // readClients reads whether the chat clients are connected.
+    const readClients = latest(clients, (cs) => setState((s) => ({ ...s, clients: cs })));
     // later reads once after the events of the next refreshDelay, however
     // many come: a steady flow of events does not hold the read back.
     // A failed refresh uses the same single timer, so retries cannot pile up.

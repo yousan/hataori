@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
-import { checkedBinding, checkedRegistration, guiEnvironment, startSetup, startManaged, startLocal, desktopRequest, enableLogin, disableLogin } from '../src/lifecycle.mjs';
+import { checkedBinding, checkedRegistration, guiEnvironment, startSetup, startManaged, startLocal, desktopRequest, enableLogin, disableLogin, disableLauncher, waitForDaemon } from '../src/lifecycle.mjs';
+import { refusalMessage } from '../src/refusal.mjs';
+import { readFileSync } from 'node:fs';
 
 test('local Start is independent of login registration and sends private drafts only through stdin', async () => {
   const calls = [];
@@ -78,4 +80,85 @@ test('login actions name only a verified exact service and preserve daemon owner
   assert.equal(calls.flat().includes('-k'), false);
   calls.length = 0; await disableLogin(reg, 501, run);
   assert.deepEqual(calls, [['disable', `gui/501/${label}`], ['bootout', `gui/501/${label}`]]);
+});
+
+test('Disable login launcher with no stored registration says none is registered and changes nothing', async () => {
+  // The real stderr of `hataori desktop login-info` on an instance that never registered one.
+  const stderr = readFileSync(new URL('./testdata/login-info-none.stderr', import.meta.url), 'utf8');
+  const calls = [];
+  const done = await disableLauncher({
+    registration: async () => { calls.push('registration'); throw Object.assign(new Error('Command failed'), { stderr }); },
+    inform: async notice => calls.push(`inform: ${notice.message} ${notice.detail}`),
+    confirm: async () => { calls.push('confirm'); return true; },
+    stop: async () => calls.push('stop'), disable: async () => calls.push('disable'), quit: () => calls.push('quit'),
+  });
+  assert.equal(done, false);
+  assert.deepEqual(calls, ['registration', 'inform: No login launcher is registered for this instance. Nothing was changed.']);
+});
+
+test('Disable login launcher proves the registration again after consent, then stops and disables it', async () => {
+  const calls = [], reg = { label: 'io.hataori.desktop.' + '0'.repeat(32) };
+  const deps = {
+    registration: async () => { calls.push('registration'); return reg; },
+    inform: async () => calls.push('inform'),
+    confirm: async () => { calls.push('confirm'); return true; },
+    stop: async () => calls.push('stop'), disable: async r => { assert.equal(r, reg); calls.push('disable'); }, quit: () => calls.push('quit'),
+  };
+  assert.equal(await disableLauncher(deps), true);
+  assert.deepEqual(calls, ['registration', 'confirm', 'registration', 'stop', 'disable', 'quit']);
+  calls.length = 0;
+  assert.equal(await disableLauncher({ ...deps, confirm: async () => { calls.push('confirm'); return false; } }), false);
+  assert.deepEqual(calls, ['registration', 'confirm']);
+  const changed = Object.assign(new Error('Command failed'), { stderr: 'Desktop operation refused: desktop: login registration changed; service action refused\n' });
+  calls.length = 0;
+  await assert.rejects(disableLauncher({ ...deps, registration: async () => { throw changed; } }), changed);
+  assert.deepEqual(calls, []);
+});
+
+// A fake clock: sleep advances it, so the 30 s deadline runs instantly.
+function clock() {
+  let time = 0;
+  return { now: () => time, sleep: async ms => { time += ms; } };
+}
+
+test('an answer from another installation is refused at once as an identity change', async () => {
+  const { now, sleep } = clock(); let inspected = 0, statuses = 0;
+  const waiting = waitForDaemon({ now, sleep, bound: () => ({ Instance: 'bound' }),
+    inspect: async () => { inspected++; return { Instance: 'other' }; },
+    status: async () => { statuses++; return { intent: 'running' }; } });
+  const error = await waiting.then(() => assert.fail('foreign instance accepted'), e => e);
+  assert.equal(inspected, 1); assert.equal(statuses, 0); assert.equal(now(), 0);
+  assert.match(refusalMessage('/fixture/root', error).detail, /Why: The instance changed identity while hataori was opening it\./u);
+});
+
+test('the bound installation, or any when none is bound yet, is ready', async () => {
+  const { now, sleep } = clock();
+  const ready = { Instance: 'bound' };
+  assert.equal(await waitForDaemon({ now, sleep, bound: () => ready, inspect: async () => ready, status: async () => assert.fail('no retry') }), ready);
+  assert.equal(await waitForDaemon({ now, sleep, bound: () => undefined, inspect: async () => ready, status: async () => assert.fail('no retry') }), ready);
+});
+
+test('an unanswered inspect is retried while running until the deadline, then reported as a timeout', async () => {
+  const { now, sleep } = clock(); let inspected = 0;
+  const error = await waitForDaemon({ now, sleep, bound: () => ({ Instance: 'bound' }),
+    inspect: async () => { inspected++; throw new Error('connection refused'); },
+    status: async () => ({ intent: 'running' }) }).then(() => assert.fail('ready without an answer'), e => e);
+  assert.equal(inspected, 60); assert.equal(now(), 30000);
+  assert.match(refusalMessage('/fixture/root', error).detail, /did not become ready within 30 seconds/u);
+});
+
+test('a transient inspect failure is retried until the daemon answers', async () => {
+  const { now, sleep } = clock(); let inspected = 0;
+  const ready = { Instance: 'bound' };
+  assert.equal(await waitForDaemon({ now, sleep, bound: () => ready,
+    inspect: async () => { if (++inspected < 3) throw new Error('connection refused'); return ready; },
+    status: async () => ({ intent: 'running' }) }), ready);
+  assert.equal(inspected, 3); assert.equal(now(), 1000);
+});
+
+test('an unanswered inspect after a persistent stop is reported as stopped', async () => {
+  const { now, sleep } = clock();
+  await assert.rejects(waitForDaemon({ now, sleep, bound: () => undefined,
+    inspect: async () => { throw new Error('connection refused'); },
+    status: async () => ({ intent: 'stopped' }) }), /Persistent stop retained/u);
 });

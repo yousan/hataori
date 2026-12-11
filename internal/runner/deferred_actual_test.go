@@ -23,6 +23,9 @@ import (
 // The complete real owned-host/follow proof belongs to CI. Local work uses
 // controlled in-process peers only. This uses the existing capture reflector,
 // never a coding CLI, authentication, inference, tmux or external service.
+// CI's full-suite jobs require it to run and pass, not skip (#1952): the
+// Linux job keeps GITHUB_ACTIONS through sudo for it, and renaming it means
+// renaming its --require in .github/workflows/ci.yml.
 func TestDeferredOwnedHostRecoveryCI(t *testing.T) {
 	if os.Getenv("GITHUB_ACTIONS") != "true" {
 		t.Skip("actual owned-host process/follow proof runs in CI; local tests use in-process fixtures")
@@ -46,7 +49,7 @@ func TestDeferredOwnedHostRecoveryCI(t *testing.T) {
 			x := storedReader(t, ad.NewCodec(agent.Spec{}))
 			r, lv := x.r, x.lv
 			r.Machine = &session.Machine{Store: r.Store}
-			r.Host = host.Command{Path: os.Args[0], Args: []string{"role", "host"}}
+			r.Host = hostCommand()
 			r.Poll, r.StartTimeout, r.IdlePeriod = 20*time.Millisecond, time.Minute, time.Hour
 			lv.adapter = ad
 			r.live = map[int64]*live{1: lv}

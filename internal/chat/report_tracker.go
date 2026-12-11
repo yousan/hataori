@@ -76,7 +76,7 @@ func (f *FrontEnd) trackerMessage(ctx context.Context, o reportOffer) (surface.M
 			status = text.render(key, "host", send.host)
 		} else {
 			switch send.state {
-			case "summarizing", "sending", "no", "limited", "summary_failed", "unconfirmed", "stopped":
+			case "summarizing", "sending", "no", "limited", "summary_failed", "unconfirmed", "stopped", "owner_changed":
 				status = text.render("tracker.status." + send.state)
 			}
 			status += text.render("tracker.attempt_destination", "host", send.host)
@@ -125,6 +125,9 @@ func (f *FrontEnd) pressReportSend(s surface.Selection, token string) {
 		f.Log.Warn("report tracker choice incomplete")
 	}
 }
+
+// reportTrackerEvent builds the tracker payload; tests replace it to fail.
+var reportTrackerEvent = report.Event
 
 // chooseReportSend is shared by authenticated choices and persisted opt-in.
 // The claim is per group, not per latest failure or message edit.
@@ -259,28 +262,34 @@ func (f *FrontEnd) chooseReportSend(ctx context.Context, id int64, action string
 	if err != nil || !claimed {
 		return err
 	}
+	// Each summary_failed cause is logged with its error only: never the
+	// prompt, the summary, the draft or agent output.
 	d, err := f.ReportSummary(ctx, thread, pos)
 	if err != nil {
+		f.Log.Warn("report tracker summary failed", "err", err)
 		return f.finishReportSend(ctx, id, "summary_failed")
 	}
 	current, factPos, err := f.ReportDraft(ctx, thread, pos)
-	if err != nil || factPos != pos {
+	if err != nil {
+		f.Log.Warn("report tracker draft failed", "err", err)
+		return f.finishReportSend(ctx, id, "summary_failed")
+	}
+	if factPos != pos {
+		f.Log.Warn("report tracker draft position mismatch", "err", fmt.Errorf("draft is for event %d, the failure is event %d", factPos, pos))
 		return f.finishReportSend(ctx, id, "summary_failed")
 	}
 	if legacy {
 		facts = legacyTrackerDraft(current, facts, legacyPosition == pos)
 	}
-	facts.Summary = report.TrackerSummary(facts, d.Summary)
-	payload, err := report.Event(facts, fingerprint)
+	facts.Summary = report.TrackerSummaryFor(facts, d)
+	payload, err := reportTrackerEvent(facts, fingerprint)
 	if err != nil {
+		f.Log.Warn("report tracker event failed", "err", err)
 		return f.finishReportSend(ctx, id, "summary_failed")
 	}
 	var reserved bool
 	err = f.Outbox.Store.Update(ctx, func(tx *store.Tx) error {
 		state := "sending"
-		if f.reportOwnerProvenance() != provenance {
-			state = "stopped"
-		}
 		if action == "auto" || action == "always" {
 			generation, _, err := f.reportConsent(ctx, tx)
 			if err != nil {
@@ -289,6 +298,11 @@ func (f *FrontEnd) chooseReportSend(ctx context.Context, id int64, action string
 			if generation == 0 || generation != sharingGeneration {
 				state = "stopped"
 			}
+		}
+		// A changed identity mapping also voids automatic consent; name
+		// the cause, which applies to a one-time send as well.
+		if f.reportOwnerProvenance() != provenance {
+			state = "owner_changed"
 		}
 		var attempts int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM report_sends WHERE reserved_at>?`, f.now().Add(-time.Hour).UnixMilli()).Scan(&attempts); err != nil {

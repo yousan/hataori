@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -125,10 +126,12 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			}
 			repos = append(repos, supervisor.Repo{Address: r.Address, Forge: r.Forge})
 		}
-		supervisors[s.Key] = supervisor.Scope{Agent: sv.Agent, Model: sv.Model, Effort: sv.Effort, Instructions: sv.Instructions, Repos: repos,
+		supervisors[s.Key] = supervisor.Scope{Agent: sv.Agent, Model: sv.Model, Effort: sv.Effort, Fallback: sv.Fallback, Instructions: sv.Instructions, Repos: repos,
 			Autonomy: sv.Autonomy, Trusted: sv.TrustedAuthors,
-			Limits:       supervisor.Limits{Turns: sv.TurnsPerHour, Sends: sv.SendsPerHour, Tokens: sv.TokensPerDay},
-			RemindersMax: sv.RemindersMax, Report: sv.Report, ReportEvery: sv.ReportEvery, Mention: sv.Mention, QuietHours: sv.QuietHours,
+			Limits:          supervisor.Limits{Turns: sv.TurnsPerHour, Sends: sv.SendsPerHour, Tokens: sv.TokensPerDay},
+			QuietHoursShare: sv.QuietHoursShare,
+			WindowPolicy:    windowPolicy(sv),
+			RemindersMax:    sv.RemindersMax, Report: sv.Report, ReportEvery: sv.ReportEvery, Mention: sv.Mention, QuietHours: sv.QuietHours,
 			Files: sv.Files, Conversations: sv.Conversations}
 	}
 	// The forges the supervisors read (design, section 7.1), each made from
@@ -266,8 +269,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	sort.Strings(keys)
 	maker := workspace.Maker{Root: abs}
 	// The only way the daemon removes a workspace (design, section 4.6).
-	remover := workspace.Remover{Maker: maker, Disposable: cfg.Cleanup.Disposable, OtherRoots: cfg.Cleanup.OtherRoots,
-		Retention: cfg.Cleanup.TrashRetention}
+	remover := daemonRemover(maker, cfg.Cleanup)
 	agents := make(map[string]core.AgentDefaults, len(adapters))
 	for name := range adapters {
 		d := cfg.AgentDefaults[name]
@@ -276,6 +278,9 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	c = &core.Core{Agents: agents, Store: st, Machine: m, Scopes: scopes, Owners: map[string]control.ScopeOwner{}, People: cfg.People,
 		Workspaces: maker, Remover: remover, Restorer: remover,
 		Runner: r, Agent: agentName, Model: cfg.Model, Effort: cfg.Effort, Log: lg}
+	if err := checkSupervisorFallbacks(cfg.Scopes, adapters, c); err != nil {
+		return err
+	}
 	c.CanOmitProjectSettings = func(name string) bool { return agent.CanOmitProjectSettings(adapters[name]) }
 	for _, machine := range cfg.Machines {
 		if machine.Key == instance.LocalMachine {
@@ -489,14 +494,21 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			}
 			tellIn[s.Key] = tell
 			budgets[s.Key] = &supervisor.Budget{Core: c, Scope: s.Key, Zone: m.Zone, Log: lg,
+				QuietHours: sv.QuietHours, QuietHoursShare: sv.QuietHoursShare,
 				Limits: supervisor.Limits{Turns: sv.TurnsPerHour, Sends: sv.SendsPerHour, Tokens: sv.TokensPerDay}, Tell: tell}
+			// Its provider window pace (#1813): at the call, around the
+			// budget's count, and as the waker's last gate.
+			if p := windowPolicy(sv); p.Enabled {
+				b := budgets[s.Key]
+				b.Window = &supervisor.WindowPacer{Budget: b, Policy: p}
+			}
 			reminders[s.Key] = supervisor.NewReminders(c, s.Key, sv.RemindersMax, lg)
 			guards[s.Key] = &supervisor.LoopGuard{Core: c, Scope: s.Key, Cycles: sv.LoopCycles, Tell: tell, Log: lg}
 		}
 	}
 	inputCopies := &attachments.Manager{Root: abs, Store: st}
 	c.Attachments = inputCopies
-	sv := &supervisor.Sessions{Core: c, Tokens: srv, Root: abs, Hataori: exe, Scopes: supervisors,
+	sv := &supervisor.Sessions{Adapters: adapters, Core: c, Tokens: srv, Root: abs, Hataori: exe, Scopes: supervisors,
 		Owner: control.Principal(cfg.Owner), Budgets: budgets, Reminders: reminders, Forges: forges, Log: lg,
 		Docs: &supervisor.Docs{DB: st.DB, Log: lg}, Files: &supervisor.ScopeFiles{Store: st, Log: lg, Copies: inputCopies}}
 	// A start a person approved as a supervisor's proposal is checked
@@ -547,6 +559,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		h(sv)
 	}
 	r.Confine, r.Unconfine, r.ConfinedConfig = sv.Confine, sv.Unconfine, sv.Config
+	r.SessionConfig, c.SelectFresh = sv.SessionConfig, sv.SelectFresh
 	for scope := range supervisors {
 		if name, ok := cfg.People.Resolve(supervisor.ID(scope)); !ok || !cfg.People.May(name, scope) {
 			lg.Warn("the supervisor of a scope is no person of that scope: it may read its threads, but not send or start",
@@ -617,6 +630,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			}
 		}
 	}
+	sv.Tell = tellOwner(fronts)
 	configureSubscriptions(c, r, adapters)
 	stopSubscriptionNotices := startSubscriptionNotices(ctx, c, fronts, r)
 	defer stopSubscriptionNotices()
@@ -679,14 +693,26 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			}
 			// The loop guard goes before the budget, so that the threads it
 			// drops spend nothing.
+			// The window pace goes after it, so that its hard stop holds the
+			// budget's exceptions too.
 			b := budgets[s.Key]
+			gates := []supervisor.Gate{guards[s.Key], b}
+			if b.Window != nil {
+				gates = append(gates, b.Window)
+			}
 			w := &supervisor.Waker{Core: c, Scope: s.Key, Owner: control.Principal(cfg.Owner), Quiet: s.Supervisor.Quiet,
-				OutputMax: s.Supervisor.OutputMax, ThreadsMax: s.Supervisor.ThreadsMax, Gates: []supervisor.Gate{guards[s.Key], b}, Budget: b, Log: lg,
-				Files: sv, Tell: tellIn[s.Key], Sleep: r.Sleep, Reminders: reminders[s.Key]}
+				WakeEvery: s.Supervisor.WakeEvery, OutputMax: s.Supervisor.OutputMax, ThreadsMax: s.Supervisor.ThreadsMax, Gates: gates, Budget: b, Log: lg,
+				Files: sv, Tell: tellIn[s.Key], Sleep: r.SleepUnlessAsked, Reminders: reminders[s.Key]}
 			// Each wake finds the current content of the scope's files in
 			// docs/ (#640).
 			scope := s.Key
 			w.Before = func(ctx context.Context, thread control.ThreadID) { sv.CopyDocs(ctx, scope, thread) }
+			if s.Supervisor.Fallback != nil {
+				w.FallbackReady = func(ctx context.Context) (bool, error) { return sv.FallbackReady(ctx, scope) }
+				w.FallbackStop = func(ctx context.Context) (bool, error) { return sv.FallbackStop(ctx, scope) }
+				w.After = func(ctx context.Context) error { return sv.FallbackNotices(ctx, scope, tellIn[scope]) }
+				w.MainAgent = cmp.Or(s.Supervisor.Agent, c.Agent)
+			}
 			if h := hooksFor(abs).waker; h != nil {
 				h(w)
 			}
@@ -697,6 +723,17 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 				defer svDone.Done()
 				w.Run(svCtx)
 			}()
+			// Where the loop guard counts, the workspace HEADs of the
+			// worker turns the supervisor starts are kept (#1739). They
+			// change no count yet.
+			if s.Supervisor.LoopCycles > 0 {
+				o := &supervisor.HeadObserver{Core: c, Scope: s.Key, Log: lg}
+				svDone.Add(1)
+				go func() {
+					defer svDone.Done()
+					o.Run(svCtx)
+				}()
+			}
 		}
 	}
 	{
@@ -806,6 +843,13 @@ type daemonServiceError struct{ error }
 // removalPass runs the automatic removal pass until ctx ends: at the start
 // and then every quarter of age, at least every second and at most every
 // ten minutes.
+// daemonRemover is the daemon's remover, set up by the config's cleanup
+// section.
+func daemonRemover(maker workspace.Maker, c instance.Cleanup) workspace.Remover {
+	return workspace.Remover{Maker: maker, Disposable: c.Disposable, OtherRoots: c.OtherRoots,
+		Retention: c.TrashRetention, Timeout: c.CheckTimeout, UnreadableIgnore: c.UnreadableIgnore}
+}
+
 func removalPass(ctx context.Context, c *core.Core, age time.Duration, lg *slog.Logger) {
 	every := min(max(age/4, time.Second), 10*time.Minute)
 	for {
@@ -1000,6 +1044,12 @@ func sessionKey(root *os.Root) ([]byte, error) {
 	return key, nil
 }
 
+// windowPolicy is a scope's provider window pace (#1813); off unless its
+// supervisor section sets window_pace.
+func windowPolicy(sv *instance.Supervisor) supervisor.WindowPolicy {
+	return supervisor.WindowPolicy{Enabled: sv.WindowPace, Margin: sv.WindowMargin, Stop: sv.WindowStop}
+}
+
 // supervisorPosts is what a scope's supervisor section says the chat front
 // end does with its posts; the zero Posts without one.
 func supervisorPosts(sv *instance.Supervisor) chat.Posts {
@@ -1063,6 +1113,11 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 				archive[s.Key] = true
 			}
 		}
+		// The language of the scopes of every client, as archive above.
+		languages := map[string]string{}
+		for _, s := range cfg.Scopes {
+			languages[s.Key] = s.Language
+		}
 		// The channels of this client that may show other scopes' threads.
 		showIn := map[string][]string{}
 		for _, s := range cfg.Scopes {
@@ -1079,7 +1134,7 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 			progressModes[s.Key] = s.ProgressLogMode
 		}
 		fe := &chat.FrontEnd{Name: name, Driver: d, API: c.As, Trigger: cfg.Trigger, People: cfg.People, Language: cfg.Language,
-			Scopes: scopes, ShowIn: showIn, ArchiveWhenAsleep: archive, Supervisors: posts, Supervisor: c.SupervisorThread, Log: lg.With("client", name), Instance: filepath.Base(root),
+			Scopes: scopes, ShowIn: showIn, ArchiveWhenAsleep: archive, Supervisors: posts, Languages: languages, Supervisor: c.SupervisorThread, Log: lg.With("client", name), Instance: filepath.Base(root),
 			Drivers:          func(client string) surface.Driver { return drivers[client] },
 			Outbox:           &chat.Outbox{Store: st, Client: name, Driver: d, People: cfg.People, Log: lg.With("client", name)},
 			ProgressLogs:     progressLogs,
@@ -1100,9 +1155,9 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 			}
 			fe.ReportSummary = func(ctx context.Context, id int64, pos uint64) (report.Draft, error) {
 				if tracker != nil {
-					return requestedTrackerSummary(ctx, root, cfg, st.DB, id, pos, liveReportIdentity(c.Runner))
+					return requestedTrackerSummary(ctx, root, cfg, st.DB, id, pos, liveReportIdentity(c.Runner), lg)
 				}
-				return requestedReportSummary(ctx, root, cfg, st.DB, id, pos, liveReportIdentity(c.Runner))
+				return requestedReportSummary(ctx, root, cfg, st.DB, id, pos, liveReportIdentity(c.Runner), lg)
 			}
 		}
 		configureDashboardChat(fe, cfg)

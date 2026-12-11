@@ -129,6 +129,14 @@ const (
 // be put to sleep or closed all the same.
 const BackgroundWait = time.Hour
 
+// CompletedBackgroundWait is how long background tasks that a completed
+// turn left running are waited for without news of them before the session
+// may be put to sleep or closed all the same. A task such as a watch loop
+// that never ends would otherwise keep its agent running without a bound
+// (#2189). It is longer than BackgroundWait: a completed turn's tasks are
+// expected to end, and a long build or test run reports nothing until then.
+const CompletedBackgroundWait = 6 * time.Hour
+
 // Who started a turn.
 const (
 	ByCaller   = "caller"

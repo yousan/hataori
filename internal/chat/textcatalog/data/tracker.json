@@ -153,6 +153,13 @@
     "kind": "text"
   },
   {
+    "id": "tracker.status.owner_changed",
+    "en": "Your configured identities changed while the report was being summarized. Nothing was sent.",
+    "ja": "レポートの要約中に、設定されたあなたの識別情報が変更されました。何も送信されていません。",
+    "params": [],
+    "kind": "text"
+  },
+  {
     "id": "tracker.attempt_destination",
     "en": " Attempt destination: {{.host}}.",
     "ja": "試行した送信先: {{.host}}。",

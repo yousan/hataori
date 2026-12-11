@@ -54,24 +54,26 @@ func (f *FrontEnd) sendDashboardLink(ctx context.Context, c surface.Command, way
 func (f *FrontEnd) sendDashboardLinkWithGrant(ctx context.Context, c surface.Command, way control.Way, g *control.DashboardGrant) error {
 	api := f.API(control.Caller{Webhook: c.Author.Kind == surface.Webhook, From: f.from(c.Author), May: control.OpSignIn, Scopes: f.scopesIn(c.Conv.Channel), DashboardGrant: g})
 	link, err := api.SignInLink(ctx, way)
+	// Help and the link go only to the requester's direct conversation.
+	language := f.dashboardSetupPrivateLanguage(c)
 	if g != nil && err != nil {
-		return f.dashboardAccessGuidance(ctx, c, "No personal link was issued: current approval or the selected running listener is unavailable. Your request is retained; use request-status, then explicitly resume after the owner/operator checks it.")
+		return f.dashboardAccessGuidance(ctx, c, f.dashboardLinkPrivate(c, linkApprovalUnavailable, ""))
 	}
 	switch {
 	case errors.Is(err, control.ErrForbidden):
 		if c.Reply == nil {
-			return f.dashboardAccessGuidance(ctx, c, "You may not sign in to this dashboard. A named member already allowed in this scope can use this bot's dashboard command with action request to record a private pending request. This does not grant access.")
+			return f.dashboardAccessGuidance(ctx, c, f.dashboardLinkPrivate(c, linkRequestAccess, ""))
 		}
-		return f.answer(ctx, c, "You may not sign in to this dashboard.")
+		return f.answer(ctx, c, f.dashboardLinkPublic(c, linkForbidden))
 	case errors.Is(err, control.ErrNoDashboard):
-		return f.dashboardGuidance(ctx, c, "This hataori instance has no dashboard.\n\n"+dashboardSetupHelp(f))
+		return f.dashboardGuidance(ctx, c, f.dashboardLinkPrivate(c, linkNoDashboard, f.dashboardSetupHelpIn(language)))
 	case err != nil:
 		f.Log.Error("dashboard link: not made", "client", f.Name, "id", c.Author.ID)
-		return f.dashboardGuidance(ctx, c, "No link: the selected dashboard listener is unavailable or could not create a sign-in link.\n\n"+dashboardSetupHelp(f))
+		return f.dashboardGuidance(ctx, c, f.dashboardLinkPrivate(c, linkListenerUnavailable, f.dashboardSetupHelpIn(language)))
 	}
-	text, ok := f.dashboardLinkText(link)
+	text, ok := f.dashboardLinkTextFor(language, link)
 	if !ok {
-		return f.dashboardGuidance(ctx, c, "No link: the dashboard did not return a usable listener URL.\n\n"+dashboardSetupHelp(f))
+		return f.dashboardGuidance(ctx, c, f.dashboardLinkPrivate(c, linkInvalidURL, f.dashboardSetupHelpIn(language)))
 	}
 	conv, err := f.Driver.OpenDirect(ctx, c.Author.ID)
 	if err == nil {
@@ -83,7 +85,7 @@ func (f *FrontEnd) sendDashboardLinkWithGrant(ctx context.Context, c surface.Com
 		if g != nil {
 			return f.dashboardAccessFailureHint(ctx, c)
 		}
-		return f.answer(ctx, c, "No link: a direct message could not be sent to you.")
+		return f.answer(ctx, c, f.dashboardLinkPublic(c, linkDMFailed))
 	}
 	f.Log.Info("dashboard link sent", "client", f.Name, "id", c.Author.ID)
 	return f.dashboardDelivered(ctx, c)

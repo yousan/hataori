@@ -10,9 +10,10 @@
 // the numbers go on across restarts.
 //
 // The runner names no agent. It reads an agent's terminal only for a codec
-// whose Open asked to watch it (agent.Actions.WatchScreen), and only until
-// the codec ends the watch (agent.Actions.StopScreen); otherwise the end of
-// a terminal log is asked of the host only to be shown to a person.
+// that asked to watch it (agent.Actions.WatchScreen), at Open or again for
+// a later input of a local session, and only until the codec ends the watch
+// (agent.Actions.StopScreen); otherwise the end of a terminal log is asked
+// of the host only to be shown to a person.
 package runner
 
 import (
@@ -25,6 +26,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -90,6 +92,10 @@ type Runner struct {
 	// BackgroundWait is how long the count of a turn that did not complete
 	// holds (background); session.BackgroundWait when zero.
 	BackgroundWait time.Duration
+	// CompletedBackgroundWait is how long the count of a turn that
+	// completed holds (background); session.CompletedBackgroundWait when
+	// zero.
+	CompletedBackgroundWait time.Duration
 	// UsageDrain is usageDrain's bound; 2 s when zero.
 	UsageDrain   time.Duration
 	ContextBytes int // the cap on the earlier context a replacing session starts with; 8192 when zero
@@ -109,6 +115,14 @@ type Runner struct {
 	// service's attempt separately. VersionNotices retries it outside the
 	// launch path.
 	TellOwner func(ctx context.Context, key string, n UnverifiedCLI) error
+	// TellUncheckedCLI queues a durable direct notice, once per key, on the
+	// owner's chat services, that a configured CLI is a version this build
+	// has no captures of. CheckCLIVersions calls it.
+	TellUncheckedCLI func(ctx context.Context, key string, n UncheckedCLI) error
+	// CLICheckEvery is how often CheckCLIVersions reads the configured CLIs'
+	// versions besides at each local launch; 10 minutes when zero.
+	CLICheckEvery time.Duration
+	cliCheck      cliCheck
 	// Unconfine, when set, takes back what Confine gave the launches of a
 	// session of a thread and of those it replaced, such as a token: Shut
 	// calls it once the session is closed, before its agent is stopped. It
@@ -121,6 +135,9 @@ type Runner struct {
 	// to sleep at its first idle moment (follow). nil: a launch takes what
 	// the session was started with, and nothing is compared.
 	ConfinedConfig func(scope, agent string) (LaunchConfig, bool)
+	// SessionConfig refines a confined launch for one session, without changing
+	// other conversations on the same scope and adapter.
+	SessionConfig func(context.Context, int64, LaunchConfig) (LaunchConfig, error)
 	// TrustFiles gives each launch the files of its scope that a start-up
 	// dialog may name and the session may be let past it for
 	// (agent.Spec.TrustFiles), for a thread of the scope on the repository
@@ -189,7 +206,7 @@ type live struct {
 	failed bool   // the start timed out; the session is being stopped
 	ended  bool   // the follower finished; delayed dispatch must not use its codec
 	asleep bool   // put to sleep: its agent is being stopped, and nothing more is read
-	screen bool   // the codec watches the terminal; until it says StopScreen
+	screen bool   // the codec watches the terminal: from WatchScreen until it says StopScreen
 	seenTo uint64 // the position in the host's run up to which the codec was given its terminal
 	// stale: the session was launched with another config than a launch
 	// would be given now, and is put to sleep once it is idle (compare, set
@@ -212,6 +229,7 @@ type live struct {
 	io            machineio.Session
 	sources       map[string]machineio.Source
 	readErr       error
+	ioErrorOwned  bool // the stored io_error is this follower's: one it wrote, or a stale one it cleared
 	readMore      bool // complete retained source lines still precede live work
 	lineTooLong   bool // a source holds a line over the batch bound: the session is ended, never read again
 	warmPending   bool
@@ -252,32 +270,99 @@ func (r *Runner) backgroundWait() time.Duration {
 	return session.BackgroundWait
 }
 
+// backgroundWaitFor is how long the background count of session id's
+// newest turn, which ended with outcome and reason, holds without news
+// (background): completedBackgroundWait for a completed turn,
+// backgroundWait for one that failed. A turn that failed only because its
+// input was never delivered or taken (agent.NotDelivered, agent.NotTaken)
+// carries the count of the turns before it, whose tasks the agent still
+// runs: it holds as long as that of the newest turn before it that is not
+// such a failure, completedBackgroundWait when that turn completed with
+// background tasks (#2194).
+func (r *Runner) backgroundWaitFor(ctx context.Context, tx *store.Tx, id int64, outcome, reason string) (time.Duration, error) {
+	if outcome != session.Failure {
+		return r.completedBackgroundWait(), nil
+	}
+	if !undelivered(reason) {
+		return r.backgroundWait(), nil
+	}
+	var status string
+	var background int
+	err := tx.QueryRowContext(ctx, `SELECT t.status, t.background FROM turns t
+		JOIN sessions s ON s.id = t.session_id WHERE t.session_id = ? AND t.id > s.agent_after_turn
+		AND t.ended_at IS NOT NULL AND NOT (t.status = ? AND t.reason IN (?, ?))
+		ORDER BY t.id DESC LIMIT 1`, id, session.Failure, string(agent.NotDelivered), string(agent.NotTaken)).Scan(&status, &background)
+	if errors.Is(err, sql.ErrNoRows) {
+		return r.backgroundWait(), nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	if status == session.Completion && background > 0 {
+		return r.completedBackgroundWait(), nil
+	}
+	return r.backgroundWait(), nil
+}
+
+// undelivered says whether a failed turn's reason is that the agent never
+// received its input: the agent itself did not fail.
+func undelivered(reason string) bool {
+	return reason == string(agent.NotDelivered) || reason == string(agent.NotTaken)
+}
+
+func (r *Runner) completedBackgroundWait() time.Duration {
+	if r.CompletedBackgroundWait > 0 {
+		return r.CompletedBackgroundWait
+	}
+	return session.CompletedBackgroundWait
+}
+
 // background returns how many background tasks the session's last turn in
 // its current agent process left running, 0 without such a turn. The count
-// of a turn that completed holds until the next turn ends. That of a turn
-// that failed, was stopped or met a usage limit holds only until the
-// session reported nothing for backgroundWait: whether its tasks still run
-// may never be learned, as when the turn that would say so fails too.
+// of a turn that completed holds until the next turn ends, or until the
+// session reported nothing for completedBackgroundWait: a task that never
+// ends, such as a watch loop that matches itself, would otherwise keep the
+// agent running without a bound (#2189). That of a turn that failed, was
+// stopped or met a usage limit holds only until the session reported
+// nothing for backgroundWait: whether its tasks still run may never be
+// learned, as when the turn that would say so fails too. A turn that failed
+// only because the agent never received its input (agent.NotDelivered,
+// agent.NotTaken) is not such a turn: the agent did not fail, and the count
+// it carries holds as long as that of the newest turn before it that is not
+// such a failure, completedBackgroundWait after a turn that completed with
+// background tasks (backgroundWaitFor, #2194).
 // stopped says that somebody stopped the turn (Stop), and that it ended by that.
 // The subagents' ends reported since the turn lower the count, unless the
 // session's agent reports each end in a turn of its own: then the task's
 // work is not done before that turn (agent.ReportsBackgroundEnds).
 func (r *Runner) background(ctx context.Context, tx *store.Tx, id int64) (n int, stopped bool, err error) {
+	n, _, stopped, err = r.backgroundStale(ctx, tx, id)
+	return n, stopped, err
+}
+
+// backgroundStale is background, with stale the count it took as ended for
+// want of news: the tasks of a turn that the session reported nothing for
+// since its wait.
+func (r *Runner) backgroundStale(ctx context.Context, tx *store.Tx, id int64) (n, stale int, stopped bool, err error) {
 	var outcome, reason, by, name string
 	var updated int64
 	err = tx.QueryRowContext(ctx, `SELECT t.background, t.status, t.reason, t.stopped_by, s.updated_at, s.agent FROM turns t
 		JOIN sessions s ON s.id = t.session_id WHERE t.session_id = ? AND t.id > s.agent_after_turn
 		ORDER BY t.id DESC LIMIT 1`, id).Scan(&n, &outcome, &reason, &by, &updated, &name)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, false, nil
+		return 0, 0, false, nil
 	}
 	if err == nil && !agent.ReportsBackgroundEnds(r.Adapters[name]) {
 		n, err = remainingBackground(ctx, tx, id, n)
 	}
-	if err == nil && outcome == session.Failure && r.activeAge(ctx, tx, id, time.UnixMilli(updated)) >= r.backgroundWait() {
-		n = 0
+	if err == nil && n > 0 {
+		var wait time.Duration
+		wait, err = r.backgroundWaitFor(ctx, tx, id, outcome, reason)
+		if err == nil && r.activeAge(ctx, tx, id, time.UnixMilli(updated)) >= wait {
+			n, stale = 0, n
+		}
 	}
-	return n, reason == session.ReasonInterrupted && by != "", err
+	return n, stale, reason == session.ReasonInterrupted && by != "", err
 }
 
 // usageDrain bounds how long the agent of a session that hataori puts to
@@ -397,6 +482,7 @@ func (r *Runner) Start(ctx context.Context, l core.Launch) (result error) {
 // spec says, or not at all. It returns the spec as stored, which the
 // session's codec is made from.
 func (r *Runner) launch(ctx context.Context, id int64, agentName string, ad agent.Adapter, spec agent.Spec, first firstInput) (agent.Spec, error) {
+	r.cliCheck.nudge() // a CLI that changed is told about before this start can fail
 	dir := spec.StateDir
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return agent.Spec{}, fmt.Errorf("runner: %w", err)
@@ -429,6 +515,12 @@ func (r *Runner) launch(ctx context.Context, id int64, agentName string, ad agen
 	var config *LaunchConfig
 	if spec.Confine != nil && r.ConfinedConfig != nil {
 		if c, ok := r.ConfinedConfig(scope, agentName); ok {
+			if r.SessionConfig != nil {
+				c, err = r.SessionConfig(ctx, id, c)
+				if err != nil {
+					return agent.Spec{}, err
+				}
+			}
 			config = &c
 			spec.Model, spec.Effort = c.Model, c.Effort
 		}
@@ -1539,6 +1631,12 @@ func (r *Runner) revalidatePending(lv *live, pending int64, answer bool) error {
 	if r.RevalidatePending != nil {
 		if err := r.RevalidatePending(context.Background(), lv.id, pending); err != nil {
 			if errors.Is(err, core.ErrMachineUnchecked) {
+				if errors.Is(err, core.ErrPendingCheckFailed) {
+					// A failed read is no refusal: the row stays queued.
+					// Recheck it at the next poll, and let no later row
+					// overtake it meanwhile.
+					lv.warmPending, lv.pending = true, true
+				}
 				return err
 			}
 			data, _ := json.Marshal(map[string]any{"action": "pending input", "state": "refused", "reason": "authorization or scope changed; queued delivery was withdrawn"})
@@ -2182,15 +2280,43 @@ func (r *Runner) watchScreen(lv *live, b *batch) {
 		r.watchRemoteScreen(lv, b)
 		return
 	}
-	since := func(from uint64) ([]byte, uint64) { return r.own().Since(r.window(lv.dir), from) }
-	if _, ok := heldOf(lv.dir); ok {
-		since = func(from uint64) ([]byte, uint64) { return heldScreen(lv.dir, from) }
-	}
-	data, next := since(lv.seenTo)
+	// From the batch's offset: a watch resumed in this batch (resumeScreen)
+	// starts where the terminal stood then.
+	data, next := r.screenSince(lv, b.screenOffset)
 	b.screenOffset = next
 	if len(data) > 0 {
 		r.decode(lv, b, agent.Screen, data)
 	}
+}
+
+// screenSince returns what the agent wrote to its local terminal after
+// position from, and the position after it.
+func (r *Runner) screenSince(lv *live, from uint64) ([]byte, uint64) {
+	if _, ok := heldOf(lv.dir); ok {
+		return heldScreen(lv.dir, from)
+	}
+	return r.own().Since(r.window(lv.dir), from)
+}
+
+// resumeScreen watches the terminal again for a codec that asked for it
+// after Open (agent.Actions.WatchScreen), from where the terminal stands
+// now: output written before it is not given. It reports the position, and
+// false when the watch is not resumed: it is watched already, or the
+// session's terminal cannot be given from now on. A session on another
+// machine is not: its screen is a retained source replayed from where it
+// was first read, and a read from later would keep all of it. A taken-in
+// window is not either: its codec reads no stream. Neither does the host
+// tell where its terminal ends.
+func (r *Runner) resumeScreen(lv *live) (uint64, bool) {
+	if lv.screen || lv.remote || lv.taken != nil {
+		return 0, false
+	}
+	_, end := r.screenSince(lv, math.MaxUint64)
+	if end == math.MaxUint64 {
+		return 0, false // the host did not answer: the watch reads nothing
+	}
+	lv.screen = true
+	return end, true
 }
 
 // decode runs one line through the codec and keeps what it gave.
@@ -2202,6 +2328,13 @@ func (r *Runner) decode(lv *live, b *batch, src agent.Source, l []byte) {
 	a := lv.codec.Decode(src, l)
 	if a.StopScreen {
 		lv.screen = false
+	}
+	if a.WatchScreen {
+		// Now, as StopScreen is: a later line of this batch may end it again.
+		if end, ok := r.resumeScreen(lv); ok {
+			b.screenOffset = end
+		}
+		a.WatchScreen = false
 	}
 	for _, e := range a.Events {
 		if e.Kind == agent.Unknown {
@@ -2276,7 +2409,29 @@ func (r *Runner) commit(lv *live, b batch) (*firstInput, error) {
 			return err
 		}
 		appliedEvents = applied
+		// A session whose agent no longer has the conversation is replaced
+		// in the transaction that stores its failure, so a daemon that stops
+		// after it still replaces it once (#527). A window taken in is not:
+		// its agent ending means the window closed.
+		replace := lv.taken == nil && cannotResume(b.events) && !noReplacement
+		var replaceID int64
 		for _, e := range applied {
+			if replace && replaceID == 0 && e.Kind == agent.SessionEnded && e.Reason == agent.CannotResume {
+				// The new session's number is chosen before the failure is
+				// stored, so that one that cannot be had is said in it: the
+				// failure is still stored, with no new session (#1876).
+				id, err := r.replacementID(ctx, tx, lv.id)
+				switch {
+				case errors.Is(err, errNoReplacementID):
+					r.Log.Error("no new session for a session that cannot resume", "session", lv.id, "err", err)
+					replace = false
+					e.Text = strings.TrimSpace(e.Text + "\n" + noReplacementDetail)
+				case err != nil:
+					return err
+				default:
+					replaceID = id
+				}
+			}
 			if attributable && e.Kind == agent.RequestWithdrawn && e.NativeTurn == "" && attribution.Waiting {
 				e.NativeTurn = attribution.Native
 			}
@@ -2309,13 +2464,16 @@ func (r *Runner) commit(lv *live, b batch) (*firstInput, error) {
 				}
 			}
 		}
-		// A session whose agent no longer has the conversation is replaced
-		// in the transaction that stores its failure, so a daemon that stops
-		// after it still replaces it once (#527). A window taken in is not:
-		// its agent ending means the window closed.
-		if lv.taken == nil && cannotResume(b.events) && !noReplacement {
+		if replace {
 			var err error
-			if rep, err = r.replaceTx(ctx, tx, lv); err != nil {
+			rep, err = r.replaceTx(ctx, tx, lv, replaceID)
+			if errors.Is(err, errNoReplacementID) {
+				// Its failure was stored before this step, or the event that
+				// says so was not applied: it stays failed, with no new session.
+				r.Log.Error("no new session for a session that cannot resume", "session", lv.id, "err", err)
+				rep, err = nil, nil
+			}
+			if err != nil {
 				return fmt.Errorf("replacing a session that cannot resume: %w", err)
 			}
 		}
@@ -2626,6 +2784,13 @@ func (r *Runner) do(lv *live, a agent.Actions) error {
 // act hands input to the agent through its holder and answers waiting hook
 // calls. It returns the first error, which it has logged.
 func (r *Runner) act(lv *live, a agent.Actions) error {
+	if a.WatchScreen {
+		// Before the keys: what they make the agent draw is read.
+		if end, ok := r.resumeScreen(lv); ok {
+			lv.seenTo = end
+		}
+		a.WatchScreen = false
+	}
 	if err := r.revalidateActions(lv, a); err != nil {
 		if a.KeysFailed != nil {
 			a.KeysFailed(true)
@@ -2790,8 +2955,9 @@ func (r *Runner) checkIdle(lv *live) {
 		return
 	}
 	slept := false
+	var background, stale int
 	err := r.Store.Update(ctx, func(tx *store.Tx) error {
-		slept = false
+		slept, stale = false, 0
 		var state string
 		var updated int64
 		if err := tx.QueryRowContext(ctx, `SELECT state, updated_at FROM sessions WHERE id = ?`, lv.id).Scan(&state, &updated); err != nil {
@@ -2801,7 +2967,8 @@ func (r *Runner) checkIdle(lv *live) {
 			return nil
 		}
 		var open int
-		background, _, err := r.background(ctx, tx, lv.id)
+		var err error
+		background, stale, _, err = r.backgroundStale(ctx, tx, lv.id)
 		if err != nil {
 			return err
 		}
@@ -2822,6 +2989,7 @@ func (r *Runner) checkIdle(lv *live) {
 		return
 	}
 	if slept {
+		r.logStaleBackground(lv.id, stale)
 		lv.asleep = true
 		r.at("before idle stop")
 		go r.stop(lv.dir, time.Second, 2*time.Second)
@@ -2836,19 +3004,28 @@ func (r *Runner) checkIdle(lv *live) {
 // an idle supervisor this way before it gives a wake a conversation of its
 // own (#676).
 func (r *Runner) Sleep(ctx context.Context, thread control.ThreadID) (bool, error) {
+	slept, _, err := r.SleepUnlessAsked(ctx, thread)
+	return slept, err
+}
+
+// SleepUnlessAsked is Sleep, and also reports whether the only thing that
+// kept the session awake is a question its agent left open: an idle
+// session's question is a non-blocking one, which only a new turn
+// withdraws (#2031). It is not asked when anything else kept it awake.
+func (r *Runner) SleepUnlessAsked(ctx context.Context, thread control.ThreadID) (slept, asked bool, err error) {
 	var id int64
 	if err := r.Store.DB.QueryRowContext(ctx, `SELECT id FROM sessions WHERE thread_id = ? ORDER BY id DESC LIMIT 1`, int64(thread)).Scan(&id); err != nil {
-		return false, fmt.Errorf("runner: the session of thread %d: %w", thread, err)
+		return false, false, fmt.Errorf("runner: the session of thread %d: %w", thread, err)
 	}
 	r.mu.Lock()
 	lv := r.live[id]
 	r.mu.Unlock()
 	if lv == nil {
-		return false, nil
+		return false, false, nil
 	}
 	lv.mu.Lock()
 	defer lv.mu.Unlock()
-	return r.sleep(ctx, lv)
+	return r.sleepAsking(ctx, lv, 0)
 }
 
 // sleep is Sleep of lv, with lv.mu held.
@@ -2860,26 +3037,33 @@ func (r *Runner) sleep(ctx context.Context, lv *live) (bool, error) {
 // for an explicit sleep. A candidate that has had activity since selection
 // is left alone, including an attach racing with the host's attached check.
 func (r *Runner) sleepIfIdleAt(ctx context.Context, lv *live, idleAt int64) (bool, error) {
+	slept, _, err := r.sleepAsking(ctx, lv, idleAt)
+	return slept, err
+}
+
+// sleepAsking is sleepIfIdleAt, and also reports whether an open request
+// was all that kept the session awake (SleepUnlessAsked).
+func (r *Runner) sleepAsking(ctx context.Context, lv *live, idleAt int64) (slept, asked bool, err error) {
 	id := lv.id
 	checkedAt := time.Now().UnixMilli()
 	if lv.asleep || lv.failed || lv.taken != nil {
-		return false, nil
+		return false, false, nil
 	}
 	// Another follower can invoke the cap while this candidate is still
 	// reconciling retained output. Its persisted idle state is not yet proof
 	// that no turn, question or background work needs the agent.
 	if idleAt != 0 && (!r.sessionChecked(lv.id) || lv.catchingUp || lv.readMore || lv.readErr != nil) {
-		return false, nil
+		return false, false, nil
 	}
 	if blocked, err := r.deferredSleepBlocked(lv); blocked || err != nil {
-		return false, err
+		return false, false, err
 	}
 	if r.attached(lv) {
-		return false, nil
+		return false, false, nil
 	}
-	slept := false
-	err := r.Store.Update(ctx, func(tx *store.Tx) error {
-		slept = false
+	var stale int
+	err = r.Store.Update(ctx, func(tx *store.Tx) error {
+		slept, asked, stale = false, false, 0
 		var state string
 		var updated, attachRequested int64
 		if err := tx.QueryRowContext(ctx, `SELECT state, updated_at, attach_requested_at FROM sessions WHERE id = ?`, id).Scan(&state, &updated, &attachRequested); err != nil {
@@ -2891,10 +3075,11 @@ func (r *Runner) sleepIfIdleAt(ctx context.Context, lv *live, idleAt int64) (boo
 		if attachRequested > 0 && time.Since(time.UnixMilli(attachRequested)) < r.idlePeriod() {
 			return nil
 		}
-		background, _, err := r.background(ctx, tx, id)
+		background, n, _, err := r.backgroundStale(ctx, tx, id)
 		if err != nil {
 			return err
 		}
+		stale = n
 		// Input this run's agent was given and no turn has reported yet, as
 		// a message the codec held until the last turn ended. A row an
 		// earlier run left, which nothing reports any more, does not count.
@@ -2906,6 +3091,7 @@ func (r *Runner) sleepIfIdleAt(ctx context.Context, lv *live, idleAt int64) (boo
 			return err
 		}
 		if background > 0 || pending > 0 || open > 0 {
+			asked = background == 0 && pending == 0
 			return nil
 		}
 		if err := r.Machine.ApplyTx(ctx, tx, id, session.Input{Kind: session.IdleTimeout}); err != nil {
@@ -2915,12 +3101,22 @@ func (r *Runner) sleepIfIdleAt(ctx context.Context, lv *live, idleAt int64) (boo
 		return nil
 	})
 	if err != nil {
-		return false, fmt.Errorf("runner: putting session %d to sleep: %w", id, err)
+		return false, false, fmt.Errorf("runner: putting session %d to sleep: %w", id, err)
 	}
 	if slept {
+		r.logStaleBackground(id, stale)
 		lv.drain = time.Now().Add(r.usageDrain())
 	}
-	return slept, nil
+	return slept, asked, nil
+}
+
+// logStaleBackground records, for a session put to sleep, that it was put
+// to sleep with stale background tasks of its last turn: tasks it reported
+// nothing for since their wait (background), whose end it never learned.
+func (r *Runner) logStaleBackground(id int64, stale int) {
+	if stale > 0 {
+		r.Log.Info("asleep with background tasks that gave no news", "session", id, "background", stale)
+	}
 }
 
 // attached reports whether a person's terminal is attached to the
@@ -2975,6 +3171,26 @@ const shutWait = 15 * time.Second
 // knows that the agent has ended. also runs in the transaction of the
 // change, before it, and not for a session that is closed already.
 func (r *Runner) Shut(ctx context.Context, id int64, reason string, also ...func(*store.Tx) error) error {
+	return r.shut(ctx, id, reason, nil, also)
+}
+
+// Supersede ends session id for a newer session of its thread, which end
+// makes (core.SupersedeRunner). It is checked as Shut checks, but each
+// refusal of an idle session that is still working also wraps
+// core.ErrBusy, and a session that is closed already is refused. In place
+// of session.Close, end runs in the transaction of the checks, while the
+// session's lock is held: no state event is written for the old session
+// and the thread is not closed. Then its agent is stopped and waited for,
+// as by Shut.
+func (r *Runner) Supersede(ctx context.Context, id int64, end func(*store.Tx) error) error {
+	if end == nil {
+		return fmt.Errorf("runner: supersede session %d: nothing ends it", id)
+	}
+	return r.shut(ctx, id, "", end, nil)
+}
+
+// shut is Shut, or Supersede when end is not nil.
+func (r *Runner) shut(ctx context.Context, id int64, reason string, end func(*store.Tx) error, also []func(*store.Tx) error) error {
 	remote, err := r.isRemote(ctx, id)
 	if err != nil {
 		return err
@@ -3005,10 +3221,18 @@ func (r *Runner) Shut(ctx context.Context, id int64, reason string, also ...func
 				return fmt.Errorf("runner: session %d: %w", id, err)
 			}
 			if control.State(state) == control.Closed {
+				if end != nil {
+					return fmt.Errorf("runner: session %d is closed: %w", id, session.ErrRefused)
+				}
 				return nil
 			}
 			if newer > 0 {
 				return fmt.Errorf("runner: session %d: its thread has a newer session: %w", id, session.ErrRefused)
+			}
+			// What still works in an idle session refuses a Supersede as busy.
+			busy := session.ErrRefused
+			if end != nil {
+				busy = fmt.Errorf("%w (%w)", session.ErrRefused, core.ErrBusy)
 			}
 			// As the sleep does: a session whose last turn left background
 			// tasks running is still working, though it is idle. Stopping
@@ -3018,7 +3242,7 @@ func (r *Runner) Shut(ctx context.Context, id int64, reason string, also ...func
 				return fmt.Errorf("runner: session %d: %w", id, err)
 			}
 			if background > 0 && !stopped && control.State(state) == control.Idle {
-				return fmt.Errorf("runner: session %d: %d background tasks still run: %w", id, background, session.ErrRefused)
+				return fmt.Errorf("runner: session %d: %d background tasks still run: %w", id, background, busy)
 			}
 			// Input or an answer the core accepted and no turn has reported
 			// yet, such as a message the codec holds until the turn that
@@ -3029,7 +3253,7 @@ func (r *Runner) Shut(ctx context.Context, id int64, reason string, also ...func
 				return fmt.Errorf("runner: session %d: %w", id, err)
 			}
 			if pending > 0 && control.State(state) == control.Idle {
-				return fmt.Errorf("runner: session %d: %d pending inputs not reported by a turn: %w", id, pending, session.ErrRefused)
+				return fmt.Errorf("runner: session %d: %d pending inputs not reported by a turn: %w", id, pending, busy)
 			}
 			// A non-blocking question stays open after its turn ended
 			// (#1111): closing the idle session would discard it unanswered.
@@ -3039,8 +3263,11 @@ func (r *Runner) Shut(ctx context.Context, id int64, reason string, also ...func
 					return err
 				}
 				if open {
-					return fmt.Errorf("runner: session %d: a question is open: %w", id, session.ErrRefused)
+					return fmt.Errorf("runner: session %d: a question is open: %w", id, busy)
 				}
+			}
+			if end != nil {
+				return end(tx)
 			}
 			for _, f := range also {
 				if err := f(tx); err != nil {
@@ -3049,7 +3276,7 @@ func (r *Runner) Shut(ctx context.Context, id int64, reason string, also ...func
 			}
 			return r.Machine.ApplyTx(ctx, tx, id, session.Input{Kind: session.Close, Reason: reason})
 		})
-		if err == nil && r.Unconfine != nil {
+		if err == nil && end == nil && r.Unconfine != nil {
 			r.Unconfine(thread, id)
 		}
 		return err
@@ -3107,6 +3334,16 @@ func (r *Runner) Shut(ctx context.Context, id int64, reason string, also ...func
 	return nil
 }
 
+// Retire drains an already closed session before another adapter can use
+// its directory. Unlike a new SID's endEarlier, this waits on the old host
+// and any outstanding old-identity stop, including after daemon recovery.
+func (r *Runner) Retire(ctx context.Context, id int64) error {
+	if err := r.Shut(ctx, id, "fresh selection"); err != nil {
+		return err
+	}
+	return r.endEarlier(ctx, id, StateDir(r.Root, id))
+}
+
 // replacement is a session replaceTx inserted, to be launched once its
 // transaction is committed.
 type replacement struct {
@@ -3120,8 +3357,10 @@ type replacement struct {
 // has not failed or its thread already has a newer session. The new session
 // is inserted with its first input and launch 1: a daemon that stops before
 // the launch launches it when it comes back (core.Core.Recover), and the
-// input, whose key was accepted, reaches the agent once.
-func (r *Runner) replaceTx(ctx context.Context, tx *store.Tx, lv *live) (*replacement, error) {
+// input, whose key was accepted, reaches the agent once. It gets number id,
+// or, when id is 0, one replacementID chooses; when none can be had, it
+// returns errNoReplacementID and inserts nothing.
+func (r *Runner) replaceTx(ctx context.Context, tx *store.Tx, lv *live, id int64) (*replacement, error) {
 	var (
 		l         core.Launch
 		state, fi string
@@ -3166,26 +3405,19 @@ func (r *Runner) replaceTx(ctx context.Context, tx *store.Tx, lv *live) (*replac
 	}
 	first := firstInput{Webhook: old.Webhook, AcceptedOperation: old.AcceptedOperation, Principal: old.Principal, From: old.From, Key: old.Key, Text: old.Text, Link: old.Link,
 		Before: old.Before, After: old.After, Via: old.Via, Files: old.Files, Attachments: old.Attachments, Context: earlier, Dir: dir, NoInput: old.NoInput, ConversationKey: old.ConversationKey}
-	fb, _ := json.Marshal(first)
-	now := time.Now().UnixMilli()
-	res, err := tx.ExecContext(ctx, `INSERT INTO sessions (thread_id, agent, state, model, effort, first_input, launch, created_at, updated_at, outside_key, set_aside)
-		VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, CASE WHEN ? != '' THEN (SELECT agent_session_id FROM sessions WHERE id = ?) END)`,
-		tid, l.Agent, string(control.Creating), l.Model, l.Effort, string(fb), now, now, first.ConversationKey, first.ConversationKey, lv.id)
-	if err != nil {
-		return nil, err
-	}
-	if l.Session, err = res.LastInsertId(); err != nil {
-		return nil, err
-	}
-	next, err := attachments.FreshSessionID(ctx, r.Root, l.Session)
-	if err != nil {
-		return nil, err
-	}
-	if next != l.Session {
-		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET id=? WHERE id=?`, next, l.Session); err != nil {
+	if id == 0 {
+		var err error
+		if id, err = r.replacementID(ctx, tx, lv.id); err != nil {
 			return nil, err
 		}
-		l.Session = next
+	}
+	l.Session = id
+	fb, _ := json.Marshal(first)
+	now := time.Now().UnixMilli()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (id, thread_id, agent, state, model, effort, first_input, launch, created_at, updated_at, outside_key, set_aside)
+		VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, CASE WHEN ? != '' THEN (SELECT agent_session_id FROM sessions WHERE id = ?) END)`,
+		l.Session, tid, l.Agent, string(control.Creating), l.Model, l.Effort, string(fb), now, now, first.ConversationKey, first.ConversationKey, lv.id); err != nil {
+		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE threads SET state = ?, updated_at = ? WHERE id = ?`,
 		string(control.Creating), now, tid); err != nil {
@@ -3196,6 +3428,49 @@ func (r *Runner) replaceTx(ctx context.Context, tx *store.Tx, lv *live) (*replac
 		return nil, err
 	}
 	return &replacement{l: l, first: first}, nil
+}
+
+// errNoReplacementID is replacementID's error when no number free of
+// leftover attachment state can be had for a new session (#1508): an
+// operator's to clear, so a later step would meet it again.
+var errNoReplacementID = errors.New("no session number free of attachment state")
+
+// noReplacementDetail is the detail of the failure of a session that
+// cannot resume and that no new session replaced, for errNoReplacementID:
+// text for a person, shown in the chat thread.
+const noReplacementDetail = "No new session was started in its place: attachment copies could not be verified or stored."
+
+// replacementID returns, in tx, the number of the session that is to
+// replace session sid, which cannot resume: one past every session's, and
+// past leftover attachment state (attachments.FreshSessionID). It returns 0
+// when the thread already has a newer session, which replaceTx leaves alone,
+// and errNoReplacementID when no number can be had. The store's write
+// transactions exclude one another, so no other session takes the number
+// before tx inserts it.
+func (r *Runner) replacementID(ctx context.Context, tx *store.Tx, sid int64) (int64, error) {
+	var newer int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM sessions WHERE thread_id = (SELECT thread_id FROM sessions WHERE id = ?) AND id > ?`,
+		sid, sid).Scan(&newer); err != nil {
+		return 0, err
+	}
+	if newer > 0 {
+		return 0, nil
+	}
+	var last int64
+	if err := tx.QueryRowContext(ctx, `SELECT coalesce(max(id), 0) FROM sessions`).Scan(&last); err != nil {
+		return 0, err
+	}
+	if last == math.MaxInt64 {
+		return 0, errNoReplacementID
+	}
+	next, err := attachments.FreshSessionID(ctx, r.Root, last+1)
+	if err != nil {
+		if ctx.Err() != nil {
+			return 0, ctx.Err()
+		}
+		return 0, fmt.Errorf("%w: %w", errNoReplacementID, err)
+	}
+	return next, nil
 }
 
 // launchReplacement starts a session replaceTx inserted.
@@ -3256,6 +3531,9 @@ func (r *Runner) checkStart(lv *live) {
 			tail, _ = r.own().Tail(context.Background(), r.window(lv.dir), 4000)
 		}
 		detail = string(tail)
+	}
+	if v := runningCLIVersion(lv.adapter); v != "" {
+		detail = "CLI version: " + v + "\n" + detail
 	}
 	if err := r.Machine.Apply(context.Background(), lv.id, session.Input{Kind: session.StartTimeout, Detail: detail}); err != nil {
 		r.Log.Error("start timeout", "session", lv.id, "err", err)
