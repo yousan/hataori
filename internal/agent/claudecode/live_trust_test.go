@@ -1,6 +1,7 @@
 package claudecode
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -70,6 +71,8 @@ func TestLiveTrustFiles(t *testing.T) {
 	subagent := "---\nname: x\ndescription: Does x.\n" + frontHooks + "\nYou do x.\n"
 	envOnly := `{"env": {"X": "1"}}` + "\n"
 	mcp := `{"mcpServers": {"x": {"type": "stdio", "command": "true"}}}` + "\n"
+	mcpThree := `{"mcpServers": {"x": {"type": "stdio", "command": "true"}, "y": {"type": "stdio", "command": "true"},` +
+		` "z": {"type": "stdio", "command": "true"}}}` + "\n"
 	for _, tc := range []struct {
 		name     string
 		files    map[string]string
@@ -163,6 +166,12 @@ func TestLiveTrustFiles(t *testing.T) {
 			agent.Spec{}, false, true},
 		{"trust_dir_hooks_agents_settings", map[string]string{".claude/agents/x.md": subagent, ".claude/settings.json": hooks},
 			agent.Spec{}, false, true},
+		// The dialog the CLI draws next when the file is trusted, with one
+		// server and with three (#2224): see mcpDialog.
+		{"trust_mcp_one", map[string]string{".mcp.json": mcp},
+			agent.Spec{TrustFiles: []string{".mcp.json"}}, true, false},
+		{"trust_mcp_three", map[string]string{".mcp.json": mcpThree},
+			agent.Spec{TrustFiles: []string{".mcp.json"}}, true, false},
 	} {
 		if only := os.Getenv("HATAORI_CAPTURE_ONLY"); only != "" && !strings.HasPrefix(tc.name, only) {
 			continue
@@ -346,6 +355,10 @@ func liveTrust(t *testing.T, raw, name string, files map[string]string, spec age
 	if !strings.HasPrefix(string(drawn), notice) {
 		t.Fatal("the CLI did not print the notice: the capture is not of it")
 	}
+	if strings.HasPrefix(name, "trust_mcp") {
+		mcpDialog(t, out, chunks, n, started)
+		return
+	}
 	if ignored {
 		if len(keys) != 0 || len(events) != 0 {
 			t.Fatalf("keys %q events %q, want none for a screen the codec does not know", keys, events)
@@ -389,6 +402,35 @@ func liveTrust(t *testing.T, raw, name string, files map[string]string, spec age
 			return
 		}
 	}
+}
+
+// mcpDialog records what the CLI draws after the codec answered the
+// folder-trust dialog of a workspace whose .mcp.json is trusted: the "New
+// MCP server found" dialog (#852). The codec is given nothing more and no
+// key is sent; the screens go on from n until the dialog has been drawn and
+// nothing has changed for 5 s. The CLI must not start meanwhile.
+func mcpDialog(t *testing.T, out string, chunks <-chan []byte, n int, started func() bool) {
+	var after []byte
+	last := time.Now()
+	for wait := time.After(60 * time.Second); !(bytes.Contains(after, []byte("MCP")) && time.Since(last) >= 5*time.Second); {
+		select {
+		case b, ok := <-chunks:
+			if !ok {
+				t.Fatal("the CLI ended before its MCP server dialog was answered")
+			}
+			n++
+			after = append(after, b...)
+			last = time.Now()
+			os.WriteFile(filepath.Join(out, fmt.Sprintf("screen-%02d.raw", n)), b, 0o600)
+		case <-time.After(200 * time.Millisecond):
+		case <-wait:
+			t.Fatalf("no settled MCP server dialog within 60 s of the answer; %d bytes after it", len(after))
+		}
+	}
+	if started() {
+		t.Fatal("SessionStart came before the MCP server dialog was answered")
+	}
+	t.Logf("the MCP server dialog settled at screen-%02d", n)
 }
 
 // interruptedStart starts the CLI in a directory of its own with
