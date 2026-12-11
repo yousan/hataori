@@ -631,6 +631,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			}
 		}
 	}
+	sv.Tell = tellOwner(fronts)
 	configureSubscriptions(c, r, adapters)
 	stopSubscriptionNotices := startSubscriptionNotices(ctx, c, fronts, r)
 	defer stopSubscriptionNotices()
@@ -702,7 +703,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			}
 			w := &supervisor.Waker{Core: c, Scope: s.Key, Owner: control.Principal(cfg.Owner), Quiet: s.Supervisor.Quiet,
 				WakeEvery: s.Supervisor.WakeEvery, OutputMax: s.Supervisor.OutputMax, ThreadsMax: s.Supervisor.ThreadsMax, Gates: gates, Budget: b, Log: lg,
-				Files: sv, Tell: tellIn[s.Key], Sleep: r.Sleep, Reminders: reminders[s.Key]}
+				Files: sv, Tell: tellIn[s.Key], Sleep: r.SleepUnlessAsked, Reminders: reminders[s.Key]}
 			// Each wake finds the current content of the scope's files in
 			// docs/ (#640).
 			scope := s.Key
@@ -723,6 +724,17 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 				defer svDone.Done()
 				w.Run(svCtx)
 			}()
+			// Where the loop guard counts, the workspace HEADs of the
+			// worker turns the supervisor starts are kept (#1739). They
+			// change no count yet.
+			if s.Supervisor.LoopCycles > 0 {
+				o := &supervisor.HeadObserver{Core: c, Scope: s.Key, Log: lg}
+				svDone.Add(1)
+				go func() {
+					defer svDone.Done()
+					o.Run(svCtx)
+				}()
+			}
 		}
 	}
 	{

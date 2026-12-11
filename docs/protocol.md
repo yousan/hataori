@@ -19,7 +19,7 @@ Programs outside the daemon (the `hataori` command, a supervisor, a dashboard, p
 
 ## Versions
 
-The protocol version is `major.minor`, now **4.14**. Both hellos carry it.
+The protocol version is `major.minor`, now **4.15**. Both hellos carry it.
 
 - A client and a daemon whose **major** numbers differ refuse each other. The refusal names both versions, for example `protocol version mismatch: client speaks 2.0, daemon speaks 3.0`.
 - With the same major number and different minor numbers they work together.
@@ -811,7 +811,7 @@ Result: `ForgeAnswer`
 
 ### Operation `Remind`
 
-Since 3.32. Sets a reminder of the caller's scope, a wake of its supervisor at a time it asks for, with a note that the wake gives back; or cancels an open one by its number (design, section 7.1). Exactly one of `at`, `delay` and `cancel` is given. The time is from 5 minutes to 7 days ahead, and `note`, which a reminder that is set needs, is at most 1024 bytes. At most `supervisor.reminders_max` reminders of a scope are open, each until its wake was given; one that a wake already being given carries counts still, and cannot be cancelled any more. Anything else is answered `error` with the reason in its message, and nothing changes. A reminder that is set counts as one send of the supervisor's `sends_per_hour`, whatever becomes of it, and over that budget it is `forbidden`; a cancel counts as none. Reminders are the scope's, kept in the store: a daemon restart keeps them, and a new supervisor thread of the scope gets the open ones. Each wakes once. Only the daemon answers it, on a supervisor's token connection, in every autonomy. Every other connection reaches the core, which answers `not_supported`, as a daemon before 3.32 does. The call is not safe to repeat: each that is answered sets a reminder of its own.
+Since 3.32. Sets a reminder of the caller's scope, a wake of its supervisor at a time it asks for, with a note that the wake gives back; or cancels an open one by its number (design, section 7.1). Exactly one of `at`, `delay` and `cancel` is given. The time is from 5 minutes to 7 days ahead, and `note`, which a reminder that is set needs, is at most 1024 bytes. At most `supervisor.reminders_max` reminders of a scope are open, each until its wake was given; one that a wake already being given carries counts still, and cannot be cancelled any more. Anything else is answered `error` with the reason in its message, and nothing changes. A reminder that is set counts as one send of the supervisor's `sends_per_hour`, whatever becomes of it, and over that budget it is `forbidden`; a cancel counts as none. Reminders are kept in the store: a daemon restart keeps them. One that a conversation sets wakes that conversation, and the scope's own supervisor thread when it is closed, failed or gone; one that the own thread set, or one set before reminders kept their thread, is the own thread's, and a new own thread of the scope gets the open ones (#878). A connection cancels its own thread's reminders only: another thread's is answered `error` in the same words as one that is not there. The conversations of a scope together hold at most half of `reminders_max` open; the own thread may fill the rest. This changes no encoding or protocol version. Each wakes once. Only the daemon answers it, on a supervisor's token connection, in every autonomy. Every other connection reaches the core, which answers `not_supported`, as a daemon before 3.32 does. The call is not safe to repeat: each that is answered sets a reminder of its own.
 
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
@@ -2047,7 +2047,7 @@ Since 3.23. A `Stop` interrupted the thread's running turn. It is written in the
 
 ### Event `plan_updated`
 
-Since 4.14. Replaces the current turn's visible checklist, without starting a tool or changing session state. An empty checklist clears the plan.
+Since 4.15. Replaces the current turn's visible checklist, without starting a tool or changing session state. An empty checklist clears the plan.
 
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
@@ -2061,7 +2061,7 @@ Since 4.14. Replaces the current turn's visible checklist, without starting a to
 | `session` | integer | required | the session |
 | `id` | string | required | pairs it with its `tool_ended` |
 | `tool` | string | required | the tool's name |
-| `summary` | string | optional | adapter-normalized, bounded, scrubbed step label; file-step paths are workspace-relative, command previews retain selected command words; text, omitted without text-read permission; since 4.14 |
+| `summary` | string | optional | adapter-normalized, bounded, scrubbed step label; file-step paths are workspace-relative, command previews retain selected command words; text, omitted without text-read permission; since 4.15 |
 | `activity` | string | optional | bounded, scrubbed user-visible arguments/results selected by the adapter; text, omitted without text-read permission; since 4.1 |
 | `parent` | string | optional | the `id` of the subagent the tool runs in; absent for the agent's own tools; since 1.2 |
 
@@ -2248,13 +2248,14 @@ A turn failed with reason `login`, and a login outage of the agent opened. An ag
 
 ### Event `session_replaced`
 
-The agent no longer had the conversation, or, since 3.28, a start that files blocked goes on: the owner let them through (`Trust`), or a person chose to start without the repository's settings (`StartWithoutSettings`); a new session started in the same workspace.
+The agent no longer had the conversation, or, since 3.28, a start that files blocked goes on: the owner let them through (`Trust`), or a person chose to start without the repository's settings (`StartWithoutSettings`), or, since 4.14, a person switched an idle worker thread to another agent; a new session started in the same workspace. A switch ends the earlier session with no `state` event: the thread goes on in the new one, and the turns the earlier session ran stay with it.
 
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
-| `session` | integer | required | the session that could not be resumed, or that a start-up dialog blocked |
+| `session` | integer | required | the session that could not be resumed, that a start-up dialog blocked, or whose agent was switched |
 | `new_session` | integer | required | the new session |
-| `reason` | string | required | `cannot resume`, `trusted` or `without project settings` (both since 3.28) |
+| `reason` | string | required | `cannot resume`, `trusted` or `without project settings` (both since 3.28), or `agent switched` (since 4.14) |
+| `agent` | string | optional | the registered name of the agent the new session runs on; present for `agent switched`; since 4.14 |
 
 ### Event `start_chosen`
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -145,11 +146,12 @@ func TestTheChoicesOfABlockedStart(t *testing.T) {
 }
 
 // blockedMessage waits for the "could not start" message in th with its
-// three choices.
+// three choices. When the wait expires, the failure says which step is
+// missing: see blockedFacts.
 func (r *chatRoot) blockedMessage(t *testing.T, th surface.Conversation) fakesurface.Call {
 	t.Helper()
 	var got fakesurface.Call
-	eventually(t, "the choices", r.within(20*time.Second), func() bool {
+	if !waitFor(r.within(20*time.Second), func() bool {
 		for _, c := range r.driver.Calls(th) {
 			if c.Op == fakesurface.OpPost && len(c.Message.Choices) == 3 {
 				got = c
@@ -157,8 +159,33 @@ func (r *chatRoot) blockedMessage(t *testing.T, th surface.Conversation) fakesur
 			}
 		}
 		return false
-	})
+	}) {
+		t.Fatal("timed out waiting for the choices: " + r.blockedFacts(t, th))
+	}
 	return got
+}
+
+// blockedFacts says, for a "could not start" message that never came in th,
+// the thread's state as `hataori thread` prints it, or that no thread is
+// linked to th, and every post and edit the fake surface recorded in th with
+// its text and number of choices.
+func (r *chatRoot) blockedFacts(t *testing.T, th surface.Conversation) string {
+	t.Helper()
+	state := "unknown (no thread linked)"
+	if numberOf(t, r.root, th) != "" {
+		state = r.state(t, th)
+	}
+	var calls []string
+	for _, c := range r.driver.Calls(th) {
+		if c.Op == fakesurface.OpPost || c.Op == fakesurface.OpEdit {
+			calls = append(calls, fmt.Sprintf("%s %q with %d choices", c.Op, c.Message.Text, len(c.Message.Choices)))
+		}
+	}
+	recorded := "none"
+	if len(calls) > 0 {
+		recorded = strings.Join(calls, ", ")
+	}
+	return "thread state: " + state + "; posts and edits in the thread: " + recorded
 }
 
 // edited waits for msg's edit without buttons, saying done.

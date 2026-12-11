@@ -74,7 +74,7 @@ var eventData = map[control.EventKind]string{
 	"machine_action":       `{"action":"stop","state":"pending","reason":"No stop has been performed; waiting for reconciliation."}`,
 	"placement":            `{"machine":"build","pending":false,"reason":""}`,
 	"login_restored":       `{"agent":"claude-code","outage":1,"scopes":["C0123"],"threads":[7]}`,
-	"session_replaced":     `{"new_session":4,"reason":"cannot resume","session":3}`,
+	"session_replaced":     `{"agent":"codex","new_session":4,"reason":"agent switched","session":3}`,
 	"start_chosen":         `{"choice":"trusted","event":41,"from":"discord:U0123","new_session":4,"principal":"alice","session":3,"via":"dashboard"}`,
 	"reopened":             `{"conversation":"resume","principal":"alice","session":3,"workspace":"restored"}`,
 	"named":                `{"channel":"C0123","client":"discord","name":"Fix the build","thread":"T0456"}`,
