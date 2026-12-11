@@ -304,6 +304,14 @@ func (c *Client) ReopenThread(ctx context.Context, id control.ThreadID) (control
 	return out, err
 }
 
+// SwitchAgent is the operation SwitchAgent. A daemon before 4.15 does not
+// know it, so it is not sent to one.
+func (c *Client) SwitchAgent(ctx context.Context, r control.SwitchAgentRequest) (int64, error) {
+	var out int64
+	err := c.callSince(ctx, "4.15", "switching a thread's agent", "SwitchAgent", r, &out)
+	return out, err
+}
+
 // TakeIn is the operation TakeIn. Since 3.17.
 func (c *Client) TakeIn(ctx context.Context, r control.TakeInRequest) (control.ThreadID, error) {
 	var out control.ThreadID

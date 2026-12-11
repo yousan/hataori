@@ -233,6 +233,18 @@ type API interface {
 	// front end's caller for the owner's press of a Reopen button. On the
 	// wire it is the operation Reopen. Since 3.31.
 	ReopenThread(ctx context.Context, id ThreadID) (Reopened, error)
+	// SwitchAgent starts the next session of a worker thread that is idle
+	// or asleep on another agent, in the same workspace, and returns the
+	// new session's number. The new session's first input is the thread's
+	// handoff, which the daemon composes; the caller gives none. The caller
+	// is checked as for Start with that agent on the thread's machine. An
+	// unknown agent, the agent the thread runs on now, a thread that is not
+	// an ordinary worker's and a caller Start would refuse are refused; a
+	// thread with a running turn or anything else in flight is busy. A
+	// refusal changes nothing. The same key switches once and returns the
+	// session it started. On the wire it is the operation SwitchAgent.
+	// Since 4.15.
+	SwitchAgent(ctx context.Context, r SwitchAgentRequest) (int64, error)
 	// Link shows the thread in one more conversation and returns its link
 	// (design, section 5.2). It is checked like Send: the caller's person
 	// must be allowed in the thread's scope. It is refused, with one log
@@ -703,6 +715,15 @@ type StartRequest struct {
 	// written before is not; zero makes it the core's clock at the link.
 	// Daemon-only: never read from a client, nor sent on the socket.
 	Since time.Time `json:"-"`
+}
+
+// SwitchAgentRequest is the argument of API.SwitchAgent. Since 4.15.
+type SwitchAgentRequest struct {
+	ID     ThreadID `json:"id"`               // the worker thread
+	Key    string   `json:"key"`              // safe to repeat: the same key switches once
+	Agent  string   `json:"agent"`            // the registered name of the agent the next session runs on
+	Model  string   `json:"model,omitempty"`  // empty for the configured model of the agent
+	Effort string   `json:"effort,omitempty"` // empty for the configured effort of the agent
 }
 
 // Input is what a client gives an agent.
