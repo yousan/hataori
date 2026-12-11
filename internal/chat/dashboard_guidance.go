@@ -29,6 +29,40 @@ func dashboardPrivateRouteHelp() string {
 		"This help does not verify remote reachability, grant access or configure a route; it starts no listener or proxy. Keep the route private. Never forward someone else's personal sign-in link."
 }
 
+// dashboardSetupHelpIn is dashboardSetupHelp in language, for the
+// requester's direct conversation. A language the catalog cannot render
+// falls back to the English reference.
+func (f *FrontEnd) dashboardSetupHelpIn(language string) string {
+	text, err := renderDashboardSetupHelp(language, f.Driver.Limits().Commands, f.Trigger)
+	if err != nil {
+		return dashboardSetupHelp(f)
+	}
+	return text
+}
+
+// dashboardPrivateRouteHelpIn is dashboardPrivateRouteHelp in language, with
+// the same English fallback.
+func dashboardPrivateRouteHelpIn(language string) string {
+	text, err := renderDashboardPrivateRouteHelp(language)
+	if err != nil {
+		return dashboardPrivateRouteHelp()
+	}
+	return text
+}
+
+// dashboardLinkTextFor is dashboardLinkText in language. It refuses the same
+// links; a language the catalog cannot render falls back to the English.
+func (f *FrontEnd) dashboardLinkTextFor(language, link string) (string, bool) {
+	text, err := dashboardLinkTextIn(language, link, f.SignInHost)
+	if errors.Is(err, errUnusableDashboardLink) {
+		return "", false
+	}
+	if err != nil {
+		return f.dashboardLinkText(link)
+	}
+	return text, true
+}
+
 // Guidance contains no private host, scope or URL. Deliver it privately on
 // every surface; a rejected DM leaves only a generic command/public hint.
 func (f *FrontEnd) dashboardGuidance(ctx context.Context, c surface.Command, text string) error {

@@ -53,6 +53,7 @@ function dashboard() {
       if (name === "./api") return api;
       if (name === "./stream") return { Stream };
       if (name === "./failure") return { failureReason() {} };
+      if (name === "./machine") return { unavailable: (x) => !!x.availability && x.availability.state !== "ready" };
       throw new Error(`unexpected import ${name}`);
     },
     setTimeout: setTimer, clearTimeout: (id) => timers.delete(id),
