@@ -1576,13 +1576,20 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 	if confined {
 		chosen = cmp.Or(r.Agent, a.c.Agent)
 	}
-	// Before anything else about the agent: a start that names one the
-	// instance does not run says which it may name.
+	// Before anything else about the agent, a proposal included: a start
+	// that names one the instance does not run, or that local's
+	// machines[].agents forbids an ordinary thread, says which it may name.
 	if !a.c.knownAgent(chosen) {
 		_, agents := a.c.WorkerAgents(r.Scope)
 		a.c.Log.Warn("start refused", "scope", r.Scope, "agent", chosen, "reason", "unknown agent")
 		return 0, fmt.Errorf("core: start in %q: agent %q is not one this scope may start threads on (it may use: %s): %w",
 			r.Scope, chosen, agentList(agents), control.ErrUnknownAgent)
+	}
+	if !confined && a.c.localForbids(chosen) {
+		_, agents := a.c.WorkerAgents(r.Scope)
+		a.c.Log.Warn("start refused", "scope", r.Scope, "agent", chosen, "reason", "not permitted by local's machines[].agents")
+		return 0, fmt.Errorf("core: start in %q: agent %q is not permitted by local's machines[].agents (it may use: %s): %w: %w",
+			r.Scope, chosen, agentList(agents), control.ErrUnknownAgent, session.ErrRefused)
 	}
 	loginMachine := r.Machine
 	if confined {
@@ -1631,9 +1638,6 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 	if !confined && a.c.Placement == nil {
 		if sc.Machines != nil && !slices.Contains(sc.Machines, store.LocalMachine) {
 			return 0, fmt.Errorf("core: start in %q: local is not permitted by scopes[].machines; worker placement is not available: %w", r.Scope, session.ErrRefused)
-		}
-		if a.c.LocalAgents != nil && !slices.Contains(a.c.LocalAgents, chosen) {
-			return 0, fmt.Errorf("core: start in %q: agent %q is not permitted by local's machines[].agents: %w", r.Scope, chosen, session.ErrRefused)
 		}
 	}
 	var observations map[string]placement.Observation
