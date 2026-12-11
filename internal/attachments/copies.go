@@ -131,14 +131,9 @@ func (m *Manager) Prepare(ctx context.Context, sid int64, key string, files []Lo
 		}
 	}()
 	// A start reserves recovery room for the same bytes again in this
-	// session's budget, which recovery copies already share
-	// (reserveRecovery): make room for all of it while it is cheap. A
-	// recovery that cannot be measured is left to that reservation.
-	held, err := m.recoveryHeld(sid)
-	if err != nil {
-		held = 0
-	}
-	if err := m.room(ctx, sid, held+2*int64(total)); err != nil && !errors.Is(err, errNoRoom) {
+	// session's budget (reserveRecovery): make room for both while it is
+	// cheap. makeRoom adds what recovery already holds.
+	if err := m.room(ctx, sid, 2*int64(total)); err != nil && !errors.Is(err, errNoRoom) {
 		return nil, nil, nil, err
 	}
 	metadata, err = m.resolve(ctx, m.Store.DB, sid, snapshotKey, refs, reader, true, false, nil)
