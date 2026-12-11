@@ -228,6 +228,12 @@ var RealClock Clock = realClock{}
 // It is a client of the control API inside the daemon, as the owner, and
 // keeps its position in the store.
 type Waker struct {
+	// Optional own-thread fallback hooks. Conversation wakers never use them.
+	FallbackReady func(context.Context) (bool, error)
+	FallbackStop  func(context.Context) (bool, error)
+	After         func(context.Context) error
+	MainAgent     string
+
 	Core       *core.Core
 	Scope      string
 	Owner      control.Principal // whose Send wakes it: the instance's owner
@@ -516,6 +522,17 @@ func (w *Waker) run(ctx context.Context) error {
 			err = r.attempt(ctx)
 		case <-r.stopAt:
 			r.stopAt = nil
+			if r.w.target == 0 && r.w.FallbackStop != nil {
+				eligible, err := r.w.FallbackStop(ctx)
+				if err != nil {
+					return err
+				}
+				if eligible {
+					r.stopAt = r.w.clock().After(holdStep)
+					err = r.attempt(ctx)
+					break
+				}
+			}
 			if r.w.target == 0 && r.stopStep() {
 				continue
 			}
@@ -985,7 +1002,39 @@ func (r *waking) attempt(ctx context.Context) error {
 			return err
 		}
 	}
-	if r.stopped() {
+	if r.w.target == 0 && r.w.FallbackReady != nil && r.sending != nil {
+		// A launch can wait after the accepted transaction. Retry that
+		// exact first input before any availability or readiness decision;
+		// a replay must not select again or lose its carried messages.
+		if _, taken, err := r.w.Core.SentTo(ctx, r.w.Scope, r.sending.key); err != nil {
+			return err
+		} else if taken {
+			if err := r.w.Core.RecoverFresh(ctx, r.w.Scope, r.sending.key); err != nil {
+				r.w.Log.Warn("starting an accepted fresh wake; trying again", "scope", r.w.Scope, "err", ErrText(err))
+				r.retry = r.w.clock().After(holdStep)
+				return nil
+			}
+			if r.w.After != nil {
+				if err := r.w.After(ctx); err != nil {
+					return err
+				}
+			}
+			return r.next(ctx)
+		}
+	}
+	if r.w.target == 0 && r.w.FallbackReady != nil {
+		ready, err := r.w.FallbackReady(ctx)
+		if err != nil {
+			return err
+		}
+		if !ready {
+			r.retry = r.w.clock().After(holdStep)
+			return nil
+		}
+		if err := r.countHeld(ctx); err != nil {
+			return err
+		}
+	} else if r.stopped() {
 		return nil // all of it waits for the stop's end (endStop)
 	}
 	if r.sending == nil && !r.wakes() {
@@ -1087,6 +1136,19 @@ func (r *waking) attempt(ctx context.Context) error {
 	err = api.Send(ctx, sv, r.sending.key, control.Input{Text: r.sending.text, Outside: r.sending.outside}, control.Refuse)
 	switch {
 	case err == nil:
+		if r.w.target == 0 && r.w.After != nil {
+			if err := r.w.After(ctx); err != nil {
+				return err
+			}
+			var active int
+			err := r.w.Core.Store.DB.QueryRowContext(ctx, `SELECT active FROM supervisor_stops WHERE scope=?`, r.w.Scope).Scan(&active)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			if active == 0 {
+				r.stop, r.stopAt = time.Time{}, nil
+			}
+		}
 		if err := r.hook("sent"); err != nil {
 			return err
 		}

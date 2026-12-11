@@ -155,6 +155,15 @@
     "format_params": []
   },
   {
+    "id": "command.description.agent",
+    "path": "internal/chat/commands.go",
+    "symbol": "Commands",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"Show the agent, model and effort of this hataori thread\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
     "id": "command.not_served",
     "path": "internal/chat/commands.go",
     "symbol": "notServed",
