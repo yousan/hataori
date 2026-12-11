@@ -57,9 +57,9 @@ type FallbackThread struct {
 // follows the event log; it acts only in scopes whose Scope.Fallback is set.
 type WorkerFallbacks struct {
 	Core *Core
-	// Owner is the person the move acts as: the owner, who configured the
-	// fallback.
-	Owner control.Principal
+	// The move acts as whoever started the thread (starter), not as the
+	// owner who configured the fallback, so that a thread never moves to an
+	// agent its starter could not start.
 	// Facts tells what is known of a thread's work for its handoff: its
 	// branch, head commit and linked pull request. Nil, or any fact empty,
 	// leaves it out of the handoff.
@@ -199,6 +199,20 @@ func (w *WorkerFallbacks) consider(ctx context.Context, id control.ThreadID, sin
 	if !move {
 		return nil
 	}
+	// As whoever Start checked, not as the owner: the owner's subscription
+	// is not shared with a thread because a fallback is configured.
+	caller, approver, err := w.starter(ctx, id, t.Scope)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
+		var refused starterRefused
+		if errors.As(err, &refused) {
+			w.Log.Warn("worker fallback: the thread did not move", "thread", int64(id), "scope", t.Scope, "agent", fb.Agent, "err", err)
+			return nil
+		}
+		return err
+	}
 	var facts handoff.Facts
 	if w.Facts != nil {
 		facts = w.Facts(ctx, t)
@@ -207,8 +221,9 @@ func (w *WorkerFallbacks) consider(ctx context.Context, id control.ThreadID, sin
 	if err != nil {
 		return fmt.Errorf("core: worker fallback of thread %d: %w", id, err)
 	}
-	caller := control.Caller{Principal: w.Owner, Scopes: []string{t.Scope}, May: control.OpRead | control.OpStart}
-	sid, err := w.Core.SwitchAgent(ctx, caller, SwitchRequest{Thread: id, Agent: fb.Agent, Model: fb.Model, Effort: fb.Effort,
+	a := w.Core.As(caller).(*api)
+	a.approver = approver
+	sid, err := a.switchAgent(ctx, SwitchRequest{Thread: id, Agent: fb.Agent, Model: fb.Model, Effort: fb.Effort,
 		Key: workerFallbackKey + strconv.FormatInt(int64(id), 10), Input: control.Input{Text: text}})
 	switch {
 	case errors.Is(err, ErrBusy):
@@ -296,4 +311,67 @@ func (w *WorkerFallbacks) decide(ctx context.Context, id control.ThreadID, since
 		return t, fb, false, false, nil
 	}
 	return t, fb, false, true, nil
+}
+
+// starterRefused is why the thread's starter cannot be told: the move is
+// not made, and is not an error of the store.
+type starterRefused string
+
+func (e starterRefused) Error() string { return string(e) }
+
+// starter returns the caller that Start checked for thread id of scope:
+// the id its thread_created event records it came from (a person, or a
+// supervisor or plugin, which Start exempts from the subscription check),
+// else the person its row names. A thread started from an approved proposal
+// also returns its approver, as Start did (#2028). It is a starterRefused
+// when the start cannot be told, or its person is not listed any more: the
+// move then fails closed.
+func (w *WorkerFallbacks) starter(ctx context.Context, id control.ThreadID, scope string) (control.Caller, *control.Caller, error) {
+	db := w.Core.Store.DB
+	caller := control.Caller{Scopes: []string{scope}, May: control.OpRead | control.OpStart}
+	var (
+		by   string
+		data []byte
+	)
+	if err := db.QueryRowContext(ctx, `SELECT started_by FROM threads WHERE id = ?`, int64(id)).Scan(&by); err != nil {
+		return caller, nil, fmt.Errorf("core: worker fallback of thread %d: %w", id, err)
+	}
+	err := db.QueryRowContext(ctx, `SELECT data FROM events WHERE thread_id = ? AND kind = 'thread_created' ORDER BY pos LIMIT 1`, int64(id)).Scan(&data)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return caller, nil, fmt.Errorf("core: worker fallback of thread %d: %w", id, err)
+	}
+	var created struct {
+		From string `json:"from"`
+		Via  string `json:"via"`
+	}
+	if len(data) > 0 {
+		json.Unmarshal(data, &created)
+	}
+	if created.From != "" {
+		caller.From = created.From
+		if _, ok := w.Core.People.Resolve(created.From); !ok {
+			return caller, nil, starterRefused("the thread's starter is not a person of the instance")
+		}
+	} else {
+		name, ok := w.Core.People.Recorded(by, w.Core.Scopes[scope].Owner)
+		if by != "" && by == w.Core.People.Owner() {
+			name, ok = by, true
+		}
+		if !ok {
+			return caller, nil, starterRefused("the thread's starter is not a person of the instance")
+		}
+		caller.Principal = control.Principal(name)
+	}
+	if created.Via != control.ViaProposal {
+		return caller, nil, nil
+	}
+	var by2, from string
+	err = db.QueryRowContext(ctx, `SELECT approved_by, approved_from FROM proposals WHERE action = 'start' AND target = ? ORDER BY id LIMIT 1`, int64(id)).Scan(&by2, &from)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && by2 == "" && from == "" {
+		return caller, nil, starterRefused("the thread's start was a proposal whose approver is not recorded")
+	}
+	if err != nil {
+		return caller, nil, fmt.Errorf("core: worker fallback of thread %d: %w", id, err)
+	}
+	return caller, &control.Caller{Principal: control.Principal(by2), From: from}, nil
 }

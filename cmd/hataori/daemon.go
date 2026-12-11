@@ -763,7 +763,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		fbCtx, fbCancel := context.WithCancel(ctx)
 		fbDone := make(chan struct{})
 		defer func() { fbCancel(); <-fbDone }()
-		fb := &core.WorkerFallbacks{Core: c, Owner: control.Principal(cfg.Owner), Facts: fallbackFacts(maker, forges, lg), Log: lg}
+		fb := &core.WorkerFallbacks{Core: c, Facts: fallbackFacts(maker, forges, lg), Log: lg}
 		go func() {
 			defer close(fbDone)
 			fb.Run(fbCtx)

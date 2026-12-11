@@ -28,7 +28,7 @@ func fallbackFixture(t *testing.T, fallback string) (*fixture, *WorkerFallbacks,
 		mu    sync.Mutex
 		asked []FallbackThread
 	)
-	w := &WorkerFallbacks{Core: f.core, Owner: "owner", Log: f.core.Log, Retry: 10 * time.Millisecond,
+	w := &WorkerFallbacks{Core: f.core, Log: f.core.Log, Retry: 10 * time.Millisecond,
 		Facts: func(_ context.Context, th FallbackThread) handoff.Facts {
 			mu.Lock()
 			defer mu.Unlock()
@@ -44,8 +44,14 @@ func fallbackFixture(t *testing.T, fallback string) (*fixture, *WorkerFallbacks,
 // session.
 func (f *fixture) limited(t *testing.T, key, order, input string) (control.ThreadID, int64) {
 	t.Helper()
+	return f.limitedBy(t, f.owner, key, order, input)
+}
+
+// limitedBy is limited for a thread that api starts and sends to.
+func (f *fixture) limitedBy(t *testing.T, api control.API, key, order, input string) (control.ThreadID, int64) {
+	t.Helper()
 	ctx := context.Background()
-	id, err := f.owner.Start(ctx, control.StartRequest{Key: key, Scope: "s", Thread: key, Input: control.Input{Text: order}})
+	id, err := api.Start(ctx, control.StartRequest{Key: key, Scope: "s", Thread: key, Input: control.Input{Text: order}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,14 +61,14 @@ func (f *fixture) limited(t *testing.T, key, order, input string) (control.Threa
 	}
 	f.agentEvent(t, sid, 1, agent.Event{Kind: agent.SessionReady})
 	// The order's input event, as the runner writes it (fixture.running).
-	if err := f.owner.Send(ctx, id, key+"-first", control.Input{Text: order}, control.Refuse); err != nil {
+	if err := api.Send(ctx, id, key+"-first", control.Input{Text: order}, control.Refuse); err != nil {
 		t.Fatal(err)
 	}
 	f.agentEvent(t, sid, 2, agent.Event{Kind: agent.TurnStarted})
 	f.agentEvent(t, sid, 3, agent.Event{Kind: agent.Text, Text: "first part done", Final: true})
 	f.agentEvent(t, sid, 4, agent.Event{Kind: agent.TurnEnded})
 	f.reported(t, sid)
-	f.limit(t, id, sid, 5, key+"-2", input)
+	f.limitBy(t, api, id, sid, 5, key+"-2", input)
 	return id, sid
 }
 
@@ -70,7 +76,13 @@ func (f *fixture) limited(t *testing.T, key, order, input string) (control.Threa
 // turn it starts with the usage limit, from agent event seq on.
 func (f *fixture) limit(t *testing.T, id control.ThreadID, sid int64, seq uint64, key, input string) {
 	t.Helper()
-	if err := f.owner.Send(context.Background(), id, key, control.Input{Text: input}, control.Refuse); err != nil {
+	f.limitBy(t, f.owner, id, sid, seq, key, input)
+}
+
+// limitBy is limit for a send of api.
+func (f *fixture) limitBy(t *testing.T, api control.API, id control.ThreadID, sid int64, seq uint64, key, input string) {
+	t.Helper()
+	if err := api.Send(context.Background(), id, key, control.Input{Text: input}, control.Refuse); err != nil {
 		t.Fatal(err)
 	}
 	f.agentEvent(t, sid, seq, agent.Event{Kind: agent.TurnStarted})
@@ -241,6 +253,73 @@ func TestWorkerFallbackDoesNotMove(t *testing.T) {
 			}
 			if st := f.threadState(t, id); st != control.Idle {
 				t.Fatalf("thread is %s", st)
+			}
+		})
+	}
+}
+
+// memberAPI is the API of a person of scope "s" who is not the owner.
+func (f *fixture) memberAPI() control.API {
+	return f.core.As(control.Caller{From: "chat:human", Scopes: []string{"s"}, May: all})
+}
+
+// A thread moves only where its starter could have started it (#2144): one
+// that a person other than the owner started does not move onto an agent
+// whose login is the owner's personal subscription, which that person
+// may not use; one the owner started does, and so does the person's when the
+// login is shared.
+func TestWorkerFallbackMovesAsTheThreadsStarter(t *testing.T) {
+	f, w, _ := fallbackFixture(t, "other")
+	subscriptionPeople(f)
+	shared := false
+	f.core.Subscriptions = &Subscriptions{Probe: func(_ context.Context, l LoginAccount) bool { return shared || l.Agent == "fake" }}
+	member, msid := f.limitedBy(t, f.memberAPI(), "m", "fix the parser", "now add the tests")
+	owned, osid := f.limited(t, "o", "fix the lexer", "now add the tests")
+	before := f.rows(t)
+	// Only the owner's thread moves; the member's changes nothing.
+	if err := w.consider(context.Background(), member, time.Time{}, map[control.ThreadID]bool{}); err != nil {
+		t.Fatal(err)
+	}
+	if after := f.rows(t); after != before {
+		t.Fatalf("a thread moved onto a login its starter may not use:\n%s\nto:\n%s", before, after)
+	}
+	if _, ok, err := WorkerFallbackMove(context.Background(), f.core.Store.DB, "s", member); err != nil || ok {
+		t.Fatalf("the member's move is recorded: %v, %v", ok, err)
+	}
+	if err := w.consider(context.Background(), owned, time.Time{}, map[control.ThreadID]bool{}); err != nil {
+		t.Fatal(err)
+	}
+	f.checkMoved(t, owned, osid, "fix the lexer", "now add the tests")
+
+	// With the login shared, the member's thread moves too.
+	shared = true
+	if err := w.consider(context.Background(), member, time.Time{}, map[control.ThreadID]bool{}); err != nil {
+		t.Fatal(err)
+	}
+	f.checkMoved(t, member, msid, "fix the parser", "now add the tests")
+}
+
+// A thread whose starter is no person of the instance any more, or whose
+// start was a proposal with no recorded approver, does not move.
+func TestWorkerFallbackDoesNotMoveWhenItsStarterIsUnknown(t *testing.T) {
+	for name, edit := range map[string]string{
+		"a person that left":     `UPDATE events SET data = json_set(data, '$.from', 'chat:gone') WHERE kind = 'thread_created' AND thread_id = ?`,
+		"an unrecorded approver": `UPDATE events SET data = json_set(data, '$.via', 'proposal') WHERE kind = 'thread_created' AND thread_id = ?`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, w, asked := fallbackFixture(t, "other")
+			subscriptionPeople(f)
+			f.core.Subscriptions = &Subscriptions{Probe: func(context.Context, LoginAccount) bool { return true }}
+			id, _ := f.limitedBy(t, f.memberAPI(), "m", "fix the parser", "now add the tests")
+			if _, err := f.core.Store.DB.Exec(edit, int64(id)); err != nil {
+				t.Fatal(err)
+			}
+			before := f.rows(t)
+			if err := w.consider(context.Background(), id, time.Time{}, map[control.ThreadID]bool{}); err != nil {
+				t.Fatal(err)
+			}
+			if after := f.rows(t); after != before || len(*asked) != 0 {
+				t.Fatalf("the thread moved:\n%s\nto:\n%s", before, after)
 			}
 		})
 	}
