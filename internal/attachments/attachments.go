@@ -479,6 +479,18 @@ func (m *Manager) makeRoom(ctx context.Context, r *os.Root, sid int64, size int6
 	if m.sessionLimit > 0 {
 		limit = m.sessionLimit
 	}
+	// Recovery copies and the reservations of starts still being made share
+	// this budget (reserveRecovery), so make room for them too. A recovery
+	// that cannot be measured is left to that reservation to refuse.
+	held, err := m.recoveryHeld(sid)
+	if err != nil {
+		held = 0
+	}
+	if held > limit-size {
+		// Removing every copy here would still not be enough.
+		return errNoRoom
+	}
+	size += held
 	n, err := used(r)
 	if err != nil {
 		return err

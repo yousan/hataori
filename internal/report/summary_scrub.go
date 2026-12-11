@@ -21,12 +21,14 @@ var summarySyntax = []struct {
 	{regexp.MustCompile(`\S*(?:%[0-9A-Fa-f]{2}|\\u[0-9A-Fa-f]{4}|\\x[0-9A-Fa-f]{2})\S*`), "<encoded>"},
 	// The path rule starts at the first slash, which leaves the directory name
 	// before it (src/main.go became src<path>). Take that word with it.
-	{regexp.MustCompile(`[^\s<>"']+<path>`), "<path>"},
+	// An apostrophe inside the word (o'brien/notes) does not end it.
+	{regexp.MustCompile(`[^\s<>"']+(?:'[^\s<>"']+)*<path>`), "<path>"},
 	// The path rule takes a backslash only after a drive letter or as a UNC
 	// prefix, so a relative Windows path (src\main.go, .\a\b, ..\a) is left.
 	// Take the whole word, including any marker an earlier rule put in it
-	// (src\main.go became src\<host>). Encoded forms were taken above.
-	{regexp.MustCompile(`[^\s"']*\\[^\s"']*`), "<path>"},
+	// (src\main.go became src\<host>). Encoded forms were taken above. An
+	// apostrophe between two characters (..\clients\o'brien) is part of the word.
+	{regexp.MustCompile(`(?:[^\s"']+(?:'[^\s"']+)*)?\\(?:[^\s"']|'[^\s"'])*`), "<path>"},
 	// 15 or more digits split by spaces, commas or dashes, such as a card number.
 	{regexp.MustCompile(`\b[0-9](?:[ ,-]?[0-9]){14,}\b`), "<id>"},
 	// KEY=value, such as an environment assignment with a short secret.
