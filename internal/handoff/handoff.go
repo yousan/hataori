@@ -2,7 +2,8 @@
 // starts with when the thread moves to another agent. The new agent has
 // none of the old conversation, so it gets a short text built from
 // hataori's own records only: the thread's original order, its last final
-// replies, the open question, and the facts the caller knows about the
+// replies, the input its failed last turn did not answer, the open
+// question, and the facts the caller knows about the
 // work (branch, head commit, pull request, notes directory). It says that
 // the agent can read the thread's full history when it needs details.
 //
@@ -39,6 +40,7 @@ const (
 	Replies = 3
 
 	orderBytes    = Bytes / 2 // the most of it the original order takes
+	inputBytes    = Bytes / 4 // the most the last input, not answered, takes
 	questionBytes = 1024      // the most the open question takes
 	factBytes     = 256       // the most each of the caller's facts takes
 )
@@ -83,6 +85,10 @@ func Compose(ctx context.Context, q Querier, thread control.ThreadID, f Facts) (
 	if err != nil {
 		return "", err
 	}
+	input, err := lastInput(ctx, q, thread)
+	if err != nil {
+		return "", err
+	}
 
 	var head strings.Builder
 	head.WriteString(start)
@@ -111,10 +117,20 @@ func Compose(ctx context.Context, q Querier, thread control.ThreadID, f Facts) (
 	}
 	tail := "\n" + readHistory + end
 
-	// The caps above keep head and tail well within Bytes. The replies get
-	// what is left, newest first; the newest is cut to fit
+	// The caps above keep head and tail well within Bytes. The last input,
+	// not answered, comes next: it is what the new agent was asked last, so
+	// it is cut to what is left before any reply is kept. The replies get
+	// what is left after it, newest first; the newest is cut to fit
 	// when no reply fits whole, and older ones are dropped.
 	room := Bytes - head.Len() - len(tail)
+	const inputHeading = "\nLast input, not answered:\n"
+	var last string
+	if input != "" && room > len(inputHeading)+1 {
+		if c := clip(input, min(inputBytes, room-len(inputHeading)-1)); c != "" {
+			last = inputHeading + c + "\n"
+			room -= len(last)
+		}
+	}
 	const heading = "\nLast replies, oldest first:\n"
 	var kept []string
 	if len(replies) > 0 && room > len(heading) {
@@ -136,7 +152,7 @@ func Compose(ctx context.Context, q Querier, thread control.ThreadID, f Facts) (
 		slices.Reverse(kept)
 		s += heading + strings.Join(kept, "")
 	}
-	return s + tail, nil
+	return s + last + tail, nil
 }
 
 // firstInput returns the text of the thread's first input: its original
@@ -150,6 +166,31 @@ func firstInput(ctx context.Context, q Querier, thread control.ThreadID) (string
 	}
 	if err != nil {
 		return "", fmt.Errorf("handoff: the original order: %w", err)
+	}
+	var d struct {
+		Text string `json:"text"`
+	}
+	json.Unmarshal(data, &d)
+	return strings.TrimSpace(d.Text), nil
+}
+
+// lastInput returns the text of the thread's last input after its last
+// final reply: what its failed last turn was asked and did not answer. It
+// is "" when every input has a final reply after it, or when that input is
+// the original order, which the handoff holds already.
+func lastInput(ctx context.Context, q Querier, thread control.ThreadID) (string, error) {
+	var data []byte
+	err := q.QueryRowContext(ctx, `SELECT data FROM events WHERE thread_id = ? AND kind = 'input'
+		AND trim(coalesce(json_extract(data, '$.text'), '')) != '' AND `+notAside+`
+		AND pos > (SELECT min(pos) FROM events WHERE thread_id = ? AND kind = 'input' AND `+notAside+`)
+		AND pos > coalesce((SELECT max(pos) FROM events WHERE thread_id = ? AND kind = 'text'
+			AND json_extract(data, '$.final') AND trim(coalesce(json_extract(data, '$.text'), '')) != '' AND `+notAside+`), 0)
+		ORDER BY pos DESC LIMIT 1`, int64(thread), int64(thread), int64(thread)).Scan(&data)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("handoff: the last input: %w", err)
 	}
 	var d struct {
 		Text string `json:"text"`

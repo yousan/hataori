@@ -53,13 +53,13 @@ func (f *FrontEnd) dashboardSetup(ctx context.Context, c surface.Command, action
 	if errors.Is(err, control.ErrForbidden) {
 		return f.answer(ctx, c, renderDashboardSetup(f.dashboardSetupPublicLanguage(c), setupForbidden, nil))
 	}
-	if errors.Is(err, control.ErrNotSupported) && action == "help" {
-		return f.dashboardGuidance(ctx, c, dashboardSetupHelp(f))
-	}
 	language := f.dashboardSetupPrivateLanguage(c)
+	if errors.Is(err, control.ErrNotSupported) && action == "help" {
+		return f.dashboardGuidance(ctx, c, f.dashboardSetupHelpIn(language))
+	}
 	if err != nil {
 		// Never echo a source/service error into a public reply or log.
-		return f.dashboardGuidance(ctx, c, renderDashboardSetup(language, setupFailed, map[string]string{"help": dashboardSetupHelp(f)}))
+		return f.dashboardGuidance(ctx, c, renderDashboardSetup(language, setupFailed, map[string]string{"help": f.dashboardSetupHelpIn(language)}))
 	}
 	if action == "resume" && s.Ready {
 		// Another current authorization and exact selected-listener observation
@@ -78,7 +78,7 @@ func (f *FrontEnd) dashboardSetup(ctx context.Context, c surface.Command, action
 			"reference": s.Reference, "state": s.State, "listen": s.Listen, "version": s.Version, "message": s.Message})
 	}
 	if action == "help" {
-		text += "\n\n" + dashboardPrivateRouteHelp()
+		text += "\n\n" + dashboardPrivateRouteHelpIn(language)
 	}
 	route := renderDashboardSetup(language, setupCommandRoute, nil)
 	if !f.Driver.Limits().Commands {

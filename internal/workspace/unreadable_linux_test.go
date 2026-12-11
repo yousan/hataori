@@ -23,8 +23,24 @@ func TestUnreadableLinuxProcessPolicy(t *testing.T) {
 		owner                    int
 		mode                     os.FileMode
 		ignore, thread, nofd     bool
+		fd, pid, tid             string // fd: a descriptor instead of cwd; pid, tid: replace 12345, 23456
 		want                     Reason
+		// gone leaves out the thread's procfs entry: only its leader's
+		// remains. calls are the lsof calls that report the fault.
+		gone      bool
+		calls     string
+		wantCalls int
 	}{
+		{name: "own fd 0 ignored", owner: uid, mode: 0700, fd: "0", ignore: true},
+		{name: "own fd 0", owner: uid, mode: 0700, fd: "0", want: UnknownUse},
+		{name: "other user fd 0 private", owner: uid + 1, mode: 0700, fd: "0"},
+		{name: "other user fd 0 shared", owner: uid + 1, mode: 0755, fd: "0", want: UnknownUse},
+		{name: "own fd 7 ignored", owner: uid, mode: 0700, fd: "7", ignore: true},
+		{name: "noncanonical fd", mode: 0700, fd: "00", want: UnknownUse},
+		{name: "zero PID", mode: 0700, fd: "0", pid: "0", want: UnknownUse},
+		{name: "zero PID ignored", owner: uid, mode: 0700, pid: "0", ignore: true, want: UnknownUse},
+		{name: "zero thread", mode: 0700, thread: true, tid: "0", want: UnknownUse},
+		{name: "zero thread ignored", owner: uid, mode: 0700, thread: true, tid: "0", ignore: true, want: UnknownUse},
 		{name: "root private", mode: 0700},
 		{name: "other user private", owner: uid + 1, mode: 0700},
 		{name: "group accessible", mode: 0750, want: UnknownUse},
@@ -52,6 +68,14 @@ func TestUnreadableLinuxProcessPolicy(t *testing.T) {
 		{name: "cwd still used by ignored command", owner: uid, mode: 0700, ignore: true, scenario: "in use", want: InUse},
 		{name: "cwd still used by other user", mode: 0700, scenario: "in use", want: InUse},
 		{name: "file still used by ignored command", owner: uid, mode: 0700, ignore: true, scenario: "in use file", want: InUse},
+		{name: "exited thread retried", owner: uid, mode: 0700, thread: true, gone: true, wantCalls: 4},
+		{name: "exited thread other user leader", mode: 0700, thread: true, gone: true, calls: "1,3,5", wantCalls: 6},
+		{name: "exited thread other user leader after", mode: 0700, thread: true, gone: true, calls: "2,4,6", wantCalls: 6},
+		{name: "exited thread own leader", owner: uid, mode: 0700, thread: true, gone: true, calls: "1,3,5", want: UnknownUse, wantCalls: 6},
+		{name: "exited thread ignored leader", owner: uid, mode: 0700, thread: true, gone: true, calls: "1,3,5", ignore: true, wantCalls: 6},
+		{name: "exited thread shared parent", mode: 0755, thread: true, gone: true, calls: "1,3,5", want: UnknownUse, wantCalls: 6},
+		{name: "exited thread and leader", mode: 0700, thread: true, gone: true, calls: "1,3,5", metadata: "no leader", want: UnknownUse, wantCalls: 6},
+		{name: "thread still there", owner: uid, mode: 0700, thread: true, calls: "1,3,5", want: UnknownUse, wantCalls: 2},
 		{name: "missing thread marker", mode: 0700, scenario: "missing thread", want: UnknownUse},
 		{name: "missing held marker", mode: 0700, scenario: "missing held FD", want: UnknownUse},
 	} {
@@ -60,14 +84,27 @@ func TestUnreadableLinuxProcessPolicy(t *testing.T) {
 			ws := filepath.Join(root, Dir)
 			top := filepath.Join(ws, "7")
 			proc := filepath.Join(root, "proc")
-			pid, id, rel := "12345", "12345", "12345"
+			pid, tid := "12345", "23456"
+			if tc.pid != "" {
+				pid = tc.pid
+			}
+			if tc.tid != "" {
+				tid = tc.tid
+			}
+			id, rel := pid, pid
 			thread := ""
 			if tc.thread {
-				thread, id, rel = "23456", "23456", "12345/task/23456"
+				thread, id, rel = tid, tid, pid+"/task/"+tid
 			}
 			pd := filepath.Join(proc, rel)
+			if tc.gone {
+				id, pd = pid, filepath.Join(proc, pid)
+			}
 			bin := filepath.Join(root, "bin")
 			for _, dir := range []string{top, pd, bin} {
+				if dir == pd && tc.metadata == "no leader" {
+					continue
+				}
 				if err := os.MkdirAll(dir, 0700); err != nil {
 					t.Fatal(err)
 				}
@@ -98,7 +135,7 @@ func TestUnreadableLinuxProcessPolicy(t *testing.T) {
 				status = "Uid:\t0\t" + strconv.Itoa(uid) + "\t0\t0\n"
 			}
 			for name, data := range map[string]string{"stat": stat, "status": status} {
-				if tc.metadata != "missing "+name {
+				if tc.metadata != "missing "+name && tc.metadata != "no leader" {
 					if err := os.WriteFile(filepath.Join(pd, name), []byte(data), 0600); err != nil {
 						t.Fatal(err)
 					}
@@ -108,7 +145,14 @@ func TestUnreadableLinuxProcessPolicy(t *testing.T) {
 			if tc.nofd {
 				fd, kind, failure = "NOFD", "", "fd (opendir: Permission denied)"
 			}
-			cfg := syntheticProcessProof{Top: top, Calls: filepath.Join(root, "calls"), FaultCalls: "1,2", Scenario: tc.scenario,
+			if tc.fd != "" {
+				fd, failure = tc.fd, "fd/"+tc.fd+" (readlink: Permission denied)"
+			}
+			calls := tc.calls
+			if calls == "" {
+				calls = "1,2"
+			}
+			cfg := syntheticProcessProof{Top: top, Calls: filepath.Join(root, "calls"), FaultCalls: calls, Scenario: tc.scenario,
 				PID: pid, Thread: thread, FD: fd, Kind: kind, Name: "/proc/" + rel + "/" + failure}
 			data, err := json.Marshal(cfg)
 			if err != nil {
@@ -146,10 +190,19 @@ func TestUnreadableLinuxProcessPolicy(t *testing.T) {
 				}
 			} else {
 				wantRefusal(t, err, tc.want, "")
-				if tc.want == UnknownUse && (tc.name == "own user" || tc.name == "own thread") {
+				if tc.want == UnknownUse && (tc.name == "own user" || tc.name == "own thread" || tc.name == "exited thread own leader") {
 					if !strings.Contains(err.Error(), pid) || !strings.Contains(err.Error(), command) {
 						t.Fatalf("refusal lacks PID/command: %v", err)
 					}
+				}
+			}
+			if tc.wantCalls != 0 {
+				b, err := os.ReadFile(cfg.Calls)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := strings.Count(string(b), "\n"); got != tc.wantCalls {
+					t.Fatalf("lsof calls %d, want %d", got, tc.wantCalls)
 				}
 			}
 		})

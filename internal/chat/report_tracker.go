@@ -126,6 +126,9 @@ func (f *FrontEnd) pressReportSend(s surface.Selection, token string) {
 	}
 }
 
+// reportTrackerEvent builds the tracker payload; tests replace it to fail.
+var reportTrackerEvent = report.Event
+
 // chooseReportSend is shared by authenticated choices and persisted opt-in.
 // The claim is per group, not per latest failure or message edit.
 func (f *FrontEnd) chooseReportSend(ctx context.Context, id int64, action string, consent int64) error {
@@ -259,20 +262,29 @@ func (f *FrontEnd) chooseReportSend(ctx context.Context, id int64, action string
 	if err != nil || !claimed {
 		return err
 	}
+	// Each summary_failed cause is logged with its error only: never the
+	// prompt, the summary, the draft or agent output.
 	d, err := f.ReportSummary(ctx, thread, pos)
 	if err != nil {
+		f.Log.Warn("report tracker summary failed", "err", err)
 		return f.finishReportSend(ctx, id, "summary_failed")
 	}
 	current, factPos, err := f.ReportDraft(ctx, thread, pos)
-	if err != nil || factPos != pos {
+	if err != nil {
+		f.Log.Warn("report tracker draft failed", "err", err)
+		return f.finishReportSend(ctx, id, "summary_failed")
+	}
+	if factPos != pos {
+		f.Log.Warn("report tracker draft position mismatch", "err", fmt.Errorf("draft is for event %d, the failure is event %d", factPos, pos))
 		return f.finishReportSend(ctx, id, "summary_failed")
 	}
 	if legacy {
 		facts = legacyTrackerDraft(current, facts, legacyPosition == pos)
 	}
 	facts.Summary = report.TrackerSummaryFor(facts, d)
-	payload, err := report.Event(facts, fingerprint)
+	payload, err := reportTrackerEvent(facts, fingerprint)
 	if err != nil {
+		f.Log.Warn("report tracker event failed", "err", err)
 		return f.finishReportSend(ctx, id, "summary_failed")
 	}
 	var reserved bool
