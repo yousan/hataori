@@ -2713,7 +2713,8 @@ func (c *checker) processes() error {
 
 	// A descriptor may close while lsof reads it. Discard an incomplete
 	// proof and try the whole step again, at most three times. Permission
-	// failures are not transient and still refuse immediately.
+	// failures are not transient and still refuse immediately, unless the
+	// thread they name has exited since (see unreadableProcess).
 	for attempt := 0; ; attempt++ {
 		// lsof is asked before and after the workspace is read: before, what a
 		// process uses then is still found where it makes directories and goes on
@@ -2742,7 +2743,11 @@ func (c *checker) processes() error {
 						retry = true
 						continue
 					}
-					ignore, command := c.unreadableProcess(f)
+					ignore, command, gone := c.unreadableProcess(f, attempt == 2)
+					if gone {
+						retry = true
+						continue
+					}
 					if ignore {
 						continue
 					}

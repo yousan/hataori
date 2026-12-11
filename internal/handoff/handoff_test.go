@@ -185,3 +185,82 @@ func TestComposeSaysTheHistoryCanBeRead(t *testing.T) {
 		t.Fatalf("handoff lacks the sentence about reading the history:\n%s", h)
 	}
 }
+
+const lastInputHeading = "Last input, not answered:\n"
+
+// The input the failed last turn did not answer follows the last replies.
+func TestComposeHoldsTheLastInputNotAnswered(t *testing.T) {
+	st := newStore(t)
+	turn(t, st, 1, false, "the order", "reply 1")
+	turn(t, st, 2, false, "an earlier input", "reply 2")
+	turn(t, st, 3, false, "and now push it") // failed: no reply
+	h := compose(t, st, Facts{Branch: "b"})
+	in(t, h, "Original order:\nthe order\n", "Last replies, oldest first:\n---\nreply 1\n---\nreply 2\n",
+		"\n"+lastInputHeading+"and now push it\n", readHistory, end)
+	if strings.Contains(h, "an earlier input") {
+		t.Errorf("handoff holds an answered input:\n%s", h)
+	}
+}
+
+// No section when the last input has a final reply, or when the only
+// unanswered input is the original order.
+func TestComposeLeavesOutAnAnsweredLastInput(t *testing.T) {
+	st := newStore(t)
+	turn(t, st, 1, false, "the order") // the order alone, not answered
+	if h := compose(t, st, Facts{}); strings.Contains(h, lastInputHeading) {
+		t.Errorf("the original order is also taken as the last input:\n%s", h)
+	}
+
+	st = newStore(t)
+	turn(t, st, 1, false, "the order", "reply 1")
+	turn(t, st, 2, false, "go on", "reply 2")
+	if h := compose(t, st, Facts{}); strings.Contains(h, lastInputHeading) || strings.Contains(h, "go on") {
+		t.Errorf("an answered last input is taken as not answered:\n%s", h)
+	}
+}
+
+// An aside's input is not the last input, and an aside's reply does not
+// answer the thread's input.
+func TestComposeSkipsAsidesForTheLastInput(t *testing.T) {
+	st := newStore(t)
+	turn(t, st, 1, false, "the order", "reply 1")
+	turn(t, st, 2, true, "aside question") // an aside, not answered
+	if h := compose(t, st, Facts{}); strings.Contains(h, lastInputHeading) || strings.Contains(h, "aside") {
+		t.Errorf("an aside input is taken as the last input:\n%s", h)
+	}
+
+	turn(t, st, 3, false, "the failed input")
+	turn(t, st, 4, true, "another aside", "aside reply")
+	h := compose(t, st, Facts{})
+	in(t, h, "\n"+lastInputHeading+"the failed input\n", readHistory)
+	if strings.Contains(h, "aside") {
+		t.Errorf("handoff holds an aside:\n%s", h)
+	}
+}
+
+// A very long last input is cut to its share, and the handoff stays within
+// its bound even when every other part is at its cap.
+func TestComposeClipsTheLastInput(t *testing.T) {
+	st := newStore(t)
+	turn(t, st, 1, false, "the order", "reply 1")
+	turn(t, st, 2, false, "INPUT-START "+strings.Repeat("ő", 10000))
+	h := compose(t, st, Facts{})
+	in(t, h, "Last replies, oldest first:\n---\nreply 1\n", "\n"+lastInputHeading+"INPUT-START ő", cut+"\n", readHistory, end)
+	i := strings.Index(h, lastInputHeading) + len(lastInputHeading)
+	if j := strings.Index(h[i:], cut); j > inputBytes-len(cut) {
+		t.Errorf("the last input keeps %d bytes, more than its share %d", j, inputBytes)
+	}
+
+	// Everything else at its cap: the last input is cut to what is left,
+	// before any reply, and the bound still holds.
+	st = newStore(t)
+	turn(t, st, 1, false, "ORDER "+strings.Repeat("o", 10000), "R"+strings.Repeat("r", 5000))
+	turn(t, st, 2, false, "INPUT-START "+strings.Repeat("i", 10000))
+	long := strings.Repeat("é", 5000)
+	if _, err := st.DB.Exec(`INSERT INTO requests (session_id, request, handle, approval, text, choices, state, opened_at)
+		VALUES (1, 'q1', 'h1', 0, ?, ?, 'open', 0)`, long, `["`+long+`","`+long+`"]`); err != nil {
+		t.Fatal(err)
+	}
+	h = compose(t, st, Facts{Branch: long, Head: long, PullRequest: long, PRState: long, Notes: long})
+	in(t, h, "Original order:\nORDER ", "Open question, not answered yet:\n", "\n"+lastInputHeading+"INPUT-START i", readHistory, end)
+}
