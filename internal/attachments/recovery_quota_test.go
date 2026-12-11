@@ -1,10 +1,12 @@
 package attachments
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -181,4 +183,94 @@ func pad(t *testing.T, m *Manager, origin, size int64) {
 	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// fullWithPrunableCopies leaves session 1 with three delivered 4 MiB copies,
+// 58 MiB of retained recovery and a 30 MiB start still being made: 100 MiB.
+func fullWithPrunableCopies(t *testing.T, m *Manager, s *source, delivered int) ([]control.InputFile, string) {
+	t.Helper()
+	s.files["old"] = bytes.Repeat([]byte("a"), 4<<20)
+	var files []control.InputFile
+	for _, k := range []string{"first", "second", "third"} {
+		files = append(files, resolve(t, m, k, control.IncomingFile{Name: "old.txt", URL: "old"})[0])
+	}
+	if err := m.Store.Update(context.Background(), func(tx *store.Tx) error {
+		return GivenTx(context.Background(), tx, 1, files[:delivered])
+	}); err != nil {
+		t.Fatal(err)
+	}
+	release, err := m.reserveRecovery(1, 30<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(release)
+	root, err := m.recoveryRoot(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := root.Mkdir("retained", 0700); err != nil {
+		t.Fatal(err)
+	}
+	f, err := root.OpenFile("retained/work", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(58 << 20); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return files, filepath.Join(m.Root, "state", recoveryDirectory, "1", "retained", "work")
+}
+
+func checkPruned(t *testing.T, files []control.InputFile, pruned int, recovery string) {
+	t.Helper()
+	for i, f := range files {
+		_, err := os.Lstat(f.Path)
+		if i < pruned && !os.IsNotExist(err) {
+			t.Errorf("delivered copy %d was not pruned: %v", i, err)
+		}
+		if i >= pruned && err != nil {
+			t.Errorf("copy %d was removed: %v", i, err)
+		}
+	}
+	if st, err := os.Stat(recovery); err != nil || st.Size() != 58<<20 {
+		t.Error("retained recovery changed", err)
+	}
+}
+
+func TestOrdinaryAttachmentPrunesDeliveredCopiesForRecovery(t *testing.T) {
+	m, s := fixture(t)
+	files, recovery := fullWithPrunableCopies(t, m, s, 3)
+	s.files["new"] = bytes.Repeat([]byte("b"), 1<<20)
+	out := resolve(t, m, "new", control.IncomingFile{Name: "new.txt", URL: "new"})
+	if len(out) != 1 || out[0].Path == "" || out[0].Reason != "" {
+		t.Fatalf("delivered copies were not pruned to make room: %+v", out)
+	}
+	// 8 + 58 + 30 + 1 MiB fit: only the oldest delivered copy goes.
+	checkPruned(t, files, 1, recovery)
+}
+
+func TestPreparePrunesDeliveredCopiesForRecovery(t *testing.T) {
+	m, s := fixture(t)
+	files, recovery := fullWithPrunableCopies(t, m, s, 3)
+	_, metadata, err := m.Prepare(context.Background(), 1, "scope-file", []LocalFile{{Name: "brief.md", Data: bytes.Repeat([]byte("c"), 1<<20)}})
+	if err != nil || len(metadata) != 1 || metadata[0].Path == "" {
+		t.Fatalf("scope snapshot was refused although delivered copies could go: %+v %v", metadata, err)
+	}
+	checkPruned(t, files, 1, recovery)
+}
+
+func TestFullBudgetKeepsRecoveryAndUndeliveredCopies(t *testing.T) {
+	m, s := fixture(t)
+	files, recovery := fullWithPrunableCopies(t, m, s, 1)
+	// Even without the one delivered copy, 8 + 58 + 30 + 5 MiB do not fit.
+	s.files["new"] = bytes.Repeat([]byte("b"), 5<<20)
+	out := resolve(t, m, "new", control.IncomingFile{Name: "new.txt", URL: "new"})
+	if len(out) != 1 || out[0].Path != "" || !strings.Contains(out[0].Reason, "session storage limit") {
+		t.Fatalf("over the budget: %+v", out)
+	}
+	checkPruned(t, files, 1, recovery)
 }

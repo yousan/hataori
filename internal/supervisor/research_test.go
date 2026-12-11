@@ -16,7 +16,7 @@ func TestResearchCapabilityInstructionsRefreshWithWorkerAdapter(t *testing.T) {
 	s, _ := layerSessions(t, &log)
 	svThread(t, s.Core)
 	s.Core.Agent = "blocked"
-	s.Core.Agents = map[string]core.AgentDefaults{"blocked": {}, "supported": {}, "supervisor-only": {}}
+	s.Core.Agents = map[string]core.AgentDefaults{"blocked": {}, "supervisor-only": {}}
 	s.Core.Scopes = map[string]core.Scope{"c1": {Agent: "blocked"}}
 	s.Core.CanOmitProjectSettings = func(name string) bool { return name == "supported" }
 	sv := s.Scopes["c1"]
@@ -38,9 +38,25 @@ func TestResearchCapabilityInstructionsRefreshWithWorkerAdapter(t *testing.T) {
 	if strings.Contains(first.Instructions, "; when a person needs the check, start a `research` thread for it") {
 		t.Fatal("unsupported worker was advertised as the forge fallback")
 	}
+	// Another configured worker agent that can omit project settings is the
+	// route a research start takes by naming it (#2196).
+	s.Core.Agents["supported"] = core.AgentDefaults{}
+	named, _ := s.Config("c1", "supervisor-only")
+	if !slices.Contains(named.Changed(was), "the config's instructions") {
+		t.Fatal("a newly configured research agent did not refresh instructions")
+	}
+	other, err := s.Confine(context.Background(), launch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(other.Instructions, "supported can: a research start runs only when `start_thread`'s `agent` names one of these") ||
+		!strings.Contains(other.Instructions, "; when a person needs the check, start a `research` thread for it") ||
+		strings.Contains(other.Instructions, "Research starts are refused") {
+		t.Fatalf("another research agent was not offered as the route:\n%s", other.Instructions)
+	}
 	s.Core.Scopes["c1"] = core.Scope{Agent: "supported"}
 	now, _ := s.Config("c1", "supervisor-only")
-	if !slices.Contains(now.Changed(was), "the config's instructions") {
+	if !slices.Contains(now.Changed(named), "the config's instructions") {
 		t.Fatal("worker selection did not refresh instructions")
 	}
 	second, err := s.Confine(context.Background(), launch)
@@ -110,5 +126,45 @@ func TestConfigLayerWorkerAgentsFollowLocalAgents(t *testing.T) {
 	}
 	if strings.Contains(got.Instructions, "claude-code") {
 		t.Fatal("the instructions offer claude-code, which local's machines[].agents forbids")
+	}
+}
+
+// A scope whose default agent cannot omit project settings while another
+// worker agent can is told to name that agent for research, not that
+// research is refused (#2196).
+func TestConfigLayerOffersResearchOnAnotherWorkerAgent(t *testing.T) {
+	repos := []Repo{{Address: "https://example.test/unserved/repo"}}
+	base := Scope{Autonomy: Act, Repos: repos, WorkerAgent: "codex", WorkerAgents: []string{"claude-code", "codex"}}
+	hint := "; when a person needs the check, start a `research` thread for it"
+
+	sv := base
+	sv.WorkerResearch = ResearchCapability{Agent: "codex", Agents: []string{"claude-code"}}
+	got := ConfigLayer(sv, nil)
+	for _, want := range []string{
+		`ordinary-worker adapter "codex" cannot omit repository project settings and hooks, so a research start that names no agent is refused before creating a worker.`,
+		"claude-code can: a research start runs only when `start_thread`'s `agent` names one of these.",
+		hint,
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("the config's layer lacks %q:\n%s", want, got)
+		}
+	}
+	for _, unwanted := range []string{"Research starts are refused", "switch providers", "bounded read-only check"} {
+		if strings.Contains(got, unwanted) {
+			t.Fatalf("the config's layer says %q:\n%s", unwanted, got)
+		}
+	}
+
+	// With no worker agent able to omit project settings, the refusal stays.
+	sv = base
+	sv.WorkerResearch = ResearchCapability{Agent: "codex"}
+	got = ConfigLayer(sv, nil)
+	refusal := "- settings-free research: ordinary-worker adapter \"codex\" cannot omit repository project settings and hooks. Research starts are refused before creating a worker; this is an adapter capability limit, not a missing repository. Do not retry them or switch providers or weaken settings isolation.\n" +
+		"If no configured forge can supply the check, use existing worker evidence attributed to that worker; when an independent check is needed, ask the operator for a bounded read-only check and attribute its result. Do not claim an independent verification without that evidence.\n"
+	if !strings.Contains(got, refusal) {
+		t.Fatalf("the refusal changed:\n%s", got)
+	}
+	if strings.Contains(got, hint) {
+		t.Fatalf("an unsupported research route was offered:\n%s", got)
 	}
 }
