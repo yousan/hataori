@@ -427,6 +427,10 @@ type waking struct {
 	every     <-chan time.Time
 	everyDone time.Time
 	woke      time.Time
+
+	// fallback is set while the own reader makes a wake for the fallback
+	// agent during the stop: it then gives the messages of every conversation.
+	fallback bool
 }
 
 func (w *Waker) clock() Clock {
@@ -1041,6 +1045,8 @@ func (r *waking) toldStale(ctx context.Context, e control.Event) (bool, error) {
 // attempt sends the stored wake, or makes one of what is folded and sends
 // it, unless the supervisor's thread cannot take it now.
 func (r *waking) attempt(ctx context.Context) error {
+	r.fallback = false
+	defer func() { r.fallback = false }()
 	if r.w.target != 0 {
 		if err := r.loadStop(ctx); err != nil {
 			return err
@@ -1075,6 +1081,9 @@ func (r *waking) attempt(ctx context.Context) error {
 			r.retry = r.w.clock().After(holdStep)
 			return nil
 		}
+		// A wake on the fallback agent during the stop gives every held
+		// message (ownsHeld): the conversations' own agents are stopped.
+		r.fallback = r.stopped()
 		if err := r.countHeld(ctx); err != nil {
 			return err
 		}

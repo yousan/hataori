@@ -429,19 +429,24 @@ func (r *waking) loadStop(ctx context.Context) error {
 
 // ownsHeld is the condition, with its arguments, on the held messages this
 // reader gives: a conversation's reader those written in the conversation
-// while it is open and its agent has been started, so that the answer comes
-// back where it was asked (#2019); the own thread's reader all others, as
-// those of the own thread, of a conversation closed since, or of one that
-// was started during the stop and has no agent yet (#2034): the first wake
-// names it, and its next message starts its agent.
+// after its agent started (the row's home, set when it was held), while it
+// is open, so that the answer comes back where it was asked (#2019); the own
+// thread's reader all others, as those of the own thread, of a conversation
+// closed since, or written in one that had no agent yet, as the call that
+// started it during the stop (#2034): the first wake names it, and its next
+// message starts its agent. While the own reader makes a wake for the
+// fallback agent during the stop (fallback), it gives all of them: the
+// conversations' own agents are stopped, and a message is carried once.
 func (r *waking) ownsHeld() (string, []any) {
-	const answers = `state NOT IN ('closed', 'removed', 'failed') AND
-		(SELECT s.spec != '' FROM sessions s WHERE s.thread_id = threads.id ORDER BY s.id DESC LIMIT 1)`
+	const open = `state NOT IN ('closed', 'removed', 'failed')`
 	if r.w.target != 0 {
-		return `thread = ? AND EXISTS (SELECT 1 FROM threads WHERE id = ? AND ` + answers + `)`,
+		return `thread = ? AND home = 1 AND EXISTS (SELECT 1 FROM threads WHERE id = ? AND ` + open + `)`,
 			[]any{int64(r.w.target), int64(r.w.target)}
 	}
-	return `thread NOT IN (SELECT id FROM threads WHERE scope = ? AND kind = 'conversation' AND ` + answers + `)`,
+	if r.fallback {
+		return `? = ?`, []any{r.w.Scope, r.w.Scope}
+	}
+	return `NOT (home = 1 AND thread IN (SELECT id FROM threads WHERE scope = ? AND kind = 'conversation' AND ` + open + `))`,
 		[]any{r.w.Scope}
 }
 
