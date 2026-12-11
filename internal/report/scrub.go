@@ -19,7 +19,8 @@ var sensitive = []struct {
 }{
 	{regexp.MustCompile(`(?i)[a-z][a-z0-9+.-]*://[^\s<>"']+|\bwww\.[^\s<>"']+`), "<url>"},
 	{regexp.MustCompile(`[^\s<>"'@]+@[^\s<>"'@]+`), "<email>"},
-	{regexp.MustCompile(`(?i)(?:[a-z]:[\\/]|\\\\|/|~|\$\{?HOME\}?|%USERPROFILE%)[^\s<>"']*`), "<path>"},
+	// An apostrophe between two characters belongs to the path (o'brien).
+	{regexp.MustCompile(`(?i)(?:[a-z]:[\\/]|\\\\|/|~|\$\{?HOME\}?|%USERPROFILE%)(?:[^\s<>"']|'[^\s<>"'])*`), "<path>"},
 	{regexp.MustCompile(`\b[0-9]{15,}\b`), "<id>"},
 	{regexp.MustCompile(`[A-Za-z0-9_+=/-]{24,}`), "<token>"},
 	{regexp.MustCompile(`\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b|[0-9a-fA-F]*:[0-9a-fA-F:]*:[0-9a-fA-F:%._-]*`), "<ip>"},
