@@ -19,7 +19,7 @@ Programs outside the daemon (the `hataori` command, a supervisor, a dashboard, p
 
 ## Versions
 
-The protocol version is `major.minor`, now **4.13**. Both hellos carry it.
+The protocol version is `major.minor`, now **4.14**. Both hellos carry it.
 
 - A client and a daemon whose **major** numbers differ refuse each other. The refusal names both versions, for example `protocol version mismatch: client speaks 2.0, daemon speaks 3.0`.
 - With the same major number and different minor numbers they work together.
@@ -2238,13 +2238,14 @@ A turn failed with reason `login`, and a login outage of the agent opened. An ag
 
 ### Event `session_replaced`
 
-The agent no longer had the conversation, or, since 3.28, a start that files blocked goes on: the owner let them through (`Trust`), or a person chose to start without the repository's settings (`StartWithoutSettings`); a new session started in the same workspace.
+The agent no longer had the conversation, or, since 3.28, a start that files blocked goes on: the owner let them through (`Trust`), or a person chose to start without the repository's settings (`StartWithoutSettings`), or, since 4.14, a person switched an idle worker thread to another agent; a new session started in the same workspace. A switch ends the earlier session with no `state` event: the thread goes on in the new one, and the turns the earlier session ran stay with it.
 
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
-| `session` | integer | required | the session that could not be resumed, or that a start-up dialog blocked |
+| `session` | integer | required | the session that could not be resumed, that a start-up dialog blocked, or whose agent was switched |
 | `new_session` | integer | required | the new session |
-| `reason` | string | required | `cannot resume`, `trusted` or `without project settings` (both since 3.28) |
+| `reason` | string | required | `cannot resume`, `trusted` or `without project settings` (both since 3.28), or `agent switched` (since 4.14) |
+| `agent` | string | optional | the registered name of the agent the new session runs on; present for `agent switched`; since 4.14 |
 
 ### Event `start_chosen`
 
