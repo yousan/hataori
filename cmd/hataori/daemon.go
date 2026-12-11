@@ -630,6 +630,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			}
 		}
 	}
+	sv.Tell = tellOwner(fronts)
 	configureSubscriptions(c, r, adapters)
 	stopSubscriptionNotices := startSubscriptionNotices(ctx, c, fronts, r)
 	defer stopSubscriptionNotices()
