@@ -147,6 +147,13 @@ func TestClaudeCodeToolsList(t *testing.T) {
 					}
 					delete(props, "files") // additive option; preserve the real capture
 				}
+				if note := map[any]string{ToolList: listSessionNote, ToolRead: sessionNote}[x["name"]]; note != "" { // additive (#2159)
+					description, _ := x["description"].(string)
+					if strings.Count(description, note) != 1 {
+						t.Fatalf("%v lacks what it shows of the current session", x["name"])
+					}
+					x["description"] = strings.Replace(description, note, "", 1)
+				}
 				if x["name"] == ToolFile { // offset, and its note, are additive (#2147)
 					props := x["inputSchema"].(map[string]any)["properties"].(map[string]any)
 					offset, ok := props["offset"].(map[string]any)
@@ -342,6 +349,39 @@ func TestListThreadsListsTheOpenOnes(t *testing.T) {
 		api.threads = []control.ThreadInfo{{ID: 1, Scope: "C0123", Title: "Work", State: control.Asleep, Updated: now.Add(-ago)}}
 		if text, _ := call(t, m, ToolList, `{}`); !strings.HasPrefix(text, want) {
 			t.Errorf("list_threads with a thread asleep for %s: %q", ago, text)
+		}
+	}
+}
+
+// list_threads and read_thread show the agent of each thread's current
+// session next to its model and effort, and (none) when it is not known
+// (#2159).
+func TestListAndReadShowTheAgent(t *testing.T) {
+	api := &listAPI{threads: []control.ThreadInfo{
+		{ID: 1, Scope: "C0123", Title: "Work", State: control.Idle, Agent: "agent-b", Model: "model-b", Effort: "high"},
+		{ID: 2, Scope: "C0123", Title: "Work", State: control.Idle},
+	}}
+	m := &MCP{Dial: func() (control.API, error) { return api, nil }, Scope: "C0123", OutputMax: 100}
+	text, isErr := call(t, m, ToolList, `{}`)
+	if isErr {
+		t.Fatal(text)
+	}
+	for _, want := range []string{"; repository (none), agent agent-b, model model-b, effort high\n", "; repository (none), agent (none), model (none), effort (none)\n"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("list_threads lacks %q:\n%s", want, text)
+		}
+	}
+	for args, want := range map[string]string{
+		`{"number":1}`: "\nAgent: agent-b, model: model-b, effort: high\n",
+		`{"number":2}`: "\nAgent: (none), model: (none), effort: (none)\n",
+	} {
+		if text, isErr := call(t, m, ToolRead, args); isErr || !strings.Contains(text, want) {
+			t.Errorf("read_thread %s lacks %q:\n%s", args, want, text)
+		}
+	}
+	for _, tl := range tools {
+		if (tl.Name == ToolList || tl.Name == ToolRead) && !strings.Contains(tl.Description, "the agent, model and effort") {
+			t.Errorf("%s's description does not mention the agent: %q", tl.Name, tl.Description)
 		}
 	}
 }
