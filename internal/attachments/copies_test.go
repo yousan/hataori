@@ -1,18 +1,23 @@
 package attachments
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/store"
 )
 
 func TestPreparedCopiesSurviveRestartAndRefuseTampering(t *testing.T) {
 	m, _ := fixture(t)
 	ctx := context.Background()
-	refs, metadata, err := m.Prepare(ctx, 1, "snapshot", []LocalFile{{Name: "notes/brief.md", Data: []byte("original")}})
+	refs, metadata, _, err := m.Prepare(ctx, 1, "snapshot", []LocalFile{{Name: "notes/brief.md", Data: []byte("original")}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -22,10 +27,10 @@ func TestPreparedCopiesSurviveRestartAndRefuseTampering(t *testing.T) {
 		t.Fatalf("restored copy: %+v %v", files, err)
 	}
 	// The same key cannot silently select different files or bytes.
-	if _, _, err := fresh.Prepare(ctx, 1, "snapshot", []LocalFile{{Name: "changed", Data: []byte("changed")}}); err == nil {
+	if _, _, _, err := fresh.Prepare(ctx, 1, "snapshot", []LocalFile{{Name: "changed", Data: []byte("changed")}}); err == nil {
 		t.Fatal("changed request reused a key")
 	}
-	_, again, err := fresh.Prepare(ctx, 1, "same-files-new-key", []LocalFile{{Name: "notes/brief.md", Data: []byte("original")}})
+	_, again, _, err := fresh.Prepare(ctx, 1, "same-files-new-key", []LocalFile{{Name: "notes/brief.md", Data: []byte("original")}})
 	if err != nil || again[0].Path != metadata[0].Path {
 		t.Fatalf("identical snapshots were duplicated: %+v %v", again, err)
 	}
@@ -49,7 +54,7 @@ func TestPreparedCopiesSurviveRestartAndRefuseTampering(t *testing.T) {
 func TestPreparedCopiesFailClosedOnStorageAndInvalidReference(t *testing.T) {
 	m, _ := fixture(t)
 	ctx := context.Background()
-	refs, _, err := m.Prepare(ctx, 1, "snapshot", []LocalFile{{Name: "brief.md", Data: []byte("original")}})
+	refs, _, _, err := m.Prepare(ctx, 1, "snapshot", []LocalFile{{Name: "brief.md", Data: []byte("original")}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +68,7 @@ func TestPreparedCopiesFailClosedOnStorageAndInvalidReference(t *testing.T) {
 		t.Fatal("unavailable storage skipped required copies")
 	}
 	m.sessionLimit = 1
-	if _, _, err := m.Prepare(ctx, 1, "full", []LocalFile{{Name: "brief.md", Data: []byte("more")}}); err == nil {
+	if _, _, _, err := m.Prepare(ctx, 1, "full", []LocalFile{{Name: "brief.md", Data: []byte("more")}}); err == nil {
 		t.Fatal("storage cap did not refuse")
 	}
 	if _, err := os.Stat(filepath.Join(m.Root, "state", "sessions", "1", "attachments", filename(refs[0].Copy.Message, 0, "brief.md"))); err != nil {
@@ -79,7 +84,7 @@ func TestCopyTargetKeyCannotReuseAnotherOriginsPartialReceipt(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	first, _, err := m.Prepare(ctx, 1, "source-key", []LocalFile{{Name: "brief.md", Data: []byte("first")}})
+	first, _, _, err := m.Prepare(ctx, 1, "source-key", []LocalFile{{Name: "brief.md", Data: []byte("first")}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +93,7 @@ func TestCopyTargetKeyCannotReuseAnotherOriginsPartialReceipt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, _, err := m.Prepare(ctx, 2, "source-key", []LocalFile{{Name: "brief.md", Data: []byte("other")}})
+	other, _, _, err := m.Prepare(ctx, 2, "source-key", []LocalFile{{Name: "brief.md", Data: []byte("other")}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,5 +107,78 @@ func TestCopyTargetKeyCannotReuseAnotherOriginsPartialReceipt(t *testing.T) {
 	again, err := m.Resolve(ctx, 3, "", "send-key", first)
 	if err != nil || len(again) != 1 || again[0].Path != old[0].Path || again[0].SHA256 != hash([]byte("first")) {
 		t.Fatalf("original receipt did not survive: %+v %v", again, err)
+	}
+}
+
+// handoff prepares files on session 1 and delivers them to session 2, as a
+// supervisor's send to its worker does.
+func handoff(t *testing.T, m *Manager, key, name string, data []byte) error {
+	t.Helper()
+	ctx := context.Background()
+	refs, _, release, err := m.Prepare(ctx, 1, "scope-files:"+key, []LocalFile{{Name: name, Data: data}})
+	if err != nil {
+		return err
+	}
+	defer release()
+	files, err := m.Resolve(ctx, 2, "", "send-"+key, refs)
+	if err != nil {
+		return err
+	}
+	return m.Store.Update(ctx, func(tx *store.Tx) error { return GivenTx(ctx, tx, 2, files) })
+}
+
+func TestDeliveredSnapshotsAreReclaimed1898(t *testing.T) {
+	m, _ := fixture(t)
+	if _, err := m.Store.DB.Exec(`INSERT INTO sessions(id,thread_id,agent,state,created_at,updated_at) VALUES(2,1,'fake','idle',0,0)`); err != nil {
+		t.Fatal(err)
+	}
+	m.sessionLimit = 1000
+	m.Referenced = func(context.Context, string) (bool, error) { return false, nil }
+	handed := 0
+	for i := range 8 {
+		data := []byte(strings.Repeat(string(rune('a'+i)), 300))
+		if err := handoff(t, m, fmt.Sprint("send", i), fmt.Sprint("brief", i, ".md"), data); err != nil {
+			t.Fatalf("handoff %d after %d bytes: %v", i, handed, err)
+		}
+		handed += len(data)
+	}
+	if handed <= int(m.sessionLimit) {
+		t.Fatal("the handoffs did not exceed the limit")
+	}
+	// A reclaimed snapshot leaves no row behind: the same files are copied anew.
+	if err := handoff(t, m, "again", "brief0.md", []byte(strings.Repeat("a", 300))); err != nil {
+		t.Fatal("files of a reclaimed snapshot handed over again:", err)
+	}
+}
+
+func TestReferencedOrInFlightSnapshotsAreKept1898(t *testing.T) {
+	m, _ := fixture(t)
+	ctx := context.Background()
+	m.sessionLimit = 1000
+	keep := map[string]bool{}
+	m.Referenced = func(_ context.Context, key string) (bool, error) { return keep[key], nil }
+	prepare := func(key string, fill byte) ([]control.IncomingFile, func(), error) {
+		refs, _, release, err := m.Prepare(ctx, 1, key, []LocalFile{{Name: key + ".md", Data: bytes.Repeat([]byte{fill}, 400)}})
+		return refs, release, err
+	}
+	proposed, release, err := prepare("proposed", 'p')
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	keep[proposed[0].Copy.Message] = true         // a pending proposal names it
+	inFlight, _, err := prepare("in-flight", 'f') // not released yet
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = prepare("refused", 'r')
+	var full *FullError
+	if !errors.As(err, &full) || !full.Origin || !strings.Contains(err.Error(), "storage limit") {
+		t.Fatalf("refusal does not name the storage limit: %v", err)
+	}
+	for _, refs := range [][]control.IncomingFile{proposed, inFlight} {
+		if _, err := os.Stat(filepath.Join(m.Root, "state", "sessions", "1", "attachments", filename(refs[0].Copy.Message, 0, refs[0].Name))); err != nil {
+			t.Fatal("a snapshot still needed was reclaimed:", err)
+		}
 	}
 }
