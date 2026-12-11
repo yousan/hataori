@@ -252,6 +252,12 @@ jobs:
       # Type check, and no user-visible string outside the catalog.
       - run: npm run check
       - run: npm run build
+      - name: Export combined dashboard for conflict repair
+        uses: actions/upload-artifact@v4
+        with:
+          name: dashboard-conflict-repair
+          path: internal/dashboard/page/
+          if-no-files-found: error
       - name: the committed build is the fresh one
         run: |
           # Ignored files too: one the build writes but Git ignores would be
