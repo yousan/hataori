@@ -78,7 +78,7 @@ func TestUnreadableLinuxProcessPolicy(t *testing.T) {
 		{name: "own stopped NOFD", owner: uid, mode: 0700, nofd: true, state: "T", want: UnknownUse},
 		{name: "other user running NOFD shared", owner: uid + 1, mode: 0755, nofd: true, state: "R", want: UnknownUse},
 		{name: "live thread of zombie leader", owner: uid, mode: 0700, thread: true, nofd: true, metadata: "zombie leader", want: UnknownUse},
-		{name: "zombie stat of another PID", owner: uid, mode: 0700, nofd: true, metadata: "reused zombie stat", want: UnknownUse},
+		{name: "zombie stat with a mismatched pid", owner: uid, mode: 0700, nofd: true, metadata: "mismatched zombie stat", want: UnknownUse},
 		{name: "missing thread marker", mode: 0700, scenario: "missing thread", want: UnknownUse},
 		{name: "missing held marker", mode: 0700, scenario: "missing held FD", want: UnknownUse},
 	} {
@@ -128,8 +128,9 @@ func TestUnreadableLinuxProcessPolicy(t *testing.T) {
 			switch tc.metadata {
 			case "bad stat":
 				stat = "99999 (wrong process) S 1\n"
-			case "reused zombie stat":
-				// The pinned entry now belongs to another process.
+			case "mismatched zombie stat":
+				// A stat whose pid field is not the entry's is rejected
+				// before its state is read, even when that state is Z.
 				stat = "99999 (" + command + ") Z 1\n"
 			case "zombie leader":
 				// The leader's state never stands in for a live thread's.

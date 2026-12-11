@@ -79,10 +79,14 @@ func (c *checker) unreadableProcess(f openFile) (ignore bool, command string) {
 		return false, command
 	}
 	// A zombie or dead task has released its files, working directory and
-	// mappings, whatever its command and owner: it uses nothing. A zombie
-	// thread group leader whose other threads live shows no files even when
-	// readable; those threads are reported, and checked, on their own. The
-	// state comes from the stat pinned above, with the command.
+	// mappings, whatever its command and owner: it uses nothing. The state
+	// comes from the stat pinned above, with the command.
+	//
+	// A zombie thread group leader whose other threads live shows no files
+	// even when readable. lsof may print no process-level record at all for
+	// such a process, only its live threads' records; each is checked with
+	// that thread's own state, never the leader's. Do not rely on the
+	// leader's record being present.
 	if state := strings.Fields(string(stat[end+2:])); len(state) > 0 && (state[0] == "Z" || state[0] == "X") {
 		return true, command
 	}
