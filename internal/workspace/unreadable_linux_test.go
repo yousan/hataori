@@ -23,6 +23,7 @@ func TestUnreadableLinuxProcessPolicy(t *testing.T) {
 		owner                    int
 		mode                     os.FileMode
 		ignore, thread, nofd     bool
+		fd, pid, tid             string // fd: a descriptor instead of cwd; pid, tid: replace 12345, 23456
 		want                     Reason
 		// gone leaves out the thread's procfs entry: only its leader's
 		// remains. calls are the lsof calls that report the fault.
@@ -30,6 +31,16 @@ func TestUnreadableLinuxProcessPolicy(t *testing.T) {
 		calls     string
 		wantCalls int
 	}{
+		{name: "own fd 0 ignored", owner: uid, mode: 0700, fd: "0", ignore: true},
+		{name: "own fd 0", owner: uid, mode: 0700, fd: "0", want: UnknownUse},
+		{name: "other user fd 0 private", owner: uid + 1, mode: 0700, fd: "0"},
+		{name: "other user fd 0 shared", owner: uid + 1, mode: 0755, fd: "0", want: UnknownUse},
+		{name: "own fd 7 ignored", owner: uid, mode: 0700, fd: "7", ignore: true},
+		{name: "noncanonical fd", mode: 0700, fd: "00", want: UnknownUse},
+		{name: "zero PID", mode: 0700, fd: "0", pid: "0", want: UnknownUse},
+		{name: "zero PID ignored", owner: uid, mode: 0700, pid: "0", ignore: true, want: UnknownUse},
+		{name: "zero thread", mode: 0700, thread: true, tid: "0", want: UnknownUse},
+		{name: "zero thread ignored", owner: uid, mode: 0700, thread: true, tid: "0", ignore: true, want: UnknownUse},
 		{name: "root private", mode: 0700},
 		{name: "other user private", owner: uid + 1, mode: 0700},
 		{name: "group accessible", mode: 0750, want: UnknownUse},
@@ -73,10 +84,17 @@ func TestUnreadableLinuxProcessPolicy(t *testing.T) {
 			ws := filepath.Join(root, Dir)
 			top := filepath.Join(ws, "7")
 			proc := filepath.Join(root, "proc")
-			pid, id, rel := "12345", "12345", "12345"
+			pid, tid := "12345", "23456"
+			if tc.pid != "" {
+				pid = tc.pid
+			}
+			if tc.tid != "" {
+				tid = tc.tid
+			}
+			id, rel := pid, pid
 			thread := ""
 			if tc.thread {
-				thread, id, rel = "23456", "23456", "12345/task/23456"
+				thread, id, rel = tid, tid, pid+"/task/"+tid
 			}
 			pd := filepath.Join(proc, rel)
 			if tc.gone {
@@ -126,6 +144,9 @@ func TestUnreadableLinuxProcessPolicy(t *testing.T) {
 			fd, kind, failure := "cwd", "unknown", "cwd (readlink: Permission denied)"
 			if tc.nofd {
 				fd, kind, failure = "NOFD", "", "fd (opendir: Permission denied)"
+			}
+			if tc.fd != "" {
+				fd, failure = tc.fd, "fd/"+tc.fd+" (readlink: Permission denied)"
 			}
 			calls := tc.calls
 			if calls == "" {

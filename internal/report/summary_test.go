@@ -131,6 +131,31 @@ func TestScrubSummaryRemovesRelativeBackslashPaths(t *testing.T) {
 	}
 }
 
+// An apostrophe inside a file name, usually from a person's name, does not end
+// the path: nothing of the segment after it is left.
+func TestScrubSummaryPathWithApostrophe(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{`..\clients\o'brien`, "<path>"},
+		{`.\notes\d'angelo-contract`, "<path>"},
+		{`src/o'brien`, "<path>"},
+		{`Edited ..\clients\o'brien and failed`, "Edited <path> and failed"},
+		{`Opened /home/o'brien/notes today.`, "Opened <path> today."},
+		{`Opened O'Brien/notes and D'Angelo\plan.`, "Opened <path> and <path>"},
+		{`Saved clients\o'brien\d'angelo\x twice`, "Saved <path> twice"},
+		{`Read 'src/o'brien' and "..\o'brien" again.`, `Read '<path>' and "<path>" again.`},
+		{`it's fine`, "it's fine"},
+		{`It's the user's call, isn't it?`, "It's the user's call, isn't it?"},
+	} {
+		got := ScrubSummary(tc.in)
+		if got != tc.want {
+			t.Errorf("ScrubSummary(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+		if strings.Contains(strings.ToLower(got), "brien") || strings.Contains(strings.ToLower(got), "angelo") {
+			t.Errorf("ScrubSummary(%q) kept part of a path: %q", tc.in, got)
+		}
+	}
+}
+
 func TestScrubSummaryRemovesNonASCIIHosts(t *testing.T) {
 	for _, tc := range []struct{ in, want string }{
 		{"Connected to café.example and münchen.de then bücher.acme.io", "Connected to <host> and <host> then <host>"},
