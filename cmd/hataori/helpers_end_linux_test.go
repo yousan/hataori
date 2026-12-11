@@ -20,9 +20,10 @@ import (
 // which run no t.Cleanup (#2252). The tests run in a test binary of their
 // own, this one run again; what it started is gone within 60 s after it
 // ended. Its timeout may fire when no host runs: a kill while one runs
-// always finds one.
+// always finds one. The timeout case runs a test that blocks, beside the
+// others, so the timeout fires on a machine of any speed.
 func TestHelpersEndWithTheTestBinary(t *testing.T) {
-	run := "-test.run=^(TestSupervisorNextStartOnceAcrossARestart|TestDashboardNarrowRebuiltOutput)$"
+	run := "^(TestSupervisorNextStartOnceAcrossARestart|TestDashboardNarrowRebuiltOutput)$"
 	for _, c := range []struct {
 		name, timeout string
 		end           func(t *testing.T, cmd *exec.Cmd, since time.Time) // nil: the binary ends by itself
@@ -35,7 +36,12 @@ func TestHelpersEndWithTheTestBinary(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			since := time.Now()
 			var out bytes.Buffer
-			cmd := exec.Command(os.Args[0], run, "-test.count=1", "-test.timeout="+c.timeout)
+			pattern := run
+			if c.timeout == "5s" {
+				pattern = "^(TestSupervisorNextStartOnceAcrossARestart|TestDashboardNarrowRebuiltOutput|TestHelpersEndBlocker)$"
+			}
+			cmd := exec.Command(os.Args[0], "-test.run="+pattern, "-test.count=1", "-test.timeout="+c.timeout)
+			cmd.Env = append(os.Environ(), blockEnv+"=1")
 			cmd.Stdout, cmd.Stderr = &out, &out
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
@@ -64,6 +70,22 @@ func TestHelpersEndWithTheTestBinary(t *testing.T) {
 			t.Fatalf("60 s after the test binary ended, what it started runs:\n%s", strings.Join(left, "\n"))
 		})
 	}
+}
+
+// blockEnv makes TestHelpersEndBlocker block.
+const blockEnv = "HATAORI_HELPERS_END_BLOCK"
+
+// TestHelpersEndBlocker blocks until the test binary's timeout kills it,
+// when TestHelpersEndWithTheTestBinary runs the binary again with blockEnv
+// set: the timeout case must see the timeout however fast the other tests
+// run. It runs beside them, so their hosts run while it blocks. Otherwise
+// it skips.
+func TestHelpersEndBlocker(t *testing.T) {
+	if os.Getenv(blockEnv) == "" {
+		t.Skip("runs only inside TestHelpersEndWithTheTestBinary")
+	}
+	t.Parallel()
+	time.Sleep(time.Hour)
 }
 
 // killWithHost sends SIGKILL to the test binary cmd while session hosts it
