@@ -112,8 +112,13 @@ func (r *Runner) deferredSleepBlocked(lv *live) (bool, error) {
 // failUndecodableHandoff ends a frozen handoff whose stored batch no longer
 // decodes. Without its run and key no receiver receipt can be asked for, so
 // waiting can never resolve it, and its bytes are never sent again.
+// A record whose slot is no longer bound has no input to end, but it would
+// still be listed as a handoff each poll, so it is failed by its id as well.
 func (r *Runner) failUndecodableHandoff(lv *live, b core.DeferredBatch) error {
-	return r.failDeferred(lv, fmt.Sprintf("%s%d", core.DeferredKeyPrefix, b.Number), core.UndecodableHandoffReason)
+	if err := r.failDeferred(lv, fmt.Sprintf("%s%d", core.DeferredKeyPrefix, b.Number), core.UndecodableHandoffReason); err != nil {
+		return err
+	}
+	return r.Deferred.FailUndecodableHandoff(context.Background(), lv.id, b.Number)
 }
 
 func (r *Runner) failDeferred(lv *live, input, reason string) error {
@@ -377,7 +382,14 @@ func (r *Runner) deferredEvents(ctx context.Context, tx *store.Tx, sid int64, ev
 func (r *Runner) restoreWrittenInput(lv *live, in agent.Input) {
 	bound := false
 	if r.Deferred != nil {
-		_, ok, err := r.Deferred.Input(context.Background(), lv.id, in.ID)
+		b, ok, err := r.Deferred.Input(context.Background(), lv.id, in.ID)
+		if core.IsUndecodableDeferred(err) && b.Number != 0 {
+			// A written input whose record no longer decodes cannot be
+			// restored or reconciled: end it as failed instead of waiting.
+			if err = r.failUndecodableHandoff(lv, b); err == nil {
+				return
+			}
+		}
 		if err != nil {
 			lv.warmPending, lv.deferredBlocked = true, true
 			r.Log.Error("deferred Written lookup", "session", lv.id, "err", err)

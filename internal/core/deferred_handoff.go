@@ -165,7 +165,7 @@ func (d *DeferredInputs) ResultTx(ctx context.Context, tx *store.Tx, sid int64, 
 // A batch that no longer decodes is listed as Undecodable, so the caller can
 // fail it instead of waiting on a read that no retry can make succeed.
 func (d *DeferredInputs) Handoffs(ctx context.Context, sid int64) (map[string]DeferredBatch, error) {
-	rows, err := d.Core.Store.DB.QueryContext(ctx, `SELECT id,input_ref,handoff FROM deferred_sends WHERE session=? AND state='handoff'`, sid)
+	rows, err := d.Core.Store.DB.QueryContext(ctx, `SELECT id,input_ref,data,handoff FROM deferred_sends WHERE session=? AND state='handoff'`, sid)
 	if err != nil {
 		return nil, err
 	}
@@ -173,18 +173,35 @@ func (d *DeferredInputs) Handoffs(ctx context.Context, sid int64) (map[string]De
 	out := map[string]DeferredBatch{}
 	for rows.Next() {
 		var n int64
-		var input, raw string
+		var input, data, raw string
+		var p deferredPayload
 		var b DeferredBatch
-		if err = rows.Scan(&n, &input, &raw); err != nil {
+		if err = rows.Scan(&n, &input, &data, &raw); err != nil {
 			return nil, err
 		}
-		if json.Unmarshal([]byte(raw), &b) != nil {
+		// Every later step reads the record whole, so either column failing
+		// to decode leaves it as unresolvable as a broken batch.
+		if json.Unmarshal([]byte(data), &p) != nil || json.Unmarshal([]byte(raw), &b) != nil {
 			b = DeferredBatch{Number: n, Undecodable: true}
 		}
 		out[input] = b
 	}
 	return out, rows.Err()
 }
+
+// FailUndecodableHandoff fails a frozen handoff by its id once its stored
+// record no longer decodes. It is for a record whose delivery slot is no
+// longer bound, which the slot-bound failure path cannot reach.
+func (d *DeferredInputs) FailUndecodableHandoff(ctx context.Context, sid, number int64) error {
+	return d.Core.Store.Update(ctx, func(tx *store.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE deferred_sends SET state='failed',reason=?,updated_at=? WHERE id=? AND session=? AND state='handoff'`, UndecodableHandoffReason, d.Core.now().UnixMilli(), number, sid)
+		return err
+	})
+}
+
+// IsUndecodableDeferred reports whether err says a stored deferred record no
+// longer decodes. That is decided: no retry can make it decode.
+func IsUndecodableDeferred(err error) bool { return isUndecodableDeferred(err) }
 
 // ResumeIdentity validates an accepted sleeping input before any launch
 // effects. A frozen handoff must keep its surviving original host instead.
