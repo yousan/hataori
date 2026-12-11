@@ -13,6 +13,8 @@ const device = attachedDevice(captured.attach.stdout, captured.mountpoint);
 const constructed = await readFile(new URL('testdata/hdiutil-info-constructed.plist', import.meta.url), 'utf8');
 const image = path.join(path.dirname(captured.mountpoint), 'layout.dmg');
 const foreign = '/fixture/someone-else.dmg';
+const recorded = JSON.parse(await readFile(new URL('testdata/detach-busy-missing.json', import.meta.url), 'utf8'));
+const [recordedBusy, missing] = recorded.failures.map(fields => Object.assign(new Error('recorded detach failure'), fields));
 
 // An image listing as `hdiutil info -plist` reports it, parsed.
 const listing = (...images) => ({
@@ -195,6 +197,35 @@ test('malformed entity text in the listing is refused, never read as the image b
   }
 });
 
+test('the recorded busy then missing sequence succeeds when the image ejects', async () => {
+  const calls = [];
+  let reads = 0;
+  await detach('/fixture/mount', {
+    image,
+    hdiutil: (...args) => { calls.push(args); throw calls.length === 1 ? recordedBusy : missing; },
+    // Read after failure 1 and before retry 2 (still ours); after failure 2 (gone).
+    info: async () => ++reads <= 2 ? ours : none,
+    sleep: async () => {},
+    log: () => {},
+  });
+  assert.equal(reads, 3);
+  assert.deepEqual(calls, [['detach', '/fixture/mount'], ['detach', device]]);
+});
+
+test('force detach may fail with a missing-image diagnostic after the image has gone', async () => {
+  let reads = 0;
+  const calls = [];
+  await detach('/fixture/mount', {
+    image,
+    hdiutil: (...args) => { calls.push(args); throw calls.length === 4 ? missing : recordedBusy; },
+    info: async () => ++reads <= 6 ? ours : none,
+    sleep: async () => {},
+    log: () => {},
+  });
+  assert.equal(reads, 7);
+  assert.deepEqual(calls[3], ['detach', '-force', device]);
+});
+
 test('a listing that fails or cannot be read stops detach before any further command', async () => {
   const unavailable = Object.assign(new Error('fake hdiutil info failure'), { status: 1 });
   for (const at of [1, 2, 4, 6]) {
@@ -232,14 +263,51 @@ test('successful detach needs no retry or listing', async () => {
   });
 });
 
-test('a non-busy detach failure is immediate even if the image has gone', async () => {
+test('any detach failure succeeds when the listing no longer has the image', async () => {
+  const failures = [missing, Object.assign(new Error('permission denied'), { status: 1 }),
+    Object.assign(new Error('spawn failed'), { code: 'ENOENT' })];
+  for (const failure of failures) {
+    let calls = 0, reads = 0;
+    await detach('/fixture/mount', {
+      image,
+      hdiutil: () => { calls++; throw failure; },
+      info: async () => { reads++; return none; },
+      sleep: () => assert.fail('already detached must not retry'),
+      log: () => {},
+    });
+    assert.equal(calls, 1);
+    assert.equal(reads, 1);
+  }
+});
+
+test('a non-busy detach failure is immediate while the image is still listed', async () => {
   const denied = Object.assign(new Error('permission denied'), { status: 1 });
-  let calls = 0;
+  let calls = 0, reads = 0;
   await assert.rejects(detach('/fixture/mount', {
     image,
     hdiutil: () => { calls++; throw denied; },
-    info: () => assert.fail('non-busy failure must propagate without a listing'),
+    info: async () => { reads++; return ours; },
     sleep: () => assert.fail('non-busy failure must not retry'),
+    log: () => {},
   }), error => error === denied);
   assert.equal(calls, 1);
+  assert.equal(reads, 1);
+});
+
+test('a non-busy forced detach failure propagates while the image is still listed', async () => {
+  let calls = 0, reads = 0;
+  await assert.rejects(detach('/fixture/mount', {
+    image,
+    hdiutil: (...args) => {
+      calls++;
+      if (calls === 4) assert.deepEqual(args, ['detach', '-force', device]);
+      throw calls === 4 ? missing : recordedBusy;
+    },
+    info: async () => { reads++; return ours; },
+    sleep: async () => {},
+    log: () => {},
+  }), error => error === missing);
+  assert.equal(calls, 4);
+  // After each of the four failures and before each of the three retries.
+  assert.equal(reads, 7);
 });
