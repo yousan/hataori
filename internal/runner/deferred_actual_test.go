@@ -49,7 +49,7 @@ func TestDeferredOwnedHostRecoveryCI(t *testing.T) {
 			x := storedReader(t, ad.NewCodec(agent.Spec{}))
 			r, lv := x.r, x.lv
 			r.Machine = &session.Machine{Store: r.Store}
-			r.Host = host.Command{Path: os.Args[0], Args: []string{"role", "host"}}
+			r.Host = hostCommand()
 			r.Poll, r.StartTimeout, r.IdlePeriod = 20*time.Millisecond, time.Minute, time.Hour
 			lv.adapter = ad
 			r.live = map[int64]*live{1: lv}
