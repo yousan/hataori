@@ -472,7 +472,9 @@ func (w *Waker) run(ctx context.Context) error {
 	}
 	var reminders <-chan struct{}
 	if w.Reminders != nil {
-		reminders = w.Reminders.changed
+		var end func()
+		reminders, end = w.Reminders.subscribe()
+		defer end()
 	}
 	if err := r.remind(ctx); err != nil {
 		return err
@@ -512,7 +514,9 @@ func (w *Waker) run(ctx context.Context) error {
 				}
 				return errors.New("supervisor: the events ended")
 			}
-			err = r.event(ctx, e)
+			if err = r.event(ctx, e); err == nil {
+				err = r.handedOver(ctx, e)
+			}
 		case <-flush:
 			r.flush = nil
 			if r.caught && r.empty() && r.sending == nil && len(r.waiting) == 0 && r.read > r.pos {
@@ -624,13 +628,10 @@ func (r *waking) event(ctx context.Context, e control.Event) error {
 		}
 	}
 	if e.Kind == ApprovalAnswered || e.Kind == ProposalAnswered {
-		if r.w.target != 0 {
-			return nil
-		}
-		// A person decided one of the supervisor's requests, in one of its
-		// own threads: it wakes the supervisor.
-		kind, err := r.kind(ctx, e.Thread)
-		if err != nil || !Decides(e, kind == control.KindSupervisor) {
+		// A person decided one of the supervisor's requests, in the thread
+		// that made it: it wakes that one, the own thread or a conversation
+		// (#878).
+		if home, ok, err := r.decidedIn(ctx, e); err != nil || !ok || home != r.w.target {
 			return err
 		}
 		r.decided = append(r.decided, e)
@@ -1135,6 +1136,14 @@ func (r *waking) attempt(ctx context.Context) error {
 	if held, err := r.holdStoredQuietBudget(ctx); err != nil || held {
 		return err
 	}
+	// A Send of a key the thread took already is a repeat the core ignores:
+	// after a launch it refused, that would read as the wake given.
+	if refused, err := r.refusedTake(ctx, sv); err != nil || refused {
+		if err != nil {
+			return err
+		}
+		return r.refused(ctx, sv, nil)
+	}
 	if r.w.Before != nil {
 		r.w.Before(ctx, sv)
 	}
@@ -1200,6 +1209,11 @@ func (r *waking) attempt(ctx context.Context) error {
 		if err := r.store(ctx, r.drops(ctx), r.dropsReminders(ctx), r.dropsHeld(ctx)); err != nil {
 			return err
 		}
+		if r.w.Reminders != nil {
+			// What it carried may be another reader's now, as its
+			// conversation was closed or reopened meanwhile (#878).
+			r.w.Reminders.notify()
+		}
 		if err := r.countHeld(ctx); err != nil {
 			return err
 		}
@@ -1218,10 +1232,64 @@ func (r *waking) attempt(ctx context.Context) error {
 		}
 		return nil
 	default:
+		if refused, rerr := r.refusedTake(ctx, sv); rerr != nil {
+			return rerr
+		} else if refused {
+			return r.refused(ctx, sv, err)
+		}
 		r.w.Log.Warn("waking the supervisor; trying again", "scope", r.w.Scope, "thread", int64(sv), "err", ErrText(err))
 		r.retry = r.w.clock().After(max(r.w.Quiet, time.Second))
 		return nil
 	}
+}
+
+// refusedTake reports whether the supervisor's own thread sv took the
+// stored wake's key while the launch it made was refused (#2234): the key
+// started no turn there, and no launch or input waits with it. A session
+// that came up (idle) holds its first input until the runner hands it
+// over, so that is a launch made, not refused. The core keeps a refused
+// key taken, so a Send of it again is ignored as a repeat. A
+// conversation's reader is not asked: its wake falls back (accepted).
+func (r *waking) refusedTake(ctx context.Context, sv control.ThreadID) (bool, error) {
+	if r.w.target != 0 {
+		return false, nil
+	}
+	took, taken, err := r.w.Core.SentTo(ctx, r.w.Scope, r.sending.key)
+	if err != nil || !taken || took != sv {
+		return false, err
+	}
+	var started, waiting bool
+	err = r.w.Core.Store.DB.QueryRowContext(ctx, `SELECT
+		EXISTS (SELECT 1 FROM events WHERE thread_id = ? AND kind = 'turn_started' AND json_extract(data, '$.key') = ?),
+		EXISTS (SELECT 1 FROM waiting_inputs WHERE thread_id = ? AND json_extract(input, '$.key') = ?)
+		OR EXISTS (SELECT 1 FROM sessions WHERE thread_id = ? AND state IN ('creating', 'idle')
+			AND CASE WHEN json_valid(first_input) THEN json_extract(first_input, '$.key') END = ?)`,
+		int64(sv), r.sending.key, int64(sv), r.sending.key, int64(sv), r.sending.key).Scan(&started, &waiting)
+	if err != nil {
+		return false, fmt.Errorf("supervisor: the wake's launch: %w", err)
+	}
+	return !started && !waiting, nil
+}
+
+// refused drops the stored wake whose launch the supervisor's thread sv
+// refused (refusedTake), as a busy one is: it is not given, and what it
+// carried goes into the next wake, made under a key of its own once
+// something new comes. Not at once: the refusal's own state events would
+// make it again and again.
+func (r *waking) refused(ctx context.Context, sv control.ThreadID, err error) error {
+	args := []any{"scope", r.w.Scope, "thread", int64(sv), "to", r.sending.to}
+	if err != nil {
+		args = append(args, "err", ErrText(err))
+	}
+	r.w.Log.Error("supervisor not woken: its thread refused the wake's launch; the wake waits for the next one", args...)
+	r.sending, r.held = nil, false
+	if err := r.store(ctx, r.drops(ctx), r.dropsReminders(ctx), r.dropsHeld(ctx)); err != nil {
+		return err
+	}
+	if err := r.countHeld(ctx); err != nil {
+		return err
+	}
+	return r.remind(ctx)
 }
 
 // next stores the wake that was sent as given (delivered), and opens the
@@ -1411,10 +1479,10 @@ func (r *waking) prepare(ctx context.Context) (*wake, bool, error) {
 	if err := r.remind(ctx); err != nil {
 		return nil, false, err
 	}
-	var due, open []Reminder
+	var due, open, others []Reminder
 	now := r.w.clock().Now()
 	if r.w.Reminders != nil {
-		if open, err = r.w.Reminders.open(ctx); err != nil {
+		if open, others, err = r.w.Reminders.open(ctx, r.w.target); err != nil {
 			return nil, false, err
 		}
 		i := sort.Search(len(open), func(i int) bool { return open[i].Due.After(now) })
@@ -1522,13 +1590,14 @@ func (r *waking) prepare(ctx context.Context) (*wake, bool, error) {
 		}
 	}
 	w.text += r.w.workContext(ctx, r.sv)
-	w.text += OpenReminders(open)
+	w.text += OpenReminders(open, others)
 	if r.w.Budget != nil {
 		u, err := r.w.Budget.Used(ctx)
 		if err != nil {
 			return nil, false, err
 		}
-		w.text += r.w.Budget.Limits.Line(u, open)
+		// The budget is the scope's: so are the reminders it counts.
+		w.text += r.w.Budget.Limits.Line(u, slices.Concat(open, others))
 	}
 	limits, err := r.api.Limits(ctx)
 	if err != nil {
@@ -1886,9 +1955,10 @@ func (r *waking) hold() bool {
 
 // Decides reports whether e is a person's decision of one of the
 // supervisor's requests that wakes it: an approval_answered or a
-// proposal_answered of a supervisor's own thread of the scope (own).
-func Decides(e control.Event, own bool) bool {
-	return own && e.Thread != 0 && (e.Kind == ApprovalAnswered || e.Kind == ProposalAnswered)
+// proposal_answered of one of the supervisor's threads of the scope (sv),
+// its own thread or a conversation, which made the request.
+func Decides(e control.Event, sv bool) bool {
+	return sv && e.Thread != 0 && (e.Kind == ApprovalAnswered || e.Kind == ProposalAnswered)
 }
 
 // Fold folds e into ended, each thread's last turn end, and reports

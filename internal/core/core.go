@@ -1576,13 +1576,20 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 	if confined {
 		chosen = cmp.Or(r.Agent, a.c.Agent)
 	}
-	// Before anything else about the agent: a start that names one the
-	// instance does not run says which it may name.
+	// Before anything else about the agent, a proposal included: a start
+	// that names one the instance does not run, or that local's
+	// machines[].agents forbids an ordinary thread, says which it may name.
 	if !a.c.knownAgent(chosen) {
 		_, agents := a.c.WorkerAgents(r.Scope)
 		a.c.Log.Warn("start refused", "scope", r.Scope, "agent", chosen, "reason", "unknown agent")
 		return 0, fmt.Errorf("core: start in %q: agent %q is not one this scope may start threads on (it may use: %s): %w",
 			r.Scope, chosen, agentList(agents), control.ErrUnknownAgent)
+	}
+	if !confined && a.c.localForbids(chosen) {
+		_, agents := a.c.WorkerAgents(r.Scope)
+		a.c.Log.Warn("start refused", "scope", r.Scope, "agent", chosen, "reason", "not permitted by local's machines[].agents")
+		return 0, fmt.Errorf("core: start in %q: agent %q is not permitted by local's machines[].agents (it may use: %s): %w: %w",
+			r.Scope, chosen, agentList(agents), control.ErrUnknownAgent, session.ErrRefused)
 	}
 	loginMachine := r.Machine
 	if confined {
@@ -1631,9 +1638,6 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 	if !confined && a.c.Placement == nil {
 		if sc.Machines != nil && !slices.Contains(sc.Machines, store.LocalMachine) {
 			return 0, fmt.Errorf("core: start in %q: local is not permitted by scopes[].machines; worker placement is not available: %w", r.Scope, session.ErrRefused)
-		}
-		if a.c.LocalAgents != nil && !slices.Contains(a.c.LocalAgents, chosen) {
-			return 0, fmt.Errorf("core: start in %q: agent %q is not permitted by local's machines[].agents: %w", r.Scope, chosen, session.ErrRefused)
 		}
 	}
 	var observations map[string]placement.Observation
@@ -2205,7 +2209,7 @@ func (c *Core) launchLocked(ctx context.Context, l Launch, repo string) error {
 		}
 	}
 	if err == nil && len(l.Input.Attachments) > 0 {
-		l.Input, err = c.resolveAttachments(ctx, l.Session, l.From, l.Key, l.Input)
+		l.Input, err = c.resolveAttachments(ctx, l.Session, l.From, l.Key, l.Input, nil)
 		if err == nil {
 			err = record(FirstInput{Dir: l.Dir})
 		}
@@ -3009,8 +3013,31 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 		}
 		return err
 	}
+	// Copies resolved for this input are removed when the transaction that
+	// would take it rolled back. A committed one may have stored it (or kept
+	// it for a supervisor's wake): they are kept. A failed commit response is
+	// no proof that nothing was stored: they are kept unless the input's key
+	// shows that it was not accepted.
+	var copiesDone func(bool)
+	rolledBack, committing, commitFailed := false, false, false
+	defer func() {
+		if copiesDone == nil {
+			return
+		}
+		keep := !rolledBack
+		if commitFailed {
+			check, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			var exists bool
+			qerr := a.c.Store.DB.QueryRowContext(check, `SELECT EXISTS(SELECT 1 FROM inbox WHERE key = ?)`, sendInboxKey(scope, key, guard)).Scan(&exists)
+			cancel()
+			keep = key == "" || qerr != nil || exists
+		}
+		copiesDone(keep)
+	}()
 	for {
-		err = a.c.Store.Update(ctx, func(tx *store.Tx) error {
+		committing = false
+		err = a.c.Store.Update(ctx, func(tx *store.Tx) (fail error) {
+			defer func() { rolledBack, committing = fail != nil, fail == nil }()
 			if err := take(tx); err != nil {
 				return err
 			}
@@ -3027,9 +3054,10 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 			}
 			return nil
 		})
+		commitFailed = committing && err != nil
 		if errors.Is(err, errAttachments) {
 			filesSession = sid
-			if in, err = a.c.resolveAttachments(ctx, sid, a.caller.From, key, in); err != nil {
+			if in, err = a.c.resolveAttachments(ctx, sid, a.caller.From, key, in, &copiesDone); err != nil {
 				return err
 			}
 			given.Files = in.Files
