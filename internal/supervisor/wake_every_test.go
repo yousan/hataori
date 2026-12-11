@@ -354,6 +354,9 @@ func TestRoutineTurnEndAfterAWakingOneOfTheThread(t *testing.T) {
 	if _, held := r.routine[another]; held {
 		t.Errorf("thread %d's routine turn end was held after a waking one", another)
 	}
+	if e := r.ended[another]; e.Pos != 30 {
+		t.Errorf("folded thread %d's turn end at %d; want the latest, at 30", another, e.Pos)
+	}
 	et.quiet(t, r)
 	if len(et.sent) != 1 || !names(et.sent[0], another) || !et.clock.Now().Before(besideNow.Add(every)) {
 		t.Fatalf("wakes %q at %v; want one naming thread %d after the quiet period", et.sent, et.clock.Now(), another)
