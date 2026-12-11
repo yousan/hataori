@@ -18,7 +18,7 @@
         {
           "path": "internal/chat/show.go",
           "symbol": "proposalDone",
-          "expression": "fmt.Sprintf(\"Approved by %s, but proposal %d %s: %s.\", d.Principal, d.Number, not, f.proposalReason(d))"
+          "expression": "fmt.Sprintf(\"Approved by %s, but proposal %d %s: %s.\", d.Principal, d.Number, not, f.proposalReason(scope, d))"
         },
         {
           "path": "internal/chat/proposal_reason.go",
@@ -41,7 +41,7 @@
         {
           "path": "internal/chat/show.go",
           "symbol": "proposalDone",
-          "expression": "fmt.Sprintf(\"Approved by %s, but proposal %d %s: %s.\", d.Principal, d.Number, not, f.proposalReason(d))"
+          "expression": "fmt.Sprintf(\"Approved by %s, but proposal %d %s: %s.\", d.Principal, d.Number, not, f.proposalReason(scope, d))"
         },
         {
           "path": "internal/chat/proposal_reason.go",
@@ -64,7 +64,7 @@
         {
           "path": "internal/chat/show.go",
           "symbol": "proposalDone",
-          "expression": "fmt.Sprintf(\"Approved by %s, but proposal %d %s: %s.\", d.Principal, d.Number, not, f.proposalReason(d))"
+          "expression": "fmt.Sprintf(\"Approved by %s, but proposal %d %s: %s.\", d.Principal, d.Number, not, f.proposalReason(scope, d))"
         },
         {
           "path": "internal/chat/proposal_reason.go",
@@ -87,7 +87,7 @@
         {
           "path": "internal/chat/show.go",
           "symbol": "proposalDone",
-          "expression": "fmt.Sprintf(\"Approved by %s, but proposal %d %s: %s.\", d.Principal, d.Number, not, f.proposalReason(d))"
+          "expression": "fmt.Sprintf(\"Approved by %s, but proposal %d %s: %s.\", d.Principal, d.Number, not, f.proposalReason(scope, d))"
         },
         {
           "path": "internal/chat/proposal_reason.go",
@@ -110,7 +110,7 @@
         {
           "path": "internal/chat/show.go",
           "symbol": "proposalDone",
-          "expression": "fmt.Sprintf(\"Approved by %s, but proposal %d %s: %s.\", d.Principal, d.Number, not, f.proposalReason(d))"
+          "expression": "fmt.Sprintf(\"Approved by %s, but proposal %d %s: %s.\", d.Principal, d.Number, not, f.proposalReason(scope, d))"
         },
         {
           "path": "internal/chat/proposal_reason.go",
@@ -133,7 +133,7 @@
         {
           "path": "internal/chat/show.go",
           "symbol": "proposalDone",
-          "expression": "fmt.Sprintf(\"Approved by %s, but proposal %d %s: %s.\", d.Principal, d.Number, not, f.proposalReason(d))"
+          "expression": "fmt.Sprintf(\"Approved by %s, but proposal %d %s: %s.\", d.Principal, d.Number, not, f.proposalReason(scope, d))"
         },
         {
           "path": "internal/chat/proposal_reason.go",
@@ -158,7 +158,7 @@
         {
           "path": "internal/chat/show.go",
           "symbol": "proposalDone",
-          "expression": "fmt.Sprintf(\"Approved by %s, but proposal %d %s: %s.\", d.Principal, d.Number, not, f.proposalReason(d))"
+          "expression": "fmt.Sprintf(\"Approved by %s, but proposal %d %s: %s.\", d.Principal, d.Number, not, f.proposalReason(scope, d))"
         },
         {
           "path": "internal/chat/proposal_reason.go",
@@ -181,7 +181,7 @@
         {
           "path": "internal/chat/show.go",
           "symbol": "proposalDone",
-          "expression": "fmt.Sprintf(\"Approved by %s, but proposal %d %s: %s.\", d.Principal, d.Number, not, f.proposalReason(d))"
+          "expression": "fmt.Sprintf(\"Approved by %s, but proposal %d %s: %s.\", d.Principal, d.Number, not, f.proposalReason(scope, d))"
         },
         {
           "path": "internal/chat/proposal_reason.go",

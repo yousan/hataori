@@ -3254,6 +3254,10 @@ func TestSyntheticProcessProofLsofHelper(t *testing.T) {
 		process("54321", "")
 		file("cwd", "DIR", dev, ino, cfg.Top)
 	}
+	if active && cfg.Scenario == "in use file" {
+		process(cfg.PID, "")
+		file("9", "REG", dev, ino, cfg.Top+"/file")
+	}
 	if active && cfg.Scenario == "unidentified file" {
 		process("54321", "")
 		file("9", "REG", "", "", "/synthetic/outside")

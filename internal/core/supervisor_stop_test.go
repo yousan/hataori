@@ -40,7 +40,7 @@ func TestScopeLimitHoldsOnlySupervisorAndConversationInputs(t *testing.T) {
 					return err
 				}
 				in := control.Input{Text: "retained human text", Files: []control.InputFile{{Name: "held.txt", Reason: "fixture unavailable"}}}
-				held, err := f.core.limitHeldTx(ctx, tx, tc.scope, id, control.Caller{Principal: "owner", NoAnswer: tc.noAnswer}, in)
+				held, err := f.core.limitHeldTx(ctx, tx, tc.scope, id, control.Caller{Principal: "owner", NoAnswer: tc.noAnswer}, in, 0)
 				if held != tc.wantHeld || errors.Is(err, ErrBusy) != tc.wantBusy {
 					t.Fatalf("held=%v err=%v", held, err)
 				}
@@ -219,11 +219,11 @@ func TestScopeLimitUnreadFailureOrdering(t *testing.T) {
 			}
 			in := control.Input{Text: "retained", Files: []control.InputFile{{Name: "held.txt", Reason: "unavailable"}}}
 			if err := f.core.Store.Update(ctx, func(tx *store.Tx) error {
-				held, err := f.core.limitHeldTx(ctx, tx, "s", target, control.Caller{Principal: "owner"}, in)
+				held, err := f.core.limitHeldTx(ctx, tx, "s", target, control.Caller{Principal: "owner"}, in, 0)
 				if err != nil || held != tc.want {
 					t.Fatalf("human held=%v, %v; want %v", held, err, tc.want)
 				}
-				_, err = f.core.limitHeldTx(ctx, tx, "s", target, control.Caller{Principal: "owner", NoAnswer: true}, in)
+				_, err = f.core.limitHeldTx(ctx, tx, "s", target, control.Caller{Principal: "owner", NoAnswer: true}, in, 0)
 				if errors.Is(err, ErrBusy) != tc.want {
 					t.Fatalf("wake refusal=%v; want busy=%v", err, tc.want)
 				}
