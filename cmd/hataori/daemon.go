@@ -701,7 +701,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			}
 			w := &supervisor.Waker{Core: c, Scope: s.Key, Owner: control.Principal(cfg.Owner), Quiet: s.Supervisor.Quiet,
 				WakeEvery: s.Supervisor.WakeEvery, OutputMax: s.Supervisor.OutputMax, ThreadsMax: s.Supervisor.ThreadsMax, Gates: gates, Budget: b, Log: lg,
-				Files: sv, Tell: tellIn[s.Key], Sleep: r.Sleep, Reminders: reminders[s.Key]}
+				Files: sv, Tell: tellIn[s.Key], Sleep: r.SleepUnlessAsked, Reminders: reminders[s.Key]}
 			// Each wake finds the current content of the scope's files in
 			// docs/ (#640).
 			scope := s.Key
