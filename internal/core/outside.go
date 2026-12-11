@@ -73,6 +73,12 @@ func (a *api) markSummary(ctx context.Context, t *control.ThreadInfo) error {
 	if t.Outside, err = store.CurrentMarks(ctx, a.c.Store.DB, t.ID); err != nil {
 		return err
 	}
+	// The title is the first line of the first input, which went into the
+	// thread's own conversation. Its mark may have grown since; that only
+	// withholds more.
+	if t.TitleOutside, err = store.ConversationMarks(ctx, a.c.Store.DB, t.ID, ""); err != nil {
+		return err
+	}
 	var raw string
 	err = a.c.Store.DB.QueryRowContext(ctx, `SELECT u.outside FROM turns u JOIN sessions s ON s.id = u.session_id
 		WHERE s.thread_id = ? ORDER BY u.id DESC LIMIT 1`, int64(t.ID)).Scan(&raw)
@@ -83,4 +89,47 @@ func (a *api) markSummary(ctx context.Context, t *control.ThreadInfo) error {
 		return err
 	}
 	return json.Unmarshal([]byte(raw), &t.LastOutside)
+}
+
+// lastProducer is the text event that Last was taken from: the session in
+// its data, and its time.
+type lastProducer struct {
+	Session int64
+	At      int64
+}
+
+// lastTextMarks is the mark of the turn that wrote Last: of the text
+// event's session, the last turn started by the event's time. Turns and
+// their events take the session machine's one clock. When no such turn is
+// found, such as for an event from before sessions were named in it, every
+// mark of the thread's conversations stands in for it.
+func (c *Core) lastTextMarks(ctx context.Context, id control.ThreadID, p lastProducer) ([]control.OutsideText, error) {
+	var raw string
+	err := c.Store.DB.QueryRowContext(ctx, `SELECT u.outside FROM turns u JOIN sessions s ON s.id = u.session_id
+		WHERE u.session_id = ? AND s.thread_id = ? AND u.started_at <= ? ORDER BY u.id DESC LIMIT 1`, p.Session, int64(id), p.At).Scan(&raw)
+	if err == nil {
+		var marks []control.OutsideText
+		return marks, json.Unmarshal([]byte(raw), &marks)
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	rows, err := c.Store.DB.QueryContext(ctx, `SELECT DISTINCT source FROM conversation_marks WHERE thread_id = ? ORDER BY source`, int64(id))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var marks []control.OutsideText
+	for rows.Next() {
+		var source string
+		var mark control.OutsideText
+		if err := rows.Scan(&source); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(source), &mark); err != nil {
+			return nil, err
+		}
+		marks = append(marks, mark)
+	}
+	return marks, rows.Err()
 }
