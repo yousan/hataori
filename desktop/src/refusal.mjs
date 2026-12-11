@@ -9,6 +9,7 @@ const reasons = [
   [/existing configuration is invalid|invalid existing configuration|invalid local defaults/iu,
     'Its configuration could not be read, so it was left unchanged.', true],
   [/already locked|holds the lock|holds the instance lease|already owns this instance|busy/iu, 'Another hataori is already using it.', false],
+  [/no login launcher is registered/iu, 'No login launcher is registered for this instance.', false],
   [/database is missing|no rows in result set/iu,
     'Its registration or database is missing or incomplete, so it was not recreated.', true],
   [/Incompatible desktop manifest|Untrusted bundled executable|checksum mismatch|Invalid private instance binding/iu,
@@ -25,8 +26,8 @@ const reasons = [
 function describe(error) {
   const text = typeof error?.stderr === 'string' ? error.stderr : typeof error?.message === 'string' ? error.message : '';
   for (const [pattern, reason, folder] of reasons) if (pattern.test(text)) return { reason, folder };
-  if (error?.killed || error?.signal) return { reason: 'Preparing it took longer than 30 seconds and was stopped.', folder: false };
-  return { reason: 'hataori could not confirm that the folder is ready to use.', folder: false };
+  if (error?.killed || error?.signal) return { reason: 'Preparing it took longer than 30 seconds and was stopped.', folder: false, timeout: true };
+  return { reason: 'hataori could not confirm that the folder is ready to use.', folder: false, unknown: true };
 }
 
 export const plainReason = error => describe(error).reason;
@@ -41,6 +42,23 @@ export function refusalMessage(folder, error) {
       `Why: ${found.reason}`,
       'Existing configuration, logins, data and session hosts were retained. Nothing was deleted.',
       ...(found.folder ? ['To start fresh, quit hataori, move that folder somewhere else, and open hataori again.'] : []),
+    ].join('\n\n'),
+  };
+}
+
+// A menu action runs on an instance that is already open and holds the
+// person's work. Its failure is not a startup refusal: it never says the
+// instance could not be opened and never advises moving the folder away.
+// Reasons about what the folder holds describe startup, so they are not used.
+export function actionMessage(error) {
+  const found = describe(error);
+  const reason = found.timeout ? 'It took longer than expected and was stopped.'
+    : found.folder || found.unknown ? 'hataori could not finish it or confirm that it finished.' : found.reason;
+  return {
+    message: 'hataori could not complete that action.',
+    detail: [
+      `Why: ${reason}`,
+      'Existing configuration, logins, data and session hosts were retained. Nothing was deleted.',
     ].join('\n\n'),
   };
 }

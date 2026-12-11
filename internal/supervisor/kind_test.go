@@ -117,9 +117,9 @@ func TestWakerFindsTheOwnThread(t *testing.T) {
 		put(c)
 		var slept []control.ThreadID
 		r := newWaking(&Waker{Core: c, Scope: "c1", Log: c.Log, Clock: at(besideNow),
-			Sleep: func(_ context.Context, id control.ThreadID) (bool, error) {
+			Sleep: func(_ context.Context, id control.ThreadID) (bool, bool, error) {
 				slept = append(slept, id)
-				return true, nil
+				return true, false, nil
 			}})
 		if err := r.event(ctx, turnEnd(20, worker)); err != nil {
 			t.Fatal(err)

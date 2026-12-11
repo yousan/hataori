@@ -167,6 +167,10 @@ type Scope struct {
 	// Supervisor is the scope's supervisor (design, section 7.1); nil when
 	// the scope names none.
 	Supervisor *Supervisor
+	// Fallback is "fallback": the agent that the scope's worker threads are
+	// to move to when their own agent's usage window is used up (#2144);
+	// nil when the scope names none. Nothing acts on it yet.
+	Fallback *WorkerFallback
 	// ArchiveWhenAsleep archives the chat threads that hataori opened for
 	// the scope's threads when the thread goes asleep or is closed, where
 	// the chat service can archive (surface.Limits.SetThread).
@@ -176,12 +180,20 @@ type Scope struct {
 	Language string
 }
 
+// WorkerFallback is a scope's "fallback" section.
+type WorkerFallback struct {
+	Agent  string // "agent": a name under "adapters"; required
+	Model  string // "model": empty for the agent's own default
+	Effort string // "effort": empty for the agent's own default
+}
+
 // Supervisor is the "supervisor" section of a scope.
 type Supervisor struct {
-	Agent        string // "agent": the adapter that runs it; the instance's when empty
-	Model        string // "model": the selected agent's model order when empty
-	Effort       string // "effort": supervisor.DefaultEffort when empty
-	Instructions string // "instructions": the config's instructions, last in the config's layer of the supervisor's (#656)
+	Agent        string              // "agent": the adapter that runs it; the instance's when empty
+	Model        string              // "model": the selected agent's model order when empty
+	Effort       string              // "effort": supervisor.DefaultEffort when empty
+	Fallback     *SupervisorFallback // "fallback": explicit alternative while the main usage window is exhausted; nil disables it
+	Instructions string              // "instructions": the config's instructions, last in the config's layer of the supervisor's (#656)
 	// "window_pace", "window_margin" (5 when absent) and "window_stop" (95
 	// when absent): the provider window pace (#1813). Margin and Stop are
 	// percentages.
@@ -361,32 +373,41 @@ const (
 	DefaultConversationsAtOnce = 3
 )
 
+// SupervisorFallback selects an independently configured adapter for the
+// supervisor's own thread. It never changes ordinary worker selection.
+type SupervisorFallback struct {
+	Agent  string `json:"agent"`
+	Model  string `json:"model"`
+	Effort string `json:"effort"`
+}
+
 type fileSupervisor struct {
-	Agent          string   `json:"agent"`
-	Model          string   `json:"model"`
-	Effort         string   `json:"effort"`
-	Instructions   string   `json:"instructions"`
-	WindowPace     bool     `json:"window_pace"`
-	WindowMargin   *float64 `json:"window_margin"`
-	WindowStop     *float64 `json:"window_stop"`
-	Quiet          string   `json:"quiet"`
-	WakeEvery      string   `json:"wake_every"`
-	OutputMax      *int     `json:"output_max"`
-	ThreadsMax     *int     `json:"threads_max"`
-	TurnsPerHour   *int     `json:"turns_per_hour"`
-	SendsPerHour   *int     `json:"sends_per_hour"`
-	TokensPerDay   *int64   `json:"tokens_per_day"`
-	LoopCycles     *int     `json:"loop_cycles"`
-	RemindersMax   *int     `json:"reminders_max"`
-	Conversations  *bool    `json:"conversations"`
-	AtOnce         *int     `json:"conversations_at_once"`
-	Repos          []string `json:"repos"`
-	Autonomy       string   `json:"autonomy"`
-	Report         string   `json:"report"`
-	ReportEvery    string   `json:"report_every"`
-	Mention        string   `json:"mention"`
-	TrustedAuthors []string `json:"trusted_authors"`
-	Files          []string `json:"files"`
+	Agent          string              `json:"agent"`
+	Model          string              `json:"model"`
+	Effort         string              `json:"effort"`
+	Fallback       *SupervisorFallback `json:"fallback"`
+	Instructions   string              `json:"instructions"`
+	WindowPace     bool                `json:"window_pace"`
+	WindowMargin   *float64            `json:"window_margin"`
+	WindowStop     *float64            `json:"window_stop"`
+	Quiet          string              `json:"quiet"`
+	WakeEvery      string              `json:"wake_every"`
+	OutputMax      *int                `json:"output_max"`
+	ThreadsMax     *int                `json:"threads_max"`
+	TurnsPerHour   *int                `json:"turns_per_hour"`
+	SendsPerHour   *int                `json:"sends_per_hour"`
+	TokensPerDay   *int64              `json:"tokens_per_day"`
+	LoopCycles     *int                `json:"loop_cycles"`
+	RemindersMax   *int                `json:"reminders_max"`
+	Conversations  *bool               `json:"conversations"`
+	AtOnce         *int                `json:"conversations_at_once"`
+	Repos          []string            `json:"repos"`
+	Autonomy       string              `json:"autonomy"`
+	Report         string              `json:"report"`
+	ReportEvery    string              `json:"report_every"`
+	Mention        string              `json:"mention"`
+	TrustedAuthors []string            `json:"trusted_authors"`
+	Files          []string            `json:"files"`
 	QuietHours     *struct {
 		From string `json:"from"`
 		To   string `json:"to"`
@@ -431,6 +452,9 @@ type Cleanup struct {
 	// Disposable lists the patterns of ignored files that are not work;
 	// "disposable". Any other ignored file stops a removal.
 	Disposable []string
+	// UnreadableIgnore lists Linux command names guaranteed never to work
+	// in workspaces; "unreadable_ignore". Empty by default.
+	UnreadableIgnore []string
 	// TrashRetention is how long a removed workspace stays in trash/;
 	// "trash_retention", seven days when absent.
 	TrashRetention time.Duration
@@ -454,11 +478,12 @@ const DefaultTrashRetention = 7 * 24 * time.Hour
 const DefaultCheckTimeout = 2 * time.Minute
 
 type fileCleanup struct {
-	Disposable     []string `json:"disposable"`
-	TrashRetention string   `json:"trash_retention"`
-	OtherRoots     []string `json:"other_roots"`
-	RemoveClosed   string   `json:"remove_closed_after"`
-	CheckTimeout   string   `json:"check_timeout"`
+	UnreadableIgnore []string `json:"unreadable_ignore"`
+	Disposable       []string `json:"disposable"`
+	TrashRetention   string   `json:"trash_retention"`
+	OtherRoots       []string `json:"other_roots"`
+	RemoveClosed     string   `json:"remove_closed_after"`
+	CheckTimeout     string   `json:"check_timeout"`
 }
 
 type fileDashboard struct {
@@ -543,6 +568,7 @@ type fileScope struct {
 	People     []string        `json:"people"`
 	Posters    []string        `json:"posters"`
 	Supervisor *fileSupervisor `json:"supervisor"`
+	Fallback   json.RawMessage `json:"fallback"` // decoded by workerFallback, to name its exact key
 	ShowIn     []string        `json:"show_in"`
 	TrustFiles []string        `json:"trust_files"`
 	Machines   []string        `json:"machines"`
@@ -799,6 +825,9 @@ func ParseConfig(data []byte) (*Config, error) {
 				return nil, fmt.Errorf("config: key %q: %q is not configured under %q", key+".agent", sc.Agent, "adapters")
 			}
 		}
+		if sc.Fallback, err = workerFallback(s.Fallback, c.Adapters, key+".fallback"); err != nil {
+			return nil, err
+		}
 		if sc.Key == "" {
 			return nil, missing(key + ".key")
 		}
@@ -830,6 +859,28 @@ func ParseConfig(data []byte) (*Config, error) {
 				if err := registry.ValidName(a); err != nil {
 					return nil, fmt.Errorf("config: key %q: %v", key+".supervisor.agent", err)
 				}
+			}
+			if f := sv.Fallback; f != nil {
+				fallback := &SupervisorFallback{Agent: strings.TrimSpace(f.Agent),
+					Model: strings.TrimSpace(f.Model), Effort: strings.TrimSpace(f.Effort)}
+				k := key + ".supervisor.fallback.agent"
+				if fallback.Agent == "" {
+					return nil, missing(k)
+				}
+				if err := registry.ValidName(fallback.Agent); err != nil {
+					return nil, fmt.Errorf("config: key %q: %v", k, err)
+				}
+				if _, ok := c.Adapters[fallback.Agent]; !ok {
+					return nil, fmt.Errorf("config: key %q: no configured agent adapter %q", k, fallback.Agent)
+				}
+				mainAgent := sc.Supervisor.Agent
+				if mainAgent == "" {
+					mainAgent = c.Agent
+				}
+				if fallback.Agent == mainAgent {
+					return nil, fmt.Errorf("config: key %q: must differ from the supervisor's main agent", k)
+				}
+				sc.Supervisor.Fallback = fallback
 			}
 			if err := sv.windowPacing(sc.Supervisor, key+".supervisor"); err != nil {
 				return nil, err
@@ -1007,6 +1058,13 @@ func cleanup(f *fileCleanup) (Cleanup, error) {
 	c := Cleanup{TrashRetention: DefaultTrashRetention, CheckTimeout: DefaultCheckTimeout}
 	if f == nil {
 		return c, nil
+	}
+	for i, name := range f.UnreadableIgnore {
+		key := fmt.Sprintf("cleanup.unreadable_ignore[%d]", i)
+		if name == "" || strings.TrimSpace(name) != name || strings.ContainsAny(name, "/\x00\n\r") {
+			return c, fmt.Errorf("config: key %q: expected a nonempty exact Linux command name, without a path or surrounding whitespace", key)
+		}
+		c.UnreadableIgnore = append(c.UnreadableIgnore, name)
 	}
 	for i, p := range f.Disposable {
 		key := fmt.Sprintf("cleanup.disposable[%d]", i)
@@ -1254,6 +1312,43 @@ func decodeError(err error) error {
 		return fmt.Errorf("config: syntax error at byte %d: %v", se.Offset, err)
 	}
 	return fmt.Errorf("config: %v", err)
+}
+
+// workerFallback decodes a scope's "fallback" section, raw, the value of
+// key: nil when absent. Every error names key or a key inside it.
+func workerFallback(raw json.RawMessage, adapters map[string][]byte, key string) (*WorkerFallback, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	var f struct {
+		Agent  string `json:"agent"`
+		Model  string `json:"model"`
+		Effort string `json:"effort"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&f); err != nil {
+		var te *json.UnmarshalTypeError
+		if errors.As(err, &te) {
+			k := key
+			if te.Field != "" {
+				k += "." + te.Field
+			}
+			return nil, fmt.Errorf("config: key %q must be %s, not %s", k, kindName(te.Type.Kind().String()), te.Value)
+		}
+		if msg, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
+			return nil, fmt.Errorf("config: key %q: unknown key %s", key, msg)
+		}
+		return nil, fmt.Errorf("config: key %q: %v", key, err)
+	}
+	fb := &WorkerFallback{Agent: strings.TrimSpace(f.Agent), Model: strings.TrimSpace(f.Model), Effort: strings.TrimSpace(f.Effort)}
+	if fb.Agent == "" {
+		return nil, missing(key + ".agent")
+	}
+	if _, ok := adapters[fb.Agent]; !ok {
+		return nil, fmt.Errorf("config: key %q: %q is not configured under %q", key+".agent", fb.Agent, "adapters")
+	}
+	return fb, nil
 }
 
 func kindName(k string) string {
