@@ -2209,7 +2209,7 @@ func (c *Core) launchLocked(ctx context.Context, l Launch, repo string) error {
 		}
 	}
 	if err == nil && len(l.Input.Attachments) > 0 {
-		l.Input, err = c.resolveAttachments(ctx, l.Session, l.From, l.Key, l.Input)
+		l.Input, err = c.resolveAttachments(ctx, l.Session, l.From, l.Key, l.Input, nil)
 		if err == nil {
 			err = record(FirstInput{Dir: l.Dir})
 		}
@@ -3013,8 +3013,31 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 		}
 		return err
 	}
+	// Copies resolved for this input are removed when the transaction that
+	// would take it rolled back. A committed one may have stored it (or kept
+	// it for a supervisor's wake): they are kept. A failed commit response is
+	// no proof that nothing was stored: they are kept unless the input's key
+	// shows that it was not accepted.
+	var copiesDone func(bool)
+	rolledBack, committing, commitFailed := false, false, false
+	defer func() {
+		if copiesDone == nil {
+			return
+		}
+		keep := !rolledBack
+		if commitFailed {
+			check, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			var exists bool
+			qerr := a.c.Store.DB.QueryRowContext(check, `SELECT EXISTS(SELECT 1 FROM inbox WHERE key = ?)`, sendInboxKey(scope, key, guard)).Scan(&exists)
+			cancel()
+			keep = key == "" || qerr != nil || exists
+		}
+		copiesDone(keep)
+	}()
 	for {
-		err = a.c.Store.Update(ctx, func(tx *store.Tx) error {
+		committing = false
+		err = a.c.Store.Update(ctx, func(tx *store.Tx) (fail error) {
+			defer func() { rolledBack, committing = fail != nil, fail == nil }()
 			if err := take(tx); err != nil {
 				return err
 			}
@@ -3031,9 +3054,10 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 			}
 			return nil
 		})
+		commitFailed = committing && err != nil
 		if errors.Is(err, errAttachments) {
 			filesSession = sid
-			if in, err = a.c.resolveAttachments(ctx, sid, a.caller.From, key, in); err != nil {
+			if in, err = a.c.resolveAttachments(ctx, sid, a.caller.From, key, in, &copiesDone); err != nil {
 				return err
 			}
 			given.Files = in.Files
