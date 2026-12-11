@@ -228,6 +228,12 @@ var RealClock Clock = realClock{}
 // It is a client of the control API inside the daemon, as the owner, and
 // keeps its position in the store.
 type Waker struct {
+	// Optional own-thread fallback hooks. Conversation wakers never use them.
+	FallbackReady func(context.Context) (bool, error)
+	FallbackStop  func(context.Context) (bool, error)
+	After         func(context.Context) error
+	MainAgent     string
+
 	Core       *core.Core
 	Scope      string
 	Owner      control.Principal // whose Send wakes it: the instance's owner
@@ -274,14 +280,17 @@ type Waker struct {
 	Reminders *Reminders
 	// Sleep, when set, puts the supervisor's thread to sleep now, if it is
 	// idle with nothing running and no person at its terminal, and reports
-	// whether it did (runner.Runner.Sleep). With it, each own-thread wake is given to
+	// whether it did (runner.Runner.SleepUnlessAsked), and whether a
+	// question its agent left open was all that kept it awake. With it,
+	// each own-thread wake is given to
 	// a conversation of its own (core.Core.AsFresh, #676): an idle thread
 	// is put to sleep first, and the wake starts its agent in a new
 	// conversation, which ends with the wake's turn; a person's next
 	// message resumes the thread's conversation as before. One that is not
-	// put to sleep holds the wake for a while. Without it, a wake goes into
-	// the thread's conversation.
-	Sleep func(ctx context.Context, thread control.ThreadID) (bool, error)
+	// put to sleep holds the wake for a while, unless a non-blocking question
+	// keeps it awake: that wake goes into the thread's conversation (toSleep).
+	// Without it, a wake goes into the thread's conversation.
+	Sleep func(ctx context.Context, thread control.ThreadID) (slept, asked bool, err error)
 
 	// inputHeld, set by tests, stands for core.Core.InputHeld.
 	inputHeld func(control.ThreadID) bool
@@ -364,8 +373,13 @@ type wake struct {
 
 // waking is one run of the waker, from the stored position.
 type waking struct {
-	w       *Waker
-	api     control.API
+	w   *Waker
+	api control.API
+	// plain sends into the supervisor's thread's own conversation, not one
+	// of the wake's own: for a wake an open non-blocking question keeps from
+	// putting the thread to sleep (own).
+	plain   control.API
+	own     bool                                    // the wake goes into the thread's own conversation (toSleep)
 	pos     uint64                                  // stored: the events up to here are handled
 	read    uint64                                  // the last event read
 	ended   map[control.ThreadID]control.Event      // folded: each thread's last turn end, or its failed start
@@ -430,6 +444,9 @@ func (w *Waker) run(ctx context.Context) error {
 		routine: map[control.ThreadID]time.Time{}, api: w.Core.As(caller)}
 	if w.Sleep != nil && w.target == 0 {
 		r.api = w.Core.AsFresh(caller)
+	}
+	if w.Sleep != nil {
+		r.plain = w.Core.As(caller)
 	}
 	if err := r.load(ctx); err != nil {
 		return err
@@ -516,6 +533,17 @@ func (w *Waker) run(ctx context.Context) error {
 			err = r.attempt(ctx)
 		case <-r.stopAt:
 			r.stopAt = nil
+			if r.w.target == 0 && r.w.FallbackStop != nil {
+				eligible, err := r.w.FallbackStop(ctx)
+				if err != nil {
+					return err
+				}
+				if eligible {
+					r.stopAt = r.w.clock().After(holdStep)
+					err = r.attempt(ctx)
+					break
+				}
+			}
 			if r.w.target == 0 && r.stopStep() {
 				continue
 			}
@@ -985,7 +1013,39 @@ func (r *waking) attempt(ctx context.Context) error {
 			return err
 		}
 	}
-	if r.stopped() {
+	if r.w.target == 0 && r.w.FallbackReady != nil && r.sending != nil {
+		// A launch can wait after the accepted transaction. Retry that
+		// exact first input before any availability or readiness decision;
+		// a replay must not select again or lose its carried messages.
+		if _, taken, err := r.w.Core.SentTo(ctx, r.w.Scope, r.sending.key); err != nil {
+			return err
+		} else if taken {
+			if err := r.w.Core.RecoverFresh(ctx, r.w.Scope, r.sending.key); err != nil {
+				r.w.Log.Warn("starting an accepted fresh wake; trying again", "scope", r.w.Scope, "err", ErrText(err))
+				r.retry = r.w.clock().After(holdStep)
+				return nil
+			}
+			if r.w.After != nil {
+				if err := r.w.After(ctx); err != nil {
+					return err
+				}
+			}
+			return r.next(ctx)
+		}
+	}
+	if r.w.target == 0 && r.w.FallbackReady != nil {
+		ready, err := r.w.FallbackReady(ctx)
+		if err != nil {
+			return err
+		}
+		if !ready {
+			r.retry = r.w.clock().After(holdStep)
+			return nil
+		}
+		if err := r.countHeld(ctx); err != nil {
+			return err
+		}
+	} else if r.stopped() {
 		return nil // all of it waits for the stop's end (endStop)
 	}
 	if r.sending == nil && !r.wakes() {
@@ -1080,13 +1140,31 @@ func (r *waking) attempt(ctx context.Context) error {
 	}
 	api := r.api
 	if sv != r.w.target && r.w.Sleep != nil {
-		api = r.w.Core.AsFresh(control.Caller{Principal: r.w.Owner, Scopes: []string{r.w.Scope}, May: control.OpRead | control.OpSend, NoAnswer: true})
+		switch {
+		case r.own:
+			api = r.plain
+		case r.w.target != 0: // the own thread's r.api is fresh already
+			api = r.w.Core.AsFresh(control.Caller{Principal: r.w.Owner, Scopes: []string{r.w.Scope}, May: control.OpRead | control.OpSend, NoAnswer: true})
+		}
 	}
 	// The held messages' outside sources mark the conversation the wake
 	// goes to before its agent reads the text (#1909).
 	err = api.Send(ctx, sv, r.sending.key, control.Input{Text: r.sending.text, Outside: r.sending.outside}, control.Refuse)
 	switch {
 	case err == nil:
+		if r.w.target == 0 && r.w.After != nil {
+			if err := r.w.After(ctx); err != nil {
+				return err
+			}
+			var active int
+			err := r.w.Core.Store.DB.QueryRowContext(ctx, `SELECT active FROM supervisor_stops WHERE scope=?`, r.w.Scope).Scan(&active)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			if active == 0 {
+				r.stop, r.stopAt = time.Time{}, nil
+			}
+		}
 		if err := r.hook("sent"); err != nil {
 			return err
 		}
@@ -1174,7 +1252,18 @@ func (r *waking) hook(step string) error {
 // holds the wake, until the thread changes or holdStep has passed, and it
 // is made then, with what came since. A wake the thread took already, which
 // the Send only ignores, puts nothing to sleep.
+//
+// An idle thread with a question open asked it without blocking: the agent
+// went on past it, and nothing but a new turn withdraws it, so it would
+// refuse every sleep for as long as no one answers. When that question is
+// all that keeps it awake (asked), the wake goes into the conversation the
+// question is in: a wake's conversation, which a fresh caller's Send may
+// continue, or the thread's own (own), as a person's message would. The
+// waker's caller (NoAnswer) keeps it from being taken as the answer. A person at
+// its terminal, a background task or input not yet reported still holds
+// the wake.
 func (r *waking) toSleep(ctx context.Context, sv control.ThreadID) (bool, error) {
+	r.own = false
 	if r.w.Sleep == nil || sv == r.w.target {
 		return true, nil
 	}
@@ -1187,11 +1276,25 @@ func (r *waking) toSleep(ctx context.Context, sv control.ThreadID) (bool, error)
 			return err == nil, err
 		}
 	}
-	slept, err := r.w.Sleep(ctx, sv)
+	slept, asked, err := r.w.Sleep(ctx, sv)
 	if err != nil {
 		return false, err
 	}
 	if !slept {
+		if asked {
+			// A wake's conversation the question kept awake takes the wake
+			// as a fresh caller's input (core.Core.AsFresh); the thread's
+			// own conversation takes it as a person's message would.
+			var aside bool
+			err := r.w.Core.Store.DB.QueryRowContext(ctx, `SELECT coalesce((SELECT set_aside IS NOT NULL FROM sessions WHERE thread_id = ? ORDER BY id DESC LIMIT 1), 0)`,
+				int64(sv)).Scan(&aside)
+			if err != nil {
+				return false, fmt.Errorf("supervisor: the supervisor's conversation: %w", err)
+			}
+			r.w.Log.Info("the supervisor's thread keeps a non-blocking question open; the wake goes into its conversation", "scope", r.w.Scope, "thread", int64(sv), "wake's", aside)
+			r.own = !aside
+			return true, nil
+		}
 		r.w.Log.Info("the supervisor's thread was not put to sleep for a wake; trying again", "scope", r.w.Scope, "thread", int64(sv))
 		r.held = true
 		r.retry = r.w.clock().After(holdStep)

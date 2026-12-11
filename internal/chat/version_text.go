@@ -47,3 +47,28 @@ func (f *FrontEnd) unverifiedCLIText(agent, installed, verified string) (string,
 		"agent": agent, "installed": strconv.Quote(installed), "verified": strconv.Quote(verified),
 	})
 }
+
+// TellOwnerUncheckedCLI tells the owner, as TellOwner does, that the
+// configured CLI of agent is a version this build has no captures of, so
+// that new threads may fail at start until it is checked. The text is in the
+// owner's language.
+func (f *FrontEnd) TellOwnerUncheckedCLI(ctx context.Context, key, agent, version string) error {
+	text, err := f.uncheckedCLIText(agent, version)
+	if err != nil {
+		f.Log.Warn("chat: the owner could not be told", "key", key, "err", err)
+		return err
+	}
+	return f.TellOwner(ctx, key, text)
+}
+
+func (f *FrontEnd) uncheckedCLIText(agent, version string) (string, error) {
+	language, err := f.MessageLanguage(f.People.Owner())
+	if err != nil {
+		return "", err
+	}
+	c, err := loadVersionText()
+	if err != nil {
+		return "", err
+	}
+	return c.Render("version.unchecked_cli", language, map[string]string{"agent": agent, "version": version})
+}

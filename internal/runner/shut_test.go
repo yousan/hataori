@@ -19,7 +19,8 @@ import (
 // that was replaced, as replace does when the agent cannot resume, is
 // refused, and the thread, whose new session runs, is left as it is. So is
 // an idle session whose last turn left background tasks running, unless the
-// turn was stopped or failed longer ago than the background wait, and an
+// turn was stopped, failed longer ago than the background wait or completed
+// longer ago than the completed background wait (#2189), and an
 // idle session with input or an answer no turn has reported. A closed
 // session is not closed again.
 func TestShutRefusesAReplacedSession(t *testing.T) {
@@ -40,7 +41,8 @@ func TestShutRefusesAReplacedSession(t *testing.T) {
 		// A failed session runs no more turns: input left pending in it
 		// does not keep it from being closed.
 		`INSERT INTO pending_inputs (session_id, data) VALUES (3, '{"text":"left"}')`,
-		// Idle, with background tasks left running by its last turn.
+		// Idle, with background tasks left running by its last turn, which
+		// completed just now (updated_at below).
 		`INSERT INTO threads (id, scope, key, started_by, state, created_at, updated_at) VALUES (3, 's', 't3', 'owner', 'idle', 0, 0)`,
 		`INSERT INTO sessions (id, thread_id, agent, state, created_at, updated_at) VALUES (4, 3, 'test', 'idle', 0, 0)`,
 		`INSERT INTO turns (session_id, started_by, started_at, ended_at, status, background) VALUES (4, 'caller', 0, 1, 'completion', 2)`,
@@ -69,6 +71,21 @@ func TestShutRefusesAReplacedSession(t *testing.T) {
 	// one that was stopped just now; and one interrupted just now that
 	// nobody stopped, as by a key at the agent's terminal.
 	now := time.Now().UnixMilli()
+	// Idle, with background tasks left running by a turn that completed
+	// longer ago than the completed background wait, with no news since.
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{`UPDATE sessions SET updated_at = ? WHERE id = 4`, []any{now}},
+		{`INSERT INTO threads (id, scope, key, started_by, state, created_at, updated_at) VALUES (12, 's', 't12', 'owner', 'idle', 0, 0)`, nil},
+		{`INSERT INTO sessions (id, thread_id, agent, state, created_at, updated_at) VALUES (13, 12, 'test', 'idle', 0, ?)`, []any{now - session.CompletedBackgroundWait.Milliseconds()}},
+		{`INSERT INTO turns (session_id, started_by, started_at, ended_at, status, background) VALUES (13, 'caller', 0, 1, 'completion', 2)`, nil},
+	} {
+		if _, err := st.DB.Exec(q.sql, q.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for s, turn := range map[int64]struct {
 		reason, stoppedBy string
 		updated           int64
@@ -115,7 +132,7 @@ func TestShutRefusesAReplacedSession(t *testing.T) {
 			t.Fatalf("shut of idle session %d whose last turn did not complete and left background tasks: %v, state %s", s, err, state("sessions", s))
 		}
 	}
-	for _, s := range []int{10, 11} {
+	for _, s := range []int{10, 11, 13} {
 		if err := r.Shut(ctx, int64(s), "command"); err != nil || state("sessions", s) != "closed" {
 			t.Fatalf("shut of session %d: %v, state %s", s, err, state("sessions", s))
 		}
@@ -153,7 +170,7 @@ func TestShutRefusesAReplacedSession(t *testing.T) {
 	if again != events {
 		t.Fatal("a closed session was closed again")
 	}
-	if want := []closed{{9, 10}, {10, 11}, {7, 8}, {2, 3}, {2, 3}}; !slices.Equal(unconfined, want) {
+	if want := []closed{{9, 10}, {10, 11}, {12, 13}, {7, 8}, {2, 3}, {2, 3}}; !slices.Equal(unconfined, want) {
 		t.Fatalf("what Confine gave was taken back from thread and session %v, want %v: each one closed, none refused", unconfined, want)
 	}
 }

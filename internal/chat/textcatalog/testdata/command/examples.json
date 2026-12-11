@@ -189,6 +189,17 @@
     "ja": "スレッドの番号"
   },
   {
+    "name": "command.description.agent",
+    "parts": [
+      {
+        "id": "command.description.agent",
+        "values": {}
+      }
+    ],
+    "en": "Show the agent, model and effort of this hataori thread",
+    "ja": "この hataori スレッドのエージェント、モデル、推論の強度を表示"
+  },
+  {
     "name": "command.not_served",
     "parts": [
       {
@@ -741,6 +752,44 @@
     ],
     "en": "Thread #42 is shown here.",
     "ja": "スレッド #42 をここに表示しました。"
+  },
+  {
+    "name": "command.agent.status",
+    "parts": [
+      {
+        "id": "command.agent.status",
+        "values": {
+          "thread": "42",
+          "agent": "codex",
+          "model": "gpt-example",
+          "effort": "high"
+        }
+      }
+    ],
+    "en": "Thread #42\nAgent: codex\nModel: gpt-example\nEffort: high",
+    "ja": "スレッド #42\nエージェント: codex\nモデル: gpt-example\n推論の強度: high"
+  },
+  {
+    "name": "command.agent.default",
+    "parts": [
+      {
+        "id": "command.agent.default",
+        "values": {}
+      }
+    ],
+    "en": "the agent's default",
+    "ja": "エージェントの既定値"
+  },
+  {
+    "name": "command.agent.not_worker",
+    "parts": [
+      {
+        "id": "command.agent.not_worker",
+        "values": {}
+      }
+    ],
+    "en": "This is no worker thread: /agent shows the agent of a hataori worker thread. Nothing was changed.",
+    "ja": "ここはワーカースレッドではありません。/agent は hataori のワーカースレッドのエージェントを表示します。何も変更していません。"
   },
   {
     "name": "command.new.invalid_effort",

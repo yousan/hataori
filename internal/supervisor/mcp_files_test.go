@@ -53,8 +53,9 @@ func TestFileTools(t *testing.T) {
 			fmt.Sprintf("long.md (%d bytes), version %s. Its text is all that follows the next line.\n---\n%s", FileTextMax, versionOf(long), long)},
 		{ToolFile, `{"path":"longer.md"}`, control.FilesAnswer{File: file("longer.md", long+"x")}, control.FilesRequest{Op: control.FilesRead, Path: "longer.md"},
 			fmt.Sprintf("longer.md (%d bytes): the part from offset 0 to offset %d, as one call reads at most %d bytes, and without its version, since this is not the whole file. "+
+				"The whole text's fingerprint is %s: when another part you read of it named another, the file changed between the reads, and the parts do not fit together, so read it again from offset 0. "+
 				"To read on, call read_file with offset %d. Change it with edit_file, not by writing it whole. This part is all that follows the next line.\n---\n%s",
-				FileTextMax+1, FileTextMax, FileTextMax, FileTextMax, long)},
+				FileTextMax+1, FileTextMax, FileTextMax, fingerprint(long+"x"), FileTextMax, long)},
 		{ToolWrite, `{"path":"notes/plan.md","text":"","old":"o","new":"n"}`, control.FilesAnswer{File: file("notes/plan.md", "")},
 			control.FilesRequest{Op: control.FilesWrite, Path: "notes/plan.md", Text: text("")}, "Written: notes/plan.md (0 bytes), version " + versionOf("") + "."},
 		{ToolWrite, `{"path":"notes/plan.md","text":"a\nb","version":"v1"}`, control.FilesAnswer{File: file("notes/plan.md", "a\nb")},
@@ -65,8 +66,9 @@ func TestFileTools(t *testing.T) {
 		{ToolWrite, `{"path":"plan.md","text":"x","version":"v"}`, control.FilesAnswer{File: file("plan.md", long+"x"), Refused: "the file has changed since that version"},
 			control.FilesRequest{Op: control.FilesWrite, Path: "plan.md", Text: text("x"), Version: "v"},
 			fmt.Sprintf("Nothing was written: the file has changed since that version. What is there now:\nplan.md (%d bytes): the part from offset 0 to offset %d, as one call reads at most %d bytes, and without its version, since this is not the whole file. "+
+				"The whole text's fingerprint is %s: when another part you read of it named another, the file changed between the reads, and the parts do not fit together, so read it again from offset 0. "+
 				"To read on, call read_file with offset %d. Change it with edit_file, not by writing it whole. This part is all that follows the next line.\n---\n%s",
-				FileTextMax+1, FileTextMax, FileTextMax, FileTextMax, long)},
+				FileTextMax+1, FileTextMax, FileTextMax, fingerprint(long+"x"), FileTextMax, long)},
 		{ToolWrite, `{"path":"plan.md","text":"x","version":"v"}`, control.FilesAnswer{Refused: "there is no such file any more"},
 			control.FilesRequest{Op: control.FilesWrite, Path: "plan.md", Text: text("x"), Version: "v"},
 			"Nothing was written: there is no such file any more. No file is there now."},
@@ -141,6 +143,42 @@ func TestReadFileInParts(t *testing.T) {
 	api.ans = control.FilesAnswer{File: small}
 	if answer, _ := call(t, m, ToolFile, `{"path":"notes/index.md","offset":0}`); answer != "notes/index.md (3 bytes), version "+small.Version+". Its text is all that follows the next line.\n---\nabc" {
 		t.Errorf("a small file: %q", answer)
+	}
+}
+
+// Each part of a file larger than FileTextMax names a fingerprint of the
+// whole text, which is not its version; a file changed between two reads
+// gives a part with another, and the part says to read again from offset 0
+// (#2160).
+func TestReadFilePartsNameTheWholeText(t *testing.T) {
+	const again = "when another part you read of it named another, the file changed between the reads, and the parts do not fit together, so read it again from offset 0."
+	fp := regexp.MustCompile(`The whole text's fingerprint is ([0-9a-f]{16}): `)
+	text := strings.Repeat("a", FileTextMax) + strings.Repeat("b", FileTextMax)
+	f := &control.ScopeFile{Path: "notes/big.md", Size: int64(len(text)), Version: versionOf(text), Text: text}
+	api := &filesAPI{ans: control.FilesAnswer{File: f}}
+	m := &MCP{Dial: func() (control.API, error) { return api, nil }, Scope: "C0123"}
+	read := func(offset int) string {
+		t.Helper()
+		answer, isErr := call(t, m, ToolFile, fmt.Sprintf(`{"path":"notes/big.md","offset":%d}`, offset))
+		head, _, _ := strings.Cut(answer, "\n---\n")
+		mm := fp.FindStringSubmatch(head)
+		if isErr || mm == nil || !strings.Contains(head, again) {
+			t.Fatalf("offset %d: answered %v %.600q", offset, isErr, head)
+		}
+		if strings.Contains(answer, f.Version) || strings.HasPrefix(f.Version, mm[1]) {
+			t.Fatalf("offset %d: the fingerprint %s is the version %s", offset, mm[1], f.Version)
+		}
+		return mm[1]
+	}
+	first, second := read(0), read(FileTextMax)
+	if first != second {
+		t.Fatalf("one text, two fingerprints: %s, %s", first, second)
+	}
+	// Another session writes the file between two reads: same size, other text.
+	changed := strings.Repeat("a", FileTextMax) + strings.Repeat("c", FileTextMax)
+	api.ans = control.FilesAnswer{File: &control.ScopeFile{Path: f.Path, Size: int64(len(changed)), Version: versionOf(changed), Text: changed}}
+	if after := read(FileTextMax); after == first {
+		t.Fatalf("a changed file kept the fingerprint %s", after)
 	}
 }
 

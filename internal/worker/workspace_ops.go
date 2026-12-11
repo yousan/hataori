@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"unicode/utf8"
 
 	"github.com/yousan/hataori/internal/core"
 	"github.com/yousan/hataori/internal/workerproto"
@@ -147,7 +148,7 @@ func (r *Resident) workspaceOperation(ctx context.Context, m workerproto.Message
 			var refusal *workspace.Refusal
 			if errors.As(err, &refusal) {
 				tr.State = "refused"
-				return r.refuseFile(rec, "proof_refused", "worker-local removal proof refused")
+				return r.refuseFile(rec, "proof_refused", bounded("worker-local removal proof refused: "+refusalText(refusal)))
 			}
 			return r.fileFailure(rec, err, "removal outcome is uncertain")
 		}
@@ -255,13 +256,44 @@ func (r *Resident) inspectWorkspace(ctx context.Context, t workerproto.Target, h
 	if err := r.remover().Check(ctx, dir); err != nil {
 		var refusal *workspace.Refusal
 		if errors.As(err, &refusal) {
-			reasons = append(reasons, string(refusal.Reason))
+			reasons = append(reasons, bounded(refusalText(refusal)))
 		} else {
 			reasons = append(reasons, "proof unavailable")
 		}
 	}
 	return workerproto.Inspection{Workspace: handle, Identity: handle, Clean: len(reasons) == 0, Reasons: reasons}, nil
 }
+
+// refusalText names a removal refusal's reason, where it was found and its
+// detail, so a slow remote is told apart from any other refusal. The
+// workspace package already redacts credentials from the detail.
+func refusalText(ref *workspace.Refusal) string {
+	s := string(ref.Reason)
+	if ref.Repo != "" {
+		s += " in " + ref.Kind + " " + ref.Repo
+	}
+	if ref.Detail != "" {
+		s += ": " + ref.Detail
+	}
+	return s
+}
+
+// maxRefusalText is the protocol's limit on a refusal message.
+const maxRefusalText = 512
+
+// bounded cuts s to the protocol's refusal limit on a rune boundary.
+func bounded(s string) string {
+	if len(s) <= maxRefusalText {
+		return s
+	}
+	const more = "..."
+	cut := maxRefusalText - len(more)
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + more
+}
+
 func (r *Resident) recoverWorkspaces() error {
 	for _, w := range r.state.Workspaces {
 		switch w.State {

@@ -25,8 +25,14 @@ func replayTrust(t *testing.T, name string, spec agent.Spec) (keys string, event
 // replayTrustOf is replayTrust for a capture of version.
 func replayTrustOf(t *testing.T, version, name string, spec agent.Spec) (keys string, events []agent.Event) {
 	t.Helper()
+	return replayTrustWith(t, &Adapter{}, version, name, spec)
+}
+
+// replayTrustWith is replayTrustOf with the codec of adapter a.
+func replayTrustWith(t *testing.T, a *Adapter, version, name string, spec agent.Spec) (keys string, events []agent.Event) {
+	t.Helper()
 	spec.Dir = "/tmp/capture-work/sessions/" + name
-	c := (&Adapter{}).NewCodec(spec).(*codec)
+	c := a.NewCodec(spec).(*codec)
 	c.Open()
 	chunks, _ := filepath.Glob(filepath.Join("testdata", version, name, "screen-*.raw"))
 	if len(chunks) == 0 {
