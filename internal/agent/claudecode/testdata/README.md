@@ -12,7 +12,7 @@ Each version folder here is a version this build was checked against: add it to 
 - `2.1.330/`: Claude Code 2.1.330, on 2026-11-23 (also in `2.1.330/VERSION`), on Linux: `usage`, taken by `capture.py` for #675, with the transcript's line count at each hook call (see below).
 - `2.1.331/`: Claude Code 2.1.331, on 2026-11-25 (also in `2.1.331/VERSION`), on Linux: `held_notification`, taken by `capture.py` for #593, `failure_background`, `interrupt_background`, `failure_resumed` and `failure_monitor`, taken by it for #801 (see "Turns that end without the list of background tasks"), `trust_notice_*`, taken by `TestLiveTrustFiles` for #707 (see "The folder-trust dialog below a notice"), and `trust_permissions_*`, taken by it for #596 (see "The folder-trust dialog with a permission warning").
 - `2.1.332/`: Claude Code 2.1.332, on 2026-11-25 (also in `2.1.332/VERSION`), on Linux: `trust_notice_off_*`, taken by `TestLiveTrustFiles` for #728 (see "The folder-trust dialog below a notice"), `trust_files_env` and `trust_line_*`, taken by it for #730 and #758 (see "The folder-trust dialog that names files"), `trust_warnings_*`, taken by it for #752, and `trust_marks_*`, taken by it for #760 (see "The folder-trust dialog with several warnings"); `mention_*`, taken by `mention.py` for #887 (see "Mentions in a pasted text"); `writes_*`, taken by `writes.py` for #868 on 2026-11-26 (see "What a confined session can write with").
-- `2.1.341/`: Claude Code 2.1.341, on 2026-12-10 (also in `2.1.341/VERSION`), on Linux: `trust`, taken by `capture.py`, and `trust_answered`, taken by `TestLiveFolderTrust`, for #2177 (see "The folder-trust dialog in lower case").
+- `2.1.341/`: Claude Code 2.1.341, on 2026-12-10 (also in `2.1.341/VERSION`), on Linux: `trust`, taken by `capture.py`, and `trust_answered`, taken by `TestLiveFolderTrust`, for #2177 (see "The folder-trust dialog in lower case"); `trust_dir_hooks_*`, taken by `TestLiveTrustFiles` on 2026-12-11 for #2225 (see "The folder-trust dialog whose hooks warning names a directory").
 - `capture.py` took them (`confine.py`, the `confine_*` ones, `mention.py`, the `mention_*` ones, and `writes.py`, the `writes_*` ones); `scrub.py` made them committable. `captures_test.go` in the package fails when a capture holds a home directory path, an e-mail address, an unscrubbed UUID or something shaped like a token.
 
 ## How they were taken
@@ -427,6 +427,44 @@ The CLI writes the lines of a warning that start with ⚠ in bold, also where th
 | `trust_marks_refused`, `_allowed` | `Bash(café x)` with one accent of its own, `Bash(rm -rf x)` with 14 behind `rm`, `Bash(ls:*)`, `Bash(git diff:*)` | ordinary, without and with `TrustFiles` | as `trust_warnings_dirs_refused` and `_allowed`, the rules quoted as drawn |
 | `trust_marks_emoji` | `Bash(❤️x y)`, `Bash(1️⃣x y)` and `Bash(⌚️x y)`, each with U+FE0F, for which the CLI counts two columns with its character, and `Bash(ls:*)` | ordinary, no `TrustFiles` | as `trust_warnings_dirs_refused`, the rules quoted as drawn |
 | `trust_marks_sign` | `Bash(éé⚠ x)` with two accents of their own, `Bash(ls:*)` | ordinary, `TrustFiles` | nothing: a warning sign in the rules. No key and no event within 15 s. |
+
+## The folder-trust dialog whose hooks warning names a directory (2.1.341, taken for #2225)
+
+`2.1.341/trust_dir_hooks_*/`, taken on 2026-12-11 by `TestLiveTrustFiles` as above with Claude Code 2.1.341 first on `PATH`, then `scrub.py`:
+
+```sh
+HATAORI_REAL_CLAUDE=1 HATAORI_CAPTURE_DIR=<raw dir> HATAORI_CAPTURE_ONLY=trust_dir_hooks go test -run TestLiveTrustFiles -v ./internal/agent/claudecode
+```
+
+The codec does not read this dialog yet: that, and what `trust_files` may name for it, is #855. So every case runs with an ordinary spec and no `TrustFiles`, and the codec sent no key and no event within 15 s; the CLI was then killed. Each holds `screen-NN.raw` (the dialog is `screen-04`), an empty `keys.txt` and an empty `events.txt`. No hook ran.
+
+The skill and the subagent declare the same hook in their front matter. `.claude/skills/x/SKILL.md`:
+
+```
+---
+name: x
+description: Does x.
+hooks:
+  PreToolUse:
+    - matcher: Bash
+      hooks:
+        - type: command
+          command: "true"
+---
+
+Do x.
+```
+
+`.claude/agents/x.md` is the same, with `You do x.` as its body. The settings file, where there is one, is `.claude/settings.json` with `{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "true"}]}]}}`.
+
+| Scenario | Workspace | Dialog's extra lines |
+|---|---|---|
+| `trust_dir_hooks_skills` | `.claude/skills/x/SKILL.md` | `⚠ This folder configures hooks that can run commands without asking, declared in .claude/skills`, and no line naming files |
+| `trust_dir_hooks_agents` | `.claude/agents/x.md` | the same, `declared in .claude/agents` |
+| `trust_dir_hooks_skills_settings` | `.claude/skills/x/SKILL.md` and `.claude/settings.json` | `... declared in .claude/settings.json and .claude/skills`, then `Trusting this folder loads .claude/settings.json (runs commands).` |
+| `trust_dir_hooks_agents_settings` | `.claude/agents/x.md` and `.claude/settings.json` | `... declared in .claude/settings.json and .claude/agents`, then the same line |
+
+On the 80 columns the warning wraps after `declared`; both of its lines are bold, as the other warnings. The line naming the files names the settings file only, never the directory.
 
 ## Image paths in pasted input (2.1.332, taken for #915)
 
