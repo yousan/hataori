@@ -92,6 +92,15 @@ bounded diagnostic information and never grants removal. Existing checks for
 modified/staged/untracked/ignored files, refs, reflogs, stash, nested repositories,
 submodules, process use, Git/lsof failures and timeout still apply.
 
+A refused removal's receipt has code `proof_refused` and a message
+`worker-local removal proof refused: <reason>[ in <kind> <repository>]: <detail>`,
+the same parts as the main's `removal_refused` event. An inspection that
+finds the workspace not removable lists that same text, without the prefix,
+as its one reason. A check that runs out of time while fetching a remote has
+reason `timeout` and a detail that names the remote, its address with any
+user and password replaced by `***`, and the check's limit. Both texts are
+cut to 512 bytes, the protocol's limit on a refusal message.
+
 Lost replies return retained receipts for the same operation key and content.
 After a crash, only a journaled clone/trash inode can be reconciled; another
 directory at its name is preserved and the outcome stays unknown. An unperformed
