@@ -103,6 +103,32 @@ func TestConfigLayerListsWorkerAgents(t *testing.T) {
 	}
 }
 
+// Without worker placement, the config's layer lists only the agents
+// local's machines[].agents permits (#2195).
+func TestConfigLayerWorkerAgentsFollowLocalAgents(t *testing.T) {
+	var log bytes.Buffer
+	s, _ := layerSessions(t, &log)
+	svThread(t, s.Core)
+	s.Core.Agent = "codex"
+	s.Core.Agents = map[string]core.AgentDefaults{"codex": {}, "claude-code": {}}
+	s.Core.LocalAgents = []string{"codex"}
+	s.Core.Scopes = map[string]core.Scope{"c1": {}}
+	sv := s.Scopes["c1"]
+	sv.Agent, sv.Autonomy = "codex", Act
+	s.Scopes["c1"] = sv
+	launch := runner.ConfinedLaunch{Session: 1, Thread: 1, Scope: "c1", StateDir: t.TempDir(), Dir: t.TempDir()}
+	got, err := s.Confine(context.Background(), launch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got.Instructions, "- worker agents: codex. A thread you start runs codex unless") {
+		t.Fatalf("the worker agents line is not codex alone:\n%s", got.Instructions)
+	}
+	if strings.Contains(got.Instructions, "claude-code") {
+		t.Fatal("the instructions offer claude-code, which local's machines[].agents forbids")
+	}
+}
+
 // A scope whose default agent cannot omit project settings while another
 // worker agent can is told to name that agent for research, not that
 // research is refused (#2196).

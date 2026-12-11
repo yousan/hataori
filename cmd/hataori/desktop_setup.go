@@ -127,14 +127,17 @@ func desktopSetupMain(ctx context.Context, root string, input io.ReadCloser, out
 	defer ln.Close()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	readerDone := make(chan struct{})
 	go func() {
-		defer close(readerDone)
 		var unexpected [1]byte
 		input.Read(unexpected[:])
 		cancel()
 	}()
-	defer func() { input.Close(); <-readerDone }()
+	// Do not join the reader. Closing a blocking descriptor (the pipe or
+	// socket a parent such as Node gives as stdin) does not interrupt a
+	// read already waiting on it, so joining would hold the root lock and
+	// the listener until the parent closes its end. The reader only
+	// cancels a context that is already done by then.
+	defer input.Close()
 	go func() {
 		select {
 		case <-setup.Done:
