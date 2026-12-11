@@ -33,6 +33,11 @@ type SupersedeRunner interface {
 	// nothing. Then it stops the session's agent, when one runs, and waits
 	// for it to end.
 	Supersede(ctx context.Context, sessionID int64, end func(*store.Tx) error) error
+	// Retire returns once the agent of session sessionID, which is closed,
+	// has ended. The new session's launch calls it first, through
+	// FirstInput.PreviousSession, so that two agents never run in one
+	// workspace, and waits instead of launching while it fails.
+	Retire(ctx context.Context, sessionID int64) error
 }
 
 // SwitchRequest asks SwitchAgent to start a worker thread's next session
@@ -214,7 +219,10 @@ func (a *api) switchAgent(ctx context.Context, r SwitchRequest) (int64, error) {
 	}
 
 	first := FirstInput{Webhook: a.caller.Webhook, AcceptedOperation: control.OpStart, Principal: a.caller.Principal, From: a.caller.From, Key: r.Key,
-		Text: in.Text, Before: in.Before, After: in.After, Via: in.Via, Dir: workspace.String}
+		Text: in.Text, Before: in.Before, After: in.After, Via: in.Via, Dir: workspace.String,
+		// The launch, here or in Recover, waits for the old agent to end
+		// before the new one starts in the same workspace.
+		PreviousSession: old}
 	var sid int64
 	errDup := errors.New("the key was accepted before")
 	err = supersede.Supersede(ctx, old, func(tx *store.Tx) error {
@@ -279,7 +287,8 @@ func (a *api) switchAgent(ctx context.Context, r SwitchRequest) (int64, error) {
 			return 0, err
 		}
 		// The switch was recorded; only stopping the old agent failed.
-		// The new session starts all the same, or Recover starts it.
+		// The launch below retires the old session first and does not start
+		// the new agent while the old one may still run; Recover tries again.
 		a.c.Log.Error("agent switched, but stopping the old session's agent", "thread", int64(id), "session", old, "err", err)
 	}
 	a.c.Log.Info("agent switched", a.via("thread", int64(id), "scope", scope, "session", old, "new_session", sid,

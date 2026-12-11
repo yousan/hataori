@@ -36,6 +36,9 @@ type fakeRunner struct {
 	// returns is Supersede's, and end does not run then, as when the runner
 	// refuses a session that has a newer one.
 	beforeSupersede func(ctx context.Context, sid int64) error
+	// retireErr, when set, is what Retire returns, as when the old agent
+	// of a replaced session has not ended.
+	retireErr error
 	// beforeInterrupt, when set, runs once as Interrupt is called, before
 	// it looks at the session's turn. deliverErr, when set, is what the
 	// next Deliver returns, once.
@@ -132,6 +135,15 @@ func (r *fakeRunner) Supersede(ctx context.Context, sid int64, end func(*store.T
 		return err
 	}
 	return r.record(fmt.Sprint("supersede ", sid))
+}
+
+// Retire records the call and returns retireErr: the fake has no agent
+// that could still run.
+func (r *fakeRunner) Retire(_ context.Context, sid int64) error {
+	if r.retireErr != nil {
+		return r.retireErr
+	}
+	return r.record(fmt.Sprint("retire ", sid))
 }
 func (r *fakeRunner) Device(ctx context.Context, sid int64) string {
 	if r.device != nil {

@@ -3229,7 +3229,7 @@ func (r *Runner) shut(ctx context.Context, id int64, reason string, end func(*st
 			if newer > 0 {
 				return fmt.Errorf("runner: session %d: its thread has a newer session: %w", id, session.ErrRefused)
 			}
-			// What still works in an idle session refuses a Retire as busy.
+			// What still works in an idle session refuses a Supersede as busy.
 			busy := session.ErrRefused
 			if end != nil {
 				busy = fmt.Errorf("%w (%w)", session.ErrRefused, core.ErrBusy)

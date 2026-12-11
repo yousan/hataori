@@ -124,8 +124,12 @@ func (f *fixture) checkSwitched(t *testing.T, id control.ThreadID, old, sid int6
 			t.Fatalf("a state event for the switch: %v", s)
 		}
 	}
-	if c := f.runner.Calls(); !strings.Contains(c, fmt.Sprint("supersede ", old)) || !strings.HasSuffix(c, "start "+text) {
+	if c := f.runner.Calls(); !strings.Contains(c, fmt.Sprint("supersede ", old)) ||
+		!strings.HasSuffix(c, fmt.Sprint("retire ", old, "; start ", text)) {
 		t.Fatalf("runner calls: %s", c)
+	}
+	if !strings.Contains(fi, fmt.Sprintf(`"previous_session":%d`, old)) {
+		t.Fatalf("new session's first input: %s", fi)
 	}
 }
 
@@ -302,6 +306,43 @@ func TestSwitchAgentSupersedeRefusedForANewerSession(t *testing.T) {
 	if f.runner.Calls() != calls {
 		t.Fatalf("runner calls: %s", f.runner.Calls())
 	}
+}
+
+// While the old session's agent has not ended, the switched-to agent does
+// not start in the workspace: the switch is recorded, with the old
+// session as the new one's previous session, and the new session waits.
+// Once the old agent has ended, Recover launches it.
+func TestSwitchAgentWaitsForTheOldAgentToEnd(t *testing.T) {
+	f := switchFixture(t)
+	id, old := f.idle(t, "t")
+	f.reported(t, old)
+	ws := f.workspaceOf(t, id)
+	stuck := errors.New("fake runner: the old host has not ended")
+	f.runner.retireErr = stuck
+	calls := f.runner.Calls()
+	sid, err := f.switchAgent(id, "k", "other", "go")
+	if !errors.Is(err, stuck) || sid == 0 {
+		t.Fatalf("switch: %d %v", sid, err)
+	}
+	if c := f.runner.Calls(); strings.Contains(strings.TrimPrefix(c, calls), "start ") {
+		t.Fatalf("the new agent started: %s", c)
+	}
+	th, ag, st, fi := f.sessionOf(t, sid)
+	if th != id || ag != "other" || st != control.Creating || !strings.Contains(fi, fmt.Sprintf(`"previous_session":%d`, old)) {
+		t.Fatalf("new session: thread %d agent %q state %s first input %s", th, ag, st, fi)
+	}
+	if _, _, st, _ := f.sessionOf(t, old); st != control.Closed {
+		t.Fatalf("old session is %s", st)
+	}
+	if ev := f.eventsOf(t, id, "session_replaced"); len(ev) != 1 || ev[0]["new_session"] != float64(sid) {
+		t.Fatalf("session_replaced events: %v", ev)
+	}
+
+	f.runner.retireErr = nil
+	if err := f.core.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	f.checkSwitched(t, id, old, sid, "other", "go", ws, 1)
 }
 
 // An unknown agent, one the thread's machine does not offer, and a caller
