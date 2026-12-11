@@ -1135,6 +1135,14 @@ func (r *waking) attempt(ctx context.Context) error {
 	if held, err := r.holdStoredQuietBudget(ctx); err != nil || held {
 		return err
 	}
+	// A Send of a key the thread took already is a repeat the core ignores:
+	// after a launch it refused, that would read as the wake given.
+	if refused, err := r.refusedTake(ctx, sv); err != nil || refused {
+		if err != nil {
+			return err
+		}
+		return r.refused(ctx, sv, nil)
+	}
 	if r.w.Before != nil {
 		r.w.Before(ctx, sv)
 	}
@@ -1218,10 +1226,64 @@ func (r *waking) attempt(ctx context.Context) error {
 		}
 		return nil
 	default:
+		if refused, rerr := r.refusedTake(ctx, sv); rerr != nil {
+			return rerr
+		} else if refused {
+			return r.refused(ctx, sv, err)
+		}
 		r.w.Log.Warn("waking the supervisor; trying again", "scope", r.w.Scope, "thread", int64(sv), "err", ErrText(err))
 		r.retry = r.w.clock().After(max(r.w.Quiet, time.Second))
 		return nil
 	}
+}
+
+// refusedTake reports whether the supervisor's own thread sv took the
+// stored wake's key while the launch it made was refused (#2234): the key
+// started no turn there, and no launch or input waits with it. A session
+// that came up (idle) holds its first input until the runner hands it
+// over, so that is a launch made, not refused. The core keeps a refused
+// key taken, so a Send of it again is ignored as a repeat. A
+// conversation's reader is not asked: its wake falls back (accepted).
+func (r *waking) refusedTake(ctx context.Context, sv control.ThreadID) (bool, error) {
+	if r.w.target != 0 {
+		return false, nil
+	}
+	took, taken, err := r.w.Core.SentTo(ctx, r.w.Scope, r.sending.key)
+	if err != nil || !taken || took != sv {
+		return false, err
+	}
+	var started, waiting bool
+	err = r.w.Core.Store.DB.QueryRowContext(ctx, `SELECT
+		EXISTS (SELECT 1 FROM events WHERE thread_id = ? AND kind = 'turn_started' AND json_extract(data, '$.key') = ?),
+		EXISTS (SELECT 1 FROM waiting_inputs WHERE thread_id = ? AND json_extract(input, '$.key') = ?)
+		OR EXISTS (SELECT 1 FROM sessions WHERE thread_id = ? AND state IN ('creating', 'idle')
+			AND CASE WHEN json_valid(first_input) THEN json_extract(first_input, '$.key') END = ?)`,
+		int64(sv), r.sending.key, int64(sv), r.sending.key, int64(sv), r.sending.key).Scan(&started, &waiting)
+	if err != nil {
+		return false, fmt.Errorf("supervisor: the wake's launch: %w", err)
+	}
+	return !started && !waiting, nil
+}
+
+// refused drops the stored wake whose launch the supervisor's thread sv
+// refused (refusedTake), as a busy one is: it is not given, and what it
+// carried goes into the next wake, made under a key of its own once
+// something new comes. Not at once: the refusal's own state events would
+// make it again and again.
+func (r *waking) refused(ctx context.Context, sv control.ThreadID, err error) error {
+	args := []any{"scope", r.w.Scope, "thread", int64(sv), "to", r.sending.to}
+	if err != nil {
+		args = append(args, "err", ErrText(err))
+	}
+	r.w.Log.Error("supervisor not woken: its thread refused the wake's launch; the wake waits for the next one", args...)
+	r.sending, r.held = nil, false
+	if err := r.store(ctx, r.drops(ctx), r.dropsReminders(ctx), r.dropsHeld(ctx)); err != nil {
+		return err
+	}
+	if err := r.countHeld(ctx); err != nil {
+		return err
+	}
+	return r.remind(ctx)
 }
 
 // next stores the wake that was sent as given (delivered), and opens the
