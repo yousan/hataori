@@ -68,7 +68,8 @@ func (c *checker) unreadableProcess(f openFile) (ignore bool, command string) {
 	case "NOFD":
 		name, operation = "fd", "opendir"
 	default:
-		if canonical(f.fd) {
+		// Unlike a PID or thread ID, descriptor 0 is valid.
+		if f.fd == "0" || canonical(f.fd) {
 			name = "fd/" + f.fd
 		}
 	}

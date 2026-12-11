@@ -115,6 +115,14 @@ type Runner struct {
 	// service's attempt separately. VersionNotices retries it outside the
 	// launch path.
 	TellOwner func(ctx context.Context, key string, n UnverifiedCLI) error
+	// TellUncheckedCLI queues a durable direct notice, once per key, on the
+	// owner's chat services, that a configured CLI is a version this build
+	// has no captures of. CheckCLIVersions calls it.
+	TellUncheckedCLI func(ctx context.Context, key string, n UncheckedCLI) error
+	// CLICheckEvery is how often CheckCLIVersions reads the configured CLIs'
+	// versions besides at each local launch; 10 minutes when zero.
+	CLICheckEvery time.Duration
+	cliCheck      cliCheck
 	// Unconfine, when set, takes back what Confine gave the launches of a
 	// session of a thread and of those it replaced, such as a token: Shut
 	// calls it once the session is closed, before its agent is stopped. It
@@ -474,6 +482,7 @@ func (r *Runner) Start(ctx context.Context, l core.Launch) (result error) {
 // spec says, or not at all. It returns the spec as stored, which the
 // session's codec is made from.
 func (r *Runner) launch(ctx context.Context, id int64, agentName string, ad agent.Adapter, spec agent.Spec, first firstInput) (agent.Spec, error) {
+	r.cliCheck.nudge() // a CLI that changed is told about before this start can fail
 	dir := spec.StateDir
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return agent.Spec{}, fmt.Errorf("runner: %w", err)
@@ -3474,6 +3483,9 @@ func (r *Runner) checkStart(lv *live) {
 			tail, _ = r.own().Tail(context.Background(), r.window(lv.dir), 4000)
 		}
 		detail = string(tail)
+	}
+	if v := runningCLIVersion(lv.adapter); v != "" {
+		detail = "CLI version: " + v + "\n" + detail
 	}
 	if err := r.Machine.Apply(context.Background(), lv.id, session.Input{Kind: session.StartTimeout, Detail: detail}); err != nil {
 		r.Log.Error("start timeout", "session", lv.id, "err", err)
