@@ -1,0 +1,157 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/yousan/hataori/internal/host"
+	"github.com/yousan/hataori/internal/proctest"
+)
+
+// The session hosts and agents that tests start end with the test binary,
+// when it passes, when its timeout kills it and when a signal kills it,
+// which run no t.Cleanup (#2252). The tests run in a test binary of their
+// own, this one run again; what it started is gone within 60 s after it
+// ended. Its timeout may fire when no host runs: a kill while one runs
+// always finds one.
+func TestHelpersEndWithTheTestBinary(t *testing.T) {
+	run := "-test.run=^(TestSupervisorNextStartOnceAcrossARestart|TestDashboardNarrowRebuiltOutput)$"
+	for _, c := range []struct {
+		name, timeout string
+		end           func(t *testing.T, cmd *exec.Cmd, since time.Time) // nil: the binary ends by itself
+		failed        bool
+	}{
+		{"passed", "10m", nil, false},
+		{"killed by its timeout", "5s", nil, true},
+		{"killed while a host runs", "10m", killWithHost, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			since := time.Now()
+			var out bytes.Buffer
+			cmd := exec.Command(os.Args[0], run, "-test.count=1", "-test.timeout="+c.timeout)
+			cmd.Stdout, cmd.Stderr = &out, &out
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			if c.end != nil {
+				c.end(t, cmd, since)
+			}
+			err := cmd.Wait()
+			timedOut := strings.Contains(out.String(), "panic: test timed out after "+c.timeout)
+			if (err != nil) != c.failed || timedOut != (c.timeout == "5s") {
+				t.Fatalf("the test binary: %v, timed out %v:\n%s", err, timedOut, out.String())
+			}
+			var left []string
+			for deadline := time.Now().Add(60 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+				if left = startedBy(t, since); len(left) == 0 {
+					return
+				}
+				if time.Now().After(deadline) {
+					break
+				}
+			}
+			for _, p := range left {
+				pid, _ := strconv.Atoi(strings.Fields(p)[0])
+				syscall.Kill(pid, syscall.SIGKILL)
+			}
+			t.Fatalf("60 s after the test binary ended, what it started runs:\n%s", strings.Join(left, "\n"))
+		})
+	}
+}
+
+// killWithHost sends SIGKILL to the test binary cmd while session hosts it
+// started run, and no other process it started: once each host wrote its
+// pid file, after its TestMain tied it to the binary, and each other
+// process is a host's child, which the host kills. A helper the binary
+// started just before it ended is not tied: it no longer finds the binary
+// among its ancestors.
+func killWithHost(t *testing.T, cmd *exec.Cmd, since time.Time) {
+	t.Helper()
+	defer cmd.Process.Kill()
+	quiet := 0
+	for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		hosts, others := map[int]bool{}, map[int]int{}
+		for _, p := range startedBy(t, since) {
+			f := strings.Fields(p)
+			pid, _ := strconv.Atoi(f[0])
+			if pid == cmd.Process.Pid {
+				continue
+			}
+			if len(f) == 4 && f[2] == "host" {
+				if b, err := os.ReadFile(filepath.Join(f[3], host.HostPIDFile)); err == nil && string(b) == f[0] {
+					hosts[pid] = true
+					continue
+				}
+			}
+			others[pid] = parentOf(pid)
+		}
+		ok := len(hosts) > 0
+		for _, ppid := range others {
+			ok = ok && hosts[ppid]
+		}
+		if !ok {
+			quiet = 0
+		} else if quiet++; quiet == 3 {
+			return
+		}
+	}
+	t.Error("no session host ran alone")
+}
+
+// parentOf returns the parent of process pid, or 0.
+func parentOf(pid int) int {
+	b, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+	if err != nil {
+		return 0
+	}
+	f := strings.Fields(string(b[bytes.LastIndexByte(b, ')')+1:]))
+	if len(f) < 2 {
+		return 0
+	}
+	ppid, _ := strconv.Atoi(f[1])
+	return ppid
+}
+
+// startedBy returns the processes that run this test binary, or name it in
+// their command line, and started at since or later, each as its pid and
+// its command line. This test runs alone: no other test of this binary
+// runs beside it, and other packages' tests run other binaries.
+func startedBy(t *testing.T, since time.Time) []string {
+	t.Helper()
+	self, err := os.Stat("/proc/self/exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, e := range entries {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil || pid == os.Getpid() {
+			continue
+		}
+		dir := filepath.Join("/proc", e.Name())
+		cmdline, err := os.ReadFile(filepath.Join(dir, "cmdline"))
+		if err != nil {
+			continue
+		}
+		exe, _ := os.Stat(filepath.Join(dir, "exe"))
+		if !(exe != nil && os.SameFile(self, exe)) && !bytes.Contains(cmdline, []byte(os.Args[0])) {
+			continue
+		}
+		if start, ok := proctest.Start(pid); !ok || start.Before(since.Add(-time.Second/10)) || proctest.Ended(pid) {
+			continue
+		}
+		out = append(out, e.Name()+" "+string(bytes.ReplaceAll(bytes.TrimRight(cmdline, "\x00"), []byte{0}, []byte(" "))))
+	}
+	return out
+}
