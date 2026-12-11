@@ -115,6 +115,14 @@ type Runner struct {
 	// service's attempt separately. VersionNotices retries it outside the
 	// launch path.
 	TellOwner func(ctx context.Context, key string, n UnverifiedCLI) error
+	// TellUncheckedCLI queues a durable direct notice, once per key, on the
+	// owner's chat services, that a configured CLI is a version this build
+	// has no captures of. CheckCLIVersions calls it.
+	TellUncheckedCLI func(ctx context.Context, key string, n UncheckedCLI) error
+	// CLICheckEvery is how often CheckCLIVersions reads the configured CLIs'
+	// versions besides at each local launch; 10 minutes when zero.
+	CLICheckEvery time.Duration
+	cliCheck      cliCheck
 	// Unconfine, when set, takes back what Confine gave the launches of a
 	// session of a thread and of those it replaced, such as a token: Shut
 	// calls it once the session is closed, before its agent is stopped. It
@@ -127,6 +135,9 @@ type Runner struct {
 	// to sleep at its first idle moment (follow). nil: a launch takes what
 	// the session was started with, and nothing is compared.
 	ConfinedConfig func(scope, agent string) (LaunchConfig, bool)
+	// SessionConfig refines a confined launch for one session, without changing
+	// other conversations on the same scope and adapter.
+	SessionConfig func(context.Context, int64, LaunchConfig) (LaunchConfig, error)
 	// TrustFiles gives each launch the files of its scope that a start-up
 	// dialog may name and the session may be let past it for
 	// (agent.Spec.TrustFiles), for a thread of the scope on the repository
@@ -259,13 +270,44 @@ func (r *Runner) backgroundWait() time.Duration {
 	return session.BackgroundWait
 }
 
-// backgroundWaitFor is how long the count of a turn that ended with
-// outcome holds without news (background).
-func (r *Runner) backgroundWaitFor(outcome string) time.Duration {
-	if outcome == session.Failure {
-		return r.backgroundWait()
+// backgroundWaitFor is how long the background count of session id's
+// newest turn, which ended with outcome and reason, holds without news
+// (background): completedBackgroundWait for a completed turn,
+// backgroundWait for one that failed. A turn that failed only because its
+// input was never delivered or taken (agent.NotDelivered, agent.NotTaken)
+// carries the count of the turns before it, whose tasks the agent still
+// runs: it holds as long as that of the newest turn before it that is not
+// such a failure, completedBackgroundWait when that turn completed with
+// background tasks (#2194).
+func (r *Runner) backgroundWaitFor(ctx context.Context, tx *store.Tx, id int64, outcome, reason string) (time.Duration, error) {
+	if outcome != session.Failure {
+		return r.completedBackgroundWait(), nil
 	}
-	return r.completedBackgroundWait()
+	if !undelivered(reason) {
+		return r.backgroundWait(), nil
+	}
+	var status string
+	var background int
+	err := tx.QueryRowContext(ctx, `SELECT t.status, t.background FROM turns t
+		JOIN sessions s ON s.id = t.session_id WHERE t.session_id = ? AND t.id > s.agent_after_turn
+		AND t.ended_at IS NOT NULL AND NOT (t.status = ? AND t.reason IN (?, ?))
+		ORDER BY t.id DESC LIMIT 1`, id, session.Failure, string(agent.NotDelivered), string(agent.NotTaken)).Scan(&status, &background)
+	if errors.Is(err, sql.ErrNoRows) {
+		return r.backgroundWait(), nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	if status == session.Completion && background > 0 {
+		return r.completedBackgroundWait(), nil
+	}
+	return r.backgroundWait(), nil
+}
+
+// undelivered says whether a failed turn's reason is that the agent never
+// received its input: the agent itself did not fail.
+func undelivered(reason string) bool {
+	return reason == string(agent.NotDelivered) || reason == string(agent.NotTaken)
 }
 
 func (r *Runner) completedBackgroundWait() time.Duration {
@@ -283,7 +325,12 @@ func (r *Runner) completedBackgroundWait() time.Duration {
 // agent running without a bound (#2189). That of a turn that failed, was
 // stopped or met a usage limit holds only until the session reported
 // nothing for backgroundWait: whether its tasks still run may never be
-// learned, as when the turn that would say so fails too.
+// learned, as when the turn that would say so fails too. A turn that failed
+// only because the agent never received its input (agent.NotDelivered,
+// agent.NotTaken) is not such a turn: the agent did not fail, and the count
+// it carries holds as long as that of the newest turn before it that is not
+// such a failure, completedBackgroundWait after a turn that completed with
+// background tasks (backgroundWaitFor, #2194).
 // stopped says that somebody stopped the turn (Stop), and that it ended by that.
 // The subagents' ends reported since the turn lower the count, unless the
 // session's agent reports each end in a turn of its own: then the task's
@@ -308,8 +355,12 @@ func (r *Runner) backgroundStale(ctx context.Context, tx *store.Tx, id int64) (n
 	if err == nil && !agent.ReportsBackgroundEnds(r.Adapters[name]) {
 		n, err = remainingBackground(ctx, tx, id, n)
 	}
-	if err == nil && n > 0 && r.activeAge(ctx, tx, id, time.UnixMilli(updated)) >= r.backgroundWaitFor(outcome) {
-		n, stale = 0, n
+	if err == nil && n > 0 {
+		var wait time.Duration
+		wait, err = r.backgroundWaitFor(ctx, tx, id, outcome, reason)
+		if err == nil && r.activeAge(ctx, tx, id, time.UnixMilli(updated)) >= wait {
+			n, stale = 0, n
+		}
 	}
 	return n, stale, reason == session.ReasonInterrupted && by != "", err
 }
@@ -431,6 +482,7 @@ func (r *Runner) Start(ctx context.Context, l core.Launch) (result error) {
 // spec says, or not at all. It returns the spec as stored, which the
 // session's codec is made from.
 func (r *Runner) launch(ctx context.Context, id int64, agentName string, ad agent.Adapter, spec agent.Spec, first firstInput) (agent.Spec, error) {
+	r.cliCheck.nudge() // a CLI that changed is told about before this start can fail
 	dir := spec.StateDir
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return agent.Spec{}, fmt.Errorf("runner: %w", err)
@@ -463,6 +515,12 @@ func (r *Runner) launch(ctx context.Context, id int64, agentName string, ad agen
 	var config *LaunchConfig
 	if spec.Confine != nil && r.ConfinedConfig != nil {
 		if c, ok := r.ConfinedConfig(scope, agentName); ok {
+			if r.SessionConfig != nil {
+				c, err = r.SessionConfig(ctx, id, c)
+				if err != nil {
+					return agent.Spec{}, err
+				}
+			}
 			config = &c
 			spec.Model, spec.Effort = c.Model, c.Effort
 		}
@@ -3228,6 +3286,16 @@ func (r *Runner) Shut(ctx context.Context, id int64, reason string, also ...func
 	return nil
 }
 
+// Retire drains an already closed session before another adapter can use
+// its directory. Unlike a new SID's endEarlier, this waits on the old host
+// and any outstanding old-identity stop, including after daemon recovery.
+func (r *Runner) Retire(ctx context.Context, id int64) error {
+	if err := r.Shut(ctx, id, "fresh selection"); err != nil {
+		return err
+	}
+	return r.endEarlier(ctx, id, StateDir(r.Root, id))
+}
+
 // replacement is a session replaceTx inserted, to be launched once its
 // transaction is committed.
 type replacement struct {
@@ -3415,6 +3483,9 @@ func (r *Runner) checkStart(lv *live) {
 			tail, _ = r.own().Tail(context.Background(), r.window(lv.dir), 4000)
 		}
 		detail = string(tail)
+	}
+	if v := runningCLIVersion(lv.adapter); v != "" {
+		detail = "CLI version: " + v + "\n" + detail
 	}
 	if err := r.Machine.Apply(context.Background(), lv.id, session.Input{Kind: session.StartTimeout, Detail: detail}); err != nil {
 		r.Log.Error("start timeout", "session", lv.id, "err", err)

@@ -21,7 +21,7 @@ func (a *Adapter) NewCodec(spec agent.Spec) agent.Codec {
 	// A session taken in is past its start: input goes to it at once.
 	return &codec{spec: spec, seen: map[string]bool{}, turns: map[string]*turnText{}, lines: map[string]bool{},
 		timeout: a.inputTimeout, hookTimeout: a.hookTimeout, requests: map[string]*request{}, ready: spec.TakenIn,
-		started: spec.TakenIn, session: takenSession(spec), resolve: resolveLinks}
+		started: spec.TakenIn, session: takenSession(spec), resolve: resolveLinks, cliVersion: a.reportVersion}
 }
 
 // takenSession is the session a codec of a session taken in runs: known
@@ -41,6 +41,10 @@ type Actions = agent.Actions
 // resolve, given to it, looks at the file system: the links in the path of
 // a confined session's write.
 type codec struct {
+	// cliVersion is the adapter's last read CLI version, named when a
+	// start fails.
+	cliVersion *agent.ObservedCLIVersion
+
 	attribution agent.TurnAttribution
 	attributed  bool
 	resolve     func(string) (string, bool)
