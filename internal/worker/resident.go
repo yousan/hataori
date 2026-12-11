@@ -477,6 +477,11 @@ func (r *Resident) Close() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closed {
+		// A later Close, such as the one after Serve returns, waits like the
+		// first so the process does not exit while an operation still records.
+		for r.inflight > 0 || r.lock != nil {
+			r.idle.Wait()
+		}
 		return nil
 	}
 	r.closed = true
@@ -503,6 +508,7 @@ func (r *Resident) Close() error {
 	if e := r.root.Close(); err == nil {
 		err = e
 	}
+	r.idle.Broadcast()
 	return err
 }
 

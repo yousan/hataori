@@ -38,8 +38,9 @@ func (r *Resident) locked(f func() error) error {
 }
 
 // awaitTargets waits, with r.mu held, until no slow operation runs for any of
-// targets. It reports false when ctx ends first; the resident closing ends the
-// wait too, and the caller's closed check refuses then.
+// targets. It reports false when ctx ends first. A closing resident does not
+// end the wait: Close itself waits for the same operation, and the caller's
+// closed check refuses afterwards.
 func (r *Resident) awaitTargets(ctx context.Context, targets ...workerproto.Target) bool {
 	busy := func() bool {
 		for _, t := range targets {

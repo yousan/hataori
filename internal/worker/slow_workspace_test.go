@@ -175,8 +175,9 @@ func TestWorkerConcurrentWorkspaceRequestsDoNotOverlap(t *testing.T) {
 	if again := replyReceipt(t, waitReply(t, "repeated removal", repeat, 5*time.Second)); again.State != "complete" || again.Result == nil || again.Result.Trash != rec.Result.Trash {
 		t.Fatalf("repeated removal: %+v", again)
 	}
-	refused(t, waitReply(t, "second removal", second, 5*time.Second), "not_ready")
-	refused(t, waitReply(t, "fetch", fetch, 5*time.Second), "not_ready")
+	// The workspace is in the trash by now, so both find no workspace at all.
+	refused(t, waitReply(t, "second removal", second, 5*time.Second), "wrong_target")
+	refused(t, waitReply(t, "fetch", fetch, 5*time.Second), "wrong_target")
 	if n := len(f.r.state.Trashes); n != 1 {
 		t.Fatalf("%d trash records, want 1", n)
 	}
@@ -193,8 +194,14 @@ func TestWorkerCloseWaitsForSlowRemoval(t *testing.T) {
 	}
 	started, release := f.holdProof(dir)
 	removed := f.dispatch(f.removal(handle))
-	<-started
-	closed := make(chan error, 1)
+	select {
+	case <-started:
+	case <-time.After(2 * time.Minute):
+		t.Fatal("the removal never reached its proof")
+	}
+	// The second Close is the one a stopping worker makes after Serve returns.
+	closed := make(chan error, 2)
+	go func() { closed <- f.r.Close() }()
 	go func() { closed <- f.r.Close() }()
 	select {
 	case <-closed:
@@ -203,13 +210,15 @@ func TestWorkerCloseWaitsForSlowRemoval(t *testing.T) {
 	}
 	release()
 	waitReply(t, "removal", removed, 2*time.Minute)
-	select {
-	case err := <-closed:
-		if err != nil {
-			t.Fatal(err)
+	for range 2 {
+		select {
+		case err := <-closed:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("close did not finish after the removal")
 		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("close did not finish after the removal")
 	}
 	f.open()
 	if rec := f.receipt(f.removal(handle)); rec.State != "complete" {
