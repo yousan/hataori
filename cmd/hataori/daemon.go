@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -125,7 +126,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			}
 			repos = append(repos, supervisor.Repo{Address: r.Address, Forge: r.Forge})
 		}
-		supervisors[s.Key] = supervisor.Scope{Agent: sv.Agent, Model: sv.Model, Effort: sv.Effort, Instructions: sv.Instructions, Repos: repos,
+		supervisors[s.Key] = supervisor.Scope{Agent: sv.Agent, Model: sv.Model, Effort: sv.Effort, Fallback: sv.Fallback, Instructions: sv.Instructions, Repos: repos,
 			Autonomy: sv.Autonomy, Trusted: sv.TrustedAuthors,
 			Limits:          supervisor.Limits{Turns: sv.TurnsPerHour, Sends: sv.SendsPerHour, Tokens: sv.TokensPerDay},
 			QuietHoursShare: sv.QuietHoursShare,
@@ -277,6 +278,9 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	c = &core.Core{Agents: agents, Store: st, Machine: m, Scopes: scopes, Owners: map[string]control.ScopeOwner{}, People: cfg.People,
 		Workspaces: maker, Remover: remover, Restorer: remover,
 		Runner: r, Agent: agentName, Model: cfg.Model, Effort: cfg.Effort, Log: lg}
+	if err := checkSupervisorFallbacks(cfg.Scopes, adapters, c); err != nil {
+		return err
+	}
 	c.CanOmitProjectSettings = func(name string) bool { return agent.CanOmitProjectSettings(adapters[name]) }
 	for _, machine := range cfg.Machines {
 		if machine.Key == instance.LocalMachine {
@@ -504,7 +508,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	}
 	inputCopies := &attachments.Manager{Root: abs, Store: st}
 	c.Attachments = inputCopies
-	sv := &supervisor.Sessions{Core: c, Tokens: srv, Root: abs, Hataori: exe, Scopes: supervisors,
+	sv := &supervisor.Sessions{Adapters: adapters, Core: c, Tokens: srv, Root: abs, Hataori: exe, Scopes: supervisors,
 		Owner: control.Principal(cfg.Owner), Budgets: budgets, Reminders: reminders, Forges: forges, Log: lg,
 		Docs: &supervisor.Docs{DB: st.DB, Log: lg}, Files: &supervisor.ScopeFiles{Store: st, Log: lg, Copies: inputCopies}}
 	// A start a person approved as a supervisor's proposal is checked
@@ -555,6 +559,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		h(sv)
 	}
 	r.Confine, r.Unconfine, r.ConfinedConfig = sv.Confine, sv.Unconfine, sv.Config
+	r.SessionConfig, c.SelectFresh = sv.SessionConfig, sv.SelectFresh
 	for scope := range supervisors {
 		if name, ok := cfg.People.Resolve(supervisor.ID(scope)); !ok || !cfg.People.May(name, scope) {
 			lg.Warn("the supervisor of a scope is no person of that scope: it may read its threads, but not send or start",
@@ -701,6 +706,12 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			// docs/ (#640).
 			scope := s.Key
 			w.Before = func(ctx context.Context, thread control.ThreadID) { sv.CopyDocs(ctx, scope, thread) }
+			if s.Supervisor.Fallback != nil {
+				w.FallbackReady = func(ctx context.Context) (bool, error) { return sv.FallbackReady(ctx, scope) }
+				w.FallbackStop = func(ctx context.Context) (bool, error) { return sv.FallbackStop(ctx, scope) }
+				w.After = func(ctx context.Context) error { return sv.FallbackNotices(ctx, scope, tellIn[scope]) }
+				w.MainAgent = cmp.Or(s.Supervisor.Agent, c.Agent)
+			}
 			if h := hooksFor(abs).waker; h != nil {
 				h(w)
 			}
@@ -1132,9 +1143,9 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 			}
 			fe.ReportSummary = func(ctx context.Context, id int64, pos uint64) (report.Draft, error) {
 				if tracker != nil {
-					return requestedTrackerSummary(ctx, root, cfg, st.DB, id, pos, liveReportIdentity(c.Runner))
+					return requestedTrackerSummary(ctx, root, cfg, st.DB, id, pos, liveReportIdentity(c.Runner), lg)
 				}
-				return requestedReportSummary(ctx, root, cfg, st.DB, id, pos, liveReportIdentity(c.Runner))
+				return requestedReportSummary(ctx, root, cfg, st.DB, id, pos, liveReportIdentity(c.Runner), lg)
 			}
 		}
 		configureDashboardChat(fe, cfg)

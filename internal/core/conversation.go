@@ -73,7 +73,7 @@ func (c *Core) RetryConversation(ctx context.Context, caller control.Caller, id 
 		// call launches nothing: it is kept for the supervisor's first wake
 		// after the stop, and the thread stays failed, so that a later
 		// call retries it.
-		if held, err = c.limitHeldTx(ctx, tx, scope, id, a.caller, in); err != nil || held {
+		if held, err = c.limitHeldTx(ctx, tx, scope, id, a.caller, in, 0); err != nil || held {
 			return err
 		}
 		launch, waits, err = c.again(ctx, tx, id, scope, sid, c.now(), "conversation called again")
