@@ -179,13 +179,19 @@ func (a *Adapter) Probe(ctx context.Context, spec agent.Spec) (agent.Health, err
 // run executes a probe with the session environment in the temporary
 // directory. A command that ran and failed returns a *probeError.
 func (a *Adapter) run(ctx context.Context, spec agent.Spec, args ...string) ([]byte, []byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	env := a.sessionEnv(spec)
-	path, err := resolveCommand(a.command, env)
+	path, err := resolveCommand(a.command, a.sessionEnv(spec))
 	if err != nil {
 		return nil, nil, err
 	}
+	return a.runPath(ctx, spec, path, args...)
+}
+
+// runPath is run for an executable that is already resolved, so a caller
+// that must verify the file it later launches probes exactly that file.
+func (a *Adapter) runPath(ctx context.Context, spec agent.Spec, path string, args ...string) ([]byte, []byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	env := a.sessionEnv(spec)
 	cmd := exec.CommandContext(ctx, path, args...)
 	cmd.Env = env
 	cmd.Dir = os.TempDir()
@@ -236,7 +242,7 @@ const stderrLimit = 200
 // on a UTF-8 boundary.
 func firstLine(b []byte) string {
 	line, _, _ := strings.Cut(strings.TrimSpace(string(b)), "\n")
-	line = strings.TrimSpace(line)
+	line = strings.ToValidUTF8(strings.TrimSpace(line), "\uFFFD")
 	if len(line) > stderrLimit {
 		line = line[:stderrLimit]
 		for !utf8.ValidString(line) {
