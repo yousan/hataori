@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
 
@@ -95,4 +96,26 @@ func TestSetupLockAndExplicitConsentRefuseStartup(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "config/hataori.json")); !os.IsNotExist(err) {
 		t.Fatal("refused setup wrote configuration")
 	}
+}
+
+// A process forked while the lock is held keeps a copy of the lock's
+// descriptor until it execs. Closing the setup must still release the lock.
+func TestSetupCloseReleasesLockWhileAnotherDescriptorCopyIsOpen(t *testing.T) {
+	root := fixture(t)
+	s, err := Open(root, nil, nil, func([]byte) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	copyFd, err := syscall.Dup(int(s.lease.Fd()))
+	if err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	defer syscall.Close(copyFd)
+	s.Close()
+	again, err := Open(root, nil, nil, func([]byte) error { return nil })
+	if err != nil {
+		t.Fatal("lock still held after Close:", err)
+	}
+	again.Close()
 }
