@@ -937,6 +937,8 @@ var migrations = []Migration{
 	{Name: "supervisor_held.outside", Up: execAll(
 		`ALTER TABLE supervisor_held ADD COLUMN outside TEXT NOT NULL DEFAULT '[]'`,
 	)},
+	supervisorFallbackMigration,
+	turnHeadsMigration,
 	// home: 1 when the conversation the message was written in had started its
 	// agent when it was held, so that the conversation's own reader gives it
 	// (#2019). Decided once, when the row is held: a conversation that starts
@@ -945,8 +947,6 @@ var migrations = []Migration{
 	{Name: "supervisor_held.home", Up: execAll(
 		`ALTER TABLE supervisor_held ADD COLUMN home INTEGER NOT NULL DEFAULT 0`,
 	)},
-	supervisorFallbackMigration,
-	turnHeadsMigration,
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {
