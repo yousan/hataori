@@ -3171,6 +3171,26 @@ const shutWait = 15 * time.Second
 // knows that the agent has ended. also runs in the transaction of the
 // change, before it, and not for a session that is closed already.
 func (r *Runner) Shut(ctx context.Context, id int64, reason string, also ...func(*store.Tx) error) error {
+	return r.shut(ctx, id, reason, nil, also)
+}
+
+// Supersede ends session id for a newer session of its thread, which end
+// makes (core.SupersedeRunner). It is checked as Shut checks, but each
+// refusal of an idle session that is still working also wraps
+// core.ErrBusy, and a session that is closed already is refused. In place
+// of session.Close, end runs in the transaction of the checks, while the
+// session's lock is held: no state event is written for the old session
+// and the thread is not closed. Then its agent is stopped and waited for,
+// as by Shut.
+func (r *Runner) Supersede(ctx context.Context, id int64, end func(*store.Tx) error) error {
+	if end == nil {
+		return fmt.Errorf("runner: supersede session %d: nothing ends it", id)
+	}
+	return r.shut(ctx, id, "", end, nil)
+}
+
+// shut is Shut, or Supersede when end is not nil.
+func (r *Runner) shut(ctx context.Context, id int64, reason string, end func(*store.Tx) error, also []func(*store.Tx) error) error {
 	remote, err := r.isRemote(ctx, id)
 	if err != nil {
 		return err
@@ -3201,10 +3221,18 @@ func (r *Runner) Shut(ctx context.Context, id int64, reason string, also ...func
 				return fmt.Errorf("runner: session %d: %w", id, err)
 			}
 			if control.State(state) == control.Closed {
+				if end != nil {
+					return fmt.Errorf("runner: session %d is closed: %w", id, session.ErrRefused)
+				}
 				return nil
 			}
 			if newer > 0 {
 				return fmt.Errorf("runner: session %d: its thread has a newer session: %w", id, session.ErrRefused)
+			}
+			// What still works in an idle session refuses a Supersede as busy.
+			busy := session.ErrRefused
+			if end != nil {
+				busy = fmt.Errorf("%w (%w)", session.ErrRefused, core.ErrBusy)
 			}
 			// As the sleep does: a session whose last turn left background
 			// tasks running is still working, though it is idle. Stopping
@@ -3214,7 +3242,7 @@ func (r *Runner) Shut(ctx context.Context, id int64, reason string, also ...func
 				return fmt.Errorf("runner: session %d: %w", id, err)
 			}
 			if background > 0 && !stopped && control.State(state) == control.Idle {
-				return fmt.Errorf("runner: session %d: %d background tasks still run: %w", id, background, session.ErrRefused)
+				return fmt.Errorf("runner: session %d: %d background tasks still run: %w", id, background, busy)
 			}
 			// Input or an answer the core accepted and no turn has reported
 			// yet, such as a message the codec holds until the turn that
@@ -3225,7 +3253,7 @@ func (r *Runner) Shut(ctx context.Context, id int64, reason string, also ...func
 				return fmt.Errorf("runner: session %d: %w", id, err)
 			}
 			if pending > 0 && control.State(state) == control.Idle {
-				return fmt.Errorf("runner: session %d: %d pending inputs not reported by a turn: %w", id, pending, session.ErrRefused)
+				return fmt.Errorf("runner: session %d: %d pending inputs not reported by a turn: %w", id, pending, busy)
 			}
 			// A non-blocking question stays open after its turn ended
 			// (#1111): closing the idle session would discard it unanswered.
@@ -3235,8 +3263,11 @@ func (r *Runner) Shut(ctx context.Context, id int64, reason string, also ...func
 					return err
 				}
 				if open {
-					return fmt.Errorf("runner: session %d: a question is open: %w", id, session.ErrRefused)
+					return fmt.Errorf("runner: session %d: a question is open: %w", id, busy)
 				}
+			}
+			if end != nil {
+				return end(tx)
 			}
 			for _, f := range also {
 				if err := f(tx); err != nil {
@@ -3245,7 +3276,7 @@ func (r *Runner) Shut(ctx context.Context, id int64, reason string, also ...func
 			}
 			return r.Machine.ApplyTx(ctx, tx, id, session.Input{Kind: session.Close, Reason: reason})
 		})
-		if err == nil && r.Unconfine != nil {
+		if err == nil && end == nil && r.Unconfine != nil {
 			r.Unconfine(thread, id)
 		}
 		return err
