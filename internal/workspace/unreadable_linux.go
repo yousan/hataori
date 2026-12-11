@@ -99,7 +99,10 @@ func (c *checker) unreadableProcess(f openFile, last bool) (ignore bool, command
 	// even when readable. lsof may print no process-level record at all for
 	// such a process, only its live threads' records; each is checked with
 	// that thread's own state, never the leader's. Do not rely on the
-	// leader's record being present.
+	// leader's record being present. Only a thread whose entry is gone on
+	// the last attempt is decided by the leader's stat: that thread has
+	// exited and uses nothing itself, and the live threads are reported
+	// and checked on their own.
 	if state := strings.Fields(string(stat[end+2:])); len(state) > 0 && (state[0] == "Z" || state[0] == "X") {
 		return true, command, false
 	}

@@ -90,6 +90,8 @@ func TestUnreadableLinuxProcessPolicy(t *testing.T) {
 		{name: "exited thread own leader", owner: uid, mode: 0700, thread: true, gone: true, calls: "1,3,5", want: UnknownUse, wantCalls: 6},
 		{name: "exited thread ignored leader", owner: uid, mode: 0700, thread: true, gone: true, calls: "1,3,5", ignore: true, wantCalls: 6},
 		{name: "exited thread shared parent", mode: 0755, thread: true, gone: true, calls: "1,3,5", want: UnknownUse, wantCalls: 6},
+		{name: "exited thread zombie leader", owner: uid, mode: 0700, thread: true, gone: true, calls: "1,3,5", state: "Z", wantCalls: 6},
+		{name: "exited thread running leader", owner: uid, mode: 0700, thread: true, gone: true, calls: "1,3,5", state: "R", want: UnknownUse, wantCalls: 6},
 		{name: "exited thread and leader", mode: 0700, thread: true, gone: true, calls: "1,3,5", metadata: "no leader", want: UnknownUse, wantCalls: 6},
 		{name: "thread still there", owner: uid, mode: 0700, thread: true, calls: "1,3,5", want: UnknownUse, wantCalls: 2},
 		{name: "missing thread marker", mode: 0700, scenario: "missing thread", want: UnknownUse},
