@@ -2,4 +2,6 @@
 
 package workspace
 
-func (c *checker) unreadableProcess(f openFile) (bool, string) { return false, "" }
+func (c *checker) unreadableProcess(f openFile, last bool) (bool, string, bool) {
+	return false, "", false
+}

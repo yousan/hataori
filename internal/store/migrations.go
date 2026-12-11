@@ -939,6 +939,12 @@ var migrations = []Migration{
 	)},
 	supervisorFallbackMigration,
 	turnHeadsMigration,
+	// The conversation that set a reminder: it wakes that one, or the own
+	// thread when it is closed, failed or gone (#878). NULL for the own
+	// thread's: one it set, or one set before.
+	{Name: "supervisor_reminders.thread", Up: execAll(
+		`ALTER TABLE supervisor_reminders ADD COLUMN thread INTEGER`,
+	)},
 	// home: 1 when the conversation the message was written in had started its
 	// agent when it was held, so that the conversation's own reader gives it
 	// (#2019). Decided once, when the row is held: a conversation that starts
