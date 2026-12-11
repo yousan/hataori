@@ -109,6 +109,13 @@ func (r *Runner) deferredSleepBlocked(lv *live) (bool, error) {
 	return r.Deferred.HasAcceptedInput(context.Background(), lv.id)
 }
 
+// failUndecodableHandoff ends a frozen handoff whose stored batch no longer
+// decodes. Without its run and key no receiver receipt can be asked for, so
+// waiting can never resolve it, and its bytes are never sent again.
+func (r *Runner) failUndecodableHandoff(lv *live, b core.DeferredBatch) error {
+	return r.failDeferred(lv, fmt.Sprintf("%s%d", core.DeferredKeyPrefix, b.Number), core.UndecodableHandoffReason)
+}
+
 func (r *Runner) failDeferred(lv *live, input, reason string) error {
 	codecID := input
 	if !strings.HasPrefix(input, core.DeferredKeyPrefix) {
@@ -266,6 +273,13 @@ func (r *Runner) reconcileDeferred(lv *live) error {
 		return err
 	}
 	for input, b := range all {
+		if b.Undecodable {
+			if e := r.failUndecodableHandoff(lv, b); e != nil {
+				lv.deferredBlocked = true
+				return e
+			}
+			continue
+		}
 		// A completed receipt already has a durable clock. Continue reading
 		// for the exact adapter ACK; do not renew the input timeout.
 		if b.Result == "written" {
@@ -469,6 +483,14 @@ func (r *Runner) beforeDeferredRead(lv *live) (bool, error) {
 		return true, nil // includes completed host writes still awaiting exact ACK
 	}
 	for input, b := range all {
+		if b.Undecodable {
+			if e := r.failUndecodableHandoff(lv, b); e != nil {
+				lv.deferredBlocked = true
+				return false, e
+			}
+			r.holdDeferredActions(lv, nil)
+			return false, nil
+		}
 		if b.Result == "written" {
 			continue
 		}

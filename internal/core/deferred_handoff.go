@@ -60,18 +60,20 @@ func (d *DeferredInputs) CodecSlot(ctx context.Context, q deferredReader, sid in
 	if err != nil || n <= 0 {
 		return "", false, ErrForbidden
 	}
+	// The slot binding does not depend on the record's data or batch: an
+	// undecodable record still maps to its slot, so its failure can commit.
 	r, err := readDeferred(ctx, q, "id=? AND session=?", n, sid)
 	if isMissingDeferred(err) {
 		return "", false, nil
 	}
-	if err != nil {
+	if err != nil && !isUndecodableDeferred(err) {
 		return "", false, err
 	}
 	current, err := boundDeferred(ctx, q, sid, r.input)
 	if isMissingDeferred(err) {
 		return "", false, nil
 	}
-	if err != nil {
+	if err != nil && !isUndecodableDeferred(err) {
 		return "", false, err
 	}
 	if current.Number != n {
@@ -160,21 +162,24 @@ func (d *DeferredInputs) ResultTx(ctx context.Context, tx *store.Tx, sid int64, 
 
 // Handoffs enumerates only unresolved frozen submissions. A surviving host's
 // cached receipt, rather than a new codec rendering, determines recovery.
+// A batch that no longer decodes is listed as Undecodable, so the caller can
+// fail it instead of waiting on a read that no retry can make succeed.
 func (d *DeferredInputs) Handoffs(ctx context.Context, sid int64) (map[string]DeferredBatch, error) {
-	rows, err := d.Core.Store.DB.QueryContext(ctx, `SELECT input_ref,handoff FROM deferred_sends WHERE session=? AND state='handoff'`, sid)
+	rows, err := d.Core.Store.DB.QueryContext(ctx, `SELECT id,input_ref,handoff FROM deferred_sends WHERE session=? AND state='handoff'`, sid)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := map[string]DeferredBatch{}
 	for rows.Next() {
+		var n int64
 		var input, raw string
 		var b DeferredBatch
-		if err = rows.Scan(&input, &raw); err != nil {
+		if err = rows.Scan(&n, &input, &raw); err != nil {
 			return nil, err
 		}
-		if err = json.Unmarshal([]byte(raw), &b); err != nil {
-			return nil, err
+		if json.Unmarshal([]byte(raw), &b) != nil {
+			b = DeferredBatch{Number: n, Undecodable: true}
 		}
 		out[input] = b
 	}
