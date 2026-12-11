@@ -64,13 +64,7 @@ func (s *statusText) add(id string, params ...string) {
 // through its command.state entry, anything else as it is, never guessed
 // to be a known state.
 func (s *statusText) state(state control.State) string {
-	switch state {
-	case control.Creating, control.Idle, control.Running, control.Waiting,
-		control.Asleep, control.Closed, control.Removed, control.Failed:
-	default:
-		return string(state)
-	}
-	if s.err != nil {
+	if !knownState(state) || s.err != nil {
 		return string(state)
 	}
 	text, err := s.catalog.Render("command.state."+string(state), s.language, map[string]string{})
@@ -79,6 +73,17 @@ func (s *statusText) state(state control.State) string {
 		return string(state)
 	}
 	return text
+}
+
+// knownState reports whether state is one of control's states, each of
+// which has a command.state entry.
+func knownState(state control.State) bool {
+	switch state {
+	case control.Creating, control.Idle, control.Running, control.Waiting,
+		control.Asleep, control.Closed, control.Removed, control.Failed:
+		return true
+	}
+	return false
 }
 
 func (s *statusText) result() (string, error) {
