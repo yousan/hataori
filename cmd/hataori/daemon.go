@@ -722,6 +722,17 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 				defer svDone.Done()
 				w.Run(svCtx)
 			}()
+			// Where the loop guard counts, the workspace HEADs of the
+			// worker turns the supervisor starts are kept (#1739). They
+			// change no count yet.
+			if s.Supervisor.LoopCycles > 0 {
+				o := &supervisor.HeadObserver{Core: c, Scope: s.Key, Log: lg}
+				svDone.Add(1)
+				go func() {
+					defer svDone.Done()
+					o.Run(svCtx)
+				}()
+			}
 		}
 	}
 	{
