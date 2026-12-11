@@ -134,6 +134,7 @@ func (r *waking) stopped() bool { return !r.stop.IsZero() }
 // whether it has not come yet by the wall clock.
 func (r *waking) stopStep() bool {
 	left := r.stop.Sub(r.w.clock().Now())
+
 	if left <= 0 {
 		return false
 	}
@@ -148,6 +149,24 @@ func (r *waking) stopStep() bool {
 // as one read again after a restart, changes nothing.
 func (r *waking) limited(ctx context.Context, e control.Event) error {
 	db := r.w.Core.Store.DB
+	if r.w.MainAgent != "" {
+		var d struct {
+			Session int64 `json:"session"`
+		}
+		if err := json.Unmarshal(e.Data, &d); err != nil {
+			return err
+		}
+		var name string
+		var kind control.ThreadKind
+		if err := db.QueryRowContext(ctx, `SELECT s.agent,t.kind FROM sessions s JOIN threads t ON t.id=s.thread_id WHERE s.id=?`, d.Session).Scan(&name, &kind); err != nil {
+			return err
+		}
+		// A fallback completion cannot clear the primary's evidence; its
+		// own limit cannot replace that evidence either.
+		if kind == control.KindSupervisor && name != r.w.MainAgent {
+			return nil
+		}
+	}
 	var (
 		pos, until   int64
 		known, alive int
@@ -205,7 +224,14 @@ func (r *waking) limited(ctx context.Context, e control.Event) error {
 	}
 	r.w.Log.Info("the supervisor's agent reached its usage limit; it is not woken until its window resets",
 		"scope", r.w.Scope, "thread", int64(e.Thread), "until", end, "reported", ok)
-	if !end.After(now) {
+	holdForFallback := false
+	if r.w.FallbackStop != nil {
+		holdForFallback, err = r.w.FallbackStop(ctx)
+		if err != nil {
+			return err
+		}
+	}
+	if !end.After(now) && !holdForFallback {
 		// Its one notice says so, before the stop ends: a restart in between
 		// finds the stop active and its notice posted.
 		if err := r.tell(ctx, e.Pos, e.Thread, LimitPassed(end.In(now.Location()), ok)); err != nil {
