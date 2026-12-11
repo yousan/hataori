@@ -12,7 +12,7 @@ Each version folder here is a version this build was checked against: add it to 
 - `2.1.330/`: Claude Code 2.1.330, on 2026-11-23 (also in `2.1.330/VERSION`), on Linux: `usage`, taken by `capture.py` for #675, with the transcript's line count at each hook call (see below).
 - `2.1.331/`: Claude Code 2.1.331, on 2026-11-25 (also in `2.1.331/VERSION`), on Linux: `held_notification`, taken by `capture.py` for #593, `failure_background`, `interrupt_background`, `failure_resumed` and `failure_monitor`, taken by it for #801 (see "Turns that end without the list of background tasks"), `trust_notice_*`, taken by `TestLiveTrustFiles` for #707 (see "The folder-trust dialog below a notice"), and `trust_permissions_*`, taken by it for #596 (see "The folder-trust dialog with a permission warning").
 - `2.1.332/`: Claude Code 2.1.332, on 2026-11-25 (also in `2.1.332/VERSION`), on Linux: `trust_notice_off_*`, taken by `TestLiveTrustFiles` for #728 (see "The folder-trust dialog below a notice"), `trust_files_env` and `trust_line_*`, taken by it for #730 and #758 (see "The folder-trust dialog that names files"), `trust_warnings_*`, taken by it for #752, and `trust_marks_*`, taken by it for #760 (see "The folder-trust dialog with several warnings"); `mention_*`, taken by `mention.py` for #887 (see "Mentions in a pasted text"); `writes_*`, taken by `writes.py` for #868 on 2026-11-26 (see "What a confined session can write with").
-- `2.1.341/`: Claude Code 2.1.341, on 2026-12-10 (also in `2.1.341/VERSION`), on Linux: `trust`, taken by `capture.py`, and `trust_answered`, taken by `TestLiveFolderTrust`, for #2177 (see "The folder-trust dialog in lower case").
+- `2.1.341/`: Claude Code 2.1.341, on 2026-12-10 (also in `2.1.341/VERSION`), on Linux: `trust`, taken by `capture.py`, and `trust_answered`, taken by `TestLiveFolderTrust`, for #2177 (see "The folder-trust dialog in lower case"); `trust_mcp_*`, taken by `TestLiveTrustFiles` for #2224 on 2026-12-11 (see "The MCP server dialog after the folder-trust dialog").
 - `capture.py` took them (`confine.py`, the `confine_*` ones, `mention.py`, the `mention_*` ones, and `writes.py`, the `writes_*` ones); `scrub.py` made them committable. `captures_test.go` in the package fails when a capture holds a home directory path, an e-mail address, an unscrubbed UUID or something shaped like a token.
 
 ## How they were taken
@@ -152,6 +152,60 @@ Since 2.1.341 the dialog's footer is `enter to confirm · esc to cancel`; up to 
 
 - `2.1.341/trust/terminal.raw`: by `capture.py RAW_DIR trust` with the setup above (160 columns). The dialog, never answered, then the CLI's questions to the terminal.
 - `2.1.341/trust_answered/`: by `TestLiveFolderTrust` with the codec's fix (80 columns), as for 2.1.326. `screen-04` is the dialog; `screen-01` to `-03` set up the terminal, and `screen-05` and `-06` are the CLI's questions to it; `screen-07` redraws the choices with the cursor on "Yes, I trust this folder". `keys.txt` holds Down after `screen-06` and Enter after `screen-07`; `hooks/` holds `SessionStart` (`source: startup`) and `SessionEnd` after `/exit`. The recorder names hook files by time only, so they were renamed `<time>-<event>.json` before `scrub.py` ran. 2.1.341 puts the scratchpad under `/tmp/claude-<uid>/s/<id>/` without the session id, which `scrub.py` does not replace; the id in the two hook files was set to `000000000000` by hand.
+
+## The MCP server dialog after the folder-trust dialog (2.1.341, taken for #2224)
+
+`2.1.341/trust_mcp_one/` and `2.1.341/trust_mcp_three/`, taken on 2026-12-11 by `TestLiveTrustFiles` with Claude Code 2.1.341 (the newest version in `checkedVersions`; a newer CLI was installed, and 2.1.341 was put first on `PATH`), then `scrub.py` into a new directory, whose two scenario folders were copied here:
+
+```sh
+TMPDIR=<short dir> HATAORI_REAL_CLAUDE=1 HATAORI_CAPTURE_DIR=<raw dir> HATAORI_CAPTURE_ONLY=trust_mcp go test -run TestLiveTrustFiles -v ./internal/agent/claudecode
+TMPDIR=<short dir> python3 scrub.py <raw dir> <new dir>
+```
+
+The setup is the one of "The folder-trust dialog that names files": a new, empty `CLAUDE_CONFIG_DIR` (no login), a new `git init` workspace, the adapter's own `Launch` on the 24×80 terminal with a recorder of `SessionStart` and `SessionEnd`. The workspace holds only `.mcp.json`, and the spec is ordinary with `TrustFiles: [".mcp.json"]`, so the codec answers the folder-trust dialog (`Trusting this folder loads .mcp.json here or above (MCP servers).`) with Down, then Enter (`keys.txt`). After that Enter the codec is given nothing more and no key is sent: the test records what the CLI draws until the dialog has been drawn and nothing has changed for 5 s, checks that no `SessionStart` came, and kills the CLI. `hooks/` is empty in both: the CLI did not start.
+
+| Scenario | `.mcp.json`, exactly | Dialog |
+|---|---|---|
+| `trust_mcp_one` | `{"mcpServers": {"x": {"type": "stdio", "command": "true"}}}` | `screen-09` |
+| `trust_mcp_three` | `{"mcpServers": {"x": {"type": "stdio", "command": "true"}, "y": {"type": "stdio", "command": "true"}, "z": {"type": "stdio", "command": "true"}}}` | `screen-12` |
+
+The two dialogs differ. With one server it is a choice of three, the cursor on the last:
+
+```
+New MCP server found in this project: x
+
+MCP servers may execute code or access system resources. All tool calls
+require approval. Learn more in the MCP documentation.
+
+  Use this MCP server
+  Use this and all future MCP servers in this project
+❯ Continue without using this MCP server
+
+enter to confirm · esc to reject
+```
+
+With several it is a list of the servers, each checked, the cursor on the first:
+
+```
+3 new MCP servers found in this project
+
+Select any you wish to enable.
+
+MCP servers may execute code or access system resources. All tool calls
+require approval. Learn more in the MCP documentation.
+
+❯ [✔] x
+  [✔] y
+  [✔] z
+
+Enable selected
+
+space to select · esc to reject all
+```
+
+(Both are drawn word by word, each word at its column; the text above is the screen as a terminal shows it, with the indents and blank lines approximated.) "MCP documentation" is one terminal hyperlink. In each scenario the screens before the dialog are the folder-trust dialog as in `trust_answered`, the choices redrawn with the cursor on "Yes, I trust this folder", and, after the Enter, the CLI taking that dialog down (`ESC[2K` line by line) and switching its terminal modes off and on again. The chunk after the dialog (`screen-10`, `screen-13`) is the CLI's questions to the terminal (`ESC[>0q`, `ESC[c`), which no terminal answered; nothing was drawn after it.
+
+The codec does not read these captures yet: what hataori does at this dialog waits on the owner's decision in #852.
 
 ## The first Enter lost (2.1.327, taken for #178)
 
