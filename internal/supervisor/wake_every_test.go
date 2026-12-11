@@ -314,3 +314,78 @@ func TestRoutineTurnEndsOfABusyThreadStillWake(t *testing.T) {
 		t.Fatalf("an hour of routine turn ends every 5 minutes gave %d wakes; want one per wake_every", len(et.sent))
 	}
 }
+
+// A routine turn end of a thread the supervisor started for a person is
+// that person's: it wakes after the quiet period, not after wake_every.
+func TestRoutineTurnEndOfAMarkedThreadWakesAfterQuiet(t *testing.T) {
+	et := newEveryTest(t)
+	if _, err := et.c.Store.DB.Exec(`INSERT INTO inbox(key,data,accepted_at) VALUES(?,?,0)`, "start:c1\x00work", fmt.Sprint(another)); err != nil {
+		t.Fatal(err)
+	}
+	exec(t, et.c, fmt.Sprintf(`INSERT INTO supervisor_asked (scope, key, asks_in, person) VALUES ('c1', 'work', %d, 'ann')`, own))
+	et.started(t, 11, another, "")
+	r := et.waking(t, nil)
+	read(t, r, ended(30, another, 0, ""))
+	if !r.asks[another] {
+		t.Fatalf("thread %d is not marked for a person", another)
+	}
+	if _, held := r.routine[another]; held || r.quiet == nil {
+		t.Errorf("the marked thread's turn end was held (%v) or opened no quiet period (%v)", held, r.quiet == nil)
+	}
+	et.quiet(t, r)
+	if len(et.sent) != 1 || !names(et.sent[0], another) || !et.clock.Now().Before(besideNow.Add(every)) {
+		t.Fatalf("wakes %q at %v; want one naming thread %d after the quiet period", et.sent, et.clock.Now(), another)
+	}
+}
+
+// A routine turn end that follows a waking one of the same thread, in one
+// quiet period, does not hold the thread: the wake comes after the quiet
+// period and carries the thread's latest turn end.
+func TestRoutineTurnEndAfterAWakingOneOfTheThread(t *testing.T) {
+	et := newEveryTest(t)
+	et.started(t, 11, another, "")
+	et.started(t, 25, another, `"by":"caller","from":"supervisor:c1","session":3,"turn":8`)
+	r := et.waking(t, nil)
+	read(t, r, ended(20, another, 0, `"by":"caller","from":"supervisor:c1","outcome":"failure","reason":"crashed","background":0,"session":3,"turn":7`))
+	if r.quiet == nil {
+		t.Fatal("a failed turn end opened no quiet period")
+	}
+	read(t, r, ended(30, another, 0, `"by":"caller","from":"supervisor:c1","outcome":"completion","background":0,"session":3,"turn":8`))
+	if _, held := r.routine[another]; held {
+		t.Errorf("thread %d's routine turn end was held after a waking one", another)
+	}
+	if e := r.ended[another]; e.Pos != 30 {
+		t.Errorf("folded thread %d's turn end at %d; want the latest, at 30", another, e.Pos)
+	}
+	et.quiet(t, r)
+	if len(et.sent) != 1 || !names(et.sent[0], another) || !et.clock.Now().Before(besideNow.Add(every)) {
+		t.Fatalf("wakes %q at %v; want one naming thread %d after the quiet period", et.sent, et.clock.Now(), another)
+	}
+}
+
+// A routine turn end stored before a wake and held after it, as one that
+// came while the wake was on its way, waits wake_every from that wake, not
+// from its own time.
+func TestRoutineTurnEndHeldAfterAWakeWaitsFromTheWake(t *testing.T) {
+	et := newEveryTest(t)
+	et.started(t, 10, worker, "")
+	r := et.waking(t, nil)
+	read(t, r, ended(20, worker, 0, ""))
+	et.until(t, r, 11)
+	if len(et.sent) != 1 {
+		t.Fatalf("%d wakes at wake_every; want one", len(et.sent))
+	}
+	woke := et.clock.Now()
+	read(t, r, ended(30, worker, 8, ""))
+	if _, held := r.routine[worker]; !held {
+		t.Errorf("thread %d's routine turn end was not held", worker)
+	}
+	et.until(t, r, 19)
+	if len(et.sent) != 1 {
+		t.Fatalf("a wake at %v, less than wake_every after the last at %v", et.clock.Now(), woke)
+	}
+	et.until(t, r, 40)
+	if len(et.sent) != 2 || !names(et.sent[1], worker) || et.clock.Now().Before(woke.Add(every)) {
+		t.Fatalf("wakes %q at %v; want a second one naming thread %d, wake_every after %v", et.sent, et.clock.Now(), worker, woke)
+	}
+}
