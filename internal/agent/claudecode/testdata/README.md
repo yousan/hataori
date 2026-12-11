@@ -219,7 +219,7 @@ space to select · esc to reject all
 
 (Both are drawn word by word, each word at its column; the text above is the screen as a terminal shows it, with the indents and blank lines approximated.) "MCP documentation" is one terminal hyperlink. In each scenario the screens before the dialog are the folder-trust dialog as in `trust_answered`, the choices redrawn with the cursor on "Yes, I trust this folder", and, after the Enter, the CLI taking that dialog down (`ESC[2K` line by line) and switching its terminal modes off and on again. The chunk after the dialog (`screen-10`, `screen-13`) is the CLI's questions to the terminal (`ESC[>0q`, `ESC[c`), which no terminal answered; nothing was drawn after it.
 
-The codec does not read these captures yet: what hataori does at this dialog waits on the owner's decision in #852.
+The codec recognizes the dialog in both (#2254, `mcp_dialog_test.go`): it sends no key on it, and the start fails at once as blocked at start, naming the dialog. What hataori answers at this dialog waits on the owner's decision in #852.
 
 ## The first Enter lost (2.1.327, taken for #178)
 
