@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yousan/hataori/internal/host"
 	"github.com/yousan/hataori/internal/instance"
@@ -23,8 +25,12 @@ func identityFilesystem(t *testing.T) bool {
 	t.Helper()
 	dir := t.TempDir()
 	if runtime.GOOS == "darwin" {
-		image := filepath.Join(dir, "identity.sparseimage")
-		mount := filepath.Join(dir, "volume")
+		resolved, err := identityDirectory(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		image := filepath.Join(resolved, "identity.sparseimage")
+		mount := filepath.Join(resolved, "volume")
 		if err := os.Mkdir(mount, 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -38,7 +44,28 @@ func identityFilesystem(t *testing.T) bool {
 		run("create", "-size", "64m", "-type", "SPARSE", "-fs", "HFS+", "-volname", "identity-fixture", image)
 		run("attach", "-nobrowse", "-owners", "on", "-mountpoint", mount, image)
 		// Registered before fixture creation, so their open roots close first.
-		t.Cleanup(func() { run("detach", mount) })
+		t.Cleanup(func() {
+			detachCtx, infoCtx, cancel := identityCleanupContexts(context.Background())
+			defer cancel()
+			hdiutil := func(ctx context.Context, args ...string) identityDetachResult {
+				cmd := exec.CommandContext(ctx, "/usr/bin/hdiutil", args...)
+				cmd.WaitDelay = time.Second
+				out, err := cmd.CombinedOutput()
+				code := -1
+				if cmd.ProcessState != nil {
+					code = cmd.ProcessState.ExitCode()
+				}
+				return identityDetachResult{code, string(out), err}
+			}
+			detach := func(ctx context.Context) identityDetachResult { return hdiutil(ctx, "detach", mount) }
+			info := func(ctx context.Context) (string, error) {
+				result := hdiutil(ctx, "info")
+				return result.output, result.err
+			}
+			if err := detachIdentityFilesystem(detachCtx, infoCtx, mount, image, detach, info, os.Stat, waitIdentityDetach, t.Logf); err != nil {
+				t.Fatal(err)
+			}
+		})
 		dir = mount
 	}
 	t.Setenv("TMPDIR", dir)
@@ -67,6 +94,115 @@ func identityFilesystem(t *testing.T) bool {
 		}
 	}
 	return caseAliases
+}
+
+// Keep this fixture independent of workspace's disposable image cleanup.
+type identityDetachResult struct {
+	exitCode int
+	output   string
+	err      error
+}
+
+// hdiutil info reports canonical absolute image paths, even when TMPDIR is
+// relative or passes through a symlink.
+func identityDirectory(dir string) (string, error) {
+	if !filepath.IsAbs(dir) {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		// Keep symlink/.. semantics, including a logical PWD: Abs and Join
+		// would clean away .. before the symlink is resolved.
+		dir = cwd + string(filepath.Separator) + dir
+	}
+	return filepath.EvalSymlinks(dir)
+}
+
+// Keep the 55-second limit, which leaves WaitDelay room before one minute, and
+// reserve its last five seconds to record image state after a detach deadline.
+func identityCleanupContexts(parent context.Context) (context.Context, context.Context, context.CancelFunc) {
+	infoCtx, cancelInfo := context.WithTimeout(parent, 55*time.Second)
+	deadline, _ := infoCtx.Deadline()
+	detachCtx, cancelDetach := context.WithDeadline(infoCtx, deadline.Add(-5*time.Second))
+	return detachCtx, infoCtx, func() {
+		cancelDetach()
+		cancelInfo()
+	}
+}
+
+// The decision takes its commands and observations as arguments, so Linux
+// also exercises the macOS cleanup policy.
+func detachIdentityFilesystem(ctx, infoCtx context.Context, mount, image string,
+	detach func(context.Context) identityDetachResult, info func(context.Context) (string, error),
+	stat func(string) (os.FileInfo, error), wait func(context.Context, time.Duration) error, logf func(string, ...any),
+) error {
+	var attempts []string
+	busy := false
+	for attempt := 1; attempt <= 5; attempt++ {
+		if ctx.Err() != nil {
+			break
+		}
+		result := detach(ctx)
+		attempts = append(attempts, fmt.Sprintf("attempt %d: exit %d: %v: %s", attempt, result.exitCode, result.err, result.output))
+		if result.err == nil && ctx.Err() == nil {
+			return nil
+		}
+		if result.exitCode != 16 || attempt == 5 || ctx.Err() != nil {
+			break
+		}
+		busy = true
+		if err := wait(ctx, time.Second<<(attempt-1)); err != nil {
+			break
+		}
+	}
+	// Every failure records the raw image state, busy or not.
+	state, infoErr := info(infoCtx)
+	var unmounted bool
+	var mountErr error
+	// A failure counts as a finished cleanup only after a busy attempt, when a
+	// later attempt failed and both the mount and the image are verified gone.
+	if busy && len(attempts) > 1 {
+		unmounted, mountErr = identityMountAbsent(mount, stat)
+		if unmounted && mountErr == nil && infoErr == nil && !strings.Contains(state, image) {
+			logf("hdiutil detach: volume was verified detached:\n%s\nhdiutil info:\n%s", strings.Join(attempts, "\n"), state)
+			return nil
+		}
+	}
+	return fmt.Errorf("hdiutil detach failed (timeout: %v; not mounted: %t; mount check: %v):\n%s\nhdiutil info (error: %v):\n%s",
+		ctx.Err(), unmounted, mountErr, strings.Join(attempts, "\n"), infoErr, state)
+}
+
+// The mount path is no longer a mount point when it does not exist or has its
+// parent directory's device. Any other error leaves it unknown.
+func identityMountAbsent(mount string, stat func(string) (os.FileInfo, error)) (bool, error) {
+	mounted, err := stat(mount)
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	parent, err := stat(filepath.Dir(mount))
+	if err != nil {
+		return false, err
+	}
+	device, _, ok := fileIdentity(mounted)
+	parentDevice, _, parentOK := fileIdentity(parent)
+	if !ok || !parentOK {
+		return false, errors.New("filesystem device identity unavailable")
+	}
+	return device == parentDevice, nil
+}
+
+func waitIdentityDetach(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // Keep an actual numeric workspace with an unpushed commit and an untracked

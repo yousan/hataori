@@ -330,3 +330,38 @@ func TestDeferredProposalApprovalReadFailureKeepsProposed(t *testing.T) {
 		})
 	}
 }
+
+// An accepted record whose stored data or batch no longer decodes can never
+// be checked by a retry: the recheck refuses it as decided, records the
+// refusal, and does not keep the input waiting as unchecked.
+func TestDeferredPendingRecheckUndecodableRefuses(t *testing.T) {
+	for _, column := range []string{"data", "batch"} {
+		t.Run(column, func(t *testing.T) {
+			ctx := context.Background()
+			x, n, pending := acceptedDeferred(t)
+			set := `data='{'`
+			if column == "batch" {
+				set = `handoff='{'`
+			}
+			if _, e := x.core.Store.DB.Exec(`UPDATE deferred_sends SET `+set+` WHERE id=?`, n); e != nil {
+				t.Fatal(e)
+			}
+			for range 2 {
+				e := x.core.RevalidatePending(ctx, x.sid, pending)
+				if !errors.Is(e, ErrForbidden) || errors.Is(e, ErrPendingCheckFailed) || errors.Is(e, ErrMachineUnchecked) {
+					t.Fatalf("undecodable record was not refused as decided: %v", e)
+				}
+			}
+			if s := deferredState(t, x, n); s != "refused" {
+				t.Fatalf("undecodable record left %s", s)
+			}
+			var reason string
+			if e := x.core.Store.DB.QueryRow(`SELECT reason FROM deferred_sends WHERE id=?`, n).Scan(&reason); e != nil {
+				t.Fatal(e)
+			}
+			if !strings.Contains(reason, "could not be decoded") {
+				t.Fatalf("refusal reason: %q", reason)
+			}
+		})
+	}
+}

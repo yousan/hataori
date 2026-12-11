@@ -39,9 +39,10 @@ var proposalReasonIDs = map[string]string{
 const proposalReasonGeneric = "actionreason.proposal.unknown"
 
 // proposalReason is why an approved proposal failed, from its code and
-// parameters, in the thread's language.
-func (f *FrontEnd) proposalReason(d eventData) string {
-	language, err := f.MessageLanguage("")
+// parameters, in the language of scope, the thread's: the line is a shared
+// message posted in that scope's thread.
+func (f *FrontEnd) proposalReason(scope string, d eventData) string {
+	language, err := f.ScopeLanguage(scope)
 	if err != nil {
 		language = "en"
 	}

@@ -30,6 +30,7 @@ test('PATH hdiutil stub exercises busy retries and immediate failures', async t 
     { name: 'first attempt succeeds', status: 5, message: '', failures: 0, calls: 1 },
   ];
   const captured = JSON.parse(await readFile(new URL('testdata/convert-eagain.json', import.meta.url), 'utf8'));
+  const attachedImage = { images: [{ 'image-path': '/fixture/layout.dmg', 'system-entities': [{ 'dev-entry': '/dev/disk2' }] }] };
   for (const command of ['create', 'convert', 'detach', 'verify']) {
     const eagain = [
       { name: 'captured convert EAGAIN twice then success', status: captured.status, message: captured.stderr.trimEnd(), failures: 2, calls: command === 'convert' ? 3 : 1, error: command !== 'convert' },
@@ -47,7 +48,7 @@ test('PATH hdiutil stub exercises busy retries and immediate failures', async t 
         const delays = [], logs = [];
         const options = { sleep: async ms => { delays.push(ms); }, log: message => logs.push(message) };
         const operation = command === 'detach'
-          ? detach(args[0], { ...options, mounted: async () => true })
+          ? detach(args[0], { ...options, image: '/fixture/layout.dmg', info: async () => attachedImage })
           : retryHdiutil([command, ...args], options);
         if (scenario.error) await assert.rejects(operation, error => error.status === scenario.status && error.stderr.includes(scenario.message));
         else await operation;
@@ -57,8 +58,9 @@ test('PATH hdiutil stub exercises busy retries and immediate failures', async t 
         assert.equal(logs.length, scenario.calls - 1);
         for (const [index, call] of calls.entries()) {
           const force = command === 'detach' && index === 3;
+          // A detach retry ejects the image's listed device, not the mount point.
           assert.deepEqual(call, command === 'detach'
-            ? ['detach', ...(force ? ['-force'] : []), args[0]]
+            ? ['detach', ...(force ? ['-force'] : []), index === 0 ? args[0] : '/dev/disk2']
             : [command, ...args]);
         }
         logs.forEach((line, index) => {
@@ -85,6 +87,34 @@ test('PATH hdiutil stub exercises busy retries and immediate failures', async t 
     assert.equal(JSON.parse(await readFile(process.env.HDIUTIL_CALLS, 'utf8')).length, 2);
     assert.equal(await readFile(process.env.HDIUTIL_PARTIAL_IMAGE, 'utf8'), 'partial image sentinel');
   });
+});
+
+test('retries are chosen after each wait and may change arguments but not the command', async () => {
+  const failBusy = () => { throw Object.assign(new Error('busy'), { status: 16 }); };
+  const steps = [];
+  await retryHdiutil(['detach', 'first'], {
+    retryArgs: async () => { steps.push('choose'); return ['detach', 'later']; },
+    run: (...args) => { steps.push(args); failBusy(); },
+    onError: async () => steps.length === 4,
+    sleep: async () => { steps.push('wait'); }, log: () => {},
+  });
+  assert.deepEqual(steps, [['detach', 'first'], 'wait', 'choose', ['detach', 'later']]);
+  const calls = [];
+  await retryHdiutil(['detach', 'first'], {
+    retryArgs: async () => null,
+    run: (...args) => { calls.push(args); failBusy(); },
+    sleep: async () => {}, log: () => {},
+  });
+  assert.deepEqual(calls, [['detach', 'first']]);
+  for (const retry of [['convert', 'later'], 'detach later', undefined]) {
+    calls.length = 0;
+    await assert.rejects(retryHdiutil(['detach', 'first'], {
+      retryArgs: async () => retry,
+      run: (...args) => { calls.push(args); failBusy(); },
+      sleep: async () => {}, log: () => {},
+    }), /same command/u);
+    assert.deepEqual(calls, [['detach', 'first']]);
+  }
 });
 
 test('unrelated hdiutil commands never retry even for busy', async () => {

@@ -204,6 +204,19 @@
     "ja": "（未回答の質問への回答として）"
   },
   {
+    "name": "entry-question.setting.agent",
+    "recipe": {
+      "id": "question.setting.agent",
+      "params": {
+        "agent": "claude-code {{.model}}"
+      }
+    },
+    "producer": "",
+    "event": {},
+    "en": "agent claude-code {{.model}}",
+    "ja": "エージェント claude-code {{.model}}"
+  },
+  {
     "name": "entry-question.setting.model",
     "recipe": {
       "id": "question.setting.model",
@@ -612,6 +625,61 @@
     },
     "en": "start a thread in repo {{.machine}} (model model {{.effort}}, effort high, machine worker {{.repo}})?",
     "ja": "repo {{.machine}} でスレッドを開始する (モデル model {{.effort}}, 推論の強度 high, マシン worker {{.repo}})?"
+  },
+  {
+    "name": "target-start-answer0-settings8",
+    "recipe": {
+      "parts": [
+        {
+          "id": "question.target.start",
+          "params": {
+            "repo": "repo {{.machine}}"
+          }
+        },
+        " (",
+        {
+          "parts": [
+            {
+              "id": "question.setting.agent",
+              "params": {
+                "agent": "claude-code"
+              }
+            },
+            {
+              "id": "question.setting.model",
+              "params": {
+                "model": "model {{.effort}}"
+              }
+            },
+            {
+              "id": "question.setting.effort",
+              "params": {
+                "effort": "high"
+              }
+            }
+          ],
+          "separator": ", "
+        },
+        ")",
+        "?"
+      ],
+      "separator": ""
+    },
+    "producer": "proposalText",
+    "event": {
+      "Action": "start",
+      "Research": false,
+      "Repo": "repo {{.machine}}",
+      "Target": 42,
+      "Deferred": 0,
+      "Question": "",
+      "Agent": "claude-code",
+      "Model": "model {{.effort}}",
+      "Effort": "high",
+      "Machine": ""
+    },
+    "en": "start a thread in repo {{.machine}} (agent claude-code, model model {{.effort}}, effort high)?",
+    "ja": "repo {{.machine}} でスレッドを開始する (エージェント claude-code, モデル model {{.effort}}, 推論の強度 high)?"
   },
   {
     "name": "target-start-answer1-settings0",
