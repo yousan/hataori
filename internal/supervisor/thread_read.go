@@ -26,7 +26,10 @@ type reading struct {
 	control.API
 	store *store.Store
 	// reader and key are the reading conversation: the caller's AsksIn
-	// thread and its launch's key, nil for the thread's current one.
+	// thread and its launch's key, nil for the thread's current one. A
+	// connection of reader 0 (only the daemon's test hook issues one) is
+	// bound to no conversation the text could enter, and reads as the
+	// connection under it does.
 	reader control.ThreadID
 	key    *string
 }
@@ -53,6 +56,9 @@ type readItem struct {
 }
 
 func (r *reading) Thread(ctx context.Context, id control.ThreadID, recent, events int) (control.ThreadDetail, error) {
+	if r.reader == 0 {
+		return r.API.Thread(ctx, id, recent, events)
+	}
 	if events > 0 {
 		return control.ThreadDetail{}, errReadEvents
 	}
@@ -181,9 +187,6 @@ func (r *reading) gate(ctx context.Context, id control.ThreadID, items []readIte
 // record commits the reader's mark by the turn that produced what it is
 // given.
 func (r *reading) record(ctx context.Context, o WakeOrigin) error {
-	if r.reader == 0 {
-		return errors.New("no conversation to mark")
-	}
 	source := control.OutsideText{Kind: outsideTurn, ID: fmt.Sprintf("%d/%d", o.Thread, o.Turn)}
 	return r.store.Update(ctx, func(tx *store.Tx) error {
 		return store.MarkBound(ctx, tx, r.reader, r.key, []control.OutsideText{source})
