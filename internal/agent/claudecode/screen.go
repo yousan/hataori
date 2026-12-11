@@ -1077,7 +1077,7 @@ func (c *codec) tickScreen(now time.Time) Actions {
 		// Not answered: the start fails now, naming what the dialog loads.
 		s.done = true
 		return c.events(agent.Event{Kind: agent.SessionEnded, Reason: agent.BlockedAtStart, Trust: files,
-			Text: blockedText(lineTexts(screen))})
+			Text: blockedText(lineTexts(screen), c.cliVersion.Load())})
 	}
 	// A key that was not handed over is pressed on a later Tick.
 	quiet, moved, from, mark := s.quiet, s.moved, s.from, s.mark
@@ -1107,8 +1107,8 @@ func (c *codec) tickScreen(now time.Time) Actions {
 // dialog (#589): why hataori stopped, in plain words, and the dialog as the
 // CLI drew it, from its warning on, one quoted line each. What to do next
 // is the front end's to say: it knows its choices (the state event's
-// trust names the files, #590).
-func blockedText(screen []string) string {
+// trust names the files, #590). Then the CLI's version, when it was read.
+func blockedText(screen []string, version string) string {
 	var b strings.Builder
 	b.WriteString("hataori did not answer Claude Code's folder-trust dialog for you, because the dialog names files of the repository: " +
 		"trusting the folder lets the repository's own settings run commands without asking. " +
@@ -1118,6 +1118,9 @@ func blockedText(screen []string) string {
 		for _, l := range lines {
 			b.WriteString("\n> " + l)
 		}
+	}
+	if version != "" {
+		b.WriteString("\nClaude Code version: " + version)
 	}
 	return b.String()
 }
