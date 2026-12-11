@@ -19,6 +19,27 @@ const dashboardSetupHelpJA = `ローカル専用で設定するには、既存�
 
 `
 
+// wantDashboardSetupHelp is the setup help a requester in language should
+// get: the English reference, or the fixed Japanese above.
+func wantDashboardSetupHelp(f *FrontEnd, language string) string {
+	if language != "ja" {
+		return dashboardSetupHelp(f)
+	}
+	help, again := "このボットの dashboard コマンドで action に help を指定", "このボットの dashboard コマンド"
+	if !f.Driver.Limits().Commands {
+		help, again = f.Trigger+" dashboard help", f.Trigger+" dashboard"
+	}
+	return fmt.Sprintf(dashboardSetupHelpJA, help, again) + dashboardPrivateRouteHelpJA
+}
+
+// wantDashboardPrivateRouteHelp is the private-route help in language.
+func wantDashboardPrivateRouteHelp(language string) string {
+	if language != "ja" {
+		return dashboardPrivateRouteHelp()
+	}
+	return dashboardPrivateRouteHelpJA
+}
+
 func TestRenderDashboardSetupHelp(t *testing.T) {
 	for _, language := range []string{"en", "ja"} {
 		for _, commands := range []bool{false, true} {
