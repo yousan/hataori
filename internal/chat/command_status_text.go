@@ -99,6 +99,17 @@ func statusUnavailable(t control.ThreadInfo) bool {
 	return t.Availability != nil && t.Availability.State != "ready"
 }
 
+// renderStatusLine is the status command's catalog line id, one without
+// params, in language.
+func renderStatusLine(language, id string) (string, error) {
+	s, err := newStatusText(language)
+	if err != nil {
+		return "", err
+	}
+	s.add(id)
+	return s.result()
+}
+
 // renderThreadStatus is threadStatus in language, en or ja: one thread's
 // state, machine, model and last output. In en it is byte for byte
 // threadStatus's text.

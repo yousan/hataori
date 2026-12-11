@@ -357,7 +357,9 @@ func (f *FrontEnd) status(ctx context.Context, c surface.Command) error {
 			return err
 		}
 		if !ok {
-			return f.answer(ctx, c, "This is no hataori thread.")
+			return f.answer(ctx, c, f.statusReply(c.Conv.Channel, func(language string) (string, error) {
+				return renderStatusLine(language, "command.status.not_thread")
+			}, func() string { return "This is no hataori thread." }))
 		}
 		d, err := api.Thread(ctx, t.ID, 0, 0)
 		if errors.Is(err, control.ErrForbidden) {
@@ -366,10 +368,14 @@ func (f *FrontEnd) status(ctx context.Context, c surface.Command) error {
 		if err != nil {
 			return err
 		}
-		return f.answer(ctx, c, threadStatus(d.ThreadInfo))
+		return f.answer(ctx, c, f.statusReply(c.Conv.Channel, func(language string) (string, error) {
+			return renderThreadStatus(language, d.ThreadInfo)
+		}, func() string { return threadStatus(d.ThreadInfo) }))
 	}
 	if _, own := f.Scopes[c.Conv.Channel]; !own {
-		return f.answer(ctx, c, "This channel has no hataori threads of its own.")
+		return f.answer(ctx, c, f.statusReply(c.Conv.Channel, func(language string) (string, error) {
+			return renderStatusLine(language, "command.status.no_scope_threads")
+		}, func() string { return "This channel has no hataori threads of its own." }))
 	}
 	ts, err := api.Threads(ctx, control.Filter{Scope: c.Conv.Channel})
 	if errors.Is(err, control.ErrForbidden) {
@@ -378,10 +384,29 @@ func (f *FrontEnd) status(ctx context.Context, c surface.Command) error {
 	if err != nil {
 		return err
 	}
-	return f.answer(ctx, c, channelStatus(ts))
+	return f.answer(ctx, c, f.statusReply(c.Conv.Channel, func(language string) (string, error) {
+		return renderChannelStatus(language, ts)
+	}, func() string { return channelStatus(ts) }))
 }
 
-// threadStatus shows one thread: its state, model and last output.
+// statusReply is a reply of the status command rendered by render in the
+// language of channel, the one it is used in (ScopeLanguage). When the
+// language or the render fails, the reply is english and the failure is
+// logged once.
+func (f *FrontEnd) statusReply(channel string, render func(language string) (string, error), english func() string) string {
+	language, err := f.ScopeLanguage(channel)
+	if err == nil {
+		var text string
+		if text, err = render(language); err == nil {
+			return text
+		}
+	}
+	f.Log.Warn("status: replied in English", "channel", channel, "err", err)
+	return english()
+}
+
+// threadStatus shows one thread: its state, model and last output. It is
+// the English reply when renderThreadStatus cannot be used.
 func threadStatus(t control.ThreadInfo) string {
 	var b strings.Builder
 	if a := t.Availability; a != nil && a.State != "ready" {
@@ -413,7 +438,8 @@ func threadStatus(t control.ThreadInfo) string {
 }
 
 // channelStatus lists the open threads of a scope, newest last, with their
-// states, and counts the closed ones.
+// states, and counts the closed ones. It is the English reply when
+// renderChannelStatus cannot be used.
 func channelStatus(ts []control.ThreadInfo) string {
 	var open []control.ThreadInfo
 	closed := 0

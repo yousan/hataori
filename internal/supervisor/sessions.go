@@ -146,7 +146,12 @@ type Sessions struct {
 	// Build is the running daemon's build, for the deployed read;
 	// version.ReadBuild when nil.
 	Build func() version.Build
-	Log   *slog.Logger
+	// Tell tells the instance's owner text, once for key, also across
+	// restarts (the chat front ends' TellOwner): that a live supervisor
+	// thread runs another agent than the config names (StartOne). Nil
+	// tells nobody; the mismatch is still logged.
+	Tell func(ctx context.Context, key, text string) error
+	Log  *slog.Logger
 
 	mu     sync.Mutex
 	issued map[control.ThreadID]issued // by thread: the token of its newest session
@@ -523,6 +528,7 @@ func (s *Sessions) StartOne(ctx context.Context, scope string) (control.ThreadID
 			s.Log.Warn("the supervisor's thread failed; close it, and the next start of the daemon opens a new one",
 				"scope", scope, "thread", int64(last))
 		}
+		s.checkAgent(ctx, scope, last)
 		return last, nil
 	case last != 0:
 		key = fmt.Sprintf("%s-after-%d", StartKey, last)
