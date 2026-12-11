@@ -22,17 +22,17 @@ import (
 // thread whose next session runs on another agent (SwitchAgent).
 const ReasonAgentSwitched = "agent switched"
 
-// RetireRunner is a Runner that can end a session for a newer one of its
+// SupersedeRunner is a Runner that can end a session for a newer one of its
 // thread without closing the thread.
-type RetireRunner interface {
-	// Retire ends session sessionID, which must be its thread's newest and
+type SupersedeRunner interface {
+	// Supersede ends session sessionID, which must be its thread's newest and
 	// not closed: in one transaction it checks the session as Shut does,
 	// with each refusal of an idle session that still works wrapping
 	// ErrBusy, and runs end in place of session.Close, while nothing the
 	// agent reports is read. An error from end refuses it and changes
 	// nothing. Then it stops the session's agent, when one runs, and waits
 	// for it to end.
-	Retire(ctx context.Context, sessionID int64, end func(*store.Tx) error) error
+	Supersede(ctx context.Context, sessionID int64, end func(*store.Tx) error) error
 }
 
 // SwitchRequest asks SwitchAgent to start a worker thread's next session
@@ -179,7 +179,7 @@ func (a *api) switchAgent(ctx context.Context, r SwitchRequest) (int64, error) {
 	if !workspace.Valid || workspace.String == "" {
 		return 0, refuse("the thread has no workspace yet")
 	}
-	retire, ok := a.c.Runner.(RetireRunner)
+	supersede, ok := a.c.Runner.(SupersedeRunner)
 	if !ok {
 		return 0, refuse("the runner cannot end a session for another")
 	}
@@ -217,7 +217,7 @@ func (a *api) switchAgent(ctx context.Context, r SwitchRequest) (int64, error) {
 		Text: in.Text, Before: in.Before, After: in.After, Via: in.Via, Dir: workspace.String}
 	var sid int64
 	errDup := errors.New("the key was accepted before")
-	err = retire.Retire(ctx, old, func(tx *store.Tx) error {
+	err = supersede.Supersede(ctx, old, func(tx *store.Tx) error {
 		if err := a.outsideCheck(ctx, tx); err != nil {
 			return err
 		}
@@ -229,7 +229,7 @@ func (a *api) switchAgent(ctx context.Context, r SwitchRequest) (int64, error) {
 		// The old session ends here, with no state event: the thread goes
 		// on in the new one, and is neither closed nor asleep meanwhile.
 		// Unlike Close, this does not restore a set_aside session's
-		// agent_session_id or drop its aside files: a retired session is
+		// agent_session_id or drop its aside files: a superseded session is
 		// never resumed, so there is nothing to restore it for.
 		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET state = ?, launch = 0, updated_at = ? WHERE id = ?`,
 			string(control.Closed), now, old); err != nil {
@@ -272,7 +272,7 @@ func (a *api) switchAgent(ctx context.Context, r SwitchRequest) (int64, error) {
 		return sid, err
 	}
 	if err != nil {
-		// Retire may refuse before it runs end (the thread has a newer
+		// Supersede may refuse before it runs end (the thread has a newer
 		// session already), so a newer session does not show the switch
 		// was recorded. The inbox row the switch's transaction writes does.
 		if recorded, ok, qerr := a.c.switched(context.WithoutCancel(ctx), inboxKey); qerr != nil || !ok || sid == 0 || recorded != sid {

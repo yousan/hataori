@@ -124,7 +124,7 @@ func (f *fixture) checkSwitched(t *testing.T, id control.ThreadID, old, sid int6
 			t.Fatalf("a state event for the switch: %v", s)
 		}
 	}
-	if c := f.runner.Calls(); !strings.Contains(c, fmt.Sprint("retire ", old)) || !strings.HasSuffix(c, "start "+text) {
+	if c := f.runner.Calls(); !strings.Contains(c, fmt.Sprint("supersede ", old)) || !strings.HasSuffix(c, "start "+text) {
 		t.Fatalf("runner calls: %s", c)
 	}
 }
@@ -268,11 +268,11 @@ func TestSwitchAgentOfABusyThreadIsRefused(t *testing.T) {
 // has a newer session already (a wake that could not resume made one), has
 // not switched anything: SwitchAgent returns the refusal, session 0, and
 // writes no event and no inbox row.
-func TestSwitchAgentRetireRefusedForANewerSession(t *testing.T) {
+func TestSwitchAgentSupersedeRefusedForANewerSession(t *testing.T) {
 	f := switchFixture(t)
 	id, old := f.idle(t, "t")
 	var newer int64
-	f.runner.beforeRetire = func(ctx context.Context, sid int64) error {
+	f.runner.beforeSupersede = func(ctx context.Context, sid int64) error {
 		res, err := f.core.Store.DB.ExecContext(ctx, `INSERT INTO sessions (thread_id, agent, state, launch, created_at, updated_at)
 			VALUES (?, 'fake', 'idle', 0, 1, 1)`, int64(id))
 		if err != nil {

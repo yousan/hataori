@@ -3148,22 +3148,22 @@ func (r *Runner) Shut(ctx context.Context, id int64, reason string, also ...func
 	return r.shut(ctx, id, reason, nil, also)
 }
 
-// Retire ends session id for a newer session of its thread, which end
-// makes (core.RetireRunner). It is checked as Shut checks, but each
+// Supersede ends session id for a newer session of its thread, which end
+// makes (core.SupersedeRunner). It is checked as Shut checks, but each
 // refusal of an idle session that is still working also wraps
 // core.ErrBusy, and a session that is closed already is refused. In place
 // of session.Close, end runs in the transaction of the checks, while the
 // session's lock is held: no state event is written for the old session
 // and the thread is not closed. Then its agent is stopped and waited for,
 // as by Shut.
-func (r *Runner) Retire(ctx context.Context, id int64, end func(*store.Tx) error) error {
+func (r *Runner) Supersede(ctx context.Context, id int64, end func(*store.Tx) error) error {
 	if end == nil {
-		return fmt.Errorf("runner: retire session %d: nothing ends it", id)
+		return fmt.Errorf("runner: supersede session %d: nothing ends it", id)
 	}
 	return r.shut(ctx, id, "", end, nil)
 }
 
-// shut is Shut, or Retire when end is not nil.
+// shut is Shut, or Supersede when end is not nil.
 func (r *Runner) shut(ctx context.Context, id int64, reason string, end func(*store.Tx) error, also []func(*store.Tx) error) error {
 	remote, err := r.isRemote(ctx, id)
 	if err != nil {

@@ -176,12 +176,12 @@ func TestShutRefusesAReplacedSession(t *testing.T) {
 	}
 }
 
-// Retire ends a session for a newer one with end in place of the Close:
+// Supersede ends a session for a newer one with end in place of the Close:
 // no state event, the thread left as end leaves it, and what Confine gave
 // kept. It refuses, as Shut does, an idle session with input no turn has
 // reported or background tasks still running, wrapping core.ErrBusy, and
 // a closed or replaced session; end then does not run and nothing changes.
-func TestRetireEndsASessionForANewerOne(t *testing.T) {
+func TestSupersedeEndsASessionForANewerOne(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	os.MkdirAll(filepath.Join(root, "state"), 0o700)
@@ -210,6 +210,10 @@ func TestRetireEndsASessionForANewerOne(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Its last turn completed just now: its background tasks still hold it.
+	if _, err := st.DB.Exec(`UPDATE sessions SET updated_at = ? WHERE id = 3`, time.Now().UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
 	unconfined := 0
 	r := &Runner{Store: st, Machine: &session.Machine{Store: st}, Root: root, Unconfine: func(control.ThreadID, int64) { unconfined++ }}
 	ran := 0
@@ -230,33 +234,33 @@ func TestRetireEndsASessionForANewerOne(t *testing.T) {
 		return n
 	}
 	for _, id := range []int64{2, 3} {
-		if err := r.Retire(ctx, id, end(id)); !errors.Is(err, core.ErrBusy) || !errors.Is(err, session.ErrRefused) {
-			t.Fatalf("retire of busy session %d: %v, want ErrBusy", id, err)
+		if err := r.Supersede(ctx, id, end(id)); !errors.Is(err, core.ErrBusy) || !errors.Is(err, session.ErrRefused) {
+			t.Fatalf("supersede of busy session %d: %v, want ErrBusy", id, err)
 		}
 	}
-	if err := r.Retire(ctx, 4, end(4)); err == nil || errors.Is(err, core.ErrBusy) {
-		t.Fatalf("retire of a closed session: %v", err)
+	if err := r.Supersede(ctx, 4, end(4)); err == nil || errors.Is(err, core.ErrBusy) {
+		t.Fatalf("supersede of a closed session: %v", err)
 	}
 	if ran != 0 || count(`SELECT count(*) FROM sessions`) != 4 || count(`SELECT count(*) FROM events`) != 0 {
-		t.Fatalf("a refused retire changed something: end ran %d times", ran)
+		t.Fatalf("a refused supersede changed something: end ran %d times", ran)
 	}
-	if err := r.Retire(ctx, 1, end(1)); err != nil {
+	if err := r.Supersede(ctx, 1, end(1)); err != nil {
 		t.Fatal(err)
 	}
 	if ran != 1 || count(`SELECT count(*) FROM sessions WHERE thread_id = 1 AND state = 'creating'`) != 1 ||
 		count(`SELECT count(*) FROM events`) != 0 || unconfined != 0 {
-		t.Fatalf("after retire: end ran %d times, %d events, unconfined %d", ran, count(`SELECT count(*) FROM events`), unconfined)
+		t.Fatalf("after supersede: end ran %d times, %d events, unconfined %d", ran, count(`SELECT count(*) FROM events`), unconfined)
 	}
 	var thread string
 	st.DB.QueryRow(`SELECT state FROM threads WHERE id = 1`).Scan(&thread)
 	if thread != "idle" {
 		t.Fatalf("thread is %s, as end left it: idle", thread)
 	}
-	// The retired session has a newer one now.
-	if err := r.Retire(ctx, 1, end(1)); !errors.Is(err, session.ErrRefused) || ran != 1 {
-		t.Fatalf("retire again: %v", err)
+	// The superseded session has a newer one now.
+	if err := r.Supersede(ctx, 1, end(1)); !errors.Is(err, session.ErrRefused) || ran != 1 {
+		t.Fatalf("supersede again: %v", err)
 	}
-	if err := r.Retire(ctx, 1, nil); err == nil {
-		t.Fatal("retire with nothing to end it")
+	if err := r.Supersede(ctx, 1, nil); err == nil {
+		t.Fatal("supersede with nothing to end it")
 	}
 }

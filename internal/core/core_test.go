@@ -32,10 +32,10 @@ type fakeRunner struct {
 	// returns, as when an agent could not be stopped.
 	machine *session.Machine
 	shutErr error
-	// beforeRetire, when set, runs in Retire before end does; an error it
-	// returns is Retire's, and end does not run then, as when the runner
+	// beforeSupersede, when set, runs in Supersede before end does; an error it
+	// returns is Supersede's, and end does not run then, as when the runner
 	// refuses a session that has a newer one.
-	beforeRetire func(ctx context.Context, sid int64) error
+	beforeSupersede func(ctx context.Context, sid int64) error
 	// beforeInterrupt, when set, runs once as Interrupt is called, before
 	// it looks at the session's turn. deliverErr, when set, is what the
 	// next Deliver returns, once.
@@ -120,18 +120,18 @@ func (r *fakeRunner) Shut(ctx context.Context, sid int64, reason string, also ..
 	return r.record("shut")
 }
 
-// Retire runs end in a transaction of its own, as the runner does in place
+// Supersede runs end in a transaction of its own, as the runner does in place
 // of a Close, and records the call.
-func (r *fakeRunner) Retire(ctx context.Context, sid int64, end func(*store.Tx) error) error {
-	if r.beforeRetire != nil {
-		if err := r.beforeRetire(ctx, sid); err != nil {
+func (r *fakeRunner) Supersede(ctx context.Context, sid int64, end func(*store.Tx) error) error {
+	if r.beforeSupersede != nil {
+		if err := r.beforeSupersede(ctx, sid); err != nil {
 			return err
 		}
 	}
 	if err := r.machine.Store.Update(ctx, end); err != nil {
 		return err
 	}
-	return r.record(fmt.Sprint("retire ", sid))
+	return r.record(fmt.Sprint("supersede ", sid))
 }
 func (r *fakeRunner) Device(ctx context.Context, sid int64) string {
 	if r.device != nil {
