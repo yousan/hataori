@@ -13,6 +13,8 @@ import (
 // unreadableProcess grants exceptions only to permission-denied procfs
 // records. Other incomplete observations retain their existing refusal/retry.
 // Readable files are always checked, even for an otherwise exempt process.
+// A zombie or dead task's permission-denied records are exempt whatever its
+// command and owner.
 func (c *checker) unreadableProcess(f openFile) (ignore bool, command string) {
 	// Mirror pack pruning also uses processes(), without a workspace root.
 	// Its immediate deletion has neither this boundary nor trash retention.
@@ -75,6 +77,14 @@ func (c *checker) unreadableProcess(f openFile) (ignore bool, command string) {
 	}
 	if name == "" || f.name != "/proc/"+rel+"/"+name+" ("+operation+": Permission denied)" {
 		return false, command
+	}
+	// A zombie or dead task has released its files, working directory and
+	// mappings, whatever its command and owner: it uses nothing. A zombie
+	// thread group leader whose other threads live shows no files even when
+	// readable; those threads are reported, and checked, on their own. The
+	// state comes from the stat pinned above, with the command.
+	if state := strings.Fields(string(stat[end+2:])); len(state) > 0 && (state[0] == "Z" || state[0] == "X") {
+		return true, command
 	}
 	status, err := fs.ReadFile(dir.FS(), "status")
 	if err != nil {

@@ -20,6 +20,7 @@ func TestUnreadableLinuxProcessPolicy(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name, metadata, scenario string
+		state                    string // the task's stat state; "" is S
 		owner                    int
 		mode                     os.FileMode
 		ignore, thread, nofd     bool
@@ -63,6 +64,21 @@ func TestUnreadableLinuxProcessPolicy(t *testing.T) {
 		{name: "cwd still used by ignored command", owner: uid, mode: 0700, ignore: true, scenario: "in use", want: InUse},
 		{name: "cwd still used by other user", mode: 0700, scenario: "in use", want: InUse},
 		{name: "file still used by ignored command", owner: uid, mode: 0700, ignore: true, scenario: "in use file", want: InUse},
+		{name: "own zombie NOFD", owner: uid, mode: 0700, nofd: true, state: "Z"},
+		{name: "own dead NOFD", owner: uid, mode: 0700, nofd: true, state: "X"},
+		{name: "own zombie cwd", owner: uid, mode: 0700, state: "Z"},
+		{name: "own zombie fd 3", owner: uid, mode: 0700, fd: "3", state: "Z"},
+		{name: "own zombie thread", owner: uid, mode: 0700, thread: true, nofd: true, state: "Z"},
+		{name: "other user zombie NOFD private", owner: uid + 1, mode: 0700, nofd: true, state: "Z"},
+		{name: "other user zombie NOFD shared", owner: uid + 1, mode: 0755, nofd: true, state: "Z"},
+		{name: "root zombie NOFD shared", mode: 0755, nofd: true, state: "Z"},
+		{name: "zombie without status", mode: 0755, nofd: true, state: "Z", metadata: "missing status"},
+		{name: "own running NOFD", owner: uid, mode: 0700, nofd: true, state: "R", want: UnknownUse},
+		{name: "own disk sleep NOFD", owner: uid, mode: 0700, nofd: true, state: "D", want: UnknownUse},
+		{name: "own stopped NOFD", owner: uid, mode: 0700, nofd: true, state: "T", want: UnknownUse},
+		{name: "other user running NOFD shared", owner: uid + 1, mode: 0755, nofd: true, state: "R", want: UnknownUse},
+		{name: "live thread of zombie leader", owner: uid, mode: 0700, thread: true, nofd: true, metadata: "zombie leader", want: UnknownUse},
+		{name: "zombie stat of another PID", owner: uid, mode: 0700, nofd: true, metadata: "reused zombie stat", want: UnknownUse},
 		{name: "missing thread marker", mode: 0700, scenario: "missing thread", want: UnknownUse},
 		{name: "missing held marker", mode: 0700, scenario: "missing held FD", want: UnknownUse},
 	} {
@@ -103,11 +119,23 @@ func TestUnreadableLinuxProcessPolicy(t *testing.T) {
 				}
 			}
 			const command = "gpg (agent)"
-			stat := id + " (" + command + ") S 1 2 3\n"
+			state := "S"
+			if tc.state != "" {
+				state = tc.state
+			}
+			stat := id + " (" + command + ") " + state + " 1 2 3\n"
 			status := fmt.Sprintf("Name:\tignored\nUid:\t%d\t%d\t%d\t%d\n", tc.owner, tc.owner, tc.owner, tc.owner)
 			switch tc.metadata {
 			case "bad stat":
 				stat = "99999 (wrong process) S 1\n"
+			case "reused zombie stat":
+				// The pinned entry now belongs to another process.
+				stat = "99999 (" + command + ") Z 1\n"
+			case "zombie leader":
+				// The leader's state never stands in for a live thread's.
+				if err := os.WriteFile(filepath.Join(proc, pid, "stat"), []byte(pid+" ("+command+") Z 1 2 3\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
 			case "bad UID":
 				status = "Uid:\tinvalid\t0\t0\t0\n"
 			case "missing UID":
