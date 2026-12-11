@@ -38,6 +38,7 @@ interface ListProps {
   show: Show; // the active threads or all of them
   open: OpenInChat | null; // what the chats' layout says is open in the chat
   hidden: number; // how many threads the choice hides
+  filtered?: boolean; // there are threads, but the page's filters hide every one
 }
 
 // NarrowList is the page on a narrow screen: the threads that need
@@ -45,7 +46,7 @@ interface ListProps {
 // on is read), then those running, then the rest folded. The rows are the
 // tree's. The choice between the active threads and all of them is the
 // wide page's, kept in the same place.
-export function NarrowList({ threads, attention, now, onOpen, hosts, onOpenHost, show, open, hidden }: ListProps) {
+export function NarrowList({ threads, attention, now, onOpen, hosts, onOpenHost, show, open, hidden, filtered }: ListProps) {
   const every = threads ?? [];
   const all = every.filter((x) => needsAttention(x, attention) || shows(show, x, open));
   const needs = (x: ThreadInfo) => needsAttention(x, attention);
@@ -61,7 +62,7 @@ export function NarrowList({ threads, attention, now, onOpen, hosts, onOpenHost,
   );
   return (
     <nav className="narrow-list tree density-dense" aria-label={t("narrow.label")}>
-      {threads !== null && every.length === 0 && <p className="none">{t("narrow.none")}</p>}
+      {threads !== null && every.length === 0 && <p className="none">{t(filtered ? "tree.noMatch" : "narrow.none")}</p>}
       {every.length > 0 && all.length === 0 && <p className="none">{t("tree.noActive", { n: hidden })}</p>}
       {waiting.length > 0 && (
         <section data-section="attention">
