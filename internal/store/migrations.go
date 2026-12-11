@@ -946,6 +946,7 @@ var migrations = []Migration{
 		`ALTER TABLE supervisor_held ADD COLUMN home INTEGER NOT NULL DEFAULT 0`,
 	)},
 	supervisorFallbackMigration,
+	turnHeadsMigration,
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {
