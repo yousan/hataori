@@ -212,4 +212,38 @@ func TestAcceptedWakeIsWokenOnce(t *testing.T) {
 	if n := woken(log) + woken(log2); n != 1 || len(run.resumed) != 1 || wakePos(t, c) != 10 {
 		t.Fatalf("repeated: %d lines say the supervisor was woken, %d resumes, stored up to %d; want 1, 1, 10:\n%s%s", n, len(run.resumed), wakePos(t, c), log, log2)
 	}
+
+	// The run ends once its agent came up but before the runner handed the
+	// first input over: the session is idle and still holds the wake's key.
+	run, log2 = &refusingRunner{}, new(bytes.Buffer)
+	r, c, log = refusedWake(t, run)
+	r.w.Hook = func(step string) error {
+		if step == "sent" {
+			return errors.New("the run ends here")
+		}
+		return nil
+	}
+	if err := r.attempt(ctx); err == nil {
+		t.Fatal("the hook did not end the run")
+	}
+	if err := c.Machine.Apply(ctx, 1, session.Input{Kind: session.AgentEvent, Agent: agent.Event{Seq: 1, Kind: agent.SessionReady, SessionID: "session-1"}}); err != nil {
+		t.Fatal(err)
+	}
+	var state, first string
+	if err := c.Store.DB.QueryRow(`SELECT state, first_input FROM sessions WHERE id = 1`).Scan(&state, &first); err != nil {
+		t.Fatal(err)
+	}
+	if state != "idle" || !strings.Contains(first, key) {
+		t.Fatalf("session is %s with first input %q; want idle holding %s", state, first, key)
+	}
+	again = wakingOf(&Waker{Core: c, Scope: "c1", Owner: "owner", Log: slog.New(slog.NewTextHandler(log2, nil)), Clock: r.w.Clock, Sleep: r.w.Sleep}, 10)
+	if err := again.load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := again.attempt(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(log2.String(), "level=ERROR") || woken(log2) != 1 || len(run.resumed) != 1 || wakePos(t, c) != 10 {
+		t.Fatalf("launched, not yet handed over: %d lines say the supervisor was woken, %d resumes, stored up to %d; want 1, 1, 10, no error:\n%s%s", woken(log2), len(run.resumed), wakePos(t, c), log, log2)
+	}
 }

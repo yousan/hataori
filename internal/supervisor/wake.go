@@ -1239,8 +1239,10 @@ func (r *waking) attempt(ctx context.Context) error {
 
 // refusedTake reports whether the supervisor's own thread sv took the
 // stored wake's key while the launch it made was refused (#2234): the key
-// started no turn there, and no launch or input waits with it. The core
-// keeps such a key taken, so a Send of it again is ignored as a repeat. A
+// started no turn there, and no launch or input waits with it. A session
+// that came up (idle) holds its first input until the runner hands it
+// over, so that is a launch made, not refused. The core keeps a refused
+// key taken, so a Send of it again is ignored as a repeat. A
 // conversation's reader is not asked: its wake falls back (accepted).
 func (r *waking) refusedTake(ctx context.Context, sv control.ThreadID) (bool, error) {
 	if r.w.target != 0 {
@@ -1254,7 +1256,7 @@ func (r *waking) refusedTake(ctx context.Context, sv control.ThreadID) (bool, er
 	err = r.w.Core.Store.DB.QueryRowContext(ctx, `SELECT
 		EXISTS (SELECT 1 FROM events WHERE thread_id = ? AND kind = 'turn_started' AND json_extract(data, '$.key') = ?),
 		EXISTS (SELECT 1 FROM waiting_inputs WHERE thread_id = ? AND json_extract(input, '$.key') = ?)
-		OR EXISTS (SELECT 1 FROM sessions WHERE thread_id = ? AND state = 'creating'
+		OR EXISTS (SELECT 1 FROM sessions WHERE thread_id = ? AND state IN ('creating', 'idle')
 			AND CASE WHEN json_valid(first_input) THEN json_extract(first_input, '$.key') END = ?)`,
 		int64(sv), r.sending.key, int64(sv), r.sending.key, int64(sv), r.sending.key).Scan(&started, &waiting)
 	if err != nil {
