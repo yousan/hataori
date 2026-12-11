@@ -264,6 +264,46 @@ func TestSwitchAgentOfABusyThreadIsRefused(t *testing.T) {
 	}
 }
 
+// A runner that refuses before it ends the session, because the thread
+// has a newer session already (a wake that could not resume made one), has
+// not switched anything: SwitchAgent returns the refusal, session 0, and
+// writes no event and no inbox row.
+func TestSwitchAgentRetireRefusedForANewerSession(t *testing.T) {
+	f := switchFixture(t)
+	id, old := f.idle(t, "t")
+	var newer int64
+	f.runner.beforeRetire = func(ctx context.Context, sid int64) error {
+		res, err := f.core.Store.DB.ExecContext(ctx, `INSERT INTO sessions (thread_id, agent, state, launch, created_at, updated_at)
+			VALUES (?, 'fake', 'idle', 0, 1, 1)`, int64(id))
+		if err != nil {
+			return err
+		}
+		newer, _ = res.LastInsertId()
+		return fmt.Errorf("fake runner: session %d: its thread has a newer session: %w", sid, session.ErrRefused)
+	}
+	calls := f.runner.Calls()
+	sid, err := f.switchAgent(id, "k", "other", "go")
+	if !errors.Is(err, session.ErrRefused) || sid != 0 {
+		t.Fatalf("switch: %d %v", sid, err)
+	}
+	if newer == 0 {
+		t.Fatal("the runner did not run")
+	}
+	if n := len(f.eventsOf(t, id, "session_replaced")); n != 0 {
+		t.Fatalf("session_replaced events: %d", n)
+	}
+	var keys int
+	if err := f.core.Store.DB.QueryRow(`SELECT count(*) FROM inbox WHERE key LIKE 'switch:%'`).Scan(&keys); err != nil || keys != 0 {
+		t.Fatalf("switch inbox rows: %d %v", keys, err)
+	}
+	if _, _, st, _ := f.sessionOf(t, old); st == control.Closed {
+		t.Fatalf("old session is %s", st)
+	}
+	if f.runner.Calls() != calls {
+		t.Fatalf("runner calls: %s", f.runner.Calls())
+	}
+}
+
 // An unknown agent, one the thread's machine does not offer, and a caller
 // Start would refuse that agent on that machine are refused, and nothing
 // changes.

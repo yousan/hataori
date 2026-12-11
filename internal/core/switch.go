@@ -228,6 +228,9 @@ func (a *api) switchAgent(ctx context.Context, r SwitchRequest) (int64, error) {
 		now := at.UnixMilli()
 		// The old session ends here, with no state event: the thread goes
 		// on in the new one, and is neither closed nor asleep meanwhile.
+		// Unlike Close, this does not restore a set_aside session's
+		// agent_session_id or drop its aside files: a retired session is
+		// never resumed, so there is nothing to restore it for.
 		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET state = ?, launch = 0, updated_at = ? WHERE id = ?`,
 			string(control.Closed), now, old); err != nil {
 			return err
@@ -269,9 +272,10 @@ func (a *api) switchAgent(ctx context.Context, r SwitchRequest) (int64, error) {
 		return sid, err
 	}
 	if err != nil {
-		var started int
-		if qerr := a.c.Store.DB.QueryRowContext(context.WithoutCancel(ctx), `SELECT count(*) FROM sessions WHERE thread_id = ? AND id > ?`,
-			int64(id), old).Scan(&started); qerr != nil || started == 0 {
+		// Retire may refuse before it runs end (the thread has a newer
+		// session already), so a newer session does not show the switch
+		// was recorded. The inbox row the switch's transaction writes does.
+		if recorded, ok, qerr := a.c.switched(context.WithoutCancel(ctx), inboxKey); qerr != nil || !ok || sid == 0 || recorded != sid {
 			return 0, err
 		}
 		// The switch was recorded; only stopping the old agent failed.
