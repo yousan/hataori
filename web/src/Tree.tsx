@@ -1,9 +1,11 @@
+import { MachineStatus } from "./MachineStatus";
+import { threadStateName, visibleState } from "./machine";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type AgentLimits, type ChatLayout, type ClientState, type HostTerminal, type Me, type ScopeInfo, type ThreadInfo } from "./api";
 import { type ChatChannel, type ChatItem, chatTree } from "./chatTree";
 import { hostID, hostMatches } from "./hostTerminals";
 import { t } from "./catalog";
-import { age, contextUse, displayTitle, fullTitle, matches, scopeLabel, stateName, when, windowName } from "./format";
+import { age, contextUse, displayTitle, fullTitle, matches, scopeLabel, when, windowName } from "./format";
 import type { Attention } from "./live";
 import { type OpenInChat, type Show, shows } from "./show";
 import { archivedNode, hostNode, scopeNode, useFolds } from "./folds";
@@ -97,13 +99,13 @@ export function Row(props: {
   level?: number; // in the tree: its depth, 2 when not given
   rail?: Rail;
 }) {
-  const { x, attention, why, selected, onSelect, parent, level, rail } = props;
+  const { x, now, attention, why, selected, onSelect, parent, level, rail } = props;
   const ctx = contextUse(x);
   return (
     <li
       className={(selected ? "row selected" : "row") + railClass(rail)}
       data-thread={x.id}
-      data-state={x.state}
+      data-state={visibleState(x)}
       role={parent ? "treeitem" : "option"}
       aria-level={parent ? (level ?? 2) : undefined}
       data-tree-item={parent ? `thread:${x.id}` : undefined}
@@ -124,8 +126,9 @@ export function Row(props: {
             {displayTitle(x)}
           </span>
           <span className="num">{t("thread.number", { n: x.id })}</span>
-          {x.state !== "asleep" && <span className={`dot state-${x.state}`} data-dot={x.state} title={stateName(x.state)} />}
+          {x.state !== "asleep" && <span className={`dot state-${visibleState(x)}`} data-dot={visibleState(x)} title={threadStateName(x)} />}
         </div>
+        <MachineStatus x={x} now={now} />
         {why && attention && <div className="why">{attentionText(attention)}</div>}
         <div className="line2">
           {x.model && <span className="model">{x.model}</span>}
@@ -214,7 +217,7 @@ function Node(props: {
         {!chat && dots && dots.length > 0 && (
           <span className="dots" data-dots={dots.length}>
             {dots.slice(0, maxDots).map((x) => (
-              <span key={x.id} className={`dot state-${x.state}`} title={stateName(x.state)} />
+              <span key={x.id} className={`dot state-${visibleState(x)}`} title={threadStateName(x)} />
             ))}
           </span>
         )}

@@ -938,6 +938,7 @@ var migrations = []Migration{
 		`ALTER TABLE supervisor_held ADD COLUMN outside TEXT NOT NULL DEFAULT '[]'`,
 	)},
 	supervisorFallbackMigration,
+	turnHeadsMigration,
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {
