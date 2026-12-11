@@ -47,6 +47,8 @@ type Manager struct {
 	locks            sync.Map
 	pinMu            sync.Mutex
 	pins             map[pin]int // snapshots of handoffs still in flight
+	claimsMu         sync.Mutex
+	claims           map[claimKey]*sendClaim
 	recoveryMu       sync.Mutex
 	recoveryReserved map[int64]int64
 	// sessionLimit is overridden only by storage-pruning tests.
@@ -64,7 +66,32 @@ func (m *Manager) Resolve(ctx context.Context, sid int64, client, message string
 	if m.Driver != nil {
 		reader, _ = m.Driver(client).(surface.AttachmentReader)
 	}
-	return m.resolve(ctx, m.Store.DB, sid, message, files, reader, strict, false, nil)
+	return m.resolve(ctx, m.Store.DB, sid, message, files, reader, strict, false, nil, nil)
+}
+
+// ResolveSend resolves the files of an input to a running session, as
+// Resolve does, and returns done, which the caller must call once with
+// whether the input was taken. For required copies, when no caller that
+// resolved the same message took it, done removes the rows and copies those
+// resolutions added, so a refused send leaves the session's attachment area
+// as it found it. Chat attachments are kept: a refused chat message is tried
+// again under its key and reuses them instead of fetching them again.
+func (m *Manager) ResolveSend(ctx context.Context, sid int64, client, message string, files []control.IncomingFile) ([]control.InputFile, func(bool), error) {
+	strict := false
+	for _, f := range files {
+		strict = strict || f.Copy != nil
+	}
+	if !strict {
+		out, err := m.Resolve(ctx, sid, client, message, files)
+		return out, func(bool) {}, err
+	}
+	var reader surface.AttachmentReader
+	if m.Driver != nil {
+		reader, _ = m.Driver(client).(surface.AttachmentReader)
+	}
+	done := func(bool) {}
+	out, err := m.resolve(ctx, m.Store.DB, sid, message, files, reader, true, false, nil, &done)
+	return out, done, err
 }
 
 type ledger interface {
@@ -85,11 +112,14 @@ func (m *Manager) ResolveTx(ctx context.Context, tx *store.Tx, sid int64, messag
 		}
 		created.origin = file.Copy.Session
 	}
-	out, err := m.resolve(ctx, tx, sid, message, files, nil, true, true, created)
+	out, err := m.resolve(ctx, tx, sid, message, files, nil, true, true, created, nil)
 	return out, created.done, err
 }
 
-func (m *Manager) resolve(ctx context.Context, db ledger, sid int64, message string, files []control.IncomingFile, reader surface.AttachmentReader, strict, transactional bool, created *rollbackCopies) ([]control.InputFile, error) {
+// resolve copies files for one message of session sid. Outside a transaction
+// a failure removes the rows and copies this call added; with claim set, a
+// success registers them under the message and sets *claim to its release.
+func (m *Manager) resolve(ctx context.Context, db ledger, sid int64, message string, files []control.IncomingFile, reader surface.AttachmentReader, strict, transactional bool, created *rollbackCopies, claim *func(bool)) (out []control.InputFile, err error) {
 	if message == "" {
 		if strict {
 			return nil, errCopy
@@ -97,8 +127,7 @@ func (m *Manager) resolve(ctx context.Context, db ledger, sid int64, message str
 		return skipped(files, "attachment message identity is missing"), nil
 	}
 	if !transactional {
-		v, _ := m.locks.LoadOrStore(sid, &sync.Mutex{})
-		mu := v.(*sync.Mutex)
+		mu := m.sessionLock(sid)
 		mu.Lock()
 		defer mu.Unlock()
 	}
@@ -112,6 +141,18 @@ func (m *Manager) resolve(ctx context.Context, db ledger, sid int64, message str
 		return skipped(files, "attachment storage is unavailable"), nil
 	}
 	defer root.Close()
+	var own added
+	if !transactional {
+		// Runs before root closes and the session lock is released, so no
+		// other resolution can have reused what this call added.
+		defer func() {
+			if err != nil {
+				m.discard(root, sid, message, own)
+			} else if claim != nil {
+				*claim = m.claim(sid, message, own)
+			}
+		}()
+	}
 	if created != nil {
 		created.root, err = root.OpenRoot(".")
 		if err != nil {
@@ -135,13 +176,13 @@ func (m *Manager) resolve(ctx context.Context, db ledger, sid int64, message str
 					return nil, err
 				}
 			}
-			if err := bindManifest(ctx, db, sid, message, digest); err != nil {
+			own.manifest, err = bindManifest(ctx, db, sid, message, digest)
+			if err != nil {
 				return nil, err
 			}
 			break
 		}
 	}
-	var out []control.InputFile
 	var total int64
 	for i, f := range files {
 		result := control.InputFile{Name: f.Name}
@@ -209,7 +250,7 @@ func (m *Manager) resolve(ctx context.Context, db ledger, sid int64, message str
 		}
 		var digest, identity string
 		var releaseRoom func()
-		full := false
+		noRoom := false
 		if result.Reason == "" {
 			size = int64(len(data))
 			room := func() error {
@@ -233,8 +274,8 @@ func (m *Manager) resolve(ctx context.Context, db ledger, sid int64, message str
 			if err := room(); err != nil {
 				result.Reason = "attachment storage cannot be measured or prepared"
 				if errors.Is(err, errNoRoom) {
-					full = true
 					result.Reason = "session storage limit (100 MB), no safe copy to remove"
+					noRoom = true
 				}
 			} else {
 				name := filename(message, i, f.Name)
@@ -283,7 +324,7 @@ func (m *Manager) resolve(ctx context.Context, db ledger, sid int64, message str
 			releaseRoom()
 		}
 		if strict || f.Copy != nil {
-			if full {
+			if noRoom {
 				// Prepare reads local files into the sending session's
 				// snapshot; copy references go into the receiving session.
 				_, origin := reader.(localReader)
@@ -296,9 +337,16 @@ func (m *Manager) resolve(ctx context.Context, db ledger, sid int64, message str
 		}
 		// Never delete an unrecorded or half-written file: there is no durable
 		// ownership proof for it. Directory accounting still counts its bytes.
-		_, err = db.ExecContext(ctx, `INSERT INTO input_attachments (session_id,message,ordinal,name,path,digest,identity,size,reason) VALUES (?,?,?,?,?,?,?,?,?)`, sid, message, i, result.Name, result.Path, digest, identity, size, result.Reason)
+		res, err := db.ExecContext(ctx, `INSERT INTO input_attachments (session_id,message,ordinal,name,path,digest,identity,size,reason) VALUES (?,?,?,?,?,?,?,?,?)`, sid, message, i, result.Name, result.Path, digest, identity, size, result.Reason)
 		if err != nil {
 			return nil, err
+		}
+		if !transactional {
+			id, err := res.LastInsertId()
+			if err != nil {
+				return nil, err
+			}
+			own.rows = append(own.rows, addedRow{id: id, path: result.Path})
 		}
 		out = append(out, result)
 	}

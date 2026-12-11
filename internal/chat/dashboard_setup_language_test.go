@@ -114,9 +114,9 @@ var setupBranches = []setupBranch{
 	{name: "error", action: "apply", reference: "ds-7", script: []setupReply{{err: errors.New("source gone " + setupLanguageMarker)}},
 		want: func(f *FrontEnd, language string) string {
 			if language == "ja" {
-				return setupFailedJa + dashboardSetupHelp(f)
+				return setupFailedJa + wantDashboardSetupHelp(f, language)
 			}
-			return setupFailedEn + dashboardSetupHelp(f) // existing English help, unchanged
+			return setupFailedEn + wantDashboardSetupHelp(f, language)
 		}},
 	{name: "status-text", action: "status", script: []setupReply{{s: control.DashboardSetupStatus{Reference: "ds-7", Version: "v3", State: "restart_required", Listen: "127.0.0.1:7466", Message: setupBackendMessage}}},
 		want: func(_ *FrontEnd, language string) string {
@@ -128,7 +128,7 @@ var setupBranches = []setupBranch{
 		}},
 	{name: "help", action: "help", script: []setupReply{{s: control.DashboardSetupStatus{State: "help", Message: setupBackendMessage}}},
 		want: func(_ *FrontEnd, language string) string {
-			return setupBackendMessage + "\n\n" + dashboardPrivateRouteHelp() + setupActionsText(language, false)
+			return setupBackendMessage + "\n\n" + wantDashboardPrivateRouteHelp(language) + setupActionsText(language, false)
 		}},
 	{name: "resume-not-ready", action: "resume", reference: "ds-7", script: []setupReply{{s: control.DashboardSetupStatus{Reference: "ds-7", Version: "v3", State: "restart_required", Listen: "127.0.0.1:7466", Message: setupBackendMessage}}},
 		want: func(_ *FrontEnd, language string) string {

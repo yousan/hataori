@@ -502,6 +502,32 @@
     "kind": "text"
   },
   {
+    "id": "command.agent.status",
+    "en": "Thread #{{.thread}}\nAgent: {{.agent}}\nModel: {{.model}}\nEffort: {{.effort}}",
+    "ja": "スレッド #{{.thread}}\nエージェント: {{.agent}}\nモデル: {{.model}}\n推論の強度: {{.effort}}",
+    "params": [
+      "thread",
+      "agent",
+      "model",
+      "effort"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "command.agent.default",
+    "en": "the agent's default",
+    "ja": "エージェントの既定値",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "command.agent.not_worker",
+    "en": "This is no worker thread: /agent shows the agent of a hataori worker thread. Nothing was changed.",
+    "ja": "ここはワーカースレッドではありません。/agent は hataori のワーカースレッドのエージェントを表示します。何も変更していません。",
+    "params": [],
+    "kind": "text"
+  },
+  {
     "id": "command.new.invalid_effort",
     "en": "Nothing was started: effort {{.effort}} is not one of {{.efforts}}.",
     "ja": "何も開始していません。推論の強度 {{.effort}} は {{.efforts}} のいずれでもありません。",

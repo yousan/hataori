@@ -33,8 +33,10 @@ func (e *FullError) Error() string {
 	return fmt.Sprintf("the receiving session's attachment storage limit (%d MB) is reached; nothing was sent", SessionLimit>>20)
 }
 
-// StorageLimit marks the refusal for callers that cannot name this type.
-func (*FullError) StorageLimit() {}
+// StorageLimit marks a refusal for a full attachment storage, for callers
+// that cannot name this type. It refuses required copies that no session
+// room can be made for, and unlike errCopy it names the limit.
+func (*FullError) StorageLimit() bool { return true }
 
 func (e *FullError) Unwrap() error { return errCopy }
 
@@ -44,19 +46,25 @@ type manifestItem struct {
 	SHA256 string
 }
 
-func bindManifest(ctx context.Context, db ledger, sid int64, key, digest string) error {
-	_, err := db.ExecContext(ctx, `INSERT INTO input_attachments(session_id,message,ordinal,name) VALUES(?,?,-1,?) ON CONFLICT DO NOTHING`, sid, key, digest)
+// bindManifest returns the id of the binding row when this call inserted it,
+// or 0 when the key was bound before.
+func bindManifest(ctx context.Context, db ledger, sid int64, key, digest string) (int64, error) {
+	res, err := db.ExecContext(ctx, `INSERT INTO input_attachments(session_id,message,ordinal,name) VALUES(?,?,-1,?) ON CONFLICT DO NOTHING`, sid, key, digest)
 	if err != nil {
-		return err
+		return 0, err
+	}
+	var inserted int64
+	if n, err := res.RowsAffected(); err == nil && n == 1 {
+		inserted, _ = res.LastInsertId()
 	}
 	var bound string
 	if err := db.QueryRowContext(ctx, `SELECT name FROM input_attachments WHERE session_id=? AND message=? AND ordinal=-1`, sid, key).Scan(&bound); err != nil {
-		return err
+		return inserted, err
 	}
 	if bound != digest {
-		return fmt.Errorf("file request key was reused with different files: %w", errCopy)
+		return inserted, fmt.Errorf("file request key was reused with different files: %w", errCopy)
 	}
-	return nil
+	return inserted, nil
 }
 
 func (m *Manager) copyManifest(ctx context.Context, db ledger, files []control.IncomingFile) (string, int64, error) {
@@ -120,7 +128,7 @@ func (m *Manager) Prepare(ctx context.Context, sid int64, key string, files []Lo
 	// Bind the caller's key before any partial preparation. Ordinal -1 is
 	// metadata only and cannot be used as a copy capability. Identical file
 	// sets share one immutable snapshot, reducing conservative retention.
-	if err := bindManifest(ctx, m.Store.DB, sid, key, digest); err != nil {
+	if _, err := bindManifest(ctx, m.Store.DB, sid, key, digest); err != nil {
 		return nil, nil, nil, err
 	}
 	snapshotKey := snapshotPrefix + digest
@@ -136,7 +144,7 @@ func (m *Manager) Prepare(ctx context.Context, sid int64, key string, files []Lo
 	if err := m.room(ctx, sid, 2*int64(total)); err != nil && !errors.Is(err, errNoRoom) {
 		return nil, nil, nil, err
 	}
-	metadata, err = m.resolve(ctx, m.Store.DB, sid, snapshotKey, refs, reader, true, false, nil)
+	metadata, err = m.resolve(ctx, m.Store.DB, sid, snapshotKey, refs, reader, true, false, nil, nil)
 	if err != nil {
 		return nil, nil, nil, err
 	}

@@ -15,15 +15,19 @@ var errInputCopies = errors.New("the required file copies could not be verified 
 
 func refusedInputCopies() error { return fmt.Errorf("%w: %w", errInputCopies, session.ErrRefused) }
 
-// refusedInputCopiesBy names a full attachment storage, which the one who
-// handed the files over can act on; any other cause stays unnamed.
-func refusedInputCopiesBy(err error) error {
-	var full interface {
-		error
-		StorageLimit()
-	}
-	if errors.As(err, &full) {
-		return fmt.Errorf("%w: %s: %w", errInputCopies, full.Error(), session.ErrRefused)
+// inputStorageFull refuses an input whose required copies do not fit in the
+// target session's attachment storage. Its text is the store's, which names
+// the limit; it is still a refusal of the input's copies.
+type inputStorageFull struct{ limit string }
+
+func (e inputStorageFull) Error() string   { return e.limit + ": " + session.ErrRefused.Error() }
+func (e inputStorageFull) Unwrap() []error { return []error{errInputCopies, session.ErrRefused} }
+
+// refusedCopies is the refusal for an error of the attachment store.
+func refusedCopies(err error) error {
+	var limit interface{ StorageLimit() bool }
+	if errors.As(err, &limit) && limit.StorageLimit() {
+		return inputStorageFull{err.Error()}
 	}
 	return refusedInputCopies()
 }
@@ -87,13 +91,17 @@ func (c *Core) prepareStartCopies(ctx context.Context, tx *store.Tx, sid int64, 
 		if ctx.Err() != nil {
 			return in, done, ctx.Err()
 		}
-		return in, done, refusedInputCopiesBy(err)
+		return in, done, refusedCopies(err)
 	}
 	in.Files, in.Attachments = files, nil
 	return in, done, nil
 }
 
-func (c *Core) resolveAttachments(ctx context.Context, sid int64, from, key string, in control.Input) (control.Input, error) {
+// resolveAttachments resolves the files of an input. With done set, for an
+// input to a running session, a store that can sets *done to a release the
+// caller calls once with whether the input was taken; for one that was not,
+// the store removes the copies it added.
+func (c *Core) resolveAttachments(ctx context.Context, sid int64, from, key string, in control.Input, done *func(bool)) (control.Input, error) {
 	if len(in.Attachments) == 0 {
 		return in, nil
 	}
@@ -125,9 +133,19 @@ func (c *Core) resolveAttachments(ctx context.Context, sid int64, from, key stri
 	client, _, _ := people.Split(from)
 	var files []control.InputFile
 	var err error
-	if c.Attachments != nil {
+	sender, ok := c.Attachments.(interface {
+		ResolveSend(context.Context, int64, string, string, []control.IncomingFile) ([]control.InputFile, func(bool), error)
+	})
+	switch {
+	case done != nil && ok:
+		var release func(bool)
+		files, release, err = sender.ResolveSend(ctx, sid, client, key, in.Attachments)
+		if err == nil && release != nil {
+			*done = release
+		}
+	case c.Attachments != nil:
 		files, err = c.Attachments.Resolve(ctx, sid, client, key, in.Attachments)
-	} else {
+	default:
 		for _, f := range in.Attachments {
 			if f.Copy != nil {
 				return in, fmt.Errorf("attachment storage is unavailable; nothing was sent")
@@ -140,7 +158,7 @@ func (c *Core) resolveAttachments(ctx context.Context, sid int64, from, key stri
 			if ctx.Err() != nil {
 				return in, ctx.Err()
 			}
-			return in, refusedInputCopiesBy(err)
+			return in, refusedCopies(err)
 		}
 		return in, err
 	}
