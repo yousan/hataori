@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -119,10 +120,16 @@ func TestLoginTextEnglishMatchesProducer(t *testing.T) {
 								}
 								f.fe.Instance = p.Instance
 								f.fe.loginState().flows[loginKey{o.agent, o.id}] = flow
-								want := f.fe.loginMessage(ctx, o)
+								// The pre-catalog producer is kept as the
+								// fallback; the message without a language
+								// set is the composer's.
+								want := englishLoginMessage(f.fe.loginPresentation(ctx, o), loginKey{o.agent, o.id}.token())
 								got, err := c.outage(p)
 								if err != nil || got.Text != want.Text {
-									t.Fatal("English differs from the current producer")
+									t.Fatal("English differs from the pre-catalog producer")
+								}
+								if shown := f.fe.loginMessage(ctx, o); !reflect.DeepEqual(shown, want) {
+									t.Fatal("the message without a language differs from the pre-catalog producer")
 								}
 								label := ""
 								if len(want.Choices) != 0 {

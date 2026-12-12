@@ -153,7 +153,7 @@ func TestDashboardLinkRefusalLanguage(t *testing.T) {
 					want = w.ja
 				}
 				if b.help {
-					want += dashboardSetupHelp(f.fe) // existing English help, unchanged
+					want += wantDashboardSetupHelp(f.fe, language) // the requester's language too
 				}
 
 				f.settled(t, chanConv)

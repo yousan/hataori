@@ -19,7 +19,7 @@ Programs outside the daemon (the `hataori` command, a supervisor, a dashboard, p
 
 ## Versions
 
-The protocol version is `major.minor`, now **4.13**. Both hellos carry it.
+The protocol version is `major.minor`, now **4.14**. Both hellos carry it.
 
 - A client and a daemon whose **major** numbers differ refuse each other. The refusal names both versions, for example `protocol version mismatch: client speaks 2.0, daemon speaks 3.0`.
 - With the same major number and different minor numbers they work together.
@@ -386,7 +386,7 @@ Result: `LinkRef`
 
 ### Operation `Close`
 
-Since 2.3. Ends the agent process of an idle, asleep or failed thread and closes the thread: its state becomes `closed`, its workspace stays as it is, and a message does not wake it (`Send` answers `closed`). It answers once the agent process has ended. A thread with a turn running, a question open or a session starting is answered `refused`; stop the turn first. So is an idle thread whose last turn left background tasks running, as the idle period does not put one to sleep (a turn ended by a `Stop` does not hold it open, and one that failed or was interrupted otherwise only until the thread's session has had no event for an hour), and an idle thread with a message or an answer that was accepted and that no turn has reported yet, such as a message sent while a turn ran, which waits for that turn to end: nothing changes, and the message's turn runs; close again once it has. Closing a closed thread does not close it again, but stops its agent if that still runs, as after a stop that failed. A failed session that its thread has already replaced is answered `refused`. Whether the caller may close the thread is checked as for `Stop`: the owner or a person of the thread's scope; anyone else is answered `forbidden`, nothing changes and one log line is written.
+Since 2.3. Ends the agent process of an idle, asleep or failed thread and closes the thread: its state becomes `closed`, its workspace stays as it is, and a message does not wake it (`Send` answers `closed`). It answers once the agent process has ended. A thread with a turn running, a question open or a session starting is answered `refused`; stop the turn first. So is an idle thread whose last turn left background tasks running, for as long as they hold off the idle period's sleep ([design section 4.5](design/overview.md#45-sleep-wake-restart)): those of a turn that completed until the thread's session has had no event for six hours, after which the idle period puts the thread to sleep and `Close` closes it; those of a turn that failed, met a usage limit or was interrupted other than by a `Stop` only until the session has had no event for an hour, except that a turn that failed only because its input was not delivered or not taken holds as long as the newest turn before it that did not fail so, six hours after a turn that completed with background tasks; a turn ended by a `Stop` does not hold it open. So is an idle thread with a message or an answer that was accepted and that no turn has reported yet, such as a message sent while a turn ran, which waits for that turn to end: nothing changes, and the message's turn runs; close again once it has. Closing a closed thread does not close it again, but stops its agent if that still runs, as after a stop that failed. A failed session that its thread has already replaced is answered `refused`. Whether the caller may close the thread is checked as for `Stop`: the owner or a person of the thread's scope; anyone else is answered `forbidden`, nothing changes and one log line is written.
 
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
@@ -811,7 +811,7 @@ Result: `ForgeAnswer`
 
 ### Operation `Remind`
 
-Since 3.32. Sets a reminder of the caller's scope, a wake of its supervisor at a time it asks for, with a note that the wake gives back; or cancels an open one by its number (design, section 7.1). Exactly one of `at`, `delay` and `cancel` is given. The time is from 5 minutes to 7 days ahead, and `note`, which a reminder that is set needs, is at most 1024 bytes. At most `supervisor.reminders_max` reminders of a scope are open, each until its wake was given; one that a wake already being given carries counts still, and cannot be cancelled any more. Anything else is answered `error` with the reason in its message, and nothing changes. A reminder that is set counts as one send of the supervisor's `sends_per_hour`, whatever becomes of it, and over that budget it is `forbidden`; a cancel counts as none. Reminders are the scope's, kept in the store: a daemon restart keeps them, and a new supervisor thread of the scope gets the open ones. Each wakes once. Only the daemon answers it, on a supervisor's token connection, in every autonomy. Every other connection reaches the core, which answers `not_supported`, as a daemon before 3.32 does. The call is not safe to repeat: each that is answered sets a reminder of its own.
+Since 3.32. Sets a reminder of the caller's scope, a wake of its supervisor at a time it asks for, with a note that the wake gives back; or cancels an open one by its number (design, section 7.1). Exactly one of `at`, `delay` and `cancel` is given. The time is from 5 minutes to 7 days ahead, and `note`, which a reminder that is set needs, is at most 1024 bytes. At most `supervisor.reminders_max` reminders of a scope are open, each until its wake was given; one that a wake already being given carries counts still, and cannot be cancelled any more. Anything else is answered `error` with the reason in its message, and nothing changes. A reminder that is set counts as one send of the supervisor's `sends_per_hour`, whatever becomes of it, and over that budget it is `forbidden`; a cancel counts as none. Reminders are kept in the store: a daemon restart keeps them. One that a conversation sets wakes that conversation, and the scope's own supervisor thread when it is closed, failed or gone; one that the own thread set, or one set before reminders kept their thread, is the own thread's, and a new own thread of the scope gets the open ones (#878). A connection cancels its own thread's reminders only: another thread's is answered `error` in the same words as one that is not there. The conversations of a scope together hold at most half of `reminders_max` open; the own thread may fill the rest. This changes no encoding or protocol version. Each wakes once. Only the daemon answers it, on a supervisor's token connection, in every autonomy. Every other connection reaches the core, which answers `not_supported`, as a daemon before 3.32 does. The call is not safe to repeat: each that is answered sets a reminder of its own.
 
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
@@ -2238,13 +2238,14 @@ A turn failed with reason `login`, and a login outage of the agent opened. An ag
 
 ### Event `session_replaced`
 
-The agent no longer had the conversation, or, since 3.28, a start that files blocked goes on: the owner let them through (`Trust`), or a person chose to start without the repository's settings (`StartWithoutSettings`); a new session started in the same workspace.
+The agent no longer had the conversation, or, since 3.28, a start that files blocked goes on: the owner let them through (`Trust`), or a person chose to start without the repository's settings (`StartWithoutSettings`), or, since 4.14, a person switched an idle worker thread to another agent; a new session started in the same workspace. A switch ends the earlier session with no `state` event: the thread goes on in the new one, and the turns the earlier session ran stay with it.
 
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
-| `session` | integer | required | the session that could not be resumed, or that a start-up dialog blocked |
+| `session` | integer | required | the session that could not be resumed, that a start-up dialog blocked, or whose agent was switched |
 | `new_session` | integer | required | the new session |
-| `reason` | string | required | `cannot resume`, `trusted` or `without project settings` (both since 3.28) |
+| `reason` | string | required | `cannot resume`, `trusted` or `without project settings` (both since 3.28), or `agent switched` (since 4.14) |
+| `agent` | string | optional | the registered name of the agent the new session runs on; present for `agent switched`; since 4.14 |
 
 ### Event `start_chosen`
 

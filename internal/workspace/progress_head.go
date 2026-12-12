@@ -15,7 +15,7 @@ import (
 // This file reads which commit a local workspace's HEAD names, for the loop
 // guard's progress facts (#1739): one observation of one path the caller
 // chose. The caller binds it to a scope, session, turn and workspace; this
-// reads nothing else and is not wired to any caller yet.
+// reads nothing else. ObserveTurnHead (turn_head.go) is its caller.
 //
 // The read changes nothing and asks no remote. git runs with an environment
 // built here, not the daemon's: no system or global configuration, the

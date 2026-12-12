@@ -147,7 +147,8 @@ func (a *Adapter) confinedLaunch(spec agent.Spec) (launch agent.Launch, launchEr
 	if err != nil {
 		return refuse("bubblewrap is required for configuration and authentication isolation")
 	}
-	cli, err := exec.LookPath(a.command)
+	// Resolve once, on the session PATH, and probe and launch that one file.
+	cli, err := resolveCommand(a.command, a.sessionEnv(spec))
 	if err != nil {
 		return refuse("Codex executable is unavailable")
 	}
@@ -155,9 +156,10 @@ func (a *Adapter) confinedLaunch(spec agent.Spec) (launch agent.Launch, launchEr
 	if err != nil {
 		return refuse("cannot resolve Codex executable")
 	}
-	version, _, err := a.run(context.Background(), spec, "--version")
+	version, _, err := a.runPath(context.Background(), spec, cli, "--version")
 	if err != nil {
-		return refuse("requires the verified CLI " + confinedVersion)
+		// The executable did not run or failed: name it, not the version.
+		return refuse("the --version probe failed: " + err.Error())
 	}
 	if installed := strings.TrimSpace(string(version)); installed != confinedVersion {
 		installed = reportedCLIVersion(version)
@@ -168,7 +170,7 @@ func (a *Adapter) confinedLaunch(spec agent.Spec) (launch agent.Launch, launchEr
 	}
 	versionVerified = true
 
-	_, status, err := a.run(context.Background(), spec, "login", "status")
+	_, status, err := a.runPath(context.Background(), spec, cli, "login", "status")
 	if err != nil || strings.TrimSpace(string(status)) != "Logged in using ChatGPT" {
 		return refuse("existing ChatGPT CLI authentication is required; no API-key fallback is used")
 	}

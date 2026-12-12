@@ -27,6 +27,11 @@ import (
 // text, and confirms once the cursor is on it. Any other screen gets no
 // key, and the start fails on its timeout.
 //
+// The MCP server dialog (#2254): when trusting the folder loads .mcp.json,
+// 2.1.341 asks next which of its servers to use. Whether hataori answers it,
+// and how, is not decided (#852): the codec knows it only by its text as
+// captured, sends no key, and the start fails at once, naming it.
+//
 // When the folder holds files that trusting it loads, such as a project
 // settings file, the dialog names them on one more line (2.1.328, #423),
 // and 2.1.329 draws a warning above it when they declare hooks (#592).
@@ -905,6 +910,8 @@ type screenState struct {
 	anyway  bool      // pasteWait passed: the first input goes without the screen's word
 	resumed bool      // watched again for a later input (resume): seen starts mid-stream
 	fence   int       // how much of seen came before the last Enter
+	looked  bool      // the screen as it stands was read for the MCP server dialog
+	over    bool      // the codec stopped reading the screen of this start: unreadable, or the start failed
 }
 
 // fullClear erases the whole screen. The CLI sends it, then the cursor
@@ -1048,17 +1055,19 @@ func boxHolds(screen []string, text string) bool {
 // tickScreen notes when the screen last changed, and returns the key the
 // trust dialog needs now, if the screen shows it and has not changed for
 // screenSettle. A move is sent only once the screen shows where the last
-// one took the cursor.
+// one took the cursor. Until the CLI starts, also after the trust dialog
+// was confirmed, a settled screen that shows the MCP server dialog ends the
+// start.
 func (c *codec) tickScreen(now time.Time) Actions {
 	s := &c.scr
 	if !c.watch || len(s.seen) == 0 {
 		return Actions{}
 	}
 	if s.changed {
-		s.changed, s.quiet, s.still = false, now, now
+		s.changed, s.quiet, s.still, s.looked = false, now, now, false
 		return Actions{}
 	}
-	if c.started || s.done {
+	if c.started || s.over || (s.done && s.looked) {
 		return Actions{}
 	}
 	if s.quiet.IsZero() || now.Sub(s.quiet) < screenSettle {
@@ -1066,7 +1075,17 @@ func (c *codec) tickScreen(now time.Time) Actions {
 	}
 	screen, ok := renderScreen(s.seen)
 	if !ok {
-		s.done = true // a screen it cannot read: no key, ever
+		s.done, s.over = true, true // a screen it cannot read: no key, ever
+		return Actions{}
+	}
+	s.looked = true
+	if mcpServerDialog(screen) {
+		// Not answered (#852): the start fails now, naming the dialog.
+		s.done, s.over = true, true
+		return c.events(agent.Event{Kind: agent.SessionEnded, Reason: agent.BlockedAtStart,
+			Text: mcpBlockedText(lineTexts(screen), c.cliVersion.Load())})
+	}
+	if s.done {
 		return Actions{}
 	}
 	cursor, yes, files, ok := trustDialog(screen, c.spec.Dir)
@@ -1075,9 +1094,9 @@ func (c *codec) tickScreen(now time.Time) Actions {
 	}
 	if refused := c.untrusted(files); len(refused) > 0 {
 		// Not answered: the start fails now, naming what the dialog loads.
-		s.done = true
+		s.done, s.over = true, true
 		return c.events(agent.Event{Kind: agent.SessionEnded, Reason: agent.BlockedAtStart, Trust: files,
-			Text: blockedText(lineTexts(screen))})
+			Text: blockedText(lineTexts(screen), c.cliVersion.Load())})
 	}
 	// A key that was not handed over is pressed on a later Tick.
 	quiet, moved, from, mark := s.quiet, s.moved, s.from, s.mark
@@ -1107,8 +1126,8 @@ func (c *codec) tickScreen(now time.Time) Actions {
 // dialog (#589): why hataori stopped, in plain words, and the dialog as the
 // CLI drew it, from its warning on, one quoted line each. What to do next
 // is the front end's to say: it knows its choices (the state event's
-// trust names the files, #590).
-func blockedText(screen []string) string {
+// trust names the files, #590). Then the CLI's version, when it was read.
+func blockedText(screen []string, version string) string {
 	var b strings.Builder
 	b.WriteString("hataori did not answer Claude Code's folder-trust dialog for you, because the dialog names files of the repository: " +
 		"trusting the folder lets the repository's own settings run commands without asking. " +
@@ -1118,6 +1137,9 @@ func blockedText(screen []string) string {
 		for _, l := range lines {
 			b.WriteString("\n> " + l)
 		}
+	}
+	if version != "" {
+		b.WriteString("\nClaude Code version: " + version)
 	}
 	return b.String()
 }
@@ -1155,6 +1177,67 @@ func dialogBody(screen []string) []string {
 		}
 	}
 	return out
+}
+
+// The MCP server dialog as 2.1.341 draws it (testdata/2.1.341/trust_mcp_one,
+// trust_mcp_three): below a top rule, a header for one server, which names
+// it, or for several; a passage about what servers may do; the choices; and
+// a footer. With one server the choices are to use it, to use it and all
+// future ones, or to go on without it; with several, a checked list of them.
+var (
+	mcpHeaderOne  = regexp.MustCompile(`^New MCP server found in this project: \S.*$`)
+	mcpHeaderMany = regexp.MustCompile(`^[0-9]+ new MCP servers found in this project$`)
+)
+
+const mcpWarning = "MCP servers may execute code or access system resources. All tool calls require approval."
+
+// mcpFooters are the dialog's last line, for one server and for several.
+var mcpFooters = []string{
+	"enter to confirm · esc to reject",
+	"space to select · esc to reject all",
+}
+
+// mcpServerDialog reports whether the screen shows the MCP server dialog:
+// its top rule, then its header, its warning and, last, its footer.
+func mcpServerDialog(screen []screenLine) bool {
+	raw, ok := belowNotice(trimBlank(screen))
+	if !ok {
+		return false
+	}
+	lines := trimLines(lineTexts(raw))
+	if len(lines) < 4 || !isRule(lines[0]) || !slices.Contains(mcpFooters, lines[len(lines)-1]) {
+		return false
+	}
+	if !mcpHeaderOne.MatchString(lines[1]) && !mcpHeaderMany.MatchString(lines[1]) {
+		return false
+	}
+	return strings.Contains(joined(lines[2:len(lines)-1]), mcpWarning)
+}
+
+// mcpBlockedText is what a person reads of a start blocked at the MCP
+// server dialog: why hataori stopped, the dialog as the CLI drew it, one
+// quoted line each, and the CLI's version, when it was read.
+func mcpBlockedText(screen []string, version string) string {
+	var b strings.Builder
+	b.WriteString("hataori stopped at Claude Code's MCP server dialog and did not answer it: " +
+		"trusting the folder loaded .mcp.json, and Claude Code asks which of the MCP servers it declares to use. " +
+		"hataori does not answer this dialog yet, so the session did not start.")
+	var lines []string
+	for _, l := range trimLines(screen) {
+		if l != "" && !isRule(l) {
+			lines = append(lines, l)
+		}
+	}
+	if len(lines) > 0 {
+		b.WriteString("\nClaude Code showed:")
+		for _, l := range lines {
+			b.WriteString("\n> " + l)
+		}
+	}
+	if version != "" {
+		b.WriteString("\nClaude Code version: " + version)
+	}
+	return b.String()
 }
 
 // settingsFiles are the files --setting-sources user leaves out: a launch
