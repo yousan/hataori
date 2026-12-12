@@ -3129,6 +3129,9 @@ func TestSyntheticExecutableLookupEligibility(t *testing.T) {
 type syntheticProcessProof struct {
 	Top, Calls, FaultCalls, Scenario string
 	PID, Thread, FD, Kind, Name      string
+	// ScenarioCalls, if set, are the calls that report the scenario's
+	// records instead of FaultCalls.
+	ScenarioCalls string
 }
 
 // A private test-binary subprocess models the policy boundary. It reads only
@@ -3170,6 +3173,10 @@ func TestSyntheticProcessProofLsofHelper(t *testing.T) {
 		fail()
 	}
 	active := slices.Contains(strings.Split(cfg.FaultCalls, ","), strconv.Itoa(call))
+	scenario := active
+	if cfg.ScenarioCalls != "" {
+		scenario = slices.Contains(strings.Split(cfg.ScenarioCalls, ","), strconv.Itoa(call))
+	}
 	if (cfg.Scenario == "command failure before" && call == 1) || (cfg.Scenario == "command failure after" && call == 2) {
 		fmt.Fprintln(os.Stderr, "synthetic lsof command failure")
 		os.Exit(1)
@@ -3250,15 +3257,15 @@ func TestSyntheticProcessProofLsofHelper(t *testing.T) {
 		process(parent, thread)
 		file(held, "DIR", dev, ino, cfg.Top)
 	}
-	if active && cfg.Scenario == "in use" {
+	if scenario && cfg.Scenario == "in use" {
 		process("54321", "")
 		file("cwd", "DIR", dev, ino, cfg.Top)
 	}
-	if active && cfg.Scenario == "in use file" {
+	if scenario && cfg.Scenario == "in use file" {
 		process(cfg.PID, "")
 		file("9", "REG", dev, ino, cfg.Top+"/file")
 	}
-	if active && cfg.Scenario == "unidentified file" {
+	if scenario && cfg.Scenario == "unidentified file" {
 		process("54321", "")
 		file("9", "REG", "", "", "/synthetic/outside")
 	}

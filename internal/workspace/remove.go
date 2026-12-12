@@ -2714,7 +2714,7 @@ func (c *checker) processes() error {
 	// A descriptor may close while lsof reads it. Discard an incomplete
 	// proof and try the whole step again, at most three times. Permission
 	// failures are not transient and still refuse immediately, unless the
-	// thread they name has exited since (see unreadableProcess).
+	// process or thread they name has exited since (see unreadableProcess).
 	for attempt := 0; ; attempt++ {
 		// lsof is asked before and after the workspace is read: before, what a
 		// process uses then is still found where it makes directories and goes on

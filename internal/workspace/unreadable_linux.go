@@ -16,8 +16,9 @@ import (
 // Readable files are always checked, even for an otherwise exempt process.
 // A zombie or dead task's permission-denied records are exempt whatever its
 // command and owner.
-// gone reports a thread whose procfs entry no longer exists; with last set,
-// the thread group leader's entry decides instead.
+// gone reports a process or thread whose procfs entry no longer exists;
+// with last set, an exited process is ignored and an exited thread's group
+// leader's entry decides instead.
 func (c *checker) unreadableProcess(f openFile, last bool) (ignore bool, command string, gone bool) {
 	// Mirror pack pruning also uses processes(), without a workspace root.
 	// Its immediate deletion has neither this boundary nor trash retention.
@@ -42,12 +43,18 @@ func (c *checker) unreadableProcess(f openFile, last bool) (ignore bool, command
 	// Pin this proc entry: PID reuse must not combine different processes'
 	// command and credentials. A process that exits makes the reads fail.
 	dir, err := os.OpenRoot(filepath.Join(proc, rel))
-	if err != nil && f.thread != "" && errors.Is(err, fs.ErrNotExist) {
-		// A short-lived thread may exit after lsof reports it. Ask for a new
-		// proof first; on the last attempt, its thread group leader's
-		// credentials decide under the same rules.
+	if err != nil && errors.Is(err, fs.ErrNotExist) {
+		// A short-lived process or thread may exit after lsof reports it.
+		// Ask for a new proof first. On the last attempt, a process that has
+		// exited holds nothing, as long as procfs itself is still there;
+		// for a thread, its thread group leader's credentials decide under
+		// the same rules.
 		if !last {
 			return false, "", true
+		}
+		if f.thread == "" {
+			st, err := os.Stat(proc)
+			return err == nil && st.IsDir(), "", false
 		}
 		id = f.pid
 		dir, err = os.OpenRoot(filepath.Join(proc, f.pid))
