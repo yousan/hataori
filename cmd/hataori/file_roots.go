@@ -1,0 +1,142 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/yousan/hataori/internal/chat"
+	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/runner"
+)
+
+// errFileOwner refuses a file_out whose session is not a stored session of
+// its thread: neither policy can be chosen for it.
+var errFileOwner = errors.New("the session is not one of the thread's")
+
+// fileRoots is a chat front end's FileRoots for the instance at root.
+// Which roots a thread's files may come from is decided from what is stored
+// with the thread and its session, never from the event alone: a session
+// that is not the thread's is refused, whatever the thread is.
+//
+// An ordinary thread's files come from its workspace and the session's
+// state directory, as before. A confined thread's come only from its own
+// directory, the scope's, and only when that directory is proved to share
+// no directory with the instance's state tree, which holds every session's
+// state and the attachments given to it (confinedFileRoots).
+func fileRoots(db *sql.DB, workspace func(context.Context, control.ThreadID) (string, error), root string) func(context.Context, control.ThreadID, int64) ([]string, error) {
+	return func(ctx context.Context, id control.ThreadID, session int64) ([]string, error) {
+		var confined bool
+		err := db.QueryRowContext(ctx, `SELECT t.confined FROM sessions s JOIN threads t ON t.id = s.thread_id
+			WHERE s.id = ? AND t.id = ?`, session, int64(id)).Scan(&confined)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, fmt.Errorf("file roots: session %d of thread %d: %w", session, id, errFileOwner)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("file roots: session %d of thread %d: %w", session, id, err)
+		}
+		dir, err := workspace(ctx, id) // as stored with the thread
+		if err != nil {
+			return nil, err
+		}
+		if !confined {
+			return []string{dir, runner.StateDir(root, session)}, nil
+		}
+		return confinedFileRoots(root, dir, session)
+	}
+}
+
+// confinedFileRoots returns the directory a confined thread's files may be
+// posted from: dir, the thread's own, spelled without symbolic links. The
+// private trees it must not share a directory with are the instance's state
+// tree and, inside it, the session's state directory and the attachments
+// given to the session; chat.PlanConfinedFileRoots decides from their
+// identities (dirIdentity), and any identity that cannot be proved refuses.
+func confinedFileRoots(root, dir string, session int64) ([]string, error) {
+	state := filepath.Join(root, "state")
+	sessionDir := runner.StateDir(root, session)
+	attachmentDir := filepath.Join(sessionDir, "attachments")
+
+	publish, real := dirIdentity(dir)
+	var private chat.ConfinedPrivateFileRoots
+	// The whole state tree holds every session's directory, so a private
+	// directory that is not there yet is covered by its nearest existing
+	// ancestor below it; the tree itself must be proved.
+	stateID, _ := dirIdentity(state)
+	private.State = append(private.State, stateID)
+	held := stateID
+	if _, err := os.Lstat(sessionDir); err == nil {
+		id, _ := dirIdentity(sessionDir)
+		private.State = append(private.State, id)
+		held = id
+	}
+	if _, err := os.Lstat(attachmentDir); err == nil {
+		held, _ = dirIdentity(attachmentDir)
+	}
+	private.Attachments = []chat.FileRootIdentity{held}
+
+	ids, err := chat.PlanConfinedFileRoots([]chat.ConfinedFileRoot{{Identity: publish, Purpose: chat.ConfinedFileRootPublish}}, private)
+	if err != nil {
+		return nil, err
+	}
+	if len(ids) != 1 || ids[0] != publish.Lineage[len(publish.Lineage)-1] {
+		return nil, chat.ErrConfinedFileRoots
+	}
+	return []string{real}, nil
+}
+
+// maxDirDepth bounds the walk up a directory's parents.
+const maxDirDepth = 1024
+
+// dirIdentity returns the identity of directory p for
+// chat.PlanConfinedFileRoots, and p spelled without symbolic links. Its
+// lineage is taken from the system's own parents, by following ".." from p
+// up to the directory that is its own parent, so another spelling of the
+// same directory (a symbolic link, a firmlink) gives the same lineage, and
+// each directory is named by its device and inode, not by its path. It is
+// verified only when every step is a directory the system names and p still
+// names the directory the walk started from; anything else leaves it
+// unknown, which refuses.
+func dirIdentity(p string) (chat.FileRootIdentity, string) {
+	var unknown chat.FileRootIdentity
+	if !filepath.IsAbs(p) {
+		return unknown, ""
+	}
+	real, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return unknown, ""
+	}
+	var lineage []string
+	cur := real
+	for range maxDirDepth {
+		fi, err := os.Stat(cur)
+		if err != nil || !fi.IsDir() {
+			return unknown, ""
+		}
+		id, ok := fileID(fi)
+		if !ok {
+			return unknown, ""
+		}
+		if len(lineage) > 0 && lineage[len(lineage)-1] == id {
+			// The namespace root: its parent is itself.
+			for i, j := 0, len(lineage)-1; i < j; i, j = i+1, j-1 {
+				lineage[i], lineage[j] = lineage[j], lineage[i]
+			}
+			// p must still name the directory the walk started from.
+			fi, err := os.Stat(p)
+			if err != nil {
+				return unknown, ""
+			}
+			if id, ok := fileID(fi); !ok || id != lineage[len(lineage)-1] {
+				return unknown, ""
+			}
+			return chat.FileRootIdentity{Lineage: lineage, Observation: chat.FileRootVerified}, real
+		}
+		lineage = append(lineage, id)
+		cur += string(filepath.Separator) + ".."
+	}
+	return unknown, ""
+}

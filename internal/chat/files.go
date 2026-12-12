@@ -19,12 +19,23 @@ import (
 // event: the files, as many per message as the service takes, the caption
 // with the first; then one line for each file that is not posted.
 func (f *FrontEnd) fileRows(ctx context.Context, e control.Event, conv surface.Conversation, session int64, paths []string, caption string) []Row {
+	var confined bool
+	var policyErr error
+	if f.ConfinedFiles != nil {
+		confined, policyErr = f.ConfinedFiles(ctx, e.Thread)
+	}
 	var roots []string
 	var rootErr error
-	if f.FileRoots != nil {
+	switch {
+	case policyErr != nil:
+		rootErr = policyErr
+	case f.FileRoots != nil:
 		roots, rootErr = f.FileRoots(ctx, e.Thread, session)
-	} else {
+	default:
 		rootErr = fmt.Errorf("no file roots")
+	}
+	if rootErr != nil {
+		f.Log.Warn("chat: the place of the files handed over cannot be checked", "thread", e.Thread, "session", session, "err", rootErr)
 	}
 	lim := f.Driver.Limits()
 	var files []surface.File
@@ -32,8 +43,14 @@ func (f *FrontEnd) fileRows(ctx context.Context, e control.Event, conv surface.C
 	for i, p := range paths {
 		name := filepath.Base(p)
 		// A copy made when the event was read before is what is posted.
+		// A confined thread's copies are kept apart: a copy taken under
+		// the ordinary roots, which hold the session's state, is never
+		// posted for it, and is left in place.
 		copyName := filepath.Join(fmt.Sprint(e.Pos), fmt.Sprint(i))
-		if dst := filepath.Join(f.FileDir, copyName); f.FileDir != "" {
+		if confined {
+			copyName = filepath.Join(fmt.Sprint(e.Pos), "confined", fmt.Sprint(i))
+		}
+		if dst := filepath.Join(f.FileDir, copyName); f.FileDir != "" && policyErr == nil {
 			if _, err := os.Stat(dst); err == nil {
 				files = append(files, surface.File{Name: name, Path: dst})
 				continue
@@ -44,6 +61,10 @@ func (f *FrontEnd) fileRows(ctx context.Context, e control.Event, conv surface.C
 			continue
 		}
 		real, ok := within(p, roots)
+		if !ok && confined {
+			notices = append(notices, "File "+name+" was not posted: only files in this thread's directory are posted.")
+			continue
+		}
 		if !ok {
 			notices = append(notices, "File "+name+" was not posted: it is outside the workspace and the session's directory.")
 			continue

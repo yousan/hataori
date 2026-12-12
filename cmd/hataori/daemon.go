@@ -1140,13 +1140,8 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 			ProgressLogs:     progressLogs,
 			ProgressLogModes: progressModes,
 			FileDir:          filepath.Join(root, "state", "chat", name, "files"),
-			FileRoots: func(ctx context.Context, id control.ThreadID, session int64) ([]string, error) {
-				dir, err := c.WorkspaceDir(ctx, id) // as stored with the thread
-				if err != nil {
-					return nil, err
-				}
-				return []string{dir, runner.StateDir(root, session)}, nil
-			}}
+			FileRoots:        fileRoots(st.DB, c.WorkspaceDir, root),
+			ConfinedFiles:    c.Confined}
 		if cfg.ReportOffers {
 			fe.ReportTracker = tracker
 			fe.ReportPrivacyNote = cfg.ReportPrivacyNote
