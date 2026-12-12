@@ -61,7 +61,10 @@ class Collector:
             if kind == "GUILD_CREATE":
                 data = {k: data[k] for k in GUILD_FIELDS if k in data}
                 kept["trimmed"] = True
-                steps.append("guild-create")
+                if (data.get("unavailable") is not True
+                        and isinstance(data.get("channels"), list)
+                        and isinstance(data.get("threads"), list)):
+                    steps.append("guild-create")
                 self.channels = {c["id"]: dict(c) for c in data.get("channels", [])}
                 if any(c.get("flags", 0) & OBFUSCATED for c in self.channels.values()):
                     steps.append("guild-obfuscated")
@@ -69,22 +72,27 @@ class Collector:
                 self.channels[data["id"]] = dict(data)
                 steps.append("channel-create")
             elif kind == "CHANNEL_UPDATE":
-                previous = self.channels.get(data["id"], {})
+                previous = self.channels.get(data["id"])
+                known = previous is not None
+                previous = previous or {}
                 for field, step in (("name", "channel-rename"), ("parent_id", "channel-move"),
                                     ("position", "channel-position")):
+                    if field == "name" and (previous.get("flags", 0) | data.get("flags", 0)) & OBFUSCATED:
+                        continue  # Masking/revealing a name is not a rename observation.
                     if field in previous and field in data and previous[field] != data[field]:
                         steps.append(step)
-                if (data.get("flags", 0) & OBFUSCATED and "flags" in previous
-                        and not previous["flags"] & OBFUSCATED):
+                if (data.get("flags", 0) & OBFUSCATED and known
+                        and not previous.get("flags", 0) & OBFUSCATED):
                     steps.append("channel-obfuscated")
-                self.channels[data["id"]] = {**previous, **data}
+                self.channels[data["id"]] = dict(data)
             elif kind == "CHANNEL_DELETE":
                 self.channels.pop(data["id"], None)
                 steps.append("channel-delete")
             elif kind == "THREAD_DELETE":
                 steps.append("thread-delete")
             elif kind == "THREAD_LIST_SYNC":
-                steps.append("thread-list-sync")
+                if isinstance(data.get("threads"), list) and data["threads"]:
+                    steps.append("thread-list-sync")
             elif kind == "GUILD_DELETE" and data.get("unavailable") is True:
                 steps.append("guild-unavailable")
             kept["d"] = data
@@ -192,7 +200,7 @@ def main():
     print(f"end: {report['end']}", file=sys.stderr)
     for step, result in report["steps"].items():
         print(f"{step}: {result['status']}", file=sys.stderr)
-    return 1 if report["end"] in ("channel-mismatch", "transport-error", "report-incomplete") else 0
+    return 1 if report["end"] in ("channel-mismatch", "transport-error", "gateway-closed", "report-incomplete") else 0
 
 
 if __name__ == "__main__":

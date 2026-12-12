@@ -11,6 +11,13 @@ the parent's feature. Existing `capture.py`, `scrub.py` and captures stay intact
 Use only an explicitly authorized, isolated test bot and guild with disposable,
 consented fixture content. This document does not authorize registration or live
 collection. Do not use production credentials, servers, configuration or data.
+The reused Gateway requests GUILDS, GUILD_MESSAGES, DIRECT_MESSAGES and the
+privileged MESSAGE_CONTENT intent. Use a test bot already authorized and
+configured for that intent in its application settings; otherwise the service
+can close the connection with code 4014 before collection. Such a disconnect
+is an incomplete run, not successful evidence. This tooling does not change
+application settings. See the [Gateway intent prerequisites](https://docs.discord.com/developers/events/gateway#privileged-intents).
+
 Prepare a visible test channel, two categories, text/voice/stage channels with
 known positions, an active disposable thread, a hidden channel with active
 threads, and a separate channel for permission loss. Record the prepared layout
@@ -47,7 +54,7 @@ the standalone process exits; it is not counted as observed until recording
 returns. `report-incomplete` on stderr and a nonzero exit mean the report could
 not be confirmed written within the grace period. Treat missing/partial files
 as an incomplete run and retry in a new directory. Check `end` in the report;
-setup mismatch/transport errors also give a nonzero exit. Exit zero does
+setup mismatch, transport errors and unexpected disconnections also give a nonzero exit. Exit zero does
 not mean the checklist is complete. Review missing evidence after every run.
 
 ## Operator checklist
@@ -58,15 +65,15 @@ and corresponding sequence/file. Use a new output directory for each run.
 
 | Report step | Action and expected evidence |
 |---|---|
-| `guild-create` | Connect after preparing the layout; retain the real GUILD_CREATE channels and active threads. |
+| `guild-create` | Connect after preparing the layout; retain the real GUILD_CREATE channels and active threads. An unavailable or incomplete guild frame is saved but leaves this step missing. |
 | `guild-obfuscated` | Before connecting, deny VIEW_CHANNEL on a prepared channel. Look for `CHANNEL_OBFUSCATED` (`1 << 17`) in GUILD_CREATE. If the service omits it, leave missing. |
 | `channel-create` | Create a disposable channel; receive CHANNEL_CREATE. |
-| `channel-rename` | Rename it; receive CHANNEL_UPDATE with a changed `name`. |
+| `channel-rename` | Rename it; receive CHANNEL_UPDATE with a changed `name` while both observed channel objects are unobfuscated. Masked/revealed names do not prove a rename. |
 | `channel-move` | Move it to another category; receive CHANNEL_UPDATE with changed `parent_id`. Start with an observed category parent so both sides are known. |
 | `channel-position` | Change its position; receive CHANNEL_UPDATE with changed `position`. |
 | `channel-obfuscated` | Revoke VIEW_CHANNEL on a previously visible channel; receive CHANNEL_UPDATE changing the obfuscated flag from unset to set. |
 | `thread-delete` | Delete the disposable active thread; receive THREAD_DELETE. |
-| `thread-list-sync` | Grant access to the prepared hidden channel containing active threads; receive THREAD_LIST_SYNC. Confirm privately that its channels/threads match that action. |
+| `thread-list-sync` | Grant access to the prepared hidden channel containing active threads; receive THREAD_LIST_SYNC containing active threads (an empty sync is saved but stays missing). Confirm privately that its channels/threads match that action. |
 | `channel-delete` | Delete the disposable channel; receive CHANNEL_DELETE. |
 | `guild-unavailable` | Only if a genuine service unavailability occurs, receive GUILD_DELETE with `unavailable: true`. Do not cause an outage or substitute bot removal, which is different evidence. |
 

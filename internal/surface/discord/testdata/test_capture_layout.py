@@ -43,6 +43,22 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(set(self.saved["gw-002-GUILD_CREATE"]["d"]),
                          {"id", "channels", "threads"})
 
+    def test_unavailable_or_incomplete_guild_does_not_claim_layout_evidence(self):
+        # Remove fields from a real guild observation as a refusal control.
+        # This is not a capture of the still-missing unavailable service event.
+        unavailable = copy.deepcopy(self.guild)
+        unavailable["d"] = {"id": self.guild_id, "unavailable": True}
+        self.collector.dispatch(unavailable)
+        self.assertEqual(self.saved["gw-001-GUILD_CREATE"]["d"], unavailable["d"])
+        self.assertEqual(self.collector.observed["guild-create"], [])
+        for field in ("channels", "threads"):
+            incomplete = copy.deepcopy(self.guild)
+            del incomplete["d"][field]
+            self.collector.dispatch(incomplete)
+            self.assertEqual(self.collector.observed["guild-create"], [])
+        self.collector.dispatch(self.guild)
+        self.assertEqual(len(self.collector.observed["guild-create"]), 1)
+
     def test_filter_rejects_real_unrelated_dispatches_and_foreign_or_unknown_guild(self):
         for name in ("bot/gw-01-READY.json", "bot/gw-03-MESSAGE_CREATE.json",
                      "bot/gw-05-THREAD_CREATE.json", "bot/gw-17-THREAD_UPDATE.json"):
@@ -84,6 +100,35 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(len(self.collector.observed["channel-move"]), 1)
         self.assertEqual(len(self.collector.observed["channel-obfuscated"]), 1)
         self.assertEqual(self.collector.observed["guild-obfuscated"], [])
+
+    def test_obfuscation_does_not_claim_a_rename_or_keep_a_stale_flag(self):
+        # Composed channel controls derived from the real guild's channel object.
+        self.collector.dispatch(self.guild)
+        channel = copy.deepcopy(self.guild["d"]["channels"][0])
+        channel.pop("flags")  # Optional field absence, not a new capture.
+        event = {"op": 0, "t": "CHANNEL_UPDATE", "s": 5, "d": channel}
+        self.collector.dispatch(event)
+        hidden = {**channel, "flags": 1 << 17, "name": "masked-name"}
+        self.collector.dispatch({**event, "d": hidden})
+        self.assertEqual(len(self.collector.observed["channel-obfuscated"]), 1)
+        self.assertEqual(self.collector.observed["channel-rename"], [])
+        self.collector.dispatch(event)  # Reveal the real name; absent flags means no flags.
+        self.assertEqual(self.collector.observed["channel-rename"], [])
+        self.collector.dispatch({**event, "d": {**channel, "name": "[hataori test] renamed"}})
+        self.assertEqual(len(self.collector.observed["channel-rename"]), 1)
+
+    def test_empty_sync_is_saved_without_claiming_active_thread_evidence(self):
+        # Injected orchestration envelopes reuse real guild/thread objects.
+        event = copy.deepcopy(self.guild)
+        event["t"] = "THREAD_LIST_SYNC"
+        event["d"] = {"guild_id": self.guild_id, "threads": []}
+        self.collector.dispatch(event)
+        self.assertEqual(self.saved["gw-001-THREAD_LIST_SYNC"]["d"]["threads"], [])
+        self.assertEqual(self.collector.observed["thread-list-sync"], [])
+        thread = capture("bot/gw-05-THREAD_CREATE.json")["d"]
+        event["d"]["threads"] = [thread]
+        self.collector.dispatch(event)
+        self.assertEqual(len(self.collector.observed["thread-list-sync"]), 1)
 
     def test_late_dispatch_and_finish_leave_missing_evidence_missing(self):
         self.collector.clock = lambda: 10
