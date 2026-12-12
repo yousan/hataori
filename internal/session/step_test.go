@@ -1,6 +1,7 @@
 package session
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
@@ -8,6 +9,27 @@ import (
 	"github.com/yousan/hataori/internal/agent"
 	"github.com/yousan/hataori/internal/control"
 )
+
+func TestNormalizedToolSummaryIsText(t *testing.T) {
+	o := agentOut(agent.Event{Kind: agent.ToolStarted, ID: "step", Tool: "ToolName", Summary: "Agent supplied step"})
+	if o.Data["summary"] != "Agent supplied step" {
+		t.Fatalf("normalized summary: %+v", o.Data)
+	}
+	o.Data["session"] = 1
+	raw, _ := json.Marshal(o.Data)
+	e := control.Event{Kind: o.Kind, Data: raw}
+	if err := control.CheckEvent(e); err != nil {
+		t.Fatal(err)
+	}
+	var visible map[string]any
+	json.Unmarshal(control.WithoutText(e).Data, &visible)
+	if _, ok := visible["summary"]; ok {
+		t.Fatal("summary survived text-read revocation")
+	}
+	if visible["tool"] != "ToolName" || visible["id"] != "step" {
+		t.Fatal("lifecycle metadata changed")
+	}
+}
 
 var allStates = []control.State{control.Creating, control.Idle, control.Running, control.Waiting,
 	control.Asleep, control.Closed, control.Removed, control.Failed}

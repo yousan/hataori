@@ -19,7 +19,7 @@ Programs outside the daemon (the `hataori` command, a supervisor, a dashboard, p
 
 ## Versions
 
-The protocol version is `major.minor`, now **4.15**. Both hellos carry it.
+The protocol version is `major.minor`, now **4.16**. Both hellos carry it.
 
 - A client and a daemon whose **major** numbers differ refuse each other. The refusal names both versions, for example `protocol version mismatch: client speaks 2.0, daemon speaks 3.0`.
 - With the same major number and different minor numbers they work together.
@@ -2049,6 +2049,15 @@ Since 3.23. A `Stop` interrupted the thread's running turn. It is written in the
 | `text` | string | optional | text the agent wrote |
 | `final` | boolean | required | the turn's final answer |
 
+### Event `plan_updated`
+
+Since 4.16. Replaces the current turn's visible checklist, without starting a tool or changing session state. An empty checklist clears the plan.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `session` | integer | required | the session |
+| `text` | string | optional | bounded, scrubbed visible plan checklist; omitted without text-read permission |
+
 ### Event `tool_started`
 
 | Field | Type | Presence | Meaning |
@@ -2056,6 +2065,7 @@ Since 3.23. A `Stop` interrupted the thread's running turn. It is written in the
 | `session` | integer | required | the session |
 | `id` | string | required | pairs it with its `tool_ended` |
 | `tool` | string | required | the tool's name |
+| `summary` | string | optional | adapter-normalized, bounded, scrubbed step label; file-step paths are workspace-relative, command previews retain selected command words; text, omitted without text-read permission; since 4.16 |
 | `activity` | string | optional | bounded, scrubbed user-visible arguments/results selected by the adapter; text, omitted without text-read permission; since 4.1 |
 | `parent` | string | optional | the `id` of the subagent the tool runs in; absent for the agent's own tools; since 1.2 |
 

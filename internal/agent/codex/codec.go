@@ -377,6 +377,8 @@ func (c *codec) Decode(src agent.Source, line []byte) agent.Actions {
 		c.turnStarted(&a, p)
 	case "turn/completed":
 		c.turnCompleted(&a, p)
+	case "turn/plan/updated":
+		c.planUpdated(&a, m.Params)
 	case "item/started", "item/completed":
 		c.item(&a, p, m.Method, line)
 	case "error":

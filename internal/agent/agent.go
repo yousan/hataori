@@ -455,6 +455,8 @@ const (
 	InputTaken
 	// InputWaiting reports a delayed terminal handoff without ending a turn.
 	InputWaiting
+	// PlanUpdated replaces the current turn's visible checklist (Text).
+	PlanUpdated
 )
 
 // Starter says who started a turn.
@@ -529,6 +531,11 @@ type Event struct {
 	// Activity is bounded, scrubbed user-visible tool arguments/results.
 	// It never contains provider envelopes or hidden model messages.
 	Activity string `json:",omitempty"`
+	// Summary is the adapter's bounded, scrubbed display for a tool step.
+	// File-step paths are relative to Spec.Dir; command previews retain the
+	// selected command words. Consumers never need to interpret native tool
+	// arguments to display it.
+	Summary string `json:",omitempty"` // ToolStarted
 
 	Request *RequestInfo // Request; RequestWithdrawn uses only its ID
 

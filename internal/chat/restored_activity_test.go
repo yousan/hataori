@@ -134,7 +134,7 @@ func TestRestoredLinkRefusesStraddlingSubagentEnd(t *testing.T) {
 
 // Visible output resets a quiet stretch's row key, but its running-tool
 // names can still come from the earlier, revoked part of the same turn.
-func TestRestoredLinkRefusesStraddlingProgressLine(t *testing.T) {
+func TestRestoredLinkRefusesStraddlingStatusCard(t *testing.T) {
 	c := &clock{t: t0}
 	f := newFront(t, workspaces{}, withClock(c), func(fe *FrontEnd) {
 		fe.ShowIn = map[string][]string{"c9": {channel}}
@@ -158,7 +158,14 @@ func TestRestoredLinkRefusesStraddlingProgressLine(t *testing.T) {
 	})
 	f.advance(t, c, 100)
 	waitFor(t, "the original link's progress", func() bool {
-		return strings.Contains(strings.Join(postsIn(f.driver, own), "\n"), "Running REVOKED-TOOL-NAME")
+		return func() bool {
+			for _, call := range f.driver.Calls(own) {
+				if strings.Contains(call.Message.Text, "Now: REVOKED-TOOL-NAME") {
+					return true
+				}
+			}
+			return false
+		}()
 	})
 	// A later event's marker flushes the earlier progress write on both
 	// links; no sleep-based negative assertion is needed.
@@ -166,7 +173,11 @@ func TestRestoredLinkRefusesStraddlingProgressLine(t *testing.T) {
 	waitFor(t, "both progress boundary markers", func() bool {
 		return posts(f.driver, own, "progress boundary marker") == 1 && posts(f.driver, shown, "progress boundary marker") == 1
 	})
-	if got := strings.Join(postsIn(f.driver, shown), "\n"); strings.Contains(got, "REVOKED-TOOL-NAME") {
+	var shownTexts []string
+	for _, call := range f.driver.Calls(shown) {
+		shownTexts = append(shownTexts, call.Message.Text)
+	}
+	if got := strings.Join(shownTexts, "\n"); strings.Contains(got, "REVOKED-TOOL-NAME") {
 		t.Errorf("restored link received old running-tool name: %s", got)
 	}
 }
