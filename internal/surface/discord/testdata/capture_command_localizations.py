@@ -140,7 +140,7 @@ def collect(application, guild, request, record, observe_picker=lambda: {
     if status != 200:
         raise ValueError("cannot snapshot previous commands")
     previous = writable(before)
-    record("previous-registration", before)
+    record("previous-registration", {"source": "saved previous registration", "commands": before})
     record("restore-request", {"method": "PUT", "path": path, "body": previous})
     wanted = registration(previous)
     outcome = {"restoration": "unverified", "runtime_equality": "unverified",
@@ -151,12 +151,12 @@ def collect(application, guild, request, record, observe_picker=lambda: {
         status, returned = request("commands-set", "PUT", path, wanted)
         if status != 200:
             raise RuntimeError("registration failed; inspect raw evidence")
-        record("registration-observations", localization_observations(returned))
+        record("registration-observations", {"observations": localization_observations(returned)})
         for name in ("commands-after", "commands-repeat"):
             status, returned = request(name, "GET", read, None)
             if status != 200:
                 raise RuntimeError("readback failed; inspect raw evidence")
-            record(name + "-observations", localization_observations(returned))
+            record(name + "-observations", {"observations": localization_observations(returned)})
         outcome["picker"] = observe_picker()
     finally:
         # Do not make recording a prerequisite to this restoration attempt.
@@ -173,10 +173,20 @@ def collect(application, guild, request, record, observe_picker=lambda: {
     return outcome
 
 
+def sync_directory(path):
+    directory = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
 class Evidence(capture.Raw):
     def __init__(self, path):
         # Refuse existing directories, files and symlinks, including dangling ones.
         Path(path).mkdir(mode=0o700)
+        # Persist the new directory entry itself before any network operation.
+        sync_directory(Path(path).parent)
         super().__init__(str(path))
 
     def save(self, name, obj):
@@ -187,11 +197,7 @@ class Evidence(capture.Raw):
             stream.write("\n")
             stream.flush()
             os.fsync(stream.fileno())
-        directory = os.open(self.path, os.O_RDONLY)
-        try:
-            os.fsync(directory)
-        finally:
-            os.close(directory)
+        sync_directory(self.path)
 
 
 def picker_notes():

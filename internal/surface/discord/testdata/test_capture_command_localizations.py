@@ -11,6 +11,8 @@ import json
 from pathlib import Path
 import signal
 import socket
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -106,7 +108,7 @@ class CollectionTests(OfflineTest):
                         events.index(("PUT", "commands-set")))
         self.assertLess(events.index(("record", "restore-request")),
                         events.index(("PUT", "commands-set")))
-        self.assertEqual(replay.records["previous-registration"], replay.saved)
+        self.assertEqual(replay.records["previous-registration"]["commands"], replay.saved)
         restore = replay.records["restore-request"]
         expected = copy.deepcopy(replay.saved)
         for command in expected:
@@ -125,7 +127,7 @@ class CollectionTests(OfflineTest):
         replay = Replay()
         replay.run()
         for name in ("registration", "commands-after", "commands-repeat"):
-            observations = replay.records[name + "-observations"]
+            observations = replay.records[name + "-observations"]["observations"]
             localized = [o for o in observations if o["path"].endswith("description_localizations")]
             self.assertEqual(len(localized), 3)
             self.assertTrue(all(o["observation"] == "missing" for o in localized))
@@ -272,6 +274,40 @@ class EntryTests(OfflineTest):
                 raw.save("previous-registration", {"replacement": True})
             self.assertEqual((directory / "previous-registration.json").read_bytes(), original)
             self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
+
+    def test_parent_directory_is_durable_before_network(self):
+        with tempfile.TemporaryDirectory() as parent:
+            directory = Path(parent) / "new"
+            with patch.object(collector, "sync_directory", wraps=collector.sync_directory) as sync:
+                collector.Evidence(directory)
+                sync.assert_called_once_with(Path(parent))
+            with patch.object(collector.os, "fsync", side_effect=OSError("injected fsync failure")), \
+                    patch.object(capture, "rest", side_effect=AssertionError("network")):
+                with self.assertRaisesRegex(OSError, "fsync failure"):
+                    collector.main(["collect", "--application", APPLICATION, "--guild", GUILD,
+                                    "--output", str(Path(parent) / "unsynced"),
+                                    "--isolated-test-app-and-guild"])
+
+    def test_all_evidence_is_compatible_with_existing_scrubber(self):
+        with tempfile.TemporaryDirectory() as parent:
+            directory = Path(parent) / "raw"
+            scrubbed = Path(parent) / "scrubbed"
+            raw = collector.Evidence(directory)
+            replay = Replay()
+            collector.collect(APPLICATION, GUILD, replay.request, raw.save)
+            # Reuse an unchanged real REST envelope beside the new metadata;
+            # no replayed localization result is represented as a live capture.
+            raw.save("rest-commands-set", fixture("rest-commands-set"))
+            result = subprocess.run([sys.executable, str(HERE / "scrub.py"),
+                                     str(scrubbed), str(directory)],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(len(list((scrubbed / "raw").glob("*.json"))),
+                             len(list(directory.glob("*.json"))))
+            snapshot = json.loads((scrubbed / "raw" / "previous-registration.json").read_text())
+            self.assertEqual(snapshot["commands"][0]["name"], "hataori-test")
+            rest = json.loads((scrubbed / "raw" / "rest-commands-set.json").read_text())
+            self.assertIsNone(rest["body"][0]["description_localizations"])
 
     def test_invalid_selections_refuse(self):
         for invalid in ("", "@me", "../commands", APPLICATION + "?query"):
