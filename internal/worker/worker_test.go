@@ -19,10 +19,12 @@ import (
 	"github.com/yousan/hataori/internal/agent/fake"
 	"github.com/yousan/hataori/internal/holder"
 	"github.com/yousan/hataori/internal/host"
+	"github.com/yousan/hataori/internal/proctest"
 	"github.com/yousan/hataori/internal/workerproto"
 )
 
 func TestMain(m *testing.M) {
+	proctest.EndWithTest()
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "worker-host":
