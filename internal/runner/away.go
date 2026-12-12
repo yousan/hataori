@@ -187,7 +187,14 @@ func (r *Runner) noteRemoteFailure(lv *live, cause error) {
 		m.Failed(cause)
 	}
 	c = r.connection(key)
-	r.Store.ObserveConnection(context.Background(), key, false, c.Token, "retained worker I/O is unavailable", c.Immediate, r.awayGrace(), time.Now())
+	// A refusal the machine reports as immediate, such as an incompatible
+	// protocol major, keeps its own reason: this call is what records the
+	// change to away, and a later read does not emit a corrected event.
+	reason := "retained worker I/O is unavailable"
+	if c.Immediate && !c.Connected && c.Reason != "" {
+		reason = c.Reason
+	}
+	r.Store.ObserveConnection(context.Background(), key, false, c.Token, reason, c.Immediate, r.awayGrace(), time.Now())
 	lv.catchingUp = true
 	lv.warmPending = true
 }

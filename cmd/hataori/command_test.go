@@ -46,6 +46,11 @@ func TestMain(m *testing.M) {
 	proctest.EndWithTest()
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "worker":
+			// An installed copy of this binary, run by the worker install
+			// tests as an operator or service manager would.
+			ctx, _ := signalContext()
+			os.Exit(runCtx(ctx, os.Args[1:], os.Stdout, os.Stderr))
 		case "first-worker-tree":
 			os.Exit(firstWorkerTree(os.Args[2:]))
 		case "first-worker-foreign-ssh":
