@@ -44,6 +44,7 @@ func (s *server) ownLifetime() {
 	cmd := exec.Command(self, "-test.run=^TestPrivateServerMonitor$")
 	cmd.Env = append(env(), fixtureMonitorEnv+"=1")
 	cmd.ExtraFiles = []*os.File{r}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Stderr = os.Stderr
 	ready, err := cmd.StdoutPipe()
 	if err != nil {
@@ -377,7 +378,14 @@ func TestPrivateServerMonitor(t *testing.T) {
 			if err := writePrivate(filepath.Join(out, "launch-requested"), []byte("ready")); err != nil {
 				return err
 			}
-			time.Sleep(300 * time.Millisecond)
+			for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+				if _, err := os.Stat(filepath.Join(out, "launch-release")); err == nil {
+					break
+				}
+				if time.Now().After(deadline) {
+					return errors.New("startup regression did not release its launch gate")
+				}
+			}
 		}
 		var owned *os.Process
 		if foreground {
@@ -840,6 +848,9 @@ func TestPrivateServerStartupEndsWithKilledTestRun(t *testing.T) {
 				t.Fatal(err)
 			}
 			run.Wait()
+			if err := os.WriteFile(filepath.Join(out, "launch-release"), []byte("released"), 0o600); err != nil {
+				t.Fatal(err)
+			}
 			if err := json.Unmarshal(waitFile(t, filepath.Join(out, "launched.json")), &server); err != nil {
 				t.Fatal(err)
 			}
