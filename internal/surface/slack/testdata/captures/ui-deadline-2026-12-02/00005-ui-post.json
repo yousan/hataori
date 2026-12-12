@@ -1,0 +1,84 @@
+{
+  "sequence": 5,
+  "elapsed_seconds": 1.937243,
+  "source": "http",
+  "request_started_seconds": 1.346867,
+  "request": {
+    "method": "chat.postMessage",
+    "body": {
+      "channel": "C0000000003",
+      "text": "[hataori test] UI deadline; click the sole button once",
+      "unfurl_links": false,
+      "unfurl_media": false,
+      "blocks": [
+        {
+          "type": "actions",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "ui_deadline_action_1",
+              "value": "ui_deadline_action_1",
+              "text": {
+                "type": "plain_text",
+                "text": "ACK after five seconds"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "status": 200,
+  "headers": {
+    "x-slack-req-id": "opaque-4",
+    "content-type": "application/json; charset=utf-8",
+    "x-accepted-oauth-scopes": "chat:write",
+    "x-oauth-scopes": "channels:history,channels:read,groups:history,groups:read,im:history,im:read,metadata.message:read,users:read,chat:write,files:write,im:write,reactions:write,incoming-webhook"
+  },
+  "body": {
+    "ok": true,
+    "channel": "C0000000003",
+    "ts": "1000000000.948209",
+    "message": {
+      "user": "U0000000007",
+      "type": "message",
+      "ts": "1000000000.948209",
+      "bot_id": "B0000000002",
+      "app_id": "A0000000001",
+      "text": "[hataori test] UI deadline; click the sole button once",
+      "team": "T0000000005",
+      "bot_profile": {
+        "id": "B0000000002",
+        "deleted": false,
+        "name": "name-3",
+        "updated": 0,
+        "app_id": "A0000000001",
+        "user_id": "U0000000007",
+        "icons": {
+          "image_36": "https://example.invalid/redacted-url-2",
+          "image_48": "https://example.invalid/redacted-url-3",
+          "image_72": "https://example.invalid/redacted-url-4"
+        },
+        "team_id": "T0000000005"
+      },
+      "blocks": [
+        {
+          "type": "actions",
+          "block_id": "opaque-5",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "ui_deadline_action_1",
+              "text": {
+                "type": "plain_text",
+                "text": "ACK after five seconds",
+                "emoji": true
+              },
+              "value": "ui_deadline_action_1"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

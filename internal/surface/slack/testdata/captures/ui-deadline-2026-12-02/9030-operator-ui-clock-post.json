@@ -1,0 +1,223 @@
+{
+  "label": "post",
+  "rows": [
+    {
+      "kind": "inprocess",
+      "host_before": {
+        "monotonic_ns": 511424687329523,
+        "unix_ns": 1000000019825684513,
+        "read_span_ns": 1743
+      },
+      "browser": {
+        "perf": 174362.5,
+        "date": 1000000019827,
+        "origin": 999999845464.6,
+        "vis": "visible"
+      },
+      "host_after": {
+        "monotonic_ns": 511424690700678,
+        "unix_ns": 1000000019829055624,
+        "read_span_ns": 1473
+      }
+    },
+    {
+      "kind": "inprocess",
+      "host_before": {
+        "monotonic_ns": 511424690707491,
+        "unix_ns": 1000000019829061865,
+        "read_span_ns": 251
+      },
+      "browser": {
+        "perf": 174365.60000002384,
+        "date": 1000000019830,
+        "origin": 999999845464.6,
+        "vis": "visible"
+      },
+      "host_after": {
+        "monotonic_ns": 511424694943611,
+        "unix_ns": 1000000019833298361,
+        "read_span_ns": 1282
+      }
+    },
+    {
+      "kind": "inprocess",
+      "host_before": {
+        "monotonic_ns": 511424694949577,
+        "unix_ns": 1000000019833303951,
+        "read_span_ns": 210
+      },
+      "browser": {
+        "perf": 174370,
+        "date": 1000000019834,
+        "origin": 999999845464.6,
+        "vis": "visible"
+      },
+      "host_after": {
+        "monotonic_ns": 511424697343225,
+        "unix_ns": 1000000019835698356,
+        "read_span_ns": 1783
+      }
+    },
+    {
+      "kind": "inprocess",
+      "host_before": {
+        "monotonic_ns": 511424697348485,
+        "unix_ns": 1000000019835702854,
+        "read_span_ns": 160
+      },
+      "browser": {
+        "perf": 174372.10000002384,
+        "date": 1000000019836,
+        "origin": 999999845464.6,
+        "vis": "visible"
+      },
+      "host_after": {
+        "monotonic_ns": 511424699327056,
+        "unix_ns": 1000000019837682041,
+        "read_span_ns": 1713
+      }
+    },
+    {
+      "kind": "inprocess",
+      "host_before": {
+        "monotonic_ns": 511424699331685,
+        "unix_ns": 1000000019837686049,
+        "read_span_ns": 150
+      },
+      "browser": {
+        "perf": 174374,
+        "date": 1000000019838,
+        "origin": 999999845464.6,
+        "vis": "visible"
+      },
+      "host_after": {
+        "monotonic_ns": 511424701142299,
+        "unix_ns": 1000000019839497610,
+        "read_span_ns": 2464
+      }
+    },
+    {
+      "kind": "inprocess",
+      "host_before": {
+        "monotonic_ns": 511424701149808,
+        "unix_ns": 1000000019839504192,
+        "read_span_ns": 210
+      },
+      "browser": {
+        "perf": 174376,
+        "date": 1000000019840,
+        "origin": 999999845464.6,
+        "vis": "visible"
+      },
+      "host_after": {
+        "monotonic_ns": 511424703197334,
+        "unix_ns": 1000000019841552229,
+        "read_span_ns": 1313
+      }
+    },
+    {
+      "kind": "inprocess",
+      "host_before": {
+        "monotonic_ns": 511424703202935,
+        "unix_ns": 1000000019841557309,
+        "read_span_ns": 150
+      },
+      "browser": {
+        "perf": 174377.69999998808,
+        "date": 1000000019842,
+        "origin": 999999845464.6,
+        "vis": "visible"
+      },
+      "host_after": {
+        "monotonic_ns": 511424704869930,
+        "unix_ns": 1000000019843224600,
+        "read_span_ns": 1223
+      }
+    },
+    {
+      "kind": "inprocess",
+      "host_before": {
+        "monotonic_ns": 511424704874649,
+        "unix_ns": 1000000019843229018,
+        "read_span_ns": 160
+      },
+      "browser": {
+        "perf": 174379.40000003576,
+        "date": 1000000019844,
+        "origin": 999999845464.6,
+        "vis": "visible"
+      },
+      "host_after": {
+        "monotonic_ns": 511424706531597,
+        "unix_ns": 1000000019844886657,
+        "read_span_ns": 1984
+      }
+    },
+    {
+      "kind": "clock_only_probe",
+      "browser_before": {
+        "perf": 174381.19999998808,
+        "date": 1000000019845,
+        "origin": 999999845464.6,
+        "vis": "visible"
+      },
+      "host_probe": {
+        "monotonic_ns": 511424939447774,
+        "unix_ns": 1000000020077791168,
+        "read_span_ns": 25939,
+        "utc_accuracy_error_ns": null,
+        "browser_offset_error_ns": null
+      },
+      "browser_after": {
+        "perf": 174698,
+        "date": 1000000020162,
+        "origin": 999999845464.6,
+        "vis": "visible"
+      }
+    },
+    {
+      "kind": "clock_only_probe",
+      "browser_before": {
+        "perf": 174701,
+        "date": 1000000020165,
+        "origin": 999999845464.6,
+        "vis": "visible"
+      },
+      "host_probe": {
+        "monotonic_ns": 511425254967194,
+        "unix_ns": 1000000020393322274,
+        "read_span_ns": 2404,
+        "utc_accuracy_error_ns": null,
+        "browser_offset_error_ns": null
+      },
+      "browser_after": {
+        "perf": 175018.10000002384,
+        "date": 1000000020482,
+        "origin": 999999845464.6,
+        "vis": "visible"
+      }
+    },
+    {
+      "kind": "clock_only_probe",
+      "browser_before": {
+        "perf": 175023.10000002384,
+        "date": 1000000020487,
+        "origin": 999999845464.6,
+        "vis": "visible"
+      },
+      "host_probe": {
+        "monotonic_ns": 511425553364698,
+        "unix_ns": 1000000020691719949,
+        "read_span_ns": 2405,
+        "utc_accuracy_error_ns": null,
+        "browser_offset_error_ns": null
+      },
+      "browser_after": {
+        "perf": 175311.10000002384,
+        "date": 1000000020775,
+        "origin": 999999845464.6,
+        "vis": "visible"
+      }
+    }
+  ]
+}

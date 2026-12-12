@@ -1,0 +1,94 @@
+{
+  "sequence": 9,
+  "elapsed_seconds": 4.439638,
+  "source": "socket-receive",
+  "body": {
+    "envelope_id": "00000000-0000-0000-0000-000000000002",
+    "payload": {
+      "type": "block_actions",
+      "user": {
+        "id": "U0000000006",
+        "username": "name-4",
+        "name": "name-4",
+        "team_id": "T0000000005"
+      },
+      "api_app_id": "A0000000001",
+      "token": "redacted-credential",
+      "container": {
+        "type": "message",
+        "message_ts": "1000000000.948209",
+        "channel_id": "C0000000003",
+        "is_ephemeral": false
+      },
+      "trigger_id": "opaque-7",
+      "team": {
+        "id": "T0000000005",
+        "domain": "name-1"
+      },
+      "enterprise": null,
+      "is_enterprise_install": false,
+      "channel": {
+        "id": "C0000000003",
+        "name": "name-5"
+      },
+      "message": {
+        "user": "U0000000007",
+        "type": "message",
+        "ts": "1000000000.948209",
+        "bot_id": "B0000000002",
+        "app_id": "A0000000001",
+        "text": "[hataori test] UI deadline; click the sole button once",
+        "team": "T0000000005",
+        "blocks": [
+          {
+            "type": "actions",
+            "block_id": "opaque-5",
+            "elements": [
+              {
+                "type": "button",
+                "action_id": "ui_deadline_action_1",
+                "text": {
+                  "type": "plain_text",
+                  "text": "ACK after five seconds",
+                  "emoji": true
+                },
+                "value": "ui_deadline_action_1"
+              }
+            ]
+          }
+        ]
+      },
+      "state": {
+        "values": {}
+      },
+      "response_url": "redacted-credential",
+      "actions": [
+        {
+          "type": "button",
+          "block_id": "opaque-5",
+          "action_id": "ui_deadline_action_1",
+          "text": {
+            "type": "plain_text",
+            "text": "ACK after five seconds",
+            "emoji": true
+          },
+          "value": "ui_deadline_action_1",
+          "action_ts": "1000000003.387962"
+        }
+      ]
+    },
+    "type": "interactive",
+    "accepts_response_payload": false
+  },
+  "delivery": 1,
+  "clock": {
+    "monotonic_ns": 511409425404834,
+    "unix_ns": 1000000004563759424,
+    "read_span_ns": 762,
+    "utc_accuracy_error_ns": null,
+    "browser_offset_error_ns": null
+  },
+  "received_monotonic_seconds": 511409.425399284,
+  "since_first_seconds": 0.0,
+  "ack_policy": "late"
+}
