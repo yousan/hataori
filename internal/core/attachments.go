@@ -15,6 +15,37 @@ var errInputCopies = errors.New("the required file copies could not be verified 
 
 func refusedInputCopies() error { return fmt.Errorf("%w: %w", errInputCopies, session.ErrRefused) }
 
+// inputStorageFull refuses an input whose required copies do not fit in the
+// target session's attachment storage. Its text is the store's, which names
+// the limit; it is still a refusal of the input's copies.
+type inputStorageFull struct{ limit string }
+
+func (e inputStorageFull) Error() string   { return e.limit + ": " + session.ErrRefused.Error() }
+func (e inputStorageFull) Unwrap() []error { return []error{errInputCopies, session.ErrRefused} }
+
+// refusedCopies is the refusal for an error of the attachment store.
+func refusedCopies(err error) error {
+	var limit interface{ StorageLimit() bool }
+	if errors.As(err, &limit) && limit.StorageLimit() {
+		return inputStorageFull{err.Error()}
+	}
+	return refusedInputCopies()
+}
+
+// CopyReferenced reports whether an input the core holds and has not
+// delivered yet names the prepared copy ledger key: an open or approved
+// proposal, a held action of an away machine, or a session's first input.
+// The key's text is matched in what is stored, so nothing that could still
+// resolve the copy is missed. Attachments reclaim a copy only when false.
+func (c *Core) CopyReferenced(ctx context.Context, key string) (bool, error) {
+	var found bool
+	err := c.Store.DB.QueryRowContext(ctx, `SELECT
+		EXISTS(SELECT 1 FROM proposals WHERE state IN ('open','approved') AND instr(call,?1)>0) OR
+		EXISTS(SELECT 1 FROM machine_held_actions WHERE state IN ('pending','dispatching') AND instr(data,?1)>0) OR
+		EXISTS(SELECT 1 FROM sessions WHERE instr(first_input,?1)>0)`, key).Scan(&found)
+	return found, err
+}
+
 func (c *Core) newAttachmentSession(ctx context.Context, tx *store.Tx, sid int64) (int64, error) {
 	if check, ok := c.Attachments.(interface {
 		FreshSessionID(context.Context, int64) (int64, error)
@@ -60,13 +91,17 @@ func (c *Core) prepareStartCopies(ctx context.Context, tx *store.Tx, sid int64, 
 		if ctx.Err() != nil {
 			return in, done, ctx.Err()
 		}
-		return in, done, refusedInputCopies()
+		return in, done, refusedCopies(err)
 	}
 	in.Files, in.Attachments = files, nil
 	return in, done, nil
 }
 
-func (c *Core) resolveAttachments(ctx context.Context, sid int64, from, key string, in control.Input) (control.Input, error) {
+// resolveAttachments resolves the files of an input. With done set, for an
+// input to a running session, a store that can sets *done to a release the
+// caller calls once with whether the input was taken; for one that was not,
+// the store removes the copies it added.
+func (c *Core) resolveAttachments(ctx context.Context, sid int64, from, key string, in control.Input, done *func(bool)) (control.Input, error) {
 	if len(in.Attachments) == 0 {
 		return in, nil
 	}
@@ -98,9 +133,19 @@ func (c *Core) resolveAttachments(ctx context.Context, sid int64, from, key stri
 	client, _, _ := people.Split(from)
 	var files []control.InputFile
 	var err error
-	if c.Attachments != nil {
+	sender, ok := c.Attachments.(interface {
+		ResolveSend(context.Context, int64, string, string, []control.IncomingFile) ([]control.InputFile, func(bool), error)
+	})
+	switch {
+	case done != nil && ok:
+		var release func(bool)
+		files, release, err = sender.ResolveSend(ctx, sid, client, key, in.Attachments)
+		if err == nil && release != nil {
+			*done = release
+		}
+	case c.Attachments != nil:
 		files, err = c.Attachments.Resolve(ctx, sid, client, key, in.Attachments)
-	} else {
+	default:
 		for _, f := range in.Attachments {
 			if f.Copy != nil {
 				return in, fmt.Errorf("attachment storage is unavailable; nothing was sent")
@@ -113,7 +158,7 @@ func (c *Core) resolveAttachments(ctx context.Context, sid int64, from, key stri
 			if ctx.Err() != nil {
 				return in, ctx.Err()
 			}
-			return in, refusedInputCopies()
+			return in, refusedCopies(err)
 		}
 		return in, err
 	}

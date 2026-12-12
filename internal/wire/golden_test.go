@@ -37,7 +37,7 @@ var (
 		Agent: "claude-code", Model: "opus", Effort: "high", Turns: 12, Last: "Running the tests...", Background: 1,
 		Context: &control.Context{Used: 45000, Size: 200000}, Tokens: &control.TokenCount{Turn: 2450, Today: 98000}, LastTurn: &control.TurnCost{Tools: 7, Input: 150, CacheRead: 2000, CacheWrite: 200, Output: 100}, Terminal: "/dev/pts/3", Kind: control.KindOrdinary}
 	exampleConfined = control.ThreadInfo{ID: 2, Scope: "C0123", Links: []control.ThreadLink{{LinkRef: control.LinkRef{Client: "discord", Channel: "C0123", Thread: "T0455"}, Opened: true}}, Title: "Supervisor of this channel",
-		State: control.Idle, StartedBy: "owner", Created: exampleTime, Updated: exampleTime, Confined: true, Kind: control.KindSupervisor, Outside: []control.OutsideText{{Kind: "message", ID: "message-outside"}}, LastOutside: []control.OutsideText{{Kind: "file", ID: "file-outside"}}}
+		State: control.Idle, StartedBy: "owner", Created: exampleTime, Updated: exampleTime, Confined: true, Kind: control.KindSupervisor, Outside: []control.OutsideText{{Kind: "message", ID: "message-outside"}}, LastOutside: []control.OutsideText{{Kind: "file", ID: "file-outside"}}, TitleOutside: []control.OutsideText{{Kind: "message", ID: "message-outside"}}, LastTextOutside: []control.OutsideText{{Kind: "file", ID: "file-outside"}}}
 )
 
 // eventData is an example of every event kind's data.
@@ -73,7 +73,7 @@ var eventData = map[control.EventKind]string{
 	"machine_action":       `{"action":"stop","state":"pending","reason":"No stop has been performed; waiting for reconciliation."}`,
 	"placement":            `{"machine":"build","pending":false,"reason":""}`,
 	"login_restored":       `{"agent":"claude-code","outage":1,"scopes":["C0123"],"threads":[7]}`,
-	"session_replaced":     `{"new_session":4,"reason":"cannot resume","session":3}`,
+	"session_replaced":     `{"agent":"codex","new_session":4,"reason":"agent switched","session":3}`,
 	"start_chosen":         `{"choice":"trusted","event":41,"from":"discord:U0123","new_session":4,"principal":"alice","session":3,"via":"dashboard"}`,
 	"reopened":             `{"conversation":"resume","principal":"alice","session":3,"workspace":"restored"}`,
 	"named":                `{"channel":"C0123","client":"discord","name":"Fix the build","thread":"T0456"}`,

@@ -1653,7 +1653,11 @@ func (r *Runner) revalidatePending(lv *live, pending int64, answer bool) error {
 					if e := tx.QueryRowContext(context.Background(), `SELECT last_seq+1 FROM sessions WHERE id=?`, lv.id).Scan(&seq); e != nil {
 						return e
 					}
-					if e := r.Machine.ApplyTx(context.Background(), tx, lv.id, session.Input{Kind: session.AgentEvent, Agent: agent.Event{Kind: agent.TurnEnded, Seq: seq, Input: strconv.FormatInt(pending, 10), Status: agent.Failed, Reason: agent.NotDelivered}}); e != nil {
+					n, subagents, e := r.carriedBackground(context.Background(), tx, lv.id)
+					if e != nil {
+						return e
+					}
+					if e := r.Machine.ApplyTx(context.Background(), tx, lv.id, session.Input{Kind: session.AgentEvent, Agent: agent.Event{Kind: agent.TurnEnded, Seq: seq, Input: strconv.FormatInt(pending, 10), Status: agent.Failed, Reason: agent.NotDelivered, Background: n, Subagents: subagents}}); e != nil {
 						return e
 					}
 				}
@@ -3004,19 +3008,28 @@ func (r *Runner) checkIdle(lv *live) {
 // an idle supervisor this way before it gives a wake a conversation of its
 // own (#676).
 func (r *Runner) Sleep(ctx context.Context, thread control.ThreadID) (bool, error) {
+	slept, _, err := r.SleepUnlessAsked(ctx, thread)
+	return slept, err
+}
+
+// SleepUnlessAsked is Sleep, and also reports whether the only thing that
+// kept the session awake is a question its agent left open: an idle
+// session's question is a non-blocking one, which only a new turn
+// withdraws (#2031). It is not asked when anything else kept it awake.
+func (r *Runner) SleepUnlessAsked(ctx context.Context, thread control.ThreadID) (slept, asked bool, err error) {
 	var id int64
 	if err := r.Store.DB.QueryRowContext(ctx, `SELECT id FROM sessions WHERE thread_id = ? ORDER BY id DESC LIMIT 1`, int64(thread)).Scan(&id); err != nil {
-		return false, fmt.Errorf("runner: the session of thread %d: %w", thread, err)
+		return false, false, fmt.Errorf("runner: the session of thread %d: %w", thread, err)
 	}
 	r.mu.Lock()
 	lv := r.live[id]
 	r.mu.Unlock()
 	if lv == nil {
-		return false, nil
+		return false, false, nil
 	}
 	lv.mu.Lock()
 	defer lv.mu.Unlock()
-	return r.sleep(ctx, lv)
+	return r.sleepAsking(ctx, lv, 0)
 }
 
 // sleep is Sleep of lv, with lv.mu held.
@@ -3028,26 +3041,33 @@ func (r *Runner) sleep(ctx context.Context, lv *live) (bool, error) {
 // for an explicit sleep. A candidate that has had activity since selection
 // is left alone, including an attach racing with the host's attached check.
 func (r *Runner) sleepIfIdleAt(ctx context.Context, lv *live, idleAt int64) (bool, error) {
+	slept, _, err := r.sleepAsking(ctx, lv, idleAt)
+	return slept, err
+}
+
+// sleepAsking is sleepIfIdleAt, and also reports whether an open request
+// was all that kept the session awake (SleepUnlessAsked).
+func (r *Runner) sleepAsking(ctx context.Context, lv *live, idleAt int64) (slept, asked bool, err error) {
 	id := lv.id
 	checkedAt := time.Now().UnixMilli()
 	if lv.asleep || lv.failed || lv.taken != nil {
-		return false, nil
+		return false, false, nil
 	}
 	// Another follower can invoke the cap while this candidate is still
 	// reconciling retained output. Its persisted idle state is not yet proof
 	// that no turn, question or background work needs the agent.
 	if idleAt != 0 && (!r.sessionChecked(lv.id) || lv.catchingUp || lv.readMore || lv.readErr != nil) {
-		return false, nil
+		return false, false, nil
 	}
 	if blocked, err := r.deferredSleepBlocked(lv); blocked || err != nil {
-		return false, err
+		return false, false, err
 	}
 	if r.attached(lv) {
-		return false, nil
+		return false, false, nil
 	}
-	slept, stale := false, 0
-	err := r.Store.Update(ctx, func(tx *store.Tx) error {
-		slept, stale = false, 0
+	var stale int
+	err = r.Store.Update(ctx, func(tx *store.Tx) error {
+		slept, asked, stale = false, false, 0
 		var state string
 		var updated, attachRequested int64
 		if err := tx.QueryRowContext(ctx, `SELECT state, updated_at, attach_requested_at FROM sessions WHERE id = ?`, id).Scan(&state, &updated, &attachRequested); err != nil {
@@ -3075,6 +3095,7 @@ func (r *Runner) sleepIfIdleAt(ctx context.Context, lv *live, idleAt int64) (boo
 			return err
 		}
 		if background > 0 || pending > 0 || open > 0 {
+			asked = background == 0 && pending == 0
 			return nil
 		}
 		if err := r.Machine.ApplyTx(ctx, tx, id, session.Input{Kind: session.IdleTimeout}); err != nil {
@@ -3084,13 +3105,13 @@ func (r *Runner) sleepIfIdleAt(ctx context.Context, lv *live, idleAt int64) (boo
 		return nil
 	})
 	if err != nil {
-		return false, fmt.Errorf("runner: putting session %d to sleep: %w", id, err)
+		return false, false, fmt.Errorf("runner: putting session %d to sleep: %w", id, err)
 	}
 	if slept {
 		r.logStaleBackground(id, stale)
 		lv.drain = time.Now().Add(r.usageDrain())
 	}
-	return slept, nil
+	return slept, asked, nil
 }
 
 // logStaleBackground records, for a session put to sleep, that it was put
@@ -3154,6 +3175,26 @@ const shutWait = 15 * time.Second
 // knows that the agent has ended. also runs in the transaction of the
 // change, before it, and not for a session that is closed already.
 func (r *Runner) Shut(ctx context.Context, id int64, reason string, also ...func(*store.Tx) error) error {
+	return r.shut(ctx, id, reason, nil, also)
+}
+
+// Supersede ends session id for a newer session of its thread, which end
+// makes (core.SupersedeRunner). It is checked as Shut checks, but each
+// refusal of an idle session that is still working also wraps
+// core.ErrBusy, and a session that is closed already is refused. In place
+// of session.Close, end runs in the transaction of the checks, while the
+// session's lock is held: no state event is written for the old session
+// and the thread is not closed. Then its agent is stopped and waited for,
+// as by Shut.
+func (r *Runner) Supersede(ctx context.Context, id int64, end func(*store.Tx) error) error {
+	if end == nil {
+		return fmt.Errorf("runner: supersede session %d: nothing ends it", id)
+	}
+	return r.shut(ctx, id, "", end, nil)
+}
+
+// shut is Shut, or Supersede when end is not nil.
+func (r *Runner) shut(ctx context.Context, id int64, reason string, end func(*store.Tx) error, also []func(*store.Tx) error) error {
 	remote, err := r.isRemote(ctx, id)
 	if err != nil {
 		return err
@@ -3184,10 +3225,18 @@ func (r *Runner) Shut(ctx context.Context, id int64, reason string, also ...func
 				return fmt.Errorf("runner: session %d: %w", id, err)
 			}
 			if control.State(state) == control.Closed {
+				if end != nil {
+					return fmt.Errorf("runner: session %d is closed: %w", id, session.ErrRefused)
+				}
 				return nil
 			}
 			if newer > 0 {
 				return fmt.Errorf("runner: session %d: its thread has a newer session: %w", id, session.ErrRefused)
+			}
+			// What still works in an idle session refuses a Supersede as busy.
+			busy := session.ErrRefused
+			if end != nil {
+				busy = fmt.Errorf("%w (%w)", session.ErrRefused, core.ErrBusy)
 			}
 			// As the sleep does: a session whose last turn left background
 			// tasks running is still working, though it is idle. Stopping
@@ -3197,7 +3246,7 @@ func (r *Runner) Shut(ctx context.Context, id int64, reason string, also ...func
 				return fmt.Errorf("runner: session %d: %w", id, err)
 			}
 			if background > 0 && !stopped && control.State(state) == control.Idle {
-				return fmt.Errorf("runner: session %d: %d background tasks still run: %w", id, background, session.ErrRefused)
+				return fmt.Errorf("runner: session %d: %d background tasks still run: %w", id, background, busy)
 			}
 			// Input or an answer the core accepted and no turn has reported
 			// yet, such as a message the codec holds until the turn that
@@ -3208,7 +3257,7 @@ func (r *Runner) Shut(ctx context.Context, id int64, reason string, also ...func
 				return fmt.Errorf("runner: session %d: %w", id, err)
 			}
 			if pending > 0 && control.State(state) == control.Idle {
-				return fmt.Errorf("runner: session %d: %d pending inputs not reported by a turn: %w", id, pending, session.ErrRefused)
+				return fmt.Errorf("runner: session %d: %d pending inputs not reported by a turn: %w", id, pending, busy)
 			}
 			// A non-blocking question stays open after its turn ended
 			// (#1111): closing the idle session would discard it unanswered.
@@ -3218,8 +3267,11 @@ func (r *Runner) Shut(ctx context.Context, id int64, reason string, also ...func
 					return err
 				}
 				if open {
-					return fmt.Errorf("runner: session %d: a question is open: %w", id, session.ErrRefused)
+					return fmt.Errorf("runner: session %d: a question is open: %w", id, busy)
 				}
+			}
+			if end != nil {
+				return end(tx)
 			}
 			for _, f := range also {
 				if err := f(tx); err != nil {
@@ -3228,7 +3280,7 @@ func (r *Runner) Shut(ctx context.Context, id int64, reason string, also ...func
 			}
 			return r.Machine.ApplyTx(ctx, tx, id, session.Input{Kind: session.Close, Reason: reason})
 		})
-		if err == nil && r.Unconfine != nil {
+		if err == nil && end == nil && r.Unconfine != nil {
 			r.Unconfine(thread, id)
 		}
 		return err

@@ -912,6 +912,11 @@ type ThreadInfo struct {
 	// Since protocol 4.11.
 	Outside     []OutsideText `json:"outside,omitempty"`
 	LastOutside []OutsideText `json:"last_outside,omitempty"`
+	// TitleOutside marks the conversation Title came from: the thread's
+	// own, which took its first input. LastTextOutside marks the turn that
+	// wrote Last; absent with Last. Since protocol 4.15.
+	TitleOutside    []OutsideText `json:"title_outside,omitempty"`
+	LastTextOutside []OutsideText `json:"last_text_outside,omitempty"`
 	// LastTurn is what the thread's last turn did: its tool calls and the
 	// split of its tokens. Absent before its first turn. Since 4.13.
 	LastTurn *TurnCost `json:"last_turn,omitempty"`

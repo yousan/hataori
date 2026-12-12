@@ -258,6 +258,18 @@ func TestSupervisorFallbackRequiresLimitAndKnownFallbackAvailability(t *testing.
 	wt.quiet(t)
 	wt.clock().advance(time.Minute)
 	wt.noTurn(t, sv.ID, 4, "without established fallback availability")
+	// The stop is held for the fallback: its notice promises no wake at
+	// the reset, which would not come without a usage report (#2213).
+	want := "The supervisor's agent reached its usage limit. It did not say when its usage window resets, and no wait alone wakes it: " +
+		"its next wake waits for a usage report that shows its fallback agent available, or its main agent's usage window reopened."
+	var posts []string
+	eventually(t, "the notice of the usage limit", 10*time.Second, func() bool {
+		posts = wt.limitPosts(sv)
+		return len(posts) > 0
+	})
+	if len(posts) != 1 || !strings.HasPrefix(posts[0], want) {
+		t.Fatalf("the posts of the usage limit with a fallback configured: %q, want one that begins %q", posts, want)
+	}
 }
 
 // A message held during the main agent's limit keeps its outside sources

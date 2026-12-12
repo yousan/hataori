@@ -1,12 +1,16 @@
 package chat
 
 import (
+	"context"
 	"embed"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"sync"
 
 	"github.com/yousan/hataori/internal/chat/textcatalog"
+	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/core"
 )
 
 //go:embed textcatalog/data/agentswitch.json
@@ -85,4 +89,34 @@ func agentSwitchText(language string, kind agentSwitchLine, agent, reason string
 		params["reason"] = text
 	}
 	return catalog.Render(id, language, params)
+}
+
+// movedLine is the line of e, a session_replaced event, when it records
+// the move of a worker thread to its scope's fallback agent
+// (core.WorkerFallbackMove): agentSwitchMoved in the scope's language, in
+// place of the line of a replaced conversation. It reports false for any
+// other event, which keeps its line. The line comes from the event, so the
+// thread gets it once.
+func (f *FrontEnd) movedLine(ctx context.Context, e control.Event) (string, bool, error) {
+	var d struct {
+		NewSession int64  `json:"new_session"`
+		Reason     string `json:"reason"`
+		Agent      string `json:"agent"`
+	}
+	if json.Unmarshal(e.Data, &d) != nil || d.Reason != core.ReasonAgentSwitched || d.NewSession == 0 || e.Thread == 0 {
+		return "", false, nil
+	}
+	sid, ok, err := core.WorkerFallbackMove(ctx, f.Outbox.Store.DB, e.Scope, e.Thread)
+	if err != nil || !ok || sid != d.NewSession {
+		return "", false, err
+	}
+	language, err := f.ScopeLanguage(e.Scope)
+	if err != nil {
+		language = "en"
+	}
+	text, err := agentSwitchText(language, agentSwitchMoved, d.Agent, "")
+	if err != nil {
+		return "", false, err
+	}
+	return text, true, nil
 }
