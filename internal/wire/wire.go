@@ -27,7 +27,7 @@ import (
 
 // Version is the protocol version this build speaks: major.minor. Two
 // sides work together when their major numbers are equal (docs/protocol.md).
-const Version = "4.15"
+const Version = "4.16"
 
 type hello struct {
 	Version string `json:"version"`
@@ -337,6 +337,13 @@ var operations = map[string]operation{
 			return nil, err
 		}
 		return api.ReopenThread(ctx, a.ID)
+	}},
+	"SwitchAgent": {control.SwitchAgentRequest{}, int64(0), func(ctx context.Context, api control.API, args func(any) error) (any, error) {
+		var a control.SwitchAgentRequest
+		if err := args(&a); err != nil {
+			return nil, err
+		}
+		return api.SwitchAgent(ctx, a)
 	}},
 	"Remove": {removeArgs{}, nil, func(ctx context.Context, api control.API, args func(any) error) (any, error) {
 		var a removeArgs

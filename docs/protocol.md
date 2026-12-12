@@ -19,7 +19,7 @@ Programs outside the daemon (the `hataori` command, a supervisor, a dashboard, p
 
 ## Versions
 
-The protocol version is `major.minor`, now **4.15**. Both hellos carry it.
+The protocol version is `major.minor`, now **4.16**. Both hellos carry it.
 
 - A client and a daemon whose **major** numbers differ refuse each other. The refusal names both versions, for example `protocol version mismatch: client speaks 2.0, daemon speaks 3.0`.
 - With the same major number and different minor numbers they work together.
@@ -408,6 +408,24 @@ It writes a `state` event to `asleep` with reason `reopen`, then a `reopened` ev
 | `id` | integer | required | the thread's number |
 
 Result: `Reopened`
+
+### Operation `SwitchAgent`
+
+Since 4.16. Starts the next session of a worker thread that is idle or asleep on another agent, in the same workspace: its current session ends, a new one on `agent` starts with the thread's handoff as its first input, and one `session_replaced` event of reason `agent switched` records it. The thread keeps its number, links, branch and workspace, and the turns of the earlier session stay with it. The daemon composes the handoff from its own records (the thread's original order, its last final replies, the input its last turn did not answer, and the branch of a local workspace) and says that the full history can be read; the caller gives no input. A client that may not read text calls it the same way: the handoff never reaches the caller.
+
+It is checked as `Start` is for `agent` on the thread's machine: a caller whose person may not start in the thread's scope, a connection whose calls are proposals (a supervisor's under the autonomy `propose`) and a caller whose starts the scope's subscription rules refuse are answered `forbidden`; a thread of another scope is `not_found`, and a disabled scope `disabled`. An unknown agent and an unknown effort are answered `error`. It is answered `refused` for the agent the thread runs on now, an agent the thread's machine does not offer, a thread that is not an ordinary worker's (a supervisor's own thread, a conversation, a look-up, any confined thread), a thread taken in from a window (`TakeIn`) and a thread with no workspace yet. A thread with a running turn, an open request, input no turn has reported, a deferred input on its way or a start that waits for a machine is answered `busy`. None of these changes anything. The same `key` switches once: a key accepted before switches nothing again and returns the session it started.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `id` | integer | required | the thread's number |
+| `key` | string | required | makes the call safe to repeat |
+| `agent` | string | required | the registered name of the agent the next session runs on |
+| `model` | string | optional | the model; absent for the agent's configured one |
+| `effort` | string | optional | the effort; absent for the agent's configured one |
+
+Result: integer
+
+The new session's number. A daemon before 4.16 answers `not_supported`; the project's client does not send it to one.
 
 ### Operation `TakeIn`
 
@@ -2242,7 +2260,7 @@ A turn failed with reason `login`, and a login outage of the agent opened. An ag
 
 ### Event `session_replaced`
 
-The agent no longer had the conversation, or, since 3.28, a start that files blocked goes on: the owner let them through (`Trust`), or a person chose to start without the repository's settings (`StartWithoutSettings`), or, since 4.14, a person switched an idle worker thread to another agent; a new session started in the same workspace. A switch ends the earlier session with no `state` event: the thread goes on in the new one, and the turns the earlier session ran stay with it.
+The agent no longer had the conversation, or, since 3.28, a start that files blocked goes on: the owner let them through (`Trust`), or a person chose to start without the repository's settings (`StartWithoutSettings`), or, since 4.14, a person switched an idle worker thread to another agent (since 4.16 with `SwitchAgent`); a new session started in the same workspace. A switch ends the earlier session with no `state` event: the thread goes on in the new one, and the turns the earlier session ran stay with it.
 
 | Field | Type | Presence | Meaning |
 |---|---|---|---|

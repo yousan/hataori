@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/handoff"
 	"github.com/yousan/hataori/internal/session"
 	"github.com/yousan/hataori/internal/store"
 )
@@ -72,6 +73,39 @@ type SwitchRequest struct {
 // or a start that waits for a machine is refused with ErrBusy.
 func (c *Core) SwitchAgent(ctx context.Context, caller control.Caller, r SwitchRequest) (int64, error) {
 	return c.As(caller).(*api).switchAgent(ctx, r)
+}
+
+// SwitchAgent is control.API.SwitchAgent: switchAgent with the thread's
+// handoff (handoff.Compose) as the new session's first input. The caller is
+// checked before the handoff is read.
+func (a *api) SwitchAgent(ctx context.Context, r control.SwitchAgentRequest) (int64, error) {
+	if _, err := a.actThreadGrant(ctx, control.OpStart, "SwitchAgent", r.ID); err != nil {
+		return 0, err
+	}
+	text, err := handoff.Compose(ctx, a.c.Store.DB, r.ID, a.c.handoffFacts(ctx, r.ID))
+	if err != nil {
+		return 0, fmt.Errorf("core: switch thread %d: handoff: %w", r.ID, err)
+	}
+	return a.switchAgent(ctx, SwitchRequest{Thread: r.ID, Agent: r.Agent, Model: r.Model, Effort: r.Effort,
+		Key: r.Key, Input: control.Input{Text: text}})
+}
+
+// handoffFacts are what the core knows of thread id's work for its
+// handoff: the branch of a local workspace. A fact it cannot read is left
+// out; the switch does not depend on it.
+func (c *Core) handoffFacts(ctx context.Context, id control.ThreadID) handoff.Facts {
+	var f handoff.Facts
+	if c.Workspaces == nil || c.requireLocalWorkspace(ctx, id) != nil {
+		return f
+	}
+	dir, err := c.workspaceDir(ctx, id)
+	if err != nil {
+		return f
+	}
+	if st, err := c.Workspaces.State(ctx, dir); err == nil {
+		f.Branch = st.Branch
+	}
+	return f
 }
 
 func (a *api) switchAgent(ctx context.Context, r SwitchRequest) (int64, error) {
