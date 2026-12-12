@@ -108,7 +108,7 @@ jobs:
           p = Path("internal/holder/tmux/lifetime_test.go")
           s = p.read_text()
           before = 'if err := endFixtureTree(p); err != nil {'
-          after = 'if err := endFixtureTree(fixtureProcess{PID: p.PID}); err != nil {'
+          after = 'if err := func() error { if os.Getenv(fixtureReportEnv) != "" && !rescuing { return nil }; return endFixtureTree(p) }(); err != nil {'
           assert s.count(before) == 1
           p.write_text(s.replace(before, after))
           PYTHON

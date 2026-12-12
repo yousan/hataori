@@ -208,18 +208,23 @@ func endFixtureTree(p fixtureProcess) error {
 // creating command. Every client uses -N, so even one delayed past test-run
 // death cannot daemonize a replacement. Other commands preserve server-loss
 // behavior and do not ask the monitor to restart anything.
-func fixtureClient(dir, prog string, args []string) error {
+func fixtureClient(dir, prog, mode string, args []string) error {
 	creating := false
+	command := ""
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "-S", "-L", "-f":
 			i++
 		default:
 			if !strings.HasPrefix(args[i], "-") {
-				creating = args[i] == "new-session" || args[i] == "new"
+				command = args[i]
+				creating = command == "new-session" || command == "new" || command == "start-server" || command == "start"
 				i = len(args)
 			}
 		}
+	}
+	if mode == "" && (command == "attach-session" || command == "attach") {
+		return errors.New("legacy tmux fixture does not support starting attach clients")
 	}
 	if creating {
 		conn, err := net.DialTimeout("unix", filepath.Join(dir, "owner"), 10*time.Second)
@@ -228,7 +233,11 @@ func fixtureClient(dir, prog string, args []string) error {
 		}
 		defer conn.Close()
 		conn.SetDeadline(time.Now().Add(15 * time.Second))
-		if err := json.NewEncoder(conn).Encode(args); err != nil {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		if err := json.NewEncoder(conn).Encode(fixtureRequest{Args: args, Env: env(), Dir: cwd}); err != nil {
 			return err
 		}
 		var reply fixtureReply
@@ -239,10 +248,16 @@ func fixtureClient(dir, prog string, args []string) error {
 		os.Stderr.Write(reply.Stderr)
 		os.Exit(reply.Code)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "foreground")); err == nil {
+	if mode == "-N" {
 		args = append([]string{"-N"}, args...)
 	}
 	return syscall.Exec(prog, append([]string{prog}, args...), env())
+}
+
+type fixtureRequest struct {
+	Stop      bool
+	Args, Env []string
+	Dir       string
 }
 
 type fixtureReply struct {
@@ -286,7 +301,21 @@ func TestPrivateServerMonitor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	script := "#!/bin/sh\nexec " + quote(self) + " fixture-client " + quote(dir) + " " + quote(prog) + " \"$@\"\n"
+	version, err := exec.Command(prog, "-V").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreground := checkVersion(strings.TrimSpace(strings.TrimPrefix(string(version), "tmux "))) == nil
+	if !foreground {
+		if err := ownFixtureDaemons(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mode := ""
+	if foreground {
+		mode = "-N"
+	}
+	script := "#!/bin/sh\nexec " + quote(self) + " fixture-client " + quote(dir) + " " + quote(prog) + " " + quote(mode) + " \"$@\"\n"
 	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -320,21 +349,6 @@ func TestPrivateServerMonitor(t *testing.T) {
 	}()
 	ended := make(chan error, 1)
 	go func() { _, err := io.Copy(io.Discard, lifetime); ended <- err }()
-	version, err := exec.Command(prog, "-V").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	foreground := checkVersion(strings.TrimSpace(strings.TrimPrefix(string(version), "tmux "))) == nil
-	if foreground {
-		if err := os.WriteFile(filepath.Join(dir, "foreground"), nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if !foreground {
-		if err := ownFixtureDaemons(); err != nil {
-			t.Fatal(err)
-		}
-	}
 	var servers []*os.Process
 	// Never reap a foreground server while the fixture is live: its PID
 	// cannot be reused, including in the check-to-signal interval.
@@ -343,7 +357,7 @@ func TestPrivateServerMonitor(t *testing.T) {
 			cmd.Wait()
 		}
 	}()
-	ensure := func() error {
+	ensure := func(request fixtureRequest) error {
 		sock := filepath.Join(dir, "s")
 		if len(servers) > 0 {
 			cmd := servers[len(servers)-1]
@@ -357,10 +371,18 @@ func TestPrivateServerMonitor(t *testing.T) {
 				time.Sleep(10 * time.Millisecond)
 			}
 		}
+		phase, out := os.Getenv(fixtureStartupEnv), os.Getenv(fixtureReportEnv)
+		delayed := out != "" && (phase == "initial" && len(servers) == 0 || phase == "restart" && len(servers) > 0)
+		if delayed {
+			if err := writePrivate(filepath.Join(out, "launch-requested"), []byte("ready")); err != nil {
+				return err
+			}
+			time.Sleep(300 * time.Millisecond)
+		}
 		var owned *os.Process
 		if foreground {
 			cmd := exec.Command(prog, "-D", "-S", sock, "-f", config)
-			cmd.Env, cmd.Stderr = env(), os.Stderr
+			cmd.Env, cmd.Dir, cmd.Stderr = request.Env, request.Dir, os.Stderr
 			if err := cmd.Start(); err != nil {
 				return err
 			}
@@ -371,7 +393,7 @@ func TestPrivateServerMonitor(t *testing.T) {
 			// the monitor is a child subreaper and owns daemonized servers.
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			cmd := exec.CommandContext(ctx, prog, "-S", sock, "-f", config, "start-server")
-			cmd.Env, cmd.Stderr = env(), os.Stderr
+			cmd.Env, cmd.Dir, cmd.Stderr = request.Env, request.Dir, os.Stderr
 			err := cmd.Run()
 			cancel()
 			if err != nil {
@@ -398,6 +420,16 @@ func TestPrivateServerMonitor(t *testing.T) {
 				return errors.New("daemon fixture server was not adopted")
 			}
 		}
+		if delayed {
+			identity, ok := fixtureIdentity(owned.Pid)
+			if !ok {
+				return errors.New("unknown delayed server identity")
+			}
+			b, _ := json.Marshal(identity)
+			if err := writePrivate(filepath.Join(out, "launched.json"), b); err != nil {
+				return err
+			}
+		}
 		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 			if pid, ok := fixtureServerPID(prog, sock); ok && pid == owned.Pid {
 				return nil
@@ -408,24 +440,71 @@ func TestPrivateServerMonitor(t *testing.T) {
 		}
 		return errors.New("owned foreground server did not create its socket")
 	}
+	cleanup := func(rescuing bool) {
+		if !foreground {
+			adopted, err := adoptedFixtureServers()
+			if err != nil {
+				t.Error(err)
+			}
+			for _, p := range adopted {
+				known := false
+				for _, old := range servers {
+					if old.Pid == p.Pid {
+						known = true
+						break
+					}
+				}
+				if !known {
+					servers = append(servers, p)
+				} else {
+					p.Release()
+				}
+			}
+		}
+		for _, cmd := range servers {
+			p, ok := fixtureIdentity(cmd.Pid)
+			if ok {
+				if err := endFixtureTree(p); err != nil {
+					t.Error(err)
+				}
+			} else if !proctest.Ended(cmd.Pid) {
+				t.Errorf("unknown owned server identity %d", cmd.Pid)
+			}
+		}
+	}
+	allEnded := func() bool {
+		for _, p := range servers {
+			if !proctest.Ended(p.Pid) {
+				return false
+			}
+		}
+		return true
+	}
+	closing := false
 	json.NewEncoder(os.Stdout).Encode(dir)
 	for {
 		select {
 		case conn := <-requests:
 			conn.SetDeadline(time.Now().Add(10 * time.Second))
-			var args []string
+			var request fixtureRequest
 			reply := fixtureReply{}
-			if err := json.NewDecoder(conn).Decode(&args); err != nil {
+			if err := json.NewDecoder(conn).Decode(&request); err != nil {
 				reply.Code, reply.Stderr = 1, []byte(err.Error())
-			} else if err := ensure(); err != nil {
+			} else if request.Stop {
+				closing = true
+				cleanup(true)
+			} else if closing {
+				reply.Code, reply.Stderr = 1, []byte("fixture test run ended")
+			} else if err := ensure(request); err != nil {
 				reply.Code, reply.Stderr = 1, []byte(err.Error())
 			} else {
+				args := request.Args
 				if foreground {
 					args = append([]string{"-N"}, args...)
 				}
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				cmd := exec.CommandContext(ctx, prog, args...)
-				cmd.Env = env()
+				cmd.Env, cmd.Dir = request.Env, request.Dir
 				var stderr bytes.Buffer
 				cmd.Stderr = &stderr
 				reply.Stdout, err = cmd.Output()
@@ -438,26 +517,42 @@ func TestPrivateServerMonitor(t *testing.T) {
 			json.NewEncoder(conn).Encode(reply)
 			conn.Close()
 		case err := <-ended:
+			ended = nil
+			closing = true
 			if err != nil {
 				t.Errorf("test-run lifetime pipe: %v", err)
 			}
-			listener.Close()
-			for _, cmd := range servers {
-				p, ok := fixtureIdentity(cmd.Pid)
-				if ok {
-					if err := endFixtureTree(p); err != nil {
-						t.Error(err)
-					}
-				} else if !proctest.Ended(cmd.Pid) {
-					t.Errorf("unknown owned foreground server identity %d", cmd.Pid)
-				}
-			}
+			cleanup(false)
+		}
+		if closing && allEnded() {
 			return
 		}
 	}
 }
 
+// The outer regression can request recovery from the owner when a deliberate
+// guard-removal control leaves its tree alive. It never signals a detached
+// numeric PID: the monitor retains the server as an unreaped direct child.
+func rescueFixture(t *testing.T, sock string) {
+	t.Helper()
+	conn, err := net.DialTimeout("unix", filepath.Join(filepath.Dir(sock), "owner"), time.Second)
+	if err != nil {
+		return
+	} // normal cleanup already removed its endpoint
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(15 * time.Second))
+	if err := json.NewEncoder(conn).Encode(fixtureRequest{Stop: true}); err != nil {
+		t.Error(err)
+		return
+	}
+	var reply fixtureReply
+	if err := json.NewDecoder(conn).Decode(&reply); err != nil {
+		t.Error(err)
+	}
+}
+
 const fixtureReportEnv = "HATAORI_TMUX_FIXTURE_REPORT"
+const fixtureStartupEnv = "HATAORI_TMUX_FIXTURE_STARTUP"
 
 // This records the real pipe role before host.Pipe starts. EndWithTest cannot
 // bind it through tmux, which is intentionally a different executable.
@@ -588,10 +683,7 @@ func TestPrivateServerEndsWithKilledTestRun(t *testing.T) {
 	// Also bound cleanup of a deliberately broken control: never leave the
 	// very leaks the regression detects on a CI runner.
 	t.Cleanup(func() {
-		endFixtureTree(report.Roles["server"])
-		for _, p := range report.Roles {
-			p.signal(syscall.SIGKILL)
-		}
+		rescueFixture(t, report.Socket)
 	})
 	server := report.Roles["server"].PID
 	for role, wantParent := range map[string]int{
@@ -612,13 +704,11 @@ func TestPrivateServerEndsWithKilledTestRun(t *testing.T) {
 	for {
 		var alive []string
 		for role, p := range report.Roles {
-			if errors.Is(syscall.Kill(p.PID, 0), syscall.ESRCH) {
-				continue
+			ended, err := fixtureEnded(p)
+			if err != nil {
+				t.Fatalf("%s: %v", role, err)
 			}
-			if !p.matches() {
-				t.Fatalf("cannot verify the recorded %s process identity", role)
-			}
-			if !proctest.Ended(p.PID) {
+			if !ended {
 				alive = append(alive, role)
 			}
 		}
@@ -684,4 +774,104 @@ func TestFixtureMonitorRefusesAnUninheritedLifetime(t *testing.T) {
 			t.Fatalf("foreign directory changed: %q %v", b, err)
 		}
 	}
+}
+
+// Exercise the startup interval separately: no pane/server readiness handshake
+// has completed when the sacrificial run is killed. Both initial and replacement
+// servers must remain owned even if they start after that kill.
+type fixtureStartupReport struct {
+	Monitor fixtureProcess
+	Socket  string
+}
+
+func TestPrivateServerStartupSacrifice(t *testing.T) {
+	out, phase := os.Getenv(fixtureReportEnv), os.Getenv(fixtureStartupEnv)
+	if out == "" || phase == "" {
+		t.Skip("startup sacrifice subprocess only")
+	}
+	s := newServer(t)
+	p, ok := fixtureIdentity(s.monitor)
+	if !ok {
+		t.Fatal("unknown monitor identity")
+	}
+	b, _ := json.Marshal(fixtureStartupReport{Monitor: p, Socket: s.sock})
+	if err := writePrivate(filepath.Join(out, "watcher.json"), b); err != nil {
+		t.Fatal(err)
+	}
+	if phase == "restart" {
+		s.pane("exec sleep 600")
+		s.run("kill-server")
+	}
+	s.run("new-session", "-d", "-s", "t", "exec sleep 600")
+	time.Sleep(2 * time.Minute)
+}
+
+func TestPrivateServerStartupEndsWithKilledTestRun(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux is not installed")
+	}
+	for _, phase := range []string{"initial", "restart"} {
+		t.Run(phase, func(t *testing.T) {
+			out := t.TempDir()
+			self, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			log, err := os.Create(filepath.Join(out, "sacrifice.log"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer log.Close()
+			run := exec.Command(self, "-test.run=^TestPrivateServerStartupSacrifice$", "-test.timeout=90s")
+			run.Env = append(env(), fixtureReportEnv+"="+out, fixtureStartupEnv+"="+phase)
+			run.Stdout, run.Stderr = log, log
+			if err := run.Start(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { run.Process.Kill(); run.Wait() })
+			var watcher fixtureStartupReport
+			var server fixtureProcess
+			if err := json.Unmarshal(waitFile(t, filepath.Join(out, "watcher.json")), &watcher); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { rescueFixture(t, watcher.Socket) })
+			waitFile(t, filepath.Join(out, "launch-requested"))
+			if err := run.Process.Kill(); err != nil {
+				t.Fatal(err)
+			}
+			run.Wait()
+			if err := json.Unmarshal(waitFile(t, filepath.Join(out, "launched.json")), &server); err != nil {
+				t.Fatal(err)
+			}
+			for deadline := time.Now().Add(60 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+				allEnded := true
+				for _, p := range []fixtureProcess{server, watcher.Monitor} {
+					ended, err := fixtureEnded(p)
+					if err != nil {
+						t.Fatal(err)
+					}
+					allEnded = allEnded && ended
+				}
+				if allEnded {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("startup fixture survived test-run death")
+				}
+			}
+		})
+	}
+}
+
+func fixtureEnded(p fixtureProcess) (bool, error) {
+	if errors.Is(syscall.Kill(p.PID, 0), syscall.ESRCH) {
+		return true, nil
+	}
+	if p.matches() {
+		return proctest.Ended(p.PID), nil
+	}
+	if errors.Is(syscall.Kill(p.PID, 0), syscall.ESRCH) {
+		return true, nil
+	}
+	return false, fmt.Errorf("cannot verify recorded fixture process %d", p.PID)
 }

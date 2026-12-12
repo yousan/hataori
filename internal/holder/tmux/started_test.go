@@ -1367,8 +1367,8 @@ func TestAGroupIsGoneWhenTwoLooksSaySo(t *testing.T) {
 // unreaped and a process that leads its own session.
 func TestMain(m *testing.M) {
 	proctest.EndWithTest()
-	if len(os.Args) >= 4 && os.Args[1] == "fixture-client" {
-		if err := fixtureClient(os.Args[2], os.Args[3], os.Args[4:]); err != nil {
+	if len(os.Args) >= 5 && os.Args[1] == "fixture-client" {
+		if err := fixtureClient(os.Args[2], os.Args[3], os.Args[4], os.Args[5:]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -1463,7 +1463,7 @@ exec ` + s.tmux + ` "$@"`)
 					if err == nil || !strings.Contains(err.Error(), "list-panes printed") || len(after) != len(before)+1 {
 						t.Errorf("a start: %v; the panes after it: %v, before it %v", err, after, before)
 					}
-					h.Tmux = ""
+					h.Tmux = s.tmux
 					if w, err = h.Start(t.Context(), dir, sleeper); err != nil {
 						t.Fatal(err)
 					}
