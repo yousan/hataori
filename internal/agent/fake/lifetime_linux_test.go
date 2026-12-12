@@ -59,7 +59,14 @@ func TestFakeHelpersEndWithTestRun(t *testing.T) {
 		}
 		t.Cleanup(func() { client.Close() })
 		s := &session{t: t, dir: dir, codec: a.NewCodec(spec), client: client, src: agent.Output, offs: map[string]int{}}
-		s.until("ready", s.has(agent.SessionReady))
+		// The command can emit SessionReady before the host publishes its
+		// PID file. Do not let the observer read a partially ready fixture.
+		s.until("ready and helper PID files", func() bool {
+			hostPID, hostOK := proctest.PID(filepath.Join(dir, host.HostPIDFile))
+			fakePID, fakeOK := proctest.PID(filepath.Join(dir, host.PIDFile))
+			return s.count(agent.SessionReady) > 0 && hostOK && fakeOK &&
+				!proctest.Ended(hostPID) && !proctest.Ended(fakePID)
+		})
 		if err := os.WriteFile(filepath.Join(dir, "ready"), nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
