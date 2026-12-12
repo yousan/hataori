@@ -102,3 +102,23 @@ func stat(pid int) (byte, int, error) {
 	}
 	return fields[0][0], ppid, nil
 }
+
+// parent returns the parent of process pid.
+func parent(pid int) (int, bool) {
+	_, ppid, err := stat(pid)
+	return ppid, err == nil
+}
+
+// executable returns the file that process pid runs.
+func executable(pid int) (os.FileInfo, error) {
+	return os.Stat(filepath.Join("/proc", strconv.Itoa(pid), "exe"))
+}
+
+// arguments returns the command line of process pid.
+func arguments(pid int) ([]string, bool) {
+	b, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "cmdline"))
+	if err != nil || len(b) == 0 {
+		return nil, false
+	}
+	return strings.Split(strings.TrimSuffix(string(b), "\x00"), "\x00"), true
+}

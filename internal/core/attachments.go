@@ -32,6 +32,20 @@ func refusedCopies(err error) error {
 	return refusedInputCopies()
 }
 
+// CopyReferenced reports whether an input the core holds and has not
+// delivered yet names the prepared copy ledger key: an open or approved
+// proposal, a held action of an away machine, or a session's first input.
+// The key's text is matched in what is stored, so nothing that could still
+// resolve the copy is missed. Attachments reclaim a copy only when false.
+func (c *Core) CopyReferenced(ctx context.Context, key string) (bool, error) {
+	var found bool
+	err := c.Store.DB.QueryRowContext(ctx, `SELECT
+		EXISTS(SELECT 1 FROM proposals WHERE state IN ('open','approved') AND instr(call,?1)>0) OR
+		EXISTS(SELECT 1 FROM machine_held_actions WHERE state IN ('pending','dispatching') AND instr(data,?1)>0) OR
+		EXISTS(SELECT 1 FROM sessions WHERE instr(first_input,?1)>0)`, key).Scan(&found)
+	return found, err
+}
+
 func (c *Core) newAttachmentSession(ctx context.Context, tx *store.Tx, sid int64) (int64, error) {
 	if check, ok := c.Attachments.(interface {
 		FreshSessionID(context.Context, int64) (int64, error)

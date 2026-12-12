@@ -30,10 +30,11 @@ func sendFixture(t *testing.T) (*Manager, []control.IncomingFile) {
 	if _, err := m.Store.DB.Exec(`INSERT INTO sessions(id,thread_id,agent,state,created_at,updated_at) VALUES(2,1,'fake','idle',0,0)`); err != nil {
 		t.Fatal(err)
 	}
-	refs, _, err := m.Prepare(context.Background(), 1, "snapshot", []LocalFile{{Name: "a.md", Data: []byte("first")}, {Name: "b.md", Data: []byte("second")}})
+	refs, _, release, err := m.Prepare(context.Background(), 1, "snapshot", []LocalFile{{Name: "a.md", Data: []byte("first")}, {Name: "b.md", Data: []byte("second")}})
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer release()
 	dir := filepath.Join(m.Root, "state", "sessions", "2", "attachments")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)

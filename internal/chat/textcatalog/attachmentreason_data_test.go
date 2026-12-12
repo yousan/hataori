@@ -51,10 +51,21 @@ type attachmentReasonRecord struct {
 	Excluded    string `json:"excluded,omitempty"`
 }
 
+// attachmentReasonFallback is an entry no producer's words came from: the
+// consumer shows it in place of a reason it cannot name. Symbol, in Path,
+// must name its ID.
+type attachmentReasonFallback struct {
+	ID     string `json:"id"`
+	Path   string `json:"path"`
+	Symbol string `json:"symbol"`
+	Why    string `json:"why"`
+}
+
 type attachmentReasonInventory struct {
-	SHA        string                   `json:"sha"`
-	Entries    []attachmentReasonRecord `json:"entries"`
-	Exclusions []attachmentReasonRecord `json:"exclusions"`
+	SHA        string                     `json:"sha"`
+	Entries    []attachmentReasonRecord   `json:"entries"`
+	Exclusions []attachmentReasonRecord   `json:"exclusions"`
+	Fallbacks  []attachmentReasonFallback `json:"fallbacks"`
 }
 
 const attachmentReasonRoot = "../../../"
@@ -166,9 +177,12 @@ func attachmentReasonRender(text string, values map[string]string) (string, erro
 }
 
 // attachmentReasonOutcome is the outcome an ID's group stands for: a skipped
-// file (the rest of the input is delivered) or an entirely refused input.
+// file (the rest of the input is delivered), an entirely refused input, or
+// the generic reason, which states neither.
 func attachmentReasonOutcome(id string) string {
 	switch {
+	case id == "attachmentreason.unknown":
+		return "unknown"
 	case strings.HasPrefix(id, "attachmentreason.skip."):
 		return "skipped"
 	case strings.HasPrefix(id, "attachmentreason.refused."):
@@ -220,7 +234,7 @@ func attachmentReasonCheck(entries []attachmentReasonEntry, examples []attachmen
 			return fmt.Errorf("inventory names unknown entry %q", r.ID)
 		}
 		sources[r.ID] = true
-		if r.Outcome != attachmentReasonOutcome(r.ID) || r.Consumer == "" || r.Excluded != "" {
+		if (r.Outcome != "skipped" && r.Outcome != "refused") || r.Outcome != attachmentReasonOutcome(r.ID) || r.Consumer == "" || r.Excluded != "" {
 			return fmt.Errorf("%s: inventory record needs its outcome and consumer", r.ID)
 		}
 		// The producer passes these reasons on whole: the English baseline is
@@ -229,8 +243,19 @@ func attachmentReasonCheck(entries []attachmentReasonEntry, examples []attachmen
 			return fmt.Errorf("%s: English %q differs from source literal %q", r.ID, e.EN, r.Literal)
 		}
 	}
+	// A fallback has no producer, so no English baseline: its example still
+	// fixes both languages.
+	for _, fb := range inv.Fallbacks {
+		if _, ok := byID[fb.ID]; !ok || sources[fb.ID] {
+			return fmt.Errorf("fallback %q is unknown or also has a source", fb.ID)
+		}
+		sources[fb.ID] = true
+		if attachmentReasonOutcome(fb.ID) != "unknown" || fb.Path == "" || fb.Symbol == "" || fb.Why == "" {
+			return fmt.Errorf("fallback %s needs the generic group, its consumer and why", fb.ID)
+		}
+	}
 	if len(sources) != len(entries) {
-		return fmt.Errorf("every entry needs a source inventory record")
+		return fmt.Errorf("every entry needs a source inventory record or a fallback record")
 	}
 	delivered := 0
 	for _, r := range inv.Exclusions {
@@ -319,6 +344,14 @@ func TestAttachmentReasonDataRejectsBrokenCatalog(t *testing.T) {
 		"missing inventory":     func(d *data) { d.inv.Entries = d.inv.Entries[1:] },
 		"missing delivered":     func(d *data) { d.inv.Exclusions = d.inv.Exclusions[:len(d.inv.Exclusions)-1] },
 		"unexplained exclusion": func(d *data) { d.inv.Exclusions[0].Excluded = "" },
+		"missing fallback":      func(d *data) { d.inv.Fallbacks = nil },
+		"fallback without why":  func(d *data) { d.inv.Fallbacks[0].Why = "" },
+		"fallback as a source": func(d *data) {
+			r := d.inv.Entries[0]
+			r.ID, r.Outcome = "attachmentreason.unknown", "unknown"
+			d.inv.Entries = append(d.inv.Entries, r)
+		},
+		"source as a fallback": func(d *data) { d.inv.Fallbacks[0].ID = "attachmentreason.skip.confined" },
 	}
 	for name, change := range changes {
 		t.Run(name, func(t *testing.T) {
@@ -496,6 +529,15 @@ func TestAttachmentReasonDataSourceInventory(t *testing.T) {
 		// A consumer-side wrapper: its literal must still be in that symbol.
 		if !slices.ContainsFunc(attachmentReasonLiterals(t, r.Path, r.Symbol), func(s string) bool { return strings.Contains(s, r.Literal) }) {
 			t.Errorf("%s/%s no longer contains %q; review the inventory", r.Path, r.Symbol, r.Literal)
+		}
+	}
+	// The consumer of a fallback still names its entry.
+	for _, fb := range inv.Fallbacks {
+		if filepath.IsAbs(fb.Path) || strings.Contains(fb.Path, "..") || slices.Contains(attachmentReasonProducers, fb.Path) {
+			t.Fatalf("fallback path must be a repository-relative consumer: %q", fb.Path)
+		}
+		if !slices.Contains(attachmentReasonLiterals(t, fb.Path, fb.Symbol), fb.ID) {
+			t.Errorf("%s/%s no longer names fallback %q; review the inventory", fb.Path, fb.Symbol, fb.ID)
 		}
 	}
 	got := map[attachmentReasonBranch]int{}

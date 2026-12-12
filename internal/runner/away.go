@@ -317,7 +317,11 @@ func (r *Runner) refusePendingAnswerTx(ctx context.Context, tx *store.Tx, sid, p
 			if err := tx.QueryRowContext(ctx, `SELECT last_seq+1 FROM sessions WHERE id=?`, sid).Scan(&seq); err != nil {
 				return err
 			}
-			if err := r.Machine.ApplyTx(ctx, tx, sid, session.Input{Kind: session.AgentEvent, Agent: agent.Event{Kind: agent.TurnEnded, Seq: seq, Status: agent.Failed, Reason: agent.NotDelivered}}); err != nil {
+			n, subagents, err := r.carriedBackground(ctx, tx, sid)
+			if err != nil {
+				return err
+			}
+			if err := r.Machine.ApplyTx(ctx, tx, sid, session.Input{Kind: session.AgentEvent, Agent: agent.Event{Kind: agent.TurnEnded, Seq: seq, Status: agent.Failed, Reason: agent.NotDelivered, Background: n, Subagents: subagents}}); err != nil {
 				return err
 			}
 		}

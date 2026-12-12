@@ -111,7 +111,15 @@ type DeferredBatch struct {
 	Data, Command  [][]byte
 	Digest, Result string
 	CompletedAt    int64
+	// Undecodable marks a frozen handoff whose stored batch no longer
+	// decodes. Only Number is set: no receiver receipt can be asked for.
+	Undecodable bool `json:"-"`
 }
+
+// UndecodableHandoffReason is recorded when a frozen handoff's stored batch no
+// longer decodes. Its bytes may have reached the receiver, so it fails rather
+// than being refused, and it is never sent again.
+const UndecodableHandoffReason = "the stored deferred handoff could not be decoded; delivery is unconfirmed and was not retried"
 
 type deferredRecord struct {
 	control.DeferredSend
