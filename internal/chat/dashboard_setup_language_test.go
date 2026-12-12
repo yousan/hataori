@@ -55,7 +55,7 @@ func (s setupStub) SignInLink(context.Context, control.Way) (string, error) {
 	return "http://127.0.0.1:7466/signin#t=" + setupLanguageMarker, nil
 }
 
-// The backend's own message, passed through unchanged in every language.
+// An opaque backend fixture used for unknown states and successful resume.
 const setupBackendMessage = "The local setting is applied or present in config. (backend text)"
 
 var readyV3 = control.DashboardSetupStatus{Reference: "ds-7", Version: "v3", State: "ready", Listen: "127.0.0.1:7466", Ready: true, Message: setupBackendMessage}
@@ -120,11 +120,11 @@ var setupBranches = []setupBranch{
 		}},
 	{name: "status-text", action: "status", script: []setupReply{{s: control.DashboardSetupStatus{Reference: "ds-7", Version: "v3", State: "restart_required", Listen: "127.0.0.1:7466", Message: setupBackendMessage}}},
 		want: func(_ *FrontEnd, language string) string {
-			return setupStatusText(language, "ds-7", "restart_required", "127.0.0.1:7466", "v3", setupBackendMessage) + setupActionsText(language, false)
+			return setupStatusText(language, "ds-7", "restart_required", "127.0.0.1:7466", "v3", wantRestartSetupExplanation(language)) + setupActionsText(language, false)
 		}},
 	{name: "status-commands", action: "status", commands: true, script: []setupReply{{s: control.DashboardSetupStatus{Reference: "ds-7", Version: "v3", State: "restart_required", Listen: "127.0.0.1:7466", Message: setupBackendMessage}}},
 		want: func(_ *FrontEnd, language string) string {
-			return setupStatusText(language, "ds-7", "restart_required", "127.0.0.1:7466", "v3", setupBackendMessage) + setupActionsText(language, true)
+			return setupStatusText(language, "ds-7", "restart_required", "127.0.0.1:7466", "v3", wantRestartSetupExplanation(language)) + setupActionsText(language, true)
 		}},
 	{name: "help", action: "help", script: []setupReply{{s: control.DashboardSetupStatus{State: "help", Message: setupBackendMessage}}},
 		want: func(_ *FrontEnd, language string) string {
@@ -132,7 +132,7 @@ var setupBranches = []setupBranch{
 		}},
 	{name: "resume-not-ready", action: "resume", reference: "ds-7", script: []setupReply{{s: control.DashboardSetupStatus{Reference: "ds-7", Version: "v3", State: "restart_required", Listen: "127.0.0.1:7466", Message: setupBackendMessage}}},
 		want: func(_ *FrontEnd, language string) string {
-			return setupStatusText(language, "ds-7", "restart_required", "127.0.0.1:7466", "v3", setupBackendMessage) + setupActionsText(language, false)
+			return setupStatusText(language, "ds-7", "restart_required", "127.0.0.1:7466", "v3", wantRestartSetupExplanation(language)) + setupActionsText(language, false)
 		}},
 	{name: "resume-changed-version", action: "resume", reference: "ds-7", script: []setupReply{{s: readyV3}, {s: control.DashboardSetupStatus{Reference: "ds-7", Version: "v4", State: "ready", Listen: "127.0.0.1:7466", Ready: true, Message: setupBackendMessage}}},
 		want: setupChangedText},
@@ -327,4 +327,11 @@ func TestDashboardSetupTextRenders(t *testing.T) {
 			}
 		}
 	}
+}
+
+func wantRestartSetupExplanation(language string) string {
+	if language == "ja" {
+		return "ローカル設定は適用済み、または設定ファイルに存在します。運用担当者に再起動を依頼してから再開してください。稼働中の待受はまだ検証されていません。ソースファイルの編集は状態ベースの設定を無効にします。"
+	}
+	return "The local setting is applied or present in config. Ask the operator to restart, then resume; no running listener has been verified. Source-file edits invalidate state-based settings."
 }
