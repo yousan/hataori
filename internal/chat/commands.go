@@ -291,7 +291,7 @@ func (f *FrontEnd) newThread(ctx context.Context, c surface.Command) error {
 	if err != nil || id == 0 {
 		return err
 	}
-	return f.answer(ctx, c, fmt.Sprintf("Started thread #%d.", id))
+	return f.answer(ctx, c, f.commandLine(channel, "command.new.started", threadParam(id), fmt.Sprintf("Started thread #%d.", id)))
 }
 
 // threadHere returns the thread conv shows, found by the front end's own
@@ -311,7 +311,7 @@ func (f *FrontEnd) stopTurn(ctx context.Context, c surface.Command) error {
 		return err
 	}
 	if !ok {
-		return f.answer(ctx, c, "This is no hataori thread: nothing was stopped.")
+		return f.answer(ctx, c, f.commandLine(c.Conv.Channel, "command.stop.not_thread", map[string]string{}, "This is no hataori thread: nothing was stopped."))
 	}
 	// A stop delivered again must not stop a turn started since: each
 	// command stops once.
@@ -323,20 +323,26 @@ func (f *FrontEnd) stopTurn(ctx context.Context, c surface.Command) error {
 	err = api.Stop(ctx, t.ID, 0)
 	switch {
 	case errors.Is(err, control.ErrActionHeld):
-		return f.answer(ctx, c, fmt.Sprintf("Stop for thread #%d is pending machine reconciliation. Nothing has been stopped yet.", t.ID))
+		return f.answer(ctx, c, f.commandLine(c.Conv.Channel, "command.stop.pending", threadParam(t.ID),
+			fmt.Sprintf("Stop for thread #%d is pending machine reconciliation. Nothing has been stopped yet.", t.ID)))
 	case errors.Is(err, control.ErrForbidden):
 		return nil // the core logged it; nothing is shown
 	case errors.Is(err, control.ErrNotInterrupted):
 		f.Log.Warn("stop: not interrupted", "thread", int64(t.ID), "err", err)
-		return f.answer(ctx, c, fmt.Sprintf("Not stopped: the window of thread #%d's agent did not take the interrupt. The turn goes on.", t.ID))
+		return f.answer(ctx, c, f.commandLine(c.Conv.Channel, "command.stop.not_interrupted", threadParam(t.ID),
+			fmt.Sprintf("Not stopped: the window of thread #%d's agent did not take the interrupt. The turn goes on.", t.ID)))
 	case err != nil:
 		f.once(ctx, c.Conv.Channel, "stop:"+c.ID, false) // to be tried again
-		f.answer(ctx, c, "Not stopped: an error, which is in the log.")
+		f.answer(ctx, c, f.commandLine(c.Conv.Channel, "command.stop.error", map[string]string{}, "Not stopped: an error, which is in the log."))
 		return err
 	case t.State == control.Running:
-		return f.answer(ctx, c, fmt.Sprintf("Stopped the running turn of thread #%d.", t.ID))
+		return f.answer(ctx, c, f.commandLine(c.Conv.Channel, "command.stop.stopped", threadParam(t.ID),
+			fmt.Sprintf("Stopped the running turn of thread #%d.", t.ID)))
 	}
-	return f.answer(ctx, c, fmt.Sprintf("Thread #%d has no running turn: it is %s.", t.ID, t.State))
+	params := threadParam(t.ID)
+	params["state"] = f.commandState(c.Conv.Channel, t.State)
+	return f.answer(ctx, c, f.commandLine(c.Conv.Channel, "command.stop.not_running", params,
+		fmt.Sprintf("Thread #%d has no running turn: it is %s.", t.ID, t.State)))
 }
 
 // status answers with the thread c is used in, or, in a channel, with the
