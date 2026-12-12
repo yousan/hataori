@@ -1,0 +1,1 @@
+{"verdict":"no-findings","summary":"The diff adds a single exported function, Hello, to package greet. It compiles as shown, has a doc comment in the correct Go form, and has no correctness, security or style problems. The only possible nit is that no test is included, which is not a defect.","findings":[]}
