@@ -3,10 +3,12 @@ package workerssh
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"github.com/yousan/hataori/internal/workerproto"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -98,42 +100,56 @@ func TestSSHArgumentsAndCredentialFiles(t *testing.T) {
 	t.Log("ran: unsafe fixture config overridden; no remote command/reverse forward, no credential/config writes; hostname-only known_hosts unchanged")
 }
 
-// The helper's child intentionally inherits stderr, then releases it when the
-// test writes a private file. Neither the product nor the test kills that child.
-func TestSSHStderrHelper(t *testing.T) {
-	role := os.Getenv("HATAORI_SSH_TEST_ROLE")
-	if role == "" {
-		return
-	}
-	dir := os.Getenv("HATAORI_SSH_TEST_DIR")
-	if role == "parent" {
-		child := exec.Command(os.Args[0], "-test.run=^TestSSHStderrHelper$")
-		child.Env = append(os.Environ(), "HATAORI_SSH_TEST_ROLE=child")
+// The child intentionally inherits stderr, then releases it when the test
+// writes a private file. It may outlive this parent, but not the test run.
+func sshStderrHelper(role, dir string) error {
+	if role == "ssh-stderr-parent" {
+		if err := os.WriteFile(filepath.Join(dir, "parent.pid"), []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
+			return err
+		}
+		child := exec.Command(os.Args[0], "ssh-stderr-child", dir)
 		child.Stderr = os.Stderr
-		if child.Start() != nil {
-			os.Exit(2)
+		if err := child.Start(); err != nil {
+			return err
 		}
-		if os.WriteFile(filepath.Join(dir, "started"), []byte("yes"), 0600) != nil {
-			os.Exit(2)
-		}
-		os.Exit(0)
-	}
-	if role == "child" {
+		// EndWithTest must observe the live same-executable ancestry before
+		// this immediate parent exits and the child is reparented.
 		until := time.Now().Add(10 * time.Second)
-		for time.Now().Before(until) {
-			if _, err := os.Stat(filepath.Join(dir, "release")); err == nil {
-				os.Exit(0)
+		for {
+			if _, err := os.Stat(filepath.Join(dir, "child-ready")); err == nil {
+				return os.WriteFile(filepath.Join(dir, "started"), []byte("yes"), 0600)
 			}
-			time.Sleep(20 * time.Millisecond)
+			if time.Now().After(until) {
+				return fmt.Errorf("stderr child did not become ready")
+			}
+			time.Sleep(10 * time.Millisecond)
 		}
-		os.Exit(0)
 	}
-	os.Exit(2)
+	if err := os.WriteFile(filepath.Join(dir, "child.pid"), []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "child-ready"), []byte("yes"), 0600); err != nil {
+		return err
+	}
+	until := time.Now().Add(10 * time.Second)
+	for time.Now().Before(until) {
+		if _, err := os.Stat(filepath.Join(dir, "release")); err == nil {
+			return nil
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	// Distinguish natural fallback from EndWithTest terminating the child.
+	return os.WriteFile(filepath.Join(dir, "child-expired"), []byte("yes"), 0600)
 }
+
+func sshStderrScript(dir string) string {
+	return "#!/bin/sh\nexec " + shellQuote(os.Args[0]) + " ssh-stderr-parent " + shellQuote(dir) + "\n"
+}
+
 func TestInheritedStderrCannotHangClose(t *testing.T) {
 	dir := t.TempDir()
 	wrapper := filepath.Join(dir, "ssh-helper")
-	script := "#!/bin/sh\nHATAORI_SSH_TEST_ROLE=parent HATAORI_SSH_TEST_DIR=" + shellQuote(dir) + " exec " + shellQuote(os.Args[0]) + " -test.run='^TestSSHStderrHelper$'\n"
+	script := sshStderrScript(dir)
 	if err := os.WriteFile(wrapper, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
