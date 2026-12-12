@@ -12,8 +12,9 @@ Each version folder here is a version this build was checked against: add it to 
 - `2.1.330/`: Claude Code 2.1.330, on 2026-11-23 (also in `2.1.330/VERSION`), on Linux: `usage`, taken by `capture.py` for #675, with the transcript's line count at each hook call (see below).
 - `2.1.331/`: Claude Code 2.1.331, on 2026-11-25 (also in `2.1.331/VERSION`), on Linux: `held_notification`, taken by `capture.py` for #593, `failure_background`, `interrupt_background`, `failure_resumed` and `failure_monitor`, taken by it for #801 (see "Turns that end without the list of background tasks"), `trust_notice_*`, taken by `TestLiveTrustFiles` for #707 (see "The folder-trust dialog below a notice"), and `trust_permissions_*`, taken by it for #596 (see "The folder-trust dialog with a permission warning").
 - `2.1.332/`: Claude Code 2.1.332, on 2026-11-25 (also in `2.1.332/VERSION`), on Linux: `trust_notice_off_*`, taken by `TestLiveTrustFiles` for #728 (see "The folder-trust dialog below a notice"), `trust_files_env` and `trust_line_*`, taken by it for #730 and #758 (see "The folder-trust dialog that names files"), `trust_warnings_*`, taken by it for #752, and `trust_marks_*`, taken by it for #760 (see "The folder-trust dialog with several warnings"); `mention_*`, taken by `mention.py` for #887 (see "Mentions in a pasted text"); `writes_*`, taken by `writes.py` for #868 on 2026-11-26 (see "What a confined session can write with").
-- `2.1.341/`: Claude Code 2.1.341, on 2026-12-10 (also in `2.1.341/VERSION`), on Linux: `trust`, taken by `capture.py`, and `trust_answered`, taken by `TestLiveFolderTrust`, for #2177 (see "The folder-trust dialog in lower case"); `trust_mcp_*`, taken by `TestLiveTrustFiles` for #2224 on 2026-12-11 (see "The MCP server dialog after the folder-trust dialog").
+- `2.1.341/`: Claude Code 2.1.341, on 2026-12-10 (also in `2.1.341/VERSION`), on Linux: `trust`, taken by `capture.py`, and `trust_answered`, taken by `TestLiveFolderTrust`, for #2177 (see "The folder-trust dialog in lower case"); `trust_mcp_*`, taken by `TestLiveTrustFiles` for #2224 on 2026-12-11 (see "The MCP server dialog after the folder-trust dialog"); `trust_dir_hooks_*`, taken by `TestLiveTrustFiles` on 2026-12-11 for #2225 (see "The folder-trust dialog whose hooks warning names a directory").
 - `2.1.345/`: Claude Code 2.1.345, on 2026-12-11 (also in `2.1.345/VERSION`), on Linux: every scenario of `TestLiveFolderTrust` and `TestLiveTrustFiles`, taken for #2219 (see "Claude Code 2.1.345" below): `trust_answered`, `trust_notice_*`, `trust_hooks_*`, `trust_permissions_*`, `trust_warnings_*`, `trust_marks_*`, `trust_files_*` and `trust_line_*`.
+- `2.1.346/`: Claude Code 2.1.346, on 2026-12-12 (also in `2.1.346/VERSION`), on Linux: every scenario of `TestLiveFolderTrust` and `TestLiveTrustFiles`, taken for #2277 (see "Claude Code 2.1.346" below): `trust_answered`, `trust_notice_*`, `trust_hooks_*`, `trust_permissions_*`, `trust_warnings_*`, `trust_marks_*`, `trust_files_*`, `trust_line_*` and `trust_mcp_*`.
 - `capture.py` took them (`confine.py`, the `confine_*` ones, `mention.py`, the `mention_*` ones, and `writes.py`, the `writes_*` ones); `scrub.py` made them committable. `captures_test.go` in the package fails when a capture holds a home directory path, an e-mail address, an unscrubbed UUID or something shaped like a token.
 
 ## How they were taken
@@ -166,6 +167,19 @@ python3 scrub.py RAW_DIR 2.1.345
 All 39 scenarios passed (`trust_answered` and 38 of `TestLiveTrustFiles`). Setup, privacy and the dialogs' wording are as described for 2.1.326 to 2.1.341 above; the footer is the lower case one of 2.1.341. Before `scrub.py` ran: `trust_answered`'s two hook files were renamed `<time>-<event>.json`, as for 2.1.341; the `after-NN.raw` files that `interruptedStart` leaves in the raw directory were left out (they are not a scenario); and `VERSION` was written by hand. After it, the scratchpad id in `trust_answered`'s hook files was set to `000000000000` by hand, as for 2.1.341.
 
 `TestTrustDialogsOf2_1_345` replays each scenario and requires the keys and the event that `keys.txt` and `events.txt` recorded from the live run. With the lower case footer left out of the codec, it fails for 35 scenarios.
+
+## Claude Code 2.1.346 (taken for #2277)
+
+2.1.346 passes the real-CLI start tests; this only records it, as for 2.1.345 above. `2.1.346/` holds every scenario of `TestLiveFolderTrust` (`trust_answered`) and `TestLiveTrustFiles` (the others), taken together on 2026-12-12 with the read-only copy of 2.1.346 (the build production moves to) first on `PATH`:
+
+```sh
+HATAORI_REAL_CLAUDE=1 HATAORI_CAPTURE_DIR=<new empty dir> GOMAXPROCS=4 go test -run '^TestLive(FolderTrust|TrustFiles)$' -count=1 -v ./internal/agent/claudecode
+python3 scrub.py RAW_DIR 2.1.346
+```
+
+All 41 scenarios passed (`trust_answered` and 40 of `TestLiveTrustFiles`: the 38 of 2.1.345 and `trust_mcp_one` and `trust_mcp_three`, which 2.1.345 did not have). Setup, privacy and the dialogs' wording are as described above. The preparation before and after `scrub.py` is the one of 2.1.345: `trust_answered`'s two hook files were renamed `<time>-<event>.json`, the `after-NN.raw` files of `interruptedStart` were left out, `VERSION` was written by hand, and the scratchpad id in `trust_answered`'s hook files was set to `000000000000` by hand. The screens are cut at other points than in 2.1.345 (more, shorter chunks in several scenarios), so the `keys.txt` lines name other screens; the dialogs, keys and events are the same.
+
+`TestTrustDialogsOf2_1_346` replays each scenario but `trust_mcp_*` and requires the keys and the event that `keys.txt` and `events.txt` recorded from the live run. `TestMCPServerDialogFailsTheStart` replays `trust_mcp_*` of 2.1.341 and of 2.1.346 (the dialog is `screen-14` and `screen-15` here).
 
 ## The MCP server dialog after the folder-trust dialog (2.1.341, taken for #2224)
 
@@ -495,6 +509,44 @@ The CLI writes the lines of a warning that start with ⚠ in bold, also where th
 | `trust_marks_refused`, `_allowed` | `Bash(café x)` with one accent of its own, `Bash(rm -rf x)` with 14 behind `rm`, `Bash(ls:*)`, `Bash(git diff:*)` | ordinary, without and with `TrustFiles` | as `trust_warnings_dirs_refused` and `_allowed`, the rules quoted as drawn |
 | `trust_marks_emoji` | `Bash(❤️x y)`, `Bash(1️⃣x y)` and `Bash(⌚️x y)`, each with U+FE0F, for which the CLI counts two columns with its character, and `Bash(ls:*)` | ordinary, no `TrustFiles` | as `trust_warnings_dirs_refused`, the rules quoted as drawn |
 | `trust_marks_sign` | `Bash(éé⚠ x)` with two accents of their own, `Bash(ls:*)` | ordinary, `TrustFiles` | nothing: a warning sign in the rules. No key and no event within 15 s. |
+
+## The folder-trust dialog whose hooks warning names a directory (2.1.341, taken for #2225)
+
+`2.1.341/trust_dir_hooks_*/`, taken on 2026-12-11 by `TestLiveTrustFiles` as above with Claude Code 2.1.341 first on `PATH`, then `scrub.py`:
+
+```sh
+HATAORI_REAL_CLAUDE=1 HATAORI_CAPTURE_DIR=<raw dir> HATAORI_CAPTURE_ONLY=trust_dir_hooks go test -run TestLiveTrustFiles -v ./internal/agent/claudecode
+```
+
+The codec does not read this dialog yet: that, and what `trust_files` may name for it, is #855. So every case runs with an ordinary spec and no `TrustFiles`, and the codec sent no key and no event within 15 s; the CLI was then killed. Each holds `screen-NN.raw` (the dialog is `screen-04`), an empty `keys.txt` and an empty `events.txt`. No hook ran.
+
+The skill and the subagent declare the same hook in their front matter. `.claude/skills/x/SKILL.md`:
+
+```
+---
+name: x
+description: Does x.
+hooks:
+  PreToolUse:
+    - matcher: Bash
+      hooks:
+        - type: command
+          command: "true"
+---
+
+Do x.
+```
+
+`.claude/agents/x.md` is the same, with `You do x.` as its body. The settings file, where there is one, is `.claude/settings.json` with `{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "true"}]}]}}`.
+
+| Scenario | Workspace | Dialog's extra lines |
+|---|---|---|
+| `trust_dir_hooks_skills` | `.claude/skills/x/SKILL.md` | `⚠ This folder configures hooks that can run commands without asking, declared in .claude/skills`, and no line naming files |
+| `trust_dir_hooks_agents` | `.claude/agents/x.md` | the same, `declared in .claude/agents` |
+| `trust_dir_hooks_skills_settings` | `.claude/skills/x/SKILL.md` and `.claude/settings.json` | `... declared in .claude/settings.json and .claude/skills`, then `Trusting this folder loads .claude/settings.json (runs commands).` |
+| `trust_dir_hooks_agents_settings` | `.claude/agents/x.md` and `.claude/settings.json` | `... declared in .claude/settings.json and .claude/agents`, then the same line |
+
+On the 80 columns the warning wraps after `declared`; both of its lines are bold, as the other warnings. The line naming the files names the settings file only, never the directory.
 
 ## Image paths in pasted input (2.1.332, taken for #915)
 

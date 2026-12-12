@@ -346,8 +346,13 @@ func switchIdle(ctx context.Context, tx *store.Tx, id control.ThreadID, old int6
 
 // switched returns the session a switch with inboxKey started, if one did.
 func (c *Core) switched(ctx context.Context, inboxKey string) (int64, bool, error) {
+	return switchedIn(ctx, c.Store.DB, inboxKey)
+}
+
+// switchedIn is switched, read from q.
+func switchedIn(ctx context.Context, q querier, inboxKey string) (int64, bool, error) {
 	var data []byte
-	err := c.Store.DB.QueryRowContext(ctx, `SELECT data FROM inbox WHERE key = ?`, inboxKey).Scan(&data)
+	err := q.QueryRowContext(ctx, `SELECT data FROM inbox WHERE key = ?`, inboxKey).Scan(&data)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, false, nil
 	}
