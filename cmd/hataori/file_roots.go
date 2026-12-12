@@ -88,18 +88,14 @@ func confinedFileRoots(root, dir string, session int64) ([]string, error) {
 	return []string{real}, nil
 }
 
-// maxDirDepth bounds the walk up a directory's parents.
-const maxDirDepth = 1024
-
 // dirIdentity returns the identity of directory p for
-// chat.PlanConfinedFileRoots, and p spelled without symbolic links. Its
-// lineage is taken from the system's own parents, by following ".." from p
-// up to the directory that is its own parent, so another spelling of the
-// same directory (a symbolic link, a firmlink) gives the same lineage, and
-// each directory is named by its device and inode, not by its path. It is
-// verified only when every step is a directory the system names and p still
-// names the directory the walk started from; anything else leaves it
-// unknown, which refuses.
+// chat.PlanConfinedFileRoots, and p spelled without symbolic links. The
+// directory is opened and the kernel names it (canonicalDir): one spelling
+// for every alias, symbolic links and macOS firmlinks included. Its lineage
+// is the device and inode of each directory on that spelling, from the
+// namespace root down, each a directory and none a link. It is verified only
+// when all of that holds and the last of them is the directory opened, which
+// p still names; anything else leaves it unknown, which refuses.
 func dirIdentity(p string) (chat.FileRootIdentity, string) {
 	var unknown chat.FileRootIdentity
 	if !filepath.IsAbs(p) {
@@ -109,10 +105,33 @@ func dirIdentity(p string) (chat.FileRootIdentity, string) {
 	if err != nil {
 		return unknown, ""
 	}
-	var lineage []string
-	cur := real
-	for range maxDirDepth {
-		fi, err := os.Stat(cur)
+	d, err := os.Open(real)
+	if err != nil {
+		return unknown, ""
+	}
+	defer d.Close()
+	opened, err := d.Stat()
+	if err != nil || !opened.IsDir() {
+		return unknown, ""
+	}
+	openedID, ok := fileID(opened)
+	if !ok {
+		return unknown, ""
+	}
+	canonical, err := canonicalDir(d)
+	if err != nil || !filepath.IsAbs(canonical) || filepath.Clean(canonical) != canonical {
+		return unknown, ""
+	}
+	var prefixes []string
+	for cur := canonical; ; cur = filepath.Dir(cur) {
+		prefixes = append(prefixes, cur)
+		if filepath.Dir(cur) == cur {
+			break
+		}
+	}
+	lineage := make([]string, 0, len(prefixes))
+	for i := len(prefixes) - 1; i >= 0; i-- {
+		fi, err := os.Lstat(prefixes[i])
 		if err != nil || !fi.IsDir() {
 			return unknown, ""
 		}
@@ -120,23 +139,16 @@ func dirIdentity(p string) (chat.FileRootIdentity, string) {
 		if !ok {
 			return unknown, ""
 		}
-		if len(lineage) > 0 && lineage[len(lineage)-1] == id {
-			// The namespace root: its parent is itself.
-			for i, j := 0, len(lineage)-1; i < j; i, j = i+1, j-1 {
-				lineage[i], lineage[j] = lineage[j], lineage[i]
-			}
-			// p must still name the directory the walk started from.
-			fi, err := os.Stat(p)
-			if err != nil {
-				return unknown, ""
-			}
-			if id, ok := fileID(fi); !ok || id != lineage[len(lineage)-1] {
-				return unknown, ""
-			}
-			return chat.FileRootIdentity{Lineage: lineage, Observation: chat.FileRootVerified}, real
-		}
 		lineage = append(lineage, id)
-		cur += string(filepath.Separator) + ".."
 	}
-	return unknown, ""
+	if lineage[len(lineage)-1] != openedID {
+		return unknown, ""
+	}
+	// p must still name the directory opened.
+	if fi, err := os.Stat(p); err != nil {
+		return unknown, ""
+	} else if id, ok := fileID(fi); !ok || id != openedID {
+		return unknown, ""
+	}
+	return chat.FileRootIdentity{Lineage: lineage, Observation: chat.FileRootVerified}, real
 }

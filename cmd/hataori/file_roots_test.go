@@ -231,3 +231,34 @@ func TestDirIdentityIsTheSameThroughAnyLink(t *testing.T) {
 		}
 	}
 }
+
+// On macOS a directory behind a firmlink has two spellings, /private/var
+// and /System/Volumes/Data/private/var. A thread's directory spelled one
+// way and the instance the other is still the same tree: its files are
+// published, and the state behind the other spelling is still refused.
+func TestConfinedFileRootsAcrossFirmlinkSpellings(t *testing.T) {
+	f := newFileRootsFixture(t)
+	real, err := filepath.EvalSymlinks(f.scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := filepath.Join("/System/Volumes/Data", real)
+	if _, err := os.Stat(data); err != nil {
+		t.Skip("the instance is not behind a firmlink here:", err)
+	}
+	a, _ := dirIdentity(real)
+	b, _ := dirIdentity(data)
+	if a.Observation != chat.FileRootVerified || !slices.Equal(a.Lineage, b.Lineage) {
+		t.Fatalf("identities %+v and %+v, want the same verified one", a, b)
+	}
+	f.dirs[1] = data
+	roots, err := f.roots(context.Background(), 1, 1)
+	if err != nil || len(roots) != 1 {
+		t.Fatalf("roots %v, err %v; want the scope's directory", roots, err)
+	}
+	stateReal, _ := filepath.EvalSymlinks(runner.StateDir(f.root, 1))
+	f.dirs[1] = filepath.Join("/System/Volumes/Data", stateReal)
+	if roots, err := f.roots(context.Background(), 1, 1); err == nil {
+		t.Fatalf("the session's directory through the firmlink gave roots %v", roots)
+	}
+}
