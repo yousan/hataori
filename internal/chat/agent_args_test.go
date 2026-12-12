@@ -29,14 +29,14 @@ func agentArgCases() []agentArgCase {
 	}
 	return []agentArgCase{
 		{name: "none is the status", named: nil, words: nil, want: agentIntent{Status: true}},
-		{name: "agent alone", named: named("agent", "codex"), words: []string{"codex"},
-			want: agentIntent{Agent: "codex"}},
-		{name: "agent and model", named: named("agent", "claude-code", "model", "opus"), words: []string{"claude-code", "opus"},
-			want: agentIntent{Agent: "claude-code", Model: "opus"}},
-		{name: "agent, model and effort", named: named("agent", "codex", "model", "gpt-5", "effort", "high"), words: []string{"codex", "gpt-5", "high"},
-			want: agentIntent{Agent: "codex", Model: "gpt-5", Effort: "high"}},
-		{name: "named in another order", named: named("effort", "low", "agent", "codex", "model", "m"), words: []string{"codex", "m", "low"},
-			want: agentIntent{Agent: "codex", Model: "m", Effort: "low"}},
+		{name: "agent alone", named: named("agent", "agent-a"), words: []string{"agent-a"},
+			want: agentIntent{Agent: "agent-a"}},
+		{name: "agent and model", named: named("agent", "agent-b", "model", "opus"), words: []string{"agent-b", "opus"},
+			want: agentIntent{Agent: "agent-b", Model: "opus"}},
+		{name: "agent, model and effort", named: named("agent", "agent-a", "model", "gpt-5", "effort", "high"), words: []string{"agent-a", "gpt-5", "high"},
+			want: agentIntent{Agent: "agent-a", Model: "gpt-5", Effort: "high"}},
+		{name: "named in another order", named: named("effort", "low", "agent", "agent-a", "model", "m"), words: []string{"agent-a", "m", "low"},
+			want: agentIntent{Agent: "agent-a", Model: "m", Effort: "low"}},
 		{name: "unicode values", named: named("agent", "エージェント", "model", "モデル-α", "effort", "高い"), words: []string{"エージェント", "モデル-α", "高い"},
 			want: agentIntent{Agent: "エージェント", Model: "モデル-α", Effort: "高い"}},
 		{name: "template-like values", named: named("agent", "{{.Agent}}", "model", "${MODEL}", "effort", "{effort}"), words: []string{"{{.Agent}}", "${MODEL}", "{effort}"},
@@ -45,8 +45,8 @@ func agentArgCases() []agentArgCase {
 			want: agentIntent{Agent: "status", Model: "default", Effort: "none"}},
 		{name: "blank agent", named: named("agent", ""), words: []string{""}, err: errAgentArgBlank},
 		{name: "space agent", named: named("agent", " \t"), words: []string{" \t"}, err: errAgentArgBlank},
-		{name: "blank model", named: named("agent", "codex", "model", " "), words: []string{"codex", " "}, err: errAgentArgBlank},
-		{name: "extra positional", named: named("agent", "codex", "model", "m", "effort", "high", "agent", "x"), words: []string{"codex", "m", "high", "x"},
+		{name: "blank model", named: named("agent", "agent-a", "model", " "), words: []string{"agent-a", " "}, err: errAgentArgBlank},
+		{name: "extra positional", named: named("agent", "agent-a", "model", "m", "effort", "high", "agent", "x"), words: []string{"agent-a", "m", "high", "x"},
 			err: errAgentArgExtra},
 	}
 }
@@ -85,15 +85,15 @@ func TestAgentNamedArgsRefuseMalformed(t *testing.T) {
 		args []surface.Arg
 		err  error
 	}{
-		{"unknown name", []surface.Arg{{Name: "agent", Value: "codex"}, {Name: "machine", Value: "m1"}}, errAgentArgUnknown},
-		{"name in another case", []surface.Arg{{Name: "Agent", Value: "codex"}}, errAgentArgUnknown},
-		{"repeated agent", []surface.Arg{{Name: "agent", Value: "codex"}, {Name: "agent", Value: "claude-code"}}, errAgentArgRepeated},
-		{"repeated model", []surface.Arg{{Name: "agent", Value: "codex"}, {Name: "model", Value: "a"}, {Name: "model", Value: "b"}}, errAgentArgRepeated},
-		{"repeated same value", []surface.Arg{{Name: "agent", Value: "codex"}, {Name: "agent", Value: "codex"}}, errAgentArgRepeated},
+		{"unknown name", []surface.Arg{{Name: "agent", Value: "agent-a"}, {Name: "machine", Value: "m1"}}, errAgentArgUnknown},
+		{"name in another case", []surface.Arg{{Name: "Agent", Value: "agent-a"}}, errAgentArgUnknown},
+		{"repeated agent", []surface.Arg{{Name: "agent", Value: "agent-a"}, {Name: "agent", Value: "agent-b"}}, errAgentArgRepeated},
+		{"repeated model", []surface.Arg{{Name: "agent", Value: "agent-a"}, {Name: "model", Value: "a"}, {Name: "model", Value: "b"}}, errAgentArgRepeated},
+		{"repeated same value", []surface.Arg{{Name: "agent", Value: "agent-a"}, {Name: "agent", Value: "agent-a"}}, errAgentArgRepeated},
 		{"model without agent", []surface.Arg{{Name: "model", Value: "opus"}}, errAgentArgNoAgent},
 		{"effort without agent", []surface.Arg{{Name: "effort", Value: "high"}}, errAgentArgNoAgent},
 		{"model and effort without agent", []surface.Arg{{Name: "model", Value: "opus"}, {Name: "effort", Value: "high"}}, errAgentArgNoAgent},
-		{"blank effort", []surface.Arg{{Name: "agent", Value: "codex"}, {Name: "effort", Value: ""}}, errAgentArgBlank},
+		{"blank effort", []surface.Arg{{Name: "agent", Value: "agent-a"}, {Name: "effort", Value: ""}}, errAgentArgBlank},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := agentNamedArgs(tc.args)
