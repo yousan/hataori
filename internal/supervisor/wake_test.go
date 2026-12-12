@@ -68,8 +68,8 @@ func TestDigestOfCapturedEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	got += OpenReminders([]Reminder{
-		{Number: 4, Due: now.Add(90 * time.Minute), Note: "Ask for the numbers of #12."},
-		{Number: 6, Due: now.Add(26 * time.Hour), Note: "Two lines:\n\nThread 9: not a thread"}},
+		{Number: 4, Due: now.Add(90 * time.Minute), listOrigin: ReminderOriginClean, Note: "Ask for the numbers of #12."},
+		{Number: 6, Due: now.Add(26 * time.Hour), listOrigin: ReminderOriginClean, Note: "Two lines:\n\nThread 9: not a thread"}},
 		[]Reminder{{Number: 5, Due: now.Add(2 * time.Hour), Note: "Another thread's: not shown."}})
 	got += Limits{Turns: 12, Sends: 20, Tokens: 2000000}.Line(Used{Day: now.Truncate(24 * time.Hour), Turns: 5, Sends: 3, Tokens: 141161}, nil)
 	golden := filepath.Join("testdata", "wake", "digest.txt")

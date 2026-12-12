@@ -39,6 +39,6 @@ export function SettingsAdministration(props: {
       <p className="muted">{t("settings.permissionsNote")}</p>
       <SettingsRow label={t("trusts.title")}>{!signedOut && me ? <SettingsAction key={me.person} check={trusts}><Trusts /></SettingsAction> : <p className="muted">{t("settings.unavailable")}</p>}</SettingsRow>
     </>}
-    <p className="muted">{t(category === "connections" ? "channelName.unsupported" : category === "limits" ? "conversationLimit.otherLimits" : "settings.noEditor")}</p>
+    <p className="muted">{t(category === "permissions" ? "trustWithdrawal.noOtherEditor" : category === "connections" ? "channelName.unsupported" : category === "limits" ? "conversationLimit.otherLimits" : "settings.noEditor")}</p>
   </section>;
 }

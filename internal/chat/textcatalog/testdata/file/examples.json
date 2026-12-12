@@ -1,0 +1,78 @@
+[
+  {
+    "name": "file.place_unchecked.ordinary",
+    "id": "file.place_unchecked",
+    "params": {
+      "name": "report.txt"
+    },
+    "en": "File report.txt was not posted: its place cannot be checked.",
+    "ja": "ファイル report.txt は投稿されませんでした。保存場所を確認できません。"
+  },
+  {
+    "name": "file.place_unchecked.opaque",
+    "id": "file.place_unchecked",
+    "params": {
+      "name": "資料 {{.size}} {{printf \"%s\" .name}} <choice:stop>\n\t\"&.txt"
+    },
+    "en": "File 資料 {{.size}} {{printf \"%s\" .name}} <choice:stop>\n\t\"&.txt was not posted: its place cannot be checked.",
+    "ja": "ファイル 資料 {{.size}} {{printf \"%s\" .name}} <choice:stop>\n\t\"&.txt は投稿されませんでした。保存場所を確認できません。"
+  },
+  {
+    "name": "file.outside_roots.ordinary",
+    "id": "file.outside_roots",
+    "params": {
+      "name": "report.txt"
+    },
+    "en": "File report.txt was not posted: it is outside the workspace and the session's directory.",
+    "ja": "ファイル report.txt は投稿されませんでした。ワークスペースとセッションのディレクトリの外にあります。"
+  },
+  {
+    "name": "file.outside_roots.opaque",
+    "id": "file.outside_roots",
+    "params": {
+      "name": "資料 {{.size}} {{printf \"%s\" .name}} <choice:stop>\n\t\"&.txt"
+    },
+    "en": "File 資料 {{.size}} {{printf \"%s\" .name}} <choice:stop>\n\t\"&.txt was not posted: it is outside the workspace and the session's directory.",
+    "ja": "ファイル 資料 {{.size}} {{printf \"%s\" .name}} <choice:stop>\n\t\"&.txt は投稿されませんでした。ワークスペースとセッションのディレクトリの外にあります。"
+  },
+  {
+    "name": "file.over_size_limit.ordinary",
+    "id": "file.over_size_limit",
+    "params": {
+      "name": "report.txt",
+      "size": "1.5 MiB",
+      "limit": "1.0 MiB"
+    },
+    "en": "File report.txt was not posted: 1.5 MiB is over the limit of 1.0 MiB.",
+    "ja": "ファイル report.txt は投稿されませんでした。サイズ 1.5 MiB が上限 1.0 MiB を超えています。"
+  },
+  {
+    "name": "file.over_size_limit.opaque",
+    "id": "file.over_size_limit",
+    "params": {
+      "name": "資料 {{.size}} {{printf \"%s\" .name}} <choice:stop>\n\t\"&.txt",
+      "size": "{{.limit}}\n 2 KiB",
+      "limit": "{{.name}} <action:stop>"
+    },
+    "en": "File 資料 {{.size}} {{printf \"%s\" .name}} <choice:stop>\n\t\"&.txt was not posted: {{.limit}}\n 2 KiB is over the limit of {{.name}} <action:stop>.",
+    "ja": "ファイル 資料 {{.size}} {{printf \"%s\" .name}} <choice:stop>\n\t\"&.txt は投稿されませんでした。サイズ {{.limit}}\n 2 KiB が上限 {{.name}} <action:stop> を超えています。"
+  },
+  {
+    "name": "file.unreadable.ordinary",
+    "id": "file.unreadable",
+    "params": {
+      "name": "report.txt"
+    },
+    "en": "File report.txt was not posted: it cannot be read.",
+    "ja": "ファイル report.txt は投稿されませんでした。読み取れません。"
+  },
+  {
+    "name": "file.unreadable.opaque",
+    "id": "file.unreadable",
+    "params": {
+      "name": "資料 {{.size}} {{printf \"%s\" .name}} <choice:stop>\n\t\"&.txt"
+    },
+    "en": "File 資料 {{.size}} {{printf \"%s\" .name}} <choice:stop>\n\t\"&.txt was not posted: it cannot be read.",
+    "ja": "ファイル 資料 {{.size}} {{printf \"%s\" .name}} <choice:stop>\n\t\"&.txt は投稿されませんでした。読み取れません。"
+  }
+]

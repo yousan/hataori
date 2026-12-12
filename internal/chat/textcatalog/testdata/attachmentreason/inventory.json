@@ -373,5 +373,13 @@
       "occurrences": 1,
       "excluded": "A delivered file has a path and no reason, so it has no catalog entry; agent input stays unchanged."
     }
+  ],
+  "fallbacks": [
+    {
+      "id": "attachmentreason.unknown",
+      "path": "internal/chat/attachment_reason.go",
+      "symbol": "attachmentReasonGeneric",
+      "why": "a nonempty code that is not one of the attachmentreason.skip.* or attachmentreason.refused.* entries (from an older or newer daemon), or neither code nor reason text: a bounded generic reason, never a translation guessed from the producer's words and never the code itself"
+    }
   ]
 }
