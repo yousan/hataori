@@ -116,6 +116,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET "+ThreadsPath, s.threads)
 	s.mux.HandleFunc("GET "+ConversationLimitPath, s.conversationLimit)
 	s.mux.HandleFunc("POST "+ConversationLimitPath, s.conversationLimit)
+	s.mux.HandleFunc("GET "+TrustWithdrawalPath, s.trustWithdrawal)
+	s.mux.HandleFunc("POST "+TrustWithdrawalPath, s.trustWithdrawal)
 	s.mux.HandleFunc("GET "+ScopesPath, s.scopes)
 	s.mux.HandleFunc("GET "+LayoutPath, s.layout)
 	s.mux.HandleFunc("GET "+ThreadPath, s.thread)
