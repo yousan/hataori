@@ -258,7 +258,8 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	scopes := map[string]core.Scope{}
 	var keys []string
 	for _, s := range cfg.Scopes {
-		cs := core.Scope{Name: s.Name, Enabled: s.Enabled, Owner: s.Client, Agent: s.Agent, Model: s.Model, Effort: s.Effort, ShowIn: s.ShowIn, Machines: s.Machines}
+		cs := core.Scope{Name: s.Name, Enabled: s.Enabled, Owner: s.Client, Agent: s.Agent, Model: s.Model, Effort: s.Effort, ShowIn: s.ShowIn, Machines: s.Machines,
+			Fallback: scopeFallback(s)}
 		if s.Supervisor != nil {
 			cs.ConversationsAtOnce = s.Supervisor.ConversationsAtOnce
 			cs.ConversationAgent = s.Supervisor.Agent
@@ -753,6 +754,19 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		go func() {
 			defer close(giveDone)
 			c.GiveWaiting(giveCtx)
+		}()
+	}
+	{
+		// What moves worker threads to their scope's fallback agent (#2144);
+		// it returns at once when no scope has one. It ends, and is waited
+		// for, before the store is closed.
+		fbCtx, fbCancel := context.WithCancel(ctx)
+		fbDone := make(chan struct{})
+		defer func() { fbCancel(); <-fbDone }()
+		fb := &core.WorkerFallbacks{Core: c, Facts: fallbackFacts(maker, forges, lg), Log: lg}
+		go func() {
+			defer close(fbDone)
+			fb.Run(fbCtx)
 		}()
 	}
 	if age := cfg.Cleanup.RemoveClosedAfter; age > 0 {
