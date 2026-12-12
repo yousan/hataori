@@ -22,6 +22,7 @@ import (
 	"github.com/yousan/hataori/internal/agent"
 	"github.com/yousan/hataori/internal/holder"
 	"github.com/yousan/hataori/internal/host"
+	"github.com/yousan/hataori/internal/proctest"
 )
 
 // How the panes of a window hataori started read, from what list-panes
@@ -1365,6 +1366,7 @@ func TestAGroupIsGoneWhenTwoLooksSaySo(t *testing.T) {
 // The test binary is also `hataori exec` and `hataori pipe`, agentBelow's shell,
 // unreaped and a process that leads its own session.
 func TestMain(m *testing.M) {
+	proctest.EndWithTest()
 	if len(os.Args) == 3 {
 		var err error
 		switch os.Args[1] {
@@ -1373,7 +1375,9 @@ func TestMain(m *testing.M) {
 		case "unreaped":
 			err = unreaped(os.Args[2])
 		case "pipe":
-			err = host.Pipe(os.Args[2], os.Stdin)
+			if err = noteFixturePipe(); err == nil {
+				err = host.Pipe(os.Args[2], os.Stdin)
+			}
 		case "shell":
 			err = shellMain(os.Args[2])
 		case "leader":

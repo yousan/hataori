@@ -25,11 +25,12 @@ import (
 // server is a tmux server of the test's own, on a socket in a directory of
 // its own, with no configuration file. It never reaches the user's server.
 type server struct {
-	t    *testing.T
-	tmux string
-	dir  string
-	sock string
-	n    int
+	t       *testing.T
+	tmux    string
+	dir     string
+	sock    string
+	n       int
+	monitor int
 }
 
 func newServer(t *testing.T) *server {
@@ -44,10 +45,7 @@ func newServer(t *testing.T) *server {
 		t.Fatal(err)
 	}
 	s := &server{t: t, tmux: prog, dir: dir, sock: filepath.Join(dir, "s")}
-	t.Cleanup(func() {
-		exec.Command(prog, "-S", s.sock, "kill-server").Run()
-		os.RemoveAll(dir)
-	})
+	s.ownLifetime()
 	return s
 }
 
