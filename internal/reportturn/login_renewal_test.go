@@ -47,7 +47,7 @@ func TestSummaryTurnRenewsExpiredLogin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	text, err := Run(context.Background(), parent, host.Command{Path: os.Args[0], Args: []string{"report-test-role", "host"}}, codex.Name, ad, "gpt-6-luna", "high", "summarize")
+	text, err := Run(context.Background(), parent, host.Command{Path: os.Args[0], Args: []string{"report-test-role", "host"}}, codex.Name, ad, "gpt-6-luna", "high", "summarize", nil)
 	var lost *agent.LoginError
 	if !errors.As(err, &lost) || text != "" {
 		t.Fatalf("want a login error, got %q, %v", text, err)
