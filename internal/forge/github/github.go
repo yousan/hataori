@@ -409,19 +409,24 @@ func (i issue) item() forge.Issue {
 // pull holds the fields read from a pull request answer.
 type pull struct {
 	textAuthor
-	Number      int                       `json:"number"`
-	Title       string                    `json:"title"`
-	State       string                    `json:"state"`
-	Body        string                    `json:"body"`
-	Draft       bool                      `json:"draft"`
-	Head        struct{ Ref, SHA string } `json:"head"`
-	Base        struct{ Ref string }      `json:"base"`
-	Updated     time.Time                 `json:"updated_at"`
-	URL         string                    `json:"html_url"`
-	Merged      bool                      `json:"merged"`
-	MergedAt    *time.Time                `json:"merged_at"`
-	MergeCommit string                    `json:"merge_commit_sha"`
-	MergeState  string                    `json:"mergeable_state"`
+	Number int    `json:"number"`
+	Title  string `json:"title"`
+	State  string `json:"state"`
+	Body   string `json:"body"`
+	Draft  bool   `json:"draft"`
+	Head   struct {
+		Ref, SHA string
+		Repo     *struct {
+			FullName string `json:"full_name"`
+		} `json:"repo"` // null when the fork was deleted
+	} `json:"head"`
+	Base        struct{ Ref string } `json:"base"`
+	Updated     time.Time            `json:"updated_at"`
+	URL         string               `json:"html_url"`
+	Merged      bool                 `json:"merged"`
+	MergedAt    *time.Time           `json:"merged_at"`
+	MergeCommit string               `json:"merge_commit_sha"`
+	MergeState  string               `json:"mergeable_state"`
 }
 
 // item maps a pull request answer to the forge interface.
@@ -430,7 +435,11 @@ func (p pull) item() forge.Pull {
 	if p.Merged || p.MergedAt != nil {
 		state = "merged"
 	}
-	return forge.Pull{Number: p.Number, Title: p.Title, State: state, Draft: p.Draft, Branch: p.Head.Ref, Base: p.Base.Ref, Author: p.author(), Updated: p.Updated, URL: p.URL}
+	var headRepo string
+	if p.Head.Repo != nil {
+		headRepo = p.Head.Repo.FullName
+	}
+	return forge.Pull{Number: p.Number, Title: p.Title, State: state, Draft: p.Draft, Branch: p.Head.Ref, HeadRepo: headRepo, Base: p.Base.Ref, Author: p.author(), Updated: p.Updated, URL: p.URL}
 }
 
 // comment holds the fields read from a comment answer.

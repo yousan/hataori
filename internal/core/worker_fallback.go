@@ -2,10 +2,11 @@ package core
 
 import "github.com/yousan/hataori/internal/control"
 
-// This file is the decision half of #2144: whether a worker thread whose turn
+// This file is the decision of #2144: whether a worker thread whose turn
 // just ended moves to its scope's fallback agent. It is a pure function over
 // values the caller supplies; nothing here reads the config or the store,
-// records an event, starts a session or posts. It is not wired yet.
+// records an event, starts a session or posts. WorkerFallbacks
+// (worker_fallback_move.go) acts on it.
 
 // workerFallbackInput is what the caller established about one ended turn of
 // a thread and the thread's scope.
