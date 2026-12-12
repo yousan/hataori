@@ -3232,8 +3232,10 @@ func TestSyntheticProcessProofLsofHelper(t *testing.T) {
 		out.WriteByte('\n')
 	}
 	if active {
+		// "{call}" lets each call report a different descriptor.
+		n := strconv.Itoa(call)
 		process(cfg.PID, cfg.Thread)
-		file(cfg.FD, cfg.Kind, "", "", cfg.Name)
+		file(strings.ReplaceAll(cfg.FD, "{call}", n), cfg.Kind, "", "", strings.ReplaceAll(cfg.Name, "{call}", n))
 	}
 	dev, ino := fmt.Sprintf("0x%x", id.dev), strconv.FormatUint(id.ino, 10)
 	if active && cfg.Scenario == "mismatched inode" {

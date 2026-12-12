@@ -2743,6 +2743,15 @@ func (c *checker) processes() error {
 						retry = true
 						continue
 					}
+					// A process that keeps opening and closing descriptors may
+					// close a different one during each attempt: on the last,
+					// ask procfs again.
+					if checked, err := c.descriptorAgain(f, in); checked {
+						if err != nil {
+							return err
+						}
+						continue
+					}
 					ignore, command, gone := c.unreadableProcess(f, attempt == 2)
 					if gone {
 						retry = true
@@ -2895,11 +2904,70 @@ func (f openFile) vanished() bool {
 	if _, err := strconv.ParseUint(f.fd, 10, 64); err != nil {
 		return false
 	}
-	p := "/proc/" + f.pid
+	return f.name == "/proc/"+f.descriptor()+" (readlink: No such file or directory)"
+}
+
+// descriptor is where procfs has the file descriptor f, below /proc.
+func (f openFile) descriptor() string {
+	p := f.pid
 	if f.thread != "" {
 		p += "/task/" + f.thread
 	}
-	return f.name == p+"/fd/"+f.fd+" (readlink: No such file or directory)"
+	return p + "/fd/" + f.fd
+}
+
+// descriptorAgain reads from procfs again a descriptor that lsof found closed
+// in a Linux procfs lookup, and checks what it now refers to against the
+// workspace, whose contents are in. checked is false for any other record.
+// A descriptor that still does not exist holds nothing. One that exists
+// refuses when it is in the workspace or cannot be read.
+func (c *checker) descriptorAgain(f openFile, in map[fileID]inside) (checked bool, err error) {
+	canonical := func(s string) bool {
+		n, err := strconv.ParseUint(s, 10, 32)
+		return err == nil && strconv.FormatUint(n, 10) == s
+	}
+	if runtime.GOOS != "linux" || !canonical(f.pid) || f.pid == "0" || f.thread != "" && (!canonical(f.thread) || f.thread == "0") ||
+		!canonical(f.fd) || f.name != "/proc/"+f.descriptor()+" (readlink: No such file or directory)" {
+		return false, nil
+	}
+	proc := c.procRoot
+	if proc == "" {
+		proc = "/proc"
+	}
+	p := filepath.Join(proc, f.descriptor())
+	refuse := func(err error) error {
+		return &Refusal{Reason: UnknownUse, Detail: "cannot read again what " + f.use() + ": " + err.Error()}
+	}
+	target, err := os.Readlink(p)
+	if errors.Is(err, fs.ErrNotExist) && f.thread != "" {
+		// The thread may have exited; its descriptors are usually its
+		// process's too.
+		p = filepath.Join(proc, f.pid, "fd", f.fd)
+		target, err = os.Readlink(p)
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil {
+		return true, refuse(err)
+	}
+	use := openFile{pid: f.pid, thread: f.thread, name: target}.use() + " (read again from procfs)"
+	// A deleted file's name ends in " (deleted)".
+	if target == c.top || within(target, c.top) || strings.HasPrefix(target, c.top+" ") {
+		return true, &Refusal{Reason: InUse, Detail: use}
+	}
+	st, err := os.Stat(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil {
+		return true, refuse(err)
+	}
+	id, _ := fileIDOf(st)
+	if there, ok := in[id]; ok && there.all() {
+		return true, &Refusal{Reason: InUse, Detail: use + ", which is " + there.rel}
+	}
+	return true, nil
 }
 
 func (f openFile) use() string {
