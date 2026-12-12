@@ -92,7 +92,7 @@ class LayoutTests(unittest.TestCase):
         report = self.collector.finish("deadline")
         self.collector.clock = lambda: 0
         self.collector.dispatch(self.guild)
-        self.assertEqual(list(self.saved), ["layout-report"])
+        self.assertEqual(self.saved, {})
         self.assertTrue(all(r == {"status": "missing", "files": []}
                             for r in report["steps"].values()))
 
@@ -141,12 +141,15 @@ class LayoutTests(unittest.TestCase):
             with patch("capture.token", side_effect=AssertionError("no token reads")), \
                     patch("socket.create_connection", side_effect=AssertionError("no network")):
                 report = layout.run(lambda n, d: saved.__setitem__(n, copy.deepcopy(d)),
-                                    guild, channel, 0.03, gateway_factory=FakeGateway, request=request)
+                                    guild, channel, 0.2 if closed else 0.03,
+                                    gateway_factory=FakeGateway, request=request)
                 self.assertLess(time.monotonic() - started, 1.5)
                 self.assertEqual(calls, [(None, None, "GET", f"/channels/{channel}")])
                 before = copy.deepcopy(saved)
                 if gateways:
-                    gateways[0].dispatch(self.guild)
+                    late = copy.deepcopy(self.guild)
+                    late["d"]["id"] = guild
+                    gateways[0].dispatch(late)
                 self.assertEqual(saved, before)
         finally:
             gate.set()
@@ -177,6 +180,57 @@ class LayoutTests(unittest.TestCase):
         report, gateways, _ = self.run_fake(closed=True)
         self.assertEqual(report["end"], "gateway-closed")
         self.assertTrue(gateways[0].did_close)
+
+    def test_stalled_recording_does_not_hold_the_deadline_lock(self):
+        here = capture("third/rest-get-channel.json")["body"]
+        gate, recording, released = threading.Event(), threading.Event(), threading.Event()
+        saved = {}
+        guild = copy.deepcopy(self.guild)
+        guild["d"]["id"] = here["guild_id"]
+
+        def save(name, data):
+            if name != "layout-report":
+                recording.set()
+                gate.wait(3)
+                released.set()
+            saved[name] = copy.deepcopy(data)
+
+        class Gateway:
+            def __init__(self, raw, dispatch, keep):
+                self.dispatch = dispatch
+                self.closed = threading.Event()
+
+            def connect(self):
+                threading.Thread(target=self.dispatch, args=(guild,), daemon=True).start()
+                recording.wait(1)
+
+        started = time.monotonic()
+        try:
+            report = layout.run(save, here["guild_id"], here["id"], 0.2,
+                                gateway_factory=Gateway, request=lambda *a: (200, here))
+            self.assertLess(time.monotonic() - started, 1.5)
+            self.assertTrue(recording.is_set())
+            self.assertEqual(report["steps"]["guild-create"]["status"], "missing")
+            self.assertEqual(set(saved), {"layout-report"})
+        finally:
+            gate.set()
+            released.wait(1)
+
+    def test_stalled_report_write_is_bounded_and_reported_incomplete(self):
+        gate = threading.Event()
+        here = capture("third/rest-get-channel.json")["body"]
+
+        def save(name, data):
+            gate.wait(3)
+
+        started = time.monotonic()
+        try:
+            report = layout.run(save, here["guild_id"], here["id"], 0.03,
+                                request=lambda *a: (403, {}))
+            self.assertLess(time.monotonic() - started, 1.5)
+            self.assertEqual(report["end"], "report-incomplete")
+        finally:
+            gate.set()
 
     def test_invalid_inputs_fail_before_transport(self):
         for seconds in (0, -1, float("nan"), float("inf"), 3601):

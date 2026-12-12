@@ -90,9 +90,13 @@ class Collector:
             kept["d"] = data
             self.n += 1
             name = f"gw-{self.n:03d}-{kind}"
-            self.save(name, kept)
-            for step in steps:
-                self.observed[step].append(name + ".json")
+        # Never hold the state lock across recording: a stuck disk must not
+        # prevent the deadline thread from freezing the checklist.
+        self.save(name, kept)
+        with self.lock:
+            if not self.stopped:
+                for step in steps:
+                    self.observed[step].append(name + ".json")
 
     def finish(self, reason):
         with self.lock:
@@ -100,15 +104,14 @@ class Collector:
             report = {"kind": "layout-capture-checklist", "end": reason,
                       "steps": {step: {"status": "observed" if files else "missing", "files": files}
                                 for step, files in self.observed.items()}}
-            self.save("layout-report", report)
             return report
 
 
 def run(save, guild, channel, seconds, *, gateway_factory=Gateway, request=rest):
     """Bound setup and collection together, even if the transport stalls.
 
-    The worker and Gateway reader are daemon threads. Freeze persistence at the
-    deadline; allow at most one extra second for graceful close. A stalled setup
+    The worker and Gateway reader are daemon threads. Freeze collection at the
+    deadline; allow at most one extra second for close/report writing. A stalled setup
     cannot keep this standalone CLI alive. Never reuse it as a long-lived service.
     """
     validate(guild, channel, seconds)
@@ -149,7 +152,25 @@ def run(save, guild, channel, seconds, *, gateway_factory=Gateway, request=rest)
     finally:
         stop.set()
         report = collector.finish(outcome[0])
-        thread.join(timeout=1)
+        # The report writer may also encounter a stalled disk. Both recording
+        # and transport cleanup share one bounded grace period; daemon threads
+        # cannot keep this standalone process alive after it returns.
+        written = threading.Event()
+
+        def write_report():
+            try:
+                save("layout-report", report)
+                written.set()
+            except Exception:
+                pass
+
+        writer = threading.Thread(target=write_report, daemon=True)
+        writer.start()
+        cleanup_end = time.monotonic() + 1
+        thread.join(timeout=max(0, cleanup_end - time.monotonic()))
+        writer.join(timeout=max(0, cleanup_end - time.monotonic()))
+        if not written.is_set():
+            report = {**report, "end": "report-incomplete"}
     return report
 
 
@@ -168,9 +189,10 @@ def main():
     for step, action in STEPS.items():
         print(f"[ ] {step}: {action}", file=sys.stderr)
     report = run(raw.save, args.guild, args.channel, args.seconds)
+    print(f"end: {report['end']}", file=sys.stderr)
     for step, result in report["steps"].items():
         print(f"{step}: {result['status']}", file=sys.stderr)
-    return 1 if report["end"] in ("channel-mismatch", "transport-error") else 0
+    return 1 if report["end"] in ("channel-mismatch", "transport-error", "report-incomplete") else 0
 
 
 if __name__ == "__main__":

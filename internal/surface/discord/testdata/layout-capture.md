@@ -37,12 +37,17 @@ with `trimmed: true` for the existing scrubber. Members, presences, roles and
 other top-level guild fields are excluded.
 
 The limit includes REST setup and Gateway connection, not only operator steps.
-At the deadline or Ctrl-C, recording freezes and the tool allows at most one
-extra second for graceful transport shutdown. Blocking setup runs in a daemon
+At the deadline or Ctrl-C, new recording stops and the tool allows at most one
+extra second shared by graceful transport shutdown and report writing. Blocking setup runs in a daemon
 thread so it cannot keep the standalone CLI process alive. Run this as a
 standalone command, not inside a long-lived service. A disconnect ends the run;
-there is no reconnect or retry that could silently extend it. Check `end` in the
-report; setup mismatch/transport errors also give a nonzero exit. Exit zero does
+there is no reconnect or retry that could silently extend it. A stalled recorder
+cannot hold the deadline lock. An already-started write may be incomplete when
+the standalone process exits; it is not counted as observed until recording
+returns. `report-incomplete` on stderr and a nonzero exit mean the report could
+not be confirmed written within the grace period. Treat missing/partial files
+as an incomplete run and retry in a new directory. Check `end` in the report;
+setup mismatch/transport errors also give a nonzero exit. Exit zero does
 not mean the checklist is complete. Review missing evidence after every run.
 
 ## Operator checklist
@@ -126,6 +131,6 @@ Payload checks load committed real `v10` captures. Explicitly labelled composed
 controls add privacy sentinels or vary attribution and channel fields; these
 are not missing service captures. Injected REST/Gateway/recording callbacks
 verify scope, `keep=False`, close, mismatched setup, deadlines (including stalled
-REST/connect), and missing evidence. Removing trimming or scope guards makes
+REST/connect and stalled recording/report writing), and missing evidence. Removing trimming or scope guards makes
 these regressions fail. The existing scrubber is exercised on the trimmed real
 guild observation without modifying it.
