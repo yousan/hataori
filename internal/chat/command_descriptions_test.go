@@ -235,12 +235,14 @@ func TestCommandDescriptionsUnicodeLength(t *testing.T) {
 			}
 		}
 	}
-	// A nonempty template can render to an empty description. Catalog loading
-	// alone cannot enforce the lower bound on rendered parameter values.
+	// A nonempty, valid template can render to empty or invalid UTF-8 text.
+	// Catalog loading alone cannot validate substituted parameter values.
 	catalog := descriptionCatalog(t, []descriptionEntry{{ID: "command.description.new.effort", EN: "{{.efforts}}", JA: "{{.efforts}}", Params: []string{"efforts"}, Kind: "description"}})
 	for _, language := range []string{"en", "ja"} {
-		if got, err := renderCommandDescription(catalog, "command.description.new.effort", language, map[string]string{"efforts": ""}); err == nil || got != "" {
-			t.Fatalf("empty description: got %q, err %v", got, err)
+		for _, value := range []string{"", string([]byte{0xff})} {
+			if got, err := renderCommandDescription(catalog, "command.description.new.effort", language, map[string]string{"efforts": value}); err == nil || got != "" {
+				t.Fatalf("invalid description parameter %q: got %q, err %v", value, got, err)
+			}
 		}
 	}
 }
