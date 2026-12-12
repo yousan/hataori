@@ -69,6 +69,7 @@ type codec struct {
 	pendingReady      *agent.Event          // waits for current confined instructions to be injected
 	injection         []byte                // exact trusted request reconstructed from retained output
 	recoverGate       bool                  // first live tick reconciles an unopened codec's injection
+	initialized       bool                  // the app-server answered initialize
 	ready             bool                  // the thread has been reported
 	closed            bool                  // the session has ended
 	running           bool                  // a turn is running or requested
@@ -171,6 +172,10 @@ func (c *codec) Open() agent.Actions {
 	if c.spec.ResumeID != "" {
 		method = "thread/resume"
 		p["threadId"] = c.spec.ResumeID
+		// The reply then holds the thread without its turns, which the
+		// codec does not read: a long conversation's would make the reply
+		// one line too long to read (#2137).
+		p["excludeTurns"] = true
 	}
 	if c.spec.Effort != "" && (c.spec.ResumeID == "" || c.spec.Confine != nil) {
 		if config, ok := p["config"].(map[string]any); ok {
@@ -466,6 +471,11 @@ func (c *codec) response(a *agent.Actions, m message, line []byte) {
 		c.pendingReady = nil
 		c.flush(a)
 		return
+	}
+	if id == 1 {
+		// Open writes initialize first, so a codec rebuilt without Open
+		// knows its answer too.
+		c.initialized = true
 	}
 	delete(c.steers, id)
 	if method == "turn/steer" {

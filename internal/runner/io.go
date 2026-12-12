@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"sort"
 
 	"github.com/yousan/hataori/internal/agent"
@@ -142,7 +143,8 @@ func (r *Runner) readLines(lv *live, path string, off int64) ([][]byte, int64, r
 // is stopped (a window taken in is let go, as on its exit), and its end is
 // recorded as the agent's exit. It reports whether the end was recorded;
 // until then each step retries only that, reading nothing. err is nil on a
-// retry.
+// retry. What the codec says the line means is recorded first, once
+// (lineTooLongEvents).
 func (r *Runner) endLineTooLong(lv *live, err error) bool {
 	if !lv.lineTooLong {
 		lv.lineTooLong = true
@@ -155,6 +157,7 @@ func (r *Runner) endLineTooLong(lv *live, err error) bool {
 			// Registered before the end is recorded, so a wake waits for
 			// this stop instead of meeting it late (endEarlier).
 			r.stopEarlier(lv.id, lv.dir)
+			r.lineTooLongEvents(lv)
 		}
 	}
 	if e := r.Machine.Apply(context.Background(), lv.id, session.Input{Kind: session.Exit}); e != nil && !errors.Is(e, session.ErrRefused) {
@@ -162,6 +165,30 @@ func (r *Runner) endLineTooLong(lv *live, err error) bool {
 		return false
 	}
 	return true
+}
+
+// lineTooLongEvents stores what the codec says the line too long to read
+// means (agent.LineTooLong), as decoded events are stored, without reading
+// past it: the session keeps its offsets. A session whose agent's answer to
+// resuming its conversation is that line is so replaced by a new session in
+// the same workspace, as one whose agent no longer has the conversation
+// (#2137); its first input goes to the new session, never written to this
+// agent. When the codec says nothing, or what it says cannot be stored, the
+// session only ends, as before. A window taken in is not asked: its agent
+// is not one hataori resumed.
+func (r *Runner) lineTooLongEvents(lv *live) {
+	c, ok := lv.codec.(agent.LineTooLong)
+	if !ok {
+		return
+	}
+	a := c.LineTooLong()
+	if len(a.Events) == 0 {
+		return
+	}
+	b := batch{events: a.Events, offset: lv.offset, files: maps.Clone(lv.files), screenOffset: lv.seenTo}
+	if _, err := r.commit(lv, b); err != nil {
+		r.Log.Error("recording what a line too long to read means", "session", lv.id, "err", err)
+	}
 }
 
 func (r *Runner) pauseIO(lv *live, err error) {

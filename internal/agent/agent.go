@@ -207,6 +207,18 @@ type InputRefuser interface {
 	RefuseInput(ids []string, reason Reason) Actions
 }
 
+// LineTooLong is implemented by a codec that can tell what the agent's next
+// line means when it is too long for the runner to read, so it is never
+// decoded. The runner asks once, before it ends the session as it does for
+// any such line, and applies the events returned as decoded ones. A codec
+// returns events only while the line can only be its agent's answer to
+// resuming the conversation: SessionEnded with CannotResume, so that the
+// session is replaced as for an answer that it has no conversation. It
+// returns none at any other point; the session then just ends.
+type LineTooLong interface {
+	LineTooLong() Actions
+}
+
 // ClockedTicker separates paused main delivery deadlines from a worker hook's
 // wall-clock expiry. Other codecs use Tick with the active clock alone.
 type ClockedTicker interface {

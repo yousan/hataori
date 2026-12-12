@@ -125,8 +125,9 @@ export function App() {
   const [hosts, hostSkew] = useHostTerminals();
   // The rows of host terminals the tree and the narrow list show: idle
   // shell panes are hidden with asleep threads, and counted apart. A
-  // pane's tab and details still find it in hosts.
-  const shownHosts = hosts === null ? null : hosts.filter((h) => showsHost(showing, h, now + hostSkew));
+  // pane's tab and details still find it in hosts. A state selection does
+  // not show them: only the person's own choice does.
+  const shownHosts = hosts === null ? null : hosts.filter((h) => showsHost(chosenShow, h, now + hostSkew));
   // Counted apart: the threads the choice hides, and the idle shell panes.
   const hiddenHosts = (hosts?.length ?? 0) - (shownHosts?.length ?? 0);
   const host = (id: string) => hosts?.find((h) => hostID(h) === id);
