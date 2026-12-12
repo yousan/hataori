@@ -22,6 +22,7 @@ import (
 // The test binary is also the session host, `hataori hook` and the fake's
 // program.
 func TestMain(m *testing.M) {
+	proctest.EndWithTest()
 	if len(os.Args) > 1 && os.Args[1] == "hook" {
 		os.Exit(host.HookMain(os.Args[2:], os.Stdin, os.Stdout, os.Stderr, os.Getenv))
 	}
