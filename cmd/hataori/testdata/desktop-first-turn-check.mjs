@@ -35,7 +35,7 @@ async function fixture(kind) {
   let exitCode;
   const app = new EventEmitter();
   Object.assign(app, { enableSandbox() {}, commandLine: { appendSwitch() {} }, setPath() {}, exit(code) { exitCode = code; } });
-  const context = vm.createContext({ process, console: { log: x => logs.push(x), error: x => logs.push(x) }, Buffer, Error, setTimeout, clearTimeout });
+  const context = vm.createContext({ process, console: { log: x => logs.push(x), error: x => logs.push(x) }, Buffer, Error, URL, setTimeout, clearTimeout });
   const modules = {
     electron: { app, protocol: { registerSchemesAsPrivileged() {} } },
     'node:assert/strict': { default: assert },
@@ -57,8 +57,22 @@ async function fixture(kind) {
     contents.isDestroyed = () => false;
     contents.executeJavaScript = async code => {
       assert.doesNotMatch(code, /textContent|innerText|innerHTML|location|stack/u);
-      return { documentComplete: true, headingPresent: 'PRIVATE_DRAFT', rootPresent: true, rootHasChildren: true, unexpected: 'PRIVATE_BINDING' };
+      // main.tsx sets the title; index.html's is empty. Compared, never returned.
+      assert.match(code, /bundleExecuted: document\.title !== ''/u);
+      return { documentComplete: true, headingPresent: 'PRIVATE_DRAFT', rootPresent: true, rootHasChildren: true, bundleExecuted: true, unexpected: 'PRIVATE_BINDING' };
     };
+    const listeners = {};
+    app.emit('session-created', { webRequest: { onCompleted(f) { listeners.completed = f; }, onErrorOccurred(f) { listeners.failed = f; } } });
+    // Only the bundle request counts; the document, style sheet and API reads do not.
+    listeners.completed({ url: 'hataori-desktop://instance/assets/index-x.css', statusCode: 200 });
+    listeners.failed({ url: 'hataori-desktop://instance/api/thread?thread=1', error: 'PRIVATE_ERROR' });
+    listeners.failed({ url: 'not a url' });
+    let early = JSON.parse(await driver.namespace.firstScreenState());
+    assert.equal(early.scriptRequestCompleted, false); assert.equal(early.scriptRequestFailed, false);
+    listeners.failed({ url: 'hataori-desktop://instance/assets/index-x.js', error: 'net::ERR_FAILED' });
+    early = JSON.parse(await driver.namespace.firstScreenState());
+    assert.equal(early.scriptRequestCompleted, false); assert.equal(early.scriptRequestFailed, true);
+    listeners.completed({ url: 'hataori-desktop://instance/assets/index-x.js', statusCode: 200 });
     app.emit('web-contents-created', {}, contents);
     contents.emit('dom-ready'); contents.emit('did-finish-load');
     app.emit('browser-window-created', {}, { isDestroyed: () => false, webContents: contents, destroy() {} });
@@ -68,11 +82,14 @@ async function fixture(kind) {
     assert.equal(state.domReady, true);
     assert.equal(state.loadFinished, true);
     assert.equal(state.snapshotRead, true);
+    assert.equal(state.bundleExecuted, true);
+    assert.equal(state.scriptRequestCompleted, true); assert.equal(state.scriptRequestFailed, true);
+    assert.doesNotMatch(JSON.stringify(state), /PRIVATE|ERR_FAILED|instance|assets/u);
     assert.equal(state.unexpected, undefined);
     assert.ok(Object.values(state).every(value => typeof value === 'boolean'));
     contents.executeJavaScript = async () => { throw Error('PRIVATE_DRAFT'); };
     const refused = JSON.parse(await driver.namespace.firstScreenState());
-    assert.equal(refused.snapshotRead, false);
+    assert.equal(refused.snapshotRead, false); assert.equal(refused.bundleExecuted, false);
     assert.ok(Object.values(refused).every(value => typeof value === 'boolean'));
     contents.executeJavaScript = async () => ({ headingPresent: true });
   }

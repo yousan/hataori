@@ -59,7 +59,7 @@ async function rendererState() {
   if (!window || window.isDestroyed() || window.webContents.isDestroyed()) return 'renderer: no window';
   const state = window.webContents.executeJavaScript(`(() => {
     const navigation = performance.getEntriesByType('navigation')[0];
-    return JSON.stringify({ now: Math.round(performance.now()), readyState: document.readyState, visibility: document.visibilityState,
+    return JSON.stringify({ now: Math.round(performance.now()), readyState: document.readyState, visibility: document.visibilityState, title: document.title,
       domContentLoaded: Math.round(navigation?.domContentLoadedEventEnd ?? -1), load: Math.round(navigation?.loadEventEnd ?? -1),
       scripts: Array.from(document.scripts, s => s.src.slice(0, 120)), root: document.getElementById('root')?.childElementCount ?? null,
       body: (document.body?.innerText ?? '').slice(0, 300), heading: document.querySelector('h1')?.textContent ?? null,
@@ -102,6 +102,13 @@ async function initialize() {
   // block, and destroy any late creation after failure rather than adopting it.
   app.on('browser-window-created', (_event, created) => { if (aborted) created.destroy(); else window = created; });
   app.on('web-contents-created', (_event, contents) => observe(contents));
+  // How each page file's body ended, after its headers: a failed transfer of
+  // the bundle and a bundle that ran but never rendered look alike otherwise.
+  app.on('session-created', created => {
+    const page = details => { try { return !new URL(details.url).pathname.startsWith('/api/'); } catch { return false; } };
+    created.webRequest.onCompleted(details => { if (page(details)) note('completed ' + details.url.slice(0, 120) + ' ' + details.statusCode); });
+    created.webRequest.onErrorOccurred(details => note('request failed ' + details.url.slice(0, 120) + ' ' + details.error));
+  });
   app.on('window-all-closed', () => {});
   protocol.registerSchemesAsPrivileged([{ scheme: 'hataori-desktop', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } }]);
   const scratch = await mkdtemp(join(process.env.RUNNER_TEMP, 'hataori-electron-'));

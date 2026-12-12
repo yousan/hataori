@@ -76,22 +76,32 @@ function expectedRegression(error) {
 }
 // Fixed-schema evidence only: no text, URLs, exception values or stack data.
 // Cumulative lifecycle flags do not establish which assertion failed.
-const firstScreenStages = { contentsCreated: false, loadStarted: false, domReady: false, loadFinished: false, loadFailed: false, preloadFailed: false, rendererGone: false };
+const firstScreenStages = { contentsCreated: false, loadStarted: false, domReady: false, loadFinished: false, loadFailed: false, preloadFailed: false, rendererGone: false, scriptRequestCompleted: false, scriptRequestFailed: false };
+// The page bundle is one /assets/*.js file. Whether its response body reached
+// the renderer whole separates a failed transfer from a bundle that ran but
+// never rendered. Only the outcome is kept: no URL, status or error text.
+function observeFirstScreenSession(session) {
+  const script = details => { try { const url = new URL(details.url); return url.pathname.startsWith('/assets/') && url.pathname.endsWith('.js'); } catch { return false; } };
+  try {
+    session.webRequest.onCompleted(details => { if (script(details)) firstScreenStages.scriptRequestCompleted = true; });
+    session.webRequest.onErrorOccurred(details => { if (script(details)) firstScreenStages.scriptRequestFailed = true; });
+  } catch { /* Missing observation stays false; it never fails the proof. */ }
+}
 function observeFirstScreen(contents) {
   firstScreenStages.contentsCreated = true;
   for (const [event, key] of [['did-start-loading', 'loadStarted'], ['dom-ready', 'domReady'], ['did-finish-load', 'loadFinished'], ['did-fail-load', 'loadFailed'], ['preload-error', 'preloadFailed'], ['render-process-gone', 'rendererGone']]) contents.on(event, () => { firstScreenStages[key] = true; });
 }
 async function firstScreenState() {
-  const state = { ...firstScreenStages, windowAvailable: false, snapshotRead: false, documentLoading: false, documentInteractive: false, documentComplete: false, headingPresent: false, editableTextareaPresent: false, rootPresent: false, rootHasChildren: false };
+  const state = { ...firstScreenStages, windowAvailable: false, snapshotRead: false, documentLoading: false, documentInteractive: false, documentComplete: false, headingPresent: false, editableTextareaPresent: false, rootPresent: false, rootHasChildren: false, bundleExecuted: false };
   try {
     state.windowAvailable = !!window && !window.isDestroyed() && !window.webContents.isDestroyed();
     if (state.windowAvailable) {
       const snapshot = await cleanupBounded(window.webContents.executeJavaScript(`(() => {
         const root = document.getElementById('root');
-        return { documentLoading: document.readyState === 'loading', documentInteractive: document.readyState === 'interactive', documentComplete: document.readyState === 'complete', headingPresent: !!document.querySelector('h1'), editableTextareaPresent: !!document.querySelector('textarea:not([readonly])'), rootPresent: !!root, rootHasChildren: !!root?.firstElementChild };
+        return { documentLoading: document.readyState === 'loading', documentInteractive: document.readyState === 'interactive', documentComplete: document.readyState === 'complete', headingPresent: !!document.querySelector('h1'), editableTextareaPresent: !!document.querySelector('textarea:not([readonly])'), rootPresent: !!root, rootHasChildren: !!root?.firstElementChild, bundleExecuted: document.title !== '' };
       })()`), 2000);
       // Never serialize the returned object: accept only explicit boolean keys.
-      for (const key of ['documentLoading', 'documentInteractive', 'documentComplete', 'headingPresent', 'editableTextareaPresent', 'rootPresent', 'rootHasChildren']) state[key] = snapshot?.[key] === true;
+      for (const key of ['documentLoading', 'documentInteractive', 'documentComplete', 'headingPresent', 'editableTextareaPresent', 'rootPresent', 'rootHasChildren', 'bundleExecuted']) state[key] = snapshot?.[key] === true;
       state.snapshotRead = true;
     }
   } catch { /* Missing state is evidence, never a reason to skip cleanup. */ }
@@ -128,6 +138,7 @@ async function initialize() {
   app.enableSandbox();
   app.commandLine.appendSwitch('lang', 'en-US');
   app.on('web-contents-created', (_event, contents) => observeFirstScreen(contents));
+  app.on('session-created', created => observeFirstScreenSession(created));
   app.on('window-all-closed', () => {});
   app.on('browser-window-created', (_event, created) => { if (aborted) created.destroy(); else window = created; });
   protocol.registerSchemesAsPrivileged([{ scheme: 'hataori-desktop', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } }]);
