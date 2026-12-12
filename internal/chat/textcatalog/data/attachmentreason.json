@@ -124,5 +124,12 @@
     "ja": "必要なファイルのコピーを検証または保存できませんでした",
     "params": [],
     "kind": "text"
+  },
+  {
+    "id": "attachmentreason.unknown",
+    "en": "the attachment could not be used",
+    "ja": "添付ファイルを利用できませんでした",
+    "params": [],
+    "kind": "text"
   }
 ]
