@@ -32,7 +32,9 @@ import (
 // supervisor thread of the scope, a person's message or answer (any input
 // but those hataori gives there: a wake, and the first message of the
 // thread), a person's decision of one of its proposals or interrupt
-// requests, or a turn typed at its terminal.
+// requests, or a turn typed at its terminal. A message there that the
+// supervisor's usage limit held for its next wake counts as of when it was
+// written, not as part of the wake that gives it.
 //
 // It counts from the event log, so a restart keeps the counts. A thread
 // at the count does not wake the supervisor: Admit drops its turn ends.
@@ -151,12 +153,21 @@ func (g *LoopGuard) Count(ctx context.Context, w control.ThreadID) (int, uint64,
 
 // supervisorReset returns the position of the last thing a person did in
 // a supervisor's own thread of the scope, reading on from the events read
-// before: turns hataori started there have their first input left out.
+// before: turns hataori started there have their first input left out. A
+// message held during a usage-limit stop counts as of when it was written.
 func (g *LoopGuard) supervisorReset(ctx context.Context) (uint64, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.skip == nil {
 		g.skip = map[turnRef]bool{}
+	}
+	// A message held while the agent's usage limit stopped the supervisor
+	// writes no event: the core keeps its position apart, past its delivery
+	// and a restart (#1852).
+	var held int64
+	err := g.Core.Store.DB.QueryRowContext(ctx, `SELECT pos FROM supervisor_held_resets WHERE scope = ?`, g.Scope).Scan(&held)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, fmt.Errorf("supervisor: loop guard: %w", err)
 	}
 	rows, err := g.Core.Store.DB.QueryContext(ctx, `SELECT pos, kind, data FROM events
 		WHERE thread_id IN (SELECT id FROM threads WHERE scope = ? AND kind = ?) AND pos > ?
@@ -203,7 +214,7 @@ func (g *LoopGuard) supervisorReset(ctx context.Context) (uint64, error) {
 	if err := rows.Err(); err != nil {
 		return 0, fmt.Errorf("supervisor: loop guard: %w", err)
 	}
-	return g.svReset, nil
+	return max(g.svReset, uint64(held)), nil
 }
 
 // count returns the cycles on thread w since the last reset, of w or of

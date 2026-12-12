@@ -25,3 +25,14 @@ var supervisorStopMigration = Migration{Name: "supervisor_stops", Up: execAll(
 	)`,
 	`CREATE INDEX supervisor_held_scope ON supervisor_held (scope, id)`,
 )}
+
+// supervisorHeldResetMigration keeps, per scope, the position in the event
+// log as of the last message held in a supervisor's thread during a usage
+// limit stop. Such a message writes no event, and its supervisor_held row is
+// deleted once a wake gave it, so the loop guard reads its reset here.
+var supervisorHeldResetMigration = Migration{Name: "supervisor_held_resets", Up: execAll(
+	`CREATE TABLE supervisor_held_resets (
+		scope TEXT PRIMARY KEY,
+		pos   INTEGER NOT NULL -- the last event's position when the message was held
+	)`,
+)}
