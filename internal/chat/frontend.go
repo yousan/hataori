@@ -93,9 +93,19 @@ type FrontEnd struct {
 	QuietAfter, EditEvery, Tick time.Duration
 	// FileRoots returns the directories a session's files may be handed
 	// over from: the thread's workspace and the session's state
-	// directory. A file elsewhere, also through a symbolic link, is
-	// refused; without FileRoots every file is.
+	// directory, or for a confined thread only its own directory. A file
+	// elsewhere, also through a symbolic link, is refused; without
+	// FileRoots every file is.
 	FileRoots func(ctx context.Context, thread control.ThreadID, session int64) ([]string, error)
+	// ConfinedFiles reports whether thread was started confined, so that
+	// its files come only from the roots FileRoots gives it. A copy kept
+	// from an earlier read of one of its file_out events is then posted
+	// again only when it was taken under that policy; any other copy is
+	// left where it is and the file is checked again. An error posts none
+	// of the event's files. A confined thread's roots are spelled without
+	// links, and a root that no longer resolves to itself, replaced by a
+	// link after it was given, holds no file. Nil: no thread is confined.
+	ConfinedFiles func(ctx context.Context, thread control.ThreadID) (bool, error)
 	// FileDir is where the front end keeps the copies of the files it
 	// posts, taken when it checks them. Without it no file is posted.
 	FileDir string

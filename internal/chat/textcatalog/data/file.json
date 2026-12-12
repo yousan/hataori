@@ -18,6 +18,15 @@
     "kind": "text"
   },
   {
+    "id": "file.outside_confined_dir",
+    "en": "File {{.name}} was not posted: only files in this thread's directory are posted.",
+    "ja": "ファイル {{.name}} は投稿されませんでした。このスレッドのディレクトリにあるファイルだけが投稿されます。",
+    "params": [
+      "name"
+    ],
+    "kind": "text"
+  },
+  {
     "id": "file.over_size_limit",
     "en": "File {{.name}} was not posted: {{.size}} is over the limit of {{.limit}}.",
     "ja": "ファイル {{.name}} は投稿されませんでした。サイズ {{.size}} が上限 {{.limit}} を超えています。",
