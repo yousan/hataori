@@ -1,8 +1,16 @@
 # Incoming attachment reason catalog inventory
 
 Issue #1782, part of #1735. This family is a catalog asset and independent
-validation only. Producers, runtime output, agent input, logs and events are
-unchanged; code production, unknown-reason fallback and wiring stay in #1735.
+validation only. Since #2292 every skipped-file branch also sets
+`control.InputFile.ReasonCode` to its entry's ID (the `control.Skip*`
+constants), which the ledger and the input and answer events keep; the English
+reason and agent input are unchanged. Unknown-reason fallback and chat wiring
+stay in #1735.
+
+`TestAttachmentReasonDataSourceCodes` checks that each inventoried skipped
+reason is paired, in the same assignment, call, return or composite literal,
+with the code of its own entry, and that the `control.Skip*` constants name
+exactly the catalog's skip entries.
 
 `inventory.json` names the inspected commit
 `f5dc798704a92553ac1ce0a26e3f8a3aa938f4c8` and, for every scoped branch, its
