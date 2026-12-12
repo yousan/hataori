@@ -1102,8 +1102,13 @@ SIGKILL/restart and failed tests; these checks add no configuration field or
 actual OS reboot/macOS worker runtime evidence.
 Retained history currently has a 64 MiB per-run budget and at most 128 sources;
 exhaustion pauses the session rather than discarding codec reconstruction bytes.
-A read step drains up to 64 MiB per source before decoding later hooks; an
-oversized batch pauses without committing a prefix.
+A read step commits a source's complete lines in batches of at most 64 MiB,
+drained before later hooks are decoded; a longer backlog commits that prefix
+and reads on at the next step. A single line over 64 MiB cannot be read: the
+session ends with an `io_error` naming the source and offset. When that line is
+a Codex agent's answer to resuming its conversation, a new session with a new
+conversation starts in the same workspace instead, as when the agent no longer
+has the conversation.
 An owner attachment uses its own connection and ends visibly on loss; it never
 replays raw keys. Its connection checks only its pinned run; other sessions
 can start without invalidating it. One encoded worker input action is limited
