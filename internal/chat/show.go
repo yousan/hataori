@@ -367,11 +367,11 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 	case "start_chosen":
 		return f.chosenRows(ctx, r, e, conv)
 	case "session_replaced":
-		line, moved, err := f.movedLine(ctx, e)
+		line, switched, err := f.agentSwitchedLine(ctx, e)
 		if err != nil {
 			return nil, err
 		}
-		if !moved {
+		if !switched {
 			line, err = r.replacedLine(ctx, e)
 		}
 		if err != nil || line == "" {
