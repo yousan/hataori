@@ -12,6 +12,7 @@ import (
 // The test binary is also the session host, the hook command, the status
 // line command and an idle agent: `<test binary> role <name> args...`.
 func TestMain(m *testing.M) {
+	proctest.EndWithTest()
 	if len(os.Args) > 2 && os.Args[1] == "role" {
 		switch os.Args[2] {
 		case "host":
