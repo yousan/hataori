@@ -498,15 +498,19 @@ func (c *Core) DispatchHeld(ctx context.Context) error {
 			blocked[v.thread] = true
 			continue
 		}
-		state, reason := "dispatched", ""
+		state, reason := "dispatched", heldRefusal{}
 		if cause != nil {
 			state, reason = "refused", heldRefusalReason(cause)
 		}
 		if err := c.Store.Update(ctx, func(tx *store.Tx) error {
-			if _, err := tx.ExecContext(ctx, `UPDATE machine_held_actions SET state=?,reason=? WHERE id=?`, state, reason, v.id); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE machine_held_actions SET state=?,reason=? WHERE id=?`, state, reason.text, v.id); err != nil {
 				return err
 			}
-			data, _ := json.Marshal(map[string]any{"action": v.kind, "state": state, "reason": reason})
+			d := map[string]any{"action": v.kind, "state": state, "reason": reason.text}
+			if reason.code != "" {
+				d["reason_code"] = reason.code
+			}
+			data, _ := json.Marshal(d)
 			_, err := tx.Append(ctx, control.Event{Thread: id, Kind: "machine_action", Time: time.Now(), Data: data})
 			return err
 		}); err != nil {
@@ -541,15 +545,27 @@ func (a *api) acceptHeld(ctx context.Context, tx *store.Tx, pending int64) error
 	return err
 }
 
-func heldRefusalReason(err error) string {
+// heldRefusal is why a held action was refused: a stable code and the same
+// reason in hataori's English words, which the event keeps for readers that
+// know no code. The codes are listed in docs/protocol.md (machine_action);
+// chat front ends choose the words they show from the code. The zero value
+// is no reason.
+type heldRefusal struct {
+	code string
+	text string
+}
+
+// heldRefusalReason is why a held action whose replay returned err was
+// refused.
+func heldRefusalReason(err error) heldRefusal {
 	switch {
 	case errors.Is(err, ErrForbidden), errors.Is(err, ErrDisabled):
-		return "current person, scope or operation no longer authorizes this action"
+		return heldRefusal{"unauthorized", "current person, scope or operation no longer authorizes this action"}
 	case errors.Is(err, ErrNotOpen):
-		return "the original request is no longer open"
+		return heldRefusal{"not_open", "the original request is no longer open"}
 	case errors.Is(err, errGuardEnded), errors.Is(err, session.ErrRefused):
-		return "the original session, run, turn or request changed"
+		return heldRefusal{"changed", "the original session, run, turn or request changed"}
 	default:
-		return "the queued action could not safely target its original operation; it was not retried"
+		return heldRefusal{"unsafe", "the queued action could not safely target its original operation; it was not retried"}
 	}
 }
