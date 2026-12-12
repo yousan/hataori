@@ -26,6 +26,7 @@ type fileRootsFixture struct {
 
 func newFileRootsFixture(t *testing.T) *fileRootsFixture {
 	t.Helper()
+	plainMounts(t)
 	ctx := context.Background()
 	root := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, "state"), 0o700); err != nil {
@@ -68,6 +69,19 @@ func newFileRootsFixture(t *testing.T) *fileRootsFixture {
 		return "", errors.New("no workspace")
 	}, root)
 	return f
+}
+
+// plainMounts makes confinedFileRoots see one local disk mounted at the
+// root and nothing else, so its tests do not depend on where the test's
+// directories are mounted: a container's overlay is refused, and
+// TestConfinedFileRootsRefuseAPrivateDirectoryThroughAMount covers mounts.
+func plainMounts(t *testing.T) {
+	t.Helper()
+	old := listMounts
+	listMounts = func() ([]fileMount, error) {
+		return []fileMount{{dev: "8:1", root: "/", point: "/"}}, nil
+	}
+	t.Cleanup(func() { listMounts = old })
 }
 
 // inside reports whether p, symbolic links resolved, is below one of roots.
@@ -201,6 +215,7 @@ func TestConfinedFileRootThroughALinkIsTheDirectoryItself(t *testing.T) {
 // A missing state tree cannot be proved apart from the directory, so it
 // refuses rather than taking an empty exclusion as none.
 func TestConfinedFileRootsRefuseWithoutAStateTree(t *testing.T) {
+	plainMounts(t)
 	if _, err := confinedFileRoots(t.TempDir(), t.TempDir(), 1); !errors.Is(err, chat.ErrConfinedFileRoots) {
 		t.Fatalf("err %v, want a refusal", err)
 	}
@@ -289,6 +304,7 @@ func TestConfinedFileRootsRefuseSessionsOutsideTheStateTree(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			plainMounts(t)
 			root, elsewhere := t.TempDir(), filepath.Join(t.TempDir(), "elsewhere")
 			mkdirs(t, filepath.Join(root, "state"))
 			dir := layout(t, root, elsewhere)
