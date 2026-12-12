@@ -258,7 +258,8 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	scopes := map[string]core.Scope{}
 	var keys []string
 	for _, s := range cfg.Scopes {
-		cs := core.Scope{Name: s.Name, Enabled: s.Enabled, Owner: s.Client, Agent: s.Agent, Model: s.Model, Effort: s.Effort, ShowIn: s.ShowIn, Machines: s.Machines}
+		cs := core.Scope{Name: s.Name, Enabled: s.Enabled, Owner: s.Client, Agent: s.Agent, Model: s.Model, Effort: s.Effort, ShowIn: s.ShowIn, Machines: s.Machines,
+			Fallback: scopeFallback(s)}
 		if s.Supervisor != nil {
 			cs.ConversationsAtOnce = s.Supervisor.ConversationsAtOnce
 			cs.ConversationAgent = s.Supervisor.Agent
@@ -506,7 +507,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			guards[s.Key] = &supervisor.LoopGuard{Core: c, Scope: s.Key, Cycles: sv.LoopCycles, Tell: tell, Log: lg}
 		}
 	}
-	inputCopies := &attachments.Manager{Root: abs, Store: st}
+	inputCopies := &attachments.Manager{Root: abs, Store: st, Referenced: c.CopyReferenced}
 	c.Attachments = inputCopies
 	sv := &supervisor.Sessions{Adapters: adapters, Core: c, Tokens: srv, Root: abs, Hataori: exe, Scopes: supervisors,
 		Owner: control.Principal(cfg.Owner), Budgets: budgets, Reminders: reminders, Forges: forges, Log: lg,
@@ -753,6 +754,19 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		go func() {
 			defer close(giveDone)
 			c.GiveWaiting(giveCtx)
+		}()
+	}
+	{
+		// What moves worker threads to their scope's fallback agent (#2144);
+		// it returns at once when no scope has one. It ends, and is waited
+		// for, before the store is closed.
+		fbCtx, fbCancel := context.WithCancel(ctx)
+		fbDone := make(chan struct{})
+		defer func() { fbCancel(); <-fbDone }()
+		fb := &core.WorkerFallbacks{Core: c, Facts: fallbackFacts(maker, forges, lg), Log: lg}
+		go func() {
+			defer close(fbDone)
+			fb.Run(fbCtx)
 		}()
 	}
 	if age := cfg.Cleanup.RemoveClosedAfter; age > 0 {
@@ -1184,7 +1198,7 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 	if copies, ok := c.Attachments.(*attachments.Manager); ok {
 		copies.Driver = func(client string) surface.Driver { return drivers[client] }
 	} else {
-		c.Attachments = &attachments.Manager{Root: root, Store: st, Driver: func(client string) surface.Driver { return drivers[client] }}
+		c.Attachments = &attachments.Manager{Root: root, Store: st, Referenced: c.CopyReferenced, Driver: func(client string) surface.Driver { return drivers[client] }}
 	}
 	return fronts, nil
 }
