@@ -18,7 +18,10 @@ import (
 // gets: the scope's directory only, unless ordinary is set, as before a
 // thread's policy was checked.
 func confinedDirs(t *testing.T, ordinary *atomic.Bool) (scope, state, attachments, copies string, opt func(*FrontEnd)) {
-	base := t.TempDir()
+	base, err := filepath.EvalSymlinks(t.TempDir()) // as a confined thread's roots are spelled
+	if err != nil {
+		t.Fatal(err)
+	}
 	scope, state = filepath.Join(base, "scope"), filepath.Join(base, "state", "sessions", "1")
 	attachments, copies = filepath.Join(state, "attachments"), filepath.Join(base, "copies")
 	for _, d := range []string{scope, attachments} {
@@ -111,6 +114,35 @@ func TestConfinedThreadPostsOnlyItsOwnDirectory(t *testing.T) {
 		if got := copiesHolding(t, copies, m); len(got) != 0 {
 			t.Fatalf("copied %q to %v", m, got)
 		}
+	}
+}
+
+// A confined thread's root replaced by a link after it was given, here to
+// the session's state, holds no file: the state is neither copied nor
+// posted.
+func TestConfinedRootReplacedByALinkHoldsNothing(t *testing.T) {
+	scope, state, _, copies, opt := confinedDirs(t, nil)
+	f := newFront(t, workspaces{}, opt)
+	id, _ := f.started(t)
+	f.showing(t)
+	writeMarker(t, filepath.Join(state, "state.json"), "state-marker")
+	if err := os.Remove(scope); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(state, scope); err != nil {
+		t.Fatal(err)
+	}
+	f.event(t, id, "file_out", map[string]any{"file": filepath.Join(scope, "state.json")})
+	f.event(t, id, "text", map[string]any{"text": "marker", "final": false})
+	f.postedUntil(t, id, "marker")
+	if c := fileCalls(f, id); len(c) != 2 || len(c[0].Message.Files) != 0 {
+		t.Fatalf("calls %+v, want the file refused", c)
+	}
+	if strings.Contains(postedBytes(t, f, id), "state-marker") {
+		t.Fatal("the session's state was posted")
+	}
+	if got := copiesHolding(t, copies, "state-marker"); len(got) != 0 {
+		t.Fatalf("copied the session's state to %v", got)
 	}
 }
 

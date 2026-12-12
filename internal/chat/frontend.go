@@ -102,7 +102,9 @@ type FrontEnd struct {
 	// from an earlier read of one of its file_out events is then posted
 	// again only when it was taken under that policy; any other copy is
 	// left where it is and the file is checked again. An error posts none
-	// of the event's files. Nil: no thread is confined.
+	// of the event's files. A confined thread's roots are spelled without
+	// links, and a root that no longer resolves to itself, replaced by a
+	// link after it was given, holds no file. Nil: no thread is confined.
 	ConfinedFiles func(ctx context.Context, thread control.ThreadID) (bool, error)
 	// FileDir is where the front end keeps the copies of the files it
 	// posts, taken when it checks them. Without it no file is posted.

@@ -60,7 +60,7 @@ func (f *FrontEnd) fileRows(ctx context.Context, e control.Event, conv surface.C
 			notices = append(notices, "File "+name+" was not posted: its place cannot be checked.")
 			continue
 		}
-		real, ok := within(p, roots)
+		real, ok := within(p, roots, confined)
 		if !ok && confined {
 			notices = append(notices, "File "+name+" was not posted: only files in this thread's directory are posted.")
 			continue
@@ -71,7 +71,7 @@ func (f *FrontEnd) fileRows(ctx context.Context, e control.Event, conv surface.C
 		}
 		// What is posted is a copy taken now, so the file cannot be
 		// changed or replaced by a link between the check and the post.
-		copied, n, err := f.copyFile(real, roots, copyName, lim.MaxFileBytes)
+		copied, n, err := f.copyFile(real, roots, confined, copyName, lim.MaxFileBytes)
 		switch {
 		case errors.Is(err, errTooBig):
 			notices = append(notices, fmt.Sprintf("File %s was not posted: %s is over the limit of %s.", name, size(n), size(lim.MaxFileBytes)))
@@ -110,8 +110,8 @@ var errTooBig = errors.New("over the size limit")
 // link at its end, then checks that the file it opened is real, inside
 // roots; it copies at most max bytes (0: no limit), and a longer file gives
 // errTooBig and its size. Where the system cannot name the file opened,
-// the file is refused.
-func (f *FrontEnd) copyFile(real string, roots []string, name string, max int64) (string, int64, error) {
+// the file is refused. pinned is within's.
+func (f *FrontEnd) copyFile(real string, roots []string, pinned bool, name string, max int64) (string, int64, error) {
 	if f.FileDir == "" {
 		return "", 0, errors.New("no FileDir to copy into")
 	}
@@ -135,7 +135,7 @@ func (f *FrontEnd) copyFile(real string, roots []string, name string, max int64)
 	if err != nil || opened != real {
 		return "", 0, errors.New("the path changed while it was checked")
 	}
-	if _, ok := within(opened, roots); !ok {
+	if _, ok := within(opened, roots, pinned); !ok {
 		return "", 0, errors.New("the file opened is outside the roots")
 	}
 	if max > 0 && st.Size() > max {
@@ -170,8 +170,11 @@ func (f *FrontEnd) copyFile(real string, roots []string, name string, max int64)
 }
 
 // within returns p with its symbolic links resolved, and whether that is
-// inside one of roots (resolved too).
-func within(p string, roots []string) (string, bool) {
+// inside one of roots (resolved too). With pinned, as for a confined
+// thread, whose roots were proved as spelled without links, a root counts
+// only while it still resolves to itself: a root replaced by a link
+// meanwhile, to a directory never proved, holds nothing.
+func within(p string, roots []string, pinned bool) (string, bool) {
 	if !filepath.IsAbs(p) {
 		return "", false
 	}
@@ -181,7 +184,7 @@ func within(p string, roots []string) (string, bool) {
 	}
 	for _, r := range roots {
 		rr, err := filepath.EvalSymlinks(r)
-		if err != nil {
+		if err != nil || pinned && rr != r {
 			continue
 		}
 		if rel, err := filepath.Rel(rr, real); err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
