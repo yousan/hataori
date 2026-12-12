@@ -138,7 +138,8 @@ func sshStderrHelper(role, dir string) error {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	return nil
+	// Distinguish natural fallback from EndWithTest terminating the child.
+	return os.WriteFile(filepath.Join(dir, "child-expired"), []byte("yes"), 0600)
 }
 
 func sshStderrScript(dir string) string {

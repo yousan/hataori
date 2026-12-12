@@ -65,6 +65,23 @@ func TestSSHHelpersEndWithTheirTestRun(t *testing.T) {
 				for _, path := range pidFiles {
 					proctest.Kill(path)
 				}
+				for _, path := range pidFiles {
+					if pid, ok := proctest.PID(path); ok {
+						eventually(t, "disposable helper cleanup", func() bool { return proctest.Ended(pid) })
+					}
+				}
+				// An abrupt host exit cannot remove its socket. Long paths
+				// (especially macOS TMPDIR) place it outside t.TempDir.
+				relayDir := filepath.Join(dir, "relay")
+				socket := host.ComputedSocketPath(relayDir)
+				if socket != filepath.Join(relayDir, host.SocketFile) {
+					for _, path := range []string{socket, filepath.Dir(socket)} {
+						// Remove only this socket and its empty directory.
+						if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+							t.Error(err)
+						}
+					}
+				}
 			})
 			run := exec.Command(os.Args[0], "-test.run=^TestDisposableSSHHelperRun$", "-test.timeout=90s")
 			run.Env = append(os.Environ(), lifetimeDirEnv+"="+dir, lifetimeRoleEnv+"="+role)
@@ -118,14 +135,18 @@ func TestSSHHelpersEndWithTheirTestRun(t *testing.T) {
 			if err := run.Process.Kill(); err != nil {
 				t.Fatal(err)
 			}
-			// Five seconds is below the stderr child's original ten-second
-			// fallback; natural expiry must not make missing wiring pass.
+			// Bound lifetime well below 60 seconds. Check the child's expiry
+			// marker too: scheduler delays must not let its natural fallback
+			// make missing lifetime wiring pass.
 			deadline := time.Now().Add(5 * time.Second)
 			for !proctest.Ended(helper) {
 				if time.Now().After(deadline) {
 					t.Fatal("helper survived its test run for five seconds")
 				}
 				time.Sleep(10 * time.Millisecond)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "child-expired")); !os.IsNotExist(err) {
+				t.Error("stderr child reached its natural fallback:", err)
 			}
 			if proctest.Ended(sentinel.Process.Pid) {
 				t.Error("unrelated sentinel was killed")
