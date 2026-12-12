@@ -74,14 +74,20 @@ func (r *Resident) workspaceOperation(ctx context.Context, m workerproto.Message
 		if err := r.save(); err != nil {
 			return r.fileFailure(rec, err, "clone handle could not be committed")
 		}
-		_, err = r.maker().CloneRegistered(ctx, handle, repository, func(staging string, p core.Placement) error {
-			w := workspaceRecord{Target: target, Handle: handle, Device: p.Dev, Inode: p.Inode, Repository: b.Repository, State: "cloning", Staging: staging}
-			r.state.Workspaces[workspaceKey(target, handle)] = w
-			rec.Plan = &workspacePlan{Workspace: handle, Staging: staging, Device: p.Dev, Inode: p.Inode}
-			if err := r.save(); err != nil {
-				return err
-			}
-			return r.point("clone_before_rename")
+		maker := r.maker()
+		err = r.slow(target, func() error {
+			_, err := maker.CloneRegistered(ctx, handle, repository, func(staging string, p core.Placement) error {
+				return r.locked(func() error {
+					w := workspaceRecord{Target: target, Handle: handle, Device: p.Dev, Inode: p.Inode, Repository: b.Repository, State: "cloning", Staging: staging}
+					r.state.Workspaces[workspaceKey(target, handle)] = w
+					rec.Plan = &workspacePlan{Workspace: handle, Staging: staging, Device: p.Dev, Inode: p.Inode}
+					if err := r.save(); err != nil {
+						return err
+					}
+					return r.point("clone_before_rename")
+				})
+			})
+			return err
 		})
 		if err != nil {
 			return r.fileFailure(rec, err, "clone failed or its publication is uncertain")
@@ -129,7 +135,8 @@ func (r *Resident) workspaceOperation(ctx context.Context, m workerproto.Message
 			if err := r.save(); err != nil {
 				return r.fileFailure(rec, err, "fetch intent could not be committed")
 			}
-			if err := r.maker().FetchRegistered(ctx, dir, repository); err != nil {
+			maker := r.maker()
+			if err := r.slow(target, func() error { return maker.FetchRegistered(ctx, dir, repository) }); err != nil {
 				return r.fileFailure(rec, err, "fetch outcome is uncertain")
 			}
 			return r.complete(rec, workerproto.Effect{Workspace: w.Handle})
@@ -144,7 +151,8 @@ func (r *Resident) workspaceOperation(ctx context.Context, m workerproto.Message
 		if err := r.point("remove_before_rename"); err != nil {
 			return r.fileFailure(rec, err, "removal outcome is uncertain")
 		}
-		if err := r.remover().RemoveRegistered(ctx, dir, r.trashPath(trash), r.placement(w)); err != nil {
+		remover, trashed, placed := r.remover(), r.trashPath(trash), r.placement(w)
+		if err := r.slow(target, func() error { return remover.RemoveRegistered(ctx, dir, trashed, placed) }); err != nil {
 			var refusal *workspace.Refusal
 			if errors.As(err, &refusal) {
 				tr.State = "refused"

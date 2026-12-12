@@ -249,7 +249,7 @@ func (r *Resident) download(t workerproto.Target, b workerproto.Download) (worke
 func (r *Resident) CaptureOutgoing(ctx context.Context, t workerproto.Target, workspaceHandle, relative string) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !r.usable() || r.visibleRoot() != nil || ctx.Err() != nil {
+	if !r.awaitTargets(ctx, t) || !r.usable() || r.visibleRoot() != nil || ctx.Err() != nil {
 		return "", errors.New("worker: outgoing capture unavailable")
 	}
 	_, err := r.ownedWorkspace(t, workspaceHandle)
