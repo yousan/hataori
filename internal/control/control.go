@@ -243,7 +243,7 @@ type API interface {
 	// thread with a running turn or anything else in flight is busy. A
 	// refusal changes nothing. The same key switches once and returns the
 	// session it started. On the wire it is the operation SwitchAgent.
-	// Since 4.15.
+	// Since 4.16.
 	SwitchAgent(ctx context.Context, r SwitchAgentRequest) (int64, error)
 	// Link shows the thread in one more conversation and returns its link
 	// (design, section 5.2). It is checked like Send: the caller's person
@@ -717,7 +717,7 @@ type StartRequest struct {
 	Since time.Time `json:"-"`
 }
 
-// SwitchAgentRequest is the argument of API.SwitchAgent. Since 4.15.
+// SwitchAgentRequest is the argument of API.SwitchAgent. Since 4.16.
 type SwitchAgentRequest struct {
 	ID     ThreadID `json:"id"`               // the worker thread
 	Key    string   `json:"key"`              // safe to repeat: the same key switches once
@@ -933,6 +933,11 @@ type ThreadInfo struct {
 	// Since protocol 4.11.
 	Outside     []OutsideText `json:"outside,omitempty"`
 	LastOutside []OutsideText `json:"last_outside,omitempty"`
+	// TitleOutside marks the conversation Title came from: the thread's
+	// own, which took its first input. LastTextOutside marks the turn that
+	// wrote Last; absent with Last. Since protocol 4.15.
+	TitleOutside    []OutsideText `json:"title_outside,omitempty"`
+	LastTextOutside []OutsideText `json:"last_text_outside,omitempty"`
 	// LastTurn is what the thread's last turn did: its tool calls and the
 	// split of its tokens. Absent before its first turn. Since 4.13.
 	LastTurn *TurnCost `json:"last_turn,omitempty"`

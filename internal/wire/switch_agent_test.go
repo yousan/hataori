@@ -1,6 +1,7 @@
 package wire
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/yousan/hataori/internal/agent"
 	"github.com/yousan/hataori/internal/control"
@@ -321,5 +323,17 @@ func TestSwitchAgentRefusalsOverTheWire(t *testing.T) {
 				t.Fatal("the refusal launched a session")
 			}
 		})
+	}
+}
+
+// Main's 4.15 daemon has thread text marks but no SwitchAgent operation.
+func TestSwitchAgentNeverSendsTo415(t *testing.T) {
+	var written bytes.Buffer
+	c := &Client{daemon: "4.15", peer: newPeer(&written, nil)}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_, err := c.SwitchAgent(ctx, control.SwitchAgentRequest{ID: 7, Key: "switch", Agent: "other"})
+	if err == nil || !strings.Contains(err.Error(), "4.16") || written.Len() != 0 {
+		t.Fatalf("SwitchAgent sent to a 4.15 daemon or hid the version requirement: %v, wrote %q", err, written.String())
 	}
 }

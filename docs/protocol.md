@@ -19,7 +19,7 @@ Programs outside the daemon (the `hataori` command, a supervisor, a dashboard, p
 
 ## Versions
 
-The protocol version is `major.minor`, now **4.15**. Both hellos carry it.
+The protocol version is `major.minor`, now **4.16**. Both hellos carry it.
 
 - A client and a daemon whose **major** numbers differ refuse each other. The refusal names both versions, for example `protocol version mismatch: client speaks 2.0, daemon speaks 3.0`.
 - With the same major number and different minor numbers they work together.
@@ -386,7 +386,7 @@ Result: `LinkRef`
 
 ### Operation `Close`
 
-Since 2.3. Ends the agent process of an idle, asleep or failed thread and closes the thread: its state becomes `closed`, its workspace stays as it is, and a message does not wake it (`Send` answers `closed`). It answers once the agent process has ended. A thread with a turn running, a question open or a session starting is answered `refused`; stop the turn first. So is an idle thread whose last turn left background tasks running, as the idle period does not put one to sleep (a turn ended by a `Stop` does not hold it open, and one that failed or was interrupted otherwise only until the thread's session has had no event for an hour), and an idle thread with a message or an answer that was accepted and that no turn has reported yet, such as a message sent while a turn ran, which waits for that turn to end: nothing changes, and the message's turn runs; close again once it has. Closing a closed thread does not close it again, but stops its agent if that still runs, as after a stop that failed. A failed session that its thread has already replaced is answered `refused`. Whether the caller may close the thread is checked as for `Stop`: the owner or a person of the thread's scope; anyone else is answered `forbidden`, nothing changes and one log line is written.
+Since 2.3. Ends the agent process of an idle, asleep or failed thread and closes the thread: its state becomes `closed`, its workspace stays as it is, and a message does not wake it (`Send` answers `closed`). It answers once the agent process has ended. A thread with a turn running, a question open or a session starting is answered `refused`; stop the turn first. So is an idle thread whose last turn left background tasks running, for as long as they hold off the idle period's sleep ([design section 4.5](design/overview.md#45-sleep-wake-restart)): those of a turn that completed until the thread's session has had no event for six hours, after which the idle period puts the thread to sleep and `Close` closes it; those of a turn that failed, met a usage limit or was interrupted other than by a `Stop` only until the session has had no event for an hour, except that a turn that failed only because its input was not delivered or not taken holds as long as the newest turn before it that did not fail so, six hours after a turn that completed with background tasks; a turn ended by a `Stop` does not hold it open. So is an idle thread with a message or an answer that was accepted and that no turn has reported yet, such as a message sent while a turn ran, which waits for that turn to end: nothing changes, and the message's turn runs; close again once it has. Closing a closed thread does not close it again, but stops its agent if that still runs, as after a stop that failed. A failed session that its thread has already replaced is answered `refused`. Whether the caller may close the thread is checked as for `Stop`: the owner or a person of the thread's scope; anyone else is answered `forbidden`, nothing changes and one log line is written.
 
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
@@ -411,7 +411,7 @@ Result: `Reopened`
 
 ### Operation `SwitchAgent`
 
-Since 4.15. Starts the next session of a worker thread that is idle or asleep on another agent, in the same workspace: its current session ends, a new one on `agent` starts with the thread's handoff as its first input, and one `session_replaced` event of reason `agent switched` records it. The thread keeps its number, links, branch and workspace, and the turns of the earlier session stay with it. The daemon composes the handoff from its own records (the thread's original order, its last final replies, the input its last turn did not answer, and the branch of a local workspace) and says that the full history can be read; the caller gives no input. A client that may not read text calls it the same way: the handoff never reaches the caller.
+Since 4.16. Starts the next session of a worker thread that is idle or asleep on another agent, in the same workspace: its current session ends, a new one on `agent` starts with the thread's handoff as its first input, and one `session_replaced` event of reason `agent switched` records it. The thread keeps its number, links, branch and workspace, and the turns of the earlier session stay with it. The daemon composes the handoff from its own records (the thread's original order, its last final replies, the input its last turn did not answer, and the branch of a local workspace) and says that the full history can be read; the caller gives no input. A client that may not read text calls it the same way: the handoff never reaches the caller.
 
 It is checked as `Start` is for `agent` on the thread's machine: a caller whose person may not start in the thread's scope, a connection whose calls are proposals (a supervisor's under the autonomy `propose`) and a caller whose starts the scope's subscription rules refuse are answered `forbidden`; a thread of another scope is `not_found`, and a disabled scope `disabled`. An unknown agent and an unknown effort are answered `error`. It is answered `refused` for the agent the thread runs on now, an agent the thread's machine does not offer, a thread that is not an ordinary worker's (a supervisor's own thread, a conversation, a look-up, any confined thread), a thread taken in from a window (`TakeIn`) and a thread with no workspace yet. A thread with a running turn, an open request, input no turn has reported, a deferred input on its way or a start that waits for a machine is answered `busy`. None of these changes anything. The same `key` switches once: a key accepted before switches nothing again and returns the session it started.
 
@@ -425,7 +425,7 @@ It is checked as `Start` is for `agent` on the thread's machine: a caller whose 
 
 Result: integer
 
-The new session's number. A daemon before 4.15 answers `not_supported`; the project's client does not send it to one.
+The new session's number. A daemon before 4.16 answers `not_supported`; the project's client does not send it to one.
 
 ### Operation `TakeIn`
 
@@ -1242,6 +1242,8 @@ One file the owner let through with `Trust`; since 3.28.
 | `kind` | string | optional | what it is to its scope, set at its start and never changed ([design section 5.1](design/overview.md#51-the-control-api)): `ordinary`; `supervisor`, a supervisor's own thread, which its wakes go to and of which a scope has one open at a time; `conversation`, one with the supervisor beside its own thread; or `lookup`, which answers one question for it and is never reopened. No operation sets it: `Start` always starts an `ordinary` thread. Always given since 3.38 |
 | `outside` | [`OutsideText`] | optional | sources permanently marking the current logical conversation; absent when unmarked; since 4.11 |
 | `last_outside` | [`OutsideText`] | optional | sources marking the last turn, retained when its wake conversation has ended; absent when unmarked; since 4.11 |
+| `title_outside` | [`OutsideText`] | optional | sources marking the conversation `title` came from: the thread's own, which took its first input; absent when unmarked; since 4.15 |
+| `last_text_outside` | [`OutsideText`] | optional | sources marking the turn that wrote `last`: of the session its `text` event names, the last turn started by the event's time, or, when there is none, every conversation of the thread; absent when unmarked, and with `last`; since 4.15 |
 | `last_turn` | `TurnCost` | optional | what the thread's last turn did, while it runs and after it ended; absent before its first turn; since 4.13 |
 
 ### Type `OutsideText`
@@ -1287,6 +1289,8 @@ The fields of `ThreadInfo`, and:
 | `kind` | string | optional | as in `ThreadInfo` |
 | `outside` | [`OutsideText`] | optional | as in `ThreadInfo` |
 | `last_outside` | [`OutsideText`] | optional | as in `ThreadInfo` |
+| `title_outside` | [`OutsideText`] | optional | as in `ThreadInfo` |
+| `last_text_outside` | [`OutsideText`] | optional | as in `ThreadInfo` |
 | `last_turn` | `TurnCost` | optional | as in `ThreadInfo` |
 | `requests` | [`Request`] | required | the open questions and approvals; a question the agent asked without stopping its work stays listed while the thread runs or is idle, as one that stops it is while the thread waits, and `Send` and `Answer` answer it then, a `Send` to a running thread only with `busy` 1 or 2, which interrupts nothing; open approvals asked here are listed whatever the thread state, and since 3.26 so are the open proposals shown here, and the approved ones whose outcome is not stored yet, as approvals with the choices Approve and Refuse; may be `null` |
 | `recent` | string | required | the end of its last output, at most the bytes asked for: its `text` events in order, each a whole message of the agent, with a blank line (`\n\n`) between two of them, also between two turns; cut at the start of a character, and with no part of a blank line left at the cut. Before 3.12 the messages were joined with nothing between them, and the cut could fall inside a character |
@@ -2256,7 +2260,7 @@ A turn failed with reason `login`, and a login outage of the agent opened. An ag
 
 ### Event `session_replaced`
 
-The agent no longer had the conversation, or, since 3.28, a start that files blocked goes on: the owner let them through (`Trust`), or a person chose to start without the repository's settings (`StartWithoutSettings`), or, since 4.14, a person switched an idle worker thread to another agent (since 4.15 with `SwitchAgent`); a new session started in the same workspace. A switch ends the earlier session with no `state` event: the thread goes on in the new one, and the turns the earlier session ran stay with it.
+The agent no longer had the conversation, or, since 3.28, a start that files blocked goes on: the owner let them through (`Trust`), or a person chose to start without the repository's settings (`StartWithoutSettings`), or, since 4.14, a person switched an idle worker thread to another agent (since 4.16 with `SwitchAgent`); a new session started in the same workspace. A switch ends the earlier session with no `state` event: the thread goes on in the new one, and the turns the earlier session ran stay with it.
 
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
