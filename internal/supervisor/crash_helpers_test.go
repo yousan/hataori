@@ -7,6 +7,7 @@ import (
 	"os"
 	osexec "os/exec"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -72,16 +73,6 @@ func (p crashProcess) running() bool {
 	return ok && start == p.Start && !proctest.Ended(p.PID)
 }
 
-func (p crashProcess) kill() {
-	if p.running() {
-		process, err := os.FindProcess(p.PID)
-		if err == nil {
-			process.Kill()
-			process.Release()
-		}
-	}
-}
-
 func writeCrashProcess(path string, p crashProcess) error {
 	raw, err := json.Marshal(p)
 	if err != nil {
@@ -108,9 +99,13 @@ func holdCrashHelper() {
 	if err := writeCrashProcess(path, identity); err != nil {
 		crashHelperFatal(err)
 	}
-	for {
-		time.Sleep(time.Hour)
+	// Only the outer test holds the write end. Closing it during failure
+	// cleanup releases an orphan without looking up or signalling its PID.
+	cleanup := os.NewFile(3, "crash-helper-cleanup")
+	if _, err := io.Copy(io.Discard, cleanup); err != nil {
+		crashHelperFatal(err)
 	}
+	os.Exit(0)
 }
 
 // This test runs only in the sacrificial test binary. Its -test.run argument
@@ -134,19 +129,54 @@ func TestCrashHelperLifetimeParent(t *testing.T) {
 	case restoreCrashRole:
 		cmd.Env = append(cmd.Env, "HATAORI_RESTORE_TEST_STATE="+f.stateDir, "HATAORI_RESTORE_TEST_SOURCE="+f.sourceDir, "HATAORI_RESTORE_TEST_CRASH=validated")
 	}
-	_, done := startCrashLifetimeProcess(t, cmd)
+	cleanup := os.NewFile(3, "crash-helper-cleanup")
+	defer cleanup.Close()
+	cmd.ExtraFiles = []*os.File{cleanup}
+	child := startCrashLifetimeProcess(t, cmd)
 	// On failure the outer test closes stdin, allowing this parent's cleanups
 	// to run even if the helper never reached its readiness boundary.
 	cancel := make(chan struct{})
 	go func() { io.Copy(io.Discard, os.Stdin); close(cancel) }()
-	select {
-	case <-cancel:
-	case err := <-done:
-		t.Fatalf("helper ended before parent: %v", err)
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-cancel:
+			return
+		case <-ticker.C:
+			if !child.identity.running() {
+				t.Fatal("helper ended before parent")
+			}
+		}
 	}
 }
 
-func startCrashLifetimeProcess(t *testing.T, cmd *osexec.Cmd) (crashProcess, <-chan error) {
+// A direct child is never reaped until after our last possible signal. Its
+// PID cannot be reused in between the identity check and Kill, including on
+// Darwin where Wait and Signal on os.Process must not run concurrently.
+type crashLifetimeChild struct {
+	cmd      *osexec.Cmd
+	identity crashProcess
+	done     chan error
+	err      error
+}
+
+func (c *crashLifetimeChild) wait(t *testing.T) error {
+	t.Helper()
+	if c.done == nil {
+		c.done = make(chan error)
+		go func() { c.err = c.cmd.Wait(); close(c.done) }()
+	}
+	select {
+	case <-c.done:
+		return c.err
+	case <-time.After(5 * time.Second):
+		t.Fatal("test-owned process did not finish")
+		return nil
+	}
+}
+
+func startCrashLifetimeProcess(t *testing.T, cmd *osexec.Cmd) *crashLifetimeChild {
 	t.Helper()
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -159,17 +189,16 @@ func startCrashLifetimeProcess(t *testing.T, cmd *osexec.Cmd) (crashProcess, <-c
 		cmd.Wait()
 		t.Fatal(err)
 	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait(); close(done) }()
+	child := &crashLifetimeChild{cmd: cmd, identity: identity}
 	t.Cleanup(func() {
-		identity.kill()
-		select {
-		case <-done:
-		case <-time.After(5 * time.Second):
-			t.Error("test-owned process did not finish cleanup")
+		if child.done == nil && identity.running() {
+			if err := cmd.Process.Kill(); err != nil {
+				t.Errorf("kill test-owned child: %v", err)
+			}
 		}
+		child.wait(t)
 	})
-	return identity, done
+	return child
 }
 
 func TestCrashHelpersEndWithTheirTestRun(t *testing.T) {
@@ -180,7 +209,7 @@ func TestCrashHelpersEndWithTheirTestRun(t *testing.T) {
 				t.Skip("restore crash helper is Linux-only")
 			}
 			// An independent process outside the sacrificial parent's tree.
-			sentinel, _ := startCrashLifetimeProcess(t, osexec.Command("sleep", "600"))
+			sentinel := startCrashLifetimeProcess(t, osexec.Command("sleep", "600"))
 			ready := filepath.Join(t.TempDir(), "helper.json")
 			parentCmd := osexec.Command(os.Args[0], "-test.run=^TestCrashHelperLifetimeParent$", "-test.timeout=2m")
 			parentCmd.Env = append(os.Environ(), crashParentEnv+"="+role, crashHoldEnv+"="+ready, "TMPDIR="+t.TempDir())
@@ -188,25 +217,29 @@ func TestCrashHelpersEndWithTheirTestRun(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			parent, parentDone := startCrashLifetimeProcess(t, parentCmd)
+			cleanupRead, cleanupWrite, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { cleanupRead.Close(); cleanupWrite.Close() })
+			parentCmd.ExtraFiles = []*os.File{cleanupRead}
+			parent := startCrashLifetimeProcess(t, parentCmd)
+			cleanupRead.Close()
 			t.Cleanup(func() {
 				input.Close()
-				select {
-				case <-parentDone:
-				case <-time.After(5 * time.Second):
-					t.Error("disposable parent did not finish cleanup")
-				}
+				// Registered after the parent's fallback cleanup, so it runs
+				// first. The helper exits on EOF even without the guard.
+				cleanupWrite.Close()
 			})
 			var helper crashProcess
 			for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 				if raw, err := os.ReadFile(ready); err == nil {
-					if err := json.Unmarshal(raw, &helper); err != nil || helper.PID <= 1 || helper.PID == parent.PID || helper.PID == sentinel.PID || !helper.running() {
+					if err := json.Unmarshal(raw, &helper); err != nil || helper.PID <= 1 || helper.PID == parent.identity.PID || helper.PID == sentinel.identity.PID || !helper.running() {
 						t.Fatalf("invalid helper identity: %+v, %v", helper, err)
 					}
-					t.Cleanup(helper.kill)
 					break
 				}
-				if !parent.running() || time.Now().After(deadline) {
+				if !parent.identity.running() || time.Now().After(deadline) {
 					t.Fatal("actual crash helper did not reach its hold boundary")
 				}
 			}
@@ -215,16 +248,28 @@ func TestCrashHelpersEndWithTheirTestRun(t *testing.T) {
 			if !helper.running() {
 				t.Fatal("helper ended while its test run was alive")
 			}
-			parent.kill() // SIGKILL only this parent; no cleanup and no group kill.
-			<-parentDone
 			deadline := time.Now().Add(60 * time.Second)
+			// Signal before Wait can reap this direct child. Kill only the
+			// parent, without cleanup or a process-group signal.
+			if err := parentCmd.Process.Kill(); err != nil {
+				t.Fatalf("SIGKILL disposable parent: %v", err)
+			}
+			err = parent.wait(t)
+			exit, ok := err.(*osexec.ExitError)
+			if !ok {
+				t.Fatalf("parent did not exit from SIGKILL: %v", err)
+			}
+			status, ok := exit.Sys().(syscall.WaitStatus)
+			if !ok || !status.Signaled() || status.Signal() != syscall.SIGKILL {
+				t.Fatalf("parent did not exit from SIGKILL: %v", err)
+			}
 			for helper.running() && time.Now().Before(deadline) {
 				time.Sleep(20 * time.Millisecond)
 			}
 			if helper.running() {
 				t.Error("actual crash helper still runs 60 s after its test run was killed")
 			}
-			if !sentinel.running() {
+			if !sentinel.identity.running() {
 				t.Error("unrelated sentinel ended")
 			}
 		})
