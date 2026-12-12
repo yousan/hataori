@@ -124,5 +124,12 @@
     "values": {},
     "en": "the required file copies could not be verified or stored",
     "ja": "必要なファイルのコピーを検証または保存できませんでした"
+  },
+  {
+    "id": "attachmentreason.unknown",
+    "outcome": "unknown",
+    "values": {},
+    "en": "the attachment could not be used",
+    "ja": "添付ファイルを利用できませんでした"
   }
 ]

@@ -73,7 +73,7 @@ func TestOrdinaryAttachmentsShareRecoveryCapacity(t *testing.T) {
 	if err != nil || st.Size() != SessionLimit {
 		t.Fatal("retained work changed", err)
 	}
-	if _, _, err := m.Prepare(context.Background(), 1, "scope-file", []LocalFile{{Name: "brief.md", Data: []byte("new")}}); err == nil {
+	if _, _, _, err := m.Prepare(context.Background(), 1, "scope-file", []LocalFile{{Name: "brief.md", Data: []byte("new")}}); err == nil {
 		t.Fatal("scope copies ignored recovery capacity")
 	}
 }
@@ -90,10 +90,11 @@ func TestFileStartReleasesOriginReservation(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			m, _ := fixture(t)
 			ctx := context.Background()
-			refs, _, err := m.Prepare(ctx, 1, "prepare", []LocalFile{{Name: "brief.md", Data: []byte("handoff brief")}})
+			refs, _, releasePrepared, err := m.Prepare(ctx, 1, "prepare", []LocalFile{{Name: "brief.md", Data: []byte("handoff brief")}})
 			if err != nil {
 				t.Fatal(err)
 			}
+			defer releasePrepared()
 			projected := int64(len("handoff brief"))
 			var done func(bool)
 			err = m.Store.Update(ctx, func(tx *store.Tx) error {
@@ -256,7 +257,10 @@ func TestOrdinaryAttachmentPrunesDeliveredCopiesForRecovery(t *testing.T) {
 func TestPreparePrunesDeliveredCopiesForRecovery(t *testing.T) {
 	m, s := fixture(t)
 	files, recovery := fullWithPrunableCopies(t, m, s, 3)
-	_, metadata, err := m.Prepare(context.Background(), 1, "scope-file", []LocalFile{{Name: "brief.md", Data: bytes.Repeat([]byte("c"), 1<<20)}})
+	_, metadata, release, err := m.Prepare(context.Background(), 1, "scope-file", []LocalFile{{Name: "brief.md", Data: bytes.Repeat([]byte("c"), 1<<20)}})
+	if err == nil {
+		defer release()
+	}
 	if err != nil || len(metadata) != 1 || metadata[0].Path == "" {
 		t.Fatalf("scope snapshot was refused although delivered copies could go: %+v %v", metadata, err)
 	}

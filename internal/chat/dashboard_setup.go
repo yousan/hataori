@@ -72,10 +72,11 @@ func (f *FrontEnd) dashboardSetup(ctx context.Context, c surface.Command, action
 		s.State = "not_ready"
 		s.Message = renderDashboardSetup(language, setupChanged, nil)
 	}
-	text := s.Message
+	message := localDashboardSetupMessage(s.State, s.Message, language)
+	text := message
 	if s.Reference != "" {
 		text = renderDashboardSetup(language, setupStatus, map[string]string{
-			"reference": s.Reference, "state": s.State, "listen": s.Listen, "version": s.Version, "message": s.Message})
+			"reference": s.Reference, "state": s.State, "listen": s.Listen, "version": s.Version, "message": message})
 	}
 	if action == "help" {
 		text += "\n\n" + dashboardPrivateRouteHelpIn(language)

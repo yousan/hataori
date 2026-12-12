@@ -19,7 +19,7 @@ Programs outside the daemon (the `hataori` command, a supervisor, a dashboard, p
 
 ## Versions
 
-The protocol version is `major.minor`, now **4.15**. Both hellos carry it.
+The protocol version is `major.minor`, now **4.16**. Both hellos carry it.
 
 - A client and a daemon whose **major** numbers differ refuse each other. The refusal names both versions, for example `protocol version mismatch: client speaks 2.0, daemon speaks 3.0`.
 - With the same major number and different minor numbers they work together.
@@ -1224,6 +1224,8 @@ One file the owner let through with `Trust`; since 3.28.
 | `kind` | string | optional | what it is to its scope, set at its start and never changed ([design section 5.1](design/overview.md#51-the-control-api)): `ordinary`; `supervisor`, a supervisor's own thread, which its wakes go to and of which a scope has one open at a time; `conversation`, one with the supervisor beside its own thread; or `lookup`, which answers one question for it and is never reopened. No operation sets it: `Start` always starts an `ordinary` thread. Always given since 3.38 |
 | `outside` | [`OutsideText`] | optional | sources permanently marking the current logical conversation; absent when unmarked; since 4.11 |
 | `last_outside` | [`OutsideText`] | optional | sources marking the last turn, retained when its wake conversation has ended; absent when unmarked; since 4.11 |
+| `title_outside` | [`OutsideText`] | optional | sources marking the conversation `title` came from: the thread's own, which took its first input; absent when unmarked; since 4.15 |
+| `last_text_outside` | [`OutsideText`] | optional | sources marking the turn that wrote `last`: of the session its `text` event names, the last turn started by the event's time, or, when there is none, every conversation of the thread; absent when unmarked, and with `last`; since 4.15 |
 | `last_turn` | `TurnCost` | optional | what the thread's last turn did, while it runs and after it ended; absent before its first turn; since 4.13 |
 
 ### Type `OutsideText`
@@ -1269,6 +1271,8 @@ The fields of `ThreadInfo`, and:
 | `kind` | string | optional | as in `ThreadInfo` |
 | `outside` | [`OutsideText`] | optional | as in `ThreadInfo` |
 | `last_outside` | [`OutsideText`] | optional | as in `ThreadInfo` |
+| `title_outside` | [`OutsideText`] | optional | as in `ThreadInfo` |
+| `last_text_outside` | [`OutsideText`] | optional | as in `ThreadInfo` |
 | `last_turn` | `TurnCost` | optional | as in `ThreadInfo` |
 | `requests` | [`Request`] | required | the open questions and approvals; a question the agent asked without stopping its work stays listed while the thread runs or is idle, as one that stops it is while the thread waits, and `Send` and `Answer` answer it then, a `Send` to a running thread only with `busy` 1 or 2, which interrupts nothing; open approvals asked here are listed whatever the thread state, and since 3.26 so are the open proposals shown here, and the approved ones whose outcome is not stored yet, as approvals with the choices Approve and Refuse; may be `null` |
 | `recent` | string | required | the end of its last output, at most the bytes asked for: its `text` events in order, each a whole message of the agent, with a blank line (`\n\n`) between two of them, also between two turns; cut at the start of a character, and with no part of a blank line left at the cut. Before 3.12 the messages were joined with nothing between them, and the cut could fall inside a character |
@@ -2047,7 +2051,7 @@ Since 3.23. A `Stop` interrupted the thread's running turn. It is written in the
 
 ### Event `plan_updated`
 
-Since 4.15. Replaces the current turn's visible checklist, without starting a tool or changing session state. An empty checklist clears the plan.
+Since 4.16. Replaces the current turn's visible checklist, without starting a tool or changing session state. An empty checklist clears the plan.
 
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
@@ -2061,7 +2065,7 @@ Since 4.15. Replaces the current turn's visible checklist, without starting a to
 | `session` | integer | required | the session |
 | `id` | string | required | pairs it with its `tool_ended` |
 | `tool` | string | required | the tool's name |
-| `summary` | string | optional | adapter-normalized, bounded, scrubbed step label; file-step paths are workspace-relative, command previews retain selected command words; text, omitted without text-read permission; since 4.15 |
+| `summary` | string | optional | adapter-normalized, bounded, scrubbed step label; file-step paths are workspace-relative, command previews retain selected command words; text, omitted without text-read permission; since 4.16 |
 | `activity` | string | optional | bounded, scrubbed user-visible arguments/results selected by the adapter; text, omitted without text-read permission; since 4.1 |
 | `parent` | string | optional | the `id` of the subagent the tool runs in; absent for the agent's own tools; since 1.2 |
 

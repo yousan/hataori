@@ -115,8 +115,9 @@ export function ThreadPane(props: {
   mayAct?: boolean; // the server lets this person give the thread input
   narrow?: boolean; // the narrow layout, where every thread has the input box
   onOpen?: (id: ThreadID) => void; // opens another thread
+  offline?: boolean; // true: the recorded list may be stale; false: refreshed on the current stream; absent: not known
 }) {
-  const { x, now, subscribe, opens, fit, onView, typing, attach, mayAct, narrow, onOpen } = props;
+  const { x, now, subscribe, opens, fit, onView, typing, attach, mayAct, narrow, onOpen, offline } = props;
   const [capability, setCapability] = useState<{ id: number; present: boolean }>({ id: 0, present: false });
   // A different thread's answer says nothing about this terminal. Unknown
   // remains distinct from a successful probe that confirmed pipes.
@@ -173,7 +174,7 @@ export function ThreadPane(props: {
           {mayAct && <StopButton x={x} subscribe={subscribe} opens={opens} />}
         </div>
       </div>
-      <WorkSummary x={x} requests={requests} />
+      <WorkSummary x={x} requests={requests} offline={offline} />
       {start.failed && <FailedStartView key={`${x.id}/${start.failed.session}`} x={x} f={start.failed} mayAct={mayAct === true} onOpen={onOpen} />}
       {view === "terminal" && start.chosen && (
         <p className="start-chosen" role="status" data-start-chosen="">
