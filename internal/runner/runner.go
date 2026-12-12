@@ -1653,7 +1653,11 @@ func (r *Runner) revalidatePending(lv *live, pending int64, answer bool) error {
 					if e := tx.QueryRowContext(context.Background(), `SELECT last_seq+1 FROM sessions WHERE id=?`, lv.id).Scan(&seq); e != nil {
 						return e
 					}
-					if e := r.Machine.ApplyTx(context.Background(), tx, lv.id, session.Input{Kind: session.AgentEvent, Agent: agent.Event{Kind: agent.TurnEnded, Seq: seq, Input: strconv.FormatInt(pending, 10), Status: agent.Failed, Reason: agent.NotDelivered}}); e != nil {
+					n, subagents, e := r.carriedBackground(context.Background(), tx, lv.id)
+					if e != nil {
+						return e
+					}
+					if e := r.Machine.ApplyTx(context.Background(), tx, lv.id, session.Input{Kind: session.AgentEvent, Agent: agent.Event{Kind: agent.TurnEnded, Seq: seq, Input: strconv.FormatInt(pending, 10), Status: agent.Failed, Reason: agent.NotDelivered, Background: n, Subagents: subagents}}); e != nil {
 						return e
 					}
 				}
