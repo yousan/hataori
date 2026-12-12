@@ -16,6 +16,10 @@ import (
 func TestWorkerHelpersEndWithTestRun(t *testing.T) {
 	const stateEnv = "HATAORI_WORKER_LIFETIME_STATE"
 	if dir := os.Getenv(stateEnv); dir != "" {
+		// Refuse existing state before registering any process cleanup.
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
 		t.Cleanup(func() {
 			proctest.KillHost(filepath.Join(dir, host.HostPIDFile))
 			proctest.Kill(filepath.Join(dir, host.PIDFile))
@@ -27,7 +31,18 @@ func TestWorkerHelpersEndWithTestRun(t *testing.T) {
 		}
 		eventually(t, "the worker-fake ready report", func() bool {
 			info, err := os.Stat(filepath.Join(dir, host.EventsFile))
-			return err == nil && info.Size() > 0
+			if err != nil || info.Size() == 0 {
+				return false
+			}
+			// The stdout reader can record ready before the host writes
+			// command.pid. Publish readiness only after both identities exist.
+			for _, name := range []string{host.HostPIDFile, host.PIDFile} {
+				pid, ok := proctest.PID(filepath.Join(dir, name))
+				if !ok || proctest.Ended(pid) {
+					return false
+				}
+			}
+			return true
 		})
 		if err := os.WriteFile(filepath.Join(dir, "ready"), nil, 0o600); err != nil {
 			t.Fatal(err)
@@ -47,8 +62,15 @@ func TestWorkerHelpersEndWithTestRun(t *testing.T) {
 		_ = sentinel.Wait()
 	})
 
-	dir := t.TempDir()
-	log, err := os.Create(filepath.Join(dir, "test.log"))
+	// Keep the socket inside this owned directory even when TMPDIR is long
+	// (as on macOS), so killing the host leaves no fallback socket elsewhere.
+	root, err := os.MkdirTemp("/tmp", "hataori-worker-lifetime-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	dir := filepath.Join(root, "host")
+	log, err := os.Create(filepath.Join(root, "test.log"))
 	if err != nil {
 		t.Fatal(err)
 	}
