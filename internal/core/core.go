@@ -62,6 +62,17 @@ type Scope struct {
 	// once"). It is 0 in a scope without a supervisor: input waits for no
 	// place there, and what waited before is kept.
 	ConversationsAtOnce int
+	// Fallback is the agent the scope's worker threads move to when their
+	// own agent's usage window is used up (#2144, WorkerFallbacks); nil
+	// when the scope names none.
+	Fallback *ScopeFallback
+}
+
+// ScopeFallback is a scope's worker fallback: the agent, by its registered
+// name, and the model and effort asked for its sessions; empty takes the
+// configured ones for the agent (Core.ModelOf).
+type ScopeFallback struct {
+	Agent, Model, Effort string
 }
 
 // Workspaces makes the working directory of a new thread.

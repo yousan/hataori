@@ -945,6 +945,7 @@ var migrations = []Migration{
 	{Name: "supervisor_reminders.thread", Up: execAll(
 		`ALTER TABLE supervisor_reminders ADD COLUMN thread INTEGER`,
 	)},
+	trustGeneration,
 	// home: 1 when the conversation the message was written in had started its
 	// agent when it was held, so that the conversation's own reader gives it
 	// (#2019). Decided once, when the row is held: a conversation that starts

@@ -38,6 +38,9 @@ type Reminder struct {
 	Number int64
 	Due    time.Time
 	Note   string
+
+	// Listing policy only; the original note remains available for due delivery.
+	listOrigin ReminderOriginProvenance
 }
 
 // Reminders are one scope's reminders, kept in the store: each wakes the
@@ -312,7 +315,7 @@ const ownsReminder = `(CASE WHEN EXISTS (SELECT 1 FROM threads t WHERE t.id = r.
 // when they are due: those that the reader of target gives (ownsReminder),
 // and the others.
 func (m *Reminders) open(ctx context.Context, target control.ThreadID) (mine, others []Reminder, err error) {
-	rows, err := m.Core.Store.DB.QueryContext(ctx, `SELECT id, due, note, `+ownsReminder+` FROM supervisor_reminders r
+	rows, err := m.Core.Store.DB.QueryContext(ctx, `SELECT id, due, note, outside, `+ownsReminder+` FROM supervisor_reminders r
 		WHERE scope = ? AND state = ? AND wake IS NULL ORDER BY due, id`, int64(target), m.Scope, reminderOpen)
 	if err != nil {
 		return nil, nil, fmt.Errorf("supervisor: reminders: %w", err)
@@ -322,10 +325,12 @@ func (m *Reminders) open(ctx context.Context, target control.ThreadID) (mine, ot
 		var r Reminder
 		var ms int64
 		var its bool
-		if err := rows.Scan(&r.Number, &ms, &r.Note, &its); err != nil {
+		var outside sql.NullString
+		if err := rows.Scan(&r.Number, &ms, &r.Note, &outside, &its); err != nil {
 			return nil, nil, fmt.Errorf("supervisor: reminders: %w", err)
 		}
 		r.Due = time.UnixMilli(ms)
+		r.listOrigin = storedReminderOrigin(outside.String)
 		if its {
 			mine = append(mine, r)
 		} else {
@@ -549,23 +554,52 @@ func DueReminders(due []Reminder, now time.Time) string {
 // at.
 var noteLines = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\v", "\n", "\f", "\n", "\u0085", "\n", "\u2028", "\n", "\u2029", "\n")
 
+// storedReminderOrigin reads the originating turn's retained marks, never the
+// reader's current conversation. Both null (the writer's nil slice) and []
+// (the migration default) record a known-clean origin. Any other shape or
+// malformed value fails closed; a nonempty array always withholds the note.
+func storedReminderOrigin(raw string) ReminderOriginProvenance {
+	var marks []json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &marks); err != nil {
+		return ReminderOriginUnknown
+	}
+	if len(marks) != 0 {
+		return ReminderOriginMarked
+	}
+	return ReminderOriginClean
+}
+
+// projectOpenReminders is the list boundary. Its structured results retain no
+// source notes for marked/unknown origins or reminders owned by other threads.
+// The source Reminders stay intact for the separate due-delivery path.
+func projectOpenReminders(open, others []Reminder) (mine, rest []ReminderListEntry) {
+	for _, r := range open {
+		mine = append(mine, ProjectReminderList(r, r.listOrigin))
+	}
+	for _, r := range others {
+		rest = append(rest, ProjectReminderList(r, ReminderOriginUnknown))
+	}
+	return mine, rest
+}
+
 // OpenReminders is the end of a wake: the open reminders of the thread it
-// wakes, one line each, with its number, its time and its note; then the
-// scope's others, which other threads set, by number and time alone (#878);
-// nothing when none is open.
+// wakes, one line each, with its number and time, and its note only for a
+// known-clean origin; then the scope's others by number and time alone (#878).
+// It returns nothing when none is open.
 func OpenReminders(open, others []Reminder) string {
+	mine, rest := projectOpenReminders(open, others)
 	var b strings.Builder
-	if len(open) != 0 {
+	if len(mine) != 0 {
 		b.WriteString("\nOpen reminders:\n")
 	}
-	for _, o := range open {
-		fmt.Fprintf(&b, "- %d, due %s: %s\n", o.Number, dueTime(o.Due), strings.Join(strings.Fields(noteLines.Replace(o.Note)), " "))
+	for _, o := range mine {
+		b.WriteString(o.String())
 	}
-	if len(others) != 0 {
+	if len(rest) != 0 {
 		b.WriteString("\nOpen reminders of other threads of this channel:\n")
 	}
-	for _, o := range others {
-		fmt.Fprintf(&b, "- %d, due %s\n", o.Number, dueTime(o.Due))
+	for _, o := range rest {
+		b.WriteString(o.String())
 	}
 	return b.String()
 }
