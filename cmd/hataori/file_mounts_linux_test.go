@@ -21,6 +21,9 @@ func TestParseMountinfoSeesABindMount(t *testing.T) {
 	if !ok || m.point != "/srv/h/scopes/s p" || m.root != "/state/sessions/1" || m.dev == "" {
 		t.Fatalf("mount %+v, %v; want the bind mount of the session's directory", m, ok)
 	}
+	if m, _ := mountOf(mounts, "/etc"); m.point != "/" || m.dev != "" {
+		t.Fatalf("the container's overlay root %+v is proved; it can show any directory", m)
+	}
 	if mountsSeparate(mounts, []string{"/srv/h/scopes"}, []string{"/srv/h/state"}) {
 		t.Fatal("the scopes directory holds a bind mount of the state tree, yet is separate")
 	}

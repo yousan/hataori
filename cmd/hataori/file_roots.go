@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 
@@ -61,6 +62,7 @@ func fileRoots(st *store.Store, workspace func(context.Context, control.ThreadID
 // identities (dirIdentity), and any identity that cannot be proved refuses.
 func confinedFileRoots(root, dir string, session int64) ([]string, error) {
 	state := filepath.Join(root, "state")
+	sessionsDir := filepath.Dir(runner.StateDir(root, 0))
 	sessionDir := runner.StateDir(root, session)
 	attachmentDir := filepath.Join(sessionDir, "attachments")
 
@@ -69,22 +71,31 @@ func confinedFileRoots(root, dir string, session int64) ([]string, error) {
 	var privNames []string
 	// The whole state tree holds every session's directory, so a private
 	// directory that is not there yet is covered by its nearest existing
-	// ancestor below it; the tree itself must be proved.
+	// ancestor below it; the tree itself must be proved, and so must the
+	// sessions directory, which a link can place outside it. No session's
+	// directory or attachments may be a link: another session's state would
+	// then lie outside every tree checked.
 	stateID, names := dirIdentity(state)
 	privNames = append(privNames, names...)
 	private.State = append(private.State, stateID)
 	held := stateID
-	if _, err := os.Lstat(sessionDir); err == nil {
-		id, names := dirIdentity(sessionDir)
+	for _, d := range []string{sessionsDir, sessionDir, attachmentDir} {
+		if _, err := os.Lstat(d); errors.Is(err, fs.ErrNotExist) {
+			break
+		} else if err != nil {
+			return nil, chat.ErrConfinedFileRoots
+		}
+		id, names := dirIdentity(d)
 		privNames = append(privNames, names...)
-		private.State = append(private.State, id)
+		if d != attachmentDir {
+			private.State = append(private.State, id)
+		}
 		held = id
 	}
-	if _, err := os.Lstat(attachmentDir); err == nil {
-		held, names = dirIdentity(attachmentDir)
-		privNames = append(privNames, names...)
-	}
 	private.Attachments = []chat.FileRootIdentity{held}
+	if !sessionsAreDirectories(sessionsDir) {
+		return nil, chat.ErrConfinedFileRoots
+	}
 
 	// Identities are pathnames' devices and inodes, which a mount can show
 	// twice: a private directory bind-mounted below the thread's directory
@@ -105,6 +116,33 @@ func confinedFileRoots(root, dir string, session int64) ([]string, error) {
 		return nil, chat.ErrConfinedFileRoots
 	}
 	return []string{pubNames[0]}, nil
+}
+
+// sessionsAreDirectories reports whether every session's directory under
+// sessions, and its attachments, is a directory and not a link; a missing
+// sessions directory holds none.
+func sessionsAreDirectories(sessions string) bool {
+	entries, err := os.ReadDir(sessions)
+	if errors.Is(err, fs.ErrNotExist) {
+		return true
+	}
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if e.Type()&fs.ModeSymlink != 0 {
+			return false
+		}
+		if !e.IsDir() {
+			continue
+		}
+		if fi, err := os.Lstat(filepath.Join(sessions, e.Name(), "attachments")); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+			return false
+		} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return false
+		}
+	}
+	return true
 }
 
 // listMounts lists the mounts confinedFileRoots checks; a test replaces it.

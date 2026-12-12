@@ -262,3 +262,57 @@ func TestConfinedFileRootsAcrossFirmlinkSpellings(t *testing.T) {
 		t.Fatalf("the session's directory through the firmlink gave roots %v", roots)
 	}
 }
+
+// A private directory reached through a link lies outside the state tree,
+// where neither the tree's nor this session's identity covers it.
+func TestConfinedFileRootsRefuseSessionsOutsideTheStateTree(t *testing.T) {
+	for name, layout := range map[string]func(t *testing.T, root, elsewhere string) string{
+		"the sessions directory is a link": func(t *testing.T, root, elsewhere string) string {
+			mkdirs(t, filepath.Join(elsewhere, "1"), filepath.Join(elsewhere, "2"))
+			link(t, elsewhere, filepath.Join(root, "state", "sessions"))
+			return filepath.Join(elsewhere, "2")
+		},
+		"another session's directory is a link": func(t *testing.T, root, elsewhere string) string {
+			mkdirs(t, runner.StateDir(root, 1))
+			link(t, elsewhere, runner.StateDir(root, 2))
+			return elsewhere
+		},
+		"another session's attachments are a link": func(t *testing.T, root, elsewhere string) string {
+			mkdirs(t, runner.StateDir(root, 1), runner.StateDir(root, 2))
+			link(t, elsewhere, filepath.Join(runner.StateDir(root, 2), "attachments"))
+			return elsewhere
+		},
+		"this session's directory is a link": func(t *testing.T, root, elsewhere string) string {
+			mkdirs(t, filepath.Join(elsewhere, "attachments"), filepath.Dir(runner.StateDir(root, 1)))
+			link(t, elsewhere, runner.StateDir(root, 1))
+			return filepath.Join(t.TempDir(), "scope")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, elsewhere := t.TempDir(), filepath.Join(t.TempDir(), "elsewhere")
+			mkdirs(t, filepath.Join(root, "state"))
+			dir := layout(t, root, elsewhere)
+			mkdirs(t, dir)
+			if roots, err := confinedFileRoots(root, dir, 1); !errors.Is(err, chat.ErrConfinedFileRoots) {
+				t.Fatalf("roots %v, %v; want a refusal", roots, err)
+			}
+		})
+	}
+}
+
+func mkdirs(t *testing.T, dirs ...string) {
+	t.Helper()
+	for _, d := range dirs {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func link(t *testing.T, target, name string) {
+	t.Helper()
+	mkdirs(t, target, filepath.Dir(name))
+	if err := os.Symlink(target, name); err != nil {
+		t.Fatal(err)
+	}
+}

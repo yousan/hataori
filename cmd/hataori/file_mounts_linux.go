@@ -55,13 +55,14 @@ func parseMountinfo(r io.Reader) ([]fileMount, error) {
 }
 
 // proxyFS reports whether a filesystem of type t can show directories of
-// another filesystem under its own device.
+// another filesystem under its own device. An overlay shows its lower and
+// upper directories, which could be private ones.
 func proxyFS(t string) bool {
 	if strings.HasPrefix(t, "fuse") || strings.HasPrefix(t, "nfs") {
 		return true
 	}
 	switch t {
-	case "cifs", "smb3", "smbfs", "9p", "virtiofs", "afs", "ceph", "glusterfs":
+	case "cifs", "smb3", "smbfs", "9p", "virtiofs", "afs", "ceph", "glusterfs", "overlay", "aufs":
 		return true
 	}
 	return false
