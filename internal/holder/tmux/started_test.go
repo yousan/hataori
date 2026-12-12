@@ -1367,6 +1367,13 @@ func TestAGroupIsGoneWhenTwoLooksSaySo(t *testing.T) {
 // unreaped and a process that leads its own session.
 func TestMain(m *testing.M) {
 	proctest.EndWithTest()
+	if len(os.Args) >= 4 && os.Args[1] == "fixture-client" {
+		if err := fixtureClient(os.Args[2], os.Args[3], os.Args[4:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if len(os.Args) == 3 {
 		var err error
 		switch os.Args[1] {
@@ -1416,7 +1423,7 @@ func (s *server) starter() *Holder {
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	return &Holder{Hataori: p, Prefix: "hataori-t-", Server: []string{"-S", s.sock, "-f", "/dev/null"}}
+	return &Holder{Tmux: s.tmux, Hataori: p, Prefix: "hataori-t-", Server: []string{"-S", s.sock, "-f", "/dev/null"}}
 }
 
 // tmux prints the window it made cut short, with no error, when its server

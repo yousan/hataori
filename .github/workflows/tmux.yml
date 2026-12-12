@@ -68,7 +68,7 @@ jobs:
   fixture-lifetime:
     name: tmux fixture lifetime (${{ matrix.os }})
     needs: changes
-    if: needs.changes.outputs.tmux_code == 'true' || github.event_name == 'workflow_dispatch'
+    if: github.event_name != 'workflow_dispatch' && needs.changes.outputs.tmux_code == 'true'
     strategy:
       fail-fast: false
       matrix:

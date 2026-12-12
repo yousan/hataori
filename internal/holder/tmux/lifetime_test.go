@@ -1,12 +1,13 @@
 package tmux
 
 import (
-	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/yousan/hataori/internal/holder"
 	"github.com/yousan/hataori/internal/proctest"
@@ -39,7 +42,7 @@ func (s *server) ownLifetime() {
 		s.t.Fatal(err)
 	}
 	cmd := exec.Command(self, "-test.run=^TestPrivateServerMonitor$")
-	cmd.Env = append(env(), fixtureMonitorEnv+"="+s.dir)
+	cmd.Env = append(env(), fixtureMonitorEnv+"=1")
 	cmd.ExtraFiles = []*os.File{r}
 	cmd.Stderr = os.Stderr
 	ready, err := cmd.StdoutPipe()
@@ -67,14 +70,17 @@ func (s *server) ownLifetime() {
 	})
 	line := make(chan string, 1)
 	go func() {
-		b, _ := bufio.NewReader(ready).ReadString('\n')
-		line <- b
+		var dir string
+		json.NewDecoder(ready).Decode(&dir)
+		line <- dir
 	}()
 	select {
 	case b := <-line:
-		if b != "ready\n" {
+		if b == "" {
 			s.t.Fatalf("private tmux monitor readiness: %q", b)
 		}
+		s.dir, s.sock = b, filepath.Join(b, "s")
+		s.tmux = filepath.Join(b, "tmux")
 	case <-time.After(10 * time.Second):
 		s.t.Fatal("private tmux monitor never became ready")
 	}
@@ -198,51 +204,253 @@ func endFixtureTree(p fixtureProcess) error {
 	return nil
 }
 
+// fixtureClient asks the owner to establish a foreground server before a
+// creating command. Every client uses -N, so even one delayed past test-run
+// death cannot daemonize a replacement. Other commands preserve server-loss
+// behavior and do not ask the monitor to restart anything.
+func fixtureClient(dir, prog string, args []string) error {
+	creating := false
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "-S", "-L", "-f":
+			i++
+		default:
+			if !strings.HasPrefix(args[i], "-") {
+				creating = args[i] == "new-session" || args[i] == "new"
+				i = len(args)
+			}
+		}
+	}
+	if creating {
+		conn, err := net.DialTimeout("unix", filepath.Join(dir, "owner"), 10*time.Second)
+		if err != nil {
+			return err
+		}
+		defer conn.Close()
+		conn.SetDeadline(time.Now().Add(15 * time.Second))
+		if err := json.NewEncoder(conn).Encode(args); err != nil {
+			return err
+		}
+		var reply fixtureReply
+		if err := json.NewDecoder(conn).Decode(&reply); err != nil {
+			return err
+		}
+		os.Stdout.Write(reply.Stdout)
+		os.Stderr.Write(reply.Stderr)
+		os.Exit(reply.Code)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "foreground")); err == nil {
+		args = append([]string{"-N"}, args...)
+	}
+	return syscall.Exec(prog, append([]string{prog}, args...), env())
+}
+
+type fixtureReply struct {
+	Stdout, Stderr []byte
+	Code           int
+}
+
+func fixtureServerPID(prog, sock string) (int, bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, prog, "-S", sock, "display-message", "-p", "#{pid}")
+	cmd.Env = env()
+	out, err := cmd.Output()
+	pid, e := strconv.Atoi(strings.TrimSpace(string(out)))
+	return pid, err == nil && e == nil && pid > 1
+}
+
 func TestPrivateServerMonitor(t *testing.T) {
-	dir := os.Getenv(fixtureMonitorEnv)
-	if dir == "" {
+	if os.Getenv(fixtureMonitorEnv) != "1" || len(os.Args) != 2 || os.Args[1] != "-test.run=^TestPrivateServerMonitor$" {
 		t.Skip("private fixture monitor subprocess only")
 	}
+	lifetime := os.NewFile(3, "test-run-lifetime")
+	defer lifetime.Close()
+	st, err := lifetime.Stat()
+	flags, flagErr := unix.FcntlInt(lifetime.Fd(), unix.F_GETFL, 0)
+	if err != nil || st.Mode()&os.ModeNamedPipe == 0 || flagErr != nil || flags&unix.O_ACCMODE != unix.O_RDONLY {
+		t.Fatal("missing inherited test-run lifetime pipe")
+	}
+	// The monitor itself creates its only deletion target. No environment
+	// value or request supplies a directory to remove.
+	dir, err := os.MkdirTemp("", "hx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
 	prog, err := exec.LookPath("tmux")
 	if err != nil {
 		t.Fatal(err)
 	}
-	lifetime := os.NewFile(3, "test-run-lifetime")
-	defer lifetime.Close()
-	ended := make(chan struct{})
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\nexec " + quote(self) + " fixture-client " + quote(dir) + " " + quote(prog) + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// -D starts an owned foreground child, with exit-empty off. Restore the
+	// usual behavior at the first real session, then remove our one-shot hook.
+	config := filepath.Join(dir, "config")
+	if err := os.WriteFile(config, []byte("set-option -s exit-empty off\nset-hook -g after-new-session 'set-option -s exit-empty on; set-hook -gu after-new-session'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("unix", filepath.Join(dir, "owner"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	requests := make(chan net.Conn)
+	stopped := make(chan struct{})
+	defer close(stopped)
 	go func() {
-		io.Copy(io.Discard, lifetime)
-		close(ended)
-	}()
-	fmt.Println("ready")
-	// Retain earlier incarnations too: tests deliberately restart a server
-	// on the socket or move its socket while checking server-loss behavior.
-	var servers []fixtureProcess
-	observe := func() {
-		if p, ok := fixtureServer(prog, filepath.Join(dir, "s")); ok {
-			for _, old := range servers {
-				if old.PID == p.PID && old.matches() {
-					return
-				}
+		for {
+			c, err := listener.Accept()
+			if err != nil {
+				return
 			}
-			servers = append(servers, p)
+			select {
+			case requests <- c:
+			case <-stopped:
+				c.Close()
+				return
+			}
+		}
+	}()
+	ended := make(chan error, 1)
+	go func() { _, err := io.Copy(io.Discard, lifetime); ended <- err }()
+	version, err := exec.Command(prog, "-V").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreground := checkVersion(strings.TrimSpace(strings.TrimPrefix(string(version), "tmux "))) == nil
+	if foreground {
+		if err := os.WriteFile(filepath.Join(dir, "foreground"), nil, 0o600); err != nil {
+			t.Fatal(err)
 		}
 	}
-	tick := time.NewTicker(100 * time.Millisecond)
-	defer tick.Stop()
-	for {
-		select {
-		case <-tick.C:
-			observe()
-		case <-ended:
-			observe()
-			for _, p := range servers {
-				if err := endFixtureTree(p); err != nil {
-					t.Error(err)
+	if !foreground {
+		if err := ownFixtureDaemons(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var servers []*os.Process
+	// Never reap a foreground server while the fixture is live: its PID
+	// cannot be reused, including in the check-to-signal interval.
+	defer func() {
+		for _, cmd := range servers {
+			cmd.Wait()
+		}
+	}()
+	ensure := func() error {
+		sock := filepath.Join(dir, "s")
+		if len(servers) > 0 {
+			cmd := servers[len(servers)-1]
+			for deadline := time.Now().Add(5 * time.Second); !proctest.Ended(cmd.Pid); {
+				if p, ok := fixtureServer(prog, sock); ok && p.PID == cmd.Pid {
+					return nil
+				}
+				if time.Now().After(deadline) {
+					return errors.New("owned foreground server did not answer")
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
+		var owned *os.Process
+		if foreground {
+			cmd := exec.Command(prog, "-D", "-S", sock, "-f", config)
+			cmd.Env, cmd.Stderr = env(), os.Stderr
+			if err := cmd.Start(); err != nil {
+				return err
+			}
+			owned = cmd.Process
+			servers = append(servers, owned)
+		} else {
+			// Pre-3.2 tmux has no -D/-N. On the Linux compatibility runner
+			// the monitor is a child subreaper and owns daemonized servers.
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			cmd := exec.CommandContext(ctx, prog, "-S", sock, "-f", config, "start-server")
+			cmd.Env, cmd.Stderr = env(), os.Stderr
+			err := cmd.Run()
+			cancel()
+			if err != nil {
+				return err
+			}
+			p, ok := fixtureServerPID(prog, sock)
+			if !ok {
+				return errors.New("daemon fixture server did not answer")
+			}
+			ms, err := processes(context.Background())
+			if err != nil {
+				return err
+			}
+			for _, m := range ms {
+				if m.pid == p && m.parent == os.Getpid() {
+					owned, err = os.FindProcess(p)
+					if err != nil {
+						return err
+					}
+					servers = append(servers, owned)
 				}
 			}
-			if !t.Failed() {
-				os.RemoveAll(dir)
+			if owned == nil {
+				return errors.New("daemon fixture server was not adopted")
+			}
+		}
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if pid, ok := fixtureServerPID(prog, sock); ok && pid == owned.Pid {
+				return nil
+			}
+			if proctest.Ended(owned.Pid) {
+				return errors.New("owned foreground server ended during startup")
+			}
+		}
+		return errors.New("owned foreground server did not create its socket")
+	}
+	json.NewEncoder(os.Stdout).Encode(dir)
+	for {
+		select {
+		case conn := <-requests:
+			conn.SetDeadline(time.Now().Add(10 * time.Second))
+			var args []string
+			reply := fixtureReply{}
+			if err := json.NewDecoder(conn).Decode(&args); err != nil {
+				reply.Code, reply.Stderr = 1, []byte(err.Error())
+			} else if err := ensure(); err != nil {
+				reply.Code, reply.Stderr = 1, []byte(err.Error())
+			} else {
+				if foreground {
+					args = append([]string{"-N"}, args...)
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				cmd := exec.CommandContext(ctx, prog, args...)
+				cmd.Env = env()
+				var stderr bytes.Buffer
+				cmd.Stderr = &stderr
+				reply.Stdout, err = cmd.Output()
+				reply.Stderr = stderr.Bytes()
+				if err != nil {
+					reply.Code = 1
+				}
+				cancel()
+			}
+			json.NewEncoder(conn).Encode(reply)
+			conn.Close()
+		case err := <-ended:
+			if err != nil {
+				t.Errorf("test-run lifetime pipe: %v", err)
+			}
+			listener.Close()
+			for _, cmd := range servers {
+				p, ok := fixtureIdentity(cmd.Pid)
+				if ok {
+					if err := endFixtureTree(p); err != nil {
+						t.Error(err)
+					}
+				} else if !proctest.Ended(cmd.Pid) {
+					t.Errorf("unknown owned foreground server identity %d", cmd.Pid)
+				}
 			}
 			return
 		}
@@ -404,7 +612,13 @@ func TestPrivateServerEndsWithKilledTestRun(t *testing.T) {
 	for {
 		var alive []string
 		for role, p := range report.Roles {
-			if p.matches() && !proctest.Ended(p.PID) {
+			if errors.Is(syscall.Kill(p.PID, 0), syscall.ESRCH) {
+				continue
+			}
+			if !p.matches() {
+				t.Fatalf("cannot verify the recorded %s process identity", role)
+			}
+			if !proctest.Ended(p.PID) {
 				alive = append(alive, role)
 			}
 		}
@@ -446,5 +660,28 @@ func TestFixtureSignalRefusesUnknownAndReusedIdentities(t *testing.T) {
 	}
 	if !p.matches() || proctest.Ended(p.PID) {
 		t.Fatal("sentinel was signalled through a refused identity")
+	}
+}
+
+func TestFixtureMonitorRefusesAnUninheritedLifetime(t *testing.T) {
+	dir := t.TempDir()
+	sentinel := filepath.Join(dir, "keep")
+	if err := os.WriteFile(sentinel, []byte("kept"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []string{dir, "1"} {
+		cmd := exec.Command(self, "-test.run=^TestPrivateServerMonitor$")
+		cmd.Env = append(env(), fixtureMonitorEnv+"="+value)
+		out, err := cmd.CombinedOutput()
+		if value == "1" && (err == nil || !strings.Contains(string(out), "missing inherited test-run lifetime pipe")) {
+			t.Fatalf("uninherited lifetime accepted: %v %s", err, out)
+		}
+		if b, err := os.ReadFile(sentinel); err != nil || string(b) != "kept" {
+			t.Fatalf("foreign directory changed: %q %v", b, err)
+		}
 	}
 }

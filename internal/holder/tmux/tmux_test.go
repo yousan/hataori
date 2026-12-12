@@ -39,12 +39,7 @@ func newServer(t *testing.T) *server {
 	if err != nil {
 		t.Skip("tmux is not installed")
 	}
-	// A short path: a Unix socket's path is limited to about 100 bytes.
-	dir, err := os.MkdirTemp("", "hx")
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := &server{t: t, tmux: prog, dir: dir, sock: filepath.Join(dir, "s")}
+	s := &server{t: t, tmux: prog}
 	s.ownLifetime()
 	return s
 }
