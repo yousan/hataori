@@ -40,7 +40,10 @@ const secondAgent = "fake-second"
 // `hataori statusline`, the login guard and the fake agent: every command
 // that a session's agent or host runs as the hataori binary, which in a
 // test is this one. One it does not run here runs the whole test suite.
+// Each of them ends with the test run that started it, also when the run
+// is killed and runs no t.Cleanup (#2252).
 func TestMain(m *testing.M) {
+	proctest.EndWithTest()
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "first-worker-tree":

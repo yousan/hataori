@@ -5,7 +5,8 @@ validation only. Since #2292 every skipped-file branch also sets
 `control.InputFile.ReasonCode` to its entry's ID (the `control.Skip*`
 constants), which the ledger and the input and answer events keep; the English
 reason and agent input are unchanged. Unknown-reason fallback and chat wiring
-stay in #1735.
+stay in #1735. The presentation helper (#2291) and its generic fallback are
+described under "Codes and the generic reason" below.
 
 `TestAttachmentReasonDataSourceCodes` checks that each inventoried skipped
 reason is paired, in the same assignment, call, return or composite literal,
@@ -31,6 +32,25 @@ the inventory, so a new, changed or removed branch fails until it is reviewed.
 `examples.json` gives the exact English and Japanese text of every ID. The
 English is the source literal byte for byte: producers pass these reasons on
 whole, without formatting or concatenation.
+
+## Codes and the generic reason
+
+`attachmentReasonText(code, language, legacy)` in
+`internal/chat/attachment_reason.go` renders a reason for a caller that has
+one. Its codes are exactly the `attachmentreason.skip.*` and
+`attachmentreason.refused.*` IDs (`attachmentReasonCodes`).
+
+- A known code renders its entry in English or Japanese.
+- A nonempty unknown code renders `attachmentreason.unknown`, which never shows
+  the code or the producer's words.
+- No code: a nonempty legacy reason is returned unchanged in every language,
+  never translated or evaluated; with no reason either, the generic one.
+- An empty language is English; any language but `en` or `ja` is an error.
+
+`fallbacks` in `inventory.json` lists `attachmentreason.unknown`: no producer's
+words came from it, so it has no English baseline. Its example fixes both
+languages, and `TestAttachmentReasonDataSourceInventory` checks that its
+consumer still names it. It belongs to neither outcome group.
 
 ## Outcomes
 
