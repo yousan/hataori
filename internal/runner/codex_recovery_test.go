@@ -69,7 +69,7 @@ func TestConfinedCodexReconnectRecoversInstructionGate(t *testing.T) {
 				x := storedReader(t, nil)
 				r := x.r
 				r.Machine = &session.Machine{Store: r.Store}
-				r.Host = host.Command{Path: os.Args[0], Args: []string{"role", "host"}}
+				r.Host = hostCommand()
 				r.Poll, r.StartTimeout, r.IdlePeriod = 20*time.Millisecond, 30*time.Second, time.Hour
 				spec := agent.Spec{StateDir: x.lv.dir, Model: "gpt-6-luna", Confine: &agent.Confinement{}}
 				if scenario == "resume" {
