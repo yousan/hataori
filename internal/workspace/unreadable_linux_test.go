@@ -25,6 +25,7 @@ func TestUnreadableLinuxProcessPolicy(t *testing.T) {
 		mode                     os.FileMode
 		ignore, thread, nofd     bool
 		fd, pid, tid             string // fd: a descriptor instead of cwd; pid, tid: replace 12345, 23456
+		uids                     string // replaces the four owner fields
 		want                     Reason
 		// gone leaves out the thread's procfs entry: only its leader's
 		// remains. calls are the lsof calls that report the fault.
@@ -62,6 +63,16 @@ func TestUnreadableLinuxProcessPolicy(t *testing.T) {
 		{name: "bad UID", mode: 0700, metadata: "bad UID", want: UnknownUse},
 		{name: "missing UID", mode: 0700, metadata: "missing UID", want: UnknownUse},
 		{name: "mixed UID", mode: 0700, metadata: "mixed UID", want: UnknownUse},
+		{name: "mixed UID ignored", mode: 0700, metadata: "mixed UID", ignore: true, want: UnknownUse},
+		// uids: the four Uid: fields; "self" is this user, "other" another.
+		{name: "other user setuid root", mode: 0700, uids: "other 0 0 0"},
+		{name: "root setuid other user", mode: 0700, uids: "0 other other other"},
+		{name: "other user setuid root thread", mode: 0700, thread: true, uids: "other 0 other 0"},
+		{name: "other user setuid root shared", mode: 0755, uids: "other 0 0 0", want: UnknownUse},
+		{name: "own setuid root", mode: 0700, uids: "self 0 0 0", want: UnknownUse},
+		{name: "own setuid root ignored", mode: 0700, uids: "self 0 0 0", ignore: true, want: UnknownUse},
+		{name: "root setuid own ignored", mode: 0700, uids: "0 self self self", ignore: true, want: UnknownUse},
+		{name: "own saved ID ignored", mode: 0700, uids: "other other self other", ignore: true, want: UnknownUse},
 		{name: "symlink boundary", mode: 0700, metadata: "symlink boundary", want: UnknownUse},
 		{name: "mirror probe without root", mode: 0700, metadata: "no root", want: UnknownUse},
 		{name: "mirror probe outside boundary", mode: 0700, metadata: "outside boundary", want: UnknownUse},
@@ -146,6 +157,10 @@ func TestUnreadableLinuxProcessPolicy(t *testing.T) {
 			}
 			stat := id + " (" + command + ") " + state + " 1 2 3\n"
 			status := fmt.Sprintf("Name:\tignored\nUid:\t%d\t%d\t%d\t%d\n", tc.owner, tc.owner, tc.owner, tc.owner)
+			if tc.uids != "" {
+				r := strings.NewReplacer("self", strconv.Itoa(uid), "other", strconv.Itoa(uid+1), " ", "\t")
+				status = "Name:\tignored\nUid:\t" + r.Replace(tc.uids) + "\n"
+			}
 			switch tc.metadata {
 			case "bad stat":
 				stat = "99999 (wrong process) S 1\n"

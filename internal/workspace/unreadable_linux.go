@@ -118,21 +118,26 @@ func (c *checker) unreadableProcess(f openFile, last bool) (ignore bool, command
 		if len(fields) != 4 {
 			return false, command, false
 		}
-		// Real, effective, saved and filesystem IDs must agree. In
-		// particular, proc directory ownership is not the process UID:
-		// Linux changes that ownership for nondumpable processes.
-		owner, err := strconv.ParseUint(fields[0], 10, 32)
-		if err != nil {
-			return false, command, false
-		}
-		for _, field := range fields[1:] {
+		// Decide on the real, effective, saved and filesystem IDs, never on
+		// proc directory ownership: Linux changes that ownership for
+		// nondumpable processes. All four equal to this user is our own
+		// process; all four different (a setuid-root helper of another
+		// user, say) is another user's; a mix of both is neither.
+		own := 0
+		for _, field := range fields {
 			n, err := strconv.ParseUint(field, 10, 32)
-			if err != nil || n != owner {
+			if err != nil {
 				return false, command, false
 			}
+			if n == uint64(uid) {
+				own++
+			}
 		}
-		if owner == uint64(uid) {
+		if own == len(fields) {
 			return slices.Contains(c.r.UnreadableIgnore, command), command, false
+		}
+		if own != 0 {
+			return false, command, false
 		}
 		// The other-user exception depends on the instance boundary at
 		// the time of this observation, never on a cached startup mode.
