@@ -281,20 +281,26 @@ func (r *waking) tellStop(ctx context.Context, pos uint64, thread control.Thread
 	if !r.stopStep() {
 		r.stopAt = r.w.clock().After(0)
 	}
-	now := r.w.clock().Now()
+	return r.tell(ctx, pos, thread, stopText(until, known, held, r.w.clock().Now()))
+}
+
+// stopText is the notice of the stop that ends at until, as of now: the
+// supervisor's own thread and every conversation told of it (tellHeld) get
+// the same promise. held tells that the fallback holds the stop, so that it
+// promises no wake at until.
+func stopText(until time.Time, known, held bool, now time.Time) string {
 	passed := !until.After(now)
-	var text string
+	until = until.In(now.Location())
 	switch {
 	case held:
-		text = LimitHeld(until.In(now.Location()), known, passed)
+		return LimitHeld(until, known, passed)
 	case passed:
 		// As after a restart between storing a stop that had already ended
 		// and posting its notice.
-		text = LimitPassed(until.In(now.Location()), known)
+		return LimitPassed(until, known)
 	default:
-		text = LimitStopped(until.In(now.Location()), known)
+		return LimitStopped(until, known)
 	}
-	return r.tell(ctx, pos, thread, text)
 }
 
 // tellHeld posts the stop's notice once in each other thread of the scope a
@@ -302,13 +308,19 @@ func (r *waking) tellStop(ctx context.Context, pos uint64, thread control.Thread
 // own thread (#2019): its message is answered there only after the stop.
 // The thread whose turn met the limit has its notice already; the others'
 // keys name them, since a chat front end keeps one key per channel, which
-// several of the scope's threads share. A restart tells none again.
+// several of the scope's threads share. A restart tells none again. Their
+// notice has the text of the own thread's, so a stop the fallback holds
+// promises no wake at its end there either (#2213).
 func (r *waking) tellHeld(ctx context.Context) error {
 	if r.w.target != 0 || r.told.pos == 0 || r.w.Tell == nil {
 		return nil
 	}
 	now := r.w.clock().Now()
-	if !r.told.until.After(now) {
+	held, err := r.heldForFallback(ctx)
+	if err != nil {
+		return err
+	}
+	if !held && !r.told.until.After(now) {
 		return nil // its end is due: the wake gives the messages
 	}
 	rows, err := r.w.Core.Store.DB.QueryContext(ctx, `SELECT DISTINCT thread FROM supervisor_held
@@ -330,7 +342,7 @@ func (r *waking) tellHeld(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("supervisor: the threads of the messages held for the usage limit: %w", err)
 	}
-	text := LimitStopped(r.told.until.In(now.Location()), r.told.known)
+	text := stopText(r.told.until, r.told.known, held, now)
 	for _, id := range threads {
 		if id == r.told.thread {
 			continue
