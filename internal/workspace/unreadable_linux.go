@@ -14,6 +14,8 @@ import (
 // unreadableProcess grants exceptions only to permission-denied procfs
 // records. Other incomplete observations retain their existing refusal/retry.
 // Readable files are always checked, even for an otherwise exempt process.
+// A zombie or dead task's permission-denied records are exempt whatever its
+// command and owner.
 // gone reports a thread whose procfs entry no longer exists; with last set,
 // the thread group leader's entry decides instead.
 func (c *checker) unreadableProcess(f openFile, last bool) (ignore bool, command string, gone bool) {
@@ -88,6 +90,21 @@ func (c *checker) unreadableProcess(f openFile, last bool) (ignore bool, command
 	}
 	if name == "" || f.name != "/proc/"+rel+"/"+name+" ("+operation+": Permission denied)" {
 		return false, command, false
+	}
+	// A zombie or dead task has released its files, working directory and
+	// mappings, whatever its command and owner: it uses nothing. The state
+	// comes from the stat pinned above, with the command.
+	//
+	// A zombie thread group leader whose other threads live shows no files
+	// even when readable. lsof may print no process-level record at all for
+	// such a process, only its live threads' records; each is checked with
+	// that thread's own state, never the leader's. Do not rely on the
+	// leader's record being present. Only a thread whose entry is gone on
+	// the last attempt is decided by the leader's stat: that thread has
+	// exited and uses nothing itself, and the live threads are reported
+	// and checked on their own.
+	if state := strings.Fields(string(stat[end+2:])); len(state) > 0 && (state[0] == "Z" || state[0] == "X") {
+		return true, command, false
 	}
 	status, err := fs.ReadFile(dir.FS(), "status")
 	if err != nil {
