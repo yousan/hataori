@@ -259,7 +259,7 @@ type eventData struct {
 	Outside  []control.OutsideText `json:"outside"`  // since 4.11
 	// proposal_answered: why a failed one failed, as a code and its
 	// parameters; since 4.12. machine_action: why a refused held action
-	// was refused, as a code; since 4.15
+	// was refused, as a code; since 4.16
 	ReasonCode   string            `json:"reason_code"`
 	ReasonParams map[string]string `json:"reason_params"`
 }

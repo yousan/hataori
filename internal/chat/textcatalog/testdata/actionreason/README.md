@@ -47,7 +47,7 @@ gives it with the bound parameters, that it names the row's entry
 
 Since #1962, `heldRefusalReason` gives each branch a stable code
 (`unauthorized`, `not_open`, `changed`, `unsafe`) besides its English words,
-and a refused `machine_action` carries it as `reason_code` (protocol 4.15). The
+and a refused `machine_action` carries it as `reason_code` (protocol 4.16). The
 chat maps it in `internal/chat/held_reason.go` (`heldReasonIDs`) to
 `actionreason.held.<code>` and renders it, inside
 `actionreason.held.refused_notice`, in the thread's scope language. The

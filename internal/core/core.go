@@ -1087,8 +1087,14 @@ func (a *api) summary(ctx context.Context, t *control.ThreadInfo) (int64, error)
 	if a.caller.NoText {
 		t.Title = "" // a person wrote it
 	} else {
-		if t.Last, err = a.c.lastLine(ctx, t.ID); err != nil {
+		var producer lastProducer
+		if t.Last, producer, err = a.c.lastLine(ctx, t.ID); err != nil {
 			return 0, err
+		}
+		if t.Last != "" {
+			if t.LastTextOutside, err = a.c.lastTextMarks(ctx, t.ID, producer); err != nil {
+				return 0, err
+			}
 		}
 		if t.Name, err = a.c.linkName(ctx, t.Links); err != nil {
 			return 0, err
@@ -1137,30 +1143,34 @@ func (c *Core) now() time.Time {
 // blank, trimmed and cut to control.LastMax bytes at a character boundary.
 // Each text event is a whole message of the agent, so a line never spans
 // two events.
-func (c *Core) lastLine(ctx context.Context, id control.ThreadID) (string, error) {
+func (c *Core) lastLine(ctx context.Context, id control.ThreadID) (string, lastProducer, error) {
 	rows, err := c.Store.DB.QueryContext(ctx,
-		`SELECT data FROM events WHERE thread_id = ? AND kind = 'text' ORDER BY pos DESC`, int64(id))
+		`SELECT time, data FROM events WHERE thread_id = ? AND kind = 'text' ORDER BY pos DESC`, int64(id))
 	if err != nil {
-		return "", fmt.Errorf("core: last line: %w", err)
+		return "", lastProducer{}, fmt.Errorf("core: last line: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var data []byte
-		if err := rows.Scan(&data); err != nil {
-			return "", fmt.Errorf("core: last line: %w", err)
+		var (
+			at   int64
+			data []byte
+		)
+		if err := rows.Scan(&at, &data); err != nil {
+			return "", lastProducer{}, fmt.Errorf("core: last line: %w", err)
 		}
 		var e struct {
-			Text string `json:"text"`
+			Text    string `json:"text"`
+			Session int64  `json:"session"`
 		}
 		json.Unmarshal(data, &e)
 		lines := strings.Split(e.Text, "\n")
 		for i := len(lines) - 1; i >= 0; i-- {
 			if l := strings.TrimSpace(lines[i]); l != "" {
-				return cut(l, control.LastMax), nil
+				return cut(l, control.LastMax), lastProducer{Session: e.Session, At: at}, nil
 			}
 		}
 	}
-	return "", rows.Err()
+	return "", lastProducer{}, rows.Err()
 }
 
 // cut cuts s to at most n bytes at a character boundary.
