@@ -101,6 +101,13 @@
     "ja": "キューに入っていた操作は元の操作を安全に対象にできなかったため、再試行していません"
   },
   {
+    "name": "actionreason.held.unknown",
+    "id": "actionreason.held.unknown",
+    "values": {},
+    "en": "the queued action was refused",
+    "ja": "キューに入っていた操作は拒否されました"
+  },
+  {
     "name": "actionreason.held.refused_notice",
     "id": "actionreason.held.refused_notice",
     "values": {
@@ -156,5 +163,17 @@
     },
     "en": "Queued machine action refused: the queued action could not safely target its original operation; it was not retried",
     "ja": "キューに入っていたマシン操作は拒否されました: キューに入っていた操作は元の操作を安全に対象にできなかったため、再試行していません"
+  },
+  {
+    "name": "notice.unknown",
+    "id": "actionreason.held.refused_notice",
+    "values": {},
+    "nested": {
+      "param": "reason",
+      "id": "actionreason.held.unknown",
+      "values": {}
+    },
+    "en": "Queued machine action refused: the queued action was refused",
+    "ja": "キューに入っていたマシン操作は拒否されました: キューに入っていた操作は拒否されました"
   }
 ]
