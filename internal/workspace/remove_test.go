@@ -2993,6 +2993,8 @@ func TestRefuseProcessUsingTheDirectory(t *testing.T) {
 
 // Captured from lsof on a Linux process with PR_SET_DUMPABLE=0. The PID
 // is replaced with 12345 and NUL bytes are written as \0 in the capture.
+// The test substitutes its own PID, because a process that has exited is
+// ignored on the last attempt and refusing at once needs one that exists.
 func TestRefuseUnreadableLsofCapture(t *testing.T) {
 	data, err := os.ReadFile("testdata/lsof-nondumpable-linux.txt")
 	if err != nil {
@@ -3001,7 +3003,8 @@ func TestRefuseUnreadableLsofCapture(t *testing.T) {
 	for _, noFD := range []bool{false, true} {
 		t.Run(fmt.Sprintf("NOFD only=%v", noFD), func(t *testing.T) {
 			x := newRemoval(t)
-			capture := string(data)
+			pid := strconv.Itoa(os.Getpid())
+			capture := strings.ReplaceAll(string(data), "12345", pid)
 			if noFD {
 				var lines []string
 				for _, line := range strings.Split(capture, "\n") {
@@ -3021,7 +3024,7 @@ func TestRefuseUnreadableLsofCapture(t *testing.T) {
 			t.Setenv("PATH", bin+string(filepath.ListSeparator)+os.Getenv("PATH"))
 			err := x.check()
 			wantRefusal(t, err, UnknownUse, "")
-			if detail := err.(*Refusal).Detail; !strings.Contains(detail, "process 12345 ") || !strings.Contains(detail, "Permission denied") {
+			if detail := err.(*Refusal).Detail; !strings.Contains(detail, "process "+pid+" ") || !strings.Contains(detail, "Permission denied") {
 				t.Fatalf("refusal must explain the unreadable process: %s", detail)
 			}
 		})
@@ -3030,6 +3033,8 @@ func TestRefuseUnreadableLsofCapture(t *testing.T) {
 
 // A descriptor closing during lsof's scan invalidates that whole proof.
 // A fresh, complete proof may succeed; persistent failures still refuse.
+// A permission-denied process that exists refuses at once; one that has
+// exited (a PID no process can have) is ignored on the last attempt.
 func TestRetryProcessProofAfterADescriptorVanishes(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Linux procfs descriptor captures")
@@ -3040,20 +3045,30 @@ func TestRetryProcessProofAfterADescriptorVanishes(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name, capture, calls string
+		pid                  string // replaces 12345 in the nondumpable capture; "" is this process
 		refuse               bool
 		wantCalls            int
 	}{
-		{"before", "lsof-vanished-descriptor-linux.txt", "1", false, 4},
-		{"after", "lsof-vanished-descriptor-linux.txt", "2", false, 4},
-		{"every before", "lsof-vanished-descriptor-linux.txt", "1|3|5", true, 6},
-		{"every after", "lsof-vanished-descriptor-linux.txt", "2|4|6", true, 6},
-		{"permission denied", "lsof-nondumpable-linux.txt", "1", true, 2},
+		{"before", "lsof-vanished-descriptor-linux.txt", "1", "", false, 4},
+		{"after", "lsof-vanished-descriptor-linux.txt", "2", "", false, 4},
+		{"every before", "lsof-vanished-descriptor-linux.txt", "1|3|5", "", true, 6},
+		{"every after", "lsof-vanished-descriptor-linux.txt", "2|4|6", "", true, 6},
+		{"permission denied", "lsof-nondumpable-linux.txt", "1", "", true, 2},
+		{"exited process", "lsof-nondumpable-linux.txt", "1|3|5", "4194304", false, 6},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			x := newRemoval(t)
 			data, err := os.ReadFile(filepath.Join("testdata", tc.capture))
 			if err != nil {
 				t.Fatal(err)
+			}
+			pid := "12345"
+			if tc.capture == "lsof-nondumpable-linux.txt" {
+				pid = tc.pid
+				if pid == "" {
+					pid = strconv.Itoa(os.Getpid())
+				}
+				data = bytes.ReplaceAll(data, []byte("12345"), []byte(pid))
 			}
 			capture := filepath.Join(x.tmp, "capture")
 			if err := os.WriteFile(capture, bytes.ReplaceAll(data, []byte(`\0`), []byte{0}), 0o600); err != nil {
@@ -3073,7 +3088,7 @@ func TestRetryProcessProofAfterADescriptorVanishes(t *testing.T) {
 			err = x.check()
 			if tc.refuse {
 				wantRefusal(t, err, UnknownUse, "")
-				if detail := err.(*Refusal).Detail; !strings.Contains(detail, "process 12345") {
+				if detail := err.(*Refusal).Detail; !strings.Contains(detail, "process "+pid) {
 					t.Fatal(detail)
 				}
 			} else if err != nil {
