@@ -11,6 +11,7 @@ import (
 	"github.com/yousan/hataori/internal/chat"
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/runner"
+	"github.com/yousan/hataori/internal/store"
 )
 
 // errFileOwner refuses a file_out whose session is not a stored session of
@@ -27,10 +28,13 @@ var errFileOwner = errors.New("the session is not one of the thread's")
 // directory, the scope's, and only when that directory is proved to share
 // no directory with the instance's state tree, which holds every session's
 // state and the attachments given to it (confinedFileRoots).
-func fileRoots(db *sql.DB, workspace func(context.Context, control.ThreadID) (string, error), root string) func(context.Context, control.ThreadID, int64) ([]string, error) {
+func fileRoots(st *store.Store, workspace func(context.Context, control.ThreadID) (string, error), root string) func(context.Context, control.ThreadID, int64) ([]string, error) {
 	return func(ctx context.Context, id control.ThreadID, session int64) ([]string, error) {
+		if st == nil {
+			return nil, fmt.Errorf("file roots: session %d of thread %d: %w", session, id, errFileOwner)
+		}
 		var confined bool
-		err := db.QueryRowContext(ctx, `SELECT t.confined FROM sessions s JOIN threads t ON t.id = s.thread_id
+		err := st.DB.QueryRowContext(ctx, `SELECT t.confined FROM sessions s JOIN threads t ON t.id = s.thread_id
 			WHERE s.id = ? AND t.id = ?`, session, int64(id)).Scan(&confined)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, fmt.Errorf("file roots: session %d of thread %d: %w", session, id, errFileOwner)
@@ -60,23 +64,38 @@ func confinedFileRoots(root, dir string, session int64) ([]string, error) {
 	sessionDir := runner.StateDir(root, session)
 	attachmentDir := filepath.Join(sessionDir, "attachments")
 
-	publish, real := dirIdentity(dir)
+	publish, pubNames := dirIdentity(dir)
 	var private chat.ConfinedPrivateFileRoots
+	var privNames []string
 	// The whole state tree holds every session's directory, so a private
 	// directory that is not there yet is covered by its nearest existing
 	// ancestor below it; the tree itself must be proved.
-	stateID, _ := dirIdentity(state)
+	stateID, names := dirIdentity(state)
+	privNames = append(privNames, names...)
 	private.State = append(private.State, stateID)
 	held := stateID
 	if _, err := os.Lstat(sessionDir); err == nil {
-		id, _ := dirIdentity(sessionDir)
+		id, names := dirIdentity(sessionDir)
+		privNames = append(privNames, names...)
 		private.State = append(private.State, id)
 		held = id
 	}
 	if _, err := os.Lstat(attachmentDir); err == nil {
-		held, _ = dirIdentity(attachmentDir)
+		held, names = dirIdentity(attachmentDir)
+		privNames = append(privNames, names...)
 	}
 	private.Attachments = []chat.FileRootIdentity{held}
+
+	// Identities are pathnames' devices and inodes, which a mount can show
+	// twice: a private directory bind-mounted below the thread's directory
+	// keeps the thread's lineage. The directory is proved only when the
+	// mounts show no such alias.
+	if publish.Observation == chat.FileRootVerified {
+		mounts, err := listMounts()
+		if err != nil || !mountsSeparate(mounts, pubNames, privNames) {
+			publish.Observation = chat.FileRootUnknown
+		}
+	}
 
 	ids, err := chat.PlanConfinedFileRoots([]chat.ConfinedFileRoot{{Identity: publish, Purpose: chat.ConfinedFileRootPublish}}, private)
 	if err != nil {
@@ -85,42 +104,46 @@ func confinedFileRoots(root, dir string, session int64) ([]string, error) {
 	if len(ids) != 1 || ids[0] != publish.Lineage[len(publish.Lineage)-1] {
 		return nil, chat.ErrConfinedFileRoots
 	}
-	return []string{real}, nil
+	return []string{pubNames[0]}, nil
 }
 
+// listMounts lists the mounts confinedFileRoots checks; a test replaces it.
+var listMounts = fileMounts
+
 // dirIdentity returns the identity of directory p for
-// chat.PlanConfinedFileRoots, and p spelled without symbolic links. The
+// chat.PlanConfinedFileRoots and, when it is verified, p's spellings: first
+// without symbolic links, then as the kernel names it if that differs. The
 // directory is opened and the kernel names it (canonicalDir): one spelling
 // for every alias, symbolic links and macOS firmlinks included. Its lineage
 // is the device and inode of each directory on that spelling, from the
 // namespace root down, each a directory and none a link. It is verified only
 // when all of that holds and the last of them is the directory opened, which
 // p still names; anything else leaves it unknown, which refuses.
-func dirIdentity(p string) (chat.FileRootIdentity, string) {
+func dirIdentity(p string) (chat.FileRootIdentity, []string) {
 	var unknown chat.FileRootIdentity
 	if !filepath.IsAbs(p) {
-		return unknown, ""
+		return unknown, nil
 	}
 	real, err := filepath.EvalSymlinks(p)
 	if err != nil {
-		return unknown, ""
+		return unknown, nil
 	}
 	d, err := os.Open(real)
 	if err != nil {
-		return unknown, ""
+		return unknown, nil
 	}
 	defer d.Close()
 	opened, err := d.Stat()
 	if err != nil || !opened.IsDir() {
-		return unknown, ""
+		return unknown, nil
 	}
 	openedID, ok := fileID(opened)
 	if !ok {
-		return unknown, ""
+		return unknown, nil
 	}
 	canonical, err := canonicalDir(d)
 	if err != nil || !filepath.IsAbs(canonical) || filepath.Clean(canonical) != canonical {
-		return unknown, ""
+		return unknown, nil
 	}
 	var prefixes []string
 	for cur := canonical; ; cur = filepath.Dir(cur) {
@@ -133,22 +156,26 @@ func dirIdentity(p string) (chat.FileRootIdentity, string) {
 	for i := len(prefixes) - 1; i >= 0; i-- {
 		fi, err := os.Lstat(prefixes[i])
 		if err != nil || !fi.IsDir() {
-			return unknown, ""
+			return unknown, nil
 		}
 		id, ok := fileID(fi)
 		if !ok {
-			return unknown, ""
+			return unknown, nil
 		}
 		lineage = append(lineage, id)
 	}
 	if lineage[len(lineage)-1] != openedID {
-		return unknown, ""
+		return unknown, nil
 	}
 	// p must still name the directory opened.
 	if fi, err := os.Stat(p); err != nil {
-		return unknown, ""
+		return unknown, nil
 	} else if id, ok := fileID(fi); !ok || id != openedID {
-		return unknown, ""
+		return unknown, nil
 	}
-	return chat.FileRootIdentity{Lineage: lineage, Observation: chat.FileRootVerified}, real
+	names := []string{real}
+	if canonical != real {
+		names = append(names, canonical)
+	}
+	return chat.FileRootIdentity{Lineage: lineage, Observation: chat.FileRootVerified}, names
 }

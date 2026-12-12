@@ -61,7 +61,7 @@ func newFileRootsFixture(t *testing.T) *fileRootsFixture {
 		}
 	}
 	f.dirs = map[control.ThreadID]string{1: f.scope, 2: f.ws}
-	f.roots = fileRoots(st.DB, func(_ context.Context, id control.ThreadID) (string, error) {
+	f.roots = fileRoots(st, func(_ context.Context, id control.ThreadID) (string, error) {
 		if d, ok := f.dirs[id]; ok {
 			return d, nil
 		}

@@ -1140,7 +1140,7 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 			ProgressLogs:     progressLogs,
 			ProgressLogModes: progressModes,
 			FileDir:          filepath.Join(root, "state", "chat", name, "files"),
-			FileRoots:        fileRoots(st.DB, c.WorkspaceDir, root),
+			FileRoots:        fileRoots(st, c.WorkspaceDir, root),
 			ConfinedFiles:    c.Confined}
 		if cfg.ReportOffers {
 			fe.ReportTracker = tracker
