@@ -72,13 +72,14 @@ func fileFields(body string) ([]string, error) {
 
 func fileValidate(rows []fileCatalogRow) error {
 	want := map[string][]string{
-		"file.place_unchecked": {"name"},
-		"file.outside_roots":   {"name"},
-		"file.over_size_limit": {"limit", "name", "size"},
-		"file.unreadable":      {"name"},
+		"file.place_unchecked":      {"name"},
+		"file.outside_roots":        {"name"},
+		"file.outside_confined_dir": {"name"},
+		"file.over_size_limit":      {"limit", "name", "size"},
+		"file.unreadable":           {"name"},
 	}
 	if len(rows) != len(want) {
-		return fmt.Errorf("expected exactly four outgoing file refusal notices")
+		return fmt.Errorf("expected exactly five outgoing file refusal notices")
 	}
 	seen := map[string]bool{}
 	for _, r := range rows {

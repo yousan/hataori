@@ -1,5 +1,5 @@
 {
-  "inspected_sha": "f128917d6d2bc4b339cd834ce1747aa60bde8c77",
+  "inspected_sha": "28a796f01c58fb59176f251063d9122dfa80706a",
   "file": "internal/chat/files.go",
   "function": "(*FrontEnd).fileRows",
   "entries": [
@@ -10,6 +10,10 @@
     {
       "id": "file.outside_roots",
       "source": "\"File \" + name + \" was not posted: it is outside the workspace and the session's directory.\""
+    },
+    {
+      "id": "file.outside_confined_dir",
+      "source": "\"File \" + name + \" was not posted: only files in this thread's directory are posted.\""
     },
     {
       "id": "file.over_size_limit",
@@ -29,7 +33,7 @@
     "copyFile errors and fileRows log-only diagnostics, including errTooBig: not outgoing notice text",
     "File captions, file contents and user/agent text: opaque content, never catalog templates",
     "Incoming attachment reasons and notices: a separate family",
-    "FileRoots, within, copyFile and all path/permission decisions: behavior unchanged",
+    "FileRoots, within, copyFile and all path/permission decisions: not cataloged; only the notice text they lead to is",
     "size formatting and units: existing size(n) output is an opaque parameter",
     "No buttons or action tokens are introduced; delivery, quiet flags and row order remain unchanged"
   ]
