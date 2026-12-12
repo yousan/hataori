@@ -209,79 +209,83 @@
     },
     {
       "id": "actionreason.held.unauthorized",
+      "code": "unauthorized",
       "path": "internal/core/away.go",
       "symbol": "heldRefusalReason",
-      "statement": "return \"current person, scope or operation no longer authorizes this action\"",
+      "statement": "return heldRefusal{\"unauthorized\", \"current person, scope or operation no longer authorizes this action\"}",
       "expression": "\"current person, scope or operation no longer authorizes this action\"",
       "when": "errors.Is(err, ErrForbidden), errors.Is(err, ErrDisabled)",
       "bindings": {},
       "resolve": {},
       "consumers": [
         {
-          "path": "internal/chat/show.go",
-          "symbol": "rowsFor",
-          "expression": "\"Queued machine action refused: \" + d.Reason"
+          "path": "internal/chat/held_reason.go",
+          "symbol": "heldReason",
+          "expression": "catalog.Render(id, language, map[string]string{})"
         }
       ]
     },
     {
       "id": "actionreason.held.not_open",
+      "code": "not_open",
       "path": "internal/core/away.go",
       "symbol": "heldRefusalReason",
-      "statement": "return \"the original request is no longer open\"",
+      "statement": "return heldRefusal{\"not_open\", \"the original request is no longer open\"}",
       "expression": "\"the original request is no longer open\"",
       "when": "errors.Is(err, ErrNotOpen)",
       "bindings": {},
       "resolve": {},
       "consumers": [
         {
-          "path": "internal/chat/show.go",
-          "symbol": "rowsFor",
-          "expression": "\"Queued machine action refused: \" + d.Reason"
+          "path": "internal/chat/held_reason.go",
+          "symbol": "heldReason",
+          "expression": "catalog.Render(id, language, map[string]string{})"
         }
       ]
     },
     {
       "id": "actionreason.held.changed",
+      "code": "changed",
       "path": "internal/core/away.go",
       "symbol": "heldRefusalReason",
-      "statement": "return \"the original session, run, turn or request changed\"",
+      "statement": "return heldRefusal{\"changed\", \"the original session, run, turn or request changed\"}",
       "expression": "\"the original session, run, turn or request changed\"",
       "when": "errors.Is(err, errGuardEnded), errors.Is(err, session.ErrRefused)",
       "bindings": {},
       "resolve": {},
       "consumers": [
         {
-          "path": "internal/chat/show.go",
-          "symbol": "rowsFor",
-          "expression": "\"Queued machine action refused: \" + d.Reason"
+          "path": "internal/chat/held_reason.go",
+          "symbol": "heldReason",
+          "expression": "catalog.Render(id, language, map[string]string{})"
         }
       ]
     },
     {
       "id": "actionreason.held.unsafe",
+      "code": "unsafe",
       "path": "internal/core/away.go",
       "symbol": "heldRefusalReason",
-      "statement": "return \"the queued action could not safely target its original operation; it was not retried\"",
+      "statement": "return heldRefusal{\"unsafe\", \"the queued action could not safely target its original operation; it was not retried\"}",
       "expression": "\"the queued action could not safely target its original operation; it was not retried\"",
       "when": "default",
       "bindings": {},
       "resolve": {},
       "consumers": [
         {
-          "path": "internal/chat/show.go",
-          "symbol": "rowsFor",
-          "expression": "\"Queued machine action refused: \" + d.Reason"
+          "path": "internal/chat/held_reason.go",
+          "symbol": "heldReason",
+          "expression": "catalog.Render(id, language, map[string]string{})"
         }
       ]
     },
     {
       "id": "actionreason.held.refused_notice",
-      "path": "internal/chat/show.go",
-      "symbol": "rowsFor",
-      "statement": "Text: \"Queued machine action refused: \" + d.Reason",
+      "path": "internal/chat/held_reason.go",
+      "symbol": "heldRefusedNotice",
+      "statement": "return \"Queued machine action refused: \" + d.Reason",
       "expression": "\"Queued machine action refused: \" + d.Reason",
-      "when": "case \"machine_action\" with d.State == \"refused\"",
+      "when": "",
       "bindings": {
         "d.Reason": "reason"
       },
@@ -331,6 +335,18 @@
       "symbol": "rowsFor",
       "statement": "Text: d.Reason",
       "why": "pending machine-action notice: its text is the runner's waiting reason, retained by #1735; not a refusal"
+    },
+    {
+      "path": "internal/chat/show.go",
+      "symbol": "rowsFor",
+      "statement": "Text: f.heldRefusedNotice(e.Scope, d)",
+      "why": "refused machine-action line: rendered by heldRefusedNotice, whose English is the actionreason.held.refused_notice row"
+    },
+    {
+      "path": "internal/chat/held_reason.go",
+      "symbol": "heldRefusedNotice",
+      "statement": "return text",
+      "why": "the catalog's rendering of actionreason.held.refused_notice in the scope's language; its English oracle is the fallback return"
     }
   ],
   "fallbacks": [
@@ -344,6 +360,17 @@
         }
       ],
       "why": "an approved proposal's failure without a known reason_code (stored before codes, or from a newer daemon): a bounded generic reason, never a translation guessed from the stored English reason"
+    },
+    {
+      "id": "actionreason.held.unknown",
+      "consumers": [
+        {
+          "path": "internal/chat/held_reason.go",
+          "symbol": "heldReason",
+          "expression": "catalog.Render(heldReasonGeneric, language, map[string]string{})"
+        }
+      ],
+      "why": "a refused held action with a reason_code the chat does not know (from a newer daemon): a bounded generic reason, never a translation guessed from the stored English reason. A refusal without a code keeps its producer's words unchanged"
     }
   ]
 }
