@@ -98,6 +98,13 @@
     "kind": "text"
   },
   {
+    "id": "actionreason.held.unknown",
+    "en": "the queued action was refused",
+    "ja": "キューに入っていた操作は拒否されました",
+    "params": [],
+    "kind": "text"
+  },
+  {
     "id": "actionreason.held.refused_notice",
     "en": "Queued machine action refused: {{.reason}}",
     "ja": "キューに入っていたマシン操作は拒否されました: {{.reason}}",
