@@ -28,9 +28,9 @@ import (
 // key, and the start fails on its timeout.
 //
 // The MCP server dialog (#2254): when trusting the folder loads .mcp.json,
-// 2.1.341 asks next which of its servers to use. Whether hataori answers it,
-// and how, is not decided (#852): the codec knows it only by its text as
-// captured, sends no key, and the start fails at once, naming it.
+// 2.1.341 asks next which of its servers to use. The codec permits only
+// servers in the trusted, unchanged file, for this start (#852). It never
+// grants trust to future additions. Unsupported dialogs fail without keys.
 //
 // When the folder holds files that trusting it loads, such as a project
 // settings file, the dialog names them on one more line (2.1.328, #423),
@@ -912,6 +912,7 @@ type screenState struct {
 	fence   int       // how much of seen came before the last Enter
 	looked  bool      // the screen as it stands was read for the MCP server dialog
 	over    bool      // the codec stopped reading the screen of this start: unreadable, or the start failed
+	mcp     mcpNavigation
 }
 
 // fullClear erases the whole screen. The CLI sends it, then the cursor
@@ -1056,8 +1057,8 @@ func boxHolds(screen []string, text string) bool {
 // trust dialog needs now, if the screen shows it and has not changed for
 // screenSettle. A move is sent only once the screen shows where the last
 // one took the cursor. Until the CLI starts, also after the trust dialog
-// was confirmed, a settled screen that shows the MCP server dialog ends the
-// start.
+// was confirmed, a settled MCP dialog is answered only for its trusted
+// servers; otherwise it ends the start.
 func (c *codec) tickScreen(now time.Time) Actions {
 	s := &c.scr
 	if !c.watch || len(s.seen) == 0 {
@@ -1075,15 +1076,18 @@ func (c *codec) tickScreen(now time.Time) Actions {
 	}
 	screen, ok := renderScreen(s.seen)
 	if !ok {
+		if s.mcp.names != nil && !s.mcp.accepted {
+			return c.refuseMCP(nil, "the MCP screen became unreadable while selecting servers "+strings.Join(s.mcp.names, ", "))
+		}
 		s.done, s.over = true, true // a screen it cannot read: no key, ever
 		return Actions{}
 	}
 	s.looked = true
 	if mcpServerDialog(screen) {
-		// Not answered (#852): the start fails now, naming the dialog.
-		s.done, s.over = true, true
-		return c.events(agent.Event{Kind: agent.SessionEnded, Reason: agent.BlockedAtStart,
-			Text: mcpBlockedText(lineTexts(screen), c.cliVersion.Load())})
+		return c.answerMCP(screen)
+	}
+	if s.mcp.names != nil && !s.mcp.accepted {
+		return c.refuseMCP(screen, "the MCP dialog changed to an unsupported screen while selecting servers "+strings.Join(s.mcp.names, ", "))
 	}
 	if s.done {
 		return Actions{}
@@ -1197,31 +1201,31 @@ var mcpFooters = []string{
 	"space to select · esc to reject all",
 }
 
-// mcpServerDialog reports whether the screen shows the MCP server dialog:
-// its top rule, then its header, its warning and, last, its footer.
+// mcpServerDialog recognizes the header for refusal, including unsupported
+// choices or footers. Only mcpChoices validates a dialog for answering.
 func mcpServerDialog(screen []screenLine) bool {
 	raw, ok := belowNotice(trimBlank(screen))
 	if !ok {
 		return false
 	}
 	lines := trimLines(lineTexts(raw))
-	if len(lines) < 4 || !isRule(lines[0]) || !slices.Contains(mcpFooters, lines[len(lines)-1]) {
+	if len(lines) < 2 || !isRule(lines[0]) {
 		return false
 	}
 	if !mcpHeaderOne.MatchString(lines[1]) && !mcpHeaderMany.MatchString(lines[1]) {
 		return false
 	}
-	return strings.Contains(joined(lines[2:len(lines)-1]), mcpWarning)
+	return true
 }
 
 // mcpBlockedText is what a person reads of a start blocked at the MCP
 // server dialog: why hataori stopped, the dialog as the CLI drew it, one
 // quoted line each, and the CLI's version, when it was read.
-func mcpBlockedText(screen []string, version string) string {
+func mcpBlockedText(screen []string, version, reason string) string {
 	var b strings.Builder
 	b.WriteString("hataori stopped at Claude Code's MCP server dialog and did not answer it: " +
 		"trusting the folder loaded .mcp.json, and Claude Code asks which of the MCP servers it declares to use. " +
-		"hataori does not answer this dialog yet, so the session did not start.")
+		reason + ". The session did not start; no key was sent on this screen.")
 	var lines []string
 	for _, l := range trimLines(screen) {
 		if l != "" && !isRule(l) {
