@@ -19,7 +19,7 @@ Programs outside the daemon (the `hataori` command, a supervisor, a dashboard, p
 
 ## Versions
 
-The protocol version is `major.minor`, now **4.14**. Both hellos carry it.
+The protocol version is `major.minor`, now **4.15**. Both hellos carry it.
 
 - A client and a daemon whose **major** numbers differ refuse each other. The refusal names both versions, for example `protocol version mismatch: client speaks 2.0, daemon speaks 3.0`.
 - With the same major number and different minor numbers they work together.
@@ -1851,6 +1851,14 @@ does not claim arbitrary command exactly-once execution.
 | `action` | string | required | action being held, dispatched or refused |
 | `state` | string | required | pending, dispatched or refused |
 | `reason` | string | required | bounded explanation of the action's outcome |
+| `reason_code` | string | optional | for a `refused` held action, the same reason as a stable code, listed below; since 4.15 |
+
+Since 4.15 a held action that is refused when it is replayed (`send`, `answer` or `stop`) carries `reason_code`, and `reason` keeps the same words as before. Other refusals, such as a withdrawn `initial input` or `pending input`, carry no code. A chat front end shows the reason in its own language from a code it knows. It shows a generic reason for a code it does not know, and it never translates `reason`: for an event without a code, written before 4.15 or by a producer that gives none, it shows `reason` unchanged. The codes and their `reason`:
+
+- `unauthorized`: `current person, scope or operation no longer authorizes this action`
+- `not_open`: `the original request is no longer open`
+- `changed`: `the original session, run, turn or request changed`
+- `unsafe`: `the queued action could not safely target its original operation; it was not retried`
 
 ### Event `placement`
 
