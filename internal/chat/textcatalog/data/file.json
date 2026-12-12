@@ -1,0 +1,40 @@
+[
+  {
+    "id": "file.place_unchecked",
+    "en": "File {{.name}} was not posted: its place cannot be checked.",
+    "ja": "ファイル {{.name}} は投稿されませんでした。保存場所を確認できません。",
+    "params": [
+      "name"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "file.outside_roots",
+    "en": "File {{.name}} was not posted: it is outside the workspace and the session's directory.",
+    "ja": "ファイル {{.name}} は投稿されませんでした。ワークスペースとセッションのディレクトリの外にあります。",
+    "params": [
+      "name"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "file.over_size_limit",
+    "en": "File {{.name}} was not posted: {{.size}} is over the limit of {{.limit}}.",
+    "ja": "ファイル {{.name}} は投稿されませんでした。サイズ {{.size}} が上限 {{.limit}} を超えています。",
+    "params": [
+      "name",
+      "size",
+      "limit"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "file.unreadable",
+    "en": "File {{.name}} was not posted: it cannot be read.",
+    "ja": "ファイル {{.name}} は投稿されませんでした。読み取れません。",
+    "params": [
+      "name"
+    ],
+    "kind": "text"
+  }
+]
