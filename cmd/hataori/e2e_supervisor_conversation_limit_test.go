@@ -84,21 +84,50 @@ func TestConversationUsageLimit(t *testing.T) {
 			if posts := wt.limitPosts(info.ThreadInfo); len(posts) != 1 || !strings.HasPrefix(posts[0], "The supervisor's agent reached its usage limit.") {
 				t.Fatalf("want exactly one stop notice, no chat failure: %q", posts)
 			}
+			// The conversation is told why its message waits, also when the
+			// stop came from the own thread, once (#2019).
+			talkInfo, err := f.owner.Thread(context.Background(), talk, 0, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wt.clock().advance(time.Minute)
+			eventually(t, "the conversation's stop notice", 10*time.Second, func() bool { return len(wt.limitPosts(talkInfo.ThreadInfo)) > 0 })
+			if posts := wt.limitPosts(talkInfo.ThreadInfo); len(posts) != 1 || !strings.HasPrefix(posts[0], "The supervisor's agent reached its usage limit.") {
+				t.Fatalf("want exactly one stop notice in the conversation: %q", posts)
+			}
 			f.restart(t)
+			ownTurns, ownWakes := wt.turns(t, f.sv.ID), len(wt.wakes(t, f.sv.ID))
+			posted := len(wt.posts(f.chat("limited")))
 			wt.until(t, end)
-			got := wt.woken(t, f.owner, f.sv.ID, 1)
+			// Woken into the conversation where it was written, not the own
+			// thread (#2019); the home reader may see the stop's end a tick
+			// after its owner.
+			wt.settle(t, "the conversation's wake with the held message", func() bool { return len(wt.wakes(t, talk)) == 1 })
+			got := wt.woken(t, f.owner, talk, 1)
 			if strings.Count(got[0], "> reply held conversation message") != 1 || !strings.Contains(got[0], `Attachment "conversation.txt" skipped: `) {
 				t.Fatalf("replay lost or duplicated held input/files: %q", got)
 			}
+			eventually(t, "the conversation's answer in its chat thread", 10*time.Second, func() bool { return len(wt.posts(f.chat("limited"))) > posted })
 			eventually(t, "held input consumed", 10*time.Second, func() bool { return wt.heldCount() == 0 })
+			for _, w := range wt.wakes(t, f.sv.ID) {
+				if strings.Contains(w, "held conversation message") {
+					t.Fatalf("the own thread was given the conversation's message: %q", w)
+				}
+			}
+			if n := wt.turns(t, f.sv.ID); n != ownTurns || len(wt.wakes(t, f.sv.ID)) != ownWakes {
+				t.Fatalf("the own thread took %d turns, %d wakes for the conversation's message, want %d, %d", n, len(wt.wakes(t, f.sv.ID)), ownTurns, ownWakes)
+			}
 			f.restart(t)
 			wt.clock().advance(2 * time.Hour)
-			wt.noTurn(t, f.sv.ID, wt.turns(t, f.sv.ID), "after held replay and restart")
-			if got := wt.wakes(t, f.sv.ID); len(got) != 1 {
+			wt.noTurn(t, talk, wt.turns(t, talk), "after held replay and restart")
+			if got := wt.wakes(t, talk); len(got) != 1 {
 				t.Fatalf("held input replayed more than once: %q", got)
 			}
 			if posts := wt.limitPosts(info.ThreadInfo); len(posts) != 1 {
 				t.Fatalf("notice repeated across restart: %q", posts)
+			}
+			if posts := wt.limitPosts(talkInfo.ThreadInfo); len(posts) != 1 {
+				t.Fatalf("conversation notice repeated across restart: %q", posts)
 			}
 		})
 	}
@@ -157,4 +186,15 @@ func TestConversationWithoutUsageLimitStillAcceptsWork(t *testing.T) {
 	if f.wt.heldCount() != 0 {
 		t.Fatal("human input was held without a usage stop")
 	}
+}
+
+// posts returns what was posted in the chat thread conv.
+func (wt *wakeTest) posts(conv surface.Conversation) []string {
+	var out []string
+	for _, c := range wt.r.driver.Calls(conv) {
+		if c.Op == fakesurface.OpPost {
+			out = append(out, c.Message.Text)
+		}
+	}
+	return out
 }
