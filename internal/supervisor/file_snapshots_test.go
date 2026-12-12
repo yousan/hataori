@@ -260,29 +260,32 @@ func mustSnapshotLink(t *testing.T, old, new string) {
 
 var snapshotBoundaries = []string{"directory-synced", "source-read", "temp-created", "temp-partial", "temp-written", "temp-synced", "published", "publication-synced", "verified"}
 
-func TestFileSnapshotsCrash(t *testing.T) {
-	if step := os.Getenv("HATAORI_SNAPSHOT_CRASH_STEP"); step != "" {
-		state, err := os.OpenRoot(os.Getenv("HATAORI_SNAPSHOT_STATE"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		source, err := os.OpenRoot(os.Getenv("HATAORI_SNAPSHOT_SOURCE"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		s := &fileSnapshots{state: state, hook: func(at string) error {
-			if at == step {
-				os.Exit(73) // No defers or orderly cleanup: abandon the preparation.
-			}
-			return nil
-		}}
-		w := placing{path: "note", was: versionOf("original\x00\xff")}
-		if os.Getenv("HATAORI_SNAPSHOT_ABSENT") == "1" {
-			w.was = ""
-		}
-		_, err = s.prepare(source, "scope", w)
-		t.Fatalf("crash boundary not reached: %v", err)
+func runSnapshotCrashHelper() {
+	step := os.Getenv("HATAORI_SNAPSHOT_CRASH_STEP")
+	state, err := os.OpenRoot(os.Getenv("HATAORI_SNAPSHOT_STATE"))
+	if err != nil {
+		crashHelperFatal(err)
 	}
+	source, err := os.OpenRoot(os.Getenv("HATAORI_SNAPSHOT_SOURCE"))
+	if err != nil {
+		crashHelperFatal(err)
+	}
+	holdCrashHelper()
+	s := &fileSnapshots{state: state, hook: func(at string) error {
+		if at == step {
+			os.Exit(73) // No defers or orderly cleanup: abandon the preparation.
+		}
+		return nil
+	}}
+	w := placing{path: "note", was: versionOf("original\x00\xff")}
+	if os.Getenv("HATAORI_SNAPSHOT_ABSENT") == "1" {
+		w.was = ""
+	}
+	_, err = s.prepare(source, "scope", w)
+	crashHelperFatalf("crash boundary not reached: %v", err)
+}
+
+func TestFileSnapshotsCrash(t *testing.T) {
 	for _, absent := range []bool{false, true} {
 		for _, step := range snapshotBoundaries {
 			name := step
@@ -295,8 +298,8 @@ func TestFileSnapshotsCrash(t *testing.T) {
 				if !absent {
 					w = f.put(t, w.path, []byte("original\x00\xff"))
 				}
-				cmd := osexec.Command(os.Args[0], "-test.run=^TestFileSnapshotsCrash$")
-				cmd.Env = append(os.Environ(), "HATAORI_SNAPSHOT_CRASH_STEP="+step, "HATAORI_SNAPSHOT_STATE="+f.stateDir, "HATAORI_SNAPSHOT_SOURCE="+f.sourceDir)
+				cmd := crashHelperCommand(snapshotCrashRole)
+				cmd.Env = append(cmd.Env, "HATAORI_SNAPSHOT_CRASH_STEP="+step, "HATAORI_SNAPSHOT_STATE="+f.stateDir, "HATAORI_SNAPSHOT_SOURCE="+f.sourceDir)
 				if absent {
 					cmd.Env = append(cmd.Env, "HATAORI_SNAPSHOT_ABSENT=1")
 				}
