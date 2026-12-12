@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -30,6 +31,9 @@ func TestUnreadableLinuxProcessPolicy(t *testing.T) {
 		gone      bool
 		calls     string
 		wantCalls int
+		// scenarioCalls are the lsof calls that report the scenario's
+		// records; by default, those that report the fault.
+		scenarioCalls string
 	}{
 		{name: "own fd 0 ignored", owner: uid, mode: 0700, fd: "0", ignore: true},
 		{name: "own fd 0", owner: uid, mode: 0700, fd: "0", want: UnknownUse},
@@ -76,6 +80,19 @@ func TestUnreadableLinuxProcessPolicy(t *testing.T) {
 		{name: "exited thread shared parent", mode: 0755, thread: true, gone: true, calls: "1,3,5", want: UnknownUse, wantCalls: 6},
 		{name: "exited thread and leader", mode: 0700, thread: true, gone: true, calls: "1,3,5", metadata: "no leader", want: UnknownUse, wantCalls: 6},
 		{name: "thread still there", owner: uid, mode: 0700, thread: true, calls: "1,3,5", want: UnknownUse, wantCalls: 2},
+		// "exited process" leaves out the process's procfs entry, but not procfs.
+		{name: "exited process retried", mode: 0700, metadata: "exited process", wantCalls: 4},
+		{name: "exited process own user retried", owner: uid, mode: 0700, metadata: "exited process", wantCalls: 4},
+		{name: "exited process NOFD retried", mode: 0700, nofd: true, metadata: "exited process", wantCalls: 4},
+		{name: "exited process last attempt", mode: 0700, metadata: "exited process", calls: "1,3,5", wantCalls: 6},
+		{name: "exited process last attempt after", mode: 0700, metadata: "exited process", calls: "2,4,6", wantCalls: 6},
+		{name: "exited process shared parent", mode: 0755, metadata: "exited process", calls: "1,3,5", wantCalls: 6},
+		{name: "exited process cwd in use", mode: 0700, metadata: "exited process", calls: "1,3,5", scenario: "in use", scenarioCalls: "5", want: InUse, wantCalls: 6},
+		{name: "exited process cwd in use after", mode: 0700, metadata: "exited process", calls: "2,4,6", scenario: "in use", scenarioCalls: "6", want: InUse, wantCalls: 6},
+		{name: "exited process unidentified file", mode: 0700, metadata: "exited process", calls: "1,3,5", scenario: "unidentified file", scenarioCalls: "5", want: UnknownUse, wantCalls: 6},
+		{name: "exited process without procfs", mode: 0700, metadata: "no procfs", calls: "1,3,5", want: UnknownUse, wantCalls: 6},
+		{name: "process still there", owner: uid, mode: 0700, calls: "1,3,5", want: UnknownUse, wantCalls: 2},
+		{name: "process still there shared parent", mode: 0755, calls: "1,3,5", want: UnknownUse, wantCalls: 2},
 		{name: "missing thread marker", mode: 0700, scenario: "missing thread", want: UnknownUse},
 		{name: "missing held marker", mode: 0700, scenario: "missing held FD", want: UnknownUse},
 	} {
@@ -101,8 +118,9 @@ func TestUnreadableLinuxProcessPolicy(t *testing.T) {
 				id, pd = pid, filepath.Join(proc, pid)
 			}
 			bin := filepath.Join(root, "bin")
-			for _, dir := range []string{top, pd, bin} {
-				if dir == pd && tc.metadata == "no leader" {
+			for _, dir := range []string{top, proc, pd, bin} {
+				if dir == pd && (tc.metadata == "no leader" || tc.metadata == "exited process" || tc.metadata == "no procfs") ||
+					dir == proc && tc.metadata == "no procfs" {
 					continue
 				}
 				if err := os.MkdirAll(dir, 0700); err != nil {
@@ -135,7 +153,7 @@ func TestUnreadableLinuxProcessPolicy(t *testing.T) {
 				status = "Uid:\t0\t" + strconv.Itoa(uid) + "\t0\t0\n"
 			}
 			for name, data := range map[string]string{"stat": stat, "status": status} {
-				if tc.metadata != "missing "+name && tc.metadata != "no leader" {
+				if tc.metadata != "missing "+name && !slices.Contains([]string{"no leader", "exited process", "no procfs"}, tc.metadata) {
 					if err := os.WriteFile(filepath.Join(pd, name), []byte(data), 0600); err != nil {
 						t.Fatal(err)
 					}
@@ -152,7 +170,7 @@ func TestUnreadableLinuxProcessPolicy(t *testing.T) {
 			if calls == "" {
 				calls = "1,2"
 			}
-			cfg := syntheticProcessProof{Top: top, Calls: filepath.Join(root, "calls"), FaultCalls: calls, Scenario: tc.scenario,
+			cfg := syntheticProcessProof{Top: top, Calls: filepath.Join(root, "calls"), FaultCalls: calls, Scenario: tc.scenario, ScenarioCalls: tc.scenarioCalls,
 				PID: pid, Thread: thread, FD: fd, Kind: kind, Name: "/proc/" + rel + "/" + failure}
 			data, err := json.Marshal(cfg)
 			if err != nil {
