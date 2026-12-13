@@ -1,0 +1,12 @@
+[
+  {
+    "id": "pendingreason.machine_unavailable",
+    "en": "The machine is unavailable; accepted actions wait for reconciliation. No pending stop has stopped anything.",
+    "ja": "マシンを利用できません。受け付けた操作は、状態の照合が済むまで待機します。保留中の停止は、まだ何も停止していません。"
+  },
+  {
+    "id": "pendingreason.unknown",
+    "en": "An accepted machine action is waiting.",
+    "ja": "受け付けたマシン操作は待機しています。"
+  }
+]
