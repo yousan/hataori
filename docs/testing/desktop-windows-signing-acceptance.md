@@ -50,8 +50,8 @@ SHA and record them; do not guess them from the macOS names.
 | --- | --- | --- | --- |
 | Explicit funding/distribution decision and configured certificate, without disclosure | W0: maintainer decision, #1073 implementation and device acceptance, private unsigned-delivery policy, authorized operator, Windows device and disposable WSL distribution, certificate custodian | References establish approval and secure configuration for this candidate; no certificate material or secret is read or exposed | Decision/dependency links, authorization scope, custodian attestation reference, environment aliases, reviewer and time |
 | Packages/manifests name the same app/daemon version and provenance; unsigned stays private | W1, before installation: trusted tag build, exact-source assets, reviewed Windows manifest | Source, architecture, checksums, manifest version and commit, and the Linux binaries' build settings agree with the trusted tag; unsigned delivery stays unpublished and maintainer-only. The running versions are compared in W3 | Full candidate tuple, build/workflow/tag references, manifests, build settings, computed digests |
-| Signed artifacts are verified | W2: W1 PASS, reviewed signing pipeline and approved public signer identity | Every Windows executable in the reviewed inventory carries a valid, timestamped Authenticode signature from the expected signer; Linux binaries are bound by the signed package's manifest. The installer is verified before installation; contained items before installation through a reviewed inspection seam, or on the installed copies in W3 step 4 | Per-item digest, signer reference, timestamp, verification exit and scrubbed output |
-| Installation verified on the platform | W3: W1 PASS, W2 PASS for the installer, authorized disposable Windows user and WSL distribution | The exact signed installer installs per user, the installed copies match W1/W2, and the window, the bundled Linux daemon and the helper report the manifest version, with no WSL setting changed | Windows/WSL versions, delivery and Mark-of-the-Web observation, installer and first-launch observations, installed identity rechecks, runtime versions, before/after WSL state |
+| Signed artifacts are verified | W2: W1 PASS, reviewed signing pipeline and approved public signer identity | Every Windows executable in the reviewed inventory carries a valid, timestamped Authenticode signature from the expected signer; Linux binaries are bound by the signed package's manifest. All are verified before installation; W3 rechecks the installed copies | Per-item digest, signer reference, timestamp, verification exit and scrubbed output |
+| Installation verified on the platform | W3: W1 and W2 PASS, authorized disposable Windows user and WSL distribution | The exact signed installer installs per user, the installed copies match W1/W2, and the window, the bundled Linux daemon and the helper report the manifest version, with no WSL setting changed | Windows/WSL versions, delivery and Mark-of-the-Web observation, installer and first-launch observations, installed identity rechecks, runtime versions, before/after WSL state |
 
 ## Result rules and prerequisites (W0)
 
@@ -70,12 +70,11 @@ store export or signing-service credentials. Do not dump the environment or
 certificate stores, put secrets on a command line, or record a signing command.
 This procedure does not sign, buy, enroll, import or upload anything.
 
-Gate order: W1 and the installer's W2 verification are static checks on the
+Gate order: W1 and W2 are static checks on the
 delivered files, made before anything from the candidate is installed or run.
-W3 starts only when W1 is PASS and the installer's W2 verification is PASS.
-W2 becomes PASS only when every inventory item has been verified, before
-installation through a reviewed read-only inspection seam or on the installed
-copies in W3 step 4; until then it stays UNRUN. The runtime versions (W3 steps
+W3 starts only when W1 and W2 are PASS. Both need a reviewed read-only seam
+that exposes the installer's contents without installing it; until one
+exists, W1, W2 and W3 stay UNRUN. W3 rechecks the installed copies. The runtime versions (W3 steps
 5 and 6) complete the parent's version clause together with W1; neither alone
 satisfies it.
 
@@ -122,10 +121,9 @@ W1 is static: it runs nothing from the candidate and installs nothing.
    the reviewed implementation defines that shape and its validator, W1 stays
    UNRUN. Compare `commit` to the trusted source separately: the current
    validator checks only its syntax.
-4. Before installing, inspect the installer's content inventory through a
-   reviewed, read-only seam if #1073/#1296 supplies one; otherwise the
-   inventory is checked on the installed copy in W3 step 4, and W2 for the
-   contained items waits for it. Require exactly the reviewed inventory, including
+4. Before installing, inspect the installer's content inventory through the
+   reviewed, read-only inspection seam #1073/#1296 must supply. Without it,
+   W1 stays UNRUN: do not install the candidate to look inside it. Require exactly the reviewed inventory, including
    the embedded manifest, the Linux daemon and helper, and no Windows daemon.
 5. Check architecture from the files themselves, not the host CPU, a filename,
    a version string or successful execution: the PE machine type of each Windows
@@ -168,9 +166,9 @@ verification. Microsoft documents two forms:
   of the approved validation environment: record the exit status and scrubbed
   output.
 
-Verify the installer before installation, and each contained item before
-installation if a reviewed read-only inspection seam reaches it; otherwise
-verify it on the installed copy in W3 step 4 and record the result here.
+Verify the installer and each contained item before installation, the
+contained items through the W1 inspection seam. W3 step 4 repeats the check on
+the installed copies.
 Require `Valid` status, the expected signer, a timestamp, and the item's digest
 from W1. An unsigned item from the inventory, `NotSigned`, `HashMismatch`,
 `NotTrusted`, an unexpected signer or a missing timestamp is FAIL. A signature
@@ -199,7 +197,8 @@ operator's own processes.
 1. Before installing, record read-only state: Windows version and build,
    `wsl.exe --version`, `wsl.exe --status` and `wsl.exe --list --verbose`
    ([WSL basic commands](https://learn.microsoft.com/windows/wsl/basic-commands)).
-   Their output is UTF-16LE (§7.4 I). Record the selected distribution's WSL
+   §7.4 I decoded the version and status output as UTF-16LE on the checked
+   stack; check the encoding on this one before reading it. Record the selected distribution's WSL
    version (it must be 2) and the default distribution, using aliases in the
    public record.
 2. Deliver the installer by the authorized private route and record whether it
@@ -218,8 +217,7 @@ operator's own processes.
 4. Record the installed location as the installer reports it; do not guess a
    path. Recheck the installed window executable and every installed inventory
    item against W1 and W2: digests, signatures, the embedded manifest, and the
-   absence of a Windows daemon. Record the signature verification of each item
-   W2 could not reach before installation under W2.
+   absence of a Windows daemon.
 5. Launch the installed app through the Start menu or the shortcut the
    installer created, and record its first screen. Record the installed
    window executable's `--desktop-build-version` output, which must equal the
