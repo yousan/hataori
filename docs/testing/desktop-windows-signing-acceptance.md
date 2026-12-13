@@ -26,11 +26,11 @@ artifact.
 | --- | --- |
 | Signing/distribution authority and order | [#1069](https://github.com/yousan/hataori/issues/1069), [overview §10, desktop decisions 6, 8 and 9](../design/overview.md#10-decisions), [§7.4 G–J](../design/overview.md#74-desktop-apps-macos-then-windows-through-wsl), [#1074](https://github.com/yousan/hataori/issues/1074). Initially unsigned and maintainer-only; a Windows code-signing certificate costs money and wider distribution requires the maintainer's explicit decision. Step 4 follows [#1073](https://github.com/yousan/hataori/issues/1073). |
 | Windows app and installer | **Not implemented.** #1073 is open. §7.4 H recommends an Electron Forge Squirrel.Windows per-user installer `.exe`, initially x64, bundling the matching Linux daemon and release manifest. These are requirements, not existing behavior. |
-| Packaging and identity | [package.mjs](../../desktop/scripts/package.mjs) refuses to run anywhere but hosted macOS CI and writes `platform: 'darwin'`. It uses `@electron/packager` ([package.json](../../desktop/package.json)); no Squirrel maker, Windows icon, Authenticode step or Windows output exists. |
+| Packaging and identity | [package.mjs](../../desktop/scripts/package.mjs) runs only when `process.platform` is `darwin` and `CI` is `true`; it is meant for a disposable hosted macOS runner but does not check the runner's identity. It writes `platform: 'darwin'`. It uses `@electron/packager` ([package.json](../../desktop/package.json)); no Squirrel maker, Windows icon, Authenticode step or Windows output exists. |
 | Manifest checks | [manifest.mjs](../../desktop/src/manifest.mjs) and the [update manifest decoder](../../desktop/src/update-manifest.mjs) accept only `platform: 'darwin'`. [update-compatibility.mjs](../../desktop/src/update-compatibility.mjs) builds a release identity for `darwin` or `linux`, but nothing produces a Windows package manifest. [App startup](../../desktop/src/main.mjs) refuses any platform other than packaged macOS. |
 | Daemon and helper identity | [daemon metadata](../../cmd/hataori/desktop_metadata.go) (`hataori desktop metadata`), [build metadata](../../internal/version/version.go), [helper entry](../../cmd/hataori-desktop-transport/main.go). The helper has no version command. |
 | WSL relay | The `desktop-relay` subcommand in §7.4 B is a proposed command; it does not exist. §7.4 I records only read-only version/pipe checks from 2026-11-27, not a relay, installer or cross-user result. |
-| Private delivery | [Desktop workflow](../../.github/workflows/desktop.yml), [draft delivery](../../desktop/scripts/draft-release.mjs), [draft API guards](../../desktop/scripts/draft-api.mjs). Only macOS jobs exist; `draft-release.mjs` requires a macOS runner. No Windows job builds or delivers anything. |
+| Private delivery | [Desktop workflow](../../.github/workflows/desktop.yml), [draft delivery](../../desktop/scripts/draft-release.mjs), [draft API guards](../../desktop/scripts/draft-api.mjs). `desktop-inputs` and `desktop-check` run on Linux; packaging (`desktop-macos`) and draft delivery (`desktop-tagged-draft`) target macOS only, and `draft-release.mjs` requires a hosted macOS tag build. No Windows job exists. |
 | Review and merge gates | [Merge gate](../testing.md#the-merge-gate), [CI policy](../design/ci-policy.md). Green CI, a skipped job or a hosted Windows build does not prove signing, installation or WSL behavior (§7.4 I: hosted Windows CI cannot promise a usable nested WSL 2). |
 
 Architecture names follow the current manifests: `x64` and `arm64`. The design's
@@ -49,9 +49,9 @@ SHA and record them; do not guess them from the macOS names.
 | #1296 Windows clause | Gate and prerequisites | Required outcome | Evidence fields |
 | --- | --- | --- | --- |
 | Explicit funding/distribution decision and configured certificate, without disclosure | W0: maintainer decision, #1073 implementation and device acceptance, private unsigned-delivery policy, authorized operator, Windows device and disposable WSL distribution, certificate custodian | References establish approval and secure configuration for this candidate; no certificate material or secret is read or exposed | Decision/dependency links, authorization scope, custodian attestation reference, environment aliases, reviewer and time |
-| Packages/manifests name the same app/daemon version and provenance; unsigned stays private | W1: trusted tag build, exact-source assets, reviewed Windows manifest | Source, architecture, checksums and the app, bundled Linux daemon and helper versions agree; unsigned delivery stays unpublished and maintainer-only | Full candidate tuple, build/workflow/tag references, manifests, metadata, computed digests |
-| Signed artifacts are verified | W2: W1 identity, reviewed signing pipeline and approved public signer identity | Every Windows executable in the reviewed inventory carries a valid, timestamped Authenticode signature from the expected signer; Linux binaries are bound by the signed package's manifest | Per-item digest, signer reference, timestamp, verification exit and scrubbed output |
-| Installation verified on the platform | W3: W1–W2 complete, authorized disposable Windows user and WSL distribution | The exact signed installer installs per user, the installed copies match W1/W2, and the bundled Linux daemon reports the same version inside the disposable distribution with no WSL setting changed | Windows/WSL versions, delivery and Mark-of-the-Web observation, installer and first-launch observations, installed identity rechecks, before/after WSL state |
+| Packages/manifests name the same app/daemon version and provenance; unsigned stays private | W1, before installation: trusted tag build, exact-source assets, reviewed Windows manifest | Source, architecture, checksums, manifest version and commit, and the Linux binaries' build settings agree with the trusted tag; unsigned delivery stays unpublished and maintainer-only. The running versions are compared in W3 | Full candidate tuple, build/workflow/tag references, manifests, build settings, computed digests |
+| Signed artifacts are verified | W2: W1 PASS, reviewed signing pipeline and approved public signer identity | Every Windows executable in the reviewed inventory carries a valid, timestamped Authenticode signature from the expected signer; Linux binaries are bound by the signed package's manifest. The installer is verified before installation; contained items before installation through a reviewed inspection seam, or on the installed copies in W3 step 4 | Per-item digest, signer reference, timestamp, verification exit and scrubbed output |
+| Installation verified on the platform | W3: W1 PASS, W2 PASS for the installer, authorized disposable Windows user and WSL distribution | The exact signed installer installs per user, the installed copies match W1/W2, and the window, the bundled Linux daemon and the helper report the manifest version, with no WSL setting changed | Windows/WSL versions, delivery and Mark-of-the-Web observation, installer and first-launch observations, installed identity rechecks, runtime versions, before/after WSL state |
 
 ## Result rules and prerequisites (W0)
 
@@ -69,6 +69,15 @@ configured, never the certificate, its private key, PIN, password, token,
 store export or signing-service credentials. Do not dump the environment or
 certificate stores, put secrets on a command line, or record a signing command.
 This procedure does not sign, buy, enroll, import or upload anything.
+
+Gate order: W1 and the installer's W2 verification are static checks on the
+delivered files, made before anything from the candidate is installed or run.
+W3 starts only when W1 is PASS and the installer's W2 verification is PASS.
+W2 becomes PASS only when every inventory item has been verified, before
+installation through a reviewed read-only inspection seam or on the installed
+copies in W3 step 4; until then it stays UNRUN. The runtime versions (W3 steps
+5 and 6) complete the parent's version clause together with W1; neither alone
+satisfies it.
 
 Use one new record per source SHA, architecture and final installer SHA-256.
 Each later result carries the full W1 tuple or references its immutable record
@@ -94,8 +103,7 @@ procedure.
 
 ## Artifact identity (W1)
 
-Collect W1 static identity and W2 signature evidence before running anything
-from the candidate.
+W1 is static: it runs nothing from the candidate and installs nothing.
 
 1. The operator obtains the candidate through the authorized private route and
    records the trusted tag, resolved 40-hex source SHA, workflow revision,
@@ -115,8 +123,9 @@ from the candidate.
    UNRUN. Compare `commit` to the trusted source separately: the current
    validator checks only its syntax.
 4. Before installing, inspect the installer's content inventory through a
-   reviewed, read-only seam if #1073/#1296 supplies one; otherwise do this in
-   W3 on the installed copy. Require exactly the reviewed inventory, including
+   reviewed, read-only seam if #1073/#1296 supplies one; otherwise the
+   inventory is checked on the installed copy in W3 step 4, and W2 for the
+   contained items waits for it. Require exactly the reviewed inventory, including
    the embedded manifest, the Linux daemon and helper, and no Windows daemon.
 5. Check architecture from the files themselves, not the host CPU, a filename,
    a version string or successful execution: the PE machine type of each Windows
@@ -125,17 +134,12 @@ from the candidate.
    their embedded build settings; require `GOOS=linux`, `GOARCH=amd64` for `x64`,
    and a clean VCS revision equal to the trusted SHA. Each Linux binary's SHA-256
    must equal its manifest digest.
-6. Versions must agree: window package version = manifest version = daemon
-   metadata version = tag without `v`, and daemon commit, schema, control
-   protocol and host capability = manifest. The daemon's `hataori desktop
-   metadata` prints these without opening an instance; it runs only inside the
-   disposable distribution in W3 step 6. The window's
-   `--desktop-build-version` option exists in [main.mjs](../../desktop/src/main.mjs)
-   but has never run in a Windows package **(unverified)**. The helper has no
-   version command; do not invent one or run its relay against a real root.
-   Its `go version -m` build settings are provenance evidence, not a version,
-   because the `-trimpath` build does not record the version linker setting.
-   Until a reviewed helper version observation exists, W1 stays UNRUN.
+6. Static versions must agree: manifest version = tag without `v`, the Linux
+   binaries' VCS revision = manifest `commit` = trusted SHA, and any version
+   metadata the reviewed package defines for its Windows files = manifest
+   version. The helper's `go version -m` build settings are provenance
+   evidence, not a version: the `-trimpath` build does not record the version
+   linker setting. Running versions are W3's (steps 5 and 6).
 
 Authenticode signing changes the bytes of each signed PE file, and signing the
 installer changes its checksum. #1296 must define and prove the order: sign
@@ -164,6 +168,9 @@ verification. Microsoft documents two forms:
   of the approved validation environment: record the exit status and scrubbed
   output.
 
+Verify the installer before installation, and each contained item before
+installation if a reviewed read-only inspection seam reaches it; otherwise
+verify it on the installed copy in W3 step 4 and record the result here.
 Require `Valid` status, the expected signer, a timestamp, and the item's digest
 from W1. An unsigned item from the inventory, `NotSigned`, `HashMismatch`,
 `NotTrusted`, an unexpected signer or a missing timestamp is FAIL. A signature
@@ -211,15 +218,22 @@ operator's own processes.
 4. Record the installed location as the installer reports it; do not guess a
    path. Recheck the installed window executable and every installed inventory
    item against W1 and W2: digests, signatures, the embedded manifest, and the
-   absence of a Windows daemon.
+   absence of a Windows daemon. Record the signature verification of each item
+   W2 could not reach before installation under W2.
 5. Launch the installed app through the Start menu or the shortcut the
-   installer created, and record its first screen. Its first-run WSL checks are
+   installer created, and record its first screen. Record the installed
+   window executable's `--desktop-build-version` output, which must equal the
+   manifest version; the option exists in [main.mjs](../../desktop/src/main.mjs)
+   but has never run in a Windows package **(unverified)**. Its first-run WSL checks are
    #1073 work: missing WSL, WSL 1, a missing distribution or user must give an
    actionable error and change nothing. Select only the disposable distribution
    and user, explicitly.
 6. Confirm inside the disposable distribution that the Linux daemon the app
    runs has the W1 manifest digest, and that its `hataori desktop metadata`
-   output matches the manifest. This needs a reviewed seam that names where the
+   output matches the manifest: version, commit, schema, control protocol and
+   host capability. The command prints these without opening an instance. The
+   helper has no version command; do not invent one or run its relay against
+   a real root. Its version needs a reviewed observation too. This needs a reviewed seam that names where the
    installed Linux binaries live and how the operator may observe them; none
    exists, so this step stays UNRUN. When it exists, run only through an
    argument array such as `wsl.exe --distribution <disposable> --user <test-user>
@@ -262,24 +276,23 @@ Candidate tuple (required for every gate result):
     schema, control_protocol, host_capability, files):
   Windows executables: PE machine type / SHA-256:
   Linux daemon and helper: GOOS / GOARCH / VCS revision / SHA-256 = manifest:
-  window package version / daemon metadata version, commit, schema,
-    control_protocol, host_capability:
-  helper version observation (or the missing seam):
+  static version metadata of the Windows files (if the package defines it):
   inventory check: no Windows daemon present:
 
 Gate | Result | Candidate record/tuple | Evidence references / observations / hold
 W0 authority, order, certificate, device and distribution prerequisites | UNRUN | |
-W1 source, architecture, checksum and app/daemon/helper version identity | UNRUN | |
+W1 static source, architecture, checksum, manifest and build identity | UNRUN | |
 W2 Authenticode signature, signer and timestamp of every inventory item | UNRUN | |
-W3 per-user installation, installed identity, WSL daemon version, WSL unchanged | UNRUN | |
+W3 per-user installation, installed identity, running versions, WSL unchanged | UNRUN | |
 
 W2 per-item inventory (alias / SHA-256 / status / signer reference / timestamp):
 W3 WSL state before (versions, distribution list, default, selected version):
 W3 delivery route / Mark-of-the-Web observation:
 W3 installer prompts / SmartScreen dialog and publisher / administrator or reboot request:
 W3 installed location (alias) / installed identity and signature rechecks:
-W3 first screen / first-run WSL selection observations:
+W3 first screen / window --desktop-build-version / first-run WSL selection:
 W3 Linux daemon digest and desktop metadata inside the disposable distribution:
+W3 helper version observation (or the missing seam):
 W3 WSL state after / comparison:
 Refusals met (condition / gate / result):
 Outstanding blockers / missing seam / owning issue:
