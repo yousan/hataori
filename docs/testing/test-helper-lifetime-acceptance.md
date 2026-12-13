@@ -41,8 +41,17 @@ Use disposable test-only state and fakes, with no production data/configuration,
 real accounts or user work. No deployment, restart or system configuration
 change is prescribed. Linux whole-suite execution needs the private PID namespace,
 own `/proc`, reaper and serial package scheduling described in [Testing](../testing.md)
-and the current CI workflow. tmux and Linux-only cases stay in CI; a Mac worker
-runs only its touched packages and importers, with `GOMAXPROCS=4`, one Go test
+and the current CI workflow. For this observation, keep namespace PID 1 and its
+reaper alive until the final sample and inventory reconciliation finish: the
+observer, not `go test`, must own that lifetime. Do not use a wrapper that tears
+down the namespace when its `go test` child exits (for example, making `go test`
+the main child of `tini`). Namespace teardown would kill surviving helpers and
+hide a leak. Keep the external sentinel inside the same namespace but outside
+the test tree, so it also witnesses an unexpected namespace shutdown. A lost
+namespace/reaper, automatic runner teardown or external cleanup before the final
+sample makes the observation inconclusive. Record their retained identities and
+continuous survival alongside the sentinel. tmux and Linux-only cases stay in CI;
+a Mac worker runs only its touched packages and importers, with `GOMAXPROCS=4`, one Go test
 command at a time. This document changes none of those limits.
 
 Before launching each case, create a private evidence bundle and unique fresh
