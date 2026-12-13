@@ -254,3 +254,120 @@ func TestUnreadableLinuxProcessPolicy(t *testing.T) {
 		})
 	}
 }
+
+// A descriptor that lsof finds closed in each of the three attempts is read
+// again from a fake procfs on the last. Every lsof record is synthetic.
+func TestClosedDescriptorReadAgain(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const missing = " (readlink: No such file or directory)"
+	for _, tc := range []struct {
+		name   string
+		thread bool
+		fd     string // "{call}" makes a different descriptor in each call
+		// entry is what the fake procfs has for the descriptor of the last
+		// before-call, "" for nothing: "inside", "deleted", "outside",
+		// "alias", "unreadable", "leader inside" (the thread is gone).
+		entry string
+		want  Reason
+	}{
+		{name: "process different each attempt", fd: "4{call}"},
+		{name: "thread different each attempt", thread: true, fd: "4{call}"},
+		{name: "process closed", fd: "7"},
+		{name: "thread closed", thread: true, fd: "7"},
+		{name: "process inside", fd: "7", entry: "inside", want: InUse},
+		{name: "thread inside", thread: true, fd: "7", entry: "inside", want: InUse},
+		{name: "process deleted inside", fd: "7", entry: "deleted", want: InUse},
+		{name: "process outside", fd: "7", entry: "outside"},
+		{name: "thread outside", thread: true, fd: "7", entry: "outside"},
+		{name: "process inside by identity", fd: "7", entry: "alias", want: InUse},
+		{name: "process unreadable", fd: "7", entry: "unreadable", want: UnknownUse},
+		{name: "thread unreadable", thread: true, fd: "7", entry: "unreadable", want: UnknownUse},
+		{name: "exited thread leader inside", thread: true, fd: "7", entry: "leader inside", want: InUse},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			top := filepath.Join(tmp, "workspace")
+			bin := filepath.Join(tmp, "bin")
+			proc := filepath.Join(tmp, "proc")
+			for _, d := range []string{top, bin, proc} {
+				if err := os.Mkdir(d, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, f := range []string{filepath.Join(top, "file"), filepath.Join(tmp, "outside")} {
+				if err := os.WriteFile(f, nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			pid, rel, thread := "12345", "12345", ""
+			if tc.thread {
+				thread, rel = "23456", "12345/task/23456"
+			}
+			if tc.entry != "" {
+				dir := filepath.Join(proc, rel, "fd")
+				if tc.entry == "leader inside" {
+					dir = filepath.Join(proc, pid, "fd")
+				}
+				if err := os.MkdirAll(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				fd := filepath.Join(dir, tc.fd)
+				switch tc.entry {
+				case "inside", "leader inside":
+					err = os.Symlink(filepath.Join(top, "file"), fd)
+				case "deleted":
+					err = os.Symlink(filepath.Join(top, "gone")+" (deleted)", fd)
+				case "outside":
+					err = os.Symlink(filepath.Join(tmp, "outside"), fd)
+				case "alias":
+					alias := filepath.Join(tmp, "alias")
+					if err = os.Symlink(filepath.Join(top, "file"), alias); err == nil {
+						err = os.Symlink(alias, fd)
+					}
+				case "unreadable":
+					err = os.WriteFile(fd, nil, 0600) // readlink: invalid argument
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			cfg := syntheticProcessProof{Top: top, Calls: filepath.Join(tmp, "calls"), FaultCalls: "1,2,3,4,5,6",
+				PID: pid, Thread: thread, FD: tc.fd, Kind: "unknown", Name: "/proc/" + rel + "/fd/" + tc.fd + missing}
+			data, err := json.Marshal(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			config := filepath.Join(tmp, "synthetic-policy.json")
+			if err := os.WriteFile(config, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			quoted := "'" + strings.ReplaceAll(exe, "'", "'\\''") + "'"
+			if err := os.WriteFile(filepath.Join(bin, "lsof"), []byte("#!/bin/sh\nexec "+quoted+" -test.run=^TestSyntheticProcessProofLsofHelper$ -- \"$@\"\n"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", bin+string(filepath.ListSeparator)+os.Getenv("PATH"))
+			t.Setenv("HATAORI_SYNTHETIC_PROCESS_PROOF", config)
+			err = (&checker{ctx: context.Background(), top: top, procRoot: proc}).processes()
+			if tc.want == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				wantRefusal(t, err, tc.want, "")
+				if !strings.Contains(err.Error(), "read again") {
+					t.Fatalf("refusal does not come from reading again: %v", err)
+				}
+			}
+			b, err := os.ReadFile(cfg.Calls)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Count(string(b), "\n"); got != 6 {
+				t.Fatalf("lsof calls %d, want 6", got)
+			}
+		})
+	}
+}

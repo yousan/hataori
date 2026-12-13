@@ -3029,7 +3029,9 @@ func TestRefuseUnreadableLsofCapture(t *testing.T) {
 }
 
 // A descriptor closing during lsof's scan invalidates that whole proof.
-// A fresh, complete proof may succeed; persistent failures still refuse.
+// A fresh, complete proof may succeed. When it vanishes in every attempt,
+// the last one reads it again from procfs: a descriptor that still does not
+// exist holds nothing. A permission failure still refuses.
 func TestRetryProcessProofAfterADescriptorVanishes(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Linux procfs descriptor captures")
@@ -3045,8 +3047,8 @@ func TestRetryProcessProofAfterADescriptorVanishes(t *testing.T) {
 	}{
 		{"before", "lsof-vanished-descriptor-linux.txt", "1", false, 4},
 		{"after", "lsof-vanished-descriptor-linux.txt", "2", false, 4},
-		{"every before", "lsof-vanished-descriptor-linux.txt", "1|3|5", true, 6},
-		{"every after", "lsof-vanished-descriptor-linux.txt", "2|4|6", true, 6},
+		{"every before", "lsof-vanished-descriptor-linux.txt", "1|3|5", false, 6},
+		{"every after", "lsof-vanished-descriptor-linux.txt", "2|4|6", false, 6},
 		{"permission denied", "lsof-nondumpable-linux.txt", "1", true, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -3054,6 +3056,13 @@ func TestRetryProcessProofAfterADescriptorVanishes(t *testing.T) {
 			data, err := os.ReadFile(filepath.Join("testdata", tc.capture))
 			if err != nil {
 				t.Fatal(err)
+			}
+			if tc.capture == "lsof-vanished-descriptor-linux.txt" {
+				// The last attempt reads the descriptor again from this host's
+				// procfs. Name a process that cannot exist, so that the result
+				// does not depend on the host: Linux PIDs are below
+				// PID_MAX_LIMIT, at most 4194304.
+				data = bytes.ReplaceAll(data, []byte("12345"), []byte("4194304"))
 			}
 			capture := filepath.Join(x.tmp, "capture")
 			if err := os.WriteFile(capture, bytes.ReplaceAll(data, []byte(`\0`), []byte{0}), 0o600); err != nil {
@@ -3232,8 +3241,10 @@ func TestSyntheticProcessProofLsofHelper(t *testing.T) {
 		out.WriteByte('\n')
 	}
 	if active {
+		// "{call}" lets each call report a different descriptor.
+		n := strconv.Itoa(call)
 		process(cfg.PID, cfg.Thread)
-		file(cfg.FD, cfg.Kind, "", "", cfg.Name)
+		file(strings.ReplaceAll(cfg.FD, "{call}", n), cfg.Kind, "", "", strings.ReplaceAll(cfg.Name, "{call}", n))
 	}
 	dev, ino := fmt.Sprintf("0x%x", id.dev), strconv.FormatUint(id.ino, 10)
 	if active && cfg.Scenario == "mismatched inode" {
