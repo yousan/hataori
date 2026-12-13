@@ -87,6 +87,9 @@ func TestNoKeyCaptureChild(t *testing.T) {
 	if mode == "exit" {
 		return
 	}
+	if mode == "exit-nonzero" {
+		os.Exit(23)
+	}
 	if mode == "flood" {
 		for {
 			fmt.Print(strings.Repeat("harness-output-limit ", 4096))
@@ -350,14 +353,15 @@ func TestNoKeyCaptureTermination(t *testing.T) {
 	siblingExit := make(chan error, 1)
 	go func() { siblingExit <- sibling.Wait() }()
 	defer func() { sibling.Process.Kill(); <-siblingExit }()
-	for _, mode := range []string{"exit", "flood"} {
+	for _, mode := range []string{"exit", "exit-nonzero", "flood"} {
 		t.Run(mode, func(t *testing.T) {
 			root := t.TempDir()
 			fixture, err := prepareNoKeyFixture(filepath.Join(root, "fixture"), noKeyScenario{})
 			if err != nil {
 				t.Fatal(err)
 			}
-			result, err := recordNoKeyPTY(noKeyChildCommand(t, mode), fixture, filepath.Join(root, "output"), 5*time.Second)
+			out := filepath.Join(root, "output")
+			result, err := captureNoKeyScenario(noKeyChildCommand(t, mode), fixture, out, 5*time.Second, noKeyScenario{}, "harness evidence only")
 			want := "pty-eof"
 			if mode == "flood" {
 				want = "output-limit"
@@ -367,6 +371,15 @@ func TestNoKeyCaptureTermination(t *testing.T) {
 			}
 			if mode == "exit" && result.Exit != "" {
 				t.Fatalf("successful child exit was lost: %+v", result)
+			}
+			if mode == "exit-nonzero" {
+				var metadata struct {
+					Result noKeyRecording `json:"result"`
+				}
+				b, err := os.ReadFile(filepath.Join(out, "metadata.json"))
+				if err != nil || json.Unmarshal(b, &metadata) != nil || metadata.Result.Exit != "exit status 23" || metadata.Result.Stop != "pty-eof" {
+					t.Fatalf("early nonzero exit metadata was lost: %s, %v", b, err)
+				}
 			}
 		})
 	}

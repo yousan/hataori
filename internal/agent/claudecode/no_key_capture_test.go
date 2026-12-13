@@ -147,9 +147,9 @@ func recordNoKeyPTY(argv []string, fixture noKeyFixture, out string, bound time.
 			result.Exit = waitErr.Error()
 		}
 		// Darwin can return EPERM for a group containing only zombies.
-		// Accept that pattern only after PTY EOF and a successful exit;
+		// Accept that pattern only after PTY EOF and a normal exit;
 		// other permission errors remain collection failures.
-		completedDarwin := runtime.GOOS == "darwin" && result.Stop == "pty-eof" && waitErr == nil && errors.Is(killErr, syscall.EPERM)
+		completedDarwin := runtime.GOOS == "darwin" && result.Stop == "pty-eof" && cmd.ProcessState != nil && cmd.ProcessState.Exited() && errors.Is(killErr, syscall.EPERM)
 		if killErr != nil && !errors.Is(killErr, syscall.ESRCH) && !completedDarwin {
 			err = errors.Join(err, killErr)
 		}
