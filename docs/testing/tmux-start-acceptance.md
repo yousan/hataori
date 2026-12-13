@@ -130,7 +130,8 @@ os.execv(REAL_CLAUDE, [REAL_CLAUDE, *sys.argv[1:]])
 Do not add secrets to this script. Verify its owner-only output and classify
 any other CLI probes separately. Compare the complete environments locally,
 normalizing **only** each run's `HATAORI_HOST_SOCKET` to a common token after
-verifying that it names that session's own relay. All other names/values must
+verifying that it names A's own session host or B's relay for that session.
+All other names/values must
 match; investigate any difference rather than silently dropping it. Publish
 only the comparison result and nonsecret variable names. If exact parity
 cannot be established, mark FAIL/NOT RUN with the reason. Preserve both
@@ -173,7 +174,9 @@ comments. Keep command output private until scrubbed.
    SessionStart arrives and the harmless prompt receives one answer. A login,
    onboarding or unknown dialog is not a trust pass. Do not bypass an unknown
    dialog or approve project settings to force progress. Missing trust output
-   is NOT RUN for that criterion. Repeat in the fresh A/B workspaces.
+   is NOT RUN for that criterion. Repeat in the fresh A/B workspaces. Preserve
+   each session's `terminal.log` and SessionStart in its `events.ndjson` from
+   `state/sessions/<session>/`, privately, then sanitize reviewable excerpts.
 3. For B, read `state/sessions/<session>/held.json` privately before exit.
    It must say `Holder: "tmux"`, `Owned: true`; decode its string-valued `Ref`
    JSON to obtain `socket`, `server`, `pane`, `dir`, and retain `Process` from
@@ -214,8 +217,10 @@ comments. Keep command output private until scrubbed.
 
 Use a fresh B fixture with no other sessions. First agent pane must be `%0`;
 otherwise stop and retain the fixture rather than deleting windows to renumber
-it. Keep the daemon running and suppress additional chat input during this
-sequence. Choose idle longer than the observation window.
+it. Suppress additional chat input during this sequence. Choose idle longer
+than the observation window. Temporarily pause only the fixture daemon below
+to make old-reference/new-server overlap observable; the server and agent
+remain running until the explicitly scoped server kill.
 
 1. Save `held.json`, the private session/process identity, event cursor and the
    complete pane inventory from the command above. Store the old socket/PID
@@ -223,7 +228,14 @@ sequence. Choose idle longer than the observation window.
    exactly the recorded fixture pane, server version >=3.2, no non-fixture
    windows/processes/work. Verify server PID/start time and agent process group
    against private process inspection. Never infer ownership from a prefix.
-2. Immediately recheck that inventory and the old server identity. Set
+2. Recheck the fixture daemon PID/start identity, arrange a second operator
+   shell that can resume that same process on failure, and pause it with
+   `kill -STOP "$fixture_daemon_pid"`. Confirm its stopped state and that
+   `held.json` still equals the saved old reference. Never pause a shared or
+   production daemon. On every subsequent failure, reverify its process
+   identity and resume it with `kill -CONT "$fixture_daemon_pid"` before
+   cleanup. Do not send control-API requests while it is stopped.
+   Immediately recheck the pane inventory and old server identity. Set
    `old_server_pid` only to the verified numeric PID. Kill only that server,
    with a tmux-side PID guard (the enclosing isolation must exclude concurrent
    users; the PID check alone cannot make an unrelated server disposable):
@@ -236,33 +248,43 @@ sequence. Choose idle longer than the observation window.
    Expected: the old server exits; `has-session` fails and its recorded process
    is gone. A refusal, surviving process or uncertain socket blocks the next
    step. Never signal a PID that has been reused.
-3. Promptly create a harmless replacement on the **same socket** after proving
-   the old server is gone, before the daemon releases the old reference where
-   possible (the existing fake test exercises this ordering deterministically):
+3. Create a harmless replacement on the **same socket** after proving the
+   old server is gone, while the fixture daemon remains paused:
 
    ```sh
    tmux -S "$fixture_socket" -f /dev/null new-session -d -s acceptance-replacement -P -F '#{socket_path} #{pid} #{session_id} #{pane_id} #{pane_pid}' 'exec sleep 600'
    ```
 
    Expected: a different server PID/start identity, same socket and same pane
-   `%0`; save the new pane/process identity and full inventory. If the pane ID
+   `%0`; save the new pane/process identity and full inventory. While that new
+   pane is alive, read the original `held.json` again and require it to equal
+   the saved old reference. Save this observation bracketed by replacement
+   inventories showing the same new server/pane/process still alive. These
+   observations must prove the old reference and new same-ID pane coexisted.
+   If the pane ID
    differs, PID identity is uncertain, or the replacement ends before checking,
-   mark the reuse check NOT RUN/FAIL, not PASS. Record the ordering/timestamps;
-   if the old reference was already released, do not claim the overlap case.
-4. Observe `hataori events --root "$fixture_root" --after "$event_cursor"`
+   mark the reuse check NOT RUN/FAIL, not PASS. If the old reference was already
+   released or coexistence cannot be proved, the reuse row is **NOT RUN**;
+   untouched replacement panes alone cannot pass it. Record all timestamps.
+   The fake test directly calls `Holder.Alive` with the old saved reference
+   after creating the replacement; it does not synchronize daemon release.
+4. Reverify the paused fixture daemon's PID/start identity, resume it with
+   `kill -CONT "$fixture_daemon_pid"`, and confirm it is no longer stopped.
+   Observe `hataori events --root "$fixture_root" --after "$event_cursor"`
    and `hataori thread --root "$fixture_root" "$thread_number"`. Expected:
    exactly one state transition to `asleep` with reason `interrupted`, no
    replacement session adoption or new provider launch; old `held.json` is
    removed, old agent/process group is gone, and the replacement pane/process
-   remains untouched until fixture cleanup. Allow 30 seconds, recording actual
+   remains untouched until fixture cleanup. Allow 30 seconds after resume, recording actual
    latency and event sequence. An API error or unreadable state is not a pass.
-   Save before/after replacement inventories, the event and absence of the old
+   Save the coexistence evidence, before/after replacement inventories, the event and absence of the old
    reference. Do not send a follow-up until this evidence is complete: a later
    deliberate resume is a new launch, not adoption of the replacement pane.
 
 ## Cleanup and result record
 
-Close only verified fixture threads with
+First resume any still-paused fixture daemon, after rechecking its process
+identity, as described above. Close only verified fixture threads with
 `hataori close --root "$fixture_root" "$thread_number"`; verify their agent
 groups are gone and non-agent panes are preserved. Stop only the recorded
 fixture daemon after checking its PID/start identity. For each disposable
@@ -288,7 +310,7 @@ evidence bundle. Record unavailable prerequisites explicitly.
 | Fresh private root/configuration; no unrelated work; tmux hooks absent | |
 | A/B holder / idle / adapter / observer version; safe environment facts | |
 | Hataori thread/session, provider session, socket/server, tmux session/window/pane aliases | |
-| Old/new server/process identity comparisons and observation ordering | |
+| Old/new server/process identity comparisons, daemon pause/resume and coexistence evidence | |
 | Cleanup inventory / retained artifacts / unresolved conditions | |
 
 | Check | Expected | Actual | Result | Sanitized evidence paths |
@@ -302,7 +324,7 @@ evidence bundle. Record unavailable prerequisites explicitly.
 | Stop | Accepted interrupt ends tool within ten seconds | | NOT RUN | |
 | Real CLI exit | Known exit matches persisted agent status | | NOT RUN | |
 | Disposable server loss | Only recorded server killed; old agent gone; asleep/interrupted once | | NOT RUN | |
-| Same-ID replacement | Different server, same socket/pane; no adoption or mutation | | NOT RUN | |
+| Same-ID replacement | Proven overlap with old reference; different server, same socket/pane; no adoption or mutation | | NOT RUN | |
 | Cleanup | Only fixture processes stopped; work/evidence retained | | NOT RUN | |
 
 Attach existing fake/CI evidence in a separately labeled background section,
