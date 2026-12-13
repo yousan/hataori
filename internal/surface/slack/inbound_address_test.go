@@ -153,3 +153,37 @@ func TestInboundAddressRefusesIncompleteOrAmbiguousFacts(t *testing.T) {
 		})
 	}
 }
+
+// A root message projected as a reply inside its own thread would attribute
+// the parent as thread input (issue #2383). A different bound root still
+// projects with its exact identity, text and flags.
+func TestInboundAddressRefusesReplyThatIsItsOwnRoot(t *testing.T) {
+	for _, kind := range []inboundMessageKind{inboundReply, inboundReplyBroadcast} {
+		t.Run(fmt.Sprintf("kind=%d/own root", kind), func(t *testing.T) {
+			m := inboundAddressExample()
+			m.Kind, m.Direct, m.Service = kind, true, true
+			m.Root = inboundAddressRoot()
+			m.Root.ID = m.ID
+			got, deliver, err := projectInboundAddress(m)
+			if err == nil || deliver || !reflect.DeepEqual(got, surface.Inbound{}) {
+				t.Fatalf("own-root reply produced %#v, %t, %v", got, deliver, err)
+			}
+		})
+		t.Run(fmt.Sprintf("kind=%d/different root", kind), func(t *testing.T) {
+			m := inboundAddressExample()
+			m.Kind, m.Direct, m.Service = kind, true, true
+			m.Root = inboundAddressRoot()
+			got, deliver, err := projectInboundAddress(m)
+			want := surface.Inbound{
+				Ref:     surface.MessageRef{Conv: surface.Conversation{Channel: m.Channel, Thread: m.Root.ID}, ID: m.ID},
+				Author:  m.Author,
+				Text:    m.Text,
+				Direct:  true,
+				Service: true,
+			}
+			if err != nil || !deliver || !reflect.DeepEqual(got, want) {
+				t.Fatalf("reply to a different root = %#v, %t, %v; want %#v", got, deliver, err, want)
+			}
+		})
+	}
+}
