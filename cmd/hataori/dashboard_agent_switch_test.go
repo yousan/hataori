@@ -182,11 +182,40 @@ func TestDashboardAgentSwitch(t *testing.T) {
 			}
 			switchTo("switch-away", secondAgent, "second-requested-model", "low", "second-reported-model", "high")
 			back := switchTo("switch-back", fake.Name, "back-model", "medium", "back-model", "medium")
+			// Observe every DOM update across the outage: checking only the
+			// final values could miss an old snapshot repaired by a later read.
+			b.eval(fmt.Sprintf(`(() => {
+				const want = JSON.stringify([%q, %q, %q]);
+				window.__agentSwitchOldViews = [];
+				window.__agentSwitchObserver = new MutationObserver(() => {
+					const d = document.querySelector('.details [data-details="%d"]');
+					const values = ['agent', 'model', 'effort'].map(key => d?.querySelector('[data-field="' + key + '"] dd')?.textContent ?? null);
+					if (JSON.stringify(values) !== want) window.__agentSwitchOldViews.push(values);
+				});
+				window.__agentSwitchObserver.observe(document.querySelector('.details'), {subtree: true, childList: true, characterData: true});
+			})()`, back.Agent, back.Model, back.Effort, id), nil)
 			c.Close()
 			stop()
 			b.until("the disconnected stream", `document.querySelector('.live')?.dataset.live === 'off'`)
 			b.call("Network.enable", map[string]any{})
 			b.call("Network.emulateNetworkConditions", map[string]any{"offline": true, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1})
+			// Count successful real JSON reads, without replacing their data.
+			// A live mark alone appears before reconnect's list/history reads.
+			b.eval(fmt.Sprintf(`(() => {
+				const fetch = window.fetch.bind(window);
+				window.__agentSwitchReads = {list: 0, history: 0};
+				window.fetch = async (...args) => {
+					const response = await fetch(...args);
+					const url = new URL(args[0], location.href);
+					const key = url.pathname === '/api/threads' ? 'list' :
+						url.pathname === '/api/thread' && url.searchParams.get('thread') === '%d' && url.searchParams.get('events') === '20' ? 'history' : null;
+					if (key && response.ok) {
+						const json = response.json.bind(response);
+						response.json = async () => {const value = await json(); window.__agentSwitchReads[key]++; return value;};
+					}
+					return response;
+				};
+			})()`, id), nil)
 			runDaemon(t, r.root)
 			c, err = wire.Dial(r.root)
 			if err != nil {
@@ -195,6 +224,8 @@ func TestDashboardAgentSwitch(t *testing.T) {
 			defer c.Close()
 			b.call("Network.emulateNetworkConditions", map[string]any{"offline": false, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1})
 			b.until("the reconnected stream on the same page", `window.__agentSwitchDocument === true && document.querySelector('.live')?.dataset.live === 'on'`)
+			b.until("reconnect's successful list and Details history reads", `window.__agentSwitchReads.list > 0 && window.__agentSwitchReads.history > 0`)
+			b.eval(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))`, nil)
 			matches(back)
 			// A further real turn refreshes the page after it reads historical
 			// session events on reconnect; neither old session may replace back.
@@ -208,6 +239,11 @@ func TestDashboardAgentSwitch(t *testing.T) {
 			events := allEvents(t, c, id)
 			b.until("the post-reconnect events to catch up", fmt.Sprintf(`Number(document.querySelector('.live')?.dataset.pos) >= %d`, events[len(events)-1].Pos))
 			matches(settled(fake.Name, "back-model", "medium"))
+			var oldViews [][]any
+			b.eval(`window.__agentSwitchObserver.disconnect(); window.__agentSwitchOldViews`, &oldViews)
+			if len(oldViews) != 0 {
+				t.Fatalf("Details regressed during reconnect: %v", oldViews)
+			}
 		})
 	}
 }
