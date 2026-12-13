@@ -30,6 +30,7 @@ binary revisions and reconcile any differences with these sources:
 | Fixture assertions: keys, queries, requests, reset/asleep | [terminal pane tests](../../cmd/hataori/dashboard_terminal_pane_test.go) |
 | Prior synthetic evidence and its byte-observation limits | [Read-only receipt](../evidence/dashboard-readonly-acceptance/readonly-terminal.md) |
 | Provider environment and included-usage isolation | [adapter](../../internal/agent/claudecode/adapter.go) (`baseEnv`), [environment contract](../configuration.md#environment-variables), [real-Claude guidance](../testing.md#claude-code) |
+| Fixture session shutdown without removing work | [CloseThread contract](../../internal/control/control.go), [close implementation](../../internal/core/close.go) |
 | Delivery checks and documentation filtering | [Testing](../testing.md#the-merge-gate), [CI workflow](../../.github/workflows/ci.yml), [filters](../../.github/filters.yml) |
 
 The portable discovery implementation invokes `ps` and tmux, not `/proc`.
@@ -126,7 +127,7 @@ rows `NOT RUN`; no unsupported CLI `start` command is implied.
 The harness supplies a harmless, bounded real-Claude turn, for example
 printing a unique marker and waiting briefly before returning a final
 marker, entirely within `WORK`. Record its exact input/action privately.
-It must supply observable start/output/end events without external services,
+It must supply observable start/output/end events without other external services,
 additional chat posts, provider login or unrelated work. Real-agent launch
 and usage remain the parent's authorization, not this PR's execution.
 
@@ -137,13 +138,21 @@ monotonic timeline. Redact credentials before exporting any capture. Record
 expected/actual separately: an empty screen alone cannot distinguish a
 permission refusal from a discovery failure.
 
+For each platform, begin with `ROOT-OFF` and have the fixture harness launch
+its real Claude thread. Record that root's `THREAD`, session-host/CLI process
+identities and terminal device before A and B1. B2 switches to `ROOT-ON`,
+where a new real thread must be launched and A repeated before B3–5 and C.
+Never reuse another root's thread number, session or terminal association.
+Give the off/on observations separate subrows in the evidence record.
+
 ### A. Real Claude state, output and terminal
 
 1. As `VIEWER`, follow `THREAD` in the tree/table and open its tab. Capture
    the corresponding `"$BIN" thread --root "$ROOT" "$THREAD"` snapshots and
    `"$BIN" events --root "$ROOT"` events around the harness's bounded turn.
    Expected: browser state and last output follow the actual events within
-   two seconds (design §7.2), and terminal output follows the real CLI.
+   two seconds (Appendix E's read-only criteria), and terminal output follows
+   the real CLI.
    Record timestamps, turn identity, terminal markers and final output;
    do not treat a synthetic fixture's marker as the real-Claude result.
 2. Compare the browser terminal with the authorized fixture's output capture.
@@ -162,12 +171,18 @@ For each isolated root, retain its configuration identity and authenticate
 fresh sessions for that root. Do not carry a token across the off/on runs.
 
 1. With `ROOT-OFF`, confirm both fixture devices exist independently. As
-   `OWNER` and `VIEWER`, unfold the host-terminal tree. Expected: no host
+   `OWNER` and `VIEWER`, inspect the tree/list. The host node itself should
+   be absent, so there is no host node to unfold. Expected: no host
    terminal rows and `GET /api/hostterminals` gives fixed 403 `Forbidden`.
    A read of the known fixture pane at `/api/hostscreen?pane=<pane id>`
    gives 404, with no screen data, for both profiles.
-2. Stop only this foreground fixture daemon (Ctrl-C in its launch terminal),
-   retaining its root/work. Start `ROOT-ON`; repeat as `OWNER`. Expected:
+2. Follow [Stop and retain](#stop-and-retain) for `ROOT-OFF`, closing its
+   recorded fixture thread before stopping its daemon. Start `ROOT-ON`;
+   have the harness launch a new real Claude thread and record its distinct
+   root/thread/process/PTY association. Repeat A with fresh sessions for
+   this root. Verify that its recorded agent PTY is live before testing
+   owned-terminal exclusion; absence of any agent PTY is not a passing
+   exclusion test. Then repeat discovery as `OWNER`. Expected:
    `GET /api/hostterminals` succeeds and lists `TMUX` and `OTHER`, excluding
    hataori-owned session terminals. Unfold the initially folded host node.
 3. Open `TMUX`. Expected: its screen and device/session/window/pane metadata,
@@ -263,17 +278,37 @@ unexpected work changes or a required environment that was not supplied.
 Record `FAIL` for a measured contradiction, `NOT RUN` for unavailable
 observation, and preserve the evidence; do not retry until green.
 
-Close only the fixture browser profiles and stop only the foreground daemons
-started above, using their own launch terminals. A running fixture turn
-must finish or be handed back to the operator before shutdown. The operator
-stops only `TMUX`'s and `OTHER`'s recorded processes after verifying their
-current identity against the launch inventory; a stale PID alone is not
-authority. Never use a shared tmux `kill-server`, process-name kill, workspace
+Use this shutdown before switching roots and at final exit. After all
+measurement windows end, close only the fixture browser profiles. A running
+fixture turn must finish first. While its daemon still runs, confirm that
+`THREAD` belongs to the current disposable `ROOT` and has no pending input,
+open question or background work, then close only that recorded thread:
+
+```sh
+"$BIN" thread --root "$ROOT" "$THREAD"
+"$BIN" close --root "$ROOT" "$THREAD"
+```
+
+`close` ends the fixture's agent and closes the thread while keeping its
+workspace; it is cleanup, not a display-only input probe. A running turn,
+open question, starting session or pending/background work can refuse it.
+Do not force it or substitute `remove`. Verify the recorded CLI and session
+host have exited and their fixture PTY is gone using the fixture inventory;
+turn completion or a `closed` label alone is not process-exit evidence.
+Then stop only this foreground daemon with Ctrl-C in its launch terminal.
+Daemon shutdown alone does not stop session hosts or Claude processes.
+
+The operator stops only `TMUX`'s and `OTHER`'s recorded processes after
+verifying their current identity against the launch inventory; a stale PID
+alone is not authority. Never use a shared tmux `kill-server`, process-name kill, workspace
 reset, `remove`, recursive directory deletion or provider logout. Retain the
 roots, `WORK`, input logs and before/after inventories for operator review.
-If a fixture cannot be safely stopped, leave it to its operator and record
-that fact. Confirm unrelated terminals/work were untouched without opening
-or capturing their content. Cleanup here is stop-and-retain, not deletion.
+If a thread cannot be closed or a process cannot be verified as stopped,
+pause the root switch/exit and hand that exact fixture back to its operator,
+recording its outstanding process identities privately. Do not call cleanup
+complete or silently leave it running. Confirm unrelated terminals/work were
+untouched without opening or capturing their content. Cleanup here is
+stop-and-retain, not deletion.
 
 ## Blank evidence record
 
@@ -327,8 +362,9 @@ The baseline contains `TestDashboardHostTerminalsRoute`,
 and `TestDashboardTerminalPaneResetAndAsleep` in the source table above.
 The first two start tmux fixtures and remain CI-only. The latter two use
 fake agents and browser helpers; they cannot discharge a real-Claude or
-real-Mac row. This preparation selects no real-provider test and requires
-no runtime-package test for its single documentation addition.
+real-Mac row. This preparation's documentation verification selects no
+runtime-package or real-provider test. Delivery still retains the applicable
+repository checks and landing thread's merge gate.
 
 Check Markdown structure and relative file/heading links, `git diff --check`,
 `gofmt -l .` (empty) and `GOMAXPROCS=4 go vet ./...`. No repository-wide
