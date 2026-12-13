@@ -129,6 +129,7 @@ func examples(t *testing.T) map[string]any {
 		"Link":                 linkArgs{ID: exampleID, Link: control.LinkRef{Client: "discord", Channel: "C0999", Thread: ""}},
 		"Remove":               removeArgs{ID: exampleID},
 		"Reopen":               reopenArgs{ID: exampleID},
+		"SwitchAgent":          control.SwitchAgentRequest{ID: exampleID, Key: "M0791", Agent: "codex", Model: "gpt-5.5", Effort: "medium"},
 		"TakeIn":               control.TakeInRequest{Window: "tmux:/tmp/tmux-1000/default,4242,%4", Scope: "C0123", Key: "take-1"},
 		"Release":              releaseArgs{ID: exampleID},
 		"Trust":                trustArgs{ID: exampleID, Session: 3, Files: []string{".mcp.json"}},
@@ -222,8 +223,9 @@ func examples(t *testing.T) map[string]any {
 			Checks: control.ForgeChecks{Commit: "9fceb02d0ae598e95dc970b74767f19372d61af8", State: "pending", Items: []control.ForgeCheck{
 				{Kind: "check_run", Name: "test", State: "completed", Conclusion: "success", URL: "https://forge.example.com/acme/widgets/runs/5"},
 				{Kind: "status", Name: "deploy/preview", State: "pending"}}}}},
-		"Remind": control.RemindAnswer{Number: 3, At: exampleTime},
-		"Files":  control.FilesAnswer{File: &control.ScopeFile{Path: "notes/plan.md", Size: 19, Version: exampleVersion}},
+		"Remind":      control.RemindAnswer{Number: 3, At: exampleTime},
+		"SwitchAgent": int64(8),
+		"Files":       control.FilesAnswer{File: &control.ScopeFile{Path: "notes/plan.md", Size: 19, Version: exampleVersion}},
 		"Limits": []control.AgentLimits{{Agent: "claude-code", At: exampleTime, Every: 300, Windows: []control.LimitWindow{
 			{Name: "five_hour", Minutes: 300, Used: 4, Resets: &exampleTime},
 			{Name: "seven_day", Minutes: 10080, Used: 21, Resets: &exampleTime}}}},
