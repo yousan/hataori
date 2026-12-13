@@ -215,8 +215,8 @@ thread or put the unrelated sentinel under that app-server.
    Retain that shell to reap its child. Save the pre-command process inventory
    now, including the fixture daemon and sentinel. Record the sentinel's
    identity below and verify it is not descended from the daemon, host, app-server
-   or command tree. Its ten-minute lifetime exceeds this sequence and cleanup;
-   an expired sentinel is not proof of preservation.
+   or command tree. Its ten-minute lifetime exceeds this six-minute sequence;
+   it can expire during cleanup. An expired sentinel is not preservation proof.
 2. Post one fresh order in the fixture channel:
 
    ```text
