@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -30,7 +29,6 @@ type sshFixture struct {
 	user                               string
 	port                               int
 	server                             *exec.Cmd
-	serverDone                         chan error
 	resident                           *worker.Resident
 	binding                            workerproto.Binding
 	mu                                 sync.Mutex
@@ -78,7 +76,10 @@ func newSSHFixture(t *testing.T, extra ...string) *sshFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) }) // Exclusively this fixture's new data.
-	f := &sshFixture{t: t, dir: dir, user: me.Username, clientConfig: filepath.Join(dir, "client.conf"), serverDone: make(chan error, 1)}
+	if record := os.Getenv(fixtureLifetimeEnv); record != "" {
+		writePrivate(t, filepath.Join(record, "fixture-dir"), []byte(dir))
+	}
+	f := &sshFixture{t: t, dir: dir, user: me.Username, clientConfig: filepath.Join(dir, "client.conf")}
 	for _, name := range []string{"host", "client", "wrong"} {
 		if out, err := exec.Command(keygen, "-q", "-t", "ed25519", "-N", "", "-C", "worker-fixture", "-f", filepath.Join(dir, name)).CombinedOutput(); err != nil {
 			t.Fatalf("fixture keygen: %v %s", err, out)
@@ -97,37 +98,7 @@ func newSSHFixture(t *testing.T, extra ...string) *sshFixture {
 	listener.Close()
 	config := append(extra, []string{fmt.Sprintf("ListenAddress 127.0.0.1:%d", f.port), "HostKey " + filepath.Join(dir, "host"), "AuthorizedKeysFile " + filepath.Join(dir, "authorized_keys"), "PidFile " + filepath.Join(dir, "server.pid"), "UsePAM no", "PasswordAuthentication no", "KbdInteractiveAuthentication no", "PubkeyAuthentication yes", "StrictModes no", "LogLevel ERROR", "PermitUserEnvironment no", "AllowAgentForwarding no", "X11Forwarding no"}...)
 	writePrivate(t, filepath.Join(dir, "server.conf"), []byte(strings.Join(config, "\n")+"\n"))
-	log, err := os.OpenFile(filepath.Join(dir, "server.log"), os.O_CREATE|os.O_WRONLY, 0600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	command := exec.Command(sshd, "-D", "-e", "-f", filepath.Join(dir, "server.conf"))
-	command.Stderr = log
-	if err := command.Start(); err != nil {
-		log.Close()
-		t.Fatal(err)
-	}
-	f.server = command
-	go func() { f.serverDone <- command.Wait() }()
-	t.Cleanup(func() {
-		// Only the foreground sshd PID this fixture started, never a pidfile/name.
-		command.Process.Signal(syscall.SIGTERM)
-		select {
-		case <-f.serverDone:
-		case <-time.After(2 * time.Second):
-			command.Process.Kill()
-			<-f.serverDone
-		}
-		log.Close()
-	})
-	eventually(t, "isolated sshd listener", func() bool {
-		c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", f.port), 100*time.Millisecond)
-		if err == nil {
-			c.Close()
-			return true
-		}
-		return false
-	})
+	f.server = startFixtureSSHD(t, dir, f.port)
 	hostPub, err := os.ReadFile(filepath.Join(dir, "host.pub"))
 	if err != nil {
 		t.Fatal(err)
