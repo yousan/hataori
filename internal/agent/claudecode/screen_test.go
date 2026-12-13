@@ -195,6 +195,55 @@ func TestTrustDialogAnsweredAsCaptured(t *testing.T) {
 	}
 }
 
+// The #1516 start as captured (2.1.340): the dialog with the cursor on
+// "No, exit", then the CLI's questions to the terminal with ESC ( B and SI,
+// then the redraw after Down with the cursor on yes. Enter must follow that
+// redraw, whether the questions settle on their own or arrive with it.
+func TestTrustDialogAfterShiftInAsCaptured(t *testing.T) {
+	raw := readScreen(t, "testdata/2.1.340/trust_shift_in/terminal.raw")
+	questions := bytes.Index(raw, []byte("\x1b[>0q"))
+	redraw := bytes.Index(raw, []byte("\x1b[1D\x1b[4B"))
+	exit := bytes.Index(raw, []byte("\x1b[?1006l"))
+	if questions < 0 || redraw < questions || exit < redraw ||
+		!bytes.Contains(raw[questions:redraw], []byte("\x1b(B\x0f")) ||
+		!bytes.Contains(raw[redraw:exit], []byte("❯\x1b[4GYes, I trust this folder")) {
+		t.Fatal("the capture is not where the test expects it")
+	}
+	for _, tc := range []struct {
+		name   string
+		chunks [][]byte
+	}{
+		{"questions settle before the redraw", [][]byte{raw[questions:redraw], raw[redraw:exit]}},
+		{"questions with the redraw", [][]byte{raw[questions:exit]}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := screenCodec("<workspace>") // the dialog's path, as scrubbed
+			keys, now := settle(c, raw[:questions], time.Now())
+			if keys != "down" {
+				t.Fatalf("keys %q for the dialog, want down", keys)
+			}
+			for i, chunk := range tc.chunks {
+				var all Actions
+				all = merge(all, c.Decode(agent.Screen, chunk))
+				for range 5 {
+					now = now.Add(time.Second)
+					all = merge(all, c.Tick(now))
+				}
+				want := ""
+				if i == len(tc.chunks)-1 {
+					want = "enter"
+				}
+				if keysOf(all) != want || len(all.Events) != 0 {
+					t.Fatalf("chunk %d: keys %q events %+v; want %q and no event", i+1, keysOf(all), all.Events, want)
+				}
+			}
+			if keys, _ := settle(c, nil, now); keys != "" {
+				t.Fatalf("another key %q after confirmation", keys)
+			}
+		})
+	}
+}
+
 // A screen the renderer cannot read gets no key, even when the dialog was
 // drawn before: a reset, an erasure it does not know, the alternate screen.
 func TestUnreadableScreenGetsNoKey(t *testing.T) {
