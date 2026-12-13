@@ -60,7 +60,8 @@ Write `ROOT/config/hataori.json`, mode 600 (the daemon refuses any group or othe
 {
   "owner": "<owner name>",
   "people": [
-    {"name": "<owner name>", "ids": ["discord:<owner's user id on SERVER>"]}
+    {"name": "<owner name>", "ids": ["discord:<owner's user id on SERVER>"]},
+    {"name": "supervisor", "ids": ["supervisor:<CHAN id>"]}
   ],
   "trigger": "!hataori",
   "host_terminals": true,
@@ -69,6 +70,7 @@ Write `ROOT/config/hataori.json`, mode 600 (the daemon refuses any group or othe
       "key": "<CHAN id>",
       "client": "discord",
       "enabled": true,
+      "people": ["supervisor"],
       "supervisor": {"autonomy": "act"}
     }
   ],
@@ -83,6 +85,7 @@ Write `ROOT/config/hataori.json`, mode 600 (the daemon refuses any group or othe
 ```
 
 - `host_terminals: true` lists the host's terminals for the owner and makes the daemon take the plugin's reports ([top-level keys](../configuration.md#top-level-keys)). `host_input` stays off: nothing in this procedure types into a pane through the dashboard.
+- The person `supervisor`, with the id `supervisor:<CHAN id>` and listed in the scope's `people`, is what lets the supervisor's tools send at all; without it the daemon logs one line at start and step A5's `send_to_thread` is refused under every `autonomy` ([`scopes[].supervisor`](../configuration.md#scopessupervisor), "Its tools need a person").
 - `supervisor.autonomy: "act"` lets the supervisor's `send_to_thread` go to the thread without a proposal ([`scopes[].supervisor`](../configuration.md#scopessupervisor)). With the default `"propose"`, the supervisor order of step A5 needs a person's approval first; record which value was used.
 - `dashboard: {}` serves the loopback listener on `127.0.0.1:7466`; `hataori signin --root ROOT` prints a sign-in link for it.
 - `adapters.claude-code` may name `command` when `claude` is not on `PATH` ([`adapters.claude-code`](../configuration.md#adaptersclaude-code)).
@@ -90,10 +93,12 @@ Write `ROOT/config/hataori.json`, mode 600 (the daemon refuses any group or othe
 ### S3. Start the daemon
 
 ```sh
-hataori run --root ROOT 2> <log file outside the repository>
+CLAUDE_CONFIG_DIR=CFG hataori run --root ROOT 2> <log file outside the repository>
 ```
 
-Expected: the daemon starts and its Discord client connects; `hataori threads --root ROOT` prints nothing on standard output and no "not connected" line on standard error.
+The daemon passes its own `CLAUDE_CONFIG_DIR` to every Claude Code session it launches (`baseEnv` in `internal/agent/claudecode/adapter.go`): the supervisor's, and in A8 the resumed one. Setting `CLAUDE_CONFIG_DIR=CFG` here keeps them on the fixture's configuration and login, not the operator's own.
+
+Expected: the daemon starts and its Discord client connects; its log has no line saying the supervisor's tools need a person; `hataori threads --root ROOT` lists only the scope's supervisor thread on standard output and no "not connected" line on standard error.
 
 ### S4. The plugin, into `CFG` only
 
