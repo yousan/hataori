@@ -35,10 +35,11 @@ func TestDisposableSSHFixtureRun(t *testing.T) {
 	client := w.current.command.Process.Pid
 	w.mu.Unlock()
 	writePrivate(t, filepath.Join(dir, "client.pid"), []byte(strconv.Itoa(client)))
-	daemon, ok := proctest.PID(filepath.Join(f.dir, "daemon.pid"))
+	daemon, ok := proctest.PID(filepath.Join(f.dir, "server.pid"))
 	if !ok {
 		t.Fatal("cannot identify fixture daemon")
 	}
+	writePrivate(t, filepath.Join(dir, "daemon.pid"), []byte(strconv.Itoa(daemon)))
 	pids := []int{f.server.Process.Pid, daemon}
 	// Record the real daemon's live connection descendants, not only its
 	// listener. The client stays connected when the owning run is killed.
@@ -161,7 +162,13 @@ func TestSSHFixtureEndsWithItsTestRun(t *testing.T) {
 			}
 			// Keep the normal-cleanup pipe open after the owner dies. Thus
 			// EOF cannot mask missing EndWithTest wiring in the guardian.
-			if mode == "killed" {
+			// A reverted direct sshd launch has no guardian pipe to hold;
+			// it must still reach the parent-death assertions below.
+			daemon, ok := proctest.PID(filepath.Join(dir, "daemon.pid"))
+			if !ok {
+				t.Fatal("cannot identify recorded sshd")
+			}
+			if mode == "killed" && pids[0] != daemon {
 				control := holdFixtureControl(t, run.Process.Pid, pids[0])
 				t.Cleanup(func() { control.Close() })
 			}
@@ -196,7 +203,7 @@ func TestSSHFixtureEndsWithItsTestRun(t *testing.T) {
 			if proctest.Ended(sentinel.Process.Pid) {
 				t.Fatal("unrelated sentinel ended")
 			}
-			t.Logf("%s: guardian, daemon and %d descendants ended in %s; sentinel survived", mode, len(pids)-2, time.Since(started))
+			t.Logf("%s: all %d recorded fixture processes ended in %s; sentinel survived", mode, len(pids), time.Since(started))
 		})
 	}
 }
