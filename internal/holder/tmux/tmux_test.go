@@ -47,6 +47,9 @@ func newServer(t *testing.T) *server {
 // run runs a tmux command on the test's server.
 func (s *server) run(args ...string) string {
 	s.t.Helper()
+	for i, a := range args {
+		args[i] = s.ownedClosingProgram(a)
+	}
 	cmd := exec.Command(s.tmux, append([]string{"-S", s.sock, "-f", "/dev/null"}, args...)...)
 	cmd.Env = env()
 	out, err := cmd.CombinedOutput()

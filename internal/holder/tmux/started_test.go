@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"os/exec"
@@ -651,7 +652,7 @@ func TestStopEndsWhatADeadAgentLeft(t *testing.T) {
 			}
 			child := filepath.Join(s.dir, "child")
 			w, err := h.Start(t.Context(), dir, holder.Spec{Terminal: true,
-				Argv: []string{"/bin/sh", "-c", "trap '' HUP; sleep 600 & echo $! >> " + child + "; sleep 0.3; exit 3"}})
+				Argv: []string{"/bin/sh", "-c", s.orphanScript(child)}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1091,6 +1092,13 @@ func TestStopBesideAnUnreapedProcess(t *testing.T) {
 // unreaped starts a process in its own group as it was, does not reap it, and
 // stays, in another group, until the file made is removed.
 func unreaped(made string) error {
+	lifetime, err := registerFixtureProcess(filepath.Join(filepath.Dir(made), "owner"))
+	if err != nil {
+		return err
+	}
+	defer lifetime.Close()
+	go func() { io.Copy(io.Discard, lifetime); os.Exit(2) }()
+
 	signal.Ignore(syscall.SIGHUP, syscall.SIGINT)
 	pgid := syscall.Getpgrp()
 	if err := syscall.Setpgid(0, 0); err != nil {
@@ -1377,6 +1385,8 @@ func TestMain(m *testing.M) {
 	if len(os.Args) == 3 {
 		var err error
 		switch os.Args[1] {
+		case "fixture-sleep":
+			err = fixtureSleepMain(os.Args[2])
 		case "exec":
 			err = ExecMain(os.Args[2])
 		case "unreaped":

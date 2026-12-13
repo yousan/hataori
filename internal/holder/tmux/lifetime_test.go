@@ -256,6 +256,7 @@ func fixtureClient(dir, prog, mode string, args []string) error {
 }
 
 type fixtureRequest struct {
+	Register  *fixtureProcess
 	Stop      bool
 	Args, Env []string
 	Dir       string
@@ -448,7 +449,9 @@ func TestPrivateServerMonitor(t *testing.T) {
 		}
 		return errors.New("owned foreground server did not create its socket")
 	}
+	var registrations []fixtureRegistration
 	cleanup := func(rescuing bool) {
+		closeFixtureRegistrations(registrations)
 		if !foreground {
 			adopted, err := adoptedFixtureServers()
 			if err != nil {
@@ -481,6 +484,12 @@ func TestPrivateServerMonitor(t *testing.T) {
 		}
 	}
 	allEnded := func() bool {
+		for _, r := range registrations {
+			ended, err := fixtureEnded(r.Process)
+			if err != nil || !ended {
+				return false
+			}
+		}
 		for _, p := range servers {
 			if !proctest.Ended(p.Pid) {
 				return false
@@ -489,6 +498,8 @@ func TestPrivateServerMonitor(t *testing.T) {
 		return true
 	}
 	closing := false
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
 	json.NewEncoder(os.Stdout).Encode(dir)
 	for {
 		select {
@@ -498,6 +509,14 @@ func TestPrivateServerMonitor(t *testing.T) {
 			reply := fixtureReply{}
 			if err := json.NewDecoder(conn).Decode(&request); err != nil {
 				reply.Code, reply.Stderr = 1, []byte(err.Error())
+			} else if request.Register != nil {
+				if closing || !fixtureDescendant(*request.Register, servers) {
+					reply.Code, reply.Stderr = 1, []byte("unproven fixture registration")
+				} else {
+					registrations = append(registrations, fixtureRegistration{*request.Register, conn})
+					json.NewEncoder(conn).Encode(reply)
+					continue
+				}
 			} else if request.Stop {
 				closing = true
 				cleanup(true)
@@ -524,6 +543,8 @@ func TestPrivateServerMonitor(t *testing.T) {
 			}
 			json.NewEncoder(conn).Encode(reply)
 			conn.Close()
+		case <-tick.C:
+			// Registered helpers may exit just after their lifetime socket closes.
 		case err := <-ended:
 			ended = nil
 			closing = true
@@ -616,6 +637,20 @@ func TestPrivateServerSacrifice(t *testing.T) {
 	if err := json.Unmarshal(waitFile(t, filepath.Join(out, "pipe.json")), &pipe); err != nil {
 		t.Fatal(err)
 	}
+	orphanDir := filepath.Join(s.dir, "8")
+	if err := os.Mkdir(orphanDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	orphanFile := filepath.Join(s.dir, "orphan-pid")
+	orphanWindow, err := h.Start(t.Context(), orphanDir, holder.Spec{Terminal: true, Argv: []string{"/bin/sh", "-c", s.orphanScript(orphanFile)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	orphanPID, err := strconv.Atoi(strings.TrimSpace(string(waitFile(t, orphanFile))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.wait("orphan pane did not exit", func() bool { return proctest.Ended(orphanWindow.Process) })
 	direct := exec.Command(self, "leader", filepath.Join(out, "direct"))
 	if err := direct.Start(); err != nil {
 		t.Fatal(err)
@@ -627,7 +662,7 @@ func TestPrivateServerSacrifice(t *testing.T) {
 		t.Fatal("private server identity unknown")
 	}
 	report := fixtureReport{Socket: s.sock, Roles: map[string]fixtureProcess{"server": server, "pipe": pipe}, Parents: map[string]int{}}
-	for role, pid := range map[string]int{"pane": w.Process, "pane-child": child, "direct": direct.Process.Pid, "monitor": s.monitor} {
+	for role, pid := range map[string]int{"pane": w.Process, "pane-child": child, "direct": direct.Process.Pid, "monitor": s.monitor, "orphan": orphanPID} {
 		p, ok := fixtureIdentity(pid)
 		if !ok {
 			t.Fatalf("unknown %s identity", role)
@@ -644,6 +679,9 @@ func TestPrivateServerSacrifice(t *testing.T) {
 				report.Parents[role] = m.parent
 			}
 		}
+	}
+	if report.Parents["orphan"] == orphanWindow.Process || proctest.Ended(orphanPID) {
+		t.Fatal("registered child did not outlive its pane parent")
 	}
 	b, err := json.Marshal(report)
 	if err != nil {

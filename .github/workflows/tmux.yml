@@ -120,6 +120,29 @@ jobs:
           cat "$RUNNER_TEMP/lifetime-mutant.log"
           grep -q 'fixture processes survived test-run death' "$RUNNER_TEMP/lifetime-mutant.log"
 
+      - name: Reject removal of detached helper lifetime binding
+        run: |
+          set -eu
+          source=internal/holder/tmux/lifetime_test.go
+          cp "$source" "$RUNNER_TEMP/registration-before-mutant.go"
+          trap 'cp "$RUNNER_TEMP/registration-before-mutant.go" "$source"' EXIT
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          p = Path("internal/holder/tmux/lifetime_test.go")
+          s = p.read_text()
+          before = 'closeFixtureRegistrations(registrations)'
+          after = 'if os.Getenv(fixtureReportEnv) == "" || rescuing { closeFixtureRegistrations(registrations) }'
+          assert s.count(before) == 1
+          p.write_text(s.replace(before, after))
+          PYTHON
+          if go test -v -count=1 -timeout 2m -run '^TestPrivateServerEndsWithKilledTestRun$' ./internal/holder/tmux > "$RUNNER_TEMP/registration-mutant.log" 2>&1; then
+            cat "$RUNNER_TEMP/registration-mutant.log"
+            echo "Regression accepted removal of orphan lifetime binding"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/registration-mutant.log"
+          grep 'fixture processes survived test-run death' "$RUNNER_TEMP/registration-mutant.log" | grep -q orphan
+
   tmux:
     needs: changes
     # Pull requests run the matrix only when they change the tmux-dependent
