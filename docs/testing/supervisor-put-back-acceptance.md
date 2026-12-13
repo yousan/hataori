@@ -49,6 +49,16 @@ primitive checks. Additional two-file/integration scenarios below are planned
 checks, not commands or tests already shipped. Do not add a live command or
 invent an approval payload to fill a missing harness.
 
+The listed tests assert bounded subsets of the checks below; their normal
+output does not export full digests, inode/access inventories or attempt
+records, and their temporary directories are torn down on exit. Save test
+output as bounded baseline evidence only. Full row PASS requires a separately
+reviewed disposable harness or in-test observation that captures the required
+facts **before** fixture teardown, retaining copies in the private evidence
+directory. Until that capture exists, leave the uncovered observations NOT RUN;
+do not reconstruct them from a passing test log. Preparing this document adds
+no harness or test instrumentation.
+
 1. Record revision, OS, architecture, filesystem/access-model assumptions,
    fixture ownership and exact selector/subcase. Serialize **all** source and
    state writers, including open descriptors and parent namespace changes,
@@ -69,11 +79,17 @@ invent an approval payload to fill a missing harness.
    source, private snapshot/preparation state, restore attempt history and both
    sentinels. Record relative names, object types, symlink targets without
    following them, device/inode identities, link counts, UID/mode/ACL facts,
-   existence and raw-byte digests for regular files. Preserve every previously
-   recorded object. A deliberate injected edit is the comparison baseline for
-   refusal; distinguish it from any operation-induced change.
+   existence and raw-byte digests for regular files. Apart from the named
+   injection, preserve every previously recorded object. An injected edit is
+   the comparison baseline for refusal; distinguish it from any
+   operation-induced change.
 5. Save the error, `Status`, `Attempt`, `RetentionLinked` and `Mutated` independently.
-   Reopen private roots and verify both prepared versions by bound readback.
+   Reopen private roots. For intact, published preparations, verify both
+   versions by bound readback. For deliberately corrupt/missing evidence,
+   require verification to reject it and preserve the post-injection baseline
+   plus the independent original/displaced byte copies. Where no usable
+   preparation exists (including unsupported platforms), require refusal and
+   no usable reference, rather than successful readback.
    Compare raw bytes as well as digests; verify the actual displaced inode's
    retained name where applicable. New attempt evidence may be added, but no
    existing evidence, unrelated work or sentinel may disappear or be overwritten.
@@ -140,6 +156,27 @@ Selectors in a row all reside in its linked test file(s).
 | P7: preparation/restore process interruption | `TestPutBackPreparationCrash`, `TestPutBackRestoreCrashBoundaries` | Use the boundary matrix below; no partial publication is usable, both prepared versions and sentinels survive, and any displaced live inode remains recoverable. These are process exits, not power-loss proof. |
 | P8: read-only inventory; corrupt/missing/linked evidence; interrupted publication; scan limits and swaps | `TestPutBackInventoryVerifiedScopeAndNoBodies`, `TestPutBackInventoryCorruptMissingAndLinkedEvidence`, `TestPutBackInventoryInterruptedPublication`, `TestPutBackInventoryFiniteLimitsAndPrivateRoot`, `TestPutBackInventoryNamespaceAndObjectSwaps`, `TestPutBackInventoryMissingAndUnsupportedState` | No source/state changes; only verified requested-scope identities, no bodies. Corruption, unknown/orphan scratch, limit exhaustion and namespace changes cannot become empty success. Verified complete publication may be inventoried after interruption; scratch alone is not a preparation. |
 | P9: unsupported platform | `TestPutBackPreparationUnsupportedPrivacyPlatform`, `TestPutBackRestoreUnsupportedPlatform`, `TestPutBackInventoryMissingAndUnsupportedState` | On non-Linux, refuse before restoration; no usable preparation, rename or attempt. This does not prove a supported non-Linux restore. |
+
+### Supplemental primitive observations
+
+These are required explicit oracles, not additional shipped selectors. P1's
+existing tests check bytes/absence but do not assert the restored-into-absence
+owner/mode or exercise missing parents. Use the capture boundary above and
+leave these observations NOT RUN until independently captured:
+
+- **S1, access into absence:** with existing source parents and a fixture umask
+  permitting owner read/write, restore original bytes into current absence.
+  Require byte equality, owner equal to daemon effective UID and mode `0600`;
+  do not claim historical ACL/mode restoration. Parent identities/access and
+  unrelated sentinel work stay unchanged; original and displaced-absence
+  evidence remain readable. In the existing-file variant, compare current
+  access before/after instead of historical metadata.
+- **S2, missing source parent:** prepare explicit original/current absence for
+  `notes/missing/held`, leaving `notes/missing` absent. Attempt restoration
+  only in the disposable harness. Require refusal, no creation of that parent
+  or leaf, no rename, and unchanged existing parent identities/access,
+  preparation state, absence facts and sentinels. Preparation's ability to
+  record missing-parent absence is not restoration permission to create it.
 
 ### Crash boundary observations
 
@@ -234,6 +271,8 @@ inventories separately; the table is an index, not a replacement for them.
 | P7 each preparation and restore crash boundary | | | | NOT RUN |
 | P8 inventory / publication / limits / swaps | | | | NOT RUN |
 | P9 non-Linux refusal | | | | NOT RUN |
+| S1 restored-into-absence owner/mode and parent preservation | | | Supplemental capture absent | NOT RUN |
+| S2 missing-parent refusal without creation | | | Supplemental capture absent | NOT RUN |
 | F1 current scoped approval | | | #1284/#1285/#1286 and isolated harness | NOT RUN |
 | F2 two-file retention | | | Integrated hold/decision path absent | NOT RUN |
 | F3 permanent marks / reminders / restart | | | Integrated provenance evidence absent | NOT RUN |
