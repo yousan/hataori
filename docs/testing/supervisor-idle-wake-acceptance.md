@@ -42,6 +42,8 @@ this procedure does not authorize login, upgrades or account/provider changes.
 The fixture owner supplies its complete configuration using the configuration
 reference above. This table describes settings in that new fixture only; it is
 not an instruction to edit an existing deployment.
+Leave `cleanup.remove_closed_after` unset (its default is off) so closed fixture
+workspaces remain available for evidence and retained-work review.
 
 | Setting | Required fixture value or observation |
 | --- | --- |
@@ -50,14 +52,17 @@ not an instruction to edit an existing deployment.
 | `scopes[].supervisor.autonomy` | `watch`, so the supervisor cannot send/start/interrupt workers |
 | `scopes[].supervisor.quiet` | Positive duration Q, recorded before start; select enough time for ten real acknowledgement turns, rather than assuming fake-agent timing |
 | `scopes[].supervisor.wake_every` | JSON string `"0"`, avoiding routine-end throttling |
+| `scopes[].supervisor.threads_max`, `output_max` | Keep defaults 20 and 1024; require both A/B and each complete short result marker to fit in the digest |
 | `scopes[].supervisor.report`, `mention` | `every`, `never`; do not hide unsolicited reports with `needed` or `digest` |
 | `scopes[].supervisor.instructions` | Read-only observation; create no reminders or lookups; return exactly `(quiet)` on automatic wakes without an actionable result |
 | `idle` and supervisor budgets/loop guard | Record actual values and available headroom; retain finite protections and allow ordinary sleep/resume; any hold must be reported |
 
 Only the same A and B participate throughout. Their accepted operator chat
 messages leave no supervisor conversation as a worker home; require their ends
-to route to the scope's own supervisor thread S. Record S's `kind: supervisor`
-and both worker aliases and session identities. Do not substitute a conversation
+to route to the scope's own supervisor thread S. Confirm S's `kind: supervisor`
+in `thread_created.data.kind` from `hataori events` (the formatted `thread` and
+`threads` CLI outputs omit kind), and record both worker aliases and session
+identities. Do not substitute a conversation
 thread or replace a worker midway. Drain initialization turns and their wakes
 before establishing any baseline. No open requests, background tasks, pending
 inputs, reminders, lookups, deferred instructions, unconsumed wakes or other
@@ -66,8 +71,10 @@ workers may remain in this scope.
 The operator also supplies private evidence storage, a capture method covering
 launch/input/turn and provider request boundaries, a clock with elapsed-time
 measurement, a cleanup owner, and a bounded settling deadline. Record the
-deadline before the run, allowing Q plus the operator's measured real launch
-and turn latency. Do not silently extend it after a failure. Missing prerequisites
+deadline before the run, allowing Q plus the operator's measured waker event-read,
+real launch and turn latency. Reserve a separate post-completion observation
+window of at least Q after that deadline. Do not silently extend a deadline
+after a failure. Missing prerequisites
 leave the affected assertions NOT RUN, with the exact gap recorded.
 
 ## Evidence boundary: silence is not absence of requests
@@ -122,7 +129,9 @@ model requests, so the positive-stage criterion counts turns, not API calls.
    turns and all initialization wakes to finish. Record cumulative baselines
    W0 (accepted wakes), I0 (S inputs), T0 (S turns), and event position P0;
    record evidence gaps independently. Verify zero background tasks and open
-   requests in all three threads. Baseline turns do not count in the increments.
+   requests in all three threads. Require worker `turn_ended` events to report
+   `outcome: completion` and `background: 0` at setup and in the measured stages.
+   Baseline turns do not count in the increments.
 
 2. **Observe a real idle hour.** Record UTC start t0, elapsed-clock start and
    event position; continuously observe the unchanged A, B and S for at least
@@ -138,7 +147,10 @@ model requests, so the positive-stage criterion counts turns, not API calls.
 3. **One end, one turn.** After t1, send A one operator message: acknowledge
    unique marker `single` once, perform no tools/background work and wait.
    Observe one real A `turn_ended`, recording thread/session/turn and event
-   position e1 with its timestamp. S must receive no wake before e1+Q. By the
+   position e1 with its timestamp. S must receive no wake before e1+Q. The waker
+   arms its timer when it processes that first event, which may be later than
+   the event timestamp. Event-time+Q is a conservative lower bound, not an
+   observation of the actual timer's start or expiry. By the
    predeclared settling deadline require exactly one accepted wake, one matched
    digest input and one completed S turn: **W=1, I=1, T=1** relative to this
    stage's baseline. Confirm B has not run. Require the digest to identify A
@@ -150,8 +162,11 @@ model requests, so the positive-stage criterion counts turns, not API calls.
    messages with unique markers `burst-0` through `burst-9`, alternating A/B;
    wait for each target's turn end before sending its next message. Record all
    ten distinct thread/session/turn/position tuples. The tenth end must occur
-   strictly before the first end's timestamp plus Q; Q starts at the **first**
-   event and is not extended by each later end. If real CLI latency cannot fit,
+   strictly before the first end's timestamp plus Q. This is a conservative cutoff
+   for worker event timestamps: the waker starts Q when it processes the
+   **first** event, and later ends do not extend it. Record event-time bounds
+   separately from any directly observed reader/timer bounds; do not infer the
+   latter from timestamps. If real CLI latency cannot fit,
    mark this attempt invalid; select a larger supported Q in a fresh fixture
    run, record it and reestablish the sequence rather than changing Q mid-run.
    Require no accepted wake or S turn before that first-end+Q boundary. By the
@@ -210,11 +225,11 @@ cumulative values and stage deltas so bootstrap activity cannot disappear.
 | Idle start t0 | | | | | Start real hour | |
 | Idle end t1 | | | | | Elapsed >=3600s; delta 0/0/0; no request | |
 | Single end e1 | | | | | One A end | |
-| Single quiet boundary; wake and completion | | | | | Delta 1/1/1 after Q | |
+| Single event-time+Q lower bound; wake and completion | | | | | Delta 1/1/1 after Q | |
 | Burst baseline and first end | | | | | First end starts Q | |
 | Burst ends 2–9 (expand individually) | | | | | Same A/B; unique identities | |
 | Burst tenth end | | | | | Before first end+Q | |
-| Burst quiet boundary; wake and completion | | | | | Delta 1/1/1; digest A/B latest | |
+| Burst event-time+Q lower bound; wake and completion | | | | | Delta 1/1/1; digest A/B latest | |
 | Post-burst settling end | | | | | No extra W/I/T | |
 | Unrelated activity / invalidation | | | | | Retain invalid interval; no subtraction | |
 | Stop / cleanup | | | | | Fixture processes stopped; evidence retained | |
