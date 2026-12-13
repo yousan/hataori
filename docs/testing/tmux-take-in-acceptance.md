@@ -169,7 +169,7 @@ Evidence: the command's standard error and output; `hataori thread N`; the refus
 
 ### A3. A refused take-in (optional, recommended)
 
-In a second pane of `TSESS`, start a shell and do not start Claude Code, or suspend the agent (Ctrl-Z) so that the shell is in the foreground, and try `hataori take` of that pane.
+In a second pane of `TSESS`, start a shell and do not start Claude Code, or suspend the agent (Ctrl-Z) so that the shell is in the foreground, and try `hataori take <that pane's window reference> --scope <CHAN id> --root ROOT`.
 
 Expected: it is refused and nothing changes: no thread, no chat thread, and nothing typed into the pane ([design, section 4.8](../design/overview.md#48-taking-in-a-session-a-person-started), "Taking a window in", step 1). Resume the agent (`fg`) before going on, if it was suspended.
 
@@ -256,9 +256,9 @@ Evidence: the sanitized `state` event; `git -C DIR log --oneline`, `git -C DIR s
 
 ## Cleanup
 
-Clean up only what this run made, and only after the evidence is saved.
+Clean up only what this run made, and only after the evidence is saved. Give every `hataori` command `--root ROOT`: without it a set `HATAORI_ROOT` would point the command at another instance.
 
-1. `hataori stop` any running turn of threads `N` and `M`, then `hataori close N --root ROOT` and `hataori close M --root ROOT`. Closing ends the agent process hataori runs; `DIR` stays.
+1. `hataori stop N --root ROOT` and `hataori stop M --root ROOT` if either runs a turn, then `hataori close N --root ROOT` and `hataori close M --root ROOT`. Closing ends the agent process hataori runs; `DIR` stays.
 2. Stop the daemon with SIGINT (Ctrl-C in its terminal).
 3. `tmux kill-session -t TSESS`. Never `tmux kill-server`: the default server holds the operator's own sessions.
 4. Remove the plugin from `CFG` only, with `CLAUDE_CONFIG_DIR=CFG claude plugin uninstall <plugin>@hataori-<instance tag>` and `CLAUDE_CONFIG_DIR=CFG claude plugin marketplace remove hataori-<instance tag>`, or discard `CFG` as a whole if the operator made it for this run. Do not log `CFG` out.
