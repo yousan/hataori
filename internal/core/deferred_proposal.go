@@ -153,7 +153,7 @@ func (d *DeferredInputs) RevalidateTx(ctx context.Context, tx *store.Tx, sid int
 		// never sent again.
 		switch r.State {
 		case "accepted":
-			if e := d.transitionTx(ctx, tx, &r, "refused", "stored deferred instruction could not be decoded"); e != nil {
+			if e := d.transitionTx(ctx, tx, &r, "refused", undecodableDeferredReason); e != nil {
 				return e
 			}
 		case "handoff":

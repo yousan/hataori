@@ -1,0 +1,42 @@
+package store
+
+import (
+	"context"
+	"path/filepath"
+	"slices"
+	"testing"
+)
+
+// A database from before the home column must get it when it is opened with
+// this build, and keep the message it holds (#2019).
+func TestSupervisorHeldHomeUpgradePreservesHeldRows(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "db")
+	at := slices.IndexFunc(migrations, func(m Migration) bool { return m.Name == "supervisor_held.home" })
+	if at < 0 {
+		t.Fatal("home migration missing")
+	}
+	// Apply only the prefix before home, so later migrations also run on
+	// upgrade in their original order.
+	s, err := open(ctx, path, migrations[:at])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec(`INSERT INTO supervisor_held(scope,thread,principal,text,at,wake) VALUES('scope',7,'person','only copy of held input',999,'accepted-wake')`); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	s, err = open(ctx, path, migrations)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var text, wake string
+	var home int
+	if err := s.DB.QueryRow(`SELECT text,wake,home FROM supervisor_held`).Scan(&text, &wake, &home); err != nil {
+		t.Fatal(err)
+	}
+	if text != "only copy of held input" || wake != "accepted-wake" || home != 0 {
+		t.Fatalf("upgrade changed pending work: %q %q home=%d", text, wake, home)
+	}
+}
