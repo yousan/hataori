@@ -498,6 +498,14 @@ func proposalOutcome(err error) (outcome string, reason proposalReason) {
 		return proposalFailed, proposalReason{"unknown_effort", nil, "unknown effort"}
 	case errors.Is(err, errInputCopies):
 		return proposalFailed, proposalReason{"input_copies", nil, errInputCopies.Error()}
+	case errors.Is(err, errScopeMachineForbidden):
+		return proposalFailed, proposalReason{"scope_machine_forbidden", nil, "the scope does not permit the local machine"}
+	case errors.Is(err, errMachineNotConfigured):
+		return proposalFailed, proposalReason{"machine_not_configured", nil, "the requested machine is not configured"}
+	case errors.Is(err, errMachineRefused):
+		return proposalFailed, proposalReason{"machine_refused", nil, "the requested machine refused the start"}
+	case errors.Is(err, errSupervisorThreadOpen):
+		return proposalFailed, proposalReason{"supervisor_thread_open", nil, "another supervisor's own thread of the scope is open"}
 	case errors.Is(err, session.ErrRefused):
 		// The thread's session takes no input in its state, as one that
 		// failed or is not started yet.

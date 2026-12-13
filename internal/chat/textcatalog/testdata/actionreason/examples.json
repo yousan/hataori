@@ -52,6 +52,34 @@
     "ja": "必要なファイルのコピーを検証または保存できませんでした"
   },
   {
+    "name": "actionreason.proposal.scope_machine_forbidden",
+    "id": "actionreason.proposal.scope_machine_forbidden",
+    "values": {},
+    "en": "the scope does not permit the local machine",
+    "ja": "スコープはローカルマシンを許可していません"
+  },
+  {
+    "name": "actionreason.proposal.machine_not_configured",
+    "id": "actionreason.proposal.machine_not_configured",
+    "values": {},
+    "en": "the requested machine is not configured",
+    "ja": "指定されたマシンは設定されていません"
+  },
+  {
+    "name": "actionreason.proposal.machine_refused",
+    "id": "actionreason.proposal.machine_refused",
+    "values": {},
+    "en": "the requested machine refused the start",
+    "ja": "指定されたマシンでの起動が拒否されました"
+  },
+  {
+    "name": "actionreason.proposal.supervisor_thread_open",
+    "id": "actionreason.proposal.supervisor_thread_open",
+    "values": {},
+    "en": "another supervisor's own thread of the scope is open",
+    "ja": "同じスコープで別の監督者専用スレッドが開いています"
+  },
+  {
     "name": "actionreason.proposal.no_input",
     "id": "actionreason.proposal.no_input",
     "values": {},

@@ -38,14 +38,18 @@ func TestProposalOutcomeReasonCodes(t *testing.T) {
 	}
 	stopped := &control.Stopped{Point: "before_agent_run", Plugin: "guard", Reason: "the plugin's own words"}
 	failed := map[string]error{
-		"plugin_stopped":   fmt.Errorf("start: %w", stopped),
-		"not_allowed":      fmt.Errorf("send: %w", ErrForbidden),
-		"channel_disabled": ErrDisabled,
-		"no_thread":        ErrNotFound,
-		"unknown_agent":    control.ErrUnknownAgent,
-		"unknown_effort":   control.ErrUnknownEffort,
-		"input_copies":     fmt.Errorf("input: %w", errInputCopies),
-		"no_input":         session.ErrRefused,
+		"plugin_stopped":          fmt.Errorf("start: %w", stopped),
+		"not_allowed":             fmt.Errorf("send: %w", ErrForbidden),
+		"channel_disabled":        ErrDisabled,
+		"no_thread":               ErrNotFound,
+		"unknown_agent":           control.ErrUnknownAgent,
+		"unknown_effort":          control.ErrUnknownEffort,
+		"input_copies":            fmt.Errorf("input: %w", errInputCopies),
+		"scope_machine_forbidden": fmt.Errorf("start: %w: %w", errScopeMachineForbidden, session.ErrRefused),
+		"machine_not_configured":  fmt.Errorf("start: %w: %w", errMachineNotConfigured, session.ErrRefused),
+		"machine_refused":         fmt.Errorf("start: %w: %w", errMachineRefused, session.ErrRefused),
+		"supervisor_thread_open":  fmt.Errorf("start: %w: %w", errSupervisorThreadOpen, session.ErrRefused),
+		"no_input":                session.ErrRefused,
 	}
 	listed := 0
 	for _, s := range inv.Sources {

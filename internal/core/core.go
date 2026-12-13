@@ -41,6 +41,15 @@ var (
 	ErrRemovalRefused = control.ErrRemovalRefused
 )
 
+// Start refusals retain ErrRefused for API callers, with a distinct cause
+// so proposal outcomes do not mistake them for a session that takes no input.
+var (
+	errMachineNotConfigured  = errors.New("machine is not configured")
+	errScopeMachineForbidden = errors.New("local is not permitted by scopes[].machines")
+	errMachineRefused        = errors.New("explicit machine refused")
+	errSupervisorThreadOpen  = errors.New("another supervisor's own thread of the scope is open")
+)
+
 // Scope is what the core needs to know about one scope.
 type Scope struct {
 	ConversationAgent string // configured agent of human conversations
@@ -1647,6 +1656,9 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 	if err != nil {
 		return 0, err
 	}
+	if !confined && a.c.Placement == nil && sc.Machines != nil && !slices.Contains(sc.Machines, store.LocalMachine) {
+		return 0, fmt.Errorf("core: start in %q: %w; worker placement is not available: %w", r.Scope, errScopeMachineForbidden, session.ErrRefused)
+	}
 	if propose && !confined {
 		// Nothing starts: a person decides (Caller.Propose).
 		p := r
@@ -1654,12 +1666,7 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 		return 0, a.proposeStart(ctx, p, chosen, model, effort)
 	}
 	if a.c.Placement == nil && r.Machine != "" && r.Machine != store.LocalMachine {
-		return 0, fmt.Errorf("core: machine is not configured: %w", session.ErrRefused)
-	}
-	if !confined && a.c.Placement == nil {
-		if sc.Machines != nil && !slices.Contains(sc.Machines, store.LocalMachine) {
-			return 0, fmt.Errorf("core: start in %q: local is not permitted by scopes[].machines; worker placement is not available: %w", r.Scope, session.ErrRefused)
-		}
+		return 0, fmt.Errorf("core: %w: %w", errMachineNotConfigured, session.ErrRefused)
 	}
 	var observations map[string]placement.Observation
 	var unlockPlacement func()
@@ -1673,7 +1680,7 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 			if err := a.c.Store.Update(ctx, func(tx *store.Tx) error {
 				key, why, err := a.c.choosePlacement(ctx, tx, r.Scope, chosen, r.Machine, 0, observations)
 				if err == nil && key == "" {
-					return fmt.Errorf("core: explicit machine refused: %s: %w", why, session.ErrRefused)
+					return fmt.Errorf("core: %w: %s: %w", errMachineRefused, why, session.ErrRefused)
 				}
 				return err
 			}); err != nil {
@@ -1692,7 +1699,7 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 		}
 		if other != 0 {
 			a.c.Log.Warn("start refused", "scope", r.Scope, "reason", "another supervisor's own thread of the scope is open", "open", int64(other))
-			return 0, fmt.Errorf("core: start in %q: thread %d, a supervisor's own thread of the scope, is open: %w", r.Scope, other, session.ErrRefused)
+			return 0, fmt.Errorf("core: start in %q: thread %d: %w: %w", r.Scope, other, errSupervisorThreadOpen, session.ErrRefused)
 		}
 	}
 	if confined && r.Thread != "" {
@@ -1778,7 +1785,7 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 			}
 			if key == "" {
 				if r.Machine != "" {
-					return fmt.Errorf("core: explicit machine refused: %s: %w", why, session.ErrRefused)
+					return fmt.Errorf("core: %w: %s: %w", errMachineRefused, why, session.ErrRefused)
 				}
 				machine, state, launch, placementWait = nil, control.Asleep, 0, true
 			} else {
