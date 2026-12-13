@@ -3032,9 +3032,11 @@ func TestRefuseUnreadableLsofCapture(t *testing.T) {
 }
 
 // A descriptor closing during lsof's scan invalidates that whole proof.
-// A fresh, complete proof may succeed; persistent failures still refuse.
-// A permission-denied process that exists refuses at once; one that has
-// exited (a PID no process can have) is ignored on the last attempt.
+// A fresh, complete proof may succeed. When it vanishes in every attempt,
+// the last one reads it again from procfs: a descriptor that still does not
+// exist holds nothing. A permission-denied process that exists refuses at
+// once; one that has exited (a PID no process can have) is ignored on the
+// last attempt.
 func TestRetryProcessProofAfterADescriptorVanishes(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Linux procfs descriptor captures")
@@ -3051,8 +3053,8 @@ func TestRetryProcessProofAfterADescriptorVanishes(t *testing.T) {
 	}{
 		{"before", "lsof-vanished-descriptor-linux.txt", "1", "", false, 4},
 		{"after", "lsof-vanished-descriptor-linux.txt", "2", "", false, 4},
-		{"every before", "lsof-vanished-descriptor-linux.txt", "1|3|5", "", true, 6},
-		{"every after", "lsof-vanished-descriptor-linux.txt", "2|4|6", "", true, 6},
+		{"every before", "lsof-vanished-descriptor-linux.txt", "1|3|5", "", false, 6},
+		{"every after", "lsof-vanished-descriptor-linux.txt", "2|4|6", "", false, 6},
 		{"permission denied", "lsof-nondumpable-linux.txt", "1", "", true, 2},
 		{"exited process", "lsof-nondumpable-linux.txt", "1|3|5", "4194304", false, 6},
 	} {
@@ -3063,6 +3065,13 @@ func TestRetryProcessProofAfterADescriptorVanishes(t *testing.T) {
 				t.Fatal(err)
 			}
 			pid := "12345"
+			if tc.capture == "lsof-vanished-descriptor-linux.txt" {
+				// The last attempt reads the descriptor again from this host's
+				// procfs. Name a process that cannot exist, so that the result
+				// does not depend on the host: Linux PIDs are below
+				// PID_MAX_LIMIT, at most 4194304.
+				data = bytes.ReplaceAll(data, []byte("12345"), []byte("4194304"))
+			}
 			if tc.capture == "lsof-nondumpable-linux.txt" {
 				pid = tc.pid
 				if pid == "" {
@@ -3254,8 +3263,10 @@ func TestSyntheticProcessProofLsofHelper(t *testing.T) {
 		out.WriteByte('\n')
 	}
 	if active {
+		// "{call}" lets each call report a different descriptor.
+		n := strconv.Itoa(call)
 		process(cfg.PID, cfg.Thread)
-		file(cfg.FD, cfg.Kind, "", "", cfg.Name)
+		file(strings.ReplaceAll(cfg.FD, "{call}", n), cfg.Kind, "", "", strings.ReplaceAll(cfg.Name, "{call}", n))
 	}
 	dev, ino := fmt.Sprintf("0x%x", id.dev), strconv.FormatUint(id.ino, 10)
 	if active && cfg.Scenario == "mismatched inode" {
