@@ -129,6 +129,9 @@ func (d *DeferredInputs) BeforeAbsentTx(ctx context.Context, tx *store.Tx, sid i
 	if err == nil {
 		_, err = d.targetTx(ctx, tx, r)
 	}
+	if isReadFailure(err) {
+		return err // decided nothing: the frozen record waits for the next poll
+	}
 	if err != nil {
 		if e := d.FailTx(ctx, tx, sid, input, "authorization, target or question changed before the receiver's first attempt"); e != nil {
 			return e

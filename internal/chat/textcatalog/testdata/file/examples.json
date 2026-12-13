@@ -36,6 +36,24 @@
     "ja": "ファイル 資料 {{.size}} {{printf \"%s\" .name}} <choice:stop>\n\t\"&.txt は投稿されませんでした。ワークスペースとセッションのディレクトリの外にあります。"
   },
   {
+    "name": "file.outside_confined_dir.ordinary",
+    "id": "file.outside_confined_dir",
+    "params": {
+      "name": "report.txt"
+    },
+    "en": "File report.txt was not posted: only files in this thread's directory are posted.",
+    "ja": "ファイル report.txt は投稿されませんでした。このスレッドのディレクトリにあるファイルだけが投稿されます。"
+  },
+  {
+    "name": "file.outside_confined_dir.opaque",
+    "id": "file.outside_confined_dir",
+    "params": {
+      "name": "資料 {{.size}} {{printf \"%s\" .name}} <choice:stop>\n\t\"&.txt"
+    },
+    "en": "File 資料 {{.size}} {{printf \"%s\" .name}} <choice:stop>\n\t\"&.txt was not posted: only files in this thread's directory are posted.",
+    "ja": "ファイル 資料 {{.size}} {{printf \"%s\" .name}} <choice:stop>\n\t\"&.txt は投稿されませんでした。このスレッドのディレクトリにあるファイルだけが投稿されます。"
+  },
+  {
     "name": "file.over_size_limit.ordinary",
     "id": "file.over_size_limit",
     "params": {
