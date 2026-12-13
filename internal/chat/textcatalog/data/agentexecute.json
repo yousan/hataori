@@ -1,0 +1,44 @@
+[
+  {
+    "id": "agentexecute.invalid",
+    "en": "Not switched: /agent takes agent, then optionally model and effort, each at most once and not blank. Nothing was changed.",
+    "ja": "切り替えていません。/agent には agent と、必要なら model と effort を、それぞれ1回だけ空でない値で指定してください。何も変更していません。",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "agentexecute.busy",
+    "en": "Thread #{{.thread}} is busy: /agent switches only an idle thread for now and does not wait for the turn to end. Nothing was switched or queued, and the turn goes on. Use /agent again when the thread is idle.",
+    "ja": "スレッド #{{.thread}} は作業中です。今の /agent は待機中のスレッドだけを切り替え、ターンの終わりを待ちません。何も切り替えず、予約もしていません。ターンはそのまま続きます。スレッドが待機中になってから、もう一度 /agent を使ってください。",
+    "params": ["thread"],
+    "kind": "text"
+  },
+  {
+    "id": "agentexecute.unknown_agent",
+    "en": "Not switched: no agent named {{.agent}} is configured. Thread #{{.thread}} was not changed.",
+    "ja": "切り替えていません。{{.agent}} という名前のエージェントは設定されていません。スレッド #{{.thread}} は変更していません。",
+    "params": ["agent", "thread"],
+    "kind": "text"
+  },
+  {
+    "id": "agentexecute.unknown_effort",
+    "en": "Not switched: {{.effort}} is no effort. Use one of {{.efforts}}.",
+    "ja": "切り替えていません。{{.effort}} は推論の強度ではありません。{{.efforts}} のどれかを使ってください。",
+    "params": ["effort", "efforts"],
+    "kind": "text"
+  },
+  {
+    "id": "agentexecute.refused",
+    "en": "Not switched: hataori refused to switch thread #{{.thread}} to {{.agent}}. The reason is in the log. Nothing was changed.",
+    "ja": "切り替えていません。hataori はスレッド #{{.thread}} を {{.agent}} に切り替えることを断りました。理由はログにあります。何も変更していません。",
+    "params": ["thread", "agent"],
+    "kind": "text"
+  },
+  {
+    "id": "agentexecute.error",
+    "en": "Not switched: an error, which is in the log.",
+    "ja": "切り替えていません。エラーが起きました。内容はログにあります。",
+    "params": [],
+    "kind": "text"
+  }
+]

@@ -140,9 +140,4 @@ func TestAgentArgsChangeNothing(t *testing.T) {
 	if after := f.fe.Commands(); !reflect.DeepEqual(after, commands) {
 		t.Errorf("decoding changed the registered commands: %+v, was %+v", after, commands)
 	}
-	for _, s := range commands {
-		if s.Name == agentCommand && len(s.Args) != 0 {
-			t.Errorf("/agent is registered with options %+v", s.Args)
-		}
-	}
 }
