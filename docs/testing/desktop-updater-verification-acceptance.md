@@ -108,7 +108,7 @@ probe`, and OB bad cases as `no eligible observation for <name>`.
 
 | ID | Input | Expected | Helper | Test reference |
 | --- | --- | --- | --- | --- |
-| R1 | Valid format-1 manifest, both architectures, optional `-dev.<40 hex>` suffix | Decoded, frozen, every identity byte kept | `decodeUpdateManifest`, `Decode` | MJ `preserves exact format-1 identities for both supported architectures`, `accepts only a 40-digit lowercase hex dev suffix on a version`; MG `TestDesignedPlatforms` |
+| R1 | Valid format-1 manifest, both architectures, optional `-dev.<40 hex>` suffix | Decoded with every identity byte kept; the JavaScript record is frozen, Go's `Manifest` is an ordinary value | `decodeUpdateManifest`, `Decode` | MJ `preserves exact format-1 identities for both supported architectures`, `accepts only a 40-digit lowercase hex dev suffix on a version`; MG `TestDesignedPlatforms` |
 | R2 | Exact payload bytes read in bounded chunks | Receipt `{sourceIdentity, sha256, byteLength, maxBytes}` | `verifyUpdatePayload` | PL `complete exact bytes verify with bounded partial reads and a source-bound receipt` |
 | R3 | Verified candidate, matching versions/platform/protocol, fresh database and host proofs, mixed host releases | `{eligible: true, reason: 'compatible'}`, advice only | `decideUpdateCompatibility` | CP `matching verified candidate and mixed compatible live hosts are eligible advice only` |
 | R4 | Stable reads of candidate, selection, database, all hosts including detached ones | Eligible with a frozen observation; no candidate executed | `collectUpdateObservation` | OB `collects exact candidate, database and every host including detached hosts without executing a candidate`, `equivalent object keys, host enumeration and capability ordering remain eligible` |
@@ -122,7 +122,7 @@ probe`, and OB bad cases as `no eligible observation for <name>`.
 | V2 | Candidate app or daemon version differs from the manifest version | `version_mismatch` | `decideUpdateCompatibility` | CP `candidate app mismatch`, `candidate daemon mismatch` |
 | V3 | Running app and running daemon differ | `version_mismatch` | `decideUpdateCompatibility` | CP `running app daemon mismatch` |
 | V4 | Older release offered as rollback with proofs for the newer one | `verification_mismatch`, then `database_identity_mismatch`, then `host_compatibility_mismatch` until each proof is fresh | `decideUpdateCompatibility` | CP `rollback needs fresh explicit database and every host compatibility fact` |
-| V5 | Malformed version string (no dev suffix of 40 lowercase hex, other suffixes) | Throws `Invalid desktop update manifest` / Go `invalid format-1 manifest` | `decodeUpdateManifest`, `Decode` | MJ `accepts only a 40-digit lowercase hex dev suffix on a version`; MG `TestRefusesAmbiguityAndMalformedFields` |
+| V5 | Malformed version string: a `v` prefix, a trailing newline, a dev suffix that is not 40 lowercase hex, other suffixes | Throws `Invalid desktop update manifest` / Go `desktopmanifest: invalid format-1 manifest` | `decodeUpdateManifest`, `Decode` | MJ `refuses unknown, missing and invalid fields without coercion`, `accepts only a 40-digit lowercase hex dev suffix on a version`; MG `TestRefusesAmbiguityAndMalformedFields` covers `v1.2.3` only: no Go test has a malformed dev suffix |
 | V6 | Current version equals target version without proofs | `unknown` (no completion) | `projectUpdateStatus` | ST `matching current and target version alone cannot show completion`, `stale mismatched or missing candidate and version facts cannot invent progress` |
 | V7 | Candidate app version changes while hosts are probed | `candidate_changed` | `collectUpdateObservation` | OB `candidate app` change |
 
@@ -132,13 +132,13 @@ probe`, and OB bad cases as `no eligible observation for <name>`.
 | --- | --- | --- | --- | --- |
 | T1 | Duplicate keys, including escaped and nested digest members | Throws `Invalid desktop update manifest` / Go refusal | `decodeUpdateManifest`, `Decode` | MJ `rejects duplicate keys including escaped and nested digest members`; MG `TestRefusesAmbiguityAndMalformedFields` |
 | T2 | Unknown, missing, case-variant or wrongly typed fields | Throws, no coercion | `decodeUpdateManifest`, `Decode` | MJ `refuses unknown, missing and invalid fields without coercion`, `checks numeric tokens before conversion can round invalid identities`; MG `TestRefusesAmbiguityAndMalformedFields` |
-| T3 | Invalid UTF-8, trailing data, non-byte input | Throws | `decodeUpdateManifest`, `Decode` | MJ `enforces UTF-8, complete JSON, and inclusive byte bound`; MG `TestRefusesAmbiguityAndMalformedFields`, `TestReaderFailure` |
+| T3 | Invalid UTF-8, truncated or trailing data, non-byte input; Go: a failing or nil reader | Throws | `decodeUpdateManifest`, `Decode` | MJ `enforces UTF-8, complete JSON, and inclusive byte bound`; MG `TestRefusesAmbiguityAndMalformedFields` (truncated and trailing data), `TestReaderFailure` (reader failure, nil reader). No Go test has invalid UTF-8 |
 | T4 | Manifest commit changed after verification | `verification_mismatch` | `decideUpdateCompatibility` | CP `changed commit` |
 | T5 | Executable digest changed, same version; also with fresh proofs for the changed manifest | `verification_mismatch` | `decideUpdateCompatibility` | CP `same version different executable`, `stale verification with fresh compatibility proofs` |
 | T6 | Missing verification, or malformed `files` (one key naming both executables) | `verification_unknown`, `release_unknown` | `decideUpdateCompatibility`, `updateReleaseIdentity` | CP `missing verification`, `malformed manifest`, `files key containing both executable names`; `release identity needs exactly the two executable digests as own keys` |
 | T7 | Candidate unverified when observed; digest or verification changed while hosts are probed | `verification_unknown`; `candidate_changed` | `collectUpdateObservation` | OB `unverified candidate`; `candidate digest`, `candidate verification` changes |
 | T8 | Payload bytes changed at the same length | Rejects `Payload checksum mismatch` | `verifyUpdatePayload` | PL `empty, truncated, changed and growing streams never succeed` |
-| T9 | Overridable size properties or shared backing on read chunks | Rejects; hashed and counted bytes stay identical | `verifyUpdatePayload` | PL `uses actual typed-array bytes rather than overridable size properties`, `reads each result value once, keeping hashed bytes and counted bytes identical`, `shared backing cannot change the measured view during hashing` |
+| T9 | Read chunks that lie about their size, change on a second access, or have shared backing | Lying size: the actual bytes are counted, so a short payload rejects `Payload length mismatch`. Changing value: read once, so the receipt is for the bytes hashed (success when those match). Shared backing: rejects `Shared payload bytes refused` | `verifyUpdatePayload` | PL `uses actual typed-array bytes rather than overridable size properties`, `reads each result value once, keeping hashed bytes and counted bytes identical`, `shared backing cannot change the measured view during hashing` |
 
 ### Length or digest mismatch
 
@@ -148,7 +148,7 @@ probe`, and OB bad cases as `no eligible observation for <name>`.
 | L2 | Bytes on the end-of-stream read | Rejects `Invalid payload EOF` | `verifyUpdatePayload` | PL `bytes on the end-of-stream read after a complete payload are refused` |
 | L3 | Matching digest, shorter stream than declared | Rejects `Payload length mismatch` | `verifyUpdatePayload` | PL `matching digest cannot excuse a shorter stream than the declared length` |
 | L4 | Reader chunk larger than requested; invalid or stalled results | Rejects after one read | `verifyUpdatePayload` | PL `reader chunks larger than the requested bound are refused after one read`, `invalid, stalled and oversized reader results stop consumption` |
-| L5 | Malformed expectations (digest, length, bound, signal) | Rejects `Invalid payload expectations`; reader released | `verifyUpdatePayload` | PL `malformed expectations are refused before consumption and reader is released`, `expectation access failure still releases the transferred reader` |
+| L5 | Malformed expectations (digest, length, bound, signal); an expectations accessor that throws | Malformed values reject `Invalid payload expectations`; a throwing accessor's own error propagates. Either way nothing is read and the reader is released | `verifyUpdatePayload` | PL `malformed expectations are refused before consumption and reader is released`; `expectation access failure still releases the transferred reader` |
 | L6 | Cancellation or deadline before, during, after reads; source or close failure | Rejects; never a receipt | `verifyUpdatePayload` | PL `cancellation before, during and after reads cannot yield success`, `pending reads honor supplied deadline cancellation and are released`, `immediate finite reads yield to scheduled cancellation before completion`, `source or close failures never produce a receipt` |
 | L7 | Manifest over 16384 bytes, or a view whose backing can grow | Throws `Invalid manifest byte length` / Go refusal | `decodeUpdateManifest`, `Decode` | MJ `enforces UTF-8, complete JSON, and inclusive byte bound`, `bounds actual bytes and refuses backing that can grow concurrently`; MG `TestByteBound` |
 
@@ -188,9 +188,22 @@ mutant. Record the exact edit, the command and the failing test output.
 | Exact key set, field patterns, numeric-token check | MJ `refuses unknown, missing and invalid fields without coercion`, `checks numeric tokens before conversion can round invalid identities`; MG `TestRefusesAmbiguityAndMalformedFields` | No: manual mutation |
 | Byte bound and shared-backing refusal | MJ `enforces UTF-8, complete JSON, and inclusive byte bound`, `bounds actual bytes and refuses backing that can grow concurrently`; MG `TestByteBound` | No: manual mutation |
 | Digest comparison in `verifyUpdatePayload` | PL `empty, truncated, changed and growing streams never succeed` | No: manual mutation |
-| Final length check / per-chunk size check / EOF probe | PL `matching digest cannot excuse a shorter stream than the declared length`, `reader chunks larger than the requested bound are refused after one read`, `bytes on the end-of-stream read after a complete payload are refused` | No: manual mutation |
+| Final length check (`total !== byteLength`) | PL `matching digest cannot excuse a shorter stream than the declared length`, `uses actual typed-array bytes rather than overridable size properties` | No: manual mutation |
+| Per-chunk size check (`size === 0 \|\| size > limit ...`) | PL `reader chunks larger than the requested bound are refused after one read` | No: manual mutation; see the note below |
+| EOF probe (`if (size) throw`) | PL `bytes on the end-of-stream read after a complete payload are refused` | No: manual mutation |
 | Each final recheck in `collectUpdateObservation` (generation, candidate, selection, hosts) | OB change case with that reason | No: manual mutation |
-| `projectUpdateStatus`'s binding check and each `*Identity` proof check | ST `same-release stale observations ...`, `stage and selection require explicit candidate-bound prerequisite observations` | No: manual mutation |
+| `projectUpdateStatus`'s binding check (instance, attempt, revision, phase) | ST `same-release stale observations from another instance attempt revision or phase cannot show progress` | No: manual mutation |
+| `projectUpdateStatus`'s `verifiedIdentity`, `compatibleIdentity` and `selectedIdentity` checks | ST `stage and selection require explicit candidate-bound prerequisite observations`, `matching current and target version alone cannot show completion` | No: manual mutation |
+| `projectUpdateStatus`'s `runningIdentity` check | ST `matching current and target version alone cannot show completion` | No: manual mutation |
+
+A trial during preparation (not an execution record) removed each
+`collectUpdateObservation` recheck, the payload digest, final-length and EOF
+checks, and each `projectUpdateStatus` binding/identity check one at a time:
+each made the tests named above fail. Removing the per-chunk size check did
+not: the payload suite never finished, because a reader returning empty
+chunks then loops. Run every mutant under a wall-clock limit (for example
+`timeout 90`). A run that times out is not its named check failing; record it
+`FAIL` for that row and report the gap on #1297.
 
 MJ and PL assert that a call throws or rejects, mostly without matching the
 message. A mutant can therefore still fail for another reason and leave the
@@ -218,8 +231,8 @@ node --test --test-concurrency=1 desktop/test/update-*.test.mjs
 go test -count=1 ./internal/desktopmanifest
 ```
 
-Run the negative controls one mutation at a time in the same disposable
-checkout, restoring the file with `git checkout -- <file>` between them and
+Run the negative controls one mutation at a time, each under a wall-clock
+limit, in the same disposable checkout, restoring the file with `git checkout -- <file>` between them and
 confirming `git status --short` is clean at the end. The hosted Desktop
 workflow runs `npm test --prefix desktop` on Linux; record its actual run and
 conclusion for the exact revision, and never call a skipped or filtered job a
