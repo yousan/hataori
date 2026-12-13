@@ -228,7 +228,7 @@ tmux send-keys -t <the new window> Enter
 tmux display-message -p -t <the new window> 'tmux:#{socket_path},#{pid},#{pane_id} #{pane_pid} #{pane_tty}'
 ```
 
-Wait until the dashboard lists its reported session id (record it as `SID2`), then take it in as in A2 and wait for `idle`. Note the thread number `M`. Record `git -C DIR log --oneline`, `git -C DIR status --porcelain --ignored` and a checksum of the untracked file. Post in `M`'s chat thread: `Remember the word DELTA-<run id>. Reply OK.`
+Wait until the dashboard lists its reported session id (record it as `SID2`), then take it in as in A2 and wait for `idle`. Note the thread number `M`. Record `git -C DIR log --oneline`, `git -C DIR status --porcelain --ignored` and a checksum of the untracked file. Post in `M`'s chat thread: `Remember the word DELTA-<run id>. Reply OK.` Wait for the reply `OK` in the chat thread and for `M` to be `idle` again (`hataori threads --root ROOT`), so the pane is closed on a finished turn and not while the message is still being delivered.
 
 Then close the agent's pane, leaving `SPARE`:
 
