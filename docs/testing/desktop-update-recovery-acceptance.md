@@ -96,7 +96,7 @@ command, a direct database edit, a PID lookup or a process signal.
 | S1 | An update orchestration that calls `collectUpdateObservation`, creates and advances an `UpdateAttempt`, and changes the selection through `UpdateSelectionGuard`. |
 | S2 | The independent durable caller checkpoint store (`UpdateAttemptCheckpoint`, `ReserveUpdateAttempt`) and the attempt directory's provisioning. |
 | S3 | Authoritative collectors for the helpers' callbacks: the monotonic generation, release/host/hook pages, `probeDatabase`, `probeHost`. |
-| S4 | A durable record of which release each host and hook refers to. The hook path is the daemon's executable when the agent starts; no inventory lists it later. |
+| S4 | A durable record of which release each host and hook refers to. The Claude adapter's hook path is its configured `hataori` executable, defaulting to the daemon's own executable; no inventory records the resolved path or its release later. The record must name the actual resolved hook executable, not assume the default. |
 | S5 | An operator-facing read of a session's stored `log_offset`/`screen_offset` and the host run identity. No CLI reports them; never read the live database by hand while a daemon runs. |
 | S6 | A recovery consumer of `classifyUpdateRecovery` that reports and refuses, with its observation bound to the attempt. |
 | S7 | A Windows app, a WSL launcher/keeper and a keeper observation collector (#1073). |
