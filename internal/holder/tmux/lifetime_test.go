@@ -356,6 +356,12 @@ func TestPrivateServerMonitor(t *testing.T) {
 	// cannot be reused, including in the check-to-signal interval.
 	defer func() {
 		for _, cmd := range servers {
+			if !proctest.Ended(cmd.Pid) {
+				t.Errorf("owned fixture child %d survived cleanup", cmd.Pid)
+				// This is our retained, unreaped direct child, not a PID
+				// rediscovered after detachment; its handle cannot name a replacement.
+				cmd.Kill()
+			}
 			cmd.Wait()
 		}
 	}()
@@ -498,6 +504,7 @@ func TestPrivateServerMonitor(t *testing.T) {
 		return true
 	}
 	closing := false
+	var closingDeadline time.Time
 	tick := time.NewTicker(20 * time.Millisecond)
 	defer tick.Stop()
 	json.NewEncoder(os.Stdout).Encode(dir)
@@ -519,6 +526,7 @@ func TestPrivateServerMonitor(t *testing.T) {
 				}
 			} else if request.Stop {
 				closing = true
+				closingDeadline = time.Now().Add(75 * time.Second)
 				cleanup(true)
 			} else if closing {
 				reply.Code, reply.Stderr = 1, []byte("fixture test run ended")
@@ -548,12 +556,17 @@ func TestPrivateServerMonitor(t *testing.T) {
 		case err := <-ended:
 			ended = nil
 			closing = true
+			closingDeadline = time.Now().Add(75 * time.Second)
 			if err != nil {
 				t.Errorf("test-run lifetime pipe: %v", err)
 			}
 			cleanup(false)
 		}
 		if closing && allEnded() {
+			return
+		}
+		if closing && time.Now().After(closingDeadline) {
+			t.Error("private fixture cleanup did not finish within its deadline")
 			return
 		}
 	}
@@ -913,10 +926,14 @@ func TestPrivateServerStartupEndsWithKilledTestRun(t *testing.T) {
 }
 
 func fixtureEnded(p fixtureProcess) (bool, error) {
-	if errors.Is(syscall.Kill(p.PID, 0), syscall.ESRCH) {
-		return true, nil
+	if p.PID <= 1 || p.Start.IsZero() {
+		return false, errors.New("unknown recorded fixture identity")
 	}
-	if p.matches() {
+	current, ok := fixtureIdentity(p.PID)
+	if ok {
+		if current.Start.Sub(p.Start).Abs() >= 20*time.Millisecond {
+			return true, nil
+		}
 		return proctest.Ended(p.PID), nil
 	}
 	if errors.Is(syscall.Kill(p.PID, 0), syscall.ESRCH) {

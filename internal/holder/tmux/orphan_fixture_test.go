@@ -4,16 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"golang.org/x/sys/unix"
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
+	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // A registration is a lifetime channel, not authority to signal a numeric PID.
@@ -105,7 +108,15 @@ func fixtureSleepMain(path string) error {
 	ended := make(chan struct{})
 	go func() { io.Copy(io.Discard, conn); close(ended) }()
 	if spec.Ready != "" {
-		if err = writePrivate(filepath.Join(spec.Ready, strconv.Itoa(os.Getpid())), []byte("registered")); err != nil {
+		ready := filepath.Join(spec.Ready, strconv.Itoa(os.Getpid()))
+		if override := os.Getenv("HATAORI_TMUX_HELPER_READY"); override != "" {
+			relative, e := filepath.Rel(spec.Ready, override)
+			if e != nil || !filepath.IsLocal(relative) {
+				return errors.New("readiness path escaped fixture")
+			}
+			ready = override
+		}
+		if err = writePrivate(ready, []byte("registered")); err != nil {
 			return err
 		}
 	}
@@ -157,8 +168,9 @@ func (s *server) sleeperCommand(spec fixtureSleepSpec) (string, string) {
 
 func (s *server) orphanScript(child string) string {
 	command, ready := s.sleeperCommand(fixtureSleepSpec{})
-	return "trap '' HUP; " + command + " & owned=$!; echo $owned >> " + quote(child) + "; " +
-		"until [ -e " + quote(ready) + "/$owned ]; do sleep 0.01; done; sleep 0.3; exit 3"
+	return "trap '' HUP; ready=$(mktemp -d " + quote(filepath.Join(ready, "launch.XXXXXX")) + ") || exit 1; " +
+		"HATAORI_TMUX_HELPER_READY=\"$ready/registered\" " + command + " & owned=$!; echo $owned >> " + quote(child) + "; " +
+		"until [ -s \"$ready/registered\" ]; do sleep 0.01; done; sleep 0.3; exit 3"
 }
 
 func (s *server) ownedClosingProgram(program string) string {
@@ -185,4 +197,27 @@ func closeFixtureTerminal() error {
 		}
 	}
 	return nil
+}
+
+func TestFixtureEndedDistinguishesReplacementFromUnknown(t *testing.T) {
+	cmd := exec.Command("sleep", "60")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+	p, ok := fixtureIdentity(cmd.Process.Pid)
+	if !ok {
+		t.Fatal("sentinel identity is unavailable")
+	}
+	old := p
+	old.Start = old.Start.Add(-time.Minute)
+	if ended, err := fixtureEnded(old); err != nil || !ended {
+		t.Fatalf("known replacement must prove original ended: %v %v", ended, err)
+	}
+	if ended, err := fixtureEnded(fixtureProcess{PID: p.PID}); err == nil || ended {
+		t.Fatalf("unknown identity accepted: %v %v", ended, err)
+	}
+	if ended, err := fixtureEnded(p); err != nil || ended {
+		t.Fatalf("live sentinel misclassified: %v %v", ended, err)
+	}
 }
