@@ -192,7 +192,7 @@ func TestDashboardAgentSwitch(t *testing.T) {
 					const values = ['agent', 'model', 'effort'].map(key => d?.querySelector('[data-field="' + key + '"] dd')?.textContent ?? null);
 					if (JSON.stringify(values) !== want) window.__agentSwitchOldViews.push(values);
 				});
-				window.__agentSwitchObserver.observe(document.querySelector('.details'), {subtree: true, childList: true, characterData: true});
+				window.__agentSwitchObserver.observe(document.body, {subtree: true, childList: true, characterData: true});
 			})()`, back.Agent, back.Model, back.Effort, id), nil)
 			c.Close()
 			stop()
