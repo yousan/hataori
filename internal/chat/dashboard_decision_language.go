@@ -22,12 +22,20 @@ var loadDashboardDecisionLanguage = sync.OnceValues(func() (*textcatalog.Catalog
 
 // Resolve the private recipient from the authenticated author, independently
 // of the requester's displayed identity. Language selection grants no access.
-func (f *FrontEnd) dashboardDecisionLanguage(c surface.Command, id string, params map[string]string, fallback string) string {
+func (f *FrontEnd) dashboardDecisionRecipientLanguage(c surface.Command) (string, error) {
 	person, _ := f.People.Resolve(f.from(c.Author))
-	language, err := f.MessageLanguage(person)
+	return f.MessageLanguage(person)
+}
+
+func (f *FrontEnd) dashboardDecisionLanguage(c surface.Command, id string, params map[string]string, fallback string) string {
+	language, err := f.dashboardDecisionRecipientLanguage(c)
 	if err != nil {
 		return fallback
 	}
+	return dashboardDecisionRender(language, id, params, fallback)
+}
+
+func dashboardDecisionRender(language, id string, params map[string]string, fallback string) string {
 	catalog, err := loadDashboardDecisionLanguage()
 	if err != nil {
 		return fallback

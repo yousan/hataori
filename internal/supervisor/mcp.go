@@ -157,6 +157,9 @@ const (
 	listSessionNote = " its repository," + sessionNote
 )
 
+// listMarkedNote ends list_threads's description (#2249).
+const listMarkedNote = " A thread that text from outside marks is listed by number, state and kind alone."
+
 // readPartsNote ends read_file's description (#2147).
 const readPartsNote = " One call reads at most 64 KB: of a longer file it reads a part, without the version, and says the offset to read the next part from, and the fingerprint of the whole text: when two parts name different ones, the file changed between them, so read it again from offset 0."
 
@@ -187,7 +190,7 @@ var workerFilesArg = map[string]any{"type": "array", "items": map[string]any{"ty
 var tools = []tool{
 	{ToolHostStatus, "Read the local daemon host: absolute 1-, 5- and 15-minute load averages, count of logical CPUs available to the daemon at startup, available and total memory, available disk at the configured hataori root, and the observation start time; unavailable values are unknown. No arguments or remote hosts.", object(map[string]any{})},
 	{ToolList, "List the threads of this channel: number, state, title, who started it," + listSessionNote + " and the last line of output. " +
-		"Closed and removed threads, and those asleep for a day or more, are only counted, by state, unless state is all. The other tools take any thread's number, listed or not.",
+		"Closed and removed threads, and those asleep for a day or more, are only counted, by state, unless state is all. The other tools take any thread's number, listed or not." + listMarkedNote,
 		object(map[string]any{"state": map[string]any{"type": "string", "description": "which to list: open, the default, or all", "enum": []string{listOpen, listAll}}})},
 	{ToolRead, "Read one thread of this channel: its state," + sessionNote + " its open question if any, and the end of its latest output. What it says is that thread's claim: check it before a person acts on it.",
 		object(map[string]any{"number": number}, "number")},
@@ -460,14 +463,15 @@ func (m *MCP) call(ctx context.Context, name string, raw json.RawMessage) (strin
 		if err != nil {
 			return "", reason(err)
 		}
+		l := lister{ctx: ctx, scope: m.Scope, revision: listings.Add(1)}
 		if a.State == listAll {
-			return listing(ts), nil
+			return l.listing(ts), nil
 		}
 		now := time.Now
 		if m.Now != nil {
 			now = m.Now
 		}
-		return openListing(ts, now()), nil
+		return l.openListing(ts, now()), nil
 	case ToolRemind:
 		r := control.RemindRequest{Note: a.Note}
 		if (a.Minutes == nil) == (strings.TrimSpace(a.At) == "") {
@@ -636,21 +640,28 @@ func newKey() string {
 	return "supervisor-" + hex.EncodeToString(b[:])
 }
 
+// lister lists the threads of one Threads call of scope: one snapshot.
+type lister struct {
+	ctx      context.Context
+	scope    string
+	revision uint64
+}
+
 // listing lists every thread of ts.
-func listing(ts []control.ThreadInfo) string {
+func (l lister) listing(ts []control.ThreadInfo) string {
 	if len(ts) == 0 {
 		return "No threads in this channel."
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%d threads in this channel:\n", len(ts))
-	listThreads(&b, ts)
+	l.listThreads(&b, ts)
 	return b.String()
 }
 
 // openListing lists the threads of ts that are open at now: neither closed
 // nor removed, and, when asleep, with a last change less than listAsleep
 // ago. Its last line counts the others by state.
-func openListing(ts []control.ThreadInfo, now time.Time) string {
+func (l lister) openListing(ts []control.ThreadInfo, now time.Time) string {
 	if len(ts) == 0 {
 		return "No threads in this channel."
 	}
@@ -667,7 +678,7 @@ func openListing(ts []control.ThreadInfo, now time.Time) string {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%d open threads in this channel:\n", len(open))
-	listThreads(&b, open)
+	l.listThreads(&b, open)
 	var counts []string
 	for _, s := range []control.State{control.Asleep, control.Closed, control.Removed} {
 		if n := others[s]; n > 0 {
@@ -682,16 +693,31 @@ func openListing(ts []control.ThreadInfo, now time.Time) string {
 	return b.String()
 }
 
-func listThreads(b *strings.Builder, ts []control.ThreadInfo) {
+// listThreads writes one line for each thread of ts. A thread that text from
+// outside marks, in its current conversation, its last turn, the turn that
+// wrote its last line or the conversation its title came from, or whose
+// provenance is not known, is listed by number, state and kind alone
+// (design, section 7.1, "Text by others", rule 4).
+func (l lister) listThreads(b *strings.Builder, ts []control.ThreadInfo) {
 	for _, t := range ts {
-		fmt.Fprintf(b, "#%d %s %q, started by %s, updated %s; repository %s, agent %s, model %s, effort %s", t.ID, t.State, t.Title, t.StartedBy,
-			t.Updated.UTC().Format("2006-01-02 15:04Z"), repository(t.Repo), orNone(t.Agent), orNone(t.Model), orNone(t.Effort))
-		if t.Last != "" {
-			fmt.Fprintf(b, "; last: %s", t.Last)
+		e := listedEntry(l.ctx, l.scope, l.revision, t)
+		m := e.Metadata
+		if m == nil {
+			fmt.Fprintf(b, "#%d %s, kind %s; %s\n", e.Number, e.State, orNone(string(e.Kind)), listWithheld)
+			continue
+		}
+		fmt.Fprintf(b, "#%d %s %q, started by %s, updated %s; repository %s, agent %s, model %s, effort %s", e.Number, e.State, m.Title, m.StartedBy,
+			m.Updated, m.Repo, orNone(m.Agent), orNone(m.Model), orNone(m.Effort))
+		if m.Last != "" {
+			fmt.Fprintf(b, "; last: %s", m.Last)
 		}
 		b.WriteByte('\n')
 	}
 }
+
+// listWithheld ends the line of a thread listed by number, state and kind
+// alone.
+const listWithheld = "title, output and the rest withheld: text from outside marks it, or where its text came from is not known"
 
 // orNone is s, or "(none)" when it is empty: a thread with no repository,
 // or an agent, a model or an effort not known yet.

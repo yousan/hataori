@@ -332,6 +332,7 @@ func (r *Runner) completedBackgroundWait() time.Duration {
 // such a failure, completedBackgroundWait after a turn that completed with
 // background tasks (backgroundWaitFor, #2194).
 // stopped says that somebody stopped the turn (Stop), and that it ended by that.
+// Undelivered failures carry that decision from the newest real turn too.
 // The subagents' ends reported since the turn lower the count, unless the
 // session's agent reports each end in a turn of its own: then the task's
 // work is not done before that turn (agent.ReportsBackgroundEnds).
@@ -352,6 +353,20 @@ func (r *Runner) backgroundStale(ctx context.Context, tx *store.Tx, id int64) (n
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, 0, false, nil
 	}
+	stopped = reason == session.ReasonInterrupted && by != ""
+	if err == nil && outcome == session.Failure && undelivered(reason) {
+		// A refused input never reached the agent, so it cannot revoke a
+		// person's Stop. Do not look past a real turn or a process restart.
+		var stopReason, stopBy string
+		err = tx.QueryRowContext(ctx, `SELECT t.reason, t.stopped_by FROM turns t
+			JOIN sessions s ON s.id = t.session_id WHERE t.session_id = ? AND t.id > s.agent_after_turn
+			AND t.ended_at IS NOT NULL AND NOT (t.status = ? AND t.reason IN (?, ?))
+			ORDER BY t.id DESC LIMIT 1`, id, session.Failure, string(agent.NotDelivered), string(agent.NotTaken)).Scan(&stopReason, &stopBy)
+		if errors.Is(err, sql.ErrNoRows) {
+			err = nil
+		}
+		stopped = stopReason == session.ReasonInterrupted && stopBy != ""
+	}
 	if err == nil && !agent.ReportsBackgroundEnds(r.Adapters[name]) {
 		n, err = remainingBackground(ctx, tx, id, n)
 	}
@@ -362,7 +377,7 @@ func (r *Runner) backgroundStale(ctx context.Context, tx *store.Tx, id int64) (n
 			n, stale = 0, n
 		}
 	}
-	return n, stale, reason == session.ReasonInterrupted && by != "", err
+	return n, stale, stopped, err
 }
 
 // usageDrain bounds how long the agent of a session that hataori puts to
@@ -567,6 +582,16 @@ func (r *Runner) launch(ctx context.Context, id int64, agentName string, ad agen
 	launch, err := ad.Launch(run)
 	if run.Confine != nil {
 		r.recordVersionResult(ctx, agentName, launch, err)
+	}
+	var lost *agent.LoginError
+	if errors.As(err, &lost) && r.Machine != nil {
+		// Recorded before the caller records the failed start, also when
+		// its request was cancelled.
+		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		if e := r.Machine.LoginRefused(dctx, agentName, id); e != nil {
+			r.Log.Error("runner: recording a login outage", "session", id, "err", e)
+		}
+		cancel()
 	}
 	if err != nil {
 		return agent.Spec{}, fmt.Errorf("runner: %w", err)
@@ -1653,7 +1678,11 @@ func (r *Runner) revalidatePending(lv *live, pending int64, answer bool) error {
 					if e := tx.QueryRowContext(context.Background(), `SELECT last_seq+1 FROM sessions WHERE id=?`, lv.id).Scan(&seq); e != nil {
 						return e
 					}
-					if e := r.Machine.ApplyTx(context.Background(), tx, lv.id, session.Input{Kind: session.AgentEvent, Agent: agent.Event{Kind: agent.TurnEnded, Seq: seq, Input: strconv.FormatInt(pending, 10), Status: agent.Failed, Reason: agent.NotDelivered}}); e != nil {
+					n, subagents, e := r.carriedBackground(context.Background(), tx, lv.id)
+					if e != nil {
+						return e
+					}
+					if e := r.Machine.ApplyTx(context.Background(), tx, lv.id, session.Input{Kind: session.AgentEvent, Agent: agent.Event{Kind: agent.TurnEnded, Seq: seq, Input: strconv.FormatInt(pending, 10), Status: agent.Failed, Reason: agent.NotDelivered, Background: n, Subagents: subagents}}); e != nil {
 						return e
 					}
 				}

@@ -169,7 +169,7 @@ type Scope struct {
 	Supervisor *Supervisor
 	// Fallback is "fallback": the agent that the scope's worker threads are
 	// to move to when their own agent's usage window is used up (#2144);
-	// nil when the scope names none. Nothing acts on it yet.
+	// nil when the scope names none. core.WorkerFallbacks acts on it.
 	Fallback *WorkerFallback
 	// ArchiveWhenAsleep archives the chat threads that hataori opened for
 	// the scope's threads when the thread goes asleep or is closed, where

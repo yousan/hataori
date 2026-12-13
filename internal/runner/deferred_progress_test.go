@@ -570,7 +570,9 @@ func TestDeferredHandoffPreventsSleep(t *testing.T) {
 					}
 				}
 				if receipt == "lookup-error" {
-					if _, e := r.Store.DB.Exec(`UPDATE deferred_sends SET handoff='{' WHERE id=?`, f.q.Number); e != nil {
+					// A handoff that no longer decodes is decided, not a failed
+					// lookup (#2267): make the read itself fail instead.
+					if _, e := r.Store.DB.Exec(`ALTER TABLE deferred_sends RENAME COLUMN handoff TO handoff_unreadable`); e != nil {
 						t.Fatal(e)
 					}
 				}

@@ -23,8 +23,10 @@ var checkedVersions = []string{
 	"2.1.332",
 	"2.1.335",
 	"2.1.339",
+	"2.1.340",
 	"2.1.341",
 	"2.1.345",
+	"2.1.346",
 }
 
 var _ agent.VersionChecker = (*Adapter)(nil)

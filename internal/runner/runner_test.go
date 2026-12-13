@@ -40,18 +40,24 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 2 && os.Args[1] == "role" {
 		switch os.Args[2] {
 		case "host":
+			watchTestBinary(endHost(os.Args[3]))
 			if host.Run(os.Args[3]) != nil {
 				os.Exit(1)
 			}
 			os.Exit(0)
 		case "fake":
+			watchTestBinary(endHelper)
 			os.Exit(fake.Main(os.Args[3:], os.Stdin, os.Stdout, os.Stderr))
 		case "daemon":
+			watchTestBinary(endHelper)
 			os.Exit(daemon(os.Args[3:]))
 		}
 		os.Exit(99)
 	}
-	os.Exit(m.Run())
+	release := holdTestBinary()
+	code := m.Run()
+	release()
+	os.Exit(code)
 }
 
 // syncBuffer is a log both a test and the runner touch.
@@ -179,7 +185,7 @@ func build(root string, o options, log io.Writer) (*store.Store, *core.Core, *Ru
 		return nil, nil, nil, err
 	}
 	cfg, _ := json.Marshal(fake.Config{Command: []string{os.Args[0], "role", "fake"}, Hataori: os.Args[0],
-		Terminal: o.terminal, Env: []string{"PATH=" + os.Getenv("PATH")}, Conversations: o.conversations,
+		Terminal: o.terminal, Env: append([]string{"PATH=" + os.Getenv("PATH")}, helperEnv()...), Conversations: o.conversations,
 		InputTimeout: cmp.Or(o.inputTimeout, "5s"), Dialog: o.dialog, Confines: o.confines})
 	ad, err := fake.New(cfg)
 	if err != nil {
@@ -192,7 +198,7 @@ func build(root string, o options, log io.Writer) (*store.Store, *core.Core, *Ru
 	lg := slog.New(slog.NewTextHandler(log, nil))
 	m := &session.Machine{Store: st}
 	r := &Runner{Store: st, Machine: m, Adapters: map[string]agent.Adapter{"fake": adapter},
-		Host: host.Command{Path: os.Args[0], Args: []string{"role", "host"}}, Root: root, Log: lg,
+		Host: hostCommand(), Root: root, Log: lg,
 		Instructions: o.instructions, StartTimeout: o.startTimeout, InterruptGrace: cmp.Or(o.interrupt, 5*time.Second), Poll: cmp.Or(o.poll, 20*time.Millisecond),
 		IdlePeriod: o.idlePeriod, ContextBytes: o.contextBytes, BackgroundWait: o.background,
 		CompletedBackgroundWait: o.completed}

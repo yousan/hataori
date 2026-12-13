@@ -93,15 +93,19 @@ type Comment struct {
 
 // Pull is one item in a repository's pull request list.
 type Pull struct {
-	Number  int
-	Title   string
-	State   string // "open", "closed" or "merged"
-	Draft   bool
-	Branch  string // the head branch
-	Base    string // the base branch
-	Author  Author
-	Updated time.Time
-	URL     string
+	Number int
+	Title  string
+	State  string // "open", "closed" or "merged"
+	Draft  bool
+	Branch string // the head branch
+	// HeadRepo is the repository the head branch is in, as "owner/name": the
+	// repository itself, or a fork of it. Empty when the forge does not tell
+	// (a fork that was deleted).
+	HeadRepo string
+	Base     string // the base branch
+	Author   Author
+	Updated  time.Time
+	URL      string
 }
 
 // PullDetail is a pull request with its discussion, files and head checks.

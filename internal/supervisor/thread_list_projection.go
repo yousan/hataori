@@ -39,14 +39,15 @@ type threadListMetadata struct {
 	Title     string            `json:"title,omitempty"`
 	Last      string            `json:"last,omitempty"`
 	Repo      string            `json:"repo,omitempty"`
+	Agent     string            `json:"agent,omitempty"`
 	Model     string            `json:"model,omitempty"`
 	Effort    string            `json:"effort,omitempty"`
 	StartedBy control.Principal `json:"started_by"`
 	Updated   string            `json:"updated"`
 }
 
-// projectThreadList is intentionally unwired. Its caller must first authorize
-// the thread's scope and resolve durable current/last-turn/title provenance.
+// projectThreadList's caller must first authorize the thread's scope and
+// resolve durable current/last-turn/title provenance (listedEntry).
 // This helper records no mark and grants no read access. Clear lookup evidence
 // must agree with a shipped non-lookup kind; legacy/unknown kinds stay restricted.
 func projectThreadList(t control.ThreadInfo, facts threadListFacts) threadListEntry {
@@ -61,7 +62,7 @@ func projectThreadList(t control.ThreadInfo, facts threadListFacts) threadListEn
 		return out
 	}
 	out.Metadata = &threadListMetadata{
-		Title: t.Title, Last: t.Last, Repo: repository(t.Repo),
+		Title: t.Title, Last: t.Last, Repo: repository(t.Repo), Agent: t.Agent,
 		Model: t.Model, Effort: t.Effort, StartedBy: t.StartedBy,
 		Updated: t.Updated.UTC().Format("2006-01-02 15:04Z"),
 	}

@@ -8,18 +8,6 @@ import (
 	"time"
 )
 
-// errStorageLimit refuses required copies that the target session has no
-// room for. Unlike errCopy it names the limit: StorageLimit tells it apart.
-var errStorageLimit error = storageLimit{}
-
-type storageLimit struct{}
-
-func (storageLimit) Error() string {
-	return "the session's attachment storage limit (100 MB) is reached and no delivered copy can be removed to make room; nothing was sent"
-}
-func (storageLimit) StorageLimit() bool   { return true }
-func (storageLimit) Is(target error) bool { return target == errCopy }
-
 // added lists the ledger rows one resolution inserted, and so the copies it
 // wrote: a copy is removed only through the row that records it.
 type added struct {
