@@ -172,7 +172,7 @@ func TestAgentChoicesTextHasNoSideEffects(t *testing.T) {
 		t.Errorf("handed %q to the agent", h)
 	}
 	c := f.command(conv, fake.Person(owner), "a1", agentCommand)
-	want := agentStatus(control.ThreadInfo{ID: id, Agent: "agent"})
+	want := agentStatus(control.ThreadInfo{ID: id, Agent: "agent"}) + "\n\n" + choicesUnavailableEnglish
 	var got []string
 	waitFor(t, "the /agent answer", func() bool { got = answersTo(f.driver, conv, c); return len(got) > 0 })
 	if len(got) != 1 || got[0] != want {
