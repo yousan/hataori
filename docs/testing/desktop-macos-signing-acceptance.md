@@ -18,7 +18,7 @@ baseline or an open PR is not evidence for a new artifact.
 | Signing/distribution authority and order | [#1069](https://github.com/yousan/hataori/issues/1069), [overview §10, desktop decision 9](../design/overview.md#10-decisions), [§7.4 G–J](../design/overview.md#74-desktop-apps-macos-then-windows-through-wsl), [#1074](https://github.com/yousan/hataori/issues/1074). Initially unsigned, maintainer-only; signing costs and wider distribution require the maintainer's explicit decision. Step 4 follows [#1073](https://github.com/yousan/hataori/issues/1073). |
 | Existing platform evidence | [Desktop README](../../desktop/README.md), overview §7.4 I. The README records limited observations on the Dec 1 `c62f8819` candidate, not signed-release acceptance or verification of later builds. Interactive follow-up remains [#1410](https://github.com/yousan/hataori/issues/1410). |
 | Packaging and identity | [package.mjs](../../desktop/scripts/package.mjs), [package.json](../../desktop/package.json). Current implementation uses `@electron/packager` and `hdiutil`, not the design's recommended Forge maker. It explicitly sets `osxSign: false` and `osxNotarize: false`. Electron's framework ad-hoc signature is not Developer ID signing. |
-| Manifest checks | [manifest.mjs](../../desktop/src/manifest.mjs), [app startup](../../desktop/src/main.mjs), [daemon metadata](../../cmd/hataori/desktop.go), [build metadata](../../internal/version/version.go), [helper entry](../../cmd/hataori-desktop-transport/main.go). See G1 for checks the validator does and does not make. |
+| Manifest checks | [manifest.mjs](../../desktop/src/manifest.mjs), [app startup](../../desktop/src/main.mjs), [daemon metadata](../../cmd/hataori/desktop_metadata.go), [build metadata](../../internal/version/version.go), [helper entry](../../cmd/hataori-desktop-transport/main.go). See G1 for checks the validator does and does not make. |
 | DMG contents and private delivery | [DMG staging](../../desktop/scripts/dmg-source.mjs), [Desktop workflow](../../.github/workflows/desktop.yml), [draft delivery](../../desktop/scripts/draft-release.mjs), [draft API guards](../../desktop/scripts/draft-api.mjs). App is `hataori.app` at the DMG root. Only trusted owner tag pushes deliver unsigned files to a maintainer-controlled unpublished draft; PR/main jobs do not upload them for distribution. |
 | Hosted proof and review gates | [Hosted check](../../desktop/scripts/hosted-check.sh), Desktop README, [merge gate](../testing.md#the-merge-gate), [CI policy](../design/ci-policy.md). Scratch fake-agent checks, cross-builds, skipped jobs and green CI do not prove signing or interactive Gatekeeper installation. |
 
@@ -41,8 +41,8 @@ is `Contents/MacOS/hataori`; its name must not be confused with the daemon.
 | --- | --- | --- | --- |
 | Explicit funding/distribution decision and configured credentials, without disclosure | G0: maintainer decision, completed #1073 order, authorized operator/device and credential custodian | References establish approval and secure configuration for this candidate; no secret is read or exposed in the record | Decision/dependency links, authorization scope, configuration attestation reference, reviewer and time |
 | Packages/manifests agree on version/provenance; unsigned stays private | G1: trusted build/tag, exact-source assets, G0 authority for signed execution | Source, versions, architecture and all final bytes agree; current unsigned delivery remains unpublished and maintainer-only | Full candidate tuple, build/workflow/tag references, manifests, metadata and computed digests |
-| Signed artifacts pass platform verification | G2: G1 complete, reviewed signing implementation and approved public signing identity | DMG, app, nested Electron code, daemon and helper pass verification with the expected Developer ID identity | Per-item digest/identity/signature verification, timestamp/runtime/entitlement observations, exits and scrubbed logs |
-| macOS notarization before wider distribution | G3: G2 complete, authorized notary operation and reviewed pipeline | Accepted notary result covers the candidate; ticket evidence and final checksum are reconciled | Submission-to-artifact mapping, accepted result/log review, ticket validation, pre/post-stapling digests |
+| Signed artifacts pass platform verification | G2: G1 static identity checks, reviewed signing implementation and approved public signing identity | DMG, app, nested Electron code, daemon and helper pass verification with the expected Developer ID identity | Per-item digest/identity/signature verification, timestamp/runtime/entitlement observations, exits and scrubbed logs |
+| macOS notarization before wider distribution | G3: G2 verification evidence, authorized notary operation and reviewed pipeline | Accepted notary result covers the candidate; ticket evidence and final checksum are reconciled | Submission-to-artifact mapping, accepted result/log review, ticket validation, pre/post-stapling digests |
 | Gatekeeper installation before wider distribution | G4: G1–G3 complete, authorized clean real Mac and private quarantine-preserving delivery | Default Gatekeeper permits installation and first launch of that exact signed candidate without bypass | Mac OS/build/CPU, quarantine/delivery evidence, assessment and Finder observations, installed identity and evidence references |
 
 ## Result rules and prerequisites (G0)
@@ -74,6 +74,11 @@ retain the old record and start a new one. A PASS for one gate or architecture
 never closes #1296, the Windows gates, or authorizes distribution.
 
 ## Artifact identity (G1)
+
+Collect G1 static identity and G2/G3 verification evidence before executing the
+G1 diagnostics. Then complete the version checks and finalize gate results.
+This ordering allows verification of unexecuted code; no gate may be recorded
+PASS while any required candidate identity field is still missing.
 
 1. The operator obtains the candidate through the authorized private route and
    records the exact trusted tag, resolved 40-hex source SHA, build/workflow
@@ -111,11 +116,15 @@ never closes #1296, the Windows gates, or authorizes distribution.
 5. The helper has no standalone version/metadata command: do not invent
    `hataori-desktop-transport --version` or run its relay against a real root.
    Inspect both Go binaries' embedded build information with `go version -m`
-   on their candidate paths; tie the helper's recorded version linker setting
-   and clean VCS revision to the manifest version/source and trusted build.
-   The packager sets the same version for both binaries. Missing/ambiguous
-   helper build information requires a reviewed observation seam under #1296,
-   not a PASS inferred from its filename or daemon version.
+   on their candidate paths for clean VCS revision and target architecture
+   (`GOARCH=amd64` corresponds to manifest `x64`; `arm64` is unchanged).
+   Require `GOOS=darwin` and agreement with the trusted source/architecture.
+   This is provenance evidence, not a helper release-version diagnostic:
+   the current `-trimpath` build does not record the version linker setting
+   there. Although the packager sets the same version for both binaries, a
+   reviewed helper-version observation seam is still missing under #1296.
+   Until supplied and checked against the manifest version, leave G1 UNRUN;
+   do not infer PASS from its filename, build command or daemon version.
 
 Signing the Go binaries changes their hashes; signing/stapling/repacking can
 change the DMG checksum. The current script hashes unsigned binaries and has no
