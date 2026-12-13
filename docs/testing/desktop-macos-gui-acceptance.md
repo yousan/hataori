@@ -60,17 +60,31 @@ the default-root behavior makes the ordinary user's existing app unsafe as
 a fixture. Launch the packaged app through Finder/Launchpad in that GUI
 session, not from a credential-bearing shell. A remote shell's success is
 not GUI-session evidence. Repeat with a separate record per architecture
-actually exercised; one Mac does not prove the other architecture.
+actually exercised; one Mac does not prove the other architecture. Parent
+#1410 requires the maintainer's Mac: another authorized Mac can supply
+supplementary observations but cannot complete that parent acceptance.
 
 | Alias | Operator-supplied fixture and boundary |
 | --- | --- |
-| `APP`, `DMG`, `SOURCE` | Private merged-source candidate, its original DMG and disposable source checkout. No candidate tag, signing or public upload is authorized here. |
+| `APP`, `DMG`, `SOURCE` | Private merged-source candidate, its original DMG with provider-recorded SHA-256, and disposable source checkout. `APP` must be the verified copy taken from that exact DMG, never a separately built same-version app. No candidate tag, signing or public upload is authorized here. |
 | `A` / `ROOT_A` | The app-owned default root in the disposable GUI profile, already initialized by the supported app flow, with no real work. Verify canonical root and installation identity before every action. |
 | `B` / `ROOT_B` | A second, independently authorized disposable control instance with distinct canonical root, identity and harmless state/heartbeat markers. It is not selected by the app. Its owner supplies before/after observations; do not attach the app or copy its credentials. |
 | `LOGIN-AVAILABLE` | Separately provisioned installed CLI and authorized test login in the disposable GUI account. No credentials copied from another account. Operator confirms its credential/configuration selection privately. |
 | `LOGIN-UNAVAILABLE` | A separate fresh disposable GUI account/profile without a login, or an independently provisioned inaccessible test credential fixture. Never log out, revoke, lock or change the person's existing login/Keychain to manufacture failure. A locked-Keychain variant needs its own explicit disposable-fixture authorization. |
 | `NOTICE-ALLOW`, `NOTICE-DENY` | Disposable macOS notification authorization states for this app, with the exact OS app entry, banner/Notification Center settings, previews and Focus state recorded. Changing them requires separate operator authorization; never reset shared notification databases or global preferences. |
 | `EVIDENCE` | Private observation storage outside the repository. Publish only sanitized extracts with fixture aliases; retain no tokens, codes, login links, account IDs, private paths, prompts or credential/environment dumps. |
+
+For all login cases, require an already provisioned local-only fixture:
+effective `login_relay: false`, no chat drivers/scopes or connected external
+chat frontend, and no live integration association. Verify those conditions
+privately before submitting any task and after the case; if they cannot be
+established, leave the case UNRUN. The fresh local desktop configuration
+has these defaults ([desktop_defaults.go](../../cmd/hataori/desktop_defaults.go)),
+but an existing configuration is preserved and must not be assumed safe.
+A login failure can otherwise start the installed CLI's login command
+automatically through the [relay](../../internal/relay/relay.go). Do not
+change existing configuration, connect Discord, or rely on a post-failure
+check to prevent an unauthorized login command or external message.
 
 Before and after each case, compare only the approved fixture inventory:
 A/B selection and process identities, independently observed liveness,
@@ -80,6 +94,18 @@ credentials, instances and registrations. Do not enumerate unrelated
 Keychain items to prove preservation. Operator custody and scoped canary
 observations must be sufficient; if they cannot establish preservation,
 leave the preservation result UNRUN. Stop on any unexpected scope change.
+
+Before executing any bundled binary, compare the DMG's hash to its trusted
+candidate-delivery checksum, inspect that exact image in the authorized
+disposable environment, and copy its `hataori.app` to the approved private
+test installation location as `APP`. Retain a private provenance record
+linking the DMG digest, mounted image and installed copy; verify the complete
+bundle file inventory, file hashes and symlink targets against the image,
+including the Electron executable, app archive and resources. Do not
+overwrite an existing installation. Launch this exact verified `APP` through
+Finder, recording the running app's resolved bundle/executable identity;
+another installed copy or an already running app cannot supply its evidence.
+If this chain cannot be observed or any comparison differs, block live cases.
 
 The following are future observation commands, after the operator supplies
 private absolute paths for the verified bundle and already initialized roots:
@@ -137,14 +163,14 @@ the inspected implementation already meets them.
 | Case | Setup and bounded action | Expected result | Evidence needed beyond the UI |
 | --- | --- | --- | --- |
 | L1: GUI login available | A + LOGIN-AVAILABLE; open via Finder and submit one authorized harmless task. | The intended installed CLI can use its test login from the GUI-launched daemon and complete the task. No app sign-in, credential copying or unrelated login change. | App/daemon/CLI launch context and version, credential-selection alias, scoped pre/post availability observation, A-bound task start and successful completion. A visible first screen, detected executable or submitted request alone cannot pass. Record Keychain prompt occurrence/outcome without contents. |
-| L2: GUI login unavailable | Fresh LOGIN-UNAVAILABLE + its own A; submit the same bounded task only if authorized. Do not induce a failure in LOGIN-AVAILABLE. | Availability/login failure is represented truthfully; no false successful task or silent use of another profile. Existing installed-CLI/login-availability handling remains the route, with no new Electron credential store. | Independent unavailable status in the same context, A-bound refusal/failure reason and absence of successful completion, visible indication, no unauthorized relay/login attempt and unchanged control fixture. A missing executable and an expired/missing login are separate observations; do not substitute one for the other. |
-| L3: inaccessible test Keychain | Only an explicitly authorized disposable inaccessible-credential variant, if applicable to that CLI. | Missing/locked access follows availability handling without bypass, credential migration or changes to unrelated items. | Scoped test-fixture accessibility before/after, actual CLI failure and GUI result. Missing safe invocation/observation or a CLI not using that fixture leaves this variant UNRUN with reason; L2 does not prove it. |
+| L2: GUI login unavailable | Fresh LOGIN-UNAVAILABLE + its own A with the local-only/relay-disabled preconditions verified; submit the same bounded task only if authorized. Do not induce a failure in LOGIN-AVAILABLE. | Availability/login failure is represented truthfully; no false successful task or silent use of another profile. Existing installed-CLI/login-availability handling remains the route, with no new Electron credential store. | Independent unavailable status in the same context, A-bound refusal/failure reason and absence of successful completion, visible indication, no unauthorized relay/login attempt and unchanged control fixture. A missing executable and an expired/missing login are separate observations; do not substitute one for the other. |
+| L3: inaccessible test Keychain | Only an explicitly authorized disposable inaccessible-credential variant, if applicable to that CLI, with the same local-only/relay-disabled preconditions verified. | Missing/locked access follows availability handling without bypass, credential migration or changes to unrelated items. | Scoped test-fixture accessibility before/after, actual CLI failure and GUI result. Missing safe invocation/observation or a CLI not using that fixture leaves this variant UNRUN with reason; L2 does not prove it. |
 | M1: menu state matches observations | A and B in known states; open the tray menu before/during/after a supported action. | Labels/indications are truthful; no reported readiness is inferred solely from enabled Start/Stop. Action availability and failure are understandable. | Menu screenshots correlated with A desired intent, live binding and known liveness; B unchanged. Record the current absence of explicit running/stopped menu state. If that prevents the parent's actual-state requirement, record the gap, not PASS. |
 | M2: Show confines selection | A open, B independently running; choose Show hataori and click the tray. | The existing A window is focused and bound to A; B is neither selected nor changed. | Before/after A live identity and window content marker, B identity/liveness/state markers; window title alone is insufficient. No root-picker is assumed. |
-| M3: Start/Stop action confinement | Disposable idle A, no detached work; explicit Stop, then explicit Start once. | Only A's desired state and owned daemon change. Stop is reported as requested, not proof of completed shutdown; Start success requires A's matching live binding. B and credentials remain unchanged. | Before/after A intent, launcher/daemon lifetime and native binding, action/error indication, B continuous heartbeat/identity/configuration markers. Bound the observation window in the record. Persistent Stop, restart and host-survival proof stay with #2389. |
+| M3: Start/Stop action confinement | Disposable idle A, no detached work; explicit Stop, wait for confirmed shutdown, then explicit Start once. Do not Start if shutdown cannot be established within the recorded observation bound. | Only A's desired state and owned daemon change. Stop is reported as requested, not proof of completed shutdown; Start success requires a new owned daemon lifetime with A's matching live binding. B and credentials remain unchanged. | Three timestamped observations: before Stop; after intent is stopped, the known owned daemon has exited and its binding is unavailable; after Start, intent is running and a new known owned daemon answers with A's binding. Record launcher lifetime separately. An immediate Start could reuse the old daemon while the launcher is still polling. Include action/error indications and B continuous heartbeat/identity/configuration markers. Persistent Stop, restart and host-survival proof stay with #2389. |
 | M4: other managed menu routes | A and B; open then Cancel version-selection and registration/disable confirmation dialogs where offered. If no registration exists, choose Disable login launcher… once. | Cancel changes nothing; no-registration reports `No login launcher is registered for this instance.` / `Nothing was changed.` without stopping A. Dialogs and any error describe the selected action, not a startup refusal or advice to move instance data. | Pre/post A selection/intent/binding, scoped registration observation and B markers. Successful registration, disable and version-change routing can be recorded only alongside separately authorized lifecycle cases from #2389; cancellation alone cannot prove their side effects are confined. Missing safe failure injection stays UNRUN. |
 | M5: external/multiple selection boundary | Review supported selection entries in the actual candidate before attempting an external-root case. | No silent redirection to B or control of an external instance. | Current `open()` exposes only the default app-owned root. Record an unavailable external-attachment/selection seam as UNRUN for that variant, with source identity; do not pass a fabricated `--root`, modify app globals or weaken single-instance coordination. |
-| N1: permission allowed | NOTICE-ALLOW + A/B; trigger one authorized M3 notification. | Native notification follows the recorded OS permission and presentation settings; fixed title/body contain no private content. | OS authorization/presentation state, actual successful A action, timestamped banner and Notification Center observation (or documented suppression such as Focus). `isSupported()` or no banner alone proves neither consent nor failure. B stays unchanged. |
+| N1: permission allowed | NOTICE-ALLOW + A/B, already authorized to display banners and Notification Center entries with Focus/scheduled suppression absent; trigger one authorized M3 notification. | The native notification is actually displayed with its fixed title/body and no private content. | OS authorization/presentation state, actual successful A action and timestamped observed banner/Notification Center content. Known suppression or unavailable display observation leaves the main case UNRUN; unexpected non-display under confirmed display conditions is FAIL. A separately authorized Focus-suppression variant cannot substitute for this positive display proof. `isSupported()` alone proves neither consent nor display. B stays unchanged. |
 | N2: permission denied | Separate NOTICE-DENY fixture; repeat the same authorized action. | No user-visible notification despite a successful A action; permission denial does not redirect the action or expose private content elsewhere. | Denied OS app entry, action receipt and bounded banner/Notification Center observation. No notification-database reset; missing authorized deny fixture leaves UNRUN. |
 | N3: app preferences | Inspect candidate for an app-level notification control and, only if present and separately authorized, compare enabled/disabled with OS permission allowed. | Documented preferences are honored without changing OS permission or another instance's preferences. | Exact control/default, scoped stored/effective state and paired identical triggers with outcomes. Baseline has no such control/check: leave preference-honoring proof UNRUN, explicitly naming the missing implementation/seam; OS denial is not an app-preference test. No new default is decided here. |
 | N4: private-content boundary | A contains only operator-generated harmless canaries in a task title/draft/output and a disposable path alias; trigger supported fixed notifications. Use authorized OS preview settings. | Banner, Notification Center, preview and any supported click behavior expose only intended fixed content, never canaries, login URLs/codes or credentials; no cross-instance navigation. | List canary categories privately, sanitized observed text/screens and A/B binding before/after any supported click. Do not introduce real secrets. Inventory all three fixed bodies; the version-selection body's runtime observation remains UNRUN until the separately authorized lifecycle action. No completion/failure notification trigger is invented. |
@@ -165,15 +191,16 @@ variants; partial coverage remains UNRUN with the completed subset listed.
 
 | Identity or prerequisite | Recorded value | Result |
 | --- | --- | --- |
-| Authorization reference, operator alias, UTC date, disposable GUI fixture | — | UNRUN |
+| Authorization reference, operator alias, UTC date, disposable GUI fixture; maintainer-Mac identity confirmed privately for parent acceptance | — | UNRUN |
 | Actual merged desktop SHA; containing-main CI and source reconciliation | — | UNRUN |
-| Candidate provenance, exact DMG filename and SHA-256 | — | UNRUN |
+| Candidate-delivery checksum, exact DMG filename/SHA-256; image-to-installed-APP inventory/hash/link comparison; Finder-launched bundle identity | — | UNRUN |
 | macOS version; hardware and app/binary architecture; translation mode | — | UNRUN |
 | App runtime version; bundled daemon metadata version/commit | — | UNRUN |
 | Manifest commit/version/platform/arch, schema/protocol/host capability | — | UNRUN |
 | Bundled daemon/helper SHA-256 versus manifest; helper live version | — | UNRUN |
 | A/B root/installation aliases and independent liveness baseline | — | UNRUN |
 | Installed agent CLI/version; GUI-context test-login selection/availability | — | UNRUN |
+| Effective local-only fixture: relay disabled, no external chat drivers/scopes/frontend or integration association; pre/post verification | — | UNRUN |
 | OS notification authorization, presentation, previews, Focus; app preference availability | — | UNRUN |
 | Scoped preservation inventory and evidence storage/redaction check | — | UNRUN |
 
