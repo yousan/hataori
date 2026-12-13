@@ -10,3 +10,5 @@ func ownFixtureDaemons() error {
 }
 
 func adoptedFixtureServers() ([]*os.Process, error) { return nil, nil }
+
+func legacyFixtureServerPID(string) (int, bool) { return 0, false }

@@ -365,6 +365,12 @@ func TestPrivateServerMonitor(t *testing.T) {
 			cmd.Wait()
 		}
 	}()
+	bootstrapPID := func(sock string) (int, bool) {
+		if !foreground {
+			return legacyFixtureServerPID(sock)
+		}
+		return fixtureServerPID(prog, sock)
+	}
 	ensure := func(request fixtureRequest) error {
 		sock := filepath.Join(dir, "s")
 		if len(servers) > 0 {
@@ -414,7 +420,7 @@ func TestPrivateServerMonitor(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			p, ok := fixtureServerPID(prog, sock)
+			p, ok := bootstrapPID(sock)
 			if !ok {
 				return errors.New("daemon fixture server did not answer")
 			}
@@ -446,7 +452,7 @@ func TestPrivateServerMonitor(t *testing.T) {
 			}
 		}
 		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-			if pid, ok := fixtureServerPID(prog, sock); ok && pid == owned.Pid {
+			if pid, ok := bootstrapPID(sock); ok && pid == owned.Pid {
 				return nil
 			}
 			if proctest.Ended(owned.Pid) {

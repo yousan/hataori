@@ -2,10 +2,12 @@ package tmux
 
 import (
 	"golang.org/x/sys/unix"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"testing"
 )
 
 // Older tmux compatibility tests run on Linux. Retain ownership when its
@@ -48,4 +50,51 @@ func adoptedFixtureServers() ([]*os.Process, error) {
 		}
 	}
 	return out, nil
+}
+
+// Old display-message requires a pane, so it cannot identify an empty
+// bootstrap server. The private socket's kernel peer credentials work before
+// the first session and are subsequently checked against our adopted children.
+func legacyFixtureServerPID(sock string) (int, bool) {
+	conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: sock, Net: "unix"})
+	if err != nil {
+		return 0, false
+	}
+	defer conn.Close()
+	raw, err := conn.SyscallConn()
+	if err != nil {
+		return 0, false
+	}
+	var pid int
+	var credErr error
+	if err = raw.Control(func(fd uintptr) {
+		cred, e := unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
+		credErr = e
+		if e == nil {
+			pid = int(cred.Pid)
+		}
+	}); err != nil {
+		return 0, false
+	}
+	return pid, credErr == nil && pid > 1
+}
+
+func TestFixtureSocketPeerIdentity(t *testing.T) {
+	dir, err := os.MkdirTemp("", "hx-peer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	sock := filepath.Join(dir, "s")
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: sock, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	if pid, ok := legacyFixtureServerPID(sock); !ok || pid != os.Getpid() {
+		t.Fatalf("socket peer identity: %d %v", pid, ok)
+	}
+	if _, ok := legacyFixtureServerPID(filepath.Join(dir, "absent")); ok {
+		t.Fatal("absent private socket has a peer")
+	}
 }
