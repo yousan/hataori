@@ -2906,7 +2906,17 @@ func (f openFile) vanished() bool {
 	if _, err := strconv.ParseUint(f.fd, 10, 64); err != nil {
 		return false
 	}
-	return f.name == "/proc/"+f.descriptor()+" (readlink: No such file or directory)"
+	return f.closedInLookup()
+}
+
+// closedInLookup recognizes the name lsof prints for a descriptor that closed
+// while it read it from procfs: readlink found nothing, or readlink found a
+// target and the stat after it found nothing. The latter is the target
+// followed by " (stat: No such file or directory)", sometimes after
+// "lstat: No such file or directory)".
+func (f openFile) closedInLookup() bool {
+	return f.name == "/proc/"+f.descriptor()+" (readlink: No such file or directory)" ||
+		strings.HasSuffix(f.name, " (stat: No such file or directory)")
 }
 
 // descriptor is where procfs has the file descriptor f, below /proc.
@@ -2929,7 +2939,7 @@ func (c *checker) descriptorAgain(f openFile, in map[fileID]inside) (checked boo
 		return err == nil && strconv.FormatUint(n, 10) == s
 	}
 	if runtime.GOOS != "linux" || !canonical(f.pid) || f.pid == "0" || f.thread != "" && (!canonical(f.thread) || f.thread == "0") ||
-		!canonical(f.fd) || f.name != "/proc/"+f.descriptor()+" (readlink: No such file or directory)" {
+		!canonical(f.fd) || !f.closedInLookup() {
 		return false, nil
 	}
 	proc := c.procRoot
