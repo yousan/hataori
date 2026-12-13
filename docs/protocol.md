@@ -19,7 +19,7 @@ Programs outside the daemon (the `hataori` command, a supervisor, a dashboard, p
 
 ## Versions
 
-The protocol version is `major.minor`, now **4.16**. Both hellos carry it.
+The protocol version is `major.minor`, now **4.17**. Both hellos carry it.
 
 - A client and a daemon whose **major** numbers differ refuse each other. The refusal names both versions, for example `protocol version mismatch: client speaks 2.0, daemon speaks 3.0`.
 - With the same major number and different minor numbers they work together.
@@ -1855,6 +1855,14 @@ does not claim arbitrary command exactly-once execution.
 | `action` | string | required | action being held, dispatched or refused |
 | `state` | string | required | pending, dispatched or refused |
 | `reason` | string | required | bounded explanation of the action's outcome |
+| `reason_code` | string | optional | for a `refused` held action, the same reason as a stable code, listed below; since 4.16 |
+
+Since 4.16 a held action that is refused when it is replayed (`send`, `answer` or `stop`) carries `reason_code`, and `reason` keeps the same words as before. Other refusals, such as a withdrawn `initial input` or `pending input`, carry no code. A chat front end shows the reason in its own language from a code it knows. It shows a generic reason for a code it does not know, and it never translates `reason`: for an event without a code, written before 4.16 or by a producer that gives none, it shows `reason` unchanged. The codes and their `reason`:
+
+- `unauthorized`: `current person, scope or operation no longer authorizes this action`
+- `not_open`: `the original request is no longer open`
+- `changed`: `the original session, run, turn or request changed`
+- `unsafe`: `the queued action could not safely target its original operation; it was not retried`
 
 ### Event `placement`
 
@@ -1976,9 +1984,9 @@ Since 3.35. The chat service, or its driver, refused a row of the chat front end
 | `before` | string | optional | text the plugins' `before_prompt_build` handlers added before the input, which the agent got on lines of their own before `text`; absent when none did; since 3.18 |
 | `after` | string | optional | the same, after it; since 3.18 |
 | `via` | string | optional | the way of the daemon's own it came through when it came through no link: `dashboard` for input given in the dashboard; `terminal` for the prompt of a turn typed at the agent's terminal, when the agent reports it, written right after that turn's `turn_started` with the owner as `principal` and no `from` or `link` (since 3.24); `proposal` for the supervisor's input that a person approved as its proposal, with the supervisor as `principal` and `from` (since 3.26); absent for input through a link, from the control socket and from the supervisor's own sends; since 3.23 |
-| `files` | array | optional | attachment results, in service order: each has `name` and either `path` (only the generated copy name, no filesystem directory) or `reason` (skipped); no source URL; scope-file copies also carry optional `size` (bytes, zero when absent) and `sha256` (lowercase SHA-256) since 4.10; a skipped file also carries optional `reason_code`, the same reason as a stable code, listed below, since 4.16; text, omitted for a reader without text access; since 4.5 |
+| `files` | array | optional | attachment results, in service order: each has `name` and either `path` (only the generated copy name, no filesystem directory) or `reason` (skipped); no source URL; scope-file copies also carry optional `size` (bytes, zero when absent) and `sha256` (lowercase SHA-256) since 4.10; a skipped file also carries optional `reason_code`, the same reason as a stable code, listed below, since 4.17; text, omitted for a reader without text access; since 4.5 |
 
-Since 4.16 a skipped file in `files` carries `reason_code`, chosen where the file was skipped, and `reason` keeps the same words as before. A delivered file has no code. A file skipped before 4.16 has none either, also when the same message is resolved again later: its `reason` is not sorted into a code. A front end shows a skipped file's reason in its own language from the code, and shows a generic reason for a file without a code or with a code it does not know: it does not translate `reason`. The codes have no parameters. The codes and their `reason`:
+Since 4.17 a skipped file in `files` carries `reason_code`, chosen where the file was skipped, and `reason` keeps the same words as before. A delivered file has no code. A file skipped before 4.17 has none either, also when the same message is resolved again later: its `reason` is not sorted into a code. A front end shows a skipped file's reason in its own language from the code, and shows a generic reason for a file without a code or with a code it does not know: it does not translate `reason`. The codes have no parameters. The codes and their `reason`:
 
 - `attachmentreason.skip.confined`: `attachments for confined sessions are not enabled`
 - `attachmentreason.skip.remote`: `attachments for remote workers are not enabled`
@@ -2047,7 +2055,7 @@ Since 3.39. Input of a conversation with the supervisor waits for others (`Send`
 | `link` | object | optional | the link it came through, as in `input`; since 3.6 |
 | `request` | string | optional | the request it answers, as in `request`; since 3.9 |
 | `via` | string | optional | as in `input`; since 3.23 |
-| `files` | array | optional | attachment results, in service order: each has `name` and either `path` (only the generated copy name, no filesystem directory) or `reason` (skipped); no source URL; scope-file copies also carry optional `size` (bytes, zero when absent) and `sha256` (lowercase SHA-256) since 4.10; a skipped file also carries optional `reason_code` since 4.16, as in `input`; text, omitted for a reader without text access; since 4.5 |
+| `files` | array | optional | attachment results, in service order: each has `name` and either `path` (only the generated copy name, no filesystem directory) or `reason` (skipped); no source URL; scope-file copies also carry optional `size` (bytes, zero when absent) and `sha256` (lowercase SHA-256) since 4.10; a skipped file also carries optional `reason_code` since 4.17, as in `input`; text, omitted for a reader without text access; since 4.5 |
 
 ### Event `stop`
 

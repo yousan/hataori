@@ -258,7 +258,8 @@ type eventData struct {
 	Research bool                  `json:"research"` // proposal_made: since 3.34
 	Outside  []control.OutsideText `json:"outside"`  // since 4.11
 	// proposal_answered: why a failed one failed, as a code and its
-	// parameters; since 4.12
+	// parameters; since 4.12. machine_action: why a refused held action
+	// was refused, as a code; since 4.16
 	ReasonCode   string            `json:"reason_code"`
 	ReasonParams map[string]string `json:"reason_params"`
 }
@@ -367,11 +368,11 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 	case "start_chosen":
 		return f.chosenRows(ctx, r, e, conv)
 	case "session_replaced":
-		line, moved, err := f.movedLine(ctx, e)
+		line, switched, err := f.agentSwitchedLine(ctx, e)
 		if err != nil {
 			return nil, err
 		}
-		if !moved {
+		if !switched {
 			line, err = r.replacedLine(ctx, e)
 		}
 		if err != nil || line == "" {
@@ -477,7 +478,7 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 			return row(surface.Message{Text: d.Reason}), nil
 		}
 		if d.State == "refused" {
-			return row(surface.Message{Text: "Queued machine action refused: " + d.Reason}), nil
+			return row(surface.Message{Text: f.heldRefusedNotice(e.Scope, d)}), nil
 		}
 		return nil, nil
 	case "machine_availability":
