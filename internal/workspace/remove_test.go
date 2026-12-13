@@ -3342,6 +3342,22 @@ func TestSyntheticExecutableLookupProof(t *testing.T) {
 		{"noncanonical", "1", "", openFile{pid: "012345", fd: "txt", kind: "unknown", name: "/proc/012345/exe (readlink: No such file or directory)"}, UnknownUse, "lsof cannot inspect", 2},
 		{"zero", "1", "", openFile{pid: "0", fd: "txt", kind: "unknown", name: "/proc/0/exe (readlink: No such file or directory)"}, UnknownUse, "lsof cannot inspect", 2},
 		{"invalid", "1", "", openFile{pid: "invalid", fd: "txt", kind: "unknown", name: "/proc/invalid/exe (readlink: No such file or directory)"}, UnknownUse, "lsof cannot inspect", 2},
+		// A descriptor that closed between lsof's readlink and its stat.
+		{"stat closed before", "1", "", openFile{pid: "12345", fd: "8", kind: "unknown", name: "/synthetic/file (stat: No such file or directory)"}, "", "", 4},
+		{"stat closed after", "2", "", openFile{pid: "12345", thread: "23456", fd: "8", kind: "unknown", name: "socket (stat: No such file or directory)"}, "", "", 4},
+		{"lstat closed before", "1", "", openFile{pid: "12345", fd: "8", kind: "unknown", name: "/synthetic/file lstat: No such file or directory) (stat: No such file or directory)"}, "", "", 4},
+		{"stat permission", "1", "", openFile{pid: "12345", fd: "8", kind: "unknown", name: "/synthetic/file (stat: Permission denied)"}, UnknownUse, "stat: Permission denied", 2},
+		{"stat other errno", "1", "", openFile{pid: "12345", fd: "8", kind: "unknown", name: "/synthetic/file (stat: Input/output error)"}, UnknownUse, "Input/output error", 2},
+		{"lstat permission", "1", "", openFile{pid: "12345", fd: "8", kind: "unknown", name: "/synthetic/file lstat: Permission denied) (stat: No such file or directory)"}, UnknownUse, "lstat: Permission denied", 2},
+		{"lstat other errno", "1", "", openFile{pid: "12345", fd: "8", kind: "unknown", name: "/synthetic/file lstat: Input/output error) (stat: No such file or directory)"}, UnknownUse, "Input/output error", 2},
+		{"stat after readlink error", "1", "", openFile{pid: "12345", fd: "8", kind: "unknown", name: "/proc/12345/fd/8 (readlink: Permission denied) (stat: No such file or directory)"}, UnknownUse, "readlink: Permission denied", 2},
+		{"stat twice", "1", "", openFile{pid: "12345", fd: "8", kind: "unknown", name: "/synthetic/file (stat: Permission denied) (stat: No such file or directory)"}, UnknownUse, "stat: Permission denied", 2},
+		{"stat without target", "1", "", openFile{pid: "12345", fd: "8", kind: "unknown", name: " (stat: No such file or directory)"}, UnknownUse, "lsof cannot inspect", 2},
+		{"stat suffix", "1", "", openFile{pid: "12345", fd: "8", kind: "unknown", name: "/synthetic/file (stat: No such file or directory) extra"}, UnknownUse, "lsof cannot inspect", 2},
+		{"stat cwd", "1", "", openFile{pid: "12345", fd: "cwd", kind: "unknown", name: "/synthetic/dir (stat: No such file or directory)"}, UnknownUse, "lsof cannot inspect", 2},
+		{"stat txt", "1", "", openFile{pid: "12345", fd: "txt", kind: "unknown", name: "/synthetic/file (stat: No such file or directory)"}, UnknownUse, "lsof cannot inspect", 2},
+		{"stat mem", "1", "", openFile{pid: "12345", fd: "mem", kind: "unknown", name: "/synthetic/file (stat: No such file or directory)"}, UnknownUse, "lsof cannot inspect", 2},
+		{"stat NOFD", "1", "", openFile{pid: "12345", fd: "NOFD", kind: "unknown", name: "/synthetic/file (stat: No such file or directory)"}, UnknownUse, "lsof cannot inspect", 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tmp := t.TempDir()
