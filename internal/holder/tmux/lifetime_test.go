@@ -424,21 +424,29 @@ func TestPrivateServerMonitor(t *testing.T) {
 			if !ok {
 				return errors.New("daemon fixture server did not answer")
 			}
-			ms, err := processes(context.Background())
-			if err != nil {
-				return err
-			}
-			for _, m := range ms {
-				if m.pid == p && m.parent == os.Getpid() {
-					owned, err = os.FindProcess(p)
-					if err != nil {
-						return err
-					}
-					servers = append(servers, owned)
+			// The intermediate daemon parent may still be exiting when
+			// its final child accepts clients. Retain only an adopted child.
+			for deadline := time.Now().Add(5 * time.Second); owned == nil; time.Sleep(10 * time.Millisecond) {
+				if peer, ok := bootstrapPID(sock); !ok || peer != p {
+					return errors.New("daemon fixture socket peer changed before adoption")
 				}
-			}
-			if owned == nil {
-				return errors.New("daemon fixture server was not adopted")
+				ms, err := processes(context.Background())
+				if err != nil {
+					return err
+				}
+				for _, m := range ms {
+					if m.pid == p && m.parent == os.Getpid() {
+						owned, err = os.FindProcess(p)
+						if err != nil {
+							return err
+						}
+						servers = append(servers, owned)
+						break
+					}
+				}
+				if owned == nil && time.Now().After(deadline) {
+					return errors.New("daemon fixture server was not adopted")
+				}
 			}
 		}
 		if delayed {
