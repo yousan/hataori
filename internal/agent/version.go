@@ -21,3 +21,16 @@ type VersionVerifiedError struct{ Err error }
 
 func (e *VersionVerifiedError) Error() string { return e.Err.Error() }
 func (e *VersionVerifiedError) Unwrap() error { return e.Err }
+
+// LoginError refuses a launch because the agent's stored login cannot be
+// used, and renewing it failed. The runner records it as the login's outage,
+// the same one a turn that fails with reason Login opens.
+type LoginError struct {
+	Agent string
+	Err   error
+}
+
+func (e *LoginError) Error() string {
+	return fmt.Sprintf("%s: the stored login cannot be used: %v", e.Agent, e.Err)
+}
+func (e *LoginError) Unwrap() error { return e.Err }

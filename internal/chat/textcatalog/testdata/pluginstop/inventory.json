@@ -1,0 +1,87 @@
+{
+  "sha": "939630cc0e6ddc1a199d4940ee61480d0133b619",
+  "sites": [
+    {
+      "id": "pluginstop.unknown",
+      "path": "internal/chat/frontend.go",
+      "function": "StoppedLine",
+      "expression": "\"a plugin stopped it.\"",
+      "format": "a plugin stopped it.",
+      "params": [],
+      "consumer": "FrontEnd.refuseStopped and FrontEnd.call/retryCall/followUp via StoppedLine(err)"
+    },
+    {
+      "id": "pluginstop.failed",
+      "path": "internal/chat/frontend.go",
+      "function": "StoppedLine",
+      "expression": "fmt.Sprintf(\"the plugin %s failed (%s), and its policy blocks the input.\", s.Plugin, s.Reason)",
+      "format": "the plugin %s failed (%s), and its policy blocks the input.",
+      "params": [
+        "plugin",
+        "reason"
+      ],
+      "consumer": "FrontEnd.refuseStopped and FrontEnd.call/retryCall/followUp via StoppedLine(err)"
+    },
+    {
+      "id": "pluginstop.stopped",
+      "path": "internal/chat/frontend.go",
+      "function": "StoppedLine",
+      "expression": "fmt.Sprintf(\"the plugin %s stopped it: %s\", s.Plugin, s.Reason)",
+      "format": "the plugin %s stopped it: %s",
+      "params": [
+        "plugin",
+        "reason"
+      ],
+      "consumer": "FrontEnd.refuseStopped and FrontEnd.call/retryCall/followUp via StoppedLine(err)"
+    },
+    {
+      "id": "pluginstop.not_sent",
+      "path": "internal/chat/conversations.go",
+      "function": "call",
+      "expression": "\"Not sent to the agent: \" + StoppedLine(err)",
+      "format": "Not sent to the agent: %s",
+      "params": [
+        "reason"
+      ],
+      "consumer": "FrontEnd.refusedNotice(ctx, in, text), persisted through Outbox.Write"
+    },
+    {
+      "id": "pluginstop.not_sent",
+      "path": "internal/chat/conversations.go",
+      "function": "retryCall",
+      "expression": "\"Not sent to the agent: \" + StoppedLine(err)",
+      "format": "Not sent to the agent: %s",
+      "params": [
+        "reason"
+      ],
+      "consumer": "FrontEnd.refusedNotice(ctx, in, text), persisted through Outbox.Write"
+    },
+    {
+      "id": "pluginstop.not_sent",
+      "path": "internal/chat/frontend.go",
+      "function": "followUp",
+      "expression": "\"Not sent to the agent: \" + StoppedLine(err)",
+      "format": "Not sent to the agent: %s",
+      "params": [
+        "reason"
+      ],
+      "consumer": "FrontEnd.refusedNotice(ctx, in, text), persisted through Outbox.Write"
+    },
+    {
+      "id": "command.new.refused",
+      "path": "internal/chat/frontend.go",
+      "function": "refuseStopped",
+      "expression": "\"Nothing was started: \" + StoppedLine(err)",
+      "format": "Nothing was started: %s",
+      "params": [
+        "reason"
+      ],
+      "consumer": "Outbox.Write Row.Message.Text; reuse data/command.json unchanged"
+    }
+  ],
+  "exclusions": [
+    "actionreason.proposal.plugin_stopped is a distinct proposal refusal; unchanged.",
+    "Plugin names and plugin-supplied reasons are opaque parameters; no translation or reason-code changes.",
+    "Parent #1735 retains runtime integration and acceptance."
+  ]
+}

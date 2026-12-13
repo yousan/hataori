@@ -1,0 +1,110 @@
+[
+  {
+    "id": "pluginstop.unknown",
+    "case": "empty",
+    "values": {},
+    "en": "a plugin stopped it.",
+    "ja": "プラグインが処理を停止しました。"
+  },
+  {
+    "id": "pluginstop.unknown",
+    "case": "Japanese",
+    "values": {},
+    "en": "a plugin stopped it.",
+    "ja": "プラグインが処理を停止しました。"
+  },
+  {
+    "id": "pluginstop.unknown",
+    "case": "template-like",
+    "values": {},
+    "en": "a plugin stopped it.",
+    "ja": "プラグインが処理を停止しました。"
+  },
+  {
+    "id": "pluginstop.failed",
+    "case": "empty",
+    "values": {
+      "plugin": "",
+      "reason": ""
+    },
+    "en": "the plugin  failed (), and its policy blocks the input.",
+    "ja": "プラグイン  が失敗し（）、そのポリシーにより入力がブロックされました。"
+  },
+  {
+    "id": "pluginstop.failed",
+    "case": "Japanese",
+    "values": {
+      "plugin": "検査",
+      "reason": "入力を拒否しました。"
+    },
+    "en": "the plugin 検査 failed (入力を拒否しました。), and its policy blocks the input.",
+    "ja": "プラグイン 検査 が失敗し（入力を拒否しました。）、そのポリシーにより入力がブロックされました。"
+  },
+  {
+    "id": "pluginstop.failed",
+    "case": "template-like",
+    "values": {
+      "plugin": "{{.reason}}",
+      "reason": "{{.plugin}} {{if .x}}opaque{{end}}"
+    },
+    "en": "the plugin {{.reason}} failed ({{.plugin}} {{if .x}}opaque{{end}}), and its policy blocks the input.",
+    "ja": "プラグイン {{.reason}} が失敗し（{{.plugin}} {{if .x}}opaque{{end}}）、そのポリシーにより入力がブロックされました。"
+  },
+  {
+    "id": "pluginstop.stopped",
+    "case": "empty",
+    "values": {
+      "plugin": "",
+      "reason": ""
+    },
+    "en": "the plugin  stopped it: ",
+    "ja": "プラグイン  が処理を停止しました: "
+  },
+  {
+    "id": "pluginstop.stopped",
+    "case": "Japanese",
+    "values": {
+      "plugin": "検査",
+      "reason": "入力を拒否しました。"
+    },
+    "en": "the plugin 検査 stopped it: 入力を拒否しました。",
+    "ja": "プラグイン 検査 が処理を停止しました: 入力を拒否しました。"
+  },
+  {
+    "id": "pluginstop.stopped",
+    "case": "template-like",
+    "values": {
+      "plugin": "{{.reason}}",
+      "reason": "{{.plugin}} {{if .x}}opaque{{end}}"
+    },
+    "en": "the plugin {{.reason}} stopped it: {{.plugin}} {{if .x}}opaque{{end}}",
+    "ja": "プラグイン {{.reason}} が処理を停止しました: {{.plugin}} {{if .x}}opaque{{end}}"
+  },
+  {
+    "id": "pluginstop.not_sent",
+    "case": "empty",
+    "values": {
+      "reason": ""
+    },
+    "en": "Not sent to the agent: ",
+    "ja": "エージェントに送信していません: "
+  },
+  {
+    "id": "pluginstop.not_sent",
+    "case": "Japanese",
+    "values": {
+      "reason": "入力を拒否しました。"
+    },
+    "en": "Not sent to the agent: 入力を拒否しました。",
+    "ja": "エージェントに送信していません: 入力を拒否しました。"
+  },
+  {
+    "id": "pluginstop.not_sent",
+    "case": "template-like",
+    "values": {
+      "reason": "{{.plugin}} {{if .x}}opaque{{end}}"
+    },
+    "en": "Not sent to the agent: {{.plugin}} {{if .x}}opaque{{end}}",
+    "ja": "エージェントに送信していません: {{.plugin}} {{if .x}}opaque{{end}}"
+  }
+]

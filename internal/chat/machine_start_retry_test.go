@@ -148,3 +148,23 @@ func TestMachineStartServiceRefusalIsHandledOnce(t *testing.T) {
 		t.Fatal("replayed service refusal started work")
 	}
 }
+
+// A start on an agent that local's machines[].agents forbids is still
+// answered in the channel when it names a machine (#2195).
+func TestMachineStartOnLocallyForbiddenAgentIsAnswered(t *testing.T) {
+	f := newFront(t, workspaces{})
+	f.core.LocalAgents = []string{"other"}
+	in := f.deliver(chanConv, fake.Person(owner), "!go machine:local repo:https://example.com/r.git do it")
+	f.fe.catchUp(context.Background(), chanConv)
+	if f.fe.inboundState().isBehind(chanConv) || f.storedCursor(chanConv) != in.Cursor {
+		t.Fatal("the refusal was left unhandled")
+	}
+	f.settled(t, chanConv)
+	posts := postsIn(f.driver, chanConv)
+	if len(posts) != 2 || !strings.HasPrefix(posts[0], "Nothing was started: ") || !strings.Contains(posts[0], "machines[].agents") || posts[1] != "marker" {
+		t.Fatalf("posts %q, want one refusal and marker", posts)
+	}
+	if len(f.threads()) != 0 || len(f.runner.all()) != 0 {
+		t.Fatal("the refused start started work")
+	}
+}

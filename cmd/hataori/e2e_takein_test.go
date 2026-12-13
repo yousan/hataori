@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,7 +29,130 @@ import (
 func init() {
 	// The fake agent's hook in a person's window, as the Claude Code
 	// plugin's is for Claude Code.
-	windowHooks[fake.Name] = fake.WindowHookMain
+	windowHooks[fake.Name] = takeWindowHookMain
+}
+
+// The marker records entry into the test's window hook, independently of
+// whether the daemon receives its report. It contains no hook payload.
+const takeHookRecord = "take-window-hook-ran"
+
+func takeWindowHookMain(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(string) string) int {
+	for i, arg := range args {
+		if arg == "--root" && i+1 < len(args) {
+			_ = os.WriteFile(filepath.Join(args[i+1], takeHookRecord), []byte("yes"), 0o600)
+			break
+		}
+	}
+	return fake.WindowHookMain(args, stdin, stdout, stderr, getenv)
+}
+
+// takeInDiagnosis reports only the three observations, never the listing's
+// process, device, directory or window reference, or an inspection error.
+func takeInDiagnosis(root, pane, refusal string, terminals []control.HostTerminal, listErr error) string {
+	hook, hasPane, report := "unknown", "unknown", "unknown"
+	if b, err := os.ReadFile(filepath.Join(root, takeHookRecord)); err == nil && string(b) == "yes" {
+		hook = "yes"
+	} else if errors.Is(err, os.ErrNotExist) {
+		hook = "no"
+	}
+	var detail string
+	if listErr == nil {
+		hasPane = "no"
+		for _, h := range terminals {
+			if h.Tmux == nil || h.Tmux.Pane != pane {
+				continue
+			}
+			hasPane, report = "yes", "no"
+			if h.Reported != nil {
+				report = "yes"
+				detail = fmt.Sprintf(" (session=%q event=%q)", h.Reported.Session, h.Reported.Event)
+			}
+			break
+		}
+	}
+	return fmt.Sprintf("not taken in: %s\nwindow hook ran: %s; rig pane listed: %s; pane has report: %s%s", refusal, hook, hasPane, report, detail)
+}
+
+func (g *takeRig) takeInTimeout(root, refusal string) string {
+	var terminals []control.HostTerminal
+	c, err := wire.Dial(root)
+	if err == nil {
+		defer c.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		terminals, err = c.HostTerminals(ctx)
+	}
+	// The take refusal embeds the window reference, including a socket path
+	// and server PID. Keep the refusal but replace that private reference.
+	refusal = strings.ReplaceAll(refusal, g.window, "<rig-window>")
+	return takeInDiagnosis(root, g.pane, refusal, terminals, err)
+}
+
+func TestTakeInTimeoutDiagnosis(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		runHook   bool
+		broken    bool
+		terminals []control.HostTerminal
+		listErr   error
+		want      string
+	}{
+		{name: "hook not run", terminals: []control.HostTerminal{{Tmux: &control.TmuxPane{Pane: "%1"}}},
+			want: "window hook ran: no; rig pane listed: yes; pane has report: no"},
+		{name: "hook run but pane has no report", runHook: true,
+			terminals: []control.HostTerminal{{Tmux: &control.TmuxPane{Pane: "%1"}}},
+			want:      "window hook ran: yes; rig pane listed: yes; pane has report: no"},
+		{name: "pane has a report", runHook: true,
+			terminals: []control.HostTerminal{{Tmux: &control.TmuxPane{Pane: "%1", Dir: "/private/pane"},
+				Device: "/private/device", Process: "private-argv private-env",
+				Reported: &control.ReportedSession{Session: "sess-person", Event: "ready", Window: "/private/window,987654,%1", Dir: "/private/work"}}},
+			want: `window hook ran: yes; rig pane listed: yes; pane has report: yes (session="sess-person" event="ready")`},
+		{name: "other pane's report is not evidence", runHook: true,
+			terminals: []control.HostTerminal{{Tmux: &control.TmuxPane{Pane: "%2"},
+				Reported: &control.ReportedSession{Session: "private-other-session", Event: "private-other-event"}}},
+			want: "window hook ran: yes; rig pane listed: no; pane has report: unknown"},
+		{name: "listing failed", runHook: true, listErr: errors.New("/private/listing 987654 private-argv private-env"),
+			want: "window hook ran: yes; rig pane listed: unknown; pane has report: unknown"},
+		{name: "hook evidence unreadable", broken: true,
+			want: "window hook ran: unknown; rig pane listed: no; pane has report: unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			if tc.runHook {
+				// Run the registered test hook, with no tmux environment so it
+				// returns without reporting. A run hook is not daemon acceptance.
+				code := windowHooks[fake.Name]([]string{"--window", "--root", root}, strings.NewReader(""), io.Discard, io.Discard,
+					func(string) string { return "" })
+				if code != host.HookOK {
+					t.Fatalf("test window hook returned %d", code)
+				}
+			}
+			if tc.broken {
+				if err := os.Mkdir(filepath.Join(root, takeHookRecord), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Keep this refusal even when independent evidence shows a report.
+			// These are test-owned typed values, not external-output captures.
+			const refusal = "no session reported"
+			got := takeInDiagnosis(root, "%1", refusal, tc.terminals, tc.listErr)
+			if want := "not taken in: " + refusal + "\n" + tc.want; got != want {
+				t.Fatalf("diagnosis = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestTakeInTimeoutWithoutListing(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir() // No daemon: the diagnostic must still retain the refusal.
+	g := &takeRig{window: "tmux:" + filepath.Join(root, "private-socket") + ",987654,%1", pane: "%1"}
+	got := g.takeInTimeout(root, fmt.Sprintf("core: take in %q: no session reported", g.window))
+	const want = "not taken in: core: take in \"<rig-window>\": no session reported\nwindow hook ran: no; rig pane listed: unknown; pane has report: unknown"
+	if got != want {
+		t.Fatalf("diagnosis = %q, want %q", got, want)
+	}
 }
 
 // takeRig is a tmux server of the test's own with one pane, in which the
@@ -379,7 +504,7 @@ func TestTakeInSendsNothingToTheShell(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("not taken in: %s", errOut)
+			t.Fatal(g.takeInTimeout(r.root, errOut))
 		}
 	}
 	th := r.thread(t, 0)

@@ -15,7 +15,7 @@ import (
 func TestAttachedPIDsReconnect(t *testing.T) {
 	root := t.TempDir()
 	dir := StateDir(root, 1)
-	_, err := host.Start(host.Command{Path: os.Args[0], Args: []string{"role", "host"}}, dir, host.Spec{Terminal: true, Argv: []string{"cat"}, Env: []string{"PATH=" + os.Getenv("PATH")}})
+	_, err := host.Start(hostCommand(), dir, host.Spec{Terminal: true, Argv: []string{"cat"}, Env: []string{"PATH=" + os.Getenv("PATH")}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -201,6 +201,20 @@ func TestTrackerConsentRecheckedBeforeReservation(t *testing.T) {
 			if reserved != 0 {
 				t.Fatal("mapping change reserved network attempt")
 			}
+			// The owner pressed no Stop: the notice names the identity change.
+			_, m := trackerMessageAt(t, f, 0)
+			if strings.Contains(m.Text, "Automatic sending was stopped") || !strings.Contains(m.Text, "Your configured identities changed while the report was being summarized. Nothing was sent.") {
+				t.Fatalf("mapping change shown with the wrong reason: %q", m.Text)
+			}
+			f.fe.Language = "ja"
+			if _, err := f.fe.Outbox.Store.DB.Exec(`UPDATE report_offers SET report_revision=report_revision+1`); err != nil {
+				t.Fatal(err)
+			}
+			flushTracker(t, f)
+			_, m = trackerMessageAt(t, f, 0)
+			if strings.Contains(m.Text, "自動送信") || !strings.Contains(m.Text, "レポートの要約中に、設定されたあなたの識別情報が変更されました。何も送信されていません。") {
+				t.Fatalf("Japanese mapping change shown with the wrong reason: %q", m.Text)
+			}
 		})
 	}
 }

@@ -61,6 +61,38 @@ A plugin calls as the id `plugin:<id>`. Its `Start`, `Send`, `Answer`, `Stop` an
 management sends require the daemon's supervisor-only authority and budget path;
 an operation name or a forged grant cannot acquire that capability.
 
+### Operations no plugin is given
+
+No plugin gets these operations, whatever its manifest and its config say. A manifest or a config entry that names one in `operations` is refused with one line naming the key; a grant made otherwise still leaves them out.
+
+| Operation | Why |
+|---|---|
+| `DashboardSetup` | The dashboard's setup. |
+| `SignInLink` | The dashboard's sign-in. |
+| `HostTerminals` | Reads the terminals on the host. |
+| `HostScreen` | Reads a terminal on the host. |
+| `HostView` | Reads a terminal on the host. |
+| `OperateHost` | Types into a terminal on the host. |
+| `HostKeys` | Types keys on an `OperateHost` stream. |
+| `End` | Ends an `OperateHost` stream. |
+| `AttachTerminal` | A terminal attached to an agent reaches the agent past the core's checks. |
+| `AttachWorker` | The same as `AttachTerminal`, on a worker. |
+| `Close` | Ends a person's work. |
+| `Remove` | Deletes a person's work. |
+| `Reopen` | Brings back a person's work. |
+| `TakeIn` | Takes in a window a person started. |
+| `Release` | Lets such a window go. |
+| `Forge` | Reads a forge with the forge's token: only a supervisor's connection does. |
+| `Remind` | Sets a reminder: only a supervisor's connection does. |
+| `Files` | Reads or writes the files of a supervisor's directory. |
+| `Trust` | Trusts the files a start-up dialog named, which lets a repository run commands. |
+| `Untrust` | Withdraws that trust. |
+| `StartWithoutSettings` | Answers such a dialog otherwise, which a person does from chat. |
+| `DeferredSend` | Durable management sends need the daemon's supervisor-only grant (above). |
+| `HostStatus` | The local host's status needs the daemon's supervisor-only grant. |
+| `PluginViews` | Owner-only dashboard views. |
+| `PluginView` | Owner-only dashboard views. |
+
 ## How a plugin runs
 
 hataori starts each plugin that is not `external` as a child process when the daemon starts, once the control socket listens.
@@ -100,7 +132,7 @@ The manifest is `hataori-plugin.json`, in the same directory as the plugin's exe
 | `id` | string | required | The plugin's name: a lowercase letter, then lowercase letters, digits and `-`. The config entry's `id` must be the same. |
 | `version` | string | required | The plugin's version, as its author writes it. hataori does not interpret it. |
 | `protocol` | string | required | The control protocol it speaks, `"<major>.<minor>"`: the major version, and the lowest minor version it needs, such as `"3.0"` ([protocol.md, Versions](protocol.md#versions)). |
-| `operations` | array of strings | empty | The control operations it calls, by their names in [protocol.md](protocol.md#operations), such as `Threads` and `Events`. `DashboardSetup`, `SignInLink`, `HostTerminals`, `HostScreen`, `HostView`, `OperateHost` (with `HostKeys` and `End`), `AttachTerminal`, `Close`, `Remove`, `TakeIn`, `Release`, `Forge`, `Remind` and `Files` are refused: no plugin gets them. |
+| `operations` | array of strings | empty | The control operations it calls, by their names in [protocol.md](protocol.md#operations), such as `Threads` and `Events`. The [operations no plugin is given](#operations-no-plugin-is-given) are refused. |
 | `events` | array of strings | empty | The event kinds it reads, by their names in [protocol.md](protocol.md#events), such as `turn_started` and `turn_ended`. These are the observe hooks. |
 | `hooks` | array | empty | The hook points it handles, one object each (below), each point once. |
 | `conversation` | boolean | `false` | Whether it needs message text: inputs to the agent, the agent's text, outgoing posts and thread titles. Without it, and without the operator's grant, what the plugin gets has the text left out. |

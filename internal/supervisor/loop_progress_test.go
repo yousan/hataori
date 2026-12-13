@@ -22,11 +22,16 @@ func progressHead(worker control.ThreadID, turn int64, head string) loopProgress
 }
 
 // progressCycle is worker's cycle with home at position, on turn, whose HEAD
-// went from before to after.
+// went from before to after. Its own wake covers it, up to position.
 func progressCycle(position uint64, worker, home control.ThreadID, turn int64, before, after string) loopProgressFact {
+	return progressEnd(position, position, worker, home, turn, before, after)
+}
+
+// progressEnd is like progressCycle, for a turn end covered by wake.
+func progressEnd(position, wake uint64, worker, home control.ThreadID, turn int64, before, after string) loopProgressFact {
 	return loopProgressFact{
 		Position: position, Kind: loopProgressCycle, Scope: progressScope,
-		Worker: worker, Home: home, Session: 7, Turn: turn,
+		Worker: worker, Home: home, Session: 7, Turn: turn, Wake: wake,
 		Before: progressHead(worker, turn, before), After: progressHead(worker, turn, after),
 	}
 }
@@ -110,6 +115,78 @@ func TestLoopProgressSameHeadReachesThreshold(t *testing.T) {
 	state = mustProgress(t, state, progressCycle(50, 1, 100, 5, "a2", "a2"))
 	if state.count(1, 100) != 4 || !state.stopped(1, 100, 3) {
 		t.Fatalf("count = %d, want 4 and stopped", state.count(1, 100))
+	}
+}
+
+// LoopGuard counts one cycle for each wake that covers turn ends of the
+// worker, not one for each turn end (#1825).
+func TestLoopProgressOneWakeIsOneCycle(t *testing.T) {
+	state := mustProgress(t, loopProgressState{Scope: progressScope},
+		progressEnd(10, 30, 1, 100, 1, "a1", "a1"),
+		progressEnd(20, 30, 1, 100, 2, "a1", "a1"), // the same wake covers both
+		progressEnd(25, 30, 1, 101, 3, "a1", "a1"), // the same position read by another home's wake
+	)
+	wantProgressCounts(t, state, map[loopProgressKey]int{{1, 100}: 1, {1, 101}: 1})
+	if state.stopped(1, 100, 2) {
+		t.Fatal("two turn ends under one wake stopped the worker at Cycles=2")
+	}
+	state = mustProgress(t, state, progressEnd(40, 50, 1, 100, 4, "a1", "a1"))
+	if !state.stopped(1, 100, 2) {
+		t.Fatalf("count = %d, want stopped at the second wake", state.count(1, 100))
+	}
+	replayed, err := replayLoopProgress(progressScope, state.Facts)
+	if err != nil || !reflect.DeepEqual(replayed, state) {
+		t.Fatalf("replayed %+v (%v), live %+v", replayed, err, state)
+	}
+
+	// The same turn under another wake conflicts.
+	moved := state.Facts[0]
+	moved.Position, moved.Wake = 60, 50
+	if next, err := reduceLoopProgress(state, moved); err == nil || !reflect.DeepEqual(next, state) {
+		t.Fatalf("a turn under two wakes: err %v, state %+v", err, next)
+	}
+}
+
+// Progress in any turn a wake covers makes that wake's cycle one with
+// progress, in whichever order its turn ends come.
+func TestLoopProgressWakeWithProgressResets(t *testing.T) {
+	for name, ends := range map[string][2][2]string{
+		"progress last":  {{"a2", "a2"}, {"a2", "a3"}},
+		"progress first": {{"a2", "a3"}, {"a3", "a3"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			state := mustProgress(t, loopProgressState{Scope: progressScope},
+				progressCycle(10, 1, 100, 1, "a1", "a1"),
+				progressCycle(15, 1, 100, 2, "a1", "a1"),
+				progressEnd(20, 40, 1, 100, 3, ends[0][0], ends[0][1]),
+				progressEnd(30, 40, 1, 100, 4, ends[1][0], ends[1][1]),
+			)
+			if n := state.count(1, 100); n != 0 {
+				t.Fatalf("count = %d, want 0 after a wake with progress", n)
+			}
+			state = mustProgress(t, state, progressCycle(50, 1, 100, 5, "a3", "a3"))
+			if n := state.count(1, 100); n != 1 {
+				t.Fatalf("count = %d, want 1 for the next wake", n)
+			}
+		})
+	}
+}
+
+// A person's reset between two turn ends of one wake lets the later end
+// count, as LoopGuard counts only what follows the last reset.
+func TestLoopProgressResetWithinWake(t *testing.T) {
+	for name, reset := range map[string]loopProgressFact{
+		"worker": {Position: 15, Kind: loopProgressWorkerReset, Scope: progressScope, Worker: 1},
+		"scope":  {Position: 15, Kind: loopProgressScopeReset, Scope: progressScope},
+	} {
+		t.Run(name, func(t *testing.T) {
+			state := mustProgress(t, loopProgressState{Scope: progressScope},
+				progressEnd(10, 30, 1, 100, 1, "a1", "a1"),
+				reset,
+				progressEnd(20, 30, 1, 100, 2, "a1", "a1"),
+			)
+			wantProgressCounts(t, state, map[loopProgressKey]int{{1, 100}: 1})
+		})
 	}
 }
 
@@ -245,6 +322,8 @@ func TestLoopProgressRefusesInvalidFacts(t *testing.T) {
 		"no position":          progressCycle(0, 1, 100, 2, "a1", "a2"),
 		"negative home":        progressCycle(30, 1, -1, 2, "a1", "a2"),
 		"no turn":              progressCycle(30, 1, 100, 0, "a1", "a2"),
+		"no wake":              progressEnd(30, 0, 1, 100, 2, "a1", "a2"),
+		"reset naming a wake":  {Position: 30, Kind: loopProgressWorkerReset, Scope: progressScope, Worker: 1, Wake: 30},
 		"no observation":       {Position: 30, Kind: loopProgressCycle, Scope: progressScope, Worker: 1, Home: 100, Session: 7, Turn: 2},
 		"unknown kind":         {Position: 30, Kind: "other", Scope: progressScope, Worker: 1},
 		"reset without worker": {Position: 30, Kind: loopProgressWorkerReset, Scope: progressScope},

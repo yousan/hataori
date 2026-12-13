@@ -242,7 +242,7 @@ func TestSupervisorPersonHearsOfTheWakesAnswered(t *testing.T) {
 
 	// Asleep again, its conversation's last turn is the person's: the next
 	// message hears of no wake.
-	if slept, err := wt.waker.Sleep(context.Background(), sv.ID); err != nil || !slept {
+	if slept, _, err := wt.waker.Sleep(context.Background(), sv.ID); err != nil || !slept {
 		t.Fatalf("putting the supervisor to sleep: %v, %v", slept, err)
 	}
 	wt.asleepIn(t, sv.ID, main)

@@ -32,7 +32,10 @@ const reopenToken = "reopen:"
 const startWait = 3 * time.Minute
 
 // ReopenLine follows ClosedLine in the reply to the owner's message in a
-// closed thread, above the Reopen button.
+// closed thread, above the Reopen button. It, ReopenedLine, RestoredLine,
+// RemadeLine and NewConversationLine are the English of their thread
+// catalog entries, which are shown in the language of the thread's scope
+// (scopeLine).
 const ReopenLine = "Reopen it, and this message is sent to the agent."
 
 // ReopenedLine starts the line every link of a reopened thread gets.
@@ -56,21 +59,26 @@ const (
 	StartedAgainLine = "The thread starts again in a new conversation, in the same directory."
 )
 
-func reopenChoice(thread control.ThreadID, message string) surface.Choice {
-	return surface.Choice{Label: "Reopen", Token: fmt.Sprintf("%s%d#%s", reopenToken, thread, message)}
+// reopenChoice is the Reopen button of message, held in thread, in the
+// language of scope, the thread's. Its token does not depend on the
+// language: a button posted before is pressed as one posted now.
+func (f *FrontEnd) reopenChoice(scope string, thread control.ThreadID, message string) surface.Choice {
+	return surface.Choice{Label: f.scopeLine(scope, "thread.button.reopen", "Reopen"),
+		Token: fmt.Sprintf("%s%d#%s", reopenToken, thread, message)}
 }
 
-// reopenedText is the line of a reopened event.
-func reopenedText(workspace, conversation string) string {
-	lines := []string{ReopenedLine}
+// reopenedText is the line of a reopened event of a thread of scope, in
+// the scope's language.
+func (f *FrontEnd) reopenedText(scope, workspace, conversation string) string {
+	lines := []string{f.scopeLine(scope, "thread.reopen.done", ReopenedLine)}
 	switch workspace {
 	case control.ReopenRestored:
-		lines = append(lines, RestoredLine)
+		lines = append(lines, f.scopeLine(scope, "thread.reopen.restored", RestoredLine))
 	case control.ReopenRemade:
-		lines = append(lines, RemadeLine)
+		lines = append(lines, f.scopeLine(scope, "thread.reopen.remade", RemadeLine))
 	}
 	if conversation == control.ReopenNew {
-		lines = append(lines, NewConversationLine)
+		lines = append(lines, f.scopeLine(scope, "thread.reopen.new_conversation", NewConversationLine))
 	}
 	return strings.Join(lines, " ")
 }
@@ -98,42 +106,55 @@ func (f *FrontEnd) closedReply(ctx context.Context, in surface.Inbound, t contro
 			"message", in.Ref.ID, "err", err)
 		return err
 	}
-	return f.noticeOnce(ctx, in, surface.Message{Text: text + "\n" + ReopenLine,
-		Choices: []surface.Choice{reopenChoice(t.ID, in.Ref.ID)}})
+	return f.noticeOnce(ctx, in, surface.Message{Text: text + "\n" + f.scopeLine(t.Scope, "thread.reopen.hint", ReopenLine),
+		Choices: []surface.Choice{f.reopenChoice(t.Scope, t.ID, in.Ref.ID)}})
 }
 
 // closedText is what a message in the closed thread t gets in conv:
 // ClosedLine, and, when t was a supervisor's own thread and its scope's
 // supervisor has another, open one now, one line that names that one
 // (#667). It is looked up for each message, so a chain of replacements
-// names the live one. A conversation was replaced by none.
+// names the live one. A conversation was replaced by none. Both lines are
+// in the language of t's scope (#1999).
 func (f *FrontEnd) closedText(ctx context.Context, conv surface.Conversation, t control.ThreadInfo) (string, error) {
+	closed := f.scopeLine(t.Scope, "thread.closed", ClosedLine)
 	if f.Supervisor == nil {
-		return ClosedLine, nil
+		return closed, nil
 	}
 	var kind control.ThreadKind
 	if err := f.Outbox.Store.DB.QueryRowContext(ctx, `SELECT kind FROM threads WHERE id = ?`, int64(t.ID)).Scan(&kind); err != nil {
 		return "", fmt.Errorf("chat: whether thread %d is a supervisor's: %w", t.ID, err)
 	}
 	if kind != control.KindSupervisor {
-		return ClosedLine, nil
+		return closed, nil
 	}
 	now, state, err := f.Supervisor(ctx, t.Scope)
 	if err != nil {
 		return "", err
 	}
 	if now == 0 || now == t.ID || state == control.Closed || state == control.Removed {
-		return ClosedLine, nil // no other one is open
+		return closed, nil // no other one is open
 	}
 	link, err := f.linkTo(ctx, now, conv.Channel)
 	if err != nil {
 		return "", err
 	}
-	return ClosedLine + "\n" + supervisorNow(now, link), nil
+	return closed + "\n" + f.supervisorNowText(t.Scope, now, link), nil
+}
+
+// supervisorNowText is supervisorNow in the language of scope.
+func (f *FrontEnd) supervisorNowText(scope string, thread control.ThreadID, link string) string {
+	values := map[string]string{"thread": strconv.FormatInt(int64(thread), 10)}
+	id := "delivery.supervisor_now"
+	if link != "" {
+		values["link"] = link
+		id = "delivery.supervisor_now_link"
+	}
+	return f.scopeText(scope, id, supervisorNow(thread, link), values)
 }
 
 // supervisorNow is the line that names the thread that is a scope's
-// supervisor's now; link is "" when nothing here links to it.
+// supervisor's now, in English; link is "" when nothing here links to it.
 func supervisorNow(thread control.ThreadID, link string) string {
 	line := fmt.Sprintf("The supervisor is now in thread %d", thread)
 	if link != "" {
@@ -246,7 +267,7 @@ func (f *FrontEnd) pressReopen(s surface.Selection, rest string) {
 		case errors.Is(err, control.ErrForbidden):
 			return // the core logged it
 		case errors.As(err, &refusal):
-			if err := f.noticeOnce(ctx, surface.Inbound{Ref: h.ref}, surface.Message{Text: "Not reopened: " + refusal.Reason},
+			if err := f.noticeOnce(ctx, surface.Inbound{Ref: h.ref}, surface.Message{Text: f.reopenRefusedText(t.Scope, refusal)},
 				"reopen-refused:"+s.Ref.ID+":"+refusal.Reason); err != nil {
 				f.Log.Warn("reopen button: the refusal could not be posted", "thread", int64(thread), "err", err)
 			}

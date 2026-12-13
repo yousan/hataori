@@ -185,7 +185,7 @@ func fakeCLI(t *testing.T, status string) (path, log string) {
 	script := "#!/bin/sh\necho \"$*\" >> '" + log + "'\n" +
 		"case \"$*\" in\n" +
 		"  --version) cat <<'EOF'\n" + version(t) + "EOF\n ;;\n" +
-		"  'auth status') cat <<'EOF'\n" + status + "\nEOF\n ;;\n" +
+		"  '--setting-sources user auth status') cat <<'EOF'\n" + status + "\nEOF\n ;;\n" +
 		"  *) exit 64 ;;\n" +
 		"esac\n"
 	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
@@ -214,7 +214,7 @@ func TestProbe(t *testing.T) {
 			t.Fatalf("probe: %+v, %v", h, err)
 		}
 		calls, _ := os.ReadFile(log)
-		if string(calls) != "--version\nauth status\n" {
+		if string(calls) != "--version\n--setting-sources user auth status\n" {
 			t.Fatalf("probe ran %q; only --version and auth status may run", calls)
 		}
 	}
@@ -222,6 +222,49 @@ func TestProbe(t *testing.T) {
 	a := newAdapter(t, `{"command": "/nonexistent/claude"}`)
 	if h, err := a.Probe(context.Background(), agent.Spec{}); err != nil || h.Installed {
 		t.Fatalf("probe of a missing CLI: %+v, %v", h, err)
+	}
+}
+
+// The probe runs in the system temp directory, which others can write. A
+// local settings file there that chooses Bedrock does not make the login
+// shared (#2046). The fake CLI answers as the real one did, by whether
+// the settings file is in its working directory and whether it was told to
+// read the user's settings only.
+func TestProbeIgnoresSettingsInItsDirectory(t *testing.T) {
+	read := func(name string) string {
+		b, err := os.ReadFile("testdata/2.1.339/auth-status-settings/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	tmp := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(tmp, ".claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmp, ".claude", "settings.local.json"), []byte(`{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", tmp)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "claude")
+	script := "#!/bin/sh\n" +
+		"case \"$*\" in\n" +
+		"  --version) cat <<'EOF'\n" + version(t) + "EOF\n ;;\n" +
+		"  '--setting-sources user auth status') cat <<'EOF'\n" + read("user-sources.json") + "EOF\n exit 1 ;;\n" +
+		"  'auth status') if [ -f .claude/settings.local.json ]; then cat <<'EOF'\n" + read("project-bedrock.json") + "EOF\n else exit 64; fi ;;\n" +
+		"  *) exit 64 ;;\n" +
+		"esac\n"
+	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	a := newAdapter(t, `{"command": "`+path+`"}`)
+	h, err := a.Probe(context.Background(), agent.Spec{})
+	if err != nil || !h.Installed || h.Unknown {
+		t.Fatalf("probe: %+v, %v", h, err)
+	}
+	if h.SharedLogin || h.LoggedIn {
+		t.Fatalf("a settings file in the probe's directory chose the login: %+v", h)
 	}
 }
 

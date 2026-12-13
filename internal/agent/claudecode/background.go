@@ -121,6 +121,12 @@ func (t *tasks) end(id string) {
 // background task ended, and the transcript line that says it did.
 const notificationTag = "<task-notification>"
 
+// ReportsBackgroundEnds says that the CLI starts a turn with a task
+// notification when a background task ended, after a turn that completed
+// and after one that failed alike: the subagent's result reaches the chat
+// only in that turn (#1875).
+func (a *Adapter) ReportsBackgroundEnds() bool { return true }
+
 // notified notes the end a task notification gives, if text is one. One
 // without a status says that something happened in the task, not that it
 // ended.

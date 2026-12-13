@@ -12,6 +12,10 @@ var (
 	errDeliveryHistory   = errors.New("slack: delivery history is not authoritative and unambiguous")
 	errDeliveryUncertain = errors.New("slack: post was not confirmed accepted; reconciliation required")
 	errDeliveryTicket    = errors.New("slack: delivery ticket is not executable")
+	// errDeliveryInboundQueue refuses a queue that may also run inbound
+	// callbacks, where a reply awaited from its own conversation would wait
+	// behind the awaiting callback until the caller's context ends.
+	errDeliveryInboundQueue = errors.New("slack: delivery executor requires its own delivery queue, not the inbound dispatch queue")
 )
 
 type deliveryCallbacks struct {
@@ -19,11 +23,20 @@ type deliveryCallbacks struct {
 	post    func(context.Context, surface.Conversation, string) (deliveryResult, error)
 }
 
-// deliveryExecutor owns one planner and shares a workspace's dispatch queue.
-// Keep one executor across reconnects. The callbacks supply authenticated,
-// normalized evidence under deliveryHistory's contract; this helper neither
-// decodes nor authenticates service responses. In particular, Complete must
-// cover previous uncertain writes, not merely a lagging or partial read.
+// deliveryExecutor owns one planner and one delivery queue (newDeliveryQueue).
+// Keep both across reconnects. The queue may be shared only with work of this
+// executor, never with the inbound dispatch queue that admitAcknowledged feeds:
+// an inbound callback posts its replies synchronously, and a delivery to a
+// conversation must never be awaited from that conversation's inbound callback
+// on the same queue, where it is queued behind the callback awaiting it. deliver
+// refuses any other queue at once with errDeliveryInboundQueue. With its own
+// queue, a delivery awaited from any inbound callback, for its own conversation
+// or another, runs in that delivery lane's order.
+//
+// The callbacks supply authenticated, normalized evidence under
+// deliveryHistory's contract; this helper neither decodes nor authenticates
+// service responses. In particular, Complete must cover previous uncertain
+// writes, not merely a lagging or partial read.
 //
 // The queue serializes a conversation through reconciliation and posting. The
 // mutex protects planner and ticket state across independent conversations;
@@ -51,6 +64,9 @@ func (e *deliveryExecutor) deliver(ctx context.Context, conv surface.Conversatio
 	}
 	if e.queue == nil || conv.Channel == "" || !validDeliveryKey(key) || callbacks.history == nil || callbacks.post == nil {
 		return surface.MessageRef{}, errors.New("slack: delivery requires a queue, conversation, key and callbacks")
+	}
+	if !e.queue.deliveries {
+		return surface.MessageRef{}, errDeliveryInboundQueue
 	}
 	var ref surface.MessageRef
 	var callErr error

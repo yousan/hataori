@@ -38,7 +38,7 @@ func (c *codec) RefuseInput(ids []string, reason agent.Reason) agent.Actions {
 	c.leftover, c.unconfirmed = keep(c.leftover), keep(c.unconfirmed)
 	var events []agent.Event
 	for _, id := range ids {
-		events = append(events, agent.Event{Kind: agent.TurnEnded, Input: id, Status: agent.Failed, Reason: reason})
+		events = append(events, c.tasks.at(agent.Event{Kind: agent.TurnEnded, Input: id, Status: agent.Failed, Reason: reason}))
 	}
 	return c.events(events...)
 }

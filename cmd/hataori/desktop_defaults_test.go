@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -90,6 +92,58 @@ func TestDesktopPrepareReopensRunningRootAndPreservesStoppedIntentAndConfigurati
 	}
 	if _, err := s.ReadLogin(context.Background()); err == nil {
 		t.Fatal("opening the window registered login launch")
+	}
+}
+
+func TestDesktopPrepareRegistrationFailure(t *testing.T) {
+	old := version.Version
+	version.Version = "1.0.0"
+	t.Cleanup(func() { version.Version = old })
+	for _, concurrent := range []bool{false, true} {
+		name := "empty registration"
+		if concurrent {
+			name = "concurrent first launch"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx, root, state := localTaskFixture(t)
+			resources := desktopResourcesFixture(t, filepath.Join(root, "fixture-resources"))
+			db, err := sql.Open("sqlite", filepath.Join(root, "state", "desktop", "launcher.sqlite"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			const refusal = "injected registration failure"
+			body := ""
+			if concurrent {
+				// RAISE(FAIL) retains earlier writes in the statement, so the
+				// re-read sees a winner without relying on goroutine timing.
+				body = `INSERT INTO desired(id,intent,version,binary)
+					VALUES(1,'stopped','registered-first',NEW.binary);`
+			}
+			_, err = db.ExecContext(ctx, `CREATE TRIGGER fail_registration BEFORE INSERT ON desired
+				WHEN NOT EXISTS (SELECT 1 FROM desired WHERE id=1)
+				BEGIN `+body+` SELECT RAISE(FAIL, '`+refusal+`'); END`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := state.Read(ctx); !errors.Is(err, sql.ErrNoRows) {
+				t.Fatal("fixture already has a registration", err)
+			}
+			selected, err := desktopPrepare(ctx, root, resources)
+			registered, readErr := state.Read(ctx)
+			if concurrent {
+				if err != nil || readErr != nil || selected != registered || selected.Intent != desktopstate.Stopped || selected.Version != "registered-first" {
+					t.Fatalf("concurrent registration changed: selected=%+v registered=%+v err=%v readErr=%v", selected, registered, err, readErr)
+				}
+				return
+			}
+			if err == nil || errors.Is(err, sql.ErrNoRows) || !strings.Contains(err.Error(), refusal) {
+				t.Fatalf("lost registration error: %v", err)
+			}
+			if !errors.Is(readErr, sql.ErrNoRows) {
+				t.Fatal("failed registration left a selection", registered, readErr)
+			}
+		})
 	}
 }
 

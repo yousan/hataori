@@ -77,7 +77,7 @@ func (c *Core) revalidateSubscriptionPending(ctx context.Context, sid, pending i
 	var written int
 	var id control.ThreadID
 	if err := c.Store.DB.QueryRowContext(ctx, `SELECT p.authority,p.data,t.scope,t.id,p.written FROM pending_inputs p JOIN sessions s ON s.id=p.session_id JOIN threads t ON t.id=s.thread_id WHERE p.id=? AND s.id=?`, pending, sid).Scan(&raw, &data, &scope, &id, &written); err != nil {
-		return err
+		return pendingCheckFailed(err)
 	}
 	// Once transport has begun, later codec actions complete the same write;
 	// do not relabel it as undelivered or leave a partial paste for the next input.
@@ -102,13 +102,18 @@ func (c *Core) revalidateSubscriptionPending(ctx context.Context, sid, pending i
 				return ErrMachineUnchecked
 			}
 			if err != nil {
-				return err
+				return pendingCheckFailed(err)
 			}
 		}
 	} else if json.Unmarshal([]byte(raw), &a) != nil {
 		return ErrMachineUnchecked
 	}
 	err := c.subscriptionStoredCaller(ctx, c.Store.DB, a.Caller, scope, id)
+	if err != nil && !errors.Is(err, ErrForbidden) {
+		// The check refuses only with ErrForbidden; anything else is a read
+		// that failed, which decides nothing.
+		return pendingCheckFailed(err)
+	}
 	if errors.Is(err, ErrForbidden) {
 		// Unknown status intentionally has the same policy as subscription.
 		// Keep the entire accepted payload before the runner withdraws it;

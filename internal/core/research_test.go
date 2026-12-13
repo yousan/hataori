@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -126,5 +127,20 @@ func TestResearchPreflightUsesSelectedAdapter(t *testing.T) {
 	r.Key, r.Thread, r.Research = "ordinary", "ordinary-chat", false
 	if _, err := api.Start(context.Background(), r); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// ResearchAgents lists the configured worker agents that can omit project
+// settings, whatever the scope's default is (#2196).
+func TestResearchAgentsListsCapableWorkerAgents(t *testing.T) {
+	f := newFixture(t, fakeOwner{key: "new"})
+	f.core.Agents = map[string]AgentDefaults{"fake": {}, "other": {}, "third": {}}
+	f.core.CanOmitProjectSettings = func(name string) bool { return name != "fake" }
+	if got := f.core.ResearchAgents("s"); !slices.Equal(got, []string{"other", "third"}) {
+		t.Fatal(got)
+	}
+	f.core.CanOmitProjectSettings = nil
+	if got := f.core.ResearchAgents("s"); got != nil {
+		t.Fatal(got)
 	}
 }

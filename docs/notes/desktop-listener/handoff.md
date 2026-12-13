@@ -239,3 +239,14 @@ runtime gates and do not establish complete daemon/HTTP/page acceptance.
 #1072. Real-Mac/device acceptance, Windows/WSL, signing/spending and public
 packaging gates remain with their later steps. No unsigned installer is
 published here.
+
+## Native working view: folder display data (#1333)
+
+The native task view names a working folder only from data that already exists:
+the task's own `repo` (text, never opened or turned into a directory), or the
+draft's opaque folder key while the draft's `thread` is this task (shown as the
+first eight characters of the key, or as the app's private workspace when the
+key is empty). Any other task, a malformed key, or no binding shows that the
+folder is unavailable. No path crosses to the renderer and no IPC, control or
+protocol field is added. A human-readable folder name needs a new display field
+approved by the IPC/native owner first; this change does not add one.

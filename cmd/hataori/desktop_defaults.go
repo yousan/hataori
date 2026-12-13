@@ -76,7 +76,10 @@ func desktopPrepare(ctx context.Context, root, resources string) (desktopstate.S
 	selected.Intent = desktopstate.Running
 	if err := state.Register(ctx, selected); err != nil {
 		// Another first launch may have completed while staging. Never replace it.
-		return state.Read(ctx)
+		if registered, readErr := state.Read(ctx); readErr == nil {
+			return registered, nil
+		}
+		return desktopstate.Selection{}, err
 	}
 	return selected, nil
 }

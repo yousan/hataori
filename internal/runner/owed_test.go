@@ -300,7 +300,7 @@ func TestFirstMessageAfterAnAttachAndTheChoice(t *testing.T) {
 	f.sleepNow(t, 1)
 	// From now on the fake's start-up dialog names a file.
 	cfg, _ := json.Marshal(fake.Config{Command: []string{os.Args[0], "role", "fake"}, Hataori: os.Args[0], Terminal: true,
-		Env: []string{"PATH=" + os.Getenv("PATH")}, Dialog: wakeDialog, DialogTrust: []string{".claude/settings.json"}})
+		Env: append([]string{"PATH=" + os.Getenv("PATH")}, helperEnv()...), Dialog: wakeDialog, DialogTrust: []string{".claude/settings.json"}})
 	ad, err := fake.New(cfg)
 	if err != nil {
 		t.Fatal(err)

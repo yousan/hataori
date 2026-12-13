@@ -1,0 +1,295 @@
+{
+  "sha": "81f96bcbdd115f04309a465b90d447a43bf673df",
+  "consumer": {
+    "path": "internal/chat/reopen_reason.go",
+    "function": "reopenRefusedText",
+    "expression": "catalog.Render(\"thread.reopen.refused\", language, map[string]string{\"reason\": reason})",
+    "wrapper": "thread.reopen.refused"
+  },
+  "sites": [
+    {
+      "id": "reopenreason.not_closed",
+      "code": "not_closed",
+      "case": "local",
+      "path": "internal/core/reopen.go",
+      "function": "reopen",
+      "expression": "fmt.Sprintf(\"the thread is %s, not closed\", r.state)",
+      "literals": [
+        "the thread is %s, not closed"
+      ],
+      "operands": {
+        "r.state": "state"
+      }
+    },
+    {
+      "id": "reopenreason.taken_in_removed",
+      "code": "taken_in_removed",
+      "case": "local",
+      "path": "internal/core/reopen.go",
+      "function": "reopen",
+      "expression": "\"it was taken in from a person's window and removed: take the window in again\"",
+      "literals": [
+        "it was taken in from a person's window and removed: take the window in again"
+      ],
+      "operands": {}
+    },
+    {
+      "id": "reopenreason.lookup",
+      "code": "lookup",
+      "case": "local",
+      "path": "internal/core/reopen.go",
+      "function": "reopen",
+      "expression": "\"it answered its one question: a look-up's thread is never reopened\"",
+      "literals": [
+        "it answered its one question: a look-up's thread is never reopened"
+      ],
+      "operands": {}
+    },
+    {
+      "id": "reopenreason.other_supervisor",
+      "code": "other_supervisor",
+      "case": "local",
+      "path": "internal/core/reopen.go",
+      "function": "reopen",
+      "expression": "fmt.Sprintf(\"thread %d, another supervisor thread of this scope, is open: only one is open at a time\", other)",
+      "literals": [
+        "thread %d, another supervisor thread of this scope, is open: only one is open at a time"
+      ],
+      "operands": {
+        "other": "thread"
+      }
+    },
+    {
+      "id": "reopenreason.never_started",
+      "code": "never_started",
+      "case": "local",
+      "path": "internal/core/reopen.go",
+      "function": "reopen",
+      "expression": "\"its agent was never started\"",
+      "literals": [
+        "its agent was never started"
+      ],
+      "operands": {}
+    },
+    {
+      "id": "reopenreason.not_a_directory",
+      "code": "not_a_directory",
+      "case": "local",
+      "path": "internal/core/reopen.go",
+      "function": "reopen",
+      "expression": "\"the place of its directory is taken by something that is no directory: nothing was overwritten\"",
+      "literals": [
+        "the place of its directory is taken by something that is no directory: nothing was overwritten"
+      ],
+      "operands": {}
+    },
+    {
+      "id": "reopenreason.changed",
+      "code": "changed",
+      "case": "local",
+      "path": "internal/core/reopen.go",
+      "function": "reopen",
+      "expression": "\"the thread changed meanwhile\"",
+      "literals": [
+        "the thread changed meanwhile"
+      ],
+      "operands": {}
+    },
+    {
+      "id": "reopenreason.other_supervisor",
+      "code": "other_supervisor",
+      "case": "local",
+      "path": "internal/core/reopen.go",
+      "function": "reopen",
+      "expression": "fmt.Sprintf(\"thread %d, another supervisor thread of this scope, is open: only one is open at a time\", other)",
+      "literals": [
+        "thread %d, another supervisor thread of this scope, is open: only one is open at a time"
+      ],
+      "operands": {
+        "other": "thread"
+      }
+    },
+    {
+      "id": "reopenreason.trash_entry_unknown",
+      "code": "trash_entry_unknown",
+      "case": "local",
+      "path": "internal/core/reopen.go",
+      "function": "placeAgain",
+      "expression": "\"which entry in trash is its directory cannot be told: \" + err.Error()",
+      "literals": [
+        "which entry in trash is its directory cannot be told: "
+      ],
+      "operands": {
+        "err.Error()": "detail"
+      }
+    },
+    {
+      "id": "reopenreason.restore_failed",
+      "code": "restore_failed",
+      "case": "local",
+      "path": "internal/core/reopen.go",
+      "function": "placeAgain",
+      "expression": "\"its directory could not be taken back from trash: \" + err.Error()",
+      "literals": [
+        "its directory could not be taken back from trash: "
+      ],
+      "operands": {
+        "err.Error()": "detail"
+      }
+    },
+    {
+      "id": "reopenreason.remake_failed",
+      "code": "remake_failed",
+      "case": "local",
+      "path": "internal/core/reopen.go",
+      "function": "placeAgain",
+      "expression": "\"its directory could not be made again: \" + err.Error()",
+      "literals": [
+        "its directory could not be made again: "
+      ],
+      "operands": {
+        "err.Error()": "detail"
+      }
+    },
+    {
+      "id": "reopenreason.personal_gone",
+      "code": "personal_gone",
+      "case": "local",
+      "path": "internal/core/reopen.go",
+      "function": "placeAgain",
+      "expression": "\"its directory, a person's own, is gone\"",
+      "literals": [
+        "its directory, a person's own, is gone"
+      ],
+      "operands": {}
+    },
+    {
+      "id": "reopenreason.no_repository",
+      "code": "no_repository",
+      "case": "local",
+      "path": "internal/core/reopen.go",
+      "function": "placeAgain",
+      "expression": "\"its directory is gone, and it has no repository to clone again\"",
+      "literals": [
+        "its directory is gone, and it has no repository to clone again"
+      ],
+      "operands": {}
+    },
+    {
+      "id": "reopenreason.no_remake",
+      "code": "no_remake",
+      "case": "local",
+      "path": "internal/core/reopen.go",
+      "function": "placeAgain",
+      "expression": "\"its directory is gone, and this instance makes no workspace again\"",
+      "literals": [
+        "its directory is gone, and this instance makes no workspace again"
+      ],
+      "operands": {}
+    },
+    {
+      "id": "reopenreason.remake_failed",
+      "code": "remake_failed",
+      "case": "local",
+      "path": "internal/core/reopen.go",
+      "function": "placeAgain",
+      "expression": "\"its directory could not be made again: \" + err.Error()",
+      "literals": [
+        "its directory could not be made again: "
+      ],
+      "operands": {
+        "err.Error()": "detail"
+      }
+    },
+    {
+      "id": "reopenreason.occupied",
+      "code": "occupied",
+      "case": "local",
+      "path": "internal/core/reopen.go",
+      "function": "reopenDir",
+      "expression": "\"the place of its directory is taken by something else: nothing was overwritten\"",
+      "literals": [
+        "the place of its directory is taken by something else: nothing was overwritten"
+      ],
+      "operands": {}
+    },
+    {
+      "id": "reopenreason.unreadable",
+      "code": "unreadable",
+      "case": "local",
+      "path": "internal/core/reopen.go",
+      "function": "reopenDir",
+      "expression": "\"its directory cannot be read: \" + lerr.Error()",
+      "literals": [
+        "its directory cannot be read: "
+      ],
+      "operands": {
+        "lerr.Error()": "detail"
+      }
+    },
+    {
+      "id": "reopenreason.worker_not_closed",
+      "code": "worker_not_closed",
+      "case": "delegated",
+      "path": "internal/core/workspace_machine.go",
+      "function": "reopenOnWorker",
+      "expression": "\"the thread is not closed or removed\"",
+      "literals": [
+        "the thread is not closed or removed"
+      ],
+      "operands": {}
+    },
+    {
+      "id": "reopenreason.never_started",
+      "code": "never_started",
+      "case": "delegated",
+      "path": "internal/core/workspace_machine.go",
+      "function": "reopenOnWorker",
+      "expression": "\"its agent was never started\"",
+      "literals": [
+        "its agent was never started"
+      ],
+      "operands": {}
+    },
+    {
+      "id": "reopenreason.worker_unsupported",
+      "code": "worker_unsupported",
+      "case": "delegated",
+      "path": "internal/core/workspace_machine.go",
+      "function": "reopenOnWorker",
+      "expression": "\"owning machine has no workspace implementation\"",
+      "literals": [
+        "owning machine has no workspace implementation"
+      ],
+      "operands": {}
+    },
+    {
+      "id": "reopenreason.worker_recovery_failed",
+      "code": "worker_recovery_failed",
+      "case": "delegated",
+      "path": "internal/core/workspace_machine.go",
+      "function": "reopenOnWorker",
+      "expression": "\"workspace recovery on the recorded machine is unavailable: \" + err.Error()",
+      "literals": [
+        "workspace recovery on the recorded machine is unavailable: "
+      ],
+      "operands": {
+        "err.Error()": "detail"
+      }
+    }
+  ],
+  "exclusions": [],
+  "fallbacks": [
+    {
+      "id": "reopenreason.unknown",
+      "consumers": [
+        {
+          "path": "internal/chat/reopen_reason.go",
+          "function": "reopenRefusedText",
+          "expression": "catalog.Render(reopenReasonGeneric, language, map[string]string{})"
+        }
+      ],
+      "why": "a refusal without a known code (from an older or newer core, or with parameters other than its entry's): a bounded generic reason, never a translation guessed from the English reason"
+    }
+  ]
+}

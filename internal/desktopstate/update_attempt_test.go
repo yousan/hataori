@@ -161,7 +161,7 @@ func attemptFiles(t *testing.T, dir string) map[string]string {
 }
 
 func TestUpdateAttemptMissingCorruptOrUnknownHistoryRefusesWithoutReset(t *testing.T) {
-	for _, damage := range []string{"missing-first", "missing-middle", "missing-tail", "missing-seal", "corrupt", "duplicate-key", "oversized", "unknown", "link", "lock-replaced"} {
+	for _, damage := range []string{"missing-first", "missing-middle", "missing-tail", "missing-seal", "corrupt", "duplicate-key", "oversized", "too-many-entries", "link"} {
 		t.Run(damage, func(t *testing.T) {
 			dir, a := newAttempt(t)
 			prepared := a.Latest()
@@ -193,7 +193,7 @@ func TestUpdateAttemptMissingCorruptOrUnknownHistoryRefusesWithoutReset(t *testi
 				write("receipt-2.json", bytes.Replace(data, []byte(`"revision":2`), []byte(`"revision":1,"revision":2`), 1))
 			case "oversized":
 				write("receipt-2.json", bytes.Repeat([]byte(" "), updateAttemptLimit+1))
-			case "unknown":
+			case "too-many-entries":
 				write("only-copy", []byte("untracked work"))
 			case "link":
 				if err := os.Remove(filepath.Join(dir, "receipt-2.json")); err != nil {
@@ -202,11 +202,6 @@ func TestUpdateAttemptMissingCorruptOrUnknownHistoryRefusesWithoutReset(t *testi
 				if err := os.Symlink("receipt-1.json", filepath.Join(dir, "receipt-2.json")); err != nil {
 					t.Fatal(err)
 				}
-			case "lock-replaced":
-				if err := os.Rename(filepath.Join(dir, "attempt.lock"), filepath.Join(dir, "old.lock")); err != nil {
-					t.Fatal(err)
-				}
-				write("attempt.lock", nil)
 			}
 			before := attemptFiles(t, dir)
 			if reopened, err := OpenUpdateAttempt(dir, attemptBinding(), confirmedAttempt(final), testReserveAttempt); err == nil {
@@ -222,6 +217,115 @@ func TestUpdateAttemptMissingCorruptOrUnknownHistoryRefusesWithoutReset(t *testi
 			}
 			if !reflect.DeepEqual(before, attemptFiles(t, dir)) {
 				t.Fatal("refusal changed existing evidence")
+			}
+		})
+	}
+}
+
+func TestUpdateAttemptReplacedLockRefusesOriginalHandle(t *testing.T) {
+	dir, a := newAttempt(t)
+	prepared := a.Latest()
+	// Keep the old lease open but unlinked, so the replacement adds no entry
+	// and a second handle can lock a different inode in the same directory.
+	lock := filepath.Join(dir, "attempt.lock")
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(lock, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := attemptFiles(t, dir)
+	if len(before) != 4 {
+		t.Fatalf("lock replacement must stay below the inventory limit: %d entries", len(before))
+	}
+	other, err := OpenUpdateAttempt(dir, attemptBinding(), confirmedAttempt(prepared), testReserveAttempt)
+	if err != nil {
+		t.Fatal("replacement lock should admit a second handle", err)
+	}
+	defer other.Close()
+	if _, err := a.Advance(prepared, UpdateSwitchStarted, "start"); !errors.Is(err, ErrUpdateAttemptUncertain) {
+		t.Fatal("original handle accepted a replaced lock", err)
+	}
+	if a.Latest() != prepared || !reflect.DeepEqual(before, attemptFiles(t, dir)) {
+		t.Fatal("replaced-lock refusal changed acknowledged evidence")
+	}
+}
+
+func TestUpdateAttemptUnknownFileBelowInventoryLimit(t *testing.T) {
+	dir, a := newAttempt(t)
+	prepared := a.Latest()
+	a.Close()
+	if err := os.WriteFile(filepath.Join(dir, "only-copy"), []byte("untracked work"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := attemptFiles(t, dir)
+	if len(before) != 5 {
+		t.Fatalf("unknown-file fixture must stay below the inventory limit: %d entries", len(before))
+	}
+	if reopened, err := OpenUpdateAttempt(dir, attemptBinding(), confirmedAttempt(prepared), testReserveAttempt); err == nil {
+		reopened.Close()
+		t.Fatal("unknown file accepted below the inventory limit")
+	}
+	if _, err := InspectUpdateAttempt(dir, attemptBinding(), confirmedAttempt(prepared)); !errors.Is(err, ErrUpdateAttemptUncertain) {
+		t.Fatal("inspection accepted an unknown file", err)
+	}
+	if !reflect.DeepEqual(before, attemptFiles(t, dir)) {
+		t.Fatal("unknown-file refusal changed evidence")
+	}
+}
+
+func TestUpdateAttemptAdvanceRefusesLostAcknowledgedHistory(t *testing.T) {
+	dir, a := newAttempt(t)
+	prepared := a.Latest()
+	started := advanceAttempt(t, a, prepared, UpdateSwitchStarted, "start")
+	for _, suffix := range []string{"json", "seal"} {
+		if err := os.Remove(filepath.Join(dir, "receipt-2."+suffix)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := attemptFiles(t, dir)
+	if _, err := a.Advance(prepared, UpdateFailed, "different outcome"); !errors.Is(err, ErrUpdateAttemptUncertain) {
+		t.Fatal("lost acknowledged history admitted a competing receipt", err)
+	}
+	if a.Latest() != started || !reflect.DeepEqual(before, attemptFiles(t, dir)) {
+		t.Fatal("lost-history refusal changed acknowledged evidence")
+	}
+}
+
+func TestUpdateAttemptFailurePoisonsHandleBeforeAnyWrite(t *testing.T) {
+	for _, failure := range []string{"reservation", "persistence"} {
+		t.Run(failure, func(t *testing.T) {
+			dir, a := newAttempt(t)
+			prepared := a.Latest()
+			before := attemptFiles(t, dir)
+			reservations := 0
+			a.reserve = func(previous, next UpdateAttemptReceipt) error {
+				reservations++
+				if failure == "reservation" && reservations == 1 {
+					return errors.New("reservation result uncertain")
+				}
+				return nil
+			}
+			if failure == "persistence" {
+				a.fault = func(step string) error {
+					if step == "receipt-2.json:create" {
+						return errors.New("persistence failed before file creation")
+					}
+					return nil
+				}
+			}
+			if _, err := a.Advance(prepared, UpdateSwitchStarted, "start"); !errors.Is(err, ErrUpdateAttemptUncertain) {
+				t.Fatal("failure did not report uncertainty", err)
+			}
+			if !reflect.DeepEqual(before, attemptFiles(t, dir)) {
+				t.Fatal("failure fixture must leave the on-disk history unchanged")
+			}
+			a.fault = nil
+			if _, err := a.Advance(prepared, UpdateSwitchStarted, "start"); !errors.Is(err, ErrUpdateAttemptUncertain) {
+				t.Fatal("uncertain handle accepted retry after a transient failure", err)
+			}
+			if reservations != 1 || a.Latest() != prepared || !reflect.DeepEqual(before, attemptFiles(t, dir)) {
+				t.Fatal("uncertain retry reserved or changed evidence")
 			}
 		})
 	}

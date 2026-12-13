@@ -81,8 +81,12 @@ Stop, configuration, data, hosts and old referenced binaries. An interrupted
 first run can explicitly register its login launcher again from the menu;
 readiness failure keeps recovery actions reachable. Disable login launcher
 persists Stop and disables/boots out only the exact stored private plist and
-its root-derived GUI-user service label. It retains all instance files and
-binaries; removal of the app itself is manual. These lifecycle behaviors still
+its root-derived GUI-user service label. With no stored registration it says
+that no login launcher is registered and changes nothing. It retains all
+instance files and binaries; removal of the app itself is manual. A menu
+action's failure is reported as that action's failure, never as a startup
+refusal: it does not say the instance could not be opened and never advises
+moving its folder away. These lifecycle behaviors still
 require the corresponding hosted/runtime evidence and follow-up #1410
 interactive checks; this README does not mark them executed.
 

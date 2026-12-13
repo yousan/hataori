@@ -20,9 +20,9 @@ func TestAWakeWaitsForAHeldMessage(t *testing.T) {
 	var slept, stored int
 	stop := errors.New("stored")
 	r := newWaking(&Waker{Core: c, Scope: "c1", Log: c.Log, Clock: at(besideNow),
-		Sleep: func(context.Context, control.ThreadID) (bool, error) {
+		Sleep: func(context.Context, control.ThreadID) (bool, bool, error) {
 			slept++
-			return true, nil
+			return true, false, nil
 		},
 		Hook: func(step string) error {
 			if step == "stored" {

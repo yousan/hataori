@@ -20,7 +20,7 @@ export function ChannelNameSettings({ scopes }: { scopes: ScopeInfo[] }) {
   const [selected, setSelected] = useState("");
   return <section data-channel-name-settings>
     <h2>{t("channelName.title")}</h2><p>{t("channelName.explain")}</p>
-    <label>{t("channelName.channel")}<select value={selected} onChange={e => setSelected(e.target.value)}>
+    <label className="settings-row"><span className="settings-label">{t("channelName.channel")}</span><select value={selected} onChange={e => setSelected(e.target.value)}>
       <option value="">{t("channelName.choose")}</option>
       {scopes.map(s => <option key={s.key} value={s.key}>{s.name || s.key}</option>)}
     </select></label>
@@ -55,7 +55,7 @@ function ChannelNameEditor({ scope }: { scope: string }) {
     <button type="button" disabled={busy} data-channel-name="read" onClick={() => void load()}>{t("channelName.read")}</button>
     {current && <form onSubmit={e => { e.preventDefault(); void save(); }}>
       <p>{t("channelName.configured", { name: current.configured || t("channelName.fallback") })}</p>
-      <label>{t("channelName.name")}<input data-channel-name="input" value={name} disabled={busy} onChange={e => { setName(e.target.value); setResult(null); }} /></label>
+      <label className="settings-row"><span className="settings-label">{t("channelName.name")}</span><input data-channel-name="input" value={name} disabled={busy} onChange={e => { setName(e.target.value); setResult(null); }} /></label>
       <p>{t("channelName.clear")}</p>
       <button type="submit" data-channel-name="save" disabled={busy}>{t("channelName.save")}</button>
     </form>}

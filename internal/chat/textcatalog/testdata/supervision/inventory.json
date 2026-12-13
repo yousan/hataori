@@ -1,0 +1,116 @@
+{
+  "inspected_sha": "61152b9849ba428579ddceb9acd86283d075bc98",
+  "entries": [
+    {
+      "id": "supervision.unavailable",
+      "path": "internal/chat/availability.go",
+      "function": "supervisorAvailability",
+      "source_literals": [
+        "The supervisor is unavailable; worker management is unavailable."
+      ]
+    },
+    {
+      "id": "supervision.unavailable_detail",
+      "path": "internal/chat/availability.go",
+      "function": "failureDetail",
+      "source_literals": [
+        "\n"
+      ]
+    },
+    {
+      "id": "supervision.available_again",
+      "path": "internal/chat/availability.go",
+      "function": "supervisorAvailability",
+      "source_literals": [
+        "The supervisor is available again; worker management has resumed."
+      ]
+    },
+    {
+      "id": "supervision.wait_thread",
+      "path": "internal/chat/waits.go",
+      "function": "waitsLine",
+      "source_literals": [
+        "thread %d"
+      ]
+    },
+    {
+      "id": "supervision.wait_thread_link",
+      "path": "internal/chat/waits.go",
+      "function": "waitsLine",
+      "source_literals": [
+        "thread %d",
+        " (",
+        ")"
+      ]
+    },
+    {
+      "id": "supervision.capacity_wait",
+      "path": "internal/chat/waits.go",
+      "function": "waitsText",
+      "source_literals": [
+        "This waits until another conversation with the supervisor ends its turn. Running: ",
+        ", ",
+        "."
+      ]
+    },
+    {
+      "id": "supervision.digest_one",
+      "path": "internal/chat/supervisor.go",
+      "function": "dueDigests",
+      "source_literals": [
+        "1 report held since the last digest:"
+      ]
+    },
+    {
+      "id": "supervision.digest_many",
+      "path": "internal/chat/supervisor.go",
+      "function": "dueDigests",
+      "source_literals": [
+        "%d reports held since the last digest:"
+      ]
+    },
+    {
+      "id": "supervision.quiet_ended",
+      "path": "internal/chat/supervisor.go",
+      "function": "dueQuietEnds",
+      "source_literals": [
+        "Quiet hours are over. Named during them: ",
+        ", ",
+        "."
+      ]
+    },
+    {
+      "id": "supervision.once",
+      "path": "internal/chat/supervisor.go",
+      "function": "dueQuietEnds",
+      "source_literals": [
+        "once"
+      ]
+    },
+    {
+      "id": "supervision.times",
+      "path": "internal/chat/supervisor.go",
+      "function": "dueQuietEnds",
+      "source_literals": [
+        "%d times"
+      ]
+    },
+    {
+      "id": "supervision.named",
+      "path": "internal/chat/supervisor.go",
+      "function": "dueQuietEnds",
+      "source_literals": [
+        "@%s %s"
+      ]
+    }
+  ],
+  "exclusions": [
+    "Supervisor instruction and wake prompt text, including quietAnswer and mention policy instructions, are not display wrappers.",
+    "Core StoppedLine, limit/reason prose and reason codes belong to their existing producers, not this family.",
+    "New wording only in unmerged #1012/#1641 and other active producer branches is excluded; only merged main was inspected.",
+    "Provider detail, thread IDs/links/lists, names, timestamps, held report content and action tokens are opaque, already formatted values.",
+    "Digest timestamp formatting and blank-line joining, quiet-name list separators and optional provider-detail newline are preserved composition/layout, not separately translated prose. Composition examples cover them.",
+    "Availability suppression/deduplication, wait link visibility, count branch selection, notifications, delivery, authority and runtime language selection are unchanged.",
+    "Activity messages (#1762), other catalog families and parent #1736 integration acceptance remain separate."
+  ]
+}

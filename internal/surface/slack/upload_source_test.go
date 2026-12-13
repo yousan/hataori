@@ -247,14 +247,45 @@ func TestUploadSourceRegularReadOnly(t *testing.T) {
 	if err := syscall.Mkfifo(fifo, 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, source := range []string{dir, link, fifo, filepath.Join(dir, "missing")} {
+	// expected and limit match the link target's size, so the size check
+	// cannot hide why each source is refused.
+	for _, tc := range []struct {
+		source string
+		want   error
+	}{
+		{dir, errUploadSourceRegular},
+		{link, errUploadSourceOpen},
+		{fifo, errUploadSourceRegular},
+		{filepath.Join(dir, "missing"), errUploadSourceOpen},
+	} {
 		dst.Reset()
-		if err := copyUploadSource(context.Background(), &dst, source, 0, 4); err == nil {
-			t.Fatal("accepted nonregular or missing source")
+		if err := copyUploadSource(context.Background(), &dst, tc.source, 4, 4); err != tc.want {
+			t.Fatalf("%s: got %v, want %v", filepath.Base(tc.source), err, tc.want)
 		}
 		if dst.Len() != 0 {
-			t.Fatal("wrote refused source")
+			t.Fatalf("%s: wrote refused source", filepath.Base(tc.source))
 		}
+	}
+}
+
+func TestUploadSourceRefusesFinalSymlink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target")
+	if err := os.WriteFile(target, []byte("data"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	var dst bytes.Buffer
+	// expected and limit equal the target's size: only the symlink refusal
+	// can stop this copy.
+	if err := copyUploadSource(context.Background(), &dst, link, 4, 4); err != errUploadSourceOpen {
+		t.Fatalf("got %v, want %v", err, errUploadSourceOpen)
+	}
+	if dst.Len() != 0 {
+		t.Fatalf("wrote %q from a symlink", dst.String())
 	}
 }
 

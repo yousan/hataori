@@ -372,8 +372,8 @@ func TestStateRunsNoFilterOfASubmodule(t *testing.T) {
 				if strings.HasPrefix(name, "link ") && refusesLink(err) {
 					return
 				}
-				if err != nil || st.Uncommitted != 1 {
-					t.Errorf("%+v, %v; want the modified submodule counted", st, err)
+				if err != nil || st.Uncommitted != 1 || !st.FiltersDisabled {
+					t.Errorf("%+v, %v; want the modified submodule counted under its disabled filter", st, err)
 				}
 			})
 		}

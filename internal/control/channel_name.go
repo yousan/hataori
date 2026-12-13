@@ -17,6 +17,14 @@ type ChannelNameSettings interface {
 	SetChannelName(context.Context, string, string, string) (ChannelName, error)
 }
 
+// ChannelNameProjection optionally supplies owner-only dashboard list labels.
+// The implementation checks the caller's authority on every read. Ineligible
+// callers receive an empty name without attempting a refused setting operation.
+// Implementing this in-process interface is not itself an authorization grant.
+type ChannelNameProjection interface {
+	ChannelDisplayName(context.Context, string) (string, error)
+}
+
 // ChannelName reports the committed override and the configured fallback.
 // Empty Name clears the override. Version is a non-bearer concurrency token.
 type ChannelName struct {

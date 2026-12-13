@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -311,11 +313,20 @@ func lastInput(evs []control.Event) uint64 {
 	return pos
 }
 
-// A thread with more than 1000 events, on pipes: its tab has only the
-// conversation, which starts at the end and reads older entries as it is
-// scrolled to the top, until the thread's first input, each entry once.
-func TestDashboardConversationLongThread(t *testing.T) {
-	t.Parallel()
+// longThread is a thread with more than 1000 events, on pipes, open in a
+// browser's first pane.
+type longThread struct {
+	b          *browser
+	c          *wire.Client
+	id         control.ThreadID
+	conv       string // the conversation's selector
+	firstInput uint64 // the position of the thread's first input
+}
+
+// openLongThread starts a thread whose one turn makes more than 1000
+// events and opens it in a browser. before runs once the browser is
+// signed in, before the thread is opened.
+func openLongThread(t *testing.T, before func(b *browser)) longThread {
 	root := newRoot(t) // the fake agent on pipes: no terminal
 	withDashboard(t, root, map[string]any{"listen": "127.0.0.1:0"})
 	runDaemon(t, root)
@@ -323,7 +334,7 @@ func TestDashboardConversationLongThread(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer c.Close()
+	t.Cleanup(func() { c.Close() })
 	ctx := context.Background()
 	// One subagent with 520 tools: 1040 tool events, and the turn's own.
 	tools := make([]string, 520)
@@ -355,15 +366,29 @@ func TestDashboardConversationLongThread(t *testing.T) {
 	}
 	b.call("Page.navigate", map[string]any{"url": link})
 	b.until("the thread in the tree", fmt.Sprintf(`!!document.querySelector('[data-section=threads] .row[data-thread="%d"]')`, id))
+	if before != nil {
+		before(b)
+	}
 	b.click(fmt.Sprintf(`[data-section=threads] .row[data-thread="%d"]`, id))
 	conv := fmt.Sprintf(`.pane[data-pane="0"] [data-conversation="%d"]`, id)
 	b.until("the conversation", fmt.Sprintf(`document.querySelectorAll('%s .conv-list li[data-kind]').length > 0`, conv))
+	return longThread{b: b, c: c, id: id, conv: conv, firstInput: firstInput}
+}
+
+// A thread with more than 1000 events, on pipes: its tab has only the
+// conversation, which starts at the end and reads older entries as it is
+// scrolled to the top, until the thread's first input, each entry once.
+func TestDashboardConversationLongThread(t *testing.T) {
+	t.Parallel()
+	lt := openLongThread(t, nil)
+	b, c, id, conv := lt.b, lt.c, lt.id, lt.conv
+	ctx := context.Background()
 	var switches int
 	b.eval(`document.querySelectorAll('.pane[data-pane="0"] .view-switch').length`, &switches)
 	if switches != 0 {
 		t.Fatal("a session without a terminal offers a terminal view")
 	}
-	firstEntry := fmt.Sprintf(`%s .conv-list li[data-kind][data-kind=input][data-pos="%d"]`, conv, firstInput)
+	firstEntry := fmt.Sprintf(`%s .conv-list li[data-kind][data-kind=input][data-pos="%d"]`, conv, lt.firstInput)
 	var shownFirst bool
 	b.eval(fmt.Sprintf(`!!document.querySelector('%s') || document.querySelector('%s').dataset.start === 'yes'`, firstEntry, conv), &shownFirst)
 	if shownFirst {
@@ -374,10 +399,16 @@ func TestDashboardConversationLongThread(t *testing.T) {
 	b.eval(fmt.Sprintf(`document.querySelectorAll('%s .execution-group > details').forEach(e => {e.open=true});true`, conv), nil)
 	b.until("expanded execution history", fmt.Sprintf(`!!document.querySelector('%s .execution-group > details[open]')`, conv))
 
+	// The page reads older entries itself while the view is not full, one
+	// read at a time: a scroll to the top while that read is in flight
+	// starts none (TestDashboardConversationScrollDuringOwnRead). The read
+	// this test holds is the one its scroll starts, so the page's own reads
+	// end first.
+	b.untilOlderReadsSettled(conv)
 	// Older entries keep the entry at the top where the person sees it when
 	// they come, even when the person scrolled and a new turn's entries came
 	// while they were read. The read of older entries is held until then.
-	b.call("Fetch.enable", map[string]any{"patterns": []map[string]any{{"urlPattern": "*/api/threadevents*before=*", "requestStage": "Request"}}})
+	b.call("Fetch.enable", olderReads)
 	b.eval(fmt.Sprintf(`(() => { const c = document.querySelector('%s'); c.scrollTop = 0; c.dispatchEvent(new Event('scroll')); return true; })()`, conv), nil)
 	held := b.paused("the read of older entries")
 	type top struct {
@@ -438,17 +469,107 @@ func TestDashboardConversationLongThread(t *testing.T) {
 	}
 }
 
+// olderReads is the Fetch.enable parameters that hold the conversation's
+// reads of older entries.
+var olderReads = map[string]any{"patterns": []map[string]any{{"urlPattern": "*/api/threadevents*before=*", "requestStage": "Request"}}}
+
+// olderReadsSettled reports whether the conversation at conv reads no older
+// entries: none is in flight, and none starts from a scroll the page has
+// not handled yet. Scroll events are handled before the next frame, and
+// what they start shows by the one after it.
+func (b *browser) olderReadsSettled(conv string) bool {
+	b.t.Helper()
+	var ok bool
+	b.eval(fmt.Sprintf(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(!document.querySelector('%s > .conv-top.conv-loading')))))`, conv), &ok)
+	return ok
+}
+
+// untilOlderReadsSettled waits until olderReadsSettled.
+func (b *browser) untilOlderReadsSettled(conv string) {
+	b.t.Helper()
+	for deadline := time.Now().Add(b.timeout); !b.olderReadsSettled(conv); time.Sleep(b.poll) {
+		if time.Now().After(deadline) {
+			b.t.Fatal("the page's own reads of older entries never ended")
+		}
+	}
+}
+
+// pausedRequest is a request the browser holds.
+type pausedRequest struct {
+	RequestID string
+	Request   struct{ URL string }
+}
+
+// before is the position the held read of older entries reads before.
+func (p pausedRequest) before(t *testing.T) uint64 {
+	t.Helper()
+	u, err := url.Parse(p.Request.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := strconv.ParseUint(u.Query().Get("before"), 10, 64)
+	if err != nil {
+		t.Fatalf("the held read %s: %v", p.Request.URL, err)
+	}
+	return n
+}
+
+// The page reads older entries itself while its view is not full, one read
+// at a time. A scroll to the top while that read is in flight starts no
+// other read: a test that held the read its scroll starts, without waiting
+// for the page's own read to end, never saw one (#1747). Once it ends, a
+// scroll to the top reads the page before it.
+func TestDashboardConversationScrollDuringOwnRead(t *testing.T) {
+	t.Parallel()
+	lt := openLongThread(t, func(b *browser) { b.call("Fetch.enable", olderReads) })
+	b, conv := lt.b, lt.conv
+	own := b.heldRequest(0, "the page's own read of older entries")
+	if b.olderReadsSettled(conv) {
+		t.Fatal("the page's reads of older entries look settled while one is held")
+	}
+	scrollTop := fmt.Sprintf(`(() => { const c = document.querySelector('%s'); c.scrollTop = 0; c.dispatchEvent(new Event('scroll')); return true; })()`, conv)
+	from := len(b.events)
+	b.eval(scrollTop, nil)
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		b.eval(`1`, nil) // reads the browser's events
+		for _, e := range b.events[from:] {
+			if e.Method == "Fetch.requestPaused" {
+				var p pausedRequest
+				json.Unmarshal(e.Params, &p)
+				t.Fatalf("a scroll to the top read older entries (%s) while the page's own read was in flight", p.Request.URL)
+			}
+		}
+	}
+	b.call("Fetch.continueRequest", map[string]any{"requestId": own.RequestID})
+	b.untilOlderReadsSettled(conv)
+	from = len(b.events)
+	b.eval(scrollTop, nil)
+	next := b.heldRequest(from, "the read of older entries the scroll starts")
+	if next.before(t) >= own.before(t) {
+		t.Fatalf("the scroll read before %d, not before what the page's own read returned (it read before %d)", next.before(t), own.before(t))
+	}
+	b.call("Fetch.continueRequest", map[string]any{"requestId": next.RequestID})
+	b.call("Fetch.disable", map[string]any{})
+}
+
 // paused waits for a request the browser holds (Fetch.enable) and returns
 // its id.
 func (b *browser) paused(what string) string {
 	b.t.Helper()
+	return b.heldRequest(0, what).RequestID
+}
+
+// heldRequest waits for a request the browser holds after its first from
+// events and returns it.
+func (b *browser) heldRequest(from int, what string) pausedRequest {
+	b.t.Helper()
 	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 		b.eval(`1`, nil) // reads the browser's events
-		for _, e := range b.events {
+		for _, e := range b.events[from:] {
 			if e.Method == "Fetch.requestPaused" {
-				var p struct{ RequestID string }
+				var p pausedRequest
 				json.Unmarshal(e.Params, &p)
-				return p.RequestID
+				return p
 			}
 		}
 		if time.Now().After(deadline) {

@@ -18,11 +18,20 @@ func configureVersionNotices(r *runner.Runner, fronts []*chat.FrontEnd, timeout 
 		}
 		owners = append(owners, fe)
 	}
-	r.TellOwner = func(ctx context.Context, key, text string) error {
+	r.TellOwner = func(ctx context.Context, key string, n runner.UnverifiedCLI) error {
 		var errs []error
 		for _, fe := range owners {
 			tctx, cancel := context.WithTimeout(ctx, timeout)
-			errs = append(errs, fe.TellOwner(tctx, key, text))
+			errs = append(errs, fe.TellOwnerUnverifiedCLI(tctx, key, n.Agent, n.Installed, n.Verified))
+			cancel()
+		}
+		return errors.Join(errs...)
+	}
+	r.TellUncheckedCLI = func(ctx context.Context, key string, n runner.UncheckedCLI) error {
+		var errs []error
+		for _, fe := range owners {
+			tctx, cancel := context.WithTimeout(ctx, timeout)
+			errs = append(errs, fe.TellOwnerUncheckedCLI(tctx, key, n.Agent, n.Version))
 			cancel()
 		}
 		return errors.Join(errs...)
@@ -32,10 +41,14 @@ func configureVersionNotices(r *runner.Runner, fronts []*chat.FrontEnd, timeout 
 func startVersionNotices(ctx context.Context, r *runner.Runner, fronts []*chat.FrontEnd, timeout time.Duration) func() {
 	configureVersionNotices(r, fronts, timeout)
 	nctx, cancel := context.WithCancel(ctx)
-	done := make(chan struct{})
+	done := make(chan struct{}, 2)
 	go func() {
-		defer close(done)
+		defer func() { done <- struct{}{} }()
 		r.VersionNotices(nctx)
 	}()
-	return func() { cancel(); <-done }
+	go func() {
+		defer func() { done <- struct{}{} }()
+		r.CheckCLIVersions(nctx)
+	}()
+	return func() { cancel(); <-done; <-done }
 }

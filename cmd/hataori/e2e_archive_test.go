@@ -301,6 +301,8 @@ func TestArchiveWhenAsleepLeftOpen(t *testing.T) {
 func TestArchiveFailureIsLoggedOnce(t *testing.T) {
 	t.Parallel()
 	r := archiveRoot(t, true, "1s")
+	posts := &archiveReplySurface{Driver: r.driver}
+	drivers.Store(r.root, posts)
 	r.driver.Fail(fakesurface.OpSetThread, 1, nil) // a second try would succeed
 	logged := startDaemonLog(t, r.root)
 	r.connected(t)
@@ -316,6 +318,13 @@ func TestArchiveFailureIsLoggedOnce(t *testing.T) {
 	if s := r.state(t, th); s != string(control.Asleep) {
 		t.Fatalf("state %s after the failed archive", s)
 	}
+	checkpoint := archiveReplyCheckpoint(t, r.db(t), th)
+	posts.watch(th)
+	defer func() {
+		if t.Failed() {
+			t.Log("resumed reply timeout: " + checkpoint.diagnose(posts))
+		}
+	}()
 	r.driver.Inject(th, fakesurface.Webhook(e2eHook), "reply b")
 	r.posted(t, th, "b")
 }

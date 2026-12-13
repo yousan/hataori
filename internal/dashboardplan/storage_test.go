@@ -202,3 +202,47 @@ func TestRepositoryRejectsUnsafeDirectoryAndLock(t *testing.T) {
 		t.Fatal("lock link changed journal")
 	}
 }
+
+func TestRepositoryRefusesWorkAfterFailedWriteUntilReopen(t *testing.T) {
+	f := newFixture(t)
+	p := f.save()
+	before := f.bytes()
+	j, err := f.r.disk.read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Bounded normalized journal fixture; no service/agent output or real data.
+	// It cannot be encoded within maxJournal, so this one write fails.
+	q := p
+	q.Plan.Choice.URL = strings.Repeat("x", maxJournal)
+	j.Requests[f.id] = q
+	if err := f.r.disk.write(j); !errors.Is(err, ErrStorage) {
+		t.Fatal("oversized write accepted", err)
+	}
+	if !bytes.Equal(before, f.bytes()) {
+		t.Fatal("failed write changed the journal")
+	}
+	if _, err := f.r.Status(f.b, f.id, f.now); !errors.Is(err, ErrStorage) {
+		t.Fatal("status after failed write", err)
+	}
+	if _, err := f.r.Load(f.b, f.id, p.Revision, []byte(source), f.now); !errors.Is(err, ErrStorage) {
+		t.Fatal("load after failed write", err)
+	}
+	if _, err := f.r.Save(f.b, f.id, p.Revision, []byte(source), f.choice("https://other.example"), f.expires, f.now); !errors.Is(err, ErrStorage) {
+		t.Fatal("save after failed write", err)
+	}
+	if _, err := f.r.Cancel(f.b, f.id, p.Revision, f.now); !errors.Is(err, ErrStorage) {
+		t.Fatal("cancel after failed write", err)
+	}
+	if !bytes.Equal(before, f.bytes()) {
+		t.Fatal("refused operations changed the journal")
+	}
+	f.reopen()
+	got, err := f.r.Load(f.b, f.id, p.Revision, []byte(source), f.now)
+	if err != nil || got != p {
+		t.Fatal("reopen did not recover", got, err)
+	}
+	if status, err := f.r.Cancel(f.b, f.id, p.Revision, f.now); err != nil || status.State != Cancelled {
+		t.Fatal("reopened repository refused work", status, err)
+	}
+}

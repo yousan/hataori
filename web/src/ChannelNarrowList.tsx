@@ -1,21 +1,28 @@
 import type { ComponentProps } from "react";
 import { NarrowList } from "./Narrow";
-import { ChannelSelector } from "./ChannelSelector";
+import { SidebarFilters, StateCounts, type SidebarFilterProps } from "./SidebarFilters";
 import { t } from "./catalog";
-import type { ChannelFilterControl } from "./useChannelFilter";
-import { channelList } from "./channelFilter";
+import { matches } from "./format";
+import { matchesState, needsAttention } from "./stateFilter";
+import { hostMatches } from "./hostTerminals";
 
-// Keep NarrowList's machine/state classification entirely with its owner.
-// Only its presentation input is projected; App's original data/action paths,
-// attention access and host terminal props remain unchanged.
-export function ChannelNarrowList({ channels, ...props }: ComponentProps<typeof NarrowList> & { channels: ChannelFilterControl }) {
-  const threads = channelList(props.threads, channels.selected, props.attention);
-  const filteredEmpty = !!props.threads?.length && threads?.length === 0;
+// Project presentation only; the original data and action paths stay in App.
+export function ChannelNarrowList(props: ComponentProps<typeof NarrowList> & SidebarFilterProps) {
+  const { channels, filter, onFilter, stateFilter, attention } = props;
+  const threads = props.threads?.filter((x) => needsAttention(x, attention) ||
+    ((!channels || channels.selected.has(`scope:${x.scope}`)) && matches(x, filter) && matchesState(x, stateFilter, attention))) ?? null;
+  // NarrowList gets the filtered list, so it is told when the filters, not
+  // an empty server, left it with nothing to show.
+  const filtered = !!props.threads?.length && threads?.length === 0;
   return (
-    <div className="channel-narrow-list" data-channel-empty={filteredEmpty ? "yes" : undefined}>
-      <ChannelSelector control={channels} />
-      {filteredEmpty && channels.selected.size > 0 && <p className="none">{t("channels.noThreads")}</p>}
-      <NarrowList {...props} threads={threads} />
+    <div className="channel-narrow-list">
+      <div className="tree-top">
+        <input className="filter" type="search" value={filter} placeholder={t("tree.filter")} aria-label={t("tree.filter")}
+          onChange={(e) => onFilter(e.target.value)} />
+        <SidebarFilters {...props} />
+      </div>
+      <NarrowList {...props} threads={threads} filtered={filtered} hosts={props.hosts?.filter((h) => hostMatches(h, filter)) ?? null} />
+      <StateCounts {...props} />
     </div>
   );
 }

@@ -76,6 +76,9 @@ func TestACKDispatchFailureAndCancellation(t *testing.T) {
 				if mode == "failure" {
 					wantErr = ackErr
 				}
+				if mode == "ACK succeeded after cancellation" {
+					wantState = ackUndelivered
+				}
 				synctest.Wait()
 				if !errors.Is(err, wantErr) || outcome.state != wantState || outcome.result != nil || ackCalled != (mode != "canceled before ACK") {
 					t.Fatalf("outcome = %+v, error = %v, ACK called = %v", outcome, err, ackCalled)
@@ -142,6 +145,15 @@ func TestACKDispatchRejectsInvalidInputBeforeACK(t *testing.T) {
 			t.Fatalf("invalid outcome = %+v, error = %v", outcome, err)
 		}
 	}
+	deliveries := newDeliveryQueue(1)
+	defer deliveries.cancel()
+	outcome, err := acknowledgeAndDispatch(context.Background(), deliveries, conv, ack, func() { t.Error("delivery queue ran an inbound callback") })
+	if err != errDispatchRole || outcome.state != ackUnadmitted || outcome.result != nil {
+		t.Fatalf("delivery queue outcome = %+v, error = %v", outcome, err)
+	}
+	if refused, err := deliveries.admitAcknowledged(context.Background(), conv, func() { t.Error("delivery queue ran an inbound callback") }); err != errDispatchRole || refused.result != nil {
+		t.Fatalf("delivery queue admission = %+v, error = %v", refused, err)
+	}
 }
 
 func TestACKDispatchCancellationWhileAdmissionWaits(t *testing.T) {
@@ -167,7 +179,7 @@ func TestACKDispatchCancellationWhileAdmissionWaits(t *testing.T) {
 	cancel()
 	q.mu.Unlock()
 	got := <-done
-	if got.outcome.state != ackUnadmitted || got.outcome.result != nil || !errors.Is(got.err, context.Canceled) {
+	if got.outcome.state != ackUndelivered || got.outcome.result != nil || !errors.Is(got.err, context.Canceled) {
 		t.Fatalf("outcome = %+v, error = %v", got.outcome, got.err)
 	}
 }
@@ -198,7 +210,7 @@ func TestACKDispatchCancellationDecisionHoldsQueueLock(t *testing.T) {
 	defer q.cancel()
 	ctx := &ackAdmissionContext{Context: context.Background(), q: q, t: t}
 	outcome, err := acknowledgeAndDispatch(ctx, q, surface.Conversation{Channel: "channel"}, func(context.Context) error { return nil }, func() { t.Error("canceled sink invoked") })
-	if outcome.state != ackUnadmitted || outcome.result != nil || !errors.Is(err, context.Canceled) || ctx.checks != 2 {
+	if outcome.state != ackUndelivered || outcome.result != nil || !errors.Is(err, context.Canceled) || ctx.checks != 2 {
 		t.Fatalf("outcome = %+v, error = %v, checks = %d", outcome, err, ctx.checks)
 	}
 }

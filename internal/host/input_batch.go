@@ -13,12 +13,22 @@ const (
 	InputBatchVersion  = "input-batch-v1"
 	MaxInputBatches    = 128
 	MaxInputBatchBytes = 128 * 1024
+	// RelayVersion is the protocol a relay host (Spec.Relay) answers to a
+	// relay-capability request. A relay runs no command and takes no input,
+	// so it never has an input capability; this is its compatibility proof.
+	RelayVersion = "relay-v1"
 )
 
 // InputCapability is live receiver evidence, not a path, PID or spec file.
 type InputCapability struct {
 	Version string `json:"version"`
 	Run     string `json:"run"`
+}
+
+// RelayCapability is a live relay's answer to relay-capability. Like
+// InputCapability it is receiver evidence from the host itself.
+type RelayCapability struct {
+	Version string `json:"version"`
 }
 
 type InputBatch struct {
@@ -59,6 +69,20 @@ func (h *host) inputCapability() response {
 	default:
 	}
 	return response{OK: true, InputCapability: &InputCapability{Version: InputBatchVersion, Run: h.run}}
+}
+
+// relayCapability answers only on a relay that is not stopping. It reads
+// no state and changes none.
+func (h *host) relayCapability() response {
+	if !h.spec.Relay {
+		return response{Error: "the host is not a relay"}
+	}
+	select {
+	case <-h.done:
+		return response{Error: "the relay is stopping"}
+	default:
+	}
+	return response{OK: true, RelayCapability: &RelayCapability{Version: RelayVersion}}
 }
 
 func (h *host) inputBatch(b *InputBatch, lookup bool) response {
@@ -133,6 +157,17 @@ func (c *Client) InputCapability() (InputCapability, error) {
 		return InputCapability{}, errors.New("host: idempotent input is unsupported")
 	}
 	return *r.InputCapability, nil
+}
+
+func (c *Client) RelayCapability() (RelayCapability, error) {
+	r, err := c.call(request{Op: "relay-capability"})
+	if err != nil {
+		return RelayCapability{}, err
+	}
+	if r.RelayCapability == nil || r.RelayCapability.Version != RelayVersion {
+		return RelayCapability{}, errors.New("host: the current relay protocol is unsupported")
+	}
+	return *r.RelayCapability, nil
 }
 
 func (c *Client) InputBatch(b InputBatch) (InputReceipt, error) {

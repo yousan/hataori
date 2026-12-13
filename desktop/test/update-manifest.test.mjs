@@ -50,6 +50,17 @@ test('refuses unknown, missing and invalid fields without coercion', () => {
   assert.throws(() => decodeUpdateManifest(encode({ ...manifest(), extra: true })));
 });
 
+test('accepts only a 40-digit lowercase hex dev suffix on a version', () => {
+  const hex = '0123456789abcdef'.repeat(3);
+  for (const version of ['1.2.3', '1.2.3-dev.' + hex.slice(0, 40)]) {
+    const input = { ...manifest(), version };
+    assert.deepEqual(decodeUpdateManifest(encode(input)), input, version);
+  }
+  for (const version of ['1.2.3-beta', '1.2.3+build', '1.2.3-dev.' + hex.slice(0, 39), '1.2.3-dev.' + hex.slice(0, 41)]) {
+    assert.throws(() => decodeUpdateManifest(encode({ ...manifest(), version })), version);
+  }
+});
+
 test('enforces UTF-8, complete JSON, and inclusive byte bound', () => {
   const data = encode(manifest());
   assert.deepEqual(decodeUpdateManifest(Buffer.concat([data, Buffer.alloc(UPDATE_MANIFEST_MAX_BYTES - data.length, 32)])), manifest());

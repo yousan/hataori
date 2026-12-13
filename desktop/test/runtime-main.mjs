@@ -29,6 +29,56 @@ process.on('uncaughtException', fail);
 process.on('unhandledRejection', fail);
 const pending = new Map();
 let childLog = '';
+// Bounded renderer/transport timeline, printed only when the proof fails. The
+// fixture is synthetic, so request paths and page text carry no private data.
+const started = Date.now();
+const timeline = [];
+// The first entries (page load) matter most: keep those, then count the rest.
+let dropped = 0;
+const note = text => { if (timeline.length < 160) timeline.push(('+' + (Date.now() - started) + 'ms ' + text).slice(0, 400)); else dropped++; };
+function observe(contents) {
+  contents.on('console-message', (event, ...positional) => {
+    const level = event.level ?? positional[0], message = event.message ?? positional[1];
+    if (level !== 'info' && level !== 'debug' && level !== 0 && level !== 1) note('console ' + level + ' ' + String(message));
+  });
+  contents.on('did-start-loading', () => note('did-start-loading'));
+  contents.on('dom-ready', () => note('dom-ready'));
+  contents.on('did-finish-load', () => note('did-finish-load'));
+  contents.on('did-fail-load', (_event, code, description, url) => note('did-fail-load ' + code + ' ' + description + ' ' + url));
+  contents.on('preload-error', (_event, _path, error) => note('preload-error ' + String(error?.message ?? error)));
+  contents.on('render-process-gone', (_event, details) => note('render-process-gone ' + details?.reason));
+  contents.on('unresponsive', () => note('unresponsive'));
+  contents.on('responsive', () => note('responsive'));
+}
+async function traced(request, fetch) {
+  const path = request.url.slice(0, 120), at = Date.now();
+  try { const response = await fetch(request); note('fetch ' + request.method + ' ' + path + ' ' + response.status + ' headers ' + (Date.now() - at) + 'ms'); return response; }
+  catch (error) { note('fetch ' + request.method + ' ' + path + ' refused ' + (Date.now() - at) + 'ms ' + String(error?.message ?? error)); throw error; }
+}
+async function rendererState() {
+  if (!window || window.isDestroyed() || window.webContents.isDestroyed()) return 'renderer: no window';
+  const state = window.webContents.executeJavaScript(`(() => {
+    const navigation = performance.getEntriesByType('navigation')[0];
+    return JSON.stringify({ now: Math.round(performance.now()), readyState: document.readyState, visibility: document.visibilityState,
+      domContentLoaded: Math.round(navigation?.domContentLoadedEventEnd ?? -1), load: Math.round(navigation?.loadEventEnd ?? -1),
+      scripts: Array.from(document.scripts, s => s.src.slice(0, 120)), root: document.getElementById('root')?.childElementCount ?? null,
+      body: (document.body?.innerText ?? '').slice(0, 300), heading: document.querySelector('h1')?.textContent ?? null,
+      textarea: document.querySelector('textarea')?.readOnly ?? null,
+      resources: performance.getEntriesByType('resource').map(r => [r.name.slice(0, 120), Math.round(r.startTime), Math.round(r.duration), r.responseStatus, r.decodedBodySize]) });
+  })()`);
+  return 'renderer: ' + await bounded(state, 5000, 'renderer state timed out');
+}
+// Separates a slow first commit from one that never happens. Diagnostic only:
+// the proof has already failed and stays failed.
+async function lateHeading() {
+  for (let n = 0; n < 200; n++) {
+    if (!window || window.isDestroyed()) return 'late heading: no window';
+    const heading = await bounded(window.webContents.executeJavaScript(`document.querySelector('h1')?.textContent ?? null`), 2000, 'late heading read timed out');
+    if (heading !== null) return 'late heading: ' + JSON.stringify(heading) + ' at +' + (Date.now() - started) + 'ms';
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  return 'late heading: none within a further 10s';
+}
 async function bounded(promise, milliseconds, message) {
   let timer;
   try { return await Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message)), milliseconds); })]); }
@@ -37,6 +87,7 @@ async function bounded(promise, milliseconds, message) {
 function awaitEvent(name) {
   active();
   let timer;
+  if (pending.has(name)) note('overlapping fixture wait replaced: ' + name);
   return new Promise((resolve, reject) => {
     timer = setTimeout(() => { pending.delete(name); reject(new Error('Fixture event timed out: ' + name)); }, 60000);
     pending.set(name, { resolve(value) { clearTimeout(timer); resolve(value); }, reject(error) { clearTimeout(timer); reject(error); } });
@@ -50,6 +101,7 @@ async function initialize() {
   // Only this harness creates windows. Retain the handle before loadURL can
   // block, and destroy any late creation after failure rather than adopting it.
   app.on('browser-window-created', (_event, created) => { if (aborted) created.destroy(); else window = created; });
+  app.on('web-contents-created', (_event, contents) => observe(contents));
   app.on('window-all-closed', () => {});
   protocol.registerSchemesAsPrivileged([{ scheme: 'hataori-desktop', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } }]);
   const scratch = await mkdtemp(join(process.env.RUNNER_TEMP, 'hataori-electron-'));
@@ -96,8 +148,12 @@ async function run() {
   active(); console.log('Desktop hosted phase: private page fetched');
   await app.whenReady();
   active();
-  const facade = { fetch: request => transport.fetch(request), socket: (...args) => transport.socket(...args), close: () => transport.close(),
-    desktop: async request => (await tell('desktop ' + Buffer.from(JSON.stringify(request)).toString('base64'), 'desktop')).reply };
+  const facade = { fetch: request => traced(request, value => transport.fetch(value)), socket: (...args) => transport.socket(...args), close: () => transport.close(),
+    desktop: async request => {
+      const at = Date.now(); note('desktop ' + request?.action + ' sent');
+      try { const { reply } = await tell('desktop ' + Buffer.from(JSON.stringify(request)).toString('base64'), 'desktop'); note('desktop ' + request?.action + ' replied ' + (Date.now() - at) + 'ms'); return reply; }
+      catch (error) { note('desktop ' + request?.action + ' refused ' + (Date.now() - at) + 'ms ' + String(error?.message ?? error)); throw error; }
+    } };
   window = await createWindow(electron, facade, join(dirname(fileURLToPath(import.meta.url)), '../src/preload.cjs'));
   active(); console.log('Desktop hosted phase: window loaded');
   const evaluate = async code => { active(); const value = await window.webContents.executeJavaScript(code); active(); return value; };
@@ -108,13 +164,18 @@ async function run() {
   const prefs = window.webContents.getLastWebPreferences();
   assert.equal(prefs.nodeIntegration, false); assert.equal(prefs.contextIsolation, true); assert.equal(prefs.sandbox, true); assert.equal(prefs.webSecurity, true);
   proof('existing-page-csp-and-sandbox');
+  try { note(await rendererState()); } catch (error) { note('renderer diagnostic refused: ' + error.message); }
   // This is the actual compiled page and real local request helper/core. Only
   // the agent is the explicitly configured scratch fake; no provider/login.
+  // Match display(): present the owned window before observing its first screen.
+  window.show(); window.focus();
+  let requestReady = false;
   for (let n = 0; n < 100; n++) {
-    if (await evaluate(`!!document.querySelector('textarea:not([readonly])')`)) break;
+    if (await evaluate(`!!document.querySelector('textarea:not([readonly])')`)) { requestReady = true; break; }
     await new Promise(resolve => setTimeout(resolve, 50));
   }
   assert.equal(await evaluate(`document.querySelector('h1')?.textContent`), 'What would you like help with?');
+  assert.equal(requestReady, true, 'First request must become editable within the existing polling budget');
   assert.equal(await evaluate(`!!document.querySelector('input[type="password"], select')`), false);
   await evaluate(`{
     const input=document.querySelector('textarea');
@@ -145,6 +206,7 @@ async function run() {
   assert.equal(localTask.id, accepted.draft.thread);
   assert.ok(localTask.events?.some(event => event.kind === 'turn_ended'), 'real fake-agent turn finishes');
   proof('local-first-composer-url-free-real-core');
+  console.log('Desktop hosted first-screen timeline:\n' + timeline.join('\n'));
   const owner = await evaluate(`fetch('/api/me').then(async r=>({status:r.status,body:await r.json()}))`);
   assert.equal(owner.status, 200); assert.equal(owner.body.way, 'native');
   const threads = await evaluate(`fetch('/api/threads').then(r=>r.json())`);
@@ -209,6 +271,10 @@ async function failed(error) {
   // The fixture uses only synthetic data; emit bounded diagnostic context.
   if (childLog) console.error(childLog);
   const reportedLog = childLog;
+  for (const read of [rendererState, lateHeading, rendererState]) {
+    try { console.error(await read()); } catch (diagnosticError) { console.error('renderer diagnostic refused: ' + diagnosticError.message); }
+  }
+  console.error('Desktop hosted timeline:\n' + timeline.join('\n') + (dropped ? '\n(' + dropped + ' later entries dropped)' : ''));
   for (const p of pending.values()) p.reject(new Error('Hosted proof ended'));
   pending.clear(); intentionalExit = true;
   // One broken handle must not prevent the other owned cleanup attempts.

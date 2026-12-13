@@ -78,3 +78,24 @@ func TestTrackerSummaryClosedOutputLanguage(t *testing.T) {
 		t.Fatal("failure facts omitted")
 	}
 }
+
+func TestTrackerSummaryForRendersChoiceFromSentFacts(t *testing.T) {
+	fresh := Build(Failure{Operation: "resume", From: "creating", Reason: "crashed", At: time.Now()}, agent.ReportIdentity{Name: "fake"}, nil)
+	sent := fresh
+	sent.Reason = "<redacted>"
+	operation, cause := trackerPresentations(fresh)
+	sentOperation, sentCause := trackerPresentations(sent)
+	for _, tc := range []struct{ summary, want string }{
+		{operation, sentOperation},
+		{cause, sentCause},
+		{sentCause, sentCause},
+		{TrackerSummary(fresh, "velvet otter"), TrackerSummary(sent, "velvet otter")},
+		{"Reported cause: private-reason. " + operation, TrackerSummary(sent, "velvet otter")},
+	} {
+		summarized := fresh
+		summarized.Summary = tc.summary
+		if got := TrackerSummaryFor(sent, summarized); got != tc.want {
+			t.Errorf("TrackerSummaryFor(%q) = %q, want %q", tc.summary, got, tc.want)
+		}
+	}
+}

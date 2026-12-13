@@ -383,7 +383,7 @@ func nonce(key string, i int) string {
 // Edit replaces the text of a posted message. A text longer than one
 // message is refused: an edit cannot become several messages.
 func (d *Driver) Edit(ctx context.Context, ref surface.MessageRef, m surface.Message) error {
-	hadReport := len(m.Links) > 0 || m.AttachmentNotice != ""
+	hadReport := len(m.Links) > 0 || m.AttachmentNotice != "" || m.AttachmentText != ""
 	var renderErr error
 	m, renderErr = d.renderLinks(m)
 	if renderErr != nil {

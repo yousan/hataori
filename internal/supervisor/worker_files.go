@@ -24,10 +24,11 @@ func (f *filing) Start(ctx context.Context, r control.StartRequest) (control.Thr
 	if r.Scope != f.scope || r.Machine != "" && r.Machine != store.LocalMachine {
 		return 0, refusal("scope files require a worker in this scope on the local machine")
 	}
-	in, err := f.workerFiles(ctx, r.Key, r.Input)
+	in, release, err := f.workerFiles(ctx, r.Key, r.Input)
 	if err != nil {
 		return 0, err
 	}
+	defer release()
 	r.Machine, r.Input = store.LocalMachine, in
 	return f.API.Start(ctx, r)
 }
@@ -43,53 +44,57 @@ func (f *filing) Send(ctx context.Context, id control.ThreadID, key string, in c
 	if t.Scope != f.scope || t.Kind != control.KindOrdinary || t.Machine != store.LocalMachine {
 		return refusal("scope files require an ordinary worker in this scope on the local machine")
 	}
-	in, err = f.workerFiles(ctx, key, in)
+	in, release, err := f.workerFiles(ctx, key, in)
 	if err != nil {
 		return err
 	}
+	defer release()
 	return f.API.Send(ctx, id, key, in, busy)
 }
 
-func (f *filing) workerFiles(ctx context.Context, key string, in control.Input) (control.Input, error) {
+// workerFiles replaces in's scope files with prepared copies. Release is
+// called once the call carrying them returned: from then on only a durable
+// input that names them keeps the copies.
+func (f *filing) workerFiles(ctx context.Context, key string, in control.Input) (control.Input, func(), error) {
 	if f.files.Copies == nil || key == "" || len(in.ScopeFiles) > attachments.CountLimit {
-		return control.Input{}, refusal("file copies are unavailable or exceed the 10-file limit")
+		return control.Input{}, nil, refusal("file copies are unavailable or exceed the 10-file limit")
 	}
 	dir, err := f.files.dir(ctx, f.scope, f.thread)
 	if err != nil {
-		return control.Input{}, err
+		return control.Input{}, nil, err
 	}
 	root, err := f.files.open(dir)
 	if err != nil {
-		return control.Input{}, err
+		return control.Input{}, nil, err
 	}
 	defer root.Close()
 	var sid int64
 	if err := f.files.Store.DB.QueryRowContext(ctx, `SELECT max(id) FROM sessions WHERE thread_id=?`, f.thread).Scan(&sid); err != nil || sid <= 0 {
-		return control.Input{}, refusal("the originating session is unavailable")
+		return control.Input{}, nil, refusal("the originating session is unavailable")
 	}
 	files := make([]attachments.LocalFile, 0, len(in.ScopeFiles))
 	var total int
 	for _, path := range in.ScopeFiles {
 		parts, err := filePath(path)
 		if err != nil {
-			return control.Input{}, err
+			return control.Input{}, nil, err
 		}
 		if strings.EqualFold(parts[0], DocsDir) || same(root, parts[0], DocsDir) {
-			return control.Input{}, refusal("docs files cannot be given to workers")
+			return control.Input{}, nil, refusal("docs files cannot be given to workers")
 		}
 		data, err := workerFile(root, parts)
 		if err != nil {
-			return control.Input{}, err
+			return control.Input{}, nil, err
 		}
 		total += len(data)
 		if total > attachments.MessageLimit {
-			return control.Input{}, refusal("files exceed the 20 MB input limit")
+			return control.Input{}, nil, refusal("files exceed the 20 MB input limit")
 		}
 		files = append(files, attachments.LocalFile{Name: path, Data: data})
 	}
-	refs, metadata, err := f.files.Copies.Prepare(ctx, sid, "scope-files:"+key, files)
+	refs, metadata, release, err := f.files.Copies.Prepare(ctx, sid, "scope-files:"+key, files)
 	if err != nil {
-		return control.Input{}, err
+		return control.Input{}, nil, err
 	}
 	in.ScopeFiles = nil
 	in.Attachments = refs
@@ -100,7 +105,7 @@ func (f *filing) workerFiles(ctx context.Context, key string, in control.Input) 
 	// The proposal and input show exactly which immutable bytes are supplied;
 	// approval never resolves a mutable scope path again.
 	in.Text += manifest.String()
-	return in, nil
+	return in, release, nil
 }
 
 func workerFile(root *os.Root, parts []string) ([]byte, error) {

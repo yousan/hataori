@@ -1,12 +1,12 @@
+import { threadStateName, visibleState } from "./machine";
 import { useEffect, useRef, useState } from "react";
 import type { HostTerminal, ThreadInfo } from "./api";
 import { hostLabel } from "./hostTerminals";
 import { clock, left, type OpState } from "./operate";
 import type { AttachState } from "./attach";
 import { t } from "./catalog";
-import { age, displayTitle, fullTitle, mark, stateName } from "./format";
+import { age, displayTitle, fullTitle, mark } from "./format";
 import type { Layout } from "./layout";
-import { type Show, ShowTool } from "./show";
 import { ToolIcon } from "./ToolIcon";
 import { allTab, hostOf, nextSplit, type Split, type TabKey, threadOf } from "./tabs";
 import type { Theme } from "./theme";
@@ -28,13 +28,6 @@ interface Props {
   onLayout: (l: Layout) => void;
   theme: Theme;
   onTheme: (t: Theme) => void;
-  // The choice between the active threads and all of them, for the tree and
-  // the All threads table, how many threads it hides, and how many idle
-  // shell panes, counted apart.
-  show: Show;
-  onShow: (s: Show) => void;
-  hidden: number;
-  hiddenHosts: number;
 }
 
 // badge is what a thread's tab flags: an open question or a failure.
@@ -86,14 +79,14 @@ function Tab(props: {
         onKeyDown={(e) => onKey(e, k)}
       >
         {n !== null && x && (
-          <span className={`agent-mark state-${x.state}`} title={stateName(x.state)}>
+          <span className={`agent-mark state-${visibleState(x)}`} title={threadStateName(x)}>
             {mark(x)}
           </span>
         )}
         <span className="tab-title" title={(x && fullTitle(x)) || undefined}>
           {name}
         </span>
-        {x?.state === "running" && <span className="elapsed">{age(x.updated, now)}</span>}
+        {x && visibleState(x) === "running" && <span className="elapsed">{age(x.updated, now)}</span>}
         {b && (
           <span className={`badge badge-${b}`} data-badge={b}>
             {t(b === "question" ? "tabs.question" : "tabs.failed")}
@@ -120,7 +113,7 @@ function Tab(props: {
 }
 
 export function TabBar(props: Props) {
-  const { open, active, thread, host, op, att, now, onView, onClose, split, onSplit, layout, onLayout, theme, onTheme, show, onShow, hidden, hiddenHosts } = props;
+  const { open, active, thread, host, op, att, now, onView, onClose, split, onSplit, layout, onLayout, theme, onTheme } = props;
   const next: Theme = theme === "dark" ? "light" : "dark";
   const bar = useRef<HTMLDivElement>(null);
   const focusing = useRef(false); // the active tab is to take the focus once it shows
@@ -277,7 +270,6 @@ export function TabBar(props: Props) {
         </div>}
       </div>
       <div className="tools">
-        <ShowTool show={show} onShow={onShow} hidden={hidden} terminals={hiddenHosts} />
         <button
           type="button"
           data-tool="tree"

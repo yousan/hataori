@@ -60,18 +60,20 @@ func (d *DeferredInputs) CodecSlot(ctx context.Context, q deferredReader, sid in
 	if err != nil || n <= 0 {
 		return "", false, ErrForbidden
 	}
+	// The slot binding does not depend on the record's data or batch: an
+	// undecodable record still maps to its slot, so its failure can commit.
 	r, err := readDeferred(ctx, q, "id=? AND session=?", n, sid)
 	if isMissingDeferred(err) {
 		return "", false, nil
 	}
-	if err != nil {
+	if err != nil && !isUndecodableDeferred(err) {
 		return "", false, err
 	}
 	current, err := boundDeferred(ctx, q, sid, r.input)
 	if isMissingDeferred(err) {
 		return "", false, nil
 	}
-	if err != nil {
+	if err != nil && !isUndecodableDeferred(err) {
 		return "", false, err
 	}
 	if current.Number != n {
@@ -160,26 +162,46 @@ func (d *DeferredInputs) ResultTx(ctx context.Context, tx *store.Tx, sid int64, 
 
 // Handoffs enumerates only unresolved frozen submissions. A surviving host's
 // cached receipt, rather than a new codec rendering, determines recovery.
+// A batch that no longer decodes is listed as Undecodable, so the caller can
+// fail it instead of waiting on a read that no retry can make succeed.
 func (d *DeferredInputs) Handoffs(ctx context.Context, sid int64) (map[string]DeferredBatch, error) {
-	rows, err := d.Core.Store.DB.QueryContext(ctx, `SELECT input_ref,handoff FROM deferred_sends WHERE session=? AND state='handoff'`, sid)
+	rows, err := d.Core.Store.DB.QueryContext(ctx, `SELECT id,input_ref,data,handoff FROM deferred_sends WHERE session=? AND state='handoff'`, sid)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := map[string]DeferredBatch{}
 	for rows.Next() {
-		var input, raw string
+		var n int64
+		var input, data, raw string
+		var p deferredPayload
 		var b DeferredBatch
-		if err = rows.Scan(&input, &raw); err != nil {
+		if err = rows.Scan(&n, &input, &data, &raw); err != nil {
 			return nil, err
 		}
-		if err = json.Unmarshal([]byte(raw), &b); err != nil {
-			return nil, err
+		// Every later step reads the record whole, so either column failing
+		// to decode leaves it as unresolvable as a broken batch.
+		if json.Unmarshal([]byte(data), &p) != nil || json.Unmarshal([]byte(raw), &b) != nil {
+			b = DeferredBatch{Number: n, Undecodable: true}
 		}
 		out[input] = b
 	}
 	return out, rows.Err()
 }
+
+// FailUndecodableHandoff fails a frozen handoff by its id once its stored
+// record no longer decodes. It is for a record whose delivery slot is no
+// longer bound, which the slot-bound failure path cannot reach.
+func (d *DeferredInputs) FailUndecodableHandoff(ctx context.Context, sid, number int64) error {
+	return d.Core.Store.Update(ctx, func(tx *store.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE deferred_sends SET state='failed',reason=?,updated_at=? WHERE id=? AND session=? AND state='handoff'`, UndecodableHandoffReason, d.Core.now().UnixMilli(), number, sid)
+		return err
+	})
+}
+
+// IsUndecodableDeferred reports whether err says a stored deferred record no
+// longer decodes. That is decided: no retry can make it decode.
+func IsUndecodableDeferred(err error) bool { return isUndecodableDeferred(err) }
 
 // ResumeIdentity validates an accepted sleeping input before any launch
 // effects. A frozen handoff must keep its surviving original host instead.

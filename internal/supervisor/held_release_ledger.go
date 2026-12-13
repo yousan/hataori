@@ -105,6 +105,9 @@ func (l *heldReleaseLedger) initialize(ctx context.Context) error {
 // admit retains every request identity, even one superseded before consumption.
 // Identical admission is replay, never a new revision. IDs cannot be reused for
 // another path/revision/hash. Revisions increase monotonically within each path.
+// Admission also reserves byte room for the consume frame of the new request and
+// of every other path's unconsumed current request, so the byte bound refuses new
+// admission instead of stranding a request admitted earlier.
 func (l *heldReleaseLedger) admit(ctx context.Context, request heldContentRequest) (bool, error) {
 	replay := false
 	err := l.locked(ctx, false, func(dir, f *os.File, history heldReleaseHistory) error {
@@ -128,7 +131,23 @@ func (l *heldReleaseLedger) admit(ctx context.Context, request heldContentReques
 		if prior, ok := history.paths[request.Path]; ok && request.Revision <= prior.Current.Revision {
 			return errHeldReleaseLedger
 		}
-		return l.append(ctx, dir, f, history, "request", request)
+		reserve, err := l.consumeRoom(request)
+		if err != nil {
+			return err
+		}
+		for path, state := range history.paths {
+			// A replaced current request can no longer be consumed, so the
+			// new request's reservation takes the place of its own.
+			if path == request.Path || slices.Contains(state.Consumed, state.Current) {
+				continue
+			}
+			room, err := l.consumeRoom(state.Current)
+			if err != nil {
+				return err
+			}
+			reserve += room
+		}
+		return l.append(ctx, dir, f, history, "request", request, reserve)
 	})
 	if err != nil {
 		return false, errHeldReleaseLedger
@@ -151,7 +170,7 @@ func (l *heldReleaseLedger) consume(ctx context.Context, request heldContentRequ
 			return errHeldReleaseLedger
 		}
 		if reduced == heldContentFresh {
-			if err := l.append(ctx, dir, f, history, "consume", request); err != nil {
+			if err := l.append(ctx, dir, f, history, "consume", request, 0); err != nil {
 				return err
 			}
 		}
@@ -249,7 +268,7 @@ func (l *heldReleaseLedger) locked(ctx context.Context, create bool, use func(*o
 	}
 	if created {
 		empty := heldReleaseHistory{}
-		if err := l.append(ctx, dir, f, empty, "init", heldContentRequest{}); err != nil {
+		if err := l.append(ctx, dir, f, empty, "init", heldContentRequest{}, 0); err != nil {
 			return errHeldReleaseLedger
 		}
 	}
@@ -277,23 +296,41 @@ func heldReleasePrivateFile(f *os.File) bool {
 	return ok && sys != nil && sys.Nlink == 1
 }
 
-func (l *heldReleaseLedger) append(ctx context.Context, dir, f *os.File, h heldReleaseHistory, operation string, request heldContentRequest) error {
-	entry := heldReleaseEntry{1, l.scope, h.sequence + 1, h.digest, operation, request}
+func heldReleaseEncode(entry heldReleaseEntry) (heldReleaseFrame, []byte, error) {
 	payload, err := json.Marshal(entry)
 	if err != nil {
-		return errHeldReleaseLedger
+		return heldReleaseFrame{}, nil, errHeldReleaseLedger
 	}
 	frame := heldReleaseFrame{entry, versionOf(string(payload))}
 	raw, err := json.Marshal(frame)
 	if err != nil {
+		return heldReleaseFrame{}, nil, errHeldReleaseLedger
+	}
+	return frame, append(raw, '\n'), nil
+}
+
+// consumeRoom is an upper bound on the bytes of request's consume frame: its
+// sequence never exceeds heldReleaseMaxRecords and both digests have a fixed length.
+func (l *heldReleaseLedger) consumeRoom(request heldContentRequest) (int, error) {
+	_, raw, err := heldReleaseEncode(heldReleaseEntry{1, l.scope, heldReleaseMaxRecords, versionOf(""), "consume", request})
+	if err != nil {
+		return 0, errHeldReleaseLedger
+	}
+	return len(raw), nil
+}
+
+// append writes one frame. reserve is room that must stay free after it.
+func (l *heldReleaseLedger) append(ctx context.Context, dir, f *os.File, h heldReleaseHistory, operation string, request heldContentRequest, reserve int) error {
+	entry := heldReleaseEntry{1, l.scope, h.sequence + 1, h.digest, operation, request}
+	frame, raw, err := heldReleaseEncode(entry)
+	if err != nil {
 		return errHeldReleaseLedger
 	}
-	raw = append(raw, '\n')
 	limit := heldReleaseMaxBytes
 	if l.maxBytes > 0 {
 		limit = min(limit, l.maxBytes)
 	}
-	if h.size+len(raw) > limit || entry.Sequence > heldReleaseMaxRecords || ctx.Err() != nil || l.step("before-append") != nil {
+	if h.size+len(raw)+reserve > limit || entry.Sequence > heldReleaseMaxRecords || ctx.Err() != nil || l.step("before-append") != nil {
 		return errHeldReleaseLedger
 	}
 	mid := len(raw) / 2

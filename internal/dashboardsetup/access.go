@@ -84,6 +84,21 @@ func (s *Service) accessNow() time.Time {
 	return time.Now().UTC().Truncate(time.Second)
 }
 func (s *Service) handleAccess(ctx context.Context, caller control.Caller, r control.DashboardSetupRequest) (control.DashboardSetupStatus, error) {
+	out, e := s.accessStatus(ctx, caller, r)
+	if e != nil || r.Action != "request-resume" || !out.Granted || out.Ready || out.Grant == nil || s.GrantWait == nil {
+		return out, e
+	}
+	// A current approval whose listener is not serving yet, as right after a
+	// daemon start: wait for it outside the service lock, then read this same
+	// request again so its authorization and readiness are checked afresh.
+	if !s.GrantWait(ctx, control.Way(out.Grant.Route)) {
+		return out, nil
+	}
+	again := r
+	again.Reference = out.Reference
+	return s.accessStatus(ctx, caller, again)
+}
+func (s *Service) accessStatus(ctx context.Context, caller control.Caller, r control.DashboardSetupRequest) (control.DashboardSetupStatus, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	data, cfg, e := s.accessSource()

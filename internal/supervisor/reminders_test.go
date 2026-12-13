@@ -56,7 +56,7 @@ func TestRemindersAndTheirWake(t *testing.T) {
 	one, two, elsewhere := set(m), set(m), set(other)
 	open := func(want ...int64) {
 		t.Helper()
-		rs, err := m.open(ctx)
+		rs, _, err := m.open(ctx, 0)
 		if err != nil {
 			t.Fatal(err)
 		}

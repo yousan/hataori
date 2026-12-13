@@ -58,6 +58,19 @@
 .desktop-shell .desktop-output-heading time { color: var(--muted); font-size: 12px; }
 .desktop-shell .desktop-output { max-height: 22rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 14px 0; font-size: 16px; }
 .desktop-shell .desktop-output-note { color: var(--muted); font-size: 12px; }
+.desktop-shell .desktop-work-request, .desktop-shell .desktop-work-folder { margin: 0 0 10px; overflow-wrap: anywhere; }
+.desktop-shell .desktop-work-request { font-size: 18px; font-weight: 650; }
+.desktop-shell .desktop-work-request span, .desktop-shell .desktop-work-folder span { display: inline-block; margin-right: 6px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.desktop-shell .desktop-work-state { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin: 0 0 10px; padding: 10px 14px; border-radius: 10px; background: color-mix(in srgb, var(--bg) 82%, #9577c9); }
+.desktop-shell .desktop-work-state.state-waiting { color: #2e2144; background: #fff2d8; }
+.desktop-shell .desktop-work-state.state-failed { color: #2e2144; background: #fde4e1; }
+.desktop-shell .desktop-work-state.state-asleep, .desktop-shell .desktop-work-state.state-closed, .desktop-shell .desktop-work-state.state-removed { color: var(--muted); }
+.desktop-shell .desktop-work-offline { margin: 0 0 10px; padding: 10px 14px; border-left: 3px solid #b77819; border-radius: 4px; color: #2e2144; background: #fff2d8; }
+.desktop-shell .desktop-work-pulse { width: 10px; height: 10px; flex: none; border-radius: 50%; background: #8061b5; }
+@media (prefers-reduced-motion: no-preference) {
+  .desktop-shell .desktop-work-pulse { animation: desktop-work-pulse 1.4s ease-in-out infinite; }
+}
+@keyframes desktop-work-pulse { from { opacity: 1; } 50% { opacity: .3; } to { opacity: 1; } }
 .desktop-shell .conv-final { border-left: 3px solid #b59aeb; background: color-mix(in srgb, var(--bg) 94%, #9577c9); }
 .desktop-shell .conv-turn-end { padding: 12px 16px; color: var(--fg); background: color-mix(in srgb, var(--bg) 86%, #9577c9); border-radius: 8px; font-weight: 600; }
 .desktop-shell :focus-visible { outline: 3px solid #a488d8; outline-offset: 3px; }
@@ -70,4 +83,7 @@
   .desktop-shell .desktop-composer { border-radius: 18px; }
   .desktop-shell .desktop-send { margin-left: 0; }
   .desktop-shell .desktop-activity { height: calc(100vh - 70px); }
+  .desktop-shell .desktop-work-state, .desktop-shell .desktop-work-offline { padding: 8px 10px; }
+  .desktop-shell .desktop-work-request { font-size: 16px; }
+  .desktop-shell .desktop-output { max-height: 14rem; }
 }

@@ -147,6 +147,21 @@ func (m *Manager) reserveRecovery(origin int64, projected int64) (func(), error)
 	}, nil
 }
 
+// recoveryHeld is what recovery takes from session origin's budget now:
+// the copies it retains and the reservations of starts still being made.
+func (m *Manager) recoveryHeld(origin int64) (int64, error) {
+	m.recoveryMu.Lock()
+	defer m.recoveryMu.Unlock()
+	recovery, err := m.recoveryRoot(origin)
+	if err != nil {
+		return 0, err
+	}
+	defer recovery.Close()
+	count := 0
+	retained, err := recoveryBytes(recovery, 0, &count)
+	return retained + m.recoveryReserved[origin], err
+}
+
 func recoveryBytes(root *os.Root, depth int, count *int) (int64, error) {
 	if depth > 1 {
 		return 0, errCopy

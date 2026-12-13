@@ -19,9 +19,10 @@ import (
 type loopProgressFactKind string
 
 const (
-	// A completed cycle the caller found eligible under LoopGuard's rules:
-	// a worker turn the supervisor started, its end, and the wake of the
-	// worker's home that covers it.
+	// A completed turn end the caller found eligible under LoopGuard's
+	// rules: a worker turn the supervisor started, its end, and the wake of
+	// the worker's home that covers it. Several turn ends covered by one
+	// wake are one cycle, as in LoopGuard.
 	loopProgressCycle loopProgressFactKind = "cycle"
 	// A person's action in the worker's own thread: it resets the worker's
 	// counts in every home.
@@ -55,9 +56,11 @@ type loopProgressObservation struct {
 }
 
 // Position orders facts in one instance's event stream. A cycle fact names
-// the worker turn (Session, Turn) and the worker's effective home at event
+// the worker turn (Session, Turn), the worker's effective home at event
 // time, as LoopGuard resolves it: a conversation thread, or 0 for the scope's
-// supervisor thread. A worker reset names only Worker; a scope reset names
+// supervisor thread, and the wake that covers the turn end (Wake): the last
+// position the wake's key covers, which with Home is how LoopGuard tells
+// wakes apart. A worker reset names only Worker; a scope reset names
 // neither.
 type loopProgressFact struct {
 	Position uint64
@@ -67,6 +70,7 @@ type loopProgressFact struct {
 	Home     control.ThreadID
 	Session  int64
 	Turn     int64
+	Wake     uint64
 	Before   loopProgressObservation
 	After    loopProgressObservation
 }
@@ -132,17 +136,31 @@ type loopProgressTurn struct {
 	Session, Turn int64
 }
 
+// One covering wake of a worker's home: one cycle, however many of the
+// worker's turn ends it covers.
+type loopProgressWake struct {
+	Worker control.ThreadID
+	Home   control.ThreadID
+	Wake   uint64
+}
+
 // loopProgressReplay is the projection of an applied history, built in one
 // pass.
 type loopProgressReplay struct {
-	scope    string
-	counts   map[loopProgressKey]int
-	cycles   map[loopProgressTurn]loopProgressFact // the first cycle fact of each turn
-	position uint64                                // the last applied fact's
+	scope  string
+	counts map[loopProgressKey]int
+	cycles map[loopProgressTurn]loopProgressFact // the first cycle fact of each turn
+	// The wakes seen since their worker's last reset, and whether one of
+	// their turns made progress. A wake seen already adds no cycle.
+	wakes    map[loopProgressWake]bool
+	position uint64 // the last applied fact's
 }
 
 func newLoopProgressReplay(scope string) *loopProgressReplay {
-	return &loopProgressReplay{scope: scope, counts: map[loopProgressKey]int{}, cycles: map[loopProgressTurn]loopProgressFact{}}
+	return &loopProgressReplay{
+		scope: scope, counts: map[loopProgressKey]int{},
+		cycles: map[loopProgressTurn]loopProgressFact{}, wakes: map[loopProgressWake]bool{},
+	}
 }
 
 // rebuildLoopProgress projects a reloaded history, refusing one that the
@@ -203,23 +221,34 @@ func (r *loopProgressReplay) add(fact loopProgressFact) bool {
 		}
 		r.cycles[turn] = fact
 	}
-	applyLoopProgress(r.counts, fact)
+	r.apply(fact)
 	r.position = fact.Position
 	return true
 }
 
-func applyLoopProgress(counts map[loopProgressKey]int, fact loopProgressFact) {
+// apply changes the counts by one valid fact. A cycle with progress resets
+// its worker and home, and so does any later turn end of a wake one of
+// whose turns made progress. Otherwise a wake adds one cycle, at its first
+// turn end since the worker's last reset.
+func (r *loopProgressReplay) apply(fact loopProgressFact) {
 	switch fact.Kind {
 	case loopProgressScopeReset:
-		clear(counts)
+		clear(r.counts)
+		clear(r.wakes)
 	case loopProgressWorkerReset:
-		maps.DeleteFunc(counts, func(k loopProgressKey, _ int) bool { return k.Worker == fact.Worker })
+		maps.DeleteFunc(r.counts, func(k loopProgressKey, _ int) bool { return k.Worker == fact.Worker })
+		maps.DeleteFunc(r.wakes, func(k loopProgressWake, _ bool) bool { return k.Worker == fact.Worker })
 	case loopProgressCycle:
 		key := loopProgressKey{fact.Worker, fact.Home}
-		if loopProgressMade(fact) {
-			delete(counts, key)
-		} else {
-			counts[key]++
+		wake := loopProgressWake{fact.Worker, fact.Home, fact.Wake}
+		progressed, seen := r.wakes[wake]
+		switch {
+		case loopProgressMade(fact) || progressed:
+			delete(r.counts, key)
+			r.wakes[wake] = true
+		case !seen:
+			r.counts[key]++
+			r.wakes[wake] = false
 		}
 	}
 }
@@ -244,13 +273,13 @@ func validLoopProgressFact(scope string, fact loopProgressFact) bool {
 	var zero loopProgressObservation
 	switch fact.Kind {
 	case loopProgressCycle:
-		return fact.Worker > 0 && fact.Home >= 0 && fact.Session > 0 && fact.Turn > 0 &&
+		return fact.Worker > 0 && fact.Home >= 0 && fact.Session > 0 && fact.Turn > 0 && fact.Wake > 0 &&
 			validLoopProgressObservation(fact.Before) && validLoopProgressObservation(fact.After)
 	case loopProgressWorkerReset:
-		return fact.Worker > 0 && fact.Home == 0 && fact.Session == 0 && fact.Turn == 0 &&
+		return fact.Worker > 0 && fact.Home == 0 && fact.Session == 0 && fact.Turn == 0 && fact.Wake == 0 &&
 			fact.Before == zero && fact.After == zero
 	case loopProgressScopeReset:
-		return fact.Worker == 0 && fact.Home == 0 && fact.Session == 0 && fact.Turn == 0 &&
+		return fact.Worker == 0 && fact.Home == 0 && fact.Session == 0 && fact.Turn == 0 && fact.Wake == 0 &&
 			fact.Before == zero && fact.After == zero
 	}
 	return false

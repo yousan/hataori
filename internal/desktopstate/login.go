@@ -18,6 +18,10 @@ import (
 	"github.com/yousan/hataori/internal/nativehttp"
 )
 
+// ErrNoLogin reports that this instance has no stored login registration.
+// It is not a damaged instance: login launch is off until someone registers it.
+var ErrNoLogin = errors.New("desktop: no login launcher is registered")
+
 type Registration struct {
 	Label string `json:"label"`
 	Path  string `json:"path"`
@@ -73,7 +77,7 @@ func (s *State) InstallLogin(ctx context.Context, directory string, env map[stri
 		}
 		return previous, nil
 	}
-	if !errors.Is(err, sql.ErrNoRows) {
+	if !errors.Is(err, ErrNoLogin) {
 		return Registration{}, err
 	}
 	for key, value := range env {
@@ -133,7 +137,11 @@ func (s *State) InstallLogin(ctx context.Context, directory string, env map[stri
 func (s *State) ReadLogin(ctx context.Context) (Registration, error) {
 	reg := Registration{Label: s.loginLabel(), Root: s.root.Name()}
 	var expected []byte
-	if err := s.db.QueryRowContext(ctx, `SELECT path,plist FROM login WHERE id=1`).Scan(&reg.Path, &expected); err != nil {
+	err := s.db.QueryRowContext(ctx, `SELECT path,plist FROM login WHERE id=1`).Scan(&reg.Path, &expected)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Registration{}, ErrNoLogin
+	}
+	if err != nil {
 		return Registration{}, err
 	}
 	if !filepath.IsAbs(reg.Path) || filepath.Clean(reg.Path) != reg.Path || filepath.Base(reg.Path) != reg.Label+".plist" || len(expected) > 64*1024 {

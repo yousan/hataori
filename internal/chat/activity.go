@@ -107,7 +107,7 @@ func (f *FrontEnd) activityRows(ctx context.Context, r *reader, e control.Event,
 		return nil
 	}
 	notice := func() []Row {
-		return []Row{{Event: e.Pos, Part: activityPart, Conv: conv, Decoration: true, Message: surface.Message{Text: "Detailed activity could not be attached.", Quiet: true}}}
+		return []Row{{Event: e.Pos, Part: activityPart, Conv: conv, Decoration: true, Message: surface.Message{Text: f.activityLine(e.Scope, "activity.attachment_failed", "Detailed activity could not be attached."), Quiet: true}}}
 	}
 	text, err := turnActivity(ctx, r, e)
 	if err != nil {
@@ -148,7 +148,7 @@ func (f *FrontEnd) activityRows(ctx context.Context, r *reader, e control.Event,
 	for i := 0; i < len(files); i += per {
 		label := ""
 		if f.progressMode(e.Scope) == activity.Streaming {
-			label = "Final consolidated activity (bounded full turn)."
+			label = f.activityLine(e.Scope, "activity.consolidated", "Final consolidated activity (bounded full turn).")
 		}
 		rows = append(rows, Row{Event: e.Pos, From: r.quiet[e.Thread].turn, Part: activityPart + len(rows), Conv: conv, Decoration: true, activity: &activityCheckpoint{Start: r.quiet[e.Thread].turn, Thread: e.Thread}, Message: surface.Message{Text: label, Files: files[i:min(i+per, len(files))], Quiet: true}})
 	}

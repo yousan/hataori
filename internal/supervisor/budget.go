@@ -13,6 +13,7 @@ import (
 
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/core"
+	"github.com/yousan/hataori/internal/instance"
 )
 
 // Limits are a scope's supervisor budget (design, section 7.1). A zero
@@ -61,8 +62,15 @@ type Budget struct {
 	Core   *core.Core
 	Scope  string
 	Limits Limits
+	// Window, when set, is the scope's provider window pace (#1813): API
+	// puts it in front of the calls. The waker has it as a gate of its own.
+	Window *WindowPacer
 	Clock  Clock          // nil for the real clock
 	Zone   *time.Location // nil for the local zone
+
+	// QuietHoursShare is an optional automatic-wake cap during QuietHours.
+	QuietHours      *instance.QuietHours
+	QuietHoursShare *float64
 	// Tell puts a line in a thread where people read it, at most once for
 	// each key, also across restarts: the daemon gives the chat front end's
 	// Notice. Nil logs the line only.
@@ -306,14 +314,17 @@ func (b *Budget) Admit(ctx context.Context, scope string, threads []Ended) ([]En
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	what, kinds, until := b.Limits.over(u)
+	what, kinds, until, err := b.over(ctx, u)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
 	if until.IsZero() {
 		return threads, time.Time{}, nil
 	}
 	b.tell(ctx, u, what, kinds, until)
 	// The hourly limits do not hold a thread a person waits for (#677), or
 	// one that failed to start (#681); the day's tokens do.
-	if slices.Contains(kinds, "tokens") {
+	if slices.Contains(kinds, "tokens") || slices.Contains(kinds, "quiet_tokens") {
 		return nil, until, nil
 	}
 	var asked []Ended
@@ -323,6 +334,24 @@ func (b *Budget) Admit(ctx context.Context, scope string, threads []Ended) ([]En
 		}
 	}
 	return asked, until, nil
+}
+
+// over combines the ordinary windows and the optional quiet-hours hold
+// using one usage snapshot, even when the clock advances during the check.
+func (b *Budget) over(ctx context.Context, u Used) ([]string, []string, time.Time, error) {
+	what, kinds, until := b.Limits.over(u)
+	quietEnd, err := b.quietBudget(ctx, u)
+	if err != nil {
+		return nil, nil, time.Time{}, err
+	}
+	if !quietEnd.IsZero() {
+		what = append(what, fmt.Sprintf("quiet-hours share %g of %d daily tokens reached", *b.QuietHoursShare, b.Limits.Tokens))
+		kinds = append(kinds, "quiet_tokens")
+		if quietEnd.After(until) {
+			until = quietEnd
+		}
+	}
+	return what, kinds, until, nil
 }
 
 // NoticeKeyPrefix starts the key of a budget notice; the rest is the end
@@ -352,7 +381,7 @@ func Notice(what []string, until time.Time, hourly, refused bool, refusedUntil t
 // until, the end of its hold, and the limits reached.
 func (b *Budget) tell(ctx context.Context, u Used, what, kinds []string, until time.Time) {
 	refused := b.Limits.Sends > 0 && u.Sends >= b.Limits.Sends
-	text := Notice(what, until, !slices.Contains(kinds, "tokens"), refused, u.Hour.Add(time.Hour))
+	text := Notice(what, until, !slices.Contains(kinds, "tokens") && !slices.Contains(kinds, "quiet_tokens"), refused, u.Hour.Add(time.Hour))
 	sv, _, err := b.Core.SupervisorThread(ctx, b.Scope)
 	if err == nil && sv != 0 && b.Tell != nil {
 		err = b.Tell(ctx, sv, NoticeKeyPrefix+until.UTC().Format(time.RFC3339)+"-"+strings.Join(kinds, "+"), text)
@@ -368,10 +397,10 @@ func (b *Budget) tell(ctx context.Context, u Used, what, kinds []string, until t
 // once the sends limit is reached, they are refused at the call with
 // control.ErrForbidden, which says why and until when.
 func (b *Budget) API(api control.API) control.API {
-	if b.Limits.Sends <= 0 {
-		return api
+	if b.Limits.Sends > 0 {
+		api = &limited{API: api, b: b}
 	}
-	return &limited{API: api, b: b}
+	return b.Window.API(api)
 }
 
 type limited struct {

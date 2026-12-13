@@ -1,6 +1,13 @@
 const text = value => typeof value === 'string' && value.length > 0;
 const protocol = value => typeof value === 'string' && /^[1-9][0-9]*\.[0-9]+$/u.test(value);
 const schema = value => Number.isSafeInteger(value) && value > 0;
+const digest = value => typeof value === 'string' && /^[0-9a-f]{64}$/u.test(value);
+const executables = ['hataori', 'hataori-desktop-transport'];
+// Exactly the two named own keys, each a digest. Comparing a joined key list
+// would accept one key whose name contains the separator.
+const executableFiles = files => files !== null && typeof files === 'object' && !Array.isArray(files) &&
+  Reflect.ownKeys(files).length === executables.length &&
+  executables.every(name => Object.hasOwn(files, name) && digest(files[name]));
 
 // A canonical identity for the facts used below, including both executable
 // digests. This does NOT verify a manifest, its provenance or executable bytes.
@@ -10,8 +17,7 @@ export function updateReleaseIdentity(manifest) {
       !/^[0-9a-f]{40}$/u.test(manifest.commit) ||
       !['darwin', 'linux'].includes(manifest.platform) || !['arm64', 'x64'].includes(manifest.arch) ||
       !schema(manifest.schema) || !protocol(manifest.control_protocol) || !text(manifest.host_capability) ||
-      !manifest.files || Object.keys(manifest.files).sort().join() !== 'hataori,hataori-desktop-transport' ||
-      !Object.values(manifest.files).every(value => typeof value === 'string' && /^[0-9a-f]{64}$/u.test(value))) return null;
+      !executableFiles(manifest.files)) return null;
   return JSON.stringify([manifest.format, manifest.version, manifest.commit, manifest.platform, manifest.arch,
     manifest.schema, manifest.control_protocol, manifest.host_capability,
     manifest.files.hataori, manifest.files['hataori-desktop-transport']]);

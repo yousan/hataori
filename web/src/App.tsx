@@ -1,3 +1,4 @@
+import { unavailable } from "./machine";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { lang, t } from "./catalog";
 import { useLayout } from "./layout";
@@ -18,11 +19,12 @@ import { useTheme } from "./theme";
 import type { HostKey } from "./keys";
 import { Operation, type OpState, useMayOperate } from "./operate";
 import { displayTitle } from "./format";
-import { hiddenCount, showsHost, useShow } from "./show";
+import { hiddenCount, showsHost, useShow, type Show } from "./show";
 import { openInChat } from "./chatTree";
 import { type Density, Tree } from "./Tree";
 import { type Me, me as readMe } from "./api";
 import { useChannelFilter } from "./useChannelFilter";
+import type { StateFilter } from "./stateFilter";
 import { ChannelNarrowList } from "./ChannelNarrowList";
 import { ApplicationFrame, type ApplicationView } from "./ApplicationFrame";
 import { DashboardOverview } from "./DashboardOverview";
@@ -51,6 +53,7 @@ export function App() {
     panel: <PluginDashboard view={item} active={!d.signedOut && appView === pluginViewKey(item)} revision={pluginViews.revision} onRefused={pluginViews.clear} /> }));
   const now = useNow(1000);
   const [filter, setFilter] = useState("");
+  const [stateFilter, setStateFilter] = useState<StateFilter[]>([]);
   const [density, setDensity] = useState<Density>(savedDensity);
   const [tabs, setTabs] = useState<Tabs>(initialTabs);
   // Clock renders must not reset TabBar's deliberate overflow scroll.
@@ -60,7 +63,17 @@ export function App() {
   const [views, setViews] = useState<ReadonlyMap<TabKey, View>>(new Map());
   const [split, setSplit] = useState<Split>(1);
   const [layout, setLayout] = useLayout();
-  const [showing, setShowing] = useShow();
+  const [chosenShow, setChosenShow] = useShow();
+  // An explicit state selection searches all permitted threads: while
+  // states are selected the rows are those of All, without changing the
+  // person's kept Active/All choice, which applies again once the last
+  // state is cleared. Choosing Active clears the states.
+  const showing: Show = stateFilter.length > 0 ? "all" : chosenShow;
+  const chooseStates = (states: StateFilter[]) => setStateFilter(states);
+  const chooseShow = (show: Show) => {
+    setChosenShow(show);
+    if (show === "active") setStateFilter([]);
+  };
   // What the chats' layout says is open in the chat: with it, the active
   // threads of a scope it covers are those the chat shows (show.tsx).
   const open = useMemo(() => openInChat(d.layout, d.threads ?? []), [d.layout, d.threads]);
@@ -112,8 +125,9 @@ export function App() {
   const [hosts, hostSkew] = useHostTerminals();
   // The rows of host terminals the tree and the narrow list show: idle
   // shell panes are hidden with asleep threads, and counted apart. A
-  // pane's tab and details still find it in hosts.
-  const shownHosts = hosts === null ? null : hosts.filter((h) => showsHost(showing, h, now + hostSkew));
+  // pane's tab and details still find it in hosts. A state selection does
+  // not show them: only the person's own choice does.
+  const shownHosts = hosts === null ? null : hosts.filter((h) => showsHost(chosenShow, h, now + hostSkew));
   // Counted apart: the threads the choice hides, and the idle shell panes.
   const hiddenHosts = (hosts?.length ?? 0) - (shownHosts?.length ?? 0);
   const host = (id: string) => hosts?.find((h) => hostID(h) === id);
@@ -187,14 +201,18 @@ export function App() {
   };
   const typingFor = (k: TabKey, n: number): Typing => {
     const phase = atts.get(k)?.phase;
+    const x = d.threads?.find((x) => x.id === n);
+    const ready = !!x && !unavailable(x) && !x.placement_pending;
     return {
-      allowed: mayAct && (!web() || phase === "on" || phase === "starting"),
-      attached: mayAct && phase === "on",
+      allowed: ready && mayAct && (!web() || phase === "on" || phase === "starting"),
+      attached: ready && mayAct && phase === "on",
       onResize: (cols, rows) => {
+        if (!ready) return;
         const a = attachments.current.get(k);
         if (a?.live) a.resize(cols, rows);
       },
       onKeys: (keys) => {
+        if (!ready) return;
         let a = attachments.current.get(k);
         if (!a?.live) {
           if (web()) return; // the switch is off
@@ -207,18 +225,29 @@ export function App() {
       },
     };
   };
-  const switchFor = (k: TabKey, n: number): AttachSwitch | undefined =>
-    mayAct && web()
+  const switchFor = (k: TabKey, n: number): AttachSwitch | undefined => {
+    const x = d.threads?.find((x) => x.id === n);
+    const blocked = !x || unavailable(x) || !!x.placement_pending;
+    return mayAct
       ? {
           state: atts.get(k),
+          canSwitch: web(),
+          disabled: blocked,
           onSwitch: () => {
             const now = attachments.current.get(k);
             if (now?.live) now.stop();
-            else attach(k, n);
+            else if (!blocked) attach(k, n);
           },
         }
       : undefined;
+  };
   useEffect(() => () => attachments.current.forEach((a) => a.close()), []);
+  useEffect(() => {
+    for (const [k, a] of attachments.current) {
+      const x = d.threads?.find((x) => x.id === threadOf(k));
+      if (x && (unavailable(x) || x.placement_pending)) a.lost();
+    }
+  }, [d.threads]);
   const attached = [...atts.values()].find((s) => s.phase === "on")?.thread;
 
   const paneThread = (k: TabKey) => {
@@ -302,7 +331,7 @@ export function App() {
       if (narrow) { setOpenedHost(null); openNarrow(n); }
       else openWorkThread(n);
       setAppView("work");
-    }} show={showing} open={open} onShow={setShowing} scopes={d.scopes} />;
+    }} show={showing} open={open} onShow={chooseShow} scopes={d.scopes} />;
   const settings = <DashboardSettings theme={theme} onTheme={setTheme} density={density}
     onDensity={pickDensity} layout={layout} onLayout={setLayout} me={me} signedOut={d.signedOut}
     clients={d.clients} scopes={d.scopes} threads={d.threads} limits={d.limits} now={now} />;
@@ -341,11 +370,16 @@ export function App() {
               mayAct={mayAct}
               now={now}
               onOpen={openNarrow}
+              offline={d.offline}
             />
           ) : (
             <ChannelNarrowList
               threads={d.threads}
               channels={channels}
+              filter={filter}
+              onFilter={setFilter}
+              stateFilter={stateFilter}
+              onStateFilter={chooseStates}
               attention={d.attention}
               now={now}
               onOpen={openNarrow}
@@ -353,7 +387,7 @@ export function App() {
               onOpenHost={openNarrowHost}
               show={showing}
               open={open}
-              onShow={setShowing}
+              onShow={chooseShow}
               hidden={hiddenThreads}
               hiddenHosts={hiddenHosts}
             />
@@ -395,6 +429,10 @@ export function App() {
             onSelect={openWorkThread}
             show={showing}
             hidden={hiddenThreads}
+            hiddenHosts={hiddenHosts}
+            onShow={chooseShow}
+            stateFilter={stateFilter}
+            onStateFilter={chooseStates}
             hosts={shownHosts}
             selectedHost={currentHost}
             onOpenHost={openHost}
@@ -420,10 +458,6 @@ export function App() {
             onLayout={setLayout}
             theme={theme}
             onTheme={setTheme}
-            show={showing}
-            onShow={setShowing}
-            hidden={hiddenThreads}
-            hiddenHosts={hiddenHosts}
           />
           <main className="panes" data-split={split}>
             {panes(tabs, split).map((k, i) => (
@@ -464,6 +498,7 @@ export function App() {
                         attach={switchFor(k, paneThread(k)!.id)}
                         mayAct={mayAct}
                         onOpen={openWorkThread}
+                        offline={d.offline}
                       />
                     ) : (
                       <p className="empty">{t("pane.later")}</p>
@@ -485,6 +520,7 @@ export function App() {
               host(currentHost) ? <HostDetails h={host(currentHost)!} now={now} /> : <p className="empty">{t("host.gone")}</p>
             ) : (
             <Details
+              now={now}
               x={current === null ? undefined : thread(current)}
               attention={current === null ? undefined : d.attention.get(current)}
               workspace={current === null ? undefined : workspaces.get(current)}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/core"
 	"github.com/yousan/hataori/internal/session"
 	"github.com/yousan/hataori/internal/store"
 )
@@ -19,7 +20,8 @@ import (
 // that was replaced, as replace does when the agent cannot resume, is
 // refused, and the thread, whose new session runs, is left as it is. So is
 // an idle session whose last turn left background tasks running, unless the
-// turn was stopped or failed longer ago than the background wait, and an
+// turn was stopped, failed longer ago than the background wait or completed
+// longer ago than the completed background wait (#2189), and an
 // idle session with input or an answer no turn has reported. A closed
 // session is not closed again.
 func TestShutRefusesAReplacedSession(t *testing.T) {
@@ -40,7 +42,8 @@ func TestShutRefusesAReplacedSession(t *testing.T) {
 		// A failed session runs no more turns: input left pending in it
 		// does not keep it from being closed.
 		`INSERT INTO pending_inputs (session_id, data) VALUES (3, '{"text":"left"}')`,
-		// Idle, with background tasks left running by its last turn.
+		// Idle, with background tasks left running by its last turn, which
+		// completed just now (updated_at below).
 		`INSERT INTO threads (id, scope, key, started_by, state, created_at, updated_at) VALUES (3, 's', 't3', 'owner', 'idle', 0, 0)`,
 		`INSERT INTO sessions (id, thread_id, agent, state, created_at, updated_at) VALUES (4, 3, 'test', 'idle', 0, 0)`,
 		`INSERT INTO turns (session_id, started_by, started_at, ended_at, status, background) VALUES (4, 'caller', 0, 1, 'completion', 2)`,
@@ -69,6 +72,21 @@ func TestShutRefusesAReplacedSession(t *testing.T) {
 	// one that was stopped just now; and one interrupted just now that
 	// nobody stopped, as by a key at the agent's terminal.
 	now := time.Now().UnixMilli()
+	// Idle, with background tasks left running by a turn that completed
+	// longer ago than the completed background wait, with no news since.
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{`UPDATE sessions SET updated_at = ? WHERE id = 4`, []any{now}},
+		{`INSERT INTO threads (id, scope, key, started_by, state, created_at, updated_at) VALUES (12, 's', 't12', 'owner', 'idle', 0, 0)`, nil},
+		{`INSERT INTO sessions (id, thread_id, agent, state, created_at, updated_at) VALUES (13, 12, 'test', 'idle', 0, ?)`, []any{now - session.CompletedBackgroundWait.Milliseconds()}},
+		{`INSERT INTO turns (session_id, started_by, started_at, ended_at, status, background) VALUES (13, 'caller', 0, 1, 'completion', 2)`, nil},
+	} {
+		if _, err := st.DB.Exec(q.sql, q.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for s, turn := range map[int64]struct {
 		reason, stoppedBy string
 		updated           int64
@@ -115,7 +133,7 @@ func TestShutRefusesAReplacedSession(t *testing.T) {
 			t.Fatalf("shut of idle session %d whose last turn did not complete and left background tasks: %v, state %s", s, err, state("sessions", s))
 		}
 	}
-	for _, s := range []int{10, 11} {
+	for _, s := range []int{10, 11, 13} {
 		if err := r.Shut(ctx, int64(s), "command"); err != nil || state("sessions", s) != "closed" {
 			t.Fatalf("shut of session %d: %v, state %s", s, err, state("sessions", s))
 		}
@@ -153,7 +171,96 @@ func TestShutRefusesAReplacedSession(t *testing.T) {
 	if again != events {
 		t.Fatal("a closed session was closed again")
 	}
-	if want := []closed{{9, 10}, {10, 11}, {7, 8}, {2, 3}, {2, 3}}; !slices.Equal(unconfined, want) {
+	if want := []closed{{9, 10}, {10, 11}, {12, 13}, {7, 8}, {2, 3}, {2, 3}}; !slices.Equal(unconfined, want) {
 		t.Fatalf("what Confine gave was taken back from thread and session %v, want %v: each one closed, none refused", unconfined, want)
+	}
+}
+
+// Supersede ends a session for a newer one with end in place of the Close:
+// no state event, the thread left as end leaves it, and what Confine gave
+// kept. It refuses, as Shut does, an idle session with input no turn has
+// reported or background tasks still running, wrapping core.ErrBusy, and
+// a closed or replaced session; end then does not run and nothing changes.
+func TestSupersedeEndsASessionForANewerOne(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	os.MkdirAll(filepath.Join(root, "state"), 0o700)
+	st, err := store.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	for _, q := range []string{
+		// Idle, with nothing in flight.
+		`INSERT INTO threads (id, scope, key, started_by, state, created_at, updated_at) VALUES (1, 's', 't1', 'owner', 'idle', 0, 0)`,
+		`INSERT INTO sessions (id, thread_id, agent, state, created_at, updated_at) VALUES (1, 1, 'test', 'idle', 0, 0)`,
+		// Idle, with input no turn has reported.
+		`INSERT INTO threads (id, scope, key, started_by, state, created_at, updated_at) VALUES (2, 's', 't2', 'owner', 'idle', 0, 0)`,
+		`INSERT INTO sessions (id, thread_id, agent, state, created_at, updated_at) VALUES (2, 2, 'test', 'idle', 0, 0)`,
+		`INSERT INTO pending_inputs (session_id, data) VALUES (2, '{"text":"held"}')`,
+		// Idle, with background tasks left running by its last turn.
+		`INSERT INTO threads (id, scope, key, started_by, state, created_at, updated_at) VALUES (3, 's', 't3', 'owner', 'idle', 0, 0)`,
+		`INSERT INTO sessions (id, thread_id, agent, state, created_at, updated_at) VALUES (3, 3, 'test', 'idle', 0, 0)`,
+		`INSERT INTO turns (session_id, started_by, started_at, ended_at, status, background) VALUES (3, 'caller', 0, 1, 'completion', 2)`,
+		// Closed.
+		`INSERT INTO threads (id, scope, key, started_by, state, created_at, updated_at) VALUES (4, 's', 't4', 'owner', 'closed', 0, 0)`,
+		`INSERT INTO sessions (id, thread_id, agent, state, created_at, updated_at) VALUES (4, 4, 'test', 'closed', 0, 0)`,
+	} {
+		if _, err := st.DB.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Its last turn completed just now: its background tasks still hold it.
+	if _, err := st.DB.Exec(`UPDATE sessions SET updated_at = ? WHERE id = 3`, time.Now().UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	unconfined := 0
+	r := &Runner{Store: st, Machine: &session.Machine{Store: st}, Root: root, Unconfine: func(control.ThreadID, int64) { unconfined++ }}
+	ran := 0
+	end := func(id int64) func(*store.Tx) error {
+		return func(tx *store.Tx) error {
+			ran++
+			if _, err := tx.ExecContext(ctx, `UPDATE sessions SET state = 'closed' WHERE id = ?`, id); err != nil {
+				return err
+			}
+			_, err := tx.ExecContext(ctx, `INSERT INTO sessions (thread_id, agent, state, created_at, updated_at)
+				SELECT thread_id, 'next', 'creating', 0, 0 FROM sessions WHERE id = ?`, id)
+			return err
+		}
+	}
+	count := func(q string, args ...any) int {
+		var n int
+		st.DB.QueryRow(q, args...).Scan(&n)
+		return n
+	}
+	for _, id := range []int64{2, 3} {
+		if err := r.Supersede(ctx, id, end(id)); !errors.Is(err, core.ErrBusy) || !errors.Is(err, session.ErrRefused) {
+			t.Fatalf("supersede of busy session %d: %v, want ErrBusy", id, err)
+		}
+	}
+	if err := r.Supersede(ctx, 4, end(4)); err == nil || errors.Is(err, core.ErrBusy) {
+		t.Fatalf("supersede of a closed session: %v", err)
+	}
+	if ran != 0 || count(`SELECT count(*) FROM sessions`) != 4 || count(`SELECT count(*) FROM events`) != 0 {
+		t.Fatalf("a refused supersede changed something: end ran %d times", ran)
+	}
+	if err := r.Supersede(ctx, 1, end(1)); err != nil {
+		t.Fatal(err)
+	}
+	if ran != 1 || count(`SELECT count(*) FROM sessions WHERE thread_id = 1 AND state = 'creating'`) != 1 ||
+		count(`SELECT count(*) FROM events`) != 0 || unconfined != 0 {
+		t.Fatalf("after supersede: end ran %d times, %d events, unconfined %d", ran, count(`SELECT count(*) FROM events`), unconfined)
+	}
+	var thread string
+	st.DB.QueryRow(`SELECT state FROM threads WHERE id = 1`).Scan(&thread)
+	if thread != "idle" {
+		t.Fatalf("thread is %s, as end left it: idle", thread)
+	}
+	// The superseded session has a newer one now.
+	if err := r.Supersede(ctx, 1, end(1)); !errors.Is(err, session.ErrRefused) || ran != 1 {
+		t.Fatalf("supersede again: %v", err)
+	}
+	if err := r.Supersede(ctx, 1, nil); err == nil {
+		t.Fatal("supersede with nothing to end it")
 	}
 }

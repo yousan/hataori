@@ -92,9 +92,12 @@ async function fixture(kind) {
     process.emit('unhandledRejection', new Proxy({}, { getPrototypeOf() { throw Error('prototype refused'); } })); child.emit('close', 1, null);
   } else if (kind === 'stderr-limit') {
     stderr('x'.repeat(140 * 1024)); child.emit('close', 1, null);
-  } else if (kind === 'assertion') {
+  } else if (kind === 'assertion' || kind === 'assertion-public') {
     let error;
-    try { assert.deepEqual({text:'PRIVATE_ACTUAL'}, {text:'PRIVATE_EXPECTED'}); } catch (caught) { error = caught; }
+    try {
+      if (kind === 'assertion') assert.deepEqual({text:'PRIVATE_ACTUAL', ended:1}, {text:'PRIVATE_EXPECTED', ended:1, nested:{text:'PRIVATE_EXPECTED'}});
+      else assert.equal(undefined, 'What would you like help with?');
+    } catch (caught) { error = caught; }
     process.emit('uncaughtException', error); child.emit('close', 1, null);
   } else if (kind === 'long-error' || kind === 'long-rejection') {
     const reason = 'long useful reason ' + 'x'.repeat(400 * 1024);
@@ -119,7 +122,7 @@ async function fixture(kind) {
   }
   return log;
 }
-for (const kind of ['exit', 'stdout-tail', 'stderr-tail', 'signal', 'spawn', 'limit', 'uncaught', 'rejection', 'rejection-null', 'rejection-object', 'input', 'long-error', 'long-rejection', 'assertion', 'hostile-error', 'hostile-proxy', 'stderr-limit', 'regression', 'clean']) {
+for (const kind of ['exit', 'stdout-tail', 'stderr-tail', 'signal', 'spawn', 'limit', 'uncaught', 'rejection', 'rejection-null', 'rejection-object', 'input', 'long-error', 'long-rejection', 'assertion', 'assertion-public', 'hostile-error', 'hostile-proxy', 'stderr-limit', 'regression', 'clean']) {
   const log = await fixture(kind);
   if (kind === 'exit') {
     assert.match(log, /exit code=17; signal=none/u);
@@ -157,7 +160,11 @@ for (const kind of ['exit', 'stdout-tail', 'stderr-tail', 'signal', 'spawn', 'li
   if (kind.startsWith('hostile-')) assert.match(log, /unformattable private proof error/u);
   if (kind === 'stderr-limit') { assert.match(log, /Private fixture output limit/u); assert.ok(Buffer.byteLength(log) < 140*1024); }
   if (kind === 'clean' || kind === 'regression') assert.doesNotMatch(log, /Private fixture stdout:/u);
-  if (kind === 'assertion') assert.match(log, /AssertionError: Expected values to be strictly deep-equal:/u);
+  if (kind === 'assertion') {
+    assert.match(log, /AssertionError: Expected values to be strictly deep-equal:/u);
+    assert.match(log, /Assertion at driver line \d+ \(deepStrictEqual\): expected \{ text: \[string omitted: 16 chars\], ended: 1, nested: \[object omitted\] \}; actual \{ text: \[string omitted: 14 chars\], ended: 1 \}/u);
+  }
+  if (kind === 'assertion-public') assert.match(log, /AssertionError: Expected values to be strictly equal:\n {2}Assertion at driver line \d+ \(strictEqual\): expected "What would you like help with\?"; actual undefined/u);
   if (kind === 'regression') assert.match(log, /^EXPECTED_UNTAKEABLE_READY_STILL_CREATING$/mu);
   if (kind === 'input') assert.match(log, /input useful EPIPE/u);
   console.log('PASS offline fixture-driver ' + kind);

@@ -1,0 +1,14 @@
+package f
+
+import "testing"
+
+func TestSubtestsPass(t *testing.T) {
+	for _, name := range []string{"one", "two"} {
+		t.Run(name, func(t *testing.T) {})
+	}
+}
+
+func TestSubtestSkips(t *testing.T) {
+	t.Run("runs", func(t *testing.T) {})
+	t.Run("skips", func(t *testing.T) { t.Skip("private-skip-reason") })
+}

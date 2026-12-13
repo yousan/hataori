@@ -84,9 +84,9 @@ func TestDashboardTabBarNarrowWindow(t *testing.T) {
 		b.until("the page in "+lang, `!window.__tabBarTestPrevious && document.documentElement.lang === `+js(lang))
 		b.showAll()
 		openThread(t, b, rig.full)
-		b.click(`.tools .show [data-choice=active]`)
+		b.chooseShow("active")
 		b.until("the panels and both counts", `!!document.querySelector('.tree') && !!document.querySelector('.details') &&
-			!!document.querySelector('.tools .hidden-count') && !!document.querySelector('.tools [data-hidden-terminals]')`)
+			!!document.querySelector('.sidebar-filters .hidden-count') && !!document.querySelector('.sidebar-filters [data-hidden-terminals]')`)
 		full := fmt.Sprintf("thread:%d", rig.full)
 		inView(lang+", two tabs", full)
 		l := b.barLayout()
@@ -94,8 +94,8 @@ func TestDashboardTabBarNarrowWindow(t *testing.T) {
 		if l.Shown < l.Width-1 && l.Shown < 120 {
 			t.Fatalf("%s: %v px of the active tab's %v are in view", lang, l.Shown, l.Width)
 		}
-		if l.Tools != 5 || l.Missed != "" {
-			t.Fatalf("%s: %d tools, want 5; a click does not reach: %s", lang, l.Tools, l.Missed)
+		if l.Tools != 4 || l.Missed != "" {
+			t.Fatalf("%s: %d tools, want 4; a click does not reach: %s", lang, l.Tools, l.Missed)
 		}
 		width(1920)
 		inView(lang+", two tabs, 1920 px", full)
@@ -112,7 +112,7 @@ func TestDashboardTabBarNarrowWindow(t *testing.T) {
 			openThread(t, b, id)
 			inView(lang+", opened", fmt.Sprintf("thread:%d", id))
 		}
-		b.click(`.tools .show [data-choice=active]`)
+		b.chooseShow("active")
 		open, _ := b.tabsOf()
 		if len(open) != 1+len(ids) {
 			t.Fatalf("%s: the tabs %v, want %d", lang, open, 1+len(ids))
@@ -203,7 +203,7 @@ func TestDashboardCompactTabBar(t *testing.T) {
 			openThread(t, b, x.id)
 		}
 		b.until("running and waiting tabs", `!!document.querySelector('.tab .elapsed') && !!document.querySelector('.tab [data-badge=question]')`)
-		b.click(`.tools [data-choice=active]`)
+		b.chooseShow("active")
 		for _, width := range []int{1024, 1280, 1920} {
 			b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": 900, "deviceScaleFactor": 1, "mobile": false})
 			for _, theme := range []string{"light", "dark"} {

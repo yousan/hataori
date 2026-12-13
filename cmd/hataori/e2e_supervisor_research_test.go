@@ -86,7 +86,7 @@ func TestResearchThreadStartsWithoutTheSettings(t *testing.T) {
 	}
 	id := wt.newest(t, 1)
 	wt.ended(t, id, 1)
-	if slept, err := wt.waker.Sleep(context.Background(), id); err != nil || !slept {
+	if slept, _, err := wt.waker.Sleep(context.Background(), id); err != nil || !slept {
 		t.Fatalf("putting the research thread to sleep: %v, %v", slept, err)
 	}
 	if a := sendAndRead(t, owner, id, "again", "reply looked again"); a != "looked again" {
@@ -219,7 +219,7 @@ func TestFailedThreadWithATurnEndHeld(t *testing.T) {
 	wt.woken(t, owner, sv.ID, 1) // past the hour (#677)
 	wt.again(t, owner, w, "w-2", "reply the important result", 2)
 	eventually(t, "the hold alone", 10*time.Second, func() bool { return wt.clock().waiting() == 1 })
-	if slept, err := wt.waker.Sleep(ctx, w); err != nil || !slept {
+	if slept, _, err := wt.waker.Sleep(ctx, w); err != nil || !slept {
 		t.Fatalf("sleep: %v, %v", slept, err)
 	}
 	var dir string
@@ -477,7 +477,7 @@ func TestOtherFailuresDoNotWakeTheSupervisor(t *testing.T) {
 	w := wt.newest(t, id)
 	wt.read(t, wt.ended(t, w, 1))
 	wt.wokenN(t, owner, sv.ID, 1)
-	if slept, err := wt.waker.Sleep(ctx, w); err != nil || !slept {
+	if slept, _, err := wt.waker.Sleep(ctx, w); err != nil || !slept {
 		t.Fatalf("sleep: %v, %v", slept, err)
 	}
 	var agentSession string

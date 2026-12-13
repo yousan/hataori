@@ -98,8 +98,8 @@ func TestDashboardFourFixes(t *testing.T) {
 	countsOf := func() counts {
 		var s counts
 		b.eval(`(() => ({
-			bar: document.querySelector('.tools .show .hidden-count')?.dataset.hidden ?? '',
-			barTerminals: document.querySelector('.tools .show [data-hidden-terminals]')?.dataset.hiddenTerminals ?? '',
+			bar: document.querySelector('.sidebar-filters .show .hidden-count')?.dataset.hidden ?? '',
+			barTerminals: document.querySelector('.sidebar-filters .show [data-hidden-terminals]')?.dataset.hiddenTerminals ?? '',
 			tree: document.querySelector('[data-section=threads] .none')?.textContent ?? '',
 		}))()`, &s)
 		return s
@@ -126,7 +126,7 @@ func TestDashboardFourFixes(t *testing.T) {
 			e.querySelector('button[data-show-all]')?.textContent === 'Show all';
 	})()`, asleep))
 	b.click(`.dashboard-overview .table-empty button[data-show-all]`)
-	b.until("every thread in the table after one click", fmt.Sprintf(`document.querySelector('.tools .show')?.dataset.show === 'all' &&
+	b.until("every thread in the table after one click", fmt.Sprintf(`document.querySelector('.sidebar-filters .show')?.dataset.show === 'all' &&
 		document.querySelectorAll('.dashboard-overview .all-threads tr[data-thread]').length === %d`, asleep))
 
 	b.click(`[data-app-view=work]`)
@@ -190,7 +190,7 @@ func TestDashboardFourFixes(t *testing.T) {
 	// in its tooltip. The last output is the long value: the title, cut to
 	// 80 characters, shows whole where the table has room (#631).
 	b.until("the long threads' last lines", `[...document.querySelectorAll('.dashboard-overview .all-threads td[data-col=last]')].filter(td => td.textContent.startsWith('a long line')).length === 2`)
-	b.click(`.tools .show [data-choice=active]`)
+	b.chooseShow("active")
 	b.until("only the two active threads", `document.querySelectorAll('.dashboard-overview .all-threads tr[data-thread]').length === 2`)
 	b.click(`[data-app-view=overview]`)
 	// fits checks the independent Overview table in the window.
@@ -231,8 +231,8 @@ func TestDashboardFourFixes(t *testing.T) {
 	// 1. The narrow list counts the same: the threads, and the idle
 	// shells apart.
 	b.phone()
-	b.until("the narrow list's counts", fmt.Sprintf(`document.querySelector('.narrow-show .hidden-count')?.dataset.hidden === '%d' &&
-		document.querySelector('.narrow-show .hidden-terminals')?.dataset.hiddenTerminals === '%d'`, asleep, idleShells))
+	b.until("the narrow list's counts", fmt.Sprintf(`document.querySelector('.sidebar-filters .hidden-count')?.dataset.hidden === '%d' &&
+		document.querySelector('.sidebar-filters .hidden-terminals')?.dataset.hiddenTerminals === '%d'`, asleep, idleShells))
 }
 
 // countOf is how many elements selector finds.

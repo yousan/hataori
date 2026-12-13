@@ -5,5 +5,12 @@
     "ja": "{{.agent}} の制限付き起動を拒否しました。インストール済み CLI: {{.installed}}、検証済み CLI: {{.verified}}。検証済みの実行ファイルに固定し、通常の運用手順でアダプターのコマンド変更を適用してから、失敗したスレッドを閉じて開き直してください。",
     "params": ["agent", "installed", "verified"],
     "kind": "text"
+  },
+  {
+    "id": "version.unchecked_cli",
+    "en": "The configured {{.agent}} CLI is version {{.version}}, which this hataori build has not been checked against. New threads may fail at start until this version is checked.",
+    "ja": "設定された {{.agent}} の CLI はバージョン {{.version}} で、この hataori のビルドでは確認していないバージョンです。確認が済むまで、新しいスレッドが開始時に失敗することがあります。",
+    "params": ["agent", "version"],
+    "kind": "text"
   }
 ]

@@ -7,8 +7,9 @@ let quitHandler, activeQuit;
 ipcRenderer.on('hataori:desktop:flush', async (_event, nonce) => {
   if (typeof nonce !== 'string' || !/^[0-9a-f-]{36}$/u.test(nonce)) return;
   activeQuit = nonce;
+  // No registered handler means the page never mounted a draft: nothing to save.
   let ok = false;
-  try { if (quitHandler) { await quitHandler('flush'); ok = true; } } catch { /* keep the renderer and draft */ }
+  try { if (quitHandler) await quitHandler('flush'); ok = true; } catch { /* keep the renderer and draft */ }
   try { await ipcRenderer.invoke('hataori:desktop:flushed', nonce, ok); } catch { ok = false; }
   if (!ok && activeQuit === nonce) { activeQuit = undefined; quitHandler?.('cancel'); }
 });

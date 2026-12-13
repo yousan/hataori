@@ -440,7 +440,7 @@ func TestDashboardTreeAndStatusBar(t *testing.T) {
 			want[string(x.State)]++
 		}
 		var got map[string]int
-		b.eval(`Object.fromEntries([...document.querySelectorAll('.counts [data-count]')].map(li => [li.dataset.count, +li.dataset.n]))`, &got)
+		b.eval(`Object.fromEntries([...document.querySelectorAll('.counts [data-count]:not([data-count=attention])')].map(li => [li.dataset.count, +li.dataset.n]))`, &got)
 		var text string
 		b.eval(`document.querySelector('.counts').textContent`, &text)
 		for s, n := range want {

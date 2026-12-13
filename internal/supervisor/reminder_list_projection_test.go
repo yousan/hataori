@@ -68,9 +68,10 @@ func TestReminderListProjectionRestricted(t *testing.T) {
 
 func TestReminderListProjectionClean(t *testing.T) {
 	r := Reminder{
-		Number: 29,
-		Due:    time.Date(2026, 7, 2, 9, 0, 0, 0, time.UTC),
-		Note:   "ordinary-note-marker\r\n second\u2028line\tend ",
+		Number:     29,
+		Due:        time.Date(2026, 7, 2, 9, 0, 0, 0, time.UTC),
+		listOrigin: ReminderOriginClean,
+		Note:       "ordinary-note-marker\r\n second\u2028line\tend ",
 	}
 	got := ProjectReminderList(r, ReminderOriginClean)
 	if got.Note != r.Note || got.Number != r.Number || !got.Due.Equal(r.Due) {
@@ -88,7 +89,7 @@ func TestReminderListProjectionClean(t *testing.T) {
 		t.Fatalf("clean JSON lost data: %#v", decoded)
 	}
 	line := "- 29, due 2026-07-02 09:00 UTC: ordinary-note-marker second line end\n"
-	if got.String() != line || OpenReminders([]Reminder{r}) != "\nOpen reminders:\n"+line {
+	if got.String() != line || OpenReminders([]Reminder{r}, nil) != "\nOpen reminders:\n"+line {
 		t.Fatalf("clean listing changed note folding: %q", got.String())
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"strconv"
 
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/session"
@@ -102,25 +103,27 @@ func (c *Core) reopen(ctx context.Context, id control.ThreadID, scope string, pr
 	// thread takes it after its key's: none of the scope starts while this
 	// one is looked at and reopened.
 	defer c.locks.lock(supervisorLock(scope))()
-	refuse := func(reason string, attrs ...any) (control.Reopened, error) {
-		c.Log.Warn("reopen refused", append([]any{"thread", int64(id), "principal", string(principal), "reason", reason}, attrs...)...)
-		return control.Reopened{}, fmt.Errorf("core: reopen %v: %w", id, &control.ReopenRefused{Reason: reason})
+	refuse := func(refusal *control.ReopenRefused, attrs ...any) (control.Reopened, error) {
+		c.Log.Warn("reopen refused", append([]any{"thread", int64(id), "principal", string(principal), "reason", refusal.Reason, "code", refusal.Code}, attrs...)...)
+		return control.Reopened{}, fmt.Errorf("core: reopen %v: %w", id, refusal)
 	}
 	r, err := c.reopenRow(ctx, c.Store.DB, id)
 	if err != nil {
 		return control.Reopened{}, err
 	}
 	if r.state != control.Closed && r.state != control.Removed {
-		return refuse(fmt.Sprintf("the thread is %s, not closed", r.state))
+		return refuse(&control.ReopenRefused{Reason: fmt.Sprintf("the thread is %s, not closed", r.state),
+			Code: "not_closed", Params: map[string]string{"state": string(r.state)}})
 	}
 	if r.foreign && r.state == control.Removed {
 		// Its directory was never hataori's, and its session's state went
 		// with the removal.
-		return refuse("it was taken in from a person's window and removed: take the window in again")
+		return refuse(&control.ReopenRefused{Reason: "it was taken in from a person's window and removed: take the window in again",
+			Code: "taken_in_removed"})
 	}
 	switch r.kind {
 	case control.KindLookup:
-		return refuse("it answered its one question: a look-up's thread is never reopened")
+		return refuse(&control.ReopenRefused{Reason: "it answered its one question: a look-up's thread is never reopened", Code: "lookup"})
 	case control.KindSupervisor:
 		// One of a scope's supervisor's own threads is open at a time
 		// (design, section 7.1).
@@ -129,18 +132,19 @@ func (c *Core) reopen(ctx context.Context, id control.ThreadID, scope string, pr
 			return control.Reopened{}, err
 		}
 		if other != 0 {
-			return refuse(fmt.Sprintf("thread %d, another supervisor thread of this scope, is open: only one is open at a time", other),
-				"open", int64(other))
+			return refuse(&control.ReopenRefused{Reason: fmt.Sprintf("thread %d, another supervisor thread of this scope, is open: only one is open at a time", other),
+				Code: "other_supervisor", Params: map[string]string{"thread": strconv.FormatInt(int64(other), 10)}}, "open", int64(other))
 		}
 	}
 	if r.dir == "" || !r.started {
 		// Nothing to go back to: the next message could not wake it.
-		return refuse("its agent was never started")
+		return refuse(&control.ReopenRefused{Reason: "its agent was never started", Code: "never_started"})
 	}
 	out := control.Reopened{Workspace: control.ReopenKept, Conversation: control.ReopenResume}
 	st, err := os.Lstat(r.dir)
 	if err == nil && !st.IsDir() && !r.foreign {
-		return refuse("the place of its directory is taken by something that is no directory: nothing was overwritten", "dir", r.dir)
+		return refuse(&control.ReopenRefused{Reason: "the place of its directory is taken by something that is no directory: nothing was overwritten",
+			Code: "not_a_directory"}, "dir", r.dir)
 	}
 	if ours, how := c.placedBefore(ctx, id, r); err == nil && ours {
 		// An earlier reopen put it there and stopped before it recorded
@@ -149,7 +153,7 @@ func (c *Core) reopen(ctx context.Context, id control.ThreadID, scope string, pr
 	} else if out.Workspace, err = c.reopenDir(ctx, id, r, err); err != nil {
 		var refusal *control.ReopenRefused
 		if errors.As(err, &refusal) {
-			return refuse(refusal.Reason, "dir", r.dir)
+			return refuse(refusal, "dir", r.dir)
 		}
 		return control.Reopened{}, err
 	}
@@ -168,14 +172,15 @@ func (c *Core) reopen(ctx context.Context, id control.ThreadID, scope string, pr
 			return err
 		}
 		if now.session != r.session || now.state != r.state {
-			return &control.ReopenRefused{Reason: "the thread changed meanwhile"}
+			return &control.ReopenRefused{Reason: "the thread changed meanwhile", Code: "changed"}
 		}
 		if r.kind == control.KindSupervisor {
 			if other, err := openSupervisor(ctx, tx, scope, id); err != nil || other != 0 {
 				if err != nil {
 					return err
 				}
-				return &control.ReopenRefused{Reason: fmt.Sprintf("thread %d, another supervisor thread of this scope, is open: only one is open at a time", other)}
+				return &control.ReopenRefused{Reason: fmt.Sprintf("thread %d, another supervisor thread of this scope, is open: only one is open at a time", other),
+					Code: "other_supervisor", Params: map[string]string{"thread": strconv.FormatInt(int64(other), 10)}}
 			}
 		}
 		if out.Conversation == control.ReopenNew {
@@ -207,7 +212,7 @@ func (c *Core) reopen(ctx context.Context, id control.ThreadID, scope string, pr
 	}
 	var refusal *control.ReopenRefused
 	if errors.As(err, &refusal) {
-		return refuse(refusal.Reason)
+		return refuse(refusal)
 	}
 	if err != nil {
 		return control.Reopened{}, fmt.Errorf("core: reopen %v: %w", id, err)
@@ -228,7 +233,8 @@ func (c *Core) placeAgain(ctx context.Context, id control.ThreadID, r reopenRow)
 	if r.trash == "" && c.Restorer != nil && !r.confined && !r.foreign {
 		entry, err := c.Restorer.Trashed(id, r.dir)
 		if err != nil {
-			return "", &control.ReopenRefused{Reason: "which entry in trash is its directory cannot be told: " + err.Error()}
+			return "", &control.ReopenRefused{Reason: "which entry in trash is its directory cannot be told: " + err.Error(),
+				Code: "trash_entry_unknown", Params: map[string]string{"detail": err.Error()}}
 		}
 		r.trash = entry
 	}
@@ -238,25 +244,28 @@ func (c *Core) placeAgain(ctx context.Context, id control.ThreadID, r reopenRow)
 			return control.ReopenRestored, nil
 		}
 		if !errors.Is(err, fs.ErrNotExist) {
-			return "", &control.ReopenRefused{Reason: "its directory could not be taken back from trash: " + err.Error()}
+			return "", &control.ReopenRefused{Reason: "its directory could not be taken back from trash: " + err.Error(),
+				Code: "restore_failed", Params: map[string]string{"detail": err.Error()}}
 		}
 		// The trash pass deleted it: made again below.
 	}
 	switch {
 	case r.confined:
 		if _, err := c.Workspaces.Confined(ctx, id, r.dir); err != nil {
-			return "", &control.ReopenRefused{Reason: "its directory could not be made again: " + err.Error()}
+			return "", &control.ReopenRefused{Reason: "its directory could not be made again: " + err.Error(),
+				Code: "remake_failed", Params: map[string]string{"detail": err.Error()}}
 		}
 	case r.foreign:
 		// A person's own directory is not hataori's to make.
-		return "", &control.ReopenRefused{Reason: "its directory, a person's own, is gone"}
+		return "", &control.ReopenRefused{Reason: "its directory, a person's own, is gone", Code: "personal_gone"}
 	case r.repo == "":
-		return "", &control.ReopenRefused{Reason: "its directory is gone, and it has no repository to clone again"}
+		return "", &control.ReopenRefused{Reason: "its directory is gone, and it has no repository to clone again", Code: "no_repository"}
 	case c.Restorer == nil:
-		return "", &control.ReopenRefused{Reason: "its directory is gone, and this instance makes no workspace again"}
+		return "", &control.ReopenRefused{Reason: "its directory is gone, and this instance makes no workspace again", Code: "no_remake"}
 	default:
 		if err := c.Restorer.Remake(ctx, id, r.repo, r.dir, c.recordPlaced(ctx, id, control.ReopenRemade)); err != nil {
-			return "", &control.ReopenRefused{Reason: "its directory could not be made again: " + err.Error()}
+			return "", &control.ReopenRefused{Reason: "its directory could not be made again: " + err.Error(),
+				Code: "remake_failed", Params: map[string]string{"detail": err.Error()}}
 		}
 	}
 	return control.ReopenRemade, nil
@@ -270,11 +279,12 @@ func (c *Core) reopenDir(ctx context.Context, id control.ThreadID, r reopenRow, 
 	case lerr == nil && r.state == control.Removed:
 		// Removed, its directory went to trash: whatever is at its place
 		// now is not the thread's, and is left as it is.
-		return "", &control.ReopenRefused{Reason: "the place of its directory is taken by something else: nothing was overwritten"}
+		return "", &control.ReopenRefused{Reason: "the place of its directory is taken by something else: nothing was overwritten", Code: "occupied"}
 	case lerr == nil:
 		return control.ReopenKept, nil
 	case !errors.Is(lerr, fs.ErrNotExist):
-		return "", &control.ReopenRefused{Reason: "its directory cannot be read: " + lerr.Error()}
+		return "", &control.ReopenRefused{Reason: "its directory cannot be read: " + lerr.Error(),
+			Code: "unreadable", Params: map[string]string{"detail": lerr.Error()}}
 	}
 	return c.placeAgain(ctx, id, r)
 }

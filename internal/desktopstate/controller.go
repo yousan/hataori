@@ -15,18 +15,28 @@ type Child interface {
 
 type Launch func(context.Context, Selection) (Child, error)
 
+// healthyUptime is how long a daemon child must run before its unexpected
+// exit counts as a fresh failure. Backoff bounds the restart delay; it is not
+// a lifetime cap, so only failures that come close together reach the limit.
+const healthyUptime = 10 * time.Minute
+
+// maxFailures is how many failures in a row, each before healthyUptime, stop
+// the launcher from starting the daemon again.
+const maxFailures = 5
+
 // Controller is confined to one launcher's serial loop. Persisted state is
 // always read before an action. A replacement cannot start until the old
 // daemon joins, and failure cannot turn a persisted stop back into a start.
 type Controller struct {
-	Read   func(context.Context) (Selection, error)
-	Launch Launch
-	Now    func() time.Time
-	child  Child
-	active Selection
-	ending bool
-	fails  int
-	next   time.Time
+	Read    func(context.Context) (Selection, error)
+	Launch  Launch
+	Now     func() time.Time
+	child   Child
+	active  Selection
+	started time.Time
+	ending  bool
+	fails   int
+	next    time.Time
 }
 
 func (c *Controller) Tick(ctx context.Context) error {
@@ -44,6 +54,9 @@ func (c *Controller) Tick(ctx context.Context) error {
 			if c.ending {
 				c.fails = 0
 			} else {
+				if c.Now().Sub(c.started) >= healthyUptime {
+					c.fails = 0
+				}
 				c.fails++
 				c.next = c.Now().Add(backoff(c.fails))
 			}
@@ -61,7 +74,7 @@ func (c *Controller) Tick(ctx context.Context) error {
 	if d.Intent == Stopped || c.Now().Before(c.next) {
 		return nil
 	}
-	if c.fails >= 5 {
+	if c.fails >= maxFailures {
 		return errors.New("desktop: repeated daemon failure; explicit intervention required")
 	}
 	if err := validSelection(d); err != nil {
@@ -74,6 +87,7 @@ func (c *Controller) Tick(ctx context.Context) error {
 		return nil
 	}
 	c.active = d
+	c.started = c.Now()
 	return nil
 }
 

@@ -112,6 +112,7 @@ func (c *Client) open(ctx context.Context) error {
 // connect opens a connection and exchanges hellos, and returns the
 // version the daemon speaks.
 func (c *Client) connect(ctx context.Context) (net.Conn, *json.Decoder, string, error) {
+	parent := ctx
 	if c.dialWait > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, c.dialWait)
@@ -126,12 +127,12 @@ func (c *Client) connect(ctx context.Context) (net.Conn, *json.Decoder, string, 
 	dec := json.NewDecoder(bufio.NewReader(conn))
 	if err := json.NewEncoder(conn).Encode(hello{Version: c.version, Token: c.token}); err != nil {
 		conn.Close()
-		return nil, nil, "", fmt.Errorf("wire: hello: %w", err)
+		return nil, nil, "", c.helloError(parent, ctx, err)
 	}
 	var h hello
 	if err := dec.Decode(&h); err != nil {
 		conn.Close()
-		return nil, nil, "", fmt.Errorf("wire: hello: %w", err)
+		return nil, nil, "", c.helloError(parent, ctx, err)
 	}
 	if h.Error != "" {
 		conn.Close()

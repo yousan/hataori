@@ -33,17 +33,28 @@ func relay(ctx context.Context, conn net.Conn, input io.ReadCloser, output io.Wr
 	done := make(chan error, 1)
 	go func() {
 		_, err := io.Copy(conn, input)
+		// Report before closing: once the peer sees this end, the response
+		// copy may finish, and it must find this result.
+		done <- err
 		if half, ok := conn.(interface{ CloseWrite() error }); ok {
 			half.CloseWrite()
 		} else {
 			conn.Close()
 		}
-		done <- err
 	}()
 	_, err := io.Copy(output, conn)
 	conn.Close()
 	input.Close()
-	inputErr := <-done
+	// Do not wait for the input copy. The helper's input is a blocking
+	// descriptor, and closing it does not wake a Read already waiting on it,
+	// so a join would hold the response open until Electron closes its end.
+	// The connection is closed, so a byte read later is never written to it;
+	// the copy ends with this process.
+	var inputErr error
+	select {
+	case inputErr = <-done:
+	default:
+	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}

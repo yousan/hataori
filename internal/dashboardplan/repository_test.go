@@ -378,3 +378,23 @@ func TestRepositoryExpirySurvivesConfigurationChange(t *testing.T) {
 		t.Fatal(status, err)
 	}
 }
+
+func TestRepositoryRefusesNewRequestBoundToAnotherInstance(t *testing.T) {
+	f := newFixture(t)
+	p := f.save()
+	before := f.bytes()
+	foreign := f.b
+	foreign.Instance = strings.Repeat("4", 64)
+	// A new ID reaches the instance check before any existing request does.
+	if _, err := f.r.Save(foreign, strings.Repeat("b", 32), 0, []byte(source), f.plan, f.expires, f.now); !errors.Is(err, ErrBinding) {
+		t.Fatal("saved a request bound to another instance", err)
+	}
+	if !bytes.Equal(before, f.bytes()) {
+		t.Fatal("foreign instance request changed the journal")
+	}
+	f.reopen()
+	got, err := f.r.Load(f.b, f.id, p.Revision, []byte(source), f.now)
+	if err != nil || got != p {
+		t.Fatal("existing request unreadable after foreign save", got, err)
+	}
+}

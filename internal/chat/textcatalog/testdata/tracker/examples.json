@@ -1,0 +1,437 @@
+[
+  {
+    "name": "offer-text",
+    "parts": [
+      {
+        "id": "tracker.destination",
+        "values": {
+          "host": "tracker.example.invalid"
+        }
+      },
+      {
+        "literal": "\n"
+      },
+      {
+        "literal": "Privacy: events are scrubbed before sending."
+      },
+      {
+        "id": "tracker.available",
+        "values": {
+          "count": "3",
+          "thread": "#42 https://example.invalid/thread/42"
+        }
+      },
+      {
+        "id": "tracker.first_failure",
+        "values": {
+          "draft": "- Operation: turn\n- Failure reason:\n\n```text\nexample failure; literal {{.host}} and \"quoted\" text\n```\n"
+        }
+      }
+    ],
+    "en": "Destination: tracker.example.invalid. Summarizing uses your configured agent and agent quota.\nPrivacy: events are scrubbed before sending.\n\nFailure report available (3 failures). Latest thread: #42 https://example.invalid/thread/42\n\nReport for the first failure in this group:\n- Operation: turn\n- Failure reason:\n\n```text\nexample failure; literal {{.host}} and \"quoted\" text\n```\n",
+    "ja": "送信先: tracker.example.invalid。要約には設定済みのエージェントとその利用枠を使います。\nPrivacy: events are scrubbed before sending.\n\n失敗レポートを作成できます（失敗 3 件）。最新のスレッド: #42 https://example.invalid/thread/42\n\nこのグループで最初の失敗のレポート:\n- Operation: turn\n- Failure reason:\n\n```text\nexample failure; literal {{.host}} and \"quoted\" text\n```\n"
+  },
+  {
+    "name": "offer-attachment-notice",
+    "parts": [
+      {
+        "id": "tracker.destination",
+        "values": {
+          "host": "tracker.example.invalid"
+        }
+      },
+      {
+        "literal": "\n"
+      },
+      {
+        "literal": "Privacy: events are scrubbed before sending."
+      },
+      {
+        "literal": "\n"
+      },
+      {
+        "id": "tracker.available_brief",
+        "values": {
+          "count": "3"
+        }
+      }
+    ],
+    "en": "Destination: tracker.example.invalid. Summarizing uses your configured agent and agent quota.\nPrivacy: events are scrubbed before sending.\nFailure report available (3 failures).",
+    "ja": "送信先: tracker.example.invalid。要約には設定済みのエージェントとその利用枠を使います。\nPrivacy: events are scrubbed before sending.\n失敗レポートを作成できます（失敗 3 件）。"
+  },
+  {
+    "name": "automatic-pending-text",
+    "parts": [
+      {
+        "id": "tracker.destination",
+        "values": {
+          "host": "tracker.example.invalid"
+        }
+      },
+      {
+        "id": "tracker.available",
+        "values": {
+          "count": "3",
+          "thread": "#42 https://example.invalid/thread/42"
+        }
+      },
+      {
+        "id": "tracker.first_failure",
+        "values": {
+          "draft": "- Operation: turn\n- Failure reason:\n\n```text\nexample failure; literal {{.host}} and \"quoted\" text\n```\n"
+        }
+      },
+      {
+        "literal": "\n"
+      },
+      {
+        "id": "tracker.automatic_pending",
+        "values": {}
+      }
+    ],
+    "en": "Destination: tracker.example.invalid. Summarizing uses your configured agent and agent quota.\n\nFailure report available (3 failures). Latest thread: #42 https://example.invalid/thread/42\n\nReport for the first failure in this group:\n- Operation: turn\n- Failure reason:\n\n```text\nexample failure; literal {{.host}} and \"quoted\" text\n```\n\nAutomatic report pending.",
+    "ja": "送信先: tracker.example.invalid。要約には設定済みのエージェントとその利用枠を使います。\n\n失敗レポートを作成できます（失敗 3 件）。最新のスレッド: #42 https://example.invalid/thread/42\n\nこのグループで最初の失敗のレポート:\n- Operation: turn\n- Failure reason:\n\n```text\nexample failure; literal {{.host}} and \"quoted\" text\n```\n\n自動レポートはまだ送信されていません（送信待ち）。"
+  },
+  {
+    "name": "automatic-pending-attachment-notice",
+    "parts": [
+      {
+        "id": "tracker.destination",
+        "values": {
+          "host": "tracker.example.invalid"
+        }
+      },
+      {
+        "literal": "\n"
+      },
+      {
+        "id": "tracker.automatic_pending",
+        "values": {}
+      }
+    ],
+    "en": "Destination: tracker.example.invalid. Summarizing uses your configured agent and agent quota.\nAutomatic report pending.",
+    "ja": "送信先: tracker.example.invalid。要約には設定済みのエージェントとその利用枠を使います。\n自動レポートはまだ送信されていません（送信待ち）。"
+  },
+  {
+    "name": "disabled-not-sent",
+    "parts": [
+      {
+        "id": "tracker.disabled",
+        "values": {}
+      },
+      {
+        "id": "tracker.available",
+        "values": {
+          "count": "3",
+          "thread": "#42 https://example.invalid/thread/42"
+        }
+      },
+      {
+        "id": "tracker.status.no",
+        "values": {}
+      },
+      {
+        "id": "tracker.attempt_destination",
+        "values": {},
+        "value_ids": {
+          "host": "tracker.previous_destination"
+        }
+      }
+    ],
+    "en": "Tracker sending is disabled.\n\nFailure report available (3 failures). Latest thread: #42 https://example.invalid/thread/42\n\nNothing was sent. Attempt destination: the previous destination (host unavailable).",
+    "ja": "トラッカーへの送信は無効です。\n\n失敗レポートを作成できます（失敗 3 件）。最新のスレッド: #42 https://example.invalid/thread/42\n\n何も送信されていません。試行した送信先: 以前の送信先（ホスト名は不明）。"
+  },
+  {
+    "name": "summarizing",
+    "parts": [
+      {
+        "id": "tracker.destination",
+        "values": {
+          "host": "tracker.example.invalid"
+        }
+      },
+      {
+        "id": "tracker.available",
+        "values": {
+          "count": "3",
+          "thread": "#42 https://example.invalid/thread/42"
+        }
+      },
+      {
+        "id": "tracker.status.summarizing",
+        "values": {}
+      },
+      {
+        "id": "tracker.attempt_destination",
+        "values": {
+          "host": "tracker.example.invalid"
+        }
+      }
+    ],
+    "en": "Destination: tracker.example.invalid. Summarizing uses your configured agent and agent quota.\n\nFailure report available (3 failures). Latest thread: #42 https://example.invalid/thread/42\n\nSummary requested. If interrupted, it will not be repeated and nothing will be sent. Attempt destination: tracker.example.invalid.",
+    "ja": "送信先: tracker.example.invalid。要約には設定済みのエージェントとその利用枠を使います。\n\n失敗レポートを作成できます（失敗 3 件）。最新のスレッド: #42 https://example.invalid/thread/42\n\n要約を依頼しました。中断された場合は繰り返さず、何も送信しません。試行した送信先: tracker.example.invalid。"
+  },
+  {
+    "name": "sending-unconfirmed-event",
+    "parts": [
+      {
+        "id": "tracker.destination",
+        "values": {
+          "host": "tracker.example.invalid"
+        }
+      },
+      {
+        "id": "tracker.available",
+        "values": {
+          "count": "3",
+          "thread": "#42 https://example.invalid/thread/42"
+        }
+      },
+      {
+        "id": "tracker.status.sending",
+        "values": {}
+      },
+      {
+        "id": "tracker.attempt_destination",
+        "values": {
+          "host": "tracker.example.invalid"
+        }
+      },
+      {
+        "id": "tracker.exact_event",
+        "values": {
+          "event": "{\"summary\":\"literal {{.event}} and \\\"quoted\\\" text\",\"title\":\"Thread failure during turn\"}"
+        }
+      }
+    ],
+    "en": "Destination: tracker.example.invalid. Summarizing uses your configured agent and agent quota.\n\nFailure report available (3 failures). Latest thread: #42 https://example.invalid/thread/42\n\nDelivery is unconfirmed. This attempt will not be repeated. Attempt destination: tracker.example.invalid.\n\nExact event for this attempt (delivery may be unconfirmed):\n```json\n{\"summary\":\"literal {{.event}} and \\\"quoted\\\" text\",\"title\":\"Thread failure during turn\"}\n```",
+    "ja": "送信先: tracker.example.invalid。要約には設定済みのエージェントとその利用枠を使います。\n\n失敗レポートを作成できます（失敗 3 件）。最新のスレッド: #42 https://example.invalid/thread/42\n\n配信は未確認です。この試行は繰り返しません。試行した送信先: tracker.example.invalid。\n\nこの試行のイベント全文（配信は未確認の場合があります）:\n```json\n{\"summary\":\"literal {{.event}} and \\\"quoted\\\" text\",\"title\":\"Thread failure during turn\"}\n```"
+  },
+  {
+    "name": "sent-event",
+    "parts": [
+      {
+        "id": "tracker.destination",
+        "values": {
+          "host": "tracker.example.invalid"
+        }
+      },
+      {
+        "id": "tracker.available",
+        "values": {
+          "count": "3",
+          "thread": "#42 https://example.invalid/thread/42"
+        }
+      },
+      {
+        "id": "tracker.status.sent",
+        "values": {
+          "host": "tracker.example.invalid"
+        }
+      },
+      {
+        "id": "tracker.exact_event",
+        "values": {
+          "event": "{\"summary\":\"literal {{.event}} and \\\"quoted\\\" text\",\"title\":\"Thread failure during turn\"}"
+        }
+      }
+    ],
+    "en": "Destination: tracker.example.invalid. Summarizing uses your configured agent and agent quota.\n\nFailure report available (3 failures). Latest thread: #42 https://example.invalid/thread/42\n\nSent to tracker.example.invalid.\n\nExact event for this attempt (delivery may be unconfirmed):\n```json\n{\"summary\":\"literal {{.event}} and \\\"quoted\\\" text\",\"title\":\"Thread failure during turn\"}\n```",
+    "ja": "送信先: tracker.example.invalid。要約には設定済みのエージェントとその利用枠を使います。\n\n失敗レポートを作成できます（失敗 3 件）。最新のスレッド: #42 https://example.invalid/thread/42\n\ntracker.example.invalid に送信しました。\n\nこの試行のイベント全文（配信は未確認の場合があります）:\n```json\n{\"summary\":\"literal {{.event}} and \\\"quoted\\\" text\",\"title\":\"Thread failure during turn\"}\n```"
+  },
+  {
+    "name": "sent-automatically-previous-destination",
+    "parts": [
+      {
+        "id": "tracker.disabled",
+        "values": {}
+      },
+      {
+        "id": "tracker.available",
+        "values": {
+          "count": "3",
+          "thread": "#42 https://example.invalid/thread/42"
+        }
+      },
+      {
+        "id": "tracker.status.sent_automatically",
+        "values": {},
+        "value_ids": {
+          "host": "tracker.previous_destination"
+        }
+      }
+    ],
+    "en": "Tracker sending is disabled.\n\nFailure report available (3 failures). Latest thread: #42 https://example.invalid/thread/42\n\nSent automatically to the previous destination (host unavailable).",
+    "ja": "トラッカーへの送信は無効です。\n\n失敗レポートを作成できます（失敗 3 件）。最新のスレッド: #42 https://example.invalid/thread/42\n\n以前の送信先（ホスト名は不明） に自動で送信しました。"
+  },
+  {
+    "name": "sent-attachment-notice",
+    "parts": [
+      {
+        "id": "tracker.destination",
+        "values": {
+          "host": "tracker.example.invalid"
+        }
+      },
+      {
+        "literal": "\n"
+      },
+      {
+        "id": "tracker.status.sent",
+        "values": {
+          "host": "tracker.example.invalid"
+        }
+      }
+    ],
+    "en": "Destination: tracker.example.invalid. Summarizing uses your configured agent and agent quota.\nSent to tracker.example.invalid.",
+    "ja": "送信先: tracker.example.invalid。要約には設定済みのエージェントとその利用枠を使います。\ntracker.example.invalid に送信しました。"
+  },
+  {
+    "name": "declined",
+    "parts": [
+      {
+        "id": "tracker.status.no",
+        "values": {}
+      },
+      {
+        "id": "tracker.attempt_destination",
+        "values": {
+          "host": "tracker.example.invalid"
+        }
+      }
+    ],
+    "en": "Nothing was sent. Attempt destination: tracker.example.invalid.",
+    "ja": "何も送信されていません。試行した送信先: tracker.example.invalid。"
+  },
+  {
+    "name": "limited",
+    "parts": [
+      {
+        "id": "tracker.status.limited",
+        "values": {}
+      },
+      {
+        "id": "tracker.attempt_destination",
+        "values": {
+          "host": "tracker.example.invalid"
+        }
+      }
+    ],
+    "en": "Hourly report limit reached (20 attempts). Nothing was sent. Attempt destination: tracker.example.invalid.",
+    "ja": "1 時間あたりのレポート上限（20 回の試行）に達しました。何も送信されていません。試行した送信先: tracker.example.invalid。"
+  },
+  {
+    "name": "summary-failed",
+    "parts": [
+      {
+        "id": "tracker.status.summary_failed",
+        "values": {}
+      },
+      {
+        "id": "tracker.attempt_destination",
+        "values": {
+          "host": "tracker.example.invalid"
+        }
+      }
+    ],
+    "en": "The summary could not be completed. Nothing was sent. Attempt destination: tracker.example.invalid.",
+    "ja": "要約を完了できませんでした。何も送信されていません。試行した送信先: tracker.example.invalid。"
+  },
+  {
+    "name": "unconfirmed-event",
+    "parts": [
+      {
+        "id": "tracker.status.unconfirmed",
+        "values": {}
+      },
+      {
+        "id": "tracker.attempt_destination",
+        "values": {
+          "host": "tracker.example.invalid"
+        }
+      },
+      {
+        "id": "tracker.exact_event",
+        "values": {
+          "event": "{\"summary\":\"literal {{.event}} and \\\"quoted\\\" text\",\"title\":\"Thread failure during turn\"}"
+        }
+      }
+    ],
+    "en": "Tracker delivery failed or is unconfirmed. Not retried. Attempt destination: tracker.example.invalid.\n\nExact event for this attempt (delivery may be unconfirmed):\n```json\n{\"summary\":\"literal {{.event}} and \\\"quoted\\\" text\",\"title\":\"Thread failure during turn\"}\n```",
+    "ja": "トラッカーへの配信は失敗したか、未確認です。再試行しません。試行した送信先: tracker.example.invalid。\n\nこの試行のイベント全文（配信は未確認の場合があります）:\n```json\n{\"summary\":\"literal {{.event}} and \\\"quoted\\\" text\",\"title\":\"Thread failure during turn\"}\n```"
+  },
+  {
+    "name": "stopped",
+    "parts": [
+      {
+        "id": "tracker.status.stopped",
+        "values": {}
+      },
+      {
+        "id": "tracker.attempt_destination",
+        "values": {
+          "host": "tracker.example.invalid"
+        }
+      }
+    ],
+    "en": "Automatic sending was stopped. Nothing was sent. Attempt destination: tracker.example.invalid.",
+    "ja": "自動送信は停止されました。何も送信されていません。試行した送信先: tracker.example.invalid。"
+  },
+  {
+    "name": "unknown-state",
+    "parts": [
+      {
+        "id": "tracker.attempt_destination",
+        "values": {
+          "host": "tracker.example.invalid"
+        }
+      }
+    ],
+    "en": " Attempt destination: tracker.example.invalid.",
+    "ja": "試行した送信先: tracker.example.invalid。"
+  },
+  {
+    "name": "button-once",
+    "parts": [
+      {
+        "id": "tracker.send_once",
+        "values": {}
+      }
+    ],
+    "en": "Summarize and send",
+    "ja": "要約して送信"
+  },
+  {
+    "name": "button-always",
+    "parts": [
+      {
+        "id": "tracker.send_always",
+        "values": {}
+      }
+    ],
+    "en": "Summarize and send (always)",
+    "ja": "要約して送信（今後も常に）"
+  },
+  {
+    "name": "button-no",
+    "parts": [
+      {
+        "id": "tracker.send_no",
+        "values": {}
+      }
+    ],
+    "en": "Don't send",
+    "ja": "送信しない"
+  },
+  {
+    "name": "button-stop",
+    "parts": [
+      {
+        "id": "tracker.stop_automatic",
+        "values": {}
+      }
+    ],
+    "en": "Stop sending automatically",
+    "ja": "自動送信を停止"
+  }
+]

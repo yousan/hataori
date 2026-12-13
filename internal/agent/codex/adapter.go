@@ -145,8 +145,13 @@ func (a *Adapter) Probe(ctx context.Context, spec agent.Spec) (agent.Health, err
 	var h agent.Health
 	out, _, err := a.run(ctx, spec, "--version")
 	if err != nil {
-		h.Unknown = !errors.Is(err, exec.ErrNotFound) && !errors.Is(err, os.ErrNotExist)
-		h.Detail = "not installed: " + err.Error()
+		missing := errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist)
+		h.Unknown = !missing
+		if missing {
+			h.Detail = "not installed: " + err.Error()
+		} else {
+			h.Detail = "--version failed: " + err.Error()
+		}
 		return h, nil
 	}
 	h.Installed = true
@@ -171,12 +176,24 @@ func (a *Adapter) Probe(ctx context.Context, spec agent.Spec) (agent.Health, err
 	return h, nil
 }
 
-// run executes a probe with the session environment in the temporary directory.
+// run executes a probe with the session environment in the temporary
+// directory. A command that ran and failed returns a *probeError.
 func (a *Adapter) run(ctx context.Context, spec agent.Spec, args ...string) ([]byte, []byte, error) {
+	path, err := resolveCommand(a.command, a.sessionEnv(spec))
+	if err != nil {
+		return nil, nil, err
+	}
+	return a.runPath(ctx, spec, path, args...)
+}
+
+// runPath is run for an executable that is already resolved, so a caller
+// that must verify the file it later launches probes exactly that file.
+func (a *Adapter) runPath(ctx context.Context, spec agent.Spec, path string, args ...string) ([]byte, []byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, a.command, args...)
-	cmd.Env = a.sessionEnv(spec)
+	env := a.sessionEnv(spec)
+	cmd := exec.CommandContext(ctx, path, args...)
+	cmd.Env = env
 	cmd.Dir = os.TempDir()
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -184,8 +201,73 @@ func (a *Adapter) run(ctx context.Context, spec agent.Spec, args ...string) ([]b
 	if err == nil && len(args) == 1 && args[0] == "--version" {
 		a.reportVersion.Store(strings.TrimPrefix(strings.TrimSpace(string(out)), "codex-cli "))
 	}
+	if err != nil {
+		err = &probeError{path: path, stderr: firstLine(stderr.Bytes()), err: err}
+	}
 	return out, stderr.Bytes(), err
 }
+
+// resolveCommand finds the absolute path of command, looking up a bare name
+// on the session's PATH, not the daemon's.
+func resolveCommand(command string, env []string) (string, error) {
+	if strings.ContainsRune(command, '/') || strings.ContainsRune(command, filepath.Separator) {
+		path, err := exec.LookPath(command)
+		if err != nil {
+			return "", err
+		}
+		return filepath.Abs(path)
+	}
+	var search string
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "PATH="); ok {
+			search = v
+		}
+	}
+	for _, dir := range filepath.SplitList(search) {
+		// A relative entry would depend on the working directory; exec.LookPath refuses those too.
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		if path, err := exec.LookPath(filepath.Join(dir, command)); err == nil {
+			return path, nil
+		}
+	}
+	return "", &exec.Error{Name: command, Err: exec.ErrNotFound}
+}
+
+// stderrLimit caps the stderr quoted in a probe failure.
+const stderrLimit = 200
+
+// firstLine returns the first non-blank line of b, cut to stderrLimit bytes
+// on a UTF-8 boundary.
+func firstLine(b []byte) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(string(b)), "\n")
+	line = strings.ToValidUTF8(strings.TrimSpace(line), "\uFFFD")
+	if len(line) > stderrLimit {
+		line = line[:stderrLimit]
+		for !utf8.ValidString(line) {
+			line = line[:len(line)-1]
+		}
+	}
+	return line
+}
+
+// probeError is a probe command that ran and failed. It names the
+// executable that ran and the first line it wrote to stderr.
+type probeError struct {
+	path, stderr string
+	err          error
+}
+
+func (e *probeError) Error() string {
+	msg := e.path + ": " + e.err.Error()
+	if e.stderr != "" {
+		msg += ": " + e.stderr
+	}
+	return msg
+}
+
+func (e *probeError) Unwrap() error { return e.err }
 
 // NewCodec returns a codec configured with the adapter's policies.
 func (a *Adapter) NewCodec(spec agent.Spec) agent.Codec {

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { refusalMessage, plainReason } from '../src/refusal.mjs';
+import { readFileSync } from 'node:fs';
+import { refusalMessage, plainReason, actionMessage } from '../src/refusal.mjs';
 
 const folder = '/Users/someone/Library/Application Support/hataori/instances/default';
 
@@ -48,4 +49,30 @@ test('only reasons about the folder advise moving it; a busy folder is matched b
   for (const stderr of ['native HTTP: another listener holds the instance lease', 'desktop: launcher already owns this instance']) {
     assert.match(refusalMessage(folder, Object.assign(new Error('x'), { stderr })).detail, /already using it/u);
   }
+});
+
+test('a menu action that fails on an open instance is not a startup refusal and never advises moving the folder', () => {
+  const captured = readFileSync(new URL('./testdata/login-info-none.stderr', import.meta.url), 'utf8');
+  const failures = [
+    Object.assign(new Error('Command failed: hataori desktop login-info --root /private/x'), { stderr: captured }),
+    // What login-info printed for the same instance before #1821.
+    Object.assign(new Error('Command failed'), { stderr: 'Desktop operation refused: sql: no rows in result set\n' }),
+    Object.assign(new Error('Command failed'), { stderr: 'Desktop operation refused: desktop: unrelated existing root was preserved\n' }),
+    Object.assign(new Error('Command failed'), { stderr: 'Desktop operation refused: invalid existing configuration\n' }),
+    Object.assign(new Error('Command failed'), { stderr: 'Desktop operation refused: instance: another hataori holds the lock\n' }),
+    Object.assign(new Error('Command failed'), { killed: true, signal: 'SIGTERM' }),
+    new Error('Persistent stop retained'),
+    new Error('anything else'),
+    undefined,
+  ];
+  for (const failure of failures) {
+    const { message, detail } = actionMessage(failure);
+    assert.doesNotMatch(`${message}\n${detail}`, /could not open|move that folder|start fresh|missing or incomplete|Preparing it|folder is ready/u);
+    assert.match(detail, /Why: \S/u);
+    assert.match(detail, /Nothing was deleted/u);
+    assert.doesNotMatch(detail, /private\/x|Command failed/u);
+  }
+  assert.match(actionMessage(failures[0]).detail, /No login launcher is registered/u);
+  assert.match(actionMessage(failures[4]).detail, /already using it/u);
+  assert.match(actionMessage(failures[6]).detail, /Use Start daemon/u);
 });

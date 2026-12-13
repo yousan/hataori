@@ -182,7 +182,11 @@ func (c *Core) RevalidatePending(ctx context.Context, sid, pending int64) error 
 			return refused
 		})
 		if err != nil {
-			return err
+			// Only a failed read or write reaches here: RevalidateTx turns a
+			// decided refusal, including a record that no longer decodes,
+			// into ErrForbidden, which commits, and returns a failed read
+			// without recording anything.
+			return pendingCheckFailed(err)
 		}
 		if refused != nil {
 			return refused
@@ -194,7 +198,7 @@ func (c *Core) RevalidatePending(ctx context.Context, sid, pending int64) error 
 	var raw, scope, repo, machine string
 	var id control.ThreadID
 	if err := c.Store.DB.QueryRowContext(ctx, `SELECT p.authority,t.scope,t.repo,t.machine,t.id FROM pending_inputs p JOIN sessions s ON s.id=p.session_id JOIN threads t ON t.id=s.thread_id WHERE p.id=? AND p.session_id=?`, pending, sid).Scan(&raw, &scope, &repo, &machine, &id); err != nil {
-		return err
+		return pendingCheckFailed(err)
 	}
 	if machine == store.LocalMachine {
 		return nil
@@ -222,10 +226,12 @@ func (c *Core) RevalidatePending(ctx context.Context, sid, pending int64) error 
 	}
 	// Billing was checked above, where refusals archive the accepted payload.
 	// A second probe here could withdraw work without preserving it.
+	// A thread read that fails decides nothing: keep the input for a later
+	// check. Grants, hidden scopes and confined threads still refuse.
 	if _, err := api.actThreadGrant(ctx, a.Operation, name, id); err != nil {
-		return err
+		return pendingReadFailed(err)
 	}
-	return api.ordinaryOnly(ctx, name, scope, id)
+	return pendingReadFailed(api.ordinaryOnly(ctx, name, scope, id))
 }
 
 func (c *Core) machineStatus(ctx context.Context, id control.ThreadID) (string, control.MachineAvailability, error) {
@@ -280,11 +286,11 @@ func (a *api) hold(ctx context.Context, id control.ThreadID, kind, key, request 
 			return nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
-			return err
+			return readFailed(err)
 		}
 		var pending int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM machine_held_actions WHERE thread_id=? AND state IN ('pending','dispatching')`, int64(id)).Scan(&pending); err != nil {
-			return err
+			return readFailed(err)
 		}
 		if status.State == "ready" && pending == 0 {
 			return nil
@@ -322,7 +328,7 @@ func (a *api) hold(ctx context.Context, id control.ThreadID, kind, key, request 
 			}
 			request = ""
 		}
-		if kind == "send" && state == control.Waiting && !a.caller.NoAnswer {
+		if kind == "send" && questionOpen(state) && !a.caller.NoAnswer {
 			if err := tx.QueryRowContext(ctx, `SELECT handle FROM requests WHERE session_id=? AND state='open' ORDER BY id DESC LIMIT 1`, sid).Scan(&request); err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}
@@ -492,15 +498,19 @@ func (c *Core) DispatchHeld(ctx context.Context) error {
 			blocked[v.thread] = true
 			continue
 		}
-		state, reason := "dispatched", ""
+		state, reason := "dispatched", heldRefusal{}
 		if cause != nil {
 			state, reason = "refused", heldRefusalReason(cause)
 		}
 		if err := c.Store.Update(ctx, func(tx *store.Tx) error {
-			if _, err := tx.ExecContext(ctx, `UPDATE machine_held_actions SET state=?,reason=? WHERE id=?`, state, reason, v.id); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE machine_held_actions SET state=?,reason=? WHERE id=?`, state, reason.text, v.id); err != nil {
 				return err
 			}
-			data, _ := json.Marshal(map[string]any{"action": v.kind, "state": state, "reason": reason})
+			d := map[string]any{"action": v.kind, "state": state, "reason": reason.text}
+			if reason.code != "" {
+				d["reason_code"] = reason.code
+			}
+			data, _ := json.Marshal(d)
 			_, err := tx.Append(ctx, control.Event{Thread: id, Kind: "machine_action", Time: time.Now(), Data: data})
 			return err
 		}); err != nil {
@@ -535,15 +545,27 @@ func (a *api) acceptHeld(ctx context.Context, tx *store.Tx, pending int64) error
 	return err
 }
 
-func heldRefusalReason(err error) string {
+// heldRefusal is why a held action was refused: a stable code and the same
+// reason in hataori's English words, which the event keeps for readers that
+// know no code. The codes are listed in docs/protocol.md (machine_action);
+// chat front ends choose the words they show from the code. The zero value
+// is no reason.
+type heldRefusal struct {
+	code string
+	text string
+}
+
+// heldRefusalReason is why a held action whose replay returned err was
+// refused.
+func heldRefusalReason(err error) heldRefusal {
 	switch {
 	case errors.Is(err, ErrForbidden), errors.Is(err, ErrDisabled):
-		return "current person, scope or operation no longer authorizes this action"
+		return heldRefusal{"unauthorized", "current person, scope or operation no longer authorizes this action"}
 	case errors.Is(err, ErrNotOpen):
-		return "the original request is no longer open"
+		return heldRefusal{"not_open", "the original request is no longer open"}
 	case errors.Is(err, errGuardEnded), errors.Is(err, session.ErrRefused):
-		return "the original session, run, turn or request changed"
+		return heldRefusal{"changed", "the original session, run, turn or request changed"}
 	default:
-		return "the queued action could not safely target its original operation; it was not retried"
+		return heldRefusal{"unsafe", "the queued action could not safely target its original operation; it was not retried"}
 	}
 }

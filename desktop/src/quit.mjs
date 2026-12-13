@@ -26,12 +26,15 @@ export function protectDraftWindow(window, approved, flushing) {
 
 // A save-only acknowledgement from this exact frame permits window teardown.
 // It grants no route, identity, filesystem or execution capability.
+// A renderer that is gone holds no unsaved draft, so until the next main-frame
+// navigation starts a new document, a flush has nothing to wait for.
 export function installQuitIPC(ipc, contents, timeout = 10000) {
-  let generation = 0, pending, accepted;
+  let generation = 0, pending, accepted, gone = false;
   const reject = () => { if (pending) { clearTimeout(pending.timer); pending.reject(new Error('Draft flush unavailable')); pending = undefined; } };
   const changed = () => { generation++; accepted = undefined; reject(); };
-  const navigated = (_event, _url, inPlace, mainFrame) => { if (mainFrame && !inPlace) changed(); };
-  contents.on('render-process-gone', changed); contents.on('did-start-navigation', navigated);
+  const crashed = () => { changed(); gone = true; };
+  const navigated = (_event, _url, inPlace, mainFrame) => { if (mainFrame && !inPlace) { changed(); gone = false; } };
+  contents.on('render-process-gone', crashed); contents.on('did-start-navigation', navigated);
   ipc.handle('hataori:desktop:flushed', (event, nonce, ok) => {
     if (!senderOK(event, contents) || !pending || nonce !== pending.nonce || typeof ok !== 'boolean' || pending.generation !== generation || pending.frame !== contents.mainFrame) throw new Error('Refused draft acknowledgement');
     if (!ok) { reject(); return; }
@@ -40,15 +43,20 @@ export function installQuitIPC(ipc, contents, timeout = 10000) {
   });
   return {
     flush() {
-      if (pending || accepted || contents.isDestroyed() || !senderOK({ sender: contents, senderFrame: contents.mainFrame }, contents)) return Promise.reject(new Error('Draft frame unavailable'));
+      if (pending || accepted || contents.isDestroyed()) return Promise.reject(new Error('Draft frame unavailable'));
+      if (gone) { accepted = { generation, gone }; return Promise.resolve(); }
+      if (!senderOK({ sender: contents, senderFrame: contents.mainFrame }, contents)) return Promise.reject(new Error('Draft frame unavailable'));
       return new Promise((resolve, fail) => {
         const nonce = crypto.randomUUID();
         pending = { nonce, frame: contents.mainFrame, generation, resolve, reject: fail, timer: setTimeout(reject, timeout) };
         try { contents.send('hataori:desktop:flush', nonce); } catch { reject(); }
       });
     },
-    check() { if (!accepted || accepted.generation !== generation || accepted.frame !== contents.mainFrame || contents.isDestroyed() || !senderOK({ sender: contents, senderFrame: accepted.frame }, contents)) throw new Error('Draft frame changed'); },
+    check() {
+      if (accepted?.gone && gone && accepted.generation === generation && !contents.isDestroyed()) return;
+      if (!accepted || accepted.generation !== generation || accepted.frame !== contents.mainFrame || contents.isDestroyed() || !senderOK({ sender: contents, senderFrame: accepted.frame }, contents)) throw new Error('Draft frame changed');
+    },
     cancel() { accepted = undefined; reject(); if (!contents.isDestroyed()) contents.send('hataori:desktop:quit-cancelled'); },
-    dispose() { changed(); ipc.removeHandler('hataori:desktop:flushed'); contents.removeListener('render-process-gone', changed); contents.removeListener('did-start-navigation', navigated); },
+    dispose() { changed(); ipc.removeHandler('hataori:desktop:flushed'); contents.removeListener('render-process-gone', crashed); contents.removeListener('did-start-navigation', navigated); },
   };
 }

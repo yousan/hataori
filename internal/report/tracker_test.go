@@ -114,3 +114,46 @@ func TestTrackerNeverRedirectsOrRetries(t *testing.T) {
 		t.Fatal("sent after cancellation")
 	}
 }
+
+// The redirect target is a second reachable server that confirms delivery, so
+// a followed redirect would both reach it and make Send succeed. Go's client
+// follows a 302 as a GET that keeps X-Sentry-Auth on a host change. A 307 is
+// also held back by the non-rewindable body; it stays here so that a change to
+// either defence alone is still covered by the other case.
+func TestTrackerDoesNotFollowRedirectToReachableHost(t *testing.T) {
+	for _, status := range []int{http.StatusFound, http.StatusTemporaryRedirect} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			var targetCalls atomic.Int32
+			target := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				targetCalls.Add(1)
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer target.Close()
+			var calls atomic.Int32
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				w.Header().Set("Location", target.URL+"/api/1/store/")
+				w.WriteHeader(status)
+			}))
+			defer server.Close()
+			u, _ := url.Parse(server.URL + "/1")
+			u.User = url.User("fixture-key")
+			tracker, err := NewTracker(u.String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Both httptest servers share one certificate, so this transport
+			// trusts the target too: only the redirect guard keeps it away.
+			tracker.Transport = server.Client().Transport
+			if err := tracker.Send(context.Background(), []byte(`{}`)); err == nil {
+				t.Error("redirect counted as delivery")
+			}
+			if n := calls.Load(); n != 1 {
+				t.Errorf("destination received %d requests, want 1", n)
+			}
+			if n := targetCalls.Load(); n != 0 {
+				t.Errorf("redirect target received %d requests", n)
+			}
+		})
+	}
+}

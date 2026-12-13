@@ -136,8 +136,8 @@ type reportNotice struct {
 	Draft    report.Draft
 }
 
-func (n reportNotice) message() surface.Message {
-	return surface.Message{Text: fmt.Sprintf("Failure report available (%d failures). Latest thread: %s\n\n%s\nReview the draft before filing. Nothing is submitted automatically.", n.Count, n.Thread, n.Draft.Markdown), Links: []surface.Link{{Label: "Review issue draft", URL: n.Draft.URL}}}
+func (n reportNotice) message(text *reportText) surface.Message {
+	return surface.Message{Text: text.render("report.offer", "count", strconv.Itoa(n.Count), "thread", n.Thread, "draft", text.draft(n.Draft)), Links: []surface.Link{{Label: text.render("report.review_draft"), URL: n.Draft.URL}}}
 }
 
 type reportOffer struct {
@@ -223,7 +223,8 @@ func (f *FrontEnd) flushReportOffers(ctx context.Context) error {
 func (f *FrontEnd) deliverReportOffer(ctx context.Context, o reportOffer) error {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	m := o.notice.message()
+	text := f.reportText()
+	m := o.notice.message(text)
 	var handled bool
 	if err := f.Outbox.Store.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM report_sends WHERE offer=?)`, o.id).Scan(&handled); err != nil {
 		return err
@@ -235,8 +236,14 @@ func (f *FrontEnd) deliverReportOffer(ctx context.Context, o reportOffer) error 
 			return err
 		}
 	} else if f.ReportSummary != nil {
-		m.Text += "\nOptional summary: sends recent thread events to your configured agent and uses your agent quota. Only if you request it."
-		m.Choices = []surface.Choice{{Label: "Request agent summary", Token: fmt.Sprintf("%s%d:%d", reportSummaryToken, o.id, o.notice.Position)}}
+		m.Text += text.render("report.summary_offer")
+		m.Choices = []surface.Choice{{Label: text.render("report.request_summary"), Token: fmt.Sprintf("%s%d:%d", reportSummaryToken, o.id, o.notice.Position)}}
+	}
+	if f.ReportTracker == nil && !handled {
+		m.AttachmentText = text.attachmentReview(f.ReportSummary != nil)
+	}
+	if text.err != nil {
+		return text.err
 	}
 	var err error
 	if o.ref.ID == "" {

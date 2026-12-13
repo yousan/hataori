@@ -45,7 +45,7 @@ func (d *Driver) renderLinks(m surface.Message) (surface.Message, error) {
 			m.Text += "\n" + link.Label + ": <" + link.URL + ">"
 		}
 	}
-	if (hadLinks || m.AttachmentNotice != "") && length(m.Text) > maxText {
+	if (hadLinks || m.AttachmentNotice != "" || m.AttachmentText != "") && length(m.Text) > maxText {
 		return surface.Message{}, &linkOverflow{message: original}
 	}
 	return m, nil
@@ -82,6 +82,9 @@ func (d *Driver) linkFile(ctx context.Context, conv surface.Conversation, key, e
 	}
 	if m.AttachmentNotice != "" {
 		body["content"] = m.AttachmentNotice + "\nDownload report-draft.txt for the complete report."
+	}
+	if m.AttachmentText != "" {
+		body["content"] = m.AttachmentText
 	}
 	route := rest.CreateMessage.Compile(nil, ch)
 	if editID != "" {

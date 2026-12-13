@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/yousan/hataori/internal/chat"
 	"github.com/yousan/hataori/internal/core"
@@ -22,22 +21,30 @@ func configureDashboardAccessNotices(c *core.Core, fronts []*chat.FrontEnd) {
 		if !ok {
 			return "owner_unreachable"
 		}
-		var driver surface.Driver
+		var front *chat.FrontEnd
 		for _, f := range fronts {
 			if f.Name == client {
-				driver = f.Driver
+				front = f
 				break
 			}
 		}
-		if driver == nil {
+		if front == nil || front.Driver == nil {
 			return "owner_unreachable"
 		}
+		driver := front.Driver
 		for _, v := range []string{n.Owner, n.OwnerIdentity, n.Requester, n.Identity, n.Scope, n.Route, n.Reference, n.Version} {
 			if len(v) > 256 {
 				return "not_delivered"
 			}
 		}
-		text := fmt.Sprintf("Pending dashboard access request\nRequester: %q\nDistinct surface identity: %q\nRequested scope: %q\nRoute: %s\nRequest: %s\nVersion: %s\nNotification only; no permission was granted. Review this exact reference/version privately with request-review, then approve or deny; use revoke to withdraw approval.", n.Requester, n.Identity, n.Scope, n.Route, n.Reference, n.Version)
+		language, err := front.MessageLanguage(n.Owner)
+		if err != nil {
+			return "not_delivered"
+		}
+		text, err := chat.DashboardOwnerNoticeText(language, n.Requester, n.Identity, n.Scope, n.Route, n.Reference, n.Version)
+		if err != nil {
+			return "not_delivered"
+		}
 		if len(text) > 1800 {
 			return "not_delivered"
 		}

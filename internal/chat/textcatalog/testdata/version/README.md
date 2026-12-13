@@ -1,7 +1,8 @@
 # Unverified CLI notice catalog inventory
 
-Issue: #1726, part of #1643. This is data and independent tests only; the
-runner and message delivery do not use the catalog yet.
+Issue: #1726, part of #1643. Since #1918 the runner passes the agent name
+and both versions as data, and the chat front end renders this entry in the
+owner's language (`internal/chat/version_text.go`).
 
 ## Source
 
@@ -11,7 +12,8 @@ runner and message delivery do not use the catalog yet.
 - Message: the `text := fmt.Sprintf(...)` passed to `r.TellOwner`.
 - Catalog ID: `version.confined_launch_refused` (`kind: text`).
 
-The single English source format is:
+The single English source format, kept as the English oracle after the
+producer moved to the catalog, is:
 
 ```text
 %s confined launch refused: installed CLI %q; verified CLI %q. Pin the verified executable and apply any adapter command change using your normal operations procedure before closing and reopening the failed thread.
@@ -41,9 +43,11 @@ characters, and template-like values. These are application-owned text
 examples, not CLI/service-output captures. Each expected string has no final
 newline, matching the producer.
 
-The tests use the standard library only. They read the producer's format
-from Go source, without importing or executing runner code, and compare each
-English result byte-for-byte with `fmt.Sprintf`. They also check both
+The tests use the standard library only. They keep the recorded format above
+as an independent oracle (and check that this file still records it) and
+compare each English result byte-for-byte with `fmt.Sprintf`. The chat front
+end's own tests check the delivered text against `examples.json` in both
+languages. They also check both
 languages, parameter identity, exact rendered examples and negative cases
 for missing Japanese, a changed placeholder, duplicate IDs, missing declared
 parameters and template functions. Neither the loader (#1722) nor sibling
@@ -55,5 +59,5 @@ catalog assets are needed.
   checks do not apply.
 - Runner log messages, outage keys, persistence, retries and `TellOwner`
   behavior are not catalog entries and are unchanged.
-- No allowlist, validation, managed update, language configuration, loader,
-  shared registration or runtime integration is added.
+- No allowlist, validation, managed update or language configuration is
+  added here.

@@ -41,7 +41,9 @@ func newDeferredFixture(t *testing.T) *deferredFixture {
 			t.Fatal(err)
 		}
 	}
-	x := &deferredFixture{fixture: f, target: target, sid: sid, repos: []string{"repo"}, caller: control.Caller{From: "supervisor:s", AsksIn: 10, Scopes: []string{"s"}, May: control.OpRead | control.OpSend, RefuseBusy: true, OrdinaryOnly: true, Mark: "supervisor", DeferInput: true}}
+	// ProposeOutside as supervisor.Caller sets it: authority then also reads
+	// the issuer's conversation marks.
+	x := &deferredFixture{fixture: f, target: target, sid: sid, repos: []string{"repo"}, caller: control.Caller{From: "supervisor:s", AsksIn: 10, Scopes: []string{"s"}, May: control.OpRead | control.OpSend, RefuseBusy: true, OrdinaryOnly: true, Mark: "supervisor", DeferInput: true, ProposeOutside: true}}
 	x.reconstruct()
 	return x
 }

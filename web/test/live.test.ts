@@ -53,6 +53,7 @@ function dashboard() {
       if (name === "./api") return api;
       if (name === "./stream") return { Stream };
       if (name === "./failure") return { failureReason() {} };
+      if (name === "./machine") return { unavailable: (x) => !!x.availability && x.availability.state !== "ready" };
       throw new Error(`unexpected import ${name}`);
     },
     setTimeout: setTimer, clearTimeout: (id) => timers.delete(id),
@@ -234,5 +235,33 @@ for (const endpoint of ["threads", "scopes", "layout"]) test(`failed event refre
   assert.equal(d.state.threads.length, 2, "recover within 2 seconds of quiet");
   await d.tick(30000);
   assert.equal(d.counts.threads, reads + 1, "successful retry stops recovery");
+  d.unmount();
+});
+
+
+test("reconnect stays stale through refresh failure until a retry succeeds", async () => {
+  const d = dashboard();
+  await settle();
+  d.stream.onopen();
+  await d.tick(150);
+  assert.equal(d.state.offline, false);
+  const pending = d.defer();
+  d.event(); await d.tick(150);
+  d.stream.onerror();
+  assert.equal(d.state.offline, true);
+  d.fail();
+  d.stream.onopen();
+  pending.resolve([{ id: 99, state: "idle" }]);
+  await settle();
+  assert.equal(d.state.offline, true, "a pre-reconnect read cannot clear staleness");
+  await d.tick(150);
+  assert.equal(d.state.offline, true, "a failed reconnect refresh cannot clear staleness");
+  d.recover();
+  await d.tick(2000);
+  assert.equal(d.state.offline, false);
+  assert.equal(d.state.threads.length, 2);
+  const reads = d.counts.threads;
+  await d.tick(30000);
+  assert.equal(d.counts.threads, reads, "successful recovery stops retries");
   d.unmount();
 });

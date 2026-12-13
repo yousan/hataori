@@ -1,0 +1,13 @@
+{
+  "sources": [
+    "https://github.com/yousan/hataori/actions/runs/47759571470/job/146431673496"
+  ],
+  "mountpoint": "/Users/runner/work/hataori/hataori/desktop/out/dmg-layout-XITFDV/mount",
+  "attach": {
+    "stdout": "/dev/disk2          \tGUID_partition_scheme          \t\n/dev/disk2s1        \tApple_HFS                      \t/Users/runner/work/hataori/hataori/desktop/out/dmg-layout-XITFDV/mount\n"
+  },
+  "detach": {
+    "status": 16,
+    "stderr": "hdiutil: couldn't eject \"disk2\" - Resource busy\n"
+  }
+}

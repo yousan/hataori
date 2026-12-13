@@ -509,6 +509,7 @@ type request struct {
 
 type response struct {
 	InputCapability *InputCapability `json:"input_capability,omitempty"`
+	RelayCapability *RelayCapability `json:"relay_capability,omitempty"`
 	InputReceipt    *InputReceipt    `json:"input_receipt,omitempty"`
 	Identity        string           `json:"identity,omitempty"` // identity: the caller-reserved run, not a PID
 	OK              bool             `json:"ok"`
@@ -613,6 +614,8 @@ func (h *host) handle(req request) response {
 	switch req.Op {
 	case "input-capability":
 		return h.inputCapability()
+	case "relay-capability":
+		return h.relayCapability()
 	case "input-batch", "input-receipt":
 		return h.inputBatch(req.Batch, req.Op == "input-receipt")
 	case "identity":

@@ -17,11 +17,33 @@ let diagnosticBytes = 0, errorBytes = 0;
 let childLog = '', childStderr = '', outputRefused = false, childExit;
 // Only the isolated fake fixture's bounded diagnostics may reach the CI log.
 // Protocol records contain private bindings/drafts and are never printed.
+// Strings an assertion may print: fixed page text and states this driver
+// compares against. Any other string (draft, path, binding) is omitted.
+const publicStrings = new Set(['What would you like help with?', 'hataori-desktop://instance', 'undefined', 'object', 'function', 'failed', 'creating', 'ready', 'blocked', '']);
+// A plain object from any realm (the page's results come from another one).
+function plain(value) { const proto = Object.getPrototypeOf(value); return proto === null || Object.getPrototypeOf(proto) === null; }
+function publicValue(value, nested = false) {
+  if (value === null || ['undefined', 'boolean', 'number', 'bigint'].includes(typeof value)) return String(value);
+  if (typeof value === 'string') return publicStrings.has(value) ? JSON.stringify(value) : `[string omitted: ${value.length} chars]`;
+  if (nested || typeof value !== 'object' || Array.isArray(value) || !plain(value)) return `[${Array.isArray(value) ? 'array' : typeof value} omitted]`;
+  const keys = Object.keys(value);
+  if (keys.length > 16 || !keys.every(key => /^[A-Za-z_][A-Za-z0-9_]{0,31}$/u.test(key))) return '[object omitted]';
+  return '{ ' + keys.map(key => key + ': ' + publicValue(value[key], true)).join(', ') + ' }';
+}
+// The failed assertion's driver line, operator and values, without its diff.
+function assertionSummary(error) {
+  try {
+    const frame = String(error.stack).split('\n').find(line => /^\s+at /u.test(line)) || '';
+    const line = /:(\d+):\d+\)?$/u.exec(frame)?.[1] || 'unknown';
+    return `\nAssertion at driver line ${line} (${String(error.operator)}): expected ${publicValue(error.expected)}; actual ${publicValue(error.actual)}`;
+  } catch { return '\n[unformattable assertion values]'; }
+}
 function diagnostic(value) {
   try {
     let text = typeof value === 'string' ? value : value instanceof Error ? value.stack || value.message : inspect(value, { depth: 2, maxStringLength: 4096, maxArrayLength: 32, customInspect: false, getters: false });
-    // Assertion diffs can contain a private draft/object. Keep their headline.
-    if (value instanceof Error && value.name === 'AssertionError') text = 'AssertionError: ' + value.message.split('\n')[0];
+    // Assertion diffs can contain a private draft/object. Keep their headline
+    // and only the values publicValue lets through.
+    if (value instanceof Error && value.name === 'AssertionError') text = 'AssertionError: ' + value.message.split('\n')[0] + assertionSummary(value);
     text = text.split('\n').map(line => line.includes('FIRST_LOCAL_1194 ') ? line.slice(0, line.indexOf('FIRST_LOCAL_1194 ')) + '[private fixture protocol omitted]' : line).join('\n');
     for (const path of [scratch, process.env.RUNNER_TEMP, process.env.FIRST_LOCAL_BINARY, process.env.FIRST_LOCAL_TRANSPORT, process.env.HOME].filter(Boolean).sort((a, b) => b.length - a.length)) text = text.split(path).join('[private path]');
     return text;

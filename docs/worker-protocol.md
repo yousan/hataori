@@ -165,8 +165,26 @@ prove whether a CLI is missing or its probe failed. Telemetry adds optional
 missing, future-dated or unknown observations never prove room for new work.
 Readiness is false until identity, owned hosts, pending receipts and waiting
 hooks are reconciled. An inventory that cannot check a running host makes it
-false until a later complete inventory verifies every host; a host end that it
-cannot commit to the journal keeps it false until the resident's next start.
+false until a later complete inventory verifies every host. Main asks for
+health before inventory and stops when health is not ready. If only this
+transient verification is outstanding, health itself retries inventory before
+reporting readiness, allowing the first main probe after reachability returns
+to recover without restarting the resident. Startup reconciliation failures
+and a host end that cannot be committed to the journal still keep readiness
+false until the resident's next start.
+One inventory spends at most 500 milliseconds (`inventoryWait`) on all of its
+owned running hosts together: dialing them, asking for waiting calls and
+waiting for an unreachable host's exit all share that one budget. Health may
+re-run inventory before main asks for inventory, and both stay within main's
+default two-second probe deadline. When a host becomes unreachable during
+inventory, the resident uses what remains of that budget as the exit grace
+period for the socket's removal to be followed by the owned final status. A
+verified, committed exit is reported as `ended` and can subsequently complete
+`end_host`. A held lock, missing status or expired wait alone proves no exit
+and leaves the host `unknown`, inventory incomplete and operations gated by
+`not_ready`. Only `end_host` waits longer: when the bound host cannot be
+reached, it allows a two-second exit grace period (`hostExitWait`) before it
+refuses as `unavailable`.
 Inventory reports `reserved`, `running`, `ended`, `gone`
 or `unknown`, plus original turn/hook IDs. Only a complete inventory can prove
 absence, and only for that boot. A timeout never proves a host is gone.

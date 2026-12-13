@@ -216,6 +216,10 @@ func (s *Setup) writeNew(name string, data []byte) error {
 
 func (s *Setup) Close() {
 	if s.lease != nil {
+		// Unlocked before it is closed: a process started a moment ago has a
+		// copy of the descriptor until it execs, and closing ours would
+		// leave the lock with that copy.
+		syscall.Flock(int(s.lease.Fd()), syscall.LOCK_UN)
 		s.lease.Close()
 	}
 	for _, root := range []*os.Root{s.config, s.state, s.root} {

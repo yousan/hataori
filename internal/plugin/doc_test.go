@@ -59,8 +59,9 @@ func keysUnder(t *testing.T, path, heading string) []string {
 }
 
 // The plugins' documentation names every key of a manifest and of a config
-// entry, and every hook point, that the code reads, and no other: a field
-// added without its documentation fails this.
+// entry, every hook point, and every operation no plugin is given, that the
+// code has, and no other: a field or a never-granted operation added without
+// its documentation fails this.
 func TestDocsNameEveryFieldAndPoint(t *testing.T) {
 	const plugins, config = "../../docs/plugins.md", "../../docs/configuration.md"
 	for _, tc := range []struct {
@@ -72,6 +73,7 @@ func TestDocsNameEveryFieldAndPoint(t *testing.T) {
 		{plugins, "### Hook points", slices.Collect(maps.Keys(points))},
 		{config, "### `plugins[]`", entryKeys},
 		{config, "#### `plugins[].hooks[]`", entryHookKeys},
+		{plugins, "### Operations no plugin is given", never},
 	} {
 		got, want := keysUnder(t, tc.path, tc.heading), slices.Clone(tc.code)
 		slices.Sort(got)
