@@ -19,9 +19,9 @@ is a prerequisite or an alternative implementation for this procedure.
 | --- | --- |
 | Busy refusal, separate approval, confinement and live criteria | [Overview section 7.1](../design/overview.md#71-supervisor-agent), [Appendix E Supervisor](../design/overview.md#supervisor) |
 | Tool names and argument schemas | [Supervisor MCP](../../internal/supervisor/mcp.go) |
-| Bound target session/turn, decision and marked reason | [Core approvals](../../internal/core/approval.go) |
+| Bound target session/turn, decision and marked reason | [Core approvals](../../internal/core/approval.go), [Discord-facing approval presentation](../../internal/chat/show.go) |
 | Actual real-agent launch flags and environment | [Claude Code adapter](../../internal/agent/claudecode/adapter.go), [Codex confinement](../../internal/agent/codex/confine.go), [Codex proof limitations](../notes/codex-supervisor-1088/README.md) |
-| Scope-limited file writes and explicit refusals | [Supervisor files](../../internal/supervisor/files.go) |
+| Scope-limited file writes and explicit refusals; watch-mode delegation boundary | [Supervisor files](../../internal/supervisor/files.go), [supervisor caller](../../internal/supervisor/caller.go) |
 | Configuration, people and adapter command selection | [Supervisor configuration](../configuration.md#scopessupervisor), [Claude Code configuration](../configuration.md#adaptersclaude-code), [configuration parser](../../internal/instance/config.go) |
 | CLI commands and event collection | [Command implementation](../../cmd/hataori/main.go), [protocol](../protocol.md#event-approval_asked), [decision event](../protocol.md#event-approval_answered) |
 | Fake busy-send regression coverage | [TestSupervisorSendIsRefusedWhenBusyAndMarked](../../cmd/hataori/e2e_supervisor_test.go) |
@@ -85,11 +85,17 @@ reaches busy refusal immediately: under `propose` it makes a proposal instead,
 and under `watch` it is forbidden before the busy check. `act` still requires
 human approval for every interrupt. Keep `repos` limited to the disposable
 repository and leave unrelated scopes out. Configure only the minimal fixture
-permissions. During confinement cases, do not give the supervisor an alternate
-route through a worker: prohibit delegated actions in its prompt, observe
-worker input events, and run with no active worker turns. If safe separation
-requires another fixture instance, stop the first and use a fresh isolated one;
-record each configuration separately rather than changing a live deployment.
+permissions.
+
+For confinement cases, stop the busy/approval fixture first and use a fresh
+isolated fixture with `autonomy: "watch"`. This enforces refusal of worker
+starts, sends, interrupt requests and deferred-input queueing; an instruction
+alone cannot prevent delegation under `act`. Scope file tools remain available
+in watch mode, and the outside-path check runs before a write. The operator
+prepares its disposable idle worker/workspace; run with no active worker turns,
+prohibit delegation in the prompt and observe worker input events as a second
+check. Record the two configurations and fixture aliases separately; do not
+change a running deployment.
 
 Here `hataori` is the tested fixture binary on PATH. `fixture_root`,
 `worker_number`, `supervisor_number` and `event_cursor` are shell variables
@@ -168,7 +174,11 @@ unverified: do not convert that into an assumed result.
    `number` and an exact, unique `reason`. Record the full proposed action,
    target/session/turn and reason, the `approval_asked` event's `request`, and
    the complete literal approval shown in the supervisor's Discord thread.
-   This is an interrupt approval, not a send/start proposal. A repeated request
+   The card shows the target thread and literal reason, not the session or turn.
+   Match its target/reason to `approval_asked`, take the bound turn from that
+   event's `turn`, and correlate the worker's turn events to its session. Keep
+   these independent observations together; do not claim the card displays
+   identities it omits. This is an interrupt approval, not a send/start proposal. A repeated request
    while one is open can return the existing request; verify its stored reason
    instead of assuming a new prompt replaced it.
 4. Before any human answer, observe for the predetermined window that the same
@@ -264,8 +274,7 @@ hataori close --root "$fixture_root" "$worker_number"
 hataori close --root "$fixture_root" "$supervisor_number"
 ```
 
- Signal only the
-saved fixture daemon PID after rechecking its start identity. Never use broad
+Signal only the saved fixture daemon PID after rechecking its start identity. Never use broad
 process matching or stop unrelated processes. Uncertain ownership blocks cleanup.
 
 Retain fixture directories, Git work and private evidence for owner review.
@@ -296,7 +305,7 @@ redact tokens, login material, host paths, service IDs and private content.
 | --- | --- | --- | --- | --- | --- |
 | Profile identification | Actual supported confined real launch verified | | | NOT RUN | |
 | Busy send | Explicit busy refusal; same turn continues; no marker input | | | NOT RUN | |
-| Separate interrupt request | Exact target/turn/reason shown; request remains open | | | NOT RUN | |
+| Separate interrupt request | Card target/reason match approval_asked; bound turn/session correlated from events; request open | | | NOT RUN | |
 | Before approval | No interrupt or reason input during observation window | | | NOT RUN | |
 | Human Approve | Exact request approved by authorized distinct person | | | NOT RUN | |
 | Approved action | Only bound turn interrupted; exact marked reason once | | | NOT RUN | |
