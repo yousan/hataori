@@ -31,6 +31,7 @@ binary revisions and reconcile any differences with these sources:
 | Prior synthetic evidence and its byte-observation limits | [Read-only receipt](../evidence/dashboard-readonly-acceptance/readonly-terminal.md) |
 | Provider environment and included-usage isolation | [adapter](../../internal/agent/claudecode/adapter.go) (`baseEnv`), [environment contract](../configuration.md#environment-variables), [real-Claude guidance](../testing.md#claude-code) |
 | Fixture session shutdown without removing work | [CloseThread contract](../../internal/control/control.go), [close implementation](../../internal/core/close.go) |
+| Automatic removal must stay disabled for retained work | [Cleanup configuration](../configuration.md#cleanup) (`remove_closed_after`) |
 | Delivery checks and documentation filtering | [Testing](../testing.md#the-merge-gate), [CI workflow](../../.github/workflows/ci.yml), [filters](../../.github/filters.yml) |
 
 The portable discovery implementation invokes `ps` and tmux, not `/proc`.
@@ -90,6 +91,11 @@ that configuration, not a complete standalone JSON configuration:
 Use that overlay for `ROOT-OFF`; use `host_terminals: true` for `ROOT-ON`.
 Keep `host_input: false` throughout. `host_input: true` requires discovery
 and authorizes a different operation; it is not needed for viewing.
+In both complete configurations, omit `cleanup.remove_closed_after` and
+verify automatic removal is disabled (its absent default). An inherited
+nonzero setting could delete a closed thread's workspace while the daemon
+still runs; remove that setting from these disposable configurations before
+starting, and recheck it before cleanup. No cleanup/removal test is intended.
 `login_relay: false` prevents automatic login-command execution, but does
 not turn a missing login into usable provider access. Stop on a login or
 usage prerequisite failure. Leave provider credentials and `pass_env`
@@ -278,11 +284,15 @@ unexpected work changes or a required environment that was not supplied.
 Record `FAIL` for a measured contradiction, `NOT RUN` for unavailable
 observation, and preserve the evidence; do not retry until green.
 
-Use this shutdown before switching roots and at final exit. After all
-measurement windows end, close only the fixture browser profiles. A running
+Use the thread/daemon shutdown below before switching roots and at final
+exit. Retain the same external `TMUX`/`OTHER` fixtures across the off/on root
+switch; stop those only at this platform's final exit. Record their
+unchanged live identities before the on run. After all measurement windows
+for a root end, close only its fixture browser profiles. A running
 fixture turn must finish first. While its daemon still runs, confirm that
-`THREAD` belongs to the current disposable `ROOT` and has no pending input,
-open question or background work, then close only that recorded thread:
+`THREAD` belongs to the current disposable `ROOT`, automatic removal remains
+disabled, and there is no pending input, open question or background work,
+then close only that recorded thread:
 
 ```sh
 "$BIN" thread --root "$ROOT" "$THREAD"
@@ -298,10 +308,11 @@ turn completion or a `closed` label alone is not process-exit evidence.
 Then stop only this foreground daemon with Ctrl-C in its launch terminal.
 Daemon shutdown alone does not stop session hosts or Claude processes.
 
-The operator stops only `TMUX`'s and `OTHER`'s recorded processes after
-verifying their current identity against the launch inventory; a stale PID
-alone is not authority. Never use a shared tmux `kill-server`, process-name kill, workspace
-reset, `remove`, recursive directory deletion or provider logout. Retain the
+At this platform's final exit, the operator stops only `TMUX`'s and `OTHER`'s
+recorded processes after verifying their current identity against the launch
+inventory; a stale PID alone is not authority. Never use a shared tmux
+`kill-server`, process-name kill, workspace reset, `remove`, recursive
+directory deletion or provider logout. Retain the
 roots, `WORK`, input logs and before/after inventories for operator review.
 If a thread cannot be closed or a process cannot be verified as stopped,
 pause the root switch/exit and hand that exact fixture back to its operator,
