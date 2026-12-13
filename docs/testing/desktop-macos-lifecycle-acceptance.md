@@ -109,6 +109,17 @@ invocation/observation seams as UNRUN with the exact missing prerequisite and
 return to #1410's implementation/execution owner. Do not infer new support,
 patch product state or use hosted-only fixtures on the maintainer's Mac.
 
+For login-cycle cases, record the exact A launcher/daemon/service lifetimes
+immediately before logout and observe the GUI login **before manually opening
+the app**. Quit leaves the local launcher alive; registration itself can
+bootstrap/kickstart a service. Neither is proof of launch at a later login.
+Opt-in requires independently observed login-initiated activation of the exact
+registered A launcher, including the stopped variant where that launcher
+must run without starting a daemon. Default-off/opt-out require evidence that
+login did not activate A, distinguished from a pre-existing local lifetime.
+If surviving processes or missing observation make that attribution unknown,
+leave the case UNRUN; do not kill processes to arrange the precondition.
+
 ## Artifact binding and common assertions
 
 Each case gets its own run record with **artifact ID M**: exact actual merged
@@ -150,11 +161,11 @@ descriptions for a future authorized operator, not executable instructions.
 | Case / fixtures (all also use A/B/R/P/M) | Observable before | Future transition | Expected after and continuous observation | Result / evidence |
 | --- | --- | --- | --- | --- |
 | L1 explicit Stop then Start; H/V/T | A intent running, one ready daemon, known H run; T held | Choose Stop daemon; wait for independently confirmed daemon end; then explicitly choose Start daemon | Stop durably precedes daemon end, only owned daemon ends, H continues with V retained; no restart before Start. Start persists running, establishes exactly one bound ready daemon and reconciles T once | UNRUN |
-| L2 Stop across app Quit/reopen; D/H/V | Confirm A stopped and daemon absent; D saved, known H | Quit window, reopen same app without Start | Same identity, stopped intent and absent daemon throughout, D restored and H/V retained; stopped/recovery UI remains reachable. Reopen does not clear Stop | UNRUN |
+| L2 Stop across app Quit/reopen; D/H/V | Confirm A stopped and daemon absent; D saved, known H | Quit window, reopen same app without Start | Same identity, stopped intent and absent daemon throughout; independent observer confirms D's durable record and H/V retained. Stopped/recovery UI remains reachable, without clearing Stop. Draft UI restoration is observed separately after a subsequent explicit Start | UNRUN |
 | L3 Stop across GUI logout/login; H/V and opted-in registration | Confirm stopped, exact registered service and its settings; P and host records known | Separately authorized logout/login of disposable GUI user; reopen app, no Start | Stop survives session restart; registration/launcher cannot restart daemon. Preserve data, work and V. Observe H across boundary; if OS session termination interrupts it, record interruption and reconcile without replay, never claim survival | UNRUN |
 | L4 Stop across update; D/H/V; M-old/M-new | Old selection stopped, daemon absent, old H references known | Authorized manual app replacement and explicit installed-version selection; reopen, no Start | New verified selection, same identity/Stop, daemon absent throughout; D/P retained, H and old referenced V remain. Only later explicit Start may run new daemon | UNRUN |
-| L5 login startup default off; fresh A, D | No A registration/enabled service before first launch; R/B baseline | First launch/use, Quit/reopen and separately authorized GUI login cycle without opt-in | No A login registration or login-triggered daemon. Ordinary explicit app opening may run local launcher according to its intent; that is not login startup. Draft and user settings persist | UNRUN |
-| L6 login opt-in; running and stopped variants; H/V | A registration absent; record intent in each variant and exact root binding | Explicit Register login launcher consent, then authorized GUI login cycle | Only A's root-derived GUI-user registration appears. Running variant starts only selected A daemon; stopped variant stays stopped. Registration never clears Stop or alters B/R/environment/settings | UNRUN |
+| L5 login startup default off; fresh A, D | No A registration/enabled service before first launch; R/B baseline; trace any local launcher/daemon lifetime before logout | First launch/use, Quit/reopen and separately authorized GUI login cycle without opt-in; observe login before manual reopen | No A login registration or login-initiated launcher/daemon. Distinguish any surviving local lifetime; ordinary explicit app opening may run local launcher according to intent and is not login startup. Draft records and user settings persist | UNRUN |
+| L6 login opt-in; running and stopped variants; H/V | A registration absent; record intent in each variant and exact root binding; trace registration-time and pre-logout launcher/daemon lifetimes | Explicit Register login launcher consent, then authorized GUI login cycle; observe exact service/launcher activation before manual app reopen | Only A's root-derived GUI-user registration appears; login independently activates its bound launcher, distinct from registration-time activation or a surviving local launcher. Running variant starts only selected A daemon; stopped variant proves active launcher with daemon absent. Registration never clears Stop or alters B/R/environment/settings | UNRUN |
 | L7 login opt-out; H/V | A has verified stored registration, running intent, known daemon/H | Confirm Disable login launcher; separately authorized login cycle and reopen, no Start | Stop committed before exact service disable/bootout; daemon ends, no login restart. All P/H/V retained; stored files may remain. App removal is not implied | UNRUN |
 | L8 no registration / cancellation / changed registration; D/H/V | Separate variants: absent registration; valid registration; disposable registration changed after consent boundary | Choose disable with none; cancel register/disable; or exercise approved revalidation seam | None reports no registration and changes nothing; cancellation changes nothing; changed/unproven registration refuses without disabling another service or clearing Stop. Retain all files, intent and work; do not repair collision | UNRUN |
 | L9 sleep/wake; D/T/H/V/U | Latest D known, T progress/cursor/byte offsets and receipt/input counts recorded, held H run | Authorized device sleep/wake with app open; no resend | D/choice restored, same run where survival is proven, progress resumes from durable offsets with no missing/duplicate events/turns or terminal-input replay. Unknown receipt stays uncertain/reconciled, never automatically resent | UNRUN |
@@ -162,7 +173,7 @@ descriptions for a future authorized operator, not executable instructions.
 | L11 window close/show; D/T/H/V | Latest D, running daemon/launcher and H identities observed | Close window, then Show hataori/activate app | Close hides window while owned daemon/host continue; show restores latest draft/choice and current progress. No duplicate task/turn, no input replay, no new daemon | UNRUN |
 | L12 app Quit/reopen while running; D/T/H/V | Latest unsaved D edit identified, earlier save distinguishable; T held | Quit window (keep daemon running), then reopen | Latest draft flush and owned helper join precede Quit; daemon/host stay alive; reopen restores latest D and reconciles progress once. Failed/timed-out flush retains window/draft and reports refusal rather than losing edit | UNRUN |
 | L13 daemon teardown/replacement; D/T/H/V; M-old/M-new if updating | Running A, held T, durable offsets/receipts and old binary references known | Approved owned lifetime teardown or compatible manual update; reopen/reconnect as applicable | Only owned daemon lifetime ends, successor waits for join; same live H continues with exact old V retained. Same logical data/work and draft; offsets/progress/receipts reconciled without new input or duplicate turn. Stop racing selection wins | UNRUN |
-| L14 supported uninstall; D/H/V | Exact A registration/app provenance, P/D saved; H including daemonless reference identified | Separately authorized Disable login launcher and manual removal of only proven app bundle, per current README | Exact registration disabled and app removed; all instance data/config/logins/settings, workspaces, detached H and referenced V remain outside removed bundle and usable. No implicit root/bin/userData cleanup. Reference into app bundle or unknown reference stops removal | UNRUN |
+| L14 supported uninstall; D/H/V | Exact registered A fixture and app provenance, P/D saved; H including daemonless reference identified | Separately authorized Disable login launcher; independently confirm exact service disabled/booted out, daemon ended, latest D saved, owned helpers joined and app fully exited; freshly recheck H/V and all references before authorized manual removal of only proven app bundle | Exact registration disabled and app removed; all instance data/config/logins/settings, workspaces, detached H and referenced V remain outside removed bundle and usable. Quit/flush refusal, unknown exit, or any reference into app bundle stops removal. No implicit root/bin/userData cleanup | UNRUN |
 
 L3 does not weaken the parent's detached-host requirement: an interrupted H
 is not a PASS for host preservation. Record host survival and durable-data
@@ -177,6 +188,12 @@ updater, rollback, process kill or cleanup command is invented here.
 The supported removal boundary at this baseline is the README's explicit
 disable action plus manual app removal, with all instance files retained.
 An absent registration is a no-op, not permission to delete a plist or root.
+L14 uses a registered fixture: neither a no-registration notice nor a
+successful disable request proves the app has exited. Quit can refuse while
+flushing a draft or joining owned helpers. Do not remove the bundle until the
+stated exit, durability and fresh reference checks are independently proven;
+record a failed transition as FAIL or missing observation as UNRUN and retain
+the bundle. There is no forced-quit fallback.
 There is no supported destructive data-uninstall step in this procedure.
 
 ## Blank evidence record and parent traceability
