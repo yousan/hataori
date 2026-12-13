@@ -184,3 +184,53 @@ func TestScopeLimitHoldsConversationRetry(t *testing.T) {
 		t.Fatalf("held after the stop: %d, want 1", got)
 	}
 }
+
+// Which reader gives a held message is decided when it is held: those kept
+// before the conversation's agent started stay with the supervisor's reader,
+// also after the agent starts; only a message kept after it belongs to the
+// conversation's reader (#2019).
+func TestScopeLimitHeldHomeIsDecidedWhenHeld(t *testing.T) {
+	ctx := context.Background()
+	k := newKinds(t)
+	k.core.Runner = &earlierRunner{fakeRunner: k.runner}
+	stopScope(t, k)
+	caller := control.Caller{Principal: "owner", Scopes: []string{"s"}, May: all}
+	id, err := k.core.StartConfined(ctx, caller, control.StartRequest{Key: "first-call", Scope: "s", Thread: "first-call", Input: control.Input{Text: "start text"}}, control.KindConversation, InDir(k.dir))
+	if err != nil || id == 0 {
+		t.Fatalf("start during the stop: %d, %v", id, err)
+	}
+	owner := k.core.As(caller)
+	if err := owner.Send(ctx, id, "before", control.Input{Text: "before the agent"}, control.Deliver); err != nil {
+		t.Fatal(err)
+	}
+	// The conversation's agent starts (the runner records its spec).
+	if _, err := k.core.Store.DB.Exec(`UPDATE sessions SET spec = 'agent' WHERE thread_id = ?`, int64(id)); err != nil {
+		t.Fatal(err)
+	}
+	if err := owner.Send(ctx, id, "after", control.Input{Text: "after the agent"}, control.Deliver); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := k.core.Store.DB.Query(`SELECT text, home FROM supervisor_held WHERE scope = 's' ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	got := map[string]int{}
+	for rows.Next() {
+		var text string
+		var home int
+		if err := rows.Scan(&text, &home); err != nil {
+			t.Fatal(err)
+		}
+		got[text] = home
+	}
+	want := map[string]int{"start text": 0, "before the agent": 0, "after the agent": 1}
+	if len(got) != len(want) {
+		t.Fatalf("held homes %v, want %v", got, want)
+	}
+	for text, home := range want {
+		if got[text] != home {
+			t.Fatalf("held homes %v, want %v", got, want)
+		}
+	}
+}

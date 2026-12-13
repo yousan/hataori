@@ -91,10 +91,11 @@ and unavailable-guild evidence may remain externally blocked.
 Keep raw files private. The report has no free-form notes or credentials.
 Inspect raw GUILD_CREATE files privately to confirm that only the four allowed
 fields remain and that all kept objects belong to the authorized test fixture.
-Run the existing scrubber into a new directory:
+Validate the bundle and run the existing scrubber on it into a new directory
+with `scrub_layout.py`, as [layout-scrub.md](layout-scrub.md) describes:
 
 ```sh
-python3 scrub.py /tmp/layout-scrubbed /tmp/layout-raw
+python3 scrub_layout.py /tmp/layout-scrubbed /tmp/layout-raw
 ```
 
 Review every scrubbed file for ids, names, permission overwrites, thread owners,
