@@ -25,6 +25,8 @@ execution. This document requires no unmerged implementation or open PR branch.
 | Delivery observability limitation | [post_sent](../protocol.md#event-post_sent) |
 | Root, Discord scope, orders, adapter and environment keys | [Configuration](../configuration.md), [Codex configuration and environment](../../internal/agent/codex/adapter.go) |
 | Session state directory and PID file names | [Runner StateDir](../../internal/runner/runner.go), [host specification](../../internal/host/spec.go) |
+| Safe Linux signal handle, acquired before ownership checks | [Plugin leftover process cleanup: killIfOfRun](../../internal/plugin/leftover_linux.go) |
+| Event reconnect and CLI cancellation | [Events client](../../internal/wire/client.go), [signalContext](../../cmd/hataori/main.go) |
 | Standalone test coverage, cleanup margin and merge checks | [Codex testing](../testing.md#codex), [merge gate](../testing.md#the-merge-gate) |
 
 The only deliverable is this procedure and its blank record. No runtime, tests,
@@ -50,8 +52,9 @@ an attempted observation that violates its expected result is FAIL.
   availability in that environment. Record the chosen values; the standalone
   test fixes `gpt-6-luna` / `low`, not an arbitrary replacement model.
 - Supply private evidence storage outside the fixture root, process observation
-  with the identity rules below, and an authorized way to inspect the complete
-  fixture Discord thread. If `/proc` or service history is unavailable, do not
+  with the identity rules below, a pidfd-capable operator cleanup facility,
+  GNU coreutils `timeout`, and an authorized way to inspect the complete fixture
+  Discord thread. If `/proc` or service history is unavailable, do not
   claim the corresponding safety or delivery result. This procedure specifies
   Linux identity checks; macOS is NOT RUN, not proved by a cross-build.
 - Reserve 60 minutes for the two Discord sequences: at most 5 minutes setup,
@@ -60,6 +63,23 @@ an attempted observation that violates its expected result is FAIL.
   Do not start with less time. Start cleanup on any failure or when 7 minutes
   remain, even if that forfeits the duration criterion. Do not extend a timeout
   or automatically retry a provider request. Any later retry gets a new record.
+
+Bound every short inspection/control CLI invocation, including version probes,
+with GNU `timeout` as shown below: 10 seconds to SIGTERM plus at most 2 seconds
+to SIGKILL of that invocation only. `--foreground` avoids signalling an agent
+process group. Its syntax/exit statuses were checked offline with coreutils
+9.4 `timeout --help`; record the operator's version and check compatibility.
+Require at least 12 seconds left in the current work/cleanup budget before
+starting one; otherwise skip that call and record the unresolved observation.
+Treat status 124 (timeout), 137 (forced kill), any other nonzero status or
+incomplete output as failure/unknown, never success. Cancel the CLI, not the
+fixture daemon, on timeout; a mutation might already have been accepted, so
+inspect actual state before any further action and never blindly retry it.
+Give each process snapshot a five-second limit and keep partial observations
+as incomplete on expiry. Stop work at the global cutoff regardless of progress.
+
+The foreground daemon has its own recorded lifetime below; do not apply the
+ten-second CLI limit to it or to the optional live test with its own deadline.
 
 ## Fixture setup and evidence collection
 
@@ -95,21 +115,26 @@ an attempted observation that violates its expected result is FAIL.
    Save this daemon's PID and Linux start identity, its output and the startup
    outcome. Abort setup after 5 minutes without a usable fixture. Do not attach
    to, restart or signal an existing daemon.
-5. Save an event baseline with the following finite command, then retain the
+5. Save an event baseline with the following bounded command, then retain the
    greatest observed `pos` (0 if empty) as `event_cursor`:
 
    ```sh
-   hataori events --root "$fixture_root"
+   timeout --foreground --kill-after=2s 10s \
+     hataori events --root "$fixture_root"
    ```
 
    After each action collect:
 
    ```sh
-   hataori events --root "$fixture_root" --after "$event_cursor"
-   hataori thread --root "$fixture_root" "$thread_number"
+   timeout --foreground --kill-after=2s 10s \
+     hataori events --root "$fixture_root" --after "$event_cursor"
+   timeout --foreground --kill-after=2s 10s \
+     hataori thread --root "$fixture_root" "$thread_number"
    ```
 
-   The event command catches up and exits; it has no thread selector. Filter
+   Normally the event command catches up and exits; a broken connection can
+   reconnect indefinitely without this outer deadline. It has no thread
+   selector. Filter
    the saved JSON by `thread`, `data.session`, `data.turn` and input identity,
    retain `pos`, `time`, `kind` and `data`, then advance the cursor only after
    saving output. Correlate Discord thread/message identifiers privately; a
@@ -233,7 +258,8 @@ thread or put the unrelated sentinel under that app-server.
    it exposes no turn-number argument. Then run once:
 
    ```sh
-   hataori stop --root "$fixture_root" "$thread_number"
+   timeout --foreground --kill-after=2s 10s \
+     hataori stop --root "$fixture_root" "$thread_number"
    ```
 
    Require exit 0 and `running: true`; a successful stop on an idle thread
@@ -258,31 +284,49 @@ thread or put the unrelated sentinel under that app-server.
 ## Bounded stop and cleanup
 
 On any failure stop input, save evidence and start cleanup; do not repeat the
-experiment to hide the first failure. Use `hataori stop` only for the recorded
-fixture thread if it still has a running turn. Then close only the recorded
-fixture threads to end their agents while keeping workspaces:
+experiment to hide the first failure. Use the bounded `stop` command only for
+the recorded fixture thread if it still has a running turn. Then close only
+the recorded fixture threads to end their agents while keeping workspaces:
 
 ```sh
-hataori close --root "$fixture_root" "$thread_number"
+timeout --foreground --kill-after=2s 10s \
+  hataori close --root "$fixture_root" "$thread_number"
 ```
 
 Repeat for the other recorded fixture thread, not an enumerated set of unrelated
-threads. Stop only the fixture foreground daemon using its original shell after
-revalidating PID/start identity. Closing threads/stopping a daemon is cleanup,
-not a substitute for the pre-cleanup ten-second interruption observation.
+threads. If a control call times out, preserve its partial output and unknown
+mutation outcome, then proceed to the owned-process cleanup below within the
+remaining budget. Do not wait indefinitely for control recovery. Stop only
+the recorded fixture daemon through the same safe handle rules below, allowing
+at most ten seconds after SIGTERM before owned-only escalation. Closing threads
+or stopping a daemon is cleanup, not a substitute for the pre-cleanup
+ten-second interruption observation.
 
 Reinspect saved and newly discovered fixture process identities. If manual
-termination is necessary, act only on independently proved fixture ownership,
-revalidate PID/start ticks immediately before each signal, and retain the
-signal/result. The live helper `killCodexProcess` requires a nonzero earliest
-daemon start, equal saved/current start ticks, start >= earliest, and a live
-non-zombie state before SIGKILL; do not generalize that to arbitrary PIDs.
+termination is necessary, acquire a Linux pidfd **before** checking current
+PID/start ticks and independently proved fixture ownership, and send the signal
+through that **same held pidfd**, never through a subsequently resolved numeric
+PID. Keep the handle through exit observation, with at most five seconds for
+that observation. This follows the handle-before-validation boundary in
+`killIfOfRun`; that plugin helper itself is not an operator CLI and must not
+be invoked on these sessions. If pidfd support or a verified operator facility
+is unavailable, do not manually signal; retain the fixture and record cleanup
+FAIL/unknown. Opening a pidfd after the check is not sufficient.
+
+The live test's `killCodexProcess` checks a nonzero earliest daemon start,
+equal saved/current start ticks, start >= earliest, and a live non-zombie state.
+Those checks aid attribution but its later numeric-PID signal still has a
+check/signal race; it is not the manual cleanup facility for this procedure.
+Retain the signal/result and all ownership evidence.
 Never use name matching, `pkill`, `killall`, or a process-group kill without
 identity and ownership proof. Uncertainty means retain the fixture and report
 the remaining hold, not broaden the kill boundary.
 
-Only **after** the sentinel-survival observation, terminate/reap the sentinel
-from its owning shell with its saved identity revalidated. Reap owned children,
+Only **after** the sentinel-survival observation, terminate the sentinel using
+the same pidfd-before-validation rule, then reap it from its owning shell.
+If safe signalling is unavailable, retain observation until its bounded
+600-second lifetime expires and let the shell reap it; record that pending
+cleanup separately if it exceeds the cleanup budget. Reap owned children,
 confirm no live fixture-owned commands/agents/hosts/daemon remain, and recheck
 the configuration checksums/absence. Preserve logs, event tails, process
 observations, Discord history and workspaces. Do not remove/reset workspaces,
