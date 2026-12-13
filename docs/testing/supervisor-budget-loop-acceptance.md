@@ -270,7 +270,7 @@ own-thread behavior a person's worker input resets that worker; a person's
 input/answer/decision or terminal turn in the own thread resets scope counts.
 An input delivered inside a worker's turn excludes that turn. If human action
 is needed, stop and record the new reset; do not include reset behavior from
-#879 or PR #1855, erase event history, or continue old cycle numbers.
+issue #879 or PR #1855, erase event history, or continue old cycle numbers.
 
 FAIL: a notice before that worker reaches 3 accepted cycles, a missing/wrong
 notice at cycle 3 after the delivery window, duplicate notice for the same
