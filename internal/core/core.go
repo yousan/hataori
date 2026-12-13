@@ -1574,6 +1574,33 @@ func (c *Core) ModelOf(scope, agent, model, effort string) (string, string) {
 	return cmp.Or(model, sc.Model, d.Model, model0), cmp.Or(effort, sc.Effort, d.Effort, effort0)
 }
 
+// checkLocalStart refuses an ordinary start with no permitted destination
+// when worker placement is unavailable.
+func (c *Core) checkLocalStart(scope string) error {
+	sc := c.Scopes[scope]
+	if c.Placement == nil && sc.Machines != nil && !slices.Contains(sc.Machines, store.LocalMachine) {
+		return fmt.Errorf("core: start in %q: %w; worker placement is not available: %w", scope, errScopeMachineForbidden, session.ErrRefused)
+	}
+	return nil
+}
+
+// explicitStartRefusal distinguishes an unknown or deconfigured machine
+// from a configured destination that cannot currently accept the start.
+func (c *Core) explicitStartRefusal(ctx context.Context, tx *store.Tx, machine, why string) error {
+	cause := errMachineNotConfigured
+	if _, ok := c.Placement.Machines[machine]; ok {
+		var configured bool
+		err := tx.QueryRowContext(ctx, `SELECT configured FROM machines WHERE key = ?`, machine).Scan(&configured)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if configured {
+			cause = errMachineRefused
+		}
+	}
+	return fmt.Errorf("core: %w: %s: %w", cause, why, session.ErrRefused)
+}
+
 // start is Start, and StartConfined in what in returns when kind is a
 // confined one.
 func (a *api) start(ctx context.Context, r control.StartRequest, kind control.ThreadKind, in Dir) (control.ThreadID, error) {
@@ -1656,14 +1683,16 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 	if err != nil {
 		return 0, err
 	}
-	if !confined && a.c.Placement == nil && sc.Machines != nil && !slices.Contains(sc.Machines, store.LocalMachine) {
-		return 0, fmt.Errorf("core: start in %q: %w; worker placement is not available: %w", r.Scope, errScopeMachineForbidden, session.ErrRefused)
-	}
 	if propose && !confined {
 		// Nothing starts: a person decides (Caller.Propose).
 		p := r
 		p.Input = given
 		return 0, a.proposeStart(ctx, p, chosen, model, effort)
+	}
+	if !confined {
+		if err := a.c.checkLocalStart(r.Scope); err != nil {
+			return 0, err
+		}
 	}
 	if a.c.Placement == nil && r.Machine != "" && r.Machine != store.LocalMachine {
 		return 0, fmt.Errorf("core: %w: %w", errMachineNotConfigured, session.ErrRefused)
@@ -1680,7 +1709,7 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 			if err := a.c.Store.Update(ctx, func(tx *store.Tx) error {
 				key, why, err := a.c.choosePlacement(ctx, tx, r.Scope, chosen, r.Machine, 0, observations)
 				if err == nil && key == "" {
-					return fmt.Errorf("core: %w: %s: %w", errMachineRefused, why, session.ErrRefused)
+					return a.c.explicitStartRefusal(ctx, tx, r.Machine, why)
 				}
 				return err
 			}); err != nil {
@@ -1785,7 +1814,7 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 			}
 			if key == "" {
 				if r.Machine != "" {
-					return fmt.Errorf("core: %w: %s: %w", errMachineRefused, why, session.ErrRefused)
+					return a.c.explicitStartRefusal(ctx, tx, r.Machine, why)
 				}
 				machine, state, launch, placementWait = nil, control.Asleep, 0, true
 			} else {

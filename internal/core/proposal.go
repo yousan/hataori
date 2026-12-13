@@ -76,6 +76,11 @@ func (a *api) proposeStart(ctx context.Context, r control.StartRequest, agent, m
 	}
 	call := proposalCall{Attachments: r.Input.Attachments, Machine: r.Machine, Text: r.Input.Text, Repo: r.Repo, Agent: agent, Model: model, Effort: effort, Research: r.Research}
 	return a.propose(ctx, "start", r.Key, call, func(tx *store.Tx, d map[string]any) (control.ThreadID, string, error) {
+		// propose returns an existing key before calling this: replays keep
+		// their proposal, but a new one needs a permitted destination.
+		if err := a.c.checkLocalStart(r.Scope); err != nil {
+			return 0, "", err
+		}
 		d["repo"], d["agent"], d["model"], d["effort"] = r.Repo, agent, model, effort
 		if r.Machine != "" {
 			d["machine"] = r.Machine

@@ -36,19 +36,49 @@ func TestProposedStartWithoutPermittedLocalMachineIsRefused(t *testing.T) {
 	}
 }
 
+func TestProposedStartRetryKeepsProposalAfterMachineRestriction(t *testing.T) {
+	ctx := context.Background()
+	f, proposer, asksIn, _ := proposalFixture(t)
+	r := control.StartRequest{Key: "retry", Scope: "s", Input: control.Input{Text: "work"}}
+	_, err := proposer.Start(ctx, r)
+	first := proposalOf(t, err)
+	sc := f.core.Scopes["s"]
+	sc.Machines = []string{}
+	f.core.Scopes["s"] = sc
+	_, err = proposer.Start(ctx, r)
+	if got := proposalOf(t, err); got != first {
+		t.Fatalf("proposal %d, want %d", got, first)
+	}
+	if n := count(t, f.core.Store, "proposals"); n != 1 {
+		t.Fatalf("%d proposals stored", n)
+	}
+	if ev := eventsOf(t, f, asksIn, "proposal_made"); len(ev) != 1 {
+		t.Fatalf("proposal_made: %v", ev)
+	}
+}
+
 func TestApprovedStartMachineRefusalReasons(t *testing.T) {
 	for _, tc := range []struct {
 		name, machine, code string
-		change              func(*Core)
+		change              func(*testing.T, *Core)
 	}{
-		{"scope restriction", "", "scope_machine_forbidden", func(c *Core) {
+		{"scope restriction", "", "scope_machine_forbidden", func(_ *testing.T, c *Core) {
 			sc := c.Scopes["s"]
 			sc.Machines = []string{}
 			c.Scopes["s"] = sc
 		}},
-		{"unconfigured explicit machine", "worker", "machine_not_configured", func(*Core) {}},
-		{"refused explicit machine", "worker", "machine_refused", func(c *Core) {
+		{"unconfigured explicit machine", "worker", "machine_not_configured", func(*testing.T, *Core) {}},
+		{"unconfigured explicit placement machine", "worker", "machine_not_configured", func(_ *testing.T, c *Core) {
 			c.Placement = &MachinePlacement{Machines: map[string]PlacementMachine{}}
+		}},
+		{"deconfigured explicit placement machine", "local", "machine_not_configured", func(t *testing.T, c *Core) {
+			c.Placement = &MachinePlacement{Machines: map[string]PlacementMachine{"local": {}}}
+			if _, err := c.Store.DB.Exec(`UPDATE machines SET configured = 0 WHERE key = 'local'`); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"refused explicit machine", "local", "machine_refused", func(_ *testing.T, c *Core) {
+			c.Placement = &MachinePlacement{Machines: map[string]PlacementMachine{"local": {}}}
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -57,7 +87,7 @@ func TestApprovedStartMachineRefusalReasons(t *testing.T) {
 			threads := count(t, f.core.Store, "threads")
 			_, err := proposer.Start(ctx, control.StartRequest{Key: "machine", Scope: "s", Machine: tc.machine, Input: control.Input{Text: "work"}})
 			proposalOf(t, err)
-			tc.change(f.core)
+			tc.change(t, f.core)
 			d, err := f.owner.Thread(ctx, asksIn, 0, 0)
 			if err != nil || len(d.Requests) != 1 {
 				t.Fatalf("requests: %+v %v", d.Requests, err)
