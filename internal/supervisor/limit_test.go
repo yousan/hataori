@@ -90,3 +90,46 @@ func TestLimitNoticeOfAStopTheFallbackHolds(t *testing.T) {
 		})
 	}
 }
+
+// A conversation told of a stop (#2019) gets the text of the own thread's
+// notice, also when the fallback holds the stop: no wake at the reset is
+// promised there either, and a reset that has passed does not leave the
+// conversation without a notice (#2213).
+func TestLimitHeldConversationNoticeIsTheOwnThreadsNotice(t *testing.T) {
+	now := besideNow
+	for _, c := range []struct {
+		name  string
+		until time.Time
+	}{
+		{"held, to come", now.Add(time.Hour)},
+		{"held, passed", now.Add(-time.Minute)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ctx := context.Background()
+			db := remindStore(t)
+			exec(t, db, fmt.Sprintf(`INSERT INTO supervisor_stops (scope, thread, pos, until, known, active) VALUES ('c1', 5, 20, %d, 1, 1)`,
+				c.until.UnixMilli()))
+			exec(t, db, `INSERT INTO supervisor_held (scope, thread, principal, text, at) VALUES ('c1', 9, 'p', 'hello', 1)`)
+			told := map[string]string{}
+			w := &Waker{Core: db, Scope: "c1", Clock: limitClock{at(now)}, Log: db.Log,
+				FallbackStop: func(context.Context) (bool, error) { return true, nil },
+				Tell: func(_ context.Context, _ control.ThreadID, key, text string) error {
+					told[key] = text
+					return nil
+				}}
+			if err := newWaking(w).loadStop(ctx); err != nil {
+				t.Fatal(err)
+			}
+			own, conv := told[LimitKeyPrefix+"20"], told[LimitKeyPrefix+"20-9"]
+			if own == "" || conv == "" {
+				t.Fatalf("told %q, want a notice in thread 5 and in conversation 9", told)
+			}
+			if conv != own {
+				t.Fatalf("the conversation's notice differs from the own thread's:\n%q\n%q", conv, own)
+			}
+			if strings.Contains(conv, "It is not woken until") || strings.Contains(conv, "It is woken again") {
+				t.Fatalf("the conversation's notice of a held stop promises a wake: %q", conv)
+			}
+		})
+	}
+}
