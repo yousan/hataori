@@ -82,8 +82,9 @@ window after the last relevant completion** (including the 5-second quiet
 period and notice delivery). These are operator bounds, not runtime guarantees.
 For B, require at least 15 minutes remaining in the same clock hour. Finish
 before the hour changes; do not manipulate the real clock or wait overnight.
-For L allow at most four supervisor sends per worker, eight total. At any
-bound, unexpected approval/question, failed launch, provider stop, background
+For L allow at most four supervisor sends per worker, eight total: let the
+permitted fourth sends complete and observe them, but prohibit any fifth send.
+At a time deadline, an exceeded send cap, unexpected approval/question, failed launch, provider stop, background
 work or unrelated input, stop the fixture and retain the exact hold as NOT RUN
 for assertions not established. An observed forbidden extra wake/cycle or
 duplicate notice is FAIL even if the operator then stops it.
@@ -122,8 +123,13 @@ Preserve positions and timestamps, scope/thread aliases, session/turn identity,
 input provenance/key, completion outcome and background count. Count actual
 `turn_started` events, not model claims or visible final reports. Match a
 worker's supervisor-origin input (`from: supervisor:<scope>`) to its started
-turn and `turn_ended`, then to the accepted wake input/key and start in the
-supervisor's own thread. Inspect the wake's actual digest coverage: a key's
+turn and `turn_ended`, then to the accepted wake's daemon-log receipt, input
+and eventual start in the supervisor's own thread. The call key is on
+`turn_started`, not `input`; correlate those events by session/turn identity.
+Wake acceptance and its loop notice can precede that
+wake's `turn_started` (for example when resuming an asleep session); correlate
+the subsequent start without requiring it to exist at the notice timestamp.
+Inspect the wake's actual digest coverage: a key's
 high event position alone is insufficient when a wake names only selected
 workers. Several worker ends covered by one wake count as one cycle for that
 worker. Different workers keep separate counts even when they share a wake.
@@ -168,10 +174,13 @@ publishing evidence locations.
    expected; no `Its sends and starts are refused` suffix is expected here.
 4. Within the same hour, send one last worker ACK request and capture its
    completion. Observe a further 60 seconds: still three supervisor turns and
-   exactly one budget notice total. These two held completions are independent
-   opportunities to expose an extra wake or duplicate notice. Stop before the
-   next hour; natural next-hour release and restart durability are not live
-   claims of this bounded run.
+   exactly one budget notice total. While the gate's hold timer is active,
+   this unasked worker's later completion is folded into the pending work;
+   it does not independently trigger another budget admission check. This
+   extends the observation for extra turns/notices, but does not prove notice
+   deduplication across repeated gate evaluations. Stop before the next hour;
+   natural next-hour release and restart durability are not live claims of
+   this bounded run.
 
 FAIL: a fourth automatic supervisor turn in the same hour, wrong limit/usage
 or hold boundary, no notice after an observed gate hold and completed delivery
@@ -240,7 +249,7 @@ assertion to changing limits or later windows.
    accepted supervisor send starts its turn after the reset, that turn ends,
    and an accepted own-thread wake covers that completion. Preserve all three
    event positions and the wake's coverage. Initial human-started completions
-   can seed the relay but are not cycles. Multiple worker completions folded
+   are bootstrap only and are not relayed or counted. Multiple worker completions folded
    into one wake do not justify assuming a particular total number of global
    wakes; count coverage per worker.
 4. At the accepted wake completing cycle **3** for A, expect one notice for
@@ -254,13 +263,19 @@ assertion to changing limits or later windows.
    Here N is that worker's real fixture number, scrubbed to its stable alias
    for publication. Require exactly **two delivered loop notices**, one per
    worker. Their timing is tied to acceptance of each third wake, even before
-   another completion is dropped.
+   its turn starts or another completion is dropped.
 5. That final accepted wake may still send again: the guard drops later
    worker completions, it does not prohibit supervisor sends. Permit at most
    one fourth accepted send to each worker under the preauthorized relay.
    Capture both fourth completions. Over the subsequent 60 seconds require
    **no accepted cycle 4/wake covering either stopped worker**, and still
-   exactly one notice per worker. If the natural relay sends no fourth input,
+   exactly one notice per worker. Retain complete fixture daemon logs through
+   this window: no new `turn_started` alone cannot establish non-acceptance.
+   A `supervisor woken` receipt (scope/thread/covered position) must be matched
+   to the eventual input/digest and start key to determine worker coverage.
+   If receipt completeness, acceptance or coverage cannot be established,
+   mark this assertion NOT RUN; do not count an unstarted accepted wake as
+   successfully dropped. If the natural relay sends no fourth input,
    mark the dropped-completion probe NOT RUN; do not claim observed dropping
    from silence without a completed probe or add human inputs to force it.
 
@@ -272,7 +287,8 @@ An input delivered inside a worker's turn excludes that turn. If human action
 is needed, stop and record the new reset; do not include reset behavior from
 issue #879 or PR #1855, erase event history, or continue old cycle numbers.
 
-FAIL: a notice before that worker reaches 3 accepted cycles, a missing/wrong
+FAIL: a notice before acceptance of that worker's third covering wake (not
+merely before its `turn_started`), a missing/wrong
 notice at cycle 3 after the delivery window, duplicate notice for the same
 worker/reset, or an accepted fourth wake covering a stopped worker with no
 intervening reset. More than four sends to either worker fails the experiment's
