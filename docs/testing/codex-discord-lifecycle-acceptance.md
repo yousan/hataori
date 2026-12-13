@@ -18,6 +18,7 @@ Do not import unmerged implementation or repeat the merged adapter checks.
 | Contract | Merged source / existing test |
 | --- | --- |
 | Installed CLI and unchanged login; adapter boundary | [Overview 3.4](../design/overview.md#34-decision), [5.3](../design/overview.md#53-agent-adapter), [Appendix E Codex](../design/overview.md#codex) |
+| Discord intents and channel permissions | [Requirements](../../README.md#requirements), [Discord driver](../../internal/surface/discord/driver.go) |
 | Agent selection, scope defaults and order precedence | [Configuration](../configuration.md), [config parser](../../internal/instance/config.go), [TestAgentConfigSelectionAndDefaults](../../internal/instance/agent_config_test.go), [TestAgentAndItsDefaultsFromTheTriggerLineOrTheScope](../../internal/chat/model_test.go) |
 | Launch, environment filtering and command-line trust override | [Codex adapter](../../internal/agent/codex/adapter.go), [TestCodexStartsAndAnswers](../../cmd/hataori/e2e_codex_test.go) |
 | Follow-up and native conversation resume | [Codex codec](../../internal/agent/codex/codec.go), [TestCodexFollowUpContinuesTheSameThread / TestCodexIdlePeriodSleepsAndTheNextPostResumes](../../cmd/hataori/e2e_codex_criteria_test.go) |
@@ -144,7 +145,15 @@ part of this procedure. Retain evidence and work when ownership is uncertain.
    The adapter's launch trust override prevents a workspace trust write to
    user `config.toml`; it does not stop Codex from loading project settings.
    The configured sandbox is not evidence of isolation by itself.
-5. In its own foreground terminal start only the fixture daemon:
+5. Before starting, verify the operator-supplied bot already meets the
+   [Discord requirements](../../README.md#requirements): Message Content
+   privileged intent enabled and, in **both** fixture channels, View Channel,
+   Read Message History, Create Public Threads, Send Messages in Threads,
+   Attach Files, and Add Reactions (for lamps, as the driver documents).
+   A gateway connection alone does not prove these permissions. Missing
+   prerequisites leave the affected cases NOT RUN; this procedure does not
+   authorize changing an existing application or server's permissions.
+   In its own foreground terminal start only the fixture daemon:
 
    ```sh
    hataori run --root "$fixture_root"
@@ -230,8 +239,11 @@ fails an attempted case, while an absent prerequisite is NOT RUN.
    Expected: one new Discord thread linked to one hataori thread/workspace,
    current session `agent: codex`, a nonempty native conversation ID, one
    completed caller turn and exactly one final `scope-start` answer in that
-   Discord thread. Record the configured adapter model/effort and reported
-   values as well; the agent's prose identifying itself is insufficient.
+   Discord thread. Record the configured adapter model/effort and the CLI's
+   displayed values separately. ThreadInfo can retain the requested values
+   until the agent reports them; label that fallback instead of calling it
+   independent proof of the actual model/effort. The agent's prose identifying
+   itself is insufficient.
    Source: selection/config tests in the source table and
    `TestCodexStartsAndAnswers`; supporting live step `TestRealCodex/start`.
 2. **Order selection and start.** In `CHANNEL_ORDER` (whose configured agent is
