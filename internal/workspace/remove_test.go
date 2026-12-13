@@ -2993,6 +2993,8 @@ func TestRefuseProcessUsingTheDirectory(t *testing.T) {
 
 // Captured from lsof on a Linux process with PR_SET_DUMPABLE=0. The PID
 // is replaced with 12345 and NUL bytes are written as \0 in the capture.
+// The test substitutes its own PID, because a process that has exited is
+// ignored on the last attempt and refusing at once needs one that exists.
 func TestRefuseUnreadableLsofCapture(t *testing.T) {
 	data, err := os.ReadFile("testdata/lsof-nondumpable-linux.txt")
 	if err != nil {
@@ -3001,7 +3003,8 @@ func TestRefuseUnreadableLsofCapture(t *testing.T) {
 	for _, noFD := range []bool{false, true} {
 		t.Run(fmt.Sprintf("NOFD only=%v", noFD), func(t *testing.T) {
 			x := newRemoval(t)
-			capture := string(data)
+			pid := strconv.Itoa(os.Getpid())
+			capture := strings.ReplaceAll(string(data), "12345", pid)
 			if noFD {
 				var lines []string
 				for _, line := range strings.Split(capture, "\n") {
@@ -3021,7 +3024,7 @@ func TestRefuseUnreadableLsofCapture(t *testing.T) {
 			t.Setenv("PATH", bin+string(filepath.ListSeparator)+os.Getenv("PATH"))
 			err := x.check()
 			wantRefusal(t, err, UnknownUse, "")
-			if detail := err.(*Refusal).Detail; !strings.Contains(detail, "process 12345 ") || !strings.Contains(detail, "Permission denied") {
+			if detail := err.(*Refusal).Detail; !strings.Contains(detail, "process "+pid+" ") || !strings.Contains(detail, "Permission denied") {
 				t.Fatalf("refusal must explain the unreadable process: %s", detail)
 			}
 		})
@@ -3029,7 +3032,11 @@ func TestRefuseUnreadableLsofCapture(t *testing.T) {
 }
 
 // A descriptor closing during lsof's scan invalidates that whole proof.
-// A fresh, complete proof may succeed; persistent failures still refuse.
+// A fresh, complete proof may succeed. When it vanishes in every attempt,
+// the last one reads it again from procfs: a descriptor that still does not
+// exist holds nothing. A permission-denied process that exists refuses at
+// once; one that has exited (a PID no process can have) is ignored on the
+// last attempt.
 func TestRetryProcessProofAfterADescriptorVanishes(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Linux procfs descriptor captures")
@@ -3040,20 +3047,37 @@ func TestRetryProcessProofAfterADescriptorVanishes(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name, capture, calls string
+		pid                  string // replaces 12345 in the nondumpable capture; "" is this process
 		refuse               bool
 		wantCalls            int
 	}{
-		{"before", "lsof-vanished-descriptor-linux.txt", "1", false, 4},
-		{"after", "lsof-vanished-descriptor-linux.txt", "2", false, 4},
-		{"every before", "lsof-vanished-descriptor-linux.txt", "1|3|5", true, 6},
-		{"every after", "lsof-vanished-descriptor-linux.txt", "2|4|6", true, 6},
-		{"permission denied", "lsof-nondumpable-linux.txt", "1", true, 2},
+		{"before", "lsof-vanished-descriptor-linux.txt", "1", "", false, 4},
+		{"after", "lsof-vanished-descriptor-linux.txt", "2", "", false, 4},
+		{"every before", "lsof-vanished-descriptor-linux.txt", "1|3|5", "", false, 6},
+		{"every after", "lsof-vanished-descriptor-linux.txt", "2|4|6", "", false, 6},
+		{"permission denied", "lsof-nondumpable-linux.txt", "1", "", true, 2},
+		{"exited process", "lsof-nondumpable-linux.txt", "1|3|5", "4194304", false, 6},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			x := newRemoval(t)
 			data, err := os.ReadFile(filepath.Join("testdata", tc.capture))
 			if err != nil {
 				t.Fatal(err)
+			}
+			pid := "12345"
+			if tc.capture == "lsof-vanished-descriptor-linux.txt" {
+				// The last attempt reads the descriptor again from this host's
+				// procfs. Name a process that cannot exist, so that the result
+				// does not depend on the host: Linux PIDs are below
+				// PID_MAX_LIMIT, at most 4194304.
+				data = bytes.ReplaceAll(data, []byte("12345"), []byte("4194304"))
+			}
+			if tc.capture == "lsof-nondumpable-linux.txt" {
+				pid = tc.pid
+				if pid == "" {
+					pid = strconv.Itoa(os.Getpid())
+				}
+				data = bytes.ReplaceAll(data, []byte("12345"), []byte(pid))
 			}
 			capture := filepath.Join(x.tmp, "capture")
 			if err := os.WriteFile(capture, bytes.ReplaceAll(data, []byte(`\0`), []byte{0}), 0o600); err != nil {
@@ -3073,7 +3097,7 @@ func TestRetryProcessProofAfterADescriptorVanishes(t *testing.T) {
 			err = x.check()
 			if tc.refuse {
 				wantRefusal(t, err, UnknownUse, "")
-				if detail := err.(*Refusal).Detail; !strings.Contains(detail, "process 12345") {
+				if detail := err.(*Refusal).Detail; !strings.Contains(detail, "process "+pid) {
 					t.Fatal(detail)
 				}
 			} else if err != nil {
@@ -3129,6 +3153,9 @@ func TestSyntheticExecutableLookupEligibility(t *testing.T) {
 type syntheticProcessProof struct {
 	Top, Calls, FaultCalls, Scenario string
 	PID, Thread, FD, Kind, Name      string
+	// ScenarioCalls, if set, are the calls that report the scenario's
+	// records instead of FaultCalls.
+	ScenarioCalls string
 }
 
 // A private test-binary subprocess models the policy boundary. It reads only
@@ -3170,6 +3197,10 @@ func TestSyntheticProcessProofLsofHelper(t *testing.T) {
 		fail()
 	}
 	active := slices.Contains(strings.Split(cfg.FaultCalls, ","), strconv.Itoa(call))
+	scenario := active
+	if cfg.ScenarioCalls != "" {
+		scenario = slices.Contains(strings.Split(cfg.ScenarioCalls, ","), strconv.Itoa(call))
+	}
 	if (cfg.Scenario == "command failure before" && call == 1) || (cfg.Scenario == "command failure after" && call == 2) {
 		fmt.Fprintln(os.Stderr, "synthetic lsof command failure")
 		os.Exit(1)
@@ -3232,8 +3263,10 @@ func TestSyntheticProcessProofLsofHelper(t *testing.T) {
 		out.WriteByte('\n')
 	}
 	if active {
+		// "{call}" lets each call report a different descriptor.
+		n := strconv.Itoa(call)
 		process(cfg.PID, cfg.Thread)
-		file(cfg.FD, cfg.Kind, "", "", cfg.Name)
+		file(strings.ReplaceAll(cfg.FD, "{call}", n), cfg.Kind, "", "", strings.ReplaceAll(cfg.Name, "{call}", n))
 	}
 	dev, ino := fmt.Sprintf("0x%x", id.dev), strconv.FormatUint(id.ino, 10)
 	if active && cfg.Scenario == "mismatched inode" {
@@ -3250,15 +3283,15 @@ func TestSyntheticProcessProofLsofHelper(t *testing.T) {
 		process(parent, thread)
 		file(held, "DIR", dev, ino, cfg.Top)
 	}
-	if active && cfg.Scenario == "in use" {
+	if scenario && cfg.Scenario == "in use" {
 		process("54321", "")
 		file("cwd", "DIR", dev, ino, cfg.Top)
 	}
-	if active && cfg.Scenario == "in use file" {
+	if scenario && cfg.Scenario == "in use file" {
 		process(cfg.PID, "")
 		file("9", "REG", dev, ino, cfg.Top+"/file")
 	}
-	if active && cfg.Scenario == "unidentified file" {
+	if scenario && cfg.Scenario == "unidentified file" {
 		process("54321", "")
 		file("9", "REG", "", "", "/synthetic/outside")
 	}
@@ -3309,6 +3342,22 @@ func TestSyntheticExecutableLookupProof(t *testing.T) {
 		{"noncanonical", "1", "", openFile{pid: "012345", fd: "txt", kind: "unknown", name: "/proc/012345/exe (readlink: No such file or directory)"}, UnknownUse, "lsof cannot inspect", 2},
 		{"zero", "1", "", openFile{pid: "0", fd: "txt", kind: "unknown", name: "/proc/0/exe (readlink: No such file or directory)"}, UnknownUse, "lsof cannot inspect", 2},
 		{"invalid", "1", "", openFile{pid: "invalid", fd: "txt", kind: "unknown", name: "/proc/invalid/exe (readlink: No such file or directory)"}, UnknownUse, "lsof cannot inspect", 2},
+		// A descriptor that closed between lsof's readlink and its stat.
+		{"stat closed before", "1", "", openFile{pid: "12345", fd: "8", kind: "unknown", name: "/synthetic/file (stat: No such file or directory)"}, "", "", 4},
+		{"stat closed after", "2", "", openFile{pid: "12345", thread: "23456", fd: "8", kind: "unknown", name: "socket (stat: No such file or directory)"}, "", "", 4},
+		{"lstat closed before", "1", "", openFile{pid: "12345", fd: "8", kind: "unknown", name: "/synthetic/file lstat: No such file or directory) (stat: No such file or directory)"}, "", "", 4},
+		{"stat permission", "1", "", openFile{pid: "12345", fd: "8", kind: "unknown", name: "/synthetic/file (stat: Permission denied)"}, UnknownUse, "stat: Permission denied", 2},
+		{"stat other errno", "1", "", openFile{pid: "12345", fd: "8", kind: "unknown", name: "/synthetic/file (stat: Input/output error)"}, UnknownUse, "Input/output error", 2},
+		{"lstat permission", "1", "", openFile{pid: "12345", fd: "8", kind: "unknown", name: "/synthetic/file lstat: Permission denied) (stat: No such file or directory)"}, UnknownUse, "lstat: Permission denied", 2},
+		{"lstat other errno", "1", "", openFile{pid: "12345", fd: "8", kind: "unknown", name: "/synthetic/file lstat: Input/output error) (stat: No such file or directory)"}, UnknownUse, "Input/output error", 2},
+		{"stat after readlink error", "1", "", openFile{pid: "12345", fd: "8", kind: "unknown", name: "/proc/12345/fd/8 (readlink: Permission denied) (stat: No such file or directory)"}, UnknownUse, "readlink: Permission denied", 2},
+		{"stat twice", "1", "", openFile{pid: "12345", fd: "8", kind: "unknown", name: "/synthetic/file (stat: Permission denied) (stat: No such file or directory)"}, UnknownUse, "stat: Permission denied", 2},
+		{"stat without target", "1", "", openFile{pid: "12345", fd: "8", kind: "unknown", name: " (stat: No such file or directory)"}, UnknownUse, "lsof cannot inspect", 2},
+		{"stat suffix", "1", "", openFile{pid: "12345", fd: "8", kind: "unknown", name: "/synthetic/file (stat: No such file or directory) extra"}, UnknownUse, "lsof cannot inspect", 2},
+		{"stat cwd", "1", "", openFile{pid: "12345", fd: "cwd", kind: "unknown", name: "/synthetic/dir (stat: No such file or directory)"}, UnknownUse, "lsof cannot inspect", 2},
+		{"stat txt", "1", "", openFile{pid: "12345", fd: "txt", kind: "unknown", name: "/synthetic/file (stat: No such file or directory)"}, UnknownUse, "lsof cannot inspect", 2},
+		{"stat mem", "1", "", openFile{pid: "12345", fd: "mem", kind: "unknown", name: "/synthetic/file (stat: No such file or directory)"}, UnknownUse, "lsof cannot inspect", 2},
+		{"stat NOFD", "1", "", openFile{pid: "12345", fd: "NOFD", kind: "unknown", name: "/synthetic/file (stat: No such file or directory)"}, UnknownUse, "lsof cannot inspect", 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tmp := t.TempDir()

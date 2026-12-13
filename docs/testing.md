@@ -216,6 +216,10 @@ production behavior changes are part of #275.
 
 `go test ./...` never runs a real agent CLI. It uses captures of real output under each adapter's `testdata/`, and fake binaries. The checks below run the installed CLI on purpose, and only when asked for.
 
+The [tmux start, exit and server-loss procedure](testing/tmux-start-acceptance.md)
+prepares #1307's live acceptance record. Its execution requires the owner's
+authorized isolated environment; the document contains no live result.
+
 ## Codex
 
 ### The live check

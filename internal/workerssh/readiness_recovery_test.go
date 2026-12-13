@@ -3,7 +3,6 @@ package workerssh
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -14,15 +13,8 @@ import (
 	"github.com/yousan/hataori/internal/workerproto"
 )
 
-func TestReadinessHostProcess(t *testing.T) {
-	if len(os.Args) < 3 || os.Args[len(os.Args)-2] != "readiness-host" {
-		return
-	}
-	if err := host.Run(os.Args[len(os.Args)-1]); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
-	os.Exit(0)
+func readinessHostCommand() host.Command {
+	return host.Command{Path: os.Args[0], Args: []string{"readiness-host"}, Env: []string{}}
 }
 
 // This calls the production main probe, including its health-before-inventory
@@ -37,7 +29,7 @@ func TestMainProbeRecoversResidentReadiness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	command := host.Command{Path: os.Args[0], Args: []string{"-test.run=^TestReadinessHostProcess$", "--", "readiness-host"}, Env: []string{}}
+	command := readinessHostCommand()
 	opts := worker.Options{Config: &worker.Config{}, HostCommand: command, BootID: func() (string, error) { return "boot-recovery", nil }}
 	resident, err := worker.Open(root, binding, opts)
 	if err != nil {

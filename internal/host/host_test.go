@@ -19,8 +19,10 @@ import (
 )
 
 // The test binary is also the host and every command the tests run:
-// `<test binary> role <name> args...` runs one of the roles below.
+// `<test binary> role <name> args...` runs one of the roles below. Each
+// role, the host first, ends with the test run that started it (#2301).
 func TestMain(m *testing.M) {
+	proctest.EndWithTest()
 	if len(os.Args) > 2 && os.Args[1] == "role" {
 		os.Exit(role(os.Args[2], os.Args[3:]))
 	}

@@ -158,14 +158,14 @@ func TestLiveTrustFiles(t *testing.T) {
 		{"trust_files_mcp", map[string]string{".mcp.json": mcp},
 			agent.Spec{}, false, false},
 		// The hooks warning naming .claude/skills or .claude/agents, alone and
-		// with a settings file that declares hooks (#2225). The codec does not
-		// read it yet (#855): no TrustFiles, so that it sends no key.
-		{"trust_dir_hooks_skills", map[string]string{".claude/skills/x/SKILL.md": skill}, agent.Spec{}, false, true},
-		{"trust_dir_hooks_agents", map[string]string{".claude/agents/x.md": subagent}, agent.Spec{}, false, true},
+		// with a settings file that declares hooks (#2225). Recognition only
+		// (#2284): no key, and the start fails immediately naming the hooks.
+		{"trust_dir_hooks_skills", map[string]string{".claude/skills/x/SKILL.md": skill}, agent.Spec{}, false, false},
+		{"trust_dir_hooks_agents", map[string]string{".claude/agents/x.md": subagent}, agent.Spec{}, false, false},
 		{"trust_dir_hooks_skills_settings", map[string]string{".claude/skills/x/SKILL.md": skill, ".claude/settings.json": hooks},
-			agent.Spec{}, false, true},
+			agent.Spec{}, false, false},
 		{"trust_dir_hooks_agents_settings", map[string]string{".claude/agents/x.md": subagent, ".claude/settings.json": hooks},
-			agent.Spec{}, false, true},
+			agent.Spec{}, false, false},
 		// The dialog the CLI draws next when the file is trusted, with one
 		// server and with three (#2224): see mcpDialog.
 		{"trust_mcp_one", map[string]string{".mcp.json": mcp},
