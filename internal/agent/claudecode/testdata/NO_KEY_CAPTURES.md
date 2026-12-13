@@ -94,7 +94,8 @@ raw output. A successful collection test asserts no dialog recognition.
 
 The collector stops at the deadline, PTY EOF or an output cap (8 MiB or
 4096 chunks). It kills only the fresh process group created for that launch,
-then reaps its leader and joins the reader. It never signals a shared tmux
+then reaps its leader. Nonblocking reads with bounded polling keep the stop
+bounded even when another session retains a slave descriptor. It never signals a shared tmux
 server or an existing agent. Detached descendants that deliberately create
 another session are outside this process-group lifetime contract; the helper
 is for the ordinary foreground CLI, not arbitrary command execution.
@@ -148,5 +149,6 @@ is never stored as parser testdata. In raw terminal mode it records every
 stdin byte and reports its actual environment, cwd and process group.
 Tests check zero input, unmodified cursor/style bytes, private directory
 and environment isolation (including a version-like launch), exact fixture
-contents, deadline/EOF/output-limit termination, reaping, survival of an
-unrelated child and refusal of existing files/directories/dangling symlinks.
+contents and metadata, deadline/EOF/output-limit termination (also with a
+retained slave descriptor), reaping, survival of an unrelated child and
+refusal of existing files/directories/symlinks without metadata writes.

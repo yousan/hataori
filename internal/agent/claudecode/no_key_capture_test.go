@@ -4,16 +4,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/creack/pty"
+	"golang.org/x/sys/unix"
 )
 
 // These are setup definitions, not claimed observations of Claude's screen.
@@ -133,67 +134,73 @@ func recordNoKeyPTY(argv []string, fixture noKeyFixture, out string, bound time.
 	if err != nil {
 		return result, err
 	}
-	done := make(chan struct{})
-	readerDone := make(chan struct{})
 	defer func() {
-		close(done)
 		killErr := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		if killErr != nil && !errors.Is(killErr, syscall.ESRCH) {
-			err = errors.Join(err, killErr)
+			// Keep Wait bounded even if group signaling was refused. The
+			// direct child is still ours and has not been reaped.
+			cmd.Process.Kill()
 		}
 		terminal.Close()
-		<-readerDone
-		if waitErr := cmd.Wait(); waitErr != nil {
+		waitErr := cmd.Wait()
+		if waitErr != nil {
 			result.Exit = waitErr.Error()
 		}
-	}()
-	type read struct {
-		b   []byte
-		err error
-	}
-	reads := make(chan read)
-	go func() {
-		defer close(readerDone)
-		for {
-			b := make([]byte, 32*1024)
-			n, err := terminal.Read(b)
-			select {
-			case reads <- read{b[:n], err}:
-			case <-done:
-				return
-			}
-			if err != nil {
-				return
-			}
+		// Darwin can return EPERM for a group containing only zombies.
+		// Accept that pattern only after PTY EOF and a successful exit;
+		// other permission errors remain collection failures.
+		completedDarwin := runtime.GOOS == "darwin" && result.Stop == "pty-eof" && waitErr == nil && errors.Is(killErr, syscall.EPERM)
+		if killErr != nil && !errors.Is(killErr, syscall.ESRCH) && !completedDarwin {
+			err = errors.Join(err, killErr)
 		}
 	}()
-	timer := time.NewTimer(bound)
-	defer timer.Stop()
+	// Use nonblocking syscalls and bounded poll directly. os.File.Read can
+	// remain blocked on macOS even after Close if another session holds the
+	// slave. No goroutine, terminal query reply or PTY writer is needed.
+	fd := int(terminal.Fd())
+	if err := syscall.SetNonblock(fd, true); err != nil {
+		return result, err
+	}
+	deadline := time.Now().Add(bound)
+	poll := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
+	b := make([]byte, 32*1024)
 	for {
-		select {
-		case <-timer.C:
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
 			result.Stop = "deadline"
 			return result, nil
-		case r := <-reads:
-			if len(r.b) > 0 {
-				result.Chunks++
-				result.Bytes += len(r.b)
-				if err := noKeyWrite(filepath.Join(out, fmt.Sprintf("screen-%06d.raw", result.Chunks)), r.b); err != nil {
-					return result, err
-				}
-				if result.Bytes >= 8*1024*1024 || result.Chunks >= 4096 {
-					result.Stop = "output-limit"
-					return result, nil
-				}
+		}
+		if _, err := unix.Poll(poll, int(min(100, max(1, remaining.Milliseconds())))); err != nil {
+			if errors.Is(err, syscall.EINTR) {
+				continue
 			}
-			if r.err != nil {
-				// Linux returns EIO at PTY EOF, macOS returns io.EOF.
-				if !errors.Is(r.err, io.EOF) && !errors.Is(r.err, syscall.EIO) {
-					return result, r.err
-				}
-				result.Stop = "pty-eof"
+			return result, err
+		}
+		if poll[0].Revents == 0 {
+			continue
+		}
+		n, readErr := syscall.Read(fd, b)
+		if n > 0 {
+			result.Chunks++
+			result.Bytes += n
+			if err := noKeyWrite(filepath.Join(out, fmt.Sprintf("screen-%06d.raw", result.Chunks)), b[:n]); err != nil {
+				return result, err
+			}
+			if result.Bytes >= 8*1024*1024 || result.Chunks >= 4096 {
+				result.Stop = "output-limit"
 				return result, nil
 			}
+		}
+		if errors.Is(readErr, syscall.EAGAIN) || errors.Is(readErr, syscall.EINTR) {
+			continue
+		}
+		// Linux returns EIO at PTY EOF; macOS returns a zero-byte read.
+		if errors.Is(readErr, syscall.EIO) || (readErr == nil && n == 0) {
+			result.Stop = "pty-eof"
+			return result, nil
+		}
+		if readErr != nil {
+			return result, readErr
 		}
 	}
 }
@@ -274,24 +281,32 @@ func TestCollectNoKeyTrust(t *testing.T) {
 			}
 			out := filepath.Join(raw, scenario.Name)
 			argv := []string{command, "--permission-mode", "default"}
-			result, runErr := recordNoKeyPTY(argv, fixture, out, 15*time.Second)
-			metadata := struct {
-				Evidence     string        `json:"evidence"`
-				Version      string        `json:"cli_version"`
-				Scenario     noKeyScenario `json:"scenario"`
-				Config       string        `json:"config_json"`
-				Arguments    []string      `json:"arguments"`
-				Rows, Cols   int
-				BoundSeconds int            `json:"bound_seconds"`
-				Result       noKeyRecording `json:"result"`
-			}{"unclassified raw observation; manual inspection required", strings.TrimSpace(version.String()), scenario, noKeyOnboarding, argv[1:], 24, 80, 15, result}
-			if err := noKeyJSON(filepath.Join(out, "metadata.json"), metadata); err != nil {
+			result, err := captureNoKeyScenario(argv, fixture, out, 15*time.Second, scenario, strings.TrimSpace(version.String()))
+			if err != nil {
 				t.Fatal(err)
-			}
-			if runErr != nil {
-				t.Fatal(runErr)
 			}
 			t.Logf("raw observation only: %+v; no dialog or parser acceptance asserted", result)
 		})
 	}
+}
+
+// Save metadata only after this invocation successfully reserved and recorded
+// its output. In particular, a refused destination must receive no writes.
+func captureNoKeyScenario(argv []string, fixture noKeyFixture, out string, bound time.Duration, scenario noKeyScenario, version string) (noKeyRecording, error) {
+	result, err := recordNoKeyPTY(argv, fixture, out, bound)
+	if err != nil {
+		return result, err
+	}
+	metadata := struct {
+		Evidence     string         `json:"evidence"`
+		Version      string         `json:"cli_version"`
+		Scenario     noKeyScenario  `json:"scenario"`
+		Config       string         `json:"config_json"`
+		Arguments    []string       `json:"arguments"`
+		Rows         int            `json:"rows"`
+		Cols         int            `json:"cols"`
+		BoundSeconds float64        `json:"bound_seconds"`
+		Result       noKeyRecording `json:"result"`
+	}{"unclassified raw observation; manual inspection required", version, scenario, noKeyOnboarding, argv[1:], 24, 80, bound.Seconds(), result}
+	return result, noKeyJSON(filepath.Join(out, "metadata.json"), metadata)
 }

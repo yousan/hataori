@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
 	"golang.org/x/term"
 )
 
@@ -69,6 +71,18 @@ func TestNoKeyCaptureChild(t *testing.T) {
 			}
 		}
 	}()
+	if mode == "held-slave" {
+		conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: os.Getenv("HATAORI_HARNESS_SOCKET"), Net: "unix"})
+		if err != nil {
+			os.Exit(6)
+		}
+		// The parent test holds this descriptor beyond the CLI child's death.
+		// It remains responsible for closing it; no orphan helper is spawned.
+		if _, _, err := conn.WriteMsgUnix([]byte("harness slave"), unix.UnixRights(int(os.Stdin.Fd())), nil); err != nil {
+			os.Exit(7)
+		}
+		conn.Close()
+	}
 	fmt.Print(noKeyHarnessOutput)
 	if mode == "exit" {
 		return
@@ -145,14 +159,24 @@ func TestNoKeyCaptureIsolationAndNoInput(t *testing.T) {
 			}
 			out := filepath.Join(root, "output")
 			start := time.Now()
-			result, err := recordNoKeyPTY(noKeyChildCommand(t, "wait"), fixture, out, 750*time.Millisecond)
+			result, err := captureNoKeyScenario(noKeyChildCommand(t, "wait"), fixture, out, 750*time.Millisecond, scenario, "harness evidence only")
 			if err != nil || result.Stop != "deadline" || result.StdinBytes != 0 || time.Since(start) > 5*time.Second {
 				t.Fatalf("bounded capture: %+v, %v, %v", result, err, time.Since(start))
 			}
 			if got := readNoKeyChunks(t, out, result.Chunks); !bytes.Equal(got, []byte(noKeyHarnessOutput)) {
 				t.Fatalf("raw cursor/style bytes changed: %q", got)
 			}
-			b, err := os.ReadFile(filepath.Join(fixture.Dir, "harness-stdin.bin"))
+			b, err := os.ReadFile(filepath.Join(out, "metadata.json"))
+			var metadata struct {
+				Version  string         `json:"cli_version"`
+				Scenario noKeyScenario  `json:"scenario"`
+				Config   string         `json:"config_json"`
+				Result   noKeyRecording `json:"result"`
+			}
+			if err != nil || json.Unmarshal(b, &metadata) != nil || metadata.Version != "harness evidence only" || !reflect.DeepEqual(metadata.Scenario, scenario) || metadata.Config != noKeyOnboarding || metadata.Result != result {
+				t.Fatalf("missing or incorrect capture metadata: %s, %v", b, err)
+			}
+			b, err = os.ReadFile(filepath.Join(fixture.Dir, "harness-stdin.bin"))
 			if err != nil || len(b) != 0 {
 				t.Fatalf("expected zero stdin bytes: %q, %v", b, err)
 			}
@@ -212,7 +236,7 @@ func TestNoKeyCaptureRefusesExistingDestinations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, kind := range []string{"directory", "file", "dangling-symlink"} {
+	for _, kind := range []string{"directory", "file", "dangling-symlink", "directory-symlink"} {
 		t.Run(kind, func(t *testing.T) {
 			path := filepath.Join(root, kind)
 			switch kind {
@@ -222,6 +246,8 @@ func TestNoKeyCaptureRefusesExistingDestinations(t *testing.T) {
 				err = noKeyWrite(path, []byte("keep me"))
 			case "dangling-symlink":
 				err = os.Symlink(filepath.Join(root, "missing"), path)
+			case "directory-symlink":
+				err = os.Symlink(root, path)
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -229,8 +255,11 @@ func TestNoKeyCaptureRefusesExistingDestinations(t *testing.T) {
 			if _, err := prepareNoKeyFixture(path, noKeyScenarios()[0]); err == nil {
 				t.Fatal("accepted existing fixture destination")
 			}
-			if _, err := recordNoKeyPTY(noKeyChildCommand(t, "wait"), fixture, path, time.Second); err == nil {
+			if _, err := captureNoKeyScenario(noKeyChildCommand(t, "wait"), fixture, path, time.Second, noKeyScenarios()[0], "harness evidence only"); err == nil {
 				t.Fatal("accepted existing recording destination")
+			}
+			if _, err := os.Lstat(filepath.Join(path, "metadata.json")); err == nil {
+				t.Fatal("wrote metadata into a refused destination")
 			}
 			if _, err := os.Lstat(path); err != nil {
 				t.Fatal("existing destination removed:", err)
@@ -241,6 +270,73 @@ func TestNoKeyCaptureRefusesExistingDestinations(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestNoKeyCaptureBoundWithHeldSlave(t *testing.T) {
+	// A deliberately retained slave must not make deadline cleanup wait on
+	// a blocked read. Keep the socket path short enough for Darwin too.
+	socketDir, err := os.MkdirTemp("", "nk-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	socket := filepath.Join(socketDir, "s")
+	defer os.Remove(socketDir) // owned empty directory, after listener cleanup
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	listener.SetDeadline(time.Now().Add(3 * time.Second))
+	root := t.TempDir()
+	fixture, err := prepareNoKeyFixture(filepath.Join(root, "fixture"), noKeyScenario{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.Env = append(fixture.Env, "HATAORI_HARNESS_SOCKET="+socket)
+	type completion struct {
+		result noKeyRecording
+		err    error
+	}
+	finished := make(chan completion, 1)
+	argv := noKeyChildCommand(t, "held-slave")
+	go func() {
+		result, err := recordNoKeyPTY(argv, fixture, filepath.Join(root, "output"), 750*time.Millisecond)
+		finished <- completion{result, err}
+	}()
+	conn, err := listener.AcceptUnix()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	oob := make([]byte, unix.CmsgSpace(4))
+	_, n, _, _, err := conn.ReadMsgUnix(make([]byte, 32), oob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	messages, err := unix.ParseSocketControlMessage(oob[:n])
+	if err != nil || len(messages) != 1 {
+		t.Fatalf("slave descriptor message: %v, %v", messages, err)
+	}
+	fds, err := unix.ParseUnixRights(&messages[0])
+	if err != nil || len(fds) != 1 {
+		t.Fatalf("slave descriptor: %v, %v", fds, err)
+	}
+	syscall.CloseOnExec(fds[0])
+	slave := os.NewFile(uintptr(fds[0]), "harness-held-slave")
+	defer slave.Close()
+	select {
+	case got := <-finished:
+		if got.err != nil || got.result.Stop != "deadline" {
+			t.Fatalf("held slave bound: %+v, %v", got.result, got.err)
+		}
+	case <-time.After(3 * time.Second):
+		// Release our descriptor so a regressed blocking reader can finish;
+		// no detached or orphaned helper is needed for this negative control.
+		slave.Close()
+		<-finished
+		t.Fatal("capture did not finish at its deadline while slave remained open")
 	}
 }
 
@@ -268,6 +364,9 @@ func TestNoKeyCaptureTermination(t *testing.T) {
 			}
 			if err != nil || result.Stop != want {
 				t.Fatalf("termination: %+v, %v", result, err)
+			}
+			if mode == "exit" && result.Exit != "" {
+				t.Fatalf("successful child exit was lost: %+v", result)
 			}
 		})
 	}
