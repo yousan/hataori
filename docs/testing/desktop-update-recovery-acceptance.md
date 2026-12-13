@@ -102,6 +102,7 @@ command, a direct database edit, a PID lookup or a process signal.
 | S7 | A Windows app, a WSL launcher/keeper and a keeper observation collector (#1073). |
 | S8 | A verified, signed release candidate and its manifest from the updater pipeline (#1297), instead of a locally staged bundle. |
 | S9 | An invocation that interrupts an update at a chosen stage in a disposable fixture, and a fault seam to make recovery fail. Unit tests use private fault injection only. |
+| S10 | A read-only check that a retained versioned bundle is present and still matches its manifest digests. `VerifySelection` is not that check: it also refuses a database schema newer than the bundle's manifest and runs `CheckHosts`, so after a schema-migrating update it reports rollback incompatibility, not lost binaries. |
 
 ## Authorization and disposable fixtures
 
@@ -163,8 +164,11 @@ instance database or a versioned binary.
 4. Without restarting the host, record: the same instance identity, the
    same host run identity, `CANDIDATE` as the running daemon version, the
    stored offsets not behind step 1, a terminal stream resumed from the
-   step 2 position with the same run part, and `CURRENT`'s binaries still
-   present and verifying (`VerifySelection`).
+   step 2 position with the same run part, and `CURRENT`'s versioned
+   bundle still present with unchanged manifest digests (S10). Record a
+   `VerifySelection` result for `CURRENT` separately, as rollback
+   compatibility: after a schema migration its refusal is expected and is
+   not a retention failure.
 5. For hooks, record which release each live hook invocation in `TURN`
    uses (S4). A hook still on `CURRENT` must find its binary present.
 6. Let `TURN` finish. Expected: the final marker appears once in events,
@@ -253,7 +257,7 @@ continuity, and none is duplicated here.
 
 | Row | Requirement | Supporting tests and helpers at the baseline | Remaining integration observation | Seams |
 | --- | --- | --- | --- | --- |
-| R1 | Turn survives install and daemon replacement; host/hook binaries and offsets retained; no loss or duplicate | `TestDesktopHostedFixture` with `runtime-main.mjs` (hosted macOS, fake turn, same host run, resumed terminal position, one post, old selection verifies); `TestReplacementWaitsForOwnedChildAndRespectsStop`; `TestHostCompatibilityBindsComputedPrivateEndpoint`; binary-retention and binary-inventory tests | The real update path (not a direct `Select`), attempt receipts, stored offsets, hook references, both platforms on a real device | S1, S2, S3, S4, S5, S8 |
+| R1 | Turn survives install and daemon replacement; host/hook binaries and offsets retained; no loss or duplicate | `TestDesktopHostedFixture` with `runtime-main.mjs` (hosted macOS, fake turn, same host run, resumed terminal position, one post, old selection verifies with no schema migration); `TestReplacementWaitsForOwnedChildAndRespectsStop`; `TestHostCompatibilityBindsComputedPrivateEndpoint`; binary-retention and binary-inventory tests | The real update path (not a direct `Select`), attempt receipts, stored offsets, hook references, binary integrity independent of schema compatibility, both platforms on a real device | S1, S2, S3, S4, S5, S8, S10 |
 | R2 | Updates preserve Stop and never start a stopped instance | `TestStoppedSurvivesSelectionAndReopen`; `TestUpdateSelectionPreservesIntent`; `TestUpdateSelectionRejectsInterleavedStopAndReplacement`; update-recovery Stop cases; hosted `persistent-stop` step | Stop across the real update flow and a login/app restart on a device | S1, S2 |
 | R3 | Continuous WSL keeper; shutdown is interruption, not survival | keeper-handoff tests (overlap, relay loss, confirmed shutdown, malformed plans) | Everything: no Windows app or keeper exists | S7 |
 | R4 | Interruption before selection is reconciled without replay | update-recovery restart/pending/unknown cases; `TestUpdateAttemptRestartAndExactReplay`; `TestUpdateAttemptIndependentPendingSurvivesLostUnacknowledgedTail`; `TestUpdateAttemptFaultsRetainUncertaintyAndLeaveInstanceUntouched` | A real interrupted process and restart on each platform | S1, S2, S6, S9 |
@@ -287,7 +291,7 @@ Each platform cell records `actual; status; evidence location`.
 | Row | Expected observation | macOS | Windows/WSL |
 | --- | --- | --- | --- |
 | R1 identity | Same instance and host run; candidate daemon running | UNRUN | UNRUN |
-| R1 binaries | Current release and hook binaries present and verifying | UNRUN | UNRUN |
+| R1 binaries | Current release and hook binaries present with unchanged digests (S10); rollback compatibility recorded separately | UNRUN | UNRUN |
 | R1 offsets | Stored offsets and terminal position not behind; same run | UNRUN | UNRUN |
 | R1 no loss/duplicate | Each marker once in events, surface and dashboard; no input replay | UNRUN | UNRUN |
 | R2 Stop during update | Selection changed, intent `stopped`, no daemon, hosts unchanged | UNRUN | UNRUN |
