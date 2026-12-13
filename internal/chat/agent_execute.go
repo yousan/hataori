@@ -95,10 +95,17 @@ func (f *FrontEnd) agentSwitch(ctx context.Context, c surface.Command) error {
 	}
 	api := f.API(control.Caller{Webhook: c.Author.Kind == surface.Webhook, From: f.from(c.Author), Scopes: f.scopesIn(c.Conv.Channel),
 		May: control.OpRead | control.OpStart})
-	_, err = api.SwitchAgent(ctx, control.SwitchAgentRequest{ID: t.ID, Key: agentSwitchKey(c),
+	sid, err := api.SwitchAgent(ctx, control.SwitchAgentRequest{ID: t.ID, Key: agentSwitchKey(c),
 		Agent: intent.Agent, Model: intent.Model, Effort: intent.Effort})
 	thread := strconv.FormatInt(int64(t.ID), 10)
 	switch {
+	case err != nil && sid != 0:
+		// The switch was recorded, so the thread shows its switched-agent
+		// line; only starting the new session's agent failed.
+		f.Log.Error("agent: switched, but the new agent did not start", "thread", int64(t.ID), "session", sid,
+			"agent", intent.Agent, "err", err)
+		return f.answer(ctx, c, agentExecuteText(language, agentExecuteNotStarted,
+			map[string]string{"agent": intent.Agent, "thread": thread}))
 	case err == nil:
 		return f.agentSwitched(ctx, c)
 	case errors.Is(err, control.ErrForbidden):
@@ -130,7 +137,8 @@ func (f *FrontEnd) agentSwitched(ctx context.Context, c surface.Command) error {
 	return nil
 }
 
-// The answers of a /agent switch that was not made.
+// The answers of a /agent switch that was not made, and of one made whose
+// new agent did not start.
 type agentExecuteLine string
 
 const (
@@ -140,6 +148,7 @@ const (
 	agentExecuteUnknownEffort agentExecuteLine = "agentexecute.unknown_effort"
 	agentExecuteRefused       agentExecuteLine = "agentexecute.refused"
 	agentExecuteError         agentExecuteLine = "agentexecute.error"
+	agentExecuteNotStarted    agentExecuteLine = "agentexecute.not_started"
 )
 
 // agentExecuteText renders line in language, English when language is empty
@@ -168,10 +177,13 @@ func agentExecuteText(language string, line agentExecuteLine, params map[string]
 }
 
 // agentExecuteEnglish is the last resort when the embedded catalog cannot
-// be read: one line that still says nothing was switched.
+// be read: one line that still says whether the thread was switched.
 func agentExecuteEnglish(line agentExecuteLine, params map[string]string) string {
-	if line == agentExecuteBusy {
+	switch line {
+	case agentExecuteBusy:
 		return "Thread #" + params["thread"] + " is busy: /agent switches only an idle thread for now. Nothing was switched or queued."
+	case agentExecuteNotStarted:
+		return "Thread #" + params["thread"] + " switched to " + params["agent"] + ", but its agent did not start."
 	}
 	return "Nothing was switched."
 }

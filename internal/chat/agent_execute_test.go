@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -23,7 +24,15 @@ import (
 // daemon's does, so that the core's SwitchAgent runs in full.
 type switching struct {
 	*starts
-	st *store.Store
+	st   *store.Store
+	fail error // returned by Start, after it is recorded, when set
+}
+
+func (r *switching) Start(ctx context.Context, l core.Launch) error {
+	if err := r.starts.Start(ctx, l); err != nil {
+		return err
+	}
+	return r.fail
 }
 
 func (r *switching) Supersede(ctx context.Context, _ int64, end func(*store.Tx) error) error {
@@ -170,6 +179,28 @@ func TestAgentCommandSwitchesAnIdleWorkerThread(t *testing.T) {
 	}
 	if h := f.runner.handed(); len(h) != 0 {
 		t.Errorf("handed %q to the agent", h)
+	}
+}
+
+// A switch that is recorded but whose new agent does not start is not
+// reported as not made: the thread shows its switched-agent line, and the
+// owner is told the new agent did not start.
+func TestAgentCommandReportsASwitchWhoseAgentDidNotStart(t *testing.T) {
+	f, id, d := switchFront(t, "")
+	f.core.Runner.(*switching).fail = errors.New("no agent here")
+	conv := f.conv(id)
+	c := f.command(conv, fake.Person(owner), "sw1", agentCommand, switchArgs("other", "", "")...)
+	f.postedUntil(t, id, "This thread switched to other.")
+	f.settled(t, conv)
+	want := fmt.Sprintf("Thread #%d switched to other, but the new agent did not start. The reason is in the log.", id)
+	if got := answersTo(f.driver, conv, c); len(got) != 1 || got[0] != want {
+		t.Errorf("answered %q, want %q", got, want)
+	}
+	if n := f.replacements(t, id); n != 1 {
+		t.Errorf("%d replacements, want 1", n)
+	}
+	if len(d.finishes) != 0 {
+		t.Errorf("dismissed %+v; the failed start is answered", d.finishes)
 	}
 }
 

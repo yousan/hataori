@@ -40,5 +40,12 @@
     "ja": "切り替えていません。エラーが起きました。内容はログにあります。",
     "params": [],
     "kind": "text"
+  },
+  {
+    "id": "agentexecute.not_started",
+    "en": "Thread #{{.thread}} switched to {{.agent}}, but the new agent did not start. The reason is in the log.",
+    "ja": "スレッド #{{.thread}} は {{.agent}} に切り替わりましたが、新しいエージェントが起動しませんでした。理由はログにあります。",
+    "params": ["thread", "agent"],
+    "kind": "text"
   }
 ]

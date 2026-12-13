@@ -19,6 +19,7 @@ var agentExecuteParams = map[string][]string{
 	"agentexecute.unknown_effort": {"effort", "efforts"},
 	"agentexecute.refused":        {"agent", "thread"},
 	"agentexecute.error":          {},
+	"agentexecute.not_started":    {"agent", "thread"},
 }
 
 // The family has exactly its entries, as text in both languages, each
