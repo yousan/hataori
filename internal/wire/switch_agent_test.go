@@ -326,14 +326,18 @@ func TestSwitchAgentRefusalsOverTheWire(t *testing.T) {
 	}
 }
 
-// Main's 4.15 daemon has thread text marks but no SwitchAgent operation.
-func TestSwitchAgentNeverSendsTo415(t *testing.T) {
-	var written bytes.Buffer
-	c := &Client{daemon: "4.15", peer: newPeer(&written, nil)}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	_, err := c.SwitchAgent(ctx, control.SwitchAgentRequest{ID: 7, Key: "switch", Agent: "other"})
-	if err == nil || !strings.Contains(err.Error(), "4.16") || written.Len() != 0 {
-		t.Fatalf("SwitchAgent sent to a 4.15 daemon or hid the version requirement: %v, wrote %q", err, written.String())
+// Daemons through main's 4.16 do not have the SwitchAgent operation.
+func TestSwitchAgentNeverSendsBefore417(t *testing.T) {
+	for _, version := range []string{"4.15", "4.16"} {
+		t.Run(version, func(t *testing.T) {
+			var written bytes.Buffer
+			c := &Client{daemon: version, peer: newPeer(&written, nil)}
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			_, err := c.SwitchAgent(ctx, control.SwitchAgentRequest{ID: 7, Key: "switch", Agent: "other"})
+			if err == nil || !strings.Contains(err.Error(), "4.17") || written.Len() != 0 {
+				t.Fatalf("SwitchAgent sent to a %s daemon or hid the version requirement: %v, wrote %q", version, err, written.String())
+			}
+		})
 	}
 }

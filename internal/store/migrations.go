@@ -945,6 +945,7 @@ var migrations = []Migration{
 	{Name: "supervisor_reminders.thread", Up: execAll(
 		`ALTER TABLE supervisor_reminders ADD COLUMN thread INTEGER`,
 	)},
+	trustGeneration,
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {

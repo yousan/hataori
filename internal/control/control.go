@@ -243,7 +243,7 @@ type API interface {
 	// thread with a running turn or anything else in flight is busy. A
 	// refusal changes nothing. The same key switches once and returns the
 	// session it started. On the wire it is the operation SwitchAgent.
-	// Since 4.16.
+	// Since 4.17.
 	SwitchAgent(ctx context.Context, r SwitchAgentRequest) (int64, error)
 	// Link shows the thread in one more conversation and returns its link
 	// (design, section 5.2). It is checked like Send: the caller's person
@@ -717,7 +717,7 @@ type StartRequest struct {
 	Since time.Time `json:"-"`
 }
 
-// SwitchAgentRequest is the argument of API.SwitchAgent. Since 4.16.
+// SwitchAgentRequest is the argument of API.SwitchAgent. Since 4.17.
 type SwitchAgentRequest struct {
 	ID     ThreadID `json:"id"`               // the worker thread
 	Key    string   `json:"key"`              // safe to repeat: the same key switches once

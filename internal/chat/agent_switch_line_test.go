@@ -1,0 +1,56 @@
+package chat
+
+import "testing"
+
+// An owner switch names the new agent in the scope's language, once. Other
+// replacement reasons retain their line, even when they include an agent.
+func TestAnAgentSwitchPostsOneLine(t *testing.T) {
+	for _, tc := range []struct{ language, want string }{
+		{"en", "This thread switched to other-agent."},
+		{"ja", "このスレッドは other-agent に切り替わりました。"},
+	} {
+		t.Run(tc.language, func(t *testing.T) {
+			f := newFront(t, workspaces{})
+			// The scope wins over the instance's language.
+			f.fe.Language = "ja"
+			if tc.language == "ja" {
+				f.fe.Language = "en"
+			}
+			sc := f.fe.Scopes[channel]
+			sc.Language = tc.language
+			f.fe.Scopes[channel] = sc
+			id, _ := f.started(t)
+			stop := f.showing(t)
+			f.event(t, id, "session_replaced", map[string]any{
+				"new_session": 2, "reason": "agent switched", "agent": "other-agent",
+			})
+			for _, reason := range []string{"cannot resume", "unknown reason"} {
+				f.event(t, id, "session_replaced", map[string]any{
+					"new_session": 3, "reason": reason, "agent": "other-agent",
+				})
+			}
+			// These choices before a turn have no replacement line.
+			for _, reason := range []string{"trusted", "without project settings"} {
+				f.event(t, id, "session_replaced", map[string]any{
+					"new_session": 4, "reason": reason, "agent": "other-agent",
+				})
+			}
+			f.event(t, id, "text", map[string]any{"text": "marker", "final": false})
+			want := "the prompt|" + tc.want + "|" + ReplacedLine + "|" + ReplacedLine + "|marker"
+			if got := texts(f.postedUntil(t, id, "marker")); got != want {
+				t.Fatalf("thread shows %q, want %q", got, want)
+			}
+			stop()
+
+			// Replaying the events does not post the switch line again.
+			if _, err := f.fe.Outbox.Store.DB.Exec(`DELETE FROM chat_cursors`); err != nil {
+				t.Fatal(err)
+			}
+			f.showing(t)
+			f.event(t, id, "text", map[string]any{"text": "after replay", "final": false})
+			if got := texts(f.postedUntil(t, id, "after replay")); got != want+"|after replay" {
+				t.Fatalf("thread after replay shows %q, want %q", got, want+"|after replay")
+			}
+		})
+	}
+}
