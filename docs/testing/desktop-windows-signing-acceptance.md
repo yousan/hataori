@@ -233,9 +233,9 @@ operator's own processes.
    output matches the manifest: version, commit, schema, control protocol and
    host capability. The command prints these without opening an instance. The
    helper has no version command; do not invent one or run its relay against
-   a real root. Its version needs a reviewed observation too. This needs a reviewed seam that names where the
-   installed Linux binaries live and how the operator may observe them; none
-   exists, so this step stays UNRUN. When it exists, run only through an
+   a real root; its version needs a reviewed observation too. Both need a
+   reviewed seam that names where the installed Linux binaries live and how
+   the operator may observe them; none exists, so this step stays UNRUN. When it exists, run only through an
    argument array such as `wsl.exe --distribution <disposable> --user <test-user>
    --exec <installed-daemon> desktop metadata`, never through a shell string.
 7. After installation and first launch, repeat step 1. The default
