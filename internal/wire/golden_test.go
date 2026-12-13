@@ -70,7 +70,7 @@ var eventData = map[control.EventKind]string{
 	"usage":                `{"cache_read":1200,"cache_write":300,"context_size":200000,"context_used":45000,"input":800,"model":"opus","output":150,"session":3,"turn":12}`,
 	"login_lost":           `{"agent":"claude-code","outage":1,"thread":7}`,
 	"machine_availability": `{"machine":"build","state":"away","since":1700000000000,"reason":"transport"}`,
-	"machine_action":       `{"action":"stop","state":"pending","reason":"No stop has been performed; waiting for reconciliation."}`,
+	"machine_action":       `{"action":"stop","state":"refused","reason":"the original request is no longer open","reason_code":"not_open"}`,
 	"placement":            `{"machine":"build","pending":false,"reason":""}`,
 	"login_restored":       `{"agent":"claude-code","outage":1,"scopes":["C0123"],"threads":[7]}`,
 	"session_replaced":     `{"agent":"codex","new_session":4,"reason":"agent switched","session":3}`,
