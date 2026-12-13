@@ -28,7 +28,8 @@ func TestLoopGuardHeldMessageResets(t *testing.T) {
 
 // A person's message in a conversation that the usage limit held is no
 // reset, as the same message is not when it is not held: the stopped
-// thread's turn end after the wake that gave it still wakes nothing.
+// thread's turn end after the conversation's wake that gave it still wakes
+// nothing.
 func TestLoopGuardHeldConversationMessageDoesNotReset(t *testing.T) {
 	t.Parallel()
 	loopGuardHeld(t, true)
@@ -123,7 +124,14 @@ func loopGuardHeld(t *testing.T, conversation bool) {
 	stop()
 	stop, owner, sv = wt.start(t)
 	wt.until(t, end.Add(time.Minute))
-	got := wt.woken(t, owner, sv.ID, wakes+1)[wakes]
+	recipient, delivered := sv.ID, wakes+1
+	if conversation {
+		// An already-started conversation receives its own kept input
+		// (#2019); it still does not reset the scope's loop guard.
+		recipient, delivered = talk, 1
+		wt.settle(t, "the conversation's wake with the kept message", func() bool { return len(wt.wakes(t, talk)) == 1 })
+	}
+	got := wt.woken(t, owner, recipient, delivered)[delivered-1]
 	if !strings.Contains(got, "\n> reply held hello\n") {
 		t.Fatalf("the wake after the stop does not give the person's message:\n%s", got)
 	}
@@ -141,8 +149,8 @@ func loopGuardHeld(t *testing.T, conversation bool) {
 	wt.read(t, wt.ended(t, w, 5))
 	if conversation {
 		wt.settle(t, "the waker", func() bool { return true })
-		if got := wt.wakes(t, sv.ID); len(got) != wakes+1 {
-			t.Fatalf("the wakes after w's turn end: %q; want none, as w is still stopped", got[wakes+1:])
+		if got := wt.wakes(t, sv.ID); len(got) != wakes {
+			t.Fatalf("the own wakes: %q; want %d, as the conversation's input is its own and w is still stopped", got, wakes)
 		}
 	} else {
 		wt.settle(t, "w's wake after the person's kept message", func() bool { return len(wt.wakes(t, sv.ID)) >= wakes+2 })
