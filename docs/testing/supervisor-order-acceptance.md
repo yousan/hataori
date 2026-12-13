@@ -19,7 +19,9 @@ run, record the tested commit and recheck these sources at that revision:
 | Supervisor authority and channel manager acceptance | [Overview section 7.1](../design/overview.md#71-supervisor-agent) and [Appendix E](../design/overview.md#supervisor-the-channels-development-manager) |
 | Instance, people, supervisor and forge configuration | [Configuration](../configuration.md#scopessupervisor), [GitHub](../configuration.md#forgesgithub), [parser](../../internal/instance/config.go), [GitHub adapter](../../internal/forge/github/github.go) |
 | Actual supervisor tool names and arguments | [MCP definitions](../../internal/supervisor/mcp.go) |
+| Fresh own-thread wakes and durable order context | [Supervisor instruction layer](../../internal/supervisor/layer.md) |
 | Proposal approval, reserved retry key and outcomes | [Core proposal implementation](../../internal/core/proposal.go), [proposal events](../protocol.md#event-proposal_made), [decision events](../protocol.md#event-proposal_answered) |
+| Collecting permitted tool arguments and results | [Tool lifecycle events](../protocol.md#event-tool_started), [Claude activity projection](../../internal/agent/claudecode/activity.go), [CLI event reader](../../cmd/hataori/main.go) |
 | Forge repository boundary, author filtering and rendered evidence | [Reader](../../internal/supervisor/forge.go), [rendering](../../internal/supervisor/mcp_forge.go), [permission verification](../../internal/forge/github/permissions.go), [check resolution](../../internal/forge/github/github.go) |
 | Fake integration coverage, not live evidence | [TestSupervisorForgeTools](../../cmd/hataori/e2e_supervisor_forge_test.go), [approved starts/sends](../../cmd/hataori/e2e_supervisor_autonomy_test.go), [proposal recovery](../../internal/core/proposal_test.go) |
 | Existing review and landing requirements | [Testing and merge gate](../testing.md#the-merge-gate), [CI policy](../design/ci-policy.md), [parent issue](https://github.com/yousan/hataori/issues/1308) |
@@ -104,7 +106,7 @@ and any additional local requirements.
         "wake_every": "0",
         "report": "every",
         "mention": "never",
-        "instructions": "Track the approved fixture order. Verify its PR and exact-head checks through forge tools before reporting completion. An ACK or a worker turn ending is not task completion. Return exactly (quiet) on an automatic wake with no new actionable result."
+        "instructions": "Track the approved fixture order in notes/index.md and a named order note. Verify its PR and exact-head checks through forge tools before reporting completion. An ACK or a worker turn ending is not task completion. Return exactly (quiet) on an automatic wake with no new actionable result."
       }
     }
   ],
@@ -146,6 +148,15 @@ Use a unique, non-secret order marker and stable sanitized aliases for the
 supervisor, proposal, worker, follow-up and PR. The aliases must correlate all
 captures without publishing service IDs. Record times and event positions so a
 second observer can count starts, inputs, decisions and reports independently.
+For tool evidence, correlate `tool_started` and `tool_ended` by session and tool
+`id`, preserving their permitted `activity` arguments/results. Bind the pair
+to the supervisor thread and session's surrounding `turn_started`/`turn_ended`
+and turn number using event positions, and order it before the final `text`.
+Activity is optional, scrubbed and bounded; a tool
+name alone cannot prove which repository, SHA or checks were read. If required
+facts are missing or truncated, mark their verification NOT RUN and retain the
+limitation. Do not fill gaps from the supervisor's prose or export a private
+provider transcript or credential file to work around the missing activity.
 These are evidence states, not new wire-protocol status names:
 
 | Evidence state | Required observation | Insufficient by itself |
@@ -177,12 +188,35 @@ These are evidence states, not new wire-protocol status names:
    `$acceptance_root` and the thread numbers are operator-supplied fixture
    values. Record the ready supervisor and baseline worker count. Export only
    scrubbed relevant evidence, never the database or session credential files.
+   After each completed stage, save an event snapshot to a new private filename
+   chosen by the operator (never reuse an existing evidence file):
+
+   ```sh
+   (
+     set -C
+     hataori events --root "$acceptance_root" > "$new_event_capture"
+   )
+   ```
+
+   The CLI emits one JSON event per line, including positions, thread and event
+   data. Retain the relevant turn boundaries, proposal/decision/input events,
+   tool activity and final answers for the trace above. Pair this with private
+   chat captures to count actual delivered reports; events alone do not prove
+   a chat post. Scrub and independently review the selected excerpts before
+   publication. Insufficient activity leaves the affected assertion NOT RUN.
 
 2. **Propose, without starting.** In the supervisor's own chat thread ask it to
    propose exactly one ordinary worker start in the listed repository. Give the
    initial worker text explicitly: acknowledge the unique order marker, make no
    changes and wait for a follow-up. Also specify the later fixture task and its
-   completion criteria. Observe `start_thread` with `repo` and `text` (and any
+   completion criteria. Ask it to save the marker, exact repository, approved
+   task/authority boundaries, required check names and completion policy in a
+   named scoped order note, linked from `notes/index.md`, and record the pending
+   proposal there before this human turn ends. Verify the stored note through
+   its scoped file tools; do not merely accept a promise to remember. Own-thread
+   automatic wakes run in fresh conversations and cannot read this human
+   exchange unless its needed context was persisted. Observe `start_thread`
+   with `repo` and `text` (and any
    explicit `agent`, `model`, `effort`), one `proposal_made`, and the full literal
    approval display including repository, payload and resolved model/effort.
    Before approval the worker count must remain at baseline: no clone/start and
@@ -196,6 +230,8 @@ These are evidence states, not new wire-protocol status names:
    agent launch subsequently fails. Require the real worker's ACK of the marker
    before recording Delivered. Confirm one initial order receipt and one worker
    session start attributable to this proposal, separating later resumes.
+   In the approval/worker wake, verify it reads that order note and updates it
+   with the decision, same target worker and Delivered evidence before ending.
    Re-press the same decision if the real UI permits it; confirm no extra
    decision outcome, start or initial input. If the UI removes/disables it,
    record that fact and mark the live replay attempt NOT RUN; fake recovery
@@ -207,7 +243,11 @@ These are evidence states, not new wire-protocol status names:
    `send_to_thread` (`number`, `text`) to that same worker, authorizing only the
    predetermined fixture change, branch and draft PR. Explicitly approve that
    send as well. Record its proposal, decision, target, actual worker receipt
-   and bounded result; no second worker starts. A busy or unexpectedly
+   and bounded result; no second worker starts. Before this human turn ends,
+   require the updated order note/index to retain the approved follow-up scope,
+   target, PR discovery details and still-pending check/completion criteria.
+   Verify subsequent wakes use and update that record; an ACK never clears the
+   outstanding fixture task. A busy or unexpectedly
    question-blocked target is a hold/refusal, not successful delivery; inspect
    it before making a newly authorized attempt. A question is answered only
    through its intended approval flow. Do not use `act` to avoid approval.
@@ -221,11 +261,13 @@ These are evidence states, not new wire-protocol status names:
    when verifying that head. Use the checklist below before accepting any
    completion report. If the head moved, reread the PR and its new checks.
    If the worker supplies only a link or a success claim, completion remains
-   unverified until these reads occur.
+   unverified until these reads occur. Once verified, require the order note to
+   retain the exact PR/head/check evidence and mark that bounded order complete.
 
 6. **Observe a no-op automatic wake.** Once results are recorded and no order,
    question or required action is outstanding, ask the supervisor to set one
-   `set_reminder` (`at` in RFC 3339 with its zone, `note`) for a no-change status check, at least five
+   `set_reminder` (`at` in RFC 3339 with its zone, `note`) for a no-change
+   status check that names the persisted completed order note, at least five
    minutes and at most seven days ahead. Record the returned reminder number,
    due time, actual wake input, started/ended wake turn and final answer.
    Predeclare the observation window long enough for the due time, `quiet`
@@ -292,6 +334,7 @@ output, fixture tests, this document's review or a previous run.
 | Disposable fixture/config aliases and configured repository | |
 | Order marker / supervisor thread / start proposal / worker thread aliases | |
 | Follow-up proposal / PR / exact PR head / check-policy references | |
+| Scoped order note / index references and observed revisions | |
 | Observation windows, budget/loop holds, current parent/review gates | |
 | Private raw-evidence location / scrubbed evidence location and scrub review | |
 
@@ -303,6 +346,7 @@ output, fixture tests, this document's review or a previous run.
 | Single start | One start, no duplicate initial input | | NOT RUN | |
 | Same-decision replay | No extra decision, start or input when replay is possible | | NOT RUN | |
 | Follow-up | Approved send, same worker, actual receipt, no second start | | NOT RUN | |
+| Durable wake context | Order note/index retains authority, target, pending criteria and verified result across fresh wakes | | NOT RUN | |
 | Forge facts before report | Correct repo/PR, matching current SHA and all required check/review facts | | NOT RUN | |
 | Complete bounded result | Task criteria and evidence verified before precise report | | NOT RUN | |
 | No-op wake | Observed automatic wake ends `(quiet)`, zero spurious reports | | NOT RUN | |
