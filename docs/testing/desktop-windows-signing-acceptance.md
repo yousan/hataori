@@ -70,12 +70,12 @@ store export or signing-service credentials. Do not dump the environment or
 certificate stores, put secrets on a command line, or record a signing command.
 This procedure does not sign, buy, enroll, import or upload anything.
 
-Gate order: W1 and W2 are static checks on the
-delivered files, made before anything from the candidate is installed or run.
-W3 starts only when W1 and W2 are PASS. Both need a reviewed read-only seam
-that exposes the installer's contents without installing it; until one
-exists, W1, W2 and W3 stay UNRUN. W3 rechecks the installed copies. The runtime versions (W3 steps
-5 and 6) complete the parent's version clause together with W1; neither alone
+Gate order: W1 and W2 are static checks on the delivered files, made before
+anything from the candidate is installed or run. W3 starts only when W1 and W2
+are PASS. Both need a reviewed read-only seam that exposes the installer's
+contents without installing it; until one exists, W1, W2 and W3 stay UNRUN.
+W3 rechecks the installed copies. The runtime versions (W3 steps 5 and 6)
+complete the parent's version clause together with W1; neither alone
 satisfies it.
 
 Use one new record per source SHA, architecture and final installer SHA-256.
