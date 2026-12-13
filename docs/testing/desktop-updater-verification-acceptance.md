@@ -72,8 +72,13 @@ never stands in for another.
      projects, and no window shows it.
    Every layer-2 row stays `NOT RUN` until the parent's implementation
    provides these seams and the run records their exact revision.
-3. **Published updater-feed evidence.** The platform's own updater accepts a
-   published, signed feed and refuses a wrong or tampered one. Design §7.4 G
+3. **Published updater-feed evidence.** The platform's own updater receives
+   each platform's archive, package and metadata tied to one signed
+   app/daemon release (#1297's first criterion), and the explicit
+   check/download state rejects a wrong version or tampered content. How a
+   feed or its metadata is itself authenticated is not decided by the design
+   at the baseline; it stays with #1297's implementation and #1296's
+   decisions, and this document adds no requirement for it. Design §7.4 G
    reads macOS auto-update as requiring a signed app **(unverified)**, and
    §7.4 H holds public releases and feeds behind the signing/distribution
    gate (#1296). This layer is listed so it is not forgotten; nothing in it
@@ -83,8 +88,8 @@ Record the platforms separately:
 
 | Platform evidence | Layer 2 needs | Layer 3 needs | Present at the baseline |
 | --- | --- | --- | --- |
-| macOS arm64 and x64 | Candidate DMG/app with `desktop-manifest.json`; payload bytes for both executables; install into `<root>/bin/<version>/` | The updater's archive and feed for each architecture, signed under #1296's decision | `.dmg` packaging and the format-1 manifest (`platform` `darwin`), delivered only to an unpublished draft release; no update archive, no feed |
-| Windows (x64, Linux daemon in WSL) | Installer `.exe` with the bundled Linux daemon and manifest; keeper kept alive across replacement (§7.4 G) | The maker's update packages and metadata, signed under #1296's decision | Nothing: no Windows package, no update metadata. `Decode` accepts `platform` `linux`, but `decodeUpdateManifest` and `verifyManifest` accept only `darwin` |
+| macOS arm64 and x64 | Candidate DMG/app with `desktop-manifest.json`; payload bytes for both executables; install into `<root>/bin/<version>/` | The updater's archive and feed for each architecture, tied to the signed release under #1296's decision | `.dmg` packaging and the format-1 manifest (`platform` `darwin`), delivered only to an unpublished draft release; no update archive, no feed |
+| Windows (x64, Linux daemon in WSL) | Installer `.exe` with the bundled Linux daemon and manifest; keeper kept alive across replacement (§7.4 G) | The maker's update packages and metadata, tied to the signed release under #1296's decision | Nothing: no Windows package, no update metadata. `Decode` accepts `platform` `linux`, but `decodeUpdateManifest` and `verifyManifest` accept only `darwin` |
 
 The Windows rows therefore stay `NOT RUN` at every layer until packaging
 exists. A Linux manifest accepted by `Decode` is not Windows package evidence.
@@ -154,7 +159,7 @@ the test does not check it.
 | L4 | Reader chunk larger than requested; invalid or stalled results | Rejects after one read | `verifyUpdatePayload` | PL `reader chunks larger than the requested bound are refused after one read`, `invalid, stalled and oversized reader results stop consumption` |
 | L5 | Malformed expectations (digest, length, bound, signal); an expectations accessor that throws | Malformed values reject `Invalid payload expectations`; a throwing accessor's own error propagates. Either way nothing is read and the reader is released | `verifyUpdatePayload` | PL `malformed expectations are refused before consumption and reader is released`; `expectation access failure still releases the transferred reader` |
 | L6 | Cancellation or deadline before, during, after reads; source or close failure | Rejects; never a receipt | `verifyUpdatePayload` | PL `cancellation before, during and after reads cannot yield success`, `pending reads honor supplied deadline cancellation and are released`, `immediate finite reads yield to scheduled cancellation before completion`, `source or close failures never produce a receipt` |
-| L7 | Manifest over 16384 bytes, or a view whose backing can grow | Throws `Invalid manifest byte length` / Go refusal | `decodeUpdateManifest`, `Decode` | MJ `enforces UTF-8, complete JSON, and inclusive byte bound`, `bounds actual bytes and refuses backing that can grow concurrently`; MG `TestByteBound` |
+| L7 | Manifest over 16384 bytes, or a view over shared backing (an unshared resizable buffer is accepted) | Throws `Invalid manifest byte length` / Go refusal | `decodeUpdateManifest`, `Decode` | MJ `enforces UTF-8, complete JSON, and inclusive byte bound`, `bounds actual bytes and refuses backing that can grow concurrently`; MG `TestByteBound` |
 
 ### Unknown or incompatible schema and host facts
 
@@ -216,9 +221,10 @@ mutant produced; a test that stays green with a guard removed is `FAIL` for
 that row and a gap to report on #1297, not a pass.
 
 Layer 2 and 3 have their own negative controls once their seams exist:
-installing with verification disabled, accepting an unsigned or tampered
-feed, or switching without the update lock must each be refused by a named
-check. They cannot be specified as commands now; record them `NOT RUN` with
+installing with verification removed, delivering a wrong-version or
+tampered artifact, or switching without the update lock must each make a
+named check fail. Which checks those are, and any feed authentication they
+include, is for #1297's implementation and #1296's decisions. They cannot be specified as commands now; record them `NOT RUN` with
 the missing seam as the reason.
 
 ## Running layer 1
