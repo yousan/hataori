@@ -67,7 +67,7 @@ func (a *api) switchChoices(ctx context.Context, id control.ThreadID) ([]string,
 	if kind != control.KindOrdinary || confined || foreign {
 		return refuse("the thread is not an ordinary owned worker")
 	}
-	if state == control.Closed {
+	if state == control.Closed || state == control.Removed {
 		return nil, fmt.Errorf("core: switch choices for thread %d: %w", id, ErrClosed)
 	}
 	if !workspace.Valid || workspace.String == "" {

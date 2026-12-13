@@ -278,6 +278,10 @@ func TestSwitchChoicesRefusals(t *testing.T) {
 		{name: "closed session", set: func(t *testing.T, f *fixture, id control.ThreadID) {
 			choiceExec(t, f, `UPDATE sessions SET state = 'closed' WHERE thread_id = ?`, id)
 		}, want: ErrClosed},
+		{name: "removed workspace retains its recorded path", set: func(t *testing.T, f *fixture, id control.ThreadID) {
+			choiceExec(t, f, `UPDATE threads SET state = 'removed', trash = 'trash/workspace' WHERE id = ?`, id)
+			choiceExec(t, f, `UPDATE sessions SET state = 'removed' WHERE thread_id = ?`, id)
+		}, want: ErrClosed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, id := choiceFixture(t, tc.machine)
