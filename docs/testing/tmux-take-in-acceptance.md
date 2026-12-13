@@ -64,6 +64,7 @@ Write `ROOT/config/hataori.json`, mode 600 (the daemon refuses any group or othe
     {"name": "supervisor", "ids": ["supervisor:<CHAN id>"]}
   ],
   "trigger": "!hataori",
+  "idle": "30m",
   "host_terminals": true,
   "scopes": [
     {
