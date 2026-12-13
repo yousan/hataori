@@ -102,7 +102,11 @@ Short names: **MJ** `update-manifest.test.mjs`, **MG** `desktopmanifest`
 `update-compatibility.test.mjs`, **OB** `update-observation.test.mjs`,
 **ST** `update-status.test.mjs`. CP cases are the named entries of its
 `cases` table; OB change cases run as `refuses <name> change during a host
-probe`, and OB bad cases as `no eligible observation for <name>`.
+probe`, and OB bad cases as `no eligible observation for <name>`. The OB bad cases
+assert only that the result is not eligible and has no observation, not
+its reason: where a row cites one (T7 `unverified candidate`, S13
+`unknown generation`, S14), the quoted reason is the implementation's, and
+the test does not check it.
 
 ### Matching release
 
