@@ -43,8 +43,10 @@ every difference with these sources.
 | Stored host-event and screen offsets | [runner](../../internal/runner/runner.go), [machines](../../internal/runner/machines.go) (`log_offset`, `screen_offset`) |
 | Hosted fake-turn replacement fixture | [runtime proof](../../desktop/test/runtime-main.mjs), [`TestDesktopHostedFixture`](../../cmd/hataori/desktop_hosted_test.go) |
 
-"Unwired" means that, at the baseline, no production source imports or calls
-the helper; only its own tests do. Each helper's comment limits it to advice
+"Unwired" means that, at the baseline, no production execution path reaches
+the helper: only its own tests and other unwired helpers call it
+(`update-observation.mjs` calls `update-compatibility.mjs`;
+`binary-inventory.mjs` calls `binary-retention.mjs`). Each helper's comment limits it to advice
 or evidence; none grants authority to switch, stop, delete, retry, roll back
 or start.
 
@@ -191,8 +193,11 @@ Requires S7; `BLOCKED` until #1073 supplies it.
    which both are present, owned and ready at the same generation.
 2. Expected: the old keeper is released only after that overlap, `WSL`
    never stops, and R1's expectations hold for `TURN`.
-3. With relay loss but no distribution shutdown, expected: wait, not
-   shutdown and not release. With a confirmed distribution shutdown
+3. Relay loss alone is not a distribution shutdown: record it, and expect
+   no shutdown or interruption claim. A release with the relay lost still
+   needs the same proven owned, ready overlap at the current generation;
+   with that overlap missing or the distribution state unknown, expected:
+   wait, not release. With a confirmed distribution shutdown
    (only on `WSL`, by its operator), expected: interrupted-session
    reconciliation, no claim that `TURN` survived and no input replay.
 
@@ -288,7 +293,7 @@ Each platform cell records `actual; status; evidence location`.
 | R2 Stop during update | Selection changed, intent `stopped`, no daemon, hosts unchanged | UNRUN | UNRUN |
 | R2 Stop interleaved | Guard refusal or Stop retained; never Start | UNRUN | UNRUN |
 | R3 keeper overlap | Release only after owned ready overlap; distribution continuous | n/a | UNRUN |
-| R3 relay loss / shutdown | Wait on relay loss; interrupted reconciliation on shutdown | n/a | UNRUN |
+| R3 relay loss / shutdown | Relay loss is not shutdown; release only with proven overlap, else wait; interrupted reconciliation on shutdown | n/a | UNRUN |
 | R4 before selection | Previous selection and revision; pending or reconcile; no retry | UNRUN | UNRUN |
 | R5 after selection | Postcondition required; unknown not retried; no rollback | UNRUN | UNRUN |
 | R6 unknown compatibility (per fact) | Refusal reason; nothing changed; no rollback offered | UNRUN | UNRUN |
