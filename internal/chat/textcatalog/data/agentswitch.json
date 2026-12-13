@@ -28,6 +28,15 @@
     "kind": "text"
   },
   {
+    "id": "agentswitch.switched",
+    "en": "This thread switched to {{.agent}}.",
+    "ja": "このスレッドは {{.agent}} に切り替わりました。",
+    "params": [
+      "agent"
+    ],
+    "kind": "text"
+  },
+  {
     "id": "agentswitch.reason_not_configured",
     "en": "the agent is no longer configured.",
     "ja": "そのエージェントは設定から外れています。",
