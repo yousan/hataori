@@ -2913,10 +2913,16 @@ func (f openFile) vanished() bool {
 // while it read it from procfs: readlink found nothing, or readlink found a
 // target and the stat after it found nothing. The latter is the target
 // followed by " (stat: No such file or directory)", sometimes after
-// "lstat: No such file or directory)".
+// " lstat: No such file or directory)". Any other error, also one before
+// these, is unfamiliar.
 func (f openFile) closedInLookup() bool {
-	return f.name == "/proc/"+f.descriptor()+" (readlink: No such file or directory)" ||
-		strings.HasSuffix(f.name, " (stat: No such file or directory)")
+	const missing = "No such file or directory"
+	if f.name == "/proc/"+f.descriptor()+" (readlink: "+missing+")" {
+		return true
+	}
+	target, ok := strings.CutSuffix(f.name, " (stat: "+missing+")")
+	target = strings.TrimSuffix(target, " lstat: "+missing+")")
+	return ok && target != "" && !strings.Contains(target, "stat: ") && !strings.Contains(target, "readlink: ")
 }
 
 // descriptor is where procfs has the file descriptor f, below /proc.
