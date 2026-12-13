@@ -49,7 +49,7 @@ not an instruction to edit an existing deployment.
 | `scopes[].supervisor.agent`, `model`, `effort` | Authorized `claude-code`, verified model and effort; record resolved values |
 | `scopes[].supervisor.autonomy` | `watch`, so the supervisor cannot send/start/interrupt workers |
 | `scopes[].supervisor.quiet` | Positive duration Q, recorded before start; select enough time for ten real acknowledgement turns, rather than assuming fake-agent timing |
-| `scopes[].supervisor.wake_every` | `0`, avoiding routine-end throttling |
+| `scopes[].supervisor.wake_every` | JSON string `"0"`, avoiding routine-end throttling |
 | `scopes[].supervisor.report`, `mention` | `every`, `never`; do not hide unsolicited reports with `needed` or `digest` |
 | `scopes[].supervisor.instructions` | Read-only observation; create no reminders or lookups; return exactly `(quiet)` on automatic wakes without an actionable result |
 | `idle` and supervisor budgets/loop guard | Record actual values and available headroom; retain finite protections and allow ordinary sleep/resume; any hold must be reported |
@@ -235,11 +235,23 @@ with the checked command below, using only the verified disposable number:
 hataori stop --root "$acceptance_root" "$fixture_thread_number"
 ```
 
-Record the interruption outside the measured intervals. End only the foreground
-daemon started for this fixture with Ctrl-C and confirm its own child/agent
-processes have ended through the operator's existing fixture process inventory.
-If a process remains, record it for the fixture owner; never use broad process
-kills, system services or another instance's root. Preserve configuration,
+Record the interruption outside the measured intervals. Drain any resulting
+wake and wait until the fixture threads are eligible to close: no running turn,
+open request or protected background task. Close S first, then A and B, repeating
+the checked command below for each verified disposable thread number:
+
+```sh
+hataori close --root "$acceptance_root" "$fixture_thread_number"
+```
+
+Confirm each close succeeds and the thread is closed. A refusal is a cleanup
+hold to record and resolve through the fixture owner, never permission to remove
+its files. Only then end the foreground daemon started for this fixture with
+Ctrl-C and confirm its own child/agent processes have ended through the
+operator's existing fixture process inventory. Stopping the daemon alone leaves
+agent sessions running; `stop` only interrupts a turn. If a process remains,
+record it for the fixture owner; never use broad process kills, system services
+or another instance's root. Preserve configuration,
 workspaces and captures for review. Do not run removal/reset commands or delete
 directories; disposal is the fixture owner's separately authorized work after
 checking retained work and evidence. No production data/configuration,
