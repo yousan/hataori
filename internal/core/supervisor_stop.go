@@ -65,8 +65,16 @@ func (c *Core) holdTx(ctx context.Context, tx *store.Tx, scope string, id contro
 			return fmt.Errorf("core: input of %v: %w", id, err)
 		}
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO supervisor_held (scope, thread, principal, text, at, outside) VALUES (?, ?, ?, ?, ?, ?)`,
-		scope, int64(id), string(caller.Principal), in.Text+control.FileLines(in.Files), c.now().UnixMilli(), string(outside))
+	// Which reader gives it is decided here, once: a conversation's own
+	// reader gives the messages written in it after its agent started, so
+	// that the answer comes back where it was asked (#2019). One written
+	// before it started, as the call that starts a conversation during the
+	// stop (#2034), stays with the supervisor's reader even when the agent
+	// starts before that reader carried it.
+	_, err := tx.ExecContext(ctx, `INSERT INTO supervisor_held (scope, thread, principal, text, at, outside, home)
+		VALUES (?, ?, ?, ?, ?, ?, coalesce((SELECT t.kind = 'conversation' AND coalesce((SELECT s.spec != '' FROM sessions s WHERE s.thread_id = t.id ORDER BY s.id DESC LIMIT 1), 0)
+			FROM threads t WHERE t.id = ?), 0))`,
+		scope, int64(id), string(caller.Principal), in.Text+control.FileLines(in.Files), c.now().UnixMilli(), string(outside), int64(id))
 	if err != nil {
 		return fmt.Errorf("core: input of %v: keeping it for the supervisor's next wake: %w", id, err)
 	}

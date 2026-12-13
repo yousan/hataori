@@ -418,6 +418,15 @@ type waking struct {
 	stop   time.Time
 	stopAt <-chan time.Time
 	people int
+	// told is the notice of the stop, for the threads a person wrote in
+	// during it (tellHeld); zero for the own reader before tellStop, and
+	// always for a conversation's.
+	told struct {
+		pos    uint64
+		thread control.ThreadID
+		until  time.Time
+		known  bool
+	}
 	// routine marks the turn ends in ended that are held for WakeEvery
 	// (holdRoutine), with the time of the thread's first held one; every is a step towards when they wake the supervisor
 	// by themselves, and everyDone the last such time that came. woke is
@@ -426,6 +435,10 @@ type waking struct {
 	every     <-chan time.Time
 	everyDone time.Time
 	woke      time.Time
+
+	// fallback is set while the own reader makes a wake for the fallback
+	// agent during the stop: it then gives the messages of every conversation.
+	fallback bool
 }
 
 func (w *Waker) clock() Clock {
@@ -549,6 +562,11 @@ func (w *Waker) run(ctx context.Context) error {
 				}
 			}
 			if r.w.target == 0 && r.stopStep() {
+				// Each thread a person wrote in since is told why nothing
+				// answers there.
+				if err := r.tellHeld(ctx); err != nil {
+					return err
+				}
 				continue
 			}
 			err = r.endStop(ctx)
@@ -609,6 +627,9 @@ func (r *waking) event(ctx context.Context, e control.Event) error {
 	}
 	if e.Thread == 0 {
 		return nil
+	}
+	if err := r.handedHeld(ctx, e); err != nil {
+		return err
 	}
 	if e.Pos <= r.pos && (e.Kind == TurnEnded || e.Kind == ApprovalAnswered || e.Kind == ProposalAnswered || failedStart(e)) {
 		// Covered by a wake already: one stored by the last run, sent again
@@ -779,6 +800,33 @@ func (r *waking) kind(ctx context.Context, id control.ThreadID) (control.ThreadK
 // empty reports whether nothing is folded.
 func (r *waking) empty() bool {
 	return len(r.ended) == 0 && len(r.decided) == 0 && len(r.stale) == 0 && !r.due && r.people == 0
+}
+
+// handedHeld lets the own reader take over the held messages of a
+// conversation that closed, removed or failed (ownsHeld), at e, its change of
+// state: its reader no longer gives them, and when the stop ended before,
+// no other event may come to make their wake (#2019).
+func (r *waking) handedHeld(ctx context.Context, e control.Event) error {
+	if r.w.target != 0 || e.Kind != "state" || r.stopped() {
+		return nil // a stop's end counts them (endStop)
+	}
+	var d struct{ To control.State }
+	json.Unmarshal(e.Data, &d) // the store checked the event against its schema
+	if !terminalHome(d.To) {
+		return nil
+	}
+	kind, err := r.kind(ctx, e.Thread)
+	if err != nil || kind != control.KindConversation {
+		return err
+	}
+	before := r.people
+	if err := r.countHeld(ctx); err != nil {
+		return err
+	}
+	if r.people > before && r.quiet == nil && r.sending == nil && r.later == nil && r.retry == nil {
+		r.quiet = r.w.clock().After(r.w.Quiet)
+	}
+	return nil
 }
 
 // closed reports whether e is a thread's change of state to closed.
@@ -1009,6 +1057,8 @@ func (r *waking) toldStale(ctx context.Context, e control.Event) (bool, error) {
 // attempt sends the stored wake, or makes one of what is folded and sends
 // it, unless the supervisor's thread cannot take it now.
 func (r *waking) attempt(ctx context.Context) error {
+	r.fallback = false
+	defer func() { r.fallback = false }()
 	if r.w.target != 0 {
 		if err := r.loadStop(ctx); err != nil {
 			return err
@@ -1043,6 +1093,9 @@ func (r *waking) attempt(ctx context.Context) error {
 			r.retry = r.w.clock().After(holdStep)
 			return nil
 		}
+		// A wake on the fallback agent during the stop gives every held
+		// message (ownsHeld): the conversations' own agents are stopped.
+		r.fallback = r.stopped()
 		if err := r.countHeld(ctx); err != nil {
 			return err
 		}
@@ -1105,7 +1158,7 @@ func (r *waking) attempt(ctx context.Context) error {
 			return err
 		}
 		r.sending = w
-		if err := r.store(ctx, carries, r.carriesReminders(ctx, w.key, w.reminders), r.carriesHeld(ctx, w.key, w.held)); errors.Is(err, errReminder) {
+		if err := r.store(ctx, carries, r.carriesReminders(ctx, w.key, w.reminders), r.carriesHeld(ctx, w.key, w.held)); errors.Is(err, errReminder) || errors.Is(err, errHeldTaken) {
 			r.sending = nil // made again, without it
 			return r.attempt(ctx)
 		} else if err != nil {
