@@ -16,6 +16,8 @@ import (
 	"github.com/yousan/hataori/internal/proctest"
 )
 
+const fixtureLifetimeEnv = "HATAORI_SSHD_FIXTURE_LIFETIME"
+
 // EndWithTest is the lifetime authority. Its same-executable helper has no
 // daemon children: when it exits, its stdout pipe closes and the guardian
 // uses KillHost to stop sshd before killing its connection process groups.
@@ -44,6 +46,9 @@ func fixtureSSHD(dir string) error {
 	}
 	defer lifetime.Wait()
 	defer stopLifetime.Close()
+	if err := recordFixturePID("lifetime.pid", lifetime.Process.Pid); err != nil {
+		return err
+	}
 	// Acknowledge EndWithTest's synchronous ancestry/identity lookup before
 	// allowing the fixture's parent to proceed (or deliberately kill itself).
 	var ready [6]byte
@@ -52,6 +57,7 @@ func fixtureSSHD(dir string) error {
 	}
 	ended := make(chan struct{})
 	go func() { io.Copy(io.Discard, watch); close(ended) }()
+	defer func() { stopLifetime.Close(); <-ended }()
 	log, err := os.OpenFile(filepath.Join(dir, "server.log"), os.O_CREATE|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
@@ -69,6 +75,9 @@ func fixtureSSHD(dir string) error {
 	pidFile := filepath.Join(dir, "daemon.pid")
 	defer proctest.KillHost(pidFile)
 	if err := os.WriteFile(pidFile, []byte(strconv.Itoa(command.Process.Pid)), 0600); err != nil {
+		return err
+	}
+	if err := recordFixturePID("daemon.pid", command.Process.Pid); err != nil {
 		return err
 	}
 	if err := json.NewEncoder(os.Stdout).Encode(command.Process.Pid); err != nil {
@@ -108,16 +117,19 @@ func startFixtureSSHD(t *testing.T, dir string, port int) *exec.Cmd {
 		t.Fatal(err)
 	}
 	done := make(chan struct{})
+	readDone := make(chan struct{})
 	var waitErr error
-	go func() { waitErr = command.Wait(); close(done) }()
+	// StdoutPipe must be fully read (or cancelled) before Wait closes it.
+	go func() { <-readDone; waitErr = command.Wait(); close(done) }()
 	t.Cleanup(func() {
+		ready.Close() // Also cancels a decoder stuck during startup failure.
 		control.Close()
 		select {
 		case <-done:
 			if waitErr != nil {
 				t.Errorf("sshd guardian: %v", waitErr)
 			}
-		case <-time.After(5 * time.Second):
+		case <-time.After(15 * time.Second):
 			// Identity-checked fallback, only this fixture's daemon group.
 			proctest.KillHost(filepath.Join(dir, "daemon.pid"))
 			command.Process.Kill()
@@ -126,14 +138,20 @@ func startFixtureSSHD(t *testing.T, dir string, port int) *exec.Cmd {
 		}
 	})
 	started := make(chan error, 1)
+	var daemon int
 	go func() {
+		defer close(readDone)
 		var pid int
 		err := json.NewDecoder(ready).Decode(&pid)
 		if err == nil && pid <= 1 {
 			err = fmt.Errorf("invalid daemon PID %d", pid)
 		}
+		daemon = pid
 		started <- err
 	}()
+	if err := recordFixturePID("guardian.pid", command.Process.Pid); err != nil {
+		t.Fatal(err)
+	}
 	select {
 	case err := <-started:
 		if err != nil {
@@ -153,6 +171,13 @@ func startFixtureSSHD(t *testing.T, dir string, port int) *exec.Cmd {
 			t.Fatalf("sshd guardian exited before readiness: %v", waitErr)
 		default:
 		}
+		// sshd writes its own pidfile only after binding its listener.
+		// A different process could have taken the released ephemeral port;
+		// TCP reachability alone must not acknowledge that process instead.
+		listening, ok := proctest.PID(filepath.Join(dir, "server.pid"))
+		if !ok || listening != daemon {
+			return false
+		}
 		c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 100*time.Millisecond)
 		if err != nil {
 			return false
@@ -161,4 +186,13 @@ func startFixtureSSHD(t *testing.T, dir string, port int) *exec.Cmd {
 		return true
 	})
 	return command
+}
+
+// Sacrificial runs record ownership as soon as each launch succeeds, so even
+// a startup failure can wait for guardian cleanup before removing its data.
+func recordFixturePID(name string, pid int) error {
+	if dir := os.Getenv(fixtureLifetimeEnv); dir != "" {
+		return os.WriteFile(filepath.Join(dir, name), []byte(strconv.Itoa(pid)), 0600)
+	}
+	return nil
 }

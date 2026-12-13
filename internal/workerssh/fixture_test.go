@@ -76,6 +76,9 @@ func newSSHFixture(t *testing.T, extra ...string) *sshFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) }) // Exclusively this fixture's new data.
+	if record := os.Getenv(fixtureLifetimeEnv); record != "" {
+		writePrivate(t, filepath.Join(record, "fixture-dir"), []byte(dir))
+	}
 	f := &sshFixture{t: t, dir: dir, user: me.Username, clientConfig: filepath.Join(dir, "client.conf")}
 	for _, name := range []string{"host", "client", "wrong"} {
 		if out, err := exec.Command(keygen, "-q", "-t", "ed25519", "-N", "", "-C", "worker-fixture", "-f", filepath.Join(dir, name)).CombinedOutput(); err != nil {

@@ -14,8 +14,6 @@ import (
 	"github.com/yousan/hataori/internal/proctest"
 )
 
-const fixtureLifetimeEnv = "HATAORI_SSHD_FIXTURE_LIFETIME"
-
 func TestDisposableSSHFixtureRun(t *testing.T) {
 	dir := os.Getenv(fixtureLifetimeEnv)
 	if dir == "" {
@@ -23,7 +21,6 @@ func TestDisposableSSHFixtureRun(t *testing.T) {
 	}
 	t.Cleanup(func() { writePrivate(t, filepath.Join(dir, "cleanup-ran"), []byte("yes")) })
 	f := newSSHFixture(t)
-	writePrivate(t, filepath.Join(dir, "fixture-dir"), []byte(f.dir))
 	w := f.ready(f.pool(Options{}), f.config())
 	stream, err := w.Open(context.Background())
 	if err != nil {
@@ -33,7 +30,9 @@ func TestDisposableSSHFixtureRun(t *testing.T) {
 	roundTrip(t, stream, request(f.binding, "health", "lifetime-health", nil))
 	w.mu.Lock()
 	client := w.current.command.Process.Pid
+	clientDir := w.current.dir
 	w.mu.Unlock()
+	writePrivate(t, filepath.Join(dir, "client-dir"), []byte(clientDir))
 	writePrivate(t, filepath.Join(dir, "client.pid"), []byte(strconv.Itoa(client)))
 	daemon, ok := proctest.PID(filepath.Join(f.dir, "server.pid"))
 	if !ok {
@@ -116,7 +115,7 @@ func TestSSHFixtureEndsWithItsTestRun(t *testing.T) {
 			}
 			t.Cleanup(func() { log.Close() })
 			run := exec.Command(os.Args[0], "-test.run=^TestDisposableSSHFixtureRun$", "-test.timeout=90s")
-			run.Env = append(os.Environ(), fixtureLifetimeEnv+"="+dir)
+			run.Env = append(os.Environ(), fixtureLifetimeEnv+"="+dir, "TMPDIR="+dir)
 			run.Stdout, run.Stderr = log, log
 			if err := run.Start(); err != nil {
 				t.Fatal(err)
@@ -127,12 +126,35 @@ func TestSSHFixtureEndsWithItsTestRun(t *testing.T) {
 			t.Cleanup(func() {
 				run.Process.Kill()
 				<-done
+				// The guardian needs daemon.pid until its cleanup has finished.
+				// Let it run first; only then apply identity-checked fallbacks.
+				guardian, haveGuardian := proctest.PID(filepath.Join(dir, "guardian.pid"))
+				if haveGuardian {
+					deadline := time.Now().Add(15 * time.Second)
+					for !proctest.Ended(guardian) && time.Now().Before(deadline) {
+						time.Sleep(10 * time.Millisecond)
+					}
+					if !proctest.Ended(guardian) {
+						proctest.KillHost(filepath.Join(dir, "daemon.pid"))
+						proctest.Kill(filepath.Join(dir, "guardian.pid"))
+					}
+				}
 				paths, _ := filepath.Glob(filepath.Join(dir, "*.pid"))
 				for _, path := range paths {
 					proctest.Kill(path)
 				}
-				if b, err := os.ReadFile(filepath.Join(dir, "fixture-dir")); err == nil {
-					os.RemoveAll(string(b)) // Only the directory this disposable fixture created.
+				for _, path := range paths {
+					if pid, ok := proctest.PID(path); ok {
+						eventually(t, "recorded fixture process cleanup", func() bool { return proctest.Ended(pid) })
+					}
+				}
+				for _, name := range []string{"fixture-dir", "client-dir"} {
+					if b, err := os.ReadFile(filepath.Join(dir, name)); err == nil {
+						// Only directories this disposable run created.
+						if err := os.RemoveAll(string(b)); err != nil {
+							t.Error(err)
+						}
+					}
 				}
 				if t.Failed() {
 					b, _ := os.ReadFile(log.Name())
