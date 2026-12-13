@@ -62,7 +62,12 @@ ordinary GUI-user context, approved device alias, test time and online/offline
 conditions. A hosted runner is not interactive real-Mac acceptance. Use only a
 disposable test account/instance with no production configuration or real work;
 installation or launching must not attach to another instance. Account/setup
-inputs and any login checks require their own existing authorization.
+inputs and any login checks require their own existing authorization. Reserve a
+separate authorized fresh installation environment for G4: G1–G3 preflight,
+including app diagnostics and CLI policy assessments, runs in the validation
+environment only. Record both environment aliases and their isolation evidence;
+prior execution/assessment must not carry into G4. If that separation cannot be
+established, keep G4 UNRUN rather than resetting system trust state.
 
 Each later result must carry the full G1 tuple, or reference its immutable record
 ID and tuple digest. A missing/wrong source, architecture, artifact checksum or
@@ -103,7 +108,18 @@ PASS while any required candidate identity field is still missing.
    executable bits and absence of group/other write bits. Repeat these checks
    against the final bundle; compare `commit` to the trusted source separately:
    the validator checks its syntax, not equality to an independently pinned SHA.
-4. After platform verification, use the existing window diagnostic
+4. Independently inspect the actual Mach-O CPU slices of the final app's
+   `Contents/MacOS/hataori` and nested Electron code, daemon and helper. Apple's
+   [architecture inspection](https://developer.apple.com/documentation/apple-silicon/building-a-universal-macos-binary)
+   uses `lipo -archs` on each executable path. Require the window executable's
+   actual architecture to match this architecture-specific package: `arm64`
+   for manifest `arm64`, `x86_64` for manifest `x64`. Nested code must contain
+   the required native slice and match the reviewed packaging inventory. Record
+   per-item slices and hashes; missing/wrong app or nested architecture is FAIL.
+   Do not infer Electron architecture from the host CPU, a version string,
+   matching Go binaries or successful execution through Rosetta.
+5. After platform verification, in the separate validation environment only,
+   use the existing window diagnostic
    `"$candidate_app/Contents/MacOS/hataori" --desktop-build-version` and bundled
    daemon diagnostic `"$candidate_resources/hataori" desktop metadata`, where
    the operator sets both paths to this candidate only. These do not start a
@@ -113,7 +129,7 @@ PASS while any required candidate identity field is still missing.
    identifier `io.hataori.desktop` and app version metadata; packaging uses
    `appVersion`/`buildVersion` and stamps the staged package version. The source
    `desktop/package.json` value `0.0.0` is not the packaged release version.
-5. The helper has no standalone version/metadata command: do not invent
+6. The helper has no standalone version/metadata command: do not invent
    `hataori-desktop-transport --version` or run its relay against a real root.
    Inspect both Go binaries' embedded build information with `go version -m`
    on their candidate paths for clean VCS revision and target architecture
@@ -193,15 +209,21 @@ build launch, a reused approval/cache, or a transfer without quarantine does not
 prove the intended first-install behavior. Missing clean/quarantine observation
 needs an approved environment/seam; do not clear system caches to manufacture it.
 
-After G1–G3, record the platform assessment using Apple's
-[assessment example](https://developer.apple.com/documentation/security/resolving-common-notarization-issues)
-(`spctl -vvv --assess --type exec "$candidate_app"`). Then open the exact DMG in
-Finder, install its `hataori.app` to the approved disposable location and launch
+After G1–G3 in the separate validation environment, open the exact DMG in
+Finder in the fresh G4 environment, install its `hataori.app` to the approved
+disposable location and launch
 that installed copy through Finder. Record any normal first-download confirmation,
 expected developer identity, successful opening of the app's first screen, and
 any rejection/dialog/crash. Recheck the installed app/manifest/binary identity
 against G1 and repeat signature verification there; record the original DMG
-checksum with all observations. A CLI assessment alone is insufficient.
+checksum with all observations. Only after recording that first Finder launch,
+record the CLI assessment of the installed app using Apple's
+[assessment example](https://developer.apple.com/documentation/security/resolving-common-notarization-issues)
+(`spctl -vvv --assess --type exec "$candidate_app"`, with this path now naming the
+installed copy). Do not run a CLI assessment or G1 app diagnostic in G4 before
+its first Finder launch: prior execution/evaluation may change approval/cache
+state. A later successful CLI assessment does not replace that first-launch
+evidence or erase a Finder rejection.
 
 Do not remove quarantine, disable Gatekeeper/SIP, use an override/open-anyway
 path, self-sign, or change trust settings. A security rejection is FAIL; stop and
@@ -231,7 +253,8 @@ Operator / reviewer aliases; execution time:
 Maintainer funding/distribution decision reference:
 #1073 completion/order reference; #1296 execution authorization:
 Credential configuration attestation reference (no secret values):
-Authorized device/environment reference; ordinary GUI user:
+Authorized validation and fresh-install environment aliases / separation evidence:
+Authorized device references; ordinary GUI user:
 OS version/build / CPU / Node, Go, Electron, Xcode and verification tool versions:
 Private delivery reference / unpublished status / quarantine observation:
 
@@ -244,6 +267,7 @@ Candidate tuple (required for every gate result):
   manifest format/platform/arch/version/commit:
   manifest schema/control_protocol/host_capability:
   window runtime/package/bundle versions and identifier:
+  window and nested-code Mach-O slices / hashes / expected-architecture comparison:
   daemon version/commit/schema/control_protocol/host_capability:
   helper version/VCS/build observation evidence:
   final daemon and helper hashes / manifest.files equality evidence:
@@ -258,7 +282,8 @@ G4 quarantined default-Gatekeeper installation/first launch | UNRUN | |
 G2 per-item inventory (path alias/hash/public signer reference/identifier):
 G2 verification and display exits; timestamp/runtime/entitlement evidence:
 G3 submission ID/status/log review; submitted digest/ticket validation evidence:
-G4 quarantine/default-policy/clean-state evidence; assessment exit/output:
+G4 quarantine/default-policy/clean-state evidence; no-prior-execution/assessment proof:
+G4 post-Finder CLI assessment exit/output:
 G4 Finder install/first-launch evidence; installed identity/signature recheck:
 G4 online/offline conditions and separately scoped observations:
 Outstanding blockers / missing invocation or observation seam / owning issue:
