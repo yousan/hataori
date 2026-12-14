@@ -69,9 +69,10 @@ sink's ACK deadline belong to #1277/#1304, outside this first-use slice.
 ## Input labels and capture inventory
 
 All labels below are synthetic aliases. Use one workspace W, own app A0/bot
-B0, other app A1 and its incoming-webhook author H1, allowed person P, guest
-G, enabled channel C1 and disabled channel C2. Configure H1 under P's
-`slack:<author-id>` and allow P in the fixture scope; G has no people entry.
+B0, other app A1 and its incoming-webhook author H1, allowed person P with
+human author U1, guest G, enabled channel C1 and disabled channel C2. Configure
+both `slack:<H1>` and `slack:<U1>` under P and allow P in both fixture scopes;
+G has no people entry. U1 supplies the human edits and button press.
 The own-app webhook and A1's ordinary bot remain excluded even if their IDs
 are listed under P. Never infer webhook provenance from displayed names or
 text. The decoder must establish it from accepted captures before core checks.
@@ -89,29 +90,34 @@ shape or missing provenance requires another capture, never guessed fields.
 | --- | --- | --- |
 | C-BOOT | Socket Mode hello/connection and `auth.test` identity/bootstrap request/response used by the eventual driver | **MISSING** |
 | C-WEB | Other-app incoming-webhook channel order and threaded reply; linked evidence distinguishing it from a human, another app's ordinary bot and an own-app webhook/post | **MISSING**; #341 includes the webhook scenarios, with ordinary-bot comparison still an acceptance gap |
-| C-EDIT | Original channel message, its edit, and original order plus its edit; preserve message identity and original/updated bodies. A captured reply edit alone does not establish channel-edit decoding | **MISSING**; channel-edit coverage must be supplied if the accepted inventory lacks it |
+| C-EDIT | Allowed human's original channel message, its edit, and original order plus its edit; preserve message identity and original/updated bodies. A captured reply edit alone does not establish channel-edit decoding | **MISSING**; channel-edit coverage must be supplied if the accepted inventory lacks it |
 | C-TEXT | Allowed author's ordinary text reply in a thread and associated root/time binding; use a captured webhook threaded reply for H1 | **MISSING** |
 | C-OUT | `chat.postMessage` channel/thread request/response and own-post event, `markdown` plus notification `text`, metadata and thread identity; reads/reconciliation used by the driver | **MISSING** |
 | C-BUTTON | Outgoing actions/buttons request/response, person press envelope with question message identity and opaque value, ACK, and `chat.update` request/response removing choices | **MISSING** |
 
 ## Case-to-assertion matrix
 
-Use a fresh fixture for each row. F, T and B first execute the accepted order
-setup O in their own fixture; E has the two isolated variants below. `Delta`
+Use a fresh fixture for each row. F first executes O in its own fixture.
+T/B reuse O's allowed-author/root setup with the order's `reply first` script
+replaced by `ask Which colour?` / `ask Which colour? -- red | green | blue`
+respectively. Their setup waits for a blocked turn, the stored open request
+and the posted question, not O's completed turn or `first` response. E has
+the two isolated variants below. `Delta`
 means since that case's recorded baseline, filtered by its thread/message/key.
 Surface observations are completed requests recorded by the local server, not
 only outbox intents. Store reads are restricted to the disposable instance.
-All zero assertions require the drain barriers described below.
+All exact-count assertions, including zero and one, are evaluated after the
+drain barriers described below, not at the first matching post or event.
 
 | Case / labelled input | Required capture categories | Observable daemon/store/surface result | Binary assertion |
 | --- | --- | --- | --- |
 | O: webhook order; H1/A1 in C1, unique message M1, trigger `!go repo:<fixture-repo> reply first` | C-BOOT, C-WEB, C-OUT: **MISSING** | Accepted core start identifies P from `slack:<H1>`; one workspace, one linked thread rooted at M1, one fake-agent session, prompt and final response in that thread | Exactly one `thread_created`, one thread/link/session/workspace and one `turn_ended` with `outcome=completion`; session ID nonempty, final `first` posted exactly once to M1's thread. Opening from this existing root posts no new channel parent. |
 | D: disabled channel; the same allowed H1 category and valid order, unique M2 in C2 | C-BOOT, C-WEB; C-OUT for the progress witness: **MISSING** | Driver processes/ACKs input but front end refuses the disabled scope; no work starts | Delta threads/links/sessions/workspaces/agent inputs and application reply posts all zero; fixture log has one `the scope is not enabled` refusal. |
 | G: guest order; unlisted G with the same verified webhook category in C1, unique M3 | C-BOOT, C-WEB; C-OUT for witness: **MISSING** | Core rejects guest before asking the surface to open a thread | Same zero deltas as D; one `a guest` refusal and no `thread_created` or `input` for M3. A stored inbound/refusal receipt alone is not a started workspace. |
-| E: edited order; E1 originally non-trigger M4 edited into a valid order; E2 accepted order M5 edited to a different prompt | C-BOOT, C-EDIT, C-WEB, C-OUT: **MISSING** | Edit produces no new `surface.Inbound` input; E1 remains unstarted; E2 retains its original start and prompt | E1: zero work/reply deltas. E2: one original thread/session/workspace and original `first` response only; edit adds zero `input`, `answer`, turns or starts and never runs the replacement prompt. |
+| E: edited order; allowed U1 in C1, E1 originally non-trigger M4 edited into a valid order; E2 accepted order M5 edited to a different prompt | C-BOOT, C-EDIT, C-OUT: **MISSING** | Edit produces no new `surface.Inbound` input; E1 remains unstarted; E2 retains its original start and prompt | E1: zero work/reply deltas. E2: one original thread/session/workspace and original `first` response only; edit adds zero `input`, `answer`, turns or starts and never runs the replacement prompt. |
 | F: same-session follow-up; H1 threaded reply M6, `reply second`, root from O | C-BOOT, C-WEB, C-TEXT, C-OUT: **MISSING** | Link resolves to O's thread; second input runs in its original workspace and agent conversation | Before/after same thread/link/workspace and nonempty `agent_session_id`, session count remains one; delta one input for M6, one completed turn and one final `second` response in that root. |
-| T: text answer; O's fake agent asks `Which colour?`; H1 replies M7 with `blue` only after request Q1 is open | C-BOOT, C-WEB, C-TEXT, C-OUT: **MISSING** | One open request, blocked turn, then text is delivered as Q1's answer through the ordinary core input path | One matching `answer` event with `text=blue`, Q1 no longer open, same session, and `answer: blue` posted exactly once; no second thread/session or unrelated open request is answered. |
-| B: button answer; O's fake agent asks `Which colour? -- red \| green \| blue`; P presses Q2's green choice on its posted question | C-BOOT, C-WEB, C-OUT, C-BUTTON: **MISSING** | Real driver ACKs and dispatches a selection bound to Q2's actual outgoing opaque token and message reference; core accepts the answer | One answer selecting green for Q2, same session and exactly one `answer: green` post; Q2 closes and its question is updated to remove choices and indicate `Answered: green`. ACK completion precedes callback admission. |
+| T: text answer; the T setup asks `Which colour?`; H1 replies M7 with `blue` only after request Q1 is open | C-BOOT, C-WEB, C-TEXT, C-OUT: **MISSING** | One open request, blocked turn, then text is delivered as Q1's answer through the ordinary core input path | One matching `answer` event with `text=blue`, Q1 no longer open, same session, and `answer: blue` posted exactly once; no second thread/session or unrelated open request is answered. |
+| B: button answer; the B setup asks `Which colour? -- red \| green \| blue`; U1/P presses Q2's green choice on its posted question | C-BOOT, C-WEB, C-OUT, C-BUTTON: **MISSING** | Real driver ACKs and dispatches a selection bound to Q2's actual outgoing opaque token and message reference; core accepts the answer | One answer selecting green for Q2, same session and exactly one `answer: green` post; Q2 closes and its question is updated to remove choices and indicate `Answered: green`. ACK completion precedes callback admission. |
 
 ## Deterministic local scheduling and observation
 
@@ -125,8 +131,10 @@ The following is a future fixture contract, not an existing helper/API:
 2. Use `t.TempDir` for the instance, bare repository, sockets and evidence.
    Select the fake agent with a controlled environment and no login relay or
    supervisor. Reserve immutable identities/message keys per row. Establish
-   connection/authentication and the initial empty catch-up cursor before
-   releasing input; a connected socket or startup sleep is insufficient.
+   connection/authentication and the initial empty catch-up cursor for enabled
+   C1 before releasing input; a connected socket or startup sleep is insufficient.
+   Disabled C2 has no startup catch-up cursor: observe its live dispatch/drain
+   rather than waiting for a cursor the front end does not create.
 3. Release one scripted envelope at a time per conversation. Record receive,
    ACK completion, callback admission/completion and outbound response completion
    with a monotonic sequence and elapsed time. ACK precedes sink work; wait
@@ -136,12 +144,16 @@ The following is a future fixture contract, not an existing helper/API:
    at/after the link's boundary and are not discarded as pre-link history.
 4. For O/F, wait for the matching completed turn **and** recorded final post;
    snapshot the thread/link/workspace/session before F. For T/B, wait for the
-   stored open request and the completed question post before sending its
-   answer. Record the exact request/session/message/token association. Do not
-   use an arbitrary token or answer through the control API instead.
-5. For D/G/E, wait for ACK and dispatch completion or explicit decoder-drop
+   blocked turn, stored open request and completed question post before sending
+   its answer. After the answer, wait for the matching answer event, resumed
+   turn completion and final post; B also waits for the question update to
+   complete. Record the exact request/session/message/token association. Do
+   not use an arbitrary token or answer through the control API instead.
+5. For every row, wait for ACK and dispatch completion or explicit decoder-drop
    completion, then a fixture barrier covering pending input handlers, core
-   launches and outbound work before taking zero-delta snapshots. A later
+   launches, agent/runner output, outbox and server requests before evaluating
+   exact counts. Drain after positive final posts/updates as well as before
+   zero-delta snapshots; a duplicate still pending must not escape detection. A later
    allowed order on that lane (C2 may use a separate progress witness) proves
    progress but does not alone drain other lanes. Record it separately and
    exclude it from case deltas. An ACK alone proves no rejection or completion.
@@ -168,7 +180,7 @@ this document.
 | Case | Behavior removed and required observed failure |
 | --- | --- |
 | O | Suppress delivery of the admitted webhook to the sink: the one-start/final-post assertions must fail. |
-| D | Bypass only the disabled-scope refusal for C2, retaining its configured P authorization: any start/workspace/reply must fail D's zero assertions. |
+| D | Remove disabled-Start enforcement for fixture C2 in both the front end and [core Start](../../internal/core/core.go), retaining P's configured authorization in C2. Any start/workspace/reply must fail D's zero assertions. Removing only one guard leaves the other effective and is not this control. |
 | G | Bypass only the core's guest refusal for G in this fixture: opening/starting work must fail G's zero assertions. |
 | E | Forward an edit as a fresh channel input rather than suppressing it: E1's non-trigger-to-trigger edit must start work and fail its zero assertion. E2 alone may still deduplicate and is insufficient as this control. |
 | F | Start a new agent session for the follow-up rather than reuse O's session: the session-count/ID assertion must fail even if `second` is posted. |
