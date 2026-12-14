@@ -202,17 +202,22 @@ NOT RUN even if the answer sounds correct.
 ### S4A / S4B — One worker from each conversation
 
 In A, PERSON asks CA to use `start_thread` for exactly one worker WA in REPO;
-in B ask CB for exactly one worker WB. Give each a distinct harmless result
-marker and request only acknowledgement, no repository edits, commands,
+in B ask CB for exactly one worker WB. Use a marker-free first prompt line/title
+for each worker; put each distinct harmless result marker in the body and request that exact acknowledgement
+as the final output, with no repository edits, commands,
 deployment or further dispatch. Ask each conversation to report the worker's
 result here when its turn completes. Under `propose`, observe the complete
 proposal in the originating conversation and PERSON's approval, then confirm
 actual worker creation and start; a proposal is not a worker.
 
 For each worker separately record its origin, proposal/approval, thread/session,
-repository, accepted input and completed `turn_ended`. Correlate the accepted
-start's originating confined conversation with the subsequent home-directed
-wake and delivered result. Where needed use a narrowly scoped, authorized,
+repository, accepted input, actual final `text` output and `turn_ended` with
+`outcome: "completion"` for that same turn. A failure, interruption or turn end
+without the expected final output does not prove a returned result. Correlate
+the accepted start's originating confined conversation and the worker's actual
+final output with the output section of the subsequent home-directed wake and
+the delivered completion report. The title, original order or a quoted marker
+in either is insufficient. Where needed use a narrowly scoped, authorized,
 read-only inspection of this fixture's recorded home facts; no home-query CLI
 or writable database access is assumed. An agent's reported home is not daemon
 evidence. Missing observability is an explicit NOT RUN hold.
@@ -246,10 +251,28 @@ open, unchanged in name and still the original A/B. A service auto-archive or
 unobservable transition cannot establish hataori's behavior; retain attribution
 and leave the affected assertion NOT RUN.
 
+For each sleep transition, keep the daemon running and permit no new input,
+worker completion, wake or service post that could unarchive the thread until
+the observation is complete. Follow the state event through the chat
+front-end/outbox processing within a predeclared bounded deadline. Inspect
+only authorized read-only fixture records for any queued/attempted A/B
+archive, rename or close operation, and retain corresponding service state
+history/operation evidence. [Archive handling](../../internal/chat/archive.go)
+and the [outbox](../../internal/chat/outbox.go) are asynchronous: an immediate
+unchanged service snapshot can precede a pending operation, and a later post
+can hide an intervening archive. Require processed-through evidence and no
+A/B mutation during the whole transition window, not just the final snapshot.
+No complete outbox-inspection CLI is assumed; unavailable queue/attempt or
+service-history observability leaves that assertion NOT RUN. An observed
+hataori archive/rename/close is FAIL even if subsequently reversed.
+
 Once all results are saved and sessions are idle/asleep, close only CA and CB
 using S6. Confirm daemon `closed` states while both original Discord threads
 still exist, with original names and neither archived, renamed nor closed by
-hataori. Distinguish closing the daemon session from closing the service thread.
+hataori. Repeat the same bounded no-input front-end/outbox and service-history
+observation for each close transition, and finish assessing it before shutting
+down the daemon or cleaning up service fixtures. Distinguish closing the daemon
+session from closing the service thread.
 Do not remove a confined workspace to force this case; core refuses confined
 removal. No extra lifecycle implementation or destructive test belongs here.
 
@@ -299,9 +322,9 @@ hataori close --root "$acceptance_root" "$owned_thread_number"
 
 Use `stop` only for the owned active turn; serialize it with fixture inputs.
 Wait for turn end, resolve only owned open questions/proposals through existing
-controls, then close idle/asleep workers and conversations. Preserve S5's
-external-thread state evidence before manual service cleanup. Finally close OWN
-and stop only the fixture foreground daemon with SIGINT/SIGTERM. Daemon shutdown
+controls, then close idle/asleep workers and conversations. Complete S5's
+asynchronous-transition observations and preserve external-thread state history before daemon shutdown
+or manual service cleanup. Finally close OWN and stop only the fixture foreground daemon with SIGINT/SIGTERM. Daemon shutdown
 alone leaves agent sessions running; verify owned sessions are closed first.
 If close refuses, record the hold and keep the owned fixture for its operator;
 do not delete directories or kill an unknown process to bypass it.
