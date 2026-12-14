@@ -58,10 +58,10 @@ In G0–G5 also give the Discord interaction a contrasting client `locale` and
 | #1734 criterion | Isolated setup and action | Binary expected result | Observation point / rows |
 | --- | --- | --- | --- |
 | 1: scope override wins; unrelated scopes keep their language; invalid values name the key | Load G0–G5 and the invalid values of R4 through `instance.ParseConfig`; resolve every scope and person | Each resolution equals the table; each invalid value fails loading with the exact `scopes[index].language` key and without its value | R1–R5; selectors S1, S2 |
-| 2: no settings preserves replies/descriptions; `ja` renders all command replies and state names | Run every A row under G0–G5 | G0 bytes equal the independent English baseline; every Japanese case equals its catalog expectation; silent rows (A4b, A5, A13) stay silent; unknown states stay literal | A1–A27, T1–T2; S3–S6, S11 |
+| 2: no settings preserves replies/descriptions; `ja` renders all command replies and state names | Run every A row under G0–G5 | G0 bytes equal the independent English baseline; every Japanese case equals its catalog expectation; silent rows (A4b, A5, A13) stay silent; unknown states stay literal | A1–A28, T1–T2; S3–S7, S11 |
 | 3: every command/option has `ja` description localizations in registration, verified against real capture format; names/arguments/semantics unchanged | Project every spec in both languages, then compare the outgoing registration with a reviewed real localized capture | 18 of 18 descriptions mapped and within 1–100 Unicode characters; names, order, required flags and privacy unchanged; real wire format MISSING until collected | D1–D6, K1–K3; S7–S9 |
-| 4: service locale affects only the picker; equality handles localization without needless re-registration | Deliver captured interactions with contrasting locales; start the driver twice with the same localized specs, then with one changed localization | Reply language follows only G0–G5; unchanged registration issues zero writes; one changed localization issues one write | C1–C4; S8–S10 |
-| 5: configuration docs and focused fake/capture-backed tests | Review the configuration reference against R and C rows; run the focused selectors | Docs state every R/C behavior; selectors match and pass on the head under review | R1–R5, C1–C4; S1–S10 |
+| 4: service locale affects only the picker; equality handles localization without needless re-registration | Deliver captured interactions with contrasting locales; start the driver twice with the same localized specs, then with one changed localization | Reply language follows only G0–G5; unchanged registration issues zero writes; one changed localization issues one write | C1–C4c; S8–S10 |
+| 5: configuration docs and focused fake/capture-backed tests | Review the configuration reference against R and C rows; run the focused selectors | Docs state every R/C behavior; selectors match and pass on the head under review | R1–R5, C1–C4c; S1–S10 |
 
 ## Scope-language resolution
 
@@ -110,10 +110,11 @@ use a command, once-only handling of a redelivered command, and silent refusals.
 | A17–A18 | /status in a channel: not a scope's own channel; thread list | `command.status.no_scope_threads`; `command.status.no_open`, `.heading`, `.older`, `.row*`, `.closed` | Wired; other scopes' threads never listed | S4, S5, `TestStatusInAChannelShowsNoThreadOfAnotherScope` |
 | A19–A26 | /attach: usage, forbidden, elsewhere, not found, error, already, too, shown | `command.attach.*` | Wired, language of the channel each line is posted in | S11 |
 | A27 | Any command outside the scopes | `command.not_served` | `unserved` posts the English constant `notServed`: NOT IMPLEMENTED | `TestCommandsOutsideTheScopesAnswerThatTheInstanceDoesNotServeThem` (English only) |
+| A28 | `<trigger> attach <number>` on a surface without commands; also from a bot account | `command.attach.too` only | Refusals and direct answers silent; only A24 posted; a bot account's post does nothing | `TestTextAttachOnlyWithoutCommandsAndNotFromABot` (English only); a G0–G5 language check of A24 through words is NOT IMPLEMENTED |
 
 | ID | State names | Expected |
 | --- | --- | --- |
-| T1 | `creating`, `idle`, `running`, `waiting`, `asleep`, `closed`, `removed`, `failed` | Each rendered through `command.state.<state>` in the channel language when shown by /stop or /status; stored and protocol tokens unchanged |
+| T1 | `creating`, `idle`, `running`, `waiting`, `asleep`, `closed`, `removed`, `failed` | Each rendered through `command.state.<state>` in the channel language when shown by /stop or /status; stored and protocol tokens unchanged. Coverage: S7 checks every `command.state.*` entry in both languages against `control.State`; S3 renders only `idle` through /stop (`running` gives the stopped reply, no label); S5 renders a subset through /status. A G0–G5 /stop `not_running` check of each remaining state is NOT IMPLEMENTED |
 | T2 | Any other value (for example `dreaming`) | Shown as it is in both languages, never guessed to be a known state |
 
 Text commands on a surface without commands: `<trigger> stop` and
@@ -122,7 +123,10 @@ apply unchanged. `<trigger> new ...` is no command: `newWords` turns it into the
 order itself, handled by the trigger path, which opens the thread on the message
 and posts no A1 reply; only the start refusals A2–A4b apply to it. No existing
 language test drives the words path: a G0–G5 check of A2–A4 and A6–A18 through
-words is NOT IMPLEMENTED. Do not add an A1 reply to that path. /dashboard replies belong to the
+words is NOT IMPLEMENTED. Do not add an A1 reply to that path.
+`<trigger> attach <number>` reaches `attach` with no reply target: every
+answer of A19–A23, A25 and A26 is silent there (A28), while the `too` notice
+(A24) is still posted in the newly shown conversation, in that channel's language. /dashboard replies belong to the
 dashboard family and /agent replies to [PR #2409](https://github.com/yousan/hataori/pull/2409);
 neither is inventoried here beyond their descriptions.
 
@@ -165,9 +169,11 @@ Keep three kinds of evidence apart. Only K1 exists:
 | C1: locale does not pick reply language | Under G0, deliver the captured [channel](../../internal/surface/discord/testdata/v10/commands/gw-01-INTERACTION_CREATE.json) and [thread](../../internal/surface/discord/testdata/v10/commands/gw-02-INTERACTION_CREATE.json) interactions, whose `locale` is `ja` and `guild_locale` `en-US`; repeat under G4 with the locale values swapped in a copy | Reply bytes follow only G0/G4 | The Discord driver decodes no locale field today; no test asserts reply language against a captured locale: NOT IMPLEMENTED |
 | C2: locale changes only the picker | With K2 localized registration in an authorized isolated test app, view the picker with the client in English, then Japanese | Picker descriptions change with the client; names and options do not; ordinary replies keep G-case language | MISSING, NOT RUN |
 | C3: unchanged localized registration does not re-register | Start the driver twice with identical localized specs against a fake REST serving a real localized readback | Exactly one write in total; the second start reads the registration again (as today) and writes nothing | English-only S8 (`TestCommandsRegisteredOnce`). `sameCommands` compares only `wireCommand` fields, so a localization-only difference is invisible to it today; localized equality is NOT IMPLEMENTED |
-| C4: changed localization re-registers | Same, then change one command and one option `ja` description | Exactly one more write; missing, `null` and empty dictionaries and locale-key order treated as real captures show | English-only S8 (`TestChangedCommandsRegistered`); localized case NOT IMPLEMENTED |
+| C4a: changed command localization re-registers | Same, then change only one command's `ja` description | Exactly one more write | English-only S8 (`TestChangedCommandsRegistered`); localized case NOT IMPLEMENTED |
+| C4b: changed option localization re-registers | Same, then change only one option's `ja` description, command dictionaries identical | Exactly one more write; an equality that ignores option dictionaries fails here | NOT IMPLEMENTED |
+| C4c: dictionary shape | Serve readbacks whose dictionaries differ only in locale-key order, or that are missing, `null` or empty where the reviewed real capture shows the service returns them so | Key order alone: zero writes. Missing/`null`/empty: the result the reviewed real capture justifies, recorded with that capture's ID | NOT IMPLEMENTED; needs K2 |
 
-C2–C4 need real captures that do not exist. Missing captures and picker
+C2–C4c need real captures that do not exist. Missing captures and picker
 observations stay **MISSING / NOT RUN**. Collecting them requires the existing,
 separate authorization for an isolated test application and guild, following
 [command-localization-capture.md](../../internal/surface/discord/testdata/command-localization-capture.md);
@@ -188,7 +194,7 @@ no package; CI and the landing owner keep their wider gates.
 | --- | --- | --- |
 | S1 | `./internal/instance` `^(TestLanguageConfigScope\|TestLanguageConfigScopeInvalid\|TestLanguageConfigSelectionIsolation\|TestLanguageConfigInvalidEntryPrivacy)$` | [Resolution and invalid-key fixtures](../../internal/instance/language_test.go): R1–R4, authorization unchanged |
 | S2 | `./internal/instance` `^TestLanguageConfigOldFormAndUnrelatedSettings$` | Old-form configs and unrelated settings unchanged |
-| S3 | `./internal/chat` `^(TestStopAndNewRepliesWithoutLanguageAreUnchanged\|TestStopAndNewRepliesFollowTheChannelsLanguage\|TestStopAndNewRepliesIgnoreAnotherScopesLanguage)$` | [/stop and /new replies](../../internal/chat/stop_new_language_test.go): A1, A6–A12, T1–T2 for G0, scope `ja`, instance `ja`, scope `en` under instance `ja` |
+| S3 | `./internal/chat` `^(TestStopAndNewRepliesWithoutLanguageAreUnchanged\|TestStopAndNewRepliesFollowTheChannelsLanguage\|TestStopAndNewRepliesIgnoreAnotherScopesLanguage)$` | [/stop and /new replies](../../internal/chat/stop_new_language_test.go): A1, A6–A12, T1 (`idle` only) and T2 for G0, scope `ja`, instance `ja`, scope `en` under instance `ja` |
 | S4 | `./internal/chat` `^(TestStatusRepliesWithoutLanguageAreUnchanged\|TestStatusRepliesFollowTheChannelsLanguage\|TestStatusFallsBackToEnglishWhenTheLanguageFails\|TestStatusReplyFallsBackToEnglishWhenTheRenderFails)$` | [/status replies](../../internal/chat/status_language_test.go): A15–A18 and R5 for /status |
 | S5 | `./internal/chat` `^(TestRenderThreadStatusEnglishMatchesThreadStatus\|TestRenderThreadStatusJapanese\|TestRenderChannelStatusEnglishMatchesChannelStatus\|TestRenderChannelStatusJapanese\|TestRenderStatusRefusesAnUnsupportedLanguage)$` | [Status composers](../../internal/chat/command_status_text_test.go): English byte parity and Japanese composition |
 | S6 | `./internal/chat` `^(TestStoppedNoticeAtEverySite\|TestStoppedInputIsReportedInTheScopesLanguage)$` | [Plugin-stop envelope](../../internal/chat/pluginstop_text_test.go): A2 |
@@ -209,9 +215,9 @@ failure is not evidence. Never disable the observer as the mutation.
 | --- | --- | --- |
 | N1: wrong language source | Make `ScopeLanguage` return the instance language, or select by the person's override | S1 `scope-*` cases and S3/S4 scope-`ja` cases fail; G0 control still passes |
 | N2: invalid key disclosure | Echo the rejected value in the `scopes[index].language` error | S1 `TestLanguageConfigScopeInvalid` fails on the privacy assertion |
-| N3: description drift | Change one `ja` description, drop an option entry, or exceed 100 characters | S7 fails on that entry; an over-limit description is also refused by `wireCommands` before any request (the S8 `TestCommandSpecsRefused` path) |
+| N3: description drift | Change one `ja` description, drop an option entry, or make one exceed 100 characters | S7 fails on that entry (`TestCommandDescriptionsUnicodeLength` for the length). Discord's own `description()` guard in `wireCommands` also refuses an over-limit description, but no focused test sends one: that Discord-side control is NOT IMPLEMENTED |
 | N4: locale leak (future) | In the eventual integration, choose reply language from the interaction `locale` | C1 fails under G0 with locale `ja`. Not possible on inspected main: NOT IMPLEMENTED |
-| N5: needless or missed registration (future) | Drop localization dictionaries from the equality, or compare them order-sensitively | C3 or C4 fails against the reviewed real capture. NOT IMPLEMENTED |
+| N5: needless or missed registration (future) | Drop localization dictionaries from the equality, or compare them order-sensitively | C3, C4b or C4c fails against the reviewed real capture. NOT IMPLEMENTED |
 
 ## Unmerged references and ownership
 
@@ -241,12 +247,12 @@ CI skips, component references and offline plans are not PASS.
 | --- | --- | --- | --- | --- | --- |
 | R1–R5 × G0–G5 | | | | | NOT RUN |
 | A1–A14 (with A4b) × G0–G5 | | | | | NOT RUN |
-| A15–A27, T1–T2 × G0–G5 | | | | | NOT RUN |
+| A15–A28, T1–T2 × G0–G5 | | | | | NOT RUN |
 | Text-command path, A2–A4 and A6–A18 × G0–G5 | | | | | NOT RUN |
 | D1–D6 (a)–(e), both languages | | | | | NOT RUN |
 | K2 real localized registration and readback | | | | | MISSING / NOT RUN |
 | K3 and C2 picker, English and Japanese client | | | | | MISSING / NOT RUN |
-| C1, C3, C4 | | | | | NOT RUN |
+| C1, C3, C4a–C4c | | | | | NOT RUN |
 | N1–N3, baseline/mutation/restored | | | | | NOT RUN |
 | N4–N5 after integration | | | | | NOT RUN |
 | Parent integration and required reviews/gates | | | | | NOT RUN |
