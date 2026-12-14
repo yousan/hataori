@@ -19,6 +19,7 @@ recheck the tested commit, parent criteria, ownership and merged contracts.
 | [Python executable](../../examples/plugins/marker/marker), [manifest](../../examples/plugins/marker/hataori-plugin.json) | Installed Python, process restart, settings and records in the operator's fixture |
 | [Example fake tests](../../cmd/hataori/e2e_example_plugin_test.go), [phase fake tests](../../cmd/hataori/e2e_plugin_phase_test.go) | Real Discord and real-agent observations; fake output is not live proof |
 | [Plugin config](../configuration.md#plugins), [grant parser](../../internal/plugin/plugin.go), [runner](../../internal/plugin/run.go) | The fixture's effective grant and actual process identity |
+| [Hook connection routing](../../internal/plugin/hook.go), [wire server](../../internal/wire/server.go) | Whether the observed run retained the primary request connection and complete hook/event coverage |
 | [Protocol](../protocol.md), [event fields](../../internal/control/events.go), [CLI syntax](../../cmd/hataori/main.go) | Complete event positions and hook calls from the tested build |
 | [Merge gate](../testing.md#the-merge-gate), [CI filters](../../.github/filters.yml) | Required final-head reviews and eventual actual-main acceptance |
 
@@ -119,7 +120,11 @@ plugin or evidence capture.
    `marker: threads`, `marker: reading events after` and `marker: caught up`.
    Save complete files from `state/plugins/marker/`: `position`,
    `events.jsonl` (handled position/kind pairs), and `received.jsonl`
-   (daemon-to-plugin request/response/event lines). `record: true` is
+   (primary-connection requests/responses and received event lines).
+   This is not a full wire capture: the example does not record either
+   connection's hello, the initial Events acknowledgement, or requests skipped
+   on the event connection before streaming. Audit those limitations against
+   the tested source as described in G. `record: true` is
    essential; stdout alone cannot prove text absence or exact handling.
    Capture owner events from before the first test input through the final
    post and plugin catch-up:
@@ -140,9 +145,9 @@ plugin or evidence capture.
 
 1. In `RECOVERY`, send an authorized ordinary order in Discord to the fixture
    repository. Ask the real agent for a short progress message, a harmless
-   bounded wait in that repository, another progress message, a second bounded
-   wait, then a unique final reply `RECOVERY-DONE`. No production command or
-   network operation is needed. Confirm owner `input` and `turn_started`, the
+   30-second wait in that repository, another progress message, a second
+   30-second wait, then a unique final reply `RECOVERY-DONE`. No production
+   command or network operation is needed. Confirm owner `input` and `turn_started`, the
    same active session/turn, and the plugin's record of that turn start.
    Do not send a new input during plugin downtime: that would exercise the
    default input refusal instead of survival of an already accepted turn.
@@ -240,8 +245,10 @@ marker stop. Correlate the following clean accepted input separately.
    tokenless owner CLI launched as a plugin.
 2. Choose a fresh nonsecret synthetic marker such as `PLUGIN-TEXT-CHECK-7c42`
    (replace the suffix for each run), unrelated to the hook-control markers.
-   Put it in the first input/title and ask the real agent to reply exactly
-   with it. Then send a follow-up requesting `again PLUGIN-TEXT-CHECK-7c42`.
+   Put it at the very beginning of the first input's first line, within its
+   first 80 bytes, then ask the real agent to reply exactly with it. Verify
+   owner `hataori thread` JSON `title` actually contains it. Then send a
+   follow-up requesting `again PLUGIN-TEXT-CHECK-7c42`.
    Require owner `input`, agent `text` and actual Discord posts / `post_sent`
    to contain it; otherwise the negative test never exercised message text.
 3. Wait for the plugin to handle every granted owner event through a fixed
@@ -250,19 +257,37 @@ marker stop. Correlate the following clean accepted input separately.
    check to kill only this fixture's Python child **after these turns** and
    observe automatic restart, `Threads` listing the existing thread, resume
    and catch-up. This also exercises the title/summary response after the
-   marker exists. Do not delete or rotate any capture between starts.
-4. Prove coverage before testing absence: parse the complete received records
+   marker exists; confirm the owner-visible title still contains the marker
+   after restart. Do not delete or rotate any capture between starts.
+4. Prove coverage before testing absence: parse the complete recorded files
    from both starts, including the `Threads` result, `plugin_started`, both
    `before_agent_run` and `message_sending` hook requests, and all `input`,
    `text`, `post_sent` events matched by position to owner evidence. Compare
-   every granted event through the boundary with the handled ledger; reject
-   missing/truncated data. Inspect decoded JSON recursively and search the
+   every granted event through the boundary with the handled ledger; also
+   match every daemon hook outcome in the observed interval to a recorded
+   request, using point/thread/scope and call counts. Require the primary
+   request connection, opened before Events, to stay open throughout each
+   observed plugin start; connection errors or unexplained missing requests
+   leave coverage NOT RUN. Inspect decoded JSON recursively and search the
    complete raw capture for the marker: **zero occurrences anywhere**.
    Text fields must be omitted in hook/event payloads, not merely absent from
    stdout. The manifest intentionally grants only six event kinds; this is
    complete for this example's effective grant, not every possible protocol
    event/operation. A missing hook/event/response is incomplete observation,
    never a negative PASS. Any marker occurrence is FAIL.
+5. Document the capture limits separately from the live observations.
+   At the tested source, verify `Connection.__init__`, `Plugin.serve` and
+   `Plugin.follow`: hellos precede recording; the successful Events
+   acknowledgement has no event and is not recorded; pre-stream `op` lines
+   are skipped. Check the wire server's successful hello/Events response
+   shapes contain only connection metadata, and the dispatcher sends hooks
+   to the oldest open non-stream connection. In this example that is the
+   primary connection whose requests `serve` records, so matched hook counts
+   and continuous primary-connection operation are required above. Do not
+   claim byte-complete wire capture. An unexplained skipped request, changed
+   routing/response shape, missing recorded payload or unavailable continuity
+   evidence blocks G as NOT RUN until separately authorized observation can
+   close that gap. Source inspection alone is not a live negative result.
 
 Do the absence check on untouched private captures **before scrubbing**;
 scrubbing the marker away would invalidate the proof. Preserve the safe
