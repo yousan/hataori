@@ -84,7 +84,9 @@ the row's result is the PR's one ordinary other-vendor review evidence for
 that head. Explicit provider, authority/privacy and CI gates are never
 discharged by any row. "Vendor A/B" are the reducer's fixed policy roles; the
 mapping of real adapters to them is supplied by its caller and is not wired on
-main.
+main. "Request: Yes" always means on an authorized event only: the PR's ready
+event or a controlled explicit re-request for that exact head (#1249). A push,
+a changed head or a changed binding alone never dispatches a review.
 
 | # | Case | Request | Counts | Expected | Existing focused coverage | Live result |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -95,9 +97,9 @@ main.
 | T5 | Actual other-vendor quota exhaustion established on the exact head | Yes (one fallback) | Yes, on fallback success | One fresh independent same-vendor session; a fallback that also reports exhaustion creates no further fallback | `TestResultEligibilityAndQuota` | NOT RUN — blocked by #1317; establishing exhaustion is an evidence gate per occurrence |
 | T6 | Any other error: failure, timeout, unknown rate state, missing secret, fork | No automatic request | No | Recorded as failed or refused, never as quota exhaustion or success; retry only through T11 | `TestRequestEligibility` ("unavailable secret", "fork or unknown origin"), `TestResultEligibilityAndQuota` ("error" outcome) | NOT RUN — blocked by #1317 |
 | T7 | Ordinary other-vendor review already supplied for the exact current head (for example by existing coverage) | No | Yes, if same role/provider and unchanged head and diff (I6) | No second ordinary review; record the existing one with its head | Missing: no test binds a pre-existing review to the reducer state | NOT RUN — blocked by #1317 and the instruction-owner handoff |
-| T8 | Ordinary review supplied only for an earlier head | Yes, for the new head | No (the old one) | The new head needs its own result | `TestChangedBindingRequiresItsOwnResult` ("head") | NOT RUN — blocked by #1317 |
+| T8 | Ordinary review supplied only for an earlier head | Yes, for the new head, on its ready event or a controlled re-request only | No (the old one) | The new head needs its own result; the push itself sends nothing | `TestChangedBindingRequiresItsOwnResult` ("head") | NOT RUN — blocked by #1317 |
 | T9 | Result arrives for a head that is no longer current | No | No | Stale result rejected; state unchanged | `TestResultEligibilityAndQuota` (changed head), `TestChangedBindingRequiresItsOwnResult` | NOT RUN — blocked by #1317 |
-| T10 | Author binding changes on the same head (label corrected after reconciliation) | Yes, for the new binding | No (the old one) | Route follows the new binding; old result rejected even if relabelled | `TestChangedBindingRequiresItsOwnResult` ("author", "revision") | NOT RUN — blocked by #1317 |
+| T10 | Author binding changes on the same head (label corrected after reconciliation) | Yes, for the new binding, on a ready event (after the reconciliation in draft) or a controlled re-request only | No (the old one) | Route follows the new binding; old result rejected even if relabelled | `TestChangedBindingRequiresItsOwnResult` ("author", "revision") | NOT RUN — blocked by #1317 |
 | T11 | Controlled explicit re-request after a failed result on the same head | Yes | Yes, on success | One new intent | `TestReplayRetryAndChangedHead` | NOT RUN — blocked by #1317 (controlled re-request entry) |
 | T12 | Duplicate or racing request while one is pending or succeeded on the head | No | No (only the original) | Deduplicated; a suppressed request stays consumed after a later failure | `TestReplayRetryAndChangedHead`, `TestSuppressedRequestStaysConsumedAfterFailure` | NOT RUN — blocked by #1317 |
 | T13 | A second ready event after a failure (not a controlled re-request) | No | No | Refused: retry requires a controlled re-request | `TestReplayRetryAndChangedHead` | NOT RUN — blocked by #1317 |
@@ -117,9 +119,11 @@ review or a review stand in for CI.
 ### Missing end-to-end coverage
 
 No merged test exercises the chain receipt → request reduction → review
-execution → result acceptance. The reducer and the author command are unwired
-on main, and no review workflow is merged. The connection is owned by #1317
-(PR #2176, open). No test is added in this cut.
+execution → result acceptance. The merged `hataori-review-author` command
+connects source reading, checkout verification, label reconciliation and its
+receipt, but its operator adoption is pending and nothing on main passes its
+receipt to review dispatch. The reducer is not wired in, and no review workflow
+is merged. Dispatch and result acceptance are owned by #1317 (PR #2176, open). No test is added in this cut.
 
 ## Execution checklist (cutover gate)
 
