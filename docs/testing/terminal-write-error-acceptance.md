@@ -70,6 +70,9 @@ before starting its daemon (`attachRoot(t, "1h", "1s")` on loopback; use the
 same fixture-only config key on web). Other cases keep the long idle period.
 Confirm E was delivered while still attached before waiting for real idle;
 expiry before injection does not exercise the required sequence.
+The existing web test waits for the English text `Passkey added`: for the
+Japanese run use the tested catalog's Japanese success text or an equivalent
+locale-independent registration-success observation, not that English wait.
 
 Record these inputs for each run:
 
@@ -79,10 +82,12 @@ Record these inputs for each run:
   ID. Strip the session before retaining the trace. Ordinals observe identity;
   they do not assign the application's reducer identity.
 - One distinct benign readiness key, then batch **K**, for example
-  `write-error-fixture-01` without Enter. Record actual xterm-encoded bytes
-  and batch boundaries; do not assume one `Input.insertText` always equals
-  one frame. Finish readiness input before taking the baseline. Never send K
-  a second time to test a retry.
+  `write-error-fixture-01` without Enter. Require and record **one observed
+  nonempty `keys` frame** for K, with its actual xterm-encoded bytes. One
+  `Input.insertText` is not inherently one frame: if it splits, the fixture
+  precondition is unmet; repeat in a fresh fixture with a suitable input.
+  Finish readiness input before taking the baseline. Never send K a second
+  time to test a retry.
 - Exact failure frame **E**:
   `{"error":"the keys could not be written to the terminal"}`.
   End frame **D**: `{"ended":"idle"}` (followed by close). For a distinct
@@ -124,15 +129,20 @@ issue; do not describe either synthetic mode as that evidence.
 
 Scope frame observations to `/api/attach` socket/request IDs, excluding stream
 and operate connections. Poll CDP through an evaluation before reading events
-(as `sentFrames` does). Count K's frames, `Input` attempts and accepted bytes
-from baseline through the error, a quiet five-second interval, end, dismissal
-and deliberate reattachment without new typing. Five seconds is the fixture's
+(as `sentFrames` does). Record **every** outgoing key frame and `Input` attempt
+with its payload across all fixture sockets, from baseline through the error,
+a quiet five-second interval, end, dismissal and deliberate reattachment
+without new typing. Do not search only for payloads equal to K: retrying just
+its accepted prefix is also a duplicate. Five seconds is the fixture's
 observation window, not a delivery or retention guarantee. After reattachment
-on loopback, one distinct new readiness key is deliberate input; allow only
-that key and never K. In injected mode K has its original outgoing frames
-and may have one successful input attempt; all additional K frames/attempts
-must be zero. In server-path mode one failed attempt (possibly a prefix)
-must not become two. Inconclusive instrumentation is NOT RUN, not PASS.
+on loopback, one distinct new readiness key is deliberate input; record and
+allow only that explicit action. Otherwise require zero new key frames after
+E. Match final input counts to the authorized frames: K's original single
+frame permits at most its original single input attempt, even if that attempt
+is processed after browser injection. It permits no second attempt or prefix
+retry. The deliberate readiness action is counted separately. Server-path mode
+requires exactly one failed K attempt (possibly accepting a prefix). Record
+all accepted bytes too. Inconclusive instrumentation is NOT RUN, not PASS.
 
 ## Cases and regression controls
 
@@ -163,9 +173,9 @@ warning. No success assertion or automatic retry action may accompany it.
 | C1: error while attached | A1 live, readiness complete, send K once, inject E; do not end attachment | E reaches A1 handler and the readable uncertainty notice/details appear in A's pane while attachment remains on. No notice in B. K counts do not increase after injection. | Remove notice rendering or hide its CSS: callback/receipt still occurs but visible assertion fails. |
 | C2: error followed by end | Fresh A1, K/E, then D and close; also repeat with actual fixture idle expiry after E | After ended state/close, the same warning stays readable for five seconds and until deliberate dismissal or a different identity. Web `data-attach` becomes `ended`; loopback attached markers disappear. End reason alone is insufficient. No extra K. | Bypass retention/use only the current error cleared by `Attachment.end`: post-end warning assertion fails. |
 | C3: thread isolation | Fresh A1/K/E, open B in its own tab/pane, deliver a late E to A1 | B has no A notice/details; returning to an unchanged live A1 preserves A's warning. If navigation ends/replaces A1, record that lifecycle and treat return as C4's new identity, not unchanged A1. No extra K on either thread. | Deliver A's snapshot to B's selected identity: isolation assertion must fail if stale/mismatched identities are accepted. |
-| C4: new generation, same thread | Fresh A1/K/E; end it, deliberately create A2, deliver late E/D on A1; then deliver E on A2 | A1 warning clears when A2 is selected. Stale A1 callbacks cannot change A2. A2's own E displays even when text equals A1's. Trace proves same thread, different sockets. Only deliberate new readiness input is allowed; K is not replayed. | Remove generation/old-object guards: stale acceptance must fail the identity assertion; carrying A1 pending state fails the clear assertion. A callback ignored by `Attachment.done` alone does not test the reducer; retain the merged reducer's stale-snapshot tests as separate coverage. |
+| C4: new generation, same thread | Fresh A1/K/E; end it, deliberately create A2, deliver late E/D on A1; then deliver E on A2 | A1 warning clears when A2 is selected. Stale A1 callbacks cannot change A2. A2's own E displays even when text equals A1's. Trace proves same thread, different sockets. Only deliberate new readiness input is allowed; K is not replayed. | Carrying A1 pending state across selection fails the clear assertion. Late socket delivery tests the combined browser behavior: `Attachment.done` already ignores it, so removing only App/reducer identity guards need not make this stimulus fail. Check stale normalized snapshots separately in the merged reducer tests; do not claim browser sensitivity to each individual guard. |
 | C5: dismissal | Fresh A1/K/E; activate notice button by keyboard; repeat E on A1; create A2/E. On a still-live web A1, also inject a distinct error after dismissal. | Native button focus/Enter or Space removes only A's warning without send/retry. Record attachment end caused by leaving terminal focus on loopback: late A1 messages are then ignored, and no new A1 error is expected to display. A still-live web A1 keeps identical errors dismissed and displays a distinct error. A2 can display E again on both listeners. Dismissal and render generate zero additional key frames/input attempts. | Disable dismissal: disappearance assertion fails. Clear its remembered text on every snapshot: the still-live web repeat assertion fails. Loopback's ended callback cannot prove reducer dismissal memory; use the separately identified merged reducer tests for that state transition. Omitting visibility fails the initial warning precondition. |
-| C6: no automatic resend | Maintain per-socket K frame counts and independent input attempts/bytes during C1–C5; repeat with simulated partial prefix if server-path fixture exists | Original K frames only, zero additional K after error, render, end, dismissal or reattachment. Prefix is not retried or described as full delivery. Absence of echo alone cannot pass. Missing server recorder leaves server/partial-write result NOT RUN even if browser frame counts pass. | Temporarily add a retry of K on E in the disposable client/server under test: the corresponding frame/input counter must fail. Restore source before the positive run. Visibility/retention mutations do not by themselves test this criterion. |
+| C6: no automatic resend | Maintain all-socket key frame payloads and independent input attempts/bytes during C1–C5; require the single-frame K precondition and repeat with simulated partial prefix if server-path fixture exists | One original K frame/attempt only, plus explicitly recorded new readiness input. No other keys or input attempts after error, render, end, dismissal or reattachment; an in-flight original attempt is counted once. Prefix is not retried or described as full delivery. Absence of echo alone cannot pass. Missing server recorder leaves server/partial-write result NOT RUN even if browser frame counts pass. | Temporarily add a full K or prefix-only retry on E in the disposable client/server under test: the corresponding all-payload frame/input counter must fail. Restore source before the positive run. Visibility/retention mutations do not by themselves test this criterion. |
 
 Negative controls belong to the later parent regression work; none was executed
 for this document. Record each mutation's exact revision, failing assertion and
