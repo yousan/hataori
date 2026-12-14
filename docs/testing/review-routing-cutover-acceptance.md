@@ -74,7 +74,7 @@ migration changes are on main and the supervisor notifies them (#1249).
 | X1 | Deployment operating instructions and order templates | Owner confirms the wording "an independent review by the other vendor (see the label)" is applied at the same time as I1/I3, and explicit Claude, authority/privacy, CI/main/Done gates stay |
 | X2 | "New workers" text | Same as X1 |
 | X3 | Ops #23 gate named by #1249 | Its owner confirms it is preserved |
-| X4 | Connector auto-review | Operator disables it only after the supervisor's notice; until then T20 applies |
+| X4 | Connector auto-review | Operator disables it only after the supervisor's notice; until then T20 and T21 apply |
 
 ## Transition table
 
@@ -107,7 +107,8 @@ main.
 | T17 | Authority/privacy review required | Not ordinary | No | Separate review; never satisfied by an ordinary review result | None (policy) | NOT RUN — blocked by the cutover |
 | T18 | Codex-authored PR after cutover | Per T1 | Per T1 | The extra local Codex ordinary review ends; a Codex review an issue explicitly requires remains | None | NOT RUN — blocked by the cutover |
 | T19 | Any PR before the route is demonstrably live | Existing coverage | Existing coverage | Existing review coverage applies; new rules are not applied early | None | NOT RUN — current state; no new behavior to test |
-| T20 | Connector auto-review still enabled during the transition | No additional request when its exact-head result already exists | On a Claude-authored head: Yes (it is the Codex ordinary review). On a Codex-authored head: No (same vendor) | Avoid a duplicate `@codex review`. A same-vendor auto-review is not the ordinary other-vendor review; whether it may serve as the T5 fallback is **not decided** here | None | NOT RUN — blocked by #1317 and X4 |
+| T20 | Connector auto-review still enabled during the transition; Claude-authored head with a Codex auto-review result on the exact current head | No | Yes (it is the Codex ordinary review) | No additional `@codex review` for that head | None | NOT RUN — blocked by #1317 and X4 |
+| T21 | Connector auto-review still enabled during the transition; Codex-authored head with only a Codex auto-review result | Yes (the Claude request of T1) | No (same vendor) | The Claude ordinary review is still requested; the auto-review does not suppress it. Whether a same-vendor auto-review may serve as the T5 fallback is **not decided** here | None | NOT RUN — blocked by #1317, X4 and a gate-owner decision for the fallback question |
 
 Every row keeps exactly one ordinary review per exact head and binding. Rows
 T15–T17 keep the separate gates; no row makes a green check stand in for a
@@ -122,22 +123,38 @@ on main, and no review workflow is merged. The connection is owned by #1317
 
 ## Execution checklist (cutover gate)
 
-All items must be satisfied, in this order, with their evidence recorded on
-#1318 before any instruction hunk changes. A missing item holds the cutover.
-Green static checks, a passing workflow, fixture tests or this document cannot
-substitute for any item.
+The checklist has three stages. A missing item holds its stage and every later
+one. Green static checks, a passing workflow, fixture tests or this document
+cannot substitute for any item.
+
+### Before any instruction hunk changes
+
+Record this evidence on #1318 before the cutover PR edits an instruction.
 
 | # | Requirement | Evidence to record | Status |
 | --- | --- | --- | --- |
 | C1 | #1317 merged | Exact merged route commit on main and its actual-main full CI result | NOT RUN — blocked by #1317 / PR #2176 |
 | C2 | Actual Actions route success | An actual successful review result bound to a real PR's final head SHA, with the run and head recorded | NOT RUN — blocked by #1317 |
 | C3 | Author entry adopted | The operator's actual entry and real same-head receipts for both routes, per review-author.md "Operator handoff and activation evidence" | NOT RUN — blocked by operator adoption |
-| C4 | Current author and readiness | A fresh `hataori-review-author` receipt for the cutover proof PR equal to its current head, branch and label, taken immediately before ready/re-request | NOT RUN — blocked by C3 |
+| C4 | Current author and readiness | A fresh `hataori-review-author` receipt for the C2 proof PR equal to its current head, branch and label, taken immediately before its ready/re-request | NOT RUN — blocked by C3 |
 | C5 | Instruction-owner handoff | The current CI/docs owners release the exact hunks I1, I3, I4, I7 and I8 (and any other the cutover edits), recorded on #1318 | NOT RUN — no handoff recorded |
 | C6 | External handoff | X1–X3 owners confirm a coordinated change; nothing private is copied into this repository | NOT RUN — blocked by C5 |
-| C7 | Cutover PR gates | Final-head applicable CI, an independent other-vendor review, separate authority/privacy review, current-main own diff, normal merge and actual-main full CI on the merge SHA | NOT RUN — blocked by C1–C6 |
-| C8 | First observations after cutover | One Codex-authored and one Claude-authored PR each receive exactly one ordinary review on the final head (T1, T2), with no duplicate (T7, T20) | NOT RUN — blocked by C7 |
-| C9 | Connector auto-review | The supervisor notifies the operator only after C7; the operator's change is recorded by the operator, not by the cutover PR | NOT RUN — blocked by C7 |
+
+### Before the cutover PR merges
+
+| # | Requirement | Evidence to record | Status |
+| --- | --- | --- | --- |
+| C7 | Cutover PR gates | Final-head applicable CI, an independent other-vendor review, separate authority/privacy review and the current-main own diff, all on the exact final head | NOT RUN — blocked by C1–C6 |
+
+### After the cutover PR merges
+
+The cutover is not operationally ready until these are recorded.
+
+| # | Requirement | Evidence to record | Status |
+| --- | --- | --- | --- |
+| C8 | Merge and actual-main CI | Normal merge, the exact merge commit on main and its actual-main full CI | NOT RUN — blocked by C7 |
+| C9 | First observations | One Codex-authored and one Claude-authored PR each receive exactly one ordinary review on the final head (T1, T2), with no duplicate (T7, T20) and no suppressed request (T21) | NOT RUN — blocked by C8 |
+| C10 | Connector auto-review | The supervisor notifies the operator only after C8; the operator's change is recorded by the operator, not by the cutover PR | NOT RUN — blocked by C8 |
 
 ## Boundary
 
