@@ -260,7 +260,7 @@ type eventData struct {
 	// proposal_answered: why a failed one failed, as a code and its
 	// parameters; since 4.12. machine_action: why a refused held action
 	// was refused, as a code; since 4.16; why accepted actions are pending,
-	// since 4.18.
+	// since 4.19.
 	ReasonCode   string            `json:"reason_code"`
 	ReasonParams map[string]string `json:"reason_params"`
 }

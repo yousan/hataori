@@ -153,6 +153,10 @@ type FrontEnd struct {
 
 	conn conn // whether the driver is connected (State)
 
+	// AgentStatusChoices reads eligible alternatives for the owner's /agent
+	// status reply. Nil means unavailable; a successful empty list means none.
+	AgentStatusChoices func(context.Context, control.Caller, control.ThreadID) ([]string, error)
+
 	ctx context.Context
 	// bg counts the goroutines the driver's calls start (Connected's
 	// catch-up and its retry); Run returns only once they have ended.
