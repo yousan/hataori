@@ -33,9 +33,8 @@ func agentReplies(t *testing.T, f *front, agent, model, effort string) (control.
 	return id, status[0], refusal[0]
 }
 
-// With no language set, both /agent replies are the English of before the
-// catalog, byte for byte.
-func TestAgentRepliesWithoutLanguageAreUnchanged(t *testing.T) {
+// With no language set, /agent replies in English, including the unavailable list.
+func TestAgentRepliesWithoutLanguageUseEnglish(t *testing.T) {
 	for _, tc := range []struct {
 		name, model, effort, want string
 	}{
@@ -45,7 +44,7 @@ func TestAgentRepliesWithoutLanguageAreUnchanged(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFront(t, workspaces{})
 			id, status, refusal := agentReplies(t, f, "agent", tc.model, tc.effort)
-			if want := fmt.Sprintf("Thread #%d\n%s", id, tc.want); status != want {
+			if want := fmt.Sprintf("Thread #%d\n%s\n\n%s", id, tc.want, choicesUnavailableEnglish); status != want {
 				t.Errorf("status %q, want %q", status, want)
 			}
 			if want := "This is no worker thread: /agent shows the agent of a hataori worker thread. Nothing was changed."; refusal != want {
@@ -70,7 +69,7 @@ func TestAgentRepliesFollowTheScopesLanguage(t *testing.T) {
 				fe.Scopes[channel] = Scope{Enabled: true, Language: "ja"}
 			})
 			id, status, got := agentReplies(t, f, tc.agent, tc.model, tc.effort)
-			if want := fmt.Sprintf("スレッド #%d\n%s", id, tc.want); status != want {
+			if want := fmt.Sprintf("スレッド #%d\n%s\n\n%s", id, tc.want, choicesUnavailableJapanese); status != want {
 				t.Errorf("status %q, want %q", status, want)
 			}
 			if got != notWorkerJapanese {
@@ -90,7 +89,7 @@ func TestAgentRepliesFollowTheChannelNotTheInstance(t *testing.T) {
 		fe.Scopes["c2"] = Scope{Enabled: true}
 	})
 	id, status, refusal := agentReplies(t, f, "agent", "", "")
-	if want := fmt.Sprintf("Thread #%d\nAgent: agent\nModel: the agent's default\nEffort: the agent's default", id); status != want {
+	if want := fmt.Sprintf("Thread #%d\nAgent: agent\nModel: the agent's default\nEffort: the agent's default\n\n%s", id, choicesUnavailableEnglish); status != want {
 		t.Errorf("status %q, want %q", status, want)
 	}
 	if refusal != notWorker {
