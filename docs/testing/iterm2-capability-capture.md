@@ -67,7 +67,8 @@ Keep a private, operator-owned label mapping outside the repository:
 | `MAC`, `TERM_CFG` | Disposable Mac environment and isolated iTerm2 settings, including separately prepared API-on/API-off states |
 | `CFG`, `DIR` | Throwaway Claude configuration and disposable working repository, with a labelled unpushed commit and untracked sentinel file |
 | `API`, `HARNESS` | Isolated Python/API package and reviewed capture helpers |
-| `PASTE`, `AGENT`, `OTHER` | Separate iTerm2 sessions: raw byte receiver, interactive Claude Code, and unrelated foreground process |
+| `PASTE`, `AGENT`, `OTHER` | Separate iTerm2 sessions: raw byte receiver, interactive Claude Code, and an unrelated session for identity comparison |
+| `REPLACEMENT` | Harmless foreground job in `AGENT` used only for the I2 mismatch; distinct from the separate `OTHER` session |
 | `ROOT`, `SCOPE` | Optional isolated hataori instance and test scope for a later implemented integration; never a production instance |
 | `RAW`, `PUBLIC` | Private raw evidence directory and separate scrubbed evidence directory |
 
@@ -75,8 +76,10 @@ Stop and record `FAIL` (observed violation) or `NOT RUN` (missing prerequisite)
 if fixture ownership is unclear, a target resolves outside these fixtures,
 secrets appear, or a step requires ordinary user settings, production data,
 a login, installation or an unapproved API/settings change. Stop after any
-unexpected delivery, identity mismatch or possible work loss; do not repair or
-retry the input to make a case pass. API-off is an operator-prepared state,
+unexpected delivery, unexpected identity mismatch or possible work loss; do
+not repair or retry the input to make a case pass. For the intentional negative
+identity cases I2/I3, first recheck fixture isolation, then continue only to
+collect the expected refusal and absence of side effects. API-off is an operator-prepared state,
 not permission to change the user's settings.
 
 ## Cases and criterion mapping
@@ -195,7 +198,7 @@ separately if only the former is available.
 ### I2. Foreground process no longer matches the report
 
 Action: retain the genuine I1 report, then suspend/end the fixture agent or
-replace the foreground job with `OTHER` in the same fixture session. Observe
+replace the foreground job with `REPLACEMENT` in the same fixture session. Observe
 the new foreground group without refreshing the report to hide staleness.
 Probe the later holder's take-in and input check using the stale reported
 agent, with harmless receiver instrumentation, not executable shell text.
