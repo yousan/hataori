@@ -58,7 +58,7 @@ In G0–G5 also give the Discord interaction a contrasting client `locale` and
 | #1734 criterion | Isolated setup and action | Binary expected result | Observation point / rows |
 | --- | --- | --- | --- |
 | 1: scope override wins; unrelated scopes keep their language; invalid values name the key | Load G0–G5 and the invalid values of R4 through `instance.ParseConfig`; resolve every scope and person | Each resolution equals the table; each invalid value fails loading with the exact `scopes[index].language` key and without its value | R1–R5; selectors S1, S2 |
-| 2: no settings preserves replies/descriptions; `ja` renders all command replies and state names | Run every A row under G0–G5 | G0 bytes equal the independent English baseline; every Japanese case equals its catalog expectation; silent rows (A4b, A5, A13) stay silent; unknown states stay literal | A1–A28, T1–T2; S3–S7, S11 |
+| 2: no settings preserves replies/descriptions; `ja` renders all command replies and state names | Run every A row under G0–G5 | G0 bytes equal the independent English baseline; every Japanese case equals its catalog expectation; silent rows (A4b, A5, A13, A18b, A28 refusals) stay silent; unknown states stay literal | A1–A28, T1–T2; S3–S7, S11 |
 | 3: every command/option has `ja` description localizations in registration, verified against real capture format; names/arguments/semantics unchanged | Project every spec in both languages, then compare the outgoing registration with a reviewed real localized capture | 18 of 18 descriptions mapped and within 1–100 Unicode characters; names, order, required flags and privacy unchanged; real wire format MISSING until collected | D1–D6, K1–K3; S7–S9 |
 | 4: service locale affects only the picker; equality handles localization without needless re-registration | Deliver captured interactions with contrasting locales; start the driver twice with the same localized specs, then with one changed localization | Reply language follows only G0–G5; unchanged registration issues zero writes; one changed localization issues one write | C1–C4c; S8–S10 |
 | 5: configuration docs and focused fake/capture-backed tests | Review the configuration reference against R and C rows; run the focused selectors | Docs state every R/C behavior; selectors match and pass on the head under review | R1–R5, C1–C4c; S1–S10 |
@@ -101,13 +101,14 @@ use a command, once-only handling of a redelivered command, and silent refusals.
 | A2 | /new: a plugin stopped the start | `command.new.refused` | Wired through `refuseStopped`, scope language | S6 |
 | A3 | /new: unknown effort | `command.new.invalid_effort` | `refuseEffort` posts English only: NOT IMPLEMENTED | none |
 | A4 | /new: start refused by the session or surface, with a machine named and no thread started | `command.new.refused` (the source inventory maps `start`'s `"Nothing was started: " + startErr.Error()` to it) | `start` posts the English envelope only; its localization is NOT IMPLEMENTED | none |
-| A4b | /new: any other start error with no thread started | none | Logged and returned; no reply. No text is invented | none |
-| A5 | /new: scope disabled, no repository/prompt, forbidden | none | Silent, one log line; no text is invented | No /new-command selector; trigger analogue `TestRefusedTriggersStartNothingAndLogOneLine` |
+| A4b | /new: any other start error with no thread started (none of A2–A5) | none | Logged and returned; no reply. No text is invented | none |
+| A5 | /new: scope disabled, no repository/prompt, forbidden; unknown agent not refused by a session (`ErrUnknownAgent` without `session.ErrRefused`: `start` returns nil, the core logs it) | none | Silent; no text is invented | Forbidden: `TestCommandsMessagesAndButtonsOfOthersDoNothingAndLogOneLine`; trigger analogue `TestRefusedTriggersStartNothingAndLogOneLine`; unknown-agent and G0–G5 cases: none |
 | A6–A12 | /stop: not a thread, pending, not interrupted, error, stopped, not running, unknown state | `command.stop.not_thread`, `.pending`, `.not_interrupted`, `.error`, `.stopped`, `.not_running` (+ `command.state.*`) | Wired, channel language; unknown state literal | S3 |
-| A13 | /stop: forbidden | none | Silent | none |
+| A13 | /stop: forbidden | none | Silent | English only: `TestCommandsMessagesAndButtonsOfOthersDoNothingAndLogOneLine`; G0–G5: none |
 | A14 | /stop: redelivered | none | Stops once | `TestRepeatedStopCommandStopsOnce` |
 | A15–A16 | /status in a thread: not a thread; thread detail | `command.status.not_thread`; `command.status.thread*`, `.last_known_at`, `.placement`, `.machine`, `.unavailable`, `.model`, `.effort`, `.last` | Wired, channel language, logged English fallback | S4, S5 |
 | A17–A18 | /status in a channel: not a scope's own channel; thread list | `command.status.no_scope_threads`; `command.status.no_open`, `.heading`, `.older`, `.row*`, `.closed` | Wired; other scopes' threads never listed | S4, S5, `TestStatusInAChannelShowsNoThreadOfAnotherScope` |
+| A18b | /status: thread or channel read forbidden (`ErrForbidden` from `Thread` or `Threads`) | none | Silent; zero replies under every G case; the core logs it | English only: `TestCommandsMessagesAndButtonsOfOthersDoNothingAndLogOneLine` (both); G0–G5: none |
 | A19–A26 | /attach: usage, forbidden, elsewhere, not found, error, already, too, shown | `command.attach.*` | Wired, language of the channel each line is posted in | S11 |
 | A27 | Any command outside the scopes | `command.not_served` | `unserved` posts the English constant `notServed`: NOT IMPLEMENTED | `TestCommandsOutsideTheScopesAnswerThatTheInstanceDoesNotServeThem` (English only) |
 | A28 | `<trigger> attach <number>` on a surface without commands; also from a bot account | `command.attach.too` only | Refusals and direct answers silent; only A24 posted; a bot account's post does nothing | `TestTextAttachOnlyWithoutCommandsAndNotFromABot` (English only); a G0–G5 language check of A24 through words is NOT IMPLEMENTED |
@@ -122,7 +123,7 @@ Text commands on a surface without commands: `<trigger> stop` and
 apply unchanged. `<trigger> new ...` is no command: `newWords` turns it into the
 order itself, handled by the trigger path, which opens the thread on the message
 and posts no A1 reply; only the start refusals A2–A4b apply to it. No existing
-language test drives the words path: a G0–G5 check of A2–A4 and A6–A18 through
+language test drives the words path: a G0–G5 check of A2–A4 and A6–A18b through
 words is NOT IMPLEMENTED. Do not add an A1 reply to that path.
 `<trigger> attach <number>` reaches `attach` with no reply target: every
 answer of A19–A23, A25 and A26 is silent there (A28), while the `too` notice
@@ -248,7 +249,7 @@ CI skips, component references and offline plans are not PASS.
 | R1–R5 × G0–G5 | | | | | NOT RUN |
 | A1–A14 (with A4b) × G0–G5 | | | | | NOT RUN |
 | A15–A28, T1–T2 × G0–G5 | | | | | NOT RUN |
-| Text-command path, A2–A4 and A6–A18 × G0–G5 | | | | | NOT RUN |
+| Text-command path, A2–A4 and A6–A18b × G0–G5 | | | | | NOT RUN |
 | D1–D6 (a)–(e), both languages | | | | | NOT RUN |
 | K2 real localized registration and readback | | | | | MISSING / NOT RUN |
 | K3 and C2 picker, English and Japanese client | | | | | MISSING / NOT RUN |
