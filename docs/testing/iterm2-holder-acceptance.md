@@ -19,7 +19,7 @@ checkout; the named revision freezes this audit, not a future implementation.
 | Input, identity, liveness and non-owned Stop contracts | [Holder interface](../../internal/holder/holder.go), [overview 4.3](../design/overview.md#43-the-session-host-and-terminal-holders) |
 | Explicit take-in, release, window loss and external directory | [Overview 4.8](../design/overview.md#48-taking-in-a-session-a-person-started), [Appendix E](../design/overview.md#terminal-holders-and-sessions-people-started) |
 | Current report/record format is tmux-specific; no iTerm2 selector exists | [Window reports](../../internal/window/window.go), [hook implementation](../../internal/agent/claudecode/windowhook.go) |
-| Take-in validation precedes thread creation; external workspace ownership | [Core take-in and removal](../../internal/core/takein.go) |
+| Take-in validation precedes thread creation; external workspace ownership | [Core take-in and removal](../../internal/core/takein.go), [automatic removal candidate exclusion](../../internal/core/close.go) |
 | Current runner accepts only tmux; relay, release and closed-window behavior | [Runner take-in](../../internal/runner/takein.go) |
 | `version`, `threads`, `thread`, `events --after`, `take --scope`, `release`, `close`, `remove`, with explicit `--root` | [CLI usage and dispatch](../../cmd/hataori/main.go) |
 | `host_terminals`, default host holder, throwaway adapter configuration | [Configuration](../configuration.md) |
@@ -79,7 +79,9 @@ file bytes (including ignored files), the sentinel checksum, HEAD, refs,
 stashes, nested repositories/submodules if present and their status. Capture
 the same observations at every transition below. Use harmless prompts that
 request no file writes; unexpected changes fail the preservation check rather
-than being silently accepted as agent edits. Do not reset or clean the fixture.
+than being silently accepted as agent edits. Do not reset or clean the fixture. Use read-only inspections;
+`--no-optional-locks` below prevents status refresh from rewriting the index
+and contaminating the manifest comparison.
 
 The following are **existing inspection commands**, not a runnable iTerm2
 setup. Populate variables only from verified disposable fixture observations;
@@ -92,7 +94,7 @@ hataori threads --root "$fixture_root"
 hataori thread --root "$fixture_root" "$thread_number"
 hataori events --root "$fixture_root" --after "$event_cursor"
 git -C "$fixture_dir" rev-parse HEAD
-git -C "$fixture_dir" status --porcelain --untracked-files=all --ignored
+git --no-optional-locks -C "$fixture_dir" status --porcelain --untracked-files=all --ignored
 git -C "$fixture_dir" log --oneline --all
 ```
 
@@ -112,8 +114,10 @@ These are required future outcomes, all currently NOT RUN / NOT IMPLEMENTED
 for iTerm2. Run release and window-loss branches with separate fresh native
 sessions to avoid concurrent processes on one conversation. Existing core
 take-in creates a new thread; do not claim that retaking a released window
-reuses its thread. Listing/reassociation after a manual native resume remains
-subject to the parent's design and future implementation, not proven here.
+reuses its thread. This differs from listing a manually resumed native session
+with its existing thread number, which L5c must verify without taking it in.
+For L5a, the current hook dispatch/clear exception is in the
+[runner](../../internal/runner/runner.go); record the equivalent future path.
 
 | Case and action | Required state and ownership outcome | Required process/file and delivery evidence |
 |---|---|---|
@@ -121,9 +125,11 @@ subject to the parent's design and future implementation, not proven here.
 | L2: Owner explicitly takes `WINDOW_A` into chosen `SCOPE` | Before acting, notice explains scope permission handling. One thread becomes idle, tied to `NATIVE_A`; external workspace remains non-owned. One relay routes only this agent's hooks. A duplicate take-in with a new request key refuses without a second thread. | Agent PID/start identity, foreground group, TTY, directory and CFG unchanged; no new agent launch. Keep notice, result, thread/record comparison and DIR manifest. Obtain the future window selector from the reviewed implementation; no selector syntax is specified here. |
 | L3: One multiline chat input, then a terminal-originated turn | Chat input produces one caller turn and one final chat answer. Terminal input produces one terminal turn, marked as typed at the terminal. State comes from hooks, never screen matching. | Apply the paste/acknowledgement rules below. Exactly one turn end and reply per input, exact native-session attribution; DIR unchanged. |
 | L4: Release the idle taken-in thread | `hataori release --root "$fixture_root" "$thread_number"` gives asleep; take-in route and relay go away. Later window hooks only list it; a terminal turn creates no new thread turn/chat post. Release while running or with unacknowledged pending input refuses without ownership mutation. | Same live window, agent PID/start identity, foreground group, dimensions and configuration. No signal to the external agent; DIR manifest, unpushed commit and sentinel unchanged. Keep before/after records and events. |
-| L5: Close a separately taken-in fixture window after a completed turn | Thread becomes asleep with one `state` event, reason `window closed`; route and relay end. Test normal SessionEnd and separately a definite holder-detected loss with no SessionEnd. Unknown liveness alone must leave ownership/state intact. | Operator closes only the verified disposable window, never the app or another window. Correlate definite agent/window loss and relay exit; `WINDOW_B` remains unchanged. No duplicate end/reply; DIR, commit and sentinel retained. |
+| L5a: End a separately taken-in fixture session through SessionEnd after a completed turn | Hook alone makes the thread asleep with one `state` event, reason `window closed`; route and relay end. A clear SessionEnd must not count as window closure. | Capture the real ending hook and prove the holder still reports the original agent Running until after asleep/relay exit, using fixture-only synchronization if needed. A test where Alive could cause the transition cannot pass this row. If that ordering cannot be observed, NOT RUN. DIR, commit and sentinel retained; `WINDOW_B` untouched. |
+| L5b: Close another taken-in fixture window with no SessionEnd | Definite holder-detected loss makes the thread asleep/window closed once; route and relay end. Unknown liveness alone must leave ownership/state intact. | Operator closes only the verified disposable window, never the app or another window. Prove no ending hook arrived and correlate definite loss with the transition; `WINDOW_B` remains unchanged. No duplicate end/reply; DIR, commit and sentinel retained. |
+| L5c: After definite old-agent exit, manually resume its native session in a new fixture window before L6 | New window is listed with the existing thread number; thread stays asleep, no take-in record, input routing, relay or automatic adoption. | Same native ID, different window/process identity and correlated SessionStart/list entry. No concurrent process on that conversation. End only this fixture process/window and prove it gone before L6; retain DIR/CFG and the conversation. |
 | L6: Follow up in L5's chat thread | Same native conversation resumes under hataori's own host, in DIR and CFG, using last reported model and the normal hataori launch. No replacement conversation or automatic adoption of another terminal. | Before closing, ask it to remember a unique harmless marker and wait for completion. After resume, require the marker response plus launch evidence of the exact saved native resume ID, directory/configuration and owned host; content recall alone is insufficient. No `session_replaced` event. Manifest/commit/sentinel still match. |
-| L7: Close/remove only that fixture thread; exercise its removal-pass path separately | `hataori close` then `hataori remove`, each with explicit root and thread number, remove only hataori records/state. External directory is skipped by the removal pass. | Compare DIR manifest, refs, unpushed commit and untracked sentinel before/after explicit and automatic removal. Use the isolated fixture's reviewed removal schedule, not a made-up CLI flag. No directory reset/deletion. This carries Appendix E's no-loss requirement, not permission for production cleanup. |
+| L7: Close/remove only that fixture thread; exercise the removal pass on a separate closed external fixture | `hataori close` then `hataori remove`, each with explicit root and thread number, remove only hataori records/state. The automatic pass excludes external workspaces before calling a workspace remover; that separate thread stays closed. | Compare DIR manifest, refs, unpushed commit and untracked sentinel before/after both paths. Prove the pass ran after the external fixture exceeded its configured active-age threshold: retain pass/clock evidence and an eligible clean owned positive control removed in the same pass. Observe candidate exclusion/remover non-invocation with fixture instrumentation. A refusal by the normal no-loss checker or an unchanged DIR alone cannot pass. If this is unobservable, NOT RUN. Use the reviewed fixture schedule, not a made-up CLI flag; preserve all external work. |
 
 ## Refusal and handover cases
 
@@ -170,7 +176,11 @@ paste byte/drop the matching hook. The corresponding R/H/L3 assertion must
 fail; reverting the fix must expose the relevant regression. Run mutations
 one at a time on disposable sinks, never sending shell commands to a real
 foreground shell. Record baseline, mutation, expected failure, actual result
-and restoration revision. A test still green without its fix proves nothing.
+and restoration revision. Also disable SessionEnd handling while keeping
+Alive Running (L5a must fail), remove thread-number association from manual
+resume listing (L5c must fail), and bypass automatic external-candidate
+exclusion (L7 must fail even when the no-loss checker protects DIR).
+A test still green without its fix proves nothing.
 No mutations or test execution occur in this documentation cut.
 
 Stop on identity/ownership uncertainty, missing capability prerequisites,
@@ -210,9 +220,11 @@ NOT RUN (missing prerequisites). No blank row implies success.
 | L2 | Explicit take-in, one thread/relay, unchanged external agent | | NOT RUN | |
 | L3 | Exact multiline paste/ack; one caller and one terminal turn | | NOT RUN | |
 | L4 | Idle release, reporting only, unchanged agent/work; unsafe release refused | | NOT RUN | |
-| L5 | Normal and no-hook loss; asleep/window closed once; unknown is not gone | | NOT RUN | |
+| L5a | Hook alone closes while holder still says Running; clear not closure | | NOT RUN | |
+| L5b | Definite loss without hook closes once; unknown is not gone | | NOT RUN | |
+| L5c | Manual same-native resume listed with existing thread; no adoption | | NOT RUN | |
 | L6 | Own-host same-conversation resume in DIR/CFG, no replacement | | NOT RUN | |
-| L7 | Explicit removal and removal pass preserve all external work | | NOT RUN | |
+| L7 | Explicit removal preserves DIR; proven automatic pass excludes external candidate | | NOT RUN | |
 | R1 | Disabled API: actionable refusal, zero write/ownership mutation | | NOT RUN | |
 | R2 | Unknown identity: actionable refusal, zero write/ownership mutation | | NOT RUN | |
 | R3 | Reused identity: old ref refused, replacement untouched | | NOT RUN | |
