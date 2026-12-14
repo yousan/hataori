@@ -16,14 +16,14 @@ before a later authorized investigation. No new observation is recorded here.
 | Fact | Actual source symbol | Supported values and limits |
 | --- | --- | --- |
 | Exact fixture and failure boundary | [`TestRefuseRepositoryInAGitDirectory`][fixture] | The `in="cache/link"`, `bare=true` case is named `TestRefuseRepositoryInAGitDirectory/cache/link_bare=true` by Go's subtest name formatting. It clones a bare repository at fixture-relative `cache/link/n`, then a work clone outside the workspace, before the `clean and pushed` check. The setup links `cache/link/objects`. A later commit and `HEAD:wip` push must still produce `UnpushedRef`; the non-bare cases additionally check `Untracked`. |
-| Check and refusal observed before identity lookup | [`(*removal).check`][check], [`(*checker).processes`][proof], [`openFile.use`][use], [`Reason` constants][reasons] | `check` calls `Remover.Check`. `InUse` is `process using the directory`; `UnknownUse` is `cannot tell whether a process uses the directory`. The process proof compares lsof observations with workspace paths/file identities. `openFile.use` supplies `process <pid> [thread clause] uses <name>`. This is use evidence, not executable, ownership or lifetime evidence. |
+| Check and refusal observed before identity lookup | [`(*removal).check`][check], [`(*checker).processes`][proof], [`openFile.use`][use], [`Reason` constants][reasons] | `check` calls `Remover.Check`. `InUse` is `process using the directory`; `UnknownUse` is `cannot tell whether a process uses the directory`. The process proof compares lsof observations with workspace paths/file identities; a Linux `(*checker).descriptorAgain` reread can also return `InUse`. A refusal does not establish that the file remained open until the check returned. `openFile.use` supplies `process <pid> [thread clause] uses <name>`. This is use evidence, not executable, ownership or lifetime evidence. |
 | Which refusals gain diagnostics | [`checkNestedRepository`][wrapper], [`nestedRepositoryUse.Error` / `Unwrap`][wrapper] | Only an error unwrapping to `*Refusal` with `Reason == InUse` is wrapped. Other errors, including `UnknownUse`, return unchanged. `Error` prints the reason and bounded identity fields; `Unwrap` retains the original refusal, whose detail can contain private paths. |
-| `process` | [`checkNestedRepository`][wrapper], [`nestedProcessIdentity`][identity] | Parses the first number after `process ` in `Refusal.Detail`, trimming a trailing comma. A positive PID is printed numerically. Missing/invalid/nonpositive input yields `process=unknown` and all three facts unknown. A number alone is no proof of ownership or stable process identity. |
+| `process` | [`checkNestedRepository`][wrapper], [`nestedProcessIdentity`][identity] | Parses the first number after `process ` in `Refusal.Detail`, trimming a trailing comma. A positive PID is printed numerically. Missing input, a malformed decimal or a nonpositive parsed result yields `process=unknown` and all three facts unknown. The conversion error is discarded, so an out-of-range positive token can be printed numerically without identifying a process. A number alone is no proof of ownership or stable process identity. |
 | `executable` (later lookup) | [`nestedProcessIdentity`][identity] | Linux: basename of the `/proc/<pid>/exe` link. macOS: basename of the selected PID's `ps comm` field. A readable basename is quoted; failed lookup gives `executable="unknown"` for a positive PID (the invalid-PID early return uses unquoted `unknown`). No executable path, argv or environment is printed by this formatter. The literal basename `unknown` cannot be distinguished from lookup failure by this field alone. |
 | `descendant` (later lookup) | [`nestedProcessIdentity`][identity] | `true`: parent traversal reaches the test process from a different PID. `false`: traversal reaches PID 1, or the queried PID is the test process itself. `unknown`: no conclusion, including unreadable/invalid parent data, a cycle or the 64-entry bound. It is ancestry observed during lookup, not an ownership grant or proof of ancestry at refusal. |
 | `alive` (last lookup) | [`nestedProcessIdentity`][identity] | `true`: readable `ps stat` does not begin with `Z`; this includes stopped/sleeping processes and does not mean executing on a CPU. `false`: state begins with `Z`, or failed state lookup followed by the existing signal-zero existence probe returns `ESRCH`. Otherwise `unknown`; an absent ps record alone is not false. This documents existing helper behavior, not permission to probe or signal a process. |
 | Lookup bounds and timing | [`nestedProcessIdentity`][identity] | A shared two-second context bounds its ps calls; ancestry follows at most 64 entries. Executable, ancestry and final liveness are separate reads after the refusal. No start-time/generation token ties them to each other or to the refusal's PID. Exit, reparenting and PID reuse can intervene, even when all fields are known. |
-| Existing focused diagnostic check | [`TestNestedRepositoryInUseIdentity` / `TestNestedRepositoryIdentityChild`][focused] | A test-binary child opens a fixture file and announces readiness; the check asserts its PID, executable basename, `descendant=true`, `alive=true`, redaction and preserved refusal. Removing ps access must leave descendant/alive unknown and the refusal intact. This controlled helper is not a recurrence of the historical nested-bare failure. |
+| Existing focused diagnostic check | [`TestNestedRepositoryInUseIdentity` / `TestNestedRepositoryIdentityChild`][focused] | A test-binary child opens a fixture file and announces readiness; the check asserts its PID, executable basename, `descendant=true`, `alive=true`, redaction and preserved refusal. Removing ps access must leave descendant/alive unknown, executable unknown on non-Linux platforms, and the refusal intact. This controlled helper is not a recurrence of the historical nested-bare failure. |
 | Git command lifecycle and configuration | [`(*repoFixture).git`][git] | Uses `CombinedOutput` for each command and already passes `-c maintenance.auto=false -c gc.auto=0`. Command completion alone does not identify any separately surviving descendant. Disabling maintenance/GC again is not a new repair. Shared [`newRemoval` / `newRemovalIn`][constructors] are not released for modification. |
 
 ## Retained evidence, kept separate
@@ -37,7 +37,15 @@ before a later authorized investigation. No new observation is recorded here.
 
 ## Decision table for a future receipt
 
-First preserve the refusal and separate its time from the later lookup interval.
+First preserve three distinct stages: the process-use observation, the check's
+refusal return, and the later identity lookup interval. In
+[`(*checker).processes`][proof], lsof `before`, workspace contents and lsof
+`after` are collected before the two snapshots are examined in order. Either
+snapshot can cause `InUse`, even if its file closed before the check returned;
+on Linux, [`(*checker).descriptorAgain`][reread] can instead supply a later
+procfs reread. The existing message does not identify which snapshot/reread
+supplied the refusal. Record that boundary as unknown when unavailable; no
+row requires the file to remain open at refusal return.
 If the error is `UnknownUse` or lacks this wrapper's fields, record the facts as
 unknown and return to the parent to choose a bounded observation; do not infer
 negative answers. The rows below are conditional readings of the existing
@@ -47,21 +55,21 @@ negative answers. The rows below are conditional readings of the existing
 For every row, first resolve any unknown executable with a privacy-safe basename
 observation tied to the refusing process's lifetime. A known basename, including
 `git`, proves neither who launched it nor why it held the file. Every row also
-needs continuity between refusal and lookup; the current diagnostic has no
-process-generation proof. The next observation must be bounded and approved
+needs continuity from the process-use observation through refusal and lookup;
+the current diagnostic has no process-generation proof. The next observation must be bounded and approved
 under the parent, with fixture ownership established independently.
 
 | Test descendant | Still running (`alive`) | What the lookup supports | Smallest missing lifecycle observation before choosing a repair |
 | --- | --- | --- | --- |
-| yes | yes | Later ancestry reaches the test and a non-zombie state was read. | Tie the same process lifetime and held fixture file at refusal to its specific fixture launch and expected close/exit/wait boundary. Then determine which boundary was incomplete. |
-| yes | no | Later ancestry was found, then zombie/absence evidence was read. | Tie refusal to that child's lifetime and the ordering of file close, exit and wait relative to the check; later exit alone cannot justify waiting/retrying. |
-| yes | unknown | Ancestry was found; liveness was not established. | Resolve that child's bounded close/exit observation across refusal and lookup first; do not convert unreadability into exit. |
-| no | yes | Later traversal reached PID 1, or the PID was the test itself; a non-zombie state was read. | Distinguish self from an independent or reparented process using the same lifetime's launch/parent history and file-use interval at refusal. A later non-descendant does not prove it was never a child. |
+| yes | yes | Later ancestry reaches the test and a non-zombie state was read. | Tie the same process lifetime and held-file observation in the refusing scan/reread to its specific fixture launch and expected close/exit/wait boundary. Determine whether a boundary was incomplete during that observation; the file may already be closed at refusal return. |
+| yes | no | Later ancestry was found, then zombie/absence evidence was read. | Tie the scan/reread to that child's lifetime and the ordering of file close, exit and wait relative to the check; later exit alone cannot justify waiting/retrying. |
+| yes | unknown | Ancestry was found; liveness was not established. | Resolve that child's bounded close/exit observation across the scan/reread, refusal return and lookup first; do not convert unreadability into exit. |
+| no | yes | Later traversal reached PID 1, or the PID was the test itself; a non-zombie state was read. | Distinguish self from an independent or reparented process using the same lifetime's launch/parent history and file-use interval during the scan/reread. A later non-descendant does not prove it was never a child. |
 | no | no | Later non-descendant classification and zombie/absence evidence. | Recover launch/parent continuity and close/exit order for the refusing lifetime; it may have exited or been reparented before lookup. No test lifecycle repair follows from this pair alone. |
 | no | unknown | Later non-descendant classification; no liveness conclusion. | Resolve lifetime and bounded file-close/exit evidence, then whether the refusing process was self, independent or reparented. Do not assume the fixture owns it. |
-| unknown | yes | A non-zombie state was read, but ancestry was not resolved. | Obtain launch/parent continuity for the same lifetime at refusal and tie its held-file interval to that check before assigning a lifecycle owner. |
-| unknown | no | Zombie/absence evidence does not recover ancestry. | Recover a refusal-time launch/parent observation and its close/exit ordering; a now-absent process cannot retrospectively prove ownership. |
-| unknown | unknown | Neither ancestry nor liveness is established. | Obtain one bounded refusal-time identity/parent/lifecycle observation for the same process lifetime; preserve every unavailable field as unknown and select no repair yet. |
+| unknown | yes | A non-zombie state was read, but ancestry was not resolved. | Obtain launch/parent continuity for the same lifetime during the scan/reread and tie its held-file interval to that check before assigning a lifecycle owner. |
+| unknown | no | Zombie/absence evidence does not recover ancestry. | Recover a launch/parent observation tied to the scan/reread and its close/exit ordering; a now-absent process cannot retrospectively prove ownership. |
+| unknown | unknown | Neither ancestry nor liveness is established. | Obtain one bounded identity/parent/lifecycle observation tied to the scan/reread for the same process lifetime; preserve every unavailable field as unknown and select no repair yet. |
 
 Even a fully known row only selects the next evidence question. No row permits
 a retry, skip, longer wait, cleanup change or claim of a common cause. If the
@@ -94,8 +102,9 @@ Exact package: ./internal/workspace
 Exact test/subtest: TestRefuseRepositoryInAGitDirectory/cache/link_bare=true
 Selector / count / workload and ordering differences: UNOBSERVED
 Result / actual executions / passes / failures / skips: UNOBSERVED
-Refusal-time observation and timestamp/order: UNOBSERVED
+Process-use scan/reread interval and source (before/after/reread/unknown): UNOBSERVED
   Reason; fixture-relative file; process number if retained safely
+Check refusal return timestamp/order: UNOBSERVED
 Later diagnostic lookup interval/order: UNOBSERVED
   process=UNOBSERVED executable=UNOBSERVED
   descendant=UNOBSERVED alive=UNOBSERVED
@@ -136,6 +145,7 @@ tool, service or capture is needed or authorized by this procedure's delivery.
 [check]: https://github.com/yousan/hataori/blob/58cce2ae59af5a8be9c5120fdd1cde8f4218ea30/internal/workspace/remove_test.go#L71-L73
 [reasons]: https://github.com/yousan/hataori/blob/58cce2ae59af5a8be9c5120fdd1cde8f4218ea30/internal/workspace/remove.go#L76-L77
 [proof]: https://github.com/yousan/hataori/blob/58cce2ae59af5a8be9c5120fdd1cde8f4218ea30/internal/workspace/remove.go#L2741-L2860
+[reread]: https://github.com/yousan/hataori/blob/58cce2ae59af5a8be9c5120fdd1cde8f4218ea30/internal/workspace/remove.go#L3008-L3054
 [use]: https://github.com/yousan/hataori/blob/58cce2ae59af5a8be9c5120fdd1cde8f4218ea30/internal/workspace/remove.go#L3057-L3063
 [wrapper]: https://github.com/yousan/hataori/blob/58cce2ae59af5a8be9c5120fdd1cde8f4218ea30/internal/workspace/remove_identity_test.go#L19-L46
 [identity]: https://github.com/yousan/hataori/blob/58cce2ae59af5a8be9c5120fdd1cde8f4218ea30/internal/workspace/remove_identity_test.go#L48-L94
