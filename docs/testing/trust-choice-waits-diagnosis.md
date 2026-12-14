@@ -32,6 +32,7 @@ line numbers, identify the boundary; recheck them against the receipt's commit.
 | [State reader](../../cmd/hataori/e2e_close_test.go) | `chatRoot.state`: calls `hataori thread` for the linked thread |
 | [Fake driver](../../internal/surface/fake/fake.go) | `Driver.Calls`, `Call`, `OpPost`, `OpEdit`: ordered recorded calls per conversation, not a live rendering |
 | [State vocabulary](../../internal/control/control.go) | `State`: `creating`, `idle`, `running`, `waiting`, `asleep`, `closed`, `removed`, `failed` |
+| [Session output](../../internal/session/step.go) and [chat projection](../../internal/chat/show.go) | `Step`'s `end` closure emits `turn_ended` with `outcome` and optional reason/detail; `agentKinds`/`agentOut` emit the separate `text` event with `text` and boolean `final`; `FrontEnd.rowsFor` handles it for publication |
 | [Outbox](../../internal/chat/outbox.go) | `Outbox.pendingRows`, `Outbox.send`, `Outbox.hooked`, `Outbox.sent`, `Outbox.change`, `Outbox.refused`: `pending`, `sent`, `cancelled`, `dropped` transitions; retain the actual stored string |
 
 The exact selector is `^TestTheChoicesOfABlockedStart$` in `./cmd/hataori`.
@@ -44,7 +45,7 @@ alone does not prove that the database link was committed.
 | `thread linked` | `postFacts`: lookup in `links` by client/channel/thread; `yes (#N)`, `no` on `sql.ErrNoRows`, otherwise `unknown` | A query error is not absence. The thC caller supplies `fakeSurface` and thC. |
 | `session` | `postFacts`: count of `sessions` for the linked thread; `yes`, `no`, `unknown` | Unknown without a known link or on a query error; existence does not prove a successful start. |
 | `turn_started`, `turn_ended` | `postFacts`: counts of `events` of each kind for that thread; `yes`, `no`, `unknown` | Thread-wide existence, not a matched session/turn or an outcome. Unknown follows the same rule as `session`. |
-| `outbox row for the reply` | `postFacts`: `chat_outbox` rows for client/channel/thread with `json_extract(message, '$.text') = want`, ordered by id; `no`, `yes (<states>)`, `unknown` | thC's `want` is exactly `second answer`. Multiple states are comma-separated. Query/iteration/close errors leave unknown; individual scan failures are skipped, so the summary is not a complete error report. `sent` records an outbox checkpoint, not this wait's success. |
+| `outbox row for the reply` | `postFacts`: `chat_outbox` rows for client/channel/thread with `json_extract(message, '$.text') = want`, ordered by id; `no`, `yes (<states>)`, `unknown` | thC's `want` is exactly `second answer`. Multiple states are comma-separated. Query/iteration/close errors leave unknown; individual scan failures are skipped, so the summary is not a complete error report. The query does not restrict operation; `sent` can describe an edit, and hooks can change delivered text. It is an outbox checkpoint, not this wait's success. |
 | `posts in the conversation` | `postFacts`: `OpPost` calls only; `no` or `yes (<quoted texts>)`; `cut` limits each preview to 40 runes plus `…` | Any post counts, including the prompt echo. Not necessarily the wanted answer; no edits or choice counts are included. |
 | `thread state` | thC's timeout closure and `blockedFacts`: `unknown (no thread linked)` if `numberOf` returns empty; otherwise `chatRoot.state` returns the CLI's `State` field | The guard is CLI-derived, not `postFacts`' SQL lookup. `numberOf` ignores CLI exit status and malformed lines; a failed lookup can look unlinked. `state` fails the test on a nonzero CLI exit and ignores JSON unmarshal errors (an empty state is not a valid known state). |
 | `blocked-start choices` | thC's closure maps `hasButton(thC)` to `yes` or `no` | On inspected main, any recorded call with more than zero choices counts, regardless of operation/text. It is historical presence, not proof of three blocked-start choices or current button visibility. Preserve PR #1442's ownership; recheck its semantics after integration. |
@@ -67,9 +68,11 @@ fields from a later successful run.
 
 ## Path C: original second-answer wait
 
-Signature: `timed out waiting for a post of second answer` at the thC
-`postedOr` call in `TestTheChoicesOfABlockedStart`. The historical failure
-predates #2064; a future occurrence on the diagnostic source can add `postFacts`,
+Signature: `timed out waiting for a post of second answer` in
+`TestTheChoicesOfABlockedStart`. At the historical failure commit, the thC call
+was `r.posted(t, thC, "second answer")`, which internally delegated to
+`postedOr` without a diagnostic callback. It predates #2064. Current main calls
+`postedOr` directly for thC; a future occurrence there can add `postFacts`,
 `thread state` and `blocked-start choices`.
 
 Reaching this wait means all earlier fixture assertions returned: thA received
@@ -90,14 +93,16 @@ above; none identifies an agent-parser or trust-policy cause.
 
 | thC signature / available facts | Supported interpretation | Next smallest test-owned observation, only if later authorized |
 | --- | --- | --- |
-| Any field absent/`unknown`, empty state, or only a CLI error | That boundary is unobserved; not false. SQL facts and CLI state may disagree. | Preserve the original error and exact missing label; observe only the failed link/state query and its result/error in the isolated fixture, with the same conversation identity. |
+| A `postFacts` database label is absent/`unknown` | That specific database boundary is unobserved; not false. A known link does not make later queries known. | For `thread linked`, observe only its `links` query; for `session`, its `sessions` count; for `turn_started` or `turn_ended`, that named event count. For `outbox row for the reply`, observe its exact-text query and scan/iteration/close results/errors. Keep the same fixture identities and preserve the original missing label/error. |
+| State absent, `unknown (no thread linked)`, empty, or only a CLI error | The CLI-derived state is unobserved; SQL facts and CLI state may disagree. | Preserve the original error and observe only the `numberOf` lookup and, if linked, the `state` CLI result/exit status/output in the isolated fixture. |
+| Post/choice labels missing | The supplied call history or its summary is unobserved, not proof of zero posts/choices. | Observe only `Driver.Calls(thC)` for the existing fixture, retaining op/text/choice count to distinguish the post summary from `hasButton`'s predicate. |
 | `thread linked: no` | The SQL link was not found although `thread(t, 2)` saw an open-thread call. Session/turn facts remain unknown. | Correlate that `OpOpenThread.Opened` with the fixture's `links` lookup; stop before investigating launch. |
 | Link yes, `session: no` | No session row was counted for this linked thread. | Observe the fixture's thread/session association at this boundary, not the terminal parser. |
 | Session yes, `turn_started: no` | No start event was counted, even though a session exists. | Correlate the current session and its state/event detail using `chatRoot.events`/fixture database; distinguish start failure from a still-pending start. |
 | Start yes, `turn_ended: no` | At least one start event exists; no end event was counted. | Observe the named session/turn's event sequence and current state; no inference that the agent stalled or that consent was missing. |
-| End yes, `outbox row for the reply: no` | An end event exists, but no successfully scanned exact-text reply row was found. | Inspect that end event's outcome/answer and the corresponding fixture outbox text/identity; an end alone does not promise this reply. |
+| End yes, `outbox row for the reply: no` | An end event exists, but no successfully scanned exact-text reply row was found. | Correlate that session/turn sequence's `turn_ended.outcome` with the separate `text` event's presence, `final` flag and body, then its fixture outbox text/identity. `turn_ended` has no answer body; an end alone does not promise this reply. |
 | Reply row `yes (pending)` | A matching row exists and remains pending at that read. | Inspect only that row's delivery checkpoint/failure count and its corresponding fake-driver call. |
-| Reply row `yes (sent)` but no exact post observed by the wait | Delivery checkpoint and predicate disagree in identity or timing; not proof of a parser fault. | Correlate row/ref, exact uncut call text and operation in thC. Keep the failed predicate and later reads separate. |
+| Reply row `yes (sent)` but no exact post observed by the wait | The row's operation, delivered text, identity or observation time may differ from the exact-text `OpPost` predicate; not proof of a parser fault. | Correlate stored operation, hook/delivered text, ref and full fake-driver call in thC using `Outbox.send`/`change`/`hooked`. Keep the failed predicate and later reads separate. |
 | Reply row `yes (cancelled)` / `yes (dropped)`, multiple or unexpected states | Row disposition needs its own evidence; the summary does not explain it. | Inspect only the matching rows' operation, disposition detail and event identity using the cited outbox source. |
 | `posts in the conversation: no` or yes with other/shortened texts | No recorded posts in that supplied call slice, or posts exist but the summary does not establish the wanted reply. | Inspect full `r.driver.Calls(thC)` op/text for this fixture; do not treat prompt echo or truncated text as `second answer`. |
 | `blocked-start choices: yes`, in any state | Some recorded call carried choices on inspected main. This is an independent unexpected-choice lead. | Read that call's op/text/count and match its session/failed-start detail; do not assume trust was forgotten. |
