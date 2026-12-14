@@ -108,21 +108,34 @@ Three different claims; a result for one is not a result for another.
 | A2 wire ACK completion | The driver writes an ACK frame carrying the envelope's `envelope_id` to a local Socket Mode server within one second, before that envelope's sink call, while the sink is blocked. #1272's one-second internal target. | **NOT IMPLEMENTED**: no driver, local server or replay harness. Specified below. |
 | A3 real-service deadline | Whether Slack enforces three seconds for interactive Socket Mode envelopes, and what a person sees. | **(unverified)** per Appendix E. Not measured here; see [the real-service procedure](slack-restart-ack-acceptance.md). |
 
-The captures support prompt ACKs and nothing more: in `ack-2026-11-28`, event
+The captures support prompt ACKs and nothing more. In `ack-2026-11-28`, whose
+events are the driver's own posts, event
 `Ev0000000006` acknowledged after five seconds came again with new envelope IDs
 and `retry_attempt` 1 and 2 (`00007`, `00008`, `00011`); unacknowledged
 `Ev0000000007` likewise (`00014`–`00016`). The delayed button in
 `person-2026-11-28` came again with the same `envelope_id`
 (`00037-envelope.json`, `00051-envelope.json`).
 
-**A2 procedure.** The local server serves I1's captured records, then sends the
+**A2 procedure.** Two cases, one per run, because the rule above allows one
+run's identity per server. Each case serves its own run's I1 records (that
+run's `auth.test`, `apps.connections.open` and `hello`), then sends that run's
 captured frames below in capture order, each frame being the record's `body`:
 
-- events: `ack-2026-11-28` `00007`, `00008`, `00011`, `00014`, `00015`, `00016`;
-- presses: `person-2026-11-28` `00031`, `00034`, `00037`, `00051`.
+- **A2a**, `ack-2026-11-28` (ACK timing only): events `00007`, `00008`, `00011`,
+  `00014`, `00015`, `00016`. These are the driver's own posts: `user` and
+  `bot_id` equal that run's `00002-auth.json` `user_id` and `bot_id`, and
+  overview §5.2 has the driver drop its own posts. Expected sink calls: **zero**.
+  A sink call for any of them is a FAIL.
+- **A2b**, `person-2026-11-28` (ACK timing with a blocked sink): events `00009`
+  (`Ev0000000020`) and `00012` (`Ev0000000014`), authored by `U0000000023`, not
+  by that run's `user_id` `U0000000024`; then presses `00031`, `00034`, `00037`,
+  `00051`. Expected sink calls: one each for `00009` and `00012`. A sink call for
+  a press is unspecified (see section 3) and is neither required nor a FAIL.
 
 The fake sink blocks every call for 10 seconds from its start, measured by the
-test, then returns; teardown releases it earlier only on failure. One
+test, then returns; teardown releases it earlier only on failure. In A2a no call
+is expected, so the blocked sink is exercised only by A2b: the first sink call
+(`00009`) starts, and the frames after it are sent while it is blocked. One
 monotonic clock in the test process records, per frame:
 
 - `t_send`: the server finished writing the frame;
@@ -142,16 +155,18 @@ asserts no other ACK field.
 
 PASS when, for every frame sent: an ACK with its `envelope_id` arrives;
 `t_ack - t_send <= 1 s`; any `t_sink` is later than that frame's `t_ack_done`;
-and every ACK for a frame sent while a sink call was blocked arrives before that
-call returns. FAIL on a missing ACK, a late ACK, an ACK naming an envelope ID
-that was not sent, or a sink call that starts before its ACK write returned.
+every ACK for a frame sent while a sink call was blocked arrives before that
+call returns; and the sink-call counts above hold (A2b: `00009` reaches the
+sink, otherwise the blocked-sink premise was never exercised). FAIL on a missing
+ACK, a late ACK, an ACK naming an envelope ID that was not sent, a sink call
+that starts before its ACK write returned, or a sink call for an A2a frame.
 Without the driver-side seam the ordering clause is NOT RUN, not inferred from
 `t_ack`. Bound: 30 seconds per case, then close the server, cancel `Run` and
 join it.
 
 **Negative controls** (#1272 AC3). Each is a temporary local change to the
 implementation, reverted afterward and noted in the PR, never committed:
-(a) acknowledge after the sink call returns: A2 must fail on lateness or order;
+(a) acknowledge after the sink call returns: A2b must fail on lateness or order;
 (b) remove the identity comparison: I2 and I3 must fail. A check that still
 passes with either change proves nothing.
 
@@ -167,8 +182,9 @@ Three identities, each with its own observation:
 | Case | Identity | Evidence | Pass observation (else FAIL) |
 | --- | --- | --- | --- |
 | C1 Connected once per connection | Connection: one `hello` per socket | I1's records, served for each connection | Over one initial connection and two drops, `Connected` is called exactly three times, once after each `hello`, never before it. A `Disconnected` sink sees exactly one call per drop, before the following `Connected`. |
-| C2 envelope identity | `envelope_id` names a frame, not an event | `person-2026-11-28` `00063` and `00064` carry the same `envelope_id` and `retry_attempt` 1, 3.48 s apart; `00037` and `00051` repeat a press's `envelope_id` | Every received frame is acknowledged, including a repeated `envelope_id`, before and after a reconnect. ACK is never suppressed as a duplicate. |
-| C3 event receipts | Workspace plus `event_id` | `ack-2026-11-28` `00007` / `00008` / `00011` (one event, three envelopes); `person-2026-11-28` `00054` / `00056` / `00059` (`Ev0000000019`) and `00061` / `00063` / `00064` / `00065` (`Ev0000000013`) | Send the first copy, let its sink call complete, drop, reconnect, send the retries. Each retry is acknowledged and the sink is called once per `event_id` in total. In the in-flight variant, a retry arrives while the first call is blocked: still one call. |
+| C2 envelope identity | `envelope_id` names a frame, not an event | `person-2026-11-28` `00063` and `00064` carry the same `envelope_id` and `retry_attempt` 1, 3.48 s apart; `00037` and `00051` repeat a press's `envelope_id` | Every received frame is acknowledged, including a repeated `envelope_id`, before and after a reconnect. ACK is never suppressed as a duplicate. This is a hataori decision (#342 "Acknowledge first"), not a Slack guarantee. |
+| C3 event receipts | Workspace plus `event_id` | `person-2026-11-28` only, served with that run's I1 records: `00054` / `00056` / `00059` (`Ev0000000019`) and `00061` / `00063` / `00064` / `00065` (`Ev0000000013`), all authored by `U0000000023`, not by that run's `user_id` | Send the first copy, let its sink call complete, drop, reconnect, send the retries. Each retry is acknowledged and the sink is called once per `event_id` in total. In the in-flight variant, a retry arrives while the first call is blocked: still one call. |
+| C3b own-post retries | The driver's own posts are dropped, not delivered | `ack-2026-11-28` `00007` / `00008` / `00011` and `00014` / `00015` / `00016`, served with that run's I1 records; `user` and `bot_id` equal that run's `00002-auth.json` | ACK-only: every frame is acknowledged, before and after a reconnect, and the sink is called **zero** times. A sink call is a FAIL. It is not a delivery-once case. |
 | C4 restart durability | Receipts across a process restart | Out of scope: the ledger is in memory for one driver lifetime | Not tested here. A C3 pass says nothing about restart; that is #2404 / #1277 and #1304. |
 
 Distinct presses stay distinct: `person-2026-11-28` `00031` and `00034` have
@@ -233,13 +249,15 @@ Tested revision: — (blank until a run)
 | I4 | Service refusal of `auth.test` | #342 Config | Start refused without a token in output | — | MISSING capture | NOT RUN |
 | I5 | No token in diagnostics | #342 Config; #1272 AC1 | No marker or prefix in any line, error or panic text | — | NOT IMPLEMENTED | NOT RUN |
 | A1 | ACK before admission (helper) | #1582; `ack_dispatch.go` | Listed selectors pass at the tested revision | — | Existing focused check | NOT RUN |
-| A2 | Wire ACK within 1 s, sink blocked 10 s | #1272 AC2; #342 criteria | Every frame's ACK read by the server within 1 s of `t_send`; its sink call starts after the driver's ACK write returned (`t_ack_done`) | — | NOT IMPLEMENTED | NOT RUN |
+| A2a | Wire ACK within 1 s, own posts (`ack-2026-11-28`) | #1272 AC2; #342 criteria | Every frame's ACK read by the server within 1 s of `t_send`; zero sink calls | — | NOT IMPLEMENTED | NOT RUN |
+| A2b | Wire ACK within 1 s, sink blocked 10 s (`person-2026-11-28`) | #1272 AC2; #342 criteria | Every frame's ACK read by the server within 1 s of `t_send`; `00009` and `00012` reach the sink, each call starting after the driver's ACK write returned (`t_ack_done`) | — | NOT IMPLEMENTED | NOT RUN |
 | A3 | Real-service interactive deadline | Appendix E Slack | Not observed here | Link to #1304 record | (unverified) | NOT RUN |
-| N1 | Negative control: late ACK | #1272 AC3 | A2 fails with ACK after the sink | — | NOT IMPLEMENTED | NOT RUN |
+| N1 | Negative control: late ACK | #1272 AC3 | A2b fails with ACK after the sink | — | NOT IMPLEMENTED | NOT RUN |
 | N2 | Negative control: no identity guard | #1272 AC3 | I2 and I3 fail without the comparison | — | NOT IMPLEMENTED | NOT RUN |
 | C1 | `Connected` once per connection | #1272 AC2; Appendix D | Three connections, three calls, each after `hello` | — | NOT IMPLEMENTED | NOT RUN |
 | C2 | Every frame acknowledged, repeated `envelope_id` included | #342 Acknowledge first | No suppressed ACK across a reconnect | — | NOT IMPLEMENTED | NOT RUN |
-| C3 | Delivered `event_id` delivered once | #1272 AC2; #342 criteria | One sink call per `event_id`, retries acknowledged | — | NOT IMPLEMENTED | NOT RUN |
+| C3 | Delivered `event_id` delivered once (`person-2026-11-28`) | #1272 AC2; #342 criteria | One sink call per `event_id`, retries acknowledged | — | NOT IMPLEMENTED | NOT RUN |
+| C3b | Own-post retries acknowledged, not delivered (`ack-2026-11-28`) | #1272 AC2; overview §5.2 | Every frame acknowledged; zero sink calls | — | NOT IMPLEMENTED | NOT RUN |
 | C4 | Restart durability | #1277; #1304 | Not observed here | Link to #2404 / #1304 records | Out of scope | NOT RUN |
 
 A passing record still leaves #1272's independent review, authority/privacy and
