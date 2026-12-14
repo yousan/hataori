@@ -75,6 +75,17 @@ mark removal or a retention policy.
 No live execution is authorized by this document. When its existing owners
 authorize execution and supply the missing integration/capture harness:
 
+The ledger requires a dedicated daemon-controlled private state root per
+scope, never exposed to sessions, under the verified mode/effective-ACL
+assumptions of the [snapshot storage contract](../supervisor-snapshot-storage.md).
+Permissions do not isolate hostile writers with the daemon's UID. Their
+presence, or a filesystem without reliable `flock`/`fsync`, is outside the
+ledger's contract. Before accepting any durability/privacy evidence, establish
+these prerequisites and the absence of such writers in the disposable fixture.
+Unverified isolation or filesystem guarantees leave the affected cases NOT RUN;
+observed state exposure to sessions is FAIL. An ACL lookup's `ENOTSUP` is not
+proof of privacy. A successful reopen cannot substitute for these checks.
+
 1. Record the tested revision, OS/architecture, private-state filesystem/access
    assumptions, exact selectors/subcases, and sanitized fixture aliases. Use
    disposable source and private state roots, plus a private evidence directory
