@@ -52,7 +52,10 @@ Japanese expectations come from the committed `examples.json` of that catalog.
 
 Opaque values pass through byte for byte in both languages: plugin names,
 hook points and plugin reasons, reopen `detail` (an error's text), thread
-numbers and states, an uncoded producer `reason`, and agent or user output.
+numbers, unknown thread states, an uncoded producer `reason`, and agent or user
+output. A known thread state is catalog-owned: `commandState` renders it from
+`command.state.*` (for example `idle` as `待機中`), and only a state it does not
+know passes through literally.
 Use adversarial values for each: non-ASCII, quotes, newlines, Markdown, mentions
 and template-like `{{.x}}` text. A value must not be translated, evaluated,
 escaped differently by language, or used to infer a code. Where a consumer
@@ -70,7 +73,7 @@ value must equal its G0 rendering byte for byte under every G case.
 | #1735 criterion | Isolated setup and action | Binary expected result | Observation point / cases |
 | --- | --- | --- | --- |
 | 1: same normalized reason English in one scope, Japanese in another; default English compatible | Run every implemented producer row below under G0–G5 with identical inputs; pair two scopes per front end | Japanese cases equal the recorded Japanese example; every English case equals the independent English baseline byte for byte | Fake driver posts / rendered rows; R1, R3, R4, R9 rows; O1–O6 |
-| 2: no catalog or service/agent dispatch in core and runner; free-form output opaque | Source-boundary checks over core and runner; adversarial opaque values through each consumer | Core/runner import no catalog and hold no Japanese; opaque values equal their input, or their existing language-independent G0 rendering where the consumer already transforms them (R14), in every language | S8, S11; O5 |
+| 2: no catalog or service/agent dispatch in core and runner; free-form output opaque | Source-boundary checks over core and runner; adversarial opaque values through each consumer | Core/runner import no catalog and hold no Japanese (S8, S11). Dispatch boundary, no existing test: on the executed head, `git grep -n -i -E 'discord|slack|msteams|"teams"|claude|codex' -- 'internal/core/*.go' 'internal/runner/*.go' ':!*_test.go'` prints nothing, and `go list -deps ./internal/core ./internal/runner` lists no `internal/chat`, `internal/surface/<service>` or `internal/agent/<agent>` package (both empty on the inspected main); any output is FAIL; opaque values equal their input, or their existing language-independent G0 rendering where the consumer already transforms them (R14), in every language | S8, S11; O5 |
 | 3: decisions and negative controls unchanged; unknown codes use bounded generic fallback | Inject per-producer codes outside each consumer's accepted set, missing/extra parameters and uncoded events; replay decision fixtures | Unknown nonempty code renders that producer's generic entry, never the stored English or a guessed entry; every decision fixture keeps its outcome, order and counts | O4, H1–H3, D1–D6, N1–N6 |
 | 4: public format change has version, docs, goldens; old history kept | Compare retained golden directories, `SUMS` and protocol text against the version table below | Each change sits in its recorded version; earlier directories and their checksums are unchanged | S10; H1–H3 |
 
@@ -114,7 +117,7 @@ R7 can pass. This document does not choose one.
 | --- | --- | --- |
 | O1: known code, both languages | For each code of R1, R3, R4 (and R6/R7 once wired), render under G1 and G4 in two scopes of one front end | Each complete line equals the bytes composed from separately recorded wrapper and reason bytes, both from one event/refusal. R1: `Approved by <principal>, but proposal <n> was not sent: ` (or `was not started: `) + the reason's `actionreason/examples.json` entry in that language + `.`; the wrapper is English in both cases (R1's NOT IMPLEMENTED wrapper). R3: the `thread.reopen.refused` entry of `thread/examples.json` in that language with `reason` replaced once by the `reopenreason/examples.json` entry. R4: the `actionreason.held.refused_notice` entry in that language with `reason` replaced once by the held reason's entry. A reason example alone is never the expected line; the English composition also equals the independent baseline above |
 | O2: default English compatibility | Same inputs under G0 and G3 | Bytes equal the pre-code English line, including R1's wrapper and trailing period, R4's `Queued machine action refused: ` prefix, R3's `Not reopened: ` prefix, R11/R12's `The input was not delivered: `/`The message is waiting: ` lines, R13's `Nothing was stopped: <reason>.`, R14's `This thread could not start: ` line, R15's `/stop` replies |
-| O3: parameters | R1 `plugin_stopped`, R3 `not_closed`/`other_supervisor`/`*_failed`/`unreadable`, R9 stopped/failed, R10a `detail`, R13 `reason`, R15 `thread`/`state` with adversarial values | Each value appears once, literally, in both languages; nothing evaluated |
+| O3: parameters | R1 `plugin_stopped`, R3 `not_closed`/`other_supervisor`/`*_failed`/`unreadable`, R9 stopped/failed, R10a `detail`, R13 `reason`, R15 `thread` and an unknown `state` with adversarial values; a known R15 `state` renders its `command.state.*` entry (S16) | Each value appears once, literally, in both languages; nothing evaluated |
 | O4: unknown nonempty code | Per producer, codes outside its own accepted set. R1 (short names in `proposalReasonIDs`): `no_such_code`, R4's `unsafe`, the catalog ID `actionreason.proposal.not_allowed`; `plugin_stopped` with a missing or an extra parameter. R3 (`reopenReasonIDs`): `no_such_code`, R1's `not_allowed`, `reopenreason.unknown`. R4 (`heldReasonIDs`): `no_such_code`, R1's `plugin_stopped`, `actionreason.held.unsafe`. R6 (`pendingReasonIDs`): `no_such_code`, R4's `not_open`. R7 (valid codes are the catalog IDs in `attachmentReasonCodes`, e.g. `attachmentreason.skip.unsupported_type`, which renders as itself): the short name `unsupported_type`, `attachmentreason.unknown`, R1's `not_allowed`. `attachmentreason.refused.copies` is in that set and renders its own entry, so it is not an unknown case | R1 `actionreason.proposal.unknown`, R3 `reopenreason.unknown` in `thread.reopen.refused`, R4 `actionreason.held.unknown`, R6 `pendingreason.unknown`, R7 `attachmentreason.unknown`; stored English never shown in its place. A code in the producer's own set renders its own entry (O1), not the generic one |
 | O5: opaque text | Uncoded R4/R5 `reason`, R2 deferred reason, R9 plugin reason, R10a provider `detail`, R11 input `text`, R12 `reason`, R13 core refusal `reason`, R14 start `reason`/`detail`, agent/user output | Each value's bytes in the line equal its G0 rendering (the raw input, except R14's `verbatim`/`readableDetail` output) in G0–G5; Japanese case changes only catalog-owned words |
 | O6: language errors | Invalid language in a disposable configuration | R1/R3/R4/R9/R13/R15 fall back to English; `attachmentReasonText`/`pendingReasonText` return an error without echoing the language. Record any integrated caller's behavior; none exists on main for the latter two |
@@ -271,7 +274,7 @@ checked, not assumed, before parent acceptance.
 | P2: dependency | #1735 "Depends on": #1643 (open on 2026-12-14); PR #1012 and PR #1049 (both merged on 2026-12-07) | #1643 is closed as done, or its owner records on #1735 that the dependency is met; both PRs remain in the executed head's history |
 | P3: maintainer decisions and delivery cuts | #1735 "Delivery and estimate" and its board-refinement sections (children #1780, #1781, #1782, #1791, #1919, #1961, #1962, #1963, #2291) | No recorded decision is contradicted by the executed head; any open question (note A, R1 wrapper) has a decision recorded on #1735 or its child before its row passes |
 | P4: independent, authority and provider reviews | #1735 "Delivery and estimate"; [merge gate step 4](../testing.md#the-merge-gate) | Every review the parent's PR body or issue requires is present for that PR's final head with no blocking finding |
-| P5: merge-result checks | [merge gate](../testing.md#the-merge-gate) steps 1–3; [CI policy](../design/ci-policy.md) | The parent PR's head has `local/linux` and `local/macos` commit statuses of `success` for the merge result with the recorded base, and its hosted checks are green |
+| P5: merge-result checks | [merge gate](../testing.md#the-merge-gate) steps 1–3; [CI policy](../design/ci-policy.md) | The parent PR's head has a `local/linux` commit status of `success` for the merge result with the recorded base, plus `local/macos` `success` when the merge gate's macOS conditions apply to its diff (darwin-specific code, `internal/host`, terminal or pty code, dashboard browser tests, desktop app); its hosted checks are green |
 | P6: containing-main verification | [merge gate](../testing.md#the-merge-gate) (merged train and newest main run) | The newest main CI and Desktop runs that contain the parent's merge succeed; otherwise FAIL |
 
 ## Blank acceptance evidence matrix
@@ -294,10 +297,11 @@ skips and component references are not PASS.
 | Protocol history table, `SUMS` unchanged | | | | | NOT RUN |
 | D1–D6 decisions unchanged | | | | | NOT RUN |
 | N1–N6, baseline/mutation/restored | | | | | NOT RUN |
+| Dispatch-boundary inspection (criterion 2) | | | | | NOT RUN |
 | Missing seams (R1 wrapper, R2, R5, R6, R7, R8, R10b, R10c, R11, R12, R14, derived replay fixtures) | | | | | NOT RUN |
 | P1 original criteria unchanged and mapped | | | | | NOT RUN |
 | P2 dependency #1643, PR #1012, PR #1049 | | | | | NOT RUN |
 | P3 maintainer decisions and open questions | | | | | NOT RUN |
 | P4 required reviews on final head | | | | | NOT RUN |
-| P5 merge-result `local/linux`, `local/macos`, hosted checks | | | | | NOT RUN |
+| P5 merge-result `local/linux`, `local/macos` where required, hosted checks | | | | | NOT RUN |
 | P6 containing-main runs | | | | | NOT RUN |
