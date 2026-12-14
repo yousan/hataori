@@ -273,7 +273,13 @@ marker stop. Correlate the following clean accepted input separately.
    `text`, `post_sent` events matched by position to owner evidence. Compare
    every granted event through the boundary with the handled ledger; also
    match every daemon hook outcome in the observed interval to a recorded
-   request, using point/thread/scope and call counts. Require the primary
+   request, using point/thread/scope and call counts. For each of the two
+   marker-bearing inputs and each corresponding final marker-bearing agent
+   post, require its own recorded hook request and successful daemon hook
+   outcome in the correlated timeline; unrelated progress hooks cannot
+   substitute for a missing target call. The initial `before_agent_run`
+   request can lack a thread number because Start has not allocated it yet;
+   correlate by scope and the isolated input timeline instead. Require the primary
    request connection, opened before Events, to stay open throughout each
    observed plugin start; connection errors or unexplained missing requests
    leave coverage NOT RUN. Inspect decoded JSON recursively and search the
