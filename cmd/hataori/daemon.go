@@ -1172,6 +1172,7 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 			}
 		}
 		configureDashboardChat(fe, cfg)
+		fe.AgentStatusChoices = c.SwitchChoices
 		if cfg.LoginRelay {
 			fe.Relay = lr
 		}

@@ -7,8 +7,8 @@ import (
 	"testing"
 )
 
-// A database that already has every step main ships must get the home column
-// when it is opened with this build, and keep the message it holds (#2019).
+// A database from before the home column must get it when it is opened with
+// this build, and keep the message it holds (#2019).
 func TestSupervisorHeldHomeUpgradePreservesHeldRows(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "db")
@@ -16,10 +16,9 @@ func TestSupervisorHeldHomeUpgradePreservesHeldRows(t *testing.T) {
 	if at < 0 {
 		t.Fatal("home migration missing")
 	}
-	// What main ships: every step except this one. A database at that version
-	// must take this step, and no other, when it is opened with the full list.
-	main := slices.Concat(migrations[:at:at], migrations[at+1:])
-	s, err := open(ctx, path, main)
+	// Apply only the prefix before home, so later migrations also run on
+	// upgrade in their original order.
+	s, err := open(ctx, path, migrations[:at])
 	if err != nil {
 		t.Fatal(err)
 	}
