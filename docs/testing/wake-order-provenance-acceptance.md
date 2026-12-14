@@ -52,7 +52,7 @@ replaces them.
   PR [#2258](https://github.com/yousan/hataori/pull/2258) is an unmerged draft
   (head `bde9c0f02e542c01551aafd8e0a5561f2a01b574` when this was written). A
   reader that `read_thread`s a marked worker's turn is #1282's observation, not
-  this one; the W rows below only record that it is held there.
+  this one; the O rows below only record that it is held there.
 - **#1283 itself.** Its dependencies #881/PR #1012 and #878 are merged or
   closed; #1282 is not. Independent, authority/privacy and provider reviews,
   protocol-version/golden checks, merge-result and actual-main gates stay with
@@ -70,13 +70,25 @@ or agent output, so no capture is needed or may be invented.
 
 Name the fixture threads by role, not by number:
 
-- `OWN`, the supervisor's own thread; `CM`, a conversation that is marked by
-  the synthetic outside text; `CC`, a clean conversation; `CR`, the
+- `OWN`, the supervisor's own thread; `CC`, a clean conversation; `CR`, the
   conversation that replaces `CM`'s session later in a case.
-- `W1`, a worker ordered by `CM`; `W2`, a worker ordered only by `CC`.
-- Distinctive note and output bytes per role (`MARKED-NOTE`, `CLEAN-NOTE`,
-  `MARKED-OUT`, `CLEAN-OUT`), so the presence of a byte string in a wake is a
-  binary observation.
+- `CM`, a conversation whose first turn is clean and whose later turn is
+  marked by the synthetic outside text. Record the turn at which the mark was
+  recorded: items `CM` produced before it are clean, items after it are
+  marked.
+- `W1`, a worker that `CM`'s marked turn orders; `W2`, a worker ordered only
+  by `CC`; `W3`, a worker that `CM`'s clean first turn orders and that no
+  marked turn ever orders; `W0`, an ordinary worker that no confined thread
+  gave input. By *The answer comes back where it was asked*, `W1` and `W3`
+  wake `CM`, `W2` wakes `CC` and `W0` wakes `OWN`; reminders and request
+  outcomes wake the conversation that set or made them.
+- Distinctive bytes per producer: `MARKED-NOTE` (reminder set by `CM`'s
+  marked turn), `CM-CLEAN-NOTE` (set by `CM`'s clean first turn),
+  `CLEAN-NOTE` (set by `CC`), `MARKED-OUT` (`W1`), `CLEAN-OUT` (`W2`, `W3`,
+  `W0`). The presence of a byte string in a wake is a binary observation.
+  Before each case, check from the event log that each trigger is routed to
+  the destination the row names; a case whose routing differs is NOT RUN,
+  not FAIL.
 
 Bind every observation to its producer and its destination, never to "the
 current conversation":
@@ -102,7 +114,7 @@ current conversation":
 | #1283 criterion | Helper rows | Integration rows | Control rows |
 | --- | --- | --- | --- |
 | C1. Marked reminders list number/time only until due; marked text is in its own wake, never folded with clean output. | H1, H2, H3 | I1, I2, I3 | K1, K2, K3, K4 |
-| C2. An approved order from a marked conversation marks the worker and the recipients of its later completion. | H4, H5 | W1, W2, W3 | K5, K6 |
+| C2. An approved order from a marked conversation marks the worker and the recipients of its later completion. | H4, H5 | O1, O2, O3 | K5, K6 |
 | C3. Restart/replacement tests prove an unrelated clean wake stays clean and removing attribution makes them fail. | H1, H2, H6 | R1, R2, R3, R4 | K1-K8 |
 
 Request outcomes belong to rule 4 ("the text and the outcome of its
@@ -131,19 +143,19 @@ runs over merged integration today; the rest wait for the integration that
 
 | ID | Fixture and trigger | Binary outcome | Observation point | Status at baseline |
 | --- | --- | --- | --- | --- |
-| I1 | `CM` sets a reminder `MARKED-NOTE`; `CC` sets `CLEAN-NOTE`; a clean turn end of `W2` wakes `CM`, `CC` and `OWN` before either is due. | Each wake's open-reminder list gives `MARKED-NOTE`'s reminder by number and time only, in `CM`'s own wake too; `CLEAN-NOTE` appears only in `CC`'s wake. No wake text contains `MARKED-NOTE` before it is due. | Stored wake text; `supervisor_reminders.outside` of each row | Merged (H1, H2 cover the projection). Runtime wake text NOT RUN. |
+| I1 | `CM` sets `CM-CLEAN-NOTE`, then `MARKED-NOTE`; `CC` sets `CLEAN-NOTE`. Before any is due, a clean turn end routed to each destination: `W3` to `CM`, `W2` to `CC`, `W0` to `OWN`. | `CM`'s wake lists `CM-CLEAN-NOTE` with its note and `MARKED-NOTE`'s reminder by number and time only. `CC`'s wake lists `CLEAN-NOTE` with its note and `CM`'s reminders by number and time only. `OWN`'s wake lists all three by number and time only. No wake text contains `MARKED-NOTE` before it is due. | Stored wake text and destination; `supervisor_reminders.outside` and owning thread of each row | Merged (H1, H2 cover the projection). Runtime wake text NOT RUN. |
 | I2 | `MARKED-NOTE` comes due for `CM`. | It is given in a wake of its own whose items are all outside. The destination conversation's mark is recorded before the wake text is given. | Wake key and text; destination marks before/after the wake is stored and before it is given | NOT IMPLEMENTED: `DueReminders` folds due notes into the wake being made. |
-| I3 | In one quiet period, for the same destination `CM`: a clean turn end of `W2` (`CLEAN-OUT`) and the due `MARKED-NOTE`. Repeat with `CLEAN-NOTE` due at the same time. | Two wakes with distinct keys. The clean wake contains `CLEAN-OUT` (and `CLEAN-NOTE`) and no `MARKED-NOTE`; the marked wake contains no clean item. Giving the clean wake records no new mark. | Per-wake text and key; destination marks after each wake | NOT IMPLEMENTED |
-| W1 | `CM` proposes a start of `W1`; a person approves; then `W1`'s turn ends with `MARKED-OUT`. | `W1` carries the mark from the approval on. Its completion wakes its home in a marked wake (I2's rule), and the home's conversation is marked before the text is given. | Approved order facts; `W1`'s retained provenance; completion wake key, text and destination marks | NOT IMPLEMENTED (H4, H5 unwired) |
-| W2 | After W1, `CC` sends a clean, approved order to `W1`, so `CC` becomes `W1`'s home; `W1`'s next turn ends. | `CC`'s wake of that end is marked and `CC` is marked before its text is given: a later clean order removes no retained origin. | Same as W1, for `CC` | NOT IMPLEMENTED |
-| W3 | A person reads `W1`'s marked turn from another conversation through `read_thread`. | Reader marked before the text is given. | Held by #1282 / #2250 / PR #2258 | NOT IMPLEMENTED here; observe under #1282 |
+| I3 | In one quiet period, all for the destination `CM`: a clean turn end of `W3` (`CLEAN-OUT`) and the due `MARKED-NOTE`. Repeat with `CM-CLEAN-NOTE` due at the same time. | Two wakes with distinct keys. The clean wake contains `CLEAN-OUT` (and `CM-CLEAN-NOTE`) and no `MARKED-NOTE`; the marked wake contains no clean item. Giving the clean wake records no new mark. | Per-wake text, key and destination; destination marks after each wake | NOT IMPLEMENTED |
+| O1 | `CM` proposes a start of `W1`; a person approves; then `W1`'s turn ends with `MARKED-OUT`. | `W1` carries the mark from the approval on. Its completion wakes its home in a marked wake (I2's rule), and the home's conversation is marked before the text is given. | Approved order facts; `W1`'s retained provenance; completion wake key, text and destination marks | NOT IMPLEMENTED (H4, H5 unwired) |
+| O2 | After O1, `CC` sends a clean, approved order to `W1`, so `CC` becomes `W1`'s home; `W1`'s next turn ends. | `CC`'s wake of that end is marked and `CC` is marked before its text is given: a later clean order removes no retained origin. | Same as W1, for `CC` | NOT IMPLEMENTED |
+| O3 | A person reads `W1`'s marked turn from another conversation through `read_thread`. | Reader marked before the text is given. | Held by #1282 / #2250 / PR #2258 | NOT IMPLEMENTED here; observe under #1282 |
 
 ## Restart, replacement and clean controls
 
 | ID | Fixture and trigger | Binary outcome | Observation point | Status at baseline |
 | --- | --- | --- | --- | --- |
 | R1 | Clean control: `W2`, ordered only by `CC`, ends; no marked item is pending for `CC`. Repeat after a daemon restart and after `CC`'s conversation is replaced. | The wake is one clean wake with `CLEAN-OUT`; `CC`'s marks are unchanged by it. The same holds when a marked item for another destination (`CM`) is pending at the same time. | Wake text; `CC`'s marks before and after | Today's clean path is merged; the "marked item pending elsewhere" variant is NOT IMPLEMENTED. NOT RUN. |
-| R2 | Restart: stop the daemon after the marked wake of I2 or W1 is stored and before it is given; restart. Repeat with the stop after the mark is recorded and before the wake is stored. | The stored wake is given once under its key, still marked; the destination's mark exists before its text is given; no clean wake receives the marked item after restart. | Stored wake row, key, marks, accepted input count | NOT IMPLEMENTED |
+| R2 | Restart: stop the daemon after the marked wake of I2 or O1 is stored and before it is given; restart. Repeat with the stop after the mark is recorded and before the wake is stored. | The stored wake is given once under its key, still marked; the destination's mark exists before its text is given; no clean wake receives the marked item after restart. | Stored wake row, key, marks, accepted input count | NOT IMPLEMENTED |
 | R3 | Request outcome: `CM` makes a proposal and an interrupt request; `CM`'s session is replaced by `CR` (clean); a person decides each. Repeat with `CC` as the maker. | Outcomes come back to the thread that made them. `CM`'s outcomes come in a marked wake and mark `CR` before their text is given; `CC`'s stay in a clean wake. | Decision events; wake text and key; `CR`'s marks | Routing merged (`TestDecisionsComeBackToTheirConversation`); provenance NOT IMPLEMENTED and held by #1525 |
 | R4 | Conversation replacement: replace `CM`'s session after it set a reminder and made an order, before either comes back. Replace `W1`'s session before its turn ends. | The retained producing turn decides: `CM`'s reminder, outcome and order stay marked; `W1`'s completion stays outside. A newly marked replacement does not hide an earlier clean note (H2). | Retained provenance per producing turn; wake text and marks | Lists merged (H2); wakes NOT IMPLEMENTED |
 
@@ -166,7 +178,7 @@ row's test proves nothing.
 | K7 | `outcomeWake` takes provenance from the replacement conversation instead of the creating producer. Held by #1525. | `TestRequestOutcomeRetainsProducerAcrossReloadAndReplacement` | `lost producer` for the outside-producer subtests. |
 | K8 | `materializeWakeGroup` skips `Mark` for an outside group. | `TestMaterializeWakeGroupOrdering` | `read before durable mark` (outside subtest). |
 
-I2, I3, W1, W2, R1's mixed variant, R2, R3 and R4's wake part have no
+I2, I3, O1, O2, R1's mixed variant, R2, R3 and R4's wake part have no
 selector yet. Their integration must ship tests whose equivalent controls
 fail: removing the producing-turn attribution must make a marked item reach a
 clean wake, and mixing groups must make the I3 clean-wake check see
@@ -214,9 +226,9 @@ Reviewer and date: ______.
 | I1 marked reminder listed by number/time | | | | NOT RUN |
 | I2 due marked text in its own wake | | | Integration NOT IMPLEMENTED | NOT RUN |
 | I3 no folding with clean output | | | Integration NOT IMPLEMENTED | NOT RUN |
-| W1 approved marked order marks worker and home | | | Integration NOT IMPLEMENTED | NOT RUN |
-| W2 later clean order keeps the mark | | | Integration NOT IMPLEMENTED | NOT RUN |
-| W3 reader of a marked worker turn | | | #1282 / #2250 / PR #2258 | NOT RUN |
+| O1 approved marked order marks worker and home | | | Integration NOT IMPLEMENTED | NOT RUN |
+| O2 later clean order keeps the mark | | | Integration NOT IMPLEMENTED | NOT RUN |
+| O3 reader of a marked worker turn | | | #1282 / #2250 / PR #2258 | NOT RUN |
 | R1 unrelated clean wake stays clean | | | Mixed variant NOT IMPLEMENTED | NOT RUN |
 | R2 restart between mark, store and give | | | Integration NOT IMPLEMENTED | NOT RUN |
 | R3 request outcomes after replacement | | | #1525; integration NOT IMPLEMENTED | NOT RUN |
