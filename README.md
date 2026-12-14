@@ -40,7 +40,12 @@ Not built yet:
 - Linux or another Unix. hataori runs agents on pseudo-terminals and talks to them over Unix sockets.
 - Go 1.27.4 or later (from [go.mod](go.mod)), to build.
 - `git` on `PATH`. Repositories are cloned with prompts switched off, so private ones need credentials that work without a prompt (an SSH key, a credential helper).
-- Claude Code installed as `claude` on `PATH` and logged in, as the user that will run hataori. Check with `claude auth status`. hataori uses whatever login the CLI has; it never handles the login itself.
+- At least one coding agent, installed and logged in as the user that will run hataori. You need only the ones your `hataori.json` configures under `adapters`:
+  - For the `claude-code` adapter: Claude Code installed as `claude` on `PATH` (or its absolute path in `adapters.claude-code.command`). Check with `claude auth status`. A Codex-only instance does not need Claude Code.
+  - For the `codex` adapter: the Codex CLI on the `PATH` of the user that runs the daemon (or its absolute path in `adapters.codex.command`). Check with `command -v codex`, `codex --version` and `codex login status`.
+
+  hataori uses whatever login the CLI has; it never handles the login itself.
+- On WSL: `command -v codex` must print a Linux executable, not a path under `/mnt/` (such as `/mnt/c/...`). A Windows install can come first on `PATH` there and fails when hataori starts it, for example with `node: not found`. Install the Linux Codex CLI inside WSL, or set `adapters.codex.command` to the absolute path of the Linux one.
 - A Discord application with a bot user:
   - the **Message Content** privileged intent switched on in the Developer Portal (hataori also uses the Guilds, Guild Messages and Direct Messages intents, which need no switch);
   - invited to your server with these permissions in the channel it serves: View Channel, Read Message History, Create Public Threads, Send Messages in Threads, Attach Files.
@@ -92,6 +97,28 @@ Not built yet:
    ```
 
    To let a webhook post orders, add its id to the scope's `posters`. Every option is in [the configuration reference](docs/configuration.md).
+
+   To run Codex only, without Claude Code, configure the `codex` adapter alone and name it in the scope:
+
+   ```json
+   {
+     "owner": "<your Discord user id>",
+     "trigger": "!hataori",
+     "idle": "30m",
+     "scopes": [
+       {"key": "<channel id>", "client": "discord", "enabled": true,
+        "repo": "https://github.com/<owner>/<repo>.git", "agent": "codex"}
+     ],
+     "drivers": {
+       "discord": {"bot_id": "<the bot's user id>", "token_file": "discord-token"}
+     },
+     "adapters": {
+       "codex": {}
+     }
+   }
+   ```
+
+   With one adapter it is also the default agent, so the scope's `agent` only makes the choice explicit. `terminal_size` is left out because Codex does not run in a terminal. To set the Codex command, sandbox or approval policy, see [`adapters.codex`](docs/configuration.md#adapterscodex).
 
 5. Run the daemon. It stays in the foreground and logs to standard error; run it under your service manager to keep it up.
 

@@ -80,6 +80,11 @@ func (d *DeferredInputs) answerProposal(ctx context.Context, a *api, req control
 			if e == nil {
 				_, e = d.targetTx(ctx, tx, r)
 			}
+			if isReadFailure(e) {
+				// Decided nothing: the record stays proposed, the proposal
+				// stays open, and the person can approve again.
+				return e
+			}
 			if e == nil {
 				outcome, next = proposalRun, "queued"
 			} else {
@@ -140,6 +145,25 @@ func (d *DeferredInputs) RevalidateTx(ctx context.Context, tx *store.Tx, sid int
 	if isMissingDeferred(err) {
 		return nil
 	}
+	if isUndecodableDeferred(err) {
+		// No retry can decode it: end it once rather than keep the session's
+		// queue waiting on it forever. An accepted record was never sent, so
+		// it is refused. A frozen handoff cannot be reconciled without its
+		// batch and may already have reached the receiver, so it fails and is
+		// never sent again.
+		switch r.State {
+		case "accepted":
+			if e := d.transitionTx(ctx, tx, &r, "refused", undecodableDeferredReason); e != nil {
+				return e
+			}
+		case "handoff":
+			if e := d.FailTx(ctx, tx, sid, input, UndecodableHandoffReason); e != nil {
+				return e
+			}
+			r.State = "failed"
+		}
+		return fmt.Errorf("deferred instruction %d is %s: %w: %w", r.Number, r.State, err, ErrForbidden)
+	}
 	if err != nil {
 		return err
 	}
@@ -172,8 +196,8 @@ func (d *DeferredInputs) FailTx(ctx context.Context, tx *store.Tx, sid int64, in
 	if isMissingDeferred(err) {
 		return nil
 	}
-	if err != nil {
-		return err
+	if err != nil && !isUndecodableDeferred(err) {
+		return err // an undecodable record still has its id, and can still fail
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE deferred_sends SET state='failed',reason=?,updated_at=? WHERE id=? AND state IN ('accepted','handoff')`, reason, d.Core.now().UnixMilli(), r.Number)
 	return err

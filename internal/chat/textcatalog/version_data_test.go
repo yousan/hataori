@@ -96,7 +96,7 @@ func versionValidate(entries []versionCatalogEntry) error {
 		}
 		params := slices.Clone(e.Params)
 		slices.Sort(params)
-		if !reflect.DeepEqual(params, []string{"agent", "installed", "verified"}) {
+		if !reflect.DeepEqual(params, versionParams[e.ID]) {
 			return fmt.Errorf("%s has unexpected parameters", e.ID)
 		}
 		for _, text := range []string{e.EN, e.JA} {
@@ -109,10 +109,27 @@ func versionValidate(entries []versionCatalogEntry) error {
 			}
 		}
 	}
-	if len(entries) != 1 || entries[0].ID != "version.confined_launch_refused" {
-		return fmt.Errorf("expected exactly the existing unverified-CLI notice")
+	if len(entries) != len(versionParams) {
+		return fmt.Errorf("expected exactly the unverified-CLI and unchecked-CLI notices")
 	}
 	return nil
+}
+
+// versionParams are the family's messages and their sorted parameters.
+var versionParams = map[string][]string{
+	"version.confined_launch_refused": {"agent", "installed", "verified"},
+	"version.unchecked_cli":           {"agent", "version"},
+}
+
+func versionEntry(t *testing.T, entries []versionCatalogEntry, id string) versionCatalogEntry {
+	t.Helper()
+	for _, e := range entries {
+		if e.ID == id {
+			return e
+		}
+	}
+	t.Fatalf("no %s", id)
+	return versionCatalogEntry{}
 }
 
 // versionEnglishFormat is the producer's English format before the notice
@@ -144,6 +161,7 @@ func TestVersionCatalogExamples(t *testing.T) {
 		t.Fatalf("expected the five scoped examples, got %d", len(examples))
 	}
 	format := versionProducerFormat(t)
+	refused := versionEntry(t, entries, "version.confined_launch_refused")
 	for _, ex := range examples {
 		t.Run(ex.Name, func(t *testing.T) {
 			// %s stays raw; the two %q operands are quoted exactly once before
@@ -152,7 +170,7 @@ func TestVersionCatalogExamples(t *testing.T) {
 				"agent": ex.Agent, "installed": strconv.Quote(ex.Installed), "verified": strconv.Quote(ex.Verified),
 			}
 			for _, lang := range []struct{ name, text, want string }{
-				{"en", entries[0].EN, ex.EN}, {"ja", entries[0].JA, ex.JA},
+				{"en", refused.EN, ex.EN}, {"ja", refused.JA, ex.JA},
 			} {
 				t.Run(lang.name, func(t *testing.T) {
 					tmpl, err := template.New("version").Option("missingkey=error").Parse(lang.text)

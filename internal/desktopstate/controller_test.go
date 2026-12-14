@@ -82,3 +82,65 @@ func TestUncertainStateAndRepeatedFailuresNeverSpin(t *testing.T) {
 		t.Fatal("uncertain state admitted a child")
 	}
 }
+
+// runChildren drives a controller whose every launched child runs for uptime
+// and then exits on its own, and returns the launches and the first Tick error.
+func runChildren(t *testing.T, uptime time.Duration, exits int) (int, error) {
+	t.Helper()
+	now := time.Unix(0, 0)
+	var running *heldChild
+	starts := 0
+	c := Controller{
+		Now: func() time.Time { return now },
+		Read: func(context.Context) (Selection, error) {
+			return Selection{Intent: Running, Version: "v1", Binary: "/isolated/bin/v1/hataori"}, nil
+		},
+		Launch: func(context.Context, Selection) (Child, error) {
+			starts++
+			running = &heldChild{done: make(chan struct{})}
+			return running, nil
+		},
+	}
+	for range exits {
+		if err := c.Tick(context.Background()); err != nil {
+			return starts, err
+		}
+		if running == nil {
+			t.Fatal("no child was started")
+		}
+		now = now.Add(uptime)
+		close(running.done)
+		running = nil
+		if err := c.Tick(context.Background()); err != nil {
+			return starts, err
+		}
+		if c.fails > 0 {
+			if wait := c.next.Sub(now); uptime >= healthyUptime && wait != backoff(1) {
+				t.Fatalf("restart after healthy uptime waits %v, want %v", wait, backoff(1))
+			}
+		}
+		now = c.next
+	}
+	return starts, c.Tick(context.Background())
+}
+
+func TestFailureCountResetsAfterHealthyUptime(t *testing.T) {
+	const week = 7 * 24 * time.Hour
+	starts, err := runChildren(t, week, 3*maxFailures)
+	if err != nil {
+		t.Fatalf("crashes after healthy uptime stopped the launcher: %v", err)
+	}
+	if starts != 3*maxFailures+1 {
+		t.Fatalf("starts = %d, want %d", starts, 3*maxFailures+1)
+	}
+}
+
+func TestRapidChildExitsStillStopAtTheLimit(t *testing.T) {
+	starts, err := runChildren(t, healthyUptime-time.Second, maxFailures+1)
+	if err == nil || err.Error() != "desktop: repeated daemon failure; explicit intervention required" {
+		t.Fatalf("rapid exits did not stop the launcher: %v", err)
+	}
+	if starts != maxFailures {
+		t.Fatalf("starts = %d, want %d", starts, maxFailures)
+	}
+}

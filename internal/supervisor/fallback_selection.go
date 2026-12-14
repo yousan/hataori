@@ -11,7 +11,7 @@ import (
 // runs its next wake on when the main agent's usage window is used up. It is
 // a pure reducer over normalized facts that a caller supplies; nothing here
 // reads the config, decodes a usage line or a turn's reason, starts, stops or
-// replaces a session, or posts. It is not wired to the waker yet.
+// replaces a session, or posts. fallback_runtime.go supplies the durable caller.
 
 // fallbackRole says which configured agent runs a wake.
 type fallbackRole string

@@ -117,9 +117,9 @@ func TestWakerFindsTheOwnThread(t *testing.T) {
 		put(c)
 		var slept []control.ThreadID
 		r := newWaking(&Waker{Core: c, Scope: "c1", Log: c.Log, Clock: at(besideNow),
-			Sleep: func(_ context.Context, id control.ThreadID) (bool, error) {
+			Sleep: func(_ context.Context, id control.ThreadID) (bool, bool, error) {
 				slept = append(slept, id)
-				return true, nil
+				return true, false, nil
 			}})
 		if err := r.event(ctx, turnEnd(20, worker)); err != nil {
 			t.Fatal(err)
@@ -175,8 +175,10 @@ func turnEnd(pos uint64, id control.ThreadID) control.Event {
 }
 
 // A conversation's and a look-up's turn end, failed start and background
-// wait wake nothing, and neither does a decision in one; a decision in the
-// own thread does.
+// wait wake nothing in the own thread's reader, and neither does a
+// decision in a look-up or in an open conversation, which its own reader
+// takes (TestDecisionsComeBackToTheirConversation); a decision in the own
+// thread does.
 func TestConversationsWakeNothing(t *testing.T) {
 	ctx := context.Background()
 	c := remindStore(t)

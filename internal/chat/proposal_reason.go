@@ -23,14 +23,18 @@ var loadActionReasons = sync.OnceValues(func() (*textcatalog.Catalog, error) {
 // failed (proposal_answered's reason_code) to their catalog entries. Only
 // these codes are shown in their own words.
 var proposalReasonIDs = map[string]string{
-	"plugin_stopped":   "actionreason.proposal.plugin_stopped",
-	"not_allowed":      "actionreason.proposal.not_allowed",
-	"channel_disabled": "actionreason.proposal.channel_disabled",
-	"no_thread":        "actionreason.proposal.no_thread",
-	"unknown_agent":    "actionreason.proposal.unknown_agent",
-	"unknown_effort":   "actionreason.proposal.unknown_effort",
-	"input_copies":     "actionreason.proposal.input_copies",
-	"no_input":         "actionreason.proposal.no_input",
+	"plugin_stopped":          "actionreason.proposal.plugin_stopped",
+	"not_allowed":             "actionreason.proposal.not_allowed",
+	"channel_disabled":        "actionreason.proposal.channel_disabled",
+	"no_thread":               "actionreason.proposal.no_thread",
+	"unknown_agent":           "actionreason.proposal.unknown_agent",
+	"unknown_effort":          "actionreason.proposal.unknown_effort",
+	"input_copies":            "actionreason.proposal.input_copies",
+	"scope_machine_forbidden": "actionreason.proposal.scope_machine_forbidden",
+	"machine_not_configured":  "actionreason.proposal.machine_not_configured",
+	"machine_refused":         "actionreason.proposal.machine_refused",
+	"supervisor_thread_open":  "actionreason.proposal.supervisor_thread_open",
+	"no_input":                "actionreason.proposal.no_input",
 }
 
 // proposalReasonGeneric is shown for a reason without a known code, such
@@ -39,9 +43,10 @@ var proposalReasonIDs = map[string]string{
 const proposalReasonGeneric = "actionreason.proposal.unknown"
 
 // proposalReason is why an approved proposal failed, from its code and
-// parameters, in the thread's language.
-func (f *FrontEnd) proposalReason(d eventData) string {
-	language, err := f.MessageLanguage("")
+// parameters, in the language of scope, the thread's: the line is a shared
+// message posted in that scope's thread.
+func (f *FrontEnd) proposalReason(scope string, d eventData) string {
+	language, err := f.ScopeLanguage(scope)
 	if err != nil {
 		language = "en"
 	}

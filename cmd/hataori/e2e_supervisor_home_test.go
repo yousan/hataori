@@ -21,7 +21,7 @@ func TestWorkerWakesItsConversationHome(t *testing.T) {
 	ctx := context.Background()
 	talk := f.talk(t, "home")
 	_, conversation, _, _ := f.wt.conversation(t, talk)
-	if slept, err := f.wt.waker.Sleep(ctx, talk); err != nil || !slept {
+	if slept, _, err := f.wt.waker.Sleep(ctx, talk); err != nil || !slept {
 		t.Fatalf("sleep home: %v, %v", slept, err)
 	}
 	api, err := wire.DialToken(f.wt.r.root, tokenOf(t, f.wt.r.root, talk))

@@ -69,6 +69,7 @@ type codec struct {
 	pendingReady      *agent.Event          // waits for current confined instructions to be injected
 	injection         []byte                // exact trusted request reconstructed from retained output
 	recoverGate       bool                  // first live tick reconciles an unopened codec's injection
+	initialized       bool                  // the app-server answered initialize
 	ready             bool                  // the thread has been reported
 	closed            bool                  // the session has ended
 	running           bool                  // a turn is running or requested
@@ -81,7 +82,8 @@ type codec struct {
 	requestState
 	toolState
 	usageState
-	held *string // latest agent text that may be final
+	held      *string        // latest agent text that may be final
+	turnError *wireTurnError // latest error notification of the current turn
 }
 
 // NewCodec returns a translator for one app-server process.
@@ -170,6 +172,10 @@ func (c *codec) Open() agent.Actions {
 	if c.spec.ResumeID != "" {
 		method = "thread/resume"
 		p["threadId"] = c.spec.ResumeID
+		// The reply then holds the thread without its turns, which the
+		// codec does not read: a long conversation's would make the reply
+		// one line too long to read (#2137).
+		p["excludeTurns"] = true
 	}
 	if c.spec.Effort != "" && (c.spec.ResumeID == "" || c.spec.Confine != nil) {
 		if config, ok := p["config"].(map[string]any); ok {
@@ -280,7 +286,7 @@ func (c *codec) Tick(now time.Time) agent.Actions {
 			s.at = now
 		}
 		if !now.Before(s.at.Add(c.opts.InputTimeout)) {
-			c.emit(&a, agent.Event{Kind: agent.TurnEnded, Status: agent.Failed, Reason: agent.NotDelivered, Input: s.input.ID})
+			c.emit(&a, c.failedTurn(s.input.ID, agent.NotDelivered))
 			if s.request != 0 {
 				delete(c.requests, s.request)
 				if !s.steer {
@@ -373,6 +379,11 @@ func (c *codec) Decode(src agent.Source, line []byte) agent.Actions {
 		c.turnCompleted(&a, p)
 	case "item/started", "item/completed":
 		c.item(&a, p, m.Method, line)
+	case "error":
+		// Kept for the failed turn that follows; a turn that recovers
+		// (willRetry) and completes drops it.
+		e := p.Error
+		c.turnError = &e
 	default:
 		if !skippedMethods[m.Method] {
 			c.unknown(&a, line)
@@ -435,7 +446,7 @@ func (c *codec) response(a *agent.Actions, m message, line []byte) {
 		case method == "turn/start":
 			for i, s := range c.sent {
 				if s.request == id {
-					c.emit(a, agent.Event{Kind: agent.TurnEnded, Status: agent.Failed, Reason: agent.APIError, Input: s.input.ID})
+					c.emit(a, c.failedTurn(s.input.ID, agent.APIError))
 					c.sent = append(c.sent[:i], c.sent[i+1:]...)
 					break
 				}
@@ -460,6 +471,11 @@ func (c *codec) response(a *agent.Actions, m message, line []byte) {
 		c.pendingReady = nil
 		c.flush(a)
 		return
+	}
+	if id == 1 {
+		// Open writes initialize first, so a codec rebuilt without Open
+		// knows its answer too.
+		c.initialized = true
 	}
 	delete(c.steers, id)
 	if method == "turn/steer" {
@@ -641,6 +657,12 @@ func (c *codec) turnCompleted(a *agent.Actions, p params) {
 		// No failed turn has been captured; these names come from the 0.163.0 schema.
 		var kind string
 		_ = json.Unmarshal(p.Turn.Error.CodexErrorInfo, &kind)
+		if c.turnError != nil {
+			e.Text = c.turnError.text()
+			if kind == "" {
+				kind = c.turnError.kind()
+			}
+		}
 		switch kind {
 		case "usageLimitExceeded":
 			e.Reason = agent.Limit
@@ -648,6 +670,7 @@ func (c *codec) turnCompleted(a *agent.Actions, p params) {
 			e.Reason = agent.Login
 		}
 	}
+	c.turnError = nil
 	c.emit(a, e)
 	if e.Status == agent.Interrupted {
 		c.write(a, "thread/backgroundTerminals/clean", map[string]any{"threadId": c.session}, true)

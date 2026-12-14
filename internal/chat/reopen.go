@@ -114,34 +114,47 @@ func (f *FrontEnd) closedReply(ctx context.Context, in surface.Inbound, t contro
 // ClosedLine, and, when t was a supervisor's own thread and its scope's
 // supervisor has another, open one now, one line that names that one
 // (#667). It is looked up for each message, so a chain of replacements
-// names the live one. A conversation was replaced by none.
+// names the live one. A conversation was replaced by none. Both lines are
+// in the language of t's scope (#1999).
 func (f *FrontEnd) closedText(ctx context.Context, conv surface.Conversation, t control.ThreadInfo) (string, error) {
+	closed := f.scopeLine(t.Scope, "thread.closed", ClosedLine)
 	if f.Supervisor == nil {
-		return ClosedLine, nil
+		return closed, nil
 	}
 	var kind control.ThreadKind
 	if err := f.Outbox.Store.DB.QueryRowContext(ctx, `SELECT kind FROM threads WHERE id = ?`, int64(t.ID)).Scan(&kind); err != nil {
 		return "", fmt.Errorf("chat: whether thread %d is a supervisor's: %w", t.ID, err)
 	}
 	if kind != control.KindSupervisor {
-		return ClosedLine, nil
+		return closed, nil
 	}
 	now, state, err := f.Supervisor(ctx, t.Scope)
 	if err != nil {
 		return "", err
 	}
 	if now == 0 || now == t.ID || state == control.Closed || state == control.Removed {
-		return ClosedLine, nil // no other one is open
+		return closed, nil // no other one is open
 	}
 	link, err := f.linkTo(ctx, now, conv.Channel)
 	if err != nil {
 		return "", err
 	}
-	return ClosedLine + "\n" + supervisorNow(now, link), nil
+	return closed + "\n" + f.supervisorNowText(t.Scope, now, link), nil
+}
+
+// supervisorNowText is supervisorNow in the language of scope.
+func (f *FrontEnd) supervisorNowText(scope string, thread control.ThreadID, link string) string {
+	values := map[string]string{"thread": strconv.FormatInt(int64(thread), 10)}
+	id := "delivery.supervisor_now"
+	if link != "" {
+		values["link"] = link
+		id = "delivery.supervisor_now_link"
+	}
+	return f.scopeText(scope, id, supervisorNow(thread, link), values)
 }
 
 // supervisorNow is the line that names the thread that is a scope's
-// supervisor's now; link is "" when nothing here links to it.
+// supervisor's now, in English; link is "" when nothing here links to it.
 func supervisorNow(thread control.ThreadID, link string) string {
 	line := fmt.Sprintf("The supervisor is now in thread %d", thread)
 	if link != "" {

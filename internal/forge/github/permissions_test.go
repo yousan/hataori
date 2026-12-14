@@ -466,3 +466,42 @@ func TestPermissionLookupsShareTimeBound(t *testing.T) {
 		}
 	})
 }
+
+// Enterprise Managed Users have logins of the form handle_shortcode. The
+// response is the captured admin projection with only the login replaced.
+func TestPermissionManagedUserLogin(t *testing.T) {
+	const login = "octocat_acme"
+	cap := captureFile(t, "permission")
+	cap.Request = "GET /repos/fixture/repository/collaborators/" + login + "/permission"
+	cap.Body = []byte(strings.Replace(string(cap.Body), `"login":"fixture-owner"`, `"login":"`+login+`"`, 1))
+	if !strings.Contains(string(cap.Body), login) {
+		t.Fatal("capture no longer carries the login to replace")
+	}
+	f := &fake{captures: map[string]capture{cap.Request: cap}}
+	c := newClient("marker", f)
+	a := forge.Author{Login: login}
+	c.authorResolver(context.Background(), forge.Repo{Owner: "fixture", Name: "repository"})(&a)
+	if !a.Write {
+		t.Fatal("managed-user admin was not verified")
+	}
+	if len(f.requests) != 1 || f.requests[0].URL.Path != "/repos/fixture/repository/collaborators/"+login+"/permission" {
+		t.Fatalf("unexpected permission requests: %v", f.requests)
+	}
+}
+
+// A login that cannot be exactly one path segment is never sent.
+func TestPermissionLoginOutsideOnePathSegmentIsNotSent(t *testing.T) {
+	for _, login := range []string{
+		"", ".", "..", "/", "?", "#", "%", " ", "_", "__",
+		"a/b", "a.b", "a?b", "a#b", "a%2fb", "a b", "a\\b", "a\nb",
+		"a_/b", "a_.b", "a_?b", "a_#b", "a_%2fb", "a_ b", "_a", "a_b/", "a_b[bot]/",
+	} {
+		f := newFake(t)
+		c := newClient("marker", f)
+		a := forge.Author{Login: login, Write: true}
+		c.authorResolver(context.Background(), forge.Repo{Owner: "fixture", Name: "repository"})(&a)
+		if a.Write || len(f.requests) != 0 {
+			t.Errorf("login %q: Write=%v requests=%d", login, a.Write, len(f.requests))
+		}
+	}
+}

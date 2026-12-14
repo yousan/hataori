@@ -36,10 +36,19 @@ const (
 )
 
 type Manager struct {
-	Root             string
-	Store            *store.Store
-	Driver           func(string) surface.Driver
+	Root   string
+	Store  *store.Store
+	Driver func(string) surface.Driver
+	// Referenced reports whether an input not yet delivered (a pending
+	// proposal, a held or first input) still names the prepared snapshot
+	// ledger key. A snapshot is reclaimed only when it reports false. Nil
+	// keeps every snapshot.
+	Referenced       func(ctx context.Context, key string) (bool, error)
 	locks            sync.Map
+	pinMu            sync.Mutex
+	pins             map[pin]int // snapshots of handoffs still in flight
+	claimsMu         sync.Mutex
+	claims           map[claimKey]*sendClaim
 	recoveryMu       sync.Mutex
 	recoveryReserved map[int64]int64
 	// sessionLimit is overridden only by storage-pruning tests.
@@ -57,7 +66,32 @@ func (m *Manager) Resolve(ctx context.Context, sid int64, client, message string
 	if m.Driver != nil {
 		reader, _ = m.Driver(client).(surface.AttachmentReader)
 	}
-	return m.resolve(ctx, m.Store.DB, sid, message, files, reader, strict, false, nil)
+	return m.resolve(ctx, m.Store.DB, sid, message, files, reader, strict, false, nil, nil)
+}
+
+// ResolveSend resolves the files of an input to a running session, as
+// Resolve does, and returns done, which the caller must call once with
+// whether the input was taken. For required copies, when no caller that
+// resolved the same message took it, done removes the rows and copies those
+// resolutions added, so a refused send leaves the session's attachment area
+// as it found it. Chat attachments are kept: a refused chat message is tried
+// again under its key and reuses them instead of fetching them again.
+func (m *Manager) ResolveSend(ctx context.Context, sid int64, client, message string, files []control.IncomingFile) ([]control.InputFile, func(bool), error) {
+	strict := false
+	for _, f := range files {
+		strict = strict || f.Copy != nil
+	}
+	if !strict {
+		out, err := m.Resolve(ctx, sid, client, message, files)
+		return out, func(bool) {}, err
+	}
+	var reader surface.AttachmentReader
+	if m.Driver != nil {
+		reader, _ = m.Driver(client).(surface.AttachmentReader)
+	}
+	done := func(bool) {}
+	out, err := m.resolve(ctx, m.Store.DB, sid, message, files, reader, true, false, nil, &done)
+	return out, done, err
 }
 
 type ledger interface {
@@ -78,20 +112,22 @@ func (m *Manager) ResolveTx(ctx context.Context, tx *store.Tx, sid int64, messag
 		}
 		created.origin = file.Copy.Session
 	}
-	out, err := m.resolve(ctx, tx, sid, message, files, nil, true, true, created)
+	out, err := m.resolve(ctx, tx, sid, message, files, nil, true, true, created, nil)
 	return out, created.done, err
 }
 
-func (m *Manager) resolve(ctx context.Context, db ledger, sid int64, message string, files []control.IncomingFile, reader surface.AttachmentReader, strict, transactional bool, created *rollbackCopies) ([]control.InputFile, error) {
+// resolve copies files for one message of session sid. Outside a transaction
+// a failure removes the rows and copies this call added; with claim set, a
+// success registers them under the message and sets *claim to its release.
+func (m *Manager) resolve(ctx context.Context, db ledger, sid int64, message string, files []control.IncomingFile, reader surface.AttachmentReader, strict, transactional bool, created *rollbackCopies, claim *func(bool)) (out []control.InputFile, err error) {
 	if message == "" {
 		if strict {
 			return nil, errCopy
 		}
-		return skipped(files, "attachment message identity is missing"), nil
+		return skipped(files, "attachment message identity is missing", control.SkipIdentityMissing), nil
 	}
 	if !transactional {
-		v, _ := m.locks.LoadOrStore(sid, &sync.Mutex{})
-		mu := v.(*sync.Mutex)
+		mu := m.sessionLock(sid)
 		mu.Lock()
 		defer mu.Unlock()
 	}
@@ -102,9 +138,21 @@ func (m *Manager) resolve(ctx context.Context, db ledger, sid int64, message str
 		if strict {
 			return nil, errCopy
 		}
-		return skipped(files, "attachment storage is unavailable"), nil
+		return skipped(files, "attachment storage is unavailable", control.SkipStorageUnavailable), nil
 	}
 	defer root.Close()
+	var own added
+	if !transactional {
+		// Runs before root closes and the session lock is released, so no
+		// other resolution can have reused what this call added.
+		defer func() {
+			if err != nil {
+				m.discard(root, sid, message, own)
+			} else if claim != nil {
+				*claim = m.claim(sid, message, own)
+			}
+		}()
+	}
 	if created != nil {
 		created.root, err = root.OpenRoot(".")
 		if err != nil {
@@ -121,28 +169,31 @@ func (m *Manager) resolve(ctx context.Context, db ledger, sid int64, message str
 			}
 			if transactional {
 				created.release, err = m.reserveRecovery(created.origin, projected)
+				if errors.Is(err, errNoRoom) {
+					return nil, &FullError{Origin: true}
+				}
 				if err != nil {
 					return nil, err
 				}
 			}
-			if err := bindManifest(ctx, db, sid, message, digest); err != nil {
+			own.manifest, err = bindManifest(ctx, db, sid, message, digest)
+			if err != nil {
 				return nil, err
 			}
 			break
 		}
 	}
-	var out []control.InputFile
 	var total int64
 	for i, f := range files {
 		result := control.InputFile{Name: f.Name}
 		var size int64
-		err := db.QueryRowContext(ctx, `SELECT name, path, reason, size FROM input_attachments WHERE session_id=? AND message=? AND ordinal=?`, sid, message, i).Scan(&result.Name, &result.Path, &result.Reason, &size)
+		err := db.QueryRowContext(ctx, `SELECT name, path, reason, reason_code, size FROM input_attachments WHERE session_id=? AND message=? AND ordinal=?`, sid, message, i).Scan(&result.Name, &result.Path, &result.Reason, &result.ReasonCode, &size)
 		if err == nil {
 			total += size
 			if result.Path != "" {
 				if ok, _ := m.unchangedLedger(ctx, db, root, sid, filepath.Base(result.Path)); !ok {
 					result.Path = ""
-					result.Reason = "the saved copy changed or is unavailable"
+					result.Reason, result.ReasonCode = "the saved copy changed or is unavailable", control.SkipCopyChanged
 				}
 			}
 			if strict || f.Copy != nil {
@@ -174,24 +225,24 @@ func (m *Manager) resolve(ctx context.Context, db ledger, sid int64, message str
 		var data []byte
 		switch {
 		case i >= CountLimit:
-			result.Reason = "too many files (limit 10)"
+			result.Reason, result.ReasonCode = "too many files (limit 10)", control.SkipCountLimit
 		case f.Copy != nil:
 			data, result.Reason = m.copyData(ctx, db, f)
 			size = int64(len(data))
 			total += size
 		case reader == nil:
-			result.Reason = "the chat service cannot fetch attachments"
+			result.Reason, result.ReasonCode = "the chat service cannot fetch attachments", control.SkipCannotFetch
 		case total >= MessageLimit:
-			result.Reason = "message byte limit (20 MB)"
+			result.Reason, result.ReasonCode = "message byte limit (20 MB)", control.SkipMessageLimit
 		default:
-			data, result.Reason = read(fetchCtx, reader, f.URL, MessageLimit-total)
+			data, result.Reason, result.ReasonCode = read(fetchCtx, reader, f.URL, MessageLimit-total)
 			size = int64(len(data))
 			total += size
 			if result.Reason == "" && !matchesName(f.Name, data) {
-				result.Reason = "file type does not match its name"
+				result.Reason, result.ReasonCode = "file type does not match its name", control.SkipTypeMismatch
 			}
 			if result.Reason == "" && total > MessageLimit {
-				result.Reason = "message byte limit (20 MB)"
+				result.Reason, result.ReasonCode = "message byte limit (20 MB)", control.SkipMessageLimit
 			}
 		}
 		if (strict || f.Copy != nil) && (result.Reason != "" || total > MessageLimit) {
@@ -199,6 +250,7 @@ func (m *Manager) resolve(ctx context.Context, db ledger, sid int64, message str
 		}
 		var digest, identity string
 		var releaseRoom func()
+		noRoom := false
 		if result.Reason == "" {
 			size = int64(len(data))
 			room := func() error {
@@ -214,19 +266,16 @@ func (m *Manager) resolve(ctx context.Context, db ledger, sid int64, message str
 				if err != nil {
 					return err
 				}
-				limit := int64(SessionLimit)
-				if m.sessionLimit > 0 {
-					limit = m.sessionLimit
-				}
-				if n+size > limit {
+				if n+size > m.limit() {
 					return errNoRoom
 				}
 				return nil
 			}
 			if err := room(); err != nil {
-				result.Reason = "attachment storage cannot be measured or prepared"
+				result.Reason, result.ReasonCode = "attachment storage cannot be measured or prepared", control.SkipStoragePrepare
 				if errors.Is(err, errNoRoom) {
-					result.Reason = "session storage limit (100 MB), no safe copy to remove"
+					result.Reason, result.ReasonCode = "session storage limit (100 MB), no safe copy to remove", control.SkipSessionLimit
+					noRoom = true
 				}
 			} else {
 				name := filename(message, i, f.Name)
@@ -242,7 +291,7 @@ func (m *Manager) resolve(ctx context.Context, db ledger, sid int64, message str
 					}
 				}
 				if err != nil {
-					result.Reason = "a new attachment file could not be created"
+					result.Reason, result.ReasonCode = "a new attachment file could not be created", control.SkipCreateFailed
 				} else {
 					if created != nil {
 						st, statErr := dst.Stat()
@@ -262,7 +311,7 @@ func (m *Manager) resolve(ctx context.Context, db ledger, sid int64, message str
 					st, statErr := dst.Stat()
 					closeErr := dst.Close()
 					if err != nil || statErr != nil || closeErr != nil {
-						result.Reason = "the attachment copy could not be saved"
+						result.Reason, result.ReasonCode = "the attachment copy could not be saved", control.SkipSaveFailed
 					} else {
 						digest = hash(data)
 						identity = fileIdentity(st)
@@ -275,6 +324,12 @@ func (m *Manager) resolve(ctx context.Context, db ledger, sid int64, message str
 			releaseRoom()
 		}
 		if strict || f.Copy != nil {
+			if noRoom {
+				// Prepare reads local files into the sending session's
+				// snapshot; copy references go into the receiving session.
+				_, origin := reader.(localReader)
+				return nil, &FullError{Origin: origin}
+			}
 			if result.Reason != "" || result.Path == "" {
 				return nil, errCopy
 			}
@@ -282,29 +337,38 @@ func (m *Manager) resolve(ctx context.Context, db ledger, sid int64, message str
 		}
 		// Never delete an unrecorded or half-written file: there is no durable
 		// ownership proof for it. Directory accounting still counts its bytes.
-		_, err = db.ExecContext(ctx, `INSERT INTO input_attachments (session_id,message,ordinal,name,path,digest,identity,size,reason) VALUES (?,?,?,?,?,?,?,?,?)`, sid, message, i, result.Name, result.Path, digest, identity, size, result.Reason)
+		res, err := db.ExecContext(ctx, `INSERT INTO input_attachments (session_id,message,ordinal,name,path,digest,identity,size,reason,reason_code) VALUES (?,?,?,?,?,?,?,?,?,?)`, sid, message, i, result.Name, result.Path, digest, identity, size, result.Reason, result.ReasonCode)
 		if err != nil {
 			return nil, err
+		}
+		if !transactional {
+			id, err := res.LastInsertId()
+			if err != nil {
+				return nil, err
+			}
+			own.rows = append(own.rows, addedRow{id: id, path: result.Path})
 		}
 		out = append(out, result)
 	}
 	return out, nil
 }
 
-func skipped(files []control.IncomingFile, reason string) []control.InputFile {
+func skipped(files []control.IncomingFile, reason, code string) []control.InputFile {
 	out := make([]control.InputFile, len(files))
 	for i, f := range files {
-		out[i] = control.InputFile{Name: f.Name, Reason: reason}
+		out[i] = control.InputFile{Name: f.Name, Reason: reason, ReasonCode: code}
 	}
 	return out
 }
 
-func read(ctx context.Context, r surface.AttachmentReader, address string, remaining int64) ([]byte, string) {
+// read fetches one attachment. A skipped file gets its reason and that
+// reason's code, both chosen at the branch.
+func read(ctx context.Context, r surface.AttachmentReader, address string, remaining int64) ([]byte, string, string) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	src, err := r.OpenAttachment(ctx, address)
 	if err != nil {
-		return nil, "not fetched"
+		return nil, "not fetched", control.SkipNotFetched
 	}
 	defer src.Close()
 	limit := int64(FileLimit + 1)
@@ -313,18 +377,18 @@ func read(ctx context.Context, r surface.AttachmentReader, address string, remai
 	}
 	data, err := io.ReadAll(io.LimitReader(src, limit))
 	if err != nil {
-		return data, "not fetched"
+		return data, "not fetched", control.SkipNotFetched
 	}
 	if int64(len(data)) > remaining {
-		return data, "message byte limit (20 MB)"
+		return data, "message byte limit (20 MB)", control.SkipMessageLimit
 	}
 	if len(data) > FileLimit {
-		return data, "file byte limit (8 MB)"
+		return data, "file byte limit (8 MB)", control.SkipFileLimit
 	}
 	if !allowed(data) {
-		return data, "unsupported file type"
+		return data, "unsupported file type", control.SkipUnsupportedType
 	}
-	return data, ""
+	return data, "", ""
 }
 
 func allowed(b []byte) bool {
@@ -474,11 +538,27 @@ func used(r *os.Root) (int64, error) {
 	}
 	return total, nil
 }
-func (m *Manager) makeRoom(ctx context.Context, r *os.Root, sid int64, size int64) error {
-	limit := int64(SessionLimit)
+func (m *Manager) limit() int64 {
 	if m.sessionLimit > 0 {
-		limit = m.sessionLimit
+		return m.sessionLimit
 	}
+	return SessionLimit
+}
+
+func (m *Manager) makeRoom(ctx context.Context, r *os.Root, sid int64, size int64) error {
+	limit := m.limit()
+	// Recovery copies and the reservations of starts still being made share
+	// this budget (reserveRecovery), so make room for them too. A recovery
+	// that cannot be measured is left to that reservation to refuse.
+	held, err := m.recoveryHeld(sid)
+	if err != nil {
+		held = 0
+	}
+	if held > limit-size {
+		// Removing every copy here would still not be enough.
+		return errNoRoom
+	}
+	size += held
 	n, err := used(r)
 	if err != nil {
 		return err
@@ -520,7 +600,7 @@ func (m *Manager) makeRoom(ctx context.Context, r *os.Root, sid int64, size int6
 		if err = m.prune(ctx, r, sid, name); err != nil {
 			continue
 		}
-		if _, err = m.Store.DB.ExecContext(ctx, `UPDATE input_attachments SET path='',reason='copy expired at session storage limit' WHERE id=?`, c.id); err != nil {
+		if _, err = m.Store.DB.ExecContext(ctx, `UPDATE input_attachments SET path='',reason='copy expired at session storage limit',reason_code=? WHERE id=?`, control.SkipCopyExpired, c.id); err != nil {
 			return err
 		}
 		n, err = used(r)
@@ -531,7 +611,7 @@ func (m *Manager) makeRoom(ctx context.Context, r *os.Root, sid int64, size int6
 			return nil
 		}
 	}
-	return errNoRoom
+	return m.reclaimSnapshots(ctx, r, sid, size, limit)
 }
 
 var errNoRoom = errors.New("no safe attachment copy to remove")

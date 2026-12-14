@@ -239,7 +239,7 @@ func (f *FrontEnd) deliverReportOffer(ctx context.Context, o reportOffer) error 
 		m.Text += text.render("report.summary_offer")
 		m.Choices = []surface.Choice{{Label: text.render("report.request_summary"), Token: fmt.Sprintf("%s%d:%d", reportSummaryToken, o.id, o.notice.Position)}}
 	}
-	if f.ReportTracker == nil && !handled && text.language == "ja" {
+	if f.ReportTracker == nil && !handled {
 		m.AttachmentText = text.attachmentReview(f.ReportSummary != nil)
 	}
 	if text.err != nil {

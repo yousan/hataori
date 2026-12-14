@@ -23,7 +23,7 @@ import (
 // for the limit until the waker read it, so that nothing gets in between.
 // A caller that may not answer, the waker itself, has its input refused as
 // busy instead: its wake is made again once the stop ends.
-func (c *Core) limitHeldTx(ctx context.Context, tx *store.Tx, scope string, id control.ThreadID, caller control.Caller, in control.Input) (bool, error) {
+func (c *Core) limitHeldTx(ctx context.Context, tx *store.Tx, scope string, id control.ThreadID, caller control.Caller, in control.Input, selectedStop uint64) (bool, error) {
 	var kind string
 	if err := tx.QueryRowContext(ctx, `SELECT kind FROM threads WHERE id = ?`, int64(id)).Scan(&kind); err != nil {
 		return false, fmt.Errorf("core: send to %v: %w", id, err)
@@ -35,15 +35,50 @@ func (c *Core) limitHeldTx(ctx context.Context, tx *store.Tx, scope string, id c
 	if err != nil || !stopped {
 		return false, err
 	}
+	if caller.NoAnswer && selectedStop != 0 {
+		var exact bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM supervisor_stops WHERE scope=? AND pos=? AND active=1)`, scope, int64(selectedStop)).Scan(&exact); err != nil {
+			return false, err
+		}
+		if exact {
+			return false, nil
+		}
+	}
 	if caller.NoAnswer {
 		return false, fmt.Errorf("core: send to %v: its agent's usage limit stops it: %w", id, ErrBusy)
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO supervisor_held (scope, thread, principal, text, at) VALUES (?, ?, ?, ?, ?)`,
-		scope, int64(id), string(caller.Principal), in.Text+control.FileLines(in.Files), c.now().UnixMilli())
-	if err != nil {
-		return false, fmt.Errorf("core: send to %v: keeping it for the supervisor's next wake: %w", id, err)
+	if err := c.holdTx(ctx, tx, scope, id, caller, in); err != nil {
+		return false, err
 	}
 	return true, nil
+}
+
+// holdTx keeps in, which caller wrote to thread id of scope, with the lines
+// of its files, for the supervisor's first wake after its usage limit's stop.
+func (c *Core) holdTx(ctx context.Context, tx *store.Tx, scope string, id control.ThreadID, caller control.Caller, in control.Input) error {
+	// Its outside sources stay with its text: the wake that carries it is
+	// marked with them before its agent reads it.
+	outside := []byte("[]")
+	if len(in.Outside) != 0 {
+		var err error
+		if outside, err = json.Marshal(in.Outside); err != nil {
+			return fmt.Errorf("core: input of %v: %w", id, err)
+		}
+	}
+	// Which reader gives it is decided here, once: a conversation's own
+	// reader gives the messages written in it after its agent started, so
+	// that the answer comes back where it was asked (#2019). One written
+	// before it started, as the call that starts a conversation during the
+	// stop (#2034), stays with the supervisor's reader even when the agent
+	// starts before that reader carried it.
+	_, err := tx.ExecContext(ctx, `INSERT INTO supervisor_held (scope, thread, principal, text, at, outside, home)
+		VALUES (?, ?, ?, ?, ?, ?, coalesce((SELECT t.kind = 'conversation' AND coalesce((SELECT s.spec != '' FROM sessions s WHERE s.thread_id = t.id ORDER BY s.id DESC LIMIT 1), 0)
+			FROM threads t WHERE t.id = ?), 0))`,
+		scope, int64(id), string(caller.Principal), in.Text+control.FileLines(in.Files), c.now().UnixMilli(), string(outside), int64(id))
+	if err != nil {
+		return fmt.Errorf("core: input of %v: keeping it for the supervisor's next wake: %w", id, err)
+	}
+	return nil
 }
 
 // limitStoppedTx reports whether the usage limit stops thread id of scope:

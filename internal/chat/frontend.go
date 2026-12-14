@@ -72,6 +72,10 @@ type FrontEnd struct {
 	// scope's supervisor, by scope, of any client: a link here may show
 	// another client's scope (#657).
 	Supervisors map[string]Posts
+	// Languages is the configured language of each scope, of any client,
+	// by scope: a link here may show another client's scope, whose
+	// messages are in its language (ScopeLanguage).
+	Languages map[string]string
 	// CheckCall authorizes before the front end asks the service or stores a call.
 	CheckCall func(scope, from string) error
 	// Converse starts or retries a conversation as the message's author.
@@ -89,9 +93,19 @@ type FrontEnd struct {
 	QuietAfter, EditEvery, Tick time.Duration
 	// FileRoots returns the directories a session's files may be handed
 	// over from: the thread's workspace and the session's state
-	// directory. A file elsewhere, also through a symbolic link, is
-	// refused; without FileRoots every file is.
+	// directory, or for a confined thread only its own directory. A file
+	// elsewhere, also through a symbolic link, is refused; without
+	// FileRoots every file is.
 	FileRoots func(ctx context.Context, thread control.ThreadID, session int64) ([]string, error)
+	// ConfinedFiles reports whether thread was started confined, so that
+	// its files come only from the roots FileRoots gives it. A copy kept
+	// from an earlier read of one of its file_out events is then posted
+	// again only when it was taken under that policy; any other copy is
+	// left where it is and the file is checked again. An error posts none
+	// of the event's files. A confined thread's roots are spelled without
+	// links, and a root that no longer resolves to itself, replaced by a
+	// link after it was given, holds no file. Nil: no thread is confined.
+	ConfinedFiles func(ctx context.Context, thread control.ThreadID) (bool, error)
 	// FileDir is where the front end keeps the copies of the files it
 	// posts, taken when it checks them. Without it no file is posted.
 	FileDir string
@@ -138,6 +152,10 @@ type FrontEnd struct {
 	RetryFirst, RetryMax, LogEvery time.Duration
 
 	conn conn // whether the driver is connected (State)
+
+	// AgentStatusChoices reads eligible alternatives for the owner's /agent
+	// status reply. Nil means unavailable; a successful empty list means none.
+	AgentStatusChoices func(context.Context, control.Caller, control.ThreadID) ([]string, error)
 
 	ctx context.Context
 	// bg counts the goroutines the driver's calls start (Connected's
@@ -431,7 +449,9 @@ func (f *FrontEnd) start(ctx context.Context, r request, o order, n int64) (cont
 	id, startErr := api.Start(ctx, control.StartRequest{Machine: o.Machine, Key: r.key, Scope: channel, Thread: r.thread, Repo: o.Repo,
 		Agent: o.Agent, Model: o.Model, Effort: o.Effort, Input: control.Input{Text: o.Prompt, Attachments: r.files}, Since: r.at})
 	switch {
-	case errors.Is(startErr, control.ErrForbidden), errors.Is(startErr, control.ErrUnknownAgent):
+	// An agent local's machines[].agents forbids is refused too, and is
+	// handled below as before.
+	case errors.Is(startErr, control.ErrForbidden), errors.Is(startErr, control.ErrUnknownAgent) && !errors.Is(startErr, session.ErrRefused):
 		return 0, nil // the core logged it; nothing is shown to the author
 	case errors.Is(startErr, control.ErrUnknownEffort):
 		return 0, f.refuseEffort(ctx, r, o, n)

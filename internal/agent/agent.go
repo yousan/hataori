@@ -15,7 +15,9 @@ import (
 
 // Adapter is one coding agent.
 type Adapter interface {
-	// Probe reports whether the agent is installed and logged in.
+	// Probe reports whether the agent is installed and logged in. It reads
+	// no settings of the directory it runs in: files there do not choose
+	// the login it reports.
 	Probe(ctx context.Context, spec Spec) (Health, error)
 
 	// Launch returns how to start the agent for spec: a new session,
@@ -153,9 +155,11 @@ const (
 	File
 	// Screen is the agent's terminal output, the bytes as the terminal got
 	// them and not cut into lines, each call carrying what came after the
-	// last. It is given only to a codec whose Open asked for it
+	// last. It is given only to a codec that asked for it
 	// (Actions.WatchScreen), and only until the codec ends the watch
-	// (Actions.StopScreen); after that the terminal is never read again.
+	// (Actions.StopScreen); after that the terminal is not read until the
+	// codec asks again. A watch asked for after Open starts where the
+	// terminal stands then, mid-stream.
 	Screen
 )
 
@@ -203,6 +207,18 @@ type InputRefuser interface {
 	RefuseInput(ids []string, reason Reason) Actions
 }
 
+// LineTooLong is implemented by a codec that can tell what the agent's next
+// line means when it is too long for the runner to read, so it is never
+// decoded. The runner asks once, before it ends the session as it does for
+// any such line, and applies the events returned as decoded ones. A codec
+// returns events only while the line can only be its agent's answer to
+// resuming the conversation: SessionEnded with CannotResume, so that the
+// session is replaced as for an answer that it has no conversation. It
+// returns none at any other point; the session then just ends.
+type LineTooLong interface {
+	LineTooLong() Actions
+}
+
 // ClockedTicker separates paused main delivery deadlines from a worker hook's
 // wall-clock expiry. Other codecs use Tick with the active clock alone.
 type ClockedTicker interface {
@@ -248,11 +264,16 @@ type Actions struct {
 	NotInterrupted bool
 	// InterruptReason explains NotInterrupted to the person who asked.
 	InterruptReason string
-	// WatchScreen, from Open only, asks for the terminal's output (Source
-	// Screen) until the codec says StopScreen: for what no hook reports,
-	// such as a start-up dialog, or whether the agent reads keys yet.
-	// Elsewhere it is ignored. A codec rebuilt after a restart is not
-	// opened, so it never watches.
+	// WatchScreen asks for the terminal's output (Source Screen) until the
+	// codec says StopScreen: for what no hook reports, such as a start-up
+	// dialog, or whether the agent reads keys yet. From Open, the output
+	// comes from the agent's start. From a later call, only a codec that
+	// Open let watch may ask again, after its watch ended: the output comes
+	// from where the terminal stands then, and only for a session whose
+	// own host holds its terminal; for a session on another machine or one
+	// taken in, the runner ignores it and the codec gets no output. A codec
+	// rebuilt after a restart is not opened, so it never watches. When one
+	// Actions asks for the screen and ends the watch, the watch ends first.
 	WatchScreen bool
 	// StopScreen ends the watch, from any call: the codec needs the screen
 	// no more. A codec that watches must end the watch itself; the session

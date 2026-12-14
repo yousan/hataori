@@ -40,7 +40,10 @@ const secondAgent = "fake-second"
 // `hataori statusline`, the login guard and the fake agent: every command
 // that a session's agent or host runs as the hataori binary, which in a
 // test is this one. One it does not run here runs the whole test suite.
+// Each of them ends with the test run that started it, also when the run
+// is killed and runs no t.Cleanup (#2252).
 func TestMain(m *testing.M) {
+	proctest.EndWithTest()
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "first-worker-tree":
@@ -153,9 +156,11 @@ func newRoot(t *testing.T) string {
 func killSessions(root string) {
 	dirs, _ := filepath.Glob(filepath.Join(root, "state", "sessions", "*"))
 	for _, d := range dirs {
-		for _, f := range []string{host.PIDFile, host.HostPIDFile} {
-			proctest.Kill(filepath.Join(d, f)) // only while the pid is still the session's
-		}
+		// The host first, with the command it started and has not recorded
+		// yet (#2024); then the command, which a host that ended before
+		// may have left. Each only while the pid is still the session's.
+		proctest.KillHost(filepath.Join(d, host.HostPIDFile))
+		proctest.Kill(filepath.Join(d, host.PIDFile))
 		if sock := filepath.Dir(host.SocketPath(d)); strings.HasPrefix(filepath.Base(sock), "hataori-host-") {
 			os.RemoveAll(sock) // left outside root by a killed host
 		}

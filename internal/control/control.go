@@ -233,6 +233,18 @@ type API interface {
 	// front end's caller for the owner's press of a Reopen button. On the
 	// wire it is the operation Reopen. Since 3.31.
 	ReopenThread(ctx context.Context, id ThreadID) (Reopened, error)
+	// SwitchAgent starts the next session of a worker thread that is idle
+	// or asleep on another agent, in the same workspace, and returns the
+	// new session's number. The new session's first input is the thread's
+	// handoff, which the daemon composes; the caller gives none. The caller
+	// is checked as for Start with that agent on the thread's machine. An
+	// unknown agent, the agent the thread runs on now, a thread that is not
+	// an ordinary worker's and a caller Start would refuse are refused; a
+	// thread with a running turn or anything else in flight is busy. A
+	// refusal changes nothing. The same key switches once and returns the
+	// session it started. On the wire it is the operation SwitchAgent.
+	// Since 4.17.
+	SwitchAgent(ctx context.Context, r SwitchAgentRequest) (int64, error)
 	// Link shows the thread in one more conversation and returns its link
 	// (design, section 5.2). It is checked like Send: the caller's person
 	// must be allowed in the thread's scope. It is refused, with one log
@@ -705,6 +717,15 @@ type StartRequest struct {
 	Since time.Time `json:"-"`
 }
 
+// SwitchAgentRequest is the argument of API.SwitchAgent. Since 4.17.
+type SwitchAgentRequest struct {
+	ID     ThreadID `json:"id"`               // the worker thread
+	Key    string   `json:"key"`              // safe to repeat: the same key switches once
+	Agent  string   `json:"agent"`            // the registered name of the agent the next session runs on
+	Model  string   `json:"model,omitempty"`  // empty for the configured model of the agent
+	Effort string   `json:"effort,omitempty"` // empty for the configured effort of the agent
+}
+
 // Input is what a client gives an agent.
 type Input struct {
 	// ScopeFiles is consumed only by a daemon-bound scope-file provider.
@@ -912,6 +933,14 @@ type ThreadInfo struct {
 	// Since protocol 4.11.
 	Outside     []OutsideText `json:"outside,omitempty"`
 	LastOutside []OutsideText `json:"last_outside,omitempty"`
+	// TitleOutside marks the conversation Title came from: the thread's
+	// own, which took its first input. LastTextOutside marks the turn that
+	// wrote Last; absent with Last. Since protocol 4.15.
+	TitleOutside    []OutsideText `json:"title_outside,omitempty"`
+	LastTextOutside []OutsideText `json:"last_text_outside,omitempty"`
+	// LastTurn is what the thread's last turn did: its tool calls and the
+	// split of its tokens. Absent before its first turn. Since 4.13.
+	LastTurn *TurnCost `json:"last_turn,omitempty"`
 }
 
 // MachineAvailability is an observation, never a session state or authority.
@@ -935,6 +964,17 @@ type Attachment struct {
 type Context struct {
 	Used int64 `json:"used"`
 	Size int64 `json:"size"` // the context window
+}
+
+// TurnCost is what one turn did: the tools it called, its subagents'
+// included, and the tokens of the agent's report with the turn's highest
+// total, split. Since 4.13.
+type TurnCost struct {
+	Tools      int64 `json:"tools"`       // the tool_started events of the turn
+	Input      int64 `json:"input"`       // tokens read without a cache
+	CacheRead  int64 `json:"cache_read"`  // tokens read from a cache
+	CacheWrite int64 `json:"cache_write"` // tokens written to a cache
+	Output     int64 `json:"output"`
 }
 
 // TokenCount counts tokens: input, output, cache reads and cache writes
@@ -1046,9 +1086,11 @@ type WorkspaceState struct {
 	// Fetched is when the remote-tracking refs were last updated, by a
 	// fetch, a push or the clone; absent when the repository does not say.
 	Fetched *time.Time `json:"fetched,omitempty"`
-	// FiltersDisabled says configured Git filters were disabled for this
-	// read. The file/line counts compare raw bytes; even an unchanged
-	// filter-managed file may appear modified after its cached times change.
+	// FiltersDisabled says a file the counts include is under a configured
+	// Git filter, which was disabled for this read. The file/line counts
+	// compare its raw bytes; even an unchanged filter-managed file may appear
+	// modified after its cached times change. A filter that no such file
+	// uses is disabled too, but does not set it.
 	FiltersDisabled bool `json:"filters_disabled,omitempty"`
 }
 

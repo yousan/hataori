@@ -18,10 +18,18 @@ func (v *ObservedCLIVersion) Store(version string) {
 	if v == nil {
 		return
 	}
-	if !reportCLIVersion.MatchString(version) {
-		version = ""
-	}
+	version = CLIVersion(version)
 	v.value.Store(&version)
+}
+
+// CLIVersion is version when it is a plain version number, as a CLI's
+// --version reports it, and "" otherwise: what may be shown to a person or
+// put in a report.
+func CLIVersion(version string) string {
+	if !reportCLIVersion.MatchString(version) {
+		return ""
+	}
+	return version
 }
 
 func (v *ObservedCLIVersion) Load() string {

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/yousan/hataori/internal/core"
+	"github.com/yousan/hataori/internal/instance"
 )
 
 // What a launch of a scope's supervisor is given names what differs: the
@@ -52,6 +53,32 @@ func TestConfigNamesWhatChanged(t *testing.T) {
 	}
 	if _, ok := made(func(*Sessions, *Scope) {}).Config("c2", "a"); ok {
 		t.Error("a scope that names no supervisor has a config")
+	}
+}
+
+// Config also serves separate conversations, including ones still using a
+// former main adapter. An own-thread fallback must not stale or retune them.
+func TestSupervisorFallbackDoesNotChangeExistingLaunchConfig(t *testing.T) {
+	var log bytes.Buffer
+	s, _ := layerSessions(t, &log)
+	s.Core.Agent = "main"
+	s.Core.Agents = map[string]core.AgentDefaults{"second": {Model: "second-default"}}
+	sv := s.Scopes["c1"]
+	sv.Model, sv.Effort = "main-choice", "main-effort"
+	s.Scopes["c1"] = sv
+	before, _ := s.Config("c1", "second")
+	sv.Fallback = &instance.SupervisorFallback{Agent: "second", Model: "second-choice", Effort: "second-effort"}
+	s.Scopes["c1"] = sv
+	main, _ := s.Config("c1", "main")
+	second, _ := s.Config("c1", "second")
+	if main.Model != "main-choice" || main.Effort != "main-effort" {
+		t.Fatalf("main settings changed: %+v", main)
+	}
+	if second.Model != "second-default" || second.Effort != DefaultEffort {
+		t.Fatalf("fallback settings leaked into an existing conversation: %+v", second)
+	}
+	if changes := second.Changed(before); len(changes) != 0 {
+		t.Fatalf("adding fallback would mark an existing conversation stale: %v", changes)
 	}
 }
 

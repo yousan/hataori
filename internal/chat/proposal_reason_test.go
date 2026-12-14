@@ -1,10 +1,14 @@
 package chat
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"testing"
+
+	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/surface"
 )
 
 // proposalAnswered decodes a proposal_answered event's data as rowsFor does.
@@ -75,19 +79,19 @@ func TestProposalDoneRendersReasonCodes(t *testing.T) {
 			d := proposalAnswered(t, fmt.Sprintf(`{"request":"proposal-1","number":3,"action":%q,"allow":true,"outcome":"failed","principal":"alice","reason":%q,"reason_code":%q,"reason_params":%s}`,
 				action, ex.EN, s.Code, params))
 			before := fmt.Sprintf("Approved by %s, but proposal %d %s: %s.", "alice", 3, not, ex.EN)
-			if got := (&FrontEnd{}).proposalDone(d); got != before {
+			if got := (&FrontEnd{}).proposalDone("", d); got != before {
 				t.Errorf("%s %s, English:\n got %q\nwant %q", s.Code, action, got, before)
 			}
-			if got := (&FrontEnd{Language: "en"}).proposalDone(d); got != before {
+			if got := (&FrontEnd{Language: "en"}).proposalDone("", d); got != before {
 				t.Errorf("%s %s, en: got %q", s.Code, action, got)
 			}
 			want := fmt.Sprintf("Approved by %s, but proposal %d %s: %s.", "alice", 3, not, ex.JA)
-			if got := (&FrontEnd{Language: "ja"}).proposalDone(d); got != want {
+			if got := (&FrontEnd{Language: "ja"}).proposalDone("", d); got != want {
 				t.Errorf("%s %s, Japanese:\n got %q\nwant %q", s.Code, action, got, want)
 			}
 			// The words come from the code, not from the stored English.
 			d.Reason = "something else"
-			if got := (&FrontEnd{}).proposalDone(d); got != before {
+			if got := (&FrontEnd{}).proposalDone("", d); got != before {
 				t.Errorf("%s %s: the stored English was shown: %q", s.Code, action, got)
 			}
 		}
@@ -116,7 +120,7 @@ func TestProposalDoneUnknownReasonCode(t *testing.T) {
 			"en": "Approved by alice, but proposal 3 was not sent: the call was refused.",
 			"ja": "Approved by alice, but proposal 3 was not sent: 呼び出しは拒否されました.",
 		} {
-			if got := (&FrontEnd{Language: language}).proposalDone(d); got != want {
+			if got := (&FrontEnd{Language: language}).proposalDone("", d); got != want {
 				t.Errorf("%s, %q:\n got %q\nwant %q", name, language, got, want)
 			}
 		}
@@ -127,8 +131,43 @@ func TestProposalDoneUnknownReasonCode(t *testing.T) {
 		`{"number":3,"action":"start","allow":false,"outcome":"refused","principal":"alice"}`:         "Refused by alice: proposal 3 was not started.",
 		`{"number":3,"action":"send","allow":true,"outcome":"closed","principal":"alice","target":8}`: "Approved by alice, but thread 8 is closed: proposal 3 was not sent.",
 	} {
-		if got := (&FrontEnd{Language: "ja"}).proposalDone(proposalAnswered(t, data)); got != want {
+		if got := (&FrontEnd{Language: "ja"}).proposalDone("", proposalAnswered(t, data)); got != want {
 			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+}
+
+// The line that says an approved proposal failed is shared in the thread of
+// its scope, so its reason follows the scope's language, not only the
+// instance's, as the reopen refusal in the same thread does.
+func TestProposalDoneFollowsScopeLanguage(t *testing.T) {
+	const (
+		coded   = `{"request":"proposal-1","number":3,"action":"send","allow":true,"outcome":"failed","principal":"alice","reason":"not allowed","reason_code":"not_allowed"}`
+		uncoded = `{"request":"proposal-1","number":3,"action":"send","allow":true,"outcome":"failed","principal":"alice","reason":"not allowed"}`
+	)
+	for _, tc := range []struct {
+		name, instance, scope string
+		data, want            string
+	}{
+		{"scope ja, instance unset", "", "ja", coded, "Approved by alice, but proposal 3 was not sent: 許可されていません."},
+		{"scope ja, instance unset, no code", "", "ja", uncoded, "Approved by alice, but proposal 3 was not sent: 呼び出しは拒否されました."},
+		{"scope en, instance ja", "ja", "en", coded, "Approved by alice, but proposal 3 was not sent: not allowed."},
+		{"scope en, instance ja, no code", "ja", "en", uncoded, "Approved by alice, but proposal 3 was not sent: the call was refused."},
+		{"scope unset, instance ja", "ja", "", coded, "Approved by alice, but proposal 3 was not sent: 許可されていません."},
+		{"nothing set", "", "", coded, "Approved by alice, but proposal 3 was not sent: not allowed."},
+	} {
+		f := &FrontEnd{Language: tc.instance, Scopes: map[string]Scope{channel: {Enabled: true, Language: tc.scope}}}
+		// Posted as the events reader posts it: the scope is the event's.
+		ev := control.Event{Pos: 7, Thread: 1, Scope: channel, Kind: "proposal_answered", Data: json.RawMessage(tc.data)}
+		rows, err := f.rowsFor(context.Background(), &reader{}, ev, []surface.Conversation{{Channel: channel, Thread: "t1"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 1 {
+			t.Fatalf("%s: %d rows", tc.name, len(rows))
+		}
+		if got := rows[0].Message.Text; got != tc.want {
+			t.Errorf("%s:\n got %q\nwant %q", tc.name, got, tc.want)
 		}
 	}
 }

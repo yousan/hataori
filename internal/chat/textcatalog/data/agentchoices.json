@@ -1,0 +1,25 @@
+[
+  {
+    "id": "agentchoices.header",
+    "en": "Agents this thread can switch to:",
+    "ja": "このスレッドで切り替えられるエージェント:",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "agentchoices.item",
+    "en": "- {{.agent}}",
+    "ja": "・{{.agent}}",
+    "params": [
+      "agent"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "agentchoices.none",
+    "en": "There is no agent this thread can switch to.",
+    "ja": "このスレッドで切り替えられるエージェントはありません。",
+    "params": [],
+    "kind": "text"
+  }
+]

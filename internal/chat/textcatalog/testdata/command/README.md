@@ -21,6 +21,13 @@ examples with that producer's literal, concatenation, or `fmt.Sprintf` output.
   unavailable/placement status, timestamps, model/effort and truncated lists.
 - `internal/chat/attach.go`, `attach`: usage, refusal, error, existing-link and
   successful-link replies, including the notice in a newly opened conversation.
+  Since #1998 `attach` renders these entries from this catalog in the language
+  of the channel each line is posted in. The recorded expressions stay in its
+  source as the English fallback, so the producer check still pins them.
+- `internal/chat/agent.go`, `agentStatus` and `notWorker`: the `/agent` status
+  reply, its wording for the agent's default, and the refusal outside a worker
+  thread (#2221). `agentShow` renders them in the language of the channel the
+  reply is posted in; the recorded expressions stay as the English fallback.
 - `internal/control/control.go`: all eight `State` values shown by stop/status.
   These are presentation entries only; stored/protocol state tokens stay intact.
 - `internal/chat/frontend.go`: shared `/new` refusal envelopes in `refuseEffort`,

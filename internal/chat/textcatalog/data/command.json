@@ -121,6 +121,13 @@
     "kind": "description"
   },
   {
+    "id": "command.description.agent",
+    "en": "Show the agent, model and effort of this hataori thread",
+    "ja": "この hataori スレッドのエージェント、モデル、推論の強度を表示",
+    "params": [],
+    "kind": "description"
+  },
+  {
     "id": "command.not_served",
     "en": "This hataori instance does not serve this channel: nothing was done. Use the command of the bot that serves it.",
     "ja": "この hataori インスタンスはこのチャンネルを担当していないため、何も実行していません。担当するボットのコマンドを使用してください。",
@@ -492,6 +499,32 @@
     "params": [
       "thread"
     ],
+    "kind": "text"
+  },
+  {
+    "id": "command.agent.status",
+    "en": "Thread #{{.thread}}\nAgent: {{.agent}}\nModel: {{.model}}\nEffort: {{.effort}}",
+    "ja": "スレッド #{{.thread}}\nエージェント: {{.agent}}\nモデル: {{.model}}\n推論の強度: {{.effort}}",
+    "params": [
+      "thread",
+      "agent",
+      "model",
+      "effort"
+    ],
+    "kind": "text"
+  },
+  {
+    "id": "command.agent.default",
+    "en": "the agent's default",
+    "ja": "エージェントの既定値",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "command.agent.not_worker",
+    "en": "This is no worker thread: /agent shows the agent of a hataori worker thread. Nothing was changed.",
+    "ja": "ここはワーカースレッドではありません。/agent は hataori のワーカースレッドのエージェントを表示します。何も変更していません。",
+    "params": [],
     "kind": "text"
   },
   {

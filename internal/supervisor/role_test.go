@@ -38,8 +38,8 @@ func TestLayerIsFirst(t *testing.T) {
 }
 
 // notTools are the names that hataori's layer quotes and that are no tools.
-var notTools = []string{"AGENTS.md", "SOUL.md", "USER.md", "IDENTITY.md", "notes/", "docs/", "files", "notes/design.png", "notes/brief.md", "(quiet)", "@<name>",
-	"autonomy", "report", "repos", "propose", "act", "watch", "research", "state", "all"}
+var notTools = []string{"AGENTS.md", "SOUL.md", "USER.md", "IDENTITY.md", "notes/", "notes/index.md", "docs/", "files", "notes/design.png", "notes/brief.md", "(quiet)", "@<name>",
+	"autonomy", "report", "repos", "propose", "act", "watch", "research", "agent", "state", "all"}
 
 // Every tool that hataori's layer names is in tools/list, and every tool in
 // tools/list is named in it. It quotes each name, and nothing that looks
@@ -82,6 +82,32 @@ func TestLayerNamesTheTools(t *testing.T) {
 	}
 }
 
+// A wake starts from its text and one index note, which the layer bounds,
+// and opens other notes by name only when it needs them (#2147).
+func TestLayerBoundsWhatAWakeReads(t *testing.T) {
+	for _, want := range []string{
+		"A wake starts from its own text and `" + NotesIndex + "`, your one index note, and reads no more until it needs more: then it opens another note, or a file of `docs/`, by its name. It does not list `notes/` or read every note.",
+		"When `" + NotesIndex + "` does not exist yet, a turn builds it once, from `list_files` and the notes it needs, and writes it before it ends.",
+		"Keep `" + NotesIndex + "` up to date and at most 8 KB:",
+	} {
+		if !strings.Contains(Layer, want) {
+			t.Errorf("hataori's layer does not say: %s", want)
+		}
+	}
+}
+
+// A new supervisor thread's first turn reads its index note and the notes
+// it names when it needs them, not all of notes/ (#2151).
+func TestFirstMessageReadsTheIndexNote(t *testing.T) {
+	want := "Read your index note " + NotesIndex + ", and the notes it names when you need them, not all of notes/;"
+	if !strings.Contains(FirstInput, want) {
+		t.Errorf("the first message does not say %q: %s", want, FirstInput)
+	}
+	if strings.Contains(FirstInput, "Read your notes in notes/") {
+		t.Errorf("the first message still asks for every note: %s", FirstInput)
+	}
+}
+
 // What the layer says of a wake's lines is what a wake's lines are.
 func TestLayerNamesTheWakesLines(t *testing.T) {
 	for _, want := range []string{"A wake's line \"" + budgetUsed + "\"", "A wake's line \"" + usageWindows + "\""} {
@@ -99,7 +125,7 @@ func TestFirstMessage(t *testing.T) {
 	if title != "Supervisor of this channel" {
 		t.Fatalf("the title: %q", title)
 	}
-	for _, want := range append([]string{"notes/", "docs/", "one line saying you are ready, in the language your files or your instructions ask for"}, UserFiles...) {
+	for _, want := range append([]string{NotesIndex, "docs/", "one line saying you are ready, in the language your files or your instructions ask for"}, UserFiles...) {
 		if !strings.Contains(rest, want) {
 			t.Errorf("no %q in: %s", want, rest)
 		}

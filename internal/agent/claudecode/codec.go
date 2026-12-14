@@ -21,7 +21,7 @@ func (a *Adapter) NewCodec(spec agent.Spec) agent.Codec {
 	// A session taken in is past its start: input goes to it at once.
 	return &codec{spec: spec, seen: map[string]bool{}, turns: map[string]*turnText{}, lines: map[string]bool{},
 		timeout: a.inputTimeout, hookTimeout: a.hookTimeout, requests: map[string]*request{}, ready: spec.TakenIn,
-		started: spec.TakenIn, session: takenSession(spec), resolve: resolveLinks}
+		started: spec.TakenIn, session: takenSession(spec), resolve: resolveLinks, cliVersion: a.reportVersion}
 }
 
 // takenSession is the session a codec of a session taken in runs: known
@@ -41,6 +41,10 @@ type Actions = agent.Actions
 // resolve, given to it, looks at the file system: the links in the path of
 // a confined session's write.
 type codec struct {
+	// cliVersion is the adapter's last read CLI version, named when a
+	// start fails.
+	cliVersion *agent.ObservedCLIVersion
+
 	attribution agent.TurnAttribution
 	attributed  bool
 	resolve     func(string) (string, bool)
@@ -78,11 +82,13 @@ type codec struct {
 	hookTimeout time.Duration       // after it the CLI gives up on a waiting hook
 	lines       map[string]bool     // uuids of transcript lines already read
 
-	// The screen (screen.go), from Open until the first input is reported.
+	// The screen (screen.go), from Open until the first input is reported,
+	// and again for each later input until it is reported (resume).
 	started bool        // a hook was called: the CLI is past any start-up dialog
-	watch   bool        // the screen is watched: Open asked for it and the watch has not ended
+	opened  bool        // Open asked for the screen: a later input may ask again
+	watch   bool        // the screen is watched: Open or resume asked for it and the watch has not ended
 	wrote   bool        // input was pasted since Open
-	scr     screenState // the trust dialog, and the input box for the first input
+	scr     screenState // the trust dialog, and the input box for the input being sent
 }
 
 // turnText is what the codec knows about the text of one prompt's turn.
@@ -207,7 +213,7 @@ func (c *codec) Open() Actions {
 		// screen, and the session's start is the take-in.
 		return c.number(Actions{Events: []agent.Event{{Kind: agent.SessionReady, SessionID: c.spec.ResumeID, Model: c.spec.Model}}})
 	}
-	c.watch = true
+	c.watch, c.opened = true, true
 	return Actions{WatchScreen: true}
 }
 
@@ -459,7 +465,7 @@ func (c *codec) flush() Actions {
 	q := c.queue[0]
 	c.queue = c.queue[1:]
 	c.sent = &sentInput{text: normalize(q.text), typed: q.text, id: q.id}
-	return c.paste()
+	return merge(c.resume(), c.paste())
 }
 
 // paste pastes c.sent. With a paste that was not handed over the CLI has
@@ -504,6 +510,9 @@ func (c *codec) holdsBox() bool { return len(c.leftover) > 0 || len(c.unconfirme
 func (c *codec) enter(now time.Time) Actions {
 	s := c.sent
 	s.pressed, s.entered = true, now
+	if c.watch {
+		c.scr.fence = len(c.scr.seen) // a resumed watch reads only what follows this Enter
+	}
 	return c.press(confirm, func(nothing bool) {
 		if c.sent != s {
 			return
@@ -916,7 +925,11 @@ func (c *codec) track(prompt string, a Actions) Actions {
 	return merge(ended, c.flush())
 }
 
+// merge appends b, which came after a. A watch asked for and ended within
+// the same call is not asked for; one ended and then asked for again is
+// both, and the runner ends it before it starts it again.
 func merge(a, b Actions) Actions {
+	a.WatchScreen = a.WatchScreen && !b.StopScreen || b.WatchScreen
 	a.StopScreen = a.StopScreen || b.StopScreen
 	a.Events = append(a.Events, b.Events...)
 	a.Keys = append(a.Keys, b.Keys...)

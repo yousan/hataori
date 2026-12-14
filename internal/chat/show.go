@@ -251,21 +251,26 @@ type eventData struct {
 	Deferred int64                 `json:"deferred"`
 	Action   string                `json:"action"`
 	Repo     string                `json:"repo"`
+	Agent    string                `json:"agent"` // proposal_made of a start: since 3.26
 	Model    string                `json:"model"`
 	Effort   string                `json:"effort"`
 	Question string                `json:"question"`
 	Research bool                  `json:"research"` // proposal_made: since 3.34
 	Outside  []control.OutsideText `json:"outside"`  // since 4.11
 	// proposal_answered: why a failed one failed, as a code and its
-	// parameters; since 4.12
+	// parameters; since 4.12. machine_action: why a refused held action
+	// was refused, as a code; since 4.16
 	ReasonCode   string            `json:"reason_code"`
 	ReasonParams map[string]string `json:"reason_params"`
 }
 
 // proposalText is how a supervisor's proposal is put to a person: what it
-// would do, where, with which model and effort, and its text.
+// would do, where, with which agent, model and effort, and its text.
 func proposalText(d eventData) string {
 	var with []string
+	if d.Agent != "" {
+		with = append(with, "agent "+d.Agent)
+	}
 	if d.Model != "" {
 		with = append(with, "model "+d.Model)
 	}
@@ -299,8 +304,8 @@ func proposalText(d eventData) string {
 }
 
 // proposalDone is the line that says how a proposal was decided, and what
-// came of it.
-func (f *FrontEnd) proposalDone(d eventData) string {
+// came of it, posted in a thread of scope.
+func (f *FrontEnd) proposalDone(scope string, d eventData) string {
 	if d.Deferred != 0 {
 		if d.Outcome == "run" {
 			return fmt.Sprintf("Approved by %s: deferred instruction %d is queued for the same worker of thread %d; delivery is not yet confirmed.", d.Principal, d.Deferred, d.Target)
@@ -326,7 +331,7 @@ func (f *FrontEnd) proposalDone(d eventData) string {
 	case "closed":
 		return fmt.Sprintf("Approved by %s, but thread %d is closed: proposal %d %s.", d.Principal, d.Target, d.Number, not)
 	}
-	return fmt.Sprintf("Approved by %s, but proposal %d %s: %s.", d.Principal, d.Number, not, f.proposalReason(d))
+	return fmt.Sprintf("Approved by %s, but proposal %d %s: %s.", d.Principal, d.Number, not, f.proposalReason(scope, d))
 }
 
 // typedAtTerminal is the line that goes before the final answer of a turn a
@@ -363,7 +368,13 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 	case "start_chosen":
 		return f.chosenRows(ctx, r, e, conv)
 	case "session_replaced":
-		line, err := r.replacedLine(ctx, e)
+		line, switched, err := f.agentSwitchedLine(ctx, e)
+		if err != nil {
+			return nil, err
+		}
+		if !switched {
+			line, err = r.replacedLine(ctx, e)
+		}
 		if err != nil || line == "" {
 			return nil, err
 		}
@@ -453,7 +464,7 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 	case "proposal_made":
 		return row(f.confirmationMessage(d.Request, fmt.Sprintf("Proposal %d of the supervisor:\n", d.Number)+f.verbatim(proposalText(d)), d.Text)), nil
 	case "proposal_answered":
-		return row(surface.Message{Text: f.proposalDone(d)}), nil
+		return row(surface.Message{Text: f.proposalDone(e.Scope, d)}), nil
 	case "placement":
 		if d.Pending {
 			return row(surface.Message{Text: "Waiting for machine placement: " + d.Reason}), nil
@@ -467,7 +478,7 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 			return row(surface.Message{Text: d.Reason}), nil
 		}
 		if d.State == "refused" {
-			return row(surface.Message{Text: "Queued machine action refused: " + d.Reason}), nil
+			return row(surface.Message{Text: f.heldRefusedNotice(e.Scope, d)}), nil
 		}
 		return nil, nil
 	case "machine_availability":

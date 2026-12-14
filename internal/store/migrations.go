@@ -923,6 +923,44 @@ var migrations = []Migration{
 			until INTEGER NOT NULL
 		)`,
 	)},
+	// tools: the turn's tool_started events. tokens_*: the split of the
+	// report that gave the turn's highest total (turns.tokens).
+	{Name: "turns cost", Up: execAll(
+		`ALTER TABLE turns ADD COLUMN tools INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE turns ADD COLUMN tokens_input INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE turns ADD COLUMN tokens_cache_read INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE turns ADD COLUMN tokens_cache_write INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE turns ADD COLUMN tokens_output INTEGER NOT NULL DEFAULT 0`,
+	)},
+	// A message held for the supervisor's usage limit keeps its outside
+	// sources with its text, so that the wake carrying it is marked (#1909).
+	{Name: "supervisor_held.outside", Up: execAll(
+		`ALTER TABLE supervisor_held ADD COLUMN outside TEXT NOT NULL DEFAULT '[]'`,
+	)},
+	supervisorFallbackMigration,
+	turnHeadsMigration,
+	// The conversation that set a reminder: it wakes that one, or the own
+	// thread when it is closed, failed or gone (#878). NULL for the own
+	// thread's: one it set, or one set before.
+	{Name: "supervisor_reminders.thread", Up: execAll(
+		`ALTER TABLE supervisor_reminders ADD COLUMN thread INTEGER`,
+	)},
+	trustGeneration,
+	// home: 1 when the conversation the message was written in had started its
+	// agent when it was held, so that the conversation's own reader gives it
+	// (#2019). Decided once, when the row is held: a conversation that starts
+	// its agent later does not take a row that the supervisor's reader may
+	// already hold back.
+	{Name: "supervisor_held.home", Up: execAll(
+		`ALTER TABLE supervisor_held ADD COLUMN home INTEGER NOT NULL DEFAULT 0`,
+	)},
+	// The stable code of a skipped attachment's reason (#2292), an
+	// attachmentreason.skip.* key. Empty for a delivered copy and for a row
+	// recorded before codes: its reason text stays as it was, uncategorized.
+	{Name: "input_attachments.reason_code", Up: execAll(
+		`ALTER TABLE input_attachments ADD COLUMN reason_code TEXT NOT NULL DEFAULT ''`,
+	)},
+	pendingSwitchMigration,
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {

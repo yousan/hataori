@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -61,6 +62,24 @@ func LimitPassed(until time.Time, known bool) string {
 		", before hataori read the failure. It is woken again with what waited."
 }
 
+// LimitHeld is the notice of a stop that the supervisor's fallback holds:
+// the reset at until, or the wait when the agent did not report one, does
+// not wake it by itself; only a usage report that shows the fallback
+// available, or the main's used-up windows reopened, does. passed tells
+// that until is already past.
+func LimitHeld(until time.Time, known, passed bool) string {
+	when := "Its usage window is expected to reset at " + dueTime(until) + ", but that time alone does not wake it"
+	if passed {
+		when = "Its usage window was expected to reset at " + dueTime(until) + ", but that time alone does not wake it"
+	}
+	if !known {
+		when = "It did not say when its usage window resets, and no wait alone wakes it"
+	}
+	return "The supervisor's agent reached its usage limit. " + when +
+		": its next wake waits for a usage report that shows its fallback agent available, or its main agent's usage window reopened." +
+		" The events of this channel, and messages written here, wait until then and are given to it in its first wake."
+}
+
 // HeldMessage is a message a person wrote in one of the supervisor's
 // threads while its agent's usage limit stopped it.
 type HeldMessage struct {
@@ -69,6 +88,22 @@ type HeldMessage struct {
 	Principal string
 	Text      string
 	At        time.Time
+	// Outside is the message's outside sources: the wake that carries it is
+	// marked with them (#1909).
+	Outside []control.OutsideText
+}
+
+// heldOutside returns the outside sources of held, each once, in order.
+func heldOutside(held []HeldMessage) []control.OutsideText {
+	var out []control.OutsideText
+	for _, m := range held {
+		for _, source := range m.Outside {
+			if !slices.Contains(out, source) {
+				out = append(out, source)
+			}
+		}
+	}
+	return out
 }
 
 // withHeld adds the messages held during a stop to digest, a wake's text:
@@ -117,6 +152,7 @@ func (r *waking) stopped() bool { return !r.stop.IsZero() }
 // whether it has not come yet by the wall clock.
 func (r *waking) stopStep() bool {
 	left := r.stop.Sub(r.w.clock().Now())
+
 	if left <= 0 {
 		return false
 	}
@@ -131,6 +167,24 @@ func (r *waking) stopStep() bool {
 // as one read again after a restart, changes nothing.
 func (r *waking) limited(ctx context.Context, e control.Event) error {
 	db := r.w.Core.Store.DB
+	if r.w.MainAgent != "" {
+		var d struct {
+			Session int64 `json:"session"`
+		}
+		if err := json.Unmarshal(e.Data, &d); err != nil {
+			return err
+		}
+		var name string
+		var kind control.ThreadKind
+		if err := db.QueryRowContext(ctx, `SELECT s.agent,t.kind FROM sessions s JOIN threads t ON t.id=s.thread_id WHERE s.id=?`, d.Session).Scan(&name, &kind); err != nil {
+			return err
+		}
+		// A fallback completion cannot clear the primary's evidence; its
+		// own limit cannot replace that evidence either.
+		if kind == control.KindSupervisor && name != r.w.MainAgent {
+			return nil
+		}
+	}
 	var (
 		pos, until   int64
 		known, alive int
@@ -160,7 +214,11 @@ func (r *waking) limited(ctx context.Context, e control.Event) error {
 		if alive == 0 {
 			return nil
 		}
-		return r.tellStop(ctx, e.Pos, control.ThreadID(thread), time.UnixMilli(until), known == 1)
+		held, err := r.heldForFallback(ctx)
+		if err != nil {
+			return err
+		}
+		return r.tellStop(ctx, e.Pos, control.ThreadID(thread), time.UnixMilli(until), known == 1, held)
 	}
 	// From when the turn failed, which the waker may read much later, as
 	// after a restart: a reset or a wait that passed since ends the stop at
@@ -188,7 +246,11 @@ func (r *waking) limited(ctx context.Context, e control.Event) error {
 	}
 	r.w.Log.Info("the supervisor's agent reached its usage limit; it is not woken until its window resets",
 		"scope", r.w.Scope, "thread", int64(e.Thread), "until", end, "reported", ok)
-	if !end.After(now) {
+	holdForFallback, err := r.heldForFallback(ctx)
+	if err != nil {
+		return err
+	}
+	if !end.After(now) && !holdForFallback {
 		// Its one notice says so, before the stop ends: a restart in between
 		// finds the stop active and its notice posted.
 		if err := r.tell(ctx, e.Pos, e.Thread, LimitPassed(end.In(now.Location()), ok)); err != nil {
@@ -196,25 +258,101 @@ func (r *waking) limited(ctx context.Context, e control.Event) error {
 		}
 		return r.endStop(ctx)
 	}
-	return r.tellStop(ctx, e.Pos, e.Thread, end, ok)
+	return r.tellStop(ctx, e.Pos, e.Thread, end, ok, holdForFallback)
+}
+
+// heldForFallback reports whether the configured fallback holds the current
+// stop: then only observed availability or reopening ends it, not its end
+// by the clock (#2213).
+func (r *waking) heldForFallback(ctx context.Context) (bool, error) {
+	if r.w.FallbackStop == nil {
+		return false, nil
+	}
+	return r.w.FallbackStop(ctx)
 }
 
 // tellStop starts waiting for the end of the stop at until, made by the turn
-// end at pos of thread, and posts its notice there, once.
-func (r *waking) tellStop(ctx context.Context, pos uint64, thread control.ThreadID, until time.Time, known bool) error {
+// end at pos of thread, and posts its notice there, once. held tells that
+// the fallback holds the stop, so that its notice promises no wake at until.
+func (r *waking) tellStop(ctx context.Context, pos uint64, thread control.ThreadID, until time.Time, known, held bool) error {
 	r.stop = until
+	r.told.pos, r.told.thread, r.told.until, r.told.known = pos, thread, until, known
 	r.stopAt = nil
 	if !r.stopStep() {
 		r.stopAt = r.w.clock().After(0)
 	}
-	now := r.w.clock().Now()
-	text := LimitStopped(until.In(now.Location()), known)
-	if !until.After(now) {
+	return r.tell(ctx, pos, thread, stopText(until, known, held, r.w.clock().Now()))
+}
+
+// stopText is the notice of the stop that ends at until, as of now: the
+// supervisor's own thread and every conversation told of it (tellHeld) get
+// the same promise. held tells that the fallback holds the stop, so that it
+// promises no wake at until.
+func stopText(until time.Time, known, held bool, now time.Time) string {
+	passed := !until.After(now)
+	until = until.In(now.Location())
+	switch {
+	case held:
+		return LimitHeld(until, known, passed)
+	case passed:
 		// As after a restart between storing a stop that had already ended
 		// and posting its notice.
-		text = LimitPassed(until.In(now.Location()), known)
+		return LimitPassed(until, known)
+	default:
+		return LimitStopped(until, known)
 	}
-	return r.tell(ctx, pos, thread, text)
+}
+
+// tellHeld posts the stop's notice once in each other thread of the scope a
+// person wrote in during it, as a conversation while the stop came from the
+// own thread (#2019): its message is answered there only after the stop.
+// The thread whose turn met the limit has its notice already; the others'
+// keys name them, since a chat front end keeps one key per channel, which
+// several of the scope's threads share. A restart tells none again. Their
+// notice has the text of the own thread's, so a stop the fallback holds
+// promises no wake at its end there either (#2213).
+func (r *waking) tellHeld(ctx context.Context) error {
+	if r.w.target != 0 || r.told.pos == 0 || r.w.Tell == nil {
+		return nil
+	}
+	now := r.w.clock().Now()
+	held, err := r.heldForFallback(ctx)
+	if err != nil {
+		return err
+	}
+	if !held && !r.told.until.After(now) {
+		return nil // its end is due: the wake gives the messages
+	}
+	rows, err := r.w.Core.Store.DB.QueryContext(ctx, `SELECT DISTINCT thread FROM supervisor_held
+		WHERE scope = ? AND wake IS NULL AND stopped IS NULL ORDER BY thread`, r.w.Scope)
+	if err != nil {
+		return fmt.Errorf("supervisor: the threads of the messages held for the usage limit: %w", err)
+	}
+	var threads []control.ThreadID
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return fmt.Errorf("supervisor: the threads of the messages held for the usage limit: %w", err)
+		}
+		threads = append(threads, control.ThreadID(id))
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return fmt.Errorf("supervisor: the threads of the messages held for the usage limit: %w", err)
+	}
+	text := stopText(r.told.until, r.told.known, held, now)
+	for _, id := range threads {
+		if id == r.told.thread {
+			continue
+		}
+		key := LimitKeyPrefix + strconv.FormatUint(r.told.pos, 10) + "-" + strconv.FormatInt(int64(id), 10)
+		if err := r.w.Tell(ctx, id, key, text); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // tell posts text, the notice of the stop made by the turn end at pos, in
@@ -276,6 +414,7 @@ func (r *waking) endStop(ctx context.Context) error {
 		return fmt.Errorf("supervisor: ending the usage limit's stop: %w", err)
 	}
 	r.stop, r.stopAt = time.Time{}, nil
+	r.told.pos = 0
 	r.w.Log.Info("the supervisor's usage limit no longer stops its wakes", "scope", r.w.Scope)
 	// Read only now: a message the core kept before the stop ended is
 	// counted, and one after it was given to the thread.
@@ -319,7 +458,16 @@ func (r *waking) loadStop(ctx context.Context) error {
 		return fmt.Errorf("supervisor: the usage limit's stop: %w", err)
 	}
 	if r.w.target == 0 {
-		if err := r.tellStop(ctx, uint64(pos), control.ThreadID(thread), time.UnixMilli(until), known == 1); err != nil {
+		held, err := r.heldForFallback(ctx)
+		if err != nil {
+			return err
+		}
+		if err := r.tellStop(ctx, uint64(pos), control.ThreadID(thread), time.UnixMilli(until), known == 1, held); err != nil {
+			return err
+		}
+		// As the steps towards its end do (run): what a person wrote before
+		// a restart is told of too.
+		if err := r.tellHeld(ctx); err != nil {
 			return err
 		}
 	} else {
@@ -331,14 +479,49 @@ func (r *waking) loadStop(ctx context.Context) error {
 	return r.countHeld(ctx)
 }
 
-// countHeld reads how many messages written during a stop no stored wake
-// carries yet.
-func (r *waking) countHeld(ctx context.Context) error {
+// ownsHeld is the condition, with its arguments, on the held messages this
+// reader gives: a conversation's reader those written in the conversation
+// after its agent started (the row's home, set when it was held), while it
+// is open, so that the answer comes back where it was asked (#2019); the own
+// thread's reader all others, as those of the own thread, of a conversation
+// closed since, or written in one that had no agent yet, as the call that
+// started it during the stop (#2034): the first wake names it, and its next
+// message starts its agent. While the own reader makes a wake for the
+// fallback agent during the stop (fallback), it gives all of them: the
+// conversations' own agents are stopped, and a message is carried once.
+func (r *waking) ownsHeld() (string, []any) {
+	const open = `state NOT IN ('closed', 'removed', 'failed')`
 	if r.w.target != 0 {
-		r.people = 0
-		return nil
+		return `thread = ? AND home = 1 AND EXISTS (SELECT 1 FROM threads WHERE id = ? AND ` + open + `)`,
+			[]any{int64(r.w.target), int64(r.w.target)}
 	}
-	err := r.w.Core.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM supervisor_held WHERE scope = ? AND wake IS NULL AND stopped IS NULL`, r.w.Scope).Scan(&r.people)
+	if r.fallback {
+		return `? = ?`, []any{r.w.Scope, r.w.Scope}
+	}
+	return `NOT (home = 1 AND thread IN (SELECT id FROM threads WHERE scope = ? AND kind = 'conversation' AND ` + open + `))`,
+		[]any{r.w.Scope}
+}
+
+// carriedHeld is the condition, with its arguments, on the held messages
+// that a wake of this reader carries: its keys end with the conversation's
+// number, the own reader's have none (WakeKey, prepare).
+func (r *waking) carriedHeld() (string, []any) {
+	if r.w.target != 0 {
+		return `instr(wake, '~') > 0 AND substr(wake, instr(wake, '~') + 1) = ?`, []any{strconv.FormatInt(int64(r.w.target), 10)}
+	}
+	return `instr(wake, '~') = 0`, nil
+}
+
+// errHeldTaken is returned in the transaction that stores a wake when one of
+// its held messages was given to another reader's wake since it was made.
+var errHeldTaken = errors.New("a held message of the wake was taken by another wake")
+
+// countHeld reads how many messages written during a stop no stored wake
+// carries yet, of those this reader gives.
+func (r *waking) countHeld(ctx context.Context) error {
+	owns, args := r.ownsHeld()
+	err := r.w.Core.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM supervisor_held WHERE scope = ? AND wake IS NULL AND stopped IS NULL AND `+owns,
+		append([]any{r.w.Scope}, args...)...).Scan(&r.people)
 	if err != nil {
 		return fmt.Errorf("supervisor: the messages held for the usage limit: %w", err)
 	}
@@ -346,13 +529,11 @@ func (r *waking) countHeld(ctx context.Context) error {
 }
 
 // heldMessages returns the messages written during a stop that no stored
-// wake carries yet, in order.
+// wake carries yet, of those this reader gives, in order.
 func (r *waking) heldMessages(ctx context.Context) ([]HeldMessage, error) {
-	if r.w.target != 0 {
-		return nil, nil
-	}
-	rows, err := r.w.Core.Store.DB.QueryContext(ctx, `SELECT id, thread, principal, text, at FROM supervisor_held
-		WHERE scope = ? AND wake IS NULL AND stopped IS NULL ORDER BY id`, r.w.Scope)
+	owns, args := r.ownsHeld()
+	rows, err := r.w.Core.Store.DB.QueryContext(ctx, `SELECT id, thread, principal, text, at, outside FROM supervisor_held
+		WHERE scope = ? AND wake IS NULL AND stopped IS NULL AND `+owns+` ORDER BY id`, append([]any{r.w.Scope}, args...)...)
 	if err != nil {
 		return nil, fmt.Errorf("supervisor: the messages held for the usage limit: %w", err)
 	}
@@ -360,12 +541,16 @@ func (r *waking) heldMessages(ctx context.Context) ([]HeldMessage, error) {
 	var out []HeldMessage
 	for rows.Next() {
 		var (
-			m      HeldMessage
-			thread int64
-			at     int64
+			m       HeldMessage
+			thread  int64
+			at      int64
+			outside string
 		)
-		if err := rows.Scan(&m.ID, &thread, &m.Principal, &m.Text, &at); err != nil {
+		if err := rows.Scan(&m.ID, &thread, &m.Principal, &m.Text, &at, &outside); err != nil {
 			return nil, fmt.Errorf("supervisor: the messages held for the usage limit: %w", err)
+		}
+		if err := json.Unmarshal([]byte(outside), &m.Outside); err != nil {
+			return nil, fmt.Errorf("supervisor: the outside sources of a message held for the usage limit: %w", err)
 		}
 		m.Thread, m.At = control.ThreadID(thread), time.UnixMilli(at)
 		out = append(out, m)
@@ -373,39 +558,67 @@ func (r *waking) heldMessages(ctx context.Context) ([]HeldMessage, error) {
 	return out, rows.Err()
 }
 
+// carriedOutside reads the outside sources of the held messages the stored
+// wake key carries, for a wake stored by an earlier run.
+func (r *waking) carriedOutside(ctx context.Context, key string) ([]control.OutsideText, error) {
+	rows, err := r.w.Core.Store.DB.QueryContext(ctx, `SELECT outside FROM supervisor_held WHERE scope = ? AND wake = ? ORDER BY id`, r.w.Scope, key)
+	if err != nil {
+		return nil, fmt.Errorf("supervisor: the messages held for the usage limit: %w", err)
+	}
+	defer rows.Close()
+	var held []HeldMessage
+	for rows.Next() {
+		var (
+			m       HeldMessage
+			outside string
+		)
+		if err := rows.Scan(&outside); err != nil {
+			return nil, fmt.Errorf("supervisor: the messages held for the usage limit: %w", err)
+		}
+		if err := json.Unmarshal([]byte(outside), &m.Outside); err != nil {
+			return nil, fmt.Errorf("supervisor: the outside sources of a message held for the usage limit: %w", err)
+		}
+		held = append(held, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("supervisor: the messages held for the usage limit: %w", err)
+	}
+	return heldOutside(held), nil
+}
+
 // carriesHeld marks the held messages a wake about to be stored carries.
+// One that another reader's wake took since, as when its conversation closed
+// or opened in between, has the wake made again (errHeldTaken).
 func (r *waking) carriesHeld(ctx context.Context, key string, held []HeldMessage) func(*store.Tx) error {
 	return func(tx *store.Tx) error {
-		if r.w.target != 0 {
-			return nil
-		}
 		for _, m := range held {
-			if _, err := tx.ExecContext(ctx, `UPDATE supervisor_held SET wake = ? WHERE id = ?`, key, m.ID); err != nil {
+			res, err := tx.ExecContext(ctx, `UPDATE supervisor_held SET wake = ? WHERE id = ? AND wake IS NULL AND stopped IS NULL`, key, m.ID)
+			if err != nil {
 				return err
+			}
+			if n, err := res.RowsAffected(); err != nil || n != 1 {
+				return errors.Join(err, errHeldTaken)
 			}
 		}
 		return nil
 	}
 }
 
-// clearsHeld forgets the held messages the stored wake carried, once it was
-// accepted; dropsHeld gives them back to the next wake, when it was not.
+// clearsHeld forgets the held messages this reader's stored wake carried,
+// once it was accepted; dropsHeld gives them back to its next wake, when it
+// was not. Another reader's wake keeps its own.
 func (r *waking) clearsHeld(ctx context.Context) func(*store.Tx) error {
 	return func(tx *store.Tx) error {
-		if r.w.target != 0 {
-			return nil
-		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM supervisor_held WHERE scope = ? AND wake IS NOT NULL`, r.w.Scope)
+		carried, args := r.carriedHeld()
+		_, err := tx.ExecContext(ctx, `DELETE FROM supervisor_held WHERE scope = ? AND wake IS NOT NULL AND `+carried, append([]any{r.w.Scope}, args...)...)
 		return err
 	}
 }
 
 func (r *waking) dropsHeld(ctx context.Context) func(*store.Tx) error {
 	return func(tx *store.Tx) error {
-		if r.w.target != 0 {
-			return nil
-		}
-		_, err := tx.ExecContext(ctx, `UPDATE supervisor_held SET wake = NULL WHERE scope = ? AND wake IS NOT NULL`, r.w.Scope)
+		carried, args := r.carriedHeld()
+		_, err := tx.ExecContext(ctx, `UPDATE supervisor_held SET wake = NULL WHERE scope = ? AND wake IS NOT NULL AND `+carried, append([]any{r.w.Scope}, args...)...)
 		return err
 	}
 }
@@ -413,9 +626,6 @@ func (r *waking) dropsHeld(ctx context.Context) func(*store.Tx) error {
 // renamesHeld moves only the carried rows along with a retargeted stored wake.
 func (r *waking) renamesHeld(ctx context.Context, from, to string) func(*store.Tx) error {
 	return func(tx *store.Tx) error {
-		if r.w.target != 0 {
-			return nil
-		}
 		_, err := tx.ExecContext(ctx, `UPDATE supervisor_held SET wake = ? WHERE scope = ? AND wake = ?`, to, r.w.Scope, from)
 		return err
 	}
@@ -425,10 +635,6 @@ func (r *waking) renamesHeld(ctx context.Context, from, to string) func(*store.T
 // A restart before the advance repeats Tell with the same keys; it never
 // treats the retained payload as delivered or offers it to another wake.
 func (r *waking) stopsHeld(ctx context.Context, key string) error {
-	if r.w.target != 0 {
-		// Keep the conversation wake's normal advancement, without held rows.
-		return r.delivered(ctx)
-	}
 	rows, err := r.w.Core.Store.DB.QueryContext(ctx, `SELECT id, thread, principal, at FROM supervisor_held
 		WHERE scope = ? AND wake = ? ORDER BY thread, id`, r.w.Scope, key)
 	if err != nil {

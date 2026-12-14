@@ -37,7 +37,7 @@ func (w *Waker) homes(ctx context.Context) error {
 		child := &Waker{Core: w.Core, Scope: w.Scope, Owner: w.Owner, Quiet: w.Quiet,
 			OutputMax: w.OutputMax, ThreadsMax: w.ThreadsMax, Gates: w.Gates, Clock: w.Clock,
 			Log: w.Log, Budget: w.Budget, Tell: w.Tell, Before: w.Before,
-			Hook: w.Hook, Sleep: w.Sleep, inputHeld: w.inputHeld, target: id}
+			Hook: w.Hook, Sleep: w.Sleep, Reminders: w.Reminders, inputHeld: w.inputHeld, target: id}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -158,6 +158,16 @@ func (w *Waker) needsReader(ctx context.Context, id control.ThreadID) (bool, err
 			FROM events s WHERE s.thread_id = t.id AND s.kind IN ('state', 'session_replaced') AND s.pos < e.pos ORDER BY s.pos DESC LIMIT 1), '') NOT IN ('closed', 'removed', 'failed') THEN h.home ELSE 0 END
 			FROM thread_homes h JOIN threads t ON t.id = h.home WHERE h.thread = e.thread_id AND h.after < e.pos ORDER BY h.after DESC LIMIT 1), 0) = ?)`,
 		w.Scope, int64(pos), int64(id), w.Scope, int64(id)).Scan(&pending)
+	if err != nil || pending {
+		return pending, err
+	}
+	// Or a decision of one of its requests, made while it was open (#878).
+	err = w.Core.Store.DB.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM events e WHERE e.thread_id = ? AND e.kind IN ('approval_answered', 'proposal_answered')
+		AND e.pos > (SELECT max(?, since) FROM supervisor_wakes WHERE scope = ?)
+		AND coalesce((SELECT CASE WHEN s.kind = 'session_replaced' THEN 'creating' ELSE json_extract(s.data, '$.to') END
+			FROM events s WHERE s.thread_id = e.thread_id AND s.kind IN ('state', 'session_replaced') AND s.pos < e.pos ORDER BY s.pos DESC LIMIT 1), '') NOT IN ('closed', 'removed', 'failed'))`,
+		int64(id), int64(pos), w.Scope).Scan(&pending)
 	return pending, err
 }
 
@@ -290,4 +300,45 @@ func (r *waking) accepted(ctx context.Context) (delivered, waiting bool, err err
 		r.sending.fallback = true
 	}
 	return false, waiting, nil
+}
+
+// decidedIn returns the reader that a person's decision e of one of the
+// supervisor's requests wakes, and whether e is one: the conversation that
+// made the request, while it was not closed, failed or gone at e, and the
+// own thread's otherwise (#878). A closed conversation's reader still gives
+// what it folded before, through the own thread.
+func (r *waking) decidedIn(ctx context.Context, e control.Event) (control.ThreadID, bool, error) {
+	kind, err := r.kind(ctx, e.Thread)
+	if err != nil || !Decides(e, kind == control.KindSupervisor || kind == control.KindConversation) {
+		return 0, false, err
+	}
+	if kind != control.KindConversation {
+		return 0, true, nil
+	}
+	var live bool
+	err = r.w.Core.Store.DB.QueryRowContext(ctx, `SELECT coalesce((SELECT CASE WHEN s.kind = 'session_replaced' THEN 'creating' ELSE json_extract(s.data, '$.to') END
+		FROM events s WHERE s.thread_id = ? AND s.kind IN ('state', 'session_replaced') AND s.pos < ? ORDER BY s.pos DESC LIMIT 1), '') NOT IN ('closed', 'removed', 'failed')`,
+		int64(e.Thread), int64(e.Pos)).Scan(&live)
+	if err != nil || !live {
+		return 0, err == nil, err
+	}
+	return e.Thread, true, nil
+}
+
+// handedOver looks at the reminders again when e may have handed some
+// from one reader to another: a conversation was closed, failed, removed,
+// reopened or started again, so that its reminders wake the own thread
+// now, or the conversation again (#878).
+func (r *waking) handedOver(ctx context.Context, e control.Event) error {
+	if r.w.Reminders == nil || e.Thread == 0 || e.Kind != "state" && e.Kind != "session_replaced" {
+		return nil
+	}
+	if r.w.target != 0 {
+		if e.Thread != r.w.target {
+			return nil
+		}
+	} else if kind, err := r.kind(ctx, e.Thread); err != nil || kind != control.KindConversation {
+		return err
+	}
+	return r.reminded(ctx)
 }

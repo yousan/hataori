@@ -35,6 +35,10 @@ type Row struct {
 	From uint64
 	// activity is an internal delivery checkpoint, never sent to the surface.
 	activity *activityCheckpoint
+	// notifyAt gives, for an id of Message.Notify, the event whose turn
+	// named it, when that is not Event. The mention is checked against
+	// that turn when the row is sent (outsideNotify).
+	notifyAt map[string]uint64
 	// Decoration marks a message that may be lost: it is dropped after
 	// MaxFailures failed posts and never holds back the rows behind it. Any
 	// other post that fails holds them back until it is posted, or is given
@@ -151,7 +155,9 @@ type message struct {
 	Multi   bool             `json:"multi,omitempty"`
 	ReplyTo *ref             `json:"reply_to,omitempty"`
 	Notify  []string         `json:"notify,omitempty"`
-	Quiet   bool             `json:"quiet,omitempty"`
+	// NotifyAt is Row.notifyAt.
+	NotifyAt map[string]uint64 `json:"notify_at,omitempty"`
+	Quiet    bool              `json:"quiet,omitempty"`
 	// ReplyRow is Row.ReplyToRow, resolved when the row is posted.
 	ReplyRow *RowKey `json:"reply_row,omitempty"`
 	Op       Op      `json:"op,omitempty"`
@@ -172,7 +178,7 @@ type ref struct {
 
 func encode(r Row) ([]byte, error) {
 	m := r.Message
-	s := message{Text: m.Text, Files: m.Files, Choices: m.Choices, Multi: m.Multi, Notify: m.Notify, Quiet: m.Quiet,
+	s := message{Text: m.Text, Files: m.Files, Choices: m.Choices, Multi: m.Multi, Notify: m.Notify, NotifyAt: r.notifyAt, Quiet: m.Quiet,
 		ReplyRow: r.ReplyToRow, Op: r.Op, Target: r.Target, Activity: r.activity}
 	if r := m.ReplyTo; r != nil {
 		s.ReplyTo = &ref{Channel: r.Conv.Channel, Thread: r.Conv.Thread, ID: r.ID}
@@ -520,7 +526,7 @@ func (o *Outbox) send(ctx context.Context, conv surface.Conversation, r pending)
 		return out
 	}
 	m.Text = text
-	if m.Notify, err = o.outsideNotify(ctx, r.event, m.Notify); err != nil {
+	if m.Notify, err = o.outsideNotify(ctx, r.event, m.Notify, meta.NotifyAt); err != nil {
 		return stuck
 	}
 	ref, err := o.postActivity(ctx, conv, k, m, r.part)
@@ -604,7 +610,7 @@ func (o *Outbox) change(ctx context.Context, conv surface.Conversation, r pendin
 		}
 	}
 	if meta.Op == Edit {
-		if m.Notify, err = o.outsideNotify(ctx, r.event, m.Notify); err != nil {
+		if m.Notify, err = o.outsideNotify(ctx, r.event, m.Notify, meta.NotifyAt); err != nil {
 			return stuck
 		}
 		err = o.Driver.Edit(ctx, to, m)
@@ -626,34 +632,62 @@ func (o *Outbox) change(ctx context.Context, conv surface.Conversation, r pendin
 	return o.record(ctx, failedPost, r.id, `UPDATE chat_outbox SET failures = failures + 1 WHERE id = ?`, r.id)
 }
 
-func (o *Outbox) outsideNotify(ctx context.Context, event uint64, ids []string) ([]string, error) {
+// outsideNotify keeps the ids of a confined thread's post that may be
+// mentioned: all of them when the turn that named one is not marked,
+// otherwise only that turn's last person. An id is checked against the
+// turn of its event in at, or of event when at has none.
+func (o *Outbox) outsideNotify(ctx context.Context, event uint64, ids []string, at map[string]uint64) ([]string, error) {
 	if len(ids) == 0 {
 		return ids, nil
 	}
-	var thread control.ThreadID
-	var kind control.ThreadKind
-	err := o.Store.DB.QueryRowContext(ctx, `SELECT e.thread_id, t.kind FROM events e JOIN threads t ON t.id = e.thread_id WHERE e.pos = ?`, event).Scan(&thread, &kind)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && !kind.Confined() {
-		return ids, nil
+	type verdict struct {
+		all     bool
+		allowed []string
 	}
-	if err != nil {
-		return nil, err
-	}
-	person, marked, err := outsidePerson(ctx, o.Store.DB, thread, event)
-	if err != nil || !marked {
-		return ids, err
-	}
-	var allowed []string
-	if o.People != nil {
-		allowed = o.People.IDs(person, o.Client)
-	}
+	verdicts := map[uint64]verdict{}
 	var out []string
 	for _, id := range ids {
-		if slices.Contains(allowed, id) {
+		ev := event
+		if e, ok := at[id]; ok {
+			ev = e
+		}
+		v, ok := verdicts[ev]
+		if !ok {
+			all, allowed, err := o.mayNotify(ctx, ev)
+			if err != nil {
+				return nil, err
+			}
+			v = verdict{all, allowed}
+			verdicts[ev] = v
+		}
+		if v.all || slices.Contains(v.allowed, id) {
 			out = append(out, id)
 		}
 	}
 	return out, nil
+}
+
+// mayNotify tells whom a post of event may mention: everyone (all), or
+// only the ids in allowed, when event belongs to a confined thread's
+// marked turn.
+func (o *Outbox) mayNotify(ctx context.Context, event uint64) (all bool, allowed []string, err error) {
+	var thread control.ThreadID
+	var kind control.ThreadKind
+	err = o.Store.DB.QueryRowContext(ctx, `SELECT e.thread_id, t.kind FROM events e JOIN threads t ON t.id = e.thread_id WHERE e.pos = ?`, event).Scan(&thread, &kind)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && !kind.Confined() {
+		return true, nil, nil
+	}
+	if err != nil {
+		return false, nil, err
+	}
+	person, marked, err := outsidePerson(ctx, o.Store.DB, thread, event)
+	if err != nil || !marked {
+		return !marked, nil, err
+	}
+	if o.People != nil {
+		allowed = o.People.IDs(person, o.Client)
+	}
+	return false, allowed, nil
 }
 
 // lamp shows a status on a message. A later lamp on the same message, in

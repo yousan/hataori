@@ -169,21 +169,34 @@ func ConfigLayer(sv Scope, forges map[string]forge.Forge) string {
 			}
 			fmt.Fprintf(&b, " No forge answers for %s: there the forge tools, `%s` included, are refused, so do not call them. "+
 				"Say what a thread claims, and that you did not check it", strings.Join(unserved, ", "), ToolDeployed)
-			if autonomy != Watch && sv.WorkerResearch.Supported {
+			if autonomy != Watch && sv.WorkerResearch.Available() {
 				b.WriteString("; when a person needs the check, start a `research` thread for it")
 			}
 			b.WriteString(".")
 		}
 		b.WriteString("\n")
 	}
-	if sv.WorkerResearch.Agent == "" {
+	if len(sv.WorkerAgents) > 0 {
+		fmt.Fprintf(&b, "- worker agents: %s. A thread you start runs %s unless `%s`'s `agent` names another of these; "+
+			"name one when the default's usage window is used up or ahead of pace, with a model it runs or none. Any other agent is refused, and nothing is started.\n",
+			strings.Join(sv.WorkerAgents, ", "), cmp.Or(sv.WorkerAgent, "the default agent"), ToolStart)
+	}
+	if sv.WorkerResearch.Agent == "" && len(sv.WorkerResearch.Agents) == 0 {
 		b.WriteString("- settings-free research: ordinary-worker adapter capability is not established. Do not request research.\n")
 	} else if sv.WorkerResearch.Supported {
 		fmt.Fprintf(&b, "- settings-free research: ordinary-worker adapter %q supports omitting repository project settings and hooks. Research starts still require the allowed repository, autonomy, approval and budget.\n", sv.WorkerResearch.Agent)
+	} else if len(sv.WorkerResearch.Agents) > 0 {
+		def := "the default ordinary-worker adapter"
+		if sv.WorkerResearch.Agent != "" {
+			def = fmt.Sprintf("ordinary-worker adapter %q", sv.WorkerResearch.Agent)
+		}
+		fmt.Fprintf(&b, "- settings-free research: %s cannot omit repository project settings and hooks, so a research start that names no agent is refused before creating a worker. "+
+			"%s can: a research start runs only when `%s`'s `agent` names one of these. Research starts still require the allowed repository, autonomy, approval and budget. Do not weaken settings isolation.\n",
+			def, strings.Join(sv.WorkerResearch.Agents, ", "), ToolStart)
 	} else {
 		fmt.Fprintf(&b, "- settings-free research: ordinary-worker adapter %q cannot omit repository project settings and hooks. Research starts are refused before creating a worker; this is an adapter capability limit, not a missing repository. Do not retry them or switch providers or weaken settings isolation.\n", sv.WorkerResearch.Agent)
 	}
-	if !sv.WorkerResearch.Supported {
+	if !sv.WorkerResearch.Available() {
 		b.WriteString("If no configured forge can supply the check, use existing worker evidence attributed to that worker; when an independent check is needed, ask the operator for a bounded read-only check and attribute its result. Do not claim an independent verification without that evidence.\n")
 	}
 	// What Budget's API refuses and its Admit holds.
@@ -195,6 +208,14 @@ func ConfigLayer(sv Scope, forges map[string]forge.Forge) string {
 		limit(int64(sv.Limits.Turns)), limit(int64(sv.Limits.Sends)), limit(sv.Limits.Tokens))
 	if sv.QuietHoursShare != nil {
 		fmt.Fprintf(&b, "- quiet_hours_share: %g. During quiet_hours, reaching this fraction of the day's token budget holds all automatic wakes until quiet hours end, across midnight and restart too. Pending events are kept. A person's direct message is never held by this budget. Outside quiet hours the ordinary daily cap still applies.\n", *sv.QuietHoursShare)
+	}
+	if sv.WindowPolicy.Enabled {
+		fmt.Fprintf(&b, "- window_pace: true; window_margin: %g percentage points; window_stop: %g%%. "+
+			"New starts, sends and deferred-send reservations wait while a fresh account window is ahead of elapsed time plus the margin. "+
+			"This soft hold leaves your wakes available; above window_stop automatic wakes wait too. "+
+			"Missing or expired evidence adds no window hold. Follow the refusal's recheck time; it does not promise fresh quota. "+
+			"Other budgets and permissions still apply. Accepted deferred instructions and receipts remain valid; do not enqueue duplicates or change accounts to bypass the hold.\n",
+			sv.WindowPolicy.Margin, sv.WindowPolicy.Stop)
 	}
 	if sv.RemindersMax > 0 {
 		fmt.Fprintf(&b, "- reminders_max: %d. The most reminders you may have open; setting one counts as a send.\n", sv.RemindersMax)

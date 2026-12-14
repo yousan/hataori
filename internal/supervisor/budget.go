@@ -62,6 +62,9 @@ type Budget struct {
 	Core   *core.Core
 	Scope  string
 	Limits Limits
+	// Window, when set, is the scope's provider window pace (#1813): API
+	// puts it in front of the calls. The waker has it as a gate of its own.
+	Window *WindowPacer
 	Clock  Clock          // nil for the real clock
 	Zone   *time.Location // nil for the local zone
 
@@ -394,10 +397,10 @@ func (b *Budget) tell(ctx context.Context, u Used, what, kinds []string, until t
 // once the sends limit is reached, they are refused at the call with
 // control.ErrForbidden, which says why and until when.
 func (b *Budget) API(api control.API) control.API {
-	if b.Limits.Sends <= 0 {
-		return api
+	if b.Limits.Sends > 0 {
+		api = &limited{API: api, b: b}
 	}
-	return &limited{API: api, b: b}
+	return b.Window.API(api)
 }
 
 type limited struct {
