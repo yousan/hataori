@@ -107,8 +107,8 @@ main.
 | T17 | Authority/privacy review required | Not ordinary | No | Separate review; never satisfied by an ordinary review result | None (policy) | NOT RUN — blocked by the cutover |
 | T18 | Codex-authored PR after cutover | Per T1 | Per T1 | The extra local Codex ordinary review ends; a Codex review an issue explicitly requires remains | None | NOT RUN — blocked by the cutover |
 | T19 | Any PR before the route is demonstrably live | Existing coverage | Existing coverage | Existing review coverage applies; new rules are not applied early | None | NOT RUN — current state; no new behavior to test |
-| T20 | Connector auto-review still enabled during the transition; Claude-authored head with a Codex auto-review result on the exact current head | No | Yes (it is the Codex ordinary review) | No additional `@codex review` for that head | None | NOT RUN — blocked by #1317 and X4 |
-| T21 | Connector auto-review still enabled during the transition; Codex-authored head with only a Codex auto-review result | Yes (the Claude request of T1) | No (same vendor) | The Claude ordinary review is still requested; the auto-review does not suppress it. Whether a same-vendor auto-review may serve as the T5 fallback is **not decided** here | None | NOT RUN — blocked by #1317, X4 and a gate-owner decision for the fallback question |
+| T20 | Connector auto-review still enabled during the transition; Claude-authored head with a Codex auto-review result on the exact current head | No | Yes (it is the Codex ordinary review) | No additional `@codex review` for that head | None | NOT RUN — blocked by #1317; observed only while auto-review is still enabled, before X4 |
+| T21 | Connector auto-review still enabled during the transition; Codex-authored head with only a Codex auto-review result | Yes (the Claude request of T1) | No (same vendor) | The Claude ordinary review is still requested; the auto-review does not suppress it. Whether a same-vendor auto-review may serve as the T5 fallback is **not decided** here | None | NOT RUN — blocked by #1317 and, for the fallback question, a gate-owner decision; observed only while auto-review is still enabled, before X4 |
 
 Every row keeps exactly one ordinary review per exact head and binding. Rows
 T15–T17 keep the separate gates; no row makes a green check stand in for a
@@ -144,7 +144,7 @@ Record this evidence on #1318 before the cutover PR edits an instruction.
 
 | # | Requirement | Evidence to record | Status |
 | --- | --- | --- | --- |
-| C7 | Cutover PR gates | Final-head applicable CI, an independent other-vendor review, separate authority/privacy review and the current-main own diff, all on the exact final head | NOT RUN — blocked by C1–C6 |
+| C7 | Cutover PR gates | Final-head applicable CI, the final-head independent Claude implementation review that #1249 requires (whatever the cutover PR's author; an ordinary Codex review does not satisfy it), the ordinary other-vendor review where it differs, separate authority/privacy review, every other explicit provider gate and the current-main own diff, all on the exact final head | NOT RUN — blocked by C1–C6 |
 
 ### After the cutover PR merges
 
