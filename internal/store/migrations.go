@@ -960,6 +960,7 @@ var migrations = []Migration{
 	{Name: "input_attachments.reason_code", Up: execAll(
 		`ALTER TABLE input_attachments ADD COLUMN reason_code TEXT NOT NULL DEFAULT ''`,
 	)},
+	pendingSwitchMigration,
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {
