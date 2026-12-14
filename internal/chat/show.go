@@ -259,7 +259,8 @@ type eventData struct {
 	Outside  []control.OutsideText `json:"outside"`  // since 4.11
 	// proposal_answered: why a failed one failed, as a code and its
 	// parameters; since 4.12. machine_action: why a refused held action
-	// was refused, as a code; since 4.16
+	// was refused, as a code; since 4.16; why accepted actions are pending,
+	// since 4.18.
 	ReasonCode   string            `json:"reason_code"`
 	ReasonParams map[string]string `json:"reason_params"`
 }
@@ -475,7 +476,7 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 		return row(surface.Message{Text: "Placed on machine " + d.Machine + "."}), nil
 	case "machine_action":
 		if d.State == "pending" {
-			return row(surface.Message{Text: d.Reason}), nil
+			return row(surface.Message{Text: f.pendingNotice(e.Scope, d)}), nil
 		}
 		if d.State == "refused" {
 			return row(surface.Message{Text: f.heldRefusedNotice(e.Scope, d)}), nil

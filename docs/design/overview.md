@@ -3813,6 +3813,12 @@ Section 4.8. `HostTerminal.Reported` and `ReportedSession` are declared above, s
 
 ### Machine absence interfaces (#964)
 
+Since control protocol 4.18, the once-per-thread/absence pending
+`machine_action` notice carries `reason_code: machine_unavailable` alongside
+its unchanged English `reason`. Chat selects the scope language for coded
+notices; uncoded historical reasons remain opaque. This presentation extension
+changes no held-action authority, target, ordering or stop-delivery contract.
+
 `Core.Away` supplies machine availability separately from session state and
 rebuilds current caller authority before durable held-action dispatch. The new
 store migration records availability generations, per-session catch-up markers,
