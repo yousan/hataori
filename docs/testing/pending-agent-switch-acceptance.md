@@ -63,8 +63,9 @@ real agent, chat service, account or credential is used.
 
 ### Observables
 
-Each count is taken for `T` only, before the trigger and after the end of the
-case. The SQL is against the instance database, as the e2e tests read it.
+Each count is taken for `T` only: before the first switch request (the
+baseline), at the kill in a restart case, and after the end of the case. A
+"+1" or "unchanged" is against the baseline unless the case says otherwise. The SQL is against the instance database, as the e2e tests read it.
 
 | Name | Observation |
 | --- | --- |
@@ -121,7 +122,7 @@ daemon's log.
 | --- | --- | --- | --- | --- |
 | M1: before request commit | After the request is sent, before it is committed. | Seam **missing** at the baseline: a fault hook in #2161's request path that stops the daemon after the request was received and before its transaction commits. A kill before the request is sent does not exercise this window and does not count. `pendingRows(T)` = 0 and `pendingLines(T)` = 0 at the kill. | No pending switch, no replacement: `pendingRows(T)` = 0, `replaced(T)` = 0, `starts(B)` = 0; `R` finishes on `A`. Sending the same request again with the same key after restart records one, and the case then continues as P1 with exactly one replacement. | A request that was not committed leaves nothing half-done, and its retry is applied once. |
 | M2: after commit, before application | While `R` runs, after the request was committed. | `pendingRows(T)` = 1 (or the pending line posted, if the store is not readable), and `tool_ended` for `R` absent. | `R` finishes once (`turnEnds(R)` = 1), then exactly one replacement: `replaced(T)` = 1, `starts(B)` = 1, `handoffs(B)` = 1, `pendingRows(T)` = 0. `pendingLines(T)` = 1 in total: the restart does not post it again. | One retained request survives the restart and is applied once. |
-| M3: after application, before observation | After the application committed, before the chat thread or the replacement program shows it. | Seam **missing**: a fault hook that stops the daemon after the application's transaction commits and before the launch or the chat line. A kill timed by polling `replaced(T)` does not count. At the kill: `replaced(T)` = 1, `starts(B)` = 0, `switchedLines(T)` = 0. | Recovery launches the recorded new session once; nothing applies the switch a second time: `replaced(T)` = 1, `sessions(T)` = before + 1, `starts(B)` = 1, `handoffs(B)` = 1, `pendingRows(T)` = 0, `switchedLines(T)` = 1. | The application is not repeated, and its effects are completed once. |
+| M3: after application, before observation | After the application committed, before the chat thread or the replacement program shows it. | Seam **missing**: a fault hook that stops the daemon after the application's transaction commits and before the launch or the chat line. A kill timed by polling `replaced(T)` does not count. At the kill: `replaced(T)` = 1, `starts(B)` = 0, `switchedLines(T)` = 0. | Recovery launches the recorded new session once; nothing applies the switch a second time: `replaced(T)` = 1; `sessions(T)` = the count before the request + 1, and equal to the count at the kill; the newest session's id equals the `new_session` of the one `replaced(T)` event, unchanged across the restart; `starts(B)` = 1, `handoffs(B)` = 1, `pendingRows(T)` = 0, `switchedLines(T)` = 1. | The application is not repeated, and its effects are completed once. |
 | M4: target removed across a restart | As M2, but the restart uses a config without adapter `B`. | As M2. | As P5: `replaced(T)` = 0, `starts(B)` = 0, `pendingRows(T)` = 0, `notAppliedLines(T)` = 1, `T` continues on `A`. | A retained request is checked again at application, not at load. |
 
 For M1 and M3 a kill at a time only approximately before or after a commit
