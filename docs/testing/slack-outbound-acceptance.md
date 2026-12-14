@@ -74,6 +74,7 @@ plain HTTP, not `slack-go/slack`. The test metadata uses
 | W-EDIT-GONE | `chat.update` of a deleted message | none | **MISSING** |
 | W-429 | `ratelimited`/HTTP 429 with `Retry-After` for any method | none; `bot/00151-rate-result.json` records `hit_rate_limit=false` over 30 updates | **MISSING** |
 | W-CONTEND | Concurrent posts to one channel (burst/contention ordering) | none | **MISSING** |
+| W-PRE | Complete channel history read before a metadata post, then the same read after it | none; every captured history read follows the metadata post (`bot/00012` before `00032`/`00033`, `formats/00015` before `00035`–`00037`) | **MISSING** |
 
 **Observed thread-replies gap.** In both runs the root's `reply_count` exceeds
 the replies returned across all cursor pages: `bot` reports 3 and returns 2
@@ -105,16 +106,16 @@ to the blank record at the end.
 | O4 | Notification fallback distinct from content: `text` is the notification (≤ 4,000 characters, a prefix of that part), never a substitute for the block (#337 decision 1; `TestBuildPostContent`) | W-MD | Pass: each request has both `text` and the `markdown` block; `text` is the part's prefix of at most 4,000 characters; the block holds the full part. Fail: the block missing, the content only in `text`, or `text` longer | E-O4 |
 | O5 | Metadata is the outbox key only: `{"event_type":"hataori_outbox","event_payload":{"key":K}}`, no user text (#337 decision 2; `TestDeliveryMetadata`) | W-META; W-OUTBOX **MISSING** | Pass: every post's `metadata` equals that object with the part's own key; no other payload field; no substring of the message text in it. Fail: any extra field, text, or a key shared by two parts | E-O5 |
 | O6 | Combined request shape accepted by the service | W-COMBO **MISSING** | NOT RUN until captured; no replay may assume the service accepts the combination | E-O6 |
-| R1 | Lost response, same key, exactly one resulting post (#1274 AC2; `TestDeliveryExecutorLostPostReplyReconcilesBeforeAnotherWrite`) | W-META, W-HIST (channel) | Pass: the server records the first `chat.postMessage` and withholds its captured response; the repeat with the same key makes one history read that returns that post's captured page, then **no** second `chat.postMessage`; the returned reference is the captured `ts`. Fail: two posts, or success without the read | E-R1 |
+| R1 | Lost response, same key, exactly one resulting post (#1274 AC2; `TestDeliveryExecutorLostPostReplyReconcilesBeforeAnotherWrite`) | W-META, W-HIST; W-PRE **MISSING** | NOT RUN until W-PRE is captured: a fresh executor reads history before its first post, and no captured read shows the key absent before the post. Do not remove the post from a captured page, or substitute a different key into one read, to make that absence. Future pass: one complete no-match read, the first `chat.postMessage` with its response withheld, then for the repeat with the same key one read whose complete pages contain that post, **no** second `chat.postMessage`, and the post's captured `ts` returned. Fail: two posts, success without the second read, or success from an incomplete read | E-R1 |
 | R2 | New key posts once (#1274 AC2) | W-HIST, W-META | Pass: a key absent from a complete captured history yields exactly one read, then exactly one `chat.postMessage`, then success with its `ts`. Fail: zero or two posts | E-R2 |
 | R3 | Incomplete history is not a recovery (#1274 AC2; `deliveryHistory.Complete`; `TestDeliveryExecutorRejectsUncertainHistory`) | W-REPL (incomplete) | Pass: replaying the thread replies pages above, the delivery returns not-confirmed, records **zero** `chat.postMessage` and no reference. Fail: a post, or a reported success | E-R3 |
-| R4 | Ambiguous history is not a recovery (`TestDeliveryHistoryIdentityAndCompleteness`) | W-DUP **MISSING** | NOT RUN until captured; the focused check is not wire evidence | E-R4 |
+| R4 | Ambiguous history is not a recovery (`TestDeliveryHistoryIdentityAndCompleteness`) | W-DUP **MISSING** | NOT RUN until captured; the focused check is not wire evidence. Future pass: complete pages holding two own messages with the delivery's key yield not-confirmed, **zero** `chat.postMessage` and no reference. Fail: a post, a returned reference (either message), or a reported success | E-R4 |
 | R5 | An uncertain write is never counted or retried (`callPaced` with `pacedWrite`; `TestPacedCallUncertainWritesNeverRetry`, `TestDeliverPostPartsReconcilesUncertainPart`) | W-META | Pass: after a withheld response or transport error, the call reports not-confirmed and the next write for that key is preceded by a read; no automatic second `chat.postMessage`. Fail: a retry without a read, or success reported | E-R5 |
 | M1 | Edit applies to one exact message (#1274 AC1; `TestMutateMessageConfirmedSuccess`) | W-EDIT | Pass: one `chat.update` with the reference's `channel` and `ts`; the captured `ok=true` response is reported applied. Fail: another `ts`, a second call, or failure | E-M1 |
 | M2 | Delete applies to one exact message | W-DEL `00037` | Pass: one `chat.delete` with `channel`/`ts`; `ok=true` reported applied | E-M2 |
 | M3 | Already-deleted succeeds for a delete (#1274 AC1; `TestMutateMessageAlreadyGone`) | W-DEL `00038` | Pass: `message_not_found` on delete returns success with no further call. Fail: an error or a retry | E-M3 |
 | M4 | Edit of a gone message reports gone | W-EDIT-GONE **MISSING** | NOT RUN until captured; `surface.ErrGone` mapping is a focused check only | E-M4 |
-| P1 | Per-method Retry-After: a 429 for a method delays every later call of that method by its `Retry-After`, then retries in order (#1274 AC3; `TestPacedCallRateLimitDelaysSharedMethodBeforeRetry`, `TestPacerMethodRetry`) | W-429 **MISSING** | NOT RUN; no fabricated 429 response or header | E-P1 |
+| P1 | Per-method Retry-After: a 429 for a method delays every later call of that method by its `Retry-After`, then retries the refused call (#1274 AC3; `TestPacedCallRateLimitDelaysSharedMethodBeforeRetry`, `TestPacerMethodRetry`) | W-429 **MISSING** | NOT RUN until captured; no fabricated 429 response or header. Future pass: after the captured 429 for method A, no request of A (any channel) starts before its `Retry-After` has elapsed; the rate-limited call is then repeated once (a confirmed rate-limited write may repeat; an uncertain one may not, R5); calls of other methods are not delayed by it. Fail: any A request inside the delay, no repeat or more than one, or another method held back | E-P1 |
 | P2 | Per-channel ordering and spacing: posts to one channel (any thread) are admitted at least the post interval apart and recorded in part order (#1274 AC3; `TestPacerChannels`, `TestPacedCallIndependentChannelsKeepPostSpacing`) | W-TH (sequential only); W-CONTEND **MISSING** | Pass with W-TH only: request start times are ≥ 1 s apart and `ts` increase in request order. Contention ordering NOT RUN until captured. The recorder's own spacing (about 1.4 s) is not pacer evidence | E-P2 |
 | P3 | Recovery is load-bearing (#1274 AC3) | as R1 | See control NC-R1 | E-NC |
 
@@ -184,7 +185,7 @@ prerequisite stays NOT RUN with its reason.
 | E-O4 | O4 notification fallback | NOT RUN | — | NC-O4 NOT RUN | NOT RUN |
 | E-O5 | O5 metadata key only | NOT RUN | — | NC-O5 NOT RUN | NOT RUN |
 | E-O6 | O6 combined shape | NOT RUN (W-COMBO MISSING) | — | — | — |
-| E-R1 | R1 lost response, same key | NOT RUN | — | NC-R1 NOT RUN | NOT RUN |
+| E-R1 | R1 lost response, same key | NOT RUN (W-PRE MISSING) | — | NC-R1 NOT RUN | NOT RUN |
 | E-R2 | R2 new key | NOT RUN | — | — | — |
 | E-R3 | R3 incomplete history | NOT RUN | — | NC-R3 NOT RUN | NOT RUN |
 | E-R4 | R4 ambiguous history | NOT RUN (W-DUP MISSING) | — | — | — |
@@ -195,7 +196,7 @@ prerequisite stays NOT RUN with its reason.
 | E-M4 | M4 edit of gone message | NOT RUN (W-EDIT-GONE MISSING) | — | — | — |
 | E-P1 | P1 Retry-After | NOT RUN (W-429 MISSING) | — | — | — |
 | E-P2 | P2 channel ordering | NOT RUN (W-CONTEND MISSING for contention) | — | NC-P2 NOT RUN | NOT RUN |
-| E-NC | Recovery is load-bearing | NOT RUN | — | NC-R1 NOT RUN | NOT RUN |
+| E-NC | Recovery is load-bearing | NOT RUN (needs R1; W-PRE MISSING) | — | NC-R1 NOT RUN | NOT RUN |
 
 ## Validation and delivery boundary
 
