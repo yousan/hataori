@@ -116,18 +116,25 @@ composed inputs; existing captures do not fill the eleven missing bundle rows:
    replacement. Inspect `newSession`, the new `guildLayout` allocated for each
    `GUILD_CREATE`, front-end connect recording and core `SetLayout` replacement.
    The READY test alone proves neither a second-create replacement nor a daemon
-   restart. For future isolated restart acceptance, record a pre-restart layout
-   containing a known stale channel/thread, then compare the authorized test
-   server's post-restart READY and initial guild evidence with the driver's
-   output and the layout recorded by the front end in core. Pass only if guilds
-   absent from READY disappear, listed guilds remain until their GUILD_CREATE,
-   and that create replaces their old channels/threads: the stale entries must
-   be absent and current entries present in both driver and core output. The
-   unchanged second create must not merge old entries. Keep an authorized,
-   identity-consistent before/after evidence reference; do not mutate captures
-   to create stale entries. Verify the existing connect-to-`SetLayout` path
-   republishes the current layout after a daemon restart. This is a future
-   acceptance procedure, not a command to restart any running deployment.
+   restart. Verify these two cases separately with authorized, identity-consistent
+   before/after evidence; never mutate captures to create stale entries.
+
+   **A new Gateway session in the same Driver:** start with a known channel/thread
+   that is absent from the later real guild snapshot. Pass only if `newSession`
+   drops guilds omitted by READY, retains listed guilds until their GUILD_CREATE,
+   and that create replaces old channels/threads rather than merging them.
+   Compare driver output before READY, after READY and after GUILD_CREATE; after
+   recording settles, core must reflect the current snapshot too. The collector
+   neither saves READY nor reconnects. Without suitable real READY and
+   same-instance state evidence, this case remains MISSING / NOT RUN.
+
+   **A daemon restart:** driver guilds and core layouts are in memory and start
+   empty. Record the pre-restart layout and the authorized test server's current
+   guild evidence after restart. Pass only if the connect-to-`SetLayout` path
+   republishes that current layout in core, current channels/threads appear in
+   driver and core, and stale pre-restart entries do not reappear. Do not require
+   retaining a pre-restart snapshot across this restart. These are future
+   isolated acceptance cases, not commands to restart a running deployment.
    Record those unexecuted acceptance cases as NOT RUN until exercised
    with authorized evidence; do not claim existing tests cover them fully.
 5. Run the applicable focused commands below on the future head. In an isolated
