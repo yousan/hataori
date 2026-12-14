@@ -134,7 +134,7 @@ with its payload across all fixture sockets, from baseline through the error,
 a quiet five-second interval, end, dismissal and deliberate reattachment
 without new typing. Do not search only for payloads equal to K: retrying just
 its accepted prefix is also a duplicate. Five seconds is the fixture's
-observation window, not a delivery or retention guarantee. After reattachment
+observation window, not a delivery or retention guarantee. To reattach
 on loopback, one distinct new readiness key is deliberate input; record and
 allow only that explicit action. Otherwise require zero new key frames after
 E. Match final input counts to the authorized frames: K's original single
@@ -170,7 +170,7 @@ warning. No success assertion or automatic retry action may accompany it.
 
 | Case (repeat on L/W, en/ja) | Required synthetic input / action | Expected DOM/network/input-count observation | Regression control on disposable source only |
 | --- | --- | --- | --- |
-| C1: error while attached | A1 live, readiness complete, send K once, inject E; do not end attachment | E reaches A1 handler and the readable uncertainty notice/details appear in A's pane while attachment remains on. No notice in B. K counts do not increase after injection. | Remove notice rendering or hide its CSS: callback/receipt still occurs but visible assertion fails. |
+| C1: error while attached | A1 live, readiness complete, send K once, inject E; do not end attachment | E reaches A1 handler and the readable uncertainty notice/details appear in A's pane while attachment remains on. No notice in B. No new key frame or duplicate input attempt follows injection; the original K attempt may still complete. | Remove notice rendering or hide its CSS: callback/receipt still occurs but visible assertion fails. |
 | C2: error followed by end | Fresh A1, K/E, then D and close; also repeat with actual fixture idle expiry after E | After ended state/close, the same warning stays readable for five seconds and until deliberate dismissal or a different identity. Web `data-attach` becomes `ended`; loopback attached markers disappear. End reason alone is insufficient. No extra K. | Bypass retention/use only the current error cleared by `Attachment.end`: post-end warning assertion fails. |
 | C3: thread isolation | Fresh A1/K/E, open B in its own tab/pane, deliver a late E to A1 | B has no A notice/details; returning to an unchanged live A1 preserves A's warning. If navigation ends/replaces A1, record that lifecycle and treat return as C4's new identity, not unchanged A1. No extra K on either thread. | Deliver A's snapshot to B's selected identity: isolation assertion must fail if stale/mismatched identities are accepted. |
 | C4: new generation, same thread | Fresh A1/K/E; end it, deliberately create A2, deliver late E/D on A1; then deliver E on A2 | A1 warning clears when A2 is selected. Stale A1 callbacks cannot change A2. A2's own E displays even when text equals A1's. Trace proves same thread, different sockets. Only deliberate new readiness input is allowed; K is not replayed. | Carrying A1 pending state across selection fails the clear assertion. Late socket delivery tests the combined browser behavior: `Attachment.done` already ignores it, so removing only App/reducer identity guards need not make this stimulus fail. Check stale normalized snapshots separately in the merged reducer tests; do not claim browser sensitivity to each individual guard. |
@@ -210,7 +210,7 @@ Document preparation and source inspection cannot change these verdicts.
 | C3 / W | — | — | A1 error, B, late A1 error | Correct thread isolation | — | — | NOT RUN |
 | C4 / L | — | — | A1 → A2, stale A1, current A2 error | Clear old warning, reject stale, show new | — | — | NOT RUN |
 | C4 / W | — | — | A1 → A2, stale A1, current A2 error | Clear old warning, reject stale, show new | — | — | NOT RUN |
-| C5 / L | — | — | Dismiss, repeat/distinct error, A2 | Dismissal scoped to identity/error | — | — | NOT RUN |
+| C5 / L | — | — | Dismiss, focus-loss end, late E ignored, A2 | Dismissal scoped to identity/error | — | — | NOT RUN |
 | C5 / W | — | — | Dismiss, repeat/distinct error, A2 | Dismissal scoped to identity/error | — | — | NOT RUN |
 | C6 / L | — | — | Error through reattachment; counter trace | Zero extra K frames/input attempts | — | — | NOT RUN |
 | C6 / W | — | — | Error through reattachment; counter trace | Zero extra K frames/input attempts | — | — | NOT RUN |
