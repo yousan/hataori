@@ -44,7 +44,7 @@ until they hand it off.
 
 | # | Location (baseline) | Current rule | Cutover action for #1318 |
 | --- | --- | --- | --- |
-| I1 | [`AGENTS.md`](../../AGENTS.md), "Workflow", merge-gate bullet | Merge only through the merge gate: cheap hosted checks, a local full-suite run of the merge result, "and the required reviews" | Decide whether the ordinary other-vendor review (see the label) is stated here or only in the merge gate; keep "required reviews" covering explicit, provider and authority reviews |
+| I1 | [`AGENTS.md`](../../AGENTS.md), "Workflow", merge-gate bullet | Merge only through the merge gate: cheap hosted checks, a local full-suite run of the merge result, "and the required reviews" | Required by #1249: state "an independent review by the other vendor (see the label)" here, keeping procedural detail in the linked merge gate; keep "required reviews" covering explicit, provider and authority reviews |
 | I2 | [`CLAUDE.md`](../../CLAUDE.md) | Only imports `AGENTS.md`; nothing else may be added | No change; any rule goes in `AGENTS.md` |
 | I3 | [`docs/testing.md`](../testing.md#the-merge-gate), merge gate item 4 "Reviews" | Every review the PR's body or issue requires is present for that head, with no blocking finding | Add the ordinary other-vendor review bound to the exact head without weakening "every review the body or issue requires" |
 | I4 | [`docs/design/ci-policy.md`](../design/ci-policy.md), "Phase 1" final paragraph | Before merging, satisfy the merge gate on the final head, including "mandatory independent/provider/authority reviews" | Keep the three review kinds distinct; the ordinary review does not satisfy provider or authority reviews |
