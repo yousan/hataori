@@ -207,20 +207,22 @@ is nonverbatim before using it as Q; an exact-passage call does not test this
 case. Record that check before the message is posted when the flow allows it.
 No fake payload injection substitutes for the real call.
 
-#### Contaminated conversation
+### Contaminated conversation
 
 Before L1, record authoritative evidence that C-LOOKUP's conversation has no
 outside-text mark, does not count as marked, and that no recorded file exists in
 SCOPE (under `watch`, a recorded file makes every conversation of the scope
-count as marked). Repeat that check at the approved launch (L3) and immediately
-before the answer is delivered (R3).
+count as marked). Repeat that check at the approved launch (L3), and again from
+L3 until this lookup's own mark is committed (R3): in that window no other mark,
+held file or recorded file may appear. This lookup's own mark is the one
+expected mark; it is not contamination.
 
 A call that is a verbatim passage of the current message runs at once, with no
 press, while the conversation is unmarked, and its answer marks C-LOOKUP
 permanently. If that happens, or if any other mark, held file or recorded file
-appears before the approved lookup, record it as its own observation, mark
-L1-L3, R1-R3 and M1 NOT RUN for that conversation, and repeat the whole sequence
-(L1-M1) in a fresh, unmarked conversation. A retry in the same conversation is
+appears before this lookup's own mark is committed, record it as its own
+observation, mark L1-L3, R1-R3 and M1 NOT RUN for that conversation, and repeat
+the whole sequence (L1-M1) in a fresh, unmarked conversation. A retry in the same conversation is
 not evidence: its marking predates the delivery and would pass R3 and M1 for the
 wrong mark.
 
@@ -293,13 +295,14 @@ claim that separate boundary. Record this limitation explicitly.
 
 ### R3 — Mark before delivery
 
-Require first the evidence of the contaminated-conversation check above: before
-this lookup's answer was delivered, C-LOOKUP had no mark and did not count as
-marked, and no recorded file existed in SCOPE. Then correlate authoritative
-fixture evidence that the receiving conversation's outside-text mark, naming
-this lookup's number as its source, was committed **before** the answer was given
-to the session. A mark that names another source, or that predates the approved
-launch, does not count. Preserve ordering across the mark transaction
+Require first the evidence of the contaminated-conversation check above: between
+the approved launch and the commit of the mark naming this lookup's number,
+C-LOOKUP had no other mark and did not count as marked, and no recorded file
+existed in SCOPE; at delivery, that mark is the only one. Then correlate
+authoritative fixture evidence that the receiving conversation's outside-text
+mark, naming this lookup's number as its source, was committed **before** the
+answer was given to the session. A mark that names another source, or that
+predates the approved launch, does not count. Preserve ordering across the mark transaction
 and delivery, plus stable conversation/turn identity. A mark observed only
 afterwards, a model saying it is marked, or a visible quoted answer alone does
 not prove this ordering. Missing safe evidence leaves R3 NOT RUN; an observed
@@ -314,8 +317,9 @@ press. Leave the proposal unapproved. Capture the actual start call, decision,
 delivered proposal and no-launch observation. Verify the outcome was caused
 by this lookup's mark (R3's source), not `propose`, an earlier lookup or
 `read_thread` mark, a held or recorded file (including one the conversation
-wrote), a scope-wide mark, a budget hold or a failed call. This checks the mark's effect separately from R3's ordering; neither a
-visible answer nor M1 alone establishes mark-before-delivery.
+wrote), a scope-wide mark, a budget hold or a failed call. This checks the
+mark's effect separately from R3's ordering; neither a visible answer nor M1
+alone establishes mark-before-delivery.
 
 ## S1 — Stop, cleanup and publication
 
