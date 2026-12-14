@@ -95,6 +95,14 @@ composed inputs; existing captures do not fill the eleven missing bundle rows:
    Only reviewed events belong in the future `v10/layout/` destination. Do not
    invent payloads, relabel events, use a report as a capture or silently edit
    scrubbed ordering fields. ID scrubbing must preserve comparisons.
+   Each run restarts event filenames, and independently scrubbed bundles assign
+   IDs independently. Keep runs as separate replay cases with collision-free
+   flat fixture filenames under `v10/layout/`; record the original-to-committed
+   filename correspondence in the README. Do not overwrite files or splice
+   independently scrubbed runs (or old captures) into one state sequence.
+   Assertions spanning runs need reviewed evidence of a common identity mapping
+   that preserves same-entity relationships and ordering. Without it, leave
+   cross-run continuity MISSING, including any restart case that depends on it.
 3. In the parent's future fixture-replacement change, use actual envelope data
    through the existing test helpers. Replace composed inputs row by row;
    preserve full groups, names/URLs, unrelated threads, notification counts and
@@ -108,7 +116,19 @@ composed inputs; existing captures do not fill the eleven missing bundle rows:
    replacement. Inspect `newSession`, the new `guildLayout` allocated for each
    `GUILD_CREATE`, front-end connect recording and core `SetLayout` replacement.
    The READY test alone proves neither a second-create replacement nor a daemon
-   restart. Record those unexecuted acceptance cases as NOT RUN until exercised
+   restart. For future isolated restart acceptance, record a pre-restart layout
+   containing a known stale channel/thread, then compare the authorized test
+   server's post-restart READY and initial guild evidence with the driver's
+   output and the layout recorded by the front end in core. Pass only if guilds
+   absent from READY disappear, listed guilds remain until their GUILD_CREATE,
+   and that create replaces their old channels/threads: the stale entries must
+   be absent and current entries present in both driver and core output. The
+   unchanged second create must not merge old entries. Keep an authorized,
+   identity-consistent before/after evidence reference; do not mutate captures
+   to create stale entries. Verify the existing connect-to-`SetLayout` path
+   republishes the current layout after a daemon restart. This is a future
+   acceptance procedure, not a command to restart any running deployment.
+   Record those unexecuted acceptance cases as NOT RUN until exercised
    with authorized evidence; do not claim existing tests cover them fully.
 5. Run the applicable focused commands below on the future head. In an isolated
    development checkout, apply each relevant negative control separately, run
@@ -151,7 +171,10 @@ client name/platform/build or version and date/time for **each** row, ordered
 scrubbed channel IDs/names from the client, the driver output, capture file and
 sequence references, and any discrepancy. Keep raw IDs and private screenshots
 out of public evidence; publish only reviewed scrubbed references. Never infer
-client order from JSON array order or the collector checklist.
+client order from JSON array order or the collector checklist. Record the actual
+comparison, client/version/date, matching capture references and discrepancies
+in the capture README as #613 requires, or link its reviewed publishable evidence
+there; the ledger alone does not satisfy that README requirement.
 
 | Case | Expected from `Layout` / current assertion | Observed client order | Client / version / date | Matching capture references | Result |
 | --- | --- | --- | --- | --- | --- |
