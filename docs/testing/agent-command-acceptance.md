@@ -65,15 +65,26 @@ of the control operation, not of slash dispatch.
    reference. Named options are `agent`, `model`, `effort`; use the same command
    ID on duplicate delivery. Check the caller is derived from the author and the
    target is the worker resolved in that conversation, not the sentinel worker.
+   For private native answers, check `CommandSpec.Private` and the matching
+   command reply reference; a fake post alone does not prove real-service
+   visibility to other people.
    #2409 proposes key `agent:<command id>` and `OpRead|OpStart`; verify that
    implementation after merge rather than bypassing dispatch with a core call.
 4. For text cases use a fake driver with `Limits().Commands == false`, entering
    through the normal inbound path and `textCommandOnce`. At the baseline,
    inspect `textCommand` alone to establish the missing agent route safely.
    Full text command cases remain NOT RUN until integration exists. Then repeat
-   the same status/switch/refusal/duplicate assertions using `<trigger> agent`
+   applicable status/switch/refusal/duplicate assertions using `<trigger> agent`
    and `<trigger> agent B [model] [effort]` and the same inbound message ID.
-   With native commands enabled the text parser is disabled. Do not change or
+   Share worker-state, authority and notice assertions, but record the reply
+   mechanism separately: native commands have private command responses; the
+   current text-command machinery answers with a `ReplyTo` conversation post.
+   This procedure adds no private-message requirement for text replies. Recheck
+   the integrated route's existing response contract before judging visibility.
+   Named-option duplicate/unknown/missing-agent cases are native/parser cases,
+   not positional text inputs; text malformed cases use its expressible grammar,
+   such as extra positional words. With native commands enabled the text parser
+   is disabled. Do not change or
    exercise `/model` as a substitute for the agent command.
 5. For an idle switch, observe exactly one new session and `session_replaced`
    event with reason `agent switched`, one destination adapter launch and its
@@ -127,7 +138,7 @@ observations hold, otherwise FAIL when executed. Unexecuted cases stay NOT RUN.
 | R1 | 4: non-owner | Scoped non-owner, outsider and webhook send no-arg and explicit command | Refused/ignored with existing logging, no status disclosure, no reply to non-owner, no adapter calls or worker/pending state changes | Status merged; explicit path unmerged |
 | R2 | 4: outside worker | Owner sends no-arg and explicit command in channel, unknown thread, supervisor and conversation thread | One localized not-worker answer, no worker/session/pending state changes; no accidental start or switch | Status merged; explicit path unmerged |
 | R3 | 1: argument/refusal boundary | Owner sends duplicate/unknown/blank options, model/effort without agent; unknown destination, same agent, invalid effort or core-ineligible destination | Parser or execution refusal as appropriate; no replacement/input/interrupt/pending change. Preserve existing core eligibility checks | Parser/core merged; execution unmerged |
-| T1 | 1–4 through text boundary | Once wired, repeat S1/S2/A1/A2/B2/R1/R2/R3 via trigger text; malformed extra positional words included | Same state/notice/authority results as native dispatch under the existing grammar; duplicate message is consumed once | Missing; no full text dispatch selector at baseline |
+| T1 | 1–4 through text boundary | Once wired, repeat applicable S1/S2/A1/A2/B2/R1/R2 outcomes via trigger text; R3 only for expressible positional malformations and ineligible values | Same worker-state/notice/authority results under the existing grammar; duplicate message consumed once; response mechanism/visibility recorded for the integrated text route, without importing native private-reply or named-option assertions | Missing; no full text dispatch selector at baseline |
 | D1 | 5: docs and final-head CI | Inspect final parent config/design diff, reviews and checks | Documentation describes actually integrated command and busy behavior; required reviews and exact-head CI present | Parent completion still pending |
 
 ## Blank execution record
