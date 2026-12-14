@@ -130,7 +130,10 @@ an observed forbidden effect is FAIL. PASS requires every stated assertion.
    as proof of durable acceptance. Record the service/fixture observer's
    discovery of U/G/N/Z and returned message identities, including archived Z,
    proving all target inputs were actually inspected within the scan budgets.
-   No such proof means NOT RUN, even if all negative-effect counts are zero.
+   Missing observer coverage means NOT RUN, even if negative-effect counts are
+   zero. A healthy, complete observer showing an eligible target was not
+   discovered/read by the deadline is FAIL for discovery; its downstream
+   filtering assertion remains NOT RUN because it was never exercised.
 2. **R2 — second successive restart (criterion 1).** After R1 is settled and
    checkpoint evidence captured, stop and start that same daemon again without
    new calls. Require the same U conversation identity/link, total accepted
