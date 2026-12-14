@@ -108,7 +108,7 @@ VerifiedPrivate is separately established input, never inferred from route choic
 ## Parent criteria and binary cases
 
 The #1321 criteria map as follows: criterion 1 to M01–M06; criterion 2 to
-M07–M12 and R1–R6; criterion 3 to M13–M16 and the guard-removal controls.
+M07–M12, M14 and R1–R6; criterion 3 to M13–M16 and the guard-removal controls.
 All are **NOT RUN**. End-to-end composition in these rows is **NOT IMPLEMENTED**;
 the next section identifies only the existing bounded regression coverage.
 
@@ -127,7 +127,7 @@ the next section identifies only the existing bounded regression coverage.
 | M11 revoke and scope removal | Run every R1–R6 timing row below, including process restart after mutation. | No stale request, pending link, session or cached verdict regains authority. Record mutation generation, refused boundary and post-restart result. |
 | M12 owner capabilities | With a valid member session attempt native identity, host screen/terminals, control sign-in, terminal input/WebSocket and owner approval operations. | Every owner-only operation refuses; scoped reads remain bounded by existing visibility checks. Approval merges no identities and adds no scope membership. Record each capability result. |
 | M13 successful private completion | In both parent-channel and thread fixtures, defer a requester-private command, explicitly resume, accept one member DM, then complete the transient response via #1142. | Ordered acknowledgement → current validated mint → DM accepted → original response dismissal. One mint/DM, no permanent success post or public link; capture completion counters and event order. |
-| M14 DM/open-direct failure | Inject OpenDirect or DM post rejection after a valid fresh mint; include a service error echoing submitted content. | No delivered receipt or success claim; deferred response settles with safe requester-only guidance. Keep authenticated recovery possible; no public credential, scope detail or raw error. Retrying transport/cleanup does not mint/resend. A new explicit resume revalidates. |
+| M14 DM/open-direct failure | Inject OpenDirect or DM post rejection after a valid fresh mint; include a service error echoing submitted content. Revoke/remove scope, restart using the same retained state, redeliver the old command, then explicitly resume with the now-invalid authority. | No delivered receipt or success claim; deferred response settles with safe requester-only guidance. No public credential, scope detail or raw error. Transport/cleanup retry and post-restart redelivery add zero mints/DMs. Explicit resume revalidates and refuses the removed authority, with zero additional mint/DM, no accepted session and no owner-link fallback. A separate unchanged-valid-authority fixture may explicitly resume for a fresh member link. |
 | M15 completion failure/duplicates | After successful DM, fail dismissal, redeliver the same command and recreate the front end; include gone/expired response handles. | Only cleanup retries; exactly one mint and one DM. Already-gone cleanup succeeds, expired/lost handles follow existing lifecycle without recovery/persistence of tokens. Record cleanup result separately from DM acceptance; a failed cleanup is not full completion. |
 | M16 refusal and adapter compatibility | Refuse grant, mint or listener readiness; also use a text-trigger or adapter without a response handle. | No unresolved deferred spinner when a handle exists; safe private explanation on failure. Handle-free delivery remains usable without adapter concepts in authority policy; public fallback, if needed, is a fixed generic recovery hint. |
 
@@ -191,7 +191,7 @@ mutations or execute them as part of this documentation task.
 | G4 readiness | Bypass selected-listener readiness or Host/Origin/TLS/proxy matching independently: M05/M10 must detect issuance/exchange on an unready/mismatched route. |
 | G5 observation | Ignore observation generation/time or permit old advice after restoration: M09/R6 must detect stale advice reuse. |
 | G6 completion | Remove the #1142 completion call/receipt handling: M13 must detect the missing original-response dismissal even though DM succeeded; M15 must detect duplicate mint/DM if cleanup retry deduplication is removed. |
-| G7 privacy/capability | Allow owner-link substitution/owner authority or public success fallback: M03/M12/M14 must detect scope/capability widening or public secret disclosure. |
+| G7 privacy/capability | Allow owner-link substitution/owner authority or public success fallback: M03/M12/M13/M14 must detect scope/capability widening, an unexpected public success post or public secret disclosure. |
 
 The integrated controls above are **NOT IMPLEMENTED**. Existing helper assertions
 are useful component checks, not evidence that these mutations have been run.
