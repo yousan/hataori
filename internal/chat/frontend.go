@@ -382,7 +382,9 @@ func (f *FrontEnd) refuseEffort(ctx context.Context, r request, o order, n int64
 	f.Log.Warn("trigger ignored", "reason", "unknown effort "+strconv.Quote(o.Effort), "scope", r.conv.Channel,
 		"author", r.author.ID, "message", r.key)
 	err := f.Outbox.Write(ctx, Row{Event: 0, Part: int(n), Conv: r.conv, Message: surface.Message{
-		Text:    "Nothing was started: effort " + strconv.Quote(o.Effort) + " is not one of " + strings.Join(Efforts, ", ") + ".",
+		Text: f.commandLine(r.conv.Channel, "command.new.invalid_effort", map[string]string{
+			"effort": strconv.Quote(o.Effort), "efforts": strings.Join(Efforts, ", "),
+		}, "Nothing was started: effort "+strconv.Quote(o.Effort)+" is not one of "+strings.Join(Efforts, ", ")+"."),
 		ReplyTo: r.reply}})
 	if err != nil {
 		f.Log.Error("trigger: writing the refusal", "message", r.key, "err", err)
