@@ -1,0 +1,236 @@
+# Stable reason-code presentation acceptance
+
+Preparation for [#2488](https://github.com/yousan/hataori/issues/2488),
+mapping [#1735](https://github.com/yousan/hataori/issues/1735). Inspected main:
+`535f996824f4b026c9b490c6e990d573cebbd3ac` (2026-12-14).
+This is a source inventory and an unexecuted acceptance procedure. Every evidence
+row below is **NOT RUN**. Existing tests are references, not results of this
+procedure; a missing runtime path or integrated check is **NOT IMPLEMENTED**.
+
+The boundaries are [overview §5.2](../design/overview.md#52-chat-front-end-and-surface-driver)
+and the event formats of [`docs/protocol.md`](../protocol.md). Merged children
+supplied codes and catalog rendering for single producers:
+[#1919](https://github.com/yousan/hataori/issues/1919) (PR #1933),
+[#1961](https://github.com/yousan/hataori/issues/1961) (PRs #1970, #1977, #2012),
+[#1962](https://github.com/yousan/hataori/issues/1962) (PR #2276),
+[#1963](https://github.com/yousan/hataori/issues/1963) (PR #1975),
+[#2291](https://github.com/yousan/hataori/issues/2291) and
+[#2292](https://github.com/yousan/hataori/issues/2292) (PRs #2297, #2300),
+[#2333](https://github.com/yousan/hataori/issues/2333) (PR #2341).
+They do not establish complete parent acceptance.
+
+## Isolation and language fixtures
+
+Use a new disposable store and state directory per case, fake chat driver, fake
+agent, captured logger and synthetic principals. Feed events through the
+front end's event reader (`rowsFor`) or the in-process control API, never
+a live service. No real account, bot, platform access, credential, deployment,
+runtime change, test change or fixture change is part of this document's
+delivery.
+
+Every line in scope is a shared message posted in a thread, so it follows
+[`ScopeLanguage`](../../internal/chat/language.go): the scope's own entry wins
+over the per-scope map, which wins over the instance language; empty is English.
+A person's private language must not change a shared reason line.
+
+| Case | Instance language | Scope language | Expected shared text |
+| --- | --- | --- | --- |
+| G0 | unset | unset | Existing English bytes |
+| G1 | `en` | unset | Existing English bytes |
+| G2 | unset | `ja` | Japanese |
+| G3 | `ja` | `en` | Existing English bytes |
+| G4 | `en` | `ja` | Japanese |
+| G5 | `ja` | unset | Japanese |
+
+A paired observation runs the same event or refusal (same code, same
+parameters, same opaque `reason`) once under an English case and once under a
+Japanese case, in two scopes of one front end, and compares complete line bytes,
+not a substring. English expectations come from an independent baseline: the
+English `reason` bytes in the retained protocol goldens and `docs/protocol.md`
+lists, and each catalog's source inventory, never from the catalog under test.
+Japanese expectations come from the committed `examples.json` of that catalog.
+
+Opaque values pass through byte for byte in both languages: plugin names,
+hook points and plugin reasons, reopen `detail` (an error's text), thread
+numbers and states, an uncoded producer `reason`, and agent or user output.
+Use adversarial values for each: non-ASCII, quotes, newlines, Markdown, mentions
+and template-like `{{.x}}` text. A value must not be translated, evaluated,
+escaped differently by language, or used to infer a code.
+
+## Parent criterion map
+
+| #1735 criterion | Isolated setup and action | Binary expected result | Observation point / cases |
+| --- | --- | --- | --- |
+| 1: same normalized reason English in one scope, Japanese in another; default English compatible | Run every implemented producer row below under G0–G5 with identical inputs; pair two scopes per front end | Japanese cases equal the recorded Japanese example; every English case equals the independent English baseline byte for byte | Fake driver posts / rendered rows; R1, R3, R4, R9 rows; O1–O6 |
+| 2: no catalog or service/agent dispatch in core and runner; free-form output opaque | Source-boundary checks over core and runner; adversarial opaque values through each consumer | Core/runner import no catalog and hold no Japanese; opaque values equal their input in every language | S8, S11; O5 |
+| 3: decisions and negative controls unchanged; unknown codes use bounded generic fallback | Inject unknown nonempty codes, catalog IDs as codes, missing/extra parameters and uncoded events; replay decision fixtures | Unknown nonempty code renders that producer's generic entry, never the stored English or a guessed entry; every decision fixture keeps its outcome, order and counts | O4, H1–H3, D1–D6, N1–N6 |
+| 4: public format change has version, docs, goldens; old history kept | Compare retained golden directories, `SUMS` and protocol text against the version table below | Each change sits in its recorded version; earlier directories and their checksums are unchanged | S10; H1–H3 |
+
+## Producer inventory
+
+Status words: **implemented** (code reaches presentation on inspected main),
+**opaque by contract** (the protocol says this producer gives no code),
+**pending** (an open PR owns it), **NOT IMPLEMENTED** (no path on main).
+
+| ID / producer | Code and parameters | Durable representation | Consumer | Existing selectors | Status |
+| --- | --- | --- | --- | --- | --- |
+| R1: failed approved proposal ([`proposalOutcome`](../../internal/core/proposal.go)) | `plugin_stopped` {`plugin`, `point`}; `not_allowed`, `channel_disabled`, `no_thread`, `unknown_agent`, `unknown_effort`, `input_copies`, `no_input` (4.12); `scope_machine_forbidden`, `machine_not_configured`, `machine_refused`, `supervisor_thread_open` (4.19) | `proposal_answered` event `reason`, `reason_code`, `reason_params` | [`proposalDone`](../../internal/chat/show.go) → [`proposalReason`](../../internal/chat/proposal_reason.go), catalog [`actionreason.json`](../../internal/chat/textcatalog/data/actionreason.json) | S1, S7, S8, S10 | Reason segment implemented. The surrounding `Approved by …, but proposal N was not sent: …` wrapper stays English in every scope: a fully Japanese line is NOT IMPLEMENTED |
+| R2: failed deferred proposal ([`deferred_proposal.go`](../../internal/core/deferred_proposal.go)) | None; reason text `deferred authorization or target changed` or the undecodable reason | `proposal_answered` with `deferred`, `reason` only | `proposalDone` deferred branch prints `d.Reason` verbatim | S7 (`TestActionReasonCatalogDetectsNewSourceBranch` inventory) | Catalog asset `actionreason.proposal.deferred_changed` exists, no code is produced or consumed: NOT IMPLEMENTED |
+| R3: reopen refusal ([`reopen.go`](../../internal/core/reopen.go), [`workspace_machine.go`](../../internal/core/workspace_machine.go)) | 18 codes in [`reopenReasonIDs`](../../internal/chat/reopen_reason.go); parameters `state`, `thread`, `detail` | None on the wire: `control.ReopenRefused` `Code`/`Params` stay in process; the reply is keyed once in `chat_notices` | [`reopenRefusedText`](../../internal/chat/reopen_reason.go) wrapped by `thread.reopen.refused` | S2, S7, S8 | Implemented. A press after restart asks the core again and gets a fresh code; no stored code is replayed |
+| R4: held machine action refused on replay ([`heldRefusalReason`](../../internal/core/away.go)) | `unauthorized`, `not_open`, `changed`, `unsafe`; no parameters | `machine_action` event `reason_code` (4.16); `machine_held_actions.reason` keeps the English text only | [`heldRefusedNotice`](../../internal/chat/held_reason.go) | S3, S7, S8, S10 | Implemented |
+| R5: uncoded refusals: withdrawn `initial input` (core `away.go`), `pending input` and queued answer (runner [`runner.go`](../../internal/runner/runner.go) `revalidatePending`, [`away.go`](../../internal/runner/away.go) `refusePendingAnswerTx`) | None | `machine_action` `reason` only | `heldRefusedNotice`: localized wrapper, `reason` unchanged | S3 (`runner refusal` case) | Opaque by contract ([protocol `machine_action`](../protocol.md#event-machine_action)). Coded runner reasons are NOT IMPLEMENTED and stay with the parent |
+| R6: pending notice per thread/absence (core `away.go`) | None on main | `machine_action` `state: pending`, fixed English `reason` | `rowsFor` prints `d.Reason`; [`pendingReasonText`](../../internal/chat/pending_reason.go) has no caller | S5, S7 | Pending: PR #2432 proposes `reason_code: machine_unavailable` and chat wiring |
+| R7: incoming attachment skip ([`attachments.go`](../../internal/attachments/attachments.go), core [`attachments.go`](../../internal/core/attachments.go)) | 17 `attachmentreason.skip.*` codes in [`control/attachments.go`](../../internal/control/attachments.go); no parameters | `input_attachments.reason_code` column; `input`/`answer` event `files[].reason_code` (4.18) | Agent input text from `control` (English, not presentation). [`attachmentReasonText`](../../internal/chat/attachment_reason.go) has no runtime caller | S4, S7, S9, S10 | Codes durable; chat presentation NOT IMPLEMENTED. See note A |
+| R8: whole input refused for file copies (`errInputCopies`) | Proposal path: R1 `input_copies`; catalog `attachmentreason.refused.copies` | None beyond R1 | No caller of `attachmentreason.refused.copies` | S4, S7 | NOT IMPLEMENTED outside R1 |
+| R9: plugin stop lines (`control.Stopped` error) | No code: structural (`Stopped`, `Failed`) selects `pluginstop.stopped`/`failed`/`unknown`; parameters `plugin`, `reason` | Live error; only the rendered outbox row persists | [`stoppedNotice`](../../internal/chat/pluginstop_text.go) at `refuseStopped` (wrapper `command.new.refused`), follow-up and conversation calls (`pluginstop.not_sent`) | S6, S7 | Implemented |
+| R10: turn failure and stop lines (`turn_ended` failure) | Agent outcome reason words (`unavailable`, `limit`, `login`, `crashed`, other) | `turn_ended` event | `failureLine`, `Stopped by …` in [`show.go`](../../internal/chat/show.go), English constants | None for language | NOT IMPLEMENTED; remaining runner reasons stay with the parent |
+
+Note A: for an uncoded skipped file, `attachmentReasonText` returns the stored
+`reason` unchanged, while the [protocol `input` text](../protocol.md#event-input)
+says a front end shows a generic reason for a file without a code. Both forbid
+translating `reason`. The runtime consumer does not exist yet, so neither rule is
+observable; the parent integration owner must reconcile them before O2/H1 for
+R7 can pass. This document does not choose one.
+
+## Paired observations
+
+| ID | Setup and action | Binary expected result |
+| --- | --- | --- |
+| O1: known code, both languages | For each code of R1, R3, R4 (and R6/R7 once wired), render under G1 and G4 in two scopes of one front end | English line equals the baseline; Japanese line equals `examples.json`; both from one event/refusal |
+| O2: default English compatibility | Same inputs under G0 and G3 | Bytes equal the pre-code English line, including R1's wrapper and trailing period, R4's `Queued machine action refused: ` prefix, R3's `Not reopened: ` prefix |
+| O3: parameters | R1 `plugin_stopped`, R3 `not_closed`/`other_supervisor`/`*_failed`/`unreadable`, R9 stopped/failed with adversarial values | Each value appears once, literally, in both languages; nothing evaluated |
+| O4: unknown nonempty code | Unknown code, catalog ID used as code, another producer's code, missing and extra parameters | R1 `actionreason.proposal.unknown`, R3 `reopenreason.unknown` in `thread.reopen.refused`, R4 `actionreason.held.unknown`, R6 `pendingreason.unknown`, R7 `attachmentreason.unknown`; stored English never shown in its place |
+| O5: opaque text | Uncoded R4/R5 `reason`, R2 deferred reason, R9 plugin reason, agent/user output | Byte-identical in G0–G5; Japanese case changes only catalog-owned words |
+| O6: language errors | Invalid language in a disposable configuration | R1/R3/R4/R9 fall back to English; `attachmentReasonText`/`pendingReasonText` return an error without echoing the language. Record any integrated caller's behavior; none exists on main for the latter two |
+
+## Replay, restart and protocol history
+
+| Version | Change | Retained golden |
+| --- | --- | --- |
+| before 4.12 | `proposal_answered` `reason` only | [`4.11/event-proposal_answered.json`](../../internal/wire/testdata/protocol/4.11/event-proposal_answered.json) |
+| 4.12 | `proposal_answered` `reason_code`, `reason_params` | [`4.12/event-proposal_answered.json`](../../internal/wire/testdata/protocol/4.12/event-proposal_answered.json) |
+| before 4.16 | `machine_action` `reason` only | [`4.15/event-machine_action.json`](../../internal/wire/testdata/protocol/4.15/event-machine_action.json) |
+| 4.16 | `machine_action` `reason_code` for refused held actions | [`4.16/event-machine_action.json`](../../internal/wire/testdata/protocol/4.16/event-machine_action.json) |
+| before 4.18 | `files[].reason` only | [`4.17/event-input.json`](../../internal/wire/testdata/protocol/4.17/event-input.json) |
+| 4.18 | `input`/`answer` `files[].reason_code` | [`4.18/event-input.json`](../../internal/wire/testdata/protocol/4.18/event-input.json), [`4.18/event-answer.json`](../../internal/wire/testdata/protocol/4.18/event-answer.json) |
+| 4.19 | four new `proposal_answered` codes | [`4.19/event-proposal_answered.json`](../../internal/wire/testdata/protocol/4.19/event-proposal_answered.json) |
+| pending | `machine_action` pending `reason_code` | PR #2432 at its head proposes 4.20; not merged. Its number is that PR's; recheck before execution and do not renumber |
+
+All merged versions above are listed in
+[`SUMS`](../../internal/wire/testdata/protocol/SUMS). Reopen codes (R3) and plugin
+stops (R9) have no wire representation.
+
+| ID | Setup and action | Binary expected result / observation |
+| --- | --- | --- |
+| H1: historical uncoded replay | Store each pre-code golden's event data in a fresh store; start the front end and let it catch up under G0 and G4 | R1: generic reason in the scope language. R4: the stored `reason` unchanged inside the localized wrapper. R7: per note A once wired. No code is inferred from English |
+| H2: coded replay and restart | Store each coded golden's event data; render; close and reopen store and front end; replay from the start cursor | Same bytes before and after restart; one row per event; attachment codes survive store reopen (S9) |
+| H3: unknown code on replay | As H2 with an unknown code in a stored event | O4 generic text, the same before and after restart |
+
+## Decisions and negative controls
+
+Presentation must not change any decision. Each D row is an existing behavioral
+fixture to rerun unchanged alongside the language matrix; each passes when its
+outcome, order and counts equal those on the inspected main.
+
+| ID | Decision | Existing reference |
+| --- | --- | --- |
+| D1: authorization and target | Reopen is the owner's only; a held send binds its original target when accepted | S12 `TestReopenIsTheOwnersOnly`, `TestAwayHeldSendBindsOriginalTargetInsideAcceptance` |
+| D2: approval and rejection | Approved proposals map errors to outcomes; machine restrictions keep the proposal | S8 `TestProposalOutcomeReasonCodes`, `TestApprovedStartMachineRefusalReasons`; S12 `TestProposedStartRetryKeepsProposalAfterMachineRestriction`, `TestApprovedProposalReachesNoConfinedThread` |
+| D3: input ordering | Held input, stop and restart order; unchecked refusals | S12 `TestAwayHeldInputStopRestartOrderAndUncheckedRefusals` |
+| D4: attachment decisions | Remote skip before fetch, unresolved scope files refused, failed input fetches nothing, codes at each branch | S9; S12 `TestRemoteAttachmentsSkipBeforeFetchIncludingHeldRestart`, `TestUnresolvedScopeFilesRefusedBeforeSendOrHold`, `TestFailedInputDoesNotFetchAttachments` |
+| D5: renderers only render | Helpers read no file and publish nothing; pending runtime unchanged on main | S4 `TestAttachmentReasonOnlyRenders`; S5 `TestPendingNoticeRuntimeUnchanged` |
+| D6: no translation in core/runner | Source-boundary scans | S8 `TestCoreHoldsNoCatalogOrJapanese`; S11; S5 `TestPendingReasonNoCoreDependency` |
+
+Negative controls are plans for the implementation owner, not edits authorized
+by #2488. In a separate disposable checkout, apply one mutation at a time, run
+its exact baseline selector, record the source head and diff, the intended
+failing assertion, then restore and rerun. A zero-match selector, a compile
+failure or an unrelated failure is not evidence. Never disable the observer.
+
+| ID | Mutation | Required failure |
+| --- | --- | --- |
+| N1: wrong language source | Replace `ScopeLanguage` with the instance language in one consumer | The G3/G4 cases of S1/S2/S3/S6 fail for that consumer |
+| N2: translate stored English | Make one consumer render `reason` (or classify it into a code) when the code is empty or unknown | S1 `TestProposalDoneUnknownReasonCode`, S3 `TestHeldRefusedNoticeUnknownOrMissingCode` or S4 `TestAttachmentReasonMissingCode` fails |
+| N3: drop a code at its producer | Remove one `reason_code` assignment in core or attachments | S8 or S9 fails; S10 fails if a golden changes |
+| N4: parameter evaluation | Evaluate or re-escape a parameter, or drop one | S1/S2 parameter cases and S7 substitution checks fail |
+| N5: golden history | Edit an earlier version's golden file | S10 `TestGolden` checksum check fails |
+| N6: decision change | Let a localized reason path alter an outcome (e.g. map an unknown code to `refused`) | The matching D row fails |
+
+Missing integration seams, each NOT IMPLEMENTED on the inspected main: R1's
+English wrapper; R2's deferred code; R5's runner codes; R6's pending wiring
+(PR #2432); R7's chat consumer and note A; R8's `attachmentreason.refused.copies`
+consumer; R10's turn failure lines; an end-to-end fixture that posts every row
+through one fake driver under G0–G5 and restarts.
+
+## Focused selectors
+
+All commands below are future reference selectors, not an execution log.
+Run from the repository root with `GOMAXPROCS=4 go test -p 1 -count=1 -v`, the
+listed package and `-run` with the exact anchored expression; `-v` shows that
+the intended tests matched. No live service, real chat or tmux test is
+requested. This documentation-only change touches no package. Names were
+checked with `go test -list` on the inspected main.
+
+- S1 `./internal/chat` `^(TestProposalDoneRendersReasonCodes|TestProposalDoneUnknownReasonCode|TestProposalDoneFollowsScopeLanguage)$`: [proposal reasons](../../internal/chat/proposal_reason_test.go).
+- S2 `./internal/chat` `^(TestReopenRefusedRendersEveryCode|TestReopenRefusedWithoutAKnownCode|TestReopenRefusalFollowsTheScopeLanguage)$`: [reopen reasons](../../internal/chat/reopen_reason_test.go).
+- S3 `./internal/chat` `^(TestHeldRefusedNoticeEnglishUnchanged|TestHeldRefusedNoticeFollowsScopeLanguage|TestHeldRefusedNoticeUnknownOrMissingCode)$`: [held reasons](../../internal/chat/held_reason_test.go).
+- S4 `./internal/chat` `^(TestAttachmentReasonRendersEveryCode|TestAttachmentReasonUnknownCode|TestAttachmentReasonMissingCode|TestAttachmentReasonInvalidLanguage|TestAttachmentReasonOnlyRenders)$`: [attachment helper](../../internal/chat/attachment_reason_test.go), helper only.
+- S5 `./internal/chat` `^(TestPendingReasonTextKnownCodes|TestPendingReasonTextMachineUnavailable|TestPendingReasonTextUnknownCode|TestPendingNoticeRuntimeUnchanged|TestPendingReasonNoCoreDependency)$`: [pending helper](../../internal/chat/pending_reason_test.go), helper only.
+- S6 `./internal/chat` `^(TestStoppedNoticeAtEverySite|TestStoppedNoticeKeepsThePluginsWords|TestStoppedInputIsReportedInTheScopesLanguage|TestStoppedFollowUpAfterALatePrompt|TestFailedStartReasonsAreVerbatim)$`: [plugin stop lines](../../internal/chat/pluginstop_text_test.go), [verbatim start reasons](../../internal/chat/startreason_test.go).
+- S7 `./internal/chat/textcatalog` `^(TestActionReasonCatalogData|TestActionReasonCatalogRejectsChanges|TestActionReasonCatalogDetectsNewSourceBranch|TestReopenReasonDataExamples|TestReopenReasonDataSourceInventory|TestReopenReasonDataDetectsDrift|TestReopenReasonDataRejectsBrokenCatalog|TestAttachmentReasonDataExamples|TestAttachmentReasonDataSubstitution|TestAttachmentReasonDataRejectsBrokenCatalog|TestAttachmentReasonDataSourceInventory|TestAttachmentReasonDataSourceCodes|TestPendingReasonCatalogData|TestPendingReasonCatalogRejectsChanges|TestPendingReasonCatalogDetectsSourceChanges|TestPluginStopData|TestPluginStopDataSourceInventory|TestPluginStopDataNegativeControls)$`: catalog data, source inventories and their negative controls.
+- S8 `./internal/core` `^(TestProposalOutcomeReasonCodes|TestCoreHoldsNoCatalogOrJapanese|TestHeldRefusalReasonCodes|TestApprovedStartMachineRefusalReasons|TestSupervisorStartConflictReasonIsNotNoInput|TestReopenASupervisorThreadOnlyWhenNoOtherIsOpen|TestReopenMakesAConfinedDirectoryAgain|TestOneOwnThreadOpenBesideConversations)$`: producer codes in core.
+- S9 `./internal/attachments` `^(TestSkipReasonCodesAtTheirBranches2292|TestSkipReasonCodesSurviveReopen2292)$` and `./internal/control` `^TestInputFileReasonCodeRoundTrip$`: [skip codes](../../internal/attachments/reason_code_test.go) and their encoding.
+- S10 `./internal/wire` `^(TestGolden|TestGoldenRoundTrip|TestProtocolDocMatchesTheCode)$`: retained goldens, `SUMS` and protocol text.
+- S11 `./internal/runner` `^TestRunnerHasNoTranslations$`: runner source boundary.
+- S12 `./internal/core` `^(TestReopenIsTheOwnersOnly|TestAwayHeldSendBindsOriginalTargetInsideAcceptance|TestAwayHeldInputStopRestartOrderAndUncheckedRefusals|TestProposedStartRetryKeepsProposalAfterMachineRestriction|TestApprovedProposalReachesNoConfinedThread|TestRemoteAttachmentsSkipBeforeFetchIncludingHeldRestart|TestUnresolvedScopeFilesRefusedBeforeSendOrHold|TestFailedInputDoesNotFetchAttachments)$`: decision fixtures D1–D4.
+
+Existing selectors are component references. S4 and S5 exercise helpers with no
+runtime caller; S1–S3 and S6 render single events or errors, not the full
+G0–G5 × restart matrix through one driver.
+
+## Unmerged references and ownership
+
+Checked 2026-12-14. These open PRs keep their hunks; this document does not
+build on or import them. Recheck heads and files before execution.
+
+- PR #2432 (head `dded2d4ca3affc2c120277f426f9e9bd34ad2b19`): pending
+  machine-action code and notice, `internal/chat/show.go`, `internal/core/away.go`,
+  protocol and goldens (R6).
+- PR #1442 (head `5e458fc4df018b8f6be4f33264d4a65f3fa6aa6d`): status cards,
+  `internal/chat/show.go` and `frontend.go` (R10 lines).
+- PR #1196 (head `b3266dd3f8d6a51249506e9960790de40f6237bb`): conversation
+  answer policy, `internal/chat/conversations.go`, `frontend.go`,
+  `internal/core/away.go` (R4, R5, R9 sites).
+- PR #1110 (head `1e9ebe05d1662d54e5daa357d3fb00639db244e9`): worker away
+  reason in `internal/runner/away.go` (R5 file).
+- PR #1387 (head `04c31057a87603dfe1940abafca0d5e04e491309`): rejected-steer
+  recovery in `internal/runner/runner.go`, `away.go` and `internal/core/core.go`
+  (R5 files).
+
+The parent's original criteria, recorded maintainer decisions, owners and
+dependency, authority and provider reviews, merge-result and actual-main gates
+remain. Preparing this document neither enables the feature nor proves
+acceptance, and does not close #1735.
+
+## Blank acceptance evidence matrix
+
+Expand each row per G case and per restart variant at run time. Record exact
+head/base, OS, fixture and selector, expected and actual bytes or counts, safe
+artifact link, reviewer and outcome. Leave evidence blank until executed; CI
+skips and component references are not PASS.
+
+| Requirement | Head/base; OS | Fixture / selector | Actual observation / safe artifact | Reviewer | Result |
+| --- | --- | --- | --- | --- | --- |
+| Producer inventory R1–R10 rechecked against head | | | | | NOT RUN |
+| O1–O2 × G0–G5, each implemented producer | | | | | NOT RUN |
+| O3, O5 opaque values, each consumer | | | | | NOT RUN |
+| O4 unknown nonempty code, each consumer | | | | | NOT RUN |
+| O6 language errors | | | | | NOT RUN |
+| H1 historical uncoded replay | | | | | NOT RUN |
+| H2 coded replay and restart | | | | | NOT RUN |
+| H3 unknown code on replay | | | | | NOT RUN |
+| Protocol history table, `SUMS` unchanged | | | | | NOT RUN |
+| D1–D6 decisions unchanged | | | | | NOT RUN |
+| N1–N6, baseline/mutation/restored | | | | | NOT RUN |
+| Missing seams (R1 wrapper, R2, R5, R6, R7, R8, R10) | | | | | NOT RUN |
+| Parent integration and required reviews/gates | | | | | NOT RUN |
