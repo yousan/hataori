@@ -120,17 +120,20 @@ authoritatively exhausted chain with `Complete=true`, possibly empty.
 | B1 | Supply positive page/message bounds; use at least 2/4 for H-BC and 3/5 for H-FC. Record every `Conv`, After, continuation and remaining Limit. First continuation is empty; each later one exactly matches the prior Next. Conv and After never change | `TestReadHistoryOverlappingPages`; capture wire integration NOT IMPLEMENTED |
 | B2 | End the page budget while Next is nonempty, or exhaust the message budget with continuation remaining. Count overlaps and pre-After entries against that budget. No extra call and no partial success | `TestReadHistoryBoundsAndContinuation` |
 | B3 | Callback exceeds remaining Limit, including a terminal page: fail. Exhausting the budget exactly on an authoritative terminal page may succeed | `TestReadHistoryBoundsAndContinuation`; terminal boundary follows `readHistory` |
-| B4 | Return a repeated continuation (including a cycle), a response for another conversation, or reuse a token under a different Conv/After. Refuse without looping or accepting foreign data | `TestReadHistoryBoundsAndContinuation`, `TestReadHistoryConversationGuard`; token-to-request scope is the wire reader's responsibility, not encoded in `historyReadPage` |
-| B5 | Contradictory/missing wire continuation metadata must not assert exhaustion: e.g. `has_more=true` without a usable next token, or response/request chain mismatch. Fail closed; do not guess a timestamp from an opaque token | wire classifier NOT IMPLEMENTED; malformed-wire capture MISSING |
+| B4 | At the normalized seam, return a repeated continuation (including a cycle) or messages for another conversation: refuse without looping or accepting foreign data. At the future wire/request-binding seam, attempt token reuse under a different Conv/After and require rejection | `TestReadHistoryBoundsAndContinuation`, `TestReadHistoryConversationGuard`; token-to-request scope is the wire reader's responsibility, not encoded in `historyReadPage` |
+| B5 | A valid wire terminal is `has_more=false` with no next token: H-BC/H-FC omit `response_metadata` entirely at the terminal, which is valid pagination exhaustion. A nonterminal `has_more=true` needs a usable next token. Unknown/contradictory exhaustion signals, a terminal with a nonempty token, or response/request chain mismatch must fail closed; do not guess a timestamp from a token. Valid pagination exhaustion alone does not resolve H-BT/H-FT's known missing messages | wire classifier NOT IMPLEMENTED; malformed-wire capture MISSING |
 | B6 | Cancel before first call (zero calls), during a read, between pages, or immediately before completion. Require cancellation, no messages, no retry by `readHistory` and no cursor change | `TestReadHistoryCancellationAndReaderError`, `TestReadHistoryCancellationBeforeCompletion` |
 | B7 | After a successful first page, inject a reader error or transport interruption on the next call. Preserve the error; discard the first page. Retry a fresh bounded read from the unchanged durable After, never from a partial maximum timestamp | reader-error propagation exists; later-page failure and durable integration are future assertions |
 | B8 | Invalid Conv, After, nonpositive bounds or nil reader refuses before any callback; a genuinely empty terminal normalized page succeeds with Complete true | `TestReadHistoryValidationAndEmptyCompletion`; captured empty successful wire history MISSING |
 | B9 | Let the reader reuse message/slice/pointer buffers. Earlier pages remain snapshots; conflicting copies still fail | `TestReadHistorySnapshotsReaderBuffers` |
 
-Continuation cycles and wrong-context tokens may be injected at the normalized
-callback seam with a request-recording script. They are not captured Slack
-errors. Do not alter a JSON capture to manufacture malformed wire evidence.
-Similarly, cancellation and a withheld response are local fault injection;
+Continuation cycles and messages for a wrong conversation may be injected at
+the normalized callback seam with a request-recording script. These are not
+captured Slack errors. An opaque token's foreign origin cannot be inferred
+from `historyReadPage`; verifying Conv/After binding belongs to the future
+candidate's wire/request-binding seam, with a script that tracks token origin
+and asserts rejection. Do not alter a JSON capture to manufacture malformed
+wire evidence. Cancellation and a withheld response are local fault injection;
 record the exact injection separately from the unchanged captured payload.
 
 ## Gone versus unknown/transient errors and pacing
