@@ -87,6 +87,8 @@ Status words: **implemented** (code reaches presentation on inspected main),
 | R10a: own supervisor `unavailable` failure and recovery (`turn_ended`) | Reason word `unavailable`; parameter `detail` (provider words) | `turn_ended` event; deduplication and recovery read from the event log | `rowsFor` calls [`supervisorAvailability`](../../internal/chat/availability.go) before `failureLine`: `supervision.unavailable`, `supervision.unavailable_detail`, `supervision.available_again` in [`supervision.json`](../../internal/chat/textcatalog/data/supervision.json) | S13 | Implemented, scope language; `detail` verbatim |
 | R10b: supervisor `limit` failure (`turn_ended`) | Reason word `limit` | `turn_ended` event; the supervisor's waker records the stop | `supervisorAvailability` returns handled with no line for the own/talk supervisor thread; the one notice is [`supervisor.LimitStopped`](../../internal/supervisor/limit.go) (`LimitPassed`, `LimitHeld`), English constants | None for language | Separate notice path; its localization is NOT IMPLEMENTED and stays with the parent |
 | R10c: other turn failure and stop lines (`turn_ended` failure) | Agent outcome reason words (`unavailable` outside the own supervisor, `limit` outside a supervisor thread, `login`, `crashed`, empty, other) | `turn_ended` event | `failureLine`, `failureDetail`, `Stopped by …` in [`show.go`](../../internal/chat/show.go), English constants. Catalog `thread.failure.*` in [`thread.json`](../../internal/chat/textcatalog/data/thread.json) has no chat caller | None for language | NOT IMPLEMENTED; remaining runner reasons stay with the parent |
+| R11: accepted input not delivered ([`pending.go`](../../internal/session/pending.go) `KindInputFailed`) | None; `reason` is one of the fixed words `not delivered`, `the window took no input`, `interrupted` | `input_failed` event (since 3.42) with `reason`, optional `text` and caller fields; [`4.19/event-input_failed.json`](../../internal/wire/testdata/protocol/4.19/event-input_failed.json) | `rowsFor` in [`show.go`](../../internal/chat/show.go): English `The input was not delivered: …` plus the input text; catalog `delivery.input_failed`, `delivery.input_failed_text` in [`delivery.json`](../../internal/chat/textcatalog/data/delivery.json) has no chat caller | S14 | NOT IMPLEMENTED: wrapper English in every scope; the fixed `reason` words are neither coded nor localized and stay with the parent |
+| R12: terminal handoff waiting ([`step.go`](../../internal/session/step.go) `agent.InputWaiting`) | None; `reason` is the adapter's words for a person | `input_waiting` event (since 3.43) with `reason`; [`4.19/event-input_waiting.json`](../../internal/wire/testdata/protocol/4.19/event-input_waiting.json) | `rowsFor`: English `The message is waiting: …`; catalog `delivery.input_waiting` has no chat caller | S14 | `reason` opaque; wrapper NOT IMPLEMENTED |
 
 Note A: for an uncoded skipped file, `attachmentReasonText` returns the stored
 `reason` unchanged, while the [protocol `input` text](../protocol.md#event-input)
@@ -100,10 +102,10 @@ R7 can pass. This document does not choose one.
 | ID | Setup and action | Binary expected result |
 | --- | --- | --- |
 | O1: known code, both languages | For each code of R1, R3, R4 (and R6/R7 once wired), render under G1 and G4 in two scopes of one front end | English line equals the baseline; Japanese line equals `examples.json`; both from one event/refusal |
-| O2: default English compatibility | Same inputs under G0 and G3 | Bytes equal the pre-code English line, including R1's wrapper and trailing period, R4's `Queued machine action refused: ` prefix, R3's `Not reopened: ` prefix |
+| O2: default English compatibility | Same inputs under G0 and G3 | Bytes equal the pre-code English line, including R1's wrapper and trailing period, R4's `Queued machine action refused: ` prefix, R3's `Not reopened: ` prefix, R11/R12's `The input was not delivered: `/`The message is waiting: ` lines |
 | O3: parameters | R1 `plugin_stopped`, R3 `not_closed`/`other_supervisor`/`*_failed`/`unreadable`, R9 stopped/failed with adversarial values | Each value appears once, literally, in both languages; nothing evaluated |
-| O4: unknown nonempty code | Per producer, codes outside its own accepted set. R1 (short names in `proposalReasonIDs`): `no_such_code`, R4's `unsafe`, the catalog ID `actionreason.proposal.not_allowed`; `plugin_stopped` with a missing or an extra parameter. R3 (`reopenReasonIDs`): `no_such_code`, R1's `not_allowed`, `reopenreason.unknown`. R4 (`heldReasonIDs`): `no_such_code`, R1's `plugin_stopped`, `actionreason.held.unsafe`. R6 (`pendingReasonIDs`): `no_such_code`, R4's `not_open`. R7 (valid codes are the catalog IDs in `attachmentReasonCodes`, e.g. `attachmentreason.skip.unsupported_type`, which renders as itself): the short name `unsupported_type`, `attachmentreason.refused.copies`, `attachmentreason.unknown`, R1's `not_allowed` | R1 `actionreason.proposal.unknown`, R3 `reopenreason.unknown` in `thread.reopen.refused`, R4 `actionreason.held.unknown`, R6 `pendingreason.unknown`, R7 `attachmentreason.unknown`; stored English never shown in its place. A code in the producer's own set renders its own entry (O1), not the generic one |
-| O5: opaque text | Uncoded R4/R5 `reason`, R2 deferred reason, R9 plugin reason, R10a provider `detail`, agent/user output | Byte-identical in G0–G5; Japanese case changes only catalog-owned words |
+| O4: unknown nonempty code | Per producer, codes outside its own accepted set. R1 (short names in `proposalReasonIDs`): `no_such_code`, R4's `unsafe`, the catalog ID `actionreason.proposal.not_allowed`; `plugin_stopped` with a missing or an extra parameter. R3 (`reopenReasonIDs`): `no_such_code`, R1's `not_allowed`, `reopenreason.unknown`. R4 (`heldReasonIDs`): `no_such_code`, R1's `plugin_stopped`, `actionreason.held.unsafe`. R6 (`pendingReasonIDs`): `no_such_code`, R4's `not_open`. R7 (valid codes are the catalog IDs in `attachmentReasonCodes`, e.g. `attachmentreason.skip.unsupported_type`, which renders as itself): the short name `unsupported_type`, `attachmentreason.unknown`, R1's `not_allowed`. `attachmentreason.refused.copies` is in that set and renders its own entry, so it is not an unknown case | R1 `actionreason.proposal.unknown`, R3 `reopenreason.unknown` in `thread.reopen.refused`, R4 `actionreason.held.unknown`, R6 `pendingreason.unknown`, R7 `attachmentreason.unknown`; stored English never shown in its place. A code in the producer's own set renders its own entry (O1), not the generic one |
+| O5: opaque text | Uncoded R4/R5 `reason`, R2 deferred reason, R9 plugin reason, R10a provider `detail`, R11 input `text`, R12 `reason`, agent/user output | Byte-identical in G0–G5; Japanese case changes only catalog-owned words |
 | O6: language errors | Invalid language in a disposable configuration | R1/R3/R4/R9 fall back to English; `attachmentReasonText`/`pendingReasonText` return an error without echoing the language. Record any integrated caller's behavior; none exists on main for the latter two |
 
 ## Replay, restart and protocol history
@@ -120,8 +122,11 @@ R7 can pass. This document does not choose one.
 | pending | `machine_action` pending `reason_code` | PR #2432 at its head proposes 4.20; not merged. Its number is that PR's; recheck before execution and do not renumber |
 
 All merged versions above are listed in
-[`SUMS`](../../internal/wire/testdata/protocol/SUMS). Reopen codes (R3) and plugin
-stops (R9) have no wire representation.
+[`SUMS`](../../internal/wire/testdata/protocol/SUMS). Reopen codes (R3) have no wire
+representation. A plugin stop (R9) crosses the wire only as the `stopped` error
+(since 3.18; [`4.19/response-error-stopped.json`](../../internal/wire/testdata/protocol/4.19/response-error-stopped.json))
+with its message; decoding does not restore the structural `Stopped`/`Failed`
+fields, so a remote caller cannot select `pluginstop.*` from it.
 
 | ID | Setup and action | Binary expected result / observation |
 | --- | --- | --- |
@@ -189,7 +194,8 @@ Missing integration seams, each NOT IMPLEMENTED on the inspected main: R1's
 English wrapper; R2's deferred code; R5's runner codes; R6's pending wiring
 (PR #2432); R7's chat consumer and note A; R8's `attachmentreason.refused.copies`
 consumer; R10b's supervisor limit notice; R10c's turn failure lines and the
-unused `thread.failure.*` entries; the derived replay cases P1–P3, M1, M3, F1–F3
+unused `thread.failure.*` entries; R11/R12's delivery lines and the unused
+`delivery.input_*` entries; the derived replay cases P1–P3, M1, M3, F1–F3
 as fixtures; an end-to-end fixture that posts every row
 through one fake driver under G0–G5 and restarts.
 
@@ -215,6 +221,7 @@ checked with `go test -list` on the inspected main.
 - S11 `./internal/runner` `^TestRunnerHasNoTranslations$`: runner source boundary.
 - S12 `./internal/core` `^(TestReopenIsTheOwnersOnly|TestAwayHeldSendBindsOriginalTargetInsideAcceptance|TestAwayHeldInputStopRestartOrderAndUncheckedRefusals|TestProposedStartRetryKeepsProposalAfterMachineRestriction|TestApprovedProposalReachesNoConfinedThread|TestRemoteAttachmentsSkipBeforeFetchIncludingHeldRestart|TestUnresolvedScopeFilesRefusedBeforeSendOrHold|TestFailedInputDoesNotFetchAttachments|TestAwayQueuedActionsRecheckAuthorityScopeAndOriginalTargets|TestAttachmentEventsKeepPathsPrivate)$`: decision fixtures D1–D4 and the emitted-code observers of N3.
 - S13 `./internal/chat` `^(TestSupervisorAvailabilityFollowsScopeLanguage|TestSupervisorAvailabilityDetailIsVerbatim|TestSupervisorOutageSurvivesReaderRestartAndReportsRecovery|TestOnlyOwnSupervisorDeduplicatesUnavailableFailures)$`: [supervisor availability language](../../internal/chat/availability_language_test.go) and [restart](../../internal/chat/availability_test.go) (R10a).
+- S14 `./internal/chat` `^(TestHeldInputFailureLeavesTheRunningReplyAlone|TestAnOwedEnterIsShownInTheThreadOnce)$`, `./internal/chat/textcatalog` `^(TestDeliveryCatalogExamples|TestDeliveryOptionalBranches|TestDeliveryRejectsIncompleteData)$` and `./internal/runner` `^TestPendingFailureOwnsOnlyItsInput$`: current English delivery lines, the unwired [delivery catalog](../../internal/chat/textcatalog/delivery_data_test.go) and the [pending failure producer](../../internal/runner/pending_failure_test.go) (R11, R12).
 
 Existing selectors are component references. S4 and S5 exercise helpers with no
 runtime caller; S1–S3 and S6 render single events or errors, not the full
@@ -253,7 +260,7 @@ skips and component references are not PASS.
 
 | Requirement | Head/base; OS | Fixture / selector | Actual observation / safe artifact | Reviewer | Result |
 | --- | --- | --- | --- | --- | --- |
-| Producer inventory R1–R10c rechecked against head | | | | | NOT RUN |
+| Producer inventory R1–R12 rechecked against head | | | | | NOT RUN |
 | O1–O2 × G0–G5, each implemented producer | | | | | NOT RUN |
 | O3, O5 opaque values, each consumer | | | | | NOT RUN |
 | O4 unknown nonempty code, each consumer | | | | | NOT RUN |
@@ -264,5 +271,5 @@ skips and component references are not PASS.
 | Protocol history table, `SUMS` unchanged | | | | | NOT RUN |
 | D1–D6 decisions unchanged | | | | | NOT RUN |
 | N1–N6, baseline/mutation/restored | | | | | NOT RUN |
-| Missing seams (R1 wrapper, R2, R5, R6, R7, R8, R10b, R10c, derived replay fixtures) | | | | | NOT RUN |
+| Missing seams (R1 wrapper, R2, R5, R6, R7, R8, R10b, R10c, R11, R12, derived replay fixtures) | | | | | NOT RUN |
 | Parent integration and required reviews/gates | | | | | NOT RUN |
