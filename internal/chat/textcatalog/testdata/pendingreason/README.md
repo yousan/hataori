@@ -2,7 +2,7 @@
 
 Issues #2333 and #2423, part of #1735. This family is the text and formatter
 for the one fixed reason of a `machine_action` pending notice. Since protocol
-4.19 the producer tags the notice with `machine_unavailable`, and chat renders
+4.20 the producer tags the notice with `machine_unavailable`, and chat renders
 it in the scope language while preserving uncoded historical reasons.
 
 ## Source inventory
