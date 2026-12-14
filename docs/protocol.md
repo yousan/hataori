@@ -19,7 +19,7 @@ Programs outside the daemon (the `hataori` command, a supervisor, a dashboard, p
 
 ## Versions
 
-The protocol version is `major.minor`, now **4.18**. Both hellos carry it.
+The protocol version is `major.minor`, now **4.19**. Both hellos carry it.
 
 - A client and a daemon whose **major** numbers differ refuse each other. The refusal names both versions, for example `protocol version mismatch: client speaks 2.0, daemon speaks 3.0`.
 - With the same major number and different minor numbers they work together.
@@ -185,7 +185,7 @@ Result: [`ChatLayout`]
 
 Starts a thread in a scope. The same `key` starts nothing twice and returns the thread the first call started.
 
-Since 3.26 a `key` that starts with `proposal:` is kept for the calls of approved proposals: any caller's `Start` or `Send` under one is `forbidden`. On a supervisor's connection whose scope's autonomy is `propose`, a `Start` that the daemon would make is not made: it is checked as far as the scope, the agent and the effort go, then stored as a proposal in the supervisor's own thread, with the agent, the model and the effort it would run with, and answered `proposed` with the proposal's number. No thread, chat thread or workspace is made, and no hook runs. A repeated `key` returns the same proposal. A person decides it with `Answer`; approved, the daemon makes the `Start` then, as the supervisor, with that model and effort, in a repository the scope's `supervisor.repos` still lists (otherwise the outcome is `failed`), its input marked and its `thread_created` and `input` naming `via` `proposal`, under a key made from the proposal, so that it starts one thread however often it is approved, also across restarts.
+Since 3.26 a `key` that starts with `proposal:` is kept for the calls of approved proposals: any caller's `Start` or `Send` under one is `forbidden`. On a supervisor's connection whose scope's autonomy is `propose`, a `Start` that the daemon would make is not made: it is checked as far as the scope, the agent and the effort go, including whether the scope permits local when worker placement is unavailable, then stored as a proposal in the supervisor's own thread, with the agent, the model and the effort it would run with, and answered `proposed` with the proposal's number. No thread, chat thread or workspace is made, and no hook runs. A repeated `key` returns the same proposal. A person decides it with `Answer`; approved, the daemon makes the `Start` then, as the supervisor, with that model and effort, in a repository the scope's `supervisor.repos` still lists (otherwise the outcome is `failed`), its input marked and its `thread_created` and `input` naming `via` `proposal`, under a key made from the proposal, so that it starts one thread however often it is approved, also across restarts.
 
 Since 3.18, when plugins handle the input hook points in the scope, the daemon runs them in the call, before it accepts the input (design, section 7.3): `before_agent_run`, then `before_prompt_build`. One that stops the input makes the call `stopped`: no thread, no chat thread and no workspace is made, and nothing is recorded; the daemon logs the stop, without the text or the reason. The text `before_prompt_build` adds reaches the agent around the input, on lines of their own; the `input` event has the input as given in `text`, and the added text in `before` and `after`. A key accepted before runs no hook again.
 
@@ -2218,6 +2218,10 @@ Since 4.12 a `failed` outcome of an approved proposal carries `reason_code`, and
 - `unknown_agent`: `unknown agent`
 - `unknown_effort`: `unknown effort`
 - `input_copies`: `the required file copies could not be verified or stored`
+- `scope_machine_forbidden` (since 4.19): `the scope does not permit the local machine`
+- `machine_not_configured` (since 4.19): `the requested machine is not configured`
+- `machine_refused` (since 4.19): `the requested machine refused the start`
+- `supervisor_thread_open` (since 4.19): `another supervisor's own thread of the scope is open`
 - `no_input`: `the thread takes no input in its state`
 
 A deferred proposal's `failed` outcome carries no code yet.
