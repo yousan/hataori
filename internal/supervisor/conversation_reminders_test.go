@@ -65,7 +65,7 @@ func TestConversationReminderWakesItsConversation(t *testing.T) {
 	}
 	due := besideNow.Add(11 * time.Minute)
 	listed := func(n int64) string {
-		return fmt.Sprintf("- %d, due %s\n", n, dueTime(besideNow.Add(10*time.Minute).Local()))
+		return fmt.Sprintf("- %d, due %s\n", n, dueTime(besideNow.Add(10*time.Minute).UTC()))
 	}
 
 	text := prepared(t, c, m, older, due)

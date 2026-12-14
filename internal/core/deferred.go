@@ -140,6 +140,10 @@ type undecodableDeferred struct{ error }
 
 func (e undecodableDeferred) Unwrap() error { return e.error }
 
+// undecodableDeferredReason is recorded when a record that was never sent is
+// refused because its stored data or batch no longer decodes.
+const undecodableDeferredReason = "stored deferred instruction could not be decoded"
+
 func isUndecodableDeferred(err error) bool {
 	var u undecodableDeferred
 	return errors.As(err, &u)
@@ -550,6 +554,12 @@ func (d *DeferredInputs) dispatch(ctx context.Context, n int64) error {
 	err := d.Core.Store.Update(ctx, func(tx *store.Tx) error {
 		var e error
 		r, e = readDeferred(ctx, tx, "id=?", n)
+		if isUndecodableDeferred(e) && (r.State == "queued" || r.State == "proposed") {
+			// No retry can decode it, and an open record blocks every later
+			// deferred instruction to its target: end it once. It was never
+			// sent, so it is refused, and its open proposal is closed.
+			return d.transitionTx(ctx, tx, &r, "refused", undecodableDeferredReason)
+		}
 		if e != nil {
 			return e
 		}

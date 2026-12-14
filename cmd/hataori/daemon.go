@@ -1154,20 +1154,16 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 			ProgressLogs:     progressLogs,
 			ProgressLogModes: progressModes,
 			FileDir:          filepath.Join(root, "state", "chat", name, "files"),
-			FileRoots: func(ctx context.Context, id control.ThreadID, session int64) ([]string, error) {
-				dir, err := c.WorkspaceDir(ctx, id) // as stored with the thread
-				if err != nil {
-					return nil, err
-				}
-				return []string{dir, runner.StateDir(root, session)}, nil
-			}}
+			FileRoots:        fileRoots(st, c.WorkspaceDir, root),
+			ConfinedFiles:    c.Confined}
 		if cfg.ReportOffers {
 			fe.ReportTracker = tracker
 			fe.ReportPrivacyNote = cfg.ReportPrivacyNote
 			fe.ReportDraft = func(ctx context.Context, id int64, pos uint64) (report.Draft, uint64, error) {
 				return report.LoadFailure(ctx, st.DB, id, pos, liveReportIdentity(c.Runner), reportIssueURL)
 			}
-			fe.ReportSummary = func(ctx context.Context, id int64, pos uint64) (report.Draft, error) {
+			fe.ReportSummary = func(ctx context.Context, id int64, pos uint64) (d report.Draft, err error) {
+				defer func() { summaryLoginLost(ctx, c.Machine, id, err, lg) }()
 				if tracker != nil {
 					return requestedTrackerSummary(ctx, root, cfg, st.DB, id, pos, liveReportIdentity(c.Runner), lg)
 				}
@@ -1175,6 +1171,7 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 			}
 		}
 		configureDashboardChat(fe, cfg)
+		fe.AgentStatusChoices = c.SwitchChoices
 		if cfg.LoginRelay {
 			fe.Relay = lr
 		}

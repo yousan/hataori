@@ -16,8 +16,9 @@ import (
 // Readable files are always checked, even for an otherwise exempt process.
 // A zombie or dead task's permission-denied records are exempt whatever its
 // command and owner.
-// gone reports a thread whose procfs entry no longer exists; with last set,
-// the thread group leader's entry decides instead.
+// gone reports a process or thread whose procfs entry no longer exists or
+// no longer reads; with last set, an exited process is ignored and an
+// exited thread's group leader's entry decides instead.
 func (c *checker) unreadableProcess(f openFile, last bool) (ignore bool, command string, gone bool) {
 	// Mirror pack pruning also uses processes(), without a workspace root.
 	// Its immediate deletion has neither this boundary nor trash retention.
@@ -41,25 +42,30 @@ func (c *checker) unreadableProcess(f openFile, last bool) (ignore bool, command
 	}
 	// Pin this proc entry: PID reuse must not combine different processes'
 	// command and credentials. A process that exits makes the reads fail.
-	dir, err := os.OpenRoot(filepath.Join(proc, rel))
-	if err != nil && f.thread != "" && errors.Is(err, fs.ErrNotExist) {
-		// A short-lived thread may exit after lsof reports it. Ask for a new
-		// proof first; on the last attempt, its thread group leader's
-		// credentials decide under the same rules.
+	dir, stat, err := pinProc(filepath.Join(proc, rel))
+	if procExited(err) {
+		// A short-lived process or thread may exit after lsof reports it,
+		// even after its entry is pinned. Ask for a new proof first. On the
+		// last attempt, a process that has exited holds nothing, as long as
+		// procfs itself is still there; for a thread, its thread group
+		// leader's credentials decide under the same rules, and a leader
+		// that has exited too means the whole process has.
 		if !last {
 			return false, "", true
 		}
-		id = f.pid
-		dir, err = os.OpenRoot(filepath.Join(proc, f.pid))
+		if f.thread != "" {
+			id = f.pid
+			dir, stat, err = pinProc(filepath.Join(proc, f.pid))
+		}
+		if procExited(err) {
+			st, err := os.Stat(proc)
+			return err == nil && st.IsDir(), "", false
+		}
 	}
 	if err != nil {
 		return false, "", false
 	}
 	defer dir.Close()
-	stat, err := fs.ReadFile(dir.FS(), "stat")
-	if err != nil {
-		return false, "", false
-	}
 	start, end := len(id)+2, strings.LastIndex(string(stat), ") ")
 	if !strings.HasPrefix(string(stat), id+" (") || end < start {
 		return false, "", false
@@ -148,4 +154,25 @@ func (c *checker) unreadableProcess(f openFile, last bool) (ignore bool, command
 		return st.Sys().(*syscall.Stat_t).Uid == uint32(uid), command, false
 	}
 	return false, command, false
+}
+
+// pinProc opens a procfs entry and reads its stat through it. On error the
+// entry is already closed.
+func pinProc(path string) (*os.Root, []byte, error) {
+	dir, err := os.OpenRoot(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	stat, err := fs.ReadFile(dir.FS(), "stat")
+	if err != nil {
+		dir.Close()
+		return nil, nil, err
+	}
+	return dir, stat, nil
+}
+
+// procExited reports an error that shows a procfs entry's process or thread
+// has exited: its entry is gone, or, once pinned, its files say ESRCH.
+func procExited(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH)
 }

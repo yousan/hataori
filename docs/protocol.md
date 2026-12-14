@@ -19,7 +19,7 @@ Programs outside the daemon (the `hataori` command, a supervisor, a dashboard, p
 
 ## Versions
 
-The protocol version is `major.minor`, now **4.15**. Both hellos carry it.
+The protocol version is `major.minor`, now **4.19**. Both hellos carry it.
 
 - A client and a daemon whose **major** numbers differ refuse each other. The refusal names both versions, for example `protocol version mismatch: client speaks 2.0, daemon speaks 3.0`.
 - With the same major number and different minor numbers they work together.
@@ -185,7 +185,7 @@ Result: [`ChatLayout`]
 
 Starts a thread in a scope. The same `key` starts nothing twice and returns the thread the first call started.
 
-Since 3.26 a `key` that starts with `proposal:` is kept for the calls of approved proposals: any caller's `Start` or `Send` under one is `forbidden`. On a supervisor's connection whose scope's autonomy is `propose`, a `Start` that the daemon would make is not made: it is checked as far as the scope, the agent and the effort go, then stored as a proposal in the supervisor's own thread, with the agent, the model and the effort it would run with, and answered `proposed` with the proposal's number. No thread, chat thread or workspace is made, and no hook runs. A repeated `key` returns the same proposal. A person decides it with `Answer`; approved, the daemon makes the `Start` then, as the supervisor, with that model and effort, in a repository the scope's `supervisor.repos` still lists (otherwise the outcome is `failed`), its input marked and its `thread_created` and `input` naming `via` `proposal`, under a key made from the proposal, so that it starts one thread however often it is approved, also across restarts.
+Since 3.26 a `key` that starts with `proposal:` is kept for the calls of approved proposals: any caller's `Start` or `Send` under one is `forbidden`. On a supervisor's connection whose scope's autonomy is `propose`, a `Start` that the daemon would make is not made: it is checked as far as the scope, the agent and the effort go, including whether the scope permits local when worker placement is unavailable, then stored as a proposal in the supervisor's own thread, with the agent, the model and the effort it would run with, and answered `proposed` with the proposal's number. No thread, chat thread or workspace is made, and no hook runs. A repeated `key` returns the same proposal. A person decides it with `Answer`; approved, the daemon makes the `Start` then, as the supervisor, with that model and effort, in a repository the scope's `supervisor.repos` still lists (otherwise the outcome is `failed`), its input marked and its `thread_created` and `input` naming `via` `proposal`, under a key made from the proposal, so that it starts one thread however often it is approved, also across restarts.
 
 Since 3.18, when plugins handle the input hook points in the scope, the daemon runs them in the call, before it accepts the input (design, section 7.3): `before_agent_run`, then `before_prompt_build`. One that stops the input makes the call `stopped`: no thread, no chat thread and no workspace is made, and nothing is recorded; the daemon logs the stop, without the text or the reason. The text `before_prompt_build` adds reaches the agent around the input, on lines of their own; the `input` event has the input as given in `text`, and the added text in `before` and `after`. A key accepted before runs no hook again.
 
@@ -408,6 +408,24 @@ It writes a `state` event to `asleep` with reason `reopen`, then a `reopened` ev
 | `id` | integer | required | the thread's number |
 
 Result: `Reopened`
+
+### Operation `SwitchAgent`
+
+Since 4.17. Starts the next session of a worker thread that is idle or asleep on another agent, in the same workspace: its current session ends, a new one on `agent` starts with the thread's handoff as its first input, and one `session_replaced` event of reason `agent switched` records it. The thread keeps its number, links, branch and workspace, and the turns of the earlier session stay with it. The daemon composes the handoff from its own records (the thread's original order, its last final replies, the input its last turn did not answer, and the branch of a local workspace) and says that the full history can be read; the caller gives no input. A client that may not read text calls it the same way: the handoff never reaches the caller.
+
+It is checked as `Start` is for `agent` on the thread's machine: a caller whose person may not start in the thread's scope, a connection whose calls are proposals (a supervisor's under the autonomy `propose`) and a caller whose starts the scope's subscription rules refuse are answered `forbidden`; a thread of another scope is `not_found`, and a disabled scope `disabled`. An unknown agent and an unknown effort are answered `error`. It is answered `refused` for the agent the thread runs on now, an agent the thread's machine does not offer, a thread that is not an ordinary worker's (a supervisor's own thread, a conversation, a look-up, any confined thread), a thread taken in from a window (`TakeIn`) and a thread with no workspace yet. A thread with a running turn, an open request, input no turn has reported, a deferred input on its way or a start that waits for a machine is answered `busy`. None of these changes anything. The same `key` switches once: a key accepted before switches nothing again and returns the session it started.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `id` | integer | required | the thread's number |
+| `key` | string | required | makes the call safe to repeat |
+| `agent` | string | required | the registered name of the agent the next session runs on |
+| `model` | string | optional | the model; absent for the agent's configured one |
+| `effort` | string | optional | the effort; absent for the agent's configured one |
+
+Result: integer
+
+The new session's number. A daemon before 4.17 answers `not_supported`; the project's client does not send it to one.
 
 ### Operation `TakeIn`
 
@@ -1855,6 +1873,14 @@ does not claim arbitrary command exactly-once execution.
 | `action` | string | required | action being held, dispatched or refused |
 | `state` | string | required | pending, dispatched or refused |
 | `reason` | string | required | bounded explanation of the action's outcome |
+| `reason_code` | string | optional | for a `refused` held action, the same reason as a stable code, listed below; since 4.16 |
+
+Since 4.16 a held action that is refused when it is replayed (`send`, `answer` or `stop`) carries `reason_code`, and `reason` keeps the same words as before. Other refusals, such as a withdrawn `initial input` or `pending input`, carry no code. A chat front end shows the reason in its own language from a code it knows. It shows a generic reason for a code it does not know, and it never translates `reason`: for an event without a code, written before 4.16 or by a producer that gives none, it shows `reason` unchanged. The codes and their `reason`:
+
+- `unauthorized`: `current person, scope or operation no longer authorizes this action`
+- `not_open`: `the original request is no longer open`
+- `changed`: `the original session, run, turn or request changed`
+- `unsafe`: `the queued action could not safely target its original operation; it was not retried`
 
 ### Event `placement`
 
@@ -1976,7 +2002,27 @@ Since 3.35. The chat service, or its driver, refused a row of the chat front end
 | `before` | string | optional | text the plugins' `before_prompt_build` handlers added before the input, which the agent got on lines of their own before `text`; absent when none did; since 3.18 |
 | `after` | string | optional | the same, after it; since 3.18 |
 | `via` | string | optional | the way of the daemon's own it came through when it came through no link: `dashboard` for input given in the dashboard; `terminal` for the prompt of a turn typed at the agent's terminal, when the agent reports it, written right after that turn's `turn_started` with the owner as `principal` and no `from` or `link` (since 3.24); `proposal` for the supervisor's input that a person approved as its proposal, with the supervisor as `principal` and `from` (since 3.26); absent for input through a link, from the control socket and from the supervisor's own sends; since 3.23 |
-| `files` | array | optional | attachment results, in service order: each has `name` and either `path` (only the generated copy name, no filesystem directory) or `reason` (skipped); no source URL; scope-file copies also carry optional `size` (bytes, zero when absent) and `sha256` (lowercase SHA-256) since 4.10; text, omitted for a reader without text access; since 4.5 |
+| `files` | array | optional | attachment results, in service order: each has `name` and either `path` (only the generated copy name, no filesystem directory) or `reason` (skipped); no source URL; scope-file copies also carry optional `size` (bytes, zero when absent) and `sha256` (lowercase SHA-256) since 4.10; a skipped file also carries optional `reason_code`, the same reason as a stable code, listed below, since 4.18; text, omitted for a reader without text access; since 4.5 |
+
+Since 4.18 a skipped file in `files` carries `reason_code`, chosen where the file was skipped, and `reason` keeps the same words as before. A delivered file has no code. A file skipped before 4.18 has none either, also when the same message is resolved again later: its `reason` is not sorted into a code. A front end shows a skipped file's reason in its own language from the code, and shows a generic reason for a file without a code or with a code it does not know: it does not translate `reason`. The codes have no parameters. The codes and their `reason`:
+
+- `attachmentreason.skip.confined`: `attachments for confined sessions are not enabled`
+- `attachmentreason.skip.remote`: `attachments for remote workers are not enabled`
+- `attachmentreason.skip.storage_unavailable`: `attachment storage is unavailable`
+- `attachmentreason.skip.identity_missing`: `attachment message identity is missing`
+- `attachmentreason.skip.copy_changed`: `the saved copy changed or is unavailable`
+- `attachmentreason.skip.copy_expired`: `copy expired at session storage limit`
+- `attachmentreason.skip.count_limit`: `too many files (limit 10)`
+- `attachmentreason.skip.cannot_fetch`: `the chat service cannot fetch attachments`
+- `attachmentreason.skip.not_fetched`: `not fetched`
+- `attachmentreason.skip.file_limit`: `file byte limit (8 MB)`
+- `attachmentreason.skip.message_limit`: `message byte limit (20 MB)`
+- `attachmentreason.skip.unsupported_type`: `unsupported file type`
+- `attachmentreason.skip.type_mismatch`: `file type does not match its name`
+- `attachmentreason.skip.storage_prepare`: `attachment storage cannot be measured or prepared`
+- `attachmentreason.skip.session_limit`: `session storage limit (100 MB), no safe copy to remove`
+- `attachmentreason.skip.create_failed`: `a new attachment file could not be created`
+- `attachmentreason.skip.save_failed`: `the attachment copy could not be saved`
 
 ### Event `input_failed`
 
@@ -2027,7 +2073,7 @@ Since 3.39. Input of a conversation with the supervisor waits for others (`Send`
 | `link` | object | optional | the link it came through, as in `input`; since 3.6 |
 | `request` | string | optional | the request it answers, as in `request`; since 3.9 |
 | `via` | string | optional | as in `input`; since 3.23 |
-| `files` | array | optional | attachment results, in service order: each has `name` and either `path` (only the generated copy name, no filesystem directory) or `reason` (skipped); no source URL; scope-file copies also carry optional `size` (bytes, zero when absent) and `sha256` (lowercase SHA-256) since 4.10; text, omitted for a reader without text access; since 4.5 |
+| `files` | array | optional | attachment results, in service order: each has `name` and either `path` (only the generated copy name, no filesystem directory) or `reason` (skipped); no source URL; scope-file copies also carry optional `size` (bytes, zero when absent) and `sha256` (lowercase SHA-256) since 4.10; a skipped file also carries optional `reason_code` since 4.18, as in `input`; text, omitted for a reader without text access; since 4.5 |
 
 ### Event `stop`
 
@@ -2172,6 +2218,10 @@ Since 4.12 a `failed` outcome of an approved proposal carries `reason_code`, and
 - `unknown_agent`: `unknown agent`
 - `unknown_effort`: `unknown effort`
 - `input_copies`: `the required file copies could not be verified or stored`
+- `scope_machine_forbidden` (since 4.19): `the scope does not permit the local machine`
+- `machine_not_configured` (since 4.19): `the requested machine is not configured`
+- `machine_refused` (since 4.19): `the requested machine refused the start`
+- `supervisor_thread_open` (since 4.19): `another supervisor's own thread of the scope is open`
 - `no_input`: `the thread takes no input in its state`
 
 A deferred proposal's `failed` outcome carries no code yet.
@@ -2242,7 +2292,7 @@ A turn failed with reason `login`, and a login outage of the agent opened. An ag
 
 ### Event `session_replaced`
 
-The agent no longer had the conversation, or, since 3.28, a start that files blocked goes on: the owner let them through (`Trust`), or a person chose to start without the repository's settings (`StartWithoutSettings`), or, since 4.14, a person switched an idle worker thread to another agent; a new session started in the same workspace. A switch ends the earlier session with no `state` event: the thread goes on in the new one, and the turns the earlier session ran stay with it.
+The agent no longer had the conversation, or, since 3.28, a start that files blocked goes on: the owner let them through (`Trust`), or a person chose to start without the repository's settings (`StartWithoutSettings`), or, since 4.14, a person switched an idle worker thread to another agent (since 4.17 with `SwitchAgent`); a new session started in the same workspace. A switch ends the earlier session with no `state` event: the thread goes on in the new one, and the turns the earlier session ran stay with it.
 
 | Field | Type | Presence | Meaning |
 |---|---|---|---|

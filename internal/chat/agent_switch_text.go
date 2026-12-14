@@ -29,6 +29,8 @@ var loadAgentSwitchText = sync.OnceValues(func() (*textcatalog.Catalog, error) {
 type agentSwitchLine string
 
 const (
+	// agentSwitchSwitched: the thread switched to the requested agent.
+	agentSwitchSwitched agentSwitchLine = "switched"
 	// agentSwitchMoved: the thread moved to the agent because its own
 	// agent's usage window is used up.
 	agentSwitchMoved agentSwitchLine = "moved"
@@ -41,6 +43,7 @@ const (
 )
 
 var agentSwitchLineIDs = map[agentSwitchLine]string{
+	agentSwitchSwitched:   "agentswitch.switched",
 	agentSwitchMoved:      "agentswitch.moved",
 	agentSwitchPending:    "agentswitch.pending",
 	agentSwitchNotApplied: "agentswitch.not_applied",
@@ -91,13 +94,10 @@ func agentSwitchText(language string, kind agentSwitchLine, agent, reason string
 	return catalog.Render(id, language, params)
 }
 
-// movedLine is the line of e, a session_replaced event, when it records
-// the move of a worker thread to its scope's fallback agent
-// (core.WorkerFallbackMove): agentSwitchMoved in the scope's language, in
-// place of the line of a replaced conversation. It reports false for any
-// other event, which keeps its line. The line comes from the event, so the
-// thread gets it once.
-func (f *FrontEnd) movedLine(ctx context.Context, e control.Event) (string, bool, error) {
+// agentSwitchedLine renders an agent switch in the scope's language. A recorded
+// worker fallback move keeps its usage-window line; other switches name the
+// requested agent. Other replacement reasons keep their existing line.
+func (f *FrontEnd) agentSwitchedLine(ctx context.Context, e control.Event) (string, bool, error) {
 	var d struct {
 		NewSession int64  `json:"new_session"`
 		Reason     string `json:"reason"`
@@ -107,14 +107,18 @@ func (f *FrontEnd) movedLine(ctx context.Context, e control.Event) (string, bool
 		return "", false, nil
 	}
 	sid, ok, err := core.WorkerFallbackMove(ctx, f.Outbox.Store.DB, e.Scope, e.Thread)
-	if err != nil || !ok || sid != d.NewSession {
+	if err != nil {
 		return "", false, err
+	}
+	kind := agentSwitchSwitched
+	if ok && sid == d.NewSession {
+		kind = agentSwitchMoved
 	}
 	language, err := f.ScopeLanguage(e.Scope)
 	if err != nil {
 		language = "en"
 	}
-	text, err := agentSwitchText(language, agentSwitchMoved, d.Agent, "")
+	text, err := agentSwitchText(language, kind, d.Agent, "")
 	if err != nil {
 		return "", false, err
 	}

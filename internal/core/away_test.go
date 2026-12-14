@@ -184,6 +184,22 @@ func TestAwayQueuedActionsRecheckAuthorityScopeAndOriginalTargets(t *testing.T) 
 			if state != "refused" {
 				t.Fatalf("refusal invisible %q", state)
 			}
+			// The refusal's event carries its code next to the same words.
+			var refused []map[string]any
+			for _, ev := range f.eventsOf(t, id, "machine_action") {
+				if ev["state"] == "refused" {
+					refused = append(refused, ev)
+				}
+			}
+			want := map[string]string{"person revoked": "unauthorized", "scope disabled": "unauthorized", "turn changed": "unsafe", "question withdrawn": "not_open"}[mode]
+			if len(refused) != 1 || refused[0]["reason_code"] != want {
+				t.Fatalf("refused events %v, want one with code %q", refused, want)
+			}
+			var stored string
+			f.core.Store.DB.QueryRow(`SELECT reason FROM machine_held_actions`).Scan(&stored)
+			if stored == "" || refused[0]["reason"] != stored {
+				t.Fatalf("event reason %v, stored %q", refused[0]["reason"], stored)
+			}
 		})
 	}
 }

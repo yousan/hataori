@@ -1,7 +1,7 @@
 # Outgoing file refusal notices
 
-Issue #1761 (a data-only cut of #1736). `inventory.json` records the inspected
-commit, producer path/function, all four outgoing notice expressions, parameter
+Issue #1761 (a data-only cut of #1736); the confined-thread notice was added with #2287. `inventory.json` records the inspected
+commit, producer path/function, all five outgoing notice expressions, parameter
 preparation and explicit exclusions. Only application-owned notice text is
 cataloged. These synthetic examples are not agent/service-output captures.
 

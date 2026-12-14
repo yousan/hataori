@@ -33,6 +33,10 @@ func isReadFailure(err error) bool {
 	return errors.As(err, &r) && !errors.Is(err, ErrForbidden) && !errors.Is(err, ErrNotFound)
 }
 
+// IsReadFailure reports whether err says only that a store read failed. Such
+// a read decided nothing: the caller keeps the record and tries it again.
+func IsReadFailure(err error) bool { return isReadFailure(err) }
+
 // pendingCheckFailed classifies the error of a read RevalidatePending makes
 // itself: every failure of such a read is undecided. A missing row has
 // nothing left to keep, and a decision stays what it is.

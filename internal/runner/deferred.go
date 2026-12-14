@@ -193,8 +193,14 @@ func (r *Runner) actDeferred(lv *live, a agent.Actions) (bool, error) {
 		}
 		return r.setWrittenTx(context.Background(), tx, lv, []string{input}, true, a.InputText)
 	})
-	if err != nil || denied != nil {
+	if denied != nil && !core.IsReadFailure(denied) {
 		return refuse("deferred authorization, target, question or frozen receiver changed before input")
+	}
+	if err != nil {
+		// A failed read or a failed commit decided nothing: the record stays
+		// accepted. Reconstruct the held input and freeze it at the next poll.
+		lv.warmPending, lv.pending = true, true
+		return true, err
 	}
 	r.at("deferred frozen")
 	return true, r.submitDeferred(lv, c, input, b)

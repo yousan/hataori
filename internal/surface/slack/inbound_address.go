@@ -27,7 +27,8 @@ type inboundThreadRoot struct {
 }
 
 // inboundAddressMessage contains normalized facts supplied by the caller. A
-// channel post has no Root; replies (including broadcasts) require one. Edits
+// channel post has no Root; replies (including broadcasts) require one whose
+// ID differs from the message's own. Edits
 // and deletes may name a root but never produce input. Author is already
 // classified and must carry an ID: a zero Author refuses the projection.
 // Text is already decoded. Direct and Service are independent facts.
@@ -68,6 +69,11 @@ func projectInboundAddress(m inboundAddressMessage) (surface.Inbound, bool, erro
 	case inboundReply, inboundReplyBroadcast:
 		if m.Root == nil {
 			return surface.Inbound{}, false, errors.New("slack: reply requires a thread root")
+		}
+		// A root message is not a reply inside its own thread. Deciding
+		// whether it is a channel post is the caller's classification.
+		if m.Root.ID == m.ID {
+			return surface.Inbound{}, false, errors.New("slack: reply cannot be its own thread root")
 		}
 		conv.Thread = m.Root.ID
 	case inboundEdit, inboundDelete:

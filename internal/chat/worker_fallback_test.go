@@ -15,7 +15,7 @@ import (
 // A thread that moved to its scope's fallback agent (core.WorkerFallbackMove)
 // posts the one line of the move, in the scope's language, for the
 // session_replaced event of the move, and nothing more for it; an agent
-// switch that is not the move keeps the line of a replaced conversation.
+// switch that is not the move names the requested agent.
 func TestAWorkerFallbackMovePostsOneLine(t *testing.T) {
 	f := newFront(t, workspaces{})
 	sc := f.fe.Scopes[channel]
@@ -55,7 +55,7 @@ func TestAWorkerFallbackMovePostsOneLine(t *testing.T) {
 	replaced(1, 2, "other", false) // a switch someone asked for
 	replaced(2, 3, "spare", true)  // the move
 	replaced(3, 4, "spare", false) // a later switch, not the move
-	want := "the prompt|" + ReplacedLine + "|" + moved + "|" + ReplacedLine
+	want := "the prompt|このスレッドは other に切り替わりました。|" + moved + "|このスレッドは spare に切り替わりました。"
 	var got string
 	waitFor(t, want, func() bool {
 		got = posts()

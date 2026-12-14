@@ -13,6 +13,12 @@ func TestAgentSwitchText(t *testing.T) {
 		reason string
 		want   func(agent string) want
 	}{
+		{"switched", agentSwitchSwitched, "", func(a string) want {
+			return want{
+				"This thread switched to " + a + ".",
+				"このスレッドは " + a + " に切り替わりました。",
+			}
+		}},
 		{"moved", agentSwitchMoved, "", func(a string) want {
 			return want{
 				"This thread moved to " + a + " because its agent's usage window is used up.",

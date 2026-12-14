@@ -26,6 +26,7 @@ type agentSwitchCatalogEntry struct {
 
 // agentSwitchParams lists every entry of the family with its parameters.
 var agentSwitchParams = map[string][]string{
+	"agentswitch.switched":              {"agent"},
 	"agentswitch.moved":                 {"agent"},
 	"agentswitch.pending":               {"agent"},
 	"agentswitch.not_applied":           {"agent", "reason"},
