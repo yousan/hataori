@@ -8,7 +8,7 @@ document. Every live result below starts as `NOT RUN`.
 ## Source revision and execution gates
 
 Repository links, existing names and commands were checked against merged
-`main` at `58cce2ae59af5a8be9c5120fdd1cde8f4218ea30`. Before execution, record
+`main` at `7b69699ac2d9e1ff22ab93c0ccf5b91964de9b42`. Before execution, record
 the tested commit and recheck differences from that revision in the sources
 below. `git rev-parse HEAD`, `hataori version` and `claude --version` identify
 the source and installed programs; they are future run steps here.
@@ -79,8 +79,8 @@ a login, installation or an unapproved API/settings change. Stop after any
 unexpected delivery, unexpected identity mismatch or possible work loss; do
 not repair or retry the input to make a case pass. For the intentional negative
 identity cases I2/I3, first recheck fixture isolation, then continue only to
-collect the expected refusal and absence of side effects. API-off is an operator-prepared state,
-not permission to change the user's settings.
+collect the expected refusal and absence of side effects. API-off is an
+operator-prepared state, not permission to change the user's settings.
 
 ## Cases and criterion mapping
 
@@ -198,8 +198,9 @@ separately if only the former is available.
 ### I2. Foreground process no longer matches the report
 
 Action: retain the genuine I1 report, then suspend/end the fixture agent or
-replace the foreground job with `REPLACEMENT` in the same fixture session. Observe
-the new foreground group without refreshing the report to hide staleness.
+replace the foreground job with `REPLACEMENT` in the same fixture session.
+Observe the new foreground group without refreshing the report to hide
+staleness.
 Probe the later holder's take-in and input check using the stale reported
 agent, with harmless receiver instrumentation, not executable shell text.
 Capture: `I2-before`, `I2-after`, `I2-refusal` and `I2-no-effects`.
