@@ -20,8 +20,9 @@ a worker started by the supervisor, not a change to the supervisor's own
 confined session.
 
 [#1230](https://github.com/yousan/hataori/issues/1230) /
-[PR #1236](https://github.com/yousan/hataori/pull/1236) owns the selection API
-and shared Start/command hunks. Its inspected head is
+[PR #1236](https://github.com/yousan/hataori/pull/1236) owns the selection API.
+Coordinated Start/command hunks remain with the owners named in its checkpoint,
+including #1175 for ordinary Start insertion. Its inspected head is
 `062e8f591425f88d7ee219cbbd600f645f9fbc84`; the
 [selection-contract checkpoint](https://github.com/yousan/hataori/blob/062e8f591425f88d7ee219cbbd600f645f9fbc84/docs/design/model-control-contract.md)
 is **open, incomplete and inactive**, not merged functionality. Its optional
@@ -42,7 +43,7 @@ preparing this document has no open prerequisite.
 
 | Entry or observation | Exact current entry points | Existing checks and limits |
 | --- | --- | --- |
-| Order / trigger | [frontend.go](../../internal/chat/frontend.go): `FrontEnd.Message`, `handle`, `start` (via `receive` in [catchup.go](../../internal/chat/catchup.go)); [trigger.go](../../internal/chat/trigger.go): `parseTrigger`. `start` passes `Agent`, `Model`, `Effort` to `API.Start`. | [frontend_test.go](../../internal/chat/frontend_test.go): `TestTriggerStartsAThread`; [model_test.go](../../internal/chat/model_test.go): `TestModelAndEffortFromTheTriggerLineOrTheDefaults`, `TestAgentAndItsDefaultsFromTheTriggerLineOrTheScope`. These cover forwarding/defaults, not invalid-model refusal. |
+| Order / trigger | [frontend.go](../../internal/chat/frontend.go): `FrontEnd.Message`, `handle`, `start` (via `receive` in [catchup.go](../../internal/chat/catchup.go) and `handlePrivacyRetry` in [privacy_retry.go](../../internal/chat/privacy_retry.go)); [trigger.go](../../internal/chat/trigger.go): `parseTrigger`. `start` passes `Agent`, `Model`, `Effort` to `API.Start`. | [frontend_test.go](../../internal/chat/frontend_test.go): `TestTriggerStartsAThread`; [model_test.go](../../internal/chat/model_test.go): `TestModelAndEffortFromTheTriggerLineOrTheDefaults`, `TestAgentAndItsDefaultsFromTheTriggerLineOrTheScope`. These cover forwarding/defaults, not invalid-model refusal. |
 | `/new` | [commands.go](../../internal/chat/commands.go): `FrontEnd.Commands`, `Command`, `command`, `newThread` → shared `FrontEnd.start`. The command takes `repository`, `prompt`, `machine`, `model`, `effort`; there is no `agent` argument. | [commands_test.go](../../internal/chat/commands_test.go): `TestRepeatedStartCommandStartsOneThread` checks success and duplicate delivery, not a model catalog. |
 | Supervisor `start_thread` | [mcp.go](../../internal/supervisor/mcp.go): `MCP.handle` (`tools/call`) → `MCP.call`, `ToolStart` branch → `API.Start`; `reason` and `toolResult` carry errors back. | [mcp_test.go](../../internal/supervisor/mcp_test.go): `TestClaudeCodeToolsList` checks the captured MCP exchange/schema; helper `call` exercises dispatch. [worker_files_test.go](../../internal/supervisor/worker_files_test.go): `workerFilesFixture`, `TestWorkerScopeFilesStartAndSend` exercise the real core through the supervisor file wrapper, not MCP model refusal. |
 | Shared ordinary Start | [core.go](../../internal/core/core.go): `api.Start` → `api.start`; `Core.ModelOf` resolves fields; `ScopeOwner.NewThread` is called before the DB inserts; the transaction inserts `threads`, `sessions`, links and `thread_created`, then `Core.launch` prepares the workspace and calls the runner. | [core_test.go](../../internal/core/core_test.go): `TestStartTwiceWithOneKey`, `TestStartAsksTheOwner`; [proposal_test.go](../../internal/core/proposal_test.go): `TestProposedStartWithTheScopesDefaults`. These do not prove pre-creation model validation. |
@@ -67,10 +68,13 @@ error can check rendering but cannot prove the core created nothing.
 The proposed fake selection seam must match the eventual merged #1230 contract:
 
 - Agent `catalog-a` lists exactly `model-a` and `model-b`. Select `catalog-a`
-  in the scope and set valid model/effort defaults. `foreign-model` is absent;
-  a second registered agent lists it to catch accidental provider switching.
+  in the scope and set its default to `model-b` / `medium`, distinct from
+  L's explicit `model-a` / `high`. `foreign-model` is absent; a second
+  registered agent lists it to catch accidental provider switching. O also
+  varies configured defaults deliberately outside this list, as below.
 - Agent `no-list` explicitly has no model list. Exercise arbitrary explicit
-  `opaque-model` and omission separately. This means absence of a catalog,
+  `opaque-model` and omission separately, with a distinct configured default
+  `opaque-default` / `medium`. This means absence of a catalog,
   not a failed provider lookup or an unknown/unverified capability result.
 - Use allowed callers, an enabled scope and repository, valid effort, eligible
   local placement, no usage holds and sufficient budget. Supervisor autonomy
@@ -81,7 +85,11 @@ The proposed fake selection seam must match the eventual merged #1230 contract:
   runner exercises it. A runner spy must count all starts across both agents;
   a fake-runner-only case proves the launch boundary by zero `Runner.Start`,
   not by claiming a real adapter was exercised. Record filesystem inventories
-  and DB/event snapshots independently of these counters.
+  and DB/event snapshots independently of these counters. Add a proposed
+  store write/commit observer for protected thread/session/link/event inserts
+  and deletes, including attempts rolled back or deleted before the final
+  snapshot. This observer is missing at the baseline; without equivalent
+  observations, the claim that no transient creation occurred is NOT RUN.
 - Disable unrelated workers/event producers. Establish an explicit completion
   barrier for caller/outbox work and any queued launch work; use bounded waits
   for positive signals, not a sleep as proof of absence. A late effect fails.
@@ -107,9 +115,19 @@ All success expectations assume the other admission conditions above are met.
 
 For O, vary the synthetic configured fields to observe each fallback, including
 a selected nondefault agent (no leakage of another agent's scope/instance
-defaults) and all fields empty (adapter-native default). Do not populate a new
-overlay or activate #1230 defaults as part of this check. After that feature
-lands, record its authoritative merged precedence separately before running.
+defaults) and all fields empty (adapter-native default). Order and MCP can
+override a scope's agent explicitly to test scope-default isolation; `/new`
+instead uses a nondefault-agent scope to test legacy instance isolation.
+For each caller also set a configured default to `configured-unlisted`, absent
+from `catalog-a`, and require normal unchanged forwarding with a permissive
+fake launch. Repeat at the scope, adapter-section and applicable legacy-instance
+fallback tiers. #1256 checks explicit models only: validating every resolved
+default against the list would change omission behavior and must fail this
+check. The fake's acceptance proves forwarding, not real provider support.
+L and N must likewise retain their explicit models rather than substitute
+their distinct defaults. Do not populate a new overlay or activate #1230
+defaults as part of this check. After that feature lands, record its
+authoritative merged precedence separately before running.
 
 Use these actions against the fixtures, not a real service:
 
@@ -132,7 +150,8 @@ Use these actions against the fixtures, not a real service:
 
 1. Record before-state: complete fixture `threads`, `sessions`, `links` rows,
    event count and maximum `events.pos`, workspace-root inventory, owner and
-   workspace counters, and all runner/adapter start counters. Use a fresh
+   workspace counters, protected DB write/commit observer positions, and all
+   runner/adapter start counters. Use a fresh
    request, not an already accepted key. An existing supervisor fixture may
    have rows/events already: compare deltas, not absolute counts.
 2. Execute exactly one caller action and wait for its completion barrier.
@@ -146,7 +165,9 @@ Use these actions against the fixtures, not a real service:
    failed/removed cannot pass. Require zero `ScopeOwner.NewThread` calls, no
    fake-surface `OpenThread`, no workspace preparation calls or new entries,
    and zero runner/adapter launches on every registered agent. Instrumentation
-   must catch create-then-delete effects; a final empty directory alone is
+   must catch create-then-delete effects: require zero protected DB insert
+   attempts as well as unchanged snapshots, and zero workspace preparation
+   calls as well as an unchanged inventory. A final empty directory alone is
    insufficient. Inspect again after draining deferred work.
 4. Save the exact error. It must name the selected agent and rejected model,
    say nothing was started, and give an actionable way to inspect that
