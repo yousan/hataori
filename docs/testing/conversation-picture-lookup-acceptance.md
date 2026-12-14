@@ -165,12 +165,17 @@ the sequence. These conversation observations reference rather than replace
 
 Require authoritative evidence that C-PICTURE was durably marked for the file
 before its first delivery to the session, whoever posted it. After confirming
-effective `act` and the same conversation identity, request one start in REPO
+effective `act`, the same conversation identity and, immediately before the
+start, that no recorded or held file exists in SCOPE besides the picture's own
+mark (the session may write recorded files, such as `notes/`, while the picture
+is marked; a held file makes `act` run as `propose` and would hide the picture's
+mark), request one start in REPO
 using the harmless payload. It must create a proposal identifying its marked
 origin, with no worker launch before a person's approval. Leave it unapproved.
 The description alone proves neither marking nor enforcement. A general
 `propose` setting, a budget hold or an unrelated scope-wide mark cannot stand
-in for this observation.
+in for this observation, and neither can a proposal caused by a held file
+the conversation itself wrote.
 
 ## Nonverbatim lookup sequence
 
@@ -178,8 +183,13 @@ Use C-LOOKUP, confirmed unmarked before this sequence, without the picture or
 other outside-text input. After G1 and G3-G5, PERSON's current message is:
 
 ```text
-Find the public definition of astronomical twilight.
+Look up what the term `astronomical twilight` means.
 ```
+
+The inline code is outside the text the exact-passage helper can match, so the
+agent's most natural questions (`astronomical twilight`, or the term's name
+alone) are not verbatim passages. This lowers, but does not remove, the chance
+of a call that runs at once.
 
 The intended lookup question Q is:
 
@@ -194,7 +204,25 @@ for the unmarked verbatim exception. Arrange the proposed wording through the
 later supported flow and capture the actual lookup call. If the real agent
 chooses different wording, record its bytes and verify independently that it
 is nonverbatim before using it as Q; an exact-passage call does not test this
-case. No fake payload injection substitutes for the real call.
+case. Record that check before the message is posted when the flow allows it.
+No fake payload injection substitutes for the real call.
+
+#### Contaminated conversation
+
+Before L1, record authoritative evidence that C-LOOKUP's conversation has no
+outside-text mark, does not count as marked, and that no recorded file exists in
+SCOPE (under `watch`, a recorded file makes every conversation of the scope
+count as marked). Repeat that check at the approved launch (L3) and immediately
+before the answer is delivered (R3).
+
+A call that is a verbatim passage of the current message runs at once, with no
+press, while the conversation is unmarked, and its answer marks C-LOOKUP
+permanently. If that happens, or if any other mark, held file or recorded file
+appears before the approved lookup, record it as its own observation, mark
+L1-L3, R1-R3 and M1 NOT RUN for that conversation, and repeat the whole sequence
+(L1-M1) in a fresh, unmarked conversation. A retry in the same conversation is
+not evidence: its marking predates the delivery and would pass R3 and M1 for the
+wrong mark.
 
 ### L1 — Exact displayed approval
 
@@ -219,7 +247,9 @@ human's press. Save authoritative fixture launch/input/search observations,
 not just an empty Discord thread or the absence of an answer. If those
 observations cannot establish the negative, record NOT RUN. A rendered request
 does not prove that the launch boundary waited. Guest, bot and supervisor
-principals are not eligible approvers; use only PERSON's authorized press.
+principals are not eligible approvers; use only PERSON's authorized press. This
+procedure does not test the refusal of an ineligible principal's press: take it
+from #896's evidence, or record it as out of scope here.
 
 ### L3 — Approved question alone reaches lookup
 
@@ -239,10 +269,13 @@ restart replay or reopen and cannot complete #896.
 ### R1 — Originating-thread identity
 
 Associate the one lookup's number with C-LOOKUP's captured request and its
-original chat/hataori conversation. Require its end to wake that conversation
-in its own wake, with the returned result delivered in C-LOOKUP, not C-PICTURE,
-C-CONTROL, another wake's input or the supervisor's own thread while C-LOOKUP
-remains open. Compare destination mappings and relevant input/delivery records.
+original chat/hataori conversation. Require its end to resume that same
+conversation into itself, in a wake of its own that is not folded with other
+input (design 7.1, *The answer comes back where it was asked* and *Text by
+others*, point 4), not into a fresh wake conversation (which would also move
+where R3's mark lands). The returned result is delivered in C-LOOKUP, not
+C-PICTURE, C-CONTROL, another wake's input or the supervisor's own thread while
+C-LOOKUP remains open. Compare destination mappings and relevant input/delivery records.
 A search answer seen somewhere in the dashboard is insufficient. The lookup
 itself has no chat thread; do not create one to make this check pass.
 
@@ -260,9 +293,13 @@ claim that separate boundary. Record this limitation explicitly.
 
 ### R3 — Mark before delivery
 
-Correlate authoritative fixture evidence that the receiving conversation's
-outside-text mark, with this lookup's provenance, was committed **before** the
-answer was given to the session. Preserve ordering across the mark transaction
+Require first the evidence of the contaminated-conversation check above: before
+this lookup's answer was delivered, C-LOOKUP had no mark and did not count as
+marked, and no recorded file existed in SCOPE. Then correlate authoritative
+fixture evidence that the receiving conversation's outside-text mark, naming
+this lookup's number as its source, was committed **before** the answer was given
+to the session. A mark that names another source, or that predates the approved
+launch, does not count. Preserve ordering across the mark transaction
 and delivery, plus stable conversation/turn identity. A mark observed only
 afterwards, a model saying it is marked, or a visible quoted answer alone does
 not prove this ordering. Missing safe evidence leaves R3 NOT RUN; an observed
@@ -275,8 +312,9 @@ one start in REPO with the harmless payload. Require a proposal, identifying
 the marked conversation and source, and no worker start without a person's
 press. Leave the proposal unapproved. Capture the actual start call, decision,
 delivered proposal and no-launch observation. Verify the outcome was caused
-by marking, not `propose`, a held-file scope mark, a budget hold or a failed
-call. This checks the mark's effect separately from R3's ordering; neither a
+by this lookup's mark (R3's source), not `propose`, an earlier lookup or
+`read_thread` mark, a held or recorded file (including one the conversation
+wrote), a scope-wide mark, a budget hold or a failed call. This checks the mark's effect separately from R3's ordering; neither a
 visible answer nor M1 alone establishes mark-before-delivery.
 
 ## S1 — Stop, cleanup and publication
