@@ -28,7 +28,7 @@ current ownership before any future run.
 | [`dashboardsetup.Service`](../../internal/dashboardsetup/setup.go) (#1147) | Current-owner-only local setup: plan, apply an exact reference/version, status, resume, cancel; `Ready` observes the running listener. It handles the loopback listen value only, not a remote route plan. |
 | [Chat link delivery](../../internal/chat/dashboard.go), [Discord command finish](../../internal/surface/discord/command_finish.go) (#1142, PR #1145) | One link per command, sent only by direct message; a durable delivery receipt (never the link); success dismisses the deferred response; DM failure answers the requester privately without a link; retries never mint or resend. |
 | [#1149](https://github.com/yousan/hataori/issues/1149) | Owner decisions and member sign-in (PR #1163 merged). Its acceptance is held on a recorded failed actual-main macOS run; see "Execution gates". |
-| [#1321](https://github.com/yousan/hataori/issues/1321) | The separate member route. Out of scope here: no case below covers member resume or grants. |
+| [#1321](https://github.com/yousan/hataori/issues/1321) | The separate member route. Its merged pure advice helper, [`dashboardresume`](../../internal/dashboardresume/resume.go) (#1557), is member-only and unwired. Out of scope here: no case below covers member resume or grants. |
 
 ## Execution gates (separate from this documentation task)
 
@@ -77,23 +77,35 @@ decided or waived by this document.
 
 ## Synthetic fixtures and aliases
 
-All values are synthetic. Never substitute real host names, addresses, IDs,
-tokens or links in the public record; keep any private alias map private.
+All values are synthetic and come from merged test fixtures. Never substitute
+real host names, addresses, IDs, tokens or links in the public record; keep any
+private alias map private.
 
-| Alias | Meaning | Synthetic value |
+| Alias | Meaning | Exact synthetic value |
 | --- | --- | --- |
-| `C0` | Source configuration with a loopback `dashboard.listen` and a `dashboard.web` listener named `dashboard.example.test` | Fixture bytes, as in the existing tests |
-| `C1` | `C0` with one unrelated byte-level change (a different source version) | Fixture bytes |
-| `B` | Binding: instance `I`, scope `S`, requester `O` (the current owner) | Three 64-hex fingerprints, for example `aaaa…`, `bbbb…`, `cccc…` |
-| `B-other` | `B` with requester `M` (a non-owner), with scope `S2`, or with instance `I2` | One fingerprint changed per case |
-| `Q1`, `Q2` | Request IDs | Random 128-bit lowercase hex; never derived from inputs |
-| `P-ssh` | Route `ssh-forward`, device `computer`, URL `http://127.0.0.1:9000` | Built by `PlanRemoteDashboard(C0, …)` |
-| `P-vpn` | Route `private-vpn`, device `phone`, URL `https://dashboard.example.test` | Built from `C0` |
-| `P-https` | Route `internal-https`, device `computer`, URL `https://dashboard.example.test` | Built from `C0` |
-| `P-public` | Route `internal-https`, device `phone`, URL `https://203.0.113.10` (public documentation address) | Must be rejected at planning |
-| `L-local` | Observed loopback listener, bound `127.0.0.1:<p>` | Started by the fixture server |
-| `L-web` | Observed web listener for `dashboard.example.test`, direct or behind expected proxy peer `127.0.0.1` | Started by the fixture server |
+| `C0` | Source configuration for planning and repository cases | The `source` constant in [`internal/dashboardplan/repository_test.go`](../../internal/dashboardplan/repository_test.go), byte for byte |
+| `C1` | A changed source version | `C0` with `"idle":"30m"` replaced by `"idle":"45m"`; nothing else changes |
+| `T0`, `E` | Clock and request expiry | `T0` = `2026-01-01T00:00:00Z`; `E` = `T0` + 1 hour, as in `newFixture` |
+| `B` | Binding: instance `I`, scope `S`, requester `O` (the current owner) | `I` = 64 × `1`, `S` = 64 × `2`, `O` = 64 × `3`, as in `newFixture` |
+| `B-other` | `B` with exactly one field changed: requester `M`, scope `S2` or instance `I2` | The changed field becomes 64 × `4` |
+| `Q1`, `Q2` | Request IDs | `Q1` = 32 × `a` (the fixture's ID), `Q2` = 32 × `b`. Fixed only in fixtures: an integrated caller must generate random 128-bit IDs |
+| `P-ssh` | `PlanRemoteDashboard(C0, {ssh-forward, computer, http://127.0.0.1:9000})` | Built, not hand-written |
+| `P-vpn` | `PlanRemoteDashboard(C0, {private-vpn, phone, https://dashboard.example.test})` | Built from `C0` |
+| `P-https` | `PlanRemoteDashboard(C0, {internal-https, computer, https://dashboard.example.test})` | Built from `C0` |
+| `P-public` | Choice `{internal-https, phone, https://203.0.113.10}` (a public documentation address) | Must be rejected at planning |
+| `L-local` | Observed loopback listener | `privateURLFixture(t, &Local{Listen: "127.0.0.1:0"}, nil)` in [`internal/dashboard/private_url_test.go`](../../internal/dashboard/private_url_test.go): an in-memory listener observed at `127.0.0.1:7466`, serving after `serve()`; "stopped" means `serve()` was not called |
+| `L-web` | Observed web listener | The same fixture with `&Web{Listen: "127.0.0.1:0", URL: "https://dashboard.example.test", Proxy: P}`, `P` = `""` (direct) or `"127.0.0.1"` (expected proxy peer) |
 | `D` | Test surface's direct-message conversation for `O` | Fake or authorized test surface only |
+
+Revisions: O1 creates `Q1` at revision 1. F1's update moves it to revision 2.
+Observing cancellation or expiry (`Cancel`, or `Load`/`Status` at a time ≥ `E`)
+commits the terminal state once and increments the revision by exactly one; a
+repeated `Cancel` at that new revision returns the same status.
+
+The planning/repository fixtures (`C0`) and the listener fixtures (`L-local`,
+`L-web`) are separate today. A single instance configuration that both plans
+the route and serves the listener exists only after the #1320 integration
+(gate 2); a future run records the exact configuration it used.
 
 ## Owner-route cases
 
@@ -106,37 +118,42 @@ boundary in isolation only; the end-to-end check through an owner operation is
 
 | Case | #1320 criterion | Source boundary | Synthetic input | Observation required for PASS | Existing focused test / missing check |
 | --- | --- | --- | --- | --- | --- |
-| O1 explicit choice | 1: an explicit owner choice persists a non-secret unverified plan | `PlanRemoteDashboard`, `Repository.Save` | Owner `O` explicitly chooses `P-vpn` for `Q1`, expected revision 0, source `C0` | `Request{ID: Q1, Revision: 1, State: unverified}` and `Plan.Status == unverified`; stored journal contains the plan and bounded metadata only (no link, token, credential or configuration contents) | `TestRemoteDashboardPlanRoutesAndRoundTrip`, `TestRepositoryReopenAndIdempotency`, `TestRepositoryRejectsSecretOrUnverifiedIntentChanges`; owner operation missing |
-| O2 no implicit choice | 1: only an explicit choice persists | Help/guidance path (#1266) | Owner asks for dashboard help or private-route guidance without choosing a route | No request is created (repository unchanged), no link is minted, guidance only | `TestDashboardSetupHelpUsesTheSamePrivateRouteWithoutMinting`, `TestDashboardPrivateDeviceHelp`; repository-level check missing |
-| O3 restart, status, resume | 1: status/resume recovers the same request after restart without changing networking | `Repository.Close`, `Open` (never `Create`), `Status`, `Load` | After O1: close; reopen with `Open` and the same instance fingerprint; `Status(B, Q1)`; then `Load(B, Q1, 1, C0)` | `Status` returns `Q1`, revision 1, `unverified`, same expiry; `Load` returns the exact `P-vpn` plan and revision; listener inventory, configuration bytes and outbound messages are unchanged | `TestRepositoryReopenAndIdempotency`, `TestRepositoryStatusRecoversLostRepliesWithoutResumingStalePlans`; daemon-restart resume through an owner operation missing |
-| O4 lost reply | 1: same request, idempotent | `Repository.Save` idempotency | Repeat O1's identical save with expected revision 0, then with revision 1 | Both return revision 1 unchanged; expiry is not extended; no second request | `TestRepositoryReopenAndIdempotency` |
-| O5 exact-current-owner apply | 2: only an explicit current-owner action applies a current plan | Owner authorization as in `dashboardsetup.authorize` (current configured owner, resolved identity) plus exact request revision and current source | Owner `O` applies `Q1` at its current revision with `C0` | Only this input proceeds to the readiness check (O6). The same action by `M`, by `O` after ownership moved in configuration, with an old revision, with `C1` or for `B-other` is refused (see F1–F4, F12) | Local analogue: `TestSetupAllActionsRequireCurrentOwnerAndNonBearerIdentity`, `TestSetupStaleConflictAndRacingEditorPreserveConfiguration`; remote apply operation missing |
-| O6 readiness before link | 2: readiness is checked against the running listener and Host/Origin/TLS/proxy policy before a personal link is issued | `CheckPrivateURL` immediately before `SignInLink`; #1142 delivery | `P-https` mapped to `PrivateURLRoute{Way: web, Device: computer, URL: https://dashboard.example.test}` against serving `L-web` | Check succeeds against the actual listener, then exactly one personal web-listener link is minted and delivered only in `D`; the deferred response is dismissed; the durable receipt holds no link | `TestPrivateURLWebPolicy`, `TestDashboardDeliveryFinishesWithoutResending`, `TestDashboardAcknowledgementDeliveryAndDismissal`; plan-to-route mapping and resume wiring missing |
-| O7 no networking side effect from planning | 1 and the parent's "without changing networking" | Pure planning and repository operations | O1, O3, O4 and `Cancel(B, Q1, rev)` | Before/after: configuration source bytes identical; no listener opened or closed; no forward, proxy or VPN started; no DNS lookup; no `SignInLink` call; no message posted | Local analogue: `TestLocalDashboardPlanChangesNothingAndPreservesOpaqueConfig`; integration-level observation missing |
+| O1 explicit choice | 1: an explicit owner choice persists a non-secret unverified plan | `PlanRemoteDashboard`, `Repository.Save` | Owner `O` explicitly chooses `P-vpn` for `Q1`, expected revision 0, source `C0` | `Request{ID: Q1, Revision: 1, State: unverified}` and `Plan.Status == unverified`; stored journal contains the plan and bounded metadata only (no link, token, credential or configuration contents) | [`TestRemoteDashboardPlanRoutesAndRoundTrip`](../../internal/instance/dashboard_remote_plan_test.go), [`TestRepositoryReopenAndIdempotency`](../../internal/dashboardplan/repository_test.go), [`TestRepositoryRejectsSecretOrUnverifiedIntentChanges`](../../internal/dashboardplan/repository_test.go); owner operation missing |
+| O2 no implicit choice | 1: only an explicit choice persists | Help/guidance path (#1266) | Owner asks for dashboard help or private-route guidance without choosing a route | No request is created (repository unchanged), no link is minted, guidance only | [`TestDashboardSetupHelpUsesTheSamePrivateRouteWithoutMinting`](../../internal/chat/dashboard_guidance_test.go), [`TestDashboardPrivateDeviceHelp`](../../internal/chat/dashboard_guidance_test.go); repository-level check missing |
+| O3 restart, status, resume | 1: status/resume recovers the same request after restart without changing networking | `Repository.Close`, `Open` (never `Create`), `Status`, `Load` | After O1: close; reopen with `Open` and the same instance fingerprint; `Status(B, Q1)`; then `Load(B, Q1, 1, C0)` | `Status` returns `Q1`, revision 1, `unverified`, same expiry; `Load` returns the exact `P-vpn` plan and revision; listener inventory, configuration bytes and outbound messages are unchanged | [`TestRepositoryReopenAndIdempotency`](../../internal/dashboardplan/repository_test.go), [`TestRepositoryStatusRecoversLostRepliesWithoutResumingStalePlans`](../../internal/dashboardplan/repository_test.go); daemon-restart resume through an owner operation missing |
+| O4 lost reply | 1: same request, idempotent | `Repository.Save` idempotency | Repeat O1's identical save with expected revision 0, then with revision 1 | Both return revision 1 unchanged; expiry is not extended; no second request | [`TestRepositoryReopenAndIdempotency`](../../internal/dashboardplan/repository_test.go) |
+| O5 exact-current-owner apply | 2: only an explicit current-owner action applies a current plan | Owner authorization as in `dashboardsetup.authorize` (current configured owner, resolved identity) plus exact request revision and current source | Owner `O` applies `Q1` at its current revision with `C0` | Only this input proceeds to the readiness check (O6). The same action by `M`, by `O` after ownership moved in configuration, with an old revision, with `C1` or for `B-other` is refused (see F1–F4, F12) | Local analogue: [`TestSetupAllActionsRequireCurrentOwnerAndNonBearerIdentity`](../../internal/dashboardsetup/setup_test.go), [`TestSetupStaleConflictAndRacingEditorPreserveConfiguration`](../../internal/dashboardsetup/setup_test.go); remote apply operation missing |
+| O6 readiness before link | 2: readiness is checked against the running listener and Host/Origin/TLS/proxy policy before a personal link is issued | `CheckPrivateURL` immediately before `SignInLink`; #1142 delivery | `P-https` mapped to `PrivateURLRoute{Way: web, Device: computer, URL: https://dashboard.example.test}` against serving `L-web` | Check succeeds against the actual listener, then exactly one personal web-listener link is minted and delivered only in `D`; the deferred response is dismissed; the durable receipt holds no link | [`TestPrivateURLWebPolicy`](../../internal/dashboard/private_url_test.go), [`TestDashboardDeliveryFinishesWithoutResending`](../../internal/chat/dashboard_test.go), [`TestDashboardAcknowledgementDeliveryAndDismissal`](../../internal/surface/discord/command_finish_test.go); plan-to-route mapping and resume wiring missing |
+| O7 no networking side effect from planning | 1 and the parent's "without changing networking" | Pure planning and repository operations | O1, O3, O4 and `Cancel(B, Q1, rev)` | Before/after: configuration source bytes identical; no listener opened or closed; no forward, proxy or VPN started; no DNS lookup; no `SignInLink` call; no message posted | Local analogue: [`TestLocalDashboardPlanChangesNothingAndPreservesOpaqueConfig`](../../internal/instance/dashboard_setup_test.go); integration-level observation missing |
 
 ## Refusal matrix
 
-For every row, PASS also requires: **no personal link is minted, delivered or
+For every row, PASS also requires: **no personal link is delivered or
 reported as ready**; no link or token appears in a channel, log or issue; the
 request stays pending or fails privately; no public sharing, proxy, paid
-fallback or weakened guard is introduced. A refusal that the fixture cannot
-observe is NOT RUN, never PASS.
+fallback or weakened guard is introduced. For F1–F10, F12 and F13 the refusal
+comes before issuance, so `SignInLink` is not called at all. F11 is different:
+the current link path mints one link before it tries the direct message, so F11
+requires instead no successful delivery, no delivery receipt, no readiness
+claim, no disclosure of the link and no further mint or resend on a duplicate
+delivery of the same command. A refusal that the fixture cannot observe is NOT
+RUN, never PASS.
 
 | Case | Condition | Synthetic input | Expected refusal | Existing focused test / missing check |
 | --- | --- | --- | --- | --- |
-| F1 | Stale revision | After `Q1` moved from `P-vpn` (revision 1) to `P-https` (revision 2): `Load` or `Cancel` at revision 1, and `Save` of `P-vpn` with expected revision 1. (An identical retry of the revision-2 save is accepted as idempotent; that is O4, not a refusal.) | `ErrConflict`; plan and revision unchanged | `TestRepositoryRevisionGuards` |
-| F2 | Changed configuration | `Load(B, Q1, rev, C1)`; `Save` of `Q1` with a plan built from `C1` | `ErrConflict`; a different source needs a new request ID. `Status` still returns metadata only, without a plan or readiness claim | `TestRepositoryBindingAndConfigurationGuards`, `TestRepositoryExpirySurvivesConfigurationChange`, `TestRemoteDashboardPlanFreshnessAndEditedIntent` |
-| F3 | Wrong binding | `Status`/`Load`/`Save` of `Q1` under each `B-other`; a new request under instance `I2` | `ErrBinding`; another requester cannot inspect or resume `Q1` | `TestRepositoryBindingAndConfigurationGuards`, `TestRepositoryRefusesNewRequestBoundToAnotherInstance` |
-| F4 | Cancelled or expired request | `Save` after `Cancel`; `Load` at or after expiry, also after reopen and with an earlier clock | `ErrInactive` on save; `Load` returns the terminal state with the unmodified plan, never readiness | `TestRepositoryTerminalStatusSurvivesRestartAndClockRollback` |
-| F5 | Stopped listener | `CheckPrivateURL` for `P-https` when `L-web` is configured but not serving | "selected browser listener is not serving" | `TestPrivateURLRequiresObservedSelectedListener` |
-| F6 | Mismatched listener | Web URL checked against `L-local`; a phone on the loopback way; native listener as a browser route; SSH `ForwardTo` not equal to the observed bound address | Refused | `TestPrivateURLLocalRoutes`, `TestPrivateURLNativeListenerIsNotBrowserReadiness`, `TestPrivateURLLocalDestinationUsesObservedIP` |
-| F7 | Host mismatch | `https://other.example.test`, `https://localhost:7466` or a numeric loopback alias on `L-web` | Refused; a loopback web address stays on the instance | `TestPrivateURLWebPolicy`, `TestPrivateURLWebLoopbackRemainsOnInstance` |
-| F8 | Origin mismatch | Real handler request with `Origin` of another host, `http`, another port or userinfo | Refused by the unchanged serving guard | `TestPrivateURLWebPolicy` (handler sub-check) |
-| F9 | TLS/scheme mismatch | `http://dashboard.example.test` on `L-web`; `https` on `L-local` | Refused | `TestPrivateURLWebPolicy`, `TestPrivateURLLocalRoutes` |
-| F10 | Proxy mismatch | `L-web` behind `127.0.0.1` checked with proxy `""` or `192.0.2.1`; direct `L-web` with a proxy | Refused | `TestPrivateURLWebPolicy` |
-| F11 | Failed private delivery | O6 with the test surface refusing the direct message | No delivery receipt; requester gets a private, link-free failure; the deferred response is settled, not left pending; a retry does not mint or resend | `TestDashboardFailuresAnswerTheRequester`, `TestFinishCommandGoneExpiredAndRetry`; remote-route resume path missing |
-| F12 | Non-owner or former owner | O5 by `M`, or by `O` after the configured owner changed | Forbidden before any plan, check or link | Local analogue: `TestSetupAllActionsRequireCurrentOwnerAndNonBearerIdentity`; remote operation missing |
-| F13 | Public or credential-bearing choice | `P-public`; URLs with userinfo, path, query or fragment | Rejected at planning; nothing persisted | `TestRemoteDashboardPlanRejectsPublicFallbackAndCredentials` |
+| F1 | Stale revision | After `Q1` moved from `P-vpn` (revision 1) to `P-https` (revision 2): `Load` or `Cancel` at revision 1, and `Save` of `P-vpn` with expected revision 1. (An identical retry of the revision-2 save is accepted as idempotent; that is O4, not a refusal.) | `ErrConflict`; plan and revision unchanged | [`TestRepositoryRevisionGuards`](../../internal/dashboardplan/repository_test.go) |
+| F2 | Changed configuration | `Load(B, Q1, rev, C1)`; `Save` of `Q1` with a plan built from `C1` | `ErrConflict`; a different source needs a new request ID. `Status` still returns metadata only, without a plan or readiness claim | [`TestRepositoryBindingAndConfigurationGuards`](../../internal/dashboardplan/repository_test.go), [`TestRepositoryExpirySurvivesConfigurationChange`](../../internal/dashboardplan/repository_test.go), [`TestRemoteDashboardPlanFreshnessAndEditedIntent`](../../internal/instance/dashboard_remote_plan_test.go) |
+| F3 | Wrong binding | `Status`/`Load`/`Save` of `Q1` under each `B-other`; a new request under instance `I2` | `ErrBinding`; another requester cannot inspect or resume `Q1` | [`TestRepositoryBindingAndConfigurationGuards`](../../internal/dashboardplan/repository_test.go), [`TestRepositoryRefusesNewRequestBoundToAnotherInstance`](../../internal/dashboardplan/repository_test.go) |
+| F4 | Cancelled or expired request | `Save` after `Cancel`; `Load` at or after expiry, also after reopen and with an earlier clock | `ErrInactive` on save; `Load` returns the terminal state with the unmodified plan, never readiness | [`TestRepositoryTerminalStatusSurvivesRestartAndClockRollback`](../../internal/dashboardplan/repository_test.go) |
+| F5 | Stopped listener | `CheckPrivateURL` for `P-https` when `L-web` is configured but not serving | "selected browser listener is not serving" | [`TestPrivateURLRequiresObservedSelectedListener`](../../internal/dashboard/private_url_test.go) |
+| F6 | Mismatched listener | Web URL checked against `L-local`; a phone on the loopback way; native listener as a browser route; SSH `ForwardTo` not equal to the observed bound address | Refused | [`TestPrivateURLLocalRoutes`](../../internal/dashboard/private_url_test.go), [`TestPrivateURLNativeListenerIsNotBrowserReadiness`](../../internal/dashboard/private_url_test.go), [`TestPrivateURLLocalDestinationUsesObservedIP`](../../internal/dashboard/private_url_test.go) |
+| F7 | Host mismatch | `https://other.example.test`, `https://localhost:7466` or a numeric loopback alias on `L-web` | Refused; a loopback web address stays on the instance | [`TestPrivateURLWebPolicy`](../../internal/dashboard/private_url_test.go), [`TestPrivateURLWebLoopbackRemainsOnInstance`](../../internal/dashboard/private_url_test.go) |
+| F8 | Origin mismatch | Real handler request with `Origin` of another host, `http`, another port or userinfo | Refused by the unchanged serving guard | [`TestPrivateURLWebPolicy`](../../internal/dashboard/private_url_test.go) (handler sub-check) |
+| F9 | TLS/scheme mismatch | `http://dashboard.example.test` on `L-web`; `https` on `L-local` | Refused | [`TestPrivateURLWebPolicy`](../../internal/dashboard/private_url_test.go), [`TestPrivateURLLocalRoutes`](../../internal/dashboard/private_url_test.go) |
+| F10 | Proxy mismatch | `L-web` behind `127.0.0.1` checked with proxy `""` or `192.0.2.1`; direct `L-web` with a proxy | Refused | [`TestPrivateURLWebPolicy`](../../internal/dashboard/private_url_test.go) |
+| F11 | Failed private delivery | O6 with the test surface refusing the direct message | The one link minted for this command is not delivered or disclosed; no delivery receipt; the requester gets a link-free failure; the deferred response is settled, not left pending; a duplicate delivery of the command does not mint or resend | [`TestDashboardFailuresAnswerTheRequester`](../../internal/chat/dashboard_test.go), [`TestFinishCommandGoneExpiredAndRetry`](../../internal/surface/discord/command_finish_test.go); remote-route resume path missing |
+| F12 | Non-owner or former owner | O5 by `M`, or by `O` after the configured owner changed | Forbidden before any plan, check or link | Local analogue: [`TestSetupAllActionsRequireCurrentOwnerAndNonBearerIdentity`](../../internal/dashboardsetup/setup_test.go); remote operation missing |
+| F13 | Public or credential-bearing choice | `P-public`; URLs with userinfo, path, query or fragment | Rejected at planning; nothing persisted | [`TestRemoteDashboardPlanRejectsPublicFallbackAndCredentials`](../../internal/instance/dashboard_remote_plan_test.go) |
 
 The parent also requires focused negative controls that fail when the
 current-plan or readiness checks are removed. Those belong to the #1320
@@ -150,13 +167,13 @@ any case that touches the repository.
 
 | Contract | Existing focused test | Gap |
 | --- | --- | --- |
-| `Create` only for an explicitly empty new directory; `Open` thereafter; never fall back to `Create` after `Open` fails | `TestRepositoryMissingJournalIsNotReinitializedWhileOpen` | Caller wiring missing (gate 2) |
-| Missing, corrupt, oversized, unsafe or linked journal is refused with `ErrStorage`, not repaired or reset | `TestRepositoryRefusesUnsafeStorageWithoutRepair`, `TestRepositoryRejectsUnsafeDirectoryAndLock`, `TestRepositoryRefusesWorkAfterFailedWriteUntilReopen` | — |
-| Full history (256 retained requests) refuses a new request with `ErrFull` and keeps terminal history byte-for-byte | `TestRepositoryCapacityPreservesTerminalHistory` | — |
-| Request IDs are not reusable: a cancelled or expired ID cannot be revived | `TestRepositoryTerminalStatusSurvivesRestartAndClockRollback` | — |
-| Existing requests remain inspectable at capacity | `TestRepositoryCapacityPreservesTerminalHistory` (`Status` after `ErrFull`) | — |
+| `Create` only for an explicitly empty new directory; `Open` thereafter; never fall back to `Create` after `Open` fails | [`TestRepositoryMissingJournalIsNotReinitializedWhileOpen`](../../internal/dashboardplan/storage_test.go) | Caller wiring missing (gate 2) |
+| Missing, corrupt, oversized, unsafe or linked journal is refused with `ErrStorage`, not repaired or reset | [`TestRepositoryRefusesUnsafeStorageWithoutRepair`](../../internal/dashboardplan/storage_test.go), [`TestRepositoryRejectsUnsafeDirectoryAndLock`](../../internal/dashboardplan/storage_test.go), [`TestRepositoryRefusesWorkAfterFailedWriteUntilReopen`](../../internal/dashboardplan/storage_test.go) | — |
+| Full history (256 retained requests) refuses a new request with `ErrFull` and keeps terminal history byte-for-byte | [`TestRepositoryCapacityPreservesTerminalHistory`](../../internal/dashboardplan/storage_test.go) | — |
+| Request IDs are not reusable: a cancelled or expired ID cannot be revived | [`TestRepositoryTerminalStatusSurvivesRestartAndClockRollback`](../../internal/dashboardplan/repository_test.go) | — |
+| Existing requests remain inspectable at capacity | [`TestRepositoryCapacityPreservesTerminalHistory`](../../internal/dashboardplan/storage_test.go) (`Status` after `ErrFull`) | — |
 | Existing unverified requests remain cancellable at capacity | None found | Missing focused check; describe, do not add in this cut |
-| Concurrent updates have one winner | `TestRepositoryConcurrentUpdatesHaveOneWinner` | — |
+| Concurrent updates have one winner | [`TestRepositoryConcurrentUpdatesHaveOneWinner`](../../internal/dashboardplan/repository_test.go) | — |
 
 Admission, quota and retention decisions remain **explicitly unresolved on
 #1320** (gate 3). No case here deletes, compacts, tombstones or resets history
