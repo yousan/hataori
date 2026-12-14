@@ -1,0 +1,15 @@
+{
+  "sequence": 11,
+  "elapsed_seconds": 16.44075,
+  "source": "ui-complete",
+  "deliveries": 1,
+  "acks": 1,
+  "clock": {
+    "monotonic_ns": 511421426548332,
+    "unix_ns": 1000000016564903537,
+    "read_span_ns": 2294,
+    "utc_accuracy_error_ns": null,
+    "browser_offset_error_ns": null
+  },
+  "ui_evidence": "operator supplied separately; no deadline conclusion"
+}
