@@ -109,9 +109,9 @@ use a command, once-only handling of a redelivered command, and silent refusals.
 | A15–A16 | /status in a thread: not a thread; thread detail | `command.status.not_thread`; `command.status.thread*`, `.last_known_at`, `.placement`, `.machine`, `.unavailable`, `.model`, `.effort`, `.last` | Wired, channel language, logged English fallback | S4, S5 |
 | A17–A18 | /status in a channel: not a scope's own channel; thread list | `command.status.no_scope_threads`; `command.status.no_open`, `.heading`, `.older`, `.row*`, `.closed` | Wired; other scopes' threads never listed | S4, S5, `TestStatusInAChannelShowsNoThreadOfAnotherScope` |
 | A18b | /status: thread or channel read forbidden (`ErrForbidden` from `Thread` or `Threads`) | none | Silent; zero replies under every G case; the core logs it | English only: `TestCommandsMessagesAndButtonsOfOthersDoNothingAndLogOneLine` (both); G0–G5: none |
-| A19–A26 | /attach: usage, forbidden, elsewhere, not found, error, already, too, shown | `command.attach.*` | Wired, language of the channel each line is posted in | S11 |
+| A19–A26 | /attach: A19 usage, A20 forbidden, A21 elsewhere, A22 not found, A23 error, A24 already, A25 too (notice in the newly shown conversation), A26 shown | `command.attach.*` | Wired, language of the channel each line is posted in | S11 |
 | A27 | Any command outside the scopes | `command.not_served` | `unserved` posts the English constant `notServed`: NOT IMPLEMENTED | `TestCommandsOutsideTheScopesAnswerThatTheInstanceDoesNotServeThem` (English only) |
-| A28 | `<trigger> attach <number>` on a surface without commands; also from a bot account | `command.attach.too` only | Refusals and direct answers silent; only A24 posted; a bot account's post does nothing | `TestTextAttachOnlyWithoutCommandsAndNotFromABot` (English only); a G0–G5 language check of A24 through words is NOT IMPLEMENTED |
+| A28 | `<trigger> attach <number>` on a surface without commands; also from a bot account | `command.attach.too` only | Refusals and direct answers silent; only A25 posted; a bot account's post does nothing | `TestTextAttachOnlyWithoutCommandsAndNotFromABot` (English only); a G0–G5 language check of A25 through words is NOT IMPLEMENTED |
 
 | ID | State names | Expected |
 | --- | --- | --- |
@@ -126,8 +126,8 @@ and posts no A1 reply; only the start refusals A2–A4b apply to it. No existing
 language test drives the words path: a G0–G5 check of A2–A4 and A6–A18b through
 words is NOT IMPLEMENTED. Do not add an A1 reply to that path.
 `<trigger> attach <number>` reaches `attach` with no reply target: every
-answer of A19–A23, A25 and A26 is silent there (A28), while the `too` notice
-(A24) is still posted in the newly shown conversation, in that channel's language. /dashboard replies belong to the
+answer of A19–A24 and A26 is silent there (A28), while the `too` notice
+(A25) is still posted in the newly shown conversation, in that channel's language. /dashboard replies belong to the
 dashboard family and /agent replies to [PR #2409](https://github.com/yousan/hataori/pull/2409);
 neither is inventoried here beyond their descriptions.
 
@@ -167,9 +167,9 @@ Keep three kinds of evidence apart. Only K1 exists:
 
 | ID | Fixture setup and action | Binary expected result and observation | Coverage / gap |
 | --- | --- | --- | --- |
-| C1: locale does not pick reply language | Under G0, deliver the captured [channel](../../internal/surface/discord/testdata/v10/commands/gw-01-INTERACTION_CREATE.json) and [thread](../../internal/surface/discord/testdata/v10/commands/gw-02-INTERACTION_CREATE.json) interactions, whose `locale` is `ja` and `guild_locale` `en-US`; repeat under G4 with the locale values swapped in a copy | Reply bytes follow only G0/G4 | The Discord driver decodes no locale field today; no test asserts reply language against a captured locale: NOT IMPLEMENTED |
+| C1: locale does not pick reply language | Under G0, deliver copies of the captured [channel](../../internal/surface/discord/testdata/v10/commands/gw-01-INTERACTION_CREATE.json) and [thread](../../internal/surface/discord/testdata/v10/commands/gw-02-INTERACTION_CREATE.json) interactions, whose `locale` is `ja` and `guild_locale` `en-US`, with only the command name changed from the test app's `hataori-test` to `status` (no options) and the channel and author mapped to the G case's scope and an allowed person, so `FrontEnd.command` reaches a real handler (A15–A18); repeat under G4 with the locale values swapped | Reply bytes follow only G0/G4 | The Discord driver decodes no locale field today; no test asserts reply language against a captured locale: NOT IMPLEMENTED |
 | C2: locale changes only the picker | With K2 localized registration in an authorized isolated test app, view the picker with the client in English, then Japanese | Picker descriptions change with the client; names and options do not; ordinary replies keep G-case language | MISSING, NOT RUN |
-| C3: unchanged localized registration does not re-register | Start the driver twice with identical localized specs against a fake REST serving a real localized readback | Exactly one write in total; the second start reads the registration again (as today) and writes nothing | English-only S8 (`TestCommandsRegisteredOnce`). `sameCommands` compares only `wireCommand` fields, so a localization-only difference is invisible to it today; localized equality is NOT IMPLEMENTED |
+| C3: unchanged localized registration does not re-register | Start the driver twice with identical localized specs against a fake REST whose first readback is empty and whose second is the real localized capture of that first write | Exactly one write in total, by the first start; the second start reads the registration again (as today) and writes nothing. A start whose first readback already matches writes nothing | English-only S8 (`TestCommandsRegisteredOnce`). `sameCommands` compares only `wireCommand` fields, so a localization-only difference is invisible to it today; localized equality is NOT IMPLEMENTED |
 | C4a: changed command localization re-registers | Same, then change only one command's `ja` description | Exactly one more write | English-only S8 (`TestChangedCommandsRegistered`); localized case NOT IMPLEMENTED |
 | C4b: changed option localization re-registers | Same, then change only one option's `ja` description, command dictionaries identical | Exactly one more write; an equality that ignores option dictionaries fails here | NOT IMPLEMENTED |
 | C4c: dictionary shape | Serve readbacks whose dictionaries differ only in locale-key order, or that are missing, `null` or empty where the reviewed real capture shows the service returns them so | Key order alone: zero writes. Missing/`null`/empty: the result the reviewed real capture justifies, recorded with that capture's ID | NOT IMPLEMENTED; needs K2 |
