@@ -41,7 +41,7 @@ The helpers reduce normalized pages; their tests are not live-service captures.
 | [Checkpoint](../../internal/store/call_scan.go), [tests](../../internal/store/call_scan_test.go) | `TestCallScanRestartAndIsolation`: close/reopen persistence and isolation by client/channel, with ordinary cursors unchanged. `TestCallScanCASAndRollback`: stale revisions, rollback and concurrent advances. `TestCallScanMetadataBounds`: metadata bounds. The cursor is opaque metadata, not text/author/credentials; revision zero means absent. No daemon integration is proved. |
 | [Traversal](../../internal/chat/call_traversal.go), [tests](../../internal/chat/call_traversal_test.go) | `TestCallTraversalActiveArchivedLinkedAndDuplicates`, `TestCallTraversalEmptyPagesAndOpaqueContinuation`, `TestCallTraversalBudgets`: active/archive pages, linked-thread exclusion, duplicate references, independent thread/message budgets and empty-page accounting. `TestCallTraversalRejectsUnsafeThreads`, `TestCallTraversalRejectsUnsafeMessages`, `TestCallTraversalUnsafeObservationInvalidatesEarlierDeltas`: fail closed on unsafe observations. References are tentative, with no body retention or admission authority. |
 | [Reader](../../internal/chat/call_scan_reader.go), [tests](../../internal/chat/call_scan_reader_test.go) | `TestCallScanReaderAuthorizesEveryPageAndKeepsOnlyReferences`, `TestCallScanReaderMessageContinuationRequiresCurrentAuthorization`, `TestCallScanReaderRefusalStopsAndDiscardsEarlierReferences`, `TestCallScanReaderReservesPageCapacity`, `TestCallScanReaderCancellationBarriers`: authorization per read, bounded callbacks, cancellation and reference discard. No input dispatch, checkpoint commit or log report is performed by this helper. |
-| [Ordinary catch-up](../../internal/chat/catchup.go), [tests](../../internal/chat/catchup_test.go) | `TestThreeMessagesWhileDownRunOnceEachInOrder`, `TestMessageLiveAndCaughtUpIsOneInput`, `TestCursorStaysWhenAFailureComesBetween`: existing channel/linked-thread recovery and deduplication; not discovery of a call first written while down in an unlinked thread. |
+| [Ordinary catch-up](../../internal/chat/catchup.go), [tests](../../internal/chat/catchup_test.go) | `TestTriggerWhileDownStartsItsThreadOnce`: channel trigger recovery. `TestThreeMessagesWhileDownRunOnceEachInOrder`, `TestMessageLiveAndCaughtUpIsOneInput`, `TestCursorStaysWhenAFailureComesBetween`: linked-thread recovery and deduplication; not discovery of a call first written while down in an unlinked thread. |
 | [Conversation tests](../../internal/chat/conversations_test.go), [live-call retry tests](../../internal/chat/privacy_lookup_test.go) | `TestConversationIgnoresUncalledAndUnauthorizedMessages` and `TestPrivacyLookupFailureRetriesUnlinkedCallThroughCatchUp` cover existing admission and recovery of an already observed live call. They do not prove fresh downtime discovery. |
 
 Missing runtime coverage at the baseline (no existing selector is claimed):
@@ -74,11 +74,12 @@ threads/sessions/links and service archive flags to establish which are unlinked
 
 | Alias | Setup |
 | --- | --- |
-| U | Public active thread in C, with no hataori link; receives PERSON's call A while down. |
+| U | Public active thread in C, with no hataori link; receives PERSON's successive calls A and A2 while down. |
 | G, N | Separate public unlinked threads in C; receive GUEST's call and PERSON's non-call while down. |
 | Z | Public archived unlinked thread in C containing only a non-call; remains archived. |
 | L | Existing linked conversation in C, ready for ordinary recovery. |
 | D/L | Existing linked conversation in D, proving channel isolation. |
+| D/U | Public unlinked thread in D; receives PERSON's distinct downtime call DA during each limit run. |
 | EXTRA | Additional unlinked public threads/messages in C, enough to exceed each tested limit separately. |
 
 Give every input a distinct synthetic non-secret marker, especially NONCALL-N,
@@ -120,16 +121,21 @@ an observed forbidden effect is FAIL. PASS requires every stated assertion.
 
 1. **R1 — first restart (#874 criterion 1).** Start the fixture, establish
    persisted baseline positions and let it become idle. Stop its daemon. While
-   it is down, write call A in U, the guest call in G, and the non-calls in N/Z;
+   it is down, write calls A then A2 in U, the guest call in G, and the non-calls in N/Z;
    ensure Z is archived before restart. Queue ordinary messages B1/B2 in L and
    D1 in D/L. Restart using the same fixture state. Require exactly one new
-   conversation/session/link for U, exactly one accepted input A and one
-   fake-agent delivery for it, directed back to U. Check service posts against
-   that input; do not use agent prose as proof of durable acceptance.
+   conversation/session/link for U, exactly one accepted input and fake-agent
+   delivery for each of A and A2, in their recorded service order, directed
+   back to U. Check service posts against those inputs; do not use agent prose
+   as proof of durable acceptance. Record the service/fixture observer's
+   discovery of U/G/N/Z and returned message identities, including archived Z,
+   proving all target inputs were actually inspected within the scan budgets.
+   No such proof means NOT RUN, even if all negative-effect counts are zero.
 2. **R2 — second successive restart (criterion 1).** After R1 is settled and
    checkpoint evidence captured, stop and start that same daemon again without
-   new calls. Require the same U conversation identity/link, total accepted A
-   count still one, total delivery count still one and no duplicate answer.
+   new calls. Require the same U conversation identity/link, total accepted
+   count and total delivery count for each of A and A2 still one, and no
+   duplicate answer.
    Record positions before/after both restarts. An explicit replay of the same
    service message identity, where the fixture supports it, must also leave
    the accepted/delivery counts unchanged.
@@ -154,7 +160,11 @@ an observed forbidden effect is FAIL. PASS requires every stated assertion.
    disposable runs with the same recipe: T1 exhausts C's thread budget while
    leaving message capacity available; M1 exhausts C's message budget while
    leaving thread capacity available. Put a permitted call inside the searched
-   range and additional work beyond it. Record actual page requests to prove
+   range and additional work beyond it. Require that call to create exactly
+   one conversation/link, with exactly one accepted input and agent delivery
+   before the second restart; both totals must remain one after that restart.
+   An empty accepted-call result fails even if it contains no duplicates.
+   Record actual page requests to prove
    their reserved capacities do not exceed the respective C budgets; do not
    count only returned messages. Require exactly one bounded limit log report
    per limited C scan, identifying the reason and what remained unsearched,
@@ -162,10 +172,14 @@ an observed forbidden effect is FAIL. PASS requires every stated assertion.
    for that same scan. A new independently limited scan is a separate report
    unit. Do not assume a log spelling that has not been implemented.
 6. **C1 — progress and continued traffic (criteria 1 and 4).** In each T1/M1
-   run, queue B1/B2 and D1 while down, then send B3 to L after the limit is
+   run, queue B1/B2, D1 and call DA in D/U while down, then send B3 to L after the limit is
    observed. Require B1, B2, B3 delivered exactly once in order, D1 exactly
-   once, and no duplicate accepted call from the searched range after a second
-   restart. D has its own budgets and checkpoint. Observe C's committed
+   once, and exactly one accepted input/delivery of the searched-range call
+   across both restarts. Require one conversation/link for D/U and one accepted
+   input/delivery of DA, total still one after the second restart. Capture D's
+   independent scan page requests, reserved capacities and checkpoint to prove
+   C's limit did not consume D's budget; ordinary D1 alone cannot prove this.
+   Observe C's committed
    checkpoint advancement for successfully covered work; it must survive
    reopen, not claim unsearched work was covered, and leave ordinary positions
    independent. On an unsuccessful admission/commit, require no advancement
@@ -182,16 +196,16 @@ No helper result, CI badge or completed document can fill a runtime result.
 
 | Case / parent criterion | Tested revision | Fixture / platform | Action | Expected result | Observed result | Evidence | PASS / FAIL / NOT RUN |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| R1 / 1 | — | — | Call in unlinked U while down; restart 1 | One conversation/link and accepted/delivered A | — | — | NOT RUN |
-| R2 / 1 | — | — | Restart 2 on same state; replay same identity if supported | Same conversation; A total one; no duplicate answer | — | — | NOT RUN |
-| P1-G / 2 | — | — | Guest call while down; both restarts | No conversation/input/archive change; only refusal metadata log, no guest text | — | — | NOT RUN |
-| P1-N / 2 | — | — | Non-call while down; both restarts | No conversation/input/archive change or message artifact; no text in events/logs/plugins/store | — | — | NOT RUN |
-| A1 / 3 | — | — | Scan archived Z containing no call | Still archived/unlinked; no conversation, open/unarchive or text retention | — | — | NOT RUN |
-| T1 / 4 | — | — | Exhaust C thread budget only | Reserved capacities bounded; one content-free report naming unsearched work | — | — | NOT RUN |
-| M1 / 4 | — | — | Exhaust C message budget only | Reserved capacities bounded; one content-free report naming unsearched work | — | — | NOT RUN |
-| C1-progress / 1,4 | — | — | Observe commits/reopen after T1 and M1; unsuccessful work separately | Covered progress durable; no skipped failed/unsearched work; A not accepted twice | — | — | NOT RUN |
+| R1 / 1 | — | — | Calls A/A2 in unlinked U while down; restart 1 | One conversation/link; A/A2 each accepted/delivered once in order | — | — | NOT RUN |
+| R2 / 1 | — | — | Restart 2 on same state; replay same identity if supported | Same conversation; A/A2 totals each one; no duplicate answer | — | — | NOT RUN |
+| P1-G / 2 | — | — | Guest call while down; both restarts | Proven inspected; no conversation/input/archive change; only refusal metadata log, no guest text | — | — | NOT RUN |
+| P1-N / 2 | — | — | Non-call while down; both restarts | Proven inspected; no conversation/input/archive change or message artifact; no text in events/logs/plugins/store | — | — | NOT RUN |
+| A1 / 3 | — | — | Scan archived Z containing no call | Proven inspected; still archived/unlinked; no conversation, open/unarchive or text retention | — | — | NOT RUN |
+| T1 / 4 | — | — | Exhaust C thread budget only | One searched-range call accepted/delivered; capacities bounded; one content-free limit report | — | — | NOT RUN |
+| M1 / 4 | — | — | Exhaust C message budget only | One searched-range call accepted/delivered; capacities bounded; one content-free limit report | — | — | NOT RUN |
+| C1-progress / 1,4 | — | — | Observe commits/reopen after T1 and M1; unsuccessful work separately | Covered progress durable; no skipped failed/unsearched work; searched call total one after restart | — | — | NOT RUN |
 | C1-traffic / 4 | — | — | Recover B1/B2, send B3 after either limit | L inputs once in order despite scan limit | — | — | NOT RUN |
-| C1-isolation / 4 | — | — | Recover D1 while C is limited | D1 once; independent D budget/checkpoint and ordinary cursors | — | — | NOT RUN |
+| C1-isolation / 4 | — | — | Recover D1 and discover DA in unlinked D/U while C is limited | D1/DA each once; independent D scan requests/budget/checkpoint and ordinary cursors | — | — | NOT RUN |
 
 Attach a run header with executor/date, tested commit/dirty state, configuration
 digest, budgets, deadline, observer coverage, retained dependency/review gates,
