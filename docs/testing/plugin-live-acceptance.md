@@ -147,14 +147,19 @@ plugin or evidence capture.
    repository. Ask the real agent for a short progress message, a harmless
    30-second wait in that repository, another progress message, a second
    30-second wait, then a unique final reply `RECOVERY-DONE`. No production
-   command or network operation is needed. Confirm owner `input` and `turn_started`, the
-   same active session/turn, and the plugin's record of that turn start.
+   command or network operation is needed. Confirm owner `input` and
+   `turn_started`, the same active session/turn, and the plugin's record of
+   that turn start.
    Do not send a new input during plugin downtime: that would exercise the
    default input refusal instead of survival of an already accepted turn.
 2. Identify the exact Python child from this fixture daemon's latest
    `plugin started` entry; verify OS process start identity and its fixture
-   executable/run ownership. Never select a PID by name alone or signal the
-   daemon, agent, other plugin or a reused PID. Record a before snapshot and
+   executable/run ownership. The runner executes a verified copy under
+   `state/plugin-run/marker/exec-*` through its Python shebang, not the
+   configured original path. Privately check the daemon/child relationship,
+   plugin PID/PGID/start time and that run copy's executable hash against the
+   configured bytes, without dumping environment. Never select a PID by name
+   alone or signal the daemon, agent, other plugin or a reused PID. Record a before snapshot and
    timestamps. A controlled backlog can be made by SIGSTOP of **only that
    verified Python child** while the first bounded wait is running:
 
@@ -208,6 +213,9 @@ plugin or evidence capture.
 ### H: rewrite, cancel, and refuse before acceptance
 
 Use fresh `HOOKS` with `conversation: true` and the explicit settings above.
+First create its thread with a neutral ordinary order and wait for its reply.
+Send H1–H3 sequentially as follow-ups there: an initial order can also produce
+a bot prompt mirror, which must not be mistaken for the agent's final post.
 Wait for plugin readiness before each input and for each turn to finish.
 
 | Case / concrete Discord action | Expected daemon/plugin and chat observation | Required evidence |
