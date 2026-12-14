@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"os/exec"
@@ -22,6 +23,7 @@ import (
 	"github.com/yousan/hataori/internal/agent"
 	"github.com/yousan/hataori/internal/holder"
 	"github.com/yousan/hataori/internal/host"
+	"github.com/yousan/hataori/internal/proctest"
 )
 
 // How the panes of a window hataori started read, from what list-panes
@@ -650,7 +652,7 @@ func TestStopEndsWhatADeadAgentLeft(t *testing.T) {
 			}
 			child := filepath.Join(s.dir, "child")
 			w, err := h.Start(t.Context(), dir, holder.Spec{Terminal: true,
-				Argv: []string{"/bin/sh", "-c", "trap '' HUP; sleep 600 & echo $! >> " + child + "; sleep 0.3; exit 3"}})
+				Argv: []string{"/bin/sh", "-c", s.orphanScript(child)}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1090,6 +1092,13 @@ func TestStopBesideAnUnreapedProcess(t *testing.T) {
 // unreaped starts a process in its own group as it was, does not reap it, and
 // stays, in another group, until the file made is removed.
 func unreaped(made string) error {
+	lifetime, err := registerFixtureProcess(filepath.Join(filepath.Dir(made), "owner"))
+	if err != nil {
+		return err
+	}
+	defer lifetime.Close()
+	go func() { io.Copy(io.Discard, lifetime); os.Exit(2) }()
+
 	signal.Ignore(syscall.SIGHUP, syscall.SIGINT)
 	pgid := syscall.Getpgrp()
 	if err := syscall.Setpgid(0, 0); err != nil {
@@ -1365,15 +1374,27 @@ func TestAGroupIsGoneWhenTwoLooksSaySo(t *testing.T) {
 // The test binary is also `hataori exec` and `hataori pipe`, agentBelow's shell,
 // unreaped and a process that leads its own session.
 func TestMain(m *testing.M) {
+	proctest.EndWithTest()
+	if len(os.Args) >= 5 && os.Args[1] == "fixture-client" {
+		if err := fixtureClient(os.Args[2], os.Args[3], os.Args[4], os.Args[5:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if len(os.Args) == 3 {
 		var err error
 		switch os.Args[1] {
+		case "fixture-sleep":
+			err = fixtureSleepMain(os.Args[2])
 		case "exec":
 			err = ExecMain(os.Args[2])
 		case "unreaped":
 			err = unreaped(os.Args[2])
 		case "pipe":
-			err = host.Pipe(os.Args[2], os.Stdin)
+			if err = noteFixturePipe(); err == nil {
+				err = host.Pipe(os.Args[2], os.Stdin)
+			}
 		case "shell":
 			err = shellMain(os.Args[2])
 		case "leader":
@@ -1412,7 +1433,7 @@ func (s *server) starter() *Holder {
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	return &Holder{Hataori: p, Prefix: "hataori-t-", Server: []string{"-S", s.sock, "-f", "/dev/null"}}
+	return &Holder{Tmux: s.tmux, Hataori: p, Prefix: "hataori-t-", Server: []string{"-S", s.sock, "-f", "/dev/null"}}
 }
 
 // tmux prints the window it made cut short, with no error, when its server
@@ -1452,7 +1473,7 @@ exec ` + s.tmux + ` "$@"`)
 					if err == nil || !strings.Contains(err.Error(), "list-panes printed") || len(after) != len(before)+1 {
 						t.Errorf("a start: %v; the panes after it: %v, before it %v", err, after, before)
 					}
-					h.Tmux = ""
+					h.Tmux = s.tmux
 					if w, err = h.Start(t.Context(), dir, sleeper); err != nil {
 						t.Fatal(err)
 					}

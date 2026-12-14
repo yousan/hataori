@@ -80,14 +80,20 @@ func (r *Resident) remakeWorkspace(ctx context.Context, m workerproto.Message) *
 	if err := r.save(); err != nil {
 		return r.fileFailure(rec, err, "remake plan could not be committed")
 	}
-	_, err = r.maker().CloneRegistered(ctx, w.Handle, repository, func(staging string, p core.Placement) error {
-		w.Device, w.Inode, w.State, w.Staging = p.Dev, p.Inode, "cloning", staging
-		r.state.Workspaces[workspaceKey(target, w.Handle)] = w
-		rec.Plan = &workspacePlan{Workspace: w.Handle, Staging: staging, Device: p.Dev, Inode: p.Inode}
-		if err := r.save(); err != nil {
-			return err
-		}
-		return r.point("remake_before_rename")
+	maker := r.maker()
+	err = r.slow(target, func() error {
+		_, err := maker.CloneRegistered(ctx, w.Handle, repository, func(staging string, p core.Placement) error {
+			return r.locked(func() error {
+				w.Device, w.Inode, w.State, w.Staging = p.Dev, p.Inode, "cloning", staging
+				r.state.Workspaces[workspaceKey(target, w.Handle)] = w
+				rec.Plan = &workspacePlan{Workspace: w.Handle, Staging: staging, Device: p.Dev, Inode: p.Inode}
+				if err := r.save(); err != nil {
+					return err
+				}
+				return r.point("remake_before_rename")
+			})
+		})
+		return err
 	})
 	if err != nil {
 		return r.fileFailure(rec, err, "remake failed or its publication is uncertain")
