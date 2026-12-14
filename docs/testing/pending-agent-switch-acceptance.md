@@ -98,7 +98,7 @@ reverted.
 | --- | --- | --- | --- | --- |
 | P1: request during a running turn | Fixture; `R` running. | The owner requests a switch of `T` to `B` with a key. | The request is accepted as pending, not refused with `ErrBusy`; `R` is not stopped and ends with its own result; only then does `T` get a new session on `B`, whose first input is one handoff. | `turnEnds(R)` = 1, not interrupted; `sessions(T)` +1, newest on `B`; `replaced(T)` = 1 naming `B`; `starts(B)` = 1; `handoffs(B)` = 1; `starts(A)` unchanged; `pendingLines(T)` = 1, posted before `R` ends; `switchedLines(T)` = 1; `pendingRows(T)` = 0. |
 | P2: applied at idle before the next queued input | As P1, plus `Q1` then `Q2` posted after the request, while `R` runs. | `R` ends. | The switch is applied at the first idle boundary after `R`, before any turn takes `Q1`. `Q1` and `Q2` are kept, in order, and run on `B` after the handoff; none runs on `A`, none is lost or run twice. | `inputs(B)` = [handoff, `Q1`, `Q2`] (inputs may be grouped into one turn; then record the grouping and check each marker once, in order); `Q1`/`Q2` in `A`'s inputs = 0; `replaced(T)` = 1; `pendingRows(T)` = 0. |
-| P3: replacement | As P1, then a second request to agent `C` (a third fake adapter) or to `B` with another model, before `R` ends. | `R` ends. | Only the latest request is applied; the first is not applied before, after or instead of it. Whether the second request posts a line again is #2161's decision; record it. | `replaced(T)` = 1 naming the latest agent; newest session's model/effort the latest's; `starts` of the replaced target = 0; `pendingRows(T)` = 1 between the requests, 0 after; `pendingLines(T)` as decided, recorded. |
+| P3: replacement | As P1, plus a third fake adapter `C` recording into its own directories; after the request to `B`, a second request to `C`, before `R` ends. | `R` ends. | Only the latest request is applied; the request to `B` is not applied before, after or instead of it. Each accepted request posts its own waiting line once: one naming `B`, then one naming `C`; neither is posted again. | `replaced(T)` = 1 naming `C`; newest session on `C`; `starts(C)` = 1; `handoffs(C)` = 1; `starts(B)` = 0; `handoffs(B)` = 0; `pendingRows(T)` = 1 between the requests, 0 after; `pendingLines(T)` = 2 (one per agent named); `switchedLines(T)` = 1. If #2161 decides that a replacing request posts no new line, change this expected count to 1 before the run and record that decision. |
 | P4: cancellation | As P1, then `cancel` for `T` before `R` ends. | `R` ends. | Nothing switches; `T` stays on `A` in `S0`; the next input runs on `A`. | `replaced(T)` = 0; `sessions(T)` unchanged; `starts(B)` = 0; `handoffs(B)` = 0; `pendingRows(T)` = 0 after cancel; `switchedLines(T)` = 0. |
 | P5: target removed at application | As P1. Before `R` ends, make `B` unavailable to the application's checks: in a core/runner fixture, remove `B` from the core's agents; in a daemon test, see M4. | `R` ends. | The application repeats `SwitchAgent`'s checks, refuses, switches nothing, removes the request and says why once. The thread continues on `A`. | `replaced(T)` = 0; `sessions(T)` unchanged; `starts(B)` = 0; `pendingRows(T)` = 0; `notAppliedLines(T)` = 1, with reason `agent_not_configured` (the mapping from refusal to reason code is #2161's; record it); no second not-applied line after another idle boundary or a restart. |
 
@@ -119,9 +119,9 @@ daemon's log.
 
 | Case | Kill point | How the point is observed | Expected after restart | Proves |
 | --- | --- | --- | --- | --- |
-| M1: before request commit | After the request is sent, before it is committed. | Seam **missing** at the baseline: a fault hook in #2161's request path, before its transaction commits, or a kill before the request is sent. `pendingRows(T)` = 0 and `pendingLines(T)` = 0 at the kill. | No pending switch, no replacement: `pendingRows(T)` = 0, `replaced(T)` = 0, `starts(B)` = 0; `R` finishes on `A`. Sending the same request again with the same key after restart records one, and the case then continues as P1 with exactly one replacement. | A request that was not committed leaves nothing half-done, and its retry is applied once. |
+| M1: before request commit | After the request is sent, before it is committed. | Seam **missing** at the baseline: a fault hook in #2161's request path that stops the daemon after the request was received and before its transaction commits. A kill before the request is sent does not exercise this window and does not count. `pendingRows(T)` = 0 and `pendingLines(T)` = 0 at the kill. | No pending switch, no replacement: `pendingRows(T)` = 0, `replaced(T)` = 0, `starts(B)` = 0; `R` finishes on `A`. Sending the same request again with the same key after restart records one, and the case then continues as P1 with exactly one replacement. | A request that was not committed leaves nothing half-done, and its retry is applied once. |
 | M2: after commit, before application | While `R` runs, after the request was committed. | `pendingRows(T)` = 1 (or the pending line posted, if the store is not readable), and `tool_ended` for `R` absent. | `R` finishes once (`turnEnds(R)` = 1), then exactly one replacement: `replaced(T)` = 1, `starts(B)` = 1, `handoffs(B)` = 1, `pendingRows(T)` = 0. `pendingLines(T)` = 1 in total: the restart does not post it again. | One retained request survives the restart and is applied once. |
-| M3: after application, before observation | After the application committed, before the chat thread or the replacement program shows it. | Seam **missing**: a fault hook after the application's transaction commits and before launch, or a kill as soon as `replaced(T)` = 1 and `starts(B)` = 0. | Recovery launches the recorded new session once; nothing applies the switch a second time: `replaced(T)` = 1, `sessions(T)` = before + 1, `starts(B)` = 1, `handoffs(B)` = 1, `pendingRows(T)` = 0, `switchedLines(T)` = 1. | The application is not repeated, and its effects are completed once. |
+| M3: after application, before observation | After the application committed, before the chat thread or the replacement program shows it. | Seam **missing**: a fault hook that stops the daemon after the application's transaction commits and before the launch or the chat line. A kill timed by polling `replaced(T)` does not count. At the kill: `replaced(T)` = 1, `starts(B)` = 0, `switchedLines(T)` = 0. | Recovery launches the recorded new session once; nothing applies the switch a second time: `replaced(T)` = 1, `sessions(T)` = before + 1, `starts(B)` = 1, `handoffs(B)` = 1, `pendingRows(T)` = 0, `switchedLines(T)` = 1. | The application is not repeated, and its effects are completed once. |
 | M4: target removed across a restart | As M2, but the restart uses a config without adapter `B`. | As M2. | As P5: `replaced(T)` = 0, `starts(B)` = 0, `pendingRows(T)` = 0, `notAppliedLines(T)` = 1, `T` continues on `A`. | A retained request is checked again at application, not at load. |
 
 For M1 and M3 a kill at a time only approximately before or after a commit
@@ -131,7 +131,7 @@ seam, flag or capture in order to run this document.
 
 ## Identity that every case keeps
 
-After each case that switches (P1, P2, P3, M1 retry, M2, M3):
+After every case, switching or not:
 
 - `count(*) FROM threads` and `threads.id` of `T` are unchanged; the chat
   thread is the same one ([continuity](../design/overview.md#conversation-continuity)),
@@ -139,14 +139,20 @@ After each case that switches (P1, P2, P3, M1 retry, M2, M3):
 - `threads.workspace` is `W`; branch `switch-fixture`, its unpushed commit
   and the untracked file are unchanged (`git -C W` before and after, as the
   shipped e2e test compares them).
-- The replacement has exactly one handoff input, its first; `handoffs(A)` does
-  not change. A restart does not add a second handoff. Whether the handoff is
-  composed at request or at application time is #2161's decision; record
-  which, and check that it holds the thread's facts at that time
-  (`handoff.Compose`).
+- `handoffs(A)` does not change.
 
-After each case that does not switch (P4, P5, M1 without retry, M4) the same
-items hold, and `S0` stays the thread's newest session.
+After each case that switches (P1, P2, P3, M1 retry, M2, M3), also:
+
+- The replacement has exactly one handoff input, its first. A restart does not
+  add a second handoff. Whether the handoff is composed at request or at
+  application time is #2161's decision; record which, and check that it holds
+  the thread's facts at that time (`handoff.Compose`).
+
+After each case that does not switch (P4, P5, M1 without retry, M4), instead:
+
+- `S0` stays the thread's newest session, and no replacement exists:
+  `handoffs(B)` = 0 (and `handoffs(C)` = 0 where `C` is configured), every
+  adapter's handoff count is unchanged, and `starts(B)` = 0.
 
 ## Shipped idle-switch tests (supporting only)
 
@@ -181,7 +187,7 @@ Reason code for a removed target (as implemented):
 Case | Action | Expected result | Observed result | Evidence | PASS/FAIL/NOT RUN
 P1  | Request to B during R | R ends once, then 1 replacement on B, 1 pending line | | | NOT RUN
 P2  | Q1, Q2 during R; R ends | Switch before Q1; Q1, Q2 once each, in order, on B | | | NOT RUN
-P3  | Second request during R | Only the latest applied; 1 replacement | | | NOT RUN
+P3  | Second request, to C, during R | Only C applied; 1 replacement; 2 waiting lines | | | NOT RUN
 P4  | Cancel during R | No replacement; T stays on A | | | NOT RUN
 P5  | B removed before R ends | No replacement; 1 not-applied line with its reason | | | NOT RUN
 M1  | Kill before request commit | Nothing pending; retry applies once | | | NOT RUN
