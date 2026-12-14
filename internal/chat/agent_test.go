@@ -81,7 +81,7 @@ func TestAgentCommandShowsTheWorkerThreadsAgent(t *testing.T) {
 			before := f.rowsOf(t)
 			c := f.command(conv, fake.Person(owner), "a1", agentCommand)
 			f.settled(t, conv)
-			want := fmt.Sprintf("Thread #%d\n%s", id, tc.want)
+			want := fmt.Sprintf("Thread #%d\n%s\n\n%s", id, tc.want, choicesUnavailableEnglish)
 			if got := answersTo(f.driver, conv, c); len(got) != 1 || got[0] != want {
 				t.Fatalf("answered %q, want %q", got, want)
 			}
