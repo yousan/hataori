@@ -78,10 +78,11 @@ migration changes are on main and the supervisor notifies them (#1249).
 
 ## Transition table
 
-Each row has one determinate expected result. "Request" is whether a new
-ordinary review request is sent on the exact current head. "Counts" is whether
-the row's result is the PR's one ordinary other-vendor review evidence for
-that head. Explicit provider, authority/privacy and CI gates are never
+Each row has one determinate expected result. "Request" is whether the row's
+case sends a new ordinary review request on the exact current head. "Counts"
+is whether the row's result is the PR's one ordinary review evidence for that
+head under the approved policy: the other-vendor review, or the fresh
+independent same-vendor fallback after established quota exhaustion (T5). Explicit provider, authority/privacy and CI gates are never
 discharged by any row. "Vendor A/B" are the reducer's fixed policy roles; the
 mapping of real adapters to them is supplied by its caller and is not wired on
 main. "Request: Yes" always means on an authorized event only: the PR's ready
@@ -95,8 +96,8 @@ a changed head or a changed binding alone never dispatches a review.
 | T3 | No label and no successful reconciliation | No | No | Absent label is not provenance; hold until `hataori-review-author` succeeds | Rule only in review-author.md "Reconciliation and refusal"; unknown draft/label state refusal: `TestDecodeRefusesUnknownDraftAndLabelState` | NOT RUN — blocked by operator adoption |
 | T4 | Mixed, unknown or switched provider history | No | No | Reconciliation refuses with no label write; existing review coverage is kept; provenance resolved independently | `TestSourceUsesAllRecordedSessionsNotModelOrCurrentOnly`, `TestSourceRefusesUnownedOrMissingMetadata` ([`source_test.go`](../../cmd/internal/reviewauthor/source_test.go)) | NOT RUN — blocked by operator adoption |
 | T5 | Actual other-vendor quota exhaustion established on the exact head | Yes (one fallback) | Yes, on fallback success | One fresh independent same-vendor session; a fallback that also reports exhaustion creates no further fallback | `TestResultEligibilityAndQuota` | NOT RUN — blocked by #1317; establishing exhaustion is an evidence gate per occurrence |
-| T6 | Any other error: failure, timeout, unknown rate state, missing secret, fork | No automatic request | No | Recorded as failed or refused, never as quota exhaustion or success; retry only through T11 | `TestRequestEligibility` ("unavailable secret", "fork or unknown origin"), `TestResultEligibilityAndQuota` ("error" outcome) | NOT RUN — blocked by #1317 |
-| T7 | Ordinary other-vendor review already supplied for the exact current head (for example by existing coverage) | No | Yes, if same role/provider and unchanged head and diff (I6) | No second ordinary review; record the existing one with its head | Missing: no test binds a pre-existing review to the reducer state | NOT RUN — blocked by #1317 and the instruction-owner handoff |
+| T6 | Any other error: failure, timeout, unknown rate state, missing secret, fork | No | No | Recorded as failed or refused, never as quota exhaustion or success; retry only through T11 | `TestRequestEligibility` ("unavailable secret", "fork or unknown origin"), `TestResultEligibilityAndQuota` ("error" outcome) | NOT RUN — blocked by #1317 |
+| T7 | Ordinary other-vendor review already supplied for the exact current head and unchanged diff, by the same role/provider (I6), for example by existing coverage | No | Yes | No second ordinary review; record the existing one with its head | Missing: no test binds a pre-existing review to the reducer state | NOT RUN — blocked by #1317 and the instruction-owner handoff |
 | T8 | Ordinary review supplied only for an earlier head | Yes, for the new head, on its ready event or a controlled re-request only | No (the old one) | The new head needs its own result; the push itself sends nothing | `TestChangedBindingRequiresItsOwnResult` ("head") | NOT RUN — blocked by #1317 |
 | T9 | Result arrives for a head that is no longer current | No | No | Stale result rejected; state unchanged | `TestResultEligibilityAndQuota` (changed head), `TestChangedBindingRequiresItsOwnResult` | NOT RUN — blocked by #1317 |
 | T10 | Author binding changes on the same head (label corrected after reconciliation) | Yes, for the new binding, on a ready event (after the reconciliation in draft) or a controlled re-request only | No (the old one) | Route follows the new binding; old result rejected even if relabelled | `TestChangedBindingRequiresItsOwnResult` ("author", "revision") | NOT RUN — blocked by #1317 |
@@ -104,13 +105,16 @@ a changed head or a changed binding alone never dispatches a review.
 | T12 | Duplicate or racing request while one is pending or succeeded on the head | No | No (only the original) | Deduplicated; a suppressed request stays consumed after a later failure | `TestReplayRetryAndChangedHead`, `TestSuppressedRequestStaysConsumedAfterFailure` | NOT RUN — blocked by #1317 |
 | T13 | A second ready event after a failure (not a controlled re-request) | No | No | Refused: retry requires a controlled re-request | `TestReplayRetryAndChangedHead` | NOT RUN — blocked by #1317 |
 | T14 | Draft PR, push event or unknown event | No | No | No request; no success | `TestRequestEligibility` ("draft or unknown readiness", "push event", "unknown event") | NOT RUN — blocked by #1317 |
-| T15 | Explicit Claude gate on a Claude-authored PR | Ordinary: per T2 | Ordinary: per T2 | The explicit Claude review is still required and separate; the Codex ordinary review does not discharge it, and it is not a duplicate ordinary review | None (policy, not code) | NOT RUN — blocked by the cutover |
-| T16 | Explicit Claude gate on a Codex-authored PR | Ordinary: per T1 | Ordinary: per T1 | The explicit gate stays. Whether one Claude Actions result may satisfy both the ordinary review and that gate is **not decided**; until the gate's owner decides, obtain the gate under its own terms | None | NOT RUN — blocked by a maintainer/gate-owner decision |
-| T17 | Authority/privacy review required | Not ordinary | No | Separate review; never satisfied by an ordinary review result | None (policy) | NOT RUN — blocked by the cutover |
-| T18 | Codex-authored PR after cutover | Per T1 | Per T1 | The extra local Codex ordinary review ends; a Codex review an issue explicitly requires remains | None | NOT RUN — blocked by the cutover |
-| T19 | Any PR before the route is demonstrably live | Existing coverage | Existing coverage | Existing review coverage applies; new rules are not applied early | None | NOT RUN — current state; no new behavior to test |
+| T15 | Explicit Claude gate on a Claude-authored PR: the explicit Claude review itself | No (it is not an ordinary request; the ordinary Codex request is T2) | No | The explicit Claude review is still required and separate; the Codex ordinary review does not discharge it, and it is not a duplicate ordinary review | None (policy, not code) | NOT RUN — blocked by the cutover |
+| T16 | Explicit Claude gate on a Codex-authored PR: the gate's Claude review | No (the ordinary Claude request is T1) | No, until the gate owner decides otherwise | The explicit gate stays. Whether one Claude Actions result may satisfy both the ordinary review and that gate is **not decided**; until the gate's owner decides, obtain the gate under its own terms | None | NOT RUN — blocked by a maintainer/gate-owner decision |
+| T17 | Authority/privacy review required | No (it is not an ordinary request) | No | Separate review; never satisfied by an ordinary review result | None (policy) | NOT RUN — blocked by the cutover |
+| T18 | Codex-authored PR after cutover: an extra local Codex ordinary review | No | No | The extra local Codex ordinary review ends (the ordinary review is T1's Claude review); a Codex review an issue explicitly requires remains | None | NOT RUN — blocked by the cutover |
 | T20 | Connector auto-review still enabled during the transition; Claude-authored head with a Codex auto-review result on the exact current head | No | Yes (it is the Codex ordinary review) | No additional `@codex review` for that head | None | NOT RUN — blocked by #1317; observed only while auto-review is still enabled, before X4 |
 | T21 | Connector auto-review still enabled during the transition; Codex-authored head with only a Codex auto-review result | Yes (the Claude request of T1) | No (same vendor) | The Claude ordinary review is still requested; the auto-review does not suppress it. Whether a same-vendor auto-review may serve as the T5 fallback is **not decided** here | None | NOT RUN — blocked by #1317 and, for the fallback question, a gate-owner decision; observed only while auto-review is still enabled, before X4 |
+
+Until the route is demonstrably live and the checklist below is complete,
+none of these rows applies: existing review coverage stays in effect for every
+PR, and the new rules are not applied early (review-author.md).
 
 Every row keeps exactly one ordinary review per exact head and binding. Rows
 T15–T17 keep the separate gates; no row makes a green check stand in for a
