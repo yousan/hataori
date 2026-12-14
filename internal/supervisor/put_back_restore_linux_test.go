@@ -567,8 +567,8 @@ func TestPutBackRestoreCrashBoundaries(t *testing.T) {
 			f := newPutBackRestoreFixture(t, []byte("original"), false, []byte("current"), false)
 			ref := f.prepare(t)
 			stateBefore := putBackStateBytes(t, f.stateDir)
-			cmd := osexec.Command(os.Args[0], "-test.run=^TestPutBackRestoreCrashProcess$")
-			cmd.Env = append(os.Environ(), "HATAORI_RESTORE_TEST_CRASH="+boundary, "HATAORI_RESTORE_TEST_SOURCE="+f.sourceDir, "HATAORI_RESTORE_TEST_STATE="+f.stateDir)
+			cmd := crashHelperCommand(restoreCrashRole)
+			cmd.Env = append(cmd.Env, "HATAORI_RESTORE_TEST_CRASH="+boundary, "HATAORI_RESTORE_TEST_SOURCE="+f.sourceDir, "HATAORI_RESTORE_TEST_STATE="+f.stateDir)
 			err := cmd.Run()
 			var exit *osexec.ExitError
 			if !errors.As(err, &exit) || exit.ExitCode() != 73 {
@@ -594,30 +594,32 @@ func TestPutBackRestoreCrashBoundaries(t *testing.T) {
 	}
 }
 
-func TestPutBackRestoreCrashProcess(t *testing.T) {
+func init() {
+	crashHelpers[restoreCrashRole] = runRestoreCrashHelper
+}
+
+func runRestoreCrashHelper() {
 	boundary := os.Getenv("HATAORI_RESTORE_TEST_CRASH")
-	if boundary == "" {
-		return
-	}
 	state, err := os.OpenRoot(os.Getenv("HATAORI_RESTORE_TEST_STATE"))
 	if err != nil {
-		t.Fatal(err)
+		crashHelperFatal(err)
 	}
 	defer state.Close()
 	source, err := os.OpenRoot(os.Getenv("HATAORI_RESTORE_TEST_SOURCE"))
 	if err != nil {
-		t.Fatal(err)
+		crashHelperFatal(err)
 	}
 	defer source.Close()
+	holdCrashHelper()
 	snapshots := &fileSnapshots{state: state}
 	dir, err := snapshots.open(false)
 	if err != nil {
-		t.Fatal(err)
+		crashHelperFatal(err)
 	}
 	defer dir.Close()
 	names, err := dir.ReadDir(-1)
 	if err != nil {
-		t.Fatal(err)
+		crashHelperFatal(err)
 	}
 	for _, name := range names {
 		if !strings.HasSuffix(name.Name(), ".put-back") {
@@ -625,15 +627,15 @@ func TestPutBackRestoreCrashProcess(t *testing.T) {
 		}
 		raw, err := snapshotReadFile(dir, name.Name(), true)
 		if err != nil {
-			t.Fatal(err)
+			crashHelperFatal(err)
 		}
 		var record putBackRecord
 		if json.Unmarshal(raw, &record) != nil {
-			t.Fatal("bad record")
+			crashHelperFatal("bad record")
 		}
 		ref, err := verifyPutBack(raw, record.Binding)
 		if err != nil {
-			t.Fatal(err)
+			crashHelperFatal(err)
 		}
 		r := &putBackRestore{preparations: &putBackPreparations{snapshots: snapshots}, serialize: func(run func() error) error { return run() }, hook: func(at string) error {
 			if at == boundary {
@@ -643,7 +645,7 @@ func TestPutBackRestoreCrashProcess(t *testing.T) {
 		}}
 		original := snapshotRef{record.Binding.Original, record.Binding.OriginalDigest}
 		_, err = r.restore(source, ref, original, record.Binding.Original.Scope, placing{path: record.Binding.Original.Path, was: record.Binding.Original.Version}, record.Binding.Current)
-		t.Fatalf("expected crash did not occur: %v", err)
+		crashHelperFatalf("expected crash did not occur: %v", err)
 	}
-	t.Fatal("missing preparation")
+	crashHelperFatal("missing preparation")
 }
