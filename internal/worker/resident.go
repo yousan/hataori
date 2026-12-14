@@ -121,6 +121,9 @@ type Resident struct {
 	socketInfo      os.FileInfo
 	connections     map[net.Conn]bool
 	workspaceConfig WorkspaceConfig
+	idle            *sync.Cond      // signalled when a slow operation ends
+	busy            map[string]bool // targetKey of each run a slow operation holds
+	inflight        int             // slow operations running without mu
 }
 
 func Open(path string, expected workerproto.Binding, options Options) (_ *Resident, err error) {
@@ -173,7 +176,8 @@ func Open(path string, expected workerproto.Binding, options Options) (_ *Reside
 		options.Telemetry = func() workerproto.Telemetry { return resourceTelemetry(physical, options.Now()) }
 	}
 	r := &Resident{root: root, dir: physical, lock: lk, binding: expected, options: options,
-		configs: map[workerproto.AgentConfig]Configuration{}, adapters: map[workerproto.AgentConfig]agent.Adapter{}, connections: map[net.Conn]bool{}}
+		configs: map[workerproto.AgentConfig]Configuration{}, adapters: map[workerproto.AgentConfig]agent.Adapter{}, connections: map[net.Conn]bool{}, busy: map[string]bool{}}
+	r.idle = sync.NewCond(&r.mu)
 	if r.boot, err = options.BootID(); err != nil || !workerproto.ValidID(r.boot) {
 		return nil, errors.New("worker: boot identity unavailable")
 	}
@@ -473,6 +477,11 @@ func (r *Resident) Close() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closed {
+		// A later Close, such as the one after Serve returns, waits like the
+		// first so the process does not exit while an operation still records.
+		for r.inflight > 0 || r.lock != nil {
+			r.idle.Wait()
+		}
 		return nil
 	}
 	r.closed = true
@@ -488,12 +497,18 @@ func (r *Resident) Close() error {
 	for c := range r.connections {
 		c.Close()
 	}
+	// A slow operation still records its outcome in this root: keep the
+	// resident lock until it has, so no second resident can open the root first.
+	for r.inflight > 0 {
+		r.idle.Wait()
+	}
 	// No host.Close/Stop or process signalling belongs here.
 	err := releaseLock(r.lock)
 	r.lock = nil
 	if e := r.root.Close(); err == nil {
 		err = e
 	}
+	r.idle.Broadcast()
 	return err
 }
 

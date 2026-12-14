@@ -1,0 +1,1 @@
+{"id":1,"result":[{"plugin":"metrics","id":"status","title":{"en":"Status","ja":"状態"},"audience":"owner","metrics":[{"id":"cpu_percent","title":{"en":"CPU","ja":"CPU"}}]}]}
