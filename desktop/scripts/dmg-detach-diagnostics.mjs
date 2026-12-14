@@ -58,10 +58,12 @@ export async function detachWithDiagnostics(mountpoint, {
       } finally {
         clearTimeout(timer);
       }
-      report(`DMG detach failure: ${JSON.stringify({
+      // A reporter may return a promise. Consume its rejection without waiting
+      // on it: even a reporter that never settles must not delay the failure.
+      Promise.resolve(report(`DMG detach failure: ${JSON.stringify({
         phase: bounded(phase), ...errorFields(original), ...observation,
         holder_evidence: 'not collected; cause unknown',
-      })}`);
+      })}`)).catch(() => {});
     } catch {
       // Best effort only; the caller still receives the exact original error.
     }

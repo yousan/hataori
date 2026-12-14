@@ -156,12 +156,45 @@ test('diagnostic output is bounded and a failed reporter cannot mask the origina
 
 test('successful detach and existing absence-based success emit no failure diagnostic', async () => {
   for (const alreadyGone of [false, true]) {
+    let inspections = 0, reports = 0;
     await detachWithDiagnostics(captured.mountpoint, {
       ...options,
       hdiutil: () => { if (alreadyGone) throw busy; },
       info: () => ({ images: [] }),
-      inspect: () => assert.fail('success must not inspect again'),
-      report: () => assert.fail('success must not report a failure'),
+      inspect: () => { inspections++; return { state: 'absent' }; },
+      report: () => { reports++; },
     });
+    assert.equal(inspections, 0, 'success must not inspect again');
+    assert.equal(reports, 0, 'success must not report a failure');
   }
+});
+
+test('async reporter rejection is consumed and an unsettled reporter cannot delay failure', { timeout: 1000 }, async () => {
+  for (const unsettled of [false, true]) {
+    let reports = 0;
+    await assert.rejects(detachWithDiagnostics(captured.mountpoint, {
+      ...options, inspect: () => ({ state: 'absent' }),
+      report: async () => {
+        reports++;
+        if (unsettled) return new Promise(() => {});
+        throw new Error('injected async reporter failure');
+      },
+    }), error => error === busy);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(reports, 1);
+  }
+});
+
+test('all escaped variable fields together have a finite diagnostic output bound', async () => {
+  const large = '\u0000'.repeat(10000);
+  const original = Object.assign(new Error(large), {
+    status: large, signal: large, code: large, stderr: captured.detach.stderr,
+  });
+  let line;
+  await assert.rejects(detachWithDiagnostics(captured.mountpoint, {
+    ...options, phase: large, hdiutil: () => { throw original; },
+    inspect: () => { throw new Error(large); }, report: message => { line = message; },
+  }), error => error === original);
+  assert.ok(Buffer.byteLength(line) < 10 * 1024);
+  assert.equal(decode(line).state, 'unknown/unreadable');
 });
