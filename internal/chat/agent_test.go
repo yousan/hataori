@@ -99,6 +99,9 @@ func TestAgentCommandOfANonOwnerIsRefused(t *testing.T) {
 	f := newFront(t, workspaces{})
 	id, _ := f.started(t)
 	conv := f.conv(id)
+	// The initial prompt is posted asynchronously. Count command output only
+	// after it has reached the surface, as the other refusal tests do.
+	waitFor(t, "the initial prompt", func() bool { return len(postsIn(f.driver, conv)) == 1 })
 	before := f.rowsOf(t)
 	posts := len(postsIn(f.driver, conv))
 	for i, author := range []surface.Author{fake.Person(hook), fake.Person(outsider), fake.Person("guest-9"), fake.Webhook(hook)} {
