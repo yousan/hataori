@@ -112,9 +112,11 @@ a changed head or a changed binding alone never dispatches a review.
 | T20 | Connector auto-review still enabled during the transition; Claude-authored head with a Codex auto-review result on the exact current head | No | Yes (it is the Codex ordinary review) | No additional `@codex review` for that head | None | NOT RUN — blocked by #1317; observed only while auto-review is still enabled, before X4 |
 | T21 | Connector auto-review still enabled during the transition; Codex-authored head with only a Codex auto-review result | Yes (the Claude request of T1) | No (same vendor) | The Claude ordinary review is still requested; the auto-review does not suppress it. Whether a same-vendor auto-review may serve as the T5 fallback is **not decided** here | None | NOT RUN — blocked by #1317 and, for the fallback question, a gate-owner decision; observed only while auto-review is still enabled, before X4 |
 
-Until the route is demonstrably live and the checklist below is complete,
-none of these rows applies: existing review coverage stays in effect for every
-PR, and the new rules are not applied early (review-author.md).
+Until checklist items C1–C8 below are recorded, none of these rows governs a
+real PR: existing review coverage stays in effect for every PR, and the new
+rules are not applied early (review-author.md). The first observations (C9)
+run after C8 while the connector's auto-review is still enabled, so T20 and
+T21 are observable; the operator's disablement (C10) follows them.
 
 Every row keeps exactly one ordinary review per exact head and binding. Rows
 T15–T17 keep the separate gates; no row makes a green check stand in for a
@@ -162,7 +164,7 @@ The cutover is not operationally ready until these are recorded.
 | --- | --- | --- | --- |
 | C8 | Merge and actual-main CI | Normal merge, the exact merge commit on main and its actual-main full CI | NOT RUN — blocked by C7 |
 | C9 | First observations | One Codex-authored and one Claude-authored PR each receive exactly one ordinary review on the final head (T1, T2), with no duplicate (T7, T20) and no suppressed request (T21) | NOT RUN — blocked by C8 |
-| C10 | Connector auto-review | The supervisor notifies the operator only after C8; the operator's change is recorded by the operator, not by the cutover PR | NOT RUN — blocked by C8 |
+| C10 | Connector auto-review | The supervisor notifies the operator only after C8 and C9; the operator's change is recorded by the operator, not by the cutover PR | NOT RUN — blocked by C9 |
 
 ## Boundary
 
