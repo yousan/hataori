@@ -98,7 +98,7 @@ Every runtime observation below is **NOT RUN** and its integrated check is
 | WA at A, WB at B, WO at O; confirmed person input in A | WA only; WB, WO and unknown-home WU remain stopped | Pure reset map changes only WA; runtime: a new WA completion may be admitted to A, while probes of WB/WO remain excluded | `TestConversationLoopResetHomesAndTransfer`, first fact: `{1:10}`. Runtime mapping is missing |
 | Same homes; confirmed person answer in B | WB only; WA, WO and WU remain stopped | Only WB's reset advances; runtime: WB's next qualifying completion is admitted to B; unrelated probes stay excluded | Same test, second fact: `{1:10, 2:20}`; distinguishes input and answer |
 | Confirmed person input in O | WO only; WA, WB and WU remain stopped | Only WO's reset advances; runtime probes must not show the current scope-wide reset of WA/WB | Same test, own fact: `{1:10, 2:20, 3:30}`. Baseline `svReset` is not this implementation |
-| Move WA from A to B by accepted confined input between reset positions; then a person writes in old home A, then B | A must not reset WA again; B may reset both WA and WB. WO/WU stay stopped | Reducer map unchanged at position 40, then `{1:50, 2:50, 3:30}` at 50; runtime: probe WA after each action, retaining old pending-end reader identity | Same test reloads before old-home input. `homeOf` and `readerKey` preserve event-time routing; transfer itself must not be presented as person reset evidence |
+| Move WA from A to B by accepted confined input between reset positions; for runtime admission, first establish three B-reader cycles for WA and verify it is stopped there, without person input; then a person writes in old home A, then B | A must not advance WA's reset; B may reset both WA and WB. WO/WU stay stopped | Reducer map unchanged at position 40, then `{1:50, 2:50, 3:30}` at 50; runtime: record the reset position returned by `LoopGuard.Count` before/after transfer and each input; require no WA reset and continued exclusion after A input, then admission after B input | Same test reloads before old-home input. `homeOf` and `readerKey` preserve event-time routing. A-reader cycles do not stop WA at B: rebuild the B stop before probing, and keep old pending-end coverage distinct from these new cycles |
 | Person input/answer directly in WA, or directly in unknown-home WU | Only the addressed worker resets; home discovery is unnecessary for this direct action | Exact map `{target:10}` from empty state; runtime: only that worker's new qualifying completion is admitted | `TestConversationLoopResetDirectPersonAndSynthetic`, `input/person` and `answer/person` |
 | Automatic wake or startup input/answer at A or O, or synthetic direct-worker input | Nobody resets; every stopped worker stays stopped | Pure map stays empty; runtime: an unrelated accepted wake must not make any stopped-worker probe admissible | Same test, `input/wake`, `answer/wake`, `input/startup`, `answer/startup`; confirmed source, not message text, determines attribution |
 | A closes, fails or is missing while its earlier pending work drains; later worker ends fall back to O | Fallback delivery is automatic and resets nobody. A later person message may reset only workers authoritatively attributed to that effective home; it must never reset unrelated WB | Observer must distinguish original reader from destination; unknown `Home=0` never matches O. No blanket “fallback makes every worker own-home” assertion | `homeOf` uses 0 for own-reader fallback, while the reducer's `Home=0` means unknown. The parent must supply an explicit effective O identity when authoritative; this adapter/lifecycle mapping is NOT IMPLEMENTED. Do not infer a reset policy from routing alone |
@@ -126,9 +126,11 @@ GOMAXPROCS=4 go test ./internal/supervisor -count=1 \
   -run '^TestConversationLoopResetDirectPersonAndSynthetic$/^input$/^wake$'
 ```
 
-1. **Reset all homes.** In `applyConversationLoopReset`, remove the
-   `if direct || home` applicability condition so every candidate gets the
-   confirmed person's position. The first assertion in
+1. **Reset all homes.** In `applyConversationLoopReset`, change only
+   `if direct || home` to
+   `if direct || home || fact.Kind == control.KindConversation`. This keeps
+   both local variables used and compiles, but lets every candidate get a
+   confirmed conversation person's position regardless of home. The first assertion in
    `TestConversationLoopResetHomesAndTransfer` must fail:
    `wantLoopResets(..., map[control.ThreadID]uint64{1: 10})` must reject the
    widened map `{1:10, 2:10, 3:10, 4:10}`. Resetting WB, WO or WU is a failure
@@ -138,8 +140,9 @@ GOMAXPROCS=4 go test ./internal/supervisor -count=1 \
    `applyConversationLoopReset`. In
    `TestConversationLoopResetDirectPersonAndSynthetic/input/wake`, the first
    direct-worker case must fail `wantLoopResets(..., empty map)` because it
-   produces `{1:10}`. The conversation A case must likewise reject `{1:10}`;
-   the own-thread case rejects `{3:10}`. A wake recorded without reset must
+   produces `{1:10}`. That fatal assertion stops the subtest; if reached
+   individually, the later conversation A case would likewise reject `{1:10}`
+   and the own-thread case would reject `{3:10}`. A wake recorded without reset must
    retain that identity after reload, never become a person at replay.
 
 The positive selector must pass, its relevant mutation must fail at the named
