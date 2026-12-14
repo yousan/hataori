@@ -54,12 +54,12 @@ No raw payload or account access is needed for this document.
 
 | ID | Exact files | Available relationship / limit |
 | --- | --- | --- |
-| W1 | `person/00002-auth.json`, `person/00003-open-dm.json`, `person/00028-envelope.json` | auth team `T0000000022`; request `users=U0000000023`; successful open returns `D0000000007`, `no_op=true`, `already_open=true`. DM payload team/context team matches the auth team; event user is that requested person, channel is that returned conversation, `channel_type=im`, with no `thread_ts`. Response does not echo the requested user or team: retain request/auth association. |
+| W1 | `person/00002-auth.json`, `person/00003-open-dm.json`, `person/00006-person-root.json`, `person/00028-envelope.json` | auth team `T0000000022`; request `users=U0000000023`; successful open returns `D0000000007`, `no_op=true`, `already_open=true`. DM payload team/context team matches the auth team; event user is that requested person, channel is that returned conversation, `channel_type=im`, with no `thread_ts`. Response does not echo the requested user or team: retain request/auth association. DM `api_app_id=A0000000001` matches the same-run root message app; authorization team is the auth team and bot user `U0000000024` matches auth.test. |
 | W2 | `bot/00002-auth.json`, `bot/00003-open-dm.json` | auth team `T0000000058`; request `users=U0000000059`; successful open returns `D0000000006`, `no_op=false`, `already_open=false`. A different run from W1, not another binding for W1's person. |
 | W3 | `person/00009-envelope.json` | Person channel message: channel `C0000000005`, `ts=1000000070.324339`, no `thread_ts`. Its own timestamp is the prospective root; no post is needed to select it. |
-| W4 | `person/00006-person-root.json`, `person/00012-envelope.json`, `person/00023-envelope.json` | Posted root `1000000000.527729` in `C0000000005`; person reply `thread_ts` and broadcast `thread_ts`/embedded `root.ts` all name that root. Broadcast has its own message timestamp and `subtype=thread_broadcast`. |
+| W4 | `person/00006-person-root.json`, `person/00012-envelope.json`, `person/00023-envelope.json` | Posted root `1000000000.527729` in `C0000000005`; person reply `thread_ts` and broadcast `thread_ts`/embedded `root.ts` all name that root. Broadcast has its own message timestamp and `subtype=thread_broadcast`. Its embedded root has `ts == thread_ts`, identifying an existing threaded root, not a reply. |
 | W5 | `bot/00006-post-text.json`, `bot/00015-post-thread-0.json`, `bot/00017-envelope.json` | Canonical channel post and later reply request/event. Root `1000000002.464549` is the reply's `thread_ts`; reply timestamp differs. This is a successful plain post, not a recorded control-start/outbox operation. |
-| W6 | `bot/00012-post-metadata.json`, `bot/00014-envelope.json`, `bot/00030-replies-1.json`, `bot/00031-replies-2.json`, `bot/00032-history-1.json`, `bot/00033-history-2.json` | Test metadata and read shapes only: event type is `hataori_test`, not the helper's `hataori_outbox`. Replies are incomplete (root reports 3 replies, only 2 returned); no authoritative no-match or production recovery is established. |
+| W6 | `bot/00012-post-metadata.json`, `bot/00014-envelope.json`, `bot/00030-replies-1.json`, `bot/00031-replies-2.json`, `bot/00032-history-1.json`, `bot/00033-history-2.json` | Test metadata and read shapes only: event type is `hataori_test`, not the helper's `hataori_outbox`. Replies are incomplete (root reports 3 replies, only 2 returned); no authoritative no-match or production recovery is established. The existing root in `00030-replies-1.json` and `00032-history-1.json` has `ts == thread_ts == 1000000002.464549`. |
 | W7 | `bot/00151-rate-result.json` | Bounded update experiment reports `hit_rate_limit=false`; no captured 429/Retry-After evidence for opening or posting. |
 
 **MISSING wire shapes:** wrong workspace/person/channel/root responses; conflicting
@@ -77,22 +77,36 @@ separately authorized real evidence and integration exist.
 ## Thread-opening procedure and oracles
 
 Future captured replay runs offline through the actual driver and local API
-server once available. Record request method, target channel, operation key,
-ordering and request counts without credentials; bind all evidence to the tested
-head. In parallel, existing normalized selectors below can test helper policy.
+server once available. Here **POST means a Slack `chat.postMessage` call**,
+not the HTTP verb: captured history/replies and conversations.open also use HTTP
+POST. Count each Slack method separately. Record target channel, operation key,
+ordering and counts without credentials; bind all evidence to the tested head.
+Keep normalized history/post callback counts, wire attempts, confirmed
+non-applied attempts and accepted parent count separate. A callback may wrap
+`callPaced`; bounded retries of confirmed non-applied/rate-limited attempts are
+not extra accepted parents. An uncertain write permits no further write until
+authoritative reconciliation. The success-path one-post oracle below assumes
+no such safe retry; record any retry case and its admission evidence separately.
+In parallel, existing normalized selectors below can test helper policy.
 For a failure, require an error and no usable conversation; a refusal must not
 silently become a control start. None of these rows is executed by this document.
 
 | ID | Case and inputs | Required observation | Existing normalized check |
 | --- | --- | --- | --- |
 | T1 | Channel trigger W3; exact authenticated trigger/root binding | Return `{Channel: C0000000005, Thread: 1000000070.324339}`; zero POSTs, no parent delivery history/post callbacks. Repeat selects the same root. | `TestThreadOpenReusesExactTriggerRoot`, `TestThreadOpenExecutorExactRootWithoutDelivery` |
+| T1b | Existing threaded root: W4 broadcast embedded root, independently W6 replies/history root (`ts == thread_ts`) | Reuse that root timestamp, with zero POSTs. Normalize the authoritative root to canonical `{Channel, Thread: ""}` plus its message ID before the helper; raw presence of `thread_ts` alone does not make it a reply. W4 returns thread `1000000000.527729`; W6 returns `1000000002.464549` in its own channel/run. | `TestThreadOpenReusesExactTriggerRoot` checks the normalized channel-root shape; this raw-root classification is NOT IMPLEMENTED. |
 | T2 | Reply or broadcast W4; binding names exact trigger and canonical channel root | Return `{Channel: C0000000005, Thread: 1000000000.527729}`, never the reply/broadcast's own timestamp; zero POSTs and zero delivery callbacks on repeat. | Same two tests cover normalized replies; broadcast-specific wire-to-root projection remains NOT IMPLEMENTED. |
-| T3 | Wrong workspace/channel/root, absent binding/trigger ID, root itself a reply, missing/contradictory root, or supplied receipt with a trigger | Error, empty conversation and zero delivery callbacks/POSTs. A later request with trigger removed cannot turn that bound operation into a control start. | `TestThreadOpenRefusesMissingOrContradictoryRoots`, `TestThreadOpenRefusesForeignWorkspaceTrigger`, `TestThreadOpenExecutorRejectsInvalidBindingsBeforeCallbacks` |
+| T3 | Wrong workspace/channel/root, absent binding/trigger ID, root itself a reply (a different nonempty `thread_ts` from its own `ts`), missing/contradictory root, or supplied receipt with a trigger | Error, empty conversation and zero delivery callbacks/POSTs. A later request with trigger removed cannot turn that bound operation into a control start. | `TestThreadOpenRefusesMissingOrContradictoryRoots`, `TestThreadOpenRefusesForeignWorkspaceTrigger`, `TestThreadOpenExecutorRejectsInvalidBindingsBeforeCallbacks` |
 | T4 | No trigger and no binding; stable workspace/channel/opaque operation; complete authoritative search finds one own-app canonical parent for that key | Reconcile once, reuse that parent as thread; zero new POSTs. Repeat reuses it without more reads/posts. This means one identified parent, not necessarily one post during this invocation. | `TestThreadOpenControlNeedsParentAndReusesReceipt`, `TestThreadOpenExecutorControlReconcilesOrPostsAndBindsIdentity` |
-| T5 | Same control start; authoritative complete no-match covers all prior uncertain writes | One reconciliation then one confirmed canonical channel parent POST (title as required by #344), return its ID as thread. Repeat and concurrent same-key calls reuse it; no extra parent. W5 supplies only the successful post shape, not this integrated scenario. | `TestThreadOpenExecutorControlReconcilesOrPostsAndBindsIdentity`, `TestThreadOpenExecutorSharesDeliverySerialization` |
-| T6 | Changed workspace/channel/operation or mutated references; mismatched receipt/key/channel, empty parent, reply as parent or conflicting parent | No successful conversation. Invalid trigger identity invokes no callback; malformed history permits no post. Invalid post result is not success and must not trigger automatic replay. | `TestThreadOpenBindsOperationAndSnapshotsReferences`, `TestThreadOpenConflictingAndUnconfirmedReceiptsRefuse`, `TestThreadOpenExecutorUncertainEvidenceAndExplicitRecovery` |
-| T7 | Incomplete/failed/wrong-key history or uncertain/unaccepted post, including error plus plausible reference | Stop with no conversation. At most one reconciliation and at most one post in that call; no blind retry. A later explicit call must reconcile again unless the same delivery executor retained positive acceptance. One matching canonical parent recovers with no new post; ambiguous/partial/lagging history refuses, never proves safe absence. | `TestThreadOpenExecutorUncertainEvidenceAndExplicitRecovery`, `TestDeliveryExecutorLostPostReplyReconcilesBeforeAnotherWrite`, `TestDeliveryExecutorRejectsUncertainHistory` |
+| T5 | Same control start; authoritative complete no-match covers all prior uncertain writes | One reconciliation callback then one post callback; on ordinary successful wire replay, one `chat.postMessage` accepts the canonical channel parent (title as required by #344), return its ID as thread. Repeat and concurrent same-key calls reuse it; no extra parent. W5 supplies only the successful post shape, not this integrated scenario. | `TestThreadOpenExecutorControlReconcilesOrPostsAndBindsIdentity`, `TestThreadOpenExecutorSharesDeliverySerialization` |
+| T6 | Changed workspace/channel/operation or mutated references; mismatched receipt/key/channel, empty parent, reply as parent or conflicting parent | No successful conversation. Invalid trigger identity invokes no callback; malformed history permits no post. Invalid post result is not success and must not trigger automatic replay. | `TestThreadOpenBindsOperationAndSnapshotsReferences`, `TestThreadOpenConflictingAndUnconfirmedReceiptsRefuse`, `TestThreadOpenExecutorControlReconcilesOrPostsAndBindsIdentity`, `TestThreadOpenExecutorUncertainEvidenceAndExplicitRecovery` |
+| T7 | Incomplete/failed/wrong-key history or uncertain/unaccepted post, including error plus plausible reference | Stop with no conversation. The normalized executor invokes at most one history callback and at most one post callback in that call. Count wire attempts separately: after an uncertain write, zero further `chat.postMessage` attempts before reconciliation; no blind retry. A later explicit call must reconcile again unless the same delivery executor retained positive acceptance. One matching canonical parent recovers with no new post; ambiguous/partial/lagging history refuses, never proves safe absence. | `TestThreadOpenExecutorUncertainEvidenceAndExplicitRecovery`, `TestDeliveryExecutorLostPostReplyReconcilesBeforeAnotherWrite`, `TestDeliveryExecutorRejectsUncertainHistory` |
 | T8 | Cancel before admission, while queued or while post is outstanding; full/closed queue | Return no conversation and cancellation/refusal; queued cancelled work invokes no callbacks. Queue retains ownership of an already running callback. A late positively accepted post may be retained by that same delivery executor and reused by a later uncancelled call. Do not infer that cancellation means no post happened. | `TestThreadOpenExecutorCancellationRetainsLateAcceptance`, `TestThreadOpenExecutorQueuedCancellationAndRefusal` |
+
+A malformed/conflicting receipt passed directly to the root planner poisons that
+planner: even a later valid receipt refuses (T6). This differs from a failed or
+unconfirmed delivery that never produces a planner receipt: its delivery state
+can recover through a later explicit authoritative reconciliation (T7).
 
 `threadOpenNeedsParent` is advice, not proof that a POST was issued, nor permission
 to repeat it. The executor returns a conversation only; it does not implement the
@@ -126,8 +140,14 @@ and login-code relay retain the core/front-end checks in overview section 5.2.
 | D2 | Missing/wrong workspace or person, missing conversation, `Direct=false`, thread result, `Confirmed=false`, or error plus plausible channel | Error and empty conversation, no cached binding, no automatic retry. A subsequent explicit valid open can confirm; the failed result is never reused. | `TestDirectOpenRequiresIdentityAndConfirmation`, `TestDirectOpenCancellationAndValidation` |
 | D3 | Concurrent same-person results agree or conflict; one conversation returned for different people; separate workspaces/persons | Agreeing confirmation may reuse; conflicting second result errors without replacing first binding; one conversation cannot bind two people in an opener. Separate configured openers keep independent identities. A sequential repeat returns the cached result without requerying: this helper does not detect later service-side changes. | `TestDirectOpenConflictingConcurrentResults`, `TestDirectOpenConversationCannotBeRebound`, `TestDirectOpenConcurrentIdentities` |
 | D4 | Cancellation before callback, during callback/commit, or before cached reuse | Error with no reusable conversation; pre-cancel invokes no callback, cancelled confirmation adds no binding, next uncancelled open can call again. Concurrent callback context must be preserved. | `TestDirectOpenCancellationAndValidation` |
-| D5 | W1 DM event via eventual inbound driver to Sink.Message | Exactly one observed message for its event identity, `Direct=true`, `Ref.Conv.Channel=D0000000007`, empty Thread, `Ref.ID=1000000206.369789`, classified person `U0000000023`; authenticated payload team/context matches configured team. No channel/thread substitution or owner inference. | `TestInboundAddressProjection` copies normalized Direct/author/address facts; `TestCaptureTools` runs `CaptureTests.test_person_steps_and_message_shapes` for captured relationships. Neither test decodes this event into Sink.Message or provides integration deduplication. |
-| D6 | Unclassified/missing author, foreign configured workspace, inconsistent root/channel, mutation, ambiguous kind | Refuse unknown identity/address facts, suppress edits/deletes; no fabricated person input. Authenticated workspace validation and direct-person association belong to integration, not merely projectInboundAddress (which checks root-relative workspace only). | `TestInboundAddressRefusesAuthorWithoutIdentity`, `TestInboundAddressRefusesIncompleteOrAmbiguousFacts`, `TestInboundAddressSuppressesMutations` |
+| D5 | W1 DM event via eventual inbound driver to Sink.Message | Exactly one observed message for its event identity, `Direct=true`, `Ref.Conv.Channel=D0000000007`, empty Thread, `Ref.ID=1000000206.369789`, classified person `U0000000023`; authenticated payload team/context, app and installation authorization match the configured identity (W1 records the app and auth-team/bot association). No channel/thread substitution or owner inference. | `TestInboundAddressProjection` copies normalized Direct/author/address facts; `TestCaptureTools` runs `CaptureTests.test_person_steps_and_message_shapes` for captured relationships. Neither test decodes this event into Sink.Message or provides integration deduplication. |
+| D6 | Unclassified/missing author, foreign configured workspace/app/installation, person/channel pair contradicting an established direct association, inconsistent root/channel, mutation, ambiguous kind | Refuse unknown or contradictory identity/address facts, suppress edits/deletes; no fabricated person input or delivery of a foreign/misbound event as the requested person's DM. Authenticated workspace validation and direct-person association belong to integration, not merely projectInboundAddress (which checks root-relative workspace only). | `TestInboundAddressRefusesAuthorWithoutIdentity`, `TestInboundAddressRefusesIncompleteOrAmbiguousFacts`, `TestInboundAddressSuppressesMutations`; app/installation and direct-person/channel rejection remain NOT IMPLEMENTED in wire integration. |
+
+For W1's request-associated DM acceptance, an event with another person or channel
+cannot count as the requested person's captured counterpart; an `im` label alone
+does not repair that conflict. This does not require every otherwise valid
+inbound DM to have been opened or cached first. The opener is not an inbound
+authentication registry. Missing negative wire shapes stay MISSING.
 
 ## Retained pacing, lifetime and review controls
 
@@ -139,6 +159,12 @@ including after the last allowed attempt. Uncertain writes stop and reconcile;
 a transport error is not evidence of non-application. Limits remain bounded;
 no retry loop or unbounded rate-limit experiment is introduced. Pacer admission
 is not FIFO and does not replace delivery serialization.
+
+Retain one `threadOpenExecutor`/root planner per stable opening operation. Do not
+share that single-operation binding across unrelated starts, or replace it when
+the same operation arrives with changed workspace/channel/trigger facts to evade
+T3/T6. Share the workspace's `deliveryExecutor` (and its delivery queue/receipts)
+and pacer across these wrappers.
 
 The delivery executor must use its own delivery queue, separate from inbound
 callbacks that synchronously await their replies. Share its receipts/lanes
@@ -218,14 +244,14 @@ wire replay and real-service observations in separate entries.
 | Capture paths and unchanged hashes / request-auth binding | |
 | Expected conversation / person / workspace / creator / Direct | |
 | Observed conversation / person / workspace / creator / Direct | |
-| History and POST/callback counts / ordering / method and channel pacing | |
+| History/post callbacks / wire attempts by Slack method / non-applied attempts / accepted parents / ordering and pacing | |
 | Cancellation boundary / retained acceptance / refusal and no-replay evidence | |
 | Guard mutation / failing result / restored passing result | |
 | Missing shape or wiring / parent gate owner / continuation evidence | |
 
 | Cases | Normalized check | Wire replay | Real service | Artifact / missing prerequisite |
 | --- | --- | --- | --- | --- |
-| T1–T3 exact trigger reuse/refusal | NOT RUN | NOT RUN | NOT RUN | |
+| T1/T1b–T3 exact trigger reuse/refusal | NOT RUN | NOT RUN | NOT RUN | |
 | T4–T5 reconciled/new control parent | NOT RUN | NOT RUN | NOT RUN | |
 | T6–T8 changed/uncertain/cancelled opening | NOT RUN | NOT RUN | NOT RUN | |
 | S1 unsupported capability and no mutation | NOT RUN | NOT RUN | NOT RUN | |
