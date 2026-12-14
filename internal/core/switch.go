@@ -228,6 +228,9 @@ func (a *api) switchAgent(ctx context.Context, r SwitchRequest) (int64, error) {
 	model, effort := a.c.ModelOf(scope, r.Agent, r.Model, r.Effort)
 
 	inboxKey := "switch:" + scope + "\x00" + r.Key
+	if r.pendingKey != "" {
+		inboxKey = "pending-switch-apply:" + r.pendingKey
+	}
 	defer a.c.locks.lock(inboxKey)()
 	if !r.queue {
 		if sid, ok, err := a.c.switched(ctx, inboxKey); err != nil || ok {
@@ -269,7 +272,7 @@ func (a *api) switchAgent(ctx context.Context, r SwitchRequest) (int64, error) {
 	}
 
 	if r.queue {
-		return old, a.queueAgentSwitch(ctx, scope, r, state)
+		return old, a.queueAgentSwitch(ctx, scope, r)
 	}
 
 	first := FirstInput{Webhook: a.caller.Webhook, AcceptedOperation: control.OpStart, Principal: a.caller.Principal, From: a.caller.From, Key: r.Key,
@@ -330,6 +333,11 @@ func (a *api) switchAgent(ctx context.Context, r SwitchRequest) (int64, error) {
 		if sid, err = a.c.newAttachmentSession(ctx, tx, sid); err != nil {
 			return err
 		}
+		if r.pendingKey != "" {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO agent_switch_applications(thread_id,session_id) VALUES(?,?) ON CONFLICT(thread_id) DO UPDATE SET session_id=excluded.session_id,retry=1`, int64(id), sid); err != nil {
+				return err
+			}
+		}
 		ref, _ := json.Marshal(sid)
 		accepted, err := tx.Accept(ctx, inboxKey, ref)
 		if err != nil {
@@ -383,20 +391,23 @@ func switchIdle(ctx context.Context, tx *store.Tx, id control.ThreadID, old int6
 	var (
 		newest  int64
 		state   string
+		first   string
 		turns   int
 		open    int
 		pending int
 		sends   int
 		places  int
+		held    int
 	)
-	if err := tx.QueryRowContext(ctx, `SELECT s.id, s.state,
+	if err := tx.QueryRowContext(ctx, `SELECT s.id, s.state, s.first_input,
 		(SELECT count(*) FROM turns WHERE session_id = s.id AND ended_at IS NULL),
 		(SELECT count(*) FROM requests WHERE session_id = s.id AND state = 'open'),
 		(SELECT count(*) FROM pending_inputs WHERE session_id = s.id),
 		(SELECT count(*) FROM deferred_sends WHERE session = s.id AND state IN ('accepted', 'handoff')),
-		(SELECT count(*) FROM pending_placements WHERE thread_id = s.thread_id)
+		(SELECT count(*) FROM pending_placements WHERE thread_id = s.thread_id),
+		(SELECT count(*) FROM machine_held_actions WHERE thread_id = s.thread_id AND state IN ('pending','dispatching'))
 		FROM sessions s WHERE s.thread_id = ? ORDER BY s.id DESC LIMIT 1`, int64(id)).
-		Scan(&newest, &state, &turns, &open, &pending, &sends, &places); err != nil {
+		Scan(&newest, &state, &first, &turns, &open, &pending, &sends, &places, &held); err != nil {
 		return err
 	}
 	switch {
@@ -404,6 +415,8 @@ func switchIdle(ctx context.Context, tx *store.Tx, id control.ThreadID, old int6
 		return fmt.Errorf("core: switch thread %d: its session changed: %w", id, ErrBusy)
 	case control.State(state) != control.Idle && control.State(state) != control.Asleep:
 		return fmt.Errorf("core: switch thread %d: it is %s: %w", id, state, ErrBusy)
+	case first != "":
+		return fmt.Errorf("core: switch thread %d: its first input is not reported: %w", id, ErrBusy)
 	case turns > 0:
 		return fmt.Errorf("core: switch thread %d: a turn runs: %w", id, ErrBusy)
 	case open > 0:
@@ -412,6 +425,8 @@ func switchIdle(ctx context.Context, tx *store.Tx, id control.ThreadID, old int6
 		return fmt.Errorf("core: switch thread %d: input no turn has reported: %w", id, ErrBusy)
 	case sends > 0:
 		return fmt.Errorf("core: switch thread %d: a deferred input is on its way: %w", id, ErrBusy)
+	case held > 0:
+		return fmt.Errorf("core: switch thread %d: an earlier input waits for its machine: %w", id, ErrBusy)
 	case places > 0:
 		return fmt.Errorf("core: switch thread %d: it waits for a machine: %w", id, ErrBusy)
 	}

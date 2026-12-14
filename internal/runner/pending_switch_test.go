@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -22,14 +23,30 @@ func (r pendingSwitchCrash) Start(ctx context.Context, l core.Launch) error {
 	return r.Runner.Start(ctx, l)
 }
 
+type pendingSwitchRetireRetry struct {
+	*Runner
+	fail bool
+}
+
+func (r *pendingSwitchRetireRetry) Retire(ctx context.Context, id int64) error {
+	if r.fail {
+		r.fail = false
+		return errors.New("temporary retirement failure")
+	}
+	return r.Runner.Retire(ctx, id)
+}
+
 func TestPendingAgentSwitchThroughRunnerRecovery(t *testing.T) {
-	for _, restart := range []string{"none", "before application", "after commit"} {
+	for _, restart := range []string{"none", "before application", "after commit", "retire retry"} {
 		t.Run(restart, func(t *testing.T) {
 			ctx := context.Background()
 			rec := &recorder{inputs: map[string][]string{}}
 			o := options{conversations: t.TempDir(), wrap: func(a agent.Adapter) agent.Adapter { rec.Adapter = a; return rec }}
 			f := newFixture(t, o)
 			configure := func(c *core.Core, r *Runner) {
+				c.SwitchCaller = func(_ context.Context, old control.Caller, scope, repo string) (control.Caller, error) {
+					return control.Caller{From: old.From, Scopes: []string{scope}, May: all}, nil
+				}
 				c.Agents = map[string]core.AgentDefaults{"fake": {}, "other": {}}
 				r.Adapters["other"] = r.Adapters["fake"]
 			}
@@ -95,6 +112,16 @@ func TestPendingAgentSwitchThroughRunnerRecovery(t *testing.T) {
 					t.Fatal("application and pending consumption were not atomic")
 				}
 				rebuild()
+			}
+			if restart == "retire retry" {
+				waitFor(t, "original completion", 10*time.Second, func() bool { return counts(t, st)["turn_ended"] == 1 })
+				c.Runner = &pendingSwitchRetireRetry{Runner: r, fail: true}
+				if err := c.ApplyAgentSwitches(ctx); err == nil {
+					t.Fatal("temporary launch failure was hidden")
+				}
+				if counts(t, st)["session_replaced"] != 1 || len(rec.of(f.root, 2)) != 0 {
+					t.Fatal("transient retirement repeated or launched the switch")
+				}
 			}
 			runCtx, cancel := context.WithCancel(ctx)
 			done := make(chan struct{})
