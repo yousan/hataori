@@ -1,0 +1,14 @@
+{
+  "sequence": 12,
+  "elapsed_seconds": 16.444727,
+  "source": "ui-end",
+  "result": "wire_window_complete_ui_pending",
+  "exit_code": 0,
+  "clock": {
+    "monotonic_ns": 511421430521151,
+    "unix_ns": 1000000016568876482,
+    "read_span_ns": 3547,
+    "utc_accuracy_error_ns": null,
+    "browser_offset_error_ns": null
+  }
+}
