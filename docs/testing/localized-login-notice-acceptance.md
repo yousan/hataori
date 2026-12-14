@@ -79,10 +79,10 @@ English behavioral test does not prove Japanese integration or every L case.
 | B4: device / no-code-back | Update with link, display code, `NoCode=true`; send a code-shaped owner DM | Localized automatic-completion guidance; displayed code goes nowhere back to relay | S1, S3; no-code rejection reply is still English in `direct()` |
 | B5: refused code, retry | Start waiting flow, submit rejected code, inject `Refused`, then submit next code | Localized refusal in owner DM replying to outage message; still waiting; next input goes only to same relay target | S1, S3; full localized code-routing integration remains with parent |
 | B6: failed login / expired deadline | Inject `Failed` (empty and multiline detail) or `Expired`; reconstruct front end from same store after clearing live flow | Correct localized failure/expiry and fresh-link button; no old link/code; persisted `ended` is outcome only, no detail or secret | S1, S3, S6. Localized restart/failure matrix and timer-to-localized-DM integration are NOT IMPLEMENTED as a combined check |
-| B7: success / restored elsewhere | Inject `LoggedIn` or `Restored`; emit matching `login_restored` event | Live flow discarded; closed owner alert has localized restored text and no button; `LoggedIn` reply localized, `Restored` creates no extra success reply; linked threads told to resend manually; zero automatic input | S1, S3, S6. `loginEvent` shared restored line remains English; localized shared wiring and explicit no-resend integration assertion are NOT IMPLEMENTED |
+| B7: success / restored elsewhere | Inject `LoggedIn` or `Restored`; emit matching `login_restored` event | Live flow discarded; closed owner alert has localized restored text and no button; `LoggedIn` reply localized, `Restored` creates no extra success reply; linked threads told to resend manually; zero automatic input | S1, S3, S6. S3 already asserts English manual-resend guidance and zero agent input. `loginEvent` shared restored line remains English; localized shared wiring and its combined language/no-resend assertion are NOT IMPLEMENTED |
 | B8: no waiting flow, empty/invalid code, absent relay | Owner sends code with no waiter, whitespace/nonprinting input, or relay removed after wait began | No code forwarded; appropriate private refusal, no secret logged | S2, S3. Composer has localized `login.direct.*` assets; `direct()` replies still English: Japanese integration NOT IMPLEMENTED |
 | B9: multiple waiters / reply selection | Two outages of same agent with distinct links; send bare code, then replies to each outage; include unrelated and stale refs | Bare ambiguous code refused; valid reply goes only to its exact waiting outage; wrong/stale recipient/message selection never sends code to another target | S3 establishes older two-outage behavior only. Exact unrelated/stale-ref rejection and worker integration remain owned by #1109; NOT IMPLEMENTED on inspected main |
-| B10: relay code error / new-link error | Fake `Code` and `Start` return bounded errors; include synthetic marker in adversarial error detail | Private error follows owner language; zero marker in logs/durable data; no retry of code | S2 covers composer text only. `direct()` and `Choice` still concatenate English and log relay errors; adversarial-error secrecy and localized delivery checks are NOT IMPLEMENTED |
+| B10: reply lookup error / relay code error / new-link error | Separately inject an `outages(...)` DB read error when processing an owner's reply with `ReplyTo`, a fake `Code` error, and a fake `Start` error; include synthetic marker in adversarial error detail; repeat L0–L5 | Private error follows owner language; zero marker in logs/durable data; no retry of code. Reply-lookup failure returns before relay/agent invocation: both call counts remain zero | S2 covers composer text only. `direct()` has separate English `The code was not taken: …` branches for reply lookup and relay errors; `Choice` also concatenates English. These paths log the errors; adversarial-error secrecy and localized delivery checks are NOT IMPLEMENTED |
 | B11: button and authority refusals | Press fresh/legacy token as owner; malformed token, non-owner, bot DM, disabled relay; reopen after restart | Only authorized valid press starts intended flow; ignored branches emit safe reason metadata, no secret or unauthorized DM; new link requires explicit press | S3, S6. Existing silent refusal branches need no invented translation; real worker authority binding stays with #1109/#1013 |
 | B12: undeliverable / uncertain direct delivery | Fail `OpenDirect`, `Post`, `Edit`; separately simulate remote acceptance followed by lost acknowledgment, and DB ref-write failure; restart/reconnect | Safe diagnostic only; no secret in durable queue/error. Old link/code must not be replayed after restart; no automatic resubmission of a code or failed thread input | S3 covers undeliverable alert only. Failure/uncertainty/restart marker matrix is NOT IMPLEMENTED. Retry of an alert is distinct from replay of a secret; exactly-once remote receipt cannot be inferred from a failed acknowledgment |
 
@@ -144,6 +144,9 @@ Existing S1 scans selected columns and captured front-end logs, including
 selected store columns. None establishes the complete all-table/raw-file,
 encoded, adversarial-error or uncertain-delivery matrix above. Those expanded
 checks and the complete localized worker path are NOT IMPLEMENTED here.
+S6's `TestLoginThroughTheRelay` additionally scans the fixture state tree after
+checkpoint, served events and the log on successful code-back completion. That
+existing unlocalized scan does not cover the full lifecycle/failure matrix.
 
 ## Captures, focused selectors and gaps
 
@@ -176,6 +179,10 @@ Use the tighter 75-rune limit for the login catalog label in both languages.
 Application-owned catalog examples are expected-text fixtures, not service or
 CLI captures. Captured response reuse is not evidence that a Japanese request
 was accepted by a live service.
+D1's choice selectors additionally use the committed
+[button request/response](../../internal/surface/discord/testdata/v10/choices/rest-post-buttons.json),
+[choice press](../../internal/surface/discord/testdata/v10/choices/gw-01-INTERACTION_CREATE.json)
+and [acknowledgment](../../internal/surface/discord/testdata/v10/choices/rest-button-ack.json).
 
 ## Causal negative controls
 
