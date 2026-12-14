@@ -44,6 +44,9 @@ type SupersedeRunner interface {
 // SwitchRequest asks SwitchAgent to start a worker thread's next session
 // on another agent.
 type SwitchRequest struct {
+	queue      bool   // daemon-only pending request; no public operation
+	pendingKey string // apply only this accepted pending request
+
 	Thread control.ThreadID
 	// Agent is the registered name of the agent the next session runs on.
 	Agent string
@@ -226,22 +229,35 @@ func (a *api) switchAgent(ctx context.Context, r SwitchRequest) (int64, error) {
 
 	inboxKey := "switch:" + scope + "\x00" + r.Key
 	defer a.c.locks.lock(inboxKey)()
-	if sid, ok, err := a.c.switched(ctx, inboxKey); err != nil || ok {
-		return sid, err
+	if !r.queue {
+		if sid, ok, err := a.c.switched(ctx, inboxKey); err != nil || ok {
+			return sid, err
+		}
 	}
-	in = a.marked(in)
-	if in, err = a.inputHooks(ctx, name, id, scope, in); err != nil {
-		return 0, err
+
+	if !r.queue {
+
+		in = a.marked(in)
+		if in, err = a.inputHooks(ctx, name, id, scope, in); err != nil {
+			return 0, err
+		}
+		in.Link = nil
+		in.Via = a.caller.Via
+
 	}
-	in.Link = nil
-	in.Via = a.caller.Via
 
 	defer a.c.locks.lock(threadLock(id))()
+	if r.queue {
+		var accepted bool
+		if err := a.c.Store.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM inbox WHERE key=?)`, "pending-agent-switch:"+scope+"\x00"+r.Key).Scan(&accepted); err != nil || accepted {
+			return 0, err
+		}
+	}
 	old, state, err := a.c.current(ctx, a.c.Store.DB, id)
 	if err != nil {
 		return 0, err
 	}
-	if state != control.Idle && state != control.Asleep {
+	if !r.queue && state != control.Idle && state != control.Asleep {
 		return 0, fmt.Errorf("core: switch thread %d: it is %s: %w", id, state, ErrBusy)
 	}
 	var was string
@@ -250,6 +266,10 @@ func (a *api) switchAgent(ctx context.Context, r SwitchRequest) (int64, error) {
 	}
 	if was == r.Agent {
 		return 0, refuse("the thread runs on that agent already")
+	}
+
+	if r.queue {
+		return old, a.queueAgentSwitch(ctx, scope, r, state)
 	}
 
 	first := FirstInput{Webhook: a.caller.Webhook, AcceptedOperation: control.OpStart, Principal: a.caller.Principal, From: a.caller.From, Key: r.Key,
@@ -262,6 +282,26 @@ func (a *api) switchAgent(ctx context.Context, r SwitchRequest) (int64, error) {
 	err = supersede.Supersede(ctx, old, func(tx *store.Tx) error {
 		if err := a.outsideCheck(ctx, tx); err != nil {
 			return err
+		}
+		if r.pendingKey != "" {
+			var key string
+			if err := tx.QueryRowContext(ctx, `SELECT key FROM pending_agent_switch_requests WHERE thread_id = ?`, int64(id)).Scan(&key); err != nil || key != r.pendingKey {
+				return ErrBusy
+			}
+			if _, _, err := tx.TakePendingSwitch(ctx, int64(id)); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `DELETE FROM pending_agent_switch_requests WHERE thread_id = ?`, int64(id)); err != nil {
+				return err
+			}
+		} else {
+			var pending bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pending_agent_switches WHERE thread_id = ?)`, int64(id)).Scan(&pending); err != nil {
+				return err
+			}
+			if pending {
+				return ErrBusy
+			}
 		}
 		if err := switchIdle(ctx, tx, id, old); err != nil {
 			return err

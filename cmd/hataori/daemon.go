@@ -657,6 +657,11 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		}
 		c.RunPlacements(recoverCtx)
 	}()
+	// Pending switches retain their own caller and input receipts across recovery.
+	switchCtx, switchCancel := context.WithCancel(ctx)
+	switchDone := make(chan struct{})
+	defer func() { switchCancel(); <-switchDone }()
+	go func() { defer close(switchDone); c.RunAgentSwitches(switchCtx) }()
 	configureDashboardAccessNotices(c, fronts)
 	// The front ends end, and are waited for, before what they use is closed.
 	feCtx, feCancel := context.WithCancel(ctx)

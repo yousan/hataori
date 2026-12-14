@@ -544,6 +544,8 @@ func (c *Core) AsFresh(caller control.Caller) control.API {
 var ErrAwake = errors.New("the thread is not asleep")
 
 type api struct {
+	switchReplay bool // daemon-only replay of an input held behind a switch
+
 	deferredID   int64 // daemon-only dispatch; never restored from caller provenance
 	heldReplay   bool
 	heldActionID int64
@@ -2798,6 +2800,7 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 		sid         int64
 		pending     int64
 		accepted    bool
+		switchHeld  bool
 		interrupt   bool
 		waits       bool       // it waits for a place (GiveWaiting)
 		running     int64      // the turn it waits for the end of, when it interrupts
@@ -2813,6 +2816,7 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 	// between the Busy decision and the input.
 	take := func(tx *store.Tx) error {
 		accepted, interrupt, waits, wake = false, false, false, false
+		switchHeld = false
 		pending, running, answer, begin = 0, 0, "", nil
 		selected, replacement = nil, nil
 		var state control.State
@@ -2896,6 +2900,22 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 			err := tx.QueryRowContext(ctx, `SELECT request FROM requests WHERE session_id = ? AND state = 'open' ORDER BY id DESC LIMIT 1`, sid).Scan(&question)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return fmt.Errorf("core: request: %w", err)
+			}
+		}
+		if a.switchReplay {
+			var pending bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pending_agent_switches WHERE thread_id=?)`, int64(id)).Scan(&pending); err != nil {
+				return err
+			}
+			if pending {
+				return ErrBusy
+			}
+		}
+		if !a.switchReplay && guard == nil && question == "" && !a.fresh {
+			switchHeld, err = a.holdSwitchInputTx(ctx, tx, id, given)
+			if err != nil || switchHeld {
+				accepted = switchHeld
+				return err
 			}
 		}
 		if state == control.Running {
@@ -3133,6 +3153,9 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 	}
 	if err != nil || !accepted {
 		return err
+	}
+	if switchHeld {
+		return nil
 	}
 	if !a.fresh && (guard == nil || guard.held || guard.deferred != 0) {
 		a.c.held.taken(id)

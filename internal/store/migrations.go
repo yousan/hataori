@@ -961,6 +961,19 @@ var migrations = []Migration{
 		`ALTER TABLE input_attachments ADD COLUMN reason_code TEXT NOT NULL DEFAULT ''`,
 	)},
 	pendingSwitchMigration,
+	{Name: "pending_agent_switch_requests", Up: execAll(
+		`CREATE TABLE pending_agent_switch_requests (
+			thread_id INTEGER PRIMARY KEY REFERENCES threads(id),
+			key TEXT NOT NULL,
+			caller TEXT NOT NULL
+		)`,
+		`CREATE TABLE agent_switch_inputs (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			thread_id INTEGER NOT NULL REFERENCES threads(id),
+			caller TEXT NOT NULL,
+			input TEXT NOT NULL
+		)`,
+	)},
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {
