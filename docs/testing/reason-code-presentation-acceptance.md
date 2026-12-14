@@ -28,7 +28,9 @@ a live service. No real account, bot, platform access, credential, deployment,
 runtime change, test change or fixture change is part of this document's
 delivery.
 
-Every line in scope is a shared message posted in a thread, so it follows
+Every line in scope is posted in a scope's conversation (a thread, or a
+command reply such as R15's `/stop`, which is private to the command's user but
+still answers in that scope), so it follows
 [`ScopeLanguage`](../../internal/chat/language.go): the scope's own entry wins
 over the per-scope map, which wins over the instance language; empty is English.
 A person's private language must not change a shared reason line.
@@ -104,6 +106,7 @@ Status words: **implemented** (code reaches presentation on inspected main),
 | R13b: accepted Stop button press ([`progress.go`](../../internal/chat/progress.go) `lineRows`, [`stopbutton.go`](../../internal/chat/stopbutton.go) `stoppingText`) | None: the line changes once the turn is recorded as stopped (`f.stopped`) | The stop recorded for the turn; the progress line's outbox edit row | English constant `Stopping the turn.`; catalog `thread.stop.stopping` in [`thread.json`](../../internal/chat/textcatalog/data/thread.json) has no chat caller | S18 (current English edit only) | NOT IMPLEMENTED |
 | R14: thread start failure ([`frontend.go`](../../internal/chat/frontend.go) `startFailure`, `failedRow`, `failedText`) | None; `reason` (without `start: `) and `detail` are the workspace's or agent's words; `trust` names files | `state` event `creating` → `failed` with `reason`, `detail`, `trust`; a synchronous start error with no event persists only its outbox row | `rowsFor` `state` and the start reply: English `This thread could not start: ` + newline + `verbatim(reason)`, then the readable detail. Catalog `thread.start.failed` in [`thread.json`](../../internal/chat/textcatalog/data/thread.json) has no chat caller | S6, S17 (current English presentation only) | `reason`/`detail` opaque; wrapper NOT IMPLEMENTED |
 | R14b: message refused in a failed thread ([`failedreply.go`](../../internal/chat/failedreply.go) `failedReply`, `failedReplyMessage`) | None; R14's recorded `reason`/`detail`/`trust` when the failure is recorded, nothing otherwise | A `chat_notices` row keyed by the message and an outbox reply row, written only while the thread is still `failed` | `failedLine` (`thread.start.nothing_sent`) and `newThreadLine` (`thread.start.new_thread`) in the thread's scope language, around R14's start-failure text | S19 | Wrappers implemented; R14's inner line as R14 |
+| R14c: start refused before a thread exists ([`frontend.go`](../../internal/chat/frontend.go) `start`, `refuseEffort`) | None: a targeted machine start refused with `session.ErrRefused`/`surface.ErrRefused` posts `startErr.Error()` (opaque); an unknown effort posts the quoted effort and the allowed list. R9 covers the plugin-stopped refusal (`refuseStopped`) | No thread or event: one outbox row keyed by event 0 and the trigger's number | English `Nothing was started: ` + error text, or `Nothing was started: effort "<x>" is not one of <list>.`; no catalog entry | S20 (current English replies only) | NOT IMPLEMENTED |
 | R15: `/stop` command replies ([`commands.go`](../../internal/chat/commands.go) `stopTurn`) | No reason code: the core's result selects `command.stop.not_thread`, `pending`, `not_interrupted`, `error`, `stopped`, `not_running`; parameters `thread` and, for `not_running`, `state` (via `commandState`). `ErrForbidden` posts nothing; `error` hides the error, which goes to the log | Live result; the command is keyed once (`stop:<id>`) and its reply is a notice keyed by the command id, posted through the outbox | [`commandLine`](../../internal/chat/command_text.go) in the channel's scope language, English constant on a language or catalog error | S16 | Implemented |
 
 Note A: for an uncoded skipped file, `attachmentReasonText` returns the stored
@@ -118,10 +121,10 @@ R7 can pass. This document does not choose one.
 | ID | Setup and action | Binary expected result |
 | --- | --- | --- |
 | O1: known code, both languages | For each code of R1, R3, R4 (and R6/R7 once wired), render under G1 and G4 in two scopes of one front end | Each complete line equals the bytes composed from separately recorded wrapper and reason bytes, both from one event/refusal. R1: `Approved by <principal>, but proposal <n> was not sent: ` (or `was not started: `) + the reason's `actionreason/examples.json` entry in that language + `.`; the wrapper is English in both cases (R1's NOT IMPLEMENTED wrapper). R3: the `thread.reopen.refused` entry of `thread/examples.json` in that language with `reason` replaced once by the `reopenreason/examples.json` entry. R4: the `actionreason.held.refused_notice` entry in that language with `reason` replaced once by the held reason's entry. A reason example alone is never the expected line; the English composition also equals the independent baseline above |
-| O2: default English compatibility | Same inputs under G0 and G3 | Bytes equal the pre-code English line, including R1's wrapper and trailing period, R4's `Queued machine action refused: ` prefix, R3's `Not reopened: ` prefix, R11/R12's `The input was not delivered: `/`The message is waiting: ` lines, R13's `Nothing was stopped: <reason>.`, R13b's `Stopping the turn.`, R14's `This thread could not start: ` line, R14b's reply, R15's `/stop` replies |
+| O2: default English compatibility | Same inputs under G0 and G3 | Bytes equal the pre-code English line, including R1's wrapper and trailing period, R4's `Queued machine action refused: ` prefix, R3's `Not reopened: ` prefix, R11/R12's `The input was not delivered: `/`The message is waiting: ` lines, R13's `Nothing was stopped: <reason>.`, R13b's `Stopping the turn.`, R14's `This thread could not start: ` line, R14b's reply, R14c's `Nothing was started: ` replies, R15's `/stop` replies |
 | O3: parameters | R1 `plugin_stopped`, R3 `not_closed`/`other_supervisor`/`*_failed`/`unreadable`, R9 stopped/failed, R10a `detail`, R13 `reason`, R15 `thread` and an unknown `state` with adversarial values; a known R15 `state` renders its `command.state.*` entry (S16) | Each value appears once, literally, in both languages; nothing evaluated |
 | O4: unknown nonempty code | Per producer, codes outside its own accepted set. R1 (short names in `proposalReasonIDs`): `no_such_code`, R4's `unsafe`, the catalog ID `actionreason.proposal.not_allowed`; `plugin_stopped` with a missing or an extra parameter. R3 (`reopenReasonIDs`): `no_such_code`, R1's `not_allowed`, `reopenreason.unknown`. R4 (`heldReasonIDs`): `no_such_code`, R1's `plugin_stopped`, `actionreason.held.unsafe`. R6 (`pendingReasonIDs`): `no_such_code`, R4's `not_open`. R7 (valid codes are the catalog IDs in `attachmentReasonCodes`, e.g. `attachmentreason.skip.unsupported_type`, which renders as itself): the short name `unsupported_type`, `attachmentreason.unknown`, R1's `not_allowed`. `attachmentreason.refused.copies` is in that set and renders its own entry, so it is not an unknown case | R1 `actionreason.proposal.unknown`, R3 `reopenreason.unknown` in `thread.reopen.refused`, R4 `actionreason.held.unknown`, R6 `pendingreason.unknown`, R7 `attachmentreason.unknown`; stored English never shown in its place. A code in the producer's own set renders its own entry (O1), not the generic one |
-| O5: opaque text | Uncoded R4/R5 `reason`, R2 deferred reason, R9 plugin reason, R10a provider `detail`, R11 input `text`, R12 `reason`, R13 core refusal `reason`, R14/R14b start `reason`/`detail`, agent/user output | Each value's bytes in the line equal its G0 rendering (the raw input, except R14's `verbatim`/`readableDetail` output) in G0–G5; Japanese case changes only catalog-owned words |
+| O5: opaque text | Uncoded R4/R5 `reason`, R2 deferred reason, R9 plugin reason, R10a provider `detail`, R11 input `text`, R12 `reason`, R13 core refusal `reason`, R14/R14b start `reason`/`detail`, R14c refusal error text and effort, agent/user output | Each value's bytes in the line equal its G0 rendering (the raw input, except R14's `verbatim`/`readableDetail` output) in G0–G5; Japanese case changes only catalog-owned words |
 | O6: language errors | Invalid language in a disposable configuration | R1/R3/R4/R9/R13/R14b/R15 fall back to English; `attachmentReasonText`/`pendingReasonText` return an error without echoing the language. Record any integrated caller's behavior; none exists on main for the latter two |
 
 ## Replay, restart and protocol history
@@ -211,7 +214,7 @@ consumer; R10b's supervisor limit notice; R10c's turn failure lines and the
 unused `thread.failure.*` entries; R11/R12's delivery lines and the unused
 `delivery.input_*` entries; R13b's stopping edit and the unused
 `thread.stop.stopping` entry; R14's start-failure wrapper and the unused
-`thread.start.failed` entry; the derived replay cases P1–P3, M1, M3, F1–F3
+`thread.start.failed` entry; R14c's `Nothing was started: ` replies, which have no catalog entry; the derived replay cases P1–P3, M1, M3, F1–F3
 as fixtures; an O3 adversarial-parameter fixture through `proposalReason` and `reopenRefusedText` (N4); the integrated decision observer of N6; emitted-code observers for the `confined`, `storage_unavailable`, `storage_prepare`, `create_failed` and `save_failed` skip branches (N3); an end-to-end fixture that posts every row
 through one fake driver under G0–G5 and restarts.
 
@@ -242,6 +245,7 @@ checked with `go test -list` on the inspected main.
 - S16 `./internal/chat` `^(TestStopAndNewRepliesWithoutLanguageAreUnchanged|TestStopAndNewRepliesFollowTheChannelsLanguage|TestStopAndNewRepliesIgnoreAnotherScopesLanguage)$`: [`/stop` and `/new` replies](../../internal/chat/stop_new_language_test.go) (R15).
 - S18 `./internal/chat` `^(TestAnOlderEditIsNotSentAfterANewerOne)$`: [the stopping edit](../../internal/chat/stopbutton_test.go) (R13b).
 - S19 `./internal/chat` `^(TestMessageInAFailedThreadGetsOneReply|TestFailedReplyLinesWithoutALanguageAreUnchanged|TestFailedReplyFollowsTheThreadsScope|TestFailedReplyWithoutARecordedFailureFollowsTheScope|TestFailedReplyMessageUsesTheFailuresScope)$`: [failed-thread replies](../../internal/chat/failedreply_language_test.go) (R14b).
+- S20 `./internal/chat` `^(TestMachineStartPlacementRefusalIsHandledOnce|TestMachineStartServiceRefusalIsHandledOnce|TestMachineStartOnLocallyForbiddenAgentIsAnswered|TestUnknownEffortStartsNothingAndSaysWhatIsAllowed)$`: [start refusals](../../internal/chat/machine_start_retry_test.go) (R14c).
 - S17 `./internal/chat` `^(TestReadableDetail|TestAStartFailuresOutputIsShownVerbatim|TestAStartFailureWithTheDialogPostsItBelowTheReason|TestAStartFailureWithALongDialogIsCut|TestFailedStartReasonsAreVerbatim)$`: [start failure presentation](../../internal/chat/startfail_test.go) (R14).
 
 Existing selectors are component references. S4 and S5 exercise helpers with no
@@ -291,7 +295,7 @@ skips and component references are not PASS.
 
 | Requirement | Head/base; OS | Fixture / selector | Actual observation / safe artifact | Reviewer | Result |
 | --- | --- | --- | --- | --- | --- |
-| Producer inventory R1–R15 (with R2b, R10a–c, R13b, R14b) rechecked against head | | | | | NOT RUN |
+| Producer inventory R1–R15 (with R2b, R10a–c, R13b, R14b, R14c) rechecked against head | | | | | NOT RUN |
 | O1–O2 × G0–G5, each implemented producer | | | | | NOT RUN |
 | O3, O5 opaque values, each consumer | | | | | NOT RUN |
 | O4 unknown nonempty code, each consumer | | | | | NOT RUN |
@@ -303,7 +307,7 @@ skips and component references are not PASS.
 | D1–D6 decisions unchanged | | | | | NOT RUN |
 | N1–N6, baseline/mutation/restored | | | | | NOT RUN |
 | Dispatch-boundary inspection (criterion 2) | | | | | NOT RUN |
-| Missing seams (R1 wrapper, R2, R5, R6, R7, R8, R10b, R10c, R11, R12, R13b, R14, derived replay fixtures) | | | | | NOT RUN |
+| Missing seams (R1 wrapper, R2, R5, R6, R7, R8, R10b, R10c, R11, R12, R13b, R14, R14c, derived replay fixtures) | | | | | NOT RUN |
 | P1 original criteria unchanged and mapped | | | | | NOT RUN |
 | P2 dependency #1643, PR #1012, PR #1049 | | | | | NOT RUN |
 | P3 maintainer decisions and open questions | | | | | NOT RUN |
