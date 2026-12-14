@@ -123,19 +123,31 @@ captured frames below in capture order, each frame being the record's `body`:
 
 The fake sink blocks every call for 10 seconds from its start, measured by the
 test, then returns; teardown releases it earlier only on failure. One
-monotonic clock in the test process records, per frame: `t_send` when the
-server finished writing it, `t_ack` when the server read an ACK frame whose
-`envelope_id` equals the frame's, and `t_sink` when the sink call for it
-started (if any). Measuring from `t_send` is stricter than from the driver's
-read; if the driver exposes its read time, record both. The check reads only the
-ACK's `envelope_id`; it asserts no other ACK field.
+monotonic clock in the test process records, per frame:
+
+- `t_send`: the server finished writing the frame;
+- `t_ack_done`: on the driver's side, its write of the ACK frame for that
+  `envelope_id` returned successfully, observed through a test-owned wrapper of
+  the driver's socket connection (a missing seam, below);
+- `t_ack`: the server read an ACK frame whose `envelope_id` equals the frame's;
+- `t_sink`: the sink call for the frame started, if any.
+
+The two ACK times answer different questions. Ordering is a driver-side fact:
+the server may read an ACK after the driver has already called the sink, so
+comparing `t_sink` with `t_ack` would fail correct implementations at random.
+The deadline is a wire fact, measured where the ACK is received. Measuring from
+`t_send` is stricter than from the driver's read; if the driver exposes its
+read time, record it too. The check reads only the ACK's `envelope_id`; it
+asserts no other ACK field.
 
 PASS when, for every frame sent: an ACK with its `envelope_id` arrives;
-`t_ack - t_send <= 1 s`; any `t_sink` is later than that `t_ack`; and every ACK
-for a frame sent while a sink call was blocked arrives before that call
-returns. FAIL on a missing ACK, a late ACK, an ACK naming an envelope ID that
-was not sent, or a sink call before its ACK. Bound: 30 seconds per case, then
-close the server, cancel `Run` and join it.
+`t_ack - t_send <= 1 s`; any `t_sink` is later than that frame's `t_ack_done`;
+and every ACK for a frame sent while a sink call was blocked arrives before that
+call returns. FAIL on a missing ACK, a late ACK, an ACK naming an envelope ID
+that was not sent, or a sink call that starts before its ACK write returned.
+Without the driver-side seam the ordering clause is NOT RUN, not inferred from
+`t_ack`. Bound: 30 seconds per case, then close the server, cancel `Run` and
+join it.
 
 **Negative controls** (#1272 AC3). Each is a temporary local change to the
 implementation, reverted afterward and noted in the PR, never committed:
@@ -198,6 +210,8 @@ Missing, each **NOT IMPLEMENTED** at the baseline:
    frames and records ACK frames with times. The Discord driver's fake gateway
    in `internal/surface/discord/driver_test.go` (`TestRunTellsSinkWhenConnected`,
    `TestReconnectKeepsOrder`) is a pattern, not a shared helper.
+   The same harness must let a test wrap the driver's side of the socket to
+   time each ACK write's return (`t_ack_done`).
 5. A Go loader that reads capture records in sequence for replay.
 6. Envelope decoding into normalized identity and conversation (#1273 is open).
 7. A recorded receipt identity for interactive presses.
@@ -219,7 +233,7 @@ Tested revision: — (blank until a run)
 | I4 | Service refusal of `auth.test` | #342 Config | Start refused without a token in output | — | MISSING capture | NOT RUN |
 | I5 | No token in diagnostics | #342 Config; #1272 AC1 | No marker or prefix in any line, error or panic text | — | NOT IMPLEMENTED | NOT RUN |
 | A1 | ACK before admission (helper) | #1582; `ack_dispatch.go` | Listed selectors pass at the tested revision | — | Existing focused check | NOT RUN |
-| A2 | Wire ACK within 1 s, sink blocked 10 s | #1272 AC2; #342 criteria | Every frame acknowledged by `envelope_id` within 1 s of `t_send`, before its sink call | — | NOT IMPLEMENTED | NOT RUN |
+| A2 | Wire ACK within 1 s, sink blocked 10 s | #1272 AC2; #342 criteria | Every frame's ACK read by the server within 1 s of `t_send`; its sink call starts after the driver's ACK write returned (`t_ack_done`) | — | NOT IMPLEMENTED | NOT RUN |
 | A3 | Real-service interactive deadline | Appendix E Slack | Not observed here | Link to #1304 record | (unverified) | NOT RUN |
 | N1 | Negative control: late ACK | #1272 AC3 | A2 fails with ACK after the sink | — | NOT IMPLEMENTED | NOT RUN |
 | N2 | Negative control: no identity guard | #1272 AC3 | I2 and I3 fail without the comparison | — | NOT IMPLEMENTED | NOT RUN |
