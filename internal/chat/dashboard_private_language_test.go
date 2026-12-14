@@ -85,7 +85,7 @@ var privateBranches = []privateBranch{
 }
 
 // The generic hint answered in the conversation when private help cannot
-// be delivered. It is English on every surface and carries no help.
+// be delivered. This English reference carries no private help.
 const dashboardHelpNotDelivered = "Dashboard help could not be delivered privately. Allow direct messages and try the dashboard command again."
 
 type privateLanguage struct {
@@ -149,6 +149,9 @@ func runPrivateText(t *testing.T, langs []privateLanguage) {
 						if refuse {
 							// Only the existing generic hint, in the conversation.
 							hint := dashboardHelpNotDelivered
+							if lang.public == "ja" {
+								hint = "ダッシュボードの案内を非公開で配信できませんでした。ダイレクトメッセージを許可し、dashboard コマンドをもう一度実行してください。"
+							}
 							if b.isLink {
 								hint = linkWrapperText[linkDMFailed].en
 								if lang.public == "ja" {
@@ -194,7 +197,7 @@ func TestDashboardPrivateHelpAndLinkLanguage(t *testing.T) {
 }
 
 // Private help and the personal link follow the requester, never the
-// channel they asked in; the refused-link hint in the channel follows it.
+// channel they asked in; failed-delivery hints follow the channel.
 func TestDashboardPrivateTextFollowsTheRequesterNotTheChannel(t *testing.T) {
 	runPrivateText(t, []privateLanguage{
 		{"person-ja-channel-en", "", "ja", "en", "ja", "en"},
