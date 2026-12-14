@@ -18,8 +18,8 @@ const agentCommand = "agent"
 const notWorker = "This is no worker thread: /agent shows the agent of a hataori worker thread. Nothing was changed."
 
 // agentShow answers the owner's /agent in a worker thread with the
-// thread's current agent, model and effort. Anyone else's is ignored with
-// one log line, as the owner's other actions are; outside a worker thread
+// thread's current agent, model, effort and eligible alternatives. Anyone
+// else's is ignored with one log line, as the owner's other actions are; outside a worker thread
 // (a channel, a chat thread hataori does not know, a supervisor's thread)
 // the owner is told so. It reads only: nothing changes. Each answer is in
 // the language of the channel it is posted in, as /attach's.
@@ -39,7 +39,26 @@ func (f *FrontEnd) agentShow(ctx context.Context, c surface.Command) error {
 	if !ok || !isWorker(t) {
 		return f.answer(ctx, c, agentNotWorkerText(language))
 	}
-	return f.answer(ctx, c, agentStatusText(language, t))
+	choices := agentChoicesUnavailableText(language)
+	if f.AgentStatusChoices != nil {
+		// Match threadHere's authenticated owner and visible scopes. The query
+		// checks start authority, but only reads; it does not attempt a switch.
+		caller := control.Caller{Principal: f.ownerPrincipal(), Scopes: f.scopesIn(c.Conv.Channel), May: control.OpRead | control.OpStart}
+		names, err := f.AgentStatusChoices(ctx, caller, t.ID)
+		if err == nil {
+			if text, err := agentChoicesText(language, names, true); err == nil {
+				choices = text
+			}
+		}
+	}
+	return f.answer(ctx, c, agentStatusText(language, t)+"\n\n"+choices)
+}
+
+func agentChoicesUnavailableText(language string) string {
+	if language == "ja" {
+		return "切り替え先のエージェント一覧は取得できません。"
+	}
+	return "The list of agents this thread can switch to is unavailable."
 }
 
 // isWorker reports whether t is a worker thread: an ordinary one, not a
