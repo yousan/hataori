@@ -120,11 +120,11 @@ var setupBranches = []setupBranch{
 		}},
 	{name: "status-text", action: "status", script: []setupReply{{s: control.DashboardSetupStatus{Reference: "ds-7", Version: "v3", State: "restart_required", Listen: "127.0.0.1:7466", Message: setupBackendMessage}}},
 		want: func(_ *FrontEnd, language string) string {
-			return setupStatusText(language, "ds-7", "restart_required", "127.0.0.1:7466", "v3", wantRestartSetupExplanation(language)) + setupActionsText(language, false)
+			return setupStatusText(language, "ds-7", wantLocalSetupState("restart_required", language), "127.0.0.1:7466", "v3", wantRestartSetupExplanation(language)) + setupActionsText(language, false)
 		}},
 	{name: "status-commands", action: "status", commands: true, script: []setupReply{{s: control.DashboardSetupStatus{Reference: "ds-7", Version: "v3", State: "restart_required", Listen: "127.0.0.1:7466", Message: setupBackendMessage}}},
 		want: func(_ *FrontEnd, language string) string {
-			return setupStatusText(language, "ds-7", "restart_required", "127.0.0.1:7466", "v3", wantRestartSetupExplanation(language)) + setupActionsText(language, true)
+			return setupStatusText(language, "ds-7", wantLocalSetupState("restart_required", language), "127.0.0.1:7466", "v3", wantRestartSetupExplanation(language)) + setupActionsText(language, true)
 		}},
 	{name: "help", action: "help", script: []setupReply{{s: control.DashboardSetupStatus{State: "help", Message: setupBackendMessage}}},
 		want: func(_ *FrontEnd, language string) string {
@@ -132,7 +132,7 @@ var setupBranches = []setupBranch{
 		}},
 	{name: "resume-not-ready", action: "resume", reference: "ds-7", script: []setupReply{{s: control.DashboardSetupStatus{Reference: "ds-7", Version: "v3", State: "restart_required", Listen: "127.0.0.1:7466", Message: setupBackendMessage}}},
 		want: func(_ *FrontEnd, language string) string {
-			return setupStatusText(language, "ds-7", "restart_required", "127.0.0.1:7466", "v3", wantRestartSetupExplanation(language)) + setupActionsText(language, false)
+			return setupStatusText(language, "ds-7", wantLocalSetupState("restart_required", language), "127.0.0.1:7466", "v3", wantRestartSetupExplanation(language)) + setupActionsText(language, false)
 		}},
 	{name: "resume-changed-version", action: "resume", reference: "ds-7", script: []setupReply{{s: readyV3}, {s: control.DashboardSetupStatus{Reference: "ds-7", Version: "v4", State: "ready", Listen: "127.0.0.1:7466", Ready: true, Message: setupBackendMessage}}},
 		want: setupChangedText},
@@ -150,7 +150,7 @@ func setupChangedText(_ *FrontEnd, language string) string {
 	if language == "ja" {
 		changed = setupChangedJa
 	}
-	return setupStatusText(language, "ds-7", "not_ready", "127.0.0.1:7466", "v3", changed) + setupActionsText(language, false)
+	return setupStatusText(language, "ds-7", wantLocalSetupState("not_ready", language), "127.0.0.1:7466", "v3", changed) + setupActionsText(language, false)
 }
 
 // Each branch runs through the dashboard command with a scripted setup
