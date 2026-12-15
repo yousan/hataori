@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import http from 'node:http';
-import { Duplex, Readable } from 'node:stream';
+import { Duplex, Readable, Writable } from 'node:stream';
 import WebSocket from 'ws';
 import { maxBody, maxMessage, origin, route } from './policy.mjs';
 
@@ -16,7 +16,7 @@ export function openPipe(helper, binding, spawnChild = spawn) {
   const child = spawnChild(helper, ['--root', binding.Root, '--instance', binding.Instance], {
     stdio: ['pipe', 'pipe', 'ignore'], env, shell: false,
   });
-  const pipe = Duplex.from({ readable: child.stdout, writable: child.stdin });
+  const pipe = Duplex.from({ readable: child.stdout, writable: requestSide(child.stdin) });
   const close = () => {
     // This handle is the exact child we created, never a stored PID/group.
     child.kill('SIGTERM');
@@ -27,6 +27,33 @@ export function openPipe(helper, binding, spawnChild = spawn) {
     if (code !== 0 && !pipe.destroyed) pipe.destroy(new Error('Private transport ended'));
   });
   return pipe;
+}
+
+// Node destroys a child's stdin as soon as the child exits. Handed to
+// Duplex.from directly, that ends the whole pipe as a premature close and
+// destroys stdout with it, dropping response bytes the helper wrote before it
+// exited but HTTP has not read yet: a large page asset then ends in
+// net::ERR_FAILED after its headers (#2462). Only the request side ends
+// there: stdout is still read to its own end, and a later write fails.
+function requestSide(stdin) {
+  stdin.on('error', () => {}); // a failed write reports through its callback
+  return new Writable({
+    write(chunk, encoding, callback) {
+      if (stdin.destroyed) callback(new Error('Private transport ended'));
+      else stdin.write(chunk, encoding, callback);
+    },
+    final(callback) {
+      let called = false;
+      const done = () => { if (!called) { called = true; callback(); } };
+      if (stdin.destroyed) { done(); return; }
+      stdin.once('close', done);
+      stdin.end(done);
+    },
+    destroy(error, callback) {
+      stdin.destroy();
+      callback(error);
+    },
+  });
 }
 
 export class NativeTransport {
