@@ -19,7 +19,13 @@ func (f *front) showing(t *testing.T) (stop func()) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { f.fe.show(ctx); close(done) }()
+	go func() {
+		err := f.fe.show(ctx)
+		if err != nil && ctx.Err() == nil {
+			t.Errorf("show reader: %v", err)
+		}
+		close(done)
+	}()
 	var once sync.Once
 	stop = func() { once.Do(func() { cancel(); <-done }) }
 	t.Cleanup(stop)
@@ -81,7 +87,7 @@ func (f *front) postedUntil(t *testing.T, id control.ThreadID, last string) []fa
 	waitFor(t, "a post of "+last, func() bool {
 		calls = nil
 		for _, c := range f.driver.Calls(f.conv(id)) {
-			if c.Op == fake.OpPost {
+			if c.Op == fake.OpPost && !statusPost(c) {
 				calls = append(calls, c)
 			}
 		}
@@ -93,6 +99,9 @@ func (f *front) postedUntil(t *testing.T, id control.ThreadID, last string) []fa
 func texts(calls []fake.Call) string {
 	var s []string
 	for _, c := range calls {
+		if statusPost(c) {
+			continue
+		}
 		s = append(s, c.Message.Text)
 	}
 	return strings.Join(s, "|")

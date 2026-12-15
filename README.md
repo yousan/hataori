@@ -15,8 +15,8 @@ What works today:
 
 - An order in an enabled Discord channel opens a thread, clones the repository into its own working directory, and runs Claude Code or Codex there. Messages in the thread continue the same session.
 - Model and effort per order, with defaults per channel and agent.
-- Replies in the thread: progress text, the final answer, a progress line while a tool runs long, subagent start and end lines, long replies split, and files the agent hands over.
-- Questions in the thread, answered by buttons or a message; message status reactions, completion and attention pings, and a Stop button on the progress line. Ordinary agent sessions allow permissions automatically by default.
+- Replies in the thread: progress text, the final answer, one live status card per turn, subagent start and end lines, long replies split, and files the agent hands over.
+- Questions in the thread, answered by buttons or a message; message status reactions, completion and attention pings, and a Stop button on the status card. Ordinary agent sessions allow permissions automatically by default.
 - Access is checked per channel. With a personal subscription login, only the owner and configured webhook, supervisor and plugin automations may act; API-key and third-party logins also allow the channel's configured people. See [Anthropic Consumer Terms](https://www.anthropic.com/legal/consumer-terms), [Claude Code legal and compliance](https://code.claude.com/docs/en/legal-and-compliance), and [OpenAI Terms of Use](https://openai.com/policies/row-terms-of-use/).
 - Agent sessions outlive the daemon: a restart does not stop running turns, and messages posted while the daemon was down are run once each, in order, after it starts.
 - Idle sessions sleep and resume on the next message.
@@ -135,6 +135,8 @@ Not built yet:
    With the scope's `repo` set, a call starts a worker in that repository. hataori opens a thread on the message and the agent's replies appear there. Post into the thread to continue. From another terminal, `./hataori threads` lists the threads and `./hataori events --follow` shows the turns as they start and end.
 
 The trigger-word order still works: `!hataori repo:https://github.com/<owner>/<repo>.git <request>`. A call can override the default with `@hataori repo:<other> <request>`; leading `agent:`, `model:` and `effort:` options work as in an order. Set `calls: "conversation"` to keep channel calls as supervisor conversations. Calls in existing non-worker threads still go to the supervisor.
+
+Each worker turn starts a quiet status card. It shows the latest plan, current tool and its elapsed time, the step count and turn duration, and a live-terminal link when a dashboard URL is configured. The Stop button uses the same authorization as stopping the turn elsewhere. Updates are coalesced to at most one edit every five seconds; the finished card is one outcome line without a button. Discord progress prose uses subtext (`-# `) while fenced code stays intact. The final answer remains a new reply that pings its sender.
 
 ### The dashboard from your own machine
 
