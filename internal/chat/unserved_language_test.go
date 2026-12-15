@@ -14,16 +14,18 @@ import (
 func TestUnservedCommandsFollowInstanceLanguage(t *testing.T) {
 	const japanese = "この hataori インスタンスはこのチャンネルを担当していないため、何も実行していません。担当するボットのコマンドを使用してください。"
 	for _, language := range []struct {
-		name, instance, served, person, want string
+		name, instance, served, person, foreign, want string
 	}{
-		{"default", "", "", "", notServed},
-		{"English", "en", "", "", notServed},
-		{"Japanese", "ja", "", "", japanese},
-		{"unrelated Japanese scope", "", "ja", "", notServed},
-		{"unrelated English scope", "ja", "en", "", japanese},
-		{"private Japanese preference", "en", "", "ja", notServed},
-		{"private English preference", "ja", "", "en", japanese},
-		{"invalid instance fallback", "fr", "", "", notServed},
+		{"default", "", "", "", "", notServed},
+		{"English", "en", "", "", "", notServed},
+		{"Japanese", "ja", "", "", "", japanese},
+		{"unrelated Japanese scope", "", "ja", "", "", notServed},
+		{"unrelated English scope", "ja", "en", "", "", japanese},
+		{"private Japanese preference", "en", "", "ja", "", notServed},
+		{"private English preference", "ja", "", "en", "", japanese},
+		{"other client Japanese scope", "en", "", "", "ja", notServed},
+		{"other client English scope", "ja", "", "", "en", japanese},
+		{"invalid instance fallback", "fr", "", "", "", notServed},
 	} {
 		for _, conv := range []surface.Conversation{
 			{Channel: "unserved"},
@@ -33,7 +35,8 @@ func TestUnservedCommandsFollowInstanceLanguage(t *testing.T) {
 				f := newFront(t, workspaces{}, func(fe *FrontEnd) {
 					fe.Language = language.instance
 					fe.Scopes[channel] = Scope{Enabled: true, Language: language.served}
-					fe.Languages = map[string]string{channel: language.served}
+					// Another client's scope can share this unserved channel's opaque key.
+					fe.Languages = map[string]string{channel: language.served, conv.Channel: language.foreign}
 					fe.People = people.New([]people.Person{{Name: "owner", Language: language.person, IDs: []string{"chat:" + owner}}}, "owner", nil)
 					fe.API = func(control.Caller) control.API {
 						t.Fatal("an unserved command reached the core API")
