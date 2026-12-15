@@ -62,7 +62,7 @@ func TestDashboardLocalSetupMessageLanguage(t *testing.T) {
 						want = tc.ja
 					}
 					if status.Reference != "" {
-						want = setupStatusText(lang.want, status.Reference, status.State, status.Listen, status.Version, want)
+						want = setupStatusText(lang.want, status.Reference, wantLocalSetupState(status.State, lang.want), status.Listen, status.Version, want)
 					}
 					if tc.action == "help" {
 						want += "\n\n" + wantDashboardPrivateRouteHelp(lang.want)

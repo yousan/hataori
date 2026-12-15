@@ -173,7 +173,7 @@ func TestDashboardDecisionLanguageFailedDM(t *testing.T) {
 					answers = append(answers, call.Message.Text)
 				}
 			}
-			if len(answers) != 1 || !strings.Contains(answers[0], "request-review with the exact reference/version") || a.links != 0 || !reflect.DeepEqual(caller, control.Caller{Webhook: true, From: "chat:" + owner, May: control.OpDashboardDecision}) {
+			if len(answers) != 1 || !strings.Contains(answers[0], "非公開で保持している正確な reference/version を指定した request-review") || a.links != 0 || !reflect.DeepEqual(caller, control.Caller{Webhook: true, From: "chat:" + owner, May: control.OpDashboardDecision}) {
 				t.Fatalf("failed DM changed routing: answers=%q caller=%+v links=%d", answers, caller, a.links)
 			}
 			for _, text := range append(answers, strings.Join(f.log.lines(), "\n")) {

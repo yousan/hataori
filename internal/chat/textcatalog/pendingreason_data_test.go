@@ -608,7 +608,7 @@ func TestPendingReasonCatalogDetectsSourceChanges(t *testing.T) {
 		{"new_pending_producer", "internal/runner/away.go",
 			`data, _ := json.Marshal(map[string]any{"action": "answer", "state": "refused", "reason": reason})`,
 			`data, _ := json.Marshal(map[string]any{"action": "answer", "state": "pending", "reason": "waiting for the worker"})`},
-		{"lost_consumer", "internal/chat/show.go", "return row(surface.Message{Text: d.Reason}), nil\n\t\t}\n\t\tif d.State == \"refused\"",
+		{"lost_consumer", "internal/chat/show.go", "return row(surface.Message{Text: f.pendingNotice(e.Scope, d)}), nil\n\t\t}\n\t\tif d.State == \"refused\"",
 			"return nil, nil\n\t\t}\n\t\tif d.State == \"refused\""},
 		{"chat_code", pendingreasonChatFile, `"machine_unavailable": "pendingreason.machine_unavailable"`,
 			`"unavailable": "pendingreason.machine_unavailable"`},
