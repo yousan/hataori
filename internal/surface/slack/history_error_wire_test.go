@@ -13,7 +13,7 @@ import (
 	"github.com/yousan/hataori/internal/surface"
 )
 
-type historyWireCapture struct {
+type historyErrorWireCapture struct {
 	Request struct {
 		Method string `json:"method"`
 	} `json:"request"`
@@ -21,13 +21,13 @@ type historyWireCapture struct {
 	Body   json.RawMessage `json:"body"`
 }
 
-func loadHistoryWireCapture(t *testing.T, name string) historyWireCapture {
+func loadHistoryErrorWireCapture(t *testing.T, name string) historyErrorWireCapture {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("testdata", "captures", "bot-2026-11-28", name))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var c historyWireCapture
+	var c historyErrorWireCapture
 	if err := json.Unmarshal(data, &c); err != nil {
 		t.Fatalf("%s: %v", name, err)
 	}
@@ -120,7 +120,7 @@ func TestClassifyHistoryWireRecordedGone(t *testing.T) {
 		{"00035-no-bot-history.json", historyWireHistory, errHistoryWireChannelGone},
 	} {
 		t.Run(tc.capture, func(t *testing.T) {
-			c := loadHistoryWireCapture(t, tc.capture)
+			c := loadHistoryErrorWireCapture(t, tc.capture)
 			if c.Request.Method != tc.method || c.Status != 200 {
 				t.Fatalf("capture is not the recorded %s HTTP 200 failure", tc.method)
 			}
@@ -137,7 +137,7 @@ func TestClassifyHistoryWireRecordedSuccess(t *testing.T) {
 		"00032-history-1.json", "00033-history-2.json",
 	} {
 		t.Run(name, func(t *testing.T) {
-			c := loadHistoryWireCapture(t, name)
+			c := loadHistoryErrorWireCapture(t, name)
 			if err := classifyHistoryWire(c.Request.Method, c.Status, c.Body, nil); err != nil {
 				t.Fatalf("recorded success classified as failure: %v", err)
 			}
@@ -151,7 +151,7 @@ func TestClassifyHistoryWireRecordedSuccess(t *testing.T) {
 func TestClassifyHistoryWireSuccessIgnoresContents(t *testing.T) {
 	for _, name := range []string{"00030-replies-1.json", "00032-history-1.json"} {
 		t.Run(name, func(t *testing.T) {
-			c := loadHistoryWireCapture(t, name)
+			c := loadHistoryErrorWireCapture(t, name)
 			var fields map[string]json.RawMessage
 			if err := json.Unmarshal(c.Body, &fields); err != nil {
 				t.Fatal(err)
@@ -193,9 +193,9 @@ func replaceHistoryWireField(t *testing.T, body json.RawMessage, key string, raw
 // Every case here is adversarial, derived from the recordings: none of these
 // bodies, statuses or method/error pairs was recorded from Slack.
 func TestClassifyHistoryWireAdversarial(t *testing.T) {
-	thread := loadHistoryWireCapture(t, "00034-missing-thread.json")
-	channel := loadHistoryWireCapture(t, "00035-no-bot-history.json")
-	success := loadHistoryWireCapture(t, "00030-replies-1.json")
+	thread := loadHistoryErrorWireCapture(t, "00034-missing-thread.json")
+	channel := loadHistoryErrorWireCapture(t, "00035-no-bot-history.json")
+	success := loadHistoryErrorWireCapture(t, "00030-replies-1.json")
 	cases := []struct {
 		name   string
 		method string
@@ -241,8 +241,8 @@ func TestClassifyHistoryWireAdversarial(t *testing.T) {
 }
 
 func TestClassifyHistoryWireTransport(t *testing.T) {
-	thread := loadHistoryWireCapture(t, "00034-missing-thread.json")
-	channel := loadHistoryWireCapture(t, "00035-no-bot-history.json")
+	thread := loadHistoryErrorWireCapture(t, "00034-missing-thread.json")
+	channel := loadHistoryErrorWireCapture(t, "00035-no-bot-history.json")
 	// A marker standing in for a credential in the cause's text; it is not
 	// token-shaped, so secret scanners do not mistake it for one.
 	const secret = "cause-credential-marker-2533"
@@ -254,7 +254,7 @@ func TestClassifyHistoryWireTransport(t *testing.T) {
 		{"canceled", context.Canceled},
 		{"connection", errors.New("dial example.invalid: " + secret)},
 	} {
-		for _, c := range []historyWireCapture{thread, channel} {
+		for _, c := range []historyErrorWireCapture{thread, channel} {
 			t.Run(tc.name+" "+c.Request.Method, func(t *testing.T) {
 				// A recorded gone body beside a transport failure must not
 				// turn the failure into gone.
