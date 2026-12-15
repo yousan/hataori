@@ -954,6 +954,14 @@ var migrations = []Migration{
 	{Name: "supervisor_held.home", Up: execAll(
 		`ALTER TABLE supervisor_held ADD COLUMN home INTEGER NOT NULL DEFAULT 0`,
 	)},
+	// The stable code of a skipped attachment's reason (#2292), an
+	// attachmentreason.skip.* key. Empty for a delivered copy and for a row
+	// recorded before codes: its reason text stays as it was, uncategorized.
+	{Name: "input_attachments.reason_code", Up: execAll(
+		`ALTER TABLE input_attachments ADD COLUMN reason_code TEXT NOT NULL DEFAULT ''`,
+	)},
+	pendingSwitchMigration,
+	supervisorHeldResetMigration,
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {

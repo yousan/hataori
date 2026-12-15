@@ -68,6 +68,7 @@ type Driver struct {
 	botID      snowflake.ID
 	token      string
 	client     rest.Client
+	restURL    string
 	identity   *identity // in front of client (identity.go)
 	gatewayURL string
 	log        *slog.Logger
@@ -140,6 +141,7 @@ func newDriver(botID snowflake.ID, token, restURL, gatewayURL string, log *slog.
 		botID:      botID,
 		token:      token,
 		client:     client,
+		restURL:    restURL,
 		identity:   who,
 		gatewayURL: gatewayURL,
 		log:        log,

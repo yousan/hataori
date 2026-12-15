@@ -42,6 +42,11 @@ func (r *Resident) Dispatch(ctx context.Context, c *workerproto.Connection, data
 	if c == nil || c.Hello().Binding != r.binding {
 		return deny("binding", "registered installation binding does not match")
 	}
+	// Wait out a slow workspace operation on the same run; everything below
+	// reads the state that operation records when it ends.
+	if !r.awaitTargets(ctx, routedTargets(route)...) {
+		return deny("unavailable", "a workspace operation of this run is still in progress")
+	}
 	if r.visibleRoot() != nil {
 		r.ready = false
 		return deny("unavailable", "registered root pathname changed")

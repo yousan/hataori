@@ -110,13 +110,13 @@ func (c *Core) resolveAttachments(ctx context.Context, sid int64, from, key stri
 	if err := c.Store.DB.QueryRowContext(ctx, `SELECT t.confined,coalesce(t.machine,'') FROM threads t JOIN sessions s ON s.thread_id=t.id WHERE s.id=?`, sid).Scan(&confined, &machine); err != nil {
 		return in, err
 	}
-	var reason string
+	var reason, code string
 	if confined {
-		reason = "attachments for confined sessions are not enabled"
+		reason, code = "attachments for confined sessions are not enabled", control.SkipConfined
 	} else if machine != store.LocalMachine {
 		// The copy lives on the daemon's machine. Never give a remote agent
 		// that path without a separately verified worker transfer.
-		reason = "attachments for remote workers are not enabled"
+		reason, code = "attachments for remote workers are not enabled", control.SkipRemote
 	}
 	if reason != "" {
 		for _, f := range in.Attachments {
@@ -125,7 +125,7 @@ func (c *Core) resolveAttachments(ctx context.Context, sid int64, from, key stri
 			}
 		}
 		for _, f := range in.Attachments {
-			in.Files = append(in.Files, control.InputFile{Name: f.Name, Reason: reason})
+			in.Files = append(in.Files, control.InputFile{Name: f.Name, Reason: reason, ReasonCode: code})
 		}
 		in.Attachments = nil
 		return in, nil
@@ -150,7 +150,7 @@ func (c *Core) resolveAttachments(ctx context.Context, sid int64, from, key stri
 			if f.Copy != nil {
 				return in, fmt.Errorf("attachment storage is unavailable; nothing was sent")
 			}
-			files = append(files, control.InputFile{Name: f.Name, Reason: "attachment storage is unavailable"})
+			files = append(files, control.InputFile{Name: f.Name, Reason: "attachment storage is unavailable", ReasonCode: control.SkipStorageUnavailable})
 		}
 	}
 	if err != nil {
