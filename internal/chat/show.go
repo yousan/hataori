@@ -25,13 +25,17 @@ type reader struct {
 	first    map[control.ThreadID]uint64 // position of each thread's first event
 	// session is each thread's first session, with first.
 	session map[control.ThreadID]int64
-	turn    map[control.ThreadID]string               // key of the call that started the open turn
-	by      map[control.ThreadID]string               // who started the open turn: caller, agent or terminal
-	via     map[control.ThreadID]*control.LinkRef     // the link the open turn's first input came through; nil for none
-	quiet   map[control.ThreadID]*quiet               // open turns, for status cards
-	gone    map[control.ThreadID]*RowKey              // the last delete of a progress line
-	known   map[control.ThreadID]bool                 // threads whose earlier events were read
-	subs    map[control.ThreadID]map[string]*subagent // running subagents, by id
+	turn    map[control.ThreadID]string           // key of the call that started the open turn
+	by      map[control.ThreadID]string           // who started the open turn: caller, agent or terminal
+	via     map[control.ThreadID]*control.LinkRef // the link the open turn's first input came through; nil for none
+	quiet   map[control.ThreadID]*quiet           // open turns, for status cards
+	// asks is each thread's open questions for its status card, kept as
+	// the lamps keep theirs (lampState.questions), so the card ends a
+	// completed turn with a question open as the lamp does.
+	asks  map[control.ThreadID]*lampState
+	gone  map[control.ThreadID]*RowKey              // the last delete of a progress line
+	known map[control.ThreadID]bool                 // threads whose earlier events were read
+	subs  map[control.ThreadID]map[string]*subagent // running subagents, by id
 	// lamp is each thread's lamps (lamps.go); lampKnown, the threads whose
 	// earlier turn events were read for it.
 	lamp      map[control.ThreadID]*lampState
@@ -70,6 +74,7 @@ func (f *FrontEnd) show(ctx context.Context) error {
 		by:       map[control.ThreadID]string{},
 		via:      map[control.ThreadID]*control.LinkRef{},
 		quiet:    map[control.ThreadID]*quiet{},
+		asks:     map[control.ThreadID]*lampState{},
 		gone:     map[control.ThreadID]*RowKey{},
 		known:    map[control.ThreadID]bool{},
 		heard:    map[control.ThreadID]*heard{},
