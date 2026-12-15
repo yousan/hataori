@@ -28,13 +28,12 @@ import (
 // in one wake are one cycle.
 //
 // What a person does resets W's count: in W, an input or an answer from
-// anyone but the supervisor, or a turn typed at W's terminal; in a
-// worker's supervisor home, a person's message or answer (any input
-// but those hataori gives there: a wake, and the first message of the
-// thread), a person's decision of one of its proposals or interrupt
-// requests, or a turn typed at its terminal. A message there that the
-// supervisor's usage limit held for its next wake counts as of when it was
-// written, not as part of the wake that gives it.
+// anyone but the supervisor, or a turn typed at W's terminal; in W's
+// effective supervisor home, a person's input or answer (not the wake or
+// startup input hataori gives there). Own-thread terminal turns and a
+// person's decisions there retain their scope-wide reset behavior. A message
+// held in the own thread during the supervisor's usage limit counts at its
+// durable write boundary, not as part of the wake that gives it.
 //
 // It counts from the event log, so a restart keeps the counts. A thread
 // at the count does not wake the supervisor: Admit drops its turn ends.
