@@ -30,6 +30,7 @@ func TestIdentityDetach(t *testing.T) {
 		foreign       bool
 		unrecorded    bool
 		parentOwned   bool
+		otherRoot     bool
 		listed        bool
 		infoErr       error
 		mountErr      error
@@ -54,6 +55,7 @@ func TestIdentityDetach(t *testing.T) {
 		{name: "StillMountedAndImageListed", exits: []int{16, 1}, mounted: true, listed: true, wantState: identityOwnedAttached},
 		{name: "ForeignVolumeMounted", exits: []int{16, 1}, foreign: true, wantState: identityStateUnknown},
 		{name: "NoBusyParentOnOwnedDevice", exits: []int{1}, mounted: true, parentOwned: true, wantState: identityStateUnknown},
+		{name: "OtherRootOnOwnedDevice", exits: []int{16, 1}, otherRoot: true, wantState: identityStateUnknown},
 		{name: "OwnedIdentityUnrecorded", exits: []int{16, 1}, mounted: true, unrecorded: true, wantState: identityStateUnknown},
 		{name: "MissingButImageListed", exits: []int{16, 1}, missing: true, listed: true, wantState: identityStateUnknown},
 		{name: "SameDeviceButImageListed", exits: []int{16, 1}, listed: true, wantState: identityStateUnknown},
@@ -165,6 +167,9 @@ func TestIdentityDetach(t *testing.T) {
 					if tc.foreign {
 						sys.Dev, sys.Ino = 3, 2
 					}
+					if tc.otherRoot {
+						sys.Dev, sys.Ino = 2, 3
+					}
 					if tc.unknownDevice {
 						return identityDetachFileInfo{FileInfo: info}, nil
 					}
@@ -262,6 +267,10 @@ func TestIdentityDetach(t *testing.T) {
 					holder := fmt.Sprintf("holders after attempt %d (open files on the mount as this user sees them; error: %v):\nholder output %d\n", i+1, holderErr, i+1)
 					if strings.Contains(log, holder) != listedAfter(i) {
 						t.Fatalf("holder listing for attempt %d: %s", i+1, log)
+					}
+					unlisted := fmt.Sprintf("holders after attempt %d: not listed: the volume was verified detached first", i+1)
+					if strings.Contains(log, unlisted) != (exit == 16 && !listedAfter(i)) {
+						t.Fatalf("missing holder listing for attempt %d not recorded: %s", i+1, log)
 					}
 				}
 			}

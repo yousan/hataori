@@ -239,6 +239,11 @@ func detachIdentityFilesystem(ctx, infoCtx context.Context, volume identityVolum
 	if busy && tried > 1 {
 		unmounted, mountErr = identityMountAbsent(mount, stat)
 		if unmounted && mountErr == nil && infoErr == nil && !strings.Contains(state, image) {
+			// The mount path no longer holds the volume, so a listing there now
+			// would describe something else: record why there is none.
+			if lastBusy != 0 {
+				attempts = append(attempts, fmt.Sprintf("holders after attempt %d: not listed: the volume was verified detached first", lastBusy))
+			}
 			logf("hdiutil detach: volume was verified detached (state: %s):\n%s\nhdiutil info:\n%s",
 				identityVerifiedDetached, strings.Join(attempts, "\n"), state)
 			return nil
