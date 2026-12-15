@@ -368,7 +368,7 @@ func (a *api) hold(ctx context.Context, id control.ThreadID, kind, key, request 
 		if n, err := res.RowsAffected(); err != nil {
 			return err
 		} else if n != 0 {
-			data, _ := json.Marshal(map[string]any{"action": "held", "state": "pending", "reason": "The machine is unavailable; accepted actions wait for reconciliation. No pending stop has stopped anything."})
+			data, _ := json.Marshal(map[string]any{"action": "held", "state": "pending", "reason": "The machine is unavailable; accepted actions wait for reconciliation. No pending stop has stopped anything.", "reason_code": "machine_unavailable"})
 			if _, err := tx.Append(ctx, control.Event{Thread: id, Kind: "machine_action", Time: a.c.now(), Data: data}); err != nil {
 				return err
 			}

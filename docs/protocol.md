@@ -19,7 +19,7 @@ Programs outside the daemon (the `hataori` command, a supervisor, a dashboard, p
 
 ## Versions
 
-The protocol version is `major.minor`, now **4.21**. Both hellos carry it.
+The protocol version is `major.minor`, now **4.22**. Both hellos carry it.
 
 - A client and a daemon whose **major** numbers differ refuse each other. The refusal names both versions, for example `protocol version mismatch: client speaks 2.0, daemon speaks 3.0`.
 - With the same major number and different minor numbers they work together.
@@ -1873,7 +1873,7 @@ does not claim arbitrary command exactly-once execution.
 | `action` | string | required | action being held, dispatched or refused |
 | `state` | string | required | pending, dispatched or refused |
 | `reason` | string | required | bounded explanation of the action's outcome |
-| `reason_code` | string | optional | for a `refused` held action, the same reason as a stable code, listed below; since 4.16 |
+| `reason_code` | string | optional | the same reason as a stable code, listed below: for a `refused` held action since 4.16, or a `pending` notice since 4.21 |
 
 Since 4.16 a held action that is refused when it is replayed (`send`, `answer` or `stop`) carries `reason_code`, and `reason` keeps the same words as before. Other refusals, such as a withdrawn `initial input` or `pending input`, carry no code. A chat front end shows the reason in its own language from a code it knows. It shows a generic reason for a code it does not know, and it never translates `reason`: for an event without a code, written before 4.16 or by a producer that gives none, it shows `reason` unchanged. The codes and their `reason`:
 
@@ -1881,6 +1881,15 @@ Since 4.16 a held action that is refused when it is replayed (`send`, `answer` o
 - `not_open`: `the original request is no longer open`
 - `changed`: `the original session, run, turn or request changed`
 - `unsafe`: `the queued action could not safely target its original operation; it was not retried`
+
+Since 4.21 the once-per-thread/absence `pending` notice (`action: held`) carries
+`reason_code: machine_unavailable`, retaining these exact `reason` bytes:
+`The machine is unavailable; accepted actions wait for reconciliation. No pending stop has stopped anything.`
+Chat renders this code in the thread's scope language. An unknown nonempty
+pending code uses a bounded generic pending notice; an absent or empty code
+keeps the original opaque `reason`, including replay of historical events.
+English prose is never classified to infer a code. This optional code does not
+change acceptance, reconciliation, dispatch ordering or stop delivery.
 
 ### Event `placement`
 
@@ -2302,7 +2311,7 @@ A turn failed with reason `login`, and a login outage of the agent opened. An ag
 
 ### Event `agent_switch`
 
-Since 4.21. A person's in-process request to switch a worker at its next idle
+Since 4.22. A person's in-process request to switch a worker at its next idle
 boundary was recorded, or was refused at application. Each accepted key writes
 one `pending` event; replacing a request uses a new key and writes its own event.
 Consuming a refused request and its `not_applied` event are one transaction.

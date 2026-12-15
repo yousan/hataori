@@ -241,3 +241,38 @@ func TestStatusCardDeliversStructuredTerminalLink(t *testing.T) {
 		return false
 	})
 }
+
+// A turn that completes with one of the agent's questions still open waits
+// for its answer: the card ends as the lamp and the ping do (#2547). Once
+// the question was answered, the completed turn is done.
+func TestStatusCardCompletionWithOpenQuestion(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		answered bool
+		want     string
+	}{{"open", false, "waiting for an answer · 1 steps · "}, {"answered", true, "done · 1 steps · "}} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &clock{t: t0}
+			f := newFront(t, workspaces{}, withClock(c))
+			id, _ := f.started(t)
+			f.at(t, id, 0, "turn_started", map[string]any{"turn": 1, "by": "agent"})
+			f.at(t, id, 0, "tool_started", map[string]any{"id": "ask", "tool": "AskUserQuestion"})
+			f.at(t, id, 1, "request", map[string]any{"request": "1:q1", "approval": false, "text": "Which colour?", "choices": []string{"red", "blue"}})
+			if tc.answered {
+				f.at(t, id, 2, "answer", map[string]any{"turn": 1, "request": "1:q1", "text": "red"})
+			}
+			f.at(t, id, 2, "tool_ended", map[string]any{"id": "ask", "tool": "AskUserQuestion"})
+			f.at(t, id, 3, "turn_ended", map[string]any{"turn": 1, "by": "agent", "outcome": "completion", "background": 0})
+			f.showing(t)
+			f.advance(t, c, 5)
+			waitFor(t, "finished status", func() bool {
+				calls := cardCalls(f, id)
+				return len(calls) > 1 && !strings.Contains(calls[len(calls)-1].Message.Text, "\n")
+			})
+			calls := cardCalls(f, id)
+			if last := calls[len(calls)-1].Message.Text; !strings.HasPrefix(last, tc.want) {
+				t.Fatalf("card ends %q, want prefix %q", last, tc.want)
+			}
+		})
+	}
+}

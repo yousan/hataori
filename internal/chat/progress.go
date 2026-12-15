@@ -48,6 +48,14 @@ func (r *reader) track(e control.Event) []Row {
 	json.Unmarshal(e.Data, &d)
 	q := r.quiet[e.Thread]
 	switch e.Kind {
+	case "request", "answer", "request_withdrawn", "state":
+		if r.asks == nil {
+			r.asks = map[control.ThreadID]*lampState{}
+		}
+		if r.asks[e.Thread] == nil {
+			r.asks[e.Thread] = &lampState{}
+		}
+		r.asks[e.Thread].questions(e)
 	case "turn_started":
 		r.quiet[e.Thread] = &quiet{anchor: e.Pos, turn: e.Pos, scope: e.Scope, since: e.Time}
 	case "tool_started":
@@ -72,6 +80,11 @@ func (r *reader) track(e control.Event) []Row {
 			break
 		}
 		delete(r.quiet, e.Thread)
+		// A question still open when the turn completes waits for its
+		// answer, as the lamp and the ping say (lamps).
+		if d.Outcome == "completion" && r.asks[e.Thread] != nil && len(r.asks[e.Thread].open) > 0 {
+			d.Outcome = "blocked"
+		}
 		outcome := map[string]string{"completion": "done", "failure": "failed", "interrupted": "stopped", "blocked": "waiting for an answer"}[d.Outcome]
 		if d.Outcome == "failure" && (d.Reason == "interrupted" || d.Reason == "stopped") {
 			outcome = "stopped"
