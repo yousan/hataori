@@ -25,12 +25,12 @@ Source links below refer to this checkout, not immutable execution evidence.
 | Fake and adapter role helpers | [fake lifetime](../../internal/agent/fake/lifetime_linux_test.go): `TestFakeHelpersEndWithTestRun`; [adapter lifetime](../../internal/agent/claudecode/helper_lifetime_linux_test.go): `TestRoleHelpersEndWithTestRun` (Linux only) |
 | Private tmux server, monitor, pane/pipe descendants and identity refusal | [tmux lifetime](../../internal/holder/tmux/lifetime_test.go): `TestPrivateServerEndsWithKilledTestRun`, `TestPrivateServerStartupEndsWithKilledTestRun`, `TestFixtureSignalRefusesUnknownAndReusedIdentities` (CI only) |
 | SSH relay/stderr and real fixture sshd connection descendants | [SSH helper lifetime](../../internal/workerssh/helper_lifetime_test.go): `TestSSHHelpersEndWithTheirTestRun`; [fixture lifetime](../../internal/workerssh/fixture_lifetime_linux_test.go): `TestSSHFixtureEndsWithItsTestRun`; [guardian](../../internal/workerssh/fixture_sshd_test.go) |
-| Remaining supervisor crash-role implementation | [PR #2324](https://github.com/yousan/hataori/pull/2324), issue #2320; snapshot / Put back preparation / Linux restore helpers remain that owner's execution gate |
+| Supervisor crash-role helpers bound to their test run | [PR #2324](https://github.com/yousan/hataori/pull/2324) (merged), issue #2320; include them in the observation at the eventual tested SHA |
 | Remaining supervisor Files / restore work and retention decision | [PR #1497](https://github.com/yousan/hataori/pull/1497), issue #1464; retain its owner hold, unresolved findings and restore gates |
 
-Do not import those open PRs, change their fixtures or `TestMain`, add a process
+Do not import the open PR #1497, change its fixtures or `TestMain`, add a process
 scanner/killer, run the full suite or rerun CI as part of this documentation PR.
-Their remaining hunks stay with their owners. The parent retains its original
+Its remaining hunks stay with its owner. The parent retains its original
 acceptance, recorded decisions, independent/provider/authority reviews and
 merge/actual-main gates. A blank recipe is not implementation or runtime proof.
 
