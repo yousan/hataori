@@ -243,7 +243,9 @@ func TestClassifyHistoryWireAdversarial(t *testing.T) {
 func TestClassifyHistoryWireTransport(t *testing.T) {
 	thread := loadHistoryWireCapture(t, "00034-missing-thread.json")
 	channel := loadHistoryWireCapture(t, "00035-no-bot-history.json")
-	const secret = "xoxb-0000-not-a-token"
+	// A marker standing in for a credential in the cause's text; it is not
+	// token-shaped, so secret scanners do not mistake it for one.
+	const secret = "cause-credential-marker-2533"
 	for _, tc := range []struct {
 		name  string
 		cause error
