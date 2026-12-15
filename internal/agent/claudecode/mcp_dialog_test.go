@@ -12,8 +12,9 @@ import (
 // The MCP server dialog (#2254): after the folder-trust dialog that names
 // .mcp.json is answered, Claude Code 2.1.341 (and 2.1.346, #2277) asks which
 // of its servers to use. The codec answers the trust dialog as before, presses no key on the
-// MCP server dialog, and ends the start as soon as the dialog has settled,
-// naming it: not on the start timeout.
+// MCP server dialog when the trusted file is unavailable, and ends the start
+// as soon as the dialog has settled, naming it: not on the start timeout.
+// TestMCPTrustedServers supplies the file and tests the permitted path (#852).
 func TestMCPServerDialogFailsTheStart(t *testing.T) {
 	for _, tc := range []struct {
 		version string

@@ -140,6 +140,12 @@ func (a *Adapter) Launch(spec agent.Spec) (agent.Launch, error) {
 		return agent.Launch{}, err
 	}
 	files := map[string][]byte{SettingsFile: settings}
+	if spec.Confine == nil && slices.Contains(spec.TrustFiles, ".mcp.json") {
+		// Persist only a fingerprint, before the CLI can load the file.
+		// A codec rebuilt after a reconnect must use this same launch snapshot.
+		data, info := readMCPFile(spec.Dir, ".mcp.json")
+		files[MCPTrustFile] = mcpFingerprint(data, info)
+	}
 	argv := []string{a.command, "--settings", stateFile(spec, SettingsFile), "--permission-mode", "default"}
 	if spec.ResumeID != "" {
 		argv = append(argv, "--resume", spec.ResumeID)
