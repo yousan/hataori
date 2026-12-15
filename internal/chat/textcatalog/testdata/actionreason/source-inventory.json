@@ -168,6 +168,98 @@
       ]
     },
     {
+      "id": "actionreason.proposal.scope_machine_forbidden",
+      "code": "scope_machine_forbidden",
+      "path": "internal/core/proposal.go",
+      "symbol": "proposalOutcome",
+      "statement": "return proposalFailed, proposalReason{\"scope_machine_forbidden\", nil, \"the scope does not permit the local machine\"}",
+      "expression": "\"the scope does not permit the local machine\"",
+      "when": "errors.Is(err, errScopeMachineForbidden)",
+      "bindings": {},
+      "resolve": {},
+      "consumers": [
+        {
+          "path": "internal/chat/show.go",
+          "symbol": "proposalDone",
+          "expression": "fmt.Sprintf(\"Approved by %s, but proposal %d %s: %s.\", d.Principal, d.Number, not, f.proposalReason(scope, d))"
+        },
+        {
+          "path": "internal/chat/proposal_reason.go",
+          "symbol": "proposalReason",
+          "expression": "catalog.Render(id, language, params)"
+        }
+      ]
+    },
+    {
+      "id": "actionreason.proposal.machine_not_configured",
+      "code": "machine_not_configured",
+      "path": "internal/core/proposal.go",
+      "symbol": "proposalOutcome",
+      "statement": "return proposalFailed, proposalReason{\"machine_not_configured\", nil, \"the requested machine is not configured\"}",
+      "expression": "\"the requested machine is not configured\"",
+      "when": "errors.Is(err, errMachineNotConfigured)",
+      "bindings": {},
+      "resolve": {},
+      "consumers": [
+        {
+          "path": "internal/chat/show.go",
+          "symbol": "proposalDone",
+          "expression": "fmt.Sprintf(\"Approved by %s, but proposal %d %s: %s.\", d.Principal, d.Number, not, f.proposalReason(scope, d))"
+        },
+        {
+          "path": "internal/chat/proposal_reason.go",
+          "symbol": "proposalReason",
+          "expression": "catalog.Render(id, language, params)"
+        }
+      ]
+    },
+    {
+      "id": "actionreason.proposal.machine_refused",
+      "code": "machine_refused",
+      "path": "internal/core/proposal.go",
+      "symbol": "proposalOutcome",
+      "statement": "return proposalFailed, proposalReason{\"machine_refused\", nil, \"the requested machine refused the start\"}",
+      "expression": "\"the requested machine refused the start\"",
+      "when": "errors.Is(err, errMachineRefused)",
+      "bindings": {},
+      "resolve": {},
+      "consumers": [
+        {
+          "path": "internal/chat/show.go",
+          "symbol": "proposalDone",
+          "expression": "fmt.Sprintf(\"Approved by %s, but proposal %d %s: %s.\", d.Principal, d.Number, not, f.proposalReason(scope, d))"
+        },
+        {
+          "path": "internal/chat/proposal_reason.go",
+          "symbol": "proposalReason",
+          "expression": "catalog.Render(id, language, params)"
+        }
+      ]
+    },
+    {
+      "id": "actionreason.proposal.supervisor_thread_open",
+      "code": "supervisor_thread_open",
+      "path": "internal/core/proposal.go",
+      "symbol": "proposalOutcome",
+      "statement": "return proposalFailed, proposalReason{\"supervisor_thread_open\", nil, \"another supervisor's own thread of the scope is open\"}",
+      "expression": "\"another supervisor's own thread of the scope is open\"",
+      "when": "errors.Is(err, errSupervisorThreadOpen)",
+      "bindings": {},
+      "resolve": {},
+      "consumers": [
+        {
+          "path": "internal/chat/show.go",
+          "symbol": "proposalDone",
+          "expression": "fmt.Sprintf(\"Approved by %s, but proposal %d %s: %s.\", d.Principal, d.Number, not, f.proposalReason(scope, d))"
+        },
+        {
+          "path": "internal/chat/proposal_reason.go",
+          "symbol": "proposalReason",
+          "expression": "catalog.Render(id, language, params)"
+        }
+      ]
+    },
+    {
       "id": "actionreason.proposal.no_input",
       "code": "no_input",
       "path": "internal/core/proposal.go",
@@ -333,8 +425,8 @@
     {
       "path": "internal/chat/show.go",
       "symbol": "rowsFor",
-      "statement": "Text: d.Reason",
-      "why": "pending machine-action notice: its text is the runner's waiting reason, retained by #1735; not a refusal"
+      "statement": "Text: f.pendingNotice(e.Scope, d)",
+      "why": "pending machine-action notice: coded reasons use the pendingreason catalog in the scope language; not a refusal"
     },
     {
       "path": "internal/chat/show.go",

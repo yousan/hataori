@@ -24,8 +24,8 @@
         "path": "internal/chat/show.go",
         "symbol": "rowsFor",
         "condition": "d.State == \"pending\"",
-        "expression": "surface.Message{Text: d.Reason}",
-        "why": "the machine_action pending notice posts the event's reason as it is; wiring it to pendingReasonText stays with #1735"
+        "expression": "surface.Message{Text: f.pendingNotice(e.Scope, d)}",
+        "why": "the machine_action pending notice renders explicit codes through pendingReasonText in the scope language; legacy uncoded reasons remain opaque"
       }
     }
   ],

@@ -1,0 +1,1 @@
+{"id":1,"result":{"reference":"member-intent-fixture","version":"527eed0ee7bad274b51cb93299ac76645fdb7be3afa6b1e4589f8ebeb87dc9da","state":"revoked","change":false,"applied":false,"restart_required":false,"ready":false,"message":"Exact owner decision; listener readiness is separate.","scope":"scope-fixture","route":"local","requester":"member","identity":"chat:member-fixture"}}

@@ -130,7 +130,7 @@ func TestEveryReplyInOrderWhenEveryLampFails(t *testing.T) {
 		r.posted(t, th, w)
 	}
 	var got []string
-	for _, c := range r.driver.Calls(th) {
+	for _, c := range nonCardCalls(r.driver.Calls(th)) {
 		if c.Op == fakesurface.OpPost && len(c.Message.Notify) == 0 {
 			got = append(got, c.Message.Text)
 		}
