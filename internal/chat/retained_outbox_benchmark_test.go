@@ -388,6 +388,9 @@ func TestRetainedOutboxCancelledContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Released on a failure too, before the store's cleanup closes it,
+	// which waits for every connection.
+	t.Cleanup(func() { held.Close() })
 	roReturns(t, "lookups with the connection held", lookups)
 	held.Close()
 
