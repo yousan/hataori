@@ -29,7 +29,7 @@ func TestTrustDialogsOf2_1_346(t *testing.T) {
 }
 
 // replayLiveTrustRuns replays every trust_* capture of version, of which
-// there are at least least, as TestTrustDialogsOf2_1_346 says.
+// there are at least, as TestTrustDialogsOf2_1_346 says.
 func replayLiveTrustRuns(t *testing.T, version string, least int) {
 	dirs, err := filepath.Glob(filepath.Join("testdata", version, "trust_*"))
 	if err != nil || len(dirs) < least {

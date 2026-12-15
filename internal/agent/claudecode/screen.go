@@ -184,20 +184,30 @@ var capabilities = []string{
 	"changes where memory is saved",
 }
 
-// capabilitiesWarning reports whether text is that warning.
-func capabilitiesWarning(text string) bool {
+// settingsCapabilities are the capabilities that come from a settings file,
+// not from a directory: a dialog that warns of one must name a settings file
+// in its line about the files it loads, or the codec does not know it.
+var settingsCapabilities = []string{
+	"configures plugins",
+	"pre-approves MCP servers",
+	"changes where memory is saved",
+}
+
+// capabilityItems reads text as that warning and returns the capabilities it
+// lists, or nil when text is not that warning.
+func capabilityItems(text string) []string {
 	list, ok := strings.CutPrefix(text, capabilitiesPrefix)
 	if !ok {
-		return false
+		return nil
 	}
 	items := strings.Split(list, ", ")
 	if n := len(items); n == 1 {
 		items = strings.Split(list, " and ")
 		if len(items) > 2 {
-			return false
+			return nil
 		}
 	} else if last, ok := strings.CutPrefix(items[n-1], "and "); n < 3 || !ok {
-		return false
+		return nil
 	} else {
 		items[n-1] = last
 	}
@@ -205,24 +215,40 @@ func capabilitiesWarning(text string) bool {
 	for _, item := range items {
 		i := slices.Index(capabilities, item)
 		if i < next {
-			return false // unknown, repeated or out of order
+			return nil // unknown, repeated or out of order
 		}
 		next = i + 1
 	}
-	return true
+	return items
 }
 
 // cutCapabilities cuts the capabilities warning off the end of a passage in
 // bold, which holds the hooks warning before it, if any: rest is what stands
-// in front of it.
-func cutCapabilities(text string) (rest string) {
-	if capabilitiesWarning(text) {
-		return ""
+// in front of it, and items are the capabilities the warning lists.
+func cutCapabilities(text string) (rest string, items []string) {
+	if items = capabilityItems(text); items != nil {
+		return "", items
 	}
-	if i := strings.LastIndex(text, " ⚠ "); i >= 0 && capabilitiesWarning(text[i+1:]) {
-		return text[:i]
+	if i := strings.LastIndex(text, " ⚠ "); i >= 0 {
+		if items = capabilityItems(text[i+1:]); items != nil {
+			return text[:i], items
+		}
 	}
-	return text
+	return text, nil
+}
+
+// backedBySettings reports whether every capability in items that comes from
+// a settings file has one named in files, the files the dialog loads: the
+// warning alone never decides, Spec.TrustFiles decides on the file.
+func backedBySettings(items, files []string) bool {
+	for _, item := range items {
+		if slices.Contains(settingsCapabilities, item) && !slices.ContainsFunc(files, func(f string) bool {
+			return slices.Contains(settingsFiles, f)
+		}) {
+			return false
+		}
+	}
+	return true
 }
 
 var (
@@ -405,7 +431,7 @@ func dialogFiles(lines []screenLine, dir string) (files []string, ok bool) {
 	if !ok {
 		return nil, false
 	}
-	declared, passages, ok := warnings(passages)
+	declared, items, passages, ok := warnings(passages)
 	if !ok || len(passages) != 1 {
 		return nil, false
 	}
@@ -414,13 +440,16 @@ func dialogFiles(lines []screenLine, dir string) (files []string, ok bool) {
 		return nil, false
 	}
 	if line == "" {
-		return nil, len(declared) == 0
+		return nil, len(declared) == 0 && backedBySettings(items, nil)
 	}
 	files = loadedFiles(line)
 	for _, f := range declared {
 		if !slices.Contains(files, f) {
 			return nil, false // a warning about a file the dialog does not load
 		}
+	}
+	if !backedBySettings(items, files) {
+		return nil, false // a warning about settings the dialog does not load
 	}
 	return files, files != nil
 }
@@ -449,13 +478,13 @@ func directoryHookFiles(lines []screenLine, dir string) ([]string, bool) {
 	if !ok || len(passages) != 2 || !passages[0].bold || passages[1].bold {
 		return nil, false
 	}
-	hooks := cutCapabilities(passages[0].text)
+	hooks, items := cutCapabilities(passages[0].text)
 	line, ok := cutGuide(passages[1].text)
 	if !ok {
 		return nil, false
 	}
 	for _, directory := range []string{".claude/skills", ".claude/agents"} {
-		if hooks == hooksWarning+directory && line == "" {
+		if hooks == hooksWarning+directory && line == "" && backedBySettings(items, nil) {
 			return []string{directory}, true
 		}
 		const settings = ".claude/settings.json"
@@ -506,10 +535,11 @@ func passagesOf(lines []screenLine) (passages []passage, ok bool) {
 }
 
 // warnings reads the warnings the passages below the dialog's header start
-// with, in the CLI's order: the files they name, and the passages below them.
+// with, in the CLI's order: the files they name, the capabilities the
+// capabilities warning lists, and the passages below them.
 // A rule or a directory that holds a warning sign is not read: the dialog
 // quoted to a person is not in bold, and would not tell it from a warning.
-func warnings(passages []passage) (declared []string, below []passage, ok bool) {
+func warnings(passages []passage) (declared, items []string, below []passage, ok bool) {
 	ended := false // permissionsEnd was read
 	for _, w := range []*regexp.Regexp{permissionsWarning, dirsWarning} {
 		if ended || len(passages) < 2 || !passages[0].bold {
@@ -522,7 +552,7 @@ func warnings(passages []passage) (declared []string, below []passage, ok bool) 
 		files := fileList(warningList, m[1])
 		list, rest, found := strings.Cut(passages[1].text, permissionsEnd)
 		if files == nil || strings.TrimSpace(list) == "" || strings.Contains(list, "⚠") {
-			return nil, nil, false
+			return nil, nil, nil, false
 		}
 		declared, passages, ended = append(declared, files...), passages[2:], found
 		if rest = strings.TrimSpace(rest); rest != "" {
@@ -530,22 +560,23 @@ func warnings(passages []passage) (declared []string, below []passage, ok bool) 
 		}
 	}
 	if ended != (len(declared) > 0) {
-		return nil, nil, false
+		return nil, nil, nil, false
 	}
 	if len(passages) > 0 && passages[0].bold {
 		// The hooks warning, the capabilities warning or both: their lines
 		// are all in bold, so they make one passage.
-		if hooks := cutCapabilities(passages[0].text); hooks != "" {
+		var hooks string
+		if hooks, items = cutCapabilities(passages[0].text); hooks != "" {
 			list, found := strings.CutPrefix(hooks, hooksWarning)
 			files := fileList(warningList, list)
 			if !found || files == nil {
-				return nil, nil, false
+				return nil, nil, nil, false
 			}
 			declared = append(declared, files...)
 		}
 		passages = passages[1:]
 	}
-	return declared, passages, true
+	return declared, items, passages, true
 }
 
 // joined joins the words of lines by single spaces.

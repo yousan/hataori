@@ -1,6 +1,7 @@
 package claudecode
 
 import (
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -36,9 +37,13 @@ func TestCapabilitiesWarningShapes(t *testing.T) {
 		{[]screenLine{inBold(w + "adds skills or plugins")}, true},
 		{[]screenLine{inBold(w + "adds agents")}, true},
 		{[]screenLine{inBold(w + "adds skills or plugins and adds agents")}, true},
-		{[]screenLine{inBold(w + "adds skills or plugins, adds agents, and configures plugins")}, true},
+		// The captured dialog names no settings file: what comes from one is not read.
+		{[]screenLine{inBold(w + "adds skills or plugins, adds agents, and configures plugins")}, false},
 		{[]screenLine{inBold(w + "adds skills or plugins, adds agents, configures plugins,"),
-			inBold(" pre-approves MCP servers, and changes where memory is saved")}, true},
+			inBold(" pre-approves MCP servers, and changes where memory is saved")}, false},
+		{[]screenLine{inBold(w + "configures plugins")}, false},
+		{[]screenLine{inBold(w + "pre-approves MCP servers")}, false},
+		{[]screenLine{inBold(w + "changes where memory is saved")}, false},
 		{[]screenLine{inBold(w + "adds widgets")}, false},
 		{[]screenLine{inBold(w + "adds agents and adds skills or plugins")}, false},
 		{[]screenLine{inBold(w + "adds agents and adds agents")}, false},
@@ -86,5 +91,46 @@ func TestFolderBelowTheFooter(t *testing.T) {
 	_, events := replayTrustOf(t, "2.1.347", "trust_warnings_all_refused", agent.Spec{})
 	if len(events) != 1 || strings.Contains(events[0].Text, folderPrefix) || strings.Contains(events[0].Text, dir) {
 		t.Fatalf("events %+v; want one, without the folder", events)
+	}
+}
+
+// What the capabilities warning says comes from a settings file is read only
+// when the dialog's line about the files names one: the warning alone never
+// decides, Spec.TrustFiles decides on the file. Without that line, in the
+// dialog of any directory, the codec leaves the dialog unanswered.
+func TestSettingsCapabilitiesNeedASettingsFile(t *testing.T) {
+	const skills = " " + capabilitiesPrefix + "adds skills or plugins"
+	for _, tc := range []struct {
+		capture string
+		read    func([]screenLine, string) ([]string, bool)
+	}{
+		{"trust_adds_skills", dialogFiles},
+		{"trust_dir_hooks_skills", directoryHookFiles},
+	} {
+		dir := "/tmp/capture-work/sessions/" + tc.capture
+		var captured []screenLine
+		var b []byte
+		chunks, _ := filepath.Glob(filepath.Join("testdata", "2.1.347", tc.capture, "screen-*.raw"))
+		for _, p := range chunks {
+			b = append(b, readScreen(t, p)...)
+			if screen, ok := renderScreen(b); ok {
+				if _, _, _, ok := readTrustDialog(screen, dir, tc.read); ok {
+					captured = screen
+					break
+				}
+			}
+		}
+		warning := slices.IndexFunc(captured, func(l screenLine) bool { return l.text == skills })
+		if warning < 0 {
+			t.Fatalf("%s: the capture has no %q line: %+v", tc.capture, skills, captured)
+		}
+		for _, item := range []string{"adds skills or plugins", "configures plugins", "pre-approves MCP servers", "changes where memory is saved"} {
+			screen := slices.Clone(captured)
+			screen[warning] = inBold(" " + capabilitiesPrefix + item)
+			_, _, _, ok := readTrustDialog(screen, dir, tc.read)
+			if want := item == "adds skills or plugins"; ok != want {
+				t.Errorf("%s: %q read %v; want %v", tc.capture, item, ok, want)
+			}
+		}
 	}
 }
