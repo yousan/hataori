@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/yousan/hataori/internal/control"
 )
 
 // pendingReasonFixtures reads the pending reasons' inventory sources and
@@ -162,18 +164,71 @@ func TestPendingReasonTextUnknownCode(t *testing.T) {
 	}
 }
 
-// The posted pending notice is unchanged: a machine_action pending event
-// still shows the reason it carries, in a Japanese scope too, until #1735
-// wires the code. A refusal still goes through its own catalog.
-func TestPendingNoticeRuntimeUnchanged(t *testing.T) {
+// The runtime selects the thread's scope language, with instance fallback.
+// Coded events use the catalog even when their opaque prose differs.
+func TestPendingNoticeFollowsScopeLanguage(t *testing.T) {
+	const en = "The machine is unavailable; accepted actions wait for reconciliation. No pending stop has stopped anything."
+	const ja = "マシンを利用できません。受け付けた操作は、状態の照合が済むまで待機します。保留中の停止は、まだ何も停止していません。"
+	f := &FrontEnd{Scopes: map[string]Scope{
+		"japanese": {Enabled: true, Language: "ja"},
+		"english":  {Enabled: true, Language: "en"},
+		"default":  {Enabled: true},
+	}}
+	for _, prose := range []string{en, "opaque producer text"} {
+		data := fmt.Sprintf(`{"action":"held","state":"pending","reason":%q,"reason_code":"machine_unavailable"}`, prose)
+		for _, instance := range []string{"", "en", "ja"} {
+			f.Language = instance
+			for scope, want := range map[string]string{"japanese": ja, "english": en, "default": en} {
+				if scope == "default" && instance == "ja" {
+					want = ja
+				}
+				if got := heldRefusedRow(t, f, scope, data); got != want {
+					t.Errorf("instance %q, scope %q: got %q, want %q", instance, scope, got, want)
+				}
+			}
+		}
+	}
+}
+
+// A real historical wire golden is replayed without a code. Both its opaque
+// prose and the later machine-unavailable prose remain byte-identical.
+func TestPendingNoticeLegacyReplay(t *testing.T) {
 	const words = "The machine is unavailable; accepted actions wait for reconciliation. No pending stop has stopped anything."
-	data := fmt.Sprintf(`{"action":"held","state":"pending","reason":%q}`, words)
+	b, err := os.ReadFile("../wire/testdata/protocol/3.47/event-machine_action.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var historical struct{ Event control.Event }
+	if err := json.Unmarshal(b, &historical); err != nil {
+		t.Fatal(err)
+	}
 	for _, f := range []*FrontEnd{
 		{Scopes: map[string]Scope{channel: {Enabled: true}}},
 		{Language: "ja", Scopes: map[string]Scope{channel: {Enabled: true, Language: "ja"}}},
 	} {
-		if got := heldRefusedRow(t, f, channel, data); got != words {
-			t.Errorf("pending notice changed: %q", got)
+		for data, want := range map[string]string{
+			string(historical.Event.Data):                                            "No stop has been performed; waiting for reconciliation.",
+			fmt.Sprintf(`{"action":"held","state":"pending","reason":%q}`, words):    words,
+			`{"action":"held","state":"pending","reason":"opaque","reason_code":""}`: "opaque",
+		} {
+			if got := heldRefusedRow(t, f, channel, data); got != want {
+				t.Errorf("legacy notice changed: got %q, want %q", got, want)
+			}
+		}
+	}
+}
+
+func TestPendingNoticeUnknownCode(t *testing.T) {
+	for language, want := range map[string]string{
+		"en": "An accepted machine action is waiting.",
+		"ja": "受け付けたマシン操作は待機しています。",
+	} {
+		f := &FrontEnd{Scopes: map[string]Scope{channel: {Enabled: true, Language: language}}}
+		for _, code := range []string{"new_code", "not_open", "pendingreason.machine_unavailable", "machine_unavailable ", strings.Repeat("stopped ", 1000)} {
+			data := fmt.Sprintf(`{"action":"held","state":"pending","reason":"The machine is unavailable; accepted actions wait for reconciliation. No pending stop has stopped anything.","reason_code":%q}`, code)
+			if got := heldRefusedRow(t, f, channel, data); got != want {
+				t.Errorf("%s, code %.40q: got %q, want %q", language, code, got, want)
+			}
 		}
 	}
 }
