@@ -33,7 +33,7 @@ func (f *FrontEnd) dashboardDecision(ctx context.Context, c surface.Command, act
 		"requesterQuoted": fmt.Sprintf("%q", s.Requester),
 		"identityQuoted":  fmt.Sprintf("%q", s.Identity),
 		"scopeQuoted":     fmt.Sprintf("%q", s.Scope),
-		"route":           s.Route, "decision": s.State, "message": explanation,
+		"route":           s.Route, "decision": dashboardDecisionStateLabel(language, s.State), "message": explanation,
 	}, text)
 	return f.dashboardAccessGuidance(ctx, c, text)
 }
