@@ -489,9 +489,11 @@ func (f *FrontEnd) start(ctx context.Context, r request, o order, n int64) (cont
 		// The event reader writes the same row when it reads the event.
 		rows = append(rows, f.failedRow(*out.failed, conv, out.first, o.Repo))
 	case startErr != nil:
-		// Not recorded as the session's end: no event shows it.
+		// Not recorded as the session's end: no event shows it. Its header
+		// is in the language of the scope's threads.
 		rows = append(rows, Row{Event: out.first, Part: 1, Conv: conv,
-			Message: surface.Message{Text: couldNotStart + "\n" + f.verbatim(startErr.Error())}})
+			Message: surface.Message{Text: f.threadText(channel, "thread.start.failed",
+				map[string]string{"reason": f.verbatim(startErr.Error())})}})
 	}
 	if err := f.Outbox.Write(ctx, rows...); err != nil {
 		f.Log.Error("trigger: writing the prompt", "thread", id, "err", err)
