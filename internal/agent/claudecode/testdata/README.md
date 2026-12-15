@@ -16,6 +16,7 @@ Each version folder here is a version this build was checked against: add it to 
 - `2.1.341/`: Claude Code 2.1.341, on 2026-12-10 (also in `2.1.341/VERSION`), on Linux: `trust`, taken by `capture.py`, and `trust_answered`, taken by `TestLiveFolderTrust`, for #2177 (see "The folder-trust dialog in lower case"); `trust_mcp_*`, taken by `TestLiveTrustFiles` for #2224 on 2026-12-11 (see "The MCP server dialog after the folder-trust dialog"); `trust_dir_hooks_*`, taken by `TestLiveTrustFiles` on 2026-12-11 for #2225 (see "The folder-trust dialog whose hooks warning names a directory").
 - `2.1.345/`: Claude Code 2.1.345, on 2026-12-11 (also in `2.1.345/VERSION`), on Linux: every scenario of `TestLiveFolderTrust` and `TestLiveTrustFiles`, taken for #2219 (see "Claude Code 2.1.345" below): `trust_answered`, `trust_notice_*`, `trust_hooks_*`, `trust_permissions_*`, `trust_warnings_*`, `trust_marks_*`, `trust_files_*` and `trust_line_*`.
 - `2.1.346/`: Claude Code 2.1.346, on 2026-12-12 (also in `2.1.346/VERSION`), on Linux: every scenario of `TestLiveFolderTrust` and `TestLiveTrustFiles`, taken for #2277 (see "Claude Code 2.1.346" below): `trust_answered`, `trust_notice_*`, `trust_hooks_*`, `trust_permissions_*`, `trust_warnings_*`, `trust_marks_*`, `trust_files_*`, `trust_line_*` and `trust_mcp_*`.
+- `2.1.347/`: Claude Code 2.1.347, on 2026-12-15 (also in `2.1.347/VERSION`), on Linux: every scenario of `TestLiveFolderTrust` and `TestLiveTrustFiles`, taken for #2535 (see "Claude Code 2.1.347" below): `trust_answered`, `trust_notice_*`, `trust_hooks_*`, `trust_permissions_*`, `trust_warnings_*`, `trust_marks_*`, `trust_files_*`, `trust_line_*`, `trust_mcp_*`, `trust_dir_hooks_*` and `trust_adds_*`.
 - `capture.py` took them (`confine.py`, the `confine_*` ones, `mention.py`, the `mention_*` ones, and `writes.py`, the `writes_*` ones); `scrub.py` made them committable. `captures_test.go` in the package fails when a capture holds a home directory path, an e-mail address, an unscrubbed UUID or something shaped like a token.
 
 ## How they were taken
@@ -185,6 +186,37 @@ python3 scrub.py RAW_DIR 2.1.346
 All 41 scenarios passed (`trust_answered` and 40 of `TestLiveTrustFiles`: the 38 of 2.1.345 and `trust_mcp_one` and `trust_mcp_three`, which 2.1.345 did not have). Setup, privacy and the dialogs' wording are as described above. The preparation before and after `scrub.py` is the one of 2.1.345: `trust_answered`'s two hook files were renamed `<time>-<event>.json`, the `after-NN.raw` files of `interruptedStart` were left out, `VERSION` was written by hand, and the scratchpad id in `trust_answered`'s hook files was set to `000000000000` by hand. The screens are cut at other points than in 2.1.345 (more, shorter chunks in several scenarios), so the `keys.txt` lines name other screens; the dialogs, keys and events are the same.
 
 `TestTrustDialogsOf2_1_346` replays each scenario but `trust_mcp_*` and requires the keys and the event that `keys.txt` and `events.txt` recorded from the live run. `TestMCPServerDialogFailsTheStart` replays `trust_mcp_*` of 2.1.341 and of 2.1.346 (the dialog is `screen-14` and `screen-15` here).
+
+## Claude Code 2.1.347 (taken for #2535)
+
+2.1.347 failed the real-CLI start tests: the codec did not read its folder-trust dialog, so every start that met it waited for its timeout. `2.1.347/` holds every scenario of `TestLiveFolderTrust` (`trust_answered`) and `TestLiveTrustFiles` (the others), taken together on 2026-12-15, with the codec changed as below, with the read-only copy of 2.1.347 first on `PATH`:
+
+```sh
+HATAORI_REAL_CLAUDE=1 HATAORI_CAPTURE_DIR=<new empty dir> GOMAXPROCS=4 go test -run '^TestLive(FolderTrust|TrustFiles)$' -count=1 -v ./internal/agent/claudecode
+python3 scrub.py RAW_DIR 2.1.347
+```
+
+All 52 scenarios passed (`trust_answered` and 51 of `TestLiveTrustFiles`: the 40 of 2.1.346, the 4 `trust_dir_hooks_*` of 2.1.341 and the 7 `trust_adds_*` below). Setup and privacy are as described above, and so is the preparation before and after `scrub.py`, as for 2.1.345: `trust_answered`'s two hook files were renamed `<time>-<event>.json`, the `after-NN.raw` files of `interruptedStart` were left out, `VERSION` was written by hand, and the scratchpad id in `trust_answered`'s hook files was set to `000000000000` by hand.
+
+The dialog changed in three ways:
+
+- `Security guide` follows, on the same line, `Files here can run code and change settings without asking.` in every dialog.
+- A new warning in bold, right after the hooks warning or where it would be: `⚠ This folder ` and a list of what else trusting the folder turns on. Its items come in this order: `adds skills or plugins` (a `.claude/skills` or `.claude/commands` directory), `adds agents` (`.claude/agents`), `configures plugins` (`enabledPlugins` in a settings file), `pre-approves MCP servers` (`enableAllProjectMcpServers`) and `changes where memory is saved` (`autoMemoryDirectory`). The list reads `a`, `a and b`, or `a, b, ..., and e`. Being bold and next to the hooks warning, it joins the hooks warning's passage. 2.1.346 showed a repository with only skills or agents without any warning, and the codec answered it; so the codec reads this warning but it changes no answer: the files that the line `Trusting this folder loads ...` names still decide.
+- When the dialog is taller than the terminal's 24 rows, a line in bold `Folder: <workspace>` comes below the footer (`trust_warnings_all_*` here). The codec reads only the session's own directory there, and does not quote that line in a blocked start's text.
+
+The `trust_adds_*` scenarios hold the new warning. The skill and the subagent are those of `trust_dir_hooks_*` without their hooks; `.claude/commands/x.md` is a one-line command; the settings file of `trust_adds_all_*` is `{"enabledPlugins": {"x@y": true}, "enableAllProjectMcpServers": true, "autoMemoryDirectory": "/nonexistent/x"}`.
+
+| Scenario | Workspace | Spec | Outcome |
+|---|---|---|---|
+| `trust_adds_skills` | `.claude/skills/x/SKILL.md` | ordinary | answered |
+| `trust_adds_commands` | `.claude/commands/x.md` | ordinary | answered |
+| `trust_adds_agents` | `.claude/agents/x.md` | ordinary | answered |
+| `trust_adds_permissions_allowed` | a skill and the settings file of `trust_permissions_*` | `TrustFiles` `.claude/settings.json` | answered |
+| `trust_adds_hooks_allowed` | a skill and the settings file of `trust_warnings_permissions_hooks_*` | `TrustFiles` `.claude/settings.json` | answered |
+| `trust_adds_all_refused` | a skill, a subagent and the settings file above | ordinary | refused: the dialog names `.claude/settings.json` |
+| `trust_adds_all_allowed` | the same | `TrustFiles` `.claude/settings.json` | answered |
+
+`TestTrustDialogsOf2_1_347` replays each scenario but `trust_mcp_*` and requires the keys and the event that `keys.txt` and `events.txt` recorded from the live run; with the codec of 2.1.346 it fails for 46 of the 50. `TestCapabilitiesWarningShapes` and `TestFolderBelowTheFooter` change the captured dialogs. `TestMCPServerDialogFailsTheStart` replays `trust_mcp_*` of 2.1.347 too (the dialog is `screen-11` and `screen-12` here).
 
 ## The MCP server dialog after the folder-trust dialog (2.1.341, taken for #2224)
 
