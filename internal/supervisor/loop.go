@@ -67,9 +67,10 @@ type turnRef struct{ session, turn int64 }
 // Keeping a cursor per worker also lets a newly observed worker replay old
 // resets without borrowing another worker's current home or scan position.
 type loopResetCursor struct {
-	scanned uint64
-	reset   uint64
-	skip    map[turnRef]bool
+	scanned     uint64
+	heldScanned uint64
+	reset       uint64
+	skip        map[turnRef]bool
 }
 
 // LoopKeyPrefix starts the key of a loop guard's notice; the rest is the
@@ -172,11 +173,6 @@ func (g *LoopGuard) supervisorReset(ctx context.Context, w control.ThreadID) (ui
 		cursor = &loopResetCursor{skip: make(map[turnRef]bool)}
 		g.resets[w] = cursor
 	}
-	var held int64
-	err := g.Core.Store.DB.QueryRowContext(ctx, `SELECT pos FROM supervisor_held_resets WHERE scope = ?`, g.Scope).Scan(&held)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return 0, fmt.Errorf("supervisor: loop guard: %w", err)
-	}
 	rows, err := g.Core.Store.DB.QueryContext(ctx, `SELECT e.pos, e.thread_id, t.kind, e.kind, e.data FROM events e
   JOIN threads t ON t.id = e.thread_id
   WHERE t.scope = ? AND t.kind IN (?, ?) AND e.pos > ?
@@ -213,6 +209,7 @@ func (g *LoopGuard) supervisorReset(ctx context.Context, w control.ThreadID) (ui
 			Turn    int64  `json:"turn"`
 			Key     string `json:"key"`
 			By      string `json:"by"`
+			Via     string `json:"via"`
 		}
 		json.Unmarshal(a.data, &d) // the store checked it against the schema
 		ref := turnRef{d.Session, d.Turn}
@@ -220,16 +217,22 @@ func (g *LoopGuard) supervisorReset(ctx context.Context, w control.ThreadID) (ui
 		case "turn_started":
 			if d.By == "terminal" {
 				if a.threadKind == control.KindSupervisor {
-					cursor.reset = a.pos
+					cursor.reset = max(cursor.reset, a.pos)
 				}
 			} else if strings.HasPrefix(d.Key, startedKeyPrefix) {
 				cursor.skip[ref] = true
 			}
 		case "input", "answer":
-			if a.kind == "input" && cursor.skip[ref] {
+			if a.kind == "input" && d.Via == "terminal" {
+				// A terminal prompt may arrive during an existing turn, without a
+				// terminal turn_started. Keep the legacy own-thread-only exception.
+				if a.threadKind == control.KindSupervisor {
+					cursor.reset = max(cursor.reset, a.pos)
+				}
+			} else if a.kind == "input" && cursor.skip[ref] {
 				delete(cursor.skip, ref) // hataori's own: a wake or the first message
 			} else {
-				reset, err := g.personHomeReset(ctx, w, a.pos, a.pos, a.thread, a.threadKind, conversationLoopResetAction(a.kind))
+				reset, err := g.personHomeReset(ctx, w, a.pos, a.thread, a.threadKind, conversationLoopResetAction(a.kind), false)
 				if err != nil {
 					return 0, err
 				}
@@ -237,36 +240,62 @@ func (g *LoopGuard) supervisorReset(ctx context.Context, w control.ThreadID) (ui
 			}
 		default:
 			if a.threadKind == control.KindSupervisor {
-				cursor.reset = a.pos
+				cursor.reset = max(cursor.reset, a.pos)
 			}
 		}
 		cursor.scanned = a.pos
 	}
 	// A held own-thread message writes no event. Its durable boundary is after
-	// the last existing event, including any home transfer at that position.
-	// Delivery later as a wake must not move that boundary (#1852).
-	reset := cursor.reset
-	if held > 0 {
+	// the last existing event. Include lifecycle changes at that position, but
+	// not a home transfer whose accepted input follows it (#1852). Delivery
+	// later as a wake must not move that boundary.
+	rows, err = g.Core.Store.DB.QueryContext(ctx, `SELECT pos FROM supervisor_held_resets WHERE scope = ? AND pos > ? ORDER BY pos`, g.Scope, int64(cursor.heldScanned))
+	if err != nil {
+		return 0, fmt.Errorf("supervisor: loop guard: %w", err)
+	}
+	var held []uint64
+	for rows.Next() {
+		var pos uint64
+		if err := rows.Scan(&pos); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		held = append(held, pos)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return 0, err
+	}
+	if len(held) > 0 {
 		own, _, err := g.Core.SupervisorThread(ctx, g.Scope)
 		if err != nil {
 			return 0, err
 		}
-		if own != 0 {
-			atHeld, err := g.personHomeReset(ctx, w, uint64(held), uint64(held)+1, own, control.KindSupervisor, conversationLoopResetInput)
-			if err != nil {
-				return 0, err
+		for _, pos := range held {
+			if own != 0 {
+				atHeld, err := g.personHomeReset(ctx, w, pos, own, control.KindSupervisor, conversationLoopResetInput, true)
+				if err != nil {
+					return 0, err
+				}
+				cursor.reset = max(cursor.reset, atHeld)
 			}
-			reset = max(reset, atHeld)
+			cursor.heldScanned = pos
 		}
 	}
-	return reset, nil
+	return cursor.reset, nil
 }
 
 // personHomeReset projects one durable action onto the queried worker using
 // the shared person-reset reducer. The complete replay remains in events and
-// thread_homes, so no separate normalized history or schema is needed here.
-func (g *LoopGuard) personHomeReset(ctx context.Context, w control.ThreadID, pos, homePos uint64, thread control.ThreadID, kind control.ThreadKind, action conversationLoopResetAction) (uint64, error) {
-	home, err := (&Waker{Core: g.Core, Scope: g.Scope}).homeOf(ctx, control.Event{Thread: w, Pos: homePos})
+// thread_homes (and held boundaries in supervisor_held_resets), so the
+// projection needs no separate normalized-fact history.
+func (g *LoopGuard) personHomeReset(ctx context.Context, w control.ThreadID, pos uint64, thread control.ThreadID, kind control.ThreadKind, action conversationLoopResetAction, held bool) (uint64, error) {
+	lifecycleBefore := pos
+	if held {
+		lifecycleBefore++
+	}
+	home, err := (&Waker{Core: g.Core, Scope: g.Scope}).homeAt(ctx, control.Event{Thread: w, Pos: pos}, lifecycleBefore)
 	if err != nil {
 		return 0, err
 	}

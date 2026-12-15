@@ -219,9 +219,9 @@ func TestLoopGuardSyntheticInputsAndLegacyResets(t *testing.T) {
 
 func TestLoopGuardHeldOwnInputUsesItsDurableHomeBoundary(t *testing.T) {
 	c := loopHomeFixture(t)
-	// The held message is written after the home transfer at 40. Its boundary
+	// The transfer accepted at 40 records the preceding position, 39. Its held boundary
 	// must see that accepted input, and survive removal of the held payload.
-	exec(t, c, `INSERT INTO thread_homes(thread,after,home) VALUES(2,40,5)`)
+	exec(t, c, `INSERT INTO thread_homes(thread,after,home) VALUES(2,39,5)`)
 	loopHomeEvent(t, c, 40, worker, "input", `{"from":"supervisor:c1"}`)
 	exec(t, c, `INSERT INTO supervisor_held_resets(scope,pos) VALUES('c1',40)`)
 	for i := 0; i < 3; i++ {
@@ -230,7 +230,7 @@ func TestLoopGuardHeldOwnInputUsesItsDurableHomeBoundary(t *testing.T) {
 	}
 	// Transfer again after the held message. Replaying it must still apply to
 	// worker 2 at 40, while conversation B remains untouched.
-	exec(t, c, `INSERT INTO thread_homes(thread,after,home) VALUES(2,120,1)`)
+	exec(t, c, `INSERT INTO thread_homes(thread,after,home) VALUES(2,119,1)`)
 	loopHomeEvent(t, c, 120, worker, "input", `{"from":"supervisor:c1"}`)
 	for i := 0; i < 2; i++ {
 		g := &LoopGuard{Core: c, Scope: "c1", Cycles: 3, Log: c.Log}
@@ -266,6 +266,85 @@ func TestLoopGuardPersonResetUsesClosureAndReopenHistory(t *testing.T) {
 			loopHomeEvent(t, c, 120, older, "answer", `{"from":"chat:ann"}`)
 			assertLoopHome(t, g, worker, 0, 120, true)
 			assertLoopHome(t, g, 3, 3, 0, false)
+		})
+	}
+}
+
+func TestLoopGuardHeldOwnResetHistorySurvivesReopenAndLaterHold(t *testing.T) {
+	c := loopHomeFixture(t)
+	for i := 0; i < 3; i++ {
+		loopHomeCycle(t, c, uint64(10+i*10), worker, older)
+		loopHomeCycle(t, c, uint64(50+i*10), 3, newer)
+	}
+	loopHomeEvent(t, c, 80, older, "state", `{"to":"closed"}`)
+	exec(t, c, `INSERT INTO supervisor_held_resets(scope,pos) VALUES('c1',80)`)
+	g := &LoopGuard{Core: c, Scope: "c1", Cycles: 3, Log: c.Log}
+	assertLoopHome(t, g, worker, 0, 80, true)
+	// The next held own input no longer matches worker 2's reopened home.
+	loopHomeEvent(t, c, 90, older, "session_replaced", `{}`)
+	loopHomeEvent(t, c, 100, own, "turn_ended", `{"outcome":"failure"}`)
+	exec(t, c, `INSERT INTO supervisor_held_resets(scope,pos) VALUES('c1',100)`)
+	for i := 0; i < 2; i++ {
+		assertLoopHome(t, g, worker, 0, 80, true)
+		assertLoopHome(t, g, 3, 3, 0, false)
+		reopenLoopHomeStore(t, c)
+		g = &LoopGuard{Core: c, Scope: "c1", Cycles: 3, Log: c.Log}
+	}
+	loopHomeEvent(t, c, 120, older, "state", `{"to":"closed"}`)
+	exec(t, c, `INSERT INTO supervisor_held_resets(scope,pos) VALUES('c1',120)`)
+	assertLoopHome(t, g, worker, 0, 120, true)
+	reopenLoopHomeStore(t, c)
+	g = &LoopGuard{Core: c, Scope: "c1", Cycles: 3, Log: c.Log}
+	assertLoopHome(t, g, worker, 0, 120, true)
+}
+
+func TestLoopGuardHeldOwnResetPrecedesNextAcceptedHome(t *testing.T) {
+	c := loopHomeFixture(t)
+	// Worker 4 is still own-home when the held message is written after 40.
+	loopHomeEvent(t, c, 40, own, "turn_ended", `{"outcome":"failure"}`)
+	exec(t, c, `INSERT INTO supervisor_held_resets(scope,pos) VALUES('c1',40)`)
+	// The next accepted confined send records after=40, then input at 41.
+	exec(t, c, `INSERT INTO thread_homes(thread,after,home) VALUES(4,40,1)`)
+	loopHomeEvent(t, c, 41, 4, "input", `{"from":"supervisor:c1"}`)
+	for i := 0; i < 2; i++ {
+		g := &LoopGuard{Core: c, Scope: "c1", Cycles: 3, Log: c.Log}
+		assertLoopHome(t, g, 4, 0, 40, true)
+		reopenLoopHomeStore(t, c)
+	}
+}
+
+func TestLoopGuardTerminalPromptPairRetainsLegacyScope(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		thread  control.ThreadID
+		started bool
+		want    uint64
+	}{
+		{"conversation new turn", older, true, 0},
+		{"conversation running turn", older, false, 0},
+		{"own new turn", own, true, 101},
+		{"own running turn", own, false, 101},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := loopHomeFixture(t)
+			// Worker 2 belongs to a conversation, so an own terminal prompt must
+			// retain the scope-wide exception rather than use home matching.
+			for i := 0; i < 3; i++ {
+				loopHomeCycle(t, c, uint64(10+i*10), worker, older)
+			}
+			if tc.started {
+				loopHomeEvent(t, c, 100, tc.thread, "turn_started", `{"by":"terminal","session":8,"turn":100}`)
+			}
+			loopHomeEvent(t, c, 101, tc.thread, "input", `{"via":"terminal","principal":"owner","text":"typed prompt","session":8,"turn":100}`)
+			for i := 0; i < 2; i++ {
+				g := &LoopGuard{Core: c, Scope: "c1", Cycles: 3, Log: c.Log}
+				n := 3
+				if tc.want > 0 {
+					n = 0
+				}
+				assertLoopHome(t, g, worker, n, tc.want, tc.want > 0)
+				reopenLoopHomeStore(t, c)
+			}
 		})
 	}
 }

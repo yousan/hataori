@@ -962,6 +962,7 @@ var migrations = []Migration{
 	)},
 	pendingSwitchMigration,
 	supervisorHeldResetMigration,
+	supervisorHeldResetHistoryMigration,
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {
