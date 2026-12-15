@@ -204,6 +204,74 @@ func TestAgentCommandReportsASwitchWhoseAgentDidNotStart(t *testing.T) {
 	}
 }
 
+// A command that was answered stays answered: delivered again once the
+// thread is idle, it switches nothing, launches nothing and shows nothing
+// more. Otherwise the owner, told that nothing was switched or queued, would
+// find the thread switched after all.
+func TestAgentCommandRefusedStaysRefusedWhenDeliveredAgain(t *testing.T) {
+	f, id, d := switchFront(t, "")
+	f.setState(t, control.Running)
+	conv := f.conv(id)
+	launches := len(f.runner.all())
+	c := f.command(conv, fake.Person(owner), "b1", agentCommand, switchArgs("other", "", "")...)
+	f.settled(t, conv)
+	want := fmt.Sprintf("Thread #%d is busy: /agent switches only an idle thread for now and does not wait for the turn to end. "+
+		"Nothing was switched or queued, and the turn goes on. Use /agent again when the thread is idle.", id)
+	if got := answersTo(f.driver, conv, c); len(got) != 1 || got[0] != want {
+		t.Fatalf("answered %q, want %q", got, want)
+	}
+	f.setState(t, control.Idle)
+	before := f.rowsOf(t)
+	f.command(conv, fake.Person(owner), "b1", agentCommand, switchArgs("other", "", "")...)
+	f.settled(t, conv)
+	if n := f.replacements(t, id); n != 0 {
+		t.Errorf("%d replacements after the refused command was delivered again, want 0", n)
+	}
+	if after := f.rowsOf(t); after != before {
+		t.Errorf("rows changed:\n%s\nwant\n%s", after, before)
+	}
+	if got := f.sessionsOf(t, id); len(got) != 1 {
+		t.Errorf("sessions %q after the refused command was delivered again", got)
+	}
+	if n := len(f.runner.all()) - launches; n != 0 {
+		t.Errorf("%d launches after the refused command was delivered again, want 0", n)
+	}
+	if got := answersTo(f.driver, conv, c); len(got) != 1 || got[0] != want {
+		t.Errorf("answered %q after it was delivered again, want the busy answer only", got)
+	}
+	if len(d.finishes) != 0 {
+		t.Errorf("dismissed %+v; the refusal is the owner's only word on it", d.finishes)
+	}
+	// Another command is its own request: the idle thread switches.
+	f.command(conv, fake.Person(owner), "b2", agentCommand, switchArgs("other", "", "")...)
+	f.postedUntil(t, id, "This thread switched to other.")
+	if n := f.replacements(t, id); n != 1 {
+		t.Errorf("%d replacements after a new command, want 1", n)
+	}
+}
+
+// The answer that a switch's new agent did not start is the owner's only
+// sign of it: the same command delivered again does not dismiss it.
+func TestAgentCommandNotStartedAnswerIsNotDismissedWhenDeliveredAgain(t *testing.T) {
+	f, id, d := switchFront(t, "")
+	f.core.Runner.(*switching).fail = errors.New("no agent here")
+	conv := f.conv(id)
+	c := f.command(conv, fake.Person(owner), "sw1", agentCommand, switchArgs("other", "", "")...)
+	f.postedUntil(t, id, "This thread switched to other.")
+	f.settled(t, conv)
+	f.command(conv, fake.Person(owner), "sw1", agentCommand, switchArgs("other", "", "")...)
+	f.settled(t, conv)
+	if got := answersTo(f.driver, conv, c); len(got) != 1 {
+		t.Errorf("answered %q, want the not-started answer once", got)
+	}
+	if n := f.replacements(t, id); n != 1 {
+		t.Errorf("%d replacements, want 1", n)
+	}
+	if len(d.finishes) != 0 {
+		t.Errorf("dismissed %+v; the not-started answer must stay", d.finishes)
+	}
+}
+
 // A switch that is not made changes nothing: the sessions, rows and events
 // stay as they were, no agent is launched, interrupted or handed input,
 // and the owner gets one answer in the channel's language. Anyone else's

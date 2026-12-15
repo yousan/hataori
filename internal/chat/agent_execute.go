@@ -54,6 +54,37 @@ const agentSwitchKeyPrefix = "agent:"
 // agentSwitchKey is the SwitchAgent key of command c.
 func agentSwitchKey(c surface.Command) string { return agentSwitchKeyPrefix + c.ID }
 
+// agentAnsweredKey is the key under which a command's own answer is
+// recorded. The core remembers a switch that was made, but a refusal leaves
+// nothing: delivered again after the thread went idle, the same command
+// would switch it, after the owner was told that nothing was switched or
+// queued. A command with an answer of its own is final, so it is not sent
+// to the core again, and the answer stays the only word on it.
+func agentAnsweredKey(c surface.Command) string { return "agent-answered:" + c.ID }
+
+// agentAnswered reports whether command c was answered by agentRefuse.
+func (f *FrontEnd) agentAnswered(ctx context.Context, c surface.Command) (bool, error) {
+	var n int
+	err := f.Outbox.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM chat_notices WHERE client = ? AND channel = ? AND message = ?`,
+		f.Name, c.Conv.Channel, agentAnsweredKey(c)).Scan(&n)
+	return n > 0, err
+}
+
+// agentRefuse answers command c in place with text and makes that final: c
+// delivered again switches nothing and dismisses nothing. The mark is
+// forgotten when the answer could not be given, so that a delivery
+// again can give it.
+func (f *FrontEnd) agentRefuse(ctx context.Context, c surface.Command, text string) error {
+	if _, err := f.once(ctx, c.Conv.Channel, agentAnsweredKey(c), true); err != nil {
+		return err
+	}
+	err := f.answer(ctx, c, text)
+	if err != nil {
+		f.once(ctx, c.Conv.Channel, agentAnsweredKey(c), false)
+	}
+	return err
+}
+
 // agentExecute handles /agent: without options it is agentShow, unchanged;
 // with them it is agentSwitch.
 func (f *FrontEnd) agentExecute(ctx context.Context, c surface.Command) error {
@@ -73,6 +104,9 @@ func (f *FrontEnd) agentSwitch(ctx context.Context, c surface.Command) error {
 		f.ignored(c, "not the owner's")
 		return nil
 	}
+	if done, err := f.agentAnswered(ctx, c); err != nil || done {
+		return err // answered before: the answer stands, nothing is switched or dismissed now
+	}
 	language, err := f.ScopeLanguage(c.Conv.Channel)
 	if err != nil {
 		language = ""
@@ -83,7 +117,10 @@ func (f *FrontEnd) agentSwitch(ctx context.Context, c surface.Command) error {
 		return f.answer(ctx, c, agentExecuteText(language, agentExecuteInvalid, nil))
 	}
 	if intent.Status {
-		// Options that decode to none ask for the status, as no options do.
+		// Defensive: agentExecute sends a command with no options to
+		// agentShow and agentNamedArgs refuses blank values, so no native
+		// option set decodes to none. Options that did would ask for the
+		// status, as no options do.
 		return f.agentShow(ctx, c)
 	}
 	t, ok, err := f.threadHere(ctx, c.Conv)
@@ -104,26 +141,26 @@ func (f *FrontEnd) agentSwitch(ctx context.Context, c surface.Command) error {
 		// line; only starting the new session's agent failed.
 		f.Log.Error("agent: switched, but the new agent did not start", "thread", int64(t.ID), "session", sid,
 			"agent", intent.Agent, "err", err)
-		return f.answer(ctx, c, agentExecuteText(language, agentExecuteNotStarted,
+		return f.agentRefuse(ctx, c, agentExecuteText(language, agentExecuteNotStarted,
 			map[string]string{"agent": intent.Agent, "thread": thread}))
 	case err == nil:
 		return f.agentSwitched(ctx, c)
 	case errors.Is(err, control.ErrForbidden):
 		return nil // the core logged it; nothing is shown
 	case errors.Is(err, core.ErrBusy):
-		return f.answer(ctx, c, agentExecuteText(language, agentExecuteBusy, map[string]string{"thread": thread}))
+		return f.agentRefuse(ctx, c, agentExecuteText(language, agentExecuteBusy, map[string]string{"thread": thread}))
 	case errors.Is(err, control.ErrUnknownAgent):
-		return f.answer(ctx, c, agentExecuteText(language, agentExecuteUnknownAgent,
+		return f.agentRefuse(ctx, c, agentExecuteText(language, agentExecuteUnknownAgent,
 			map[string]string{"agent": intent.Agent, "thread": thread}))
 	case errors.Is(err, control.ErrUnknownEffort):
-		return f.answer(ctx, c, agentExecuteText(language, agentExecuteUnknownEffort,
+		return f.agentRefuse(ctx, c, agentExecuteText(language, agentExecuteUnknownEffort,
 			map[string]string{"effort": intent.Effort, "efforts": strings.Join(Efforts, ", ")}))
 	case errors.Is(err, session.ErrRefused):
 		f.Log.Warn("agent: switch refused", "thread", int64(t.ID), "agent", intent.Agent, "err", err)
-		return f.answer(ctx, c, agentExecuteText(language, agentExecuteRefused,
+		return f.agentRefuse(ctx, c, agentExecuteText(language, agentExecuteRefused,
 			map[string]string{"agent": intent.Agent, "thread": thread}))
 	}
-	f.answer(ctx, c, agentExecuteText(language, agentExecuteError, nil))
+	f.agentRefuse(ctx, c, agentExecuteText(language, agentExecuteError, nil))
 	return err
 }
 
