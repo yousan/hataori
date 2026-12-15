@@ -33,27 +33,37 @@ func TestIdentityDetach(t *testing.T) {
 		parentErr     error
 		unknownDevice bool
 		cancelOnWait  bool
+		holderErr     error
 		wantOK        bool
 		wantVerified  bool
+		wantBusyLog   bool
+		// The cleanup state a failure reports; empty when cleanup succeeds.
+		wantState string
 	}{
 		{name: "Success", exits: []int{0}, wantOK: true},
-		{name: "BusyThenSuccess", exits: []int{16, 0}, wantOK: true},
+		{name: "BusyThenSuccess", exits: []int{16, 0}, wantOK: true, wantBusyLog: true},
+		{name: "BusyHolderFailedThenSuccess", exits: []int{16, 0}, holderErr: errors.New("holder listing unavailable"), wantOK: true, wantBusyLog: true},
 		{name: "BusyThenMissing", exits: []int{16, 1}, missing: true, wantOK: true, wantVerified: true},
 		{name: "BusyThenSameDevice", exits: []int{16, 1}, wantOK: true, wantVerified: true},
-		{name: "StillMounted", exits: []int{16, 1}, mounted: true},
-		{name: "MissingButImageListed", exits: []int{16, 1}, missing: true, listed: true},
-		{name: "SameDeviceButImageListed", exits: []int{16, 1}, listed: true},
-		{name: "MissingButInfoFailed", exits: []int{16, 1}, missing: true, infoErr: errors.New("info unavailable")},
-		{name: "MountCheckFailed", exits: []int{16, 1}, mountErr: os.ErrPermission},
-		{name: "ParentCheckFailed", exits: []int{16, 1}, parentErr: os.ErrPermission},
-		{name: "ParentMissing", exits: []int{16, 1}, parentErr: os.ErrNotExist},
-		{name: "UnknownDevice", exits: []int{16, 1}, unknownDevice: true},
-		{name: "NoBusyEvenIfMissing", exits: []int{1}, missing: true},
-		{name: "NoBusyInfoFailed", exits: []int{1}, infoErr: errors.New("info unavailable")},
-		{name: "CannotStart", exits: []int{-1}, missing: true},
-		{name: "BoundedBusyRetries", exits: []int{16, 16, 16, 16, 16}, mounted: true},
+		{name: "StillMounted", exits: []int{16, 1}, mounted: true, wantState: identityStateUnknown},
+		{name: "MissingButImageListed", exits: []int{16, 1}, missing: true, listed: true, wantState: identityOwnedAttached},
+		{name: "SameDeviceButImageListed", exits: []int{16, 1}, listed: true, wantState: identityOwnedAttached},
+		{name: "MountedAndImageListed", exits: []int{16, 1}, mounted: true, listed: true, wantState: identityOwnedAttached},
+		{name: "MissingButInfoFailed", exits: []int{16, 1}, missing: true, infoErr: errors.New("info unavailable"), wantState: identityStateUnknown},
+		{name: "ListedButInfoFailed", exits: []int{16, 1}, listed: true, infoErr: errors.New("info unavailable"), wantState: identityStateUnknown},
+		{name: "MountCheckFailed", exits: []int{16, 1}, mountErr: os.ErrPermission, wantState: identityStateUnknown},
+		{name: "ParentCheckFailed", exits: []int{16, 1}, parentErr: os.ErrPermission, wantState: identityStateUnknown},
+		{name: "ParentMissing", exits: []int{16, 1}, parentErr: os.ErrNotExist, wantState: identityStateUnknown},
+		{name: "UnknownDevice", exits: []int{16, 1}, unknownDevice: true, wantState: identityStateUnknown},
+		{name: "BusyHolderFailedThenMissing", exits: []int{16, 1}, missing: true, holderErr: errors.New("holder listing unavailable"), wantOK: true, wantVerified: true},
+		{name: "NoBusyEvenIfMissing", exits: []int{1}, missing: true, wantState: identityStateUnknown},
+		{name: "NoBusyImageListed", exits: []int{1}, listed: true, wantState: identityOwnedAttached},
+		{name: "NoBusyInfoFailed", exits: []int{1}, infoErr: errors.New("info unavailable"), wantState: identityStateUnknown},
+		{name: "CannotStart", exits: []int{-1}, missing: true, wantState: identityStateUnknown},
+		{name: "BoundedBusyRetries", exits: []int{16, 16, 16, 16, 16}, mounted: true, wantState: identityStateUnknown},
+		{name: "BoundedBusyRetriesImageListed", exits: []int{16, 16, 16, 16, 16}, mounted: true, listed: true, wantState: identityOwnedAttached},
 		{name: "BusyExhaustedButDetached", exits: []int{16, 16, 16, 16, 16}, missing: true, wantOK: true, wantVerified: true},
-		{name: "CancelledBeforeLaterAttempt", exits: []int{16}, missing: true, cancelOnWait: true},
+		{name: "CancelledBeforeLaterAttempt", exits: []int{16}, missing: true, cancelOnWait: true, wantState: identityStateUnknown},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -66,7 +76,7 @@ func TestIdentityDetach(t *testing.T) {
 			defer cancelInfo()
 			ctx, cancel := context.WithCancel(infoCtx)
 			defer cancel()
-			var attempts, infoCalls, statCalls int
+			var attempts, infoCalls, statCalls, holderCalls int
 			var waits []time.Duration
 			var logs []string
 			rawInfo := "raw image state\n"
@@ -95,6 +105,21 @@ func TestIdentityDetach(t *testing.T) {
 				}
 				infoCalls++
 				return rawInfo, tc.infoErr
+			}
+			holders := func(runCtx context.Context) (string, error) {
+				if err := runCtx.Err(); err != nil {
+					return "", err
+				}
+				// Each listing is bounded by its own limit within the detach deadline.
+				deadline, ok := runCtx.Deadline()
+				if !ok || time.Until(deadline) > identityHolderTimeout {
+					t.Fatalf("holder listing is not bounded: %v %t", deadline, ok)
+				}
+				if attempts == 0 || tc.exits[attempts-1] != 16 {
+					t.Fatal("holder listing taken without a busy attempt")
+				}
+				holderCalls++
+				return fmt.Sprintf("holder output %d\n", attempts), tc.holderErr
 			}
 			stat := func(path string) (os.FileInfo, error) {
 				statCalls++
@@ -131,7 +156,7 @@ func TestIdentityDetach(t *testing.T) {
 				return nil
 			}
 			logf := func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) }
-			err = detachIdentityFilesystem(ctx, infoCtx, mount, image, detach, hdiutilInfo, stat, wait, logf)
+			err = detachIdentityFilesystem(ctx, infoCtx, mount, image, detach, hdiutilInfo, holders, stat, wait, logf)
 			if (err == nil) != tc.wantOK {
 				t.Fatalf("cleanup error = %v; want success = %t", err, tc.wantOK)
 			}
@@ -151,20 +176,44 @@ func TestIdentityDetach(t *testing.T) {
 				}
 			}
 			log := strings.Join(logs, "\n")
-			if strings.Contains(log, "volume was verified detached") != tc.wantVerified {
+			if strings.Contains(log, "volume was verified detached (state: "+identityVerifiedDetached+")") != tc.wantVerified {
 				t.Fatalf("unexpected verification log: %s", log)
+			}
+			if strings.Contains(log, "detached by hdiutil after a busy attempt") != tc.wantBusyLog {
+				t.Fatalf("unexpected busy-then-detached log: %s", log)
+			}
+			if len(logs) > 1 || !tc.wantVerified && !tc.wantBusyLog && len(logs) != 0 {
+				t.Fatalf("unexpected cleanup logs: %q", logs)
 			}
 			if err != nil {
 				log = err.Error()
 			}
+			if (err != nil) != (tc.wantState != "") || err != nil && !strings.HasPrefix(log, "hdiutil detach failed (state: "+tc.wantState+";") {
+				t.Fatalf("cleanup state = %q; want %q", log, tc.wantState)
+			}
+			busy := 0
+			for _, exit := range tc.exits {
+				if exit == 16 {
+					busy++
+				}
+			}
+			if holderCalls != busy {
+				t.Fatalf("holder listings = %d; want one per busy attempt (%d)", holderCalls, busy)
+			}
+			if err != nil || tc.wantVerified || tc.wantBusyLog {
+				for i, exit := range tc.exits {
+					if !strings.Contains(log, fmt.Sprintf("attempt %d started at +", i+1)) || !strings.Contains(log, fmt.Sprintf("attempt %d: exit %d:", i+1, exit)) || !strings.Contains(log, fmt.Sprintf("detach output %d", i+1)) {
+						t.Fatalf("attempt %d missing: %s", i+1, log)
+					}
+					holder := fmt.Sprintf("holders after attempt %d (open files on the mount as this user sees them; error: %v):\nholder output %d\n", i+1, tc.holderErr, i+1)
+					if strings.Contains(log, holder) != (exit == 16) {
+						t.Fatalf("holder listing for attempt %d: %s", i+1, log)
+					}
+				}
+			}
 			if err != nil || tc.wantVerified {
 				if infoCalls != 1 || !strings.Contains(log, rawInfo) {
 					t.Fatalf("raw hdiutil info missing: calls=%d: %s", infoCalls, log)
-				}
-				for i, exit := range tc.exits {
-					if !strings.Contains(log, fmt.Sprintf("attempt %d: exit %d:", i+1, exit)) || !strings.Contains(log, fmt.Sprintf("detach output %d", i+1)) {
-						t.Fatalf("attempt %d missing: %s", i+1, log)
-					}
 				}
 				if tc.infoErr != nil && !strings.Contains(log, tc.infoErr.Error()) {
 					t.Fatalf("info error missing: %s", log)
@@ -187,14 +236,16 @@ func TestIdentityDetachDeadline(t *testing.T) {
 		return identityDetachResult{16, "busy output", errors.New("busy")}
 	}
 	info := func(context.Context) (string, error) { return "raw state at deadline\n", nil }
+	holders := func(context.Context) (string, error) { return "holder at deadline\n", nil }
 	stat := func(string) (os.FileInfo, error) {
 		t.Fatal("a single busy attempt must not verify detachment")
 		return nil, nil
 	}
 	// Keep the backoff timer later than the deadline to avoid a timer race.
 	wait := func(ctx context.Context, _ time.Duration) error { return waitIdentityDetach(ctx, 2*time.Second) }
-	err := detachIdentityFilesystem(ctx, infoCtx, "mount", "image", detach, info, stat, wait, t.Logf)
-	if err == nil || calls != 1 || !strings.Contains(err.Error(), "timeout: context deadline exceeded") ||
+	err := detachIdentityFilesystem(ctx, infoCtx, "mount", "image", detach, info, holders, stat, wait, t.Logf)
+	if err == nil || calls != 1 || !strings.Contains(err.Error(), "state: unknown; timeout: context deadline exceeded") ||
+		!strings.Contains(err.Error(), "holder at deadline") ||
 		!strings.Contains(err.Error(), "attempt 1: exit 16: busy: busy output") || !strings.Contains(err.Error(), "raw state at deadline") {
 		t.Fatalf("deadline did not stop retries with diagnostics: calls=%d err=%v", calls, err)
 	}
@@ -229,7 +280,11 @@ func TestIdentityDetachDeadlineInfo(t *testing.T) {
 		t.Fatal("expired detach must not retry")
 		return nil
 	}
-	err := detachIdentityFilesystem(detachCtx, infoCtx, "mount", "image", detach, info, stat, wait, t.Logf)
+	holders := func(context.Context) (string, error) {
+		t.Fatal("no attempt must not list holders")
+		return "", nil
+	}
+	err := detachIdentityFilesystem(detachCtx, infoCtx, "mount", "image", detach, info, holders, stat, wait, t.Logf)
 	if err == nil || !strings.Contains(err.Error(), rawInfo) || !strings.Contains(err.Error(), context.DeadlineExceeded.Error()) {
 		t.Fatalf("missing post-deadline diagnostic: %v", err)
 	}
@@ -307,5 +362,26 @@ func TestIdentityDirectoryLogicalPWD(t *testing.T) {
 	want := filepath.Join(root, "actual/tmp")
 	if err != nil || got != want {
 		t.Fatalf("canonical directory under logical PWD = %q, %v; want %q", got, err, want)
+	}
+}
+
+func TestIdentityHoldersBounded(t *testing.T) {
+	long := strings.Repeat("h", identityHolderLimit+100)
+	got := identityHolders(context.Background(), func(ctx context.Context) (string, error) {
+		if _, ok := ctx.Deadline(); !ok {
+			t.Fatal("holder listing has no deadline")
+		}
+		return long, nil
+	}, 3)
+	if !strings.HasPrefix(got, "holders after attempt 3 ") || !strings.HasSuffix(got, "\n[holder listing truncated]") ||
+		strings.Contains(got, long) || !strings.Contains(got, long[:identityHolderLimit]) {
+		t.Fatalf("holder listing not capped: %d bytes", len(got))
+	}
+	// An expired detach deadline leaves the listing unstarted, and says so.
+	expired, cancel := context.WithCancel(context.Background())
+	cancel()
+	got = identityHolders(expired, func(ctx context.Context) (string, error) { return "", ctx.Err() }, 1)
+	if !strings.Contains(got, "error: context canceled") {
+		t.Fatalf("unstarted holder listing not recorded: %s", got)
 	}
 }

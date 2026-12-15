@@ -34,21 +34,24 @@ func identityFilesystem(t *testing.T) bool {
 		if err := os.Mkdir(mount, 0700); err != nil {
 			t.Fatal(err)
 		}
-		run := func(args ...string) {
+		run := func(args ...string) string {
 			t.Helper()
 			out, err := exec.Command("/usr/bin/hdiutil", args...).CombinedOutput()
 			if err != nil {
 				t.Fatalf("hdiutil %s: %v: %s", args[0], err, out)
 			}
+			return string(out)
 		}
 		run("create", "-size", "64m", "-type", "SPARSE", "-fs", "HFS+", "-volname", "identity-fixture", image)
-		run("attach", "-nobrowse", "-owners", "on", "-mountpoint", mount, image)
+		// The raw attach output names the devices this fixture owns, so a later
+		// detach error's diskN can be tied to this attach.
+		t.Logf("hdiutil attach:\n%s", run("attach", "-nobrowse", "-owners", "on", "-mountpoint", mount, image))
 		// Registered before fixture creation, so their open roots close first.
 		t.Cleanup(func() {
 			detachCtx, infoCtx, cancel := identityCleanupContexts(context.Background())
 			defer cancel()
-			hdiutil := func(ctx context.Context, args ...string) identityDetachResult {
-				cmd := exec.CommandContext(ctx, "/usr/bin/hdiutil", args...)
+			command := func(ctx context.Context, name string, args ...string) identityDetachResult {
+				cmd := exec.CommandContext(ctx, name, args...)
 				cmd.WaitDelay = time.Second
 				out, err := cmd.CombinedOutput()
 				code := -1
@@ -57,12 +60,19 @@ func identityFilesystem(t *testing.T) bool {
 				}
 				return identityDetachResult{code, string(out), err}
 			}
-			detach := func(ctx context.Context) identityDetachResult { return hdiutil(ctx, "detach", mount) }
+			detach := func(ctx context.Context) identityDetachResult {
+				return command(ctx, "/usr/bin/hdiutil", "detach", mount)
+			}
 			info := func(ctx context.Context) (string, error) {
-				result := hdiutil(ctx, "info")
+				result := command(ctx, "/usr/bin/hdiutil", "info")
 				return result.output, result.err
 			}
-			if err := detachIdentityFilesystem(detachCtx, infoCtx, mount, image, detach, info, os.Stat, waitIdentityDetach, t.Logf); err != nil {
+			// Open files on the fixture's own volume, as this user can see them.
+			holders := func(ctx context.Context) (string, error) {
+				result := command(ctx, "/usr/sbin/lsof", "-n", "-P", "+f", "--", mount)
+				return result.output, result.err
+			}
+			if err := detachIdentityFilesystem(detachCtx, infoCtx, mount, image, detach, info, holders, os.Stat, waitIdentityDetach, t.Logf); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -130,21 +140,48 @@ func identityCleanupContexts(parent context.Context) (context.Context, context.C
 	}
 }
 
+// Cleanup states. Only these words name the image's state in the evidence:
+// an error message or a green rerun never stands in for one.
+const (
+	identityOwnedAttached    = "owned image attached"
+	identityVerifiedDetached = "verified detached"
+	identityStateUnknown     = "unknown"
+)
+
+// Each holder listing has its own short limit inside the detach deadline, and
+// its raw output is capped so a busy runner cannot flood the test log.
+const (
+	identityHolderTimeout = 5 * time.Second
+	identityHolderLimit   = 16 << 10
+)
+
 // The decision takes its commands and observations as arguments, so Linux
 // also exercises the macOS cleanup policy.
 func detachIdentityFilesystem(ctx, infoCtx context.Context, mount, image string,
-	detach func(context.Context) identityDetachResult, info func(context.Context) (string, error),
+	detach func(context.Context) identityDetachResult, info, holders func(context.Context) (string, error),
 	stat func(string) (os.FileInfo, error), wait func(context.Context, time.Duration) error, logf func(string, ...any),
 ) error {
+	start := time.Now()
 	var attempts []string
-	busy := false
+	busy, tried := false, 0
 	for attempt := 1; attempt <= 5; attempt++ {
 		if ctx.Err() != nil {
 			break
 		}
+		tried = attempt
+		attempts = append(attempts, fmt.Sprintf("attempt %d started at +%s; detach deadline: %s",
+			attempt, time.Since(start).Round(time.Millisecond), identityRemaining(ctx)))
 		result := detach(ctx)
 		attempts = append(attempts, fmt.Sprintf("attempt %d: exit %d: %v: %s", attempt, result.exitCode, result.err, result.output))
+		if result.exitCode == 16 {
+			// Who held the volume when hdiutil reported it busy.
+			attempts = append(attempts, identityHolders(ctx, holders, attempt))
+		}
 		if result.err == nil && ctx.Err() == nil {
+			// A busy attempt is evidence even when a later attempt detached.
+			if busy {
+				logf("hdiutil detach: detached by hdiutil after a busy attempt:\n%s", strings.Join(attempts, "\n"))
+			}
 			return nil
 		}
 		if result.exitCode != 16 || attempt == 5 || ctx.Err() != nil {
@@ -161,15 +198,42 @@ func detachIdentityFilesystem(ctx, infoCtx context.Context, mount, image string,
 	var mountErr error
 	// A failure counts as a finished cleanup only after a busy attempt, when a
 	// later attempt failed and both the mount and the image are verified gone.
-	if busy && len(attempts) > 1 {
+	if busy && tried > 1 {
 		unmounted, mountErr = identityMountAbsent(mount, stat)
 		if unmounted && mountErr == nil && infoErr == nil && !strings.Contains(state, image) {
-			logf("hdiutil detach: volume was verified detached:\n%s\nhdiutil info:\n%s", strings.Join(attempts, "\n"), state)
+			logf("hdiutil detach: volume was verified detached (state: %s):\n%s\nhdiutil info:\n%s",
+				identityVerifiedDetached, strings.Join(attempts, "\n"), state)
 			return nil
 		}
 	}
-	return fmt.Errorf("hdiutil detach failed (timeout: %v; not mounted: %t; mount check: %v):\n%s\nhdiutil info (error: %v):\n%s",
-		ctx.Err(), unmounted, mountErr, strings.Join(attempts, "\n"), infoErr, state)
+	// Only a fully read listing that names this fixture's own image shows it
+	// still attached; anything short of that or of verification is unknown.
+	cleanup := identityStateUnknown
+	if infoErr == nil && strings.Contains(state, image) {
+		cleanup = identityOwnedAttached
+	}
+	return fmt.Errorf("hdiutil detach failed (state: %s; timeout: %v; not mounted: %t; mount check: %v):\n%s\nhdiutil info (error: %v):\n%s",
+		cleanup, ctx.Err(), unmounted, mountErr, strings.Join(attempts, "\n"), infoErr, state)
+}
+
+func identityRemaining(ctx context.Context) string {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return "none"
+	}
+	return "in " + time.Until(deadline).Round(time.Millisecond).String()
+}
+
+// A listing that failed, timed out or found nothing records only that; it is
+// never evidence that nothing held the volume.
+func identityHolders(ctx context.Context, holders func(context.Context) (string, error), attempt int) string {
+	holderCtx, cancel := context.WithTimeout(ctx, identityHolderTimeout)
+	defer cancel()
+	out, err := holders(holderCtx)
+	if len(out) > identityHolderLimit {
+		out = out[:identityHolderLimit] + "\n[holder listing truncated]"
+	}
+	return fmt.Sprintf("holders after attempt %d (open files on the mount as this user sees them; error: %v):\n%s", attempt, err, out)
 }
 
 // The mount path is no longer a mount point when it does not exist or has its
