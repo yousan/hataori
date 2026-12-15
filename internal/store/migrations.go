@@ -961,6 +961,7 @@ var migrations = []Migration{
 		`ALTER TABLE input_attachments ADD COLUMN reason_code TEXT NOT NULL DEFAULT ''`,
 	)},
 	pendingSwitchMigration,
+	supervisorHeldResetMigration,
 	{Name: "pending_agent_switch_requests", Up: execAll(
 		`CREATE TABLE pending_agent_switch_requests (
 			thread_id INTEGER PRIMARY KEY REFERENCES threads(id),
