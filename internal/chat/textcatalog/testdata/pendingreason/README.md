@@ -1,21 +1,22 @@
 # Pending machine-action reason catalog inventory
 
-Issue #2333, part of #1735. This family is the text and formatter for the one
-fixed reason of a `machine_action` pending notice. Producers, runtime output,
-events, protocol version and goldens are unchanged; producing the code and
-wiring the formatter stay with #1735.
+Issues #2333 and #2423, part of #1735. This family is the text and formatter
+for the one fixed reason of a `machine_action` pending notice. Since protocol
+4.21 the producer tags the notice with `machine_unavailable`, and chat renders
+it in the scope language while preserving uncoded historical reasons.
 
 ## Source inventory
 
-`inventory.json` names the inspected main commit
+`inventory.json` retains the original English baseline's inspected main commit
 `a5f1fcd3c08934f34bc528b2b728464b3a694f26`.
 
 - **Producer**: `internal/core/away.go`, `(*api).hold`, writes the pending
   notice once per thread and absence with the reason
   `The machine is unavailable; accepted actions wait for reconciliation. No pending stop has stopped anything.`
 - **Consumer**: `internal/chat/show.go`, `rowsFor`, posts
-  `surface.Message{Text: d.Reason}` for a `machine_action` event whose state is
-  `pending`.
+  `surface.Message{Text: f.pendingNotice(e.Scope, d)}` for a `machine_action`
+  event whose state is `pending`. `pendingNotice` preserves the original reason
+  for an absent or empty code and renders nonempty codes with `pendingReasonText`.
 
 `TestPendingReasonCatalogData` parses (never runs) every non-test Go file of
 `internal/core` and `internal/runner` and collects each map literal with

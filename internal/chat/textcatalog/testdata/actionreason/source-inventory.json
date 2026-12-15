@@ -425,8 +425,8 @@
     {
       "path": "internal/chat/show.go",
       "symbol": "rowsFor",
-      "statement": "Text: d.Reason",
-      "why": "pending machine-action notice: its text is the runner's waiting reason, retained by #1735; not a refusal"
+      "statement": "Text: f.pendingNotice(e.Scope, d)",
+      "why": "pending machine-action notice: coded reasons use the pendingreason catalog in the scope language; not a refusal"
     },
     {
       "path": "internal/chat/show.go",
