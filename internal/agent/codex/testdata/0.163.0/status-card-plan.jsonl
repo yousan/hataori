@@ -1,0 +1,2 @@
+{"method":"turn/plan/updated","params":{"threadId":"00000000-0000-4000-8000-000000000066","turnId":"00000000-0000-4000-8000-000000000067","explanation":null,"plan":[{"step":"Inspect","status":"completed"},{"step":"Implement","status":"inProgress"},{"step":"Verify","status":"pending"}]}}
+{"method":"turn/plan/updated","params":{"threadId":"00000000-0000-4000-8000-000000000066","turnId":"00000000-0000-4000-8000-000000000067","explanation":null,"plan":[{"step":"Inspect","status":"completed"},{"step":"Implement","status":"completed"},{"step":"Verify","status":"completed"}]}}

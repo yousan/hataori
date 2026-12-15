@@ -92,7 +92,7 @@ func TestAgentCommandShowsTheWorkerThreadsAgent(t *testing.T) {
 			before := f.rowsOf(t)
 			c := f.command(conv, fake.Person(owner), "a1", agentCommand)
 			f.settled(t, conv)
-			want := fmt.Sprintf("Thread #%d\n%s", id, tc.want)
+			want := fmt.Sprintf("Thread #%d\n%s\n\n%s", id, tc.want, choicesUnavailableEnglish)
 			if got := answersTo(f.driver, conv, c); len(got) != 1 || got[0] != want {
 				t.Fatalf("answered %q, want %q", got, want)
 			}
@@ -105,29 +105,13 @@ func TestAgentCommandShowsTheWorkerThreadsAgent(t *testing.T) {
 
 // Anyone but the owner, a member of the channel or not, gets nothing from
 // /agent: no answer, one log line, and the thread's sessions, rows and
-// events stay as they were.
+// events stay as they were. The baseline is taken once the start prompt is
+// posted, which may be after started returns (#2413).
 func TestAgentCommandOfANonOwnerIsRefused(t *testing.T) {
 	f := newFront(t, workspaces{})
 	id, _ := f.started(t)
-	conv := f.conv(id)
-	before := f.rowsOf(t)
-	posts := len(postsIn(f.driver, conv))
-	for i, author := range []surface.Author{fake.Person(hook), fake.Person(outsider), fake.Person("guest-9"), fake.Webhook(hook)} {
-		n := len(f.log.lines())
-		f.command(conv, author, fmt.Sprintf("n%d", i), agentCommand)
-		if lines := f.log.lines()[n:]; len(lines) != 1 || !strings.Contains(lines[0], "not the owner") || !strings.Contains(lines[0], "author="+author.ID) {
-			t.Errorf("%+v: log %q, want one line", author, lines)
-		}
-	}
-	f.settled(t, conv)
-	if got := postsIn(f.driver, conv)[posts:]; strings.Join(got, "|") != "marker" {
-		t.Errorf("the thread shows %q after the commands", got)
-	}
-	if after := f.rowsOf(t); after != before {
-		t.Errorf("rows changed:\n%s\nwant\n%s", after, before)
-	}
-	if h := f.runner.handed(); len(h) != 0 {
-		t.Errorf("handed %q to the agent", h)
+	for _, p := range f.refuseAgentCommands(t, f.conv(id), f.settledBaseline) {
+		t.Error(p)
 	}
 }
 

@@ -157,8 +157,9 @@ func (f *FrontEnd) unserved(ctx context.Context, c surface.Command) error {
 			return err
 		}
 		// The part of notice's rows, with the record's own row id.
+		// Use the instance language: another client's scope may share the channel key.
 		return f.Outbox.WriteTx(ctx, tx, Row{Event: 0, Part: -(1 << 30) - int(2*n), Conv: c.Conv,
-			Message: surface.Message{Text: notServed, ReplyTo: c.Reply}})
+			Message: surface.Message{Text: f.commandLine("", "command.not_served", nil, notServed), ReplyTo: c.Reply}})
 	})
 	if err != nil || !first {
 		return err

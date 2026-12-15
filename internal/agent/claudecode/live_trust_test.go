@@ -70,6 +70,13 @@ func TestLiveTrustFiles(t *testing.T) {
 	skill := "---\nname: x\ndescription: Does x.\n" + frontHooks + "\nDo x.\n"
 	subagent := "---\nname: x\ndescription: Does x.\n" + frontHooks + "\nYou do x.\n"
 	envOnly := `{"env": {"X": "1"}}` + "\n"
+	// A skill, a command and a subagent without hooks, and the settings that
+	// turn on the rest of what the capabilities warning of 2.1.347 names
+	// (#2535). The plugin and the memory directory do not exist.
+	plainSkill := "---\nname: x\ndescription: Does x.\n---\n\nDo x.\n"
+	plainSubagent := "---\nname: x\ndescription: Does x.\n---\n\nYou do x.\n"
+	capabilities := `{"enabledPlugins": {"x@y": true}, "enableAllProjectMcpServers": true, "autoMemoryDirectory": "/nonexistent/x"}` + "\n"
+	adds := map[string]string{".claude/skills/x/SKILL.md": plainSkill, ".claude/agents/x.md": plainSubagent, ".claude/settings.json": capabilities}
 	mcp := `{"mcpServers": {"x": {"type": "stdio", "command": "true"}}}` + "\n"
 	mcpThree := `{"mcpServers": {"x": {"type": "stdio", "command": "true"}, "y": {"type": "stdio", "command": "true"},` +
 		` "z": {"type": "stdio", "command": "true"}}}` + "\n"
@@ -166,6 +173,17 @@ func TestLiveTrustFiles(t *testing.T) {
 			agent.Spec{}, false, false},
 		{"trust_dir_hooks_agents_settings", map[string]string{".claude/agents/x.md": subagent, ".claude/settings.json": hooks},
 			agent.Spec{}, false, false},
+		// The capabilities warning of 2.1.347 (#2535), alone, below the
+		// other warnings, and with all five: it changes no answer.
+		{"trust_adds_skills", map[string]string{".claude/skills/x/SKILL.md": plainSkill}, agent.Spec{}, true, false},
+		{"trust_adds_commands", map[string]string{".claude/commands/x.md": "Do x.\n"}, agent.Spec{}, true, false},
+		{"trust_adds_agents", map[string]string{".claude/agents/x.md": plainSubagent}, agent.Spec{}, true, false},
+		{"trust_adds_permissions_allowed", map[string]string{".claude/skills/x/SKILL.md": plainSkill, ".claude/settings.json": permissions},
+			agent.Spec{TrustFiles: []string{".claude/settings.json"}}, true, false},
+		{"trust_adds_hooks_allowed", map[string]string{".claude/skills/x/SKILL.md": plainSkill, ".claude/settings.json": permissionsHooks},
+			agent.Spec{TrustFiles: []string{".claude/settings.json"}}, true, false},
+		{"trust_adds_all_refused", adds, agent.Spec{}, false, false},
+		{"trust_adds_all_allowed", adds, agent.Spec{TrustFiles: []string{".claude/settings.json"}}, true, false},
 		// The dialog the CLI draws next when the file is trusted, with one
 		// server and with three (#2224): see mcpDialog.
 		{"trust_mcp_one", map[string]string{".mcp.json": mcp},

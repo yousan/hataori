@@ -5,6 +5,7 @@ import (
 	"github.com/disgoorg/disgo/discord"
 	"github.com/disgoorg/disgo/rest"
 	"github.com/yousan/hataori/internal/surface"
+	"net"
 	"net/url"
 	"strings"
 	"unicode/utf8"
@@ -39,7 +40,11 @@ func (d *Driver) renderLinks(m surface.Message) (surface.Message, error) {
 	links := m.Links
 	m.Links = nil
 	for _, link := range links {
-		if utf8.RuneCountInString(link.URL) <= d.MaxLinkURL() {
+		// Discord's link buttons require HTTPS. A configured loopback dashboard
+		// uses HTTP; keep its complete navigation URL in text instead.
+		u, err := url.Parse(link.URL)
+		localHTTP := err == nil && u.Scheme == "http" && u.User == nil && (u.Hostname() == "localhost" || net.ParseIP(u.Hostname()).IsLoopback())
+		if !localHTTP && utf8.RuneCountInString(link.URL) <= d.MaxLinkURL() {
 			m.Links = append(m.Links, link)
 		} else {
 			m.Text += "\n" + link.Label + ": <" + link.URL + ">"
