@@ -961,6 +961,7 @@ var migrations = []Migration{
 		`ALTER TABLE input_attachments ADD COLUMN reason_code TEXT NOT NULL DEFAULT ''`,
 	)},
 	pendingSwitchMigration,
+	supervisorHeldResetMigration,
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {
