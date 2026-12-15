@@ -3,6 +3,7 @@ package slack
 import (
 	"context"
 	"errors"
+	"strings"
 )
 
 var (
@@ -19,7 +20,7 @@ func authenticateAndConnect(ctx context.Context, settings Settings,
 	authenticate func(context.Context) authTestResponse,
 	connect func(context.Context, authIdentity) error,
 ) error {
-	if settings.TeamID == "" || settings.BotID == "" {
+	if strings.TrimSpace(settings.TeamID) == "" || strings.TrimSpace(settings.BotID) == "" {
 		return errAuthIdentityConfig
 	}
 	if authenticate == nil || connect == nil {
@@ -33,10 +34,10 @@ func authenticateAndConnect(ctx context.Context, settings Settings,
 		return err
 	}
 	identity, err := verifyAuthIdentity(settings, resp)
-	if err != nil {
-		return err
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
 	}
-	if err := ctx.Err(); err != nil {
+	if err != nil {
 		return err
 	}
 	if err := connect(ctx, identity); err != nil {

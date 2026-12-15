@@ -43,7 +43,7 @@ func TestAuthConnectionCapturesAuthenticateVerifyConnect(t *testing.T) {
 
 func TestAuthConnectionRefusesInvalidSetupBeforeCallbacks(t *testing.T) {
 	c := loadAuthCapture(t, authCaptures[0])
-	for _, name := range []string{"no team", "no bot", "no settings", "no authenticate", "no connect", "no callbacks"} {
+	for _, name := range []string{"no team", "no bot", "no settings", "blank team", "blank bot", "no authenticate", "no connect", "no callbacks"} {
 		t.Run(name, func(t *testing.T) {
 			settings := c.settings
 			authenticate := func(context.Context) authTestResponse {
@@ -62,6 +62,10 @@ func TestAuthConnectionRefusesInvalidSetupBeforeCallbacks(t *testing.T) {
 				settings.BotID = ""
 			case "no settings":
 				settings = Settings{}
+			case "blank team":
+				settings.TeamID = " \t\n"
+			case "blank bot":
+				settings.BotID = " \t\n"
 			case "no authenticate":
 				authenticate, want = nil, errAuthConnectionConfig
 			case "no connect":
@@ -121,15 +125,17 @@ func TestAuthConnectionRejectsBeforeConnect(t *testing.T) {
 func TestAuthConnectionCancellationStopsNextCallback(t *testing.T) {
 	c := loadAuthCapture(t, authCaptures[0])
 	for _, tc := range []struct {
-		name       string
-		beforeAuth bool
-		deadline   bool
-		badBody    bool
+		name         string
+		beforeAuth   bool
+		deadline     bool
+		badBody      bool
+		duringVerify bool
 	}{
 		{name: "canceled before authentication", beforeAuth: true},
 		{name: "expired before authentication", beforeAuth: true, deadline: true},
 		{name: "canceled after authentication"},
 		{name: "canceled with malformed response", badBody: true},
+		{name: "canceled during response verification", duringVerify: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
@@ -144,8 +150,14 @@ func TestAuthConnectionCancellationStopsNextCallback(t *testing.T) {
 			authCalls := 0
 			err := authenticateAndConnect(ctx, c.settings, func(context.Context) authTestResponse {
 				authCalls++
-				cancel()
 				resp := c.resp
+				if tc.duringVerify {
+					// A synthetic transport error cancels when the verifier
+					// checks its causes, after the post-auth context check.
+					resp.err = authConnectionCancelOnIs{cancel}
+				} else {
+					cancel()
+				}
 				if tc.badBody {
 					// Synthetic truncation of the real response, not a recording.
 					resp.body = resp.body[:len(resp.body)/2]
@@ -169,6 +181,15 @@ func TestAuthConnectionCancellationStopsNextCallback(t *testing.T) {
 			requireAuthConnectionError(t, err, cause, authLeaks(t, c.settings, c.resp.body)...)
 		})
 	}
+}
+
+// authConnectionCancelOnIs is synthetic callback behavior, not a service capture.
+type authConnectionCancelOnIs struct{ cancel context.CancelFunc }
+
+func (authConnectionCancelOnIs) Error() string { return "synthetic transport failure" }
+func (e authConnectionCancelOnIs) Is(error) bool {
+	e.cancel()
+	return false
 }
 
 func TestAuthConnectionCallbackErrorsAreSanitized(t *testing.T) {
@@ -236,7 +257,7 @@ func TestAuthConnectionIsOffline(t *testing.T) {
 	}
 	for _, spec := range file.Imports {
 		path, err := strconv.Unquote(spec.Path.Value)
-		if err != nil || (path != "context" && path != "errors") {
+		if err != nil || (path != "context" && path != "errors" && path != "strings") {
 			t.Errorf("auth_connection.go imports %s", spec.Path.Value)
 		}
 	}
