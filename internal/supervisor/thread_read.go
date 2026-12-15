@@ -67,7 +67,9 @@ func (r *reading) Thread(ctx context.Context, id control.ThreadID, recent, event
 		return d, err
 	}
 	// Text this read does not attribute is not given; read_thread shows
-	// none of it.
+	// none of it. FailedStart.Detail and Trust, Cancelled[].Reason and
+	// Refused[].Reason stay: they are the daemon's, a driver's or a plugin's
+	// words, not the text of any turn.
 	d.Last, d.Name = "", ""
 	if d.FailedStart != nil {
 		f := *d.FailedStart
@@ -76,6 +78,11 @@ func (r *reading) Thread(ctx context.Context, id control.ThreadID, recent, event
 	}
 	var items []readItem
 	if d.Title != "" {
+		// The title is made from the thread's first input, given in its
+		// first turn, so that turn's mark is its provenance (the core's
+		// TitleOutside reads the thread's own conversation, which only
+		// ever has more marks than that turn, so it withholds at least as
+		// much).
 		first, err := r.firstTurn(ctx, id)
 		if err != nil {
 			return control.ThreadDetail{}, err
@@ -112,8 +119,12 @@ func (r *reading) Thread(ctx context.Context, id control.ThreadID, recent, event
 	if err != nil {
 		return control.ThreadDetail{}, err
 	}
+	// Each slot starts as the text itself: the gate replaces the attributed
+	// ones, and a part it cannot attribute is given as it is when the thread
+	// has nothing marked.
 	out := make([]string, len(parts))
 	for i, p := range parts {
+		out[i] = p.text
 		items = append(items, readItem{kind: retainedReadOutput, text: p.text, turn: p.turn, set: func(s string) { out[i] = s }})
 	}
 	if err := r.gate(ctx, id, items); err != nil {
@@ -211,14 +222,14 @@ func (r *reading) firstTurn(ctx context.Context, id control.ThreadID) (int64, er
 // the event itself says of the conversation's mark.
 func (r *reading) requestProducer(ctx context.Context, id control.ThreadID, handle control.RequestID) (turn int64, marks, question bool, err error) {
 	var (
-		pos           int64
-		kind          string
-		session, made sql.NullInt64
-		outside       sql.NullString
+		pos     int64
+		kind    string
+		session sql.NullInt64
+		outside sql.NullString
 	)
-	err = r.store.DB.QueryRowContext(ctx, `SELECT pos, kind, json_extract(data, '$.session'), json_extract(data, '$.turn'), json_extract(data, '$.outside')
+	err = r.store.DB.QueryRowContext(ctx, `SELECT pos, kind, json_extract(data, '$.session'), json_extract(data, '$.outside')
 		FROM events WHERE thread_id = ? AND kind IN ('request', 'approval_asked', 'proposal_made') AND json_extract(data, '$.request') = ?
-		ORDER BY pos LIMIT 1`, int64(id), string(handle)).Scan(&pos, &kind, &session, &made, &outside)
+		ORDER BY pos LIMIT 1`, int64(id), string(handle)).Scan(&pos, &kind, &session, &outside)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, false, false, nil
 	}
@@ -232,13 +243,13 @@ func (r *reading) requestProducer(ctx context.Context, id control.ThreadID, hand
 		}
 		marks = len(sources) > 0
 	}
-	switch kind {
-	case "approval_asked":
-		return made.Int64, marks, false, nil
-	case "request":
+	if kind == "request" {
 		turn, err = r.turnAt(ctx, id, pos, session.Int64)
 		return turn, marks, true, err
 	}
+	// An approval's own turn field is the target's running turn, a turn of
+	// another thread; its reason was written in the thread that asked, in
+	// the turn open there, as a proposal's was.
 	turn, err = r.turnAt(ctx, id, pos, 0)
 	return turn, marks, false, err
 }
@@ -272,17 +283,16 @@ func (r *reading) turnMarked(ctx context.Context, id control.ThreadID, turn int6
 	return len(sources) > 0, nil
 }
 
-// threadMarked says whether any turn of the thread was marked, or its
-// current conversation is.
+// threadMarked says whether any turn of the thread was marked, or any
+// conversation of it is, as the core does for text it cannot attribute
+// (last_text_outside, docs/protocol.md): a conversation marked while no turn
+// was open and then replaced still counts.
 func (r *reading) threadMarked(ctx context.Context, id control.ThreadID) (bool, error) {
 	var marked bool
 	err := r.store.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM turns u JOIN sessions s ON s.id = u.session_id
-		WHERE s.thread_id = ? AND coalesce(json_array_length(u.outside), 0) > 0)`, int64(id)).Scan(&marked)
-	if err != nil || marked {
-		return marked, err
-	}
-	marks, err := store.CurrentMarks(ctx, r.store.DB, id)
-	return len(marks) > 0, err
+		WHERE s.thread_id = ? AND coalesce(json_array_length(u.outside), 0) > 0)
+		OR EXISTS (SELECT 1 FROM conversation_marks WHERE thread_id = ?)`, int64(id), int64(id)).Scan(&marked)
+	return marked, err
 }
 
 type recentPart struct {

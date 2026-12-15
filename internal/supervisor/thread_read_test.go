@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -106,8 +107,14 @@ func appendEvents(t *testing.T, st *store.Store, thread control.ThreadID, events
 // readThread is read_thread of thread 2, called in supervisor thread 1.
 func readThread(t *testing.T, s *Sessions) (string, error) {
 	t.Helper()
+	return readThreadNumber(t, s, 2)
+}
+
+// readThreadNumber is read_thread of thread n, called in supervisor thread 1.
+func readThreadNumber(t *testing.T, s *Sessions, n int) (string, error) {
+	t.Helper()
 	m := &MCP{Dial: func() (control.API, error) { return s.API("c1", 1), nil }, Scope: "c1"}
-	return m.call(context.Background(), ToolRead, json.RawMessage(`{"number":2}`))
+	return m.call(context.Background(), ToolRead, json.RawMessage(fmt.Sprintf(`{"number":%d}`, n)))
 }
 
 func readerMarks(t *testing.T, s *Sessions) []control.OutsideText {
@@ -234,5 +241,81 @@ func TestReadThreadMarksReaderForMarkedQuestion(t *testing.T) {
 	}
 	if marks := readerMarks(t, s); !slices.Equal(marks, []control.OutsideText{{Kind: outsideTurn, ID: "2/12"}}) {
 		t.Fatalf("reader marks %v, want only turn 12's", marks)
+	}
+}
+
+// An interrupt approval is asked in the reader's own thread, and its event
+// names the target's running turn, a turn of another thread. The reason is
+// the asking thread's own text, so the read of that thread is attributed to
+// the turn open there and does not fail on the target's turn.
+func TestReadThreadOfApprovalThreadAttributesAskingTurn(t *testing.T) {
+	s := readSessions(t, t.TempDir())
+	readFixture(t, s, false)
+	handle := "approval-0123456789abcdef"
+	exec(t, s.Core,
+		`INSERT INTO turns (id, session_id, started_by, started_at, outside) VALUES (20, 1, 'owner', 4, '[]')`,
+		`INSERT INTO approvals (handle, asks_in, action, target, session_id, turn_id, reason, marked, principal, from_id, state, opened_at)
+			VALUES ('`+handle+`', 1, 'interrupt', 2, 2, 11, 'MARKED-REASON', 'MARKED-REASON', 'owner', 'owner', 'open', 0)`)
+	appendEvents(t, s.Core.Store, 1,
+		event("turn_started", map[string]any{"session": 1, "turn": 20, "by": "owner"}),
+		event("approval_asked", map[string]any{"request": handle, "action": "interrupt", "target": 2, "turn": 11, "reason": "MARKED-REASON",
+			"outside": []control.OutsideText{{Kind: "message", ID: "guest"}}}))
+	out, err := readThreadNumber(t, s, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "MARKED-REASON") {
+		t.Fatalf("read_thread gave %q", out)
+	}
+	if marks := readerMarks(t, s); !slices.Equal(marks, []control.OutsideText{{Kind: outsideTurn, ID: "1/20"}}) {
+		t.Fatalf("reader marks %v, want only the asking turn's", marks)
+	}
+}
+
+// Output that no turn_started precedes is given as it is while nothing of
+// the thread is marked, as it was before this layer; it is not turned into
+// an empty string.
+func TestReadThreadGivesUnattributedOutputOfUnmarkedThread(t *testing.T) {
+	s := readSessions(t, t.TempDir())
+	readFixture(t, s, false)
+	exec(t, s.Core, `INSERT INTO sessions (id, thread_id, agent, state, outside_key, created_at, updated_at) VALUES (3, 2, 'fake', 'idle', '', 0, 0)`)
+	appendEvents(t, s.Core.Store, 2, event("text", map[string]any{"session": 3, "text": "BEFORE-ANY-TURN", "final": true}))
+	out, err := readThread(t, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := s.Core.As(Caller("c1", 1, Propose)).Thread(context.Background(), 2, DefaultOutputMax+1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "BEFORE-ANY-TURN") || out != detail(d, DefaultOutputMax) {
+		t.Fatalf("read_thread gave\n%s\nwant what it gives today\n%s", out, detail(d, DefaultOutputMax))
+	}
+}
+
+// Once the thread has a marked turn, or a marked conversation of any age,
+// the same output is refused: it cannot be attributed, so it is not given.
+func TestReadThreadRefusesUnattributedOutputOfMarkedThread(t *testing.T) {
+	for name, mark := range map[string]func(*testing.T, *Sessions){
+		"marked turn": func(t *testing.T, s *Sessions) { readFixture(t, s, true) },
+		"replaced marked conversation": func(t *testing.T, s *Sessions) {
+			readFixture(t, s, false)
+			if err := s.Core.Store.Update(context.Background(), func(tx *store.Tx) error {
+				return store.MarkConversation(context.Background(), tx, 2, "old", []control.OutsideText{{Kind: "message", ID: "guest"}})
+			}); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := readSessions(t, t.TempDir())
+			mark(t, s)
+			exec(t, s.Core, `INSERT INTO sessions (id, thread_id, agent, state, outside_key, created_at, updated_at) VALUES (3, 2, 'fake', 'idle', '', 0, 0)`)
+			appendEvents(t, s.Core.Store, 2, event("text", map[string]any{"session": 3, "text": "BEFORE-ANY-TURN", "final": true}))
+			out, err := readThread(t, s)
+			if err == nil || strings.Contains(out, "BEFORE-ANY-TURN") || strings.Contains(err.Error(), "BEFORE-ANY-TURN") {
+				t.Fatalf("read_thread gave %q, %v", out, err)
+			}
+		})
 	}
 }
