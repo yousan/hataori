@@ -37,7 +37,7 @@ var (
 		Agent: "claude-code", Model: "opus", Effort: "high", Turns: 12, Last: "Running the tests...", Background: 1,
 		Context: &control.Context{Used: 45000, Size: 200000}, Tokens: &control.TokenCount{Turn: 2450, Today: 98000}, LastTurn: &control.TurnCost{Tools: 7, Input: 150, CacheRead: 2000, CacheWrite: 200, Output: 100}, Terminal: "/dev/pts/3", Kind: control.KindOrdinary}
 	exampleConfined = control.ThreadInfo{ID: 2, Scope: "C0123", Links: []control.ThreadLink{{LinkRef: control.LinkRef{Client: "discord", Channel: "C0123", Thread: "T0455"}, Opened: true}}, Title: "Supervisor of this channel",
-		State: control.Idle, StartedBy: "owner", Created: exampleTime, Updated: exampleTime, Confined: true, Kind: control.KindSupervisor, Outside: []control.OutsideText{{Kind: "message", ID: "message-outside"}}, LastOutside: []control.OutsideText{{Kind: "file", ID: "file-outside"}}}
+		State: control.Idle, StartedBy: "owner", Created: exampleTime, Updated: exampleTime, Confined: true, Kind: control.KindSupervisor, Outside: []control.OutsideText{{Kind: "message", ID: "message-outside"}}, LastOutside: []control.OutsideText{{Kind: "file", ID: "file-outside"}}, TitleOutside: []control.OutsideText{{Kind: "message", ID: "message-outside"}}, LastTextOutside: []control.OutsideText{{Kind: "file", ID: "file-outside"}}}
 )
 
 // eventData is an example of every event kind's data.
@@ -53,14 +53,15 @@ var eventData = map[control.EventKind]string{
 	"post_sent":            `{"event":41,"link":{"channel":"C0123","client":"discord","thread":"T0456"},"message":"M0999","part":0,"text":"All tests pass."}`,
 	"post_cancelled":       `{"edit":true,"event":41,"failed":true,"link":{"channel":"C0123","client":"discord","thread":"T0456"},"part":0,"plugin":"secret-scan","reason":"it did not answer within 5s"}`,
 	"post_refused":         `{"event":41,"link":{"channel":"C0123","client":"discord","thread":"T0456"},"message":"M0999","part":0,"reason":"discord: post: 403 Missing Access (code 50001)"}`,
-	"input":                `{"files":[{"name":"picture.png","path":"m-message-0-picture.png","size":123,"sha256":"527eed0ee7bad274b51cb93299ac76645fdb7be3afa6b1e4589f8ebeb87dc9da"},{"name":"archive.zip","reason":"unsupported file type"}],"after":"Say which tests failed.","before":"Answer in English.","from":"discord:W1","link":{"channel":"C0123","client":"discord","thread":"T0456"},"principal":"dispatch","session":3,"text":"Run the tests.","turn":12,"via":"dashboard"}`,
+	"input":                `{"files":[{"name":"picture.png","path":"m-message-0-picture.png","size":123,"sha256":"527eed0ee7bad274b51cb93299ac76645fdb7be3afa6b1e4589f8ebeb87dc9da"},{"name":"archive.zip","reason":"unsupported file type","reason_code":"attachmentreason.skip.unsupported_type"}],"after":"Say which tests failed.","before":"Answer in English.","from":"discord:W1","link":{"channel":"C0123","client":"discord","thread":"T0456"},"principal":"dispatch","session":3,"text":"Run the tests.","turn":12,"via":"dashboard"}`,
 	"input_waiting":        `{"session":3,"input":"42","reason":"Enter could not be handed to the agent's window"}`,
 	"input_waits":          `{"running":[12,15],"session":3}`,
 	"input_failed":         `{"from":"discord:W1","input":"42","key":"M0789","link":{"channel":"C0123","client":"discord","thread":"T0456"},"principal":"dispatch","reason":"not delivered","session":3,"text":"Run the tests.","via":"dashboard"}`,
-	"answer":               `{"files":[{"name":"picture.png","path":"m-message-0-picture.png","size":123,"sha256":"527eed0ee7bad274b51cb93299ac76645fdb7be3afa6b1e4589f8ebeb87dc9da"},{"name":"archive.zip","reason":"unsupported file type"}],"from":"discord:W1","link":{"channel":"C0123","client":"discord","thread":"T0456"},"principal":"dispatch","request":"3:toolu_2","session":3,"text":"blue","turn":13,"via":"dashboard"}`,
+	"answer":               `{"files":[{"name":"picture.png","path":"m-message-0-picture.png","size":123,"sha256":"527eed0ee7bad274b51cb93299ac76645fdb7be3afa6b1e4589f8ebeb87dc9da"},{"name":"archive.zip","reason":"unsupported file type","reason_code":"attachmentreason.skip.unsupported_type"}],"from":"discord:W1","link":{"channel":"C0123","client":"discord","thread":"T0456"},"principal":"dispatch","request":"3:toolu_2","session":3,"text":"blue","turn":13,"via":"dashboard"}`,
 	"stop":                 `{"from":"discord:W1","principal":"alice","session":3,"turn":12,"via":"dashboard"}`,
 	"text":                 `{"final":true,"session":3,"text":"All tests pass."}`,
-	"tool_started":         `{"activity":"arguments: echo hello","id":"toolu_1","parent":"agent_1","session":3,"tool":"Bash"}`,
+	"plan_updated":         `{"session":3,"text":"- [x] Inspect\n- [~] Implement\n- [ ] Verify"}`,
+	"tool_started":         `{"activity":"arguments: echo hello","id":"toolu_1","parent":"agent_1","session":3,"summary":"Bash: echo hello","tool":"Bash"}`,
 	"tool_ended":           `{"activity":"result: hello; exit 0","id":"toolu_1","session":3,"tool":"Bash"}`,
 	"subagent_started":     `{"id":"agent_1","name":"general-purpose","session":3}`,
 	"subagent_ended":       `{"id":"agent_1","session":3}`,
@@ -70,7 +71,7 @@ var eventData = map[control.EventKind]string{
 	"usage":                `{"cache_read":1200,"cache_write":300,"context_size":200000,"context_used":45000,"input":800,"model":"opus","output":150,"session":3,"turn":12}`,
 	"login_lost":           `{"agent":"claude-code","outage":1,"thread":7}`,
 	"machine_availability": `{"machine":"build","state":"away","since":1700000000000,"reason":"transport"}`,
-	"machine_action":       `{"action":"stop","state":"pending","reason":"No stop has been performed; waiting for reconciliation."}`,
+	"machine_action":       `{"action":"stop","state":"refused","reason":"the original request is no longer open","reason_code":"not_open"}`,
 	"placement":            `{"machine":"build","pending":false,"reason":""}`,
 	"login_restored":       `{"agent":"claude-code","outage":1,"scopes":["C0123"],"threads":[7]}`,
 	"session_replaced":     `{"agent":"codex","new_session":4,"reason":"agent switched","session":3}`,
@@ -129,6 +130,7 @@ func examples(t *testing.T) map[string]any {
 		"Link":                 linkArgs{ID: exampleID, Link: control.LinkRef{Client: "discord", Channel: "C0999", Thread: ""}},
 		"Remove":               removeArgs{ID: exampleID},
 		"Reopen":               reopenArgs{ID: exampleID},
+		"SwitchAgent":          control.SwitchAgentRequest{ID: exampleID, Key: "M0791", Agent: "codex", Model: "gpt-5.5", Effort: "medium"},
 		"TakeIn":               control.TakeInRequest{Window: "tmux:/tmp/tmux-1000/default,4242,%4", Scope: "C0123", Key: "take-1"},
 		"Release":              releaseArgs{ID: exampleID},
 		"Trust":                trustArgs{ID: exampleID, Session: 3, Files: []string{".mcp.json"}},
@@ -222,8 +224,9 @@ func examples(t *testing.T) map[string]any {
 			Checks: control.ForgeChecks{Commit: "9fceb02d0ae598e95dc970b74767f19372d61af8", State: "pending", Items: []control.ForgeCheck{
 				{Kind: "check_run", Name: "test", State: "completed", Conclusion: "success", URL: "https://forge.example.com/acme/widgets/runs/5"},
 				{Kind: "status", Name: "deploy/preview", State: "pending"}}}}},
-		"Remind": control.RemindAnswer{Number: 3, At: exampleTime},
-		"Files":  control.FilesAnswer{File: &control.ScopeFile{Path: "notes/plan.md", Size: 19, Version: exampleVersion}},
+		"Remind":      control.RemindAnswer{Number: 3, At: exampleTime},
+		"SwitchAgent": int64(8),
+		"Files":       control.FilesAnswer{File: &control.ScopeFile{Path: "notes/plan.md", Size: 19, Version: exampleVersion}},
 		"Limits": []control.AgentLimits{{Agent: "claude-code", At: exampleTime, Every: 300, Windows: []control.LimitWindow{
 			{Name: "five_hour", Minutes: 300, Used: 4, Resets: &exampleTime},
 			{Name: "seven_day", Minutes: 10080, Used: 21, Resets: &exampleTime}}}},

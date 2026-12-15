@@ -32,13 +32,27 @@ func (a *decisionLanguageAPI) SignInLink(context.Context, control.Way) (string, 
 	return "", errors.New("unexpected link request")
 }
 
+// durableDecisionBackend is the message dashboardsetup's decisionStatus
+// gives every successful decision, copied byte for byte.
+const durableDecisionBackend = "This exact request's decision is durable. Approval adds no scope or owner capability and does not prove listener readiness. The requester must resume privately for a revalidated personal link."
+
 // These are normalized operation results, not captured chat-service payloads.
 func TestDashboardDecisionLanguage(t *testing.T) {
+	for _, backend := range []struct{ name, message string }{
+		{"backend-durable", durableDecisionBackend},
+		// The explanation is chosen without reading the backend's text.
+		{"backend-opaque", "Opaque backend: \"<&%s> {{.reference}}\n判断はそのまま。"},
+	} {
+		testDashboardDecisionLanguage(t, backend.name, backend.message)
+	}
+}
+
+func testDashboardDecisionLanguage(t *testing.T, backend, message string) {
 	status := control.DashboardSetupStatus{
 		Reference: `ref-申請-{{.version}}-%s`, Version: `v-版-{{.reference}}`,
 		Requester: "申請者\"\n{{.message}}", Identity: `other:識別"{{.scopeQuoted}}`,
 		Scope: "scope-範囲\t\\\"{{.identityQuoted}}", Route: `local-{{.decision}}`,
-		State: `approved-{{.route}}`, Message: "Opaque backend: \"<&%s> {{.reference}}\n判断はそのまま。",
+		State: `approved-{{.route}}`, Message: message,
 	}
 	for _, language := range []struct {
 		name, instance, person, ownerLanguage, author, want string
@@ -52,9 +66,12 @@ func TestDashboardDecisionLanguage(t *testing.T) {
 		{"recipient-not-owner", "", "en", "ja", hook, "en"},
 		{"unknown-recipient", "ja", "", "en", "unknown-fixture", "ja"},
 	} {
+		if message != durableDecisionBackend && language.name != "default" && language.name != "person" {
+			continue
+		}
 		for _, action := range []string{"request-review", "approve", "deny", "revoke"} {
 			for _, outcome := range []string{"success", "stale", "forbidden"} {
-				t.Run(language.name+"/"+action+"/"+outcome, func(t *testing.T) {
+				t.Run(backend+"/"+language.name+"/"+action+"/"+outcome, func(t *testing.T) {
 					f := newFront(t, workspaces{})
 					f.fe.Language = language.instance
 					// Scope and displayed requester preferences must not select this DM's language.
@@ -102,6 +119,13 @@ func TestDashboardDecisionLanguage(t *testing.T) {
 					if len(posts) != 1 || posts[0] != want || len(postsIn(f.driver, chanConv)) != 0 {
 						t.Fatalf("private reply=%q, want %q", posts, want)
 					}
+					if language.want == "en" && message == durableDecisionBackend && outcome == "success" {
+						// Default English stays byte-identical to the backend's own text.
+						old := fmt.Sprintf("Dashboard request %s\nVersion: %s\nRequester: %q\nDistinct identity: %q\nScope: %q\nRoute: %s\nDecision: %s\n%s\nUse this bot's dashboard request-review, approve, deny or revoke action with the exact reference/version. The requester resumes privately for their own link; never forward yours.", status.Reference, status.Version, status.Requester, status.Identity, status.Scope, status.Route, status.State, status.Message)
+						if posts[0] != old {
+							t.Fatalf("English reply changed: %q, want %q", posts[0], old)
+						}
+					}
 				})
 			}
 		}
@@ -115,11 +139,13 @@ func decisionLanguageExpected(s control.DashboardSetupStatus, language string, u
 		}
 		return "The decision could not be confirmed. Only the current owner may privately decide an exact current request/version. Use request-review to inspect it; stale, superseded, denied or revoked actions cannot grant access."
 	}
+	explanation := durableDecisionBackend
 	format := "Dashboard request %s\nVersion: %s\nRequester: %q\nDistinct identity: %q\nScope: %q\nRoute: %s\nDecision: %s\n%s\nUse this bot's dashboard request-review, approve, deny or revoke action with the exact reference/version. The requester resumes privately for their own link; never forward yours."
 	if language == "ja" {
+		explanation = "この正確な申請に対する判断は永続化されています。承認はスコープや所有者の権限を追加せず、待受の稼働も証明しません。申請者が非公開で再開し、再検証された個人用リンクを取得する必要があります。"
 		format = "ダッシュボード申請 %s\nバージョン: %s\n申請者: %q\n個別の識別情報: %q\nスコープ: %q\n経路: %s\n判断: %s\n%s\nこのボットの dashboard request-review、approve、deny、revoke アクションに正確な reference/version を指定してください。申請者が自分のリンクを非公開で再開します。あなたのリンクを転送しないでください。"
 	}
-	return fmt.Sprintf(format, s.Reference, s.Version, s.Requester, s.Identity, s.Scope, s.Route, s.State, s.Message)
+	return fmt.Sprintf(format, s.Reference, s.Version, s.Requester, s.Identity, s.Scope, s.Route, s.State, explanation)
 }
 
 func TestDashboardDecisionLanguageFailedDM(t *testing.T) {

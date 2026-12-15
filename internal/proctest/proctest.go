@@ -96,14 +96,7 @@ func KillHost(path string) {
 	for !stopped(pid) && !Ended(pid) && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
 	}
-	killed := []int{pid}
-	for _, c := range children(pid) {
-		if pg, err := syscall.Getpgid(c); err == nil && pg == c {
-			syscall.Kill(-c, syscall.SIGKILL)
-		}
-		syscall.Kill(c, syscall.SIGKILL)
-		killed = append(killed, c)
-	}
+	killed := append([]int{pid}, killChildren(pid)...)
 	if pg, err := syscall.Getpgid(pid); err == nil && pg != pid {
 		syscall.Kill(pid, syscall.SIGKILL)
 	} else {
@@ -114,4 +107,24 @@ func KillHost(path string) {
 			time.Sleep(time.Millisecond)
 		}
 	}
+}
+
+// killChildren sends SIGKILL to the children of process pid, each with the
+// process group it leads, and returns them. A child's pid stays its own
+// until its parent reaps it: KillHost stops the parent first, so that it
+// reaps nothing, and EndWithTest, in the parent itself, checks each child
+// just before it signals it.
+func killChildren(pid int) []int {
+	var killed []int
+	for _, c := range children(pid) {
+		if p, ok := parent(c); !ok || p != pid {
+			continue
+		}
+		if pg, err := syscall.Getpgid(c); err == nil && pg == c {
+			syscall.Kill(-c, syscall.SIGKILL)
+		}
+		syscall.Kill(c, syscall.SIGKILL)
+		killed = append(killed, c)
+	}
+	return killed
 }

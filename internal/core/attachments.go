@@ -32,6 +32,20 @@ func refusedCopies(err error) error {
 	return refusedInputCopies()
 }
 
+// CopyReferenced reports whether an input the core holds and has not
+// delivered yet names the prepared copy ledger key: an open or approved
+// proposal, a held action of an away machine, or a session's first input.
+// The key's text is matched in what is stored, so nothing that could still
+// resolve the copy is missed. Attachments reclaim a copy only when false.
+func (c *Core) CopyReferenced(ctx context.Context, key string) (bool, error) {
+	var found bool
+	err := c.Store.DB.QueryRowContext(ctx, `SELECT
+		EXISTS(SELECT 1 FROM proposals WHERE state IN ('open','approved') AND instr(call,?1)>0) OR
+		EXISTS(SELECT 1 FROM machine_held_actions WHERE state IN ('pending','dispatching') AND instr(data,?1)>0) OR
+		EXISTS(SELECT 1 FROM sessions WHERE instr(first_input,?1)>0)`, key).Scan(&found)
+	return found, err
+}
+
 func (c *Core) newAttachmentSession(ctx context.Context, tx *store.Tx, sid int64) (int64, error) {
 	if check, ok := c.Attachments.(interface {
 		FreshSessionID(context.Context, int64) (int64, error)
@@ -96,13 +110,13 @@ func (c *Core) resolveAttachments(ctx context.Context, sid int64, from, key stri
 	if err := c.Store.DB.QueryRowContext(ctx, `SELECT t.confined,coalesce(t.machine,'') FROM threads t JOIN sessions s ON s.thread_id=t.id WHERE s.id=?`, sid).Scan(&confined, &machine); err != nil {
 		return in, err
 	}
-	var reason string
+	var reason, code string
 	if confined {
-		reason = "attachments for confined sessions are not enabled"
+		reason, code = "attachments for confined sessions are not enabled", control.SkipConfined
 	} else if machine != store.LocalMachine {
 		// The copy lives on the daemon's machine. Never give a remote agent
 		// that path without a separately verified worker transfer.
-		reason = "attachments for remote workers are not enabled"
+		reason, code = "attachments for remote workers are not enabled", control.SkipRemote
 	}
 	if reason != "" {
 		for _, f := range in.Attachments {
@@ -111,7 +125,7 @@ func (c *Core) resolveAttachments(ctx context.Context, sid int64, from, key stri
 			}
 		}
 		for _, f := range in.Attachments {
-			in.Files = append(in.Files, control.InputFile{Name: f.Name, Reason: reason})
+			in.Files = append(in.Files, control.InputFile{Name: f.Name, Reason: reason, ReasonCode: code})
 		}
 		in.Attachments = nil
 		return in, nil
@@ -136,7 +150,7 @@ func (c *Core) resolveAttachments(ctx context.Context, sid int64, from, key stri
 			if f.Copy != nil {
 				return in, fmt.Errorf("attachment storage is unavailable; nothing was sent")
 			}
-			files = append(files, control.InputFile{Name: f.Name, Reason: "attachment storage is unavailable"})
+			files = append(files, control.InputFile{Name: f.Name, Reason: "attachment storage is unavailable", ReasonCode: control.SkipStorageUnavailable})
 		}
 	}
 	if err != nil {

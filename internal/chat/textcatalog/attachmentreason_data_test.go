@@ -51,10 +51,21 @@ type attachmentReasonRecord struct {
 	Excluded    string `json:"excluded,omitempty"`
 }
 
+// attachmentReasonFallback is an entry no producer's words came from: the
+// consumer shows it in place of a reason it cannot name. Symbol, in Path,
+// must name its ID.
+type attachmentReasonFallback struct {
+	ID     string `json:"id"`
+	Path   string `json:"path"`
+	Symbol string `json:"symbol"`
+	Why    string `json:"why"`
+}
+
 type attachmentReasonInventory struct {
-	SHA        string                   `json:"sha"`
-	Entries    []attachmentReasonRecord `json:"entries"`
-	Exclusions []attachmentReasonRecord `json:"exclusions"`
+	SHA        string                     `json:"sha"`
+	Entries    []attachmentReasonRecord   `json:"entries"`
+	Exclusions []attachmentReasonRecord   `json:"exclusions"`
+	Fallbacks  []attachmentReasonFallback `json:"fallbacks"`
 }
 
 const attachmentReasonRoot = "../../../"
@@ -166,9 +177,12 @@ func attachmentReasonRender(text string, values map[string]string) (string, erro
 }
 
 // attachmentReasonOutcome is the outcome an ID's group stands for: a skipped
-// file (the rest of the input is delivered) or an entirely refused input.
+// file (the rest of the input is delivered), an entirely refused input, or
+// the generic reason, which states neither.
 func attachmentReasonOutcome(id string) string {
 	switch {
+	case id == "attachmentreason.unknown":
+		return "unknown"
 	case strings.HasPrefix(id, "attachmentreason.skip."):
 		return "skipped"
 	case strings.HasPrefix(id, "attachmentreason.refused."):
@@ -220,7 +234,7 @@ func attachmentReasonCheck(entries []attachmentReasonEntry, examples []attachmen
 			return fmt.Errorf("inventory names unknown entry %q", r.ID)
 		}
 		sources[r.ID] = true
-		if r.Outcome != attachmentReasonOutcome(r.ID) || r.Consumer == "" || r.Excluded != "" {
+		if (r.Outcome != "skipped" && r.Outcome != "refused") || r.Outcome != attachmentReasonOutcome(r.ID) || r.Consumer == "" || r.Excluded != "" {
 			return fmt.Errorf("%s: inventory record needs its outcome and consumer", r.ID)
 		}
 		// The producer passes these reasons on whole: the English baseline is
@@ -229,8 +243,19 @@ func attachmentReasonCheck(entries []attachmentReasonEntry, examples []attachmen
 			return fmt.Errorf("%s: English %q differs from source literal %q", r.ID, e.EN, r.Literal)
 		}
 	}
+	// A fallback has no producer, so no English baseline: its example still
+	// fixes both languages.
+	for _, fb := range inv.Fallbacks {
+		if _, ok := byID[fb.ID]; !ok || sources[fb.ID] {
+			return fmt.Errorf("fallback %q is unknown or also has a source", fb.ID)
+		}
+		sources[fb.ID] = true
+		if attachmentReasonOutcome(fb.ID) != "unknown" || fb.Path == "" || fb.Symbol == "" || fb.Why == "" {
+			return fmt.Errorf("fallback %s needs the generic group, its consumer and why", fb.ID)
+		}
+	}
 	if len(sources) != len(entries) {
-		return fmt.Errorf("every entry needs a source inventory record")
+		return fmt.Errorf("every entry needs a source inventory record or a fallback record")
 	}
 	delivered := 0
 	for _, r := range inv.Exclusions {
@@ -319,6 +344,14 @@ func TestAttachmentReasonDataRejectsBrokenCatalog(t *testing.T) {
 		"missing inventory":     func(d *data) { d.inv.Entries = d.inv.Entries[1:] },
 		"missing delivered":     func(d *data) { d.inv.Exclusions = d.inv.Exclusions[:len(d.inv.Exclusions)-1] },
 		"unexplained exclusion": func(d *data) { d.inv.Exclusions[0].Excluded = "" },
+		"missing fallback":      func(d *data) { d.inv.Fallbacks = nil },
+		"fallback without why":  func(d *data) { d.inv.Fallbacks[0].Why = "" },
+		"fallback as a source": func(d *data) {
+			r := d.inv.Entries[0]
+			r.ID, r.Outcome = "attachmentreason.unknown", "unknown"
+			d.inv.Entries = append(d.inv.Entries, r)
+		},
+		"source as a fallback": func(d *data) { d.inv.Fallbacks[0].ID = "attachmentreason.skip.confined" },
 	}
 	for name, change := range changes {
 		t.Run(name, func(t *testing.T) {
@@ -388,7 +421,7 @@ func attachmentReasonBranches(t *testing.T, path string) map[attachmentReasonBra
 			case *ast.CallExpr:
 				switch attachmentReasonCode(t, n.Fun) {
 				case "skipped":
-					if len(n.Args) == 2 {
+					if len(n.Args) >= 2 {
 						add(n.Args[1])
 					}
 				case "fmt.Errorf", "errors.New":
@@ -397,7 +430,7 @@ func attachmentReasonBranches(t *testing.T, path string) map[attachmentReasonBra
 					}
 				}
 			case *ast.ReturnStmt:
-				if symbol == "read" && len(n.Results) == 2 {
+				if symbol == "read" && len(n.Results) >= 2 {
 					add(n.Results[1])
 				}
 			case *ast.BasicLit:
@@ -498,6 +531,15 @@ func TestAttachmentReasonDataSourceInventory(t *testing.T) {
 			t.Errorf("%s/%s no longer contains %q; review the inventory", r.Path, r.Symbol, r.Literal)
 		}
 	}
+	// The consumer of a fallback still names its entry.
+	for _, fb := range inv.Fallbacks {
+		if filepath.IsAbs(fb.Path) || strings.Contains(fb.Path, "..") || slices.Contains(attachmentReasonProducers, fb.Path) {
+			t.Fatalf("fallback path must be a repository-relative consumer: %q", fb.Path)
+		}
+		if !slices.Contains(attachmentReasonLiterals(t, fb.Path, fb.Symbol), fb.ID) {
+			t.Errorf("%s/%s no longer names fallback %q; review the inventory", fb.Path, fb.Symbol, fb.ID)
+		}
+	}
 	got := map[attachmentReasonBranch]int{}
 	for _, path := range attachmentReasonProducers {
 		for b, n := range attachmentReasonBranches(t, path) {
@@ -512,6 +554,139 @@ func TestAttachmentReasonDataSourceInventory(t *testing.T) {
 	for b, n := range want {
 		if _, ok := got[b]; !ok {
 			t.Errorf("%s/%s no longer gives %q (inventory lists %d)", b.path, b.symbol, b.literal, n)
+		}
+	}
+}
+
+// attachmentReasonCodes maps each control.Skip* constant to its value, read
+// from the control package's source.
+func attachmentReasonCodes(t *testing.T) map[string]string {
+	t.Helper()
+	f, err := parser.ParseFile(token.NewFileSet(), attachmentReasonRoot+"internal/control/attachments.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	codes := map[string]string{}
+	for _, decl := range f.Decls {
+		d, ok := decl.(*ast.GenDecl)
+		if !ok || d.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range d.Specs {
+			v := spec.(*ast.ValueSpec)
+			for i, name := range v.Names {
+				if !strings.HasPrefix(name.Name, "Skip") || i >= len(v.Values) {
+					continue
+				}
+				lit, ok := v.Values[i].(*ast.BasicLit)
+				if !ok || lit.Kind != token.STRING {
+					t.Fatalf("control.%s is not a string literal", name.Name)
+				}
+				s, err := strconv.Unquote(lit.Value)
+				if err != nil {
+					t.Fatal(err)
+				}
+				codes["control."+name.Name] = s
+			}
+		}
+	}
+	return codes
+}
+
+// Every skipped-file reason a producer gives is paired, in the same
+// assignment, composite literal, call or return, with the control.Skip* code
+// of its own catalog entry. The code is chosen at the branch, so dropping or
+// swapping one fails here. The control package names exactly the catalog's
+// skip entries.
+func TestAttachmentReasonDataSourceCodes(t *testing.T) {
+	entries, _, inv := attachmentReasonLoad(t)
+	codes := attachmentReasonCodes(t)
+	values := map[string]bool{}
+	for _, v := range codes {
+		if values[v] {
+			t.Errorf("code %q is declared twice", v)
+		}
+		values[v] = true
+	}
+	for _, e := range entries {
+		if attachmentReasonOutcome(e.ID) == "skipped" && !values[e.ID] {
+			t.Errorf("catalog entry %s has no control code", e.ID)
+		}
+		delete(values, e.ID)
+	}
+	for v := range values {
+		t.Errorf("control code %q names no catalog entry", v)
+	}
+	byLiteral := map[string]string{}
+	want := map[attachmentReasonBranch]int{}
+	for _, r := range inv.Entries {
+		if r.Outcome != "skipped" {
+			continue
+		}
+		byLiteral[r.Literal] = r.ID
+		want[attachmentReasonBranch{r.Path, r.Symbol, r.Literal}] += r.Occurrences
+	}
+	got := map[attachmentReasonBranch]int{}
+	for _, path := range attachmentReasonProducers {
+		f, err := parser.ParseFile(token.NewFileSet(), attachmentReasonRoot+path, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, decl := range f.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok {
+				continue
+			}
+			ast.Inspect(fn, func(n ast.Node) bool {
+				var parts []ast.Expr
+				switch n := n.(type) {
+				case *ast.AssignStmt:
+					parts = n.Rhs
+				case *ast.CallExpr:
+					parts = n.Args
+				case *ast.ReturnStmt:
+					parts = n.Results
+				case *ast.CompositeLit:
+					for _, el := range n.Elts {
+						if kv, ok := el.(*ast.KeyValueExpr); ok {
+							parts = append(parts, kv.Value)
+						}
+					}
+				}
+				var reasons, paired []string
+				for _, e := range parts {
+					if lit, ok := e.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+						s, err := strconv.Unquote(lit.Value)
+						if err != nil {
+							t.Fatal(err)
+						}
+						if _, ok := byLiteral[s]; ok {
+							reasons = append(reasons, s)
+						}
+						for _, m := range attachmentReasonSQL.FindAllStringSubmatch(s, -1) {
+							if _, ok := byLiteral[m[1]]; ok {
+								reasons = append(reasons, m[1])
+							}
+						}
+					}
+					if code, ok := codes[attachmentReasonCode(t, e)]; ok {
+						paired = append(paired, code)
+					}
+				}
+				for _, r := range reasons {
+					if len(reasons) != 1 || len(paired) != 1 || paired[0] != byLiteral[r] {
+						t.Errorf("%s/%s gives %q with codes %q, want only %s", path, fn.Name.Name, r, paired, byLiteral[r])
+						continue
+					}
+					got[attachmentReasonBranch{path, fn.Name.Name, r}]++
+				}
+				return true
+			})
+		}
+	}
+	for b, n := range want {
+		if got[b] != n {
+			t.Errorf("%s/%s pairs %q with its code %d time(s); the inventory lists %d", b.path, b.symbol, b.literal, got[b], n)
 		}
 	}
 }

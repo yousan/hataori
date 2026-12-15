@@ -258,7 +258,8 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 	scopes := map[string]core.Scope{}
 	var keys []string
 	for _, s := range cfg.Scopes {
-		cs := core.Scope{Name: s.Name, Enabled: s.Enabled, Owner: s.Client, Agent: s.Agent, Model: s.Model, Effort: s.Effort, ShowIn: s.ShowIn, Machines: s.Machines}
+		cs := core.Scope{Name: s.Name, Enabled: s.Enabled, Owner: s.Client, Agent: s.Agent, Model: s.Model, Effort: s.Effort, ShowIn: s.ShowIn, Machines: s.Machines,
+			Fallback: scopeFallback(s)}
 		if s.Supervisor != nil {
 			cs.ConversationsAtOnce = s.Supervisor.ConversationsAtOnce
 			cs.ConversationAgent = s.Supervisor.Agent
@@ -506,7 +507,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			guards[s.Key] = &supervisor.LoopGuard{Core: c, Scope: s.Key, Cycles: sv.LoopCycles, Tell: tell, Log: lg}
 		}
 	}
-	inputCopies := &attachments.Manager{Root: abs, Store: st}
+	inputCopies := &attachments.Manager{Root: abs, Store: st, Referenced: c.CopyReferenced}
 	c.Attachments = inputCopies
 	sv := &supervisor.Sessions{Adapters: adapters, Core: c, Tokens: srv, Root: abs, Hataori: exe, Scopes: supervisors,
 		Owner: control.Principal(cfg.Owner), Budgets: budgets, Reminders: reminders, Forges: forges, Log: lg,
@@ -611,6 +612,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		// (#352), and writes post_sent when a plugin may read it.
 		postSent := slices.ContainsFunc(grants, func(g plugin.Grant) bool { return slices.Contains(g.Events, "post_sent") })
 		for _, fe := range fronts {
+			fe.DashboardURL = statusCardDashboardURL(cfg.Dashboard)
 			fe.CheckCall = func(scope, from string) error {
 				return c.CheckConversationCall(control.Caller{From: from, Scopes: []string{scope}, May: control.OpStart}, scope)
 			}
@@ -753,6 +755,19 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		go func() {
 			defer close(giveDone)
 			c.GiveWaiting(giveCtx)
+		}()
+	}
+	{
+		// What moves worker threads to their scope's fallback agent (#2144);
+		// it returns at once when no scope has one. It ends, and is waited
+		// for, before the store is closed.
+		fbCtx, fbCancel := context.WithCancel(ctx)
+		fbDone := make(chan struct{})
+		defer func() { fbCancel(); <-fbDone }()
+		fb := &core.WorkerFallbacks{Core: c, Facts: fallbackFacts(maker, forges, lg), Log: lg}
+		go func() {
+			defer close(fbDone)
+			fb.Run(fbCtx)
 		}()
 	}
 	if age := cfg.Cleanup.RemoveClosedAfter; age > 0 {
@@ -1140,20 +1155,16 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 			ProgressLogs:     progressLogs,
 			ProgressLogModes: progressModes,
 			FileDir:          filepath.Join(root, "state", "chat", name, "files"),
-			FileRoots: func(ctx context.Context, id control.ThreadID, session int64) ([]string, error) {
-				dir, err := c.WorkspaceDir(ctx, id) // as stored with the thread
-				if err != nil {
-					return nil, err
-				}
-				return []string{dir, runner.StateDir(root, session)}, nil
-			}}
+			FileRoots:        fileRoots(st, c.WorkspaceDir, root),
+			ConfinedFiles:    c.Confined}
 		if cfg.ReportOffers {
 			fe.ReportTracker = tracker
 			fe.ReportPrivacyNote = cfg.ReportPrivacyNote
 			fe.ReportDraft = func(ctx context.Context, id int64, pos uint64) (report.Draft, uint64, error) {
 				return report.LoadFailure(ctx, st.DB, id, pos, liveReportIdentity(c.Runner), reportIssueURL)
 			}
-			fe.ReportSummary = func(ctx context.Context, id int64, pos uint64) (report.Draft, error) {
+			fe.ReportSummary = func(ctx context.Context, id int64, pos uint64) (d report.Draft, err error) {
+				defer func() { summaryLoginLost(ctx, c.Machine, id, err, lg) }()
 				if tracker != nil {
 					return requestedTrackerSummary(ctx, root, cfg, st.DB, id, pos, liveReportIdentity(c.Runner), lg)
 				}
@@ -1161,6 +1172,7 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 			}
 		}
 		configureDashboardChat(fe, cfg)
+		fe.AgentStatusChoices = c.SwitchChoices
 		if cfg.LoginRelay {
 			fe.Relay = lr
 		}
@@ -1184,7 +1196,7 @@ func frontEnds(root string, confDir *os.Root, cfg *instance.Config, st *store.St
 	if copies, ok := c.Attachments.(*attachments.Manager); ok {
 		copies.Driver = func(client string) surface.Driver { return drivers[client] }
 	} else {
-		c.Attachments = &attachments.Manager{Root: root, Store: st, Driver: func(client string) surface.Driver { return drivers[client] }}
+		c.Attachments = &attachments.Manager{Root: root, Store: st, Referenced: c.CopyReferenced, Driver: func(client string) surface.Driver { return drivers[client] }}
 	}
 	return fronts, nil
 }

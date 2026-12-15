@@ -38,7 +38,7 @@ func text(name string, t FieldType) Field {
 // test keeps the two equal. The store refuses an event that does not match.
 var EventKinds = map[EventKind][]Field{
 	"machine_availability": {req("machine", String), req("state", String), req("since", Integer), req("reason", String)},
-	"machine_action":       {req("action", String), req("state", String), req("reason", String)},
+	"machine_action":       {req("action", String), req("state", String), req("reason", String), opt("reason_code", String)},
 	"placement":            {req("machine", String), req("pending", Boolean), req("reason", String)},
 	"approval_asked":       {req("request", String), req("action", String), req("target", Integer), req("turn", Integer), text("reason", String), opt("principal", String), opt("from", String), opt("outside", Array)},
 	"approval_answered": {req("request", String), req("allow", Boolean), req("outcome", String), req("target", Integer), opt("principal", String), opt("from", String), opt("link", Object),
@@ -87,7 +87,8 @@ var EventKinds = map[EventKind][]Field{
 	// daemon's own it came through (Caller.Via). Since 3.23.
 	"stop":              {req("session", Integer), req("turn", Integer), opt("principal", String), opt("from", String), opt("via", String)},
 	"text":              {req("session", Integer), text("text", String), req("final", Boolean)},
-	"tool_started":      {req("session", Integer), req("id", String), req("tool", String), opt("parent", String), text("activity", String)},
+	"plan_updated":      {req("session", Integer), text("text", String)},
+	"tool_started":      {req("session", Integer), req("id", String), req("tool", String), opt("parent", String), text("activity", String), text("summary", String)},
 	"tool_ended":        {req("session", Integer), req("id", String), req("tool", String), text("activity", String)},
 	"subagent_started":  {req("session", Integer), req("id", String), opt("name", String)},
 	"subagent_ended":    {req("session", Integer), req("id", String)},

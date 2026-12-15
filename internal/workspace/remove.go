@@ -145,6 +145,9 @@ type Remover struct {
 
 	// objectLimit replaces objectEntryLimit when not 0, for tests.
 	objectLimit int
+	// inProcessCheck, when set, is called in the process check with the
+	// instance's lock held, for tests.
+	inProcessCheck func()
 }
 
 func (r Remover) now() time.Time {
@@ -167,9 +170,14 @@ func (r Remover) Remove(ctx context.Context, dir string) (string, error) {
 	if err != nil {
 		return "", &Refusal{Reason: NotWorkspace, Detail: err.Error()}
 	}
-	if err := r.check(ctx, abs, root); err != nil {
+	// The process check's lock is held until the workspace is in trash: the
+	// files this instance holds open in it while it is checked, or that it
+	// moves, are not seen by another removal's process check.
+	release, err := r.check(ctx, abs, root, true)
+	if err != nil {
 		return "", err
 	}
+	defer release()
 	trash, err := realDir(filepath.Join(root, TrashDir), true)
 	if err != nil {
 		return "", &Refusal{Reason: NotWorkspace, Detail: err.Error()}
@@ -623,24 +631,41 @@ func (r Remover) Check(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
-	return r.check(ctx, abs, root)
+	_, err = r.check(ctx, abs, root, false)
+	return err
 }
 
-func (r Remover) check(ctx context.Context, abs, root string) error {
+// check checks the workspace abs of the instance root. With keep set and no
+// error, the instance's process-check lock is still held when it returns,
+// until release is called; release is never nil.
+func (r Remover) check(ctx context.Context, abs, root string, keep bool) (release func(), err error) {
 	timeout := r.Timeout
 	if timeout == 0 {
 		timeout = DefaultCheckTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	c := &checker{r: r, ctx: ctx, top: abs, root: root}
-	err := c.run()
+	c := &checker{r: r, ctx: ctx, top: abs, root: root, keep: keep}
+	err = c.run()
 	if c.noTree != "" {
 		os.Remove(c.noTree)
 	}
-	if err == nil {
-		return nil
+	release = func() {}
+	if c.unlock != nil {
+		if err == nil {
+			release = c.unlock
+		} else {
+			c.unlock()
+		}
 	}
+	if err == nil {
+		return release, nil
+	}
+	return release, r.refusal(ctx, c, err, timeout)
+}
+
+// refusal is the error a check that failed with err returns.
+func (r Remover) refusal(ctx context.Context, c *checker, err error, timeout time.Duration) error {
 	if ctx.Err() != nil {
 		ref := &Refusal{Reason: Timeout, Detail: ctx.Err().Error()}
 		// A slow remote is told apart from a stuck local step.
@@ -719,6 +744,32 @@ type checker struct {
 	// fetching names the remote whose refs ask is fetching, nil when none:
 	// a timeout during that fetch says so.
 	fetching *Refusal
+	// keep has processes leave the instance's process-check lock held, and
+	// unlock is what releases it then.
+	keep   bool
+	unlock func()
+}
+
+// processLocks has one lock per instance root, a channel with room for one.
+// The process check of one removal does not run while another's does: each
+// opens, reads and closes files and runs lsof, and another's lsof would find
+// those short-lived files of this process gone before it could look at them.
+var processLocks sync.Map
+
+// lockProcesses waits for the process-check lock of the instance root, or
+// for the check's context to end.
+func (c *checker) lockProcesses() (unlock func(), err error) {
+	v, ok := processLocks.Load(c.root)
+	if !ok {
+		v, _ = processLocks.LoadOrStore(c.root, make(chan struct{}, 1))
+	}
+	lock := v.(chan struct{})
+	select {
+	case lock <- struct{}{}:
+		return func() { <-lock }, nil
+	case <-c.ctx.Done():
+		return nil, c.ctx.Err()
+	}
 }
 
 // repo is a repository found in the workspace.
@@ -2695,6 +2746,21 @@ func readGitfile(p string) (string, error) {
 // lsof cannot inspect refuse too, except for the bounded Linux policy
 // described by unreadableProcess: even root may lack permission.
 func (c *checker) processes() error {
+	// Mirror pack pruning has no instance root and takes no lock.
+	if c.root != "" {
+		unlock, err := c.lockProcesses()
+		if err != nil {
+			return err
+		}
+		if c.keep {
+			c.unlock = unlock
+		} else {
+			defer unlock()
+		}
+		if c.r.inProcessCheck != nil {
+			c.r.inProcessCheck()
+		}
+	}
 	top, ok := lsofName(c.top)
 	if !ok {
 		return &Refusal{Reason: UnknownUse, Detail: "lsof's names cannot be compared with " + strconv.Quote(c.top)}
@@ -2712,9 +2778,11 @@ func (c *checker) processes() error {
 	self, heldFD := strconv.Itoa(os.Getpid()), strconv.Itoa(int(held.Fd()))
 
 	// A descriptor may close while lsof reads it. Discard an incomplete
-	// proof and try the whole step again, at most three times. Permission
-	// failures are not transient and still refuse immediately, unless the
-	// thread they name has exited since (see unreadableProcess).
+	// proof and try the whole step again, at most three times. On the last
+	// attempt, such a descriptor is read again from procfs instead
+	// (descriptorAgain). Permission failures are not transient and still
+	// refuse immediately, unless the process or thread they name has exited
+	// since (see unreadableProcess).
 	for attempt := 0; ; attempt++ {
 		// lsof is asked before and after the workspace is read: before, what a
 		// process uses then is still found where it makes directories and goes on
@@ -2741,6 +2809,15 @@ func (c *checker) processes() error {
 				if f.kind == "unknown" || f.fd == "NOFD" {
 					if attempt < 2 && f.vanished() {
 						retry = true
+						continue
+					}
+					// A process that keeps opening and closing descriptors may
+					// close a different one during each attempt: on the last,
+					// ask procfs again.
+					if checked, err := c.descriptorAgain(f, in); checked {
+						if err != nil {
+							return err
+						}
 						continue
 					}
 					ignore, command, gone := c.unreadableProcess(f, attempt == 2)
@@ -2895,11 +2972,86 @@ func (f openFile) vanished() bool {
 	if _, err := strconv.ParseUint(f.fd, 10, 64); err != nil {
 		return false
 	}
-	p := "/proc/" + f.pid
+	return f.closedInLookup()
+}
+
+// closedInLookup recognizes the name lsof prints for a descriptor that closed
+// while it read it from procfs: readlink found nothing, or readlink found a
+// target and the stat after it found nothing. The latter is the target
+// followed by " (stat: No such file or directory)", sometimes after
+// " lstat: No such file or directory)". Any other error, also one before
+// these, is unfamiliar.
+func (f openFile) closedInLookup() bool {
+	const missing = "No such file or directory"
+	if f.name == "/proc/"+f.descriptor()+" (readlink: "+missing+")" {
+		return true
+	}
+	target, ok := strings.CutSuffix(f.name, " (stat: "+missing+")")
+	target = strings.TrimSuffix(target, " lstat: "+missing+")")
+	return ok && target != "" && !strings.Contains(target, "stat: ") && !strings.Contains(target, "readlink: ")
+}
+
+// descriptor is where procfs has the file descriptor f, below /proc.
+func (f openFile) descriptor() string {
+	p := f.pid
 	if f.thread != "" {
 		p += "/task/" + f.thread
 	}
-	return f.name == p+"/fd/"+f.fd+" (readlink: No such file or directory)"
+	return p + "/fd/" + f.fd
+}
+
+// descriptorAgain reads from procfs again a descriptor that lsof found closed
+// in a Linux procfs lookup, and checks what it now refers to against the
+// workspace, whose contents are in. checked is false for any other record.
+// A descriptor that still does not exist holds nothing. One that exists
+// refuses when it is in the workspace or cannot be read.
+func (c *checker) descriptorAgain(f openFile, in map[fileID]inside) (checked bool, err error) {
+	canonical := func(s string) bool {
+		n, err := strconv.ParseUint(s, 10, 32)
+		return err == nil && strconv.FormatUint(n, 10) == s
+	}
+	if runtime.GOOS != "linux" || !canonical(f.pid) || f.pid == "0" || f.thread != "" && (!canonical(f.thread) || f.thread == "0") ||
+		!canonical(f.fd) || !f.closedInLookup() {
+		return false, nil
+	}
+	proc := c.procRoot
+	if proc == "" {
+		proc = "/proc"
+	}
+	p := filepath.Join(proc, f.descriptor())
+	refuse := func(err error) error {
+		return &Refusal{Reason: UnknownUse, Detail: "cannot read again what " + f.use() + ": " + err.Error()}
+	}
+	target, err := os.Readlink(p)
+	if errors.Is(err, fs.ErrNotExist) && f.thread != "" {
+		// The thread may have exited; its descriptors are usually its
+		// process's too.
+		p = filepath.Join(proc, f.pid, "fd", f.fd)
+		target, err = os.Readlink(p)
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil {
+		return true, refuse(err)
+	}
+	use := openFile{pid: f.pid, thread: f.thread, name: target}.use() + " (read again from procfs)"
+	// A deleted file's name ends in " (deleted)".
+	if target == c.top || within(target, c.top) || strings.HasPrefix(target, c.top+" ") {
+		return true, &Refusal{Reason: InUse, Detail: use}
+	}
+	st, err := os.Stat(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil {
+		return true, refuse(err)
+	}
+	id, _ := fileIDOf(st)
+	if there, ok := in[id]; ok && there.all() {
+		return true, &Refusal{Reason: InUse, Detail: use + ", which is " + there.rel}
+	}
+	return true, nil
 }
 
 func (f openFile) use() string {

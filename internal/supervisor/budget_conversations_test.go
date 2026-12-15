@@ -109,3 +109,107 @@ func TestBudgetAdmitsWakePastPersonConversationTurns(t *testing.T) {
 		t.Errorf("used %d turns and %d tokens, %v; want 0 and %d", u.Turns, u.Tokens, err, want)
 	}
 }
+
+// Reminders set from conversations count, with sends, against the one
+// sends_per_hour of the scope: reminders from two conversations and the own
+// thread, and a send, reach the limit together, and the next reminder, send
+// or start from any of them is refused. A cancel counts as no send, and is
+// made past the limit too.
+func TestBudgetPoolsRemindersOfConversations(t *testing.T) {
+	ctx := context.Background()
+	s, _ := outsideSessions(t)
+	const own, convA, convB, target = 1, 2, 3, 4
+	for _, id := range []int{convA, convB} {
+		exec(t, s.Core, fmt.Sprintf(`INSERT INTO threads (id, scope, key, started_by, state, confined, kind, workspace, created_at, updated_at)
+			VALUES (%d, 'c1', 'k%d', 'p', 'idle', 1, 'conversation', '/root/confined/%d', 0, 0)`, id, id, id))
+	}
+	exec(t, s.Core, fmt.Sprintf(`INSERT INTO threads (id, scope, key, started_by, state, confined, kind, created_at, updated_at)
+		VALUES (%d, 'c1', 'k%d', 'owner', 'creating', 0, 'ordinary', 0, 0)`, target, target))
+	sessionOf(t, s.Core, target, target)
+	const sends = 5
+	sc := s.Scopes["c1"]
+	sc.Limits.Sends = sends
+	s.Scopes["c1"] = sc
+	m := NewReminders(s.Core, "c1", 100, s.Log)
+	m.Clock = at(besideNow)
+	s.Reminders = map[string]*Reminders{"c1": m}
+	budget := func() *Budget {
+		return &Budget{Core: s.Core, Scope: "c1", Limits: sc.Limits, Clock: at(besideNow), Zone: time.UTC, Log: s.Log}
+	}
+	s.Budgets = map[string]*Budget{"c1": budget()}
+	used := func(when string, want int) {
+		t.Helper()
+		u, err := s.Budgets["c1"].Used(ctx)
+		if err != nil || u.Sends != want {
+			t.Errorf("%s: used %d sends and starts, %v; want %d", when, u.Sends, err, want)
+		}
+	}
+
+	remind := func(from control.ThreadID) (int64, error) {
+		a, err := s.API("c1", from).Remind(ctx, control.RemindRequest{Delay: 600, Note: fmt.Sprintf("from %d", from)})
+		return a.Number, err
+	}
+	n := 0
+	send := func(from control.ThreadID) error {
+		n++
+		return s.API("c1", from).Send(ctx, target, fmt.Sprintf("send-%d", n), control.Input{Text: "look"}, control.Refuse)
+	}
+	start := func(from control.ThreadID) error {
+		n++
+		_, err := s.API("c1", from).Start(ctx, control.StartRequest{Scope: "c1", Key: fmt.Sprintf("start-%d", n),
+			Repo: "o/listed", Input: control.Input{Text: "work"}})
+		return err
+	}
+
+	// Neither conversation alone reaches the limit.
+	var numbers []int64
+	for i, from := range []control.ThreadID{convA, convB, own, convA} {
+		number, err := remind(from)
+		if err != nil {
+			t.Fatalf("reminder %d, from thread %d: %v", i+1, from, err)
+		}
+		numbers = append(numbers, number)
+	}
+	used("four reminders set", 4)
+	// A cancel is no send.
+	if _, err := s.API("c1", convA).Remind(ctx, control.RemindRequest{Cancel: numbers[0]}); err != nil {
+		t.Fatalf("a cancel from conversation %d: %v", convA, err)
+	}
+	used("a reminder cancelled", 4)
+	// Under propose a send is a proposal, which counts as the send it would make.
+	if err := send(convB); !errors.Is(err, control.ErrProposed) {
+		t.Fatalf("a send from conversation %d: %v; want a proposal", convB, err)
+	}
+
+	refused := func(when string) {
+		t.Helper()
+		for _, from := range []control.ThreadID{convA, convB, own} {
+			if _, err := remind(from); !errors.Is(err, control.ErrForbidden) {
+				t.Errorf("%s: a reminder from thread %d past the scope's limit: %v; want refused", when, from, err)
+			}
+			if err := send(from); !errors.Is(err, control.ErrForbidden) {
+				t.Errorf("%s: a send from thread %d past the scope's limit: %v; want refused", when, from, err)
+			}
+			if err := start(from); !errors.Is(err, control.ErrForbidden) {
+				t.Errorf("%s: a start from thread %d past the scope's limit: %v; want refused", when, from, err)
+			}
+		}
+		used(when, sends)
+	}
+	refused("counted as granted")
+	// A cancel past the limit is made, and counts as no send.
+	if _, err := s.API("c1", convB).Remind(ctx, control.RemindRequest{Cancel: numbers[1]}); err != nil {
+		t.Errorf("a cancel from conversation %d past the scope's limit: %v; want it made", convB, err)
+	}
+	used("a reminder cancelled past the limit", sends)
+	// The store stamps events with the wall clock: move the proposal into
+	// the hour the budget's clock stands in, and count again from the
+	// store alone, as a budget does after a restart.
+	exec(t, s.Core, fmt.Sprintf(`UPDATE events SET time = %d WHERE kind = 'proposal_made'`, besideNow.UnixMilli()))
+	s.Budgets["c1"] = budget()
+	refused("counted from the store")
+	var open int
+	if err := s.Core.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM supervisor_reminders WHERE scope = 'c1' AND state = ?`, reminderOpen).Scan(&open); err != nil || open != 2 {
+		t.Errorf("%d reminders open, %v; want 2: none set past the limit", open, err)
+	}
+}

@@ -147,6 +147,13 @@ func TestClaudeCodeToolsList(t *testing.T) {
 					}
 					delete(props, "files") // additive option; preserve the real capture
 				}
+				if x["name"] == ToolList { // additive (#2249)
+					description, _ := x["description"].(string)
+					if !strings.HasSuffix(description, listMarkedNote) {
+						t.Fatal("list_threads does not say how it lists a marked thread")
+					}
+					x["description"] = strings.TrimSuffix(description, listMarkedNote)
+				}
 				if note := map[any]string{ToolList: listSessionNote, ToolRead: sessionNote}[x["name"]]; note != "" { // additive (#2159)
 					description, _ := x["description"].(string)
 					if strings.Count(description, note) != 1 {
@@ -358,8 +365,8 @@ func TestListThreadsListsTheOpenOnes(t *testing.T) {
 // (#2159).
 func TestListAndReadShowTheAgent(t *testing.T) {
 	api := &listAPI{threads: []control.ThreadInfo{
-		{ID: 1, Scope: "C0123", Title: "Work", State: control.Idle, Agent: "agent-b", Model: "model-b", Effort: "high"},
-		{ID: 2, Scope: "C0123", Title: "Work", State: control.Idle},
+		{ID: 1, Scope: "C0123", Kind: control.KindOrdinary, Title: "Work", State: control.Idle, Agent: "agent-b", Model: "model-b", Effort: "high"},
+		{ID: 2, Scope: "C0123", Kind: control.KindOrdinary, Title: "Work", State: control.Idle},
 	}}
 	m := &MCP{Dial: func() (control.API, error) { return api, nil }, Scope: "C0123", OutputMax: 100}
 	text, isErr := call(t, m, ToolList, `{}`)

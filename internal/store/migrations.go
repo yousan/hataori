@@ -945,6 +945,22 @@ var migrations = []Migration{
 	{Name: "supervisor_reminders.thread", Up: execAll(
 		`ALTER TABLE supervisor_reminders ADD COLUMN thread INTEGER`,
 	)},
+	trustGeneration,
+	// home: 1 when the conversation the message was written in had started its
+	// agent when it was held, so that the conversation's own reader gives it
+	// (#2019). Decided once, when the row is held: a conversation that starts
+	// its agent later does not take a row that the supervisor's reader may
+	// already hold back.
+	{Name: "supervisor_held.home", Up: execAll(
+		`ALTER TABLE supervisor_held ADD COLUMN home INTEGER NOT NULL DEFAULT 0`,
+	)},
+	// The stable code of a skipped attachment's reason (#2292), an
+	// attachmentreason.skip.* key. Empty for a delivered copy and for a row
+	// recorded before codes: its reason text stays as it was, uncategorized.
+	{Name: "input_attachments.reason_code", Up: execAll(
+		`ALTER TABLE input_attachments ADD COLUMN reason_code TEXT NOT NULL DEFAULT ''`,
+	)},
+	pendingSwitchMigration,
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {

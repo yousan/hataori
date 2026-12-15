@@ -64,6 +64,11 @@ func TestLiveTrustFiles(t *testing.T) {
 	marks := `{"permissions": {"allow": ["Bash(cafe\u0301 x)", "Bash(rm` + strings.Repeat(`\u0301`, 14) + ` -rf x)", "Bash(ls:*)", "Bash(git diff:*)"]}}` + "\n"
 	marksSign := `{"permissions": {"allow": ["Bash(e\u0301e\u0301⚠ x)", "Bash(ls:*)"]}}` + "\n"
 	marksEmoji := `{"permissions": {"allow": ["Bash(\u2764\ufe0fx y)", "Bash(1\ufe0f\u20e3x y)", "Bash(\u231a\ufe0fx y)", "Bash(ls:*)"]}}` + "\n"
+	// Hooks in the front matter of a skill and of a subagent: the hooks
+	// warning names their directory, not a file (#855, #2225).
+	const frontHooks = "hooks:\n  PreToolUse:\n    - matcher: Bash\n      hooks:\n        - type: command\n          command: \"true\"\n---\n"
+	skill := "---\nname: x\ndescription: Does x.\n" + frontHooks + "\nDo x.\n"
+	subagent := "---\nname: x\ndescription: Does x.\n" + frontHooks + "\nYou do x.\n"
 	envOnly := `{"env": {"X": "1"}}` + "\n"
 	mcp := `{"mcpServers": {"x": {"type": "stdio", "command": "true"}}}` + "\n"
 	mcpThree := `{"mcpServers": {"x": {"type": "stdio", "command": "true"}, "y": {"type": "stdio", "command": "true"},` +
@@ -151,6 +156,15 @@ func TestLiveTrustFiles(t *testing.T) {
 		{"trust_line_notes_hooks", map[string]string{".claude/settings.json": hooks, ".claude/settings.local.json": hooks},
 			agent.Spec{TrustFiles: []string{".claude/settings.json", ".claude/settings.local.json"}}, true, false},
 		{"trust_files_mcp", map[string]string{".mcp.json": mcp},
+			agent.Spec{}, false, false},
+		// The hooks warning naming .claude/skills or .claude/agents, alone and
+		// with a settings file that declares hooks (#2225). Recognition only
+		// (#2284): no key, and the start fails immediately naming the hooks.
+		{"trust_dir_hooks_skills", map[string]string{".claude/skills/x/SKILL.md": skill}, agent.Spec{}, false, false},
+		{"trust_dir_hooks_agents", map[string]string{".claude/agents/x.md": subagent}, agent.Spec{}, false, false},
+		{"trust_dir_hooks_skills_settings", map[string]string{".claude/skills/x/SKILL.md": skill, ".claude/settings.json": hooks},
+			agent.Spec{}, false, false},
+		{"trust_dir_hooks_agents_settings", map[string]string{".claude/agents/x.md": subagent, ".claude/settings.json": hooks},
 			agent.Spec{}, false, false},
 		// The dialog the CLI draws next when the file is trusted, with one
 		// server and with three (#2224): see mcpDialog.

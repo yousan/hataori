@@ -105,6 +105,25 @@ var actionreasonScopes = []struct{ path, symbol, sites string }{
 	{"internal/core/deferred_proposal.go", "answerProposal", "assign-reason"},
 	{"internal/core/away.go", "heldRefusalReason", "return"},
 	{"internal/chat/show.go", "rowsFor", "machine_action-text"},
+	{"internal/chat/held_reason.go", "heldRefusedNotice", "return"},
+}
+
+// actionreasonCodeFamily is how one coded producer gives its codes: the
+// literal type its returns build, with the code first and the English words
+// last, whether parameters sit between them, the prefix that turns a code
+// into its entry, and the chat's map literal from codes to entries.
+type actionreasonCodeFamily struct {
+	literal string
+	params  bool
+	prefix  string
+	file    string
+	mapping string
+}
+
+// The coded producers, by their symbol in the inventory.
+var actionreasonCodeFamilies = map[string]actionreasonCodeFamily{
+	"proposalOutcome":   {"proposalReason", true, "actionreason.proposal.", "internal/chat/proposal_reason.go", "proposalReasonIDs"},
+	"heldRefusalReason": {"heldRefusal", false, "actionreason.held.", "internal/chat/held_reason.go", "heldReasonIDs"},
 }
 
 var actionreasonField = regexp.MustCompile(`\{\{\.([A-Za-z_][A-Za-z0-9_]*)\}\}`)
@@ -476,7 +495,10 @@ func actionreasonCheck(d actionreasonData) error {
 		return nil
 	}
 	sources := map[string]actionreasonSource{}
-	codes := map[string]string{}
+	codes := map[string]map[string]string{}
+	for symbol := range actionreasonCodeFamilies {
+		codes[symbol] = map[string]string{}
+	}
 	fallback := map[string]bool{}
 	for _, s := range d.inv.Sources {
 		e, ok := byID[s.ID]
@@ -525,7 +547,7 @@ func actionreasonCheck(d actionreasonData) error {
 			if err := actionreasonCode(s, nodes[0]); err != nil {
 				return err
 			}
-			codes[s.Code] = s.ID
+			codes[s.Symbol][s.Code] = s.ID
 		}
 	}
 	for _, fb := range d.inv.Fallbacks {
@@ -542,10 +564,12 @@ func actionreasonCheck(d actionreasonData) error {
 	if len(sources) != len(byID) {
 		return errors.New("inventory must cover every catalog entry exactly once")
 	}
-	if mapped, err := actionreasonChatCodes(); err != nil {
-		return err
-	} else if !reflect.DeepEqual(mapped, codes) {
-		return fmt.Errorf("chat maps reason codes %v; producers give %v", mapped, codes)
+	for symbol, family := range actionreasonCodeFamilies {
+		if mapped, err := actionreasonChatCodes(family); err != nil {
+			return err
+		} else if !reflect.DeepEqual(mapped, codes[symbol]) {
+			return fmt.Errorf("chat maps reason codes %v in %s; %s gives %v", mapped, family.mapping, symbol, codes[symbol])
+		}
 	}
 	for _, x := range d.inv.Exclusions {
 		if strings.TrimSpace(x.Why) == "" {
@@ -656,20 +680,28 @@ func actionreasonConsumers(id string, consumers []actionreasonSite) error {
 }
 
 // actionreasonCode checks that a coded producer's statement gives the
-// inventory's code as the first element of its proposalReason literal, the
+// inventory's code as the first element of its family's literal, the
 // parameters by the catalog's names, and that the code names the entry.
 func actionreasonCode(s actionreasonSource, n ast.Node) error {
-	if s.ID != "actionreason.proposal."+s.Code {
+	family, ok := actionreasonCodeFamilies[s.Symbol]
+	if !ok {
+		return fmt.Errorf("%s: %s gives no codes", s.ID, s.Symbol)
+	}
+	if s.ID != family.prefix+s.Code {
 		return fmt.Errorf("%s: code %q does not name its entry", s.ID, s.Code)
 	}
 	var lit *ast.CompositeLit
 	ast.Inspect(n, func(n ast.Node) bool {
-		if c, ok := n.(*ast.CompositeLit); ok && actionreasonFormat(c.Type) == "proposalReason" {
+		if c, ok := n.(*ast.CompositeLit); ok && actionreasonFormat(c.Type) == family.literal {
 			lit = c
 		}
 		return lit == nil
 	})
-	if lit == nil || len(lit.Elts) != 3 || actionreasonFormat(lit.Elts[0]) != strconv.Quote(s.Code) {
+	elts := 2
+	if family.params {
+		elts = 3
+	}
+	if lit == nil || len(lit.Elts) != elts || actionreasonFormat(lit.Elts[0]) != strconv.Quote(s.Code) {
 		return fmt.Errorf("%s: the statement does not give code %q", s.ID, s.Code)
 	}
 	want := map[string]string{}
@@ -677,7 +709,9 @@ func actionreasonCode(s actionreasonSource, n ast.Node) error {
 		want[strconv.Quote(param)] = expr
 	}
 	got := map[string]string{}
-	if params, ok := lit.Elts[1].(*ast.CompositeLit); ok {
+	if !family.params {
+		// No parameters: the code alone names the words.
+	} else if params, ok := lit.Elts[1].(*ast.CompositeLit); ok {
 		for _, el := range params.Elts {
 			if kv, ok := el.(*ast.KeyValueExpr); ok {
 				got[actionreasonFormat(kv.Key)] = actionreasonFormat(kv.Value)
@@ -692,10 +726,10 @@ func actionreasonCode(s actionreasonSource, n ast.Node) error {
 	return nil
 }
 
-// actionreasonChatCodes reads the chat's mapping of reason codes to entries,
-// the map literal proposalReasonIDs.
-func actionreasonChatCodes() (map[string]string, error) {
-	f, err := actionreasonFile("internal/chat/proposal_reason.go")
+// actionreasonChatCodes reads the chat's mapping of a family's reason codes
+// to entries, its map literal.
+func actionreasonChatCodes(family actionreasonCodeFamily) (map[string]string, error) {
+	f, err := actionreasonFile(family.file)
 	if err != nil {
 		return nil, err
 	}
@@ -706,30 +740,30 @@ func actionreasonChatCodes() (map[string]string, error) {
 		}
 		for _, spec := range gen.Specs {
 			v := spec.(*ast.ValueSpec)
-			if len(v.Names) != 1 || v.Names[0].Name != "proposalReasonIDs" || len(v.Values) != 1 {
+			if len(v.Names) != 1 || v.Names[0].Name != family.mapping || len(v.Values) != 1 {
 				continue
 			}
 			lit, ok := v.Values[0].(*ast.CompositeLit)
 			if !ok {
-				return nil, errors.New("proposalReasonIDs is not a map literal")
+				return nil, fmt.Errorf("%s is not a map literal", family.mapping)
 			}
 			m := map[string]string{}
 			for _, el := range lit.Elts {
 				kv, ok := el.(*ast.KeyValueExpr)
 				if !ok {
-					return nil, errors.New("proposalReasonIDs is not a map literal")
+					return nil, fmt.Errorf("%s is not a map literal", family.mapping)
 				}
 				k, err1 := strconv.Unquote(actionreasonFormat(kv.Key))
 				id, err2 := strconv.Unquote(actionreasonFormat(kv.Value))
 				if err1 != nil || err2 != nil {
-					return nil, errors.New("proposalReasonIDs holds a value that is not a literal")
+					return nil, fmt.Errorf("%s holds a value that is not a literal", family.mapping)
 				}
 				m[k] = id
 			}
 			return m, nil
 		}
 	}
-	return nil, errors.New("proposalReasonIDs disappeared")
+	return nil, fmt.Errorf("%s disappeared", family.mapping)
 }
 
 func TestActionReasonCatalogData(t *testing.T) {
@@ -812,6 +846,21 @@ func TestActionReasonCatalogRejectsChanges(t *testing.T) {
 			d.inv.Sources[i].Code = ""
 		}},
 		{"missing_fallback", func(d *actionreasonData) { d.inv.Fallbacks = nil }},
+		{"wrong_held_code", func(d *actionreasonData) {
+			i := slices.IndexFunc(d.inv.Sources, func(s actionreasonSource) bool { return s.Code == "not_open" })
+			d.inv.Sources[i].Code = "changed"
+		}},
+		{"missing_held_code", func(d *actionreasonData) {
+			i := slices.IndexFunc(d.inv.Sources, func(s actionreasonSource) bool { return s.Code == "unsafe" })
+			d.inv.Sources[i].Code = ""
+		}},
+		{"held_code_as_proposal_code", func(d *actionreasonData) {
+			i := slices.IndexFunc(d.inv.Sources, func(s actionreasonSource) bool { return s.Code == "not_allowed" })
+			d.inv.Sources[i].Code = "unauthorized"
+		}},
+		{"missing_held_fallback", func(d *actionreasonData) {
+			d.inv.Fallbacks = slices.DeleteFunc(d.inv.Fallbacks, func(fb actionreasonFallback) bool { return fb.ID == "actionreason.held.unknown" })
+		}},
 		{"fallback_with_params", func(d *actionreasonData) {
 			d.inv.Fallbacks = append(d.inv.Fallbacks, actionreasonFallback{ID: "actionreason.proposal.plugin_stopped", Why: "x",
 				Consumers: d.inv.Fallbacks[0].Consumers})
@@ -839,7 +888,7 @@ func TestActionReasonCatalogDetectsNewSourceBranch(t *testing.T) {
 	copyTree := func(edit func(path string, b []byte) []byte) string {
 		dir := t.TempDir()
 		for _, path := range []string{"internal/core/proposal.go", "internal/core/deferred_proposal.go", "internal/core/away.go",
-			"internal/core/attachments.go", "internal/chat/show.go", "internal/chat/proposal_reason.go"} {
+			"internal/core/attachments.go", "internal/chat/show.go", "internal/chat/proposal_reason.go", "internal/chat/held_reason.go"} {
 			b, err := os.ReadFile(filepath.Join(pristine, path))
 			if err != nil {
 				t.Fatal(err)

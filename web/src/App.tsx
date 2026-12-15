@@ -1,3 +1,4 @@
+import { linkedThread } from "./threadLink";
 import { unavailable } from "./machine";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { lang, t } from "./catalog";
@@ -55,12 +56,13 @@ export function App() {
   const [filter, setFilter] = useState("");
   const [stateFilter, setStateFilter] = useState<StateFilter[]>([]);
   const [density, setDensity] = useState<Density>(savedDensity);
-  const [tabs, setTabs] = useState<Tabs>(initialTabs);
+  const [initialThread] = useState(() => linkedThread(location.search));
+  const [tabs, setTabs] = useState<Tabs>(() => initialThread === null ? initialTabs : view(initialTabs, threadTab(initialThread)));
   // Clock renders must not reset TabBar's deliberate overflow scroll.
   const openTabs = useMemo(() => tabs.open.filter((k) => k !== allTab), [tabs.open]);
   // views is what each open thread's tab shows: the view it opened on, then
   // the person's choice, kept while the tab is open.
-  const [views, setViews] = useState<ReadonlyMap<TabKey, View>>(new Map());
+  const [views, setViews] = useState<ReadonlyMap<TabKey, View>>(() => initialThread === null ? new Map() : new Map([[threadTab(initialThread), "terminal"]]));
   const [split, setSplit] = useState<Split>(1);
   const [layout, setLayout] = useLayout();
   const [chosenShow, setChosenShow] = useShow();
@@ -125,8 +127,9 @@ export function App() {
   const [hosts, hostSkew] = useHostTerminals();
   // The rows of host terminals the tree and the narrow list show: idle
   // shell panes are hidden with asleep threads, and counted apart. A
-  // pane's tab and details still find it in hosts.
-  const shownHosts = hosts === null ? null : hosts.filter((h) => showsHost(showing, h, now + hostSkew));
+  // pane's tab and details still find it in hosts. A state selection does
+  // not show them: only the person's own choice does.
+  const shownHosts = hosts === null ? null : hosts.filter((h) => showsHost(chosenShow, h, now + hostSkew));
   // Counted apart: the threads the choice hides, and the idle shell panes.
   const hiddenHosts = (hosts?.length ?? 0) - (shownHosts?.length ?? 0);
   const host = (id: string) => hosts?.find((h) => hostID(h) === id);
@@ -272,7 +275,7 @@ export function App() {
   const narrow = useNarrow();
   const entry = (): number | null => {
     const n = (history.state as { hataoriThread?: unknown } | null)?.hataoriThread;
-    return typeof n === "number" ? n : null;
+    return typeof n === "number" ? n : initialThread;
   };
   const entryHost = (): string | null => {
     const h = (history.state as { hataoriHost?: unknown } | null)?.hataoriHost;
@@ -369,6 +372,7 @@ export function App() {
               mayAct={mayAct}
               now={now}
               onOpen={openNarrow}
+              offline={d.offline}
             />
           ) : (
             <ChannelNarrowList
@@ -496,6 +500,7 @@ export function App() {
                         attach={switchFor(k, paneThread(k)!.id)}
                         mayAct={mayAct}
                         onOpen={openWorkThread}
+                        offline={d.offline}
                       />
                     ) : (
                       <p className="empty">{t("pane.later")}</p>

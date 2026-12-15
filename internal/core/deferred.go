@@ -111,7 +111,15 @@ type DeferredBatch struct {
 	Data, Command  [][]byte
 	Digest, Result string
 	CompletedAt    int64
+	// Undecodable marks a frozen handoff whose stored batch no longer
+	// decodes. Only Number is set: no receiver receipt can be asked for.
+	Undecodable bool `json:"-"`
 }
+
+// UndecodableHandoffReason is recorded when a frozen handoff's stored batch no
+// longer decodes. Its bytes may have reached the receiver, so it fails rather
+// than being refused, and it is never sent again.
+const UndecodableHandoffReason = "the stored deferred handoff could not be decoded; delivery is unconfirmed and was not retried"
 
 type deferredRecord struct {
 	control.DeferredSend
@@ -131,6 +139,10 @@ type deferredReader interface {
 type undecodableDeferred struct{ error }
 
 func (e undecodableDeferred) Unwrap() error { return e.error }
+
+// undecodableDeferredReason is recorded when a record that was never sent is
+// refused because its stored data or batch no longer decodes.
+const undecodableDeferredReason = "stored deferred instruction could not be decoded"
 
 func isUndecodableDeferred(err error) bool {
 	var u undecodableDeferred
@@ -542,6 +554,12 @@ func (d *DeferredInputs) dispatch(ctx context.Context, n int64) error {
 	err := d.Core.Store.Update(ctx, func(tx *store.Tx) error {
 		var e error
 		r, e = readDeferred(ctx, tx, "id=?", n)
+		if isUndecodableDeferred(e) && (r.State == "queued" || r.State == "proposed") {
+			// No retry can decode it, and an open record blocks every later
+			// deferred instruction to its target: end it once. It was never
+			// sent, so it is refused, and its open proposal is closed.
+			return d.transitionTx(ctx, tx, &r, "refused", undecodableDeferredReason)
+		}
 		if e != nil {
 			return e
 		}

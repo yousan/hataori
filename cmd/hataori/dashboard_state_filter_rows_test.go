@@ -10,6 +10,15 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
+)
+
+// The host terminals of the state filter fixture: one tmux shell pane idle
+// for three days, which Active hides, and one used a minute ago, which it
+// shows. Host terminals have no state.
+const (
+	stateFilterIdlePane = "/dev/pts/901"
+	stateFilterBusyPane = "/dev/pts/902"
 )
 
 // Synthetic permitted dashboard data, not a chat-service or agent capture.
@@ -32,6 +41,11 @@ func stateFilterRowsBrowser(t *testing.T, lang string, width int) {
 			"links": []any{}, "title": "Synthetic " + state, "repo": "https://example.test/project",
 			"created": "2026-01-01T00:00:00Z", "updated": "2026-01-01T00:00:00Z"})
 	}
+	pane := func(device, id string, idle time.Duration) map[string]any {
+		return map[string]any{"device": device, "process": "zsh", "activity": time.Now().Add(-idle).UTC().Format(time.RFC3339),
+			"tmux": map[string]any{"pane": id, "session": "work", "window": id[1:], "index": "0", "attached": false}}
+	}
+	hostTerms := []any{pane(stateFilterIdlePane, "%1", 72*time.Hour), pane(stateFilterBusyPane, "%2", time.Minute)}
 	page := os.Getenv("HATAORI_STATE_FILTER_PAGE")
 	if page == "" {
 		page = "../../internal/dashboard/page"
@@ -84,7 +98,9 @@ func stateFilterRowsBrowser(t *testing.T, lang string, width int) {
 			answer(map[string]any{"may": false})
 		case "/api/dashboard-access":
 			answer(map[string]any{"may_decide": false})
-		case "/api/hostterminals", "/api/workspace":
+		case "/api/hostterminals":
+			answer(hostTerms)
+		case "/api/workspace":
 			w.WriteHeader(http.StatusForbidden)
 		case "/api/events":
 			if r.Method == http.MethodHead {
@@ -110,6 +126,10 @@ func stateFilterRowsBrowser(t *testing.T, lang string, width int) {
 	b.until("permitted state counts without a chat layout", `document.querySelectorAll('.counts [data-count]').length === 9`)
 	b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": 844, "deviceScaleFactor": 1, "mobile": false})
 	b.until("requested sidebar layout", fmt.Sprintf(`!!document.querySelector('.channel-narrow-list') === %t`, width == 390))
+	// Before any choice is kept, and again once Active is kept.
+	stateRoundTripKeepsShow(b, width)
+	b.chooseShow("active")
+	stateRoundTripKeepsShow(b, width)
 	choices := []string{"closed", "removed", "asleep", "creating", "idle", "running", "waiting", "failed", "attention"}
 	if width == 390 {
 		choices[0], choices[1] = choices[1], choices[0]
@@ -158,6 +178,57 @@ func stateFilterRowsBrowser(t *testing.T, lang string, width int) {
 	if len(unexpected) > 0 {
 		t.Fatalf("presentation filters made unexpected requests: %v", unexpected)
 	}
+}
+
+// stateRoundTripKeepsShow checks that, from Active, a state selected and
+// cleared again, by the footer and by the popover, returns to Active
+// without writing the person's saved Active/All choice, and that while it
+// is selected the idle shell pane Active hides is not added (#2044).
+func stateRoundTripKeepsShow(b *browser, width int) {
+	b.t.Helper()
+	hosts := ".tree [data-node=host] [data-host]"
+	if width == 390 {
+		hosts = ".narrow-list [data-host]"
+	} else {
+		b.unfoldHosts()
+	}
+	var saved any
+	b.eval(`localStorage.getItem('hataori.show')`, &saved)
+	keep, err := json.Marshal(saved)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	noIdlePane := func(what string) {
+		b.t.Helper()
+		b.until(what, fmt.Sprintf(`(() => {
+			const shown = [...document.querySelectorAll(%q)].map(e => e.dataset.host);
+			return shown.includes(%q) && !shown.includes(%q);
+		})()`, hosts, stateFilterBusyPane, stateFilterIdlePane))
+	}
+	selected := func(what, state string) {
+		b.t.Helper()
+		b.until(what, fmt.Sprintf(`document.querySelector('.counts [data-count=%s] button').getAttribute('aria-pressed') === 'true' &&
+			document.querySelector('.show').dataset.show === 'all'`, state))
+		noIdlePane(what + " adds no idle shell pane")
+	}
+	activeAgain := func(what string) {
+		b.t.Helper()
+		b.until(what, fmt.Sprintf(`document.querySelector('.show').dataset.show === 'active' &&
+			!document.querySelector('.counts button[aria-pressed=true]') &&
+			JSON.stringify(localStorage.getItem('hataori.show')) === %q`, keep))
+		noIdlePane(what + " hides the idle shell pane")
+	}
+	activeAgain("Active before a state is selected")
+	b.click(`.counts [data-count=running] button`)
+	selected("a footer state", "running")
+	b.click(`.counts [data-count=running] button`)
+	activeAgain("clearing the footer state returns to the saved Active")
+	b.openSidebarFilters()
+	b.click(`[data-filter-state=asleep]`)
+	selected("a popover state", "asleep")
+	b.click(`[data-filter-state=asleep]`)
+	activeAgain("clearing the popover state returns to the saved Active")
+	b.click(`.filter-popover [popovertargetaction=hide]`)
 }
 
 func stateFilterRowsMatch(t *testing.T, b *browser, state string, width int) {

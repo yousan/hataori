@@ -1,12 +1,16 @@
 package chat
 
 import (
+	"context"
 	"embed"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"sync"
 
 	"github.com/yousan/hataori/internal/chat/textcatalog"
+	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/core"
 )
 
 //go:embed textcatalog/data/agentswitch.json
@@ -25,6 +29,8 @@ var loadAgentSwitchText = sync.OnceValues(func() (*textcatalog.Catalog, error) {
 type agentSwitchLine string
 
 const (
+	// agentSwitchSwitched: the thread switched to the requested agent.
+	agentSwitchSwitched agentSwitchLine = "switched"
 	// agentSwitchMoved: the thread moved to the agent because its own
 	// agent's usage window is used up.
 	agentSwitchMoved agentSwitchLine = "moved"
@@ -37,6 +43,7 @@ const (
 )
 
 var agentSwitchLineIDs = map[agentSwitchLine]string{
+	agentSwitchSwitched:   "agentswitch.switched",
 	agentSwitchMoved:      "agentswitch.moved",
 	agentSwitchPending:    "agentswitch.pending",
 	agentSwitchNotApplied: "agentswitch.not_applied",
@@ -85,4 +92,35 @@ func agentSwitchText(language string, kind agentSwitchLine, agent, reason string
 		params["reason"] = text
 	}
 	return catalog.Render(id, language, params)
+}
+
+// agentSwitchedLine renders an agent switch in the scope's language. A recorded
+// worker fallback move keeps its usage-window line; other switches name the
+// requested agent. Other replacement reasons keep their existing line.
+func (f *FrontEnd) agentSwitchedLine(ctx context.Context, e control.Event) (string, bool, error) {
+	var d struct {
+		NewSession int64  `json:"new_session"`
+		Reason     string `json:"reason"`
+		Agent      string `json:"agent"`
+	}
+	if json.Unmarshal(e.Data, &d) != nil || d.Reason != core.ReasonAgentSwitched || d.NewSession == 0 || e.Thread == 0 {
+		return "", false, nil
+	}
+	sid, ok, err := core.WorkerFallbackMove(ctx, f.Outbox.Store.DB, e.Scope, e.Thread)
+	if err != nil {
+		return "", false, err
+	}
+	kind := agentSwitchSwitched
+	if ok && sid == d.NewSession {
+		kind = agentSwitchMoved
+	}
+	language, err := f.ScopeLanguage(e.Scope)
+	if err != nil {
+		language = "en"
+	}
+	text, err := agentSwitchText(language, kind, d.Agent, "")
+	if err != nil {
+		return "", false, err
+	}
+	return text, true, nil
 }

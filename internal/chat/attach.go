@@ -45,7 +45,7 @@ func (f *FrontEnd) attach(ctx context.Context, conv surface.Conversation, author
 		if reply == nil {
 			return nil
 		}
-		return f.notice(ctx, conv, key, 0, surface.Message{Text: f.attachLine(conv.Channel, id, params, english), ReplyTo: reply})
+		return f.notice(ctx, conv, key, 0, surface.Message{Text: f.commandLine(conv.Channel, id, params, english), ReplyTo: reply})
 	}
 	if err != nil || n <= 0 {
 		return answer("command.attach.usage", nil, "Usage: /attach <number>, the number of a hataori thread.")
@@ -76,7 +76,7 @@ func (f *FrontEnd) attach(ctx context.Context, conv surface.Conversation, author
 		return answer("command.attach.already", thread, fmt.Sprintf("Thread #%d is shown here already.", n))
 	}
 	if here != conv {
-		if err := f.notice(ctx, here, key, 1, surface.Message{Text: f.attachLine(here.Channel, "command.attach.too", thread, fmt.Sprintf("Thread #%d is shown here too.", n))}); err != nil {
+		if err := f.notice(ctx, here, key, 1, surface.Message{Text: f.commandLine(here.Channel, "command.attach.too", thread, fmt.Sprintf("Thread #%d is shown here too.", n))}); err != nil {
 			return err
 		}
 	}
