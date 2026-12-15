@@ -111,12 +111,13 @@ Status words: **implemented** (code reaches presentation on inspected main),
 | R14c: start refused before a thread exists ([`frontend.go`](../../internal/chat/frontend.go) `start`, `refuseEffort`) | None: a targeted machine start refused with `session.ErrRefused`/`surface.ErrRefused` posts `startErr.Error()` (opaque); an unknown effort posts the quoted effort and the allowed list. R9 covers the plugin-stopped refusal (`refuseStopped`) | No thread or event: one outbox row keyed by event 0 and the trigger's number | English `Nothing was started: ` + error text, or `Nothing was started: effort "<x>" is not one of <list>.`; no catalog entry | S20 (current English replies only) | NOT IMPLEMENTED |
 | R15: `/stop` command replies ([`commands.go`](../../internal/chat/commands.go) `stopTurn`) | No reason code: the core's result selects `command.stop.not_thread`, `pending`, `not_interrupted`, `error`, `stopped`, `not_running`; parameters `thread` and, for `not_running`, `state` (via `commandState`). `ErrForbidden` posts nothing; `error` hides the error, which goes to the log | Live result; the command's execution marker `stop:<id>` stops it once but is deleted on the generic `error` outcome so a redelivery retries; its reply is a notice keyed by the command id, posted through the outbox | [`commandLine`](../../internal/chat/command_text.go) in the channel's scope language, English constant on a language or catalog error | S16 | Implemented |
 
-Note A: for an uncoded skipped file, `attachmentReasonText` returns the stored
-`reason` unchanged, while the [protocol `input` text](../protocol.md#event-input)
-says a front end shows a generic reason for a file without a code. Both forbid
-translating `reason`. The runtime consumer does not exist yet, so neither rule is
-observable; the parent integration owner must reconcile them before O2/H1 for
-R7 can pass. This document does not choose one.
+Note A (resolved by [PR #2550](https://github.com/yousan/hataori/pull/2550),
+fixing [#2549](https://github.com/yousan/hataori/issues/2549)): the
+[protocol `input` text](../protocol.md#event-input) agrees with
+`attachmentReasonText`: an uncoded skipped file's stored `reason` is shown
+unchanged, never translated or classified into a code. An unknown non-empty
+code uses the generic reason. The runtime consumer does not exist yet;
+O2/H1 for R7 still require integration evidence and remain NOT RUN.
 
 ## Paired observations
 
@@ -211,7 +212,7 @@ failure or an unrelated failure is not evidence. Never disable the observer.
 
 Missing integration seams, each NOT IMPLEMENTED on the inspected main: R1's
 English wrapper; R2's deferred code; R5's runner codes; R6's pending wiring
-(PR #2432); R7's chat consumer and note A; R8's `attachmentreason.refused.copies`
+(PR #2432); R7's chat consumer; R8's `attachmentreason.refused.copies`
 consumer; R10b's supervisor limit notice; R10c's turn failure lines and the
 unused `thread.failure.*` entries; R11/R12's delivery lines and the unused
 `delivery.input_*` entries; R13b's stopping edit and the unused
