@@ -25,8 +25,14 @@ import (
 // is not one it knows, with every file trusted too, which must not make it
 // answer.
 func TestTrustDialogsOf2_1_346(t *testing.T) {
-	dirs, err := filepath.Glob("testdata/2.1.346/trust_*")
-	if err != nil || len(dirs) < 41 {
+	replayLiveTrustRuns(t, "2.1.346", 41)
+}
+
+// replayLiveTrustRuns replays every trust_* capture of version, of which
+// there are at least least, as TestTrustDialogsOf2_1_346 says.
+func replayLiveTrustRuns(t *testing.T, version string, least int) {
+	dirs, err := filepath.Glob(filepath.Join("testdata", version, "trust_*"))
+	if err != nil || len(dirs) < least {
 		t.Fatalf("captures %v: %v", dirs, err)
 	}
 	keyNames := map[string]string{`"\x1b[B"`: "down", `"\r"`: "enter"}
@@ -49,7 +55,7 @@ func TestTrustDialogsOf2_1_346(t *testing.T) {
 			if len(recorded) > 0 {
 				spec = agent.Spec{}
 			}
-			keys, events := replayTrustOf(t, "2.1.346", name, spec)
+			keys, events := replayTrustOf(t, version, name, spec)
 			if keys != strings.Join(wantKeys, " ") {
 				t.Fatalf("keys %q; the live run sent %q", keys, wantKeys)
 			}

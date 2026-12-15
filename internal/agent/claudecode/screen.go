@@ -41,7 +41,9 @@ import (
 // sent, and the start fails at once as blocked at start, naming them.
 // Hooks declared in .claude/skills or .claude/agents (2.1.341, #2284)
 // get a refusal only: no key, even when settings files are trusted. Support
-// for answering a dialog that names directories stays in #855.
+// for answering a dialog that names directories stays in #855. The warning
+// 2.1.347 adds of skills, agents, plugins, MCP servers and memory
+// (capabilities, #2535) is read but changes no answer.
 //
 // The first input (#178): SessionStart is reported before the CLI reads its
 // terminal as keys. Input written in between reaches the terminal's line
@@ -64,14 +66,38 @@ import (
 
 // trustHeader is the start of the dialog's text, with the workspace's path in
 // place of %s, its lines joined by single spaces. Warnings and the line
-// naming files, if any, come between it and trustGuide, the last line above
-// the choices.
+// naming files, if any, come between it and the guide (one of trustGuides),
+// the last line above the choices.
 const trustHeader = "Accessing workspace: %s Quick safety check: Is this a project you created or one you trust? " +
 	"(Like your own code, a well-known open source project, or work from your team). If not, " +
 	"take a moment to review what's in this folder first. " +
 	"Claude Code'll be able to read, edit, and execute files here."
 
 const trustGuide = "Security guide"
+
+// trustGuides are the guide as the CLI writes it: alone up to 2.1.346, and
+// since 2.1.347 behind a sentence on the same line (#2535, testdata/2.1.347/
+// trust_*). The longer one comes first, so that cutting it off leaves no part
+// of the sentence behind.
+var trustGuides = []string{
+	"Files here can run code and change settings without asking. " + trustGuide,
+	trustGuide,
+}
+
+// cutGuide cuts the guide off the end of the dialog's last passage above the
+// choices: before is what stands in front of it, "" when the passage is the
+// guide alone. ok is false when the passage does not end with the guide.
+func cutGuide(text string) (before string, ok bool) {
+	for _, g := range trustGuides {
+		if text == g {
+			return "", true
+		}
+		if before, ok = strings.CutSuffix(text, " "+g); ok {
+			return before, true
+		}
+	}
+	return "", false
+}
 
 // The line of the dialog that names the files trusting the folder loads,
 // as 2.1.328 writes it: "Trusting this folder loads .claude/settings.json.",
@@ -137,6 +163,67 @@ const (
 	hooksWarning   = "⚠ This folder configures hooks that can run commands without asking, declared in "
 	permissionsEnd = "These will apply without asking. Only proceed if you trust this configuration."
 )
+
+// The warning 2.1.347 draws in bold right below the hooks warning, or where
+// that would be, naming what else trusting the folder turns on (#2535,
+// testdata/2.1.347/trust_adds_*, trust_dir_hooks_*): one or more of
+// capabilities, in this order, as a list "a", "a and b" or "a, b, ..., and
+// e". The first two come from .claude/skills, .claude/commands and
+// .claude/agents, which the dialog of 2.1.346 did not mention and the codec
+// answered all the same; the others come from a settings file that the line
+// naming the files names, and that Spec.TrustFiles decides on as before. So
+// the warning changes no answer: it is only read, and any other text there is
+// a dialog the codec does not know.
+const capabilitiesPrefix = "⚠ This folder "
+
+var capabilities = []string{
+	"adds skills or plugins",
+	"adds agents",
+	"configures plugins",
+	"pre-approves MCP servers",
+	"changes where memory is saved",
+}
+
+// capabilitiesWarning reports whether text is that warning.
+func capabilitiesWarning(text string) bool {
+	list, ok := strings.CutPrefix(text, capabilitiesPrefix)
+	if !ok {
+		return false
+	}
+	items := strings.Split(list, ", ")
+	if n := len(items); n == 1 {
+		items = strings.Split(list, " and ")
+		if len(items) > 2 {
+			return false
+		}
+	} else if last, ok := strings.CutPrefix(items[n-1], "and "); n < 3 || !ok {
+		return false
+	} else {
+		items[n-1] = last
+	}
+	next := 0 // the index in capabilities the next item may have at the least
+	for _, item := range items {
+		i := slices.Index(capabilities, item)
+		if i < next {
+			return false // unknown, repeated or out of order
+		}
+		next = i + 1
+	}
+	return true
+}
+
+// cutCapabilities cuts the capabilities warning off the end of a passage in
+// bold, which holds the hooks warning before it, if any: rest is what stands
+// in front of it.
+func cutCapabilities(text string) (rest string) {
+	if capabilitiesWarning(text) {
+		return ""
+	}
+	if i := strings.LastIndex(text, " ⚠ "); i >= 0 && capabilitiesWarning(text[i+1:]) {
+		return text[:i]
+	}
+	return text
+}
 
 var (
 	permissionsWarning = regexp.MustCompile(`^⚠ This folder pre-approves (?:1 tool permission|[0-9]+ tool permissions) in ([^:]+):$`)
@@ -223,8 +310,8 @@ func readTrustDialog(screen []screenLine, dir string, declarations func([]screen
 			footer = i
 		}
 	}
-	if footer < 0 || footer != len(lines)-1 {
-		return 0, 0, nil, false // the footer is the dialog's last line
+	if footer < 0 || !folderBelow(lines[footer+1:], dir) {
+		return 0, 0, nil, false // the footer is the dialog's last line, but for folderPrefix
 	}
 	// The choices: the lines just above the blank line above the footer.
 	end := footer - 1
@@ -275,6 +362,25 @@ func readTrustDialog(screen []screenLine, dir string, declarations func([]screen
 	return cursor, yes, files, true
 }
 
+// folderPrefix starts the line 2.1.347 draws below the footer of a dialog
+// taller than the terminal, whose header has scrolled out of sight: "Folder:
+// " and the workspace's path, in bold (#2535, testdata/2.1.347/
+// trust_warnings_all_*).
+const folderPrefix = "Folder:"
+
+// folderBelow reports whether the lines below the footer are none, or that
+// line for the workspace dir. The path may be wrapped, so it is compared
+// without spaces, as in the header.
+func folderBelow(lines []string, dir string) bool {
+	if len(lines) == 0 {
+		return true
+	}
+	return dir != "" && withoutSpaces(strings.Join(lines, " ")) == folderPrefix+withoutSpaces(dir)
+}
+
+// withoutSpaces is s without its white space.
+func withoutSpaces(s string) string { return strings.Join(strings.Fields(s), "") }
+
 // isRule reports whether a line is a rule, as the dialog draws one at its
 // top.
 func isRule(line string) bool {
@@ -303,12 +409,12 @@ func dialogFiles(lines []screenLine, dir string) (files []string, ok bool) {
 	if !ok || len(passages) != 1 {
 		return nil, false
 	}
-	if passages[0].text == trustGuide {
-		return nil, len(declared) == 0
-	}
-	line, ok := strings.CutSuffix(passages[0].text, " "+trustGuide)
+	line, ok := cutGuide(passages[0].text)
 	if !ok {
 		return nil, false
+	}
+	if line == "" {
+		return nil, len(declared) == 0
 	}
 	files = loadedFiles(line)
 	for _, f := range declared {
@@ -335,20 +441,25 @@ func dialogPassages(lines []screenLine, dir string) ([]passage, bool) {
 }
 
 // directoryHookFiles reads only the four shapes captured in 2.1.341's
-// trust_dir_hooks_*: one known directory, alone or with settings.json.
+// trust_dir_hooks_*: one known directory, alone or with settings.json, and
+// the same in 2.1.347, with the capabilities warning below the hooks warning.
 // Other declarations or surrounding text retain the unknown-screen behavior.
 func directoryHookFiles(lines []screenLine, dir string) ([]string, bool) {
 	passages, ok := dialogPassages(lines, dir)
 	if !ok || len(passages) != 2 || !passages[0].bold || passages[1].bold {
 		return nil, false
 	}
+	hooks := cutCapabilities(passages[0].text)
+	line, ok := cutGuide(passages[1].text)
+	if !ok {
+		return nil, false
+	}
 	for _, directory := range []string{".claude/skills", ".claude/agents"} {
-		if passages[0].text == hooksWarning+directory && passages[1].text == trustGuide {
+		if hooks == hooksWarning+directory && line == "" {
 			return []string{directory}, true
 		}
 		const settings = ".claude/settings.json"
-		if passages[0].text == hooksWarning+settings+" and "+directory &&
-			passages[1].text == loadsPrefix+settings+" (runs commands). "+trustGuide {
+		if hooks == hooksWarning+settings+" and "+directory && line == loadsPrefix+settings+" (runs commands)." {
 			return []string{settings, directory}, true
 		}
 	}
@@ -367,8 +478,7 @@ func headerMatches(text, dir string) bool {
 		return false
 	}
 	path, ok = strings.CutSuffix(path, parts[1])
-	nospace := func(s string) string { return strings.Join(strings.Fields(s), "") }
-	return ok && nospace(path) == nospace(dir)
+	return ok && withoutSpaces(path) == withoutSpaces(dir)
 }
 
 // A passage is what stands between two changes of weight below the dialog's
@@ -423,12 +533,17 @@ func warnings(passages []passage) (declared []string, below []passage, ok bool) 
 		return nil, nil, false
 	}
 	if len(passages) > 0 && passages[0].bold {
-		list, found := strings.CutPrefix(passages[0].text, hooksWarning)
-		files := fileList(warningList, list)
-		if !found || files == nil {
-			return nil, nil, false
+		// The hooks warning, the capabilities warning or both: their lines
+		// are all in bold, so they make one passage.
+		if hooks := cutCapabilities(passages[0].text); hooks != "" {
+			list, found := strings.CutPrefix(hooks, hooksWarning)
+			files := fileList(warningList, list)
+			if !found || files == nil {
+				return nil, nil, false
+			}
+			declared = append(declared, files...)
 		}
-		declared, passages = append(declared, files...), passages[1:]
+		passages = passages[1:]
 	}
 	return declared, passages, true
 }
@@ -1197,9 +1312,10 @@ func blockedDialogText(reason string, screen []string, version string) string {
 // dialogBody is the trust dialog's text from its warning on, as the screen
 // shows it, without the blank lines: "Claude Code'll be able to read,
 // edit, and execute files here.", the lines naming the files, the guide's
-// link and the choices. The warning is found by the start of its first
-// line, so a sentence the terminal wrapped is kept whole; without it, the
-// text from the line naming the files on.
+// link and the choices, up to the footer: the workspace's path that 2.1.347
+// may draw below it is left out, as the header is. The warning is found by
+// the start of its first line, so a sentence the terminal wrapped is kept
+// whole; without it, the text from the line naming the files on.
 func dialogBody(screen []string) []string {
 	lines := trimLines(screen)
 	from := -1
@@ -1224,6 +1340,11 @@ func dialogBody(screen []string) []string {
 	for _, l := range lines[from:] {
 		if l != "" {
 			out = append(out, l)
+		}
+	}
+	for i := len(out) - 1; i >= 0; i-- {
+		if slices.Contains(trustFooters, out[i]) {
+			return out[:i+1]
 		}
 	}
 	return out
