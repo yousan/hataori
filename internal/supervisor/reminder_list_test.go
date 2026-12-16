@@ -189,10 +189,16 @@ func TestOpenReminderListRetainsOriginAfterRestart(t *testing.T) {
 	check(0, append(conversation, self...), nil)
 	check(older, nil, []ReminderListEntry{{Number: clean, Due: due}, {Number: marked, Due: due}, {Number: ownMarked, Due: due}})
 
-	// Due selection and delivery still receive the original notes. Preparing
-	// a due wake must quote both marked reminders, never their list projection.
+	// Due selection and delivery still receive the original notes. The clean
+	// one comes first, alone; the marked ones in a wake of their own, which
+	// must quote both, never their list projection.
 	text := prepared(t, c, m, 0, due.Add(time.Minute))
-	if strings.Count(text, "> private-note-marker\n") != 2 || !strings.Contains(text, "> clean-note\n") {
+	if strings.Contains(text, "private-note-marker") || !strings.Contains(text, "> clean-note\n") {
+		t.Fatalf("due delivery of the clean reminder:\n%s", text)
+	}
+	exec(t, c, fmt.Sprintf(`UPDATE supervisor_reminders SET state = 'given' WHERE id = %d`, clean))
+	text = prepared(t, c, m, 0, due.Add(time.Minute))
+	if strings.Count(text, "> private-note-marker\n") != 2 || strings.Contains(text, "clean-note") {
 		t.Fatalf("due delivery lost source notes:\n%s", text)
 	}
 }
