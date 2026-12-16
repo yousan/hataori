@@ -22,14 +22,14 @@ func prepareCommandDescriptions(catalog *textcatalog.Catalog, specs []surface.Co
 		return nil, fmt.Errorf("command descriptions: missing catalog")
 	}
 	// Explicitly bound support to the catalogued names. A future catalog entry
-	// alone must not invent support for /model or agent-switch options.
+	// alone must not invent support for /model or other options.
 	options := map[string][]string{
 		"new":       {"repository", "prompt", "machine", "model", "effort"},
 		"stop":      {},
 		"status":    {},
 		"dashboard": {"action", "reference", "version", "listen", "scope", "route"},
 		"attach":    {"number"},
-		"agent":     {},
+		"agent":     {"agent", "model", "effort"},
 	}
 	if specs == nil {
 		return nil, nil
@@ -53,7 +53,7 @@ func prepareCommandDescriptions(catalog *textcatalog.Catalog, specs []surface.Co
 				return nil, fmt.Errorf("command descriptions: unknown option %q for command %q", arg.Name, spec.Name)
 			}
 			var params map[string]string
-			if spec.Name == "new" && arg.Name == "effort" {
+			if (spec.Name == "new" || spec.Name == "agent") && arg.Name == "effort" {
 				params = map[string]string{"efforts": strings.Join(Efforts, ", ")}
 			}
 			text, err := renderCommandDescription(catalog, id+"."+arg.Name, language, params)

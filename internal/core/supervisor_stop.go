@@ -18,7 +18,9 @@ import (
 // notice of the stop says why; the first wake after it carries the message,
 // with the lines of its files. For the loop guard one in the supervisor's
 // own thread is a person's message there as of when it was written
-// (supervisor_held_resets); one in a conversation is none, as when not held.
+// (supervisor_held_resets); held conversation messages retain their existing
+// no-reset behavior. The own-thread boundaries are retained across later home
+// changes so the loop guard can resolve each worker at the time it was held.
 //
 // The limit stops the thread while the scope's supervisor waker keeps its
 // stop (supervisor_stops), and also from the thread's turn end that failed
@@ -53,15 +55,15 @@ func (c *Core) limitHeldTx(ctx context.Context, tx *store.Tx, scope string, id c
 		return false, err
 	}
 	if control.ThreadKind(kind) != control.KindSupervisor {
-		// A message in a conversation is no reset of the loop guard, held or
-		// not: the guard reads only the supervisor's own threads.
+		// Held conversation messages keep their existing no-reset behavior;
+		// only an own-thread held message gets a durable reset boundary.
 		return true, nil
 	}
 	// It writes no event, so the loop guard reads it as a reset here, as of
 	// when it was written: after the last event so far (#1852).
 	_, err = tx.ExecContext(ctx, `INSERT INTO supervisor_held_resets (scope, pos)
 		SELECT ?, coalesce(max(pos), 0) FROM events WHERE true
-		ON CONFLICT (scope) DO UPDATE SET pos = max(pos, excluded.pos)`, scope)
+		ON CONFLICT (scope, pos) DO NOTHING`, scope)
 	if err != nil {
 		return false, fmt.Errorf("core: send to %v: keeping it for the loop guard: %w", id, err)
 	}

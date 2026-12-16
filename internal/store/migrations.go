@@ -962,6 +962,7 @@ var migrations = []Migration{
 	)},
 	pendingSwitchMigration,
 	supervisorHeldResetMigration,
+	supervisorHeldResetHistoryMigration,
 	{Name: "pending_agent_switch_requests", Up: execAll(
 		`CREATE TABLE pending_agent_switch_requests (
 			thread_id INTEGER PRIMARY KEY REFERENCES threads(id),

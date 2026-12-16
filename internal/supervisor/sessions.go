@@ -377,6 +377,8 @@ func (s *Sessions) apiOf(scope string, thread control.ThreadID, autonomy string,
 		f.key = key
 		api = f
 	}
+	// Outside the file tools, whose own thread reads give nobody text.
+	api = &reading{API: api, store: s.Core.Store, reader: thread, key: key}
 	if autonomy == Watch {
 		api = &watching{API: api, scope: scope, log: s.Log}
 	}
