@@ -101,6 +101,10 @@ func TestAwayHeldInputStopRestartOrderAndUncheckedRefusals(t *testing.T) {
 	if notices != 1 {
 		t.Fatalf("notices=%d", notices)
 	}
+	notice := f.eventsOf(t, id, "machine_action")[0]
+	if notice["action"] != "held" || notice["state"] != "pending" || notice["reason_code"] != "machine_unavailable" || notice["reason"] != "The machine is unavailable; accepted actions wait for reconciliation. No pending stop has stopped anything." {
+		t.Fatalf("pending notice changed: %v", notice)
+	}
 	if len(f.runner.calls) != 0 {
 		t.Fatalf("away dispatched %v", f.runner.calls)
 	}
