@@ -142,6 +142,7 @@ func TestBotMessageContentWireAdversarialRootNeverSuppliesBody(t *testing.T) {
 	for _, change := range []func(map[string]any){
 		func(ev map[string]any) { messageAddressObject(ev, "root")["ts"] = "1000000002.000001" },
 		func(ev map[string]any) { messageAddressObject(ev, "root")["channel"] = "conflicting-channel" },
+		func(ev map[string]any) { messageAddressObject(ev, "root")["channel_type"] = "im" },
 		func(ev map[string]any) { messageAddressObject(ev, "root")["thread_ts"] = "1000000002.000001" },
 		func(ev map[string]any) { delete(ev, "thread_ts") },
 	} {

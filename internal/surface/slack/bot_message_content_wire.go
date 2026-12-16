@@ -42,6 +42,9 @@ func decodeBotMessageContentWire(in messageAddressWireInput, data []byte) (messa
 		if ev.ChannelType.value == "" {
 			return messageContentFacts{}, errMessageAddressMalformed
 		}
+		if root := ev.Root.obj; root != nil && root.ChannelType.set && root.ChannelType.value != ev.ChannelType.value {
+			return messageContentFacts{}, errMessageAddressIdentity
+		}
 		address.ChannelType = ev.ChannelType.value
 		address.Direct = address.ChannelType == "im"
 	}
