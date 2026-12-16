@@ -14,9 +14,11 @@ import (
 	"github.com/yousan/hataori/internal/agent"
 	"github.com/yousan/hataori/internal/agent/fake"
 	"github.com/yousan/hataori/internal/host"
+	"github.com/yousan/hataori/internal/proctest"
 )
 
 func TestMain(m *testing.M) {
+	proctest.EndWithTest()
 	if len(os.Args) > 2 && os.Args[1] == "report-test-role" {
 		switch os.Args[2] {
 		case "host":
