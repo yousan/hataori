@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -445,7 +446,40 @@ func readGolden(t *testing.T, path string) map[string][]byte {
 	return messages
 }
 
-func readSums(t *testing.T) map[string]string {
+// writeGolden creates a new archive in name order. Only this call's newly
+// created, incomplete file is removed on failure; existing files stay untouched.
+func writeGolden(path string, messages map[string][]byte) (err error) {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		f.Close()
+		if err != nil {
+			if removeErr := os.Remove(path); removeErr != nil {
+				err = fmt.Errorf("%w; remove incomplete archive: %v", err, removeErr)
+			}
+		}
+	}()
+	names := make([]string, 0, len(messages))
+	for name := range messages {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	e := json.NewEncoder(f)
+	e.SetEscapeHTML(false)
+	for _, name := range names {
+		if err := e.Encode(struct {
+			Name string `json:"name"`
+			Data string `json:"data"`
+		}{Name: name, Data: string(messages[name])}); err != nil {
+			return err
+		}
+	}
+	return f.Close()
+}
+
+func readSums(t *testing.T) (map[string]string, []byte) {
 	t.Helper()
 	sums := map[string]string{}
 	b, err := os.ReadFile(sumsFile)
@@ -457,14 +491,14 @@ func readSums(t *testing.T) map[string]string {
 			sums[v] = s
 		}
 	}
-	return sums
+	return sums, b
 }
 
 // The encodings are those of the golden files of this version, and no
 // version's golden files changed since its checksum was recorded.
 func TestGolden(t *testing.T) {
 	ex := examples(t)
-	sums := readSums(t)
+	sums, manifest := readSums(t)
 	if *update {
 		if _, recorded := sums[Version]; recorded {
 			t.Fatalf("version %s is recorded in %s: change the version before writing new golden files", Version, sumsFile)
@@ -473,16 +507,38 @@ func TestGolden(t *testing.T) {
 		for name, v := range ex {
 			messages[name] = encode(v)
 		}
-		if err := golden.Write(goldenFile, messages); err != nil {
-			t.Fatal(err)
-		}
-		f, err := os.OpenFile(sumsFile, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
+		f, err := os.CreateTemp(filepath.Dir(sumsFile), ".SUMS-*")
 		if err != nil {
 			t.Fatal(err)
 		}
-		sums[Version] = messageSum(messages)
-		fmt.Fprintf(f, "%s %s\n", Version, sums[Version])
-		f.Close()
+		defer os.Remove(f.Name())
+		defer f.Close()
+		sum := messageSum(messages)
+		if err := writeGolden(goldenFile, messages); os.IsExist(err) {
+			// A previous attempt may have written the archive but failed to
+			// append SUMS. Register it only if every name and byte matches.
+			if messageSum(readGolden(t, goldenFile)) != sum {
+				t.Fatalf("unrecorded archive %s differs from the new examples", goldenFile)
+			}
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		manifest = append(manifest, []byte(fmt.Sprintf("%s %s\n", Version, sum))...)
+		if _, err := f.Write(manifest); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Chmod(0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		// Publish only the complete manifest. A failed write must leave all
+		// frozen checksums intact and the new version safe to retry.
+		if err := os.Rename(f.Name(), sumsFile); err != nil {
+			t.Fatal(err)
+		}
+		sums[Version] = sum
 	}
 	messages := readGolden(t, goldenFile)
 	if len(messages) != len(ex) {
@@ -583,7 +639,7 @@ func TestGoldenUpdate(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	sums := readSums(t)
+	sums, _ := readSums(t)
 	var manifest bytes.Buffer
 	for version, sum := range sums {
 		if version == Version {
@@ -611,12 +667,34 @@ func TestGoldenUpdate(t *testing.T) {
 		cmd.Dir = root
 		return cmd.CombinedOutput()
 	}
+	path := filepath.Join(dir, Version+".jsonl")
+	if os.Geteuid() != 0 {
+		if err := os.Chmod(dir, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := run(); err == nil {
+			t.Fatalf("update in a read-only fixture directory succeeded:\n%s", out)
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("failed update left an archive: %v", err)
+		}
+		if err := os.Chmod(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if out, err := run(); err != nil {
 		t.Fatalf("freeze new version: %v\n%s", err, out)
 	}
-	path := filepath.Join(dir, Version+".jsonl")
 	if got := messageSum(readGolden(t, path)); got != sums[Version] {
 		t.Fatal("new archive does not contain the original messages")
+	}
+	// Simulate an interrupted attempt after the archive was written but
+	// before SUMS was updated. An identical archive must permit a retry.
+	if err := os.WriteFile(filepath.Join(root, sumsFile), manifest.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(); err != nil {
+		t.Fatalf("retry with a complete unrecorded archive: %v\n%s", err, out)
 	}
 	before, err := os.ReadFile(filepath.Join(root, sumsFile))
 	if err != nil {
@@ -628,5 +706,39 @@ func TestGoldenUpdate(t *testing.T) {
 	after, err := os.ReadFile(filepath.Join(root, sumsFile))
 	if err != nil || !bytes.Equal(before, after) {
 		t.Fatalf("refused update changed SUMS: %v", err)
+	}
+}
+
+func TestGoldenArchiveWritePreservesMessages(t *testing.T) {
+	messages, err := golden.Read(goldenFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "new.jsonl")
+	if err := writeGolden(path, messages); err != nil {
+		t.Fatal(err)
+	}
+	got, err := golden.Read(path)
+	if err != nil || !reflect.DeepEqual(got, messages) {
+		t.Fatalf("message names or bytes changed: %v", err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeGolden(path, nil); !os.IsExist(err) {
+		t.Fatalf("overwriting a frozen archive: %v", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("frozen archive was changed: %v", err)
+	}
+	other := filepath.Join(t.TempDir(), "same.jsonl")
+	if err := writeGolden(other, messages); err != nil {
+		t.Fatal(err)
+	}
+	repeated, err := os.ReadFile(other)
+	if err != nil || !bytes.Equal(before, repeated) {
+		t.Fatalf("archive writing is not deterministic: %v", err)
 	}
 }

@@ -31,6 +31,7 @@ import (
 	"github.com/yousan/hataori/internal/proctest"
 	"github.com/yousan/hataori/internal/surface"
 	"github.com/yousan/hataori/internal/wire"
+	wiregolden "github.com/yousan/hataori/internal/wire/golden"
 )
 
 // secondAgent is a second name the fake agent is registered under, for an instance with two adapters.
@@ -470,16 +471,22 @@ func TestAdaptersOnlyUnderCmd(t *testing.T) {
 // encode it.
 func TestEventsPrintTheDocumentedSchema(t *testing.T) {
 	t.Parallel()
-	files, _ := filepath.Glob(filepath.Join("..", "..", "internal", "wire", "testdata", "protocol", wire.Version, "event-*.json"))
-	if len(files) == 0 {
-		t.Fatal("no golden events")
+	messages, err := wiregolden.Read(filepath.Join("..", "..", "internal", "wire", "testdata", "protocol", wire.Version+".jsonl"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, f := range files {
-		b, _ := os.ReadFile(f)
+	events := 0
+	for name, b := range messages {
+		if !strings.HasPrefix(name, "event-") || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		events++
 		var msg struct {
 			Event json.RawMessage `json:"event"`
 		}
-		json.Unmarshal(b, &msg)
+		if err := json.Unmarshal(b, &msg); err != nil {
+			t.Fatal(err)
+		}
 		var e control.Event
 		if err := json.Unmarshal(msg.Event, &e); err != nil {
 			t.Fatal(err)
@@ -487,7 +494,10 @@ func TestEventsPrintTheDocumentedSchema(t *testing.T) {
 		var out bytes.Buffer
 		printEvent(json.NewEncoder(&out), e)
 		if got := bytes.TrimSpace(out.Bytes()); !bytes.Equal(got, msg.Event) {
-			t.Errorf("%s:\n printed %s\n golden  %s", filepath.Base(f), got, msg.Event)
+			t.Errorf("%s:\n printed %s\n golden  %s", name, got, msg.Event)
 		}
+	}
+	if events == 0 {
+		t.Fatal("no golden events")
 	}
 }
