@@ -293,3 +293,48 @@ func TestScopeLimitTypedAnswerDeliveredAsAnswer(t *testing.T) {
 		}
 	}
 }
+
+func TestHeldOwnLoopResetsKeepEveryWriteBoundary(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, fakeOwner{key: "new"})
+	id, _ := f.running(t, "held-own")
+	if _, err := f.core.Store.DB.Exec(`UPDATE threads SET kind='supervisor' WHERE id=?`, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.core.Store.DB.Exec(`INSERT INTO supervisor_stops(scope,thread,pos,until,known,active) VALUES('s',?,1,9999999999999,1,1)`, id); err != nil {
+		t.Fatal(err)
+	}
+	hold := func() {
+		t.Helper()
+		if err := f.core.Store.Update(ctx, func(tx *store.Tx) error {
+			held, err := f.core.limitHeldTx(ctx, tx, "s", id, control.Caller{Principal: "owner"}, control.Input{Text: "held"}, 0)
+			if err == nil && !held {
+				t.Fatal("message was not held")
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var first uint64
+	if err := f.core.Store.DB.QueryRow(`SELECT max(pos) FROM events`).Scan(&first); err != nil {
+		t.Fatal(err)
+	}
+	hold()
+	hold() // identical event boundary is idempotent, despite separate payloads
+	if _, err := f.core.Store.DB.Exec(`INSERT INTO events(scope,thread,thread_id,time,kind,data) VALUES('s','',?,0,'state','{"from":"running","to":"idle"}')`, id); err != nil {
+		t.Fatal(err)
+	}
+	hold()
+	var n int
+	var earliest, latest uint64
+	if err := f.core.Store.DB.QueryRow(`SELECT count(*),min(pos),max(pos) FROM supervisor_held_resets WHERE scope='s'`).Scan(&n, &earliest, &latest); err != nil || n != 2 || earliest != first || latest <= first {
+		t.Fatalf("boundaries: count=%d min=%d max=%d err=%v", n, earliest, latest, err)
+	}
+	if _, err := f.core.Store.DB.Exec(`DELETE FROM supervisor_held`); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.core.Store.DB.QueryRow(`SELECT count(*) FROM supervisor_held_resets WHERE scope='s'`).Scan(&n); err != nil || n != 2 {
+		t.Fatalf("clearing delivered payloads erased reset history: %d %v", n, err)
+	}
+}
