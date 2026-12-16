@@ -10,7 +10,8 @@ path is absent. Neither is a passing result.
 ## Recorded source revision
 
 Repository paths, symbols, selectors and capture facts were checked against
-merged main **`0be776cb782cccdd630c7e85f197beef98fc35ec`** on 2026-12-15.
+merged main **`791ac1b0c44b5f1e97f232594e1b28af5b4dacf9`** on 2026-12-16
+(first checked at `0be776cb782cccdd630c7e85f197beef98fc35ec` on 2026-12-15).
 Recheck them at the eventual tested revision. The open parent supplies
 requirements, not implementation evidence.
 
@@ -21,14 +22,17 @@ requirements, not implementation evidence.
 | Bounded normalized page acquisition; partial reads discarded | [history_reader.go](../../internal/surface/slack/history_reader.go), [history_reader_test.go](../../internal/surface/slack/history_reader_test.go): `TestReadHistoryOverlappingPages`, `TestReadHistoryBoundsAndContinuation`, `TestReadHistoryRejectsWrongConversationAndConflicts`, `TestReadHistoryConversationGuard`, `TestReadHistorySnapshotsReaderBuffers`, `TestReadHistoryCancellationAndReaderError`, `TestReadHistoryCancellationBeforeCompletion`, `TestReadHistoryValidationAndEmptyCompletion` (#1585) |
 | Shared admission and bounded safe read retries | [pacer.go](../../internal/surface/slack/pacer.go), [paced_call.go](../../internal/surface/slack/paced_call.go); `TestPacerMethodRetry`, `TestPacerCancellation`, `TestPacedCallReadsCanRetryAndAttemptsAreBounded`, `TestPacedCallEveryAttemptObtainsFreshAdmission` in their respective `_test.go` files |
 | Caller cursor and gone/error distinction | [catchup.go](../../internal/chat/catchup.go); [gone_test.go](../../internal/chat/gone_test.go) `TestGoneConversationIsAskedForOnce`; [catchup_test.go](../../internal/chat/catchup_test.go) `TestCursorStaysWhenAFailureComesBetween` |
+| Captured-body wire pieces, unit-tested only and not called from `readHistory` or any driver | [history_request_wire.go](../../internal/surface/slack/history_request_wire.go) `TestEncodeHistoryRequestWireMatchesCapturedSequences`; [history_page_wire.go](../../internal/surface/slack/history_page_wire.go) `TestDecodeHistoryPageWireFollowsCapturedChains`, `TestDecodeHistoryPageWireAdversarialMutations`; [history_error_wire.go](../../internal/surface/slack/history_error_wire.go) `TestClassifyHistoryWireRecordedGone`, `TestClassifyHistoryWireAdversarial`; [history_projection.go](../../internal/surface/slack/history_projection.go) `TestProjectHistoryPageReplaysCapturedChains` |
 | Capture provenance, constraints and remaining #341 gates | [testdata/README.md](../../internal/surface/slack/testdata/README.md) |
 
 The history tests supply normalized domain values, not recorded Slack output.
 The chat tests use a fake surface. Neither proves the captured-response
-integration. **NOT IMPLEMENTED at this revision:** a history/replies wire
-decoder and request driver connected to `readHistory`, response/error and
-continuation classification, pacing around those wire reads, a registered
-Slack `Driver.Since`, and a local captured Web API replay server for this path.
+integration. The wire pieces in the table above encode requests, decode page
+framing, classify recorded responses and project one captured body each, but no
+production code calls them. **NOT IMPLEMENTED at this revision:** a request
+driver that sends those requests and connects them to `readHistory`, pacing
+around those wire reads, a registered Slack `Driver.Since`, and a local
+captured Web API replay server for this path.
 [cmd/hataori/main.go](../../cmd/hataori/main.go) registers Discord, not Slack.
 The helper propagates a supplied `ErrGone`; it does not classify Slack errors.
 
@@ -121,7 +125,7 @@ authoritatively exhausted chain with `Complete=true`, possibly empty.
 | B2 | End the page budget while Next is nonempty, or exhaust the message budget with continuation remaining. Count overlaps and pre-After entries against that budget. No extra call and no partial success | `TestReadHistoryBoundsAndContinuation` |
 | B3 | Callback exceeds remaining Limit, including a terminal page: fail. Exhausting the budget exactly on an authoritative terminal page may succeed | `TestReadHistoryBoundsAndContinuation`; terminal boundary follows `readHistory` |
 | B4 | At the normalized seam, return a repeated continuation (including a cycle) or messages for another conversation: refuse without looping or accepting foreign data. At the future wire/request-binding seam, attempt token reuse under a different Conv/After and require rejection | `TestReadHistoryBoundsAndContinuation`, `TestReadHistoryConversationGuard`; token-to-request scope is the wire reader's responsibility, not encoded in `historyReadPage` |
-| B5 | A valid wire terminal is `has_more=false` with no next token: H-BC/H-FC omit `response_metadata` entirely at the terminal, which is valid pagination exhaustion. A nonterminal `has_more=true` needs a usable next token. Unknown/contradictory exhaustion signals, a terminal with a nonempty token, or response/request chain mismatch must fail closed; do not guess a timestamp from a token. Valid pagination exhaustion alone does not resolve H-BT/H-FT's known missing messages | wire classifier NOT IMPLEMENTED; malformed-wire capture MISSING |
+| B5 | A valid wire terminal is `has_more=false` with no next token: H-BC/H-FC omit `response_metadata` entirely at the terminal, which is valid pagination exhaustion. A nonterminal `has_more=true` needs a usable next token. Unknown/contradictory exhaustion signals, a terminal with a nonempty token, or response/request chain mismatch must fail closed; do not guess a timestamp from a token. Valid pagination exhaustion alone does not resolve H-BT/H-FT's known missing messages | Page framing only, unit level: `TestDecodeHistoryPageWireFollowsCapturedChains`, `TestDecodeHistoryPageWireAdversarialMutations`; request/response chain binding and connection to `readHistory` NOT IMPLEMENTED; malformed-wire capture MISSING |
 | B6 | Cancel before first call (zero calls), during a read, between pages, or immediately before completion. Require cancellation, no messages, no retry by `readHistory` and no cursor change | `TestReadHistoryCancellationAndReaderError`, `TestReadHistoryCancellationBeforeCompletion` |
 | B7 | After a successful first page, inject a reader error or transport interruption on the next call. Preserve the error; discard the first page. Retry a fresh bounded read from the unchanged durable After, never from a partial maximum timestamp | reader-error propagation exists; later-page failure and durable integration are future assertions |
 | B8 | Invalid Conv, After, nonpositive bounds or nil reader refuses before any callback; a genuinely empty terminal normalized page succeeds with Complete true | `TestReadHistoryValidationAndEmptyCompletion`; captured empty successful wire history MISSING |
@@ -149,7 +153,9 @@ Future capture-backed verification (all NOT RUN; replay path NOT IMPLEMENTED):
    successful empty history. Require `errors.Is(err, surface.ErrGone)` through
    `Driver.Since`, no returned partial history and no cursor advancement. For
    H-GC this verifies the parent's inaccessible-conversation criterion, not a
-   claim that the channel was deleted. H-GD remains MISSING.
+   claim that the channel was deleted. H-GD remains MISSING. The unit check
+   `TestClassifyHistoryWireRecordedGone` maps these two bodies to ErrGone; it
+   does not go through `Driver.Since` and is not this replay.
 3. Exercise the existing fake-chat gone behavior: that conversation stops being
    caught up again (`TestGoneConversationIsAskedForOnce`). In the future combined
    replay, compare the cursor before/after and verify that only the gone case
@@ -208,7 +214,7 @@ failures do not prove a control. Every control is currently NOT RUN.
 Fill one record per attempt. All outcomes are NOT RUN until executed. Include
 FAIL results; keep MISSING and NOT IMPLEMENTED reasons visible.
 
-- Candidate commit / base / inspected revision: — / — / `0be776cb782cccdd630c7e85f197beef98fc35ec`
+- Candidate commit / base / inspected revision: — / — / `791ac1b0c44b5f1e97f232594e1b28af5b4dacf9`
 - Go / OS / driver library and version: —
 - Capture paths, hashes and substitution/fault manifest: —
 - Command or harness entry, bounds, deadline and request trace artifact: —
