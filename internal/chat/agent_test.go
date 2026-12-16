@@ -49,16 +49,27 @@ func answersTo(d *fake.Driver, conv surface.Conversation, c surface.Command) []s
 	return out
 }
 
-// /agent is registered, private and without options.
-func TestAgentCommandIsRegisteredWithoutOptions(t *testing.T) {
+// /agent is registered once, private, with the optional agent, model and
+// effort options (#2401).
+func TestAgentCommandIsRegisteredWithOptionalOptions(t *testing.T) {
 	var found []surface.CommandSpec
 	for _, s := range (&FrontEnd{}).Commands() {
 		if s.Name == agentCommand {
 			found = append(found, s)
 		}
 	}
-	if len(found) != 1 || len(found[0].Args) != 0 || !found[0].Private {
-		t.Fatalf("/agent registered as %+v, want once, private, without options", found)
+	if len(found) != 1 || !found[0].Private {
+		t.Fatalf("/agent registered as %+v, want once, private", found)
+	}
+	var names []string
+	for _, a := range found[0].Args {
+		if a.Required {
+			t.Errorf("option %q is required", a.Name)
+		}
+		names = append(names, a.Name)
+	}
+	if strings.Join(names, ",") != "agent,model,effort" {
+		t.Fatalf("/agent options %q, want agent, model, effort", names)
 	}
 }
 

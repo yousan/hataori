@@ -28,11 +28,12 @@ import (
 // in one wake are one cycle.
 //
 // What a person does resets W's count: in W, an input or an answer from
-// anyone but the supervisor, or a turn typed at W's terminal; in a
-// supervisor thread of the scope, a person's message or answer (any input
-// but those hataori gives there: a wake, and the first message of the
-// thread), a person's decision of one of its proposals or interrupt
-// requests, or a turn typed at its terminal.
+// anyone but the supervisor, or a turn typed at W's terminal; in W's
+// effective supervisor home, a person's input or answer (not the wake or
+// startup input hataori gives there). Own-thread terminal turns and a
+// person's decisions there retain their scope-wide reset behavior. A message
+// held in the own thread during the supervisor's usage limit counts at its
+// durable write boundary, not as part of the wake that gives it.
 //
 // It counts from the event log, so a restart keeps the counts. A thread
 // at the count does not wake the supervisor: Admit drops its turn ends.
@@ -50,12 +51,9 @@ type LoopGuard struct {
 	Log  *slog.Logger
 
 	mu sync.Mutex
-	// The supervisor threads' events read so far, for their last reset:
-	// it only grows, so each read goes on from scanned.
-	scanned uint64
-	svReset uint64
-	skip    map[turnRef]bool // turns hataori started, whose first input is not yet read
-	told    map[string]bool  // notice keys told by this run
+	// Incremental reset projections of the confined threads' events.
+	resets map[control.ThreadID]*loopResetCursor
+	told   map[string]bool // notice keys told by this run
 }
 
 var (
@@ -64,6 +62,16 @@ var (
 )
 
 type turnRef struct{ session, turn int64 }
+
+// Each worker replays the immutable event log against its event-time homes.
+// Keeping a cursor per worker also lets a newly observed worker replay old
+// resets without borrowing another worker's current home or scan position.
+type loopResetCursor struct {
+	scanned     uint64
+	heldScanned uint64
+	reset       uint64
+	skip        map[turnRef]bool
+}
 
 // LoopKeyPrefix starts the key of a loop guard's notice; the rest is the
 // thread and the position of the last reset before it stopped.
@@ -80,13 +88,13 @@ func (g *LoopGuard) Admit(ctx context.Context, scope string, threads []Ended) ([
 	if g.Cycles <= 0 {
 		return threads, time.Time{}, nil
 	}
-	svReset, err := g.supervisorReset(ctx)
-	if err != nil {
-		return nil, time.Time{}, err
-	}
 	var kept []Ended
 	for _, t := range threads {
 		home, err := (&Waker{Core: g.Core, Scope: g.Scope}).homeOf(ctx, t.Event)
+		if err != nil {
+			return nil, time.Time{}, err
+		}
+		svReset, err := g.supervisorReset(ctx, t.Thread)
 		if err != nil {
 			return nil, time.Time{}, err
 		}
@@ -111,12 +119,12 @@ func (g *LoopGuard) Woken(ctx context.Context, scope string, to uint64, threads 
 	if g.Cycles <= 0 {
 		return nil
 	}
-	svReset, err := g.supervisorReset(ctx)
-	if err != nil {
-		return err
-	}
 	for _, t := range threads {
 		home, err := (&Waker{Core: g.Core, Scope: g.Scope}).homeOf(ctx, t.Event)
+		if err != nil {
+			return err
+		}
+		svReset, err := g.supervisorReset(ctx, t.Thread)
 		if err != nil {
 			return err
 		}
@@ -134,7 +142,7 @@ func (g *LoopGuard) Woken(ctx context.Context, scope string, to uint64, threads 
 // Count returns the cycles on thread w since the last reset, and the
 // position of that reset (0 for none).
 func (g *LoopGuard) Count(ctx context.Context, w control.ThreadID) (int, uint64, error) {
-	svReset, err := g.supervisorReset(ctx)
+	svReset, err := g.supervisorReset(ctx, w)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -149,68 +157,168 @@ func (g *LoopGuard) Count(ctx context.Context, w control.ThreadID) (int, uint64,
 	return g.count(ctx, w, svReset, 0, home)
 }
 
-// supervisorReset returns the position of the last thing a person did in
-// a supervisor's own thread of the scope, reading on from the events read
-// before: turns hataori started there have their first input left out.
-func (g *LoopGuard) supervisorReset(ctx context.Context) (uint64, error) {
+// supervisorReset replays person inputs/answers in the confined threads for
+// just w. Home matching uses the position of the person's action, never the
+// worker's current home. The log retains the facts across restarts; the cache
+// is only an incremental projection. Own-thread terminal turns and decisions
+// keep their existing reset behavior.
+func (g *LoopGuard) supervisorReset(ctx context.Context, w control.ThreadID) (uint64, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.skip == nil {
-		g.skip = map[turnRef]bool{}
+	if g.resets == nil {
+		g.resets = make(map[control.ThreadID]*loopResetCursor)
 	}
-	rows, err := g.Core.Store.DB.QueryContext(ctx, `SELECT pos, kind, data FROM events
-		WHERE thread_id IN (SELECT id FROM threads WHERE scope = ? AND kind = ?) AND pos > ?
-		AND kind IN ('turn_started', 'input', 'answer', 'approval_answered', 'proposal_answered') ORDER BY pos`, g.Scope, string(control.KindSupervisor), int64(g.scanned))
+	cursor := g.resets[w]
+	if cursor == nil {
+		cursor = &loopResetCursor{skip: make(map[turnRef]bool)}
+		g.resets[w] = cursor
+	}
+	rows, err := g.Core.Store.DB.QueryContext(ctx, `SELECT e.pos, e.thread_id, t.kind, e.kind, e.data FROM events e
+  JOIN threads t ON t.id = e.thread_id
+  WHERE t.scope = ? AND t.kind IN (?, ?) AND e.pos > ?
+  AND e.kind IN ('turn_started', 'input', 'answer', 'approval_answered', 'proposal_answered') ORDER BY e.pos`,
+		g.Scope, string(control.KindSupervisor), string(control.KindConversation), int64(cursor.scanned))
 	if err != nil {
 		return 0, fmt.Errorf("supervisor: loop guard: %w", err)
 	}
-	defer rows.Close()
+	// Release the store's single connection before resolving historical homes.
+	type action struct {
+		pos        uint64
+		thread     control.ThreadID
+		threadKind control.ThreadKind
+		kind       string
+		data       []byte
+	}
+	var actions []action
 	for rows.Next() {
-		var (
-			pos  int64
-			kind string
-			data []byte
-		)
-		if err := rows.Scan(&pos, &kind, &data); err != nil {
+		var a action
+		if err := rows.Scan(&a.pos, &a.thread, &a.threadKind, &a.kind, &a.data); err != nil {
+			rows.Close()
 			return 0, fmt.Errorf("supervisor: loop guard: %w", err)
 		}
+		actions = append(actions, a)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return 0, fmt.Errorf("supervisor: loop guard: %w", err)
+	}
+	for _, a := range actions {
 		var d struct {
 			Session int64  `json:"session"`
 			Turn    int64  `json:"turn"`
 			Key     string `json:"key"`
 			By      string `json:"by"`
+			Via     string `json:"via"`
 		}
-		json.Unmarshal(data, &d) // the store checked it against the schema
+		json.Unmarshal(a.data, &d) // the store checked it against the schema
 		ref := turnRef{d.Session, d.Turn}
-		switch kind {
+		switch a.kind {
 		case "turn_started":
 			if d.By == "terminal" {
-				g.svReset = uint64(pos)
+				if a.threadKind == control.KindSupervisor {
+					cursor.reset = max(cursor.reset, a.pos)
+				}
 			} else if strings.HasPrefix(d.Key, startedKeyPrefix) {
-				g.skip[ref] = true
+				cursor.skip[ref] = true
 			}
-		case "input":
-			if g.skip[ref] {
-				delete(g.skip, ref) // hataori's own: a wake or the first message
+		case "input", "answer":
+			if a.kind == "input" && d.Via == "terminal" {
+				// A terminal prompt may arrive during an existing turn, without a
+				// terminal turn_started. Keep the legacy own-thread-only exception.
+				if a.threadKind == control.KindSupervisor {
+					cursor.reset = max(cursor.reset, a.pos)
+				}
+			} else if a.kind == "input" && cursor.skip[ref] {
+				delete(cursor.skip, ref) // hataori's own: a wake or the first message
 			} else {
-				g.svReset = uint64(pos)
+				reset, err := g.personHomeReset(ctx, w, a.pos, a.thread, a.threadKind, conversationLoopResetAction(a.kind), false)
+				if err != nil {
+					return 0, err
+				}
+				cursor.reset = max(cursor.reset, reset)
 			}
-		default: // an answer; or a person's decision of one of its requests
-			g.svReset = uint64(pos)
+		default:
+			if a.threadKind == control.KindSupervisor {
+				cursor.reset = max(cursor.reset, a.pos)
+			}
 		}
-		g.scanned = uint64(pos)
+		cursor.scanned = a.pos
 	}
-	if err := rows.Err(); err != nil {
+	// A held own-thread message writes no event. Its durable boundary is after
+	// the last existing event. Include lifecycle changes at that position, but
+	// not a home transfer whose accepted input follows it (#1852). Delivery
+	// later as a wake must not move that boundary.
+	rows, err = g.Core.Store.DB.QueryContext(ctx, `SELECT pos FROM supervisor_held_resets WHERE scope = ? AND pos > ? ORDER BY pos`, g.Scope, int64(cursor.heldScanned))
+	if err != nil {
 		return 0, fmt.Errorf("supervisor: loop guard: %w", err)
 	}
-	return g.svReset, nil
+	var held []uint64
+	for rows.Next() {
+		var pos uint64
+		if err := rows.Scan(&pos); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		held = append(held, pos)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return 0, err
+	}
+	if len(held) > 0 {
+		own, _, err := g.Core.SupervisorThread(ctx, g.Scope)
+		if err != nil {
+			return 0, err
+		}
+		for _, pos := range held {
+			if own != 0 {
+				atHeld, err := g.personHomeReset(ctx, w, pos, own, control.KindSupervisor, conversationLoopResetInput, true)
+				if err != nil {
+					return 0, err
+				}
+				cursor.reset = max(cursor.reset, atHeld)
+			}
+			cursor.heldScanned = pos
+		}
+	}
+	return cursor.reset, nil
+}
+
+// personHomeReset projects one durable action onto the queried worker using
+// the shared person-reset reducer. The complete replay remains in events and
+// thread_homes (and held boundaries in supervisor_held_resets), so the
+// projection needs no separate normalized-fact history.
+func (g *LoopGuard) personHomeReset(ctx context.Context, w control.ThreadID, pos uint64, thread control.ThreadID, kind control.ThreadKind, action conversationLoopResetAction, held bool) (uint64, error) {
+	lifecycleBefore := pos
+	if held {
+		lifecycleBefore++
+	}
+	home, err := (&Waker{Core: g.Core, Scope: g.Scope}).homeAt(ctx, control.Event{Thread: w, Pos: pos}, lifecycleBefore)
+	if err != nil {
+		return 0, err
+	}
+	if home == 0 && kind == control.KindSupervisor {
+		// homeOf's zero is an authoritative own-reader fallback, while zero in
+		// the reducer means unknown. Supply the explicit own-thread identity.
+		home = thread
+	}
+	next, err := reduceConversationLoopReset(conversationLoopResetState{Scope: g.Scope}, conversationLoopResetFact{
+		Position: pos, Scope: g.Scope, Thread: thread, Kind: kind, Action: action, Source: conversationLoopResetPerson,
+		Workers: []conversationLoopResetWorker{{Worker: w, Scope: g.Scope, Home: home}},
+	})
+	if err != nil {
+		return 0, err
+	}
+	return next.Resets[w], nil
 }
 
 // count returns the cycles on thread w since the last reset, of w or of
-// the supervisor's threads (svReset), and the position of that reset. A
+// its event-time supervisor home (svReset), and the position of that reset. A
 // wake covering the events up to accepted counts as well, its turn
 // started or not; 0 names none. Only the specified immutable home reader
-// contributes cycles; existing person-reset semantics are unchanged.
+// contributes cycles.
 func (g *LoopGuard) count(ctx context.Context, w control.ThreadID, svReset, accepted uint64, readerHome control.ThreadID) (int, uint64, error) {
 	db := g.Core.Store.DB
 	from := ID(g.Scope)
@@ -347,7 +455,7 @@ func supervisorEnds(ctx context.Context, db *sql.DB, w control.ThreadID, reset u
 // LoopNotice is the line that tells a person thread w no longer wakes the
 // supervisor.
 func LoopNotice(w control.ThreadID, cycles int) string {
-	return fmt.Sprintf("Thread #%d went back and forth with the supervisor %d times with no person's message in between, so from now on it does not wake the supervisor. A person's message in thread #%d, or here, lets it wake the supervisor again.",
+	return fmt.Sprintf("Thread #%d went back and forth with the supervisor %d times with no person's message in between, so from now on it does not wake the supervisor. A person's message in thread #%d or its supervisor home lets it wake the supervisor again.",
 		w, cycles, w)
 }
 

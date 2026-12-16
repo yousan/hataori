@@ -222,12 +222,19 @@ func (r *waking) checkpoint(ctx context.Context) error {
 // A replacement session makes a failed home live before its first state event,
 // including while it waits asleep for a conversation place.
 func (w *Waker) homeOf(ctx context.Context, e control.Event) (control.ThreadID, error) {
+	return w.homeAt(ctx, e, e.Pos)
+}
+
+// homeAt permits a held message to include lifecycle events at its durable
+// boundary without including an input accepted immediately after it. A home
+// transfer records the preceding event position in thread_homes.after.
+func (w *Waker) homeAt(ctx context.Context, e control.Event, lifecycleBefore uint64) (control.ThreadID, error) {
 	var home control.ThreadID
 	err := w.Core.Store.DB.QueryRowContext(ctx, `SELECT CASE WHEN t.kind = ? AND coalesce((SELECT CASE WHEN s.kind = 'session_replaced' THEN 'creating' ELSE json_extract(s.data, '$.to') END
 			FROM events s WHERE s.thread_id = t.id AND s.kind IN ('state', 'session_replaced') AND s.pos < ? ORDER BY s.pos DESC LIMIT 1), '') NOT IN ('closed', 'removed', 'failed') THEN h.home ELSE 0 END
 		FROM thread_homes h JOIN threads t ON t.id = h.home
 		WHERE h.thread = ? AND h.after < ?
-		ORDER BY h.after DESC LIMIT 1`, string(control.KindConversation), int64(e.Pos), int64(e.Thread), int64(e.Pos)).Scan(&home)
+		ORDER BY h.after DESC LIMIT 1`, string(control.KindConversation), int64(lifecycleBefore), int64(e.Thread), int64(e.Pos)).Scan(&home)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
 	}
