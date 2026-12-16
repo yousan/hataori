@@ -216,22 +216,35 @@ func launchLifetimeHelpers(t *testing.T, dir string) {
 			t.Fatal(err)
 		}
 		fakePID, err := strconv.Atoi(strings.TrimSpace(string(b)))
-		// A Go child may be started by any OS thread, so inspect every task.
-		paths, errPaths := filepath.Glob(fmt.Sprintf("/proc/%d/task/*/children", guard.Process.Pid))
-		if errPaths != nil {
-			t.Fatal(errPaths)
+
+		// Match PPID in stat, as proctest does. task/*/children is optional
+		// kernel functionality and is not available on every Linux runner.
+		entries, errEntries := os.ReadDir("/proc")
+		if errEntries != nil {
+			t.Fatal(errEntries)
 		}
-		var children []string
-		for _, path := range paths {
-			b, _ := os.ReadFile(path)
-			children = append(children, strings.Fields(string(b))...)
+		var children []int
+		for _, entry := range entries {
+			pid, err := strconv.Atoi(entry.Name())
+			if err != nil {
+				continue
+			}
+			stat, err := os.ReadFile(filepath.Join("/proc", entry.Name(), "stat"))
+			if err != nil {
+				continue
+			}
+			end := bytes.LastIndexByte(stat, ')')
+			if end < 0 {
+				continue
+			}
+			fields := strings.Fields(string(stat[end+1:]))
+			if len(fields) >= 2 && fields[1] == strconv.Itoa(guard.Process.Pid) {
+				children = append(children, pid)
+			}
 		}
 		guardOutput, _ := os.Stat(guardOut.Name())
 		if err == nil && fakePID > 1 && len(children) == 1 && guardOutput != nil && guardOutput.Size() > 0 {
-			guardedPID, err := strconv.Atoi(children[0])
-			if err != nil {
-				t.Fatal(err)
-			}
+			guardedPID := children[0]
 			// Confirm both fake roles reached their real login implementation.
 			for _, pid := range []int{fakePID, guardedPID} {
 				args, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))

@@ -169,7 +169,7 @@ func launchLifetimeHelpers(t *testing.T, dir string) {
 	var pids []int
 	for _, role := range []string{"host", "short-host"} {
 		state := filepath.Join(dir, role)
-		if _, err := host.Start(host.Command{Path: os.Args[0], Args: []string{"report-test-role", role}}, state,
+		if _, err := host.Start(host.Command{Path: os.Args[0], Args: []string{"report-test-role", role}, Env: []string{lifetimeEnv + "=" + dir}}, state,
 			host.Spec{Argv: []string{os.Args[0], "report-test-role", "fake"}, Dir: dir, Env: []string{"PATH=" + os.Getenv("PATH")}}); err != nil {
 			t.Fatal(err)
 		}
@@ -186,7 +186,6 @@ func launchLifetimeHelpers(t *testing.T, dir string) {
 			}
 		}
 		for _, file := range []string{host.HostPIDFile, host.PIDFile} {
-
 			for deadline := time.Now().Add(time.Second); ; time.Sleep(time.Millisecond) {
 				pid, ok := proctest.PID(filepath.Join(state, file))
 				if ok && !proctest.Ended(pid) {

@@ -27,7 +27,13 @@ func TestMain(m *testing.M) {
 			}
 			os.Exit(0)
 		case "short-host":
-			if runHost(os.Args[3], 300*time.Millisecond) != nil {
+			lifetime := 300 * time.Millisecond
+			// The lifetime regression must observe this real role before its
+			// independent deadline, even on a heavily loaded test runner.
+			if os.Getenv("HATAORI_REPORTTURN_LIFETIME_DIR") != "" {
+				lifetime = 2 * time.Minute
+			}
+			if runHost(os.Args[3], lifetime) != nil {
 				os.Exit(1)
 			}
 			os.Exit(0)
