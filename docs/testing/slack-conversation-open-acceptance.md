@@ -35,6 +35,30 @@ they neither authenticate service output nor decode JSON. A callback count is
 not an HTTP request count. The future wire checks must count actual requests
 and observe the actual returned conversation / Sink.Message separately.
 
+**Merged after the recorded revision** (checked at main
+`791ac1b0c44b5f1e97f232594e1b28af5b4dacf9`): capture-backed wire decoders, not
+yet mapped into the cases below.
+[direct_open_wire.go](../../internal/surface/slack/direct_open_wire.go)
+([tests](../../internal/surface/slack/direct_open_wire_test.go)) encodes one
+conversations.open request and decodes its correlated response to channel and
+flags only, with no person, workspace or Direct evidence.
+[message_address_wire.go](../../internal/surface/slack/message_address_wire.go)
+([tests](../../internal/surface/slack/message_address_wire_test.go)) decodes a
+message object's address facts; the caller supplies the workspace (and the
+channel when the object has none), which the decoder does not authenticate.
+[post_response_wire.go](../../internal/surface/slack/post_response_wire.go)
+([tests](../../internal/surface/slack/post_response_wire_test.go)) and
+[post_exchange.go](../../internal/surface/slack/post_exchange.go)
+([tests](../../internal/surface/slack/post_exchange_test.go)) decode one
+chat.postMessage acknowledgement and bind one injected exchange.
+[thread_open_capture_test.go](../../internal/surface/slack/thread_open_capture_test.go)
+joins the thread-open executor with captured parents and acknowledgements, using
+labelled synthetic reconciliation facts. At that revision none of these has a
+non-test caller and no Slack driver implements OpenThread/OpenDirect/SetThread,
+so the gaps above stay NOT IMPLEMENTED as integration. The `^TestThreadOpen` and
+`^TestDirectOpen` selectors now also select these capture/wire tests; record
+which tests a run selected. Remapping T/D/N rows to them is follow-up work.
+
 [#341](https://github.com/yousan/hataori/issues/341) and
 [#342](https://github.com/yousan/hataori/issues/342) remain OPEN integration gates.
 Capture PR [#1128](https://github.com/yousan/hataori/pull/1128) is merged, but its
