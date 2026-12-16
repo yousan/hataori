@@ -22,12 +22,14 @@ import (
 	"github.com/yousan/hataori/internal/agent/fake"
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/people"
+	"github.com/yousan/hataori/internal/proctest"
 	"github.com/yousan/hataori/internal/session"
 	"github.com/yousan/hataori/internal/store"
 )
 
 // The test binary is also the fake agent and its login command.
 func TestMain(m *testing.M) {
+	proctest.EndWithTest()
 	if len(os.Args) > 2 && os.Args[1] == "role" && os.Args[2] == "guard" {
 		os.Exit(GuardMain(os.Args[3:]))
 	}
