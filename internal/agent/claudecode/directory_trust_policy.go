@@ -12,8 +12,8 @@ type directoryTrustInput struct {
 	HomeDialog   bool
 }
 
-// directoryTrustPolicy prepares the owner decision in #855 without answering a
-// dialog. It has no runtime caller yet. Each declaration must be an approved
+// directoryTrustPolicy applies the owner decision in #855 to a recognized
+// dialog before the codec sends a key. Each declaration must be an approved
 // directory or a recognized settings file and occur exactly in trustFiles.
 // Unknown declarations and missing trust entries are returned in input order.
 // Home dialogs and incomplete or empty inputs always refuse, even when the

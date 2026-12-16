@@ -712,3 +712,33 @@ policy treats an ambiguous unquoted root name with spaces as a command in an
 ordinary opening line; quoted/escaped root names and image-suffix heads stay
 protected. Confined inputs have no slash-command exemption. Prepared-clipboard
 behavior and ambiguous unquoted root names are outside the captured matrix.
+
+## Directory-hook trust and home-folder captures (2.1.348, #855)
+
+Collected on Linux, 2026-12-16, using `TestCollectNoKeyTrust` and a 24x80
+PTY. The collector provides fresh HOME/config/XDG directories, no credentials,
+no codec and no input, including terminal query replies. Each scenario stopped
+at its 15-second deadline; no trust answer or SessionStart was observed.
+`metadata.json` records the exact fixture files, initial onboarding config,
+CLI arguments, stop result and zero stdin count. `keys.txt` is empty; no codec
+ran, so no event recording is claimed. The raw PTY chunks retain their read
+boundaries, styles and cursor bytes. `scrub.py` was followed by replacement of
+the Go-generated disposable workspace path with
+`/tmp/capture-work/sessions/<scenario>`. Existing captures are retained.
+
+| Scenario | Observed dialog |
+|---|---|
+| `trust_command_hooks` | Hooks warning naming `.claude/commands`, followed by the skills/plugins capability warning |
+| `trust_command_hooks_settings` | Hooks warning naming `.claude/settings.json and .claude/commands`, followed by capabilities and the settings load line |
+| `trust_home` | Home-folder sentence, no hooks or settings |
+| `trust_home_settings` | Home-folder sentence plus settings hook warning/load line |
+| `trust_home_command_hooks` | Home-folder sentence only: the command hook in the fixture produces no warning here |
+
+The setup definitions are in `no_key_capture_test.go` and
+[NO_KEY_CAPTURES.md](NO_KEY_CAPTURES.md). The new home-settings scenario uses
+`noKeySettings`; the home-command scenario uses `noKeyCommand`. The CLI draws
+the security guide's URL explicitly in the home/plain-command dialog.
+Offline codec replay now answers a recognized ordinary directory dialog only
+when every declaration is trusted, refuses missing declarations, and always
+refuses the home variant. Captures stop at the initial choices: a derived
+cursor redraw tests Enter separately and is not live-provider acceptance.

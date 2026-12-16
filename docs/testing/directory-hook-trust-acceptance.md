@@ -6,6 +6,20 @@ It supplies no execution evidence and enables no feature. All cases below are
 `8df92f4b4ebf31a3a9530b8fef8a1b966501cf32`; record a new tested revision for
 any later execution and recheck the source and ownership then.
 
+## Parent implementation update (#855)
+
+The implementation accompanying #855 connects `directoryTrustPolicy` to the
+codec for the captured skills/agents dialogs and adds real 2.1.348 command
+and home-folder observations (see the capture README). All trust subsets are
+replayed by `TestDirectoryHooksExactTrust` and `TestDirectoryHooksCommands`;
+`TestHomeTrustDialogNeverAnswered` covers the captured home variants.
+`TestDirectoryHooksWaitForCursorRedraw` uses a declared derived redraw for
+Enter. Unknown screens still get no key. Historical recordings and the
+source-pinned preparation below remain unchanged; they are not a current
+runtime result. The old refusal-only expectations below describe that pinned
+revision, not #855's trusted-answer behavior. No live trusted-answer or
+actual-main result is claimed by this preparation record.
+
 ## Contract and implementation boundary
 
 The [December 12 owner decision](https://github.com/yousan/hataori/issues/855#issuecomment-7651261350)
