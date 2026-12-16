@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -15,12 +16,13 @@ import (
 	"time"
 
 	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/wire/golden"
 )
 
 var update = flag.Bool("update", false, "write the golden files of a new protocol version")
 
-// GoldenDir is where the golden files of the current version are.
-var GoldenDir = filepath.Join("testdata", "protocol", Version)
+// goldenFile holds all golden messages of the current version.
+var goldenFile = filepath.Join("testdata", "protocol", Version+".jsonl")
 
 const sumsFile = "testdata/protocol/SUMS"
 
@@ -417,21 +419,30 @@ func encode(v any) []byte {
 	return b.Bytes()
 }
 
-// dirSum is the checksum of a version's golden files.
-func dirSum(t *testing.T, dir string) string {
-	t.Helper()
-	files, _ := filepath.Glob(filepath.Join(dir, "*.json"))
-	sort.Strings(files)
+// messageSum preserves the original directory checksum: sorted names, lengths
+// and exact message bytes, independent of their archive representation.
+func messageSum(messages map[string][]byte) string {
+	names := make([]string, 0, len(messages))
+	for name := range messages {
+		names = append(names, name)
+	}
+	sort.Strings(names)
 	h := sha256.New()
-	for _, f := range files {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		fmt.Fprintf(h, "%s\n%d\n", filepath.Base(f), len(b))
+	for _, name := range names {
+		b := messages[name]
+		fmt.Fprintf(h, "%s\n%d\n", name, len(b))
 		h.Write(b)
 	}
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+func readGolden(t *testing.T, path string) map[string][]byte {
+	t.Helper()
+	messages, err := golden.Read(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return messages
 }
 
 func readSums(t *testing.T) map[string]string {
@@ -458,39 +469,57 @@ func TestGolden(t *testing.T) {
 		if _, recorded := sums[Version]; recorded {
 			t.Fatalf("version %s is recorded in %s: change the version before writing new golden files", Version, sumsFile)
 		}
-		os.MkdirAll(GoldenDir, 0o755)
+		messages := make(map[string][]byte, len(ex))
 		for name, v := range ex {
-			if err := os.WriteFile(filepath.Join(GoldenDir, name), encode(v), 0o644); err != nil {
-				t.Fatal(err)
-			}
+			messages[name] = encode(v)
+		}
+		if err := golden.Write(goldenFile, messages); err != nil {
+			t.Fatal(err)
 		}
 		f, err := os.OpenFile(sumsFile, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
 		if err != nil {
 			t.Fatal(err)
 		}
-		sums[Version] = dirSum(t, GoldenDir)
+		sums[Version] = messageSum(messages)
 		fmt.Fprintf(f, "%s %s\n", Version, sums[Version])
 		f.Close()
 	}
-	files, _ := filepath.Glob(filepath.Join(GoldenDir, "*.json"))
-	if len(files) != len(ex) {
-		t.Errorf("%d golden files in %s, %d examples", len(files), GoldenDir, len(ex))
+	messages := readGolden(t, goldenFile)
+	if len(messages) != len(ex) {
+		t.Errorf("%d golden messages in %s, %d examples", len(messages), goldenFile, len(ex))
 	}
 	for name, v := range ex {
-		want, err := os.ReadFile(filepath.Join(GoldenDir, name))
-		if err != nil {
-			t.Errorf("%s: %v", name, err)
+		want, ok := messages[name]
+		if !ok {
+			t.Errorf("%s: missing from %s", name, goldenFile)
 			continue
 		}
 		if got := encode(v); !bytes.Equal(got, want) {
 			t.Errorf("%s: the encoding changed in version %s:\n got %s\nwant %s", name, Version, got, want)
 		}
 	}
-	dirs, _ := filepath.Glob(filepath.Join("testdata", "protocol", "*.*"))
-	for _, d := range dirs {
-		v := filepath.Base(d)
-		if got := dirSum(t, d); sums[v] != got {
-			t.Errorf("the golden files of version %s differ from their checksum in %s: a version's encodings never change; change the version", v, sumsFile)
+	// Check both directions: no recorded version may disappear, and no
+	// archive may bypass SUMS. The unchanged digests prove that every old
+	// message name and byte is still present, with no extra messages.
+	files, err := filepath.Glob(filepath.Join("testdata", "protocol", "*.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != len(sums) {
+		t.Errorf("%d archives, %d recorded versions", len(files), len(sums))
+	}
+	for version, want := range sums {
+		t.Run(version, func(t *testing.T) {
+			path := filepath.Join("testdata", "protocol", version+".jsonl")
+			if got := messageSum(readGolden(t, path)); got != want {
+				t.Errorf("the golden messages of version %s differ from their checksum in %s: a version's encodings never change; change the version", version, sumsFile)
+			}
+		})
+	}
+	for _, path := range files {
+		version := strings.TrimSuffix(filepath.Base(path), ".jsonl")
+		if _, ok := sums[version]; !ok {
+			t.Errorf("version %s has no checksum in %s", version, sumsFile)
 		}
 	}
 	if _, ok := sums[Version]; !ok {
@@ -501,22 +530,103 @@ func TestGolden(t *testing.T) {
 // Every golden message decodes and encodes again to the same bytes: the
 // file is what the code reads as well as what it writes.
 func TestGoldenRoundTrip(t *testing.T) {
-	files, _ := filepath.Glob(filepath.Join(GoldenDir, "*.json"))
-	for _, f := range files {
-		b, _ := os.ReadFile(f)
+	for name, b := range readGolden(t, goldenFile) {
 		var v any = &response{}
-		switch name := filepath.Base(f); {
+		switch {
 		case strings.HasPrefix(name, "hello"):
 			v = &hello{}
 		case strings.HasPrefix(name, "request-"):
 			v = &request{}
 		}
 		if err := json.Unmarshal(b, v); err != nil {
-			t.Errorf("%s: %v", f, err)
+			t.Errorf("%s: %v", name, err)
 			continue
 		}
 		if got := encode(v); !bytes.Equal(got, b) {
-			t.Errorf("%s: decoded and encoded again:\n got %s\nwant %s", f, got, b)
+			t.Errorf("%s: decoded and encoded again:\n got %s\nwant %s", name, got, b)
 		}
+	}
+}
+
+// Small messages must not each occupy a filesystem block in every checkout.
+func TestGoldenStorageBudget(t *testing.T) {
+	entries, err := os.ReadDir("testdata/protocol")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) > 100 {
+		t.Errorf("%d protocol fixture files, want at most 100", len(entries))
+	}
+	const blockSize = 4096
+	allocated := int64(blockSize) // Include the directory itself.
+	for _, entry := range entries {
+		info, err := entry.Info()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !info.Mode().IsRegular() {
+			t.Errorf("%s: want a single file per version", entry.Name())
+			continue
+		}
+		allocated += (info.Size() + blockSize - 1) / blockSize * blockSize
+	}
+	if allocated >= 3*1024*1024 {
+		t.Errorf("protocol fixtures occupy %d bytes in 4 KiB blocks, want under 3 MiB", allocated)
+	}
+}
+
+// Exercise the actual -update command in an isolated fixture directory where
+// the current version has not yet been frozen.
+func TestGoldenUpdate(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "testdata", "protocol")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sums := readSums(t)
+	var manifest bytes.Buffer
+	for version, sum := range sums {
+		if version == Version {
+			continue
+		}
+		name := version + ".jsonl"
+		b, err := os.ReadFile(filepath.Join("testdata", "protocol", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintf(&manifest, "%s %s\n", version, sum)
+	}
+	if err := os.WriteFile(filepath.Join(root, sumsFile), manifest.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func() ([]byte, error) {
+		cmd := exec.Command(binary, "-test.run=^TestGolden$", "-update")
+		cmd.Dir = root
+		return cmd.CombinedOutput()
+	}
+	if out, err := run(); err != nil {
+		t.Fatalf("freeze new version: %v\n%s", err, out)
+	}
+	path := filepath.Join(dir, Version+".jsonl")
+	if got := messageSum(readGolden(t, path)); got != sums[Version] {
+		t.Fatal("new archive does not contain the original messages")
+	}
+	before, err := os.ReadFile(filepath.Join(root, sumsFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(); err == nil || !bytes.Contains(out, []byte("change the version")) {
+		t.Fatalf("rewriting a recorded version was not refused: %v\n%s", err, out)
+	}
+	after, err := os.ReadFile(filepath.Join(root, sumsFile))
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("refused update changed SUMS: %v", err)
 	}
 }
