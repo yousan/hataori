@@ -275,7 +275,7 @@ export function App() {
   const narrow = useNarrow();
   const entry = (): number | null => {
     const n = (history.state as { hataoriThread?: unknown } | null)?.hataoriThread;
-    return typeof n === "number" ? n : history.state === null ? initialThread : null;
+    return typeof n === "number" ? n : history.state === null ? linkedThread(location.search) : null;
   };
   const entryHost = (): string | null => {
     const h = (history.state as { hataoriHost?: unknown } | null)?.hataoriHost;
