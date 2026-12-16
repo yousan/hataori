@@ -109,7 +109,8 @@ func givenReminders(t *testing.T, c *core.Core) []int64 {
 
 // A reminder set by a marked turn that falls due with a clean reminder and
 // a worker's turn end, or a decision, is kept out of their wake, which goes
-// unmarked; it comes next, in a wake of its own that carries its marks.
+// unmarked and lists it as open by number and time; it comes next, in a wake
+// of its own that carries its marks.
 // Each is given once (#2601).
 func TestMarkedReminderComesInAWakeOfItsOwn(t *testing.T) {
 	for _, with := range []string{"turn end", "decision"} {
@@ -135,7 +136,8 @@ func TestMarkedReminderComesInAWakeOfItsOwn(t *testing.T) {
 			}
 			first, second := sent[0], sent[1]
 			if first.key != WakeKey(own, 10) || len(first.in.Outside) != 0 ||
-				!strings.Contains(first.in.Text, "> clean-note\n") || strings.Contains(first.in.Text, "marked-note") {
+				!strings.Contains(first.in.Text, "> clean-note\n") || strings.Contains(first.in.Text, "marked-note") ||
+				!strings.Contains(first.in.Text, fmt.Sprintf("\nOpen reminders:\n- %d, due ", marked)) {
 				t.Fatalf("the wake of the %s and the clean reminder, under %s, marked %v:\n%s", with, first.key, first.in.Outside, first.in.Text)
 			}
 			if second.key != ReminderKey(own, 10, marked) || !slices.Equal(second.in.Outside, markedSource) ||
