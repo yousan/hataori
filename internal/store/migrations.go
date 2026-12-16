@@ -963,6 +963,12 @@ var migrations = []Migration{
 	pendingSwitchMigration,
 	supervisorHeldResetMigration,
 	supervisorHeldResetHistoryMigration,
+	// The sender's lookups of one conversation's sent and pending rows (a
+	// card's retry gate and last edit, a later edit or lamp) reach them by
+	// the conversation, not by walking the client's whole history (#2638).
+	{Name: "chat_outbox_conversation", Up: execAll(
+		`CREATE INDEX chat_outbox_conversation ON chat_outbox (client, channel, thread, event, part)`,
+	)},
 	{Name: "pending_agent_switch_requests", Up: execAll(
 		`CREATE TABLE pending_agent_switch_requests (
 			thread_id INTEGER PRIMARY KEY REFERENCES threads(id),

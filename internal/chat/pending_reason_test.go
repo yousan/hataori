@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/wire/golden"
 )
 
 // pendingReasonFixtures reads the pending reasons' inventory sources and
@@ -194,12 +195,12 @@ func TestPendingNoticeFollowsScopeLanguage(t *testing.T) {
 // prose and the later machine-unavailable prose remain byte-identical.
 func TestPendingNoticeLegacyReplay(t *testing.T) {
 	const words = "The machine is unavailable; accepted actions wait for reconciliation. No pending stop has stopped anything."
-	b, err := os.ReadFile("../wire/testdata/protocol/3.47/event-machine_action.json")
+	messages, err := golden.Read("../wire/testdata/protocol/3.47.jsonl")
 	if err != nil {
 		t.Fatal(err)
 	}
 	var historical struct{ Event control.Event }
-	if err := json.Unmarshal(b, &historical); err != nil {
+	if err := json.Unmarshal(messages["event-machine_action.json"], &historical); err != nil {
 		t.Fatal(err)
 	}
 	for _, f := range []*FrontEnd{
