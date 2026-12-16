@@ -1640,7 +1640,8 @@ func (c *checker) pseudoRefs(g *reader) ([]string, error) {
 // which may be outside refs/, where git lists none that is a file; and those
 // whose id is in a reftable.
 // One the repository has no more, as when it was pruned, has nothing to lose.
-// Of FETCH_HEAD, a line whose source is in sent is left out.
+// Of FETCH_HEAD, a line whose source is in sent is left out when it names a
+// commit.
 func (c *checker) named(g *reader, sent map[string]bool) ([]string, error) {
 	gitDir, err := g.line(c.ctx, "rev-parse", "--absolute-git-dir")
 	if err != nil {
@@ -1687,6 +1688,11 @@ func (c *checker) named(g *reader, sent map[string]bool) ([]string, error) {
 		have = append(have, in...)
 	}
 	ids := names.ids
+	others, err := c.notCommits(g, names.fetched)
+	if err != nil {
+		return nil, err
+	}
+	ids = append(ids, others...)
 	if storage == "reftable" {
 		// Those of its refs git lists, also of what cannot be read.
 		out, _, err := g.run(c.ctx, "for-each-ref", "--include-root-refs", "--format=%(objectname)")
@@ -1724,9 +1730,12 @@ type refNames struct {
 	c    *checker
 	ids  []string
 	sent map[string]bool // sources of FETCH_HEAD lines left out
-	skip map[string]bool
-	seen map[string]bool
-	left int // of the files behind links, which may lead anywhere
+	// fetched are the ids of those lines: what is not a commit is not left
+	// out.
+	fetched []string
+	skip    map[string]bool
+	seen    map[string]bool
+	left    int // of the files behind links, which may lead anywhere
 }
 
 // read adds those of the files in dir, which is the git directory top or is in
@@ -1776,7 +1785,9 @@ func (n *refNames) read(top, dir string, linked bool) error {
 			// may be old.
 			in, err = n.c.firstID(p, p == filepath.Join(top, "info", "refs"))
 		case e.Name() == "FETCH_HEAD" && e.Type().IsRegular():
-			in, err = n.c.fetchHeadIDs(p, n.sent)
+			var from []string
+			in, from, err = n.c.fetchHeadIDs(p, n.sent)
+			n.fetched = append(n.fetched, from...)
 		case e.Name() != "index" && e.Name() != "shallow":
 			// The index is as HEAD is (step 1); shallow says where the history
 			// was cut.
@@ -2036,32 +2047,65 @@ func (c *checker) lineIDs(p string, packed bool) ([]string, error) {
 
 // fetchHeadIDs are the object ids that the lines of the FETCH_HEAD file p
 // start with, as lineIDs reads them, but not that of a line that git fetch
-// wrote for a fetch from a source in sent.
-func (c *checker) fetchHeadIDs(p string, sent map[string]bool) ([]string, error) {
+// wrote for a fetch from a source in sent; those are from.
+func (c *checker) fetchHeadIDs(p string, sent map[string]bool) (ids, from []string, err error) {
 	f, err := os.Open(p)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer f.Close()
-	var ids []string
 	r := bufio.NewReader(f)
 	for start := true; ; {
 		if err := c.ctx.Err(); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		s, err := r.ReadSlice('\n') // a long line in parts, each read as of no remote
 		whole := err == nil || err == io.EOF
-		if m := lineID.FindSubmatch(s); start && m != nil && !(whole && fetchedFrom(string(s), sent)) {
-			ids = append(ids, strings.ToLower(string(m[1])))
+		if m := lineID.FindSubmatch(s); start && m != nil {
+			id := strings.ToLower(string(m[1]))
+			if whole && fetchedFrom(string(s), sent) {
+				from = append(from, id)
+			} else {
+				ids = append(ids, id)
+			}
 		}
 		switch start = err == nil; err {
 		case nil, bufio.ErrBufferFull:
 		case io.EOF:
-			return ids, nil
+			return ids, from, nil
 		default:
-			return nil, err
+			return nil, nil, err
 		}
 	}
+}
+
+// notCommits are those of ids that are objects other than commits: an
+// annotated tag that a remote sent may be on it no more, and no commit that
+// it names is told by its line. One the repository has no more is left out.
+func (c *checker) notCommits(g *reader, ids []string) ([]string, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	out, errs, err := g.inputAll(c.ctx, strings.Join(ids, "\n")+"\n", "cat-file", "--batch-check=%(objectname) %(objecttype)")
+	if err != nil {
+		return nil, err
+	}
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	if len(lines) != len(ids) {
+		return nil, fmt.Errorf("workspace: git cat-file printed %d lines for %d objects", len(lines), len(ids))
+	}
+	var others []string
+	for i, l := range lines {
+		id, kind, _ := strings.Cut(l, " ")
+		switch {
+		case kind == "missing" && errs == "":
+		case kind == "missing" || id != ids[i] || !objectID.MatchString(id):
+			return nil, fmt.Errorf("workspace: git cat-file: %s: %s", ids[i], lastLines(redact(errs), 3, l))
+		case kind != "commit":
+			others = append(others, id)
+		}
+	}
+	return others, nil
 }
 
 // fetchedFrom reports whether line is one that git fetch writes in

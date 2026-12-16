@@ -93,6 +93,25 @@ func TestRefuseCommitOnlyFetchHeadFromAnotherURLNames(t *testing.T) {
 	wantRefusal(t, x.check(), OtherRef, "")
 }
 
+// A line from the origin that names an annotated tag is checked: the origin
+// may have deleted the tag, and the commit it names is on main.
+func TestRefuseTagOnlyFetchHeadFromOriginNames(t *testing.T) {
+	x := newRemoval(t)
+	base := httpsOrigin(t, x)
+	x.git(x.clone, "tag", "-a", "-m", "t", "t")
+	x.git(x.clone, "push", "-q", x.bare, "refs/tags/t")
+	x.git(x.clone, "tag", "-d", "t")
+	x.git(x.clone, "fetch", "-q", "--no-tags", "origin", "tag", "t")
+	tag := x.git(x.clone, "rev-parse", "refs/tags/t")
+	x.git(x.clone, "tag", "-d", "t")
+	x.git(x.bare, "tag", "-d", "t")
+	b, err := os.ReadFile(filepath.Join(x.clone, ".git", "FETCH_HEAD"))
+	if want := tag + "\t\ttag 't' of " + base + "/repo\n"; err != nil || string(b) != want {
+		t.Fatalf("FETCH_HEAD %q, %v; want %q", b, err, want)
+	}
+	wantRefusal(t, x.check(), OtherObject, "")
+}
+
 // A commit that such a line names is still refused when the workspace names
 // it otherwise, for the reason it has without the line.
 func TestRefuseCommitFetchHeadFromOriginAndElsewhereNames(t *testing.T) {
