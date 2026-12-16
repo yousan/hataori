@@ -323,7 +323,7 @@ func TestUploadWireAttemptFailures(t *testing.T) {
 			before := len(f.calls)
 			// Reusing a consumed adapter never retries either external API.
 			_, _ = a.allocate(ctx, a.identity, a.length)
-			_, _ = a.complete(ctx, a.identity, a.handle)
+			_, _ = a.complete(context.Background(), a.identity, a.handle)
 			if len(f.calls) != before {
 				t.Fatal("failed attempt retried")
 			}

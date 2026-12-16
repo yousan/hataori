@@ -32,7 +32,12 @@ const (
 // invocation. It is single-use even when a response is lost. Its mutex protects
 // correlation and phase transitions; injected callbacks run without it held.
 type uploadWireAttempt struct {
-	mu       *sync.Mutex
+	*uploadWireAttemptState
+}
+
+type uploadWireAttemptState struct {
+	mu       sync.Mutex
+	ctx      context.Context
 	identity uploadAttemptIdentity
 	length   int64
 	title    string
@@ -66,7 +71,7 @@ func newUploadWireAttempt(id uploadAttemptIdentity, filename, title string, leng
 		callbacks.allocate == nil || callbacks.transfer == nil || callbacks.complete == nil {
 		return nil, errUploadAttemptInput
 	}
-	return &uploadWireAttempt{mu: &sync.Mutex{}, identity: id, length: length, title: title, request: request, io: callbacks}, nil
+	return &uploadWireAttempt{&uploadWireAttemptState{identity: id, length: length, title: title, request: request, io: callbacks}}, nil
 }
 
 func (a *uploadWireAttempt) callbacks() uploadAttemptCallbacks {
@@ -99,7 +104,7 @@ func (a *uploadWireAttempt) allocate(ctx context.Context, id uploadAttemptIdenti
 		return uploadAllocation{}, errUploadAttemptAllocation
 	}
 	// Check encodability of the decoded ID before creating a transfer.
-	if _, err := encodeUploadCompletionRequest(id.Target, facts.FileID, a.title); err != nil {
+	if _, err := encodeUploadCompletionRequest(id.Target, facts.FileID, a.title); err != nil || ctx.Err() != nil {
 		return uploadAllocation{}, errUploadAttemptAllocation
 	}
 	transfer, err := a.io.transfer(ctx, id, facts.Handle, length)
@@ -110,20 +115,24 @@ func (a *uploadWireAttempt) allocate(ctx context.Context, id uploadAttemptIdenti
 		return uploadAllocation{}, errUploadAttemptAllocation
 	}
 	a.mu.Lock()
-	a.fileID, a.handle, a.phase = facts.FileID, facts.Handle, uploadWireTransferring
+	a.fileID, a.handle, a.phase, a.ctx = facts.FileID, facts.Handle, uploadWireTransferring, ctx
 	a.mu.Unlock()
 	failed = false
-	return uploadAllocation{Handle: facts.Handle, Transfer: &uploadWireTransfer{mu: &sync.Mutex{}, attempt: a, sink: transfer}}, nil
+	return uploadAllocation{Handle: facts.Handle, Transfer: &uploadWireTransfer{&uploadWireTransferState{attempt: a, sink: transfer}}}, nil
 }
 
 func (a *uploadWireAttempt) complete(ctx context.Context, id uploadAttemptIdentity, handle string) (uploadCompletion, error) {
 	a.mu.Lock()
-	if id != a.identity || handle != a.handle || a.phase != uploadWireTransferred || ctx.Err() != nil {
+	if id != a.identity || handle != a.handle || a.phase != uploadWireTransferred {
 		a.mu.Unlock()
 		return uploadCompletion{}, errUploadAttemptUncertain
 	}
 	// Consume pending completion before calling out, including lost responses.
 	a.phase = uploadWireFinished
+	if ctx.Err() != nil || a.ctx.Err() != nil {
+		a.mu.Unlock()
+		return uploadCompletion{}, errUploadAttemptUncertain
+	}
 	fileID := a.fileID
 	a.mu.Unlock()
 	request, err := encodeUploadCompletionRequest(id.Target, fileID, a.title)
@@ -131,10 +140,10 @@ func (a *uploadWireAttempt) complete(ctx context.Context, id uploadAttemptIdenti
 		return uploadCompletion{}, errUploadAttemptUncertain
 	}
 	status, body, err := a.io.complete(ctx, request)
-	if err != nil || ctx.Err() != nil {
+	if err != nil || ctx.Err() != nil || a.ctx.Err() != nil {
 		return uploadCompletion{}, errUploadAttemptUncertain
 	}
-	if _, err := decodeUploadCompletion(status, body, fileID); err != nil {
+	if _, err := decodeUploadCompletion(status, body, fileID); err != nil || ctx.Err() != nil || a.ctx.Err() != nil {
 		return uploadCompletion{}, errUploadAttemptUncertain
 	}
 	return uploadCompletion{Identity: id, Handle: handle, Confirmed: true}, nil
@@ -143,7 +152,11 @@ func (a *uploadWireAttempt) complete(ctx context.Context, id uploadAttemptIdenti
 // uploadWireTransfer releases the attempt-owned sink once and admits completion
 // only after exactly the allocated bytes were accepted and Close succeeded.
 type uploadWireTransfer struct {
-	mu       *sync.Mutex
+	*uploadWireTransferState
+}
+
+type uploadWireTransferState struct {
+	mu       sync.Mutex
 	attempt  *uploadWireAttempt
 	sink     uploadTransfer
 	written  int64
@@ -199,7 +212,13 @@ func (t *uploadWireTransfer) Close() error {
 		a.phase = uploadWireFinished
 		return errUploadAttemptTransfer
 	}
-	a.phase = uploadWireTransferred
+	// Retain cancellation of the allocating execution even if a caller later
+	// supplies a fresh context to the completion callback.
+	if a.ctx.Err() != nil {
+		a.phase = uploadWireFinished
+	} else {
+		a.phase = uploadWireTransferred
+	}
 	return nil
 }
 
