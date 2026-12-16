@@ -174,7 +174,7 @@ func TestLimitLoginAndCrashEachGiveOneLineAndOneFailure(t *testing.T) {
 	}
 }
 
-func TestProgressLineAppearsIsEditedAndRemoved(t *testing.T) {
+func TestStatusCardAppearsIsEditedAndFinishes(t *testing.T) {
 	t.Parallel()
 	c := &clock{}
 	// The fake tool waits for the test instead of racing an eight-second
@@ -204,7 +204,7 @@ func TestProgressLineAppearsIsEditedAndRemoved(t *testing.T) {
 		var ref fakesurface.MessageRef
 		for _, call := range r.driver.Calls(th) {
 			switch {
-			case call.Op == fakesurface.OpPost && strings.HasPrefix(call.Message.Text, "Still working"):
+			case call.Op == fakesurface.OpPost && strings.HasPrefix(call.Message.Text, "Now:"):
 				posted++
 				ref = call.Ref
 			case call.Op == fakesurface.OpEdit && call.Ref == ref:
@@ -228,27 +228,35 @@ func TestProgressLineAppearsIsEditedAndRemoved(t *testing.T) {
 		})
 	}
 	settled()
-	c.add(95 * time.Second)
+	c.add(6 * time.Second)
 	eventually(t, "the line", 5*time.Second, func() bool { p, _, _ := line(); return p == 1 })
 	// A driver's Post is observed before its sent_at commit. Wait for
 	// that commit so the clock jump advances the edit age, not sent_at.
 	settled()
-	c.add(20 * time.Second)
+	c.add(6 * time.Second)
 	eventually(t, "an edit", 5*time.Second, func() bool { _, e, _ := line(); return e >= 1 })
 	if len(r.events(t, "tool_ended", th)) != 0 {
 		t.Fatal("the tool ended before the line was edited")
 	}
 	settled()
-	// Core events use real time. Restore that clock before final text
-	// opens another quiet stretch, or a tick can post a second line.
-	c.add(-115 * time.Second)
+	// Core events use real time. Restore the clock for the tool completion,
+	// then advance delivery time to release the final edit gate.
+	c.add(-12 * time.Second)
 	if err := os.WriteFile(release, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	r.posted(t, th, "finished")
-	eventually(t, "the line removed", 5*time.Second, func() bool { _, _, d := line(); return d == 1 })
-	if p, _, _ := line(); p != 1 {
-		t.Fatalf("%d lines posted", p)
+	c.add(18 * time.Second)
+	eventually(t, "the finished card", 10*time.Second, func() bool {
+		for _, call := range r.driver.Calls(th) {
+			if call.Op == fakesurface.OpEdit && strings.HasPrefix(call.Message.Text, "done · ") && len(call.Message.Choices) == 0 {
+				return true
+			}
+		}
+		return false
+	})
+	if p, _, d := line(); p != 1 || d != 0 {
+		t.Fatalf("%d cards posted, %d deleted", p, d)
 	}
 }
 
