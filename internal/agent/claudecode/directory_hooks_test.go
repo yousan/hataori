@@ -264,3 +264,40 @@ func TestDirectoryHooksWaitForCursorRedraw(t *testing.T) {
 		}
 	}
 }
+
+// Derived mutations put a directory in both the hooks warning and the load
+// line of a real settings dialog. They must not fall through to the ordinary
+// file-only parser, even with exact trust or its launch-option bypasses.
+func TestDirectoryHooksCannotUseFileOnlyBypass(t *testing.T) {
+	capture := "trust_hooks_refused"
+	chunks, _ := filepath.Glob(filepath.Join("testdata", "2.1.329", capture, "screen-*.raw"))
+	if len(chunks) == 0 {
+		t.Fatal("no captured screens")
+	}
+	var raw []byte
+	for _, p := range chunks {
+		raw = append(raw, readScreen(t, p)...)
+	}
+	if !bytes.Contains(raw, []byte(".claude/settings.json")) {
+		t.Fatal("capture has no settings declaration")
+	}
+	for _, directory := range []string{".claude/skills", ".claude/agents", ".claude/commands", ".claude/unknown", ".claude/skills/child"} {
+		// Pad within the old field width to preserve later absolute columns.
+		replacement := fmt.Sprintf("%-20s", directory)
+		changed := bytes.ReplaceAll(raw, []byte(".claude/settings.json"), []byte(replacement))
+		for _, spec := range []agent.Spec{{TrustFiles: []string{directory}}, {Confine: &agent.Confinement{}}, {NoProjectSettings: true}} {
+			spec.Dir = "/tmp/capture-work/sessions/" + capture
+			c := (&Adapter{}).NewCodec(spec).(*codec)
+			c.Open()
+			var all Actions
+			all = merge(all, c.Decode(agent.Screen, changed))
+			now := time.Now()
+			for i := range 5 {
+				all = merge(all, c.Tick(now.Add(time.Duration(i)*time.Second)))
+			}
+			if keysOf(all) != "" || len(all.Events) != 0 {
+				t.Fatalf("directory %q spec %+v: keys %q events %+v; want unknown dialog left alone", directory, spec, keysOf(all), all.Events)
+			}
+		}
+	}
+}

@@ -14,7 +14,9 @@ and home-folder observations (see the capture README). All trust subsets are
 replayed by `TestDirectoryHooksExactTrust` and `TestDirectoryHooksCommands`;
 `TestHomeTrustDialogNeverAnswered` covers the captured home variants.
 `TestDirectoryHooksWaitForCursorRedraw` uses a declared derived redraw for
-Enter. Unknown screens still get no key. Historical recordings and the
+Enter. Unknown screens still get no key. Exact codec-policy comparisons use the values
+passed in `Spec.TrustFiles`; the configuration loader retains its existing
+outer-whitespace normalization. Historical recordings and the
 source-pinned preparation below remain unchanged; they are not a current
 runtime result. The old refusal-only expectations below describe that pinned
 revision, not #855's trusted-answer behavior. No live trusted-answer or

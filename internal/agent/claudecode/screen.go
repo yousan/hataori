@@ -604,7 +604,9 @@ func warnings(passages []passage) (declared, items []string, below []passage, ok
 		if hooks, items = cutCapabilities(passages[0].text); hooks != "" {
 			list, found := strings.CutPrefix(hooks, hooksWarning)
 			files := fileList(warningList, list)
-			if !found || files == nil {
+			if !found || files == nil || slices.ContainsFunc(files, func(f string) bool { return !slices.Contains(settingsFiles, f) }) {
+				// Directory hooks must go through their own complete-dialog
+				// parser and exact-trust policy, never the file-only bypasses.
 				return nil, nil, nil, false
 			}
 			declared = append(declared, files...)
