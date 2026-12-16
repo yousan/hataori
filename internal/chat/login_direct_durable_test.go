@@ -144,9 +144,14 @@ func TestLoginDirectCodesLeaveNoDurableBytes(t *testing.T) {
 			} else {
 				t.Fatal(err)
 			}
+			// The login loop edits the message after the last update: it asks
+			// for a new link again, the outage still open.
+			startTail := map[bool]string{false: "Press the button for a sign-in link.", true: "ボタンを押すとサインインリンクを作ります。"}[lc.ja]
+			shown := f.waitFirst(t, "the message after the login", func(m surface.Message) bool {
+				return strings.HasSuffix(m.Text, startTail) && !strings.Contains(m.Text, link)
+			})
 			noPostedMarkers(t, "after the codes", d, convs, markers)
 			observeNoDurableMarkers(t, "after the codes", root, f.fe.Outbox.Store, lb, markers)
-			_, shown := f.dmPosts()
 
 			// An orderly close, and the same store opened again by a new
 			// front end, with a new relay, on the same surface.
