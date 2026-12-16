@@ -1452,7 +1452,7 @@ func (c *checker) commits(g *reader, rp repo) error {
 	if err := c.objects(objects); err != nil {
 		return err
 	}
-	tips, scratch, rewritten, err := c.ask(rp, names, urls)
+	tips, scratch, rewritten, asked, err := c.ask(rp, names, urls)
 	if scratch != "" {
 		defer os.RemoveAll(scratch)
 	}
@@ -1461,6 +1461,15 @@ func (c *checker) commits(g *reader, rp repo) error {
 	}
 	if skipped == nil {
 		skipped = rewritten
+	}
+	// A line of FETCH_HEAD that records what such a remote sent names a
+	// commit the remote had: one that it deleted since, as it does with a
+	// branch that landed, is no work of this repository.
+	sent := map[string]bool{}
+	for _, u := range asked {
+		if _, local := c.localPath(u, rp.dir); !local {
+			sent[fetchHeadSource(u)] = true
+		}
 	}
 	logs, err := g.gitPath(c.ctx, "logs")
 	if err != nil {
@@ -1505,7 +1514,7 @@ func (c *checker) commits(g *reader, rp repo) error {
 	if err != nil {
 		return err
 	}
-	named, err := c.named(g)
+	named, err := c.named(g, sent)
 	if err != nil {
 		return err
 	}
@@ -1631,7 +1640,8 @@ func (c *checker) pseudoRefs(g *reader) ([]string, error) {
 // which may be outside refs/, where git lists none that is a file; and those
 // whose id is in a reftable.
 // One the repository has no more, as when it was pruned, has nothing to lose.
-func (c *checker) named(g *reader) ([]string, error) {
+// Of FETCH_HEAD, a line whose source is in sent is left out.
+func (c *checker) named(g *reader, sent map[string]bool) ([]string, error) {
 	gitDir, err := g.line(c.ctx, "rev-parse", "--absolute-git-dir")
 	if err != nil {
 		return nil, err
@@ -1655,7 +1665,7 @@ func (c *checker) named(g *reader) ([]string, error) {
 		return nil, c.unreadable(filepath.Join(dirs[len(dirs)-1], "config"), errors.New("the refs are in "+strconv.Quote(storage)))
 	}
 	var have []string
-	names := refNames{c: c, skip: map[string]bool{}, seen: map[string]bool{}, left: 10000}
+	names := refNames{c: c, sent: sent, skip: map[string]bool{}, seen: map[string]bool{}, left: 10000}
 	for _, name := range stoppedDirs {
 		names.skip[filepath.Join(gitDir, name)] = true // refused in any case
 	}
@@ -1713,6 +1723,7 @@ func (c *checker) named(g *reader) ([]string, error) {
 type refNames struct {
 	c    *checker
 	ids  []string
+	sent map[string]bool // sources of FETCH_HEAD lines left out
 	skip map[string]bool
 	seen map[string]bool
 	left int // of the files behind links, which may lead anywhere
@@ -1764,6 +1775,8 @@ func (n *refNames) read(top, dir string, linked bool) error {
 			// What git update-server-info writes for dumb clients is no ref, and
 			// may be old.
 			in, err = n.c.firstID(p, p == filepath.Join(top, "info", "refs"))
+		case e.Name() == "FETCH_HEAD" && e.Type().IsRegular():
+			in, err = n.c.fetchHeadIDs(p, n.sent)
 		case e.Name() != "index" && e.Name() != "shallow":
 			// The index is as HEAD is (step 1); shallow says where the history
 			// was cut.
@@ -2021,6 +2034,89 @@ func (c *checker) lineIDs(p string, packed bool) ([]string, error) {
 	}
 }
 
+// fetchHeadIDs are the object ids that the lines of the FETCH_HEAD file p
+// start with, as lineIDs reads them, but not that of a line that git fetch
+// wrote for a fetch from a source in sent.
+func (c *checker) fetchHeadIDs(p string, sent map[string]bool) ([]string, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var ids []string
+	r := bufio.NewReader(f)
+	for start := true; ; {
+		if err := c.ctx.Err(); err != nil {
+			return nil, err
+		}
+		s, err := r.ReadSlice('\n') // a long line in parts, each read as of no remote
+		whole := err == nil || err == io.EOF
+		if m := lineID.FindSubmatch(s); start && m != nil && !(whole && fetchedFrom(string(s), sent)) {
+			ids = append(ids, strings.ToLower(string(m[1])))
+		}
+		switch start = err == nil; err {
+		case nil, bufio.ErrBufferFull:
+		case io.EOF:
+			return ids, nil
+		default:
+			return nil, err
+		}
+	}
+}
+
+// fetchedFrom reports whether line is one that git fetch writes in
+// FETCH_HEAD for a ref fetched from a source in sent:
+//
+//	<id> TAB [not-for-merge] TAB [[<kind> ]'<ref>' of ]<source>
+//
+// A ref's name has no space, so where the source starts is told.
+func fetchedFrom(line string, sent map[string]bool) bool {
+	line = strings.TrimSuffix(line, "\n")
+	id, rest, _ := strings.Cut(line, "\t")
+	if !objectID.MatchString(strings.ToLower(id)) {
+		return false
+	}
+	marker, what, ok := strings.Cut(rest, "\t")
+	if !ok || (marker != "" && marker != "not-for-merge") {
+		return false
+	}
+	if m := fetchNote.FindStringSubmatch(what); m != nil {
+		what = m[1]
+	}
+	return sent[what]
+}
+
+// fetchNote is what git fetch writes before the source of a ref other than
+// HEAD.
+var fetchNote = regexp.MustCompile(`^(?:(?:branch|tag|remote-tracking branch) )?'[^ ]+' of (.+)$`)
+
+// fetchHeadSource is the source git fetch writes in FETCH_HEAD for a fetch
+// from the remote address u that is not local: without a user name and
+// password, and without the trailing slashes and then one ".git".
+func fetchHeadSource(u string) string {
+	if at := strings.IndexByte(u, '@'); at >= 0 {
+		if scheme := strings.Index(u, "://"); scheme < 0 {
+			if strings.Contains(u[at+1:], ":") { // user@host:path
+				u = u[at+1:]
+			}
+		} else if strings.TrimLeft(u[:scheme], "+.-0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") == "" {
+			// An @ after the first slash is in the path.
+			if slash := strings.IndexByte(u[scheme+3:], '/'); slash < 0 || scheme+3+slash > at {
+				u = u[:scheme+3] + u[at+1:]
+			}
+		}
+	}
+	i := len(u) - 1
+	for i >= 0 && u[i] == '/' {
+		i--
+	}
+	n := i + 1
+	if i > 4 && u[i-3:i+1] == ".git" {
+		n = i - 3
+	}
+	return strings.ReplaceAll(u[:n], "\n", `\n`)
+}
+
 // lineID is a full object id at the start of a line.
 var lineID = regexp.MustCompile(`^([0-9a-fA-F]{64}|[0-9a-fA-F]{40})(?:[^0-9a-fA-F]|$)`)
 
@@ -2111,12 +2207,12 @@ func (c *checker) emptyTree() (string, error) {
 // count as a backup. So each check downloads the full history of every
 // advertised ref, refs/pull/* of a hosting service included. It returns one
 // "^<object>" line per object a remote ref names, and the scratch
-// repository, which the caller removes. names are the remotes' names, one
-// for each of urls.
-func (c *checker) ask(rp repo, names, urls []string) (tips, scratch string, rewritten *Refusal, err error) {
+// repository, which the caller removes, and those of urls it fetched.
+// names are the remotes' names, one for each of urls.
+func (c *checker) ask(rp repo, names, urls []string) (tips, scratch string, rewritten *Refusal, asked []string, err error) {
 	base, err := c.scratchBase()
 	if err != nil {
-		return "", "", nil, err
+		return "", "", nil, nil, err
 	}
 	var b [8]byte
 	rand.Read(b[:])
@@ -2130,7 +2226,7 @@ func (c *checker) ask(rp repo, names, urls []string) (tips, scratch string, rewr
 		"LC_ALL=C")}
 	// Templates must not seed the proof with objects or alternates either.
 	if _, _, err := (reader{dir: base, env: s.env}).run(c.ctx, "init", "--quiet", "--bare", "--template=", "--", scratch); err != nil {
-		return "", scratch, nil, err
+		return "", scratch, nil, nil, err
 	}
 	if c.r.AuthorizeProof != nil {
 		s.set("http.followRedirects", "false")
@@ -2140,7 +2236,7 @@ func (c *checker) ask(rp repo, names, urls []string) (tips, scratch string, rewr
 		// was checked must be what is fetched.
 		// One that would be rewritten does not count.
 		if got, err := s.line(c.ctx, "ls-remote", "--get-url", "--", u); err != nil {
-			return "", scratch, nil, err
+			return "", scratch, nil, nil, err
 		} else if got != u {
 			if rewritten == nil {
 				rewritten = &Refusal{Reason: RemoteUnresolved, Repo: rp.rel, Kind: rp.kind, Detail: "remote " + redact(u) + " is rewritten to " + redact(got)}
@@ -2152,7 +2248,7 @@ func (c *checker) ask(rp repo, names, urls []string) (tips, scratch string, rewr
 			// HTTP configuration; the generic setting alone is insufficient.
 			s.set("http."+u+".followRedirects", "false")
 			if err := c.r.AuthorizeProof(c.ctx, u, u); err != nil {
-				return "", scratch, nil, err
+				return "", scratch, nil, nil, err
 			}
 		}
 		c.fetching = &Refusal{Repo: rp.rel, Kind: rp.kind, Detail: "fetching every ref of remote " + names[i] + " (" + redact(u) + ")"}
@@ -2160,19 +2256,20 @@ func (c *checker) ask(rp repo, names, urls []string) (tips, scratch string, rewr
 			"fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules",
 			"--", u, fmt.Sprintf("+refs/*:refs/r%d/*", i))
 		if err != nil {
-			return "", scratch, nil, err
+			return "", scratch, nil, nil, err
 		}
 		c.fetching = nil
+		asked = append(asked, u)
 	}
 	out, _, err := s.run(c.ctx, "for-each-ref", "--format=%(objectname)")
 	if err != nil {
-		return "", scratch, nil, err
+		return "", scratch, nil, nil, err
 	}
 	var list strings.Builder
 	for _, id := range strings.Fields(string(out)) {
 		fmt.Fprintf(&list, "^%s\n", id) // of a tag, what it names as well
 	}
-	return list.String(), scratch, rewritten, nil
+	return list.String(), scratch, rewritten, asked, nil
 }
 
 // localRemote says whether a remote address counts, and returns the
