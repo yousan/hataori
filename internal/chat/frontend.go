@@ -835,6 +835,20 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 	}
 	err = api.Send(ctx, id, in.Ref.ID, control.Input{Text: in.Text, Attachments: attachmentsOf(in),
 		Link: &control.LinkRef{Client: f.Name, Channel: conv.Channel, Thread: conv.Thread}}, control.Deliver)
+	if errors.Is(err, control.ErrClosed) {
+		if reopener, ok := api.(interface {
+			ReopenByAge(context.Context, control.ThreadID, control.LinkRef) (bool, error)
+		}); ok {
+			reopened, reopenErr := reopener.ReopenByAge(ctx, id, control.LinkRef{Client: f.Name, Channel: conv.Channel, Thread: conv.Thread})
+			if reopenErr != nil {
+				return reopenErr
+			}
+			if reopened {
+				err = api.Send(ctx, id, in.Ref.ID, control.Input{Text: in.Text, Attachments: attachmentsOf(in),
+					Link: &control.LinkRef{Client: f.Name, Channel: conv.Channel, Thread: conv.Thread}}, control.Deliver)
+			}
+		}
+	}
 	if errors.Is(err, control.ErrForbidden) {
 		return nil // the core logged it
 	}

@@ -72,6 +72,12 @@ func (a *api) closeThread(ctx context.Context, id control.ThreadID, expected *in
 			return err
 		}
 	}
+	if state == control.Closed {
+		// An explicit close takes ownership even of an earlier automatic close.
+		if _, err := a.c.Store.DB.ExecContext(ctx, `UPDATE threads SET closed_by_age = 0 WHERE id = ?`, int64(id)); err != nil {
+			return err
+		}
+	}
 	if expected == nil {
 		if canceled, err := a.c.cancelUnplaced(ctx, id, sid, a.caller.Principal, "waiting start canceled"); err != nil || canceled {
 			return err
@@ -110,6 +116,9 @@ func (a *api) closeThread(ctx context.Context, id control.ThreadID, expected *in
 	// What waits for a place is not given to a closed thread.
 	var dropped int64
 	also = append(also, func(tx *store.Tx) (err error) {
+		if _, err := tx.ExecContext(ctx, `UPDATE threads SET closed_by_age = 0 WHERE id = ?`, int64(id)); err != nil {
+			return err
+		}
 		dropped, err = dropWaiting(ctx, tx, id)
 		return err
 	})
