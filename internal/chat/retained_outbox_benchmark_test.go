@@ -433,7 +433,20 @@ var roQueries = []roQuery{
 		[]any{roClient, roTarget.Channel, roTarget.Thread}},
 	{"pendingConvs", `SELECT DISTINCT channel, thread FROM chat_outbox WHERE client = ? AND state = 'pending'`,
 		[]any{roClient}},
+	// The per-send lookups of one conversation's history (#2638).
+	{"cardRetry", `SELECT max(json_extract(message,'$.retry_at')) FROM chat_outbox WHERE client=? AND channel=? AND thread=? AND (event=? OR json_extract(message,'$.target.event')=?)`,
+		[]any{roClient, roTarget.Channel, roTarget.Thread, roBase + 40, roBase + 40}},
+	{"cardLastEdit", `SELECT max(sent_at) FROM chat_outbox WHERE client=? AND channel=? AND thread=? AND state='sent' AND json_extract(message,'$.op')='edit' AND json_extract(message,'$.target.event')=? AND json_extract(message,'$.target.part')=?`,
+		[]any{roClient, roTarget.Channel, roTarget.Thread, roBase + 40, 1}},
+	{"laterEdit", `SELECT count(*) FROM chat_outbox WHERE client = ? AND channel = ? AND thread = ? AND json_extract(message, '$.op') = 'edit' AND json_extract(message, '$.target.event') = ? AND json_extract(message, '$.target.part') = ? AND (event > ? OR (event = ? AND part > ?))`,
+		[]any{roClient, roTarget.Channel, roTarget.Thread, roBase + 40, 1, roBase + 40, roBase + 40, 1}},
+	{"laterLamp", `SELECT count(*) FROM chat_outbox WHERE client = ? AND channel = ? AND thread = ? AND json_extract(message, '$.lit') = ? AND (event > ? OR (event = ? AND part > ?))`,
+		[]any{roClient, roTarget.Channel, roTarget.Thread, "working", roBase + 40, roBase + 40, 1}},
 }
+
+// roHistoryQueries are the roQueries that read one conversation's sent
+// rows as well as its pending ones (#2638).
+var roHistoryQueries = []string{"cardRetry", "cardLastEdit", "laterEdit", "laterLamp"}
 
 var roSpace = regexp.MustCompile(`\s+`)
 
@@ -469,6 +482,32 @@ func TestRetainedOutboxPendingRowsPlan(t *testing.T) {
 		return
 	}
 	t.Fatal("no plan for pendingRows")
+}
+
+// TestRetainedOutboxHistoryLookupsPlan checks that the sender's per-send
+// lookups of a conversation's history, on a reopened store with retained
+// history and no table statistics, search the conversation index by the
+// whole conversation and do not walk the client's rows in the unique index
+// (#2638).
+func TestRetainedOutboxHistoryLookupsPlan(t *testing.T) {
+	st, _, _ := roReopened(t, 600)
+	plans := roPlans(t, st)
+	for _, name := range roHistoryQueries {
+		found := false
+		for _, p := range plans {
+			if !strings.HasPrefix(p, name+": ") {
+				continue
+			}
+			found = true
+			if !strings.Contains(p, "USING INDEX chat_outbox_conversation (client=? AND channel=? AND thread=?") ||
+				strings.Contains(p, "sqlite_autoindex_chat_outbox") {
+				t.Errorf("plan %q; want a search of chat_outbox_conversation by client, channel and thread", p)
+			}
+		}
+		if !found {
+			t.Errorf("no plan for %s", name)
+		}
+	}
 }
 
 // roPlans returns EXPLAIN QUERY PLAN of each of the sender's queries.
@@ -560,6 +599,16 @@ func BenchmarkRetainedOutboxLookups(b *testing.B) {
 					return err
 				}},
 			}
+			for _, name := range roHistoryQueries {
+				q := roQueryNamed(b, name)
+				lookups = append(lookups, struct {
+					name string
+					fn   func() error
+				}{name, func() error {
+					var v sql.NullInt64
+					return st.DB.QueryRowContext(ctx, q.sql, q.args...).Scan(&v)
+				}})
+			}
 			for _, l := range lookups {
 				b.Run(l.name+"/serial", func(b *testing.B) {
 					roMeasure(b, st, func() {
@@ -585,6 +634,18 @@ func BenchmarkRetainedOutboxLookups(b *testing.B) {
 			}
 		})
 	}
+}
+
+// roQueryNamed returns the roQueries entry called name.
+func roQueryNamed(tb testing.TB, name string) roQuery {
+	tb.Helper()
+	for _, q := range roQueries {
+		if q.name == name {
+			return q
+		}
+	}
+	tb.Fatalf("no query %s", name)
+	return roQuery{}
 }
 
 // roMeasure times loop and reports its connection waits per lookup.
