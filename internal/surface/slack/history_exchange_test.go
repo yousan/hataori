@@ -147,10 +147,15 @@ func TestExchangeHistoryPageReturnsIndependentBuffers(t *testing.T) {
 	for i := range fake.resp.body {
 		fake.resp.body[i] = 'x'
 	}
+	for i := range page.Messages {
+		if !bytes.Equal(page.Messages[i], want[i]) {
+			t.Errorf("message %d shares memory with the response", i)
+		}
+	}
 	page.Messages[0][len(page.Messages[0])-1] = 'x'
 	for i := 1; i < len(page.Messages); i++ {
 		if !bytes.Equal(page.Messages[i], want[i]) {
-			t.Errorf("message %d shares memory with the response or another message", i)
+			t.Errorf("message %d shares memory with another message", i)
 		}
 	}
 }
