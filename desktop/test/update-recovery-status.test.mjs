@@ -97,12 +97,11 @@ const rows = [
     },
   },
   {
-    name: 'equal version strings from a different running build after a lost settlement result',
+    name: 'equal version strings with a lost settlement result',
     recovery: 'stage_unknown', status: 'outcome_unknown',
     facts: () => {
       const facts = normalizedAttempt();
       facts.observed.stages.settlement = 'unknown';
-      facts.observed.runningIdentity = 'release-c';
       return facts;
     },
   },
@@ -181,7 +180,9 @@ const rows = [
   },
   {
     // The intent change makes the stored observation stale (status contract);
-    // the candidate running is not completion of a stopped attempt.
+    // the candidate running is not completion of a stopped attempt. Status
+    // never sees attempt.intent: with currentObservationRevision left at
+    // 'observation-7' it would say complete while recovery says intent_changed.
     name: 'changed intent: Start during a stopped attempt',
     recovery: 'intent_changed', status: 'observation_mismatch',
     facts: () => {
@@ -232,6 +233,27 @@ test('completion binds the exact tuple in both views: matching versions alone ne
   const answer = views(other);
   assert.equal(answer.recovery.reason, 'identity_mismatch', 'same version, other candidate: recovery');
   assert.equal(answer.status.reason, 'candidate_mismatch', 'same version, other candidate: status');
+});
+
+// Recovery has no running-identity input, so the running postcondition is
+// checked on the status view only. Settlement is confirmed in every case, so
+// status reaches the running-build comparison.
+test('status: a different running build is not completion, even with equal version strings', () => {
+  const other = normalizedAttempt();
+  other.observed.runningIdentity = 'release-c';
+  assert.equal(other.observed.stages.settlement, 'confirmed');
+  assert.equal(other.observed.currentVersion, other.observed.candidateVersion);
+  const status = projectUpdateStatus(statusInput(other));
+  assert.equal(status.reason, 'running_unconfirmed', 'other running build: status reason');
+  assert.equal(statusShowsRunning(status), false, 'other running build: status running completion');
+  assert.deepEqual(projectUpdateStatus(statusInput(reload(other))), status, 'other running build: reload');
+
+  // The candidate is the running build but the running version differs from the target version.
+  const older = normalizedAttempt();
+  older.observed.currentVersion = '1.2.0';
+  const behind = projectUpdateStatus(statusInput(older));
+  assert.equal(behind.reason, 'running_unconfirmed', 'older running version: status reason');
+  assert.equal(statusShowsRunning(behind), false, 'older running version: status running completion');
 });
 
 test('persistent Stop stays stopped with candidate bytes selected and grants no Start retry rollback or restore', () => {
