@@ -27,7 +27,10 @@ func (c *Core) CloseAsleep(ctx context.Context, age time.Duration) (int, error) 
 	if !ok {
 		return 0, errors.New("core: close asleep pass: runner cannot check attachments")
 	}
-	rows, err := c.Store.DB.QueryContext(ctx, `SELECT id FROM threads WHERE state = ? AND kind = ? AND confined = 0 AND foreign_workspace = 0 ORDER BY id`, string(control.Asleep), string(control.KindOrdinary))
+	rows, err := c.Store.DB.QueryContext(ctx, `SELECT t.id FROM threads t
+		JOIN sessions s ON s.id=(SELECT max(id) FROM sessions WHERE thread_id=t.id)
+		WHERE t.state=? AND s.state=? AND t.kind=? AND t.confined=0 AND t.foreign_workspace=0
+		AND s.updated_at < ? ORDER BY t.id`, string(control.Asleep), string(control.Asleep), string(control.KindOrdinary), c.now().Add(-age).UnixMilli())
 	if err != nil {
 		return 0, err
 	}
@@ -55,28 +58,16 @@ func (c *Core) CloseAsleep(ctx context.Context, age time.Duration) (int, error) 
 			if err := c.requireCheckedMachine(ctx, id); err != nil {
 				return err
 			}
-			sid, _, err := c.current(ctx, c.Store.DB, id)
+			sid, err := c.asleepToClose(ctx, c.Store.DB, id, age)
 			if err != nil {
 				return err
 			}
 			return closer.ShutAsleep(ctx, sid, func(tx *store.Tx) error {
-				var eligible bool
-				var updated int64
-				err := tx.QueryRowContext(ctx, `SELECT t.state = 'asleep' AND s.state = 'asleep' AND t.kind = ? AND t.confined = 0 AND t.foreign_workspace = 0
-     AND s.id = (SELECT max(id) FROM sessions WHERE thread_id = t.id)
-     AND NOT EXISTS (SELECT 1 FROM turns WHERE session_id = s.id AND ended_at IS NULL)
-     AND NOT EXISTS (SELECT 1 FROM requests WHERE session_id = s.id AND state = 'open')
-     AND NOT EXISTS (SELECT 1 FROM pending_inputs WHERE session_id = s.id)
-     AND NOT EXISTS (SELECT 1 FROM waiting_inputs WHERE thread_id = t.id), s.updated_at
-     FROM threads t JOIN sessions s ON s.id = ? WHERE t.id = ?`, string(control.KindOrdinary), sid, int64(id)).Scan(&eligible, &updated)
+				current, err := c.asleepToClose(ctx, tx, id, age)
 				if err != nil {
 					return err
 				}
-				elapsed, err := store.ActiveAge(ctx, tx, sid, time.UnixMilli(updated), c.now())
-				if err != nil {
-					return err
-				}
-				if !eligible || elapsed <= age {
+				if current != sid {
 					return session.ErrRefused
 				}
 				_, err = tx.ExecContext(ctx, `UPDATE threads SET closed_by_age = 1 WHERE id = ?`, int64(id))
@@ -90,6 +81,35 @@ func (c *Core) CloseAsleep(ctx context.Context, age time.Duration) (int, error) 
 		}
 	}
 	return n, nil
+}
+
+// asleepToClose is checked before any host I/O and again in Shut's commit.
+func (c *Core) asleepToClose(ctx context.Context, q querier, id control.ThreadID, age time.Duration) (int64, error) {
+	var sid, updated int64
+	var eligible bool
+	err := q.QueryRowContext(ctx, `SELECT s.id, s.updated_at,
+		t.state='asleep' AND s.state='asleep' AND t.kind=? AND t.confined=0 AND t.foreign_workspace=0
+		AND NOT EXISTS (SELECT 1 FROM turns WHERE session_id=s.id AND ended_at IS NULL)
+		AND NOT EXISTS (SELECT 1 FROM requests WHERE session_id=s.id AND state='open')
+		AND NOT EXISTS (SELECT 1 FROM pending_inputs WHERE session_id=s.id)
+		AND NOT EXISTS (SELECT 1 FROM waiting_inputs WHERE thread_id=t.id)
+		AND NOT EXISTS (SELECT 1 FROM machine_held_actions WHERE thread_id=t.id AND kind='send' AND state IN ('pending','dispatching'))
+		FROM threads t JOIN sessions s ON s.id=(SELECT max(id) FROM sessions WHERE thread_id=t.id)
+		WHERE t.id=?`, string(control.KindOrdinary), int64(id)).Scan(&sid, &updated, &eligible)
+	if err != nil {
+		return 0, err
+	}
+	if !eligible {
+		return 0, session.ErrRefused
+	}
+	elapsed, err := store.ActiveAge(ctx, q, sid, time.UnixMilli(updated), c.now())
+	if err != nil {
+		return 0, err
+	}
+	if elapsed <= age {
+		return 0, session.ErrRefused
+	}
+	return sid, nil
 }
 
 // ReopenByAge is an in-process chat capability, not a control operation.
@@ -106,8 +126,8 @@ func (a *api) ReopenByAge(ctx context.Context, id control.ThreadID, link control
 	if err := a.subscriptionThread(ctx, "ReopenByAge", scope, id); err != nil {
 		return false, err
 	}
-	if a.caller.Propose {
-		return false, nil
+	if propose, err := a.outsideProposal(ctx); propose || err != nil {
+		return false, err
 	}
 	defer a.c.locks.lock(threadLock(id))()
 	// A chat message must belong to a conversation already linked to this thread.

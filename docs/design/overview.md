@@ -187,7 +187,7 @@ creating ──► idle ◄──► running ◄──► waiting      (waiting:
               ▼
            closed ──► removed      (closed: stopped by a person or by idle age; workspace kept)
               │          │
-              └──────────┴──► asleep   (reopen: by the owner; section 5.1)
+              └──────────┴──► asleep   (reopen: by the owner, or chat after age-close; section 5.1)
 ```
 
 With `cleanup.close_asleep_after` set (off by default), an ordinary worker thread asleep longer than that age can become closed. The pass runs at daemon startup and at most every ten minutes. It excludes supervisors and refuses a running turn, an open request, pending input, background tasks, and an attached or recently detached terminal. An authorized message in a thread closed by this pass reopens it as `hataori reopen` does, then starts a turn.
