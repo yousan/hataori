@@ -60,7 +60,8 @@ var eventData = map[control.EventKind]string{
 	"answer":               `{"files":[{"name":"picture.png","path":"m-message-0-picture.png","size":123,"sha256":"527eed0ee7bad274b51cb93299ac76645fdb7be3afa6b1e4589f8ebeb87dc9da"},{"name":"archive.zip","reason":"unsupported file type","reason_code":"attachmentreason.skip.unsupported_type"}],"from":"discord:W1","link":{"channel":"C0123","client":"discord","thread":"T0456"},"principal":"dispatch","request":"3:toolu_2","session":3,"text":"blue","turn":13,"via":"dashboard"}`,
 	"stop":                 `{"from":"discord:W1","principal":"alice","session":3,"turn":12,"via":"dashboard"}`,
 	"text":                 `{"final":true,"session":3,"text":"All tests pass."}`,
-	"tool_started":         `{"activity":"arguments: echo hello","id":"toolu_1","parent":"agent_1","session":3,"tool":"Bash"}`,
+	"plan_updated":         `{"session":3,"text":"- [x] Inspect\n- [~] Implement\n- [ ] Verify"}`,
+	"tool_started":         `{"activity":"arguments: echo hello","id":"toolu_1","parent":"agent_1","session":3,"summary":"Bash: echo hello","tool":"Bash"}`,
 	"tool_ended":           `{"activity":"result: hello; exit 0","id":"toolu_1","session":3,"tool":"Bash"}`,
 	"subagent_started":     `{"id":"agent_1","name":"general-purpose","session":3}`,
 	"subagent_ended":       `{"id":"agent_1","session":3}`,
@@ -401,6 +402,11 @@ func examples(t *testing.T) map[string]any {
 		}
 		ex["event-"+string(kind)+".json"] = response{ID: 1, Event: &e}
 	}
+	// Preserve the refused-action example and cover the pending extension.
+	ex["event-machine_action-pending.json"] = response{ID: 1, Event: &control.Event{
+		Pos: 42, Thread: exampleID, Scope: "C0123", Time: exampleTime, Kind: "machine_action",
+		Data: raw(`{"action":"held","state":"pending","reason":"The machine is unavailable; accepted actions wait for reconciliation. No pending stop has stopped anything.","reason_code":"machine_unavailable"}`),
+	}}
 	return ex
 }
 

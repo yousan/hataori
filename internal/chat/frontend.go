@@ -88,9 +88,10 @@ type FrontEnd struct {
 	Supervisor func(ctx context.Context, scope string) (control.ThreadID, control.State, error)
 	Log        *slog.Logger
 
-	// The progress line: posted after QuietAfter (90s) of a turn without
-	// output, edited at most every EditEvery (15s), checked every Tick (1s).
-	QuietAfter, EditEvery, Tick time.Duration
+	// Tick checks status cards; one second when zero.
+	Tick time.Duration
+	// DashboardURL is the configured dashboard address, without credentials.
+	DashboardURL string
 	// FileRoots returns the directories a session's files may be handed
 	// over from: the thread's workspace and the session's state
 	// directory, or for a confined thread only its own directory. A file
@@ -381,7 +382,9 @@ func (f *FrontEnd) refuseEffort(ctx context.Context, r request, o order, n int64
 	f.Log.Warn("trigger ignored", "reason", "unknown effort "+strconv.Quote(o.Effort), "scope", r.conv.Channel,
 		"author", r.author.ID, "message", r.key)
 	err := f.Outbox.Write(ctx, Row{Event: 0, Part: int(n), Conv: r.conv, Message: surface.Message{
-		Text:    "Nothing was started: effort " + strconv.Quote(o.Effort) + " is not one of " + strings.Join(Efforts, ", ") + ".",
+		Text: f.commandLine(r.conv.Channel, "command.new.invalid_effort", map[string]string{
+			"effort": strconv.Quote(o.Effort), "efforts": strings.Join(Efforts, ", "),
+		}, "Nothing was started: effort "+strconv.Quote(o.Effort)+" is not one of "+strings.Join(Efforts, ", ")+"."),
 		ReplyTo: r.reply}})
 	if err != nil {
 		f.Log.Error("trigger: writing the refusal", "message", r.key, "err", err)
@@ -459,7 +462,7 @@ func (f *FrontEnd) start(ctx context.Context, r request, o order, n int64) (cont
 		return 0, f.refuseStopped(ctx, r, n, startErr)
 	}
 	if id == 0 && o.Machine != "" && (errors.Is(startErr, session.ErrRefused) || errors.Is(startErr, surface.ErrRefused)) {
-		err := f.Outbox.Write(ctx, Row{Event: 0, Part: int(n), Conv: r.conv, Message: surface.Message{Text: "Nothing was started: " + startErr.Error(), ReplyTo: r.reply}})
+		err := f.Outbox.Write(ctx, Row{Event: 0, Part: int(n), Conv: r.conv, Message: surface.Message{Text: f.commandLine(channel, "command.new.refused", map[string]string{"reason": startErr.Error()}, "Nothing was started: "+startErr.Error()), ReplyTo: r.reply}})
 		return 0, err
 	}
 	if id == 0 {
@@ -488,9 +491,11 @@ func (f *FrontEnd) start(ctx context.Context, r request, o order, n int64) (cont
 		// The event reader writes the same row when it reads the event.
 		rows = append(rows, f.failedRow(*out.failed, conv, out.first, o.Repo))
 	case startErr != nil:
-		// Not recorded as the session's end: no event shows it.
+		// Not recorded as the session's end: no event shows it. Its header
+		// is in the language of the scope's threads.
 		rows = append(rows, Row{Event: out.first, Part: 1, Conv: conv,
-			Message: surface.Message{Text: couldNotStart + "\n" + f.verbatim(startErr.Error())}})
+			Message: surface.Message{Text: f.threadText(channel, "thread.start.failed",
+				map[string]string{"reason": f.verbatim(startErr.Error())})}})
 	}
 	if err := f.Outbox.Write(ctx, rows...); err != nil {
 		f.Log.Error("trigger: writing the prompt", "thread", id, "err", err)

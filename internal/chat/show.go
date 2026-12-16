@@ -25,13 +25,17 @@ type reader struct {
 	first    map[control.ThreadID]uint64 // position of each thread's first event
 	// session is each thread's first session, with first.
 	session map[control.ThreadID]int64
-	turn    map[control.ThreadID]string               // key of the call that started the open turn
-	by      map[control.ThreadID]string               // who started the open turn: caller, agent or terminal
-	via     map[control.ThreadID]*control.LinkRef     // the link the open turn's first input came through; nil for none
-	quiet   map[control.ThreadID]*quiet               // open turns, for the progress line
-	gone    map[control.ThreadID]*RowKey              // the last delete of a progress line
-	known   map[control.ThreadID]bool                 // threads whose earlier events were read
-	subs    map[control.ThreadID]map[string]*subagent // running subagents, by id
+	turn    map[control.ThreadID]string           // key of the call that started the open turn
+	by      map[control.ThreadID]string           // who started the open turn: caller, agent or terminal
+	via     map[control.ThreadID]*control.LinkRef // the link the open turn's first input came through; nil for none
+	quiet   map[control.ThreadID]*quiet           // open turns, for status cards
+	// asks is each thread's open questions for its status card, kept as
+	// the lamps keep theirs (lampState.questions), so the card ends a
+	// completed turn with a question open as the lamp does.
+	asks  map[control.ThreadID]*lampState
+	gone  map[control.ThreadID]*RowKey              // the last delete of a progress line
+	known map[control.ThreadID]bool                 // threads whose earlier events were read
+	subs  map[control.ThreadID]map[string]*subagent // running subagents, by id
 	// lamp is each thread's lamps (lamps.go); lampKnown, the threads whose
 	// earlier turn events were read for it.
 	lamp      map[control.ThreadID]*lampState
@@ -51,8 +55,6 @@ type reader struct {
 	// outbox and ctx are the front end's, for looking up rows.
 	outbox *Outbox
 	ctx    context.Context
-	// quietAfter is FrontEnd.QuietAfter.
-	quietAfter time.Duration
 	// conv is the conversation a thread is shown in here (FrontEnd.convOf),
 	// looked up before the thread's events are read.
 	conv func(control.ThreadID) surface.Conversation
@@ -72,6 +74,7 @@ func (f *FrontEnd) show(ctx context.Context) error {
 		by:       map[control.ThreadID]string{},
 		via:      map[control.ThreadID]*control.LinkRef{},
 		quiet:    map[control.ThreadID]*quiet{},
+		asks:     map[control.ThreadID]*lampState{},
 		gone:     map[control.ThreadID]*RowKey{},
 		known:    map[control.ThreadID]bool{},
 		heard:    map[control.ThreadID]*heard{},
@@ -84,7 +87,6 @@ func (f *FrontEnd) show(ctx context.Context) error {
 		outbox: f.Outbox,
 		ctx:    ctx,
 
-		quietAfter: f.quietAfter(),
 		conv: func(id control.ThreadID) surface.Conversation {
 			c, _, _ := f.convOf(ctx, id)
 			return c
@@ -95,7 +97,7 @@ func (f *FrontEnd) show(ctx context.Context) error {
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("chat: reading the cursor: %w", err)
 	}
-	// The open turns, for their progress lines, as their events up to the
+	// The open turns, for their status cards, as their events up to the
 	// cursor tell; the events after it are read below.
 	threads, err := r.api.Threads(ctx, control.Filter{})
 	if err != nil {
@@ -168,13 +170,21 @@ func (f *FrontEnd) show(ctx context.Context) error {
 				return err
 			}
 			// A thread seen for the first time since the start: what its
-			// earlier events tell about the progress line, first.
+			// earlier events tell about the status card, first.
 			if err := r.catchUp(ctx, e.Thread, e.Pos); err != nil {
 				return err
 			}
 			rows = append(rows, f.streamEvent(ctx, r, e, convs[0])...)
 			rows = append(rows, f.activityRows(ctx, r, e, convs[0])...)
-			rows = everyLink(append(append(r.track(e), rows...), r.subagents(e)...), convs)
+			tracked := r.track(e)
+			if e.Kind == "turn_started" {
+				if sv, err := f.svThread(ctx, r, e.Thread); err != nil {
+					return err
+				} else if !sv.sv {
+					tracked = append(tracked, f.lineRows(ctx, r, f.now(), e.Thread, r.quiet[e.Thread])...)
+				}
+			}
+			rows = everyLink(append(append(tracked, rows...), r.subagents(e)...), convs)
 			rows = append(rows, f.mirrorRows(e, convs)...)
 			ar, err := f.archiveRows(ctx, e, convs)
 			if err != nil {
@@ -259,7 +269,8 @@ type eventData struct {
 	Outside  []control.OutsideText `json:"outside"`  // since 4.11
 	// proposal_answered: why a failed one failed, as a code and its
 	// parameters; since 4.12. machine_action: why a refused held action
-	// was refused, as a code; since 4.16
+	// was refused, as a code; since 4.16; why accepted actions are pending,
+	// since 4.21.
 	ReasonCode   string            `json:"reason_code"`
 	ReasonParams map[string]string `json:"reason_params"`
 }
@@ -475,7 +486,7 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 		return row(surface.Message{Text: "Placed on machine " + d.Machine + "."}), nil
 	case "machine_action":
 		if d.State == "pending" {
-			return row(surface.Message{Text: d.Reason}), nil
+			return row(surface.Message{Text: f.pendingNotice(e.Scope, d)}), nil
 		}
 		if d.State == "refused" {
 			return row(surface.Message{Text: f.heldRefusedNotice(e.Scope, d)}), nil
@@ -517,7 +528,11 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 			}
 		}
 		if !d.Final {
-			return row(surface.Message{Text: d.Text, Quiet: len(notify) == 0, Notify: notify}), nil
+			text := d.Text
+			if formatter, ok := f.Driver.(surface.ProgressFormatter); ok {
+				text = formatter.ProgressText(text)
+			}
+			return row(surface.Message{Text: text, Quiet: len(notify) == 0, Notify: notify}), nil
 		}
 		key, by, err := r.turnKey(ctx, e)
 		if err != nil {
@@ -770,7 +785,7 @@ func (r *reader) firstPos(ctx context.Context, id control.ThreadID) (uint64, err
 }
 
 // catchUp follows the thread's events before position before for the
-// progress line, once per thread.
+// status card, once per thread.
 func (r *reader) catchUp(ctx context.Context, id control.ThreadID, before uint64) error {
 	if r.known[id] {
 		return nil

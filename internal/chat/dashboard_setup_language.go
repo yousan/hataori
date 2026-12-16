@@ -21,8 +21,9 @@ var loadDashboardSetupText = sync.OnceValues(func() (*textcatalog.Catalog, error
 })
 
 // The chat-owned text of a local dashboard setup reply. Backend messages,
-// reference, state, listen and version values, the trigger and the static
-// setup help are passed in as parameters, never translated or interpreted.
+// reference, listen and version values, the trigger and the static setup
+// help are passed in as parameters, never translated or interpreted. Known
+// local setup states are translated separately for display only.
 const (
 	setupForbidden    = "dashboard.setup.forbidden"
 	setupFailed       = "dashboard.setup.failed"

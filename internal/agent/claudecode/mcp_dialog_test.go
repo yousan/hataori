@@ -10,8 +10,8 @@ import (
 )
 
 // The MCP server dialog (#2254): after the folder-trust dialog that names
-// .mcp.json is answered, Claude Code 2.1.341 (and 2.1.346, #2277) asks which
-// of its servers to use. The codec answers the trust dialog as before, presses no key on the
+// .mcp.json is answered, Claude Code 2.1.341 (and 2.1.346, #2277, and 2.1.347,
+// #2535) asks which of its servers to use. The codec answers the trust dialog as before, presses no key on the
 // MCP server dialog, and ends the start as soon as the dialog has settled,
 // naming it: not on the start timeout.
 func TestMCPServerDialogFailsTheStart(t *testing.T) {
@@ -24,6 +24,8 @@ func TestMCPServerDialogFailsTheStart(t *testing.T) {
 		{"2.1.341", "trust_mcp_three", "screen-12.raw"},
 		{"2.1.346", "trust_mcp_one", "screen-14.raw"},
 		{"2.1.346", "trust_mcp_three", "screen-15.raw"},
+		{"2.1.347", "trust_mcp_one", "screen-11.raw"},
+		{"2.1.347", "trust_mcp_three", "screen-12.raw"},
 	} {
 		t.Run(tc.version+"/"+tc.capture, func(t *testing.T) {
 			spec := agent.Spec{Dir: "/tmp/capture-work/sessions/" + tc.capture, TrustFiles: []string{".mcp.json"}}
@@ -85,7 +87,7 @@ func TestMCPServerDialogFailsTheStart(t *testing.T) {
 // Without .mcp.json trusted, the start fails at the folder-trust dialog,
 // as before: no key, and the event names the file.
 func TestMCPServerDialogNotReachedWhenUntrusted(t *testing.T) {
-	for _, version := range []string{"2.1.341", "2.1.346"} {
+	for _, version := range []string{"2.1.341", "2.1.346", "2.1.347"} {
 		for _, capture := range []string{"trust_mcp_one", "trust_mcp_three"} {
 			keys, events := replayTrustOf(t, version, capture, agent.Spec{})
 			if keys != "" || len(events) != 1 || events[0].Reason != agent.BlockedAtStart ||
