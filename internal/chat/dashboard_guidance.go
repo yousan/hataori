@@ -72,7 +72,7 @@ func (f *FrontEnd) dashboardGuidance(ctx context.Context, c surface.Command, tex
 	}
 	if err != nil {
 		f.Log.Warn("dashboard help: not sent", "client", f.Name, "id", c.Author.ID, "refused", errors.Is(err, surface.ErrRefused))
-		return f.answer(ctx, c, "Dashboard help could not be delivered privately. Allow direct messages and try the dashboard command again.")
+		return f.answer(ctx, c, renderDashboardSetup(f.dashboardSetupPublicLanguage(c), "dashboard.help.dm_failed", nil))
 	}
 	return f.dashboardDelivered(ctx, c)
 }

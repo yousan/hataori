@@ -200,6 +200,42 @@ func TestReadThreadAttributesTurnAfterReplacementAndRestart(t *testing.T) {
 	}
 }
 
+// Dropping a successful tool result models a response that never reaches
+// the reader. Its committed mark must survive reopening the store, and a
+// retry must retain both that producer and any earlier unrelated mark.
+func TestReadThreadDiscardedResultKeepsMarkAfterRestart(t *testing.T) {
+	root := t.TempDir()
+	s := readSessions(t, root)
+	readFixture(t, s, true)
+	exec(t, s.Core, `INSERT INTO sessions (id, thread_id, agent, state, outside_key, created_at, updated_at) VALUES (3, 2, 'fake', 'idle', 'replaced', 0, 0)`)
+	prior := control.OutsideText{Kind: "file", ID: "earlier-read"}
+	if err := s.Core.Store.Update(context.Background(), func(tx *store.Tx) error {
+		return store.MarkConversation(context.Background(), tx, 1, "", []control.OutsideText{prior})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Deliberately discard the result instead of handing it to an agent.
+	if _, err := readThread(t, s); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Core.Store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = readSessions(t, root)
+	check := func(when string) {
+		t.Helper()
+		marks := readerMarks(t, s)
+		if len(marks) != 2 || !slices.Contains(marks, prior) || !slices.Contains(marks, byTurn10) {
+			t.Fatalf("%s: reader marks %v, want earlier mark and original producer %v", when, marks, byTurn10)
+		}
+	}
+	check("after discarding the response and reopening the store")
+	if out, err := readThread(t, s); err != nil || !strings.Contains(out, markedAnswer) {
+		t.Fatalf("retry: %q, %v", out, err)
+	}
+	check("after retry")
+}
+
 func TestReadThreadWithoutMarkedTurnRecordsNothing(t *testing.T) {
 	s := readSessions(t, t.TempDir())
 	readFixture(t, s, false)

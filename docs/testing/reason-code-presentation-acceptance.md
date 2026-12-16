@@ -102,8 +102,8 @@ Status words: **implemented** (code reaches presentation on inspected main),
 | R10a: own supervisor `unavailable` failure and recovery (`turn_ended`) | Reason word `unavailable`; parameter `detail` (provider words) | `turn_ended` event; deduplication and recovery read from the event log | `rowsFor` calls [`supervisorAvailability`](../../internal/chat/availability.go) before `failureLine`: `supervision.unavailable`, `supervision.unavailable_detail`, `supervision.available_again` in [`supervision.json`](../../internal/chat/textcatalog/data/supervision.json) | S13 | Implemented, scope language; `detail` verbatim |
 | R10b: supervisor `limit` failure (`turn_ended`) | Reason word `limit` | `turn_ended` event; the supervisor's waker records the stop | `supervisorAvailability` returns handled with no line for the own/talk supervisor thread; the one notice is [`supervisor.LimitStopped`](../../internal/supervisor/limit.go) (`LimitPassed`, `LimitHeld`), English constants | None for language | Separate notice path; its localization is NOT IMPLEMENTED and stays with the parent |
 | R10c: other turn failure and stop lines (`turn_ended` failure) | Agent outcome reason words (`unavailable` outside the own supervisor, `limit` outside a supervisor thread, `login`, `crashed`, empty, other) | `turn_ended` event; for `Stopped by <person>.`, reason `interrupted` or `stopped`, the event's `turn`, and `turns.stopped_by` of that turn (`stoppedBy`) | `failureLine`, `failureDetail`, `Stopped by …` in [`show.go`](../../internal/chat/show.go), English constants. Catalog `thread.failure.*` in [`thread.json`](../../internal/chat/textcatalog/data/thread.json) has no chat caller | None for language | NOT IMPLEMENTED; remaining runner reasons stay with the parent |
-| R11: accepted input not delivered ([`pending.go`](../../internal/session/pending.go) `KindInputFailed`) | None; `reason` is one of the fixed words `not delivered`, `the window took no input`, `interrupted` | `input_failed` event (since 3.42) with `reason`, optional `text` and caller fields; [`4.19/event-input_failed.json`](../../internal/wire/testdata/protocol/4.19/event-input_failed.json) | `rowsFor` in [`show.go`](../../internal/chat/show.go): English `The input was not delivered: …` plus the input text; catalog `delivery.input_failed`, `delivery.input_failed_text` in [`delivery.json`](../../internal/chat/textcatalog/data/delivery.json) has no chat caller | S14 | NOT IMPLEMENTED: wrapper English in every scope; the fixed `reason` words are neither coded nor localized and stay with the parent |
-| R12: terminal handoff waiting ([`step.go`](../../internal/session/step.go) `agent.InputWaiting`) | None; `reason` is the adapter's words for a person | `input_waiting` event (since 3.43) with `reason`; [`4.19/event-input_waiting.json`](../../internal/wire/testdata/protocol/4.19/event-input_waiting.json) | `rowsFor`: English `The message is waiting: …`; catalog `delivery.input_waiting` has no chat caller | S14 | `reason` opaque; wrapper NOT IMPLEMENTED |
+| R11: accepted input not delivered ([`pending.go`](../../internal/session/pending.go) `KindInputFailed`) | None; `reason` is one of the fixed words `not delivered`, `the window took no input`, `interrupted` | `input_failed` event (since 3.42) with `reason`, optional `text` and caller fields; [`4.19.jsonl` (event-input_failed.json)](../../internal/wire/testdata/protocol/4.19.jsonl) | `rowsFor` in [`show.go`](../../internal/chat/show.go): English `The input was not delivered: …` plus the input text; catalog `delivery.input_failed`, `delivery.input_failed_text` in [`delivery.json`](../../internal/chat/textcatalog/data/delivery.json) has no chat caller | S14 | NOT IMPLEMENTED: wrapper English in every scope; the fixed `reason` words are neither coded nor localized and stay with the parent |
+| R12: terminal handoff waiting ([`step.go`](../../internal/session/step.go) `agent.InputWaiting`) | None; `reason` is the adapter's words for a person | `input_waiting` event (since 3.43) with `reason`; [`4.19.jsonl` (event-input_waiting.json)](../../internal/wire/testdata/protocol/4.19.jsonl) | `rowsFor`: English `The message is waiting: …`; catalog `delivery.input_waiting` has no chat caller | S14 | `reason` opaque; wrapper NOT IMPLEMENTED |
 | R13: refused Stop button press ([`stopbutton.go`](../../internal/chat/stopbutton.go) `pressStop`) | None; the core's `control.ErrNotInterrupted` error text as `reason` | Live error; the reply is keyed once in `chat_notices` (`<key>:<presser>:refused`) and posted through the outbox | [`stopRefusedText`](../../internal/chat/stopbutton.go): `thread.stop.refused` in the scope language, English `Nothing was stopped: <reason>.` on a language or catalog error | S15 | Implemented; `reason` opaque |
 | R13b: accepted Stop button press ([`progress.go`](../../internal/chat/progress.go) `lineRows`, [`stopbutton.go`](../../internal/chat/stopbutton.go) `stoppingText`) | None: the line changes once the turn is recorded as stopped (`f.stopped`) | The stop recorded for the turn; the progress line's outbox edit row | English constant `Stopping the turn.`; catalog `thread.stop.stopping` in [`thread.json`](../../internal/chat/textcatalog/data/thread.json) has no chat caller | S18 (current English edit only) | NOT IMPLEMENTED |
 | R14: thread start failure ([`frontend.go`](../../internal/chat/frontend.go) `startFailure`, `failedRow`, `failedText`) | None; `reason` (without `start: `) and `detail` are the workspace's or agent's words; `trust` names files | `state` event `creating` → `failed` with `reason`, `detail`, `trust`; a synchronous start error with no event persists only its outbox row | `rowsFor` `state` and the start reply: English `This thread could not start: ` + newline + `verbatim(reason)`, then the readable detail. Catalog `thread.start.failed` in [`thread.json`](../../internal/chat/textcatalog/data/thread.json) has no chat caller | S6, S17 (current English presentation only) | `reason`/`detail` opaque; wrapper NOT IMPLEMENTED |
@@ -111,12 +111,13 @@ Status words: **implemented** (code reaches presentation on inspected main),
 | R14c: start refused before a thread exists ([`frontend.go`](../../internal/chat/frontend.go) `start`, `refuseEffort`) | None: a targeted machine start refused with `session.ErrRefused`/`surface.ErrRefused` posts `startErr.Error()` (opaque); an unknown effort posts the quoted effort and the allowed list. R9 covers the plugin-stopped refusal (`refuseStopped`) | No thread or event: one outbox row keyed by event 0 and the trigger's number | English `Nothing was started: ` + error text, or `Nothing was started: effort "<x>" is not one of <list>.`; no catalog entry | S20 (current English replies only) | NOT IMPLEMENTED |
 | R15: `/stop` command replies ([`commands.go`](../../internal/chat/commands.go) `stopTurn`) | No reason code: the core's result selects `command.stop.not_thread`, `pending`, `not_interrupted`, `error`, `stopped`, `not_running`; parameters `thread` and, for `not_running`, `state` (via `commandState`). `ErrForbidden` posts nothing; `error` hides the error, which goes to the log | Live result; the command's execution marker `stop:<id>` stops it once but is deleted on the generic `error` outcome so a redelivery retries; its reply is a notice keyed by the command id, posted through the outbox | [`commandLine`](../../internal/chat/command_text.go) in the channel's scope language, English constant on a language or catalog error | S16 | Implemented |
 
-Note A: for an uncoded skipped file, `attachmentReasonText` returns the stored
-`reason` unchanged, while the [protocol `input` text](../protocol.md#event-input)
-says a front end shows a generic reason for a file without a code. Both forbid
-translating `reason`. The runtime consumer does not exist yet, so neither rule is
-observable; the parent integration owner must reconcile them before O2/H1 for
-R7 can pass. This document does not choose one.
+Note A (resolved by [PR #2550](https://github.com/yousan/hataori/pull/2550),
+fixing [#2549](https://github.com/yousan/hataori/issues/2549)): the
+[protocol `input` text](../protocol.md#event-input) agrees with
+`attachmentReasonText`: an uncoded skipped file's stored `reason` is shown
+unchanged, never translated or classified into a code. An unknown non-empty
+code uses the generic reason. The runtime consumer does not exist yet;
+O2/H1 for R7 still require integration evidence and remain NOT RUN.
 
 ## Paired observations
 
@@ -133,19 +134,19 @@ R7 can pass. This document does not choose one.
 
 | Version | Change | Retained golden |
 | --- | --- | --- |
-| before 4.12 | `proposal_answered` `reason` only | [`4.11/event-proposal_answered.json`](../../internal/wire/testdata/protocol/4.11/event-proposal_answered.json) |
-| 4.12 | `proposal_answered` `reason_code`, `reason_params` | [`4.12/event-proposal_answered.json`](../../internal/wire/testdata/protocol/4.12/event-proposal_answered.json) |
-| before 4.16 | `machine_action` `reason` only | [`4.15/event-machine_action.json`](../../internal/wire/testdata/protocol/4.15/event-machine_action.json) |
-| 4.16 | `machine_action` `reason_code` for refused held actions | [`4.16/event-machine_action.json`](../../internal/wire/testdata/protocol/4.16/event-machine_action.json) |
-| before 4.18 | `files[].reason` only | [`4.17/event-input.json`](../../internal/wire/testdata/protocol/4.17/event-input.json) |
-| 4.18 | `input`/`answer` `files[].reason_code` | [`4.18/event-input.json`](../../internal/wire/testdata/protocol/4.18/event-input.json), [`4.18/event-answer.json`](../../internal/wire/testdata/protocol/4.18/event-answer.json) |
-| 4.19 | four new `proposal_answered` codes | [`4.19/event-proposal_answered.json`](../../internal/wire/testdata/protocol/4.19/event-proposal_answered.json) |
+| before 4.12 | `proposal_answered` `reason` only | [`4.11.jsonl` (event-proposal_answered.json)](../../internal/wire/testdata/protocol/4.11.jsonl) |
+| 4.12 | `proposal_answered` `reason_code`, `reason_params` | [`4.12.jsonl` (event-proposal_answered.json)](../../internal/wire/testdata/protocol/4.12.jsonl) |
+| before 4.16 | `machine_action` `reason` only | [`4.15.jsonl` (event-machine_action.json)](../../internal/wire/testdata/protocol/4.15.jsonl) |
+| 4.16 | `machine_action` `reason_code` for refused held actions | [`4.16.jsonl` (event-machine_action.json)](../../internal/wire/testdata/protocol/4.16.jsonl) |
+| before 4.18 | `files[].reason` only | [`4.17.jsonl` (event-input.json)](../../internal/wire/testdata/protocol/4.17.jsonl) |
+| 4.18 | `input`/`answer` `files[].reason_code` | [`4.18.jsonl` (event-input.json)](../../internal/wire/testdata/protocol/4.18.jsonl), [`4.18.jsonl` (event-answer.json)](../../internal/wire/testdata/protocol/4.18.jsonl) |
+| 4.19 | four new `proposal_answered` codes | [`4.19.jsonl` (event-proposal_answered.json)](../../internal/wire/testdata/protocol/4.19.jsonl) |
 | pending | `machine_action` pending `reason_code` | PR #2432 at its head proposes 4.20; not merged. Its number is that PR's; recheck before execution and do not renumber |
 
 All merged versions above are listed in
 [`SUMS`](../../internal/wire/testdata/protocol/SUMS). Reopen codes (R3) have no wire
 representation. A plugin stop (R9) crosses the wire only as the `stopped` error
-(since 3.18; [`4.19/response-error-stopped.json`](../../internal/wire/testdata/protocol/4.19/response-error-stopped.json))
+(since 3.18; [`4.19.jsonl` (response-error-stopped.json)](../../internal/wire/testdata/protocol/4.19.jsonl))
 with its message; decoding does not restore the structural `Stopped`/`Failed`
 fields, so a remote caller cannot select `pluginstop.*` from it.
 
@@ -211,7 +212,7 @@ failure or an unrelated failure is not evidence. Never disable the observer.
 
 Missing integration seams, each NOT IMPLEMENTED on the inspected main: R1's
 English wrapper; R2's deferred code; R5's runner codes; R6's pending wiring
-(PR #2432); R7's chat consumer and note A; R8's `attachmentreason.refused.copies`
+(PR #2432); R7's chat consumer; R8's `attachmentreason.refused.copies`
 consumer; R10b's supervisor limit notice; R10c's turn failure lines and the
 unused `thread.failure.*` entries; R11/R12's delivery lines and the unused
 `delivery.input_*` entries; R13b's stopping edit and the unused

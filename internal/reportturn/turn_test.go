@@ -14,9 +14,11 @@ import (
 	"github.com/yousan/hataori/internal/agent"
 	"github.com/yousan/hataori/internal/agent/fake"
 	"github.com/yousan/hataori/internal/host"
+	"github.com/yousan/hataori/internal/proctest"
 )
 
 func TestMain(m *testing.M) {
+	proctest.EndWithTest()
 	if len(os.Args) > 2 && os.Args[1] == "report-test-role" {
 		switch os.Args[2] {
 		case "host":
@@ -25,7 +27,13 @@ func TestMain(m *testing.M) {
 			}
 			os.Exit(0)
 		case "short-host":
-			if runHost(os.Args[3], 300*time.Millisecond) != nil {
+			lifetime := 300 * time.Millisecond
+			// The lifetime regression must observe this real role before its
+			// independent deadline, even on a heavily loaded test runner.
+			if os.Getenv("HATAORI_REPORTTURN_LIFETIME_DIR") != "" {
+				lifetime = 2 * time.Minute
+			}
+			if runHost(os.Args[3], lifetime) != nil {
 				os.Exit(1)
 			}
 			os.Exit(0)

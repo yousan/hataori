@@ -1587,6 +1587,16 @@ func (r *waking) prepare(ctx context.Context) (*wake, bool, error) {
 			}
 		}
 	}
+	// The reminders a marked turn set are given in a wake of their own,
+	// carrying their marks (design §7.1, "Text by others", rule 4): with
+	// anything else to give, they stay open, due, for the next wake, and
+	// this one lists them as open, by number and time.
+	due, marked := markedReminders(due)
+	if len(threads) == 0 && len(decided) == 0 && len(due) == 0 && len(held) == 0 {
+		due = marked
+	} else {
+		open = slices.Concat(marked, open) // due before the others
+	}
 	if len(threads) == 0 && len(decided) == 0 && len(due) == 0 && len(held) == 0 {
 		r.offered(stale) // dropped by a gate, as read
 		return nil, false, r.advance(ctx, r.read)
@@ -1622,6 +1632,7 @@ func (r *waking) prepare(ctx context.Context) (*wake, bool, error) {
 	w := &wake{to: r.read, key: WakeKey(r.sv, r.read, only...), text: text, threads: threads, stale: stale, reminders: due, held: held,
 		outside: heldOutside(held)}
 	if len(threads) == 0 && len(decided) == 0 && len(held) == 0 {
+		w.outside = remindersOutside(due) // a clean one's carry none
 		var numbers []int64
 		for _, d := range due {
 			numbers = append(numbers, d.Number)
