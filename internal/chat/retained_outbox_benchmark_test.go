@@ -429,7 +429,7 @@ type roQuery struct {
 var roQueries = []roQuery{
 	{"state", `SELECT state, channel, thread, ref FROM chat_outbox WHERE client = ? AND channel = ? AND thread = ? AND event = ? AND part = ?`,
 		[]any{roClient, roTarget.Channel, roTarget.Thread, roBase + 40, 1}},
-	{"pendingRows", `SELECT id, event, part, message, decoration, failures, link, hook, hook_text FROM chat_outbox WHERE client = ? AND channel = ? AND thread = ? AND state = 'pending' ORDER BY event, part`,
+	{"pendingRows", `SELECT id, event, part, message, decoration, failures, link, hook, hook_text FROM chat_outbox INDEXED BY chat_outbox_pending WHERE client = ? AND channel = ? AND thread = ? AND state = 'pending' ORDER BY event, part`,
 		[]any{roClient, roTarget.Channel, roTarget.Thread}},
 	{"pendingConvs", `SELECT DISTINCT channel, thread FROM chat_outbox WHERE client = ? AND state = 'pending'`,
 		[]any{roClient}},
@@ -450,6 +450,25 @@ func TestRetainedOutboxQueriesAreTheSenders(t *testing.T) {
 			t.Errorf("%s: outbox.go does not run %s", q.name, q.sql)
 		}
 	}
+}
+
+// TestRetainedOutboxPendingRowsPlan checks that pendingRows, on a reopened
+// store with retained history and no table statistics, searches the
+// partial pending index by the whole conversation and does not walk the
+// client's rows in the unique index (#2541).
+func TestRetainedOutboxPendingRowsPlan(t *testing.T) {
+	st, _, _ := roReopened(t, 600)
+	for _, p := range roPlans(t, st) {
+		if !strings.HasPrefix(p, "pendingRows: ") {
+			continue
+		}
+		if !strings.Contains(p, "USING INDEX chat_outbox_pending (client=? AND channel=? AND thread=?)") ||
+			strings.Contains(p, "sqlite_autoindex_chat_outbox") {
+			t.Fatalf("plan %q; want a search of chat_outbox_pending by client, channel and thread", p)
+		}
+		return
+	}
+	t.Fatal("no plan for pendingRows")
 }
 
 // roPlans returns EXPLAIN QUERY PLAN of each of the sender's queries.

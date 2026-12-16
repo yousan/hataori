@@ -109,3 +109,25 @@ only connection, post nothing and change no row.
 - The other `chat_outbox` queries of the sender (`postKey`, the
   `json_extract` lookups of cards, edits and lamps, `cardBehind`), which
   this cut does not measure.
+
+## After the fix (#2541)
+
+`pendingRows` now names the partial index (`INDEXED BY chat_outbox_pending`)
+and sorts its few pending rows; `TestRetainedOutboxPendingRowsPlan` keeps
+that plan. No schema, migration or connection setting changed.
+
+```
+pendingRows:  SEARCH chat_outbox USING INDEX chat_outbox_pending (client=? AND channel=? AND thread=?); USE TEMP B-TREE FOR ORDER BY
+```
+
+Same commands and machine class as above, `-benchtime=20x`, serial:
+
+| History rows | `pendingRows` before | `pendingRows` after |
+|---:|---:|---:|
+| 10,000 | 5.7 ms | 0.14 ms |
+| 185,280 | 104 ms | 0.12 ms |
+
+Its time no longer grows with the client's retained history, so a drain
+pass holds the only connection for well under a millisecond per
+conversation, and the control socket and `state` lookups queued behind it
+wait about as long.
