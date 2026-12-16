@@ -75,12 +75,17 @@ const trustHeader = "Accessing workspace: %s Quick safety check: Is this a proje
 
 const trustGuide = "Security guide"
 
-// trustGuides are the guide as the CLI writes it: alone up to 2.1.346, and
-// since 2.1.347 behind a sentence on the same line (#2535, testdata/2.1.347/
-// trust_*). The longer one comes first, so that cutting it off leaves no part
-// of the sentence behind.
+// trustFilesRun is the sentence 2.1.347 put in front of the guide.
+const trustFilesRun = "Files here can run code and change settings without asking."
+
+// trustGuides are the guide as the CLI writes it: alone up to 2.1.346, since
+// 2.1.347 behind a sentence on the same line (#2535, testdata/2.1.347/
+// trust_*), and since 2.1.348 on a line of its own below that sentence, with
+// its link written out (#2597, testdata/2.1.348/trust_*). The longer ones
+// come first, so that cutting one off leaves no part of the sentence behind.
 var trustGuides = []string{
-	"Files here can run code and change settings without asking. " + trustGuide,
+	trustFilesRun + " " + trustGuide + ": https://code.claude.com/docs/en/security",
+	trustFilesRun + " " + trustGuide,
 	trustGuide,
 }
 
