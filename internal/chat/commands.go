@@ -77,8 +77,13 @@ func (f *FrontEnd) Commands() []surface.CommandSpec {
 		Private:     true,
 	}, {
 		Name:        agentCommand,
-		Description: "Show the agent, model and effort of this hataori thread",
-		Private:     true,
+		Description: "Show or switch the agent, model and effort of this hataori thread",
+		Args: []surface.ArgSpec{
+			{Name: agentArgAgent, Description: "The agent to switch to; omit to show the current one"},
+			{Name: agentArgModel, Description: "The model; the agent's default when left out"},
+			{Name: agentArgEffort, Description: "The effort: " + strings.Join(Efforts, ", ")},
+		},
+		Private: true,
 	}}
 }
 
@@ -119,7 +124,7 @@ func (f *FrontEnd) command(ctx context.Context, c surface.Command) error {
 	case dashboardCommand:
 		return f.dashboardLink(ctx, c)
 	case agentCommand:
-		return f.agentShow(ctx, c)
+		return f.agentExecute(ctx, c)
 	}
 	return nil
 }

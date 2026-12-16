@@ -122,9 +122,32 @@
   },
   {
     "id": "command.description.agent",
-    "en": "Show the agent, model and effort of this hataori thread",
-    "ja": "この hataori スレッドのエージェント、モデル、推論の強度を表示",
+    "en": "Show or switch the agent, model and effort of this hataori thread",
+    "ja": "この hataori スレッドのエージェント、モデル、推論の強度を表示または切り替え",
     "params": [],
+    "kind": "description"
+  },
+  {
+    "id": "command.description.agent.agent",
+    "en": "The agent to switch to; omit to show the current one",
+    "ja": "切り替え先のエージェント（省略すると今のものを表示）",
+    "params": [],
+    "kind": "description"
+  },
+  {
+    "id": "command.description.agent.model",
+    "en": "The model; the agent's default when left out",
+    "ja": "モデル（省略するとエージェントの既定値）",
+    "params": [],
+    "kind": "description"
+  },
+  {
+    "id": "command.description.agent.effort",
+    "en": "The effort: {{.efforts}}",
+    "ja": "推論の強度: {{.efforts}}",
+    "params": [
+      "efforts"
+    ],
     "kind": "description"
   },
   {

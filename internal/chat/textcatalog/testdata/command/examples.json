@@ -196,8 +196,43 @@
         "values": {}
       }
     ],
-    "en": "Show the agent, model and effort of this hataori thread",
-    "ja": "この hataori スレッドのエージェント、モデル、推論の強度を表示"
+    "en": "Show or switch the agent, model and effort of this hataori thread",
+    "ja": "この hataori スレッドのエージェント、モデル、推論の強度を表示または切り替え"
+  },
+  {
+    "name": "command.description.agent.agent",
+    "parts": [
+      {
+        "id": "command.description.agent.agent",
+        "values": {}
+      }
+    ],
+    "en": "The agent to switch to; omit to show the current one",
+    "ja": "切り替え先のエージェント（省略すると今のものを表示）"
+  },
+  {
+    "name": "command.description.agent.model",
+    "parts": [
+      {
+        "id": "command.description.agent.model",
+        "values": {}
+      }
+    ],
+    "en": "The model; the agent's default when left out",
+    "ja": "モデル（省略するとエージェントの既定値）"
+  },
+  {
+    "name": "command.description.agent.effort",
+    "parts": [
+      {
+        "id": "command.description.agent.effort",
+        "values": {
+          "efforts": "low, medium, high, xhigh, max"
+        }
+      }
+    ],
+    "en": "The effort: low, medium, high, xhigh, max",
+    "ja": "推論の強度: low, medium, high, xhigh, max"
   },
   {
     "name": "command.not_served",
