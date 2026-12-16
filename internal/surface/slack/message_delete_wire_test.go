@@ -172,6 +172,30 @@ func TestMessageDeleteWireSyntheticRejectsAmbiguousReadKeys(t *testing.T) {
 	}
 }
 
+func TestMessageDeleteWireSyntheticRejectsNestedRootMutations(t *testing.T) {
+	workspace, event := messageAddressEnvelope(t, "00018-envelope.json")
+	for _, location := range []string{"outer", "previous"} {
+		for _, key := range []string{"deleted_ts", "message", "previous_message", "root"} {
+			t.Run(location+"/"+key, func(t *testing.T) {
+				data := messageAddressMutate(t, event, func(ev map[string]any) {
+					root := map[string]any{"ts": messageAddressRootTS}
+					if key == "deleted_ts" {
+						root[key] = messageAddressReplyTS
+					} else {
+						root[key] = map[string]any{"ts": messageAddressReplyTS, "channel": "synthetic-other-channel"}
+					}
+					if location == "outer" {
+						ev["root"] = root
+					} else {
+						ev["previous_message"].(map[string]any)["root"] = root
+					}
+				})
+				messageDeleteWantRefusal(t, messageAddressWireInput{Workspace: workspace}, data)
+			})
+		}
+	}
+}
+
 func messageDeleteWantRefusal(t *testing.T, in messageAddressWireInput, data []byte) {
 	t.Helper()
 	got, err := decodeMessageDeleteWire(in, data)

@@ -35,6 +35,17 @@ func decodeMessageDeleteWire(in messageAddressWireInput, data []byte) (messageDe
 	if json.Unmarshal(data, &ev) != nil {
 		return messageDeleteFacts{}, errMessageDeleteMalformed
 	}
+	// Embedded roots are parent messages, not further mutations or nested
+	// roots. posted validates their own identity, not another mutation inside.
+	roots := []*messageAddressWireObject{ev.Root.obj}
+	if ev.Previous.obj != nil {
+		roots = append(roots, ev.Previous.obj.Root.obj)
+	}
+	for _, root := range roots {
+		if root != nil && (root.DeletedTS.set || root.Message.obj != nil || root.Previous.obj != nil || root.Root.obj != nil) {
+			return messageDeleteFacts{}, errMessageAddressUnsupported
+		}
+	}
 	// The address decoder checks deleted_ts against previous_message.ts and
 	// derives the root from previous_message.thread_ts. Also check embedded
 	// root objects and any outer thread identity; neither may override it.
