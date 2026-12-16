@@ -2,11 +2,13 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/yousan/hataori/internal/holder/tmux"
 	"github.com/yousan/hataori/internal/host"
 )
 
@@ -173,12 +175,43 @@ func TestCloseAsleepWaitsForRelayStop(t *testing.T) {
 	if _, err := f.st.DB.Exec(`UPDATE sessions SET state='asleep',updated_at=?; UPDATE threads SET state='asleep',updated_at=?`, old, old); err != nil {
 		t.Fatal(err)
 	}
+	// A valid, unattached window is important: an invalid reference would
+	// make the previous implementation refuse too, masking the regression.
+	window, err := tmux.Window(filepath.Join(t.TempDir(), "socket")+",123,0", "%1", 456)
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(t.TempDir(), "attachment-probed")
+	t.Setenv("HATAORI_TEST_ATTACH_PROBE", marker)
+	stub := filepath.Join(t.TempDir(), "attachment-stub")
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\n: > \"$HATAORI_TEST_ATTACH_PROBE\"\nprintf '0 hataori-format-complete=1\\n'\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	f.run.Tmux = &tmux.Holder{Tmux: stub}
+	if attached, err := f.run.Tmux.Attached(context.Background(), window); err != nil || attached {
+		t.Fatalf("stub must prove unattached: %v %v", attached, err)
+	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(window)
+	if err != nil {
+		t.Fatal(err)
+	}
 	note := filepath.Join(StateDir(f.root, 1), HeldFile)
-	if err := os.WriteFile(note, []byte(`{"Holder":"tmux","Ref":"pending stop"}`), 0600); err != nil {
+	if err := os.WriteFile(note, data, 0600); err != nil {
 		t.Fatal(err)
 	}
 	defer os.Remove(note)
-	// No tmux process is used: the durable note alone must block the age pass.
+	// No real tmux server is used. Its pending stop must block the age pass
+	// even though the holder's attachment probe would answer zero.
+	attached, _ := f.run.closeAttachments(context.Background(), &live{id: 1, dir: StateDir(f.root, 1)})
+	if !attached {
+		t.Fatal("pending relay stop did not preserve detach grace")
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("pending stop probed attachment: %v", err)
+	}
 	if n, err := f.core.CloseAsleep(context.Background(), time.Hour); err != nil || n != 0 {
 		t.Fatalf("relay stop pending: closed=%d err=%v", n, err)
 	}
