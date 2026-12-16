@@ -79,7 +79,8 @@ for (const language of ["en", "ja"]) {
           "--dump-dom", "--virtual-time-budget=5000", `${origin}/?lang=${language}&scenario=${scenario}`,
         ], { timeout: 30_000, maxBuffer: 1024 * 1024 });
         assert.match(stdout, /id="result" data-status="passed"/u, stdout);
-        assert.match(stdout, /mounted assertions passed; input\/resend requests: 0/u);
+        assert.match(stdout, /id="result"[^>]*data-transport-requests="0"/u, stdout);
+        assert.match(stdout, /mounted assertions passed/u);
       } finally {
         await rm(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
       }
