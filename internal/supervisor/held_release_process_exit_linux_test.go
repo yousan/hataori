@@ -137,6 +137,11 @@ func TestHeldReleaseLedgerProcessExitHelper(t *testing.T) {
 	l := reopenHeldReleaseLedger(t, dir)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	defer func() {
+		if err := ctx.Err(); err != nil {
+			t.Errorf("ledger operations exhausted the helper deadline: %v", err)
+		}
+	}()
 	target, other, next := heldReleaseCrashRequests()
 	if mode == "consume" {
 		defer os.WriteFile(filepath.Join(dir, "defer-ran"), []byte("unexpected cleanup"), 0o600)
