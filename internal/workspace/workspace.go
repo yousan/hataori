@@ -17,6 +17,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -48,9 +49,8 @@ type Maker struct {
 	FetchTimeout time.Duration
 	// Environ is the daemon's environment; os.Environ when nil.
 	Environ func() []string
-	// BaseRemover supplies the instance's complete removal policy for obsolete
-	// checkout bases. Nil retains the base and uses ordinary clones on refresh.
-	BaseRemover func(Maker) Remover
+	// Log, when not nil, records why a reflink checkout base is not used.
+	Log *slog.Logger
 
 	// Reflink hooks are private so tests need no particular filesystem.
 	reflinkProbe func(string) bool

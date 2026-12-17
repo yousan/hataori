@@ -88,15 +88,33 @@ func (m Maker) checkoutCacheable(ctx context.Context, source string) bool {
 	return true
 }
 
-// checkoutBase runs with the mirror lock held. Obsolete bases use the same
-// complete removal proof and trash retention as workspaces. An unprovable
-// base is left alone, and subsequent workspaces use ordinary cloning.
+// maxCheckoutBases bounds the checkouts kept per mirror: the current one and
+// one that is waiting to be retired. When both are taken, new workspaces use
+// ordinary cloning rather than adding another full checkout.
+const maxCheckoutBases = 3
+
+// retiringPrefix marks a base that new workspaces no longer use. Only the
+// daemon's retirement pass touches it, and only through the removal proof.
+const retiringPrefix = "retiring-"
+
+func (m Maker) logBase(msg string, args ...any) {
+	if m.Log != nil {
+		m.Log.Info("checkout base: "+msg, args...)
+	}
+}
+
+// checkoutBase runs with the mirror lock held. Each base lives at a path made
+// from its mirror, start commit and checkout configuration, so a new commit
+// gets a new base next to the old one instead of waiting for the old one to be
+// proven removable. Obsolete bases are retired later, outside workspace
+// creation, by RetireBases. A base that cannot be used or built leaves the
+// ordinary clone path.
 func (m Maker) checkoutBase(ctx context.Context, repo, source, stage string) string {
 	if !m.checkoutCacheable(ctx, source) {
 		return ""
 	}
 	head, err := m.checkoutGit(ctx, source, "rev-parse", "--verify", "HEAD^{commit}")
-	if err != nil { // An empty mirror keeps the original clone semantics.
+	if err != nil || len(head) < 16 { // An empty mirror keeps the original clone semantics.
 		return ""
 	}
 	config, err := m.checkoutConfig(ctx, source)
@@ -118,46 +136,22 @@ func (m Maker) checkoutBase(ctx context.Context, repo, source, stage string) str
 	if !pok || !sok || pd != sd {
 		return ""
 	}
-	base := filepath.Join(parent, MirrorKey(repo))
+	key := MirrorKey(repo)
+	base := filepath.Join(parent, key+"-"+head[:16]+"-"+config[:16])
 	if st, err := os.Lstat(base); err == nil {
 		if !st.IsDir() {
 			return ""
 		}
-		actual, headErr := m.checkoutGit(ctx, base, "rev-parse", "--verify", "HEAD^{commit}")
-		storedConfig, configErr := m.checkoutGit(ctx, base, "config", "--get", "hataori.baseConfig")
-		storedTree, treeErr := m.checkoutGit(ctx, base, "config", "--get", "hataori.baseTree")
-		tree, err := checkoutSignature(ctx, base)
-		if err != nil || treeErr != nil || tree != storedTree {
-			return "" // Also detects changed modes and empty untracked directories.
+		if m.reusableCheckoutBase(ctx, base, head, config) {
+			return base
 		}
-		if headErr == nil && actual == head && configErr == nil && storedConfig == config {
-			if m.checkoutCacheable(ctx, base) && m.cleanCheckoutBase(ctx, base) {
-				return base
-			}
-			return ""
-		}
-		// Retire before creating another base, so failed proofs cannot
-		// accumulate full checkouts on each subsequent attempt.
-		if m.BaseRemover == nil {
-			return ""
-		}
-		remover := m.BaseRemover(m)
-		if remover.Maker.Root != m.Root {
-			return ""
-		}
-		// Cache maintenance must leave time for the ordinary clone. The
-		// complete proof can fetch more remote refs than mirror maintenance.
-		budget := 5 * time.Second
-		if deadline, ok := ctx.Deadline(); ok {
-			budget = min(budget, time.Until(deadline)/4)
-		}
-		proofCtx, cancel := context.WithTimeout(ctx, budget)
-		err = remover.retireCheckoutBase(proofCtx, repo, base)
-		cancel()
-		if err != nil {
-			return ""
-		}
+		m.logBase("existing base not reusable; using an ordinary clone", "base", filepath.Base(base))
+		return ""
 	} else if !errors.Is(err, os.ErrNotExist) {
+		return ""
+	}
+	if checkoutBaseCount(parent, key) >= maxCheckoutBases {
+		m.logBase("too many bases for this mirror; using an ordinary clone", "key", key)
 		return ""
 	}
 	tmp, err := os.MkdirTemp(stage, "base-")
@@ -204,26 +198,130 @@ func (m Maker) checkoutBase(ctx context.Context, repo, source, stage string) str
 	return base
 }
 
-func (r Remover) retireCheckoutBase(ctx context.Context, repo, base string) error {
+// reusableCheckoutBase checks the cheap facts first and reads the whole tree
+// only for a base that would actually be copied.
+func (m Maker) reusableCheckoutBase(ctx context.Context, base, head, config string) bool {
+	actual, err := m.checkoutGit(ctx, base, "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil || actual != head {
+		return false
+	}
+	storedConfig, err := m.checkoutGit(ctx, base, "config", "--get", "hataori.baseConfig")
+	if err != nil || storedConfig != config {
+		return false
+	}
+	storedTree, err := m.checkoutGit(ctx, base, "config", "--get", "hataori.baseTree")
+	if err != nil || !m.checkoutCacheable(ctx, base) {
+		return false
+	}
+	tree, err := checkoutSignature(ctx, base) // Also detects changed modes and empty untracked directories.
+	if err != nil || tree != storedTree {
+		return false
+	}
+	return m.cleanCheckoutBase(ctx, base)
+}
+
+// checkoutBaseCount counts the bases of one mirror, including those waiting
+// for retirement.
+func checkoutBaseCount(parent, key string) int {
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		return maxCheckoutBases
+	}
+	n := 0
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), key+"-") || strings.HasPrefix(e.Name(), retiringPrefix+key+"-") {
+			n++
+		}
+	}
+	return n
+}
+
+// RetireBases moves checkout bases that new workspaces no longer use into
+// trash, through the complete removal proof. Per mirror the newest base stays.
+// Older ones are first renamed out of the creation path while the mirror lock
+// is held for an instant, so a creation never waits for a proof and never
+// copies from a base being removed; the proof then runs without the lock. A
+// base that cannot be proven stays where it is, as a retiring entry, and is
+// tried again on the next pass. It returns the names it retired.
+func (r Remover) RetireBases(ctx context.Context) ([]string, error) {
 	root, err := filepath.EvalSymlinks(r.Maker.Root)
 	if err != nil {
-		return err
+		return nil, fmt.Errorf("workspace: retire bases: %w", err)
 	}
 	parent := filepath.Join(root, checkoutBaseDir)
 	physical, err := filepath.EvalSymlinks(parent)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil || physical != parent {
-		return errors.New("checkout base parent changed")
+		return nil, errors.New("workspace: retire bases: checkout base parent changed")
 	}
-	abs, err := filepath.Abs(base)
-	if err != nil || abs != filepath.Join(parent, MirrorKey(repo)) {
-		return errors.New("invalid checkout base location")
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		return nil, fmt.Errorf("workspace: retire bases: %w", err)
 	}
-	st, err := os.Lstat(abs)
-	if err != nil || !st.IsDir() {
-		return errors.New("checkout base replaced")
+	type candidate struct {
+		name string
+		mod  time.Time
 	}
-	_, err = r.removeToTrash(ctx, abs, root)
-	return err
+	byKey := map[string][]candidate{}
+	for _, e := range entries {
+		name := e.Name()
+		if strings.HasPrefix(name, retiringPrefix) || len(name) < 65 || name[64] != '-' || !e.IsDir() {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		byKey[name[:64]] = append(byKey[name[:64]], candidate{name, info.ModTime()})
+	}
+	var errs []error
+	for key, bases := range byKey {
+		if len(bases) < 2 {
+			continue
+		}
+		slices.SortFunc(bases, func(a, b candidate) int {
+			if c := a.mod.Compare(b.mod); c != 0 {
+				return c
+			}
+			return strings.Compare(a.name, b.name)
+		})
+		lockCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		lock, err := lockMirrorKey(lockCtx, filepath.Join(r.Maker.Root, "state", "mirrors-tmp"), key)
+		cancel()
+		if err != nil {
+			errs = append(errs, fmt.Errorf("mirror %s busy: %w", key, err))
+			continue
+		}
+		for _, b := range bases[:len(bases)-1] {
+			from := filepath.Join(parent, b.name)
+			if err := renameNoReplace(from, filepath.Join(parent, retiringPrefix+b.name)); err != nil {
+				errs = append(errs, fmt.Errorf("retire %s: %w", b.name, err))
+			}
+		}
+		unlockMirror(lock)
+	}
+	entries, err = os.ReadDir(parent)
+	if err != nil {
+		return nil, errors.Join(append(errs, err)...)
+	}
+	var retired []string
+	for _, e := range entries {
+		name := e.Name()
+		if !strings.HasPrefix(name, retiringPrefix) || !e.IsDir() {
+			continue
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		if _, err := r.removeToTrash(ctx, filepath.Join(parent, name), root); err != nil {
+			errs = append(errs, fmt.Errorf("base %s kept: %w", name, err))
+			continue
+		}
+		retired = append(retired, name)
+	}
+	return retired, errors.Join(errs...)
 }
 
 // Git config values alone miss edits to global/system attributes. Hash their

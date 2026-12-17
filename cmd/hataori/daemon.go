@@ -268,10 +268,8 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		keys = append(keys, s.Key)
 	}
 	sort.Strings(keys)
-	maker := workspace.Maker{Root: abs, BaseRemover: func(m workspace.Maker) workspace.Remover {
-		return daemonRemover(m, cfg.Cleanup)
-	}}
-	// Workspaces and checkout bases share the configured removal policy.
+	maker := workspace.Maker{Root: abs, Log: lg}
+	// The only way the daemon removes a workspace (design, section 4.6).
 	remover := daemonRemover(maker, cfg.Cleanup)
 	agents := make(map[string]core.AgentDefaults, len(adapters))
 	for name := range adapters {
@@ -902,6 +900,15 @@ func purgePass(ctx context.Context, rm workspace.Remover, lg *slog.Logger) {
 		}
 		if err != nil {
 			lg.Error("trash purge", "err", err)
+		}
+		// Obsolete reflink checkout bases go through the same complete removal
+		// proof and trash retention, away from workspace creation.
+		retired, err := rm.RetireBases(ctx)
+		for _, b := range retired {
+			lg.Info("checkout base retired", "base", b)
+		}
+		if err != nil {
+			lg.Warn("checkout base retirement", "err", err)
 		}
 		select {
 		case <-ctx.Done():
