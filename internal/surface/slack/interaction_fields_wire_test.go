@@ -113,6 +113,40 @@ func TestInteractionFieldsSyntheticClickedValueOnly(t *testing.T) {
 	}
 }
 
+func TestInteractionFieldsSyntheticUnicode(t *testing.T) {
+	const marker = "synthetic-value-marker"
+	base := interactionFieldsSynthetic(t, func(b map[string]any) {
+		interactionFieldsAt(b, "payload.0")["value"] = marker
+	})
+	for _, c := range []struct{ wire, want string }{
+		{`"\ud83d\ude00"`, "😀"},
+		{`"\uD83D\uDE00"`, "😀"},
+		{`"\\ud800"`, `\ud800`},
+		{`"\ufffd"`, "�"},
+		{`"日本語"`, "日本語"},
+	} {
+		t.Run(c.wire, func(t *testing.T) {
+			data := bytes.Replace(base, []byte(`"`+marker+`"`), []byte(c.wire), 1)
+			facts, err := decodeInteractionFieldsWire(data)
+			if err != nil || facts.Value != c.want {
+				t.Fatalf("valid Unicode value changed: %q, %v", facts.Value, err)
+			}
+		})
+	}
+	for _, wire := range []string{`"\ud800"`, `"\udfff"`, `"\ud800\u0041"`, `"\ud800x"`, `"\ud800\\udc00"`, "\"\xff\""} {
+		t.Run(wire, func(t *testing.T) {
+			interactionFieldsReject(t, bytes.Replace(base, []byte(`"`+marker+`"`), []byte(wire), 1))
+		})
+	}
+	// The same replacement risk affects identities, including both matching
+	// target references. Replacing all occurrences must not hide the damage.
+	for _, identity := range []string{"C0000000005", "U0000000023", "opaque-10", "00000000-0000-0000-0000-000000000014"} {
+		for _, invalid := range []string{`"\ud800"`, "\"\xff\""} {
+			interactionFieldsReject(t, bytes.ReplaceAll(base, []byte(`"`+identity+`"`), []byte(invalid)))
+		}
+	}
+}
+
 func TestInteractionFieldsSyntheticTargetReferences(t *testing.T) {
 	for _, c := range []struct {
 		name   string

@@ -3,7 +3,9 @@ package slack
 import (
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // interactionFieldsFacts are observations from one block_actions button frame.
@@ -39,6 +41,9 @@ var (
 // payload observations, not inferred from the message author or user.team_id.
 // Any failure returns zero facts and a fixed diagnostic.
 func decodeInteractionFieldsWire(data []byte) (interactionFieldsFacts, error) {
+	if !interactionFieldsEncoding(data) {
+		return interactionFieldsFacts{}, errInteractionFieldsMalformed
+	}
 	body, ok := interactionFieldsObject(data, "type", "envelope_id", "payload")
 	if !ok {
 		return interactionFieldsFacts{}, errInteractionFieldsMalformed
@@ -149,4 +154,39 @@ func interactionFieldsObject(data []byte, keys ...string) (map[string]json.RawMe
 func interactionFieldsStamp(value string) bool {
 	_, err := messageAddressStamp(messageAddressWireString{set: true, value: value})
 	return err == nil
+}
+
+// encoding/json replaces invalid UTF-8 and unpaired UTF-16 surrogates with
+// U+FFFD. Refuse those inputs rather than return a changed identity or value.
+// JSON validity establishes escape boundaries; escaped backslashes are skipped
+// together so a literal "\\ud800" is not mistaken for a Unicode escape.
+func interactionFieldsEncoding(data []byte) bool {
+	if !utf8.Valid(data) || !json.Valid(data) {
+		return false
+	}
+	for i := 0; i < len(data); i++ {
+		if data[i] != '\\' {
+			continue
+		}
+		i++
+		if data[i] != 'u' {
+			continue
+		}
+		unit, _ := strconv.ParseUint(string(data[i+1:i+5]), 16, 16)
+		i += 4
+		switch {
+		case unit >= 0xd800 && unit <= 0xdbff:
+			if i+6 >= len(data) || data[i+1] != '\\' || data[i+2] != 'u' {
+				return false
+			}
+			low, err := strconv.ParseUint(string(data[i+3:i+7]), 16, 16)
+			if err != nil || low < 0xdc00 || low > 0xdfff {
+				return false
+			}
+			i += 6
+		case unit >= 0xdc00 && unit <= 0xdfff:
+			return false
+		}
+	}
+	return true
 }
