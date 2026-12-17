@@ -125,23 +125,23 @@ func TestLoginClientIsolation(t *testing.T) {
 			// client's successful notice is observed during the failure.
 			blocked.f.driver.Fail(fake.OpEdit, 1_000_000, fmt.Errorf("synthetic private edit refusal"))
 			update(bad)
-			update(good)
-			checkNotice(good, "peer-send-failed", "link")
 			waitFor(t, "private edit failure observed", func() bool {
 				return strings.Contains(strings.Join(blocked.f.log.lines(), "\n"), "synthetic private edit refusal")
 			})
+			update(good)
+			checkNotice(good, "peer-send-failed", "link")
 			checkNotice(bad, "send-failed-keeps-prior-notice", "failed")
-			for _, call := range blocked.f.driver.Calls(blocked.f.dm())[beforeFailure:] {
-				if hasMarker(call.Message.Text, markers) {
-					t.Error("failed-send: a refused private edit delivered a marker")
-				}
-			}
 			observeClients("private send failed")
-			blocked.f.driver.Fail(fake.OpEdit, 0, nil)
 			for _, i := range []int{good, bad} {
 				clients[i].f.fe.LoginUpdate(relay.Update{Agent: "agent", Outage: 1, Done: relay.Expired})
-				checkNotice(i, "expired", "expired")
+				if i == good {
+					checkNotice(i, "expired", "expired")
+				}
 			}
+			// Keep the failed surface refusing edits until its front end
+			// stops. Its durable expiry must be shown after reopening;
+			// no in-flight secret edit can succeed during release.
+
 			observeClients("expired")
 
 			var originalPosts [2][]fake.Call
@@ -149,6 +149,14 @@ func TestLoginClientIsolation(t *testing.T) {
 			for i := range clients {
 				c := &clients[i]
 				c.close()
+				if i == bad {
+					for _, call := range c.f.driver.Calls(c.f.dm())[beforeFailure:] {
+						if hasMarker(call.Message.Text, markers) {
+							t.Error("failed-send: a refused private edit delivered a marker")
+						}
+					}
+					c.f.driver.Fail(fake.OpEdit, 0, nil)
+				}
 				observeNoDurableMarkers(t, "closed", c.root, nil, c.f.log, markers)
 				originalPosts[i], _ = c.f.dmPosts()
 				beforeReopen[i] = len(c.f.driver.Calls(c.f.dm()))
@@ -160,11 +168,6 @@ func TestLoginClientIsolation(t *testing.T) {
 					return len(c.f.driver.Calls(c.f.dm())) > beforeReopen[i]
 				})
 				checkNotice(i, "reopened", "expired")
-				for _, call := range c.f.driver.Calls(c.f.dm())[beforeReopen[i]:] {
-					if hasMarker(call.Message.Text, markers) {
-						t.Errorf("client %d: restart-replay: a marker was replayed", i)
-					}
-				}
 			}
 			// Re-deliver the fixture-supported outage event; a later text
 			// event is a barrier proving the reader has consumed the replay.
@@ -178,7 +181,17 @@ func TestLoginClientIsolation(t *testing.T) {
 			for i := range clients {
 				c := &clients[i]
 				c.close()
-				posts, _ := c.f.dmPosts()
+				// Check every call after reopening, including edits caused
+				// by replay, after both background loops have stopped.
+				for _, call := range c.f.driver.Calls(c.f.dm())[beforeReopen[i]:] {
+					if hasMarker(call.Message.Text, markers) {
+						t.Errorf("client %d: restart-replay: a marker was replayed", i)
+					}
+				}
+				posts, current := c.f.dmPosts()
+				if !reflect.DeepEqual(current, notice(i, "expired")) {
+					t.Errorf("client %d: restart-replay: the final notice changed", i)
+				}
 				if !reflect.DeepEqual(posts, originalPosts[i]) {
 					t.Errorf("client %d: once-only: replay changed the private posts", i)
 				}
