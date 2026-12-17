@@ -424,12 +424,15 @@ func TestReflinkBaseModesAndEmptyDirectoriesUseClone(t *testing.T) {
 }
 
 func TestReflinkCheckoutConfigAndAttributesChanges(t *testing.T) {
-	for _, setting := range []string{"autocrlf", "attributes", "default attributes"} {
+	for _, setting := range []string{"autocrlf", "attributes", "default attributes", "attributes trailing space"} {
 		t.Run(setting, func(t *testing.T) {
 			f := newRepo(t)
 			m := reflinkTestMaker(t, f)
 			global := filepath.Join(f.home, "gitconfig")
 			attrs := filepath.Join(f.home, "attributes")
+			if setting == "attributes trailing space" {
+				attrs += " "
+			}
 			if setting == "autocrlf" {
 				f.git(f.home, "config", "--file", global, "core.autocrlf", "false")
 			} else {

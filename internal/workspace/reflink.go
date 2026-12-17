@@ -58,7 +58,7 @@ func (m Maker) checkoutGit(ctx context.Context, dir string, args ...string) (str
 	cmd := gitCommand(ctx, append([]string{"-C", dir}, args...)...)
 	cmd.Env = append(m.gitEnv(), "GIT_OPTIONAL_LOCKS=0")
 	out, err := cmd.Output()
-	return strings.TrimSpace(string(out)), err
+	return strings.TrimSuffix(string(out), "\n"), err
 }
 
 // checkoutCacheable excludes configured checkout side effects and index
