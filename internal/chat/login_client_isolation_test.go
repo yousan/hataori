@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"strings"
@@ -67,7 +68,7 @@ func TestLoginClientIsolation(t *testing.T) {
 					for _, conv := range []surface.Conversation{c.f.dm(), chanConv, {Channel: "c9"}, c.f.conv(c.a), c.f.conv(c.b)} {
 						for _, call := range c.f.driver.Calls(conv) {
 							for kind, marker := range markers {
-								if !strings.Contains(call.Message.Text, marker) {
+								if !strings.Contains(isolatedLoginCallText(t, call), marker) {
 									continue
 								}
 								if !strings.HasPrefix(kind, fmt.Sprintf("client-%d-", i)) || conv != c.f.dm() || (call.Op != fake.OpPost && call.Op != fake.OpEdit) {
@@ -151,7 +152,7 @@ func TestLoginClientIsolation(t *testing.T) {
 				c.close()
 				if i == bad {
 					for _, call := range c.f.driver.Calls(c.f.dm())[beforeFailure:] {
-						if hasMarker(call.Message.Text, markers) {
+						if hasMarker(isolatedLoginCallText(t, call), markers) {
 							t.Error("failed-send: a refused private edit delivered a marker")
 						}
 					}
@@ -184,7 +185,10 @@ func TestLoginClientIsolation(t *testing.T) {
 				// Check every call after reopening, including edits caused
 				// by replay, after both background loops have stopped.
 				for _, call := range c.f.driver.Calls(c.f.dm())[beforeReopen[i]:] {
-					if hasMarker(call.Message.Text, markers) {
+					if call.Op == fake.OpDelete && call.Ref == originalPosts[i][0].Ref {
+						t.Errorf("client %d: once-only: the outage notice was deleted", i)
+					}
+					if hasMarker(isolatedLoginCallText(t, call), markers) {
 						t.Errorf("client %d: restart-replay: a marker was replayed", i)
 					}
 				}
@@ -227,4 +231,15 @@ func isolatedLoginNotice(ja bool, dir, state, link, code, detail string, twoThre
 		label = "新しいリンク"
 	}
 	return surface.Message{Text: head + tails[state], Choices: []surface.Choice{{Label: label, Token: "login:agent#1"}}}
+}
+
+// Serialize the entire captured call so a transient leak in a button,
+// attachment, link or reference cannot hide behind a clean Text field.
+func isolatedLoginCallText(t *testing.T, call fake.Call) string {
+	t.Helper()
+	b, err := json.Marshal(call)
+	if err != nil {
+		t.Fatal("private-boundary: could not serialize a captured call")
+	}
+	return string(b)
 }
