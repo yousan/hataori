@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/yousan/hataori/internal/host"
 )
@@ -308,6 +309,32 @@ func TestVerifyRelocatedRejectsChangeDuringObservation(t *testing.T) {
 			}
 			w.WriteString("{}\n")
 			w.Close()
+		})
+		src, err := f.verify(ranges(f))
+		wantNoProof(t, src, err, "changed")
+	})
+	t.Run("rewritten with restored mtime", func(t *testing.T) {
+		f := newRelocationFixture(t, data)
+		during(t, func() {
+			// The first chunk is already hashed; rewrite it in place and put
+			// the modification time back. File times may be coarse (one
+			// kernel tick), so let the change time move past the copy's.
+			time.Sleep(50 * time.Millisecond)
+			st, err := os.Stat(f.events)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			w, err := os.OpenFile(f.events, os.O_WRONLY, 0)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			w.WriteAt([]byte("X"), 5)
+			w.Close()
+			if err := os.Chtimes(f.events, st.ModTime(), st.ModTime()); err != nil {
+				t.Error(err)
+			}
 		})
 		src, err := f.verify(ranges(f))
 		wantNoProof(t, src, err, "changed")

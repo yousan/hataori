@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 // RetainedRange is one byte range [Start, End) of a local events source that
@@ -60,6 +62,10 @@ func (l *Local) VerifyRelocated(ctx context.Context, ev RelocationEvidence) (Sou
 	if before.Size() < end {
 		return Source{}, &ReadError{State: "truncated"}
 	}
+	var pinned unix.Stat_t
+	if err := unix.Fstat(int(f.Fd()), &pinned); err != nil {
+		return Source{}, readError(err)
+	}
 	buf := make([]byte, MaxRead)
 	for _, r := range ev.Ranges {
 		h := sha256.New()
@@ -88,27 +94,29 @@ func (l *Local) VerifyRelocated(ctx context.Context, ev RelocationEvidence) (Sou
 	if err := ctx.Err(); err != nil {
 		return Source{}, err
 	}
-	after, err := f.Stat()
-	if err != nil {
+	var after unix.Stat_t
+	if err := unix.Fstat(int(f.Fd()), &after); err != nil {
 		return Source{}, readError(err)
 	}
-	if !sameObservation(before, after) {
+	if !sameObservation(pinned, after) {
 		return Source{}, &ReadError{State: "changed"}
 	}
 	// The pinned descriptor proves the bytes; the path must still name it.
-	named, err := os.Lstat(p)
-	if err != nil {
+	var named unix.Stat_t
+	if err := unix.Lstat(p, &named); err != nil {
 		return Source{}, readError(err)
 	}
-	if !named.Mode().IsRegular() || generation(named) != gen || !sameObservation(before, named) {
+	if named.Dev != pinned.Dev || named.Ino != pinned.Ino || !sameObservation(pinned, named) {
 		return Source{}, &ReadError{State: "replaced"}
 	}
 	return Source{Handle: gen, Generation: gen}, nil
 }
 
-func sameObservation(a, b os.FileInfo) bool {
-	return generation(a) == generation(b) && a.Size() == b.Size() &&
-		a.ModTime().Equal(b.ModTime()) && a.Mode() == b.Mode()
+// sameObservation compares the change time too: a writer can restore the
+// modification time, but not the change time, after rewriting hashed bytes.
+func sameObservation(a, b unix.Stat_t) bool {
+	return a.Dev == b.Dev && a.Ino == b.Ino && a.Mode == b.Mode && a.Size == b.Size &&
+		a.Mtim == b.Mtim && a.Ctim == b.Ctim
 }
 
 func (ev RelocationEvidence) validate() error {
