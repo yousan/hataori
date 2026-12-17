@@ -178,6 +178,15 @@ type Remover interface {
 	Remove(ctx context.Context, dir string) (trash string, err error)
 }
 
+// Records compresses the records a removed thread's sessions keep, and
+// puts them back as they were for a reopen. Neither call touches a session
+// whose records are already in the form asked for, and either finishes what
+// an earlier one that a crash stopped began.
+type Records interface {
+	CompressRecords(ctx context.Context, sessionID int64) error
+	ExpandRecords(ctx context.Context, sessionID int64) error
+}
+
 // Restorer brings back the directory of a removed or closed thread for a
 // reopen (design, section 5.1). Neither of its calls replaces anything: a
 // directory at dir, in any form, is refused and left as it is.
@@ -415,6 +424,9 @@ type Core struct {
 	// Restorer takes a removed thread's workspace back from trash, or makes
 	// it again, for a reopen; nil refuses a reopen that needs either.
 	Restorer Restorer
+	// Records compresses a removed thread's session records and expands
+	// them for a reopen; nil leaves them as they are.
+	Records Records
 	// Hooks runs the plugins' handlers on the input hook points (design,
 	// section 7.3) inside Start and Send, before the input is accepted.
 	// Nil: there are none, and input is not held up.
