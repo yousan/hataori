@@ -40,6 +40,9 @@ func TestHistoryErrorAmbiguity(t *testing.T) {
 
 			const marker = "private-provider-diagnostic-2785"
 			body := addHistoryAmbiguityMember(c.Body, `"diagnostic":"`+marker+`"`, false)
+			t.Run("unrelated metadata stays quiet", func(t *testing.T) {
+				checkHistoryAmbiguityResult(t, c, addHistoryAmbiguityMember(body, `"response_metadata":{"warnings":["`+marker+`"]}`, false), kind, surface.ErrGone)
+			})
 			t.Run("unknown provider error stays quiet", func(t *testing.T) {
 				checkHistoryAmbiguityResult(t, c, replaceHistoryWireField(t, body, "error", []byte(`"`+marker+`"`)), errHistoryWireAPI)
 			})
@@ -68,6 +71,9 @@ func TestHistoryErrorAmbiguity(t *testing.T) {
 				{"trailing JSON", append(bytes.Clone(body), []byte(` {"ok":true}`)...)},
 				{"trailing garbage", append(bytes.Clone(body), []byte(marker)...)},
 				{"contradictory success and error", replaceHistoryWireField(t, body, "ok", []byte(`true`))},
+				{"failure with messages", addHistoryAmbiguityMember(body, `"messages":[]`, false)},
+				{"failure with has_more", addHistoryAmbiguityMember(body, `"has_more":false`, false)},
+				{"failure with next cursor", addHistoryAmbiguityMember(body, `"response_metadata":{"next_cursor":"`+marker+`"}`, false)},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					checkHistoryAmbiguityResult(t, c, tc.body, errHistoryWireMalformed)

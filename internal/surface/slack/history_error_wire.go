@@ -54,7 +54,8 @@ func (e *historyWireError) Unwrap() []error {
 // 200 fails. With 200 the body must be one JSON object whose "ok" is a
 // boolean: true succeeds, false needs a string "error". Invalid UTF-8,
 // repeated members and case variants of "ok" or "error" are refused before
-// classification. Of the unambiguous failures, only
+// classification, as are failures carrying messages or pagination data.
+// Of the unambiguous failures, only
 // thread_not_found from conversations.replies and channel_not_found from
 // conversations.history wrap surface.ErrGone; every other failure, and every
 // malformed or unsupported input, returns a bounded error that does not.
@@ -99,6 +100,23 @@ func classifyHistoryWire(method string, status int, body []byte, transportErr er
 	var code string
 	if !hasCode || json.Unmarshal(rawCode, &code) != nil || code == "" || !isJSONString(rawCode) {
 		return &historyWireError{kind: errHistoryWireMalformed}
+	}
+	// A failure cannot also describe a successful history page. Metadata can
+	// carry unrelated diagnostics, but a next_cursor is a page result.
+	if _, present := fields["messages"]; present {
+		return &historyWireError{kind: errHistoryWireMalformed}
+	}
+	if _, present := fields["has_more"]; present {
+		return &historyWireError{kind: errHistoryWireMalformed}
+	}
+	if raw, present := fields["response_metadata"]; present {
+		metadata, err := decodeHistoryWireObject(raw)
+		if err != nil {
+			return &historyWireError{kind: errHistoryWireMalformed}
+		}
+		if _, present := metadata["next_cursor"]; present {
+			return &historyWireError{kind: errHistoryWireMalformed}
+		}
 	}
 	switch {
 	case method == historyWireReplies && code == "thread_not_found":
