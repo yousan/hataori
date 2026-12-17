@@ -138,10 +138,16 @@ test('cancellation and deadlines stop further reads and release the descriptor o
     const signal = when === 'deadline' ? AbortSignal.timeout(20) : controller.signal;
     if (when === 'deadline') {
       const realRead = f.handle.read;
-      // The first read stays pending until the deadline passes.
+      // The first read stays pending until the deadline passes. The timeout's
+      // own timer is unreferenced, so a referenced one keeps the loop alive.
       f.handle.read = async (...args) => {
         const result = await realRead(...args);
-        if (!signal.aborted) await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+        if (!signal.aborted) {
+          await new Promise(resolve => {
+            const alive = setInterval(() => {}, 1000);
+            signal.addEventListener('abort', () => { clearInterval(alive); resolve(); }, { once: true });
+          });
+        }
         return result;
       };
     }
