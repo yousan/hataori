@@ -1,0 +1,349 @@
+package workspace
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/yousan/hataori/internal/core"
+)
+
+// The injected copier observes the reflink route on any filesystem. The native
+// ioctl is exercised separately when the test filesystem supports it.
+func byteCopyForReflinkTest(dst, src string, mode os.FileMode) error {
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode.Perm())
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Chmod(mode.Perm())
+	}
+	closeErr := f.Close()
+	if err != nil {
+		return err
+	}
+	return closeErr
+}
+
+func reflinkTestMaker(t *testing.T, f *repoFixture) Maker {
+	t.Helper()
+	return Maker{Root: t.TempDir(), Environ: f.env,
+		reflinkProbe: func(string) bool { return true }, reflinkCopy: byteCopyForReflinkTest}
+}
+
+func richReflinkRepo(t *testing.T) *repoFixture {
+	t.Helper()
+	f := newRepo(t)
+	if err := os.Mkdir(filepath.Join(f.clone, "dir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.write("dir/script", "#!/bin/sh\necho hello\n")
+	if err := os.Chmod(filepath.Join(f.clone, "dir/script"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.write("binary", "\x00\x01\xff\r\n")
+	if err := os.Symlink("../a", filepath.Join(f.clone, "dir/link")); err != nil {
+		t.Fatal(err)
+	}
+	f.git(f.clone, "add", ".")
+	head := f.git(f.clone, "rev-parse", "HEAD")
+	f.git(f.clone, "update-index", "--add", "--cacheinfo", "160000,"+head+",sub")
+	f.git(f.clone, "commit", "-qm", "Add checkout file types")
+	f.git(f.clone, "push", "-q", "origin", "main")
+	return f
+}
+
+type checkoutEntry struct {
+	Mode os.FileMode
+	Data string
+}
+
+func checkoutContents(t *testing.T, dir string) map[string]checkoutEntry {
+	t.Helper()
+	entries := map[string]checkoutEntry{}
+	err := filepath.WalkDir(dir, func(path string, e fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil || rel == "." {
+			return err
+		}
+		if rel == ".git" {
+			return filepath.SkipDir
+		}
+		info, err := e.Info()
+		if err != nil {
+			return err
+		}
+		item := checkoutEntry{Mode: info.Mode()}
+		if info.Mode()&os.ModeSymlink != 0 {
+			item.Data, err = os.Readlink(path)
+		} else if !e.IsDir() {
+			var data []byte
+			data, err = os.ReadFile(path)
+			item.Data = string(data)
+		}
+		entries[rel] = item
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return entries
+}
+
+func equalCheckouts(t *testing.T, f *repoFixture, got, want string) {
+	t.Helper()
+	for _, args := range [][]string{{"rev-parse", "HEAD"}, {"ls-files", "-s"}, {"symbolic-ref", "HEAD"}} {
+		if a, b := f.git(got, args...), f.git(want, args...); a != b {
+			t.Errorf("git %v differs: %q != %q", args, a, b)
+		}
+	}
+	if got, want := checkoutContents(t, got), checkoutContents(t, want); !reflect.DeepEqual(got, want) {
+		t.Errorf("checkout contents/modes differ: got %+v, want %+v", got, want)
+	}
+	if status := f.git(got, "status", "--porcelain"); status != "" {
+		t.Errorf("workspace dirty: %s", status)
+	}
+}
+
+func TestReflinkWorkspaceMatchesClone(t *testing.T) {
+	f := richReflinkRepo(t)
+	m := reflinkTestMaker(t, f)
+	var copied []string
+	m.reflinkCopy = func(dst, src string, mode os.FileMode) error {
+		copied = append(copied, src)
+		return byteCopyForReflinkTest(dst, src, mode)
+	}
+	var placement core.Placement
+	got, err := m.Clone(context.Background(), 1, "file://"+f.bare, func(p core.Placement) error {
+		placement = p
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(copied) != 4 || filepath.Base(copied[len(copied)-1]) != "index" {
+		t.Fatalf("reflink route did not copy three files and index: %v", copied)
+	}
+	if !samePlacement(got, placement) {
+		t.Fatal("publication changed device/inode")
+	}
+	want := filepath.Join(t.TempDir(), "normal")
+	f.git(f.home, "clone", "-q", f.bare, want)
+	equalCheckouts(t, f, got, want)
+	if origin := f.git(got, "remote", "get-url", "origin"); origin != "file://"+f.bare {
+		t.Fatalf("origin = %q", origin)
+	}
+	base := filepath.Join(m.Root, checkoutBaseDir, MirrorKey("file://"+f.bare))
+	before, _ := os.Stat(base)
+	if _, err := m.Clone(context.Background(), 2, "file://"+f.bare, nil); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := os.Stat(base)
+	if !os.SameFile(before, after) {
+		t.Fatal("matching base was rebuilt")
+	}
+	// Mutating a workspace cannot mutate the shared source checkout.
+	if err := os.WriteFile(filepath.Join(got, "a"), []byte("changed"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(base, "a")); string(data) != "one\ntwo\nthree\n" {
+		t.Fatal("workspace write changed base")
+	}
+}
+
+func TestReflinkStaleBaseUsesCheckout(t *testing.T) {
+	f := newRepo(t)
+	base := f.clone
+	f.write("a", "new commit\n")
+	f.git(base, "commit", "-qam", "Advance base")
+	m := reflinkTestMaker(t, f)
+	m.reflinkCopy = func(string, string, os.FileMode) error {
+		t.Fatal("copier called for a mismatched commit")
+		return nil
+	}
+	dst := filepath.Join(t.TempDir(), "clone")
+	f.git(f.home, "clone", "-q", "--no-checkout", f.bare, dst)
+	if err := m.finishCheckout(context.Background(), base, dst); err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(t.TempDir(), "normal")
+	f.git(f.home, "clone", "-q", f.bare, want)
+	equalCheckouts(t, f, dst, want)
+}
+
+func TestReflinkUnsupportedKeepsClone(t *testing.T) {
+	f := richReflinkRepo(t)
+	m := reflinkTestMaker(t, f)
+	m.reflinkProbe = func(string) bool { return false }
+	m.reflinkCopy = func(string, string, os.FileMode) error {
+		t.Fatal("copier called without reflink support")
+		return nil
+	}
+	dst, err := m.Clone(context.Background(), 1, "file://"+f.bare, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(t.TempDir(), "normal")
+	f.git(f.home, "clone", "-q", f.bare, want)
+	equalCheckouts(t, f, dst, want)
+	if _, err := os.Stat(filepath.Join(m.Root, checkoutBaseDir)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("base cache created without reflink: %v", err)
+	}
+}
+
+func TestReflinkFailureNeverPublishes(t *testing.T) {
+	for _, failAt := range []int{1, 2, 4} {
+		t.Run(string(rune('0'+failAt)), func(t *testing.T) {
+			f := richReflinkRepo(t)
+			m := reflinkTestMaker(t, f)
+			calls := 0
+			failure := errors.New("injected partial reflink failure")
+			m.reflinkCopy = func(dst, src string, mode os.FileMode) error {
+				calls++
+				if err := byteCopyForReflinkTest(dst, src, mode); err != nil {
+					return err
+				}
+				if calls == failAt {
+					return failure
+				}
+				return nil
+			}
+			placed := false
+			_, err := m.Clone(context.Background(), 1, "file://"+f.bare, func(core.Placement) error { placed = true; return nil })
+			if !errors.Is(err, failure) || placed {
+				t.Fatalf("partial copy: placed=%v, err=%v", placed, err)
+			}
+			if entries, err := os.ReadDir(filepath.Join(m.Root, Dir)); err != nil && !errors.Is(err, os.ErrNotExist) || len(entries) != 0 {
+				t.Fatalf("failed copy left published directories: %v, %v", entries, err)
+			}
+		})
+	}
+}
+
+func TestReflinkBaseRefreshPreservesOldCheckout(t *testing.T) {
+	f := newRepo(t)
+	m := reflinkTestMaker(t, f)
+	repo := "file://" + f.bare
+	first, err := m.Clone(context.Background(), 1, repo, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := filepath.Join(m.Root, checkoutBaseDir, MirrorKey(repo))
+	// Even unexpected user data in an obsolete base must be preserved.
+	if err := os.WriteFile(filepath.Join(base, "untracked"), []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.write("a", "second commit\n")
+	f.git(f.clone, "commit", "-qam", "Advance start commit")
+	f.git(f.clone, "push", "-q", "origin", "main")
+	second, err := m.Clone(context.Background(), 2, repo, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.git(first, "rev-parse", "HEAD") == f.git(second, "rev-parse", "HEAD") {
+		t.Fatal("new workspace did not advance")
+	}
+	equalCheckouts(t, f, second, f.clone)
+	old, err := filepath.Glob(filepath.Join(m.Root, cloneDir, "base-*-previous", "untracked"))
+	if err != nil || len(old) != 1 {
+		t.Fatalf("old checkout not preserved: %v, %v", old, err)
+	}
+	if data, _ := os.ReadFile(old[0]); string(data) != "keep" {
+		t.Fatal("old checkout data changed")
+	}
+}
+
+func TestReflinkDirtyBaseUsesClone(t *testing.T) {
+	for _, hidden := range []bool{false, true} {
+		t.Run(map[bool]string{false: "modified", true: "assume unchanged"}[hidden], func(t *testing.T) {
+			f := newRepo(t)
+			m := reflinkTestMaker(t, f)
+			repo := "file://" + f.bare
+			if _, err := m.Clone(context.Background(), 1, repo, nil); err != nil {
+				t.Fatal(err)
+			}
+			base := filepath.Join(m.Root, checkoutBaseDir, MirrorKey(repo))
+			if hidden {
+				f.git(base, "update-index", "--assume-unchanged", "a")
+			}
+			if err := os.WriteFile(filepath.Join(base, "a"), []byte("keep my edit"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			m.reflinkCopy = func(string, string, os.FileMode) error { t.Fatal("dirty base copied"); return nil }
+			dst, err := m.Clone(context.Background(), 2, repo, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			equalCheckouts(t, f, dst, f.clone)
+			if data, _ := os.ReadFile(filepath.Join(base, "a")); string(data) != "keep my edit" {
+				t.Fatal("dirty base overwritten")
+			}
+		})
+	}
+}
+
+func TestNativeReflinkFile(t *testing.T) {
+	dir := t.TempDir()
+	if !probeReflink(dir) {
+		t.Skip("filesystem has no native reflink support")
+	}
+	src, dst := filepath.Join(dir, "src"), filepath.Join(dir, "dst")
+	if err := os.WriteFile(src, []byte(strings.Repeat("data", 4096)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyReflinkFile(dst, src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(src)
+	got, _ := os.ReadFile(dst)
+	if string(before) != string(got) {
+		t.Fatal("native copy contents differ")
+	}
+	if err := os.WriteFile(dst, []byte("changed"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := os.ReadFile(src)
+	if string(before) != string(after) {
+		t.Fatal("native copy did not isolate writes")
+	}
+}
+
+func TestReflinkCheckoutConfigurationUsesClone(t *testing.T) {
+	for _, config := range []string{"filter.custom.smudge", "core.hooksPath", "core.fsmonitor", "core.splitIndex", "init.templateDir"} {
+		t.Run(config, func(t *testing.T) {
+			f := newRepo(t)
+			m := reflinkTestMaker(t, f)
+			global := filepath.Join(f.home, "gitconfig")
+			value := "false"
+			if config == "filter.custom.smudge" {
+				value = "cat"
+			} else if config == "core.hooksPath" || config == "init.templateDir" {
+				value = t.TempDir()
+			}
+			f.git(f.home, "config", "--file", global, config, value)
+			m.Environ = func() []string { return append(f.env(), "GIT_CONFIG_GLOBAL="+global) }
+			m.reflinkCopy = func(string, string, os.FileMode) error { t.Fatal("configured checkout used cache"); return nil }
+			dst, err := m.Clone(context.Background(), 1, "file://"+f.bare, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			equalCheckouts(t, f, dst, f.clone)
+			if _, err := os.Stat(filepath.Join(m.Root, checkoutBaseDir)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("configured checkout built a base: %v", err)
+			}
+		})
+	}
+}
