@@ -4,12 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/core"
 	"github.com/yousan/hataori/internal/people"
+	"github.com/yousan/hataori/internal/session"
 	"github.com/yousan/hataori/internal/surface"
 	"github.com/yousan/hataori/internal/surface/fake"
 )
@@ -79,17 +84,45 @@ func (d *memberStorageDelivery) Post(ctx context.Context, conv surface.Conversat
 	return ref, err
 }
 
+// openMemberStorageFront mirrors openDurableFront, but sets the member
+// directory, the ja scope, the delivery driver and the wrapped API before any
+// goroutine starts: show and the login loop read them at start-up, so they
+// are never changed on a running front.
 func openMemberStorageFront(t *testing.T, root string, d *memberStorageDelivery, lb *logBuf, a *memberStorageAPI, instance, person string) (*front, func()) {
 	t.Helper()
-	f, closeFront := openDurableFront(t, root, d.Driver, lb, instance, "")
-	f.fe.People = people.New([]people.Person{
+	st := openDisposableStore(t, root)
+	lg := slog.New(slog.NewTextHandler(lb, nil))
+	r := &starts{}
+	dir := people.New([]people.Person{
 		{Name: "owner", Language: "en", IDs: []string{"chat:" + owner}},
 		{Name: "member", Language: person, IDs: []string{"chat:" + hook}},
 	}, "owner", map[string][]string{channel: {"member"}})
-	f.fe.Scopes[channel] = Scope{Enabled: true, Language: "ja"}
-	f.fe.Driver = d
-	base := f.fe.API
-	f.fe.API = func(c control.Caller) control.API { return memberStorageCaller{API: base(c), a: a, caller: c} }
+	fe := &FrontEnd{Name: "chat", Driver: d, Trigger: "!go", People: dir, Log: lg, Language: instance,
+		Outbox: &Outbox{Store: st, Client: "chat", Driver: d.Driver, People: testPeople(), Log: lg, Retry: 5 * time.Millisecond},
+		Scopes: map[string]Scope{channel: {Enabled: true, Language: "ja"}, "off": {}}}
+	c := &core.Core{Store: st, Machine: &session.Machine{Store: st}, Log: lg, Agent: "agent", Runner: r, Workspaces: workspaces{},
+		People: testPeople(),
+		Scopes: map[string]core.Scope{channel: {Enabled: true, Owner: "chat", ShowIn: []string{"chat:c9"}}, "off": {Owner: "chat"}},
+		Owners: map[string]control.ScopeOwner{"chat": fe}}
+	fe.API = func(c2 control.Caller) control.API { return memberStorageCaller{API: c.As(c2), a: a, caller: c2} }
+	withRelay(&fakeRelay{})(fe)
+	f := &front{fe: fe, driver: d.Driver, runner: r, log: lb, core: c}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { fe.Outbox.Run(ctx); close(done) }()
+	stopLoops := f.running(t)
+	var once sync.Once
+	closeFront := func() {
+		once.Do(func() {
+			stopLoops()
+			cancel()
+			<-done
+			if err := st.Close(); err != nil {
+				t.Errorf("closing the store: %v", redact(err, root))
+			}
+		})
+	}
+	t.Cleanup(closeFront)
 	return f, closeFront
 }
 
