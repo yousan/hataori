@@ -155,6 +155,18 @@ func (f *langFront) interrupts() int {
 	return f.runner.stops
 }
 
+// settledAt writes a marker row of event ev in conv and waits until it is
+// posted, so that everything written in conv before it is posted too. Each
+// call needs an event of its own: Outbox.Sent finds an event in any
+// conversation.
+func (f *langFront) settledAt(t *testing.T, conv surface.Conversation, ev uint64) {
+	t.Helper()
+	if err := f.fe.Outbox.Write(context.Background(), row(ev, 0, conv, "marker")); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the marker", func() bool { _, ok, _ := f.fe.Outbox.Sent(context.Background(), ev, 0); return ok })
+}
+
 // repliesTo returns every reply posted in conv to the command keyed by key.
 func repliesTo(d *fake.Driver, conv surface.Conversation, key string) []string {
 	var out []string
@@ -254,7 +266,7 @@ func runRestart(t *testing.T, cfg langConfig, cases []langCase) {
 	f.stop()
 	f = openLangFront(t, root, d, lb, cfg)
 
-	for _, c := range cases {
+	for i, c := range cases {
 		th := threads[c.name]
 		// A later turn starts in the thread the retained /stop was used in.
 		f.deliver(th.conv, fake.Webhook(hook), "the next turn")
@@ -269,7 +281,7 @@ func runRestart(t *testing.T, cfg langConfig, cases []langCase) {
 		f.threadState(t, th.id, control.Running)
 
 		f.fe.Command(retained[c.name]) // delivered again after the restart
-		f.settled(t, th.conv)
+		f.settledAt(t, th.conv, uint64(1<<41+i))
 		if n := f.interrupts(); n != 0 {
 			t.Errorf("%s: the retained /stop delivered again after the restart interrupted %d turns, want none: it stopped the later turn", c.name, n)
 		}
