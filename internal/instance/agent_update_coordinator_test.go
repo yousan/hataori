@@ -207,18 +207,18 @@ type policyInstaller struct {
 }
 
 func (i *policyInstaller) Discover(ctx context.Context) (agentupdate.Release, error) {
+	i.discoveries++
 	if err := ctx.Err(); err != nil {
 		return agentupdate.Release{}, err
 	}
-	i.discoveries++
 	return i.release, nil
 }
 
 func (i *policyInstaller) Install(ctx context.Context, _ agentupdate.Release, _ agentupdate.Stage) error {
+	i.installs++
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	i.installs++
 	if i.entered != nil {
 		i.entered <- ctx
 		// Deliberately finish after cancellation, within a finite fake budget.
@@ -259,14 +259,14 @@ func newPolicyStore(names ...string) *policyStore {
 func (s *policyStore) Begin(ctx context.Context, name string, limit int64) (agentupdate.Stage, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	slot := s.slots[name]
+	slot.begins++
 	if err := ctx.Err(); err != nil {
 		return agentupdate.Stage{}, err
 	}
-	slot := s.slots[name]
 	if slot.stage != (agentupdate.Stage{}) || limit != 1024 {
 		return agentupdate.Stage{}, fmt.Errorf("invalid fixture stage reservation")
 	}
-	slot.begins++
 	slot.stage = agentupdate.Stage{Token: agentupdate.ArtifactID{slot.selections.Current[0] + 100}, Directory: "fixture-stage-" + name, MaxBytes: limit}
 	return slot.stage, nil
 }
@@ -287,14 +287,14 @@ func (s *policyStore) Validate(ctx context.Context, name string, release agentup
 func (s *policyStore) PromoteOrdinary(ctx context.Context, name string, id agentupdate.ArtifactID) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	slot := s.slots[name]
+	slot.promotions++
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	slot := s.slots[name]
 	if id == (agentupdate.ArtifactID{}) || id != slot.validated {
 		return fmt.Errorf("unvalidated fixture candidate")
 	}
-	slot.promotions++
 	slot.selections.Current = id
 	return nil
 }
