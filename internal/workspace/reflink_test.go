@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yousan/hataori/internal/core"
 )
@@ -233,7 +234,7 @@ func TestReflinkFailureNeverPublishes(t *testing.T) {
 	}
 }
 
-func TestReflinkBaseRefreshPreservesOldCheckout(t *testing.T) {
+func TestReflinkBaseRefreshKeepsUnprovableCheckout(t *testing.T) {
 	f := newRepo(t)
 	m := reflinkTestMaker(t, f)
 	repo := "file://" + f.bare
@@ -257,12 +258,17 @@ func TestReflinkBaseRefreshPreservesOldCheckout(t *testing.T) {
 		t.Fatal("new workspace did not advance")
 	}
 	equalCheckouts(t, f, second, f.clone)
-	old, err := filepath.Glob(filepath.Join(m.Root, cloneDir, "base-*-previous", "untracked"))
-	if err != nil || len(old) != 1 {
-		t.Fatalf("old checkout not preserved: %v, %v", old, err)
+	if data, _ := os.ReadFile(filepath.Join(base, "untracked")); string(data) != "keep" {
+		t.Fatal("unprovable base data changed")
 	}
-	if data, _ := os.ReadFile(old[0]); string(data) != "keep" {
-		t.Fatal("old checkout data changed")
+	if f.git(base, "rev-parse", "HEAD") != f.git(first, "rev-parse", "HEAD") {
+		t.Fatal("unprovable base was replaced")
+	}
+	if _, err := m.Clone(context.Background(), 3, repo, nil); err != nil {
+		t.Fatal(err)
+	}
+	if leftovers, _ := filepath.Glob(filepath.Join(m.Root, cloneDir, "base-*")); len(leftovers) != 0 {
+		t.Fatalf("failed refresh accumulated checkouts: %v", leftovers)
 	}
 }
 
@@ -345,5 +351,154 @@ func TestReflinkCheckoutConfigurationUsesClone(t *testing.T) {
 				t.Fatalf("configured checkout built a base: %v", err)
 			}
 		})
+	}
+}
+
+func TestReflinkBaseRefreshRetiresCleanCheckout(t *testing.T) {
+	f := newRepo(t)
+	m := reflinkTestMaker(t, f)
+	repo := "file://" + f.bare
+	first, err := m.Clone(context.Background(), 1, repo, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldHead := f.git(first, "rev-parse", "HEAD")
+	f.write("a", "second commit\n")
+	f.git(f.clone, "commit", "-qam", "Advance start commit")
+	f.git(f.clone, "push", "-q", "origin", "main")
+	second, err := m.Clone(context.Background(), 2, repo, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := filepath.Join(m.Root, checkoutBaseDir, MirrorKey(repo))
+	if f.git(base, "rev-parse", "HEAD") != f.git(second, "rev-parse", "HEAD") {
+		t.Fatal("clean base did not refresh")
+	}
+	entries, err := os.ReadDir(filepath.Join(m.Root, TrashDir))
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("old base not in ordinary trash: %v, %v", entries, err)
+	}
+	if f.git(filepath.Join(m.Root, TrashDir, entries[0].Name()), "rev-parse", "HEAD") != oldHead {
+		t.Fatal("trash did not retain old base")
+	}
+	r := Remover{Maker: m, Retention: time.Second, Now: func() time.Time { return time.Now().Add(time.Hour) }}
+	if _, err := r.Purge(); err != nil {
+		t.Fatal(err)
+	}
+	entries, err = os.ReadDir(filepath.Join(m.Root, TrashDir))
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("normal purge did not collect old base: %v, %v", entries, err)
+	}
+}
+
+func TestReflinkBaseModesAndEmptyDirectoriesUseClone(t *testing.T) {
+	for _, mutate := range []string{"mode", "directory"} {
+		t.Run(mutate, func(t *testing.T) {
+			f := newRepo(t)
+			m := reflinkTestMaker(t, f)
+			repo := "file://" + f.bare
+			if _, err := m.Clone(context.Background(), 1, repo, nil); err != nil {
+				t.Fatal(err)
+			}
+			base := filepath.Join(m.Root, checkoutBaseDir, MirrorKey(repo))
+			var err error
+			if mutate == "mode" {
+				err = os.Chmod(filepath.Join(base, "a"), 0o600)
+			} else {
+				err = os.Mkdir(filepath.Join(base, "empty"), 0o700)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			m.reflinkCopy = func(string, string, os.FileMode) error { t.Fatal("changed base copied"); return nil }
+			dst, err := m.Clone(context.Background(), 2, repo, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			equalCheckouts(t, f, dst, f.clone)
+		})
+	}
+}
+
+func TestReflinkCheckoutConfigAndAttributesChanges(t *testing.T) {
+	for _, setting := range []string{"autocrlf", "attributes", "default attributes"} {
+		t.Run(setting, func(t *testing.T) {
+			f := newRepo(t)
+			m := reflinkTestMaker(t, f)
+			global := filepath.Join(f.home, "gitconfig")
+			attrs := filepath.Join(f.home, "attributes")
+			if setting == "autocrlf" {
+				f.git(f.home, "config", "--file", global, "core.autocrlf", "false")
+			} else {
+				if setting == "default attributes" {
+					attrs = filepath.Join(f.home, ".config", "git", "attributes")
+					if err := os.MkdirAll(filepath.Dir(attrs), 0o700); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					f.git(f.home, "config", "--file", global, "core.attributesFile", attrs)
+				}
+				if err := os.WriteFile(attrs, []byte("a text eol=lf\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			m.Environ = func() []string {
+				return append(f.env(), "GIT_CONFIG_GLOBAL="+global, "XDG_CONFIG_HOME="+filepath.Join(f.home, ".config"))
+			}
+			repo := "file://" + f.bare
+			if _, err := m.Clone(context.Background(), 1, repo, nil); err != nil {
+				t.Fatal(err)
+			}
+			if setting == "autocrlf" {
+				f.git(f.home, "config", "--file", global, "core.autocrlf", "true")
+			} else {
+				if err := os.WriteFile(attrs, []byte("a text eol=crlf\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			dst, err := m.Clone(context.Background(), 2, repo, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := filepath.Join(t.TempDir(), "normal")
+			if _, err := m.checkoutGit(context.Background(), f.home, "clone", "-q", f.bare, want); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(checkoutContents(t, dst), checkoutContents(t, want)) {
+				t.Fatal("config/attribute change produced a different checkout")
+			}
+			if status, err := m.checkoutGit(context.Background(), dst, "status", "--porcelain"); err != nil || status != "" {
+				t.Fatalf("workspace dirty: %q, %v", status, err)
+			}
+		})
+	}
+}
+
+func TestReflinkBaseRefreshKeepsUnpushedRef(t *testing.T) {
+	f := newRepo(t)
+	m := reflinkTestMaker(t, f)
+	repo := "file://" + f.bare
+	if _, err := m.Clone(context.Background(), 1, repo, nil); err != nil {
+		t.Fatal(err)
+	}
+	base := filepath.Join(m.Root, checkoutBaseDir, MirrorKey(repo))
+	head := f.git(base, "rev-parse", "HEAD")
+	tree := f.git(base, "rev-parse", "HEAD^{tree}")
+	private := f.git(base, "commit-tree", tree, "-p", head, "-m", "Private commit")
+	f.git(base, "update-ref", "refs/heads/private", private)
+	f.write("a", "second commit\n")
+	f.git(f.clone, "commit", "-qam", "Advance start commit")
+	f.git(f.clone, "push", "-q", "origin", "main")
+	if _, err := m.Clone(context.Background(), 2, repo, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.git(base, "rev-parse", "refs/heads/private"); got != private {
+		t.Fatal("unproved private ref lost")
+	}
+	if got := f.git(base, "rev-parse", "HEAD"); got != head {
+		t.Fatal("base with unpushed ref was replaced")
+	}
+	if leftovers, _ := filepath.Glob(filepath.Join(m.Root, cloneDir, "base-*")); len(leftovers) != 0 {
+		t.Fatalf("refused proof accumulated bases: %v", leftovers)
 	}
 }

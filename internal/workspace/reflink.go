@@ -2,10 +2,14 @@ package workspace
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -84,7 +88,7 @@ func (m Maker) checkoutGit(ctx context.Context, dir string, args ...string) (str
 func (m Maker) checkoutCacheable(ctx context.Context, source string) bool {
 	for _, entry := range m.gitEnv() {
 		key, _, _ := strings.Cut(entry, "=")
-		if key == "GIT_TEMPLATE_DIR" {
+		if key == "GIT_TEMPLATE_DIR" || key == "GIT_ATTR_SOURCE" {
 			return false
 		}
 	}
@@ -105,9 +109,9 @@ func (m Maker) checkoutCacheable(ctx context.Context, source string) bool {
 	return true
 }
 
-// checkoutBase runs with the mirror lock held. Bases are never reset or
-// deleted: on refresh the old checkout is preserved among staged clones.
-// This also preserves unexpected edits, stashes, nested repos or Git locks.
+// checkoutBase runs with the mirror lock held. Obsolete bases use the same
+// complete removal proof and trash retention as workspaces. An unprovable
+// base is left alone, and subsequent workspaces use ordinary cloning.
 func (m Maker) checkoutBase(ctx context.Context, repo, source, stage string) string {
 	if !m.checkoutCacheable(ctx, source) {
 		return ""
@@ -116,8 +120,23 @@ func (m Maker) checkoutBase(ctx context.Context, repo, source, stage string) str
 	if err != nil { // An empty mirror keeps the original clone semantics.
 		return ""
 	}
+	config, err := m.checkoutConfig(ctx, source)
+	if err != nil {
+		return ""
+	}
 	parent := filepath.Join(m.Root, checkoutBaseDir)
 	if os.MkdirAll(parent, 0o700) != nil {
+		return ""
+	}
+	// Staging, bases and published workspaces must share a device.
+	ps, perr := os.Stat(parent)
+	ss, serr := os.Stat(stage)
+	if perr != nil || serr != nil {
+		return ""
+	}
+	pd, _, pok := identity(ps)
+	sd, _, sok := identity(ss)
+	if !pok || !sok || pd != sd {
 		return ""
 	}
 	base := filepath.Join(parent, MirrorKey(repo))
@@ -125,11 +144,23 @@ func (m Maker) checkoutBase(ctx context.Context, repo, source, stage string) str
 		if !st.IsDir() {
 			return ""
 		}
-		if actual, err := m.checkoutGit(ctx, base, "rev-parse", "--verify", "HEAD^{commit}"); err == nil && actual == head {
-			if m.cleanCheckoutBase(ctx, base) {
+		actual, headErr := m.checkoutGit(ctx, base, "rev-parse", "--verify", "HEAD^{commit}")
+		storedConfig, configErr := m.checkoutGit(ctx, base, "config", "--get", "hataori.baseConfig")
+		storedTree, treeErr := m.checkoutGit(ctx, base, "config", "--get", "hataori.baseTree")
+		tree, err := checkoutSignature(ctx, base)
+		if err != nil || treeErr != nil || tree != storedTree {
+			return "" // Also detects changed modes and empty untracked directories.
+		}
+		if headErr == nil && actual == head && configErr == nil && storedConfig == config {
+			if m.checkoutCacheable(ctx, base) && m.cleanCheckoutBase(ctx, base) {
 				return base
 			}
-			return "" // Never copy an edited base, even at the right commit.
+			return ""
+		}
+		// Retire before creating another base, so failed proofs cannot
+		// accumulate full checkouts on each subsequent attempt.
+		if err := (Remover{Maker: m}).retireCheckoutBase(ctx, repo, base); err != nil {
+			return ""
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return ""
@@ -138,6 +169,9 @@ func (m Maker) checkoutBase(ctx context.Context, repo, source, stage string) str
 	if err != nil {
 		return ""
 	}
+	// No placement callback exposes a base under construction. Only this
+	// call's temporary clone is removed; a published base has been renamed.
+	defer os.RemoveAll(tmp)
 	cmd := gitCommand(ctx, "clone", "--quiet", "--", source, tmp)
 	cmd.Env = m.gitEnv()
 	if cmd.Run() != nil {
@@ -147,11 +181,17 @@ func (m Maker) checkoutBase(ctx context.Context, repo, source, stage string) str
 	if err != nil || actual != head || !m.cleanCheckoutBase(ctx, tmp) {
 		return ""
 	}
-	if _, err := os.Lstat(base); err == nil {
-		// The fresh directory provides a unique name without overwriting
-		// any earlier checkout. Neither path is under workspaces/.
-		old := tmp + "-previous"
-		if renameNoReplace(base, old) != nil {
+	// Removal must prove the original remote has the objects independently,
+	// rather than treating the instance's own mirror as their backup.
+	if _, err := m.checkoutGit(ctx, tmp, "remote", "set-url", "origin", repo); err != nil {
+		return ""
+	}
+	tree, err := checkoutSignature(ctx, tmp)
+	if err != nil {
+		return ""
+	}
+	for key, value := range map[string]string{"hataori.baseConfig": config, "hataori.baseTree": tree} {
+		if _, err := m.checkoutGit(ctx, tmp, "config", "--local", key, value); err != nil {
 			return ""
 		}
 	}
@@ -159,6 +199,123 @@ func (m Maker) checkoutBase(ctx context.Context, repo, source, stage string) str
 		return ""
 	}
 	return base
+}
+
+func (r Remover) retireCheckoutBase(ctx context.Context, repo, base string) error {
+	root, err := filepath.EvalSymlinks(r.Maker.Root)
+	if err != nil {
+		return err
+	}
+	parent := filepath.Join(root, checkoutBaseDir)
+	physical, err := filepath.EvalSymlinks(parent)
+	if err != nil || physical != parent {
+		return errors.New("checkout base parent changed")
+	}
+	abs, err := filepath.Abs(base)
+	if err != nil || abs != filepath.Join(parent, MirrorKey(repo)) {
+		return errors.New("invalid checkout base location")
+	}
+	st, err := os.Lstat(abs)
+	if err != nil || !st.IsDir() {
+		return errors.New("checkout base replaced")
+	}
+	_, err = r.removeToTrash(ctx, abs, root)
+	return err
+}
+
+// Git config values alone miss edits to global/system attributes. Hash their
+// actual contents too; older Git versions without these variables safely fall
+// back to ordinary cloning.
+func (m Maker) checkoutConfig(ctx context.Context, source string) (string, error) {
+	config, err := m.checkoutGit(ctx, source, "config", "--null", "--list")
+	if err != nil {
+		return "", err
+	}
+	h := sha256.New()
+	// Mirror maintenance adds these after the initial bare clone. Neither
+	// setting affects checkout bytes; including them would rebuild a matching
+	// base on its second use.
+	for _, entry := range strings.Split(config, "\x00") {
+		key, _, _ := strings.Cut(entry, "\n")
+		if key != "gc.pruneexpire" && key != "transfer.hiderefs" {
+			fmt.Fprintf(h, "%q", entry)
+		}
+	}
+	env := m.gitEnv()
+	slices.Sort(env)
+	fmt.Fprintf(h, "%q", env)
+	for _, variable := range []string{"GIT_ATTR_GLOBAL", "GIT_ATTR_SYSTEM"} {
+		path, err := m.checkoutGit(ctx, source, "var", variable)
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(h, "%q", path)
+		if path == "" {
+			continue
+		}
+		data, err := os.ReadFile(path)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		fmt.Fprintf(h, "%q %t", data, err == nil)
+	}
+	return fmt.Sprintf("%x", h.Sum(nil)), nil
+}
+
+// A base is private, but a clean git status alone does not prove it is the
+// original checkout: Git ignores permission bits and empty directories.
+func checkoutSignature(ctx context.Context, base string) (string, error) {
+	h := sha256.New()
+	err := filepath.WalkDir(base, func(path string, entry fs.DirEntry, walkErr error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(base, path)
+		if err != nil || rel == "." {
+			return err
+		}
+		if rel == ".git" {
+			return filepath.SkipDir
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(h, "%q %v %d ", rel, info.Mode(), info.Size())
+		if entry.Type()&os.ModeSymlink != 0 {
+			link, err := os.Readlink(path)
+			fmt.Fprintf(h, "%q", link)
+			return err
+		}
+		if info.IsDir() {
+			return nil
+		}
+		if !info.Mode().IsRegular() {
+			return errors.New("unsupported base file")
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		_, err = io.Copy(h, f)
+		closeErr := f.Close()
+		if err != nil {
+			return err
+		}
+		return closeErr
+	})
+	if err != nil {
+		return "", err
+	}
+	index, err := os.ReadFile(filepath.Join(base, ".git", "index"))
+	if err != nil {
+		return "", err
+	}
+	h.Write(index)
+	return fmt.Sprintf("%x", h.Sum(nil)), nil
 }
 
 func (m Maker) cleanCheckoutBase(ctx context.Context, base string) bool {
@@ -188,6 +345,15 @@ func (m Maker) copyCheckout(ctx context.Context, base, dst string) (bool, error)
 	actual, err := m.checkoutGit(ctx, base, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil || actual != want {
 		return false, nil
+	}
+	// A daemon restarted with a different umask must not inherit old modes.
+	// Git creates these paths using the current clone's creation permissions.
+	for _, rel := range []string{".git", ".git/config"} {
+		from, ferr := os.Stat(filepath.Join(base, rel))
+		to, terr := os.Stat(filepath.Join(dst, rel))
+		if ferr != nil || terr != nil || from.Mode().Perm() != to.Mode().Perm() {
+			return false, nil
+		}
 	}
 	copyFile := m.reflinkCopy
 	if copyFile == nil {

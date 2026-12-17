@@ -12,11 +12,16 @@ modes; symlinks are recreated without following them. A failed copy remains
 outside `workspaces/`, and publication still uses the exclusive rename and
 original device/inode placement callback.
 
-A base is never reset or deleted. When the start commit changes, the previous
-base is preserved as `state/clones/base-*-previous` and a fresh base is selected.
-These retired checkouts are not automatically purged. This preserves any
-unexpected local work; operators should account for their space separately.
-A dirty base at the current commit uses ordinary cloning without changing it.
+A base is never reset. When the start commit or checkout configuration changes,
+the complete existing removal proof must succeed before the old base is moved
+into ordinary `trash/`. The instance's normal retention and purge apply. An
+unprovable base stays in place and workspace creation uses ordinary cloning,
+without accumulating more bases. A dirty base also stays untouched.
+
+Reuse checks the effective checkout configuration, environment and the contents
+of global/system attributes files. It also verifies a checksum of the base's
+working tree (including modes, links and directories) and index. These reads
+cost time, but avoid writing the entire working tree for each new workspace.
 
 ## Measuring the saving
 

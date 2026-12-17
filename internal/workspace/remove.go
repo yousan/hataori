@@ -166,6 +166,12 @@ func (r Remover) Remove(ctx context.Context, dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return r.removeToTrash(ctx, abs, root)
+}
+
+// removeToTrash shares the complete proof and identity checks between user
+// workspaces and the private checkout cache. Callers validate the location.
+func (r Remover) removeToTrash(ctx context.Context, abs, root string) (string, error) {
 	before, err := os.Lstat(abs)
 	if err != nil {
 		return "", &Refusal{Reason: NotWorkspace, Detail: err.Error()}
