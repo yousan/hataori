@@ -56,7 +56,8 @@ func TestPacedPostExchangePendingKeyIgnoresResponseMetadata(t *testing.T) {
 			log := &wireLog{}
 			x := &wireExchange{t: t, log: log, answers: map[string][]postHTTPResult{
 				"pending-key": {capture.result},
-				// The captured echo has capture-341, not either pending key.
+				// The echo's capture-341 must not confirm this second key
+				// while the first pending-key request is being acknowledged.
 				"capture-341": {capture.result},
 			}}
 			h := &wireHistory{log: log}
