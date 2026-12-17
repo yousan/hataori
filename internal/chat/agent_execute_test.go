@@ -58,6 +58,11 @@ func switchFront(t *testing.T, language string) (*front, control.ThreadID, *fini
 	f.core.Runner = &switching{starts: f.runner, st: f.fe.Outbox.Store}
 	f.core.Agents = map[string]core.AgentDefaults{"agent": {}, "other": {}}
 	f.setState(t, control.Idle)
+	// The fake runner never reports the first input; the daemon's clears
+	// it once the agent did. Until then the core counts the thread busy.
+	if _, err := f.fe.Outbox.Store.DB.Exec(`UPDATE sessions SET first_input = ''`); err != nil {
+		t.Fatal(err)
+	}
 	f.showing(t)
 	return f, id, d
 }
