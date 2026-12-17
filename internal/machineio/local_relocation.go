@@ -94,20 +94,21 @@ func (l *Local) VerifyRelocated(ctx context.Context, ev RelocationEvidence) (Sou
 	if err := ctx.Err(); err != nil {
 		return Source{}, err
 	}
-	var after unix.Stat_t
-	if err := unix.Fstat(int(f.Fd()), &after); err != nil {
-		return Source{}, readError(err)
-	}
-	if !sameObservation(pinned, after) {
-		return Source{}, &ReadError{State: "changed"}
-	}
 	// The pinned descriptor proves the bytes; the path must still name it.
+	// Check the path first: replacing it can also touch the pinned file.
 	var named unix.Stat_t
 	if err := unix.Lstat(p, &named); err != nil {
 		return Source{}, readError(err)
 	}
-	if named.Dev != pinned.Dev || named.Ino != pinned.Ino || !sameObservation(pinned, named) {
+	if named.Dev != pinned.Dev || named.Ino != pinned.Ino {
 		return Source{}, &ReadError{State: "replaced"}
+	}
+	var after unix.Stat_t
+	if err := unix.Fstat(int(f.Fd()), &after); err != nil {
+		return Source{}, readError(err)
+	}
+	if !sameObservation(pinned, after) || !sameObservation(pinned, named) {
+		return Source{}, &ReadError{State: "changed"}
 	}
 	return Source{Handle: gen, Generation: gen}, nil
 }
