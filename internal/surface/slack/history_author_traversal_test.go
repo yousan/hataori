@@ -174,6 +174,57 @@ func TestHistoryAuthorTraversalRawBudget(t *testing.T) {
 	}
 }
 
+// These variants leave normalized-budget headroom by omitting a different
+// record. Otherwise readHistory's own message charge could mask a regression
+// that stopped charging raw duplicates or records before the cursor.
+func TestHistoryAuthorTraversalRawBudgetBeforeReduction(t *testing.T) {
+	for _, duplicate := range []bool{false, true} {
+		name, chainName := "pre-cursor", "bot history"
+		if duplicate {
+			name, chainName = "duplicate", "bot replies"
+		}
+		t.Run(name, func(t *testing.T) {
+			files := slices.Clone(historyWireChains[chainName])
+			if duplicate {
+				// Labelled in-memory chain: make page two non-final and use
+				// that same capture as a final third answer if wrongly reached.
+				files = append(files, files[1])
+			}
+			chain := newCapturedHistoryChain(t, files)
+			conv, after := capturedChainStart(t, files)
+			budget, pages, projects := 2, 1, 2
+			omit := "1000000003.840689"
+			limits := []string{"2"}
+			if duplicate {
+				budget, pages, projects = 4, 2, 4
+				omit = "1000000006.615329"
+				limits = []string{"2", "1"}
+				chain.mutate(1, func(m map[string]json.RawMessage) {
+					m["has_more"] = json.RawMessage(`true`)
+					m["response_metadata"] = json.RawMessage(`{"next_cursor":"synthetic-after-duplicate"}`)
+				})
+			} else {
+				// Omit the at-cursor record while projecting the strictly
+				// older one. Both must spend raw budget before reduction.
+				after = omit
+			}
+			var trace []messageObservation
+			got, err := readCapturedHistory(context.Background(), conv, after, 8, budget, 2, chain.exchange, historyAuthorProjector(&trace, observeMessageWire, func(o messageObservation) bool {
+				return o.Content.Address.ID != omit
+			}))
+			if !errors.Is(err, errCapturedHistoryRawBudget) || got.Complete || got.Messages != nil {
+				t.Fatalf("raw %s charged before reduction: got %+v, %v; want raw exhaustion with no result", name, got, err)
+			}
+			if len(chain.forms) != pages || len(trace) != projects || !slices.Equal(chain.sentLimits(), limits) {
+				t.Fatalf("raw %s charged before reduction: exchanges %d, observations %d, limits %v; want %d, %d, %v", name, len(chain.forms), len(trace), chain.sentLimits(), pages, projects, limits)
+			}
+			if err := historyAuthorTraceCheck(trace, historyAuthorExpected(t, chain, pages)); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 // In-memory variants remove all author fields, or only user, on a later page.
 // For replies, attach the same-run captured parent as an embedded root; it and
 // parent_user_id remain available as bait but confer no reply identity.
