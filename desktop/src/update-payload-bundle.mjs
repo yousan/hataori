@@ -29,43 +29,56 @@ const exactKeys = (object, names) => object !== null && typeof object === 'objec
 // authoritative caller may set that after its own verification.
 export async function verifyUpdatePayloadBundle({ manifestBytes, payloads, signal } = {}) {
   // Read every supplied entry once, before anything can fail, so that each
-  // acquired reader can be released even when the bundle is refused.
+  // acquired reader can be released even when the bundle is refused. A reader
+  // is registered before any other property is read, and one failing entry
+  // does not stop the others from being collected.
   const readers = new Map();
   const entries = new Map();
   const acquire = reader => {
     if (reader === null || (typeof reader !== 'object' && typeof reader !== 'function')) return undefined;
-    if (!readers.has(reader)) {
-      const { read, close } = reader;
-      let closed = false;
-      readers.set(reader, {
-        valid: typeof read === 'function' && typeof close === 'function',
-        get closed() { return closed; },
-        read: options => read.call(reader, options),
-        close: async () => {
-          if (closed) return;
-          closed = true;
-          if (typeof close === 'function') await close.call(reader);
-        },
-      });
-    }
-    return readers.get(reader);
+    let source = readers.get(reader);
+    if (source) return source;
+    let closed = false;
+    let read;
+    let close;
+    source = {
+      valid: false,
+      get closed() { return closed; },
+      read: options => read.call(reader, options),
+      close: async () => {
+        if (closed) return;
+        closed = true;
+        if (typeof close === 'function') await close.call(reader);
+      },
+    };
+    readers.set(reader, source);
+    close = reader.close;
+    read = reader.read;
+    source.valid = typeof read === 'function' && typeof close === 'function';
+    return source;
   };
   let failure;
+  const fail = error => { failure ??= { error }; };
+  let keys = [];
   try {
-    if (payloads !== null && typeof payloads === 'object') {
-      for (const key of Reflect.ownKeys(payloads)) {
-        const entry = payloads[key];
-        if (entry === null || typeof entry !== 'object') {
-          entries.set(key, undefined);
-          continue;
-        }
-        const keys = Reflect.ownKeys(entry);
-        const { reader, sourceIdentity, byteLength, maxBytes } = entry;
-        entries.set(key, { keys, reader, sourceIdentity, byteLength, maxBytes, source: acquire(reader) });
-      }
-    }
+    if (payloads !== null && typeof payloads === 'object') keys = Reflect.ownKeys(payloads);
   } catch (error) {
-    failure = { error };
+    fail(error);
+  }
+  for (const key of keys) {
+    try {
+      const entry = payloads[key];
+      if (entry === null || typeof entry !== 'object') {
+        entries.set(key, undefined);
+        continue;
+      }
+      const reader = entry.reader;
+      const source = acquire(reader);
+      const { sourceIdentity, byteLength, maxBytes } = entry;
+      entries.set(key, { keys: Reflect.ownKeys(entry), source, sourceIdentity, byteLength, maxBytes });
+    } catch (error) {
+      fail(error);
+    }
   }
 
   let result;
@@ -98,7 +111,7 @@ export async function verifyUpdatePayloadBundle({ manifestBytes, payloads, signa
     }
     result = Object.freeze({ releaseIdentity, manifest, receipts: Object.freeze(receipts) });
   } catch (error) {
-    failure = { error };
+    fail(error);
   }
 
   // Release every reader not already closed by its verification: those after
@@ -110,7 +123,7 @@ export async function verifyUpdatePayloadBundle({ manifestBytes, payloads, signa
     try {
       await source.close();
     } catch (error) {
-      failure ??= { error };
+      fail(error);
     }
   }
   if (failure) throw failure.error;

@@ -226,6 +226,18 @@ for (const name of names) {
   });
 }
 
+for (const name of names) {
+  for (const field of ['sourceIdentity', 'byteLength', 'maxBytes']) {
+    test(`${name}: failing ${field} access still releases both readers unread`, async () => {
+      const { readers } = await rejectsBundle(({ call }) => {
+        const entry = call.payloads[name];
+        call.payloads[name] = { ...entry, get [field]() { throw new Error('entry metadata failed'); } };
+      }, /entry metadata failed/u);
+      for (const other of names) assert.equal(readers[other].requests.length, 0);
+    });
+  }
+}
+
 test('cancellation before the call releases both readers unread', async () => {
   const { readers } = await rejectsBundle(({ controller }) => controller.abort(new Error('cancelled early')), /cancelled early/u);
   for (const name of names) assert.equal(readers[name].requests.length, 0);
