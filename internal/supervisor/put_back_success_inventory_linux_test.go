@@ -41,7 +41,7 @@ func putBackSuccessTree(t *testing.T, root string) map[string]putBackSuccessObje
 			}
 		}
 		stat := info.Sys().(*syscall.Stat_t)
-		out[path] = putBackSuccessObject{string(raw), info.Mode(), stat.Dev, stat.Ino, stat.Nlink, stat.Uid, stat.Gid, stat.Mtim, stat.Ctim}
+		out[path] = putBackSuccessObject{string(raw), info.Mode(), uint64(stat.Dev), stat.Ino, uint64(stat.Nlink), stat.Uid, stat.Gid, stat.Mtim, stat.Ctim}
 		return nil
 	})
 	if err != nil {
@@ -95,7 +95,14 @@ func TestPutBackSuccessInventoryRetainsExactEvidenceAfterReopen(t *testing.T) {
 				}
 				f := newPutBackRestoreFixture(t, original.body, original.absent, displaced, current.absent)
 				ref := f.prepare(t)
-				displacedRef, err := f.snapshots.prepare(f.source, "scope", placing{path: f.w.path, was: f.current})
+				// Read the already published envelope; a second prepare could
+				// repair missing evidence and hide a retention regression.
+				displacedBinding := snapshotBinding{"scope", f.w.path, f.current}
+				raw, err := f.snapshots.state.ReadFile(filepath.Join(snapshotDirectory, displacedBinding.name()))
+				if err != nil {
+					t.Fatal(err)
+				}
+				displacedRef, err := snapshotVerify(raw, displacedBinding)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -106,8 +113,15 @@ func TestPutBackSuccessInventoryRetainsExactEvidenceAfterReopen(t *testing.T) {
 					t.Fatal("empty bytes confused with absence")
 				}
 				prepared := putBackSuccessTree(t, filepath.Join(f.stateDir, snapshotDirectory))
-				sentinels := putBackStateBytes(t, f.sourceDir)
+				sentinels := putBackSuccessTree(t, f.sourceDir)
 				delete(sentinels, filepath.Join(f.sourceDir, f.w.path))
+				// Restoring absence legitimately changes parent directory times.
+				// Unrelated files must keep both their bytes and their metadata.
+				for path, object := range sentinels {
+					if object.Mode.IsDir() {
+						delete(sentinels, path)
+					}
+				}
 				var liveInfo os.FileInfo
 				if !current.absent {
 					liveInfo, err = os.Stat(filepath.Join(f.sourceDir, f.w.path))
@@ -139,13 +153,21 @@ func TestPutBackSuccessInventoryRetainsExactEvidenceAfterReopen(t *testing.T) {
 							t.Fatal("restoring into absence did not retain daemon-owned 0600 access")
 						}
 					}
+					now := putBackSuccessTree(t, f.sourceDir)
 					for path, want := range sentinels {
-						if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, want) {
+						if got, ok := now[path]; !ok || got != want {
 							t.Fatal("unrelated source work changed")
 						}
 					}
 				}
 				checkLive()
+				if !original.absent || !current.absent {
+					raw, err := f.snapshots.state.ReadFile(filepath.Join(putBackRestoreDirectory, result.Attempt, "manifest"))
+					var manifest putBackRestoreManifest
+					if err != nil || json.Unmarshal(raw, &manifest) != nil || manifest.Binding != ref.binding || manifest.PreparationDigest != ref.digest {
+						t.Fatal("successful restore lost its bound attempt manifest")
+					}
+				}
 				if !current.absent {
 					path := filepath.Join(putBackRestoreDirectory, result.Attempt, "retained-displaced")
 					raw, err := f.snapshots.state.ReadFile(path)
