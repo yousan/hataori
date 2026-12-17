@@ -26,6 +26,7 @@ type historyObservationPage struct {
 var (
 	errHistoryObservationInput = errors.New("slack: history observation needs a trusted workspace, the requested channel and a positive raw bound")
 	errHistoryObservationBound = errors.New("slack: history page has more raw messages than the bound")
+	errHistoryObservationPage  = errors.New("slack: history response is not a valid page")
 )
 
 // observeHistoryPageWire decodes one history or replies response body into
@@ -39,14 +40,16 @@ var (
 // an earlier page, and text is decoded exactly once. A record that is
 // malformed, conflicting or of an unsupported shape (an edit, delete, bot or
 // service message) refuses the whole page: any error returns an empty page,
-// never the records observed before it. The result shares no memory with body.
+// never the records observed before it. A failed call or malformed framing is
+// reported as one fixed diagnostic, since the framing decoder's own may quote
+// the response. The result shares no memory with body.
 func observeHistoryPageWire(in messageAddressWireInput, body []byte, maxRaw int) (historyObservationPage, error) {
 	if in.Workspace == "" || in.Channel == "" || maxRaw <= 0 {
 		return historyObservationPage{}, errHistoryObservationInput
 	}
 	wire, err := decodeHistoryPageWire(body)
 	if err != nil {
-		return historyObservationPage{}, err
+		return historyObservationPage{}, errHistoryObservationPage
 	}
 	if len(wire.Messages) > maxRaw {
 		return historyObservationPage{}, errHistoryObservationBound

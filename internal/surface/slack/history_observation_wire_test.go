@@ -250,7 +250,7 @@ func historyObservationConflictCases() []historyObservationConflictCase {
 		{name: "channel conflict", change: set("channel", "C0000000099"), wantErr: errMessageAddressInput},
 		{name: "text null", change: set("text", nil), wantErr: errMessageContentMalformed},
 		{name: "timestamp malformed", change: set("ts", "synthetic-secret"), wantErr: errMessageAddressMalformed},
-		{name: "not an object", record: func(*testing.T) json.RawMessage { return json.RawMessage(`"synthetic-secret"`) }},
+		{name: "not an object", record: func(*testing.T) json.RawMessage { return json.RawMessage(`"synthetic-secret"`) }, wantErr: errHistoryObservationPage},
 		// Unsupported mutation and service shapes.
 		{name: "bot message subtype", change: set("subtype", "bot_message"), wantErr: errMessageContentUnsupported},
 		{name: "service subtype", change: set("subtype", "channel_join"), wantErr: errMessageContentUnsupported},
@@ -294,6 +294,33 @@ func historyObservationConflictCheck(t *testing.T, obs historyPageObserver) erro
 func TestHistoryObservationLaterRecordRefusesPage(t *testing.T) {
 	if err := historyObservationConflictCheck(t, observeHistoryPageWire); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// In-memory framing corruptions of a captured page. The framing decoder's own
+// diagnostics may quote the response; the observer's never do.
+func TestHistoryObservationFramingRefusals(t *testing.T) {
+	capture := loadHistoryWireCapture(t, "formats-2026-11-28/00033-format-replies-1.json")
+	in := historyObservationInput(t, capture)
+	body := string(capture.Body)
+	for _, tc := range []struct{ name, body string }{
+		{"service error", `{"ok":false,"error":"synthetic-secret"}`},
+		{"repeated field", strings.Replace(body, `{`, `{"synthetic-secret":1,"synthetic-secret":2,`, 1)},
+		{"more without a cursor", strings.Replace(body, `"opaque-17"`, `""`, 1)},
+		{"limited", strings.Replace(body, `{`, `{"is_limited":true,`, 1)},
+		{"truncated", body[:len(body)/2]},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.body == body {
+				t.Fatal("control: corruption changed nothing")
+			}
+			if _, err := decodeHistoryPageWire([]byte(tc.body)); err == nil {
+				t.Fatal("control: framing decoder accepts the corruption")
+			}
+			if err := historyObservationRefusal(observeHistoryPageWire, in, []byte(tc.body), historyProjectionRawBound, errHistoryObservationPage); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 
