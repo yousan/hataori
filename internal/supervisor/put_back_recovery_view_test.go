@@ -129,7 +129,7 @@ func TestPutBackRecoveryViewEmptyInventoryProvesNoRestoration(t *testing.T) {
 	for _, status := range []putBackRestoreStatus{putBackRestoreRestored, putBackRestoreRecoveryRequired, putBackRestoreUncertain} {
 		attempt := normalizedRecoveryAttempt(complete.Entries[0], status)
 		got := projectPutBackRecovery("scope", &empty, &attempt)
-		if got.Outcome != putBackRestoreRefused || got.Attempt != attempt.Identity || got.ReconciliationRequired != (status != putBackRestoreRestored) {
+		if got.Outcome != putBackRestoreRefused || got.Attempt != attempt.Identity || !got.ReconciliationRequired {
 			t.Fatalf("empty scan adopted an attempt: %#v", got)
 		}
 	}
@@ -200,6 +200,9 @@ func TestPutBackRecoveryViewMatchesExactSuppliedAttempt(t *testing.T) {
 				attempt.Identity, attempt.Result.Attempt = "", ""
 				attempt.Result.Mutated, attempt.Result.RetentionLinked = false, false
 			}
+			if want != putBackRestoreRestored && (attempt.Result.Mutated || attempt.Result.RetentionLinked) {
+				reconcile = true
+			}
 			got := projectPutBackRecovery("scope", &inventory, &attempt)
 			if got.Outcome != want || got.ReconciliationRequired != reconcile {
 				t.Fatalf("projection = %#v", got)
@@ -214,6 +217,11 @@ func TestPutBackRecoveryViewMatchesExactSuppliedAttempt(t *testing.T) {
 	attempt.Evidence.Preparation.digest = versionOf("wrong")
 	if got := projectPutBackRecovery("scope", &inventory, &attempt); got.Outcome != putBackRestoreRefused || !got.ReconciliationRequired || got.Attempt != attempt.Identity {
 		t.Fatalf("mismatched uncertainty accepted or erased: %#v", got)
+	}
+	attempt.Evidence = entry
+	attempt.Evidence.Original.digest = versionOf("mismatched original")
+	if got := projectPutBackRecovery("scope", &inventory, &attempt); got.Outcome != putBackRestoreRefused || !got.ReconciliationRequired || got.Attempt != "" {
+		t.Fatalf("invalid same-scope evidence erased uncertainty: %#v", got)
 	}
 }
 

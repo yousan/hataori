@@ -69,7 +69,7 @@ func projectPutBackRecovery(scope string, inventory *putBackInventoryResult, att
 	if attempt == nil {
 		return view
 	}
-	if !putBackRecoveryEvidenceInScope(scope, attempt.Evidence) {
+	if attempt.Evidence.Preparation.binding.Original.Scope != scope {
 		view.Outcome = putBackRestoreRefused
 		return view
 	}
@@ -77,8 +77,11 @@ func projectPutBackRecovery(scope string, inventory *putBackInventoryResult, att
 	// These flags report observed risk even when identity matching refuses.
 	// Mutated=false is never evidence that a syscall did not execute.
 	view.ReconciliationRequired = result.Status == putBackRestoreUncertain ||
-		result.Status == putBackRestoreRecoveryRequired || (result.RetentionLinked || result.Mutated) &&
-		!(result.Status == putBackRestoreRestored && putBackRecoverySuccessShape(attempt.Evidence, result))
+		result.Status == putBackRestoreRecoveryRequired || result.RetentionLinked || result.Mutated
+	if !putBackRecoveryEvidenceInScope(scope, attempt.Evidence) {
+		view.Outcome = putBackRestoreRefused
+		return view
+	}
 	if attempt.Identity != result.Attempt || !putBackRecoveryAttemptIdentity(attempt.Identity) {
 		view.Outcome = putBackRestoreRefused
 		return view
@@ -103,6 +106,7 @@ func projectPutBackRecovery(scope string, inventory *putBackInventoryResult, att
 		view.Outcome = putBackRestoreRefused
 		if putBackRecoverySuccessShape(attempt.Evidence, result) {
 			view.Outcome = putBackRestoreRestored
+			view.ReconciliationRequired = false
 		}
 	case putBackRestoreRefused, putBackRestoreUncertain, putBackRestoreRecoveryRequired:
 		view.Outcome = result.Status
