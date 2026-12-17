@@ -110,7 +110,7 @@ test('truncation, growth and content changes through the open descriptor never v
   const mutations = {
     truncated: path => truncate(path, payload.length - 1),
     grown: path => appendFile(path, '!'),
-    changed: async path => { const h = await open(path, 'r+'); await h.write(Buffer.from('X'), 0, 1, 70000); await h.close(); },
+    changed: async path => { const h = await open(path, 'r+'); await h.write(Uint8Array.of(payload[70000] ^ 1), 0, 1, 70000); await h.close(); },
   };
   for (const [name, mutate] of Object.entries(mutations)) {
     const f = await fixture(t);
@@ -135,19 +135,18 @@ test('cancellation and deadlines stop further reads and release the descriptor o
       if (when === 'during' && f.calls.reads.length === 2) controller.abort();
       return result;
     };
-    const signal = when === 'deadline' ? AbortSignal.timeout(20) : controller.signal;
+    const signal = controller.signal;
     if (when === 'deadline') {
       const realRead = f.handle.read;
-      // The first read stays pending until the deadline passes. The timeout's
-      // own timer is unreferenced, so a referenced one keeps the loop alive.
+      // A deadline armed by the first read expires while that read is still
+      // pending. Arming it there keeps the expected read count independent of
+      // setup time, and the referenced timer keeps the event loop alive.
       f.handle.read = async (...args) => {
         const result = await realRead(...args);
-        if (!signal.aborted) {
-          await new Promise(resolve => {
-            const alive = setInterval(() => {}, 1000);
-            signal.addEventListener('abort', () => { clearInterval(alive); resolve(); }, { once: true });
-          });
-        }
+        await new Promise(resolve => {
+          signal.addEventListener('abort', resolve, { once: true });
+          setTimeout(() => controller.abort(new DOMException('payload read deadline', 'TimeoutError')), 20);
+        });
         return result;
       };
     }
