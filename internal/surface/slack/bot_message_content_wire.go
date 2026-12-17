@@ -33,6 +33,15 @@ func decodeBotMessageContentWire(in messageAddressWireInput, data []byte) (messa
 	if ev.DeletedTS.set || ev.Message.obj != nil || ev.Previous.obj != nil {
 		return messageContentFacts{}, errMessageAddressUnsupported
 	}
+	// An embedded parent must describe a posted message, not an edit/delete
+	// event whose outer timestamp identifies the event instead of its subject.
+	if root := ev.Root.obj; root != nil {
+		if (root.Type.set && root.Type.value != "message") ||
+			(root.Subtype.set && root.Subtype.value != "bot_message") ||
+			root.DeletedTS.set || root.Message.obj != nil || root.Previous.obj != nil {
+			return messageContentFacts{}, errMessageAddressUnsupported
+		}
+	}
 	channel, err := messageAddressChannel(in.Channel, ev.Channel)
 	if err != nil {
 		return messageContentFacts{}, err

@@ -157,6 +157,33 @@ func TestBotMessageContentWireAdversarialRootNeverSuppliesBody(t *testing.T) {
 	}
 }
 
+// Combining these recordings is an adversarial mutation: an edit/delete event
+// timestamp is not the original message ID and cannot corroborate a reply root.
+func TestBotMessageContentWireCapturedMutationCannotCorroborateRoot(t *testing.T) {
+	in, event := botContentEnvelope(t, "00015-envelope.json")
+	for _, file := range []string{"00015-envelope.json", "00018-envelope.json"} {
+		t.Run(file, func(t *testing.T) {
+			_, mutation := messageAddressEnvelope(t, file)
+			var fields map[string]any
+			if err := json.Unmarshal(mutation, &fields); err != nil {
+				t.Fatal(err)
+			}
+			data := messageAddressMutate(t, event, func(ev map[string]any) {
+				ev["root"], ev["thread_ts"] = json.RawMessage(mutation), fields["ts"]
+			})
+			botContentRefused(t, in, data, errMessageAddressUnsupported)
+		})
+	}
+	_, parent := botContentEnvelope(t, "00008-envelope.json")
+	for _, subtype := range []string{"channel_join", "message_changed", "message_deleted"} {
+		t.Run(subtype, func(t *testing.T) {
+			root := messageAddressMutate(t, parent, func(ev map[string]any) { ev["subtype"] = subtype })
+			data := messageAddressMutate(t, event, func(ev map[string]any) { ev["root"] = json.RawMessage(root) })
+			botContentRefused(t, in, data, errMessageAddressUnsupported)
+		})
+	}
+}
+
 // Every change below is explicitly synthetic and starts from captured bytes.
 func TestBotMessageContentWireAdversarialRefusals(t *testing.T) {
 	for _, tc := range []struct {
