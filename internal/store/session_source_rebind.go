@@ -65,15 +65,13 @@ func (tx *Tx) RebindSessionSource(ctx context.Context, r SourceRebind) (err erro
 		return fmt.Errorf("store: rebind session source: %w", err)
 	}
 	defer func() {
-		if err != nil {
-			_, rerr := tx.ExecContext(ctx, `ROLLBACK TO session_source_rebind`)
-			_, derr := tx.ExecContext(ctx, `RELEASE session_source_rebind`)
-			err = errors.Join(err, rerr, derr)
-			return
+		if err == nil {
+			if _, err = tx.ExecContext(ctx, `RELEASE session_source_rebind`); err == nil {
+				return
+			}
+			err = fmt.Errorf("store: rebind session source: %w", err)
 		}
-		if _, rerr := tx.ExecContext(ctx, `RELEASE session_source_rebind`); rerr != nil {
-			err = fmt.Errorf("store: rebind session source: %w", rerr)
-		}
+		err = errors.Join(err, tx.undoRebind(ctx))
 	}()
 	proofs, err := tx.compareRebind(ctx, r)
 	if err != nil {
@@ -91,6 +89,23 @@ func (tx *Tx) RebindSessionSource(ctx context.Context, r SourceRebind) (err erro
 		r.New.Handle, r.New.Generation, r.Session, r.Old.Handle, r.Old.Generation, r.Session, r.Path)
 	if err := affected(res, err, proofs); err != nil {
 		return fmt.Errorf("store: rebind session source proofs: %w", err)
+	}
+	return nil
+}
+
+// undoRebind drops the writes made since the savepoint. It does not use
+// ctx's deadline or cancellation: a ctx that ended between the two updates
+// must not leave the caller a committable half rebind. If the savepoint
+// cannot be rolled back, it rolls back the whole transaction, so a later
+// commit fails instead of keeping part of the rebind.
+func (tx *Tx) undoRebind(ctx context.Context) error {
+	ctx = context.WithoutCancel(ctx)
+	if _, err := tx.ExecContext(ctx, `ROLLBACK TO session_source_rebind`); err != nil {
+		_, aerr := tx.ExecContext(ctx, `ROLLBACK`)
+		return errors.Join(fmt.Errorf("store: undo session source rebind: %w", err), aerr)
+	}
+	if _, err := tx.ExecContext(ctx, `RELEASE session_source_rebind`); err != nil {
+		return fmt.Errorf("store: undo session source rebind: %w", err)
 	}
 	return nil
 }

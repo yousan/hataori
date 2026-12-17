@@ -311,3 +311,31 @@ func TestRebindSessionSourceConcurrentProposalsCommitOne(t *testing.T) {
 		}
 	}
 }
+
+// A ctx that ends between the source and proof updates still lets the
+// partial rebind be undone, so the caller cannot commit half of it.
+func TestRebindSessionSourceUndoIgnoresEndedContext(t *testing.T) {
+	s, root := rebindFixture(t)
+	before := rebindSnapshot(t, s)
+	ended, cancel := context.WithCancel(context.Background())
+	err := s.Update(context.Background(), func(tx *Tx) error {
+		if _, err := tx.Exec(`SAVEPOINT session_source_rebind`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE session_io_sources SET handle=?, generation=? WHERE session_id=1 AND path=''`, rebindNew.Handle, rebindNew.Generation); err != nil {
+			return err
+		}
+		cancel()
+		if err := tx.undoRebind(ended); err != nil {
+			t.Errorf("undo: %v", err)
+		}
+		return nil // the caller commits anyway
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = reopen(t, s, root)
+	if got := rebindSnapshot(t, s); !slices.Equal(got, before) {
+		t.Fatalf("undo with an ended ctx kept a partial rebind:\n%s", strings.Join(got, "\n"))
+	}
+}
