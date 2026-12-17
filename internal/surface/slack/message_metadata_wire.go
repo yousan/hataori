@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -42,7 +43,7 @@ func decodeMessageMetadataWire(raw []byte) (messageMetadataObservation, error) {
 	if err != nil || len(metadata) != 2 {
 		return messageMetadataObservation{}, errMessageMetadataWire
 	}
-	eventType, ok := historyWireString(metadata["event_type"])
+	eventType, ok := messageMetadataWireString(metadata["event_type"])
 	if !ok || eventType == "" {
 		return messageMetadataObservation{}, errMessageMetadataWire
 	}
@@ -50,11 +51,45 @@ func decodeMessageMetadataWire(raw []byte) (messageMetadataObservation, error) {
 	if err != nil || len(payload) != 1 {
 		return messageMetadataObservation{}, errMessageMetadataWire
 	}
-	key, ok := historyWireString(payload["key"])
+	key, ok := messageMetadataWireString(payload["key"])
 	if !ok || key == "" {
 		return messageMetadataObservation{}, errMessageMetadataWire
 	}
 	return messageMetadataObservation{Present: true, EventType: eventType, Key: key}, nil
+}
+
+// encoding/json replaces unpaired UTF-16 surrogate escapes with U+FFFD. Refuse
+// those escapes so malformed identities cannot alias a literal replacement rune.
+func messageMetadataWireString(raw json.RawMessage) (string, bool) {
+	value, ok := historyWireString(raw)
+	if !ok {
+		return "", false
+	}
+	// Unmarshal already validated JSON string syntax and escape lengths.
+	for i := 1; i < len(raw)-1; i++ {
+		if raw[i] != '\\' {
+			continue
+		}
+		i++
+		if raw[i] != 'u' {
+			continue
+		}
+		unit, _ := strconv.ParseUint(string(raw[i+1:i+5]), 16, 16)
+		i += 4
+		if unit >= 0xd800 && unit <= 0xdbff {
+			if i+6 >= len(raw) || raw[i+1] != '\\' || raw[i+2] != 'u' {
+				return "", false
+			}
+			low, _ := strconv.ParseUint(string(raw[i+3:i+7]), 16, 16)
+			if low < 0xdc00 || low > 0xdfff {
+				return "", false
+			}
+			i += 6
+		} else if unit >= 0xdc00 && unit <= 0xdfff {
+			return "", false
+		}
+	}
+	return value, true
 }
 
 // messageMetadataWireObject rejects duplicate and case-aliased keys before a

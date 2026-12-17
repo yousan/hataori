@@ -118,7 +118,14 @@ func TestDecodeMessageMetadataWireAdversarialMutations(t *testing.T) {
 		{"boolean key", key, `"key": true`},
 		{"array key", key, `"key": ["capture-341"]`},
 		{"object key", key, `"key": {"key":"capture-341"}`},
+		{"high surrogate key", key, `"key": "\ud800"`},
+		{"low surrogate key", key, `"key": "\udfff"`},
+		{"high surrogate then normal escape", key, `"key": "\ud800\u0041"`},
+		{"high surrogate then escaped backslash", key, `"key": "\ud800\\uDC00"`},
+		{"high surrogate event type", eventType, `"event_type": "\udbff"`},
+		{"low surrogate event type", eventType, `"event_type": "\udc00"`},
 		{"duplicate unrelated message field", `"type": "message"`, `"type": "private-value", "type": "message"`},
+		{"case alias unrelated message field", `"type": "message"`, `"TYPE": "private-value", "type": "message"`},
 	}
 	for _, tc := range cases {
 		t.Run("in-memory: "+tc.name, func(t *testing.T) {
@@ -159,6 +166,36 @@ func TestDecodeMessageMetadataWireAdversarialMutations(t *testing.T) {
 		metadataWireRefused(t, []byte(value))
 	}
 	metadataWireRefused(t, metadataWireReplace(t, raw, "capture-341", string([]byte{0xff})))
+}
+
+func TestDecodeMessageMetadataWireUnicode(t *testing.T) {
+	raw := metadataWireCapturedMessage(t)
+	// In-memory mutations of the capture: valid scalar values, surrogate pairs,
+	// and literal escape text must survive without normalization or replacement.
+	for _, tc := range []struct{ encoded, want string }{
+		{`\ud83d\ude00`, "😀"},
+		{`\uD83D\uDE00`, "😀"},
+		{`\ud800\udc00`, "𐀀"},
+		{`\udbff\udfff`, "\U0010ffff"},
+		{`\ufffd`, "�"},
+		{"�", "�"},
+		{`\\ud800`, `\ud800`},
+		{`\\\ud83d\ude00`, `\😀`},
+	} {
+		for _, field := range []string{"capture-341", "hataori_test"} {
+			mutated := metadataWireReplace(t, raw, field, tc.encoded)
+			want := messageMetadataObservation{true, "hataori_test", "capture-341"}
+			if field == "capture-341" {
+				want.Key = tc.want
+			} else {
+				want.EventType = tc.want
+			}
+			got, err := decodeMessageMetadataWire(mutated)
+			if err != nil || got != want {
+				t.Errorf("%s = %s: got %+v, %v; want %+v", field, tc.encoded, got, err, want)
+			}
+		}
+	}
 }
 
 func metadataWireRefused(t *testing.T, raw []byte) {
