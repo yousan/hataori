@@ -122,6 +122,8 @@ type privatePlanStore struct {
 	now     time.Time
 	expires time.Time
 	saved   dashboardplan.Request
+	// resumed is the repository's files just before the last resume.
+	resumed map[string][]byte
 }
 
 func newPrivatePlanStore(t *testing.T, choice instance.RemoteDashboardChoice) *privatePlanStore {
@@ -321,6 +323,7 @@ func runPrivatePlanRefusal(t *testing.T, tc privatePlanCase, c privatePlanResume
 	s := tc.listener.start(t)
 	network := privatePlanNetworkOf(s)
 	c.plans, c.server = st.repo, s
+	st.resumed = st.files()
 	got, err := c.ready(r)
 	checkPrivatePlanIssuedNothing(t, s, network)
 	return got, st, err
@@ -431,8 +434,10 @@ var privatePlanListenerCases = []privatePlanListenerCase{
 		privatePlanListener{web: &Web{Listen: "127.0.0.1:0", URL: privatePlanWeb.URL, Proxy: "127.0.0.1", TLS: &tls.Certificate{}}, proxy: "127.0.0.1"},
 	},
 	{
+		// Restored with the web listener alone: the memory fixture shares one
+		// listener and one accept signal between the two ways.
 		privatePlanCase{name: "no web listener", listener: privatePlanListener{local: &Local{Listen: "127.0.0.1:0"}}},
-		privatePlanListener{local: &Local{Listen: "127.0.0.1:0"}, web: privatePlanWebListener(privatePlanWeb.URL)},
+		privatePlanServed,
 	},
 	{
 		privatePlanCase{name: "stopped ssh listener", choice: privatePlanSSH, listener: privatePlanListener{local: &Local{Listen: "127.0.0.1:0"}, stopped: true, forwardTo: "127.0.0.1:7466"}},
@@ -463,6 +468,10 @@ func checkPrivatePlanRefused(t *testing.T, tc privatePlanCase, c privatePlanResu
 	want := tc.wantState
 	if want == "" {
 		want = dashboardplan.Unverified
+	}
+	// Only observing expiry may write during a refused resume.
+	if want != dashboardplan.Expired && !maps.EqualFunc(st.resumed, before, bytes.Equal) {
+		t.Fatalf("%s: the refused resume wrote to the repository", tc.name)
 	}
 	if status.State != want {
 		t.Fatalf("%s: stored state %q, want %q", tc.name, status.State, want)
