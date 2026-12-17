@@ -502,3 +502,36 @@ func TestReflinkBaseRefreshKeepsUnpushedRef(t *testing.T) {
 		t.Fatalf("refused proof accumulated bases: %v", leftovers)
 	}
 }
+
+func TestReflinkGitConfigEnvironmentUsesClone(t *testing.T) {
+	f := newRepo(t)
+	m := reflinkTestMaker(t, f)
+	hooks := filepath.Join(f.home, "hooks")
+	if err := os.Mkdir(hooks, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	hook := "#!/bin/sh\nprintf '%s\\n' ran >> \"$HATAORI_TEST_CHECKOUT_HOOK\"\n"
+	if err := os.WriteFile(filepath.Join(hooks, "post-checkout"), []byte(hook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	global, empty, record := filepath.Join(f.home, "gitconfig"), filepath.Join(f.home, "empty"), filepath.Join(f.home, "hook-record")
+	f.git(f.home, "config", "--file", global, "core.hooksPath", hooks)
+	if err := os.WriteFile(empty, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Git config honors GIT_CONFIG, whereas clone still reads global config.
+	m.Environ = func() []string {
+		return append(f.env(), "GIT_CONFIG_GLOBAL="+global, "GIT_CONFIG="+empty, "HATAORI_TEST_CHECKOUT_HOOK="+record)
+	}
+	m.reflinkCopy = func(string, string, os.FileMode) error { t.Fatal("GIT_CONFIG environment used cache"); return nil }
+	if _, err := m.Clone(context.Background(), 1, "file://"+f.bare, nil); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(record)
+	if err != nil || string(data) != "ran\n" {
+		t.Fatalf("checkout hook should run exactly once: %q, %v", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(m.Root, checkoutBaseDir)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("GIT_CONFIG environment created a base: %v", err)
+	}
+}

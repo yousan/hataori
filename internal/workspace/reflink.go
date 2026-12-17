@@ -88,7 +88,7 @@ func (m Maker) checkoutGit(ctx context.Context, dir string, args ...string) (str
 func (m Maker) checkoutCacheable(ctx context.Context, source string) bool {
 	for _, entry := range m.gitEnv() {
 		key, _, _ := strings.Cut(entry, "=")
-		if key == "GIT_TEMPLATE_DIR" || key == "GIT_ATTR_SOURCE" {
+		if key == "GIT_TEMPLATE_DIR" || key == "GIT_ATTR_SOURCE" || key == "GIT_CONFIG" {
 			return false
 		}
 	}
