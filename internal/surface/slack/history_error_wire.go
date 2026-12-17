@@ -54,7 +54,7 @@ func (e *historyWireError) Unwrap() []error {
 // 200 fails. With 200 the body must be one JSON object whose "ok" is a
 // boolean: true succeeds, false needs a string "error". Invalid UTF-8,
 // repeated members and case variants of "ok" or "error" are refused before
-// classification, as are failures carrying messages or pagination data.
+// classification. Failures carrying messages or pagination data never map to gone.
 // Of the unambiguous failures, only
 // thread_not_found from conversations.replies and channel_not_found from
 // conversations.history wrap surface.ErrGone; every other failure, and every
@@ -101,8 +101,17 @@ func classifyHistoryWire(method string, status int, body []byte, transportErr er
 	if !hasCode || json.Unmarshal(rawCode, &code) != nil || code == "" || !isJSONString(rawCode) {
 		return &historyWireError{kind: errHistoryWireMalformed}
 	}
-	// A failure cannot also describe a successful history page. Metadata can
-	// carry unrelated diagnostics, but a next_cursor is a page result.
+	var goneKind error
+	switch {
+	case method == historyWireReplies && code == "thread_not_found":
+		goneKind = errHistoryWireThreadGone
+	case method == historyWireHistory && code == "channel_not_found":
+		goneKind = errHistoryWireChannelGone
+	default:
+		return &historyWireError{kind: errHistoryWireAPI}
+	}
+	// A gone result cannot also describe a successful history page. Metadata
+	// can carry unrelated diagnostics, but a next_cursor is a page result.
 	if _, present := fields["messages"]; present {
 		return &historyWireError{kind: errHistoryWireMalformed}
 	}
@@ -118,13 +127,7 @@ func classifyHistoryWire(method string, status int, body []byte, transportErr er
 			return &historyWireError{kind: errHistoryWireMalformed}
 		}
 	}
-	switch {
-	case method == historyWireReplies && code == "thread_not_found":
-		return &historyWireError{kind: errHistoryWireThreadGone, cause: surface.ErrGone}
-	case method == historyWireHistory && code == "channel_not_found":
-		return &historyWireError{kind: errHistoryWireChannelGone, cause: surface.ErrGone}
-	}
-	return &historyWireError{kind: errHistoryWireAPI}
+	return &historyWireError{kind: goneKind, cause: surface.ErrGone}
 }
 
 // json.Unmarshal accepts null for a bool or string, leaving it zero; the API
