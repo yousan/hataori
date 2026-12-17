@@ -277,7 +277,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		agents[name] = core.AgentDefaults{Model: d.Model, Effort: d.Effort}
 	}
 	c = &core.Core{Agents: agents, Store: st, Machine: m, Scopes: scopes, Owners: map[string]control.ScopeOwner{}, People: cfg.People,
-		Workspaces: maker, Remover: remover, Restorer: remover,
+		Workspaces: maker, Remover: remover, Restorer: remover, Records: r,
 		Runner: r, Agent: agentName, Model: cfg.Model, Effort: cfg.Effort, Log: lg}
 	if err := checkSupervisorFallbacks(cfg.Scopes, adapters, c); err != nil {
 		return err
@@ -768,6 +768,20 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		go func() {
 			defer close(fbDone)
 			fb.Run(fbCtx)
+		}()
+	}
+	{
+		// Removed threads' records left uncompressed, as by a crash in a
+		// removal, are compressed once at start. It ends, and is waited
+		// for, before the store is closed.
+		recCtx, recCancel := context.WithCancel(ctx)
+		recDone := make(chan struct{})
+		defer func() { recCancel(); <-recDone }()
+		go func() {
+			defer close(recDone)
+			if n, err := c.CompressRemoved(recCtx); err != nil && recCtx.Err() == nil {
+				lg.Error("compressing removed threads' records", "threads", n, "err", err)
+			}
 		}()
 	}
 	if age := cfg.Cleanup.RemoveClosedAfter; age > 0 {
