@@ -232,7 +232,8 @@ func testAttachmentConcurrentPublication(t *testing.T, leader int, rollback bool
 				t.Errorf("delivery %d: published=%d, notice=%q, err=%v", res.index, res.published, res.notice, res.err)
 			}
 			other := deliveries[1-res.index]
-			for _, private := range []string{other.file.Path, other.file.Name, other.mark.ID, string(other.body)} {
+			// The printable body prefix also catches an escaped NUL in a notice.
+			for _, private := range []string{other.file.Path, other.file.Name, other.mark.ID, strings.TrimSuffix(string(other.body), "\x00")} {
 				if strings.Contains(res.notice, private) {
 					t.Errorf("delivery %d notice leaked another session's input: %q", res.index, res.notice)
 				}
