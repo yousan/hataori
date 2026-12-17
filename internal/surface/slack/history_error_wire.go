@@ -3,6 +3,8 @@ package slack
 import (
 	"encoding/json"
 	"errors"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/yousan/hataori/internal/surface"
 )
@@ -50,7 +52,9 @@ func (e *historyWireError) Unwrap() []error {
 // transportErr is the failure, if any, that left no response; it wins over
 // status and body and never classifies as gone. An HTTP status other than
 // 200 fails. With 200 the body must be one JSON object whose "ok" is a
-// boolean: true succeeds, false needs a string "error". Of those, only
+// boolean: true succeeds, false needs a string "error". Invalid UTF-8,
+// repeated members and case variants of "ok" or "error" are refused before
+// classification. Of the unambiguous failures, only
 // thread_not_found from conversations.replies and channel_not_found from
 // conversations.history wrap surface.ErrGone; every other failure, and every
 // malformed or unsupported input, returns a bounded error that does not.
@@ -64,9 +68,21 @@ func classifyHistoryWire(method string, status int, body []byte, transportErr er
 	if status != 200 {
 		return &historyWireError{kind: errHistoryWireStatus}
 	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(body, &fields); err != nil || fields == nil {
+	// encoding/json replaces invalid UTF-8 and map unmarshalling silently
+	// keeps the last duplicate member. Neither may turn uncertainty into gone.
+	if !utf8.Valid(body) {
 		return &historyWireError{kind: errHistoryWireMalformed}
+	}
+	fields, err := decodeHistoryWireObject(body)
+	if err != nil {
+		// The decoder's diagnostics can quote arbitrary response field names.
+		return &historyWireError{kind: errHistoryWireMalformed}
+	}
+	for key := range fields {
+		if (strings.EqualFold(key, "ok") && key != "ok") ||
+			(strings.EqualFold(key, "error") && key != "error") {
+			return &historyWireError{kind: errHistoryWireMalformed}
+		}
 	}
 	rawOK, present := fields["ok"]
 	var ok bool
