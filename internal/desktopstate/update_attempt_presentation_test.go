@@ -97,6 +97,7 @@ func TestUpdateAttemptPresentation(t *testing.T) {
 	}
 	type scenario struct {
 		name, stage, fault, recovery, status string
+		optimisticAuthority                  bool
 		mutate                               func(map[string]any)
 	}
 	reconcile := "reconciliation_required"
@@ -126,6 +127,11 @@ func TestUpdateAttemptPresentation(t *testing.T) {
 			a["intent"], a["stopConfirmed"] = "stopped", true
 			delete(a, "runningIdentity")
 		}},
+		// Adversarial injected facts: optimistic independent observations must
+		// not promote an early receipt to acknowledged reconciliation.
+		{name: "prepared receipt with optimistic authority", stage: UpdatePrepared, optimisticAuthority: true, recovery: reconcile, status: "unknown"},
+		{name: "switch-started receipt with optimistic authority", stage: UpdateSwitchStarted, optimisticAuthority: true, recovery: "pending", status: "awaiting_running"},
+		{name: "uncertain inspect despite matching sanitized receipts", fault: "evidence", recovery: reconcile, status: "unknown"},
 	}
 	var rows []row
 	for _, s := range scenarios {
@@ -159,7 +165,11 @@ func TestUpdateAttemptPresentation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { a.Close() })
+			t.Cleanup(func() {
+				if a != nil {
+					a.Close()
+				}
+			})
 			acknowledge(a.Latest())
 			var stale UpdateAttemptCheckpoint
 			stages := []string{}
@@ -210,6 +220,8 @@ func TestUpdateAttemptPresentation(t *testing.T) {
 				binding.AttemptID = "other-attempt"
 			case "revision":
 				checkpoint.Confirmed.Revision++
+			case "evidence":
+				checkpoint.Confirmed.Evidence = "adversarial mismatched checkpoint evidence"
 			}
 			before := attemptFiles(t, journalDir)
 			history, inspectErr := InspectUpdateAttempt(journalDir, binding, checkpoint)
@@ -247,7 +259,7 @@ func TestUpdateAttemptPresentation(t *testing.T) {
 				"stages":    map[string]string{"verification": "confirmed", "compatibility": "confirmed", "switch": "confirmed", "settlement": "confirmed"},
 				"selection": map[string]string{"state": "candidate", "revision": "selection-2", "attemptIdentity": attemptBinding().AttemptID, "candidateIdentity": attemptBinding().CandidateManifest},
 			}
-			if s.stage == UpdatePrepared || s.stage == UpdateSwitchStarted {
+			if !s.optimisticAuthority && (s.stage == UpdatePrepared || s.stage == UpdateSwitchStarted) {
 				authority["stages"].(map[string]string)["settlement"] = "pending"
 				delete(authority, "runningIdentity")
 				if s.stage == UpdatePrepared {
