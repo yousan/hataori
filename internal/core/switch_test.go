@@ -32,6 +32,9 @@ func (f *fixture) reported(t *testing.T, sid int64) {
 	if _, err := f.core.Store.DB.Exec(`DELETE FROM pending_inputs WHERE session_id = ?`, sid); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := f.core.Store.DB.Exec(`UPDATE sessions SET first_input='' WHERE id=?`, sid); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // rows dumps the tables a switch may change, to check a refusal changed
