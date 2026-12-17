@@ -24,7 +24,15 @@ func recoveryViewInventory(t *testing.T) (putBackFixture, putBackInventoryResult
 
 func normalizedRecoveryAttempt(entry putBackInventoryEntry, status putBackRestoreStatus) putBackRecoveryAttempt {
 	identity := "restore-" + strings.Repeat("a", 32)
-	return putBackRecoveryAttempt{entry, identity, putBackRestoreResult{Status: status, Attempt: identity}}
+	result := putBackRestoreResult{Status: status, Attempt: identity}
+	if status == putBackRestoreRestored {
+		result.Mutated = true
+		result.RetentionLinked = entry.Displaced.binding.Version != ""
+		if entry.Original.binding.Version == "" && entry.Displaced.binding.Version == "" {
+			identity, result.Attempt, result.Mutated = "", "", false
+		}
+	}
+	return putBackRecoveryAttempt{entry, identity, result}
 }
 
 func TestPutBackRecoveryViewInventoryDistinctions(t *testing.T) {
@@ -53,7 +61,7 @@ func TestPutBackRecoveryViewInventoryDistinctions(t *testing.T) {
 		{"unavailable", nil, putBackRecoveryInventoryUnavailable, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := projectPutBackRecovery(tc.inventory, nil)
+			got := projectPutBackRecovery("scope", tc.inventory, nil)
 			if got.Inventory != tc.want || !reflect.DeepEqual(got.Entries, tc.entries) || got.Outcome != "unknown" || got.Attempt != "" {
 				t.Fatalf("projection = %#v", got)
 			}
@@ -67,7 +75,7 @@ func TestPutBackRecoveryViewInventoryDistinctions(t *testing.T) {
 	if !reflect.DeepEqual(beforeState, putBackStateBytes(t, f.stateDir)) || !reflect.DeepEqual(beforeSource, putBackStateBytes(t, f.sourceDir)) {
 		t.Fatal("projection changed source or private evidence")
 	}
-	view := projectPutBackRecovery(&complete, nil)
+	view := projectPutBackRecovery("scope", &complete, nil)
 	view.Entries[0] = putBackInventoryEntry{}
 	if complete.Entries[0].Preparation == (putBackRef{}) {
 		t.Fatal("projection aliases the input inventory")
@@ -82,20 +90,21 @@ func TestPutBackRecoveryViewIncompleteAndRetainedNeverBecomeRestored(t *testing.
 		t.Fatal(err)
 	}
 	incomplete := (&putBackInventory{snapshots: f.snapshots}).scan("scope", inventoryTestLimits)
+	refused := (&putBackInventory{snapshots: f.snapshots}).scan("", inventoryTestLimits)
 	// Simulate a live name that now looks original, without changing the
 	// supplied uncertain attempt fact. No restore operation is invoked here.
 	f.put(t, f.w.path, []byte("original\x00\xff\r\n"))
-	for _, inventory := range []*putBackInventoryResult{&complete, &incomplete, nil} {
+	for _, inventory := range []*putBackInventoryResult{&complete, &incomplete, &refused, nil} {
 		for _, status := range []putBackRestoreStatus{putBackRestoreRecoveryRequired, putBackRestoreUncertain} {
 			attempt := normalizedRecoveryAttempt(complete.Entries[0], status)
-			got := projectPutBackRecovery(inventory, &attempt)
+			got := projectPutBackRecovery("scope", inventory, &attempt)
 			if !got.ReconciliationRequired || got.Outcome == putBackRestoreRestored {
 				t.Fatalf("retained attempt presented as recovered: %#v", got)
 			}
 			if inventory == &incomplete && (got.Inventory != putBackRecoveryInventoryIncomplete || got.Outcome != status) {
 				t.Fatalf("incomplete or retained distinction lost: %#v", got)
 			}
-			if inventory != nil && got.Attempt != attempt.Identity {
+			if got.Attempt != attempt.Identity {
 				t.Fatal("preceding attempt identity lost")
 			}
 		}
@@ -103,18 +112,24 @@ func TestPutBackRecoveryViewIncompleteAndRetainedNeverBecomeRestored(t *testing.
 }
 
 func TestPutBackRecoveryViewEmptyInventoryProvesNoRestoration(t *testing.T) {
-	f, complete := recoveryViewInventory(t)
-	empty := (&putBackInventory{snapshots: f.snapshots}).scan("unrelated-scope", inventoryTestLimits)
+	_, complete := recoveryViewInventory(t)
+	emptyFixture := newSnapshotFixture(t)
+	dir, err := emptyFixture.snapshots.open(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir.Close()
+	empty := (&putBackInventory{snapshots: emptyFixture.snapshots}).scan("scope", inventoryTestLimits)
 	if empty.Status != putBackInventoryComplete || len(empty.Entries) != 0 {
 		t.Fatalf("fixture empty scan = %#v", empty)
 	}
-	if got := projectPutBackRecovery(&empty, nil); got.Outcome != "unknown" || len(got.Entries) != 0 {
+	if got := projectPutBackRecovery("scope", &empty, nil); got.Outcome != "unknown" || len(got.Entries) != 0 {
 		t.Fatalf("empty scan claims restoration: %#v", got)
 	}
 	for _, status := range []putBackRestoreStatus{putBackRestoreRestored, putBackRestoreRecoveryRequired, putBackRestoreUncertain} {
 		attempt := normalizedRecoveryAttempt(complete.Entries[0], status)
-		got := projectPutBackRecovery(&empty, &attempt)
-		if got.Outcome != putBackRestoreRefused || got.Attempt != "" || got.ReconciliationRequired != (status != putBackRestoreRestored) {
+		got := projectPutBackRecovery("scope", &empty, &attempt)
+		if got.Outcome != putBackRestoreRefused || got.Attempt != attempt.Identity || got.ReconciliationRequired != (status != putBackRestoreRestored) {
 			t.Fatalf("empty scan adopted an attempt: %#v", got)
 		}
 	}
@@ -135,7 +150,7 @@ func TestPutBackRecoveryViewOriginalAbsenceDiffersFromEmptyContent(t *testing.T)
 		}
 		f.prepare(t)
 		inventory := (&putBackInventory{snapshots: f.snapshots}).scan("scope", inventoryTestLimits)
-		got := projectPutBackRecovery(&inventory, nil)
+		got := projectPutBackRecovery("scope", &inventory, nil)
 		if got.Inventory != putBackRecoveryInventoryComplete || len(got.Entries) != 1 || got.Entries[0].Original != f.original {
 			t.Fatalf("original identity lost: %#v", got)
 		}
@@ -170,6 +185,7 @@ func TestPutBackRecoveryViewMatchesExactSuppliedAttempt(t *testing.T) {
 				attempt.Result.Attempt = attempt.Identity
 			case "unknown-outcome":
 				attempt.Result.Status, want = "unknown-future-outcome", "unknown"
+				attempt.Result.Mutated, attempt.Result.RetentionLinked = false, false
 			case "retained-flag", "mutated-flag":
 				attempt.Result.Status, want, reconcile = putBackRestoreRefused, putBackRestoreRefused, true
 				attempt.Result.RetentionLinked = kind == "retained-flag"
@@ -178,11 +194,13 @@ func TestPutBackRecoveryViewMatchesExactSuppliedAttempt(t *testing.T) {
 				attempt.Result.Mutated, attempt.Result.RetentionLinked, want = true, true, putBackRestoreRestored
 			case "refused":
 				attempt.Result.Status = putBackRestoreRefused
+				attempt.Result.Mutated, attempt.Result.RetentionLinked = false, false
 			case "no-new-attempt":
 				attempt.Result.Status, want, reconcile = putBackRestoreRecoveryRequired, putBackRestoreRecoveryRequired, true
 				attempt.Identity, attempt.Result.Attempt = "", ""
+				attempt.Result.Mutated, attempt.Result.RetentionLinked = false, false
 			}
-			got := projectPutBackRecovery(&inventory, &attempt)
+			got := projectPutBackRecovery("scope", &inventory, &attempt)
 			if got.Outcome != want || got.ReconciliationRequired != reconcile {
 				t.Fatalf("projection = %#v", got)
 			}
@@ -194,8 +212,57 @@ func TestPutBackRecoveryViewMatchesExactSuppliedAttempt(t *testing.T) {
 	// A mismatched observation must not erase an independently supplied risk.
 	attempt := normalizedRecoveryAttempt(entry, putBackRestoreUncertain)
 	attempt.Evidence.Preparation.digest = versionOf("wrong")
-	if got := projectPutBackRecovery(&inventory, &attempt); got.Outcome != putBackRestoreRefused || !got.ReconciliationRequired || got.Attempt != "" {
+	if got := projectPutBackRecovery("scope", &inventory, &attempt); got.Outcome != putBackRestoreRefused || !got.ReconciliationRequired || got.Attempt != attempt.Identity {
 		t.Fatalf("mismatched uncertainty accepted or erased: %#v", got)
+	}
+}
+
+func TestPutBackRecoveryViewSuccessMustMatchPrimitiveShape(t *testing.T) {
+	for _, originalAbsent := range []bool{false, true} {
+		for _, displacedAbsent := range []bool{false, true} {
+			f := newPutBackFixture(t, originalAbsent, displacedAbsent)
+			f.prepare(t)
+			inventory := (&putBackInventory{snapshots: f.snapshots}).scan("scope", inventoryTestLimits)
+			if inventory.Status != putBackInventoryComplete || len(inventory.Entries) != 1 {
+				t.Fatalf("fixture inventory = %#v", inventory)
+			}
+			attempt := normalizedRecoveryAttempt(inventory.Entries[0], putBackRestoreRestored)
+			if got := projectPutBackRecovery("scope", &inventory, &attempt); got.Outcome != putBackRestoreRestored || got.ReconciliationRequired {
+				t.Fatalf("valid normalized success refused: %#v", got)
+			}
+			for _, field := range []string{"attempt", "mutation", "retention"} {
+				bad := attempt
+				switch field {
+				case "attempt":
+					bad.Identity = ""
+					if attempt.Identity == "" {
+						bad.Identity = "restore-" + strings.Repeat("b", 32)
+					}
+					bad.Result.Attempt = bad.Identity
+				case "mutation":
+					bad.Result.Mutated = !bad.Result.Mutated
+				case "retention":
+					bad.Result.RetentionLinked = !bad.Result.RetentionLinked
+				}
+				got := projectPutBackRecovery("scope", &inventory, &bad)
+				if got.Outcome != putBackRestoreRefused || got.ReconciliationRequired != (bad.Result.Mutated || bad.Result.RetentionLinked) {
+					t.Fatalf("contradictory %s success accepted: %#v", field, got)
+				}
+			}
+		}
+	}
+}
+
+func TestPutBackRecoveryViewSuppliedLocatorRequiresAuthenticatedScope(t *testing.T) {
+	_, inventory := recoveryViewInventory(t)
+	attempt := normalizedRecoveryAttempt(inventory.Entries[0], putBackRestoreUncertain)
+	for _, scan := range []*putBackInventoryResult{&inventory, nil} {
+		for _, scope := range []string{"foreign-scope", ""} {
+			got := projectPutBackRecovery(scope, scan, &attempt)
+			if got.Outcome != putBackRestoreRefused || got.Attempt != "" || len(got.Entries) != 0 {
+				t.Fatalf("foreign-scope locator or evidence exposed: %#v", got)
+			}
+		}
 	}
 }
 
@@ -214,7 +281,7 @@ func TestPutBackRecoveryViewUnknownAndOversizedInventoryRefuse(t *testing.T) {
 		case "oversized":
 			bad.Entries = make([]putBackInventoryEntry, 4097)
 		}
-		got := projectPutBackRecovery(&bad, &attempt)
+		got := projectPutBackRecovery("scope", &bad, &attempt)
 		if got.Inventory != putBackRecoveryInventoryRefused || len(got.Entries) != 0 || got.Outcome != putBackRestoreRefused {
 			t.Fatalf("%s inventory accepted: %#v", kind, got)
 		}

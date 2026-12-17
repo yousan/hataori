@@ -28,7 +28,7 @@ type putBackRecoveryAttempt struct {
 type putBackRecoveryView struct {
 	Inventory              putBackRecoveryInventoryStatus
 	Entries                []putBackInventoryEntry
-	Attempt                string
+	Attempt                string               // bounded supplied locator, not certified by the scan
 	Outcome                putBackRestoreStatus // "unknown" when no bounded outcome can be established
 	ReconciliationRequired bool
 }
@@ -44,8 +44,12 @@ type putBackRecoveryView struct {
 // the supplied primitive result, never reconciliation of preceding attempts or
 // historical metadata. Existing source-parent and daemon-owned 0600 restoration
 // limits remain unchanged.
-func projectPutBackRecovery(inventory *putBackInventoryResult, attempt *putBackRecoveryAttempt) putBackRecoveryView {
+func projectPutBackRecovery(scope string, inventory *putBackInventoryResult, attempt *putBackRecoveryAttempt) putBackRecoveryView {
 	view := putBackRecoveryView{Inventory: putBackRecoveryInventoryUnavailable, Outcome: "unknown"}
+	if !(snapshotBinding{Scope: scope, Path: "recovery"}).valid() {
+		view.Inventory, view.Outcome = putBackRecoveryInventoryRefused, putBackRestoreRefused
+		return view
+	}
 	if inventory != nil {
 		view.Inventory = putBackRecoveryInventoryRefused
 		if len(inventory.Entries) <= 4096 {
@@ -53,21 +57,36 @@ func projectPutBackRecovery(inventory *putBackInventoryResult, attempt *putBackR
 			case putBackInventoryComplete, putBackInventoryIncomplete:
 				view.Inventory = putBackRecoveryInventoryStatus(inventory.Status)
 				view.Entries = append([]putBackInventoryEntry(nil), inventory.Entries...)
+				for _, entry := range view.Entries {
+					if !putBackRecoveryEvidenceInScope(scope, entry) {
+						view.Inventory, view.Entries = putBackRecoveryInventoryRefused, nil
+						break
+					}
+				}
 			}
 		}
 	}
 	if attempt == nil {
 		return view
 	}
+	if !putBackRecoveryEvidenceInScope(scope, attempt.Evidence) {
+		view.Outcome = putBackRestoreRefused
+		return view
+	}
 	result := attempt.Result
 	// These flags report observed risk even when identity matching refuses.
 	// Mutated=false is never evidence that a syscall did not execute.
 	view.ReconciliationRequired = result.Status == putBackRestoreUncertain ||
-		result.Status == putBackRestoreRecoveryRequired || (result.RetentionLinked || result.Mutated) && result.Status != putBackRestoreRestored
+		result.Status == putBackRestoreRecoveryRequired || (result.RetentionLinked || result.Mutated) &&
+		!(result.Status == putBackRestoreRestored && putBackRecoverySuccessShape(attempt.Evidence, result))
 	if attempt.Identity != result.Attempt || !putBackRecoveryAttemptIdentity(attempt.Identity) {
 		view.Outcome = putBackRestoreRefused
 		return view
 	}
+	// Preserve the preceding same-scope locator even when this scan cannot
+	// verify its preparation. It grants no authority and is not an inventory
+	// entry. Exact scan matching is still mandatory for the outcome below.
+	view.Attempt = attempt.Identity
 	matched := false
 	for _, entry := range view.Entries {
 		if entry == attempt.Evidence {
@@ -79,12 +98,34 @@ func projectPutBackRecovery(inventory *putBackInventoryResult, attempt *putBackR
 		view.Outcome = putBackRestoreRefused
 		return view
 	}
-	view.Attempt = attempt.Identity
 	switch result.Status {
-	case putBackRestoreRefused, putBackRestoreRestored, putBackRestoreUncertain, putBackRestoreRecoveryRequired:
+	case putBackRestoreRestored:
+		view.Outcome = putBackRestoreRefused
+		if putBackRecoverySuccessShape(attempt.Evidence, result) {
+			view.Outcome = putBackRestoreRestored
+		}
+	case putBackRestoreRefused, putBackRestoreUncertain, putBackRestoreRecoveryRequired:
 		view.Outcome = result.Status
 	}
 	return view
+}
+
+// This validates supplied bindings only, not persisted evidence. Inventory
+// entries must still originate from scan; supplied attempts are normalized
+// application facts associated with the independently authenticated scope.
+func putBackRecoveryEvidenceInScope(scope string, entry putBackInventoryEntry) bool {
+	b := entry.Preparation.binding
+	return b.valid() && b.Original.Scope == scope && b.Original == entry.Original.binding &&
+		b.OriginalDigest == entry.Original.digest && heldContentHashValid(entry.Preparation.digest) &&
+		entry.Displaced.binding == (snapshotBinding{scope, b.Original.Path, b.Current}) && heldContentHashValid(entry.Displaced.digest)
+}
+
+func putBackRecoverySuccessShape(entry putBackInventoryEntry, result putBackRestoreResult) bool {
+	originalAbsent, displacedAbsent := entry.Original.binding.Version == "", entry.Displaced.binding.Version == ""
+	if originalAbsent && displacedAbsent {
+		return result.Attempt == "" && !result.Mutated && !result.RetentionLinked
+	}
+	return result.Attempt != "" && result.Mutated && result.RetentionLinked == !displacedAbsent
 }
 
 func putBackRecoveryAttemptIdentity(identity string) bool {
