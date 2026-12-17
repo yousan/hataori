@@ -242,8 +242,12 @@ func TestVerifyRelocatedRejectsIncompleteEvidence(t *testing.T) {
 		old    Source
 		ranges []RetainedRange
 	}{
-		"no ranges":      {f.old, nil},
-		"gap":            {f.old, edit(func(r []RetainedRange) []RetainedRange { return append(r[:1], r[2:]...) })},
+		"no ranges": {f.old, nil},
+		"gap":       {f.old, edit(func(r []RetainedRange) []RetainedRange { return append(r[:1], r[2:]...) })},
+		"leading gap": {f.old, []RetainedRange{
+			{Start: 200, End: 400, Digest: digestOf(f.data[200:400])},
+			{Start: 400, End: int64(len(data)), Digest: digestOf(f.data[400:])},
+		}},
 		"overlap":        {f.old, edit(func(r []RetainedRange) []RetainedRange { r[1].Start = 150; return r })},
 		"unordered":      {f.old, edit(func(r []RetainedRange) []RetainedRange { r[0], r[1] = r[1], r[0]; return r })},
 		"unknown digest": {f.old, edit(func(r []RetainedRange) []RetainedRange { r[1].Digest = ""; return r })},

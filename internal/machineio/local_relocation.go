@@ -21,8 +21,9 @@ type RetainedRange struct {
 
 // RelocationEvidence is what a caller already retained about a local events
 // source before its identity changed: the identity it was read under and the
-// ranges it consumed. Ranges must be ordered and contiguous; a gap or a range
-// without a digest is unknown evidence, never a match.
+// ranges it consumed. Ranges must start at offset 0, be ordered and
+// contiguous; a leading or inner gap or a range without a digest is unknown
+// evidence, never a match.
 type RelocationEvidence struct {
 	Old    Source
 	Ranges []RetainedRange
@@ -115,6 +116,8 @@ func (l *Local) VerifyRelocated(ctx context.Context, ev RelocationEvidence) (Sou
 
 // sameObservation compares the change time too: a writer can restore the
 // modification time, but not the change time, after rewriting hashed bytes.
+// A link-count or mode change during the read also moves the change time and
+// gives "changed": that fails safe.
 func sameObservation(a, b unix.Stat_t) bool {
 	return a.Dev == b.Dev && a.Ino == b.Ino && a.Mode == b.Mode && a.Size == b.Size &&
 		a.Mtim == b.Mtim && a.Ctim == b.Ctim
@@ -135,6 +138,9 @@ func (ev RelocationEvidence) validate() error {
 	for i, r := range ev.Ranges {
 		if r.Start < 0 || r.End < r.Start {
 			return bad("invalid retained range")
+		}
+		if i == 0 && r.Start != 0 {
+			return bad("retained ranges do not start at the beginning")
 		}
 		if i > 0 && r.Start != ev.Ranges[i-1].End {
 			return bad("retained ranges are not contiguous")
