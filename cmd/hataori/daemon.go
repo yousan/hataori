@@ -268,8 +268,10 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		keys = append(keys, s.Key)
 	}
 	sort.Strings(keys)
-	maker := workspace.Maker{Root: abs}
-	// The only way the daemon removes a workspace (design, section 4.6).
+	maker := workspace.Maker{Root: abs, BaseRemover: func(m workspace.Maker) workspace.Remover {
+		return daemonRemover(m, cfg.Cleanup)
+	}}
+	// Workspaces and checkout bases share the configured removal policy.
 	remover := daemonRemover(maker, cfg.Cleanup)
 	agents := make(map[string]core.AgentDefaults, len(adapters))
 	for name := range adapters {

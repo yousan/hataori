@@ -159,7 +159,11 @@ func (m Maker) checkoutBase(ctx context.Context, repo, source, stage string) str
 		}
 		// Retire before creating another base, so failed proofs cannot
 		// accumulate full checkouts on each subsequent attempt.
-		if err := (Remover{Maker: m}).retireCheckoutBase(ctx, repo, base); err != nil {
+		if m.BaseRemover == nil {
+			return ""
+		}
+		remover := m.BaseRemover(m)
+		if remover.Maker.Root != m.Root || remover.retireCheckoutBase(ctx, repo, base) != nil {
 			return ""
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -172,9 +176,17 @@ func (m Maker) checkoutBase(ctx context.Context, repo, source, stage string) str
 	// No placement callback exposes a base under construction. Only this
 	// call's temporary clone is removed; a published base has been renamed.
 	defer os.RemoveAll(tmp)
-	cmd := gitCommand(ctx, "clone", "--quiet", "--", source, tmp)
+	cmd := gitCommand(ctx, "clone", "--quiet", "--no-checkout", "--", source, tmp)
 	cmd.Env = m.gitEnv()
 	if cmd.Run() != nil {
+		return ""
+	}
+	// A Git installation may have active default template hooks without
+	// naming a template directory in configuration. Inspect before checkout.
+	if checkoutHasHooks(tmp) || !m.checkoutCacheable(ctx, tmp) {
+		return ""
+	}
+	if _, err := m.checkoutGit(ctx, tmp, "checkout", "--quiet", "--force"); err != nil {
 		return ""
 	}
 	actual, err := m.checkoutGit(ctx, tmp, "rev-parse", "--verify", "HEAD^{commit}")
@@ -252,6 +264,11 @@ func (m Maker) checkoutConfig(ctx context.Context, source string) (string, error
 		fmt.Fprintf(h, "%q", path)
 		if path == "" {
 			continue
+		}
+		// Relative attributes resolve against each checkout, not the daemon.
+		// Keep their path-dependent semantics on the ordinary clone route.
+		if !filepath.IsAbs(path) {
+			return "", errors.New("relative checkout attributes")
 		}
 		data, err := os.ReadFile(path)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -346,6 +363,11 @@ func (m Maker) copyCheckout(ctx context.Context, base, dst string) (bool, error)
 	if err != nil || actual != want {
 		return false, nil
 	}
+	fromMetadata, ferr := m.checkoutMetadata(ctx, base)
+	toMetadata, terr := m.checkoutMetadata(ctx, dst)
+	if ferr != nil || terr != nil || fromMetadata != toMetadata {
+		return false, nil
+	}
 	// A daemon restarted with a different umask must not inherit old modes.
 	// Git creates these paths using the current clone's creation permissions.
 	for _, rel := range []string{".git", ".git/config"} {
@@ -413,4 +435,42 @@ func (m Maker) finishCheckout(ctx context.Context, base, dst string) error {
 	}
 	_, err = m.checkoutGit(ctx, dst, "checkout", "--quiet", "--force")
 	return err
+}
+
+// Only these hooks run while populating/refreshing a checkout. An unreadable
+// hook is treated as active, so Git retains responsibility on its normal path.
+func checkoutHasHooks(dir string) bool {
+	for _, hook := range []string{"post-checkout", "post-index-change"} {
+		st, err := os.Stat(filepath.Join(dir, ".git", "hooks", hook))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil || st.Mode().Perm()&0o111 != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// Templates can also supply local checkout settings and info/attributes.
+// Compare what each clone actually received before sharing checkout bytes.
+func (m Maker) checkoutMetadata(ctx context.Context, dir string) (string, error) {
+	config, err := m.checkoutGit(ctx, dir, "config", "--null", "--list")
+	if err != nil {
+		return "", err
+	}
+	h := sha256.New()
+	for _, entry := range strings.Split(config, "\x00") {
+		key, _, _ := strings.Cut(entry, "\n")
+		if key == "remote.origin.url" || key == "hataori.baseconfig" || key == "hataori.basetree" {
+			continue
+		}
+		fmt.Fprintf(h, "%q", entry)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, ".git", "info", "attributes"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	fmt.Fprintf(h, "%q %t", data, err == nil)
+	return fmt.Sprintf("%x", h.Sum(nil)), nil
 }

@@ -48,6 +48,9 @@ type Maker struct {
 	FetchTimeout time.Duration
 	// Environ is the daemon's environment; os.Environ when nil.
 	Environ func() []string
+	// BaseRemover supplies the instance's complete removal policy for obsolete
+	// checkout bases. Nil retains the base and uses ordinary clones on refresh.
+	BaseRemover func(Maker) Remover
 
 	// Reflink hooks are private so tests need no particular filesystem.
 	reflinkProbe func(string) bool
@@ -343,6 +346,20 @@ func (m Maker) cloneStaged(ctx context.Context, repo, target string, placed func
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		return "", fmt.Errorf("workspace: git clone %s failed: %s", redact(repo), lastLines(redact(stderr.String()), 3, redactErr(err)))
+	}
+	if base != "" && (checkoutHasHooks(tmp) || !m.checkoutCacheable(ctx, tmp)) {
+		// Default templates may have changed since the base was made. This
+		// clone is private to this call: no placement callback has seen it.
+		// Reclone normally so checkout hooks receive Git's original arguments.
+		if err := os.RemoveAll(tmp); err != nil {
+			return "", fmt.Errorf("workspace: discard unchecked clone: %w", err)
+		}
+		cmd := gitCommand(ctx, "clone", "--quiet", "--", source, tmp)
+		cmd.Env = m.gitEnv()
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return "", fmt.Errorf("workspace: git clone failed: %s: %s", redactErr(err), redact(string(out)))
+		}
+		base = ""
 	}
 	if base != "" {
 		if err := m.finishCheckout(ctx, base, tmp); err != nil {

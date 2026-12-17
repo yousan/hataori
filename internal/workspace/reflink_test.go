@@ -5,12 +5,14 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/core"
 )
 
@@ -39,6 +41,7 @@ func byteCopyForReflinkTest(dst, src string, mode os.FileMode) error {
 func reflinkTestMaker(t *testing.T, f *repoFixture) Maker {
 	t.Helper()
 	return Maker{Root: t.TempDir(), Environ: f.env,
+		BaseRemover:  func(m Maker) Remover { return Remover{Maker: m} },
 		reflinkProbe: func(string) bool { return true }, reflinkCopy: byteCopyForReflinkTest}
 }
 
@@ -534,4 +537,157 @@ func TestReflinkGitConfigEnvironmentUsesClone(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(m.Root, checkoutBaseDir)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("GIT_CONFIG environment created a base: %v", err)
 	}
+}
+
+func TestReflinkRelativeAttributesUseClone(t *testing.T) {
+	f := newRepo(t)
+	m := reflinkTestMaker(t, f)
+	global := filepath.Join(f.home, "gitconfig")
+	f.git(f.home, "config", "--file", global, "core.attributesFile", "../checkout-attrs")
+	m.Environ = func() []string { return append(f.env(), "GIT_CONFIG_GLOBAL="+global) }
+	m.reflinkCopy = func(string, string, os.FileMode) error { t.Fatal("relative attributes used cache"); return nil }
+	dst, err := m.Clone(context.Background(), 1, "file://"+f.bare, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	equalCheckouts(t, f, dst, f.clone)
+	if _, err := os.Stat(filepath.Join(m.Root, checkoutBaseDir)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("relative attributes created a base: %v", err)
+	}
+}
+
+func TestReflinkBaseRetirementKeepsOtherRootPolicy(t *testing.T) {
+	for _, policy := range []string{"other root", "no policy", "authorization"} {
+		t.Run(policy, func(t *testing.T) {
+			f := newRepo(t)
+			m := reflinkTestMaker(t, f)
+			switch policy {
+			case "other root":
+				m.BaseRemover = func(m Maker) Remover { return Remover{Maker: m, OtherRoots: []string{filepath.Dir(f.bare)}} }
+			case "no policy":
+				m.BaseRemover = nil
+			case "authorization":
+				m.BaseRemover = func(m Maker) Remover {
+					return Remover{Maker: m, AuthorizeProof: func(context.Context, string, string) error { return errors.New("proof not authorized") }}
+				}
+			}
+			repo := "file://" + f.bare
+			if _, err := m.Clone(context.Background(), 1, repo, nil); err != nil {
+				t.Fatal(err)
+			}
+			base := filepath.Join(m.Root, checkoutBaseDir, MirrorKey(repo))
+			head := f.git(base, "rev-parse", "HEAD")
+			f.write("a", "second commit\n")
+			f.git(f.clone, "commit", "-qam", "Advance start commit")
+			f.git(f.clone, "push", "-q", "origin", "main")
+			if _, err := m.Clone(context.Background(), 2, repo, nil); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.git(base, "rev-parse", "HEAD"); got != head {
+				t.Fatal("base retired without the complete configured policy")
+			}
+			if leftovers, _ := filepath.Glob(filepath.Join(m.Root, cloneDir, "base-*")); len(leftovers) != 0 {
+				t.Fatalf("refused policy accumulated bases: %v", leftovers)
+			}
+		})
+	}
+}
+
+func TestReflinkDefaultTemplateHooksUseOrdinaryClone(t *testing.T) {
+	for _, existingBase := range []bool{false, true} {
+		t.Run(map[bool]string{false: "first clone", true: "template changes"}[existingBase], func(t *testing.T) {
+			f := newRepo(t)
+			m := reflinkTestMaker(t, f)
+			realGit, err := exec.LookPath("git")
+			if err != nil {
+				t.Fatal(err)
+			}
+			bin, template := t.TempDir(), t.TempDir()
+			hooks := filepath.Join(template, "hooks")
+			if err := os.Mkdir(hooks, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			// Model a Git installation's default template without modifying it.
+			shellQuote := func(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'" }
+			wrapper := "#!/bin/sh\nfor argument in \"$@\"; do if [ \"$argument\" = clone ]; then export GIT_TEMPLATE_DIR=" + shellQuote(template) + "; break; fi; done\nexec " + shellQuote(realGit) + " \"$@\"\n"
+			if err := os.WriteFile(filepath.Join(bin, "git"), []byte(wrapper), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			record := filepath.Join(f.home, "hook-record")
+			m.Environ = func() []string {
+				return append(f.env(), "HATAORI_TEST_GIT_TEMPLATE="+template, "HATAORI_TEST_REAL_GIT="+realGit, "HATAORI_TEST_CHECKOUT_HOOK="+record)
+			}
+			repo := "file://" + f.bare
+			thread := int64(1)
+			if existingBase {
+				if _, err := m.Clone(context.Background(), 1, repo, nil); err != nil {
+					t.Fatal(err)
+				}
+				thread = 2
+			}
+			hook := "#!/bin/sh\nprintf '%s\n' \"$1\" >> \"$HATAORI_TEST_CHECKOUT_HOOK\"\nchmod 600 a\n"
+			if err := os.WriteFile(filepath.Join(hooks, "post-checkout"), []byte(hook), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			m.reflinkCopy = func(string, string, os.FileMode) error {
+				t.Fatal("active default checkout hook used copier")
+				return nil
+			}
+			dst, err := m.Clone(context.Background(), control.ThreadID(thread), repo, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(record)
+			if err != nil || string(data) != strings.Repeat("0", 40)+"\n" {
+				t.Fatalf("hook did not run once with clone arguments: %q, %v", data, err)
+			}
+			want := filepath.Join(t.TempDir(), "normal")
+			if _, err := m.checkoutGit(context.Background(), f.home, "clone", "-q", f.bare, want); err != nil {
+				t.Fatal(err)
+			}
+			equalCheckouts(t, f, dst, want)
+		})
+	}
+}
+
+func TestReflinkDefaultTemplateAttributesChanges(t *testing.T) {
+	f := newRepo(t)
+	m := reflinkTestMaker(t, f)
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin, template := t.TempDir(), t.TempDir()
+	if err := os.Mkdir(filepath.Join(template, "info"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	attrs := filepath.Join(template, "info", "attributes")
+	if err := os.WriteFile(attrs, []byte("a text eol=lf\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	shellQuote := func(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'" }
+	wrapper := "#!/bin/sh\nfor argument in \"$@\"; do if [ \"$argument\" = clone ]; then export GIT_TEMPLATE_DIR=" + shellQuote(template) + "; break; fi; done\nexec " + shellQuote(realGit) + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(wrapper), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	repo := "file://" + f.bare
+	if _, err := m.Clone(context.Background(), 1, repo, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(attrs, []byte("a text eol=crlf\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m.reflinkCopy = func(string, string, os.FileMode) error {
+		t.Fatal("changed template attributes used copier")
+		return nil
+	}
+	dst, err := m.Clone(context.Background(), 2, repo, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(t.TempDir(), "normal")
+	f.git(f.home, "clone", "-q", f.bare, want)
+	equalCheckouts(t, f, dst, want)
 }
