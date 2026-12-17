@@ -57,7 +57,11 @@ func TestMarkedReminderRetainsOriginAfterSessionReplacement(t *testing.T) {
 	m := NewReminders(c, "c1", 20, c.Log)
 	m.Clock = at(besideNow)
 	const body = "retained-reminder-body"
-	marked, err := m.remindFrom(ctx, control.RemindRequest{Delay: 600, Note: body}, reminderOrigin{thread: own, key: &origin})
+	var recordedOrigin string
+	if err := c.Store.DB.QueryRow(`SELECT trigger FROM turns WHERE id = 7 AND session_id = 5`).Scan(&recordedOrigin); err != nil {
+		t.Fatal(err)
+	}
+	marked, err := m.remindFrom(ctx, control.RemindRequest{Delay: 600, Note: body}, reminderOrigin{thread: own, key: &recordedOrigin})
 	if err != nil {
 		t.Fatal(err)
 	}
