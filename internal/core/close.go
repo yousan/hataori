@@ -283,6 +283,10 @@ func (c *Core) removeAt(ctx context.Context, id control.ThreadID, principal cont
 	}
 	c.Log.Info("workspace removed", "thread", int64(id), "trigger", trigger,
 		"principal", string(principal), "trash", trash)
+	// Nothing appends to a removed thread's records: they are compressed.
+	// A failure is logged and leaves the removal as it is; the next
+	// CompressRemoved finishes it.
+	c.compressRecords(done, id)
 	return nil
 }
 

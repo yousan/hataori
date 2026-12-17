@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -58,6 +59,11 @@ func switchFront(t *testing.T, language string) (*front, control.ThreadID, *fini
 	f.core.Runner = &switching{starts: f.runner, st: f.fe.Outbox.Store}
 	f.core.Agents = map[string]core.AgentDefaults{"agent": {}, "other": {}}
 	f.setState(t, control.Idle)
+	// The fake runner never reports the first input; the daemon's clears
+	// it once the agent did. Until then the core counts the thread busy.
+	if _, err := f.fe.Outbox.Store.DB.Exec(`UPDATE sessions SET first_input = ''`); err != nil {
+		t.Fatal(err)
+	}
 	f.showing(t)
 	return f, id, d
 }
@@ -190,7 +196,10 @@ func TestAgentCommandReportsASwitchWhoseAgentDidNotStart(t *testing.T) {
 	f.core.Runner.(*switching).fail = errors.New("no agent here")
 	conv := f.conv(id)
 	c := f.command(conv, fake.Person(owner), "sw1", agentCommand, switchArgs("other", "", "")...)
-	f.postedUntil(t, id, "This thread switched to other.")
+	// The not-started answer may already follow the switched-agent line.
+	waitFor(t, "the switched-agent post", func() bool {
+		return slices.Contains(postsIn(f.driver, conv), "This thread switched to other.")
+	})
 	f.settled(t, conv)
 	want := fmt.Sprintf("Thread #%d switched to other, but the new agent did not start. The reason is in the log.", id)
 	if got := answersTo(f.driver, conv, c); len(got) != 1 || got[0] != want {
@@ -257,7 +266,10 @@ func TestAgentCommandNotStartedAnswerIsNotDismissedWhenDeliveredAgain(t *testing
 	f.core.Runner.(*switching).fail = errors.New("no agent here")
 	conv := f.conv(id)
 	c := f.command(conv, fake.Person(owner), "sw1", agentCommand, switchArgs("other", "", "")...)
-	f.postedUntil(t, id, "This thread switched to other.")
+	// The not-started answer may already follow the switched-agent line.
+	waitFor(t, "the switched-agent post", func() bool {
+		return slices.Contains(postsIn(f.driver, conv), "This thread switched to other.")
+	})
 	f.settled(t, conv)
 	f.command(conv, fake.Person(owner), "sw1", agentCommand, switchArgs("other", "", "")...)
 	f.settled(t, conv)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"unicode/utf8"
 )
 
 type socketEnvelopeKind uint8
@@ -67,9 +68,11 @@ type socketActionIdentity struct {
 // (disconnect, slash commands, other payload types, several actions) are
 // unsupported rather than guessed. Keys match exactly, and a repeated key in
 // any object read here is malformed, so no case-folded or shadowed key can
-// supply an identity.
+// supply an identity. A frame that is not valid UTF-8 is malformed: Go's JSON
+// decoder would replace each bad byte with U+FFFD, so two different received
+// identities could become one string.
 func decodeSocketEnvelope(data []byte) (socketEnvelope, error) {
-	if !json.Valid(data) {
+	if !socketText(data) {
 		return socketEnvelope{}, errSocketEnvelopeMalformed
 	}
 	body, ok := socketObject(data)
@@ -199,6 +202,13 @@ func socketDelivery(body map[string]json.RawMessage, payloadType string) (string
 		return "", nil, nil, errSocketEnvelopeUnsupported
 	}
 	return ackID, payload, fields, nil
+}
+
+// socketText reports whether data is valid JSON made of valid UTF-8. It runs
+// before anything is decoded: json.Valid accepts malformed UTF-8 inside a
+// string, and decoding such a string replaces the bytes instead of failing.
+func socketText(data []byte) bool {
+	return utf8.Valid(data) && json.Valid(data)
 }
 
 // socketRequired returns a non-empty string identity.

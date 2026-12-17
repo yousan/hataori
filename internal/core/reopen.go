@@ -144,6 +144,14 @@ func (c *Core) reopenLocked(ctx context.Context, id control.ThreadID, scope stri
 		// Nothing to go back to: the next message could not wake it.
 		return refuse(&control.ReopenRefused{Reason: "its agent was never started", Code: "never_started"})
 	}
+	if r.state == control.Removed {
+		// Its host and the runner append to its records again. Should the
+		// reopen be refused below, the next CompressRemoved compresses
+		// them again.
+		if err := c.expandRecords(ctx, id); err != nil {
+			return control.Reopened{}, fmt.Errorf("core: reopen %v: %w", id, err)
+		}
+	}
 	out := control.Reopened{Workspace: control.ReopenKept, Conversation: control.ReopenResume}
 	st, err := os.Lstat(r.dir)
 	if err == nil && !st.IsDir() && !r.foreign {
