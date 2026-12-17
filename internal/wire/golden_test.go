@@ -77,6 +77,7 @@ var eventData = map[control.EventKind]string{
 	"machine_action":       `{"action":"stop","state":"refused","reason":"the original request is no longer open","reason_code":"not_open"}`,
 	"placement":            `{"machine":"build","pending":false,"reason":""}`,
 	"login_restored":       `{"agent":"claude-code","outage":1,"scopes":["C0123"],"threads":[7]}`,
+	"agent_switch":         `{"agent":"codex","state":"not_applied","reason":"agent_not_configured"}`,
 	"session_replaced":     `{"agent":"codex","new_session":4,"reason":"agent switched","session":3}`,
 	"start_chosen":         `{"choice":"trusted","event":41,"from":"discord:U0123","new_session":4,"principal":"alice","session":3,"via":"dashboard"}`,
 	"reopened":             `{"conversation":"resume","principal":"alice","session":3,"workspace":"restored"}`,

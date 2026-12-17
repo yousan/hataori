@@ -288,6 +288,13 @@ func (a *api) hold(ctx context.Context, id control.ThreadID, kind, key, request 
 		if !errors.Is(err, sql.ErrNoRows) {
 			return readFailed(err)
 		}
+		if kind == "send" && a.switchReplay == 0 {
+			var err error
+			held, err = a.holdSwitchSendTx(ctx, tx, id, key, body.Input)
+			if err != nil || held {
+				return err
+			}
+		}
 		var pending int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM machine_held_actions WHERE thread_id=? AND state IN ('pending','dispatching')`, int64(id)).Scan(&pending); err != nil {
 			return readFailed(err)

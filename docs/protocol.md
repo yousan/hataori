@@ -19,7 +19,7 @@ Programs outside the daemon (the `hataori` command, a supervisor, a dashboard, p
 
 ## Versions
 
-The protocol version is `major.minor`, now **4.21**. Both hellos carry it.
+The protocol version is `major.minor`, now **4.22**. Both hellos carry it.
 
 - A client and a daemon whose **major** numbers differ refuse each other. The refusal names both versions, for example `protocol version mismatch: client speaks 2.0, daemon speaks 3.0`.
 - With the same major number and different minor numbers they work together.
@@ -2308,6 +2308,21 @@ A turn failed with reason `login`, and a login outage of the agent opened. An ag
 | `outage` | integer | required | the outage that closed |
 | `threads` | array | required | the numbers of the threads it stopped; since 3.0, before it `{scope, key}` objects |
 | `scopes` | array | required | their scopes; a caller that may not see all of them does not get the event |
+
+### Event `agent_switch`
+
+Since 4.22. A person's in-process request to switch a worker at its next idle
+boundary was recorded, or was refused at application. Each accepted key writes
+one `pending` event; replacing a request uses a new key and writes its own event.
+Consuming a refused request and its `not_applied` event are one transaction.
+The existing `SwitchAgent` socket operation remains idle-only. Successful
+application writes the existing `session_replaced` event.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `agent` | string | required | the requested registered agent |
+| `state` | string | required | `pending` or `not_applied` |
+| `reason` | string | optional | for `not_applied`: `agent_not_configured`, `agent_unavailable`, or `not_allowed`; absent or empty while pending |
 
 ### Event `session_replaced`
 

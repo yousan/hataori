@@ -1,10 +1,13 @@
 package slack
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
+	"unicode/utf8"
 )
 
 // Errors from the upload response readers are fixed sentinels: they never
@@ -75,6 +78,47 @@ type uploadCompletedFileWire struct {
 	Size     *int64  `json:"size"`
 }
 
+// uploadResponseObject checks recognized members before struct decoding can
+// merge duplicates or accept case aliases. Unknown service metadata stays
+// opaque, but the whole object must be one valid UTF-8 JSON value.
+func uploadResponseObject(body []byte, names ...string) (map[string]json.RawMessage, error) {
+	if !utf8.Valid(body) || !json.Valid(body) {
+		return nil, errUploadWireMalformed
+	}
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+		return nil, errUploadWireMalformed
+	}
+	members := make(map[string]json.RawMessage)
+	for decoder.More() {
+		token, err := decoder.Token()
+		if err != nil {
+			return nil, errUploadWireMalformed
+		}
+		key, ok := token.(string)
+		if !ok {
+			return nil, errUploadWireMalformed
+		}
+		var value json.RawMessage
+		if decoder.Decode(&value) != nil {
+			return nil, errUploadWireMalformed
+		}
+		for _, name := range names {
+			if strings.EqualFold(key, name) {
+				if key != name || members[name] != nil {
+					return nil, errUploadWireMalformed
+				}
+				members[name] = value
+				break
+			}
+		}
+	}
+	if _, err := decoder.Token(); err != nil {
+		return nil, errUploadWireMalformed
+	}
+	return members, nil
+}
+
 // decodeUploadAllocation reads one files.getUploadURLExternal response. It
 // requires HTTP 200, "ok": true, and both a nonempty file_id and a nonempty
 // upload_url. It performs no request and keeps no input.
@@ -82,12 +126,19 @@ func decodeUploadAllocation(status int, body []byte) (uploadAllocationFacts, err
 	if status != http.StatusOK {
 		return uploadAllocationFacts{}, errUploadWireHTTP
 	}
+	members, err := uploadResponseObject(body, "ok", "error", "file_id", "upload_url")
+	if err != nil {
+		return uploadAllocationFacts{}, err
+	}
 	var wire uploadAllocationWire
 	if json.Unmarshal(body, &wire) != nil || wire.OK == nil {
 		return uploadAllocationFacts{}, errUploadWireMalformed
 	}
 	if !*wire.OK {
 		return uploadAllocationFacts{}, errUploadWireAPI
+	}
+	if members["error"] != nil {
+		return uploadAllocationFacts{}, errUploadWireMalformed
 	}
 	if wire.FileID == nil || *wire.FileID == "" || wire.UploadURL == nil || *wire.UploadURL == "" {
 		return uploadAllocationFacts{}, errUploadWireMalformed
@@ -107,6 +158,10 @@ func decodeUploadCompletion(status int, body []byte, expectedFileID string) (upl
 	if status != http.StatusOK {
 		return uploadCompletionFacts{}, errUploadWireHTTP
 	}
+	members, err := uploadResponseObject(body, "ok", "error", "files")
+	if err != nil {
+		return uploadCompletionFacts{}, err
+	}
 	var wire uploadCompletionWire
 	if json.Unmarshal(body, &wire) != nil || wire.OK == nil {
 		return uploadCompletionFacts{}, errUploadWireMalformed
@@ -114,13 +169,24 @@ func decodeUploadCompletion(status int, body []byte, expectedFileID string) (upl
 	if !*wire.OK {
 		return uploadCompletionFacts{}, errUploadWireAPI
 	}
+	if members["error"] != nil {
+		return uploadCompletionFacts{}, errUploadWireMalformed
+	}
 	if wire.Files == nil {
+		return uploadCompletionFacts{}, errUploadWireMalformed
+	}
+	var rawFiles []json.RawMessage
+	if json.Unmarshal(members["files"], &rawFiles) != nil {
 		return uploadCompletionFacts{}, errUploadWireMalformed
 	}
 	files := make([]uploadCompletedFile, 0, len(*wire.Files))
 	seen := make(map[string]bool, len(*wire.Files))
 	expected := 0
-	for _, f := range *wire.Files {
+	for i, f := range *wire.Files {
+		fields, err := uploadResponseObject(rawFiles[i], "id", "name", "title", "mimetype", "filetype", "size")
+		if err != nil || (fields["size"] != nil && f.Size == nil) || (f.Size != nil && *f.Size < 0) {
+			return uploadCompletionFacts{}, errUploadWireMalformed
+		}
 		if f.ID == nil || *f.ID == "" {
 			return uploadCompletionFacts{}, errUploadWireMalformed
 		}
