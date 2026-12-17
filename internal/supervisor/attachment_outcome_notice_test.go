@@ -94,7 +94,8 @@ func (c *outcomeCaller) fetch(file string) control.InputFile {
 }
 
 // run plans admission, fetches and delivers each admitted file once, builds
-// the notice and posts it only when the builder succeeds.
+// the notice and posts it only when the builder succeeds. It returns the
+// builder's result unchanged.
 func (c *outcomeCaller) run(sources []attachmentSource) (string, error) {
 	ctx := context.Background()
 	var outcomes []control.InputFile
@@ -140,9 +141,11 @@ func (c *outcomeCaller) run(sources []attachmentSource) (string, error) {
 			outcomes = append(outcomes, control.InputFile{Name: file.Name, Reason: outcomeNotConfirmed})
 		}
 	}
+	// On error the builder's own text is returned unchanged, so a test sees
+	// any partial notice, but nothing is posted.
 	notice, err := buildAttachmentNotice(outcomes, c.render)
 	if err != nil {
-		return "", err
+		return notice, err
 	}
 	c.posted = append(c.posted, notice)
 	return notice, nil
