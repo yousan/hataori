@@ -308,7 +308,8 @@ func TestMessageAuthorFieldsAmbiguityKeepsUnambiguousCaptures(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, m := range []string{
-				`"opaque":"😀"`,
+				`"opaque":"\ud83d\ude00"`,
+				`"\udbff\udfff":true`,
 				`"opaque":"\\ud800"`,
 				`"opaque":"é ✓ 😀"`,
 				`"TEXT":"opaque","Team":"T0000000099","Username":"U0000000099"`,
