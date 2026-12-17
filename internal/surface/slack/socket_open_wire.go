@@ -12,6 +12,13 @@ import (
 // A transport error makes status and body unusable. No transport or credential
 // access belongs to this boundary.
 type socketOpenResponse struct {
+	// fmt does not call Format on an enclosing struct's unexported fields.
+	// Keep received data behind a pointer so that fallback traversal prints
+	// only its address, never the body or the transport error.
+	*socketOpenObservation
+}
+
+type socketOpenObservation struct {
 	status int
 	body   []byte
 	err    error
@@ -26,7 +33,9 @@ func (socketOpenResponse) Format(s fmt.State, _ rune) {
 // the committed fixture deliberately replaces the URL with a non-URL string.
 // Only an eventual transport may consume url; diagnostic formatting redacts it.
 type socketOpenHandle struct {
-	url string
+	// The indirection also redacts fallback formatting through unexported
+	// fields, where fmt cannot invoke this type's Format method.
+	url *string
 }
 
 func (socketOpenHandle) Format(s fmt.State, _ rune) {
@@ -42,6 +51,9 @@ var errSocketOpenRejected = errors.New("slack: socket open response rejected")
 // causes survive a transport failure; arbitrary error text is never retained.
 // This helper opens no connection and authenticates no identity.
 func decodeSocketOpen(resp socketOpenResponse) (socketOpenHandle, error) {
+	if resp.socketOpenObservation == nil {
+		return socketOpenHandle{}, errSocketOpenRejected
+	}
 	if resp.err != nil {
 		causes := []error{errSocketOpenRejected}
 		for _, cause := range []error{context.Canceled, context.DeadlineExceeded} {
@@ -73,5 +85,5 @@ func decodeSocketOpen(resp socketOpenResponse) (socketOpenHandle, error) {
 	if !isString || url == "" {
 		return socketOpenHandle{}, errSocketOpenRejected
 	}
-	return socketOpenHandle{url: url}, nil
+	return socketOpenHandle{url: &url}, nil
 }

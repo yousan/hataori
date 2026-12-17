@@ -42,7 +42,7 @@ func loadSocketOpenCapture(t *testing.T, name string) socketOpenResponse {
 	if record.Source != "http" || record.Request.Method != "apps.connections.open" || record.Status != 200 {
 		t.Fatal("not a successful apps.connections.open capture")
 	}
-	return socketOpenResponse{status: record.Status, body: record.Body}
+	return socketOpenResponse{&socketOpenObservation{status: record.Status, body: record.Body}}
 }
 
 func TestSocketOpenAcceptsCaptures(t *testing.T) {
@@ -53,7 +53,7 @@ func TestSocketOpenAcceptsCaptures(t *testing.T) {
 			handle, err := decodeSocketOpen(resp)
 			// The scrubbed value is deliberately not a URL. No URL policy or
 			// workspace/app identity can be inferred from this observation.
-			if err != nil || handle.url != "REDACTED-SOCKET-URL" {
+			if err != nil || (handle.url == nil || *handle.url != "REDACTED-SOCKET-URL") {
 				t.Fatalf("capture did not yield its opaque handle: %v", err)
 			}
 			if !bytes.Equal(before, resp.body) {
@@ -66,6 +66,9 @@ func TestSocketOpenAcceptsCaptures(t *testing.T) {
 // Every mutation below is synthetic, in memory, and derived from a capture.
 // It is adversarial input coverage, not additional Slack service evidence.
 func TestSocketOpenRejectsSyntheticMutations(t *testing.T) {
+	t.Run("synthetic: zero response", func(t *testing.T) {
+		requireSocketOpenRejected(t, socketOpenResponse{})
+	})
 	base := loadSocketOpenCapture(t, socketOpenCaptures[0])
 	mutate := func(change func(map[string]any)) []byte {
 		return corruptAuthBody(t, base.body, change)
@@ -124,14 +127,16 @@ func TestSocketOpenRejectsSyntheticMutations(t *testing.T) {
 			if bytes.Equal(c.body, base.body) {
 				t.Fatal("mutation left the capture unchanged")
 			}
-			resp := base
+			observation := *base.socketOpenObservation
+			resp := socketOpenResponse{&observation}
 			resp.body = c.body
 			requireSocketOpenRejected(t, resp)
 		})
 	}
 	for _, status := range []int{0, 101, 201, 204, 299, 301, 400, 429, 500} {
 		t.Run(fmt.Sprintf("synthetic: HTTP %d", status), func(t *testing.T) {
-			resp := base
+			observation := *base.socketOpenObservation
+			resp := socketOpenResponse{&observation}
 			resp.status = status
 			requireSocketOpenRejected(t, resp)
 		})
@@ -160,9 +165,13 @@ func requireSocketOpenRejected(t *testing.T, resp socketOpenResponse) error {
 		t.Errorf("unexpected error retained in diagnostic tree: %T", e)
 	}
 	inspect(err)
+	var body []byte
+	if resp.socketOpenObservation != nil {
+		body = resp.body
+	}
 	for _, format := range []string{"%v", "%+v", "%#v", "%s", "%q"} {
 		text := fmt.Sprintf(format, err)
-		for _, secret := range []string{string(resp.body), "REDACTED-SOCKET-URL", "secret-handle", "secret-api-error", "secret-transport", "secret-alias"} {
+		for _, secret := range []string{string(body), "REDACTED-SOCKET-URL", "secret-handle", "secret-api-error", "secret-transport", "secret-alias"} {
 			if secret != "" && strings.Contains(text, secret) {
 				t.Error("diagnostic exposed received data")
 			}
@@ -199,11 +208,11 @@ func TestSocketOpenHandleAndResponseFormattingRedacts(t *testing.T) {
 		b["app_id"] = "secret-app"
 	})
 	handle, err := decodeSocketOpen(resp)
-	if err != nil || handle.url != secret {
+	if err != nil || (handle.url == nil || *handle.url != secret) {
 		t.Fatalf("synthetic opaque handle lost: %v", err)
 	}
 	resp.err = errors.New("secret-transport")
-	for _, value := range []any{handle, &handle, []socketOpenHandle{handle}, struct{ Handle socketOpenHandle }{handle}, resp, &resp} {
+	for _, value := range []any{handle, &handle, []socketOpenHandle{handle}, struct{ Handle socketOpenHandle }{handle}, struct{ handle socketOpenHandle }{handle}, resp, &resp, struct{ response socketOpenResponse }{resp}} {
 		for _, format := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%#x", "%d"} {
 			text := fmt.Sprintf(format, value)
 			for _, secret := range []string{secret, "secret-handle", "secret-transport", "secret-workspace", "secret-app", string(resp.body)} {
@@ -222,7 +231,7 @@ func TestSocketOpenHandleAndResponseFormattingRedacts(t *testing.T) {
 func TestSocketOpenAllowsWhitespaceAndIgnoresUnrelatedFacts(t *testing.T) {
 	resp := loadSocketOpenCapture(t, socketOpenCaptures[0])
 	resp.body = append(append([]byte(" \n\t"), resp.body...), []byte("\n \r")...)
-	if handle, err := decodeSocketOpen(resp); err != nil || handle.url != "REDACTED-SOCKET-URL" {
+	if handle, err := decodeSocketOpen(resp); err != nil || (handle.url == nil || *handle.url != "REDACTED-SOCKET-URL") {
 		t.Fatalf("legal surrounding whitespace rejected: %v", err)
 	}
 }
