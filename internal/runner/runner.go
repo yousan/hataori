@@ -2054,6 +2054,7 @@ func (r *Runner) stepLocked(lv *live) (following bool) {
 		if lv.remote && !lv.catchingUp {
 			if err := r.reconcileMachineActions(lv); err != nil {
 				r.pauseIO(lv, err)
+				lv.warmPending = true
 				return true
 			}
 		}
@@ -2113,7 +2114,10 @@ func (r *Runner) stepLocked(lv *live) (following bool) {
 	lv.startCommitError = false
 	lv.offset = b.offset
 	lv.seenTo = b.screenOffset
-	r.pauseIO(lv, nil)
+	if !b.more {
+		// A capped batch may not have reached every followed source yet.
+		r.pauseIO(lv, nil)
+	}
 	for p, o := range b.files {
 		lv.files[p] = o
 	}
