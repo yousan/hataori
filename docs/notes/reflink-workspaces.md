@@ -1,9 +1,9 @@
 # Reflink workspace checkouts
 
-On Linux, workspace creation probes block cloning once per staging-directory
+Workspace creation probes block cloning once per staging-directory
 identity. An unsupported filesystem, an empty repository, or a configured Git
-checkout filter/hook keeps the ordinary clone path. macOS continues to use the
-ordinary clone path.
+checkout filter/hook keeps the ordinary clone path. Linux uses FICLONE; macOS uses clonefile on supported
+volumes.
 
 On a supported filesystem, `state/workspace-bases/` holds one current checkout
 per mirror. New clones hardlink Git objects as before, then reflink the base's
@@ -16,7 +16,12 @@ A base is never reset. When the start commit or checkout configuration changes,
 the complete existing removal proof must succeed before the old base is moved
 into ordinary `trash/`. The instance's normal retention and purge apply. An
 unprovable base stays in place and workspace creation uses ordinary cloning,
-without accumulating more bases. A dirty base also stays untouched.
+without accumulating more bases. A dirty base also stays untouched. The proof has a short child deadline so
+it leaves time for an ordinary clone when a remote is slow.
+
+Only the main daemon supplies the normal trash/purge policy for base retirement.
+Workers retain their single base; when it becomes stale they use ordinary clones.
+They do not create unjournaled retired bases in worker trash.
 
 Reuse checks the effective checkout configuration, environment and the contents
 of global/system attributes files. It also verifies a checksum of the base's

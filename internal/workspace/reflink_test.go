@@ -691,3 +691,33 @@ func TestReflinkDefaultTemplateAttributesChanges(t *testing.T) {
 	f.git(f.home, "clone", "-q", f.bare, want)
 	equalCheckouts(t, f, dst, want)
 }
+
+func TestReflinkSlowBaseProofLeavesTimeForClone(t *testing.T) {
+	f := newRepo(t)
+	m := reflinkTestMaker(t, f)
+	repo := "file://" + f.bare
+	if _, err := m.Clone(context.Background(), 1, repo, nil); err != nil {
+		t.Fatal(err)
+	}
+	base := filepath.Join(m.Root, checkoutBaseDir, MirrorKey(repo))
+	head := f.git(base, "rev-parse", "HEAD")
+	m.BaseRemover = func(m Maker) Remover {
+		return Remover{Maker: m, AuthorizeProof: func(ctx context.Context, _, _ string) error { <-ctx.Done(); return ctx.Err() }}
+	}
+	f.write("a", "second commit\n")
+	f.git(f.clone, "commit", "-qam", "Advance start commit")
+	f.git(f.clone, "push", "-q", "origin", "main")
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	dst, err := m.Clone(ctx, 2, repo, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ctx.Err() != nil {
+		t.Fatal("base proof exhausted clone deadline")
+	}
+	equalCheckouts(t, f, dst, f.clone)
+	if got := f.git(base, "rev-parse", "HEAD"); got != head {
+		t.Fatal("timed-out base proof retired the checkout")
+	}
+}

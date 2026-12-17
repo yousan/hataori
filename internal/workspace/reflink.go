@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 const checkoutBaseDir = "state/workspace-bases"
@@ -51,28 +52,6 @@ func probeReflink(stage string) bool {
 		return false
 	}
 	return copyReflinkFile(filepath.Join(dir, "copy"), source, 0o600) == nil
-}
-
-// copyReflinkFile never falls back to a byte copy: unsupported filesystems
-// must use the original git clone, and a partial copy must not be published.
-func copyReflinkFile(dst, src string, mode os.FileMode) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode.Perm())
-	if err != nil {
-		return err
-	}
-	if err = cloneFileBlocks(out, in); err == nil {
-		err = out.Chmod(mode.Perm())
-	}
-	closeErr := out.Close()
-	if err != nil {
-		return err
-	}
-	return closeErr
 }
 
 func (m Maker) checkoutGit(ctx context.Context, dir string, args ...string) (string, error) {
@@ -163,7 +142,19 @@ func (m Maker) checkoutBase(ctx context.Context, repo, source, stage string) str
 			return ""
 		}
 		remover := m.BaseRemover(m)
-		if remover.Maker.Root != m.Root || remover.retireCheckoutBase(ctx, repo, base) != nil {
+		if remover.Maker.Root != m.Root {
+			return ""
+		}
+		// Cache maintenance must leave time for the ordinary clone. The
+		// complete proof can fetch more remote refs than mirror maintenance.
+		budget := 5 * time.Second
+		if deadline, ok := ctx.Deadline(); ok {
+			budget = min(budget, time.Until(deadline)/4)
+		}
+		proofCtx, cancel := context.WithTimeout(ctx, budget)
+		err = remover.retireCheckoutBase(proofCtx, repo, base)
+		cancel()
+		if err != nil {
 			return ""
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
