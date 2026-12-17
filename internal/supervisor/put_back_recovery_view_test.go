@@ -200,7 +200,8 @@ func TestPutBackRecoveryViewMatchesExactSuppliedAttempt(t *testing.T) {
 				attempt.Identity, attempt.Result.Attempt = "", ""
 				attempt.Result.Mutated, attempt.Result.RetentionLinked = false, false
 			}
-			if want != putBackRestoreRestored && (attempt.Result.Mutated || attempt.Result.RetentionLinked) {
+			// A rejected restored claim already asserts a completed mutation.
+			if want != putBackRestoreRestored && (attempt.Result.Mutated || attempt.Result.RetentionLinked || attempt.Result.Status == putBackRestoreRestored) {
 				reconcile = true
 			}
 			got := projectPutBackRecovery("scope", &inventory, &attempt)
@@ -253,7 +254,7 @@ func TestPutBackRecoveryViewSuccessMustMatchPrimitiveShape(t *testing.T) {
 					bad.Result.RetentionLinked = !bad.Result.RetentionLinked
 				}
 				got := projectPutBackRecovery("scope", &inventory, &bad)
-				if got.Outcome != putBackRestoreRefused || got.ReconciliationRequired != (bad.Result.Mutated || bad.Result.RetentionLinked) {
+				if got.Outcome != putBackRestoreRefused || !got.ReconciliationRequired {
 					t.Fatalf("contradictory %s success accepted: %#v", field, got)
 				}
 			}
@@ -267,10 +268,41 @@ func TestPutBackRecoveryViewSuppliedLocatorRequiresAuthenticatedScope(t *testing
 	for _, scan := range []*putBackInventoryResult{&inventory, nil} {
 		for _, scope := range []string{"foreign-scope", ""} {
 			got := projectPutBackRecovery(scope, scan, &attempt)
-			if got.Outcome != putBackRestoreRefused || got.Attempt != "" || len(got.Entries) != 0 {
-				t.Fatalf("foreign-scope locator or evidence exposed: %#v", got)
+			if got.Outcome != putBackRestoreRefused || got.Attempt != "" || len(got.Entries) != 0 || !got.ReconciliationRequired {
+				t.Fatalf("foreign-scope locator or evidence exposed, or uncertain risk erased: %#v", got)
 			}
 		}
+	}
+}
+
+// A rejected input must never look like a clean primitive refusal when the
+// supplied facts claim or leave open a namespace mutation.
+func TestPutBackRecoveryViewRejectedInputKeepsClaimedRisk(t *testing.T) {
+	_, inventory := recoveryViewInventory(t)
+	entry := inventory.Entries[0]
+	clean := normalizedRecoveryAttempt(entry, putBackRestoreRefused)
+	clean.Result.Attempt, clean.Identity = "", ""
+	if got := projectPutBackRecovery("scope", &inventory, &clean); got.Outcome != putBackRestoreRefused || got.ReconciliationRequired {
+		t.Fatalf("clean primitive refusal reports risk: %#v", got)
+	}
+	for _, kind := range []string{"zero-preparation", "invalid-scope", "restored-without-mutation"} {
+		t.Run(kind, func(t *testing.T) {
+			scope := "scope"
+			attempt := normalizedRecoveryAttempt(entry, putBackRestoreUncertain)
+			switch kind {
+			case "zero-preparation":
+				attempt.Evidence.Preparation = putBackRef{}
+			case "invalid-scope":
+				scope = ""
+			case "restored-without-mutation":
+				attempt = normalizedRecoveryAttempt(entry, putBackRestoreRestored)
+				attempt.Result.Mutated, attempt.Result.RetentionLinked = false, false
+			}
+			got := projectPutBackRecovery(scope, &inventory, &attempt)
+			if got.Outcome != putBackRestoreRefused || !got.ReconciliationRequired {
+				t.Fatalf("rejected %s input reads as clean refusal: %#v", kind, got)
+			}
+		})
 	}
 }
 

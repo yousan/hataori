@@ -46,6 +46,17 @@ type putBackRecoveryView struct {
 // limits remain unchanged.
 func projectPutBackRecovery(scope string, inventory *putBackInventoryResult, attempt *putBackRecoveryAttempt) putBackRecoveryView {
 	view := putBackRecoveryView{Inventory: putBackRecoveryInventoryUnavailable, Outcome: "unknown"}
+	// Observed risk comes from the supplied facts alone and is computed before
+	// any refusal, so an invalid scope, foreign evidence or contradictory claim
+	// never reads as a clean primitive refusal. A restored claim counts as risk
+	// until the exact-match success path below accepts it. Mutated=false is
+	// never evidence that a syscall did not execute.
+	if attempt != nil {
+		r := attempt.Result
+		view.ReconciliationRequired = r.Status == putBackRestoreUncertain ||
+			r.Status == putBackRestoreRecoveryRequired || r.Status == putBackRestoreRestored ||
+			r.RetentionLinked || r.Mutated
+	}
 	if !(snapshotBinding{Scope: scope, Path: "recovery"}).valid() {
 		view.Inventory, view.Outcome = putBackRecoveryInventoryRefused, putBackRestoreRefused
 		return view
@@ -74,14 +85,13 @@ func projectPutBackRecovery(scope string, inventory *putBackInventoryResult, att
 		return view
 	}
 	result := attempt.Result
-	// These flags report observed risk even when identity matching refuses.
-	// Mutated=false is never evidence that a syscall did not execute.
-	view.ReconciliationRequired = result.Status == putBackRestoreUncertain ||
-		result.Status == putBackRestoreRecoveryRequired || result.RetentionLinked || result.Mutated
 	if !putBackRecoveryEvidenceInScope(scope, attempt.Evidence) {
 		view.Outcome = putBackRestoreRefused
 		return view
 	}
+	// Both identities come from the same caller, so this only catches
+	// normalization slips; it does not prove the attempt belongs to this
+	// preparation.
 	if attempt.Identity != result.Attempt || !putBackRecoveryAttemptIdentity(attempt.Identity) {
 		view.Outcome = putBackRestoreRefused
 		return view
