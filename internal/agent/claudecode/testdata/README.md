@@ -18,6 +18,7 @@ Each version folder here is a version this build was checked against: add it to 
 - `2.1.346/`: Claude Code 2.1.346, on 2026-12-12 (also in `2.1.346/VERSION`), on Linux: every scenario of `TestLiveFolderTrust` and `TestLiveTrustFiles`, taken for #2277 (see "Claude Code 2.1.346" below): `trust_answered`, `trust_notice_*`, `trust_hooks_*`, `trust_permissions_*`, `trust_warnings_*`, `trust_marks_*`, `trust_files_*`, `trust_line_*` and `trust_mcp_*`.
 - `2.1.347/`: Claude Code 2.1.347, on 2026-12-15 (also in `2.1.347/VERSION`), on Linux: every scenario of `TestLiveFolderTrust` and `TestLiveTrustFiles`, taken for #2535 (see "Claude Code 2.1.347" below): `trust_answered`, `trust_notice_*`, `trust_hooks_*`, `trust_permissions_*`, `trust_warnings_*`, `trust_marks_*`, `trust_files_*`, `trust_line_*`, `trust_mcp_*`, `trust_dir_hooks_*` and `trust_adds_*`.
 - `2.1.348/`: Claude Code 2.1.348, on 2026-12-16 (also in `2.1.348/VERSION`), on Linux: every scenario of `TestLiveFolderTrust` and `TestLiveTrustFiles`, taken for #2597 (see "Claude Code 2.1.348" below), the same 52 as for 2.1.347.
+- `2.1.351/`: Claude Code 2.1.351, on 2026-12-17 (also in `2.1.351/VERSION`), on Linux: every scenario of `TestLiveFolderTrust` and `TestLiveTrustFiles`, taken for #2723 (see "Claude Code 2.1.351" below), the same 52 as for 2.1.348.
 - `capture.py` took them (`confine.py`, the `confine_*` ones, `mention.py`, the `mention_*` ones, and `writes.py`, the `writes_*` ones); `scrub.py` made them committable. `captures_test.go` in the package fails when a capture holds a home directory path, an e-mail address, an unscrubbed UUID or something shaped like a token.
 
 ## How they were taken
@@ -233,6 +234,19 @@ All 52 scenarios passed, the same as for 2.1.347. Setup and privacy are as descr
 The dialog changed in one way: `Security guide` no longer follows `Files here can run code and change settings without asking.` on the same line. It is a line of its own below it, and writes its link out: `Security guide: https://code.claude.com/docs/en/security` (in the terminal hyperlink to the same address, as before). Neither line is bold, so both join the same passage, and the codec reads that passage's end in this shape as well as in the two before it. Other warnings and the line naming files are as in 2.1.347.
 
 `TestTrustDialogsOf2_1_348` replays each scenario but `trust_mcp_*` and requires the keys and the event that `keys.txt` and `events.txt` recorded from the live run; with the codec of 2.1.347 it fails for 21 of the 50. `TestGuideLineOf2_1_348` changes the captured guide line. `TestMCPServerDialogFailsTheStart` replays `trust_mcp_*` of 2.1.348 too (the dialog is `screen-12` and `screen-14` here; `trust_mcp_three` draws it over `screen-13` and `screen-14`).
+
+## Claude Code 2.1.351 (taken for #2723)
+
+2.1.351 passes the real-CLI start tests with the codec as it was for 2.1.348; this only records it, as for 2.1.345 above. `2.1.351/` holds every scenario of `TestLiveFolderTrust` (`trust_answered`) and `TestLiveTrustFiles` (the others), taken together on 2026-12-17 with the read-only copy of 2.1.351 first on `PATH`:
+
+```sh
+HATAORI_REAL_CLAUDE=1 HATAORI_CAPTURE_DIR=<new empty dir> GOMAXPROCS=4 go test -run '^TestLive(FolderTrust|TrustFiles)$' -count=1 -v ./internal/agent/claudecode
+python3 scrub.py RAW_DIR 2.1.351
+```
+
+All 52 scenarios passed, the same as for 2.1.348. Setup, privacy and the dialogs' wording are as described above. The preparation before and after `scrub.py` is the one of 2.1.345: `trust_answered`'s two hook files were renamed `<time>-<event>.json`, the `after-NN.raw` files of `interruptedStart` were left out, `VERSION` was written by hand (`scrub.py` copies it from the raw directory, so it is put there first), and the scratchpad id in `trust_answered`'s hook files was set to `000000000000` by hand.
+
+`TestTrustDialogsOf2_1_351` replays each scenario but `trust_mcp_*` and requires the keys and the event that `keys.txt` and `events.txt` recorded from the live run. `TestMCPServerDialogFailsTheStart` and `TestMCPServerDialogNotReachedWhenUntrusted` replay `trust_mcp_*` of 2.1.351 too (the dialog is `screen-11` in `trust_mcp_one` and `screen-13` in `trust_mcp_three`).
 
 ## The MCP server dialog after the folder-trust dialog (2.1.341, taken for #2224)
 
