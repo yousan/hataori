@@ -33,7 +33,7 @@ func observeFileShareMessageWire(in messageAddressWireInput, data []byte) ([]mes
 
 	// Only fields read by the content/address decoders cross this boundary.
 	// Retain mutation markers so unsupported shapes still fail closed. The
-	// checked subtype is the sole omitted shape field; files never cross it.
+	// checked subtype is omitted, and the top-level files field is excluded.
 	projection := make(map[string]json.RawMessage)
 	for _, key := range [...]string{"type", "channel", "channel_type", "ts", "thread_ts",
 		"deleted_ts", "message", "previous_message", "root", "text"} {
