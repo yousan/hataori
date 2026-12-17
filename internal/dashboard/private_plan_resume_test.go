@@ -4,7 +4,12 @@ import (
 	"bytes"
 	"crypto/tls"
 	"errors"
+	"io"
+	"log/slog"
 	"maps"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -382,20 +387,67 @@ var privatePlanStateCases = []privatePlanCase{
 }
 
 // Listener-side refusals: the request is exact and active, but the selected
-// listener is not served now as the plan and the declared facts need.
-var privatePlanListenerCases = []privatePlanCase{
-	{name: "unserved listener", listener: privatePlanListener{web: privatePlanWebListener(privatePlanWeb.URL), unserved: true}},
-	{name: "stopped listener", listener: privatePlanListener{web: privatePlanWebListener(privatePlanWeb.URL), stopped: true}},
-	{name: "changed Host", listener: privatePlanListener{web: privatePlanWebListener("https://other.example.test")}},
-	{name: "changed Origin port", listener: privatePlanListener{web: privatePlanWebListener("https://dashboard.example.test:8443")}},
-	// The dashboard stopped serving TLS itself; a proxy now terminates it.
-	{name: "changed TLS", listener: privatePlanListener{web: &Web{Listen: "127.0.0.1:0", URL: privatePlanWeb.URL, Proxy: "127.0.0.1"}}},
+// listener is not served now as the plan and the declared facts need. Each
+// case names the fixture with only its changed binding restored, which must
+// be ready: the change, not some other difference, is what refuses it.
+//
+// CheckPrivateURL observes TLS only through the scheme and the proxy policy:
+// a web listener serves HTTPS either with its own certificate (no proxy) or
+// behind the declared proxy that terminates TLS. A listener with neither
+// cannot be constructed (TestPrivatePlanResumeKeepsServingGuards).
+var privatePlanListenerCases = []privatePlanListenerCase{
+	{
+		privatePlanCase{name: "unserved listener", listener: privatePlanListener{web: privatePlanWebListener(privatePlanWeb.URL), unserved: true}},
+		privatePlanServed,
+	},
+	{
+		privatePlanCase{name: "stopped listener", listener: privatePlanListener{web: privatePlanWebListener(privatePlanWeb.URL), stopped: true}},
+		privatePlanServed,
+	},
+	{
+		privatePlanCase{name: "changed Host", listener: privatePlanListener{web: privatePlanWebListener("https://other.example.test")}},
+		privatePlanServed,
+	},
+	// The same name on another port is another origin. The listener's Host
+	// policy is port-exact too, so its Host check refuses first; the serving
+	// Origin guard is checked separately.
+	{
+		privatePlanCase{name: "changed Origin port", listener: privatePlanListener{web: privatePlanWebListener("https://dashboard.example.test:8443")}},
+		privatePlanServed,
+	},
+	// TLS moved from the dashboard to a proxy the owner did not declare.
+	{
+		privatePlanCase{name: "TLS moved to a proxy", listener: privatePlanListener{web: &Web{Listen: "127.0.0.1:0", URL: privatePlanWeb.URL, Proxy: "127.0.0.1"}}},
+		privatePlanServed,
+	},
+	// TLS moved from the declared proxy to the dashboard's own certificate.
+	{
+		privatePlanCase{name: "TLS moved off the proxy", listener: privatePlanListener{web: privatePlanWebListener(privatePlanWeb.URL), proxy: "127.0.0.1"}},
+		privatePlanListener{web: &Web{Listen: "127.0.0.1:0", URL: privatePlanWeb.URL, Proxy: "127.0.0.1"}, proxy: "127.0.0.1"},
+	},
 	// The owner declared one proxy; the listener now trusts another.
-	{name: "changed proxy", listener: privatePlanListener{web: &Web{Listen: "127.0.0.1:0", URL: privatePlanWeb.URL, Proxy: "127.0.0.2", TLS: &tls.Certificate{}}, proxy: "127.0.0.1"}},
-	{name: "no web listener", listener: privatePlanListener{local: &Local{Listen: "127.0.0.1:0"}}},
-	{name: "stopped ssh listener", choice: privatePlanSSH, listener: privatePlanListener{local: &Local{Listen: "127.0.0.1:0"}, stopped: true, forwardTo: "127.0.0.1:7466"}},
+	{
+		privatePlanCase{name: "changed proxy", listener: privatePlanListener{web: &Web{Listen: "127.0.0.1:0", URL: privatePlanWeb.URL, Proxy: "127.0.0.2", TLS: &tls.Certificate{}}, proxy: "127.0.0.1"}},
+		privatePlanListener{web: &Web{Listen: "127.0.0.1:0", URL: privatePlanWeb.URL, Proxy: "127.0.0.1", TLS: &tls.Certificate{}}, proxy: "127.0.0.1"},
+	},
+	{
+		privatePlanCase{name: "no web listener", listener: privatePlanListener{local: &Local{Listen: "127.0.0.1:0"}}},
+		privatePlanListener{local: &Local{Listen: "127.0.0.1:0"}, web: privatePlanWebListener(privatePlanWeb.URL)},
+	},
+	{
+		privatePlanCase{name: "stopped ssh listener", choice: privatePlanSSH, listener: privatePlanListener{local: &Local{Listen: "127.0.0.1:0"}, stopped: true, forwardTo: "127.0.0.1:7466"}},
+		privatePlanListener{local: &Local{Listen: "127.0.0.1:0"}, forwardTo: "127.0.0.1:7466"},
+	},
 	// The local listener moved to another loopback address than the forward.
-	{name: "changed forward binding", choice: privatePlanSSH, listener: privatePlanListener{local: &Local{Listen: "[::1]:0"}, ip: "::1", forwardTo: "127.0.0.1:7466"}},
+	{
+		privatePlanCase{name: "changed forward binding", choice: privatePlanSSH, listener: privatePlanListener{local: &Local{Listen: "[::1]:0"}, ip: "::1", forwardTo: "127.0.0.1:7466"}},
+		privatePlanListener{local: &Local{Listen: "127.0.0.1:0"}, forwardTo: "127.0.0.1:7466"},
+	},
+}
+
+type privatePlanListenerCase struct {
+	privatePlanCase
+	restored privatePlanListener
 }
 
 // checkPrivatePlanRefused requires a refusal that kept the stored history
@@ -496,14 +548,64 @@ func TestPrivatePlanResumeRequiresActiveRequest(t *testing.T) {
 func TestPrivatePlanResumeRequiresCurrentListener(t *testing.T) {
 	for _, tc := range privatePlanListenerCases {
 		t.Run(tc.name, func(t *testing.T) {
-			checkPrivatePlanRefused(t, tc, privatePlanResume{})
+			checkPrivatePlanRefused(t, tc.privatePlanCase, privatePlanResume{})
 			// Metadata cannot stand in for listener evidence either.
-			if got, _, err := runPrivatePlanRefusal(t, tc, privatePlanResume{withoutLoad: true}); err == nil {
+			if got, _, err := runPrivatePlanRefusal(t, tc.privatePlanCase, privatePlanResume{withoutLoad: true}); err == nil {
 				t.Fatalf("status metadata resumed against a mismatched listener: %+v", got)
 			}
 		})
-		t.Run(tc.name+"/negative control without listener match", func(t *testing.T) {
-			checkPrivatePlanAblationReady(t, tc, privatePlanResume{withoutListener: true})
+		t.Run(tc.name+"/restored binding is ready", func(t *testing.T) {
+			restored := tc.privatePlanCase
+			restored.listener = tc.restored
+			checkPrivatePlanAblationReady(t, restored, privatePlanResume{})
 		})
+		t.Run(tc.name+"/negative control without listener match", func(t *testing.T) {
+			checkPrivatePlanAblationReady(t, tc.privatePlanCase, privatePlanResume{withoutListener: true})
+		})
+	}
+}
+
+// A ready result is not a substitute for the listener's own guards: the
+// served handler still refuses a request with the plan's Host but another
+// Origin, or another Host, and a web listener with neither TLS nor a proxy
+// is never constructed, so it can never be the listener a plan matches.
+func TestPrivatePlanResumeKeepsServingGuards(t *testing.T) {
+	st := newPrivatePlanStore(t, privatePlanWeb)
+	s := privatePlanServed.start(t)
+	if _, err := (privatePlanResume{plans: st.repo, server: s}).ready(st.request("", "")); err != nil {
+		t.Fatal(err)
+	}
+	serve := func(host, origin string) int {
+		req := httptest.NewRequest("GET", privatePlanWeb.URL, nil)
+		req.RemoteAddr = "127.0.0.1:9000"
+		req.Host = host
+		req.Header.Set("Origin", origin)
+		w := httptest.NewRecorder()
+		s.handler(s.web).ServeHTTP(w, req)
+		return w.Code
+	}
+	// Positive control: the plan's own origin reaches sign-in, not a session.
+	if code := serve("dashboard.example.test", privatePlanWeb.URL); code != http.StatusUnauthorized {
+		t.Fatalf("plan origin did not reach sign-in: %d", code)
+	}
+	for _, origin := range []string{"https://dashboard.example.test:8443", "http://dashboard.example.test", "https://other.example.test"} {
+		if code := serve("dashboard.example.test", origin); code != http.StatusForbidden {
+			t.Fatalf("Origin %s accepted after a ready result: %d", origin, code)
+		}
+	}
+	if code := serve("other.example.test", privatePlanWeb.URL); code != http.StatusForbidden {
+		t.Fatalf("foreign Host accepted after a ready result: %d", code)
+	}
+	if len(s.links) != 0 || len(s.grants) != 0 {
+		t.Fatal("serving checks issued access")
+	}
+
+	bound := false
+	_, err := Listen(Config{Web: &Web{Listen: "127.0.0.1:0", URL: privatePlanWeb.URL}, Bind: func(string, string) (net.Listener, error) {
+		bound = true
+		return nil, errors.New("not bound in this test")
+	}}, func(string) (control.API, bool) { return nil, false }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err == nil || bound || !strings.Contains(err.Error(), "neither with TLS") {
+		t.Fatalf("web listener without TLS or proxy was constructed (bound=%v): %v", bound, err)
 	}
 }
