@@ -121,13 +121,9 @@ func checkInterleavedReferenceTrace(t *testing.T, got interleavedReferenceResult
 	}
 }
 
-func checkInterleavedReferenceRecords(t *testing.T, got interleavedReferenceResult, call *interleavedReferenceCall) {
-	t.Helper()
-	if got.err != nil {
-		t.Fatal(got.err)
-	}
+func expectedInterleavedReferenceRecords(call *interleavedReferenceCall) []ReferenceRecord {
 	reply, trigger := call.fact.Message, call.in.Trigger
-	want := []ReferenceRecord{
+	return []ReferenceRecord{
 		{ReferenceEntry: ReferenceEntry{Ref: reply.Ref, Source: ReferenceMessage, ForwardIndex: -1,
 			State: ReferenceAvailable, Author: reply.Author, Time: reply.Time, Reply: true,
 			TextBudget: ReferenceTextBudget}, Body: reply.Text},
@@ -137,6 +133,13 @@ func checkInterleavedReferenceRecords(t *testing.T, got interleavedReferenceResu
 		{ReferenceEntry: ReferenceEntry{Ref: trigger.Ref, Source: ReferenceForward, ForwardIndex: 0,
 			State: ReferenceAvailable, Time: trigger.Time, Outside: true,
 			TextBudget: ReferenceTextBudget}, Body: trigger.Forwarded[0].Text},
+	}
+}
+
+func checkInterleavedReferenceRecords(t *testing.T, got interleavedReferenceResult, want []ReferenceRecord) {
+	t.Helper()
+	if got.err != nil {
+		t.Fatal(got.err)
 	}
 	// Exact equality also excludes every body/author/forward marker of the other call.
 	if !reflect.DeepEqual(got.records, want) {
@@ -156,6 +159,10 @@ func TestReferenceRecordsInterleavedConversations(t *testing.T) {
 					defer cancel()
 					a := newInterleavedReferenceCall("A", surface.Conversation{Channel: "channel-A", Thread: "thread-A"})
 					b := newInterleavedReferenceCall("B", convB)
+					// Capture value-only expectations before either callback runs;
+					// no production cloning helper participates in this oracle.
+					wantA := expectedInterleavedReferenceRecords(a)
+					wantB := expectedInterleavedReferenceRecords(b)
 					a.start(ctx, nil, a.fact)
 					awaitInterleavedReference(t, ctx, a.reading)
 
@@ -183,8 +190,6 @@ func TestReferenceRecordsInterleavedConversations(t *testing.T) {
 					// A's clone is complete and its reader is suspended. Mutate only
 					// caller-owned input, before releasing that reader; no concurrent
 					// writes to a callback fact or an operation-owned snapshot occur.
-					wantA := *a
-					wantA.in = cloneReferenceInput(a.in)
 					a.in.Trigger.Forwarded[0].Text = "B_CALLER_SUBSTITUTE"
 					if outcome == "canceled" {
 						cancelB()
@@ -198,7 +203,7 @@ func TestReferenceRecordsInterleavedConversations(t *testing.T) {
 							t.Fatalf("refused B = %#v, %v; want no records and %v", gotB.records, gotB.err, wantErr)
 						}
 					} else {
-						checkInterleavedReferenceRecords(t, gotB, b)
+						checkInterleavedReferenceRecords(t, gotB, wantB)
 					}
 					select {
 					case got := <-a.done:
@@ -208,7 +213,7 @@ func TestReferenceRecordsInterleavedConversations(t *testing.T) {
 					close(a.release)
 					gotA := awaitInterleavedReference(t, ctx, a.done)
 					checkInterleavedReferenceTrace(t, gotA, a.fact.Ref, true)
-					checkInterleavedReferenceRecords(t, gotA, &wantA)
+					checkInterleavedReferenceRecords(t, gotA, wantA)
 				})
 			}
 		})
