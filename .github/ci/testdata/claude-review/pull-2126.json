@@ -1,0 +1,1 @@
+{"base":{"ref":"main","repo":{"full_name":"yousan/hataori"},"sha":"cd4ce1e610d8849126ec40de3566a1e278169119"},"draft":false,"head":{"ref":"issue-2118-status-text","repo":{"full_name":"yousan/hataori"},"sha":"b81763565ecee71ccf409e5abd47d764da682b9c"},"labels":[{"name":"agent:claude-code"}],"merged":false,"number":2126,"state":"open"}
