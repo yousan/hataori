@@ -100,9 +100,10 @@ const writeNoticeShown = `(() => {
 
 // checkWriteFailure gives the page the write error on its attachment, which
 // is on and has sent keys from event from on, after resize errors that
-// show nothing, and checks that the pane shows it, that nothing is sent again, that a second failure with the
-// same words shows again after a dismissal, and that it stays through the
-// attachment's end, which end brings about, until it is dismissed.
+// show nothing, and checks that the pane shows it, that nothing is sent
+// again, that a second failure with the same words shows again after a
+// dismissal, and that it stays through the attachment's end, which end
+// brings about, until it is dismissed.
 func checkWriteFailure(t *testing.T, b *browser, from int, sent string, end func()) {
 	t.Helper()
 	if n := countOf(b, ".pane.active .terminal-write-notice"); n != 0 {
