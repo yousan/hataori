@@ -105,6 +105,7 @@ export interface AttachState {
   reason?: AttachEnd;
   detail?: string; // the server's words for a refusal
   error?: string; // the server's words for the last keys it could not write
+  errors?: number; // how many times keys could not be written, on this attachment
 }
 
 // Attachment is one attachment of a session's terminal, from its start to
@@ -178,7 +179,7 @@ export class Attachment {
         if (this.stopWhenOn) this.stop();
       } else if (a.ended) this.end(serverReasons.includes(a.ended) ? (a.ended as AttachEnd) : "lost");
       else if (a.refused) this.end("refused", a.refused);
-      else if (a.error) this.set({ error: a.error });
+      else if (a.error) this.set({ error: a.error, errors: (this.state.errors ?? 0) + 1 });
     };
     ws.onclose = (e) => {
       if (this.done) return;

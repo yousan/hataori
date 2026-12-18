@@ -15,9 +15,10 @@ import (
 
 // writeErrorFrame is what the server sends on an attachment when the
 // session's terminal could not take a batch of keys (internal/dashboard,
-// attach.go). Neither this frame nor the end frame below comes from the
-// daemon in these tests: the terminal took the keys, so the page is given
-// them on its real attachment's message handler instead.
+// attach.go). It does not come from the daemon in these tests: the
+// terminal took the keys, so the page is given it on its real attachment's
+// message handler instead. So is the web test's idle end; the loopback
+// test's end is the daemon's.
 const writeErrorFrame = `{"error":"the keys could not be written to the terminal"}`
 
 // keepAttachSockets makes the page keep each attachment's WebSocket in
@@ -63,7 +64,8 @@ const writeNoticeShown = `(() => {
 
 // checkWriteFailure gives the page the write error on its attachment, which
 // is on and has sent keys from event from on, and checks that the pane
-// shows it, that nothing is sent again, and that it stays through the
+// shows it, that nothing is sent again, that a second failure with the
+// same words shows again after a dismissal, and that it stays through the
 // attachment's end, which end brings about, until it is dismissed.
 func checkWriteFailure(t *testing.T, b *browser, from int, sent string, end func()) {
 	t.Helper()
@@ -77,6 +79,12 @@ func checkWriteFailure(t *testing.T, b *browser, from int, sent string, end func
 	if keys, other := b.keysSent(from); keys != sent || len(other) != 0 {
 		t.Fatalf("after the write error the page sent the keys %q and the frames %q; want only %q, once", keys, other, sent)
 	}
+	// Dismissed, then another batch fails on the same attachment.
+	b.press(".pane.active .terminal-write-notice button")
+	b.until("the write notice dismissed", `!document.querySelector('.pane.active .terminal-write-notice')`)
+	b.until("still attached", `!!document.querySelector('[data-status-attached]')`)
+	giveAttachFrame(b, writeErrorFrame)
+	b.until("the second write notice", writeNoticeShown)
 	end()
 	b.until("the attachment ended in the page", `!document.querySelector('[data-tab-attached]') && !document.querySelector('[data-status-attached]')`)
 	time.Sleep(500 * time.Millisecond)
