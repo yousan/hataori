@@ -18,13 +18,17 @@ type reminderCancelCaller struct {
 
 // reminderCancelSnapshot is an explicit current snapshot, not a store lookup.
 // LegacyScopeOwned must identify a known legacy scope-owned record; a missing
-// owner alone does not establish that fact. PendingWake is true for any assigned
+// owner alone does not establish that fact. OwnerHandedOver must identify that
+// the owning conversation is closed, failed or gone, so that the own thread's
+// reader gives the reminder (ownsReminder); it is never inferred from a caller's
+// claim. PendingWake is true for any assigned
 // wake, including a held or not-yet-delivered wake. Unknown state stays ineligible.
 type reminderCancelSnapshot struct {
 	Reminder         Reminder
 	Scope            string
 	OwnerThread      control.ThreadID
 	LegacyScopeOwned bool
+	OwnerHandedOver  bool
 	State            string
 	PendingWake      bool
 }
@@ -63,8 +67,15 @@ func assessReminderCancellation(caller reminderCancelCaller, number int64, curre
 		if current.OwnerThread != 0 || caller.Kind != control.KindSupervisor || caller.CurrentOwnThread != caller.Thread {
 			return refused()
 		}
-	} else if current.OwnerThread <= 0 || current.OwnerThread != caller.Thread {
+	} else if current.OwnerThread <= 0 {
 		return refused()
+	} else if current.OwnerThread != caller.Thread {
+		// A closed, failed or gone conversation's reminder wakes the own
+		// thread, which lists it with its note: the current own thread may
+		// cancel it, and nobody else.
+		if !current.OwnerHandedOver || caller.Kind != control.KindSupervisor || caller.CurrentOwnThread != caller.Thread {
+			return refused()
+		}
 	}
 	return reminderCancelEligibility{Number: number}, nil
 }

@@ -250,19 +250,21 @@ func reminderThreadKind(ctx context.Context, tx *store.Tx, scope string, id cont
 
 // cancel cancels reminder id. A session cancels one that its thread set
 // only, and the own thread also one set before reminders kept their
-// thread; any other is refused as one that is not there, so that nothing
-// of another thread's reminder shows. With no thread (Remind), any of the
+// thread and one of a closed, failed or gone conversation, which wakes it;
+// any other is refused as one that is not there, so that nothing of
+// another thread's reminder shows. With no thread (Remind), any of the
 // scope's.
 func (m *Reminders) cancel(ctx context.Context, id int64, from reminderOrigin) (control.RemindAnswer, error) {
 	var due int64
 	err := m.Core.Store.Update(ctx, func(tx *store.Tx) error {
 		var (
-			owner sql.NullInt64
-			state string
-			wake  sql.NullString
+			owner     sql.NullInt64
+			state     string
+			wake      sql.NullString
+			ownReader bool // the own thread's reader gives it (ownsReminder)
 		)
-		err := tx.QueryRowContext(ctx, `SELECT due, thread, state, wake FROM supervisor_reminders WHERE scope = ? AND id = ?`,
-			m.Scope, id).Scan(&due, &owner, &state, &wake)
+		err := tx.QueryRowContext(ctx, `SELECT due, thread, state, wake, `+ownsReminder+` FROM supervisor_reminders r WHERE scope = ? AND id = ?`,
+			0, m.Scope, id).Scan(&due, &owner, &state, &wake, &ownReader)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
@@ -289,11 +291,11 @@ func (m *Reminders) cancel(ctx context.Context, id int64, from reminderOrigin) (
 			var current *reminderCancelSnapshot
 			if found {
 				current = &reminderCancelSnapshot{Reminder: Reminder{Number: id}, Scope: m.Scope, OwnerThread: control.ThreadID(owner.Int64),
-					LegacyScopeOwned: !owner.Valid, State: state, PendingWake: wake.Valid}
+					LegacyScopeOwned: !owner.Valid, OwnerHandedOver: owner.Valid && ownReader, State: state, PendingWake: wake.Valid}
 			}
 			if _, err := assessReminderCancellation(caller, id, current); err != nil {
 				mine := found && state == reminderOpen && (owner.Valid && owner.Int64 == int64(from.thread) ||
-					!owner.Valid && kind == control.KindSupervisor && ownThread == int64(from.thread))
+					(!owner.Valid || ownReader) && kind == control.KindSupervisor && ownThread == int64(from.thread))
 				if mine && wake.Valid {
 					return fmt.Errorf("remind: reminder %d has come due and is being given: it cannot be cancelled any more", id)
 				}

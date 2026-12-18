@@ -266,6 +266,55 @@ func TestCancelOnlyOwnReminders(t *testing.T) {
 	}
 }
 
+// A conversation's reminder wakes the own thread once the conversation is
+// closed, failed or gone, and that wake lists it with its note: the current
+// own thread may cancel it then, and before it may not; no other thread may
+// (#2919).
+func TestOwnThreadCancelsHandedOverReminders(t *testing.T) {
+	for _, state := range []string{"closed", "failed", "removed", "deleted"} {
+		t.Run(state, func(t *testing.T) {
+			ctx := context.Background()
+			c, m := conversationReminders(t, 10)
+			cancel := func(by control.ThreadID, n int64) error {
+				_, err := m.remindFrom(ctx, control.RemindRequest{Cancel: n}, reminderOrigin{thread: by})
+				return err
+			}
+			theirs := setFrom(t, m, older, "older-secret")
+			if err := cancel(own, theirs); err == nil {
+				t.Fatal("the own thread cancelled an open conversation's reminder")
+			} else if want := fmt.Sprintf("remind: no open reminder %d of this thread", theirs); err.Error() != want {
+				t.Fatalf("the own thread cancelling an open conversation's reminder: %q, want %q", err, want)
+			}
+			if state == "deleted" {
+				exec(t, c, `DELETE FROM threads WHERE id = 1`)
+			} else {
+				exec(t, c, fmt.Sprintf(`UPDATE threads SET state = '%s' WHERE id = 1`, state))
+			}
+			if text := prepared(t, c, m, 0, besideNow.Add(time.Hour)); !strings.Contains(text, "older-secret") {
+				t.Fatalf("the own thread's wake does not give the conversation's reminder:\n%s", text)
+			}
+			if err := cancel(newer, theirs); err == nil {
+				t.Fatal("another conversation cancelled the reminder")
+			}
+			// A former own thread does not.
+			exec(t, c, `INSERT INTO threads (id, scope, key, started_by, state, confined, kind, workspace, created_at, updated_at)
+				VALUES (3, 'c1', 'k3', 'p', 'closed', true, 'supervisor', '/root/confined/3', 0, 0)`)
+			if err := cancel(3, theirs); err == nil {
+				t.Fatal("a former own thread cancelled the reminder")
+			}
+			if err := cancel(own, theirs); err != nil {
+				t.Fatalf("the own thread cancelling a %s conversation's reminder: %v", state, err)
+			}
+			if mine, others, err := m.open(ctx, 0); err != nil || len(mine)+len(others) != 0 {
+				t.Fatalf("open after the cancel: %v, %v, %v", mine, others, err)
+			}
+			if err := cancel(own, theirs); err == nil {
+				t.Fatal("cancelled a reminder twice")
+			}
+		})
+	}
+}
+
 // One more than reminders_max open in the scope is refused, whichever
 // thread sets it, and so is one more than half of it set by the
 // conversations together, closed ones too.

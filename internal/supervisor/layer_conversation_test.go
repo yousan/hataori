@@ -31,7 +31,7 @@ func TestLayerSaysWhatAConversationIs(t *testing.T) {
 			"A reminder wakes the thread that set it; when that thread is closed, failed or gone, it wakes the own thread instead."},
 		// TestCancelOnlyOwnReminders
 		{"own-only cancel",
-			"A session cancels only the reminders that its thread set."},
+			"A session cancels only the reminders that wake its thread, so the own thread also those of a closed, failed or gone conversation."},
 		// OpenReminders, projectOpenReminders
 		{"others by number and time alone",
 			"A wake lists the open reminders that wake its thread, with their notes, and the other threads' by number and time alone."},
