@@ -14,8 +14,8 @@ import (
 
 // Hataori's layer says what a conversation is, where its reminders and
 // requests come back, and what is the own thread's only, as the merged
-// runtime has it (#880, #2908). Each sentence is asserted on its own, so
-// removing one fails the test.
+// runtime has it (#880, #2908). Each point's sentence is asserted on its
+// own, so removing one fails the test.
 func TestLayerSaysWhatAConversationIs(t *testing.T) {
 	for _, c := range []struct{ point, want string }{
 		{"a conversation beside others",
@@ -26,22 +26,21 @@ func TestLayerSaysWhatAConversationIs(t *testing.T) {
 			"A conversation is another chat thread of the channel where a person called you, with a session of its own."},
 		{"one text for both kinds",
 			"All are given this same text."},
-		// TestConversationReminderWakesItsConversation,
-		// TestReminderDestinationScopeAndConversations
+		// TestConversationReminderWakesItsConversation
 		{"reminder destination and fallback",
 			"A reminder wakes the thread that set it; when that thread is closed, failed or gone, it wakes the own thread instead."},
 		// TestCancelOnlyOwnReminders
 		{"own-only cancel",
-			"A session cancels only the reminders its own thread set."},
+			"A session cancels only the reminders that its thread set."},
 		// OpenReminders, projectOpenReminders
 		{"others by number and time alone",
-			"A wake lists its own thread's open reminders with their notes, and the other threads' by number and time alone."},
+			"A wake lists the open reminders that wake its thread, with their notes, and the other threads' by number and time alone."},
 		// TestReminderCapOfTheScope
 		{"the half cap for conversations",
 			"The conversations together hold at most half of `reminders_max` open reminders; one more is refused."},
 		// TestDecisionsComeBackToTheirConversation
 		{"request outcomes return to their thread",
-			"The outcome of a proposal or an interrupt request comes back to the thread that made it; when that thread is a conversation that is closed, to the own thread."},
+			"The outcome of a proposal or an interrupt request comes back to the thread that made it; when that thread is a conversation that is closed, failed or gone, to the own thread."},
 		// TestNoticesGoToTheOwnThread, TestLoopGuardCountsInTheOwnThread,
 		// TestAnsweredIsTheOwnThreads, TestStartedByIsTheOwnThread
 		{"the own thread's only",
