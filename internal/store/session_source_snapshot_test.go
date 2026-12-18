@@ -15,9 +15,67 @@ import (
 )
 
 // These fixtures are normalized database facts, not agent/service output.
+func sourceSnapshotFixture(t *testing.T) (*Store, string) {
+	t.Helper()
+	s, root := rebindFixture(t)
+	for _, q := range []string{
+		`UPDATE sessions SET log_start=id*10, screen_offset=id*20`,
+		`INSERT INTO session_files(session_id,path,offset) VALUES(1,'notes.jsonl',40),(2,'sentinel',37)`,
+	} {
+		if _, err := s.DB.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return s, root
+}
+
+// Compare every column, including all session offsets and event metadata.
+func sourceSnapshotState(t *testing.T, s *Store) []string {
+	t.Helper()
+	var state []string
+	for _, q := range []string{
+		`SELECT 'source', * FROM session_io_sources ORDER BY session_id,path`,
+		`SELECT 'read', * FROM session_reads ORDER BY session_id,n`,
+		`SELECT 'proof', * FROM session_read_proofs ORDER BY session_id,n`,
+		`SELECT 'session', * FROM sessions ORDER BY id`,
+		`SELECT 'file', * FROM session_files ORDER BY session_id,path`,
+		`SELECT 'event', * FROM events ORDER BY pos`,
+	} {
+		rows, err := s.DB.Query(q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cols, err := rows.Columns()
+		if err != nil {
+			rows.Close()
+			t.Fatal(err)
+		}
+		for rows.Next() {
+			values := make([]any, len(cols))
+			pointers := make([]any, len(cols))
+			for i := range values {
+				pointers[i] = &values[i]
+			}
+			if err := rows.Scan(pointers...); err != nil {
+				rows.Close()
+				t.Fatal(err)
+			}
+			parts := make([]string, len(values))
+			for i, value := range values {
+				parts[i] = fmt.Sprint(value)
+			}
+			state = append(state, strings.Join(parts, "|"))
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return state
+}
+
 func TestReadSessionSourceCompleteOwnedFacts(t *testing.T) {
-	s, _ := rebindFixture(t)
-	before := rebindSnapshot(t, s)
+	s, _ := sourceSnapshotFixture(t)
+	before := sourceSnapshotState(t, s)
 	want := &SessionSourceSnapshot{Session: 1, Source: rebindOld, Reads: rebindReads()}
 	got, err := s.ReadSessionSource(context.Background(), 1, "")
 	if err != nil || !reflect.DeepEqual(got, want) {
@@ -32,7 +90,7 @@ func TestReadSessionSourceCompleteOwnedFacts(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(again, want) {
 		t.Fatalf("caller changed later snapshot: %+v, %v", again, err)
 	}
-	if rows := rebindSnapshot(t, s); !slices.Equal(rows, before) {
+	if rows := sourceSnapshotState(t, s); !slices.Equal(rows, before) {
 		t.Fatal("reading changed stored rows, including unrelated sentinels")
 	}
 	other, err := s.ReadSessionSource(context.Background(), 1, "notes.jsonl")
@@ -46,16 +104,16 @@ func TestReadSessionSourceCompleteOwnedFacts(t *testing.T) {
 }
 
 func TestReadSessionSourceEmptyReads(t *testing.T) {
-	s, _ := rebindFixture(t)
+	s, _ := sourceSnapshotFixture(t)
 	if _, err := s.DB.Exec(`DELETE FROM session_reads WHERE session_id=1 AND path=''`); err != nil {
 		t.Fatal(err)
 	}
-	before := rebindSnapshot(t, s)
+	before := sourceSnapshotState(t, s)
 	got, err := s.ReadSessionSource(context.Background(), 1, "")
 	if err != nil || got == nil || got.Source != rebindOld || len(got.Reads) != 0 {
 		t.Fatalf("empty reads = %+v, %v", got, err)
 	}
-	if !slices.Equal(rebindSnapshot(t, s), before) {
+	if !slices.Equal(sourceSnapshotState(t, s), before) {
 		t.Fatal("reading empty evidence changed rows")
 	}
 }
@@ -78,18 +136,18 @@ func TestReadSessionSourceRefusesWithoutFacts(t *testing.T) {
 		{name: "scan failure", session: 1, setup: `UPDATE session_reads SET end='invalid' WHERE session_id=1 AND n=3`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s, _ := rebindFixture(t)
+			s, _ := sourceSnapshotFixture(t)
 			if tc.setup != "" {
 				if _, err := s.DB.Exec(tc.setup); err != nil {
 					t.Fatal(err)
 				}
 			}
-			before := rebindSnapshot(t, s)
+			before := sourceSnapshotState(t, s)
 			got, err := s.ReadSessionSource(context.Background(), tc.session, tc.path)
 			if err == nil || got != nil {
 				t.Fatalf("refusal = %+v, %v; want nil snapshot and error", got, err)
 			}
-			if !slices.Equal(rebindSnapshot(t, s), before) {
+			if !slices.Equal(sourceSnapshotState(t, s), before) {
 				t.Fatal("refused read changed rows")
 			}
 		})
@@ -205,8 +263,8 @@ func snapshotReader(t *testing.T, s *Store, hooks *snapshotHooks) *Store {
 }
 
 func TestReadSessionSourceConsistentAcrossConnections(t *testing.T) {
-	s, _ := rebindFixture(t)
-	before := rebindSnapshot(t, s)
+	s, _ := sourceSnapshotFixture(t)
+	before := sourceSnapshotState(t, s)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	var writeErr error
@@ -237,7 +295,7 @@ func TestReadSessionSourceConsistentAcrossConnections(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("mixed snapshot: %+v, %v; want before-write facts %+v", got, err, want)
 	}
-	afterWrite := rebindSnapshot(t, s)
+	afterWrite := sourceSnapshotState(t, s)
 	want.Source = rebindNew
 	want.Reads[0].Proof.Source = rebindNew
 	want.Reads[1].Proof.Source = rebindNew
@@ -249,7 +307,7 @@ func TestReadSessionSourceConsistentAcrossConnections(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("new snapshot: %+v, %v; want after-write facts %+v", got, err, want)
 	}
-	if !slices.Equal(rebindSnapshot(t, s), afterWrite) {
+	if !slices.Equal(sourceSnapshotState(t, s), afterWrite) {
 		t.Fatal("reader changed rows after concurrent write")
 	}
 	unrelated := func(rows []string) []string {
@@ -274,8 +332,8 @@ func TestReadSessionSourceFailedAndCancelledReads(t *testing.T) {
 	failed := errors.New("injected snapshot failure")
 	for _, mode := range []string{"cancel before", "cancel after source", "query", "iteration", "close", "commit"} {
 		t.Run(mode, func(t *testing.T) {
-			s, _ := rebindFixture(t)
-			before := rebindSnapshot(t, s)
+			s, _ := sourceSnapshotFixture(t)
+			before := sourceSnapshotState(t, s)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			hooks := &snapshotHooks{}
@@ -301,7 +359,7 @@ func TestReadSessionSourceFailedAndCancelledReads(t *testing.T) {
 			if got != nil || !errors.Is(err, wantErr) {
 				t.Fatalf("failed read = %+v, %v; want nil and %v", got, err, wantErr)
 			}
-			if !slices.Equal(rebindSnapshot(t, s), before) {
+			if !slices.Equal(sourceSnapshotState(t, s), before) {
 				t.Fatal("failed read changed stored rows")
 			}
 			// Also prove the connection/transaction was released on failure.
