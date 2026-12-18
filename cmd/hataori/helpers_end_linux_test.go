@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -176,4 +177,208 @@ func startedBy(t *testing.T, since time.Time) []string {
 		out = append(out, e.Name()+" "+string(bytes.ReplaceAll(bytes.TrimRight(cmdline, "\x00"), []byte{0}, []byte(" "))))
 	}
 	return out
+}
+
+// The copies of the test binary that a take-in rig and a terminal outside
+// tmux run under names of their own, the hooks the agent copy starts, the
+// rig's tmux server and the holder's command end with the test binary,
+// when its timeout kills it and when a signal kills it, which run no
+// t.Cleanup (#2937). The test binary runs one test that uses the fixture,
+// which holds once it runs; what it started is found by the run it is
+// marked with, and is gone within 60 s after the binary ended. A tmux
+// server and a process started beside the binary run on.
+func TestFixtureCopiesEndWithTheTestBinary(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatal("no tmux")
+		}
+		t.Skip("no tmux")
+	}
+	for _, f := range []struct {
+		kind, run string
+		want      []string // executables that run once the fixture holds
+	}{
+		{"take-in", "^TestTakeInAWindowAndReleaseIt$", []string{"person-agent", "tmux"}},
+		{"terminal outside tmux", "^TestDashboardHostTerminalsRoute$", []string{"terminal-holder", "sleep"}},
+	} {
+		for _, killed := range []bool{false, true} {
+			name := f.kind + ", killed by its timeout"
+			if killed {
+				name = f.kind + ", killed by a signal"
+			}
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				dir := t.TempDir()
+				sentinel := startSentinel(t, dir)
+				ready := filepath.Join(dir, "ready")
+				timeout := "10m"
+				if !killed {
+					timeout = "45s" // long enough for the fixture to come up on a slow runner
+				}
+				var out bytes.Buffer
+				cmd := exec.Command(os.Args[0], "-test.run="+f.run, "-test.count=1", "-test.timeout="+timeout)
+				// What the binary leaves, its copies too, is removed after it.
+				// The directory is short: sockets go in it.
+				tmp, err := os.MkdirTemp("", "hx")
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { os.RemoveAll(tmp) })
+				cmd.Env = append(os.Environ(), holdEnv+"="+f.kind+" "+ready, "TMPDIR="+tmp)
+				cmd.Stdout, cmd.Stderr = &out, &out
+				if err := cmd.Start(); err != nil {
+					t.Fatal(err)
+				}
+				var ended error
+				exited := make(chan struct{})
+				go func() { ended = cmd.Wait(); close(exited) }()
+				t.Cleanup(func() { cmd.Process.Kill(); <-exited })
+				var running []string
+				for deadline := time.Now().Add(time.Minute); ; time.Sleep(50 * time.Millisecond) {
+					if _, err := os.Stat(ready); err == nil {
+						running = markedBy(t, cmd.Process.Pid)
+						if hasExecutables(running, f.want) {
+							break
+						}
+					}
+					select {
+					case <-exited:
+						t.Fatalf("the test binary ended before its fixture held: %v\n%s", ended, out.String())
+					default:
+					}
+					if time.Now().After(deadline) {
+						t.Fatalf("the fixture did not hold, with %q running; found %q:\n%s", f.want, running, out.String())
+					}
+				}
+				t.Logf("running when the test binary ends:\n%s", strings.Join(running, "\n"))
+				if killed {
+					cmd.Process.Kill()
+				}
+				<-exited
+				timedOut := strings.Contains(out.String(), "panic: test timed out after "+timeout)
+				if ended == nil || timedOut == killed {
+					t.Fatalf("the test binary: %v, timed out %v:\n%s", ended, timedOut, out.String())
+				}
+				var left []string
+				for deadline := time.Now().Add(60 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+					if left = markedBy(t, cmd.Process.Pid); len(left) == 0 {
+						break
+					}
+					if time.Now().After(deadline) {
+						for _, p := range left {
+							pid, _ := strconv.Atoi(strings.Fields(p)[0])
+							syscall.Kill(pid, syscall.SIGKILL)
+						}
+						t.Fatalf("60 s after the test binary ended, what its fixture started runs:\n%s", strings.Join(left, "\n"))
+					}
+				}
+				sentinel.check(t)
+			})
+		}
+	}
+}
+
+// markedBy returns the processes that carry runMarkerEnv for the test run
+// pid, and have not ended, each as its pid, its executable and its command
+// line.
+func markedBy(t *testing.T, pid int) []string {
+	t.Helper()
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, e := range entries {
+		p, err := strconv.Atoi(e.Name())
+		if err != nil || p == os.Getpid() {
+			continue
+		}
+		env, err := os.ReadFile(filepath.Join("/proc", e.Name(), "environ"))
+		if err != nil {
+			continue
+		}
+		marked := false
+		for _, kv := range bytes.Split(env, []byte{0}) {
+			if v, ok := bytes.CutPrefix(kv, []byte(runMarkerEnv+"=")); ok {
+				run, _, ok := markedRun(string(v))
+				marked = ok && run == pid
+			}
+		}
+		if !marked || proctest.Ended(p) {
+			continue
+		}
+		exe, _ := os.Readlink(filepath.Join("/proc", e.Name(), "exe"))
+		cmdline, _ := os.ReadFile(filepath.Join("/proc", e.Name(), "cmdline"))
+		out = append(out, fmt.Sprintf("%d %s %s", p, exe, bytes.ReplaceAll(bytes.TrimRight(cmdline, "\x00"), []byte{0}, []byte(" "))))
+	}
+	return out
+}
+
+// hasExecutables reports whether processes, as markedBy gives them, run
+// each of the executables named.
+func hasExecutables(processes, names []string) bool {
+	for _, name := range names {
+		found := false
+		for _, p := range processes {
+			if f := strings.Fields(p); len(f) > 1 && filepath.Base(f[1]) == name {
+				found = true
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
+// sentinel is what runs beside a test binary: a tmux server of its own,
+// with a pane, and a process in a group of its own.
+type sentinel struct {
+	socket       string
+	server, pane int
+	sleep        *exec.Cmd
+}
+
+func startSentinel(t *testing.T, dir string) sentinel {
+	t.Helper()
+	s := sentinel{socket: filepath.Join(dir, "s")}
+	tmux := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("tmux", append([]string{"-S", s.socket, "-f", "/dev/null"}, args...)...)
+		cmd.Env = tmuxEnv()
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("tmux %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	t.Cleanup(func() {
+		kill := exec.Command("tmux", "-S", s.socket, "kill-server")
+		kill.Env = tmuxEnv()
+		kill.Run()
+	})
+	tmux("new-session", "-d", "-s", "sentinel", "exec sleep 600")
+	f := strings.Fields(tmux("display-message", "-p", "-t", "sentinel", "#{pid} #{pane_pid}"))
+	if len(f) != 2 {
+		t.Fatalf("the sentinel server: %q", f)
+	}
+	s.server, _ = strconv.Atoi(f[0])
+	s.pane, _ = strconv.Atoi(f[1])
+	s.sleep = exec.Command("sleep", "600")
+	s.sleep.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := s.sleep.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.sleep.Process.Kill(); s.sleep.Wait() })
+	return s
+}
+
+// check fails the test when a process of the sentinel ended.
+func (s sentinel) check(t *testing.T) {
+	t.Helper()
+	for what, pid := range map[string]int{"tmux server": s.server, "pane": s.pane, "process": s.sleep.Process.Pid} {
+		if pid <= 1 || proctest.Ended(pid) {
+			t.Errorf("the %s started beside the test binary ended", what)
+		}
+	}
 }
