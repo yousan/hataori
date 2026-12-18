@@ -248,10 +248,12 @@ func TestAgentSwitchThroughTheDaemonKeepsTheThreadAndItsWork(t *testing.T) {
 
 	// switchTo switches the idle thread to agent with key, and checks that
 	// the agent's adapter started one new program, in the workspace, in a
-	// new native conversation, whose one input is the thread's handoff.
+	// new native conversation, whose one input is the thread's handoff,
+	// with the workspace's branch and head commit (#2932).
 	switchTo := func(f switchAgentFake, agentName, key string) (int64, switchStart) {
 		t.Helper()
-		want, err := handoff.Compose(ctx, p.db(t), control.ThreadID(thread), handoff.Facts{Branch: switchBranch})
+		head := strings.TrimSpace(switchGit(t, ws, "rev-parse", "HEAD"))
+		want, err := handoff.Compose(ctx, p.db(t), control.ThreadID(thread), handoff.Facts{Branch: switchBranch, Head: head})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -289,7 +291,7 @@ func TestAgentSwitchThroughTheDaemonKeepsTheThreadAndItsWork(t *testing.T) {
 		if len(ins) != 1 || ins[0] != want {
 			t.Fatalf("the replacement's inputs %q, want the one handoff %q", ins, want)
 		}
-		for _, part := range []string{switchHandoffStart, switchHistoryRead, "Branch: " + switchBranch} {
+		for _, part := range []string{switchHandoffStart, switchHistoryRead, "Branch: " + switchBranch, "Head commit: " + head} {
 			if !strings.Contains(ins[0], part) {
 				t.Fatalf("the handoff has no %q:\n%s", part, ins[0])
 			}

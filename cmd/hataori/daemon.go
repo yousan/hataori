@@ -283,6 +283,8 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		return err
 	}
 	c.CanOmitProjectSettings = func(name string) bool { return agent.CanOmitProjectSettings(adapters[name]) }
+	// An owner's switch hands off what a fallback move does (#2932).
+	c.HandoffFacts = fallbackFacts(maker, forges, lg)
 	for _, machine := range cfg.Machines {
 		if machine.Key == instance.LocalMachine {
 			c.LocalAgents = machine.Agents
@@ -769,7 +771,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		fbCtx, fbCancel := context.WithCancel(ctx)
 		fbDone := make(chan struct{})
 		defer func() { fbCancel(); <-fbDone }()
-		fb := &core.WorkerFallbacks{Core: c, Facts: fallbackFacts(maker, forges, lg), Log: lg}
+		fb := &core.WorkerFallbacks{Core: c, Facts: c.HandoffFacts, Log: lg}
 		go func() {
 			defer close(fbDone)
 			fb.Run(fbCtx)
