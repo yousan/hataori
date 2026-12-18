@@ -20,6 +20,9 @@ var adversarialReasonValues = []string{
 	"<@123>",
 	"{{.x}}",
 	"{{.reason}}",
+	// Names every parameter of the entries tested, so a renderer that
+	// substitutes one parameter's value into another's shows.
+	"{{.plugin}} {{.point}} {{.state}} {{.thread}} {{.detail}} {{.reason}}",
 }
 
 // paramSentinel stands in for an adversarial value: plain letters that
@@ -42,10 +45,6 @@ func checkLiteralParam(t *testing.T, what, value, got, shaped string) {
 	}
 	if n := strings.Count(got, value); n != 1 {
 		t.Errorf("%s: value %q appears %d times in %q, want once", what, value, n, got)
-	}
-	// What text/template prints for {{.x}}, a key no renderer is given.
-	if strings.Contains(got, "<no value>") {
-		t.Errorf("%s: value %q was expanded: %q", what, value, got)
 	}
 }
 
@@ -72,8 +71,8 @@ func TestProposalReasonKeepsParametersLiteral(t *testing.T) {
 				return eventData{ReasonCode: "plugin_stopped", ReasonParams: params}
 			}
 			shaped := f.proposalReason("s", with(paramSentinel))
+			what := "plugin_stopped " + param + ", " + language
 			for _, v := range adversarialReasonValues {
-				what := "plugin_stopped " + param + ", " + language
 				checkLiteralParam(t, what, v, f.proposalReason("s", with(v)), shaped)
 			}
 		}
@@ -96,10 +95,32 @@ func TestReopenRefusedKeepsParametersLiteral(t *testing.T) {
 				return &control.ReopenRefused{Reason: "the words", Code: c.code, Params: map[string]string{c.param: v}}
 			}
 			shaped := f.reopenRefusedText("s", with(paramSentinel))
+			what := c.code + " " + c.param + ", " + language
 			for _, v := range adversarialReasonValues {
-				what := c.code + " " + c.param + ", " + language
 				checkLiteralParam(t, what, v, f.reopenRefusedText("s", with(v)), shaped)
 			}
+		}
+	}
+}
+
+// The whole line, written out here, shows each value with nothing around it
+// that the catalog does not put there: the sentinel check above takes the
+// line's frame from the renderer, so it cannot see a renderer that wraps
+// every value the same way.
+func TestReasonLinesWrapNoParameter(t *testing.T) {
+	const v = "<@123> **{{.plugin}} {{.reason}}**"
+	for _, c := range []struct{ language, got, want string }{
+		{"en", reasonScopes["en"].proposalReason("s", eventData{ReasonCode: "plugin_stopped", ReasonParams: map[string]string{"plugin": v, "point": "@everyone"}}),
+			"the plugin " + v + " stopped it at @everyone"},
+		{"ja", reasonScopes["ja"].proposalReason("s", eventData{ReasonCode: "plugin_stopped", ReasonParams: map[string]string{"plugin": v, "point": "@everyone"}}),
+			"プラグイン " + v + " が @everyone で操作を停止しました"},
+		{"en", reasonScopes["en"].reopenRefusedText("s", &control.ReopenRefused{Code: "not_closed", Params: map[string]string{"state": v}}),
+			"Not reopened: the thread is " + v + ", not closed"},
+		{"ja", reasonScopes["ja"].reopenRefusedText("s", &control.ReopenRefused{Code: "other_supervisor", Params: map[string]string{"thread": v}}),
+			"開き直しませんでした: このスコープの別のスーパーバイザーのスレッド " + v + " が開いています。同時に開けるのは一つだけです"},
+	} {
+		if c.got != c.want {
+			t.Errorf("%s:\n got %q\nwant %q", c.language, c.got, c.want)
 		}
 	}
 }
@@ -109,7 +130,7 @@ func TestReopenRefusedKeepsParametersLiteral(t *testing.T) {
 // reason into "Not reopened: {{.reason}}", does not substitute it again.
 // The lines are written out here, not derived from the renderer.
 func TestReopenRefusedDoesNotRenderTheDetailTwice(t *testing.T) {
-	const detail = "open {{.reason}}: \"<@123>\" & **{{.x}}**\nnext"
+	const detail = "open {{.reason}} {{.detail}}: \"<@123>\" & **{{.x}}**\nnext"
 	for _, c := range []struct{ code, language, want string }{
 		{"restore_failed", "en", "Not reopened: its directory could not be taken back from trash: " + detail},
 		{"restore_failed", "ja", "開き直しませんでした: ディレクトリをゴミ箱から復元できませんでした: " + detail},
