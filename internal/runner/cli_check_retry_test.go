@@ -11,14 +11,14 @@ import (
 	"github.com/yousan/hataori/internal/agent"
 )
 
-// uncheckedCLI is an adapter whose CLI reads as a version without captures.
-type uncheckedCLI struct {
+// uncheckedAdapter is an adapter whose CLI reads as a version without captures.
+type uncheckedAdapter struct {
 	agent.Adapter
 	version string
 }
 
-func (a uncheckedCLI) CLIVersion(context.Context) (string, error) { return a.version, nil }
-func (a uncheckedCLI) CheckedVersion(string) bool                 { return false }
+func (a uncheckedAdapter) CLIVersion(context.Context) (string, error) { return a.version, nil }
+func (a uncheckedAdapter) CheckedVersion(string) bool                 { return false }
 
 // A notice about an unchecked CLI that could not be queued leaves the
 // version unrecorded: the next read tells again with the same key, and once
@@ -28,7 +28,7 @@ func TestUncheckedCLIRetriedAfterFailedTell(t *testing.T) {
 	var keys []string
 	fail := true
 	r := &Runner{Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Adapters: map[string]agent.Adapter{"fake": uncheckedCLI{version: "2.1.999"}},
+		Adapters: map[string]agent.Adapter{"fake": uncheckedAdapter{version: "2.1.999"}},
 		TellUncheckedCLI: func(_ context.Context, key string, n UncheckedCLI) error {
 			if n != (UncheckedCLI{Agent: "fake", Version: "2.1.999"}) {
 				t.Errorf("told %+v", n)

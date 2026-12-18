@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"strings"
 	"testing"
 )
 
@@ -22,12 +23,13 @@ func TestUncheckedCLINoticeRenderErrorQueuesNothing(t *testing.T) {
 		return n
 	}
 
-	if err := f.fe.TellOwnerUncheckedCLI(ctx, key, "agent-x", "2.1.999"); err == nil {
-		t.Fatal("an invalid instance language rendered a notice")
+	if err := f.fe.TellOwnerUncheckedCLI(ctx, key, "agent-x", "2.1.999"); err == nil || !strings.Contains(err.Error(), "unsupported instance language") {
+		t.Fatalf("an invalid instance language: %v, want the language error", err)
 	}
 	if n, k := count("chat_outbox"), count("chat_notices"); n != 0 || k != 0 {
 		t.Fatalf("a render error queued %d posts and used %d keys", n, k)
 	}
+	// Secondary: with nothing queued, nothing can be posted later either.
 	if posts, _ := f.dmPosts(); len(posts) != 0 {
 		t.Fatalf("a render error posted %+v", posts)
 	}
