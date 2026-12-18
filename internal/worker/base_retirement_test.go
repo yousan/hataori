@@ -176,12 +176,13 @@ func TestWorkerRetiresObsoleteCheckoutBases(t *testing.T) {
 	// Retired bases leave trash only after the retention.
 	waitFor(t, "third base retired", func() bool { return trashed() == 3 })
 	// A registered workspace's trash leaves only through the main's purge.
-	if rec := f.receipt(f.request("remove", "remove-base", &firstTarget, workerproto.Workspace{Workspace: firstHandle})); rec.State != "complete" {
-		t.Fatal(rec)
+	removed := f.receipt(f.request("remove", "remove-base", &firstTarget, workerproto.Workspace{Workspace: firstHandle}))
+	if removed.State != "complete" || removed.Result == nil {
+		t.Fatal(removed)
 	}
 	offset.Store(int64(2 * time.Minute))
 	waitFor(t, "retired bases purged after retention", func() bool { return trashed() == 0 })
-	if _, err := os.Stat(filepath.Join(f.r.trashPath(firstHandle), "file.txt")); err != nil {
+	if _, err := os.Stat(filepath.Join(f.r.trashPath(removed.Result.Trash), "file.txt")); err != nil {
 		t.Fatal("the base purge reached a registered workspace's trash:", err)
 	}
 	if current, retiring := baseNames(); len(current) != 1 || len(retiring) != 0 {
