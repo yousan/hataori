@@ -11,10 +11,11 @@ import (
 // test. The comment of each row names the runtime test that proves it.
 func TestLayerSaysWhatAnOutsideMarkDoes(t *testing.T) {
 	for _, c := range []struct{ point, want string }{
-		// TestOutsideMarkSurvivesSleepReopenRestartAndReplacement
+		// TestOutsideInputAndMarkCommitTogether
 		{"outside text marks the conversation",
 			"after hataori gives a conversation outside text, that conversation is marked."},
-		// TestOutsideMarkAtSendAcceptanceMakesAProposal
+		// TestOutsideMarkAtSendAcceptanceMakesAProposal (sends),
+		// TestOutsideMarkSurvivesSleepReopenRestartAndReplacement (starts)
 		{"starts and sends become proposals under act",
 			"Under `act`, a marked conversation's starts and sends become proposals."},
 		// TestOutsideFilesRefuseUserFilesAndEveryWriteUnderAct
@@ -45,7 +46,7 @@ func TestLayerKeepsTheOutsideMarkApart(t *testing.T) {
 	if strings.Contains(point, "supervisor's") {
 		t.Errorf("the outside-text point mixes in the supervisor's message mark: %s", point)
 	}
-	for _, pending := range []string{"leave", "left", "recorded", "record"} {
+	for _, pending := range []string{"leave", "left", "record"} {
 		if strings.Contains(strings.ToLower(point), pending) {
 			t.Errorf("the outside-text point says %q, of a rule whose runtime is not merged: %s", pending, point)
 		}
