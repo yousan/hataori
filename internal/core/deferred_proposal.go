@@ -73,7 +73,7 @@ func (d *DeferredInputs) answerProposal(ctx context.Context, a *api, req control
 			return ErrForbidden
 		}
 		allow := ans.Allow || (len(ans.Choices) == 1 && ans.Choices[0] == "approve")
-		outcome, reason, next := proposalRefused, "", "refused"
+		outcome, reason, next := proposalRefused, proposalReason{}, "refused"
 		if allow {
 			r.payload.ApprovedBy, r.payload.ApprovedFrom = a.caller.Principal, a.caller.From
 			_, e = d.authorityTx(ctx, tx, r, true)
@@ -88,7 +88,7 @@ func (d *DeferredInputs) answerProposal(ctx context.Context, a *api, req control
 			if e == nil {
 				outcome, next = proposalRun, "queued"
 			} else {
-				outcome, reason = proposalFailed, "deferred authorization or target changed"
+				outcome, reason = proposalFailed, proposalReason{"deferred_changed", nil, "deferred authorization or target changed"}
 			}
 		}
 		if next == "queued" {
@@ -111,7 +111,7 @@ func (d *DeferredInputs) answerProposal(ctx context.Context, a *api, req control
 		// Record this human decision before transitionTx cancels any still
 		// open proposal. Refusal/failed approval must retain the real outcome
 		// and decider rather than looking like an automatic cancellation.
-		if e = d.transitionTx(ctx, tx, &r, next, reason); e != nil {
+		if e = d.transitionTx(ctx, tx, &r, next, reason.text); e != nil {
 			return e
 		}
 		data := map[string]any{"request": req, "number": number, "action": "send", "allow": allow, "outcome": outcome, "target": r.Target, "deferred": id, "principal": a.caller.Principal}
@@ -124,8 +124,13 @@ func (d *DeferredInputs) answerProposal(ctx context.Context, a *api, req control
 		if link != nil {
 			data["link"] = link
 		}
-		if reason != "" {
-			data["reason"] = reason
+		if reason.text != "" {
+			data["reason"] = reason.text
+		}
+		if reason.code != "" {
+			// Since 4.24, as for an immediate proposal: the same reason as
+			// a stable code; reason keeps its words.
+			data["reason_code"] = reason.code
 		}
 		raw, _ := json.Marshal(data)
 		_, e = tx.Append(ctx, control.Event{Thread: thread, Time: d.Core.now(), Kind: "proposal_answered", Data: raw})

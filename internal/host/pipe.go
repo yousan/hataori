@@ -102,10 +102,10 @@ func Pipe(stateDir string, r io.Reader) error {
 
 // PipeSince returns what a Pipe of stateDir wrote after position from, as
 // far as the log still keeps it, and the position at its end: as Screen
-// does for the host's own terminal.
+// does for the host's own terminal. The log may be compressed (ReadKept).
 func PipeSince(stateDir string, from uint64) ([]byte, uint64) {
 	unlock := lockStart(stateDir, unix.LOCK_SH)
-	b, err := os.ReadFile(filepath.Join(stateDir, TerminalLog))
+	b, err := ReadKept(filepath.Join(stateDir, TerminalLog))
 	sb, _ := os.ReadFile(filepath.Join(stateDir, StartFile))
 	unlock()
 	if err != nil {
