@@ -266,27 +266,33 @@ func (f *FrontEnd) direct(in surface.Inbound) {
 	code := strings.TrimSpace(in.Text)
 	switch {
 	case len(waiting) == 0:
-		f.postDirect(f.context(), "Not waiting for a code.")
+		f.postDirect(f.context(), f.loginReplyText(notWaitingReply))
 		return
 	case len(waiting) > 1:
 		// A code given to the wrong login is refused there, and is spent.
-		f.postDirect(f.context(), "More than one login waits for a code: send it as a reply to the message whose link you used.")
+		f.postDirect(f.context(), f.loginReplyText(loginReply{"login.direct.several_waiting", nil,
+			"More than one login waits for a code: send it as a reply to the message whose link you used."}))
 		return
 	case code == "" || strings.IndexFunc(code, func(c rune) bool { return unicode.IsSpace(c) || !unicode.IsPrint(c) }) >= 0:
-		f.postDirect(f.context(), "That does not look like a code: a code is one word without spaces.")
+		f.postDirect(f.context(), f.loginReplyText(loginReply{"login.direct.not_a_code", nil,
+			"That does not look like a code: a code is one word without spaces."}))
 		return
 	}
 	if f.Relay == nil {
-		f.postDirect(f.context(), "Not waiting for a code.")
+		f.postDirect(f.context(), f.loginReplyText(notWaitingReply))
 		return
 	}
 	// The relay tells how the code went (a refusal, or the end).
 	k := waiting[0]
 	if err := f.Relay.Code(f.context(), f.from(in.Author), k.agent, k.outage, code); err != nil {
 		f.Log.Warn("chat: the relay took no code", "agent", k.agent, "outage", k.outage, "err", err)
-		f.postDirect(f.context(), "The code was not taken: "+err.Error())
+		f.postDirect(f.context(), f.loginReplyText(loginReply{"login.direct.code_not_taken",
+			map[string]string{"error": err.Error()}, "The code was not taken: " + err.Error()}))
 	}
 }
+
+// notWaitingReply is the reply to a code when no login waits for one.
+var notWaitingReply = loginReply{"login.direct.not_waiting", nil, "Not waiting for a code."}
 
 // waitingLogins returns the logins that wait for a code.
 func (f *FrontEnd) waitingLogins() []loginKey {
@@ -354,7 +360,8 @@ func (f *FrontEnd) Choice(s surface.Selection) {
 	}
 	if err := f.Relay.Start(f.context(), f.from(s.Author), k.agent, k.outage); err != nil {
 		f.Log.Warn("chat: a new sign-in link failed", "agent", k.agent, "outage", k.outage, "err", err)
-		f.postDirect(f.context(), "No new link: "+err.Error())
+		f.postDirect(f.context(), f.loginReplyText(loginReply{"login.direct.no_new_link",
+			map[string]string{"error": err.Error()}, "No new link: " + err.Error()}))
 	}
 }
 

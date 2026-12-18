@@ -37,6 +37,7 @@ func text(name string, t FieldType) Field {
 // of its data. docs/protocol.md describes the same, field by field, and a
 // test keeps the two equal. The store refuses an event that does not match.
 var EventKinds = map[EventKind][]Field{
+	"agent_switch":         {req("agent", String), req("state", String), opt("reason", String)},
 	"machine_availability": {req("machine", String), req("state", String), req("since", Integer), req("reason", String)},
 	"machine_action":       {req("action", String), req("state", String), req("reason", String), opt("reason_code", String)},
 	"placement":            {req("machine", String), req("pending", Boolean), req("reason", String)},

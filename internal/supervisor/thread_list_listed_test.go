@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -172,6 +173,45 @@ func TestListThreadsWithholdsMarkedThreads(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("after a restart", listedCore(t, st))
+}
+
+// Unlike read_thread, listing a marked producer withholds its text and
+// leaves the caller's conversation marks exactly as they were.
+func TestListThreadsDoesNotMarkReader(t *testing.T) {
+	for _, alreadyMarked := range []bool{false, true} {
+		t.Run(fmt.Sprintf("already-marked=%t", alreadyMarked), func(t *testing.T) {
+			s := readSessions(t, t.TempDir())
+			readFixture(t, s, true)
+			var want []control.OutsideText
+			if alreadyMarked {
+				want = []control.OutsideText{{Kind: "file", ID: "earlier-read"}}
+				if err := s.Core.Store.Update(context.Background(), func(tx *store.Tx) error {
+					return store.MarkConversation(context.Background(), tx, 1, "", want)
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			m := &MCP{Scope: "c1", Dial: func() (control.API, error) { return s.API("c1", 1), nil }}
+			for _, args := range []string{`{}`, `{"state":"all"}`} {
+				out, isErr := call(t, m, ToolList, args)
+				if isErr {
+					t.Fatal(out)
+				}
+				var worker string
+				for _, line := range strings.Split(out, "\n") {
+					if strings.HasPrefix(line, "#2 ") {
+						worker = line
+					}
+				}
+				if worker != "#2 idle, kind ordinary; "+listWithheld {
+					t.Fatalf("list_threads %s gave retained text or lost the worker: %q", args, worker)
+				}
+				if marks := readerMarks(t, s); !slices.Equal(marks, want) {
+					t.Fatalf("list_threads %s changed reader marks: %v, want %v", args, marks, want)
+				}
+			}
+		})
+	}
 }
 
 // The reader answers only the producers of its own listing, and a thread

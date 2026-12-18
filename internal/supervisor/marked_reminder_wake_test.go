@@ -1,0 +1,221 @@
+package supervisor
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/core"
+	"github.com/yousan/hataori/internal/store"
+)
+
+// sentWake is one Send of a waker: its key and its input.
+type sentWake struct {
+	key string
+	in  control.Input
+}
+
+// recordingSend is the supervisor's caller whose Send of a wake is accepted
+// and recorded, input and all.
+type recordingSend struct {
+	control.API
+	sent *[]sentWake
+}
+
+func (a recordingSend) Send(_ context.Context, _ control.ThreadID, key string, in control.Input, _ control.Busy) error {
+	*a.sent = append(*a.sent, sentWake{key: key, in: in})
+	return nil
+}
+
+// markedSource is the outside source that marks the turn setting a marked
+// reminder in these tests.
+var markedSource = []control.OutsideText{{Kind: "message", ID: "marked-source"}}
+
+// markedReminderStore is scope c1 with its own thread idle and an open
+// conversation older, both of whose current conversations are marked by
+// markedSource after the own thread set a reminder with "clean-note". A
+// worker's turn end is stored at 10. setMarked sets a reminder from the
+// marked turn of id, with note; all are due ten minutes after besideNow.
+func markedReminderStore(t *testing.T) (c *core.Core, m *Reminders, clean int64, setMarked func(id control.ThreadID, note string) int64) {
+	t.Helper()
+	ctx := context.Background()
+	c = remindStore(t)
+	beside(t, c, control.Idle, control.Idle, "")
+	exec(t, c, `INSERT INTO supervisor_wakes (scope, pos) VALUES ('c1', 0)`,
+		`INSERT INTO events (pos, scope, thread, thread_id, time, kind, data) VALUES (10, 'c1', '', 2, 0, 'turn_ended', '{"outcome":"completion","session":3,"turn":7}')`)
+	m = NewReminders(c, "c1", 20, c.Log)
+	m.Clock = at(besideNow)
+	clean = setFrom(t, m, own, "clean-note")
+	key := "originating-turn"
+	exec(t, c, `INSERT INTO sessions (id, thread_id, agent, state, outside_key, created_at, updated_at)
+		VALUES (1, 1, 'fake', 'idle', 'originating-turn', 0, 0), (5, 5, 'fake', 'idle', 'originating-turn', 0, 0)`)
+	for _, id := range []control.ThreadID{own, older} {
+		if err := c.Store.Update(ctx, func(tx *store.Tx) error {
+			return store.MarkConversation(ctx, tx, id, key, markedSource)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setMarked = func(id control.ThreadID, note string) int64 {
+		t.Helper()
+		a, err := m.remindFrom(ctx, control.RemindRequest{Delay: 600, Note: note}, reminderOrigin{thread: id, key: &key})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a.Number
+	}
+	return c, m, clean, setMarked
+}
+
+// markedReminderWaking is the own thread's reader of scope c1 a minute
+// after the reminders of markedReminderStore are due, having read up to
+// read, whose Sends are recorded in sent. It has read the reminders, as
+// Waker.run does when it starts.
+func markedReminderWaking(t *testing.T, c *core.Core, m *Reminders, read uint64, sent *[]sentWake) *waking {
+	t.Helper()
+	w := &Waker{Core: c, Scope: "c1", Owner: "owner", Reminders: m, Log: c.Log, ThreadsMax: 20,
+		Clock: limitClock{at(besideNow.Add(11 * time.Minute))}}
+	r := newWaking(w)
+	r.api = recordingSend{API: c.As(control.Caller{Principal: "owner", Scopes: []string{"c1"}, May: control.OpRead | control.OpSend, NoAnswer: true}), sent: sent}
+	r.read = read
+	if err := r.remind(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func givenReminders(t *testing.T, c *core.Core) []int64 {
+	t.Helper()
+	rows, err := c.Store.DB.Query(`SELECT id FROM supervisor_reminders WHERE scope = 'c1' AND state = 'given' ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []int64
+	for rows.Next() {
+		var n int64
+		if err := rows.Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
+// A reminder set by a marked turn that falls due with a clean reminder and
+// a worker's turn end, or a decision, is kept out of their wake, which goes
+// unmarked and lists it as open by number and time; it comes next, in a wake
+// of its own that carries its marks.
+// Each is given once (#2601).
+func TestMarkedReminderComesInAWakeOfItsOwn(t *testing.T) {
+	for _, with := range []string{"turn end", "decision"} {
+		t.Run(with, func(t *testing.T) {
+			ctx := context.Background()
+			c, m, clean, setMarked := markedReminderStore(t)
+			marked := setMarked(own, "marked-note")
+			var sent []sentWake
+			r := markedReminderWaking(t, c, m, 10, &sent)
+			if with == "turn end" {
+				r.ended[worker] = turnEnd(10, worker)
+			} else {
+				r.decided = []control.Event{{Pos: 10, Scope: "c1", Thread: own, Kind: ProposalAnswered,
+					Data: []byte(`{"number":1,"action":"start","outcome":"approved","principal":"ann"}`)}}
+			}
+			for range 3 {
+				if err := r.attempt(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if len(sent) != 2 {
+				t.Fatalf("%d wakes sent, want 2: %+v", len(sent), sent)
+			}
+			first, second := sent[0], sent[1]
+			if first.key != WakeKey(own, 10) || len(first.in.Outside) != 0 ||
+				!strings.Contains(first.in.Text, "> clean-note\n") || strings.Contains(first.in.Text, "marked-note") ||
+				!strings.Contains(first.in.Text, fmt.Sprintf("\nOpen reminders:\n- %d, due ", marked)) {
+				t.Fatalf("the wake of the %s and the clean reminder, under %s, marked %v:\n%s", with, first.key, first.in.Outside, first.in.Text)
+			}
+			if second.key != ReminderKey(own, 10, marked) || !slices.Equal(second.in.Outside, markedSource) ||
+				!strings.Contains(second.in.Text, "> marked-note\n") || strings.Contains(second.in.Text, "clean-note") {
+				t.Fatalf("the marked reminder's wake, under %s, marked %v:\n%s", second.key, second.in.Outside, second.in.Text)
+			}
+			if got := givenReminders(t, c); !slices.Equal(got, []int64{clean, marked}) {
+				t.Fatalf("given reminders %v, want %v", got, []int64{clean, marked})
+			}
+		})
+	}
+}
+
+// A marked reminder of a conversation closed before it is due wakes the own
+// thread, in a wake of its own that carries its marks; the own thread's next
+// wake, with no marked text, is unmarked (#2601).
+func TestMarkedReminderOfAClosedConversationWakesTheOwnThread(t *testing.T) {
+	ctx := context.Background()
+	c, m, clean, setMarked := markedReminderStore(t)
+	exec(t, c, fmt.Sprintf(`UPDATE supervisor_reminders SET state = 'cancelled' WHERE id = %d`, clean))
+	marked := setMarked(older, "conversation-note")
+	exec(t, c, `UPDATE threads SET state = 'closed' WHERE id = 1`)
+	var sent []sentWake
+	r := markedReminderWaking(t, c, m, 10, &sent)
+	if err := r.attempt(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent) != 1 || sent[0].key != ReminderKey(own, 10, marked) || !slices.Equal(sent[0].in.Outside, markedSource) ||
+		!strings.Contains(sent[0].in.Text, "> conversation-note\n") {
+		t.Fatalf("the marked reminder's wake of the own thread: %+v", sent)
+	}
+	exec(t, c, `INSERT INTO events (pos, scope, thread, thread_id, time, kind, data) VALUES (20, 'c1', '', 2, 0, 'turn_ended', '{"outcome":"completion","session":3,"turn":8}')`)
+	r.ended[worker] = turnEnd(20, worker)
+	r.read = 20
+	if err := r.attempt(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent) != 2 || sent[1].key != WakeKey(own, 20) || len(sent[1].in.Outside) != 0 || strings.Contains(sent[1].in.Text, "conversation-note") {
+		t.Fatalf("the own thread's next wake: %+v", sent[1:])
+	}
+}
+
+// A wake carrying a marked reminder, stored and loaded again by the next
+// run after a restart, is sent with the reminder's marks, once (#2601).
+func TestStoredMarkedReminderWakeKeepsItsMarks(t *testing.T) {
+	ctx := context.Background()
+	c, m, clean, setMarked := markedReminderStore(t)
+	exec(t, c, fmt.Sprintf(`UPDATE supervisor_reminders SET state = 'cancelled' WHERE id = %d`, clean))
+	marked := setMarked(own, "marked-note")
+	var sent []sentWake
+	r := markedReminderWaking(t, c, m, 10, &sent)
+	ended := errors.New("the run ends here")
+	r.w.Hook = func(step string) error {
+		if step == "stored" {
+			return ended
+		}
+		return nil
+	}
+	if err := r.attempt(ctx); err == nil || !strings.Contains(err.Error(), ended.Error()) || len(sent) != 0 {
+		t.Fatalf("the first run: %v, sent %+v", err, sent)
+	}
+	again := markedReminderWaking(t, c, m, 10, &sent)
+	if err := again.load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if again.sending == nil || again.sending.key != ReminderKey(own, 10, marked) || !slices.Equal(again.sending.outside, markedSource) {
+		t.Fatalf("the stored wake, loaded: %+v", again.sending)
+	}
+	for range 2 {
+		if err := again.attempt(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(sent) != 1 || sent[0].key != ReminderKey(own, 10, marked) || !slices.Equal(sent[0].in.Outside, markedSource) ||
+		!strings.Contains(sent[0].in.Text, "> marked-note\n") {
+		t.Fatalf("the stored wake, sent after the restart: %+v", sent)
+	}
+	if got := givenReminders(t, c); !slices.Equal(got, []int64{marked}) {
+		t.Fatalf("given reminders %v, want %v", got, []int64{marked})
+	}
+}

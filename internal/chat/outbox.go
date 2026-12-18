@@ -445,9 +445,14 @@ func (o *Outbox) drain(ctx context.Context, conv surface.Conversation) {
 	}
 }
 
+// pendingRows reads conv's pending rows in posting order. It names the
+// partial pending index: without it the planner walks every retained row
+// of the client in the unique index, to save the sort of the few pending
+// rows, and the drain does that on each pass while it holds the store's
+// only connection (#2541).
 func (o *Outbox) pendingRows(ctx context.Context, conv surface.Conversation) ([]pending, error) {
 	rows, err := o.Store.DB.QueryContext(ctx, `SELECT id, event, part, message, decoration, failures, link, hook, hook_text FROM chat_outbox
-		WHERE client = ? AND channel = ? AND thread = ? AND state = 'pending' ORDER BY event, part`,
+		INDEXED BY chat_outbox_pending WHERE client = ? AND channel = ? AND thread = ? AND state = 'pending' ORDER BY event, part`,
 		o.Client, conv.Channel, conv.Thread)
 	if err != nil {
 		return nil, err

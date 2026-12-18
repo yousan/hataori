@@ -159,8 +159,37 @@
     "path": "internal/chat/commands.go",
     "symbol": "Commands",
     "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
-    "expression": "\"Show the agent, model and effort of this hataori thread\"",
+    "expression": "\"Show or switch the agent, model and effort of this hataori thread\"",
     "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.description.agent.agent",
+    "path": "internal/chat/commands.go",
+    "symbol": "Commands",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"The agent to switch to; omit to show the current one\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.description.agent.model",
+    "path": "internal/chat/commands.go",
+    "symbol": "Commands",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"The model; the agent's default when left out\"",
+    "bindings": {},
+    "format_params": []
+  },
+  {
+    "id": "command.description.agent.effort",
+    "path": "internal/chat/commands.go",
+    "symbol": "Commands",
+    "sha": "43c42e2dd63110de6c31099aa1d82a724ad3c984",
+    "expression": "\"The effort: \" + strings.Join(Efforts, \", \")",
+    "bindings": {
+      "strings.Join(Efforts, \", \")": "efforts"
+    },
     "format_params": []
   },
   {
