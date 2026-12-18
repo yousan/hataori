@@ -1956,8 +1956,23 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 			}
 
 		}
-		if _, err := inputMark(ctx, tx, id, sessionID, r.Input.Outside); err != nil {
+		line, err := inputMark(ctx, tx, id, sessionID, r.Input.Outside)
+		if err != nil {
 			return err
+		}
+		if line != "" {
+			// The first input begins with the outside line, as any later
+			// input of a marked conversation does.
+			kept.Context = line + kept.Context
+			if !waits && !held {
+				first.Context = line + first.Context
+				if fi, err = json.Marshal(first); err != nil {
+					return err
+				}
+				if _, err = tx.ExecContext(ctx, `UPDATE sessions SET first_input=? WHERE id=?`, string(fi), sessionID); err != nil {
+					return err
+				}
+			}
 		}
 		d := map[string]any{"thread": thread, "session": sessionID, "repo": r.Repo,
 			"principal": string(a.caller.Principal), "model": model, "effort": effort, "kind": string(kind)}

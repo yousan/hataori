@@ -365,6 +365,13 @@ func (a *api) answerProposal(ctx context.Context, req control.RequestID, ans con
 		}
 		return record(proposalRun, proposalReason{}, true, approved, "approved")
 	}
+	// The proposing conversation's marks, as stored with the proposal,
+	// mark the worker's conversation with this input. Read before
+	// the approval is stored, so a failed read decides nothing.
+	outside, err := proposalMarks(ctx, a.c.Store.DB, thread, number)
+	if err != nil {
+		return err
+	}
 	link, err := a.c.ownLink(ctx, a.c.Store.DB, thread, ans.Link, a.caller.From)
 	if err != nil {
 		return err
@@ -404,7 +411,7 @@ func (a *api) answerProposal(ctx context.Context, req control.RequestID, ans con
 	sender.approver = &approver
 	switch action {
 	case "send":
-		err = sender.send(ctx, control.ThreadID(target.Int64), key, control.Input{Text: call.Text, Attachments: call.Attachments}, control.Refuse,
+		err = sender.send(ctx, control.ThreadID(target.Int64), key, control.Input{Text: call.Text, Attachments: call.Attachments, Outside: outside}, control.Refuse,
 			&sendGuard{proposal: true, question: question})
 	case "start":
 		if a.c.ApprovedStart != nil {
@@ -414,7 +421,7 @@ func (a *api) answerProposal(ctx context.Context, req control.RequestID, ans con
 		}
 		var id control.ThreadID
 		id, err = sender.start(ctx, control.StartRequest{Machine: call.Machine, Key: key, Scope: scope, Repo: call.Repo, Agent: call.Agent,
-			Model: call.Model, Effort: call.Effort, Input: control.Input{Text: call.Text, Attachments: call.Attachments}, Research: call.Research}, control.KindOrdinary, nil)
+			Model: call.Model, Effort: call.Effort, Input: control.Input{Text: call.Text, Attachments: call.Attachments, Outside: outside}, Research: call.Research}, control.KindOrdinary, nil)
 		if id != 0 {
 			// The thread is made; a launch that failed is the thread's own
 			// failure, which its events show.

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -564,4 +565,214 @@ func TestOutsideRetryOfAFailedConversationMarksIt(t *testing.T) {
 			}
 		})
 	}
+}
+
+// marksAtDeliver records the receiving thread's current marks as each
+// input reaches the runner, before any agent sees its text.
+type marksAtDeliver struct {
+	*fakeRunner
+	c     *Core
+	marks [][]control.OutsideText
+}
+
+func (r *marksAtDeliver) Deliver(ctx context.Context, sid, pending int64, in control.Input) error {
+	var thread control.ThreadID
+	if err := r.c.Store.DB.QueryRowContext(ctx, `SELECT thread_id FROM sessions WHERE id = ?`, sid).Scan(&thread); err != nil {
+		return err
+	}
+	marks, err := store.CurrentMarks(ctx, r.c.Store.DB, thread)
+	if err != nil {
+		return err
+	}
+	r.marks = append(r.marks, marks)
+	return r.fakeRunner.Deliver(ctx, sid, pending, in)
+}
+
+// proposalHandle is the handle of the only open proposal in thread asksIn.
+func proposalHandle(t *testing.T, f *fixture, asksIn control.ThreadID) control.RequestID {
+	t.Helper()
+	d, err := f.owner.Thread(context.Background(), asksIn, 0, 0)
+	if err != nil || len(d.Requests) != 1 {
+		t.Fatalf("requests: %+v, %v", d.Requests, err)
+	}
+	return d.Requests[0].ID
+}
+
+// pendingContext is the context stored with the last input for thread id.
+func pendingContext(t *testing.T, f *fixture, id control.ThreadID) string {
+	t.Helper()
+	var context string
+	if err := f.core.Store.DB.QueryRow(`SELECT p.context FROM pending_inputs p JOIN sessions s ON s.id = p.session_id
+		WHERE s.thread_id = ? ORDER BY p.id DESC LIMIT 1`, int64(id)).Scan(&context); err != nil {
+		t.Fatal(err)
+	}
+	return context
+}
+
+// An approved start proposal of a marked conversation starts a worker whose
+// own conversation carries the marks stored with the proposal, also when it
+// is approved after the core was reopened on the same store, and whose
+// first input begins with their outside line (#2906).
+func TestOutsideApprovedStartMarksTheWorker(t *testing.T) {
+	ctx := context.Background()
+	f, _, asksIn, _ := proposalFixture(t)
+	// Only the wake's conversation is marked: the asker's current one is
+	// not, so the marks can come only from what the proposal stored.
+	wake := "marked-wake"
+	markOutside(t, f.core, asksIn, wake)
+	proposer := f.core.As(control.Caller{From: "supervisor:s", Scopes: []string{"s"}, May: control.OpStart,
+		AsksIn: asksIn, Mark: "supervisor", RefuseBusy: true, ProposeOutside: true, ConversationKey: &wake})
+	_, err := proposer.Start(ctx, control.StartRequest{Key: "marked-start", Scope: "s", Repo: "repo", Input: control.Input{Text: "build it"}})
+	proposalOf(t, err)
+	if marks, err := store.CurrentMarks(ctx, f.core.Store.DB, asksIn); err != nil || len(marks) != 0 {
+		t.Fatalf("the asker's current conversation is marked: %v, %v", marks, err)
+	}
+	req := proposalHandle(t, f, asksIn)
+	if err := f.core.Store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(ctx, f.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	f.core.Store, f.core.Machine.Store = st, st
+	approveTwice(t, f, req)
+	var worker control.ThreadID
+	if err := st.DB.QueryRow(`SELECT target FROM proposals WHERE handle = ? AND state = 'run'`, req).Scan(&worker); err != nil {
+		t.Fatalf("the approved start did not run: %v", err)
+	}
+	marks, err := store.ConversationMarks(ctx, st.DB, worker, "")
+	if err != nil || !reflect.DeepEqual(marks, outsideSource) {
+		t.Fatalf("the worker's own conversation: %v, %v; want %v", marks, err, outsideSource)
+	}
+	var raw string
+	if err := st.DB.QueryRow(`SELECT first_input FROM sessions WHERE thread_id = ? ORDER BY id LIMIT 1`, int64(worker)).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var first FirstInput
+	if err := json.Unmarshal([]byte(raw), &first); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(first.Context, store.OutsideLine(outsideSource)+"\n") || !strings.HasSuffix(first.Text, "build it") {
+		t.Fatalf("the worker's first input: %+v", first)
+	}
+}
+
+// An approved send proposal of a marked conversation marks the idle
+// worker's current conversation before its agent gets the text, and a later
+// clean send leaves the marks in place (#2906).
+func TestOutsideApprovedSendMarksTheWorker(t *testing.T) {
+	ctx := context.Background()
+	f, proposer, asksIn, target := proposalFixture(t)
+	r := &marksAtDeliver{fakeRunner: f.runner, c: f.core}
+	f.core.Runner = r
+	markOutside(t, f.core, asksIn, "")
+	proposalOf(t, proposer.Send(ctx, target, "marked-send", control.Input{Text: "do it"}, control.Refuse))
+	approveTwice(t, f, proposalHandle(t, f, asksIn))
+	if len(r.marks) != 1 || !reflect.DeepEqual(r.marks[0], outsideSource) {
+		t.Fatalf("marks as the approved send reached the runner: %v", r.marks)
+	}
+	if got := pendingContext(t, f, target); !strings.HasPrefix(got, store.OutsideLine(outsideSource)+"\n") {
+		t.Fatalf("the approved send's input does not begin with the outside line: %q", got)
+	}
+	sid, _, err := f.core.current(ctx, f.core.Store.DB, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.agentEvent(t, sid, 3, agent.Event{Kind: agent.TurnEnded, Status: agent.Completed})
+	if err := f.owner.Send(ctx, target, "clean", control.Input{Text: "clean"}, control.Refuse); err != nil {
+		t.Fatal(err)
+	}
+	d, err := f.owner.Thread(ctx, target, 0, 0)
+	if err != nil || !reflect.DeepEqual(d.Outside, outsideSource) {
+		t.Fatalf("the worker's Outside after a clean send: %v, %v", d.Outside, err)
+	}
+}
+
+// An approved deferred instruction of a marked conversation marks the
+// worker's conversation once it is dispatched (#2906).
+func TestOutsideApprovedDeferredMarksTheWorker(t *testing.T) {
+	ctx := context.Background()
+	x := newDeferredFixture(t)
+	key := "marked-wake"
+	x.caller.ConversationKey = &key
+	markOutside(t, x.core, x.caller.AsksIn, key)
+	r := x.queue(t)
+	if r.State != "proposed" {
+		t.Fatalf("marked deferred input escaped approval: %+v", r)
+	}
+	x.caller.ConversationKey = nil
+	x.reconstruct()
+	var handle control.RequestID
+	if err := x.core.Store.DB.QueryRow(`SELECT handle FROM proposals WHERE id=?`, r.Proposal).Scan(&handle); err != nil {
+		t.Fatal(err)
+	}
+	if marks, err := store.CurrentMarks(ctx, x.core.Store.DB, x.target); err != nil || len(marks) != 0 {
+		t.Fatalf("the worker is marked before the approval: %v, %v", marks, err)
+	}
+	approveTwice(t, x.fixture, handle)
+	x.idle(t)
+	x.d.DispatchOnce(ctx)
+	if got := x.receipt(t, r.Number).State; got != "accepted" {
+		t.Fatalf("approved deferred input: %s", got)
+	}
+	marks, err := store.CurrentMarks(ctx, x.core.Store.DB, x.target)
+	if err != nil || !reflect.DeepEqual(marks, outsideSource) {
+		t.Fatalf("the worker after the dispatch: %v, %v; want %v", marks, err, outsideSource)
+	}
+	if got := pendingContext(t, x.fixture, x.target); !strings.HasPrefix(got, store.OutsideLine(outsideSource)+"\n") {
+		t.Fatalf("the deferred input does not begin with the outside line: %q", got)
+	}
+}
+
+// An approved proposal of an unmarked conversation, and a refused one of a
+// marked conversation, leave the worker unmarked (#2906).
+func TestOutsideUnmarkedOrRefusedProposalLeavesTheWorkerUnmarked(t *testing.T) {
+	ctx := context.Background()
+	unmarked := func(t *testing.T, f *fixture, id control.ThreadID) {
+		t.Helper()
+		var n int
+		if err := f.core.Store.DB.QueryRow(`SELECT count(*) FROM conversation_marks WHERE thread_id = ?`, int64(id)).Scan(&n); err != nil || n != 0 {
+			t.Fatalf("thread %d has %d marks, %v", id, n, err)
+		}
+		var contexts string
+		if err := f.core.Store.DB.QueryRow(`SELECT coalesce(group_concat(p.context, ''), '') || coalesce((SELECT group_concat(first_input, '') FROM sessions WHERE thread_id = ?), '')
+			FROM pending_inputs p JOIN sessions s ON s.id = p.session_id WHERE s.thread_id = ?`, int64(id), int64(id)).Scan(&contexts); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(contexts, "marked by outside text") {
+			t.Fatalf("thread %d was given an outside line: %s", id, contexts)
+		}
+	}
+	t.Run("unmarked", func(t *testing.T) {
+		f, proposer, asksIn, target := proposalFixture(t)
+		proposalOf(t, proposer.Send(ctx, target, "send", control.Input{Text: "do it"}, control.Refuse))
+		approveTwice(t, f, proposalHandle(t, f, asksIn))
+		if !strings.Contains(f.runner.Calls(), "do it") {
+			t.Fatalf("the approved send did not run: %s", f.runner.Calls())
+		}
+		unmarked(t, f, target)
+		_, err := proposer.Start(ctx, control.StartRequest{Key: "start", Scope: "s", Repo: "repo", Input: control.Input{Text: "build it"}})
+		proposalOf(t, err)
+		req := proposalHandle(t, f, asksIn)
+		approveTwice(t, f, req)
+		var worker control.ThreadID
+		if err := f.core.Store.DB.QueryRow(`SELECT target FROM proposals WHERE handle = ? AND state = 'run'`, req).Scan(&worker); err != nil {
+			t.Fatalf("the approved start did not run: %v", err)
+		}
+		unmarked(t, f, worker)
+	})
+	t.Run("refused", func(t *testing.T) {
+		f, proposer, asksIn, target := proposalFixture(t)
+		markOutside(t, f.core, asksIn, "")
+		proposalOf(t, proposer.Send(ctx, target, "send", control.Input{Text: "do it"}, control.Refuse))
+		if err := f.owner.Answer(ctx, proposalHandle(t, f, asksIn), control.Answer{Choices: []string{"refuse"}}); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(f.runner.Calls(), "do it") {
+			t.Fatalf("the refused send ran: %s", f.runner.Calls())
+		}
+		unmarked(t, f, target)
+	})
 }
