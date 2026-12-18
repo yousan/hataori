@@ -162,8 +162,10 @@ const (
 // first copy is still in flight. When a new press's ACK fails, the reservation
 // is released and deliver is not called, unless a copy was already turned away
 // meanwhile: then nobody else will deliver it, so it is delivered here and the
-// ACK error is returned with pressDelivered. deliver runs synchronously; the
-// ledger's lock never spans it.
+// ACK error is returned with pressDelivered, so callers check the outcome
+// before the error. Releasing on a failed ACK follows the event path and relies
+// on Slack redelivering; the captures do not prove that it always does.
+// deliver runs synchronously; the ledger's lock never spans it.
 func receiveInteractivePress(ctx context.Context, l *pressReceiptLedger, workspace string, env socketEnvelope, ack func(context.Context, []byte) error, deliver func()) (pressOutcome, error) {
 	if err := ctx.Err(); err != nil {
 		return pressRefused, err
