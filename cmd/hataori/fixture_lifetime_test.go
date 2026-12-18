@@ -189,7 +189,8 @@ func TestTmuxWatcher(t *testing.T) {
 }
 
 // holdEnv, set by TestFixtureCopiesEndWithTheTestBinary for a test binary
-// it runs, makes the fixture it names, as "KIND FILE", write FILE once it
+// it runs, makes the fixture it names, as "KIND FILE" with a KIND of no
+// spaces, write FILE once it
 // runs and then wait until the binary is killed: so the test binary ends
 // while the fixture's processes run.
 const holdEnv = "HATAORI_TEST_FIXTURE_HOLD"

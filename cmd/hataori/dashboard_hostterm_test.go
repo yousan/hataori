@@ -146,7 +146,7 @@ func newHostTerminalRig(t *testing.T) hostTerminalRig {
 		t.Fatalf("the terminal outside tmux has no device: %q", out)
 	}
 	outside := "/dev/" + tty
-	holdFixture("terminal outside tmux")
+	holdFixture("terminal-outside-tmux")
 
 	r := hostTerminalRig{socket: []string{"-L", ownTmuxServer("hataori-dash-test"), "-f", "/dev/null"}}
 	tmux := func(args ...string) string {

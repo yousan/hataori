@@ -203,7 +203,7 @@ func TestFixtureCopiesEndWithTheTestBinary(t *testing.T) {
 	}{
 		{"take-in", "take-in", "^TestTakeInAWindowAndReleaseIt$", []string{"person-agent", "tmux"}},
 		{"take-in from a shell", "take-in", "^TestTakeInSendsNothingToTheShell$", []string{"person-agent", "tmux"}},
-		{"terminal outside tmux", "terminal outside tmux", "^TestDashboardHostTerminalsRoute$", []string{"terminal-holder", "sleep"}},
+		{"terminal outside tmux", "terminal-outside-tmux", "^TestDashboardHostTerminalsRoute$", []string{"terminal-holder", "sleep"}},
 	} {
 		for _, killed := range []bool{false, true} {
 			name := f.name + ", killed by its timeout"
@@ -215,12 +215,12 @@ func TestFixtureCopiesEndWithTheTestBinary(t *testing.T) {
 				dir := t.TempDir()
 				sentinel := startSentinel(t, dir)
 				ready := filepath.Join(dir, "ready")
-				timeout := "10m"
+				timeout := 10 * time.Minute
 				if !killed {
-					timeout = "90s" // long enough for the fixture to come up on a slow runner
+					timeout = 90 * time.Second // long enough for the fixture to come up on a slow runner
 				}
 				var out bytes.Buffer
-				cmd := exec.Command(os.Args[0], "-test.run="+f.run, "-test.count=1", "-test.timeout="+timeout)
+				cmd := exec.Command(os.Args[0], "-test.run="+f.run, "-test.count=1", "-test.v", "-test.timeout="+timeout.String())
 				// What the binary leaves, its copies too, is removed after it.
 				// The directory is short: sockets go in it.
 				tmp, err := os.MkdirTemp("", "hx")
@@ -262,7 +262,7 @@ func TestFixtureCopiesEndWithTheTestBinary(t *testing.T) {
 					cmd.Process.Kill()
 				}
 				<-exited
-				timedOut := strings.Contains(out.String(), "panic: test timed out after "+timeout)
+				timedOut := strings.Contains(out.String(), "panic: test timed out after "+timeout.String())
 				if ended == nil || timedOut == killed {
 					t.Fatalf("the test binary: %v, timed out %v:\n%s", ended, timedOut, out.String())
 				}
