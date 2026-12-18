@@ -122,6 +122,9 @@ func idleThread(t *testing.T, c *core.Core, client *Client, key string) (control
 	if _, err := c.Store.DB.Exec(`DELETE FROM pending_inputs WHERE session_id = ?`, sid); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := c.Store.DB.Exec(`UPDATE sessions SET first_input='' WHERE id=?`, sid); err != nil {
+		t.Fatal(err)
+	}
 	return id, sid
 }
 
