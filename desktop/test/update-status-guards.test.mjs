@@ -47,9 +47,9 @@ const stale = (key, value) => input => { input.observation[key] = value; };
 const cases = [
   { reason: 'observation_mismatch', name: 'whole binding guard, stale revision', cut: guard('observation_mismatch'), edit: stale('revision', 'observation-0'), state: 'complete' },
   { reason: 'observation_mismatch', name: 'whole binding guard, stale phase', cut: guard('observation_mismatch'), edit: stale('phase', 'selection'), state: 'complete' },
-  { reason: 'observation_mismatch', name: 'instance clause, other instance', cut: clause("!binding.every(key => facts[key] === observed[key]) || "), edit: stale('instanceIdentity', 'instance-b'), state: 'complete' },
-  { reason: 'observation_mismatch', name: 'attempt clause, other attempt', cut: clause("!binding.every(key => facts[key] === observed[key]) || "), edit: stale('attemptIdentity', 'attempt-b'), state: 'complete' },
-  { reason: 'observation_mismatch', name: 'revision clause, stale revision', cut: clause("!binding.every(key => facts[key] === observed[key]) || "), edit: stale('revision', 'observation-0'), state: 'complete' },
+  { reason: 'observation_mismatch', name: 'binding clause, other instance', cut: clause("!binding.every(key => facts[key] === observed[key]) || "), edit: stale('instanceIdentity', 'instance-b'), state: 'complete' },
+  { reason: 'observation_mismatch', name: 'binding clause, other attempt', cut: clause("!binding.every(key => facts[key] === observed[key]) || "), edit: stale('attemptIdentity', 'attempt-b'), state: 'complete' },
+  { reason: 'observation_mismatch', name: 'binding clause, stale revision', cut: clause("!binding.every(key => facts[key] === observed[key]) || "), edit: stale('revision', 'observation-0'), state: 'complete' },
   { reason: 'observation_mismatch', name: 'phase clause, earlier phase', cut: clause(' || phase !== observed.phase'), edit: stale('phase', 'download'), state: 'complete' },
   { reason: 'candidate_mismatch', name: 'other candidate', cut: guard('candidate_mismatch'), edit: stale('candidateIdentity', 'older-release'), state: 'complete' },
   { reason: 'version_mismatch', name: 'other observed version', cut: guard('version_mismatch'), edit: stale('version', '1.2.2'), state: 'complete' },
@@ -61,22 +61,24 @@ const cases = [
   { reason: 'running_unconfirmed', name: 'version clause, old current version', cut: clause(' || currentVersion !== targetVersion'), edit: input => { input.currentVersion = '1.2.2'; }, state: 'complete' },
 ];
 
-test('every binding and proof guard has a case that fails when it is removed', async () => {
+test('every binding and proof guard has a case that fails when it is removed', async t => {
   const source = await readFile(new URL('../src/update-status.mjs', import.meta.url), 'utf8');
   const covered = new Set();
   for (const { reason, name, phase, outcome, cut, edit, state } of cases) {
     const label = `${reason}: ${name}`;
-    const input = () => { const facts = fixture(phase, outcome); edit(facts); return facts; };
-    // The named input is refused with this reason by the real module.
-    const refused = projectUpdateStatus(input());
-    assert.deepEqual({ state: refused.state, reason: refused.reason }, { state: 'unknown', reason }, label);
-    const changed = cut(source);
-    assert.notEqual(changed, source, label);
-    const mutant = await import(`data:text/javascript;base64,${Buffer.from(changed).toString('base64')}`);
-    const shown = mutant.projectUpdateStatus(input());
-    assert.notEqual(shown.reason, reason, label);
-    assert.equal(shown.state, state, label);
-    covered.add(reason);
+    await t.test(label, async () => {
+      const input = () => { const facts = fixture(phase, outcome); edit(facts); return facts; };
+      // The named input is refused with this reason by the real module.
+      const refused = projectUpdateStatus(input());
+      assert.deepEqual({ state: refused.state, reason: refused.reason }, { state: 'unknown', reason }, label);
+      const changed = cut(source);
+      assert.notEqual(changed, source, label);
+      const mutant = await import(`data:text/javascript;base64,${Buffer.from(changed).toString('base64')}`);
+      const shown = mutant.projectUpdateStatus(input());
+      assert.notEqual(shown.reason, reason, label);
+      assert.equal(shown.state, state, label);
+      covered.add(reason);
+    });
   }
   assert.deepEqual([...covered].sort(), [
     'candidate_mismatch', 'compatibility_unconfirmed', 'observation_mismatch', 'running_unconfirmed',
