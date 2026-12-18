@@ -46,8 +46,9 @@ func WorkerFallbackMove(ctx context.Context, q interface {
 	return switchedIn(ctx, q, workerFallbackInbox(scope, id))
 }
 
-// FallbackThread is what WorkerFallbacks.Facts is told about a thread that
-// moves: its number, scope, machine, workspace and repository.
+// FallbackThread is what WorkerFallbacks.Facts and Core.HandoffFacts are
+// told about a thread that moves to another agent: its number, scope,
+// machine, workspace and repository.
 type FallbackThread struct {
 	ID                        control.ThreadID
 	Scope, Machine, Dir, Repo string

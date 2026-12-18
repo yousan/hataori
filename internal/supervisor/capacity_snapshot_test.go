@@ -1,6 +1,7 @@
 package supervisor
 
 import (
+	"context"
 	"reflect"
 	"testing"
 	"time"
@@ -89,7 +90,7 @@ func TestCapacitySnapshotCurrentTurn(t *testing.T) {
 				}
 				if (state == control.Idle || state == control.Asleep) && !open {
 					want.Idle = 1
-					want.Workers = []IdleWorker{{1, "worker", o.LastEnded}}
+					want.Workers = []IdleWorker{{Thread: 1, Title: "worker", LastEnded: o.LastEnded}}
 				}
 				if got := SnapshotCapacity("work", []CapacityObservation{o}); !reflect.DeepEqual(got, want) {
 					t.Fatalf("got %+v, want %+v", got, want)
@@ -110,7 +111,7 @@ func TestCapacitySnapshotMixedAndDuplicates(t *testing.T) {
 	conversation := capacityWorker(5, control.Idle)
 	conversation.Thread.Kind = control.KindConversation
 	observations := []CapacityObservation{idle, capacityWorker(1, control.Running), asleep, other, conversation, capacityWorker(6, control.Closed), idle, asleep}
-	want := CapacitySnapshot{Running: 1, Idle: 2, Workers: []IdleWorker{{2, "worker", time.Time{}}, {3, "worker", ended}}}
+	want := CapacitySnapshot{Running: 1, Idle: 2, Workers: []IdleWorker{{Thread: 2, Title: "worker"}, {Thread: 3, Title: "worker", LastEnded: ended}}}
 	for i := 0; i < 3; i++ {
 		got := SnapshotCapacity("work", observations)
 		if !reflect.DeepEqual(got, want) {
@@ -134,7 +135,7 @@ func TestCapacitySnapshotReplacement(t *testing.T) {
 		{"new running session", func(o *CapacityObservation) {}, CapacitySnapshot{Running: 1}},
 		{"new idle session has unknown end", func(o *CapacityObservation) {
 			o.Thread.State, o.Snapshot.State, o.Snapshot.Turn = control.Idle, control.Idle, nil
-		}, CapacitySnapshot{Idle: 1, Workers: []IdleWorker{{1, "worker", time.Time{}}}}},
+		}, CapacitySnapshot{Idle: 1, Workers: []IdleWorker{{Thread: 1, Title: "worker"}}}},
 		{"away replacement", func(o *CapacityObservation) {
 			o.Thread.Availability = &control.MachineAvailability{State: "away"}
 			o.Thread.Availability.LastKnownState = o.Thread.State
@@ -167,5 +168,54 @@ func TestCapacitySnapshotReadyAvailability(t *testing.T) {
 				t.Fatalf("ready machine: got %+v, want %+v", got, want)
 			}
 		})
+	}
+}
+
+// A marked or unknown-provenance idle worker keeps its number and turn end but
+// not its title, and its title is kept exactly when list_threads would show
+// the thread in full (design, section 7.1, "Text by others", rule 4).
+func TestCapacitySnapshotWithholdsMarkedTitles(t *testing.T) {
+	marked := listedSource
+	ended := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name     string
+		change   func(*control.ThreadInfo)
+		withheld bool
+	}{
+		{"unmarked", func(*control.ThreadInfo) {}, false},
+		{"unmarked with turns", func(t *control.ThreadInfo) { t.Turns = 3 }, false},
+		{"current conversation", func(t *control.ThreadInfo) { t.Outside = marked }, true},
+		{"last turn", func(t *control.ThreadInfo) { t.LastOutside = marked }, true},
+		{"last text", func(t *control.ThreadInfo) { t.LastTextOutside = marked }, true},
+		{"title conversation", func(t *control.ThreadInfo) { t.TitleOutside = marked }, true},
+		{"all", func(t *control.ThreadInfo) {
+			t.Outside, t.LastOutside, t.LastTextOutside, t.TitleOutside = marked, marked, marked, marked
+		}, true},
+		{"empty marks", func(t *control.ThreadInfo) {
+			t.Outside, t.TitleOutside = []control.OutsideText{}, []control.OutsideText{}
+		}, false},
+	}
+	for _, tt := range tests {
+		for _, state := range []control.State{control.Idle, control.Asleep} {
+			t.Run(tt.name+"/"+string(state), func(t *testing.T) {
+				o := capacityWorker(4, state)
+				o.LastEnded = ended
+				tt.change(&o.Thread)
+				running := capacityWorker(9, control.Running)
+				running.Thread.Outside = marked
+				got := SnapshotCapacity("work", []CapacityObservation{o, running})
+				want := IdleWorker{Thread: 4, Title: "worker", LastEnded: ended}
+				if tt.withheld {
+					want.Title, want.Withheld = "", true
+				}
+				if got.Running != 1 || got.Idle != 1 || !reflect.DeepEqual(got.Workers, []IdleWorker{want}) {
+					t.Fatalf("got %+v, want running 1, idle 1, workers [%+v]", got, want)
+				}
+				listed := listedEntry(context.Background(), "work", 1, o.Thread).Metadata != nil
+				if listed == got.Workers[0].Withheld || listed != (got.Workers[0].Title != "") {
+					t.Fatalf("list_threads in full %v, capacity gave %+v", listed, got.Workers[0])
+				}
+			})
+		}
 	}
 }
