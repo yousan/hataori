@@ -238,16 +238,9 @@ func TestMarkedReminderIsNotKeptOutByTurnEndsThatKeepComing(t *testing.T) {
 		if pos == 14 {
 			break
 		}
-		exec(t, c, fmt.Sprintf(`INSERT INTO events (pos, scope, thread, thread_id, time, kind, data) VALUES (%d, 'c1', '', 2, 0, 'turn_ended', '{"outcome":"completion","session":3,"turn":%d}')`, pos, pos))
-		if err := r.event(ctx, control.Event{Pos: pos, Scope: "c1", Thread: worker, Kind: TurnEnded,
-			Data: []byte(fmt.Sprintf(`{"outcome":"completion","background":0,"session":3,"turn":%d}`, pos))}); err != nil {
-			t.Fatal(err)
-		}
+		workerEnded(t, c, r, pos)
 	}
-	var keys []string
-	for _, s := range sent {
-		keys = append(keys, s.key)
-	}
+	keys := sentKeys(sent)
 	want := []string{WakeKey(own, 10), ReminderKey(own, 10, marked), WakeKey(own, 12), WakeKey(own, 13)}
 	if !slices.Equal(keys, want) {
 		t.Fatalf("wakes sent %v, want %v", keys, want)
@@ -266,5 +259,126 @@ func TestMarkedReminderIsNotKeptOutByTurnEndsThatKeepComing(t *testing.T) {
 	}
 	if len(r.ended) != 0 || r.pos != 13 {
 		t.Fatalf("after the last wake: turn ends left %v, position %d; want none, 13", r.ended, r.pos)
+	}
+}
+
+// workerEnded stores the worker's turn end at pos and feeds it to r.
+func workerEnded(t *testing.T, c *core.Core, r *waking, pos uint64) {
+	t.Helper()
+	exec(t, c, fmt.Sprintf(`INSERT INTO events (pos, scope, thread, thread_id, time, kind, data) VALUES (%d, 'c1', '', 2, 0, 'turn_ended', '{"outcome":"completion","session":3,"turn":%d}')`, pos, pos))
+	if err := r.event(context.Background(), control.Event{Pos: pos, Scope: "c1", Thread: worker, Kind: TurnEnded,
+		Data: []byte(fmt.Sprintf(`{"outcome":"completion","background":0,"session":3,"turn":%d}`, pos))}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func sentKeys(sent []sentWake) []string {
+	var keys []string
+	for _, s := range sent {
+		keys = append(keys, s.key)
+	}
+	return keys
+}
+
+// refusingSend takes each wake's key, as the core does, and fails the Send
+// as a refused launch while refuse is set.
+type refusingSend struct {
+	recordingSend
+	c      *core.Core
+	refuse *bool
+}
+
+func (a refusingSend) Send(ctx context.Context, sv control.ThreadID, key string, in control.Input, busy control.Busy) error {
+	if err := a.recordingSend.Send(ctx, sv, key, in, busy); err != nil {
+		return err
+	}
+	if _, err := a.c.Store.DB.ExecContext(ctx, `INSERT OR IGNORE INTO inbox (key, data, accepted_at) VALUES (?, ?, 0)`,
+		"send:c1\x00"+key, fmt.Sprintf(`{"Thread":%d}`, sv)); err != nil {
+		return err
+	}
+	if *a.refuse {
+		return errors.New("the launch was refused")
+	}
+	return nil
+}
+
+// A marked reminder's wake of its own whose launch the supervisor's thread
+// refused does not come again under its taken key: the next wake gives the
+// turn ends, and the one after it the marked reminder, alone (#3012).
+func TestRefusedMarkedReminderWakeLetsTurnEndsThrough(t *testing.T) {
+	ctx := context.Background()
+	c, m, clean, setMarked := markedReminderStore(t)
+	marked := setMarked(own, "marked-note")
+	var sent []sentWake
+	r := markedReminderWaking(t, c, m, 10, &sent)
+	refuse := false
+	r.api = refusingSend{recordingSend: r.api.(recordingSend), c: c, refuse: &refuse}
+	r.ended[worker] = turnEnd(10, worker)
+	for pos := uint64(11); pos <= 15; pos++ {
+		refuse = pos == 12 // the wake made after the turn end at 11
+		if err := r.attempt(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if pos < 15 {
+			workerEnded(t, c, r, pos)
+		}
+	}
+	want := []string{WakeKey(own, 10), ReminderKey(own, 10, marked), WakeKey(own, 12), ReminderKey(own, 12, marked), WakeKey(own, 14)}
+	if keys := sentKeys(sent); !slices.Equal(keys, want) {
+		t.Fatalf("wakes sent %v, want %v", keys, want)
+	}
+	if got := givenReminders(t, c); !slices.Equal(got, []int64{clean, marked}) {
+		t.Fatalf("given reminders %v, want %v", got, []int64{clean, marked})
+	}
+	if len(r.ended) != 0 || r.pos != 14 {
+		t.Fatalf("after the last wake: turn ends left %v, position %d; want none, 14", r.ended, r.pos)
+	}
+}
+
+// holdingGate holds every wake for an hour while on, and lets each thread
+// past the hold, as a budget's hourly limit lets one a person asked for.
+type holdingGate struct{ on *bool }
+
+func (g holdingGate) Admit(_ context.Context, _ string, threads []Ended) ([]Ended, time.Time, error) {
+	if !*g.on {
+		return threads, time.Time{}, nil
+	}
+	return threads, besideNow.Add(time.Hour), nil
+}
+
+// While a gate holds, a marked reminder kept out of the last wake waits with
+// what the hold holds, and the turn ends the gate lets past it still come;
+// once the hold ends, the marked reminder comes alone (#3012).
+func TestMarkedReminderWaitsForAHoldAsBefore(t *testing.T) {
+	ctx := context.Background()
+	c, m, clean, setMarked := markedReminderStore(t)
+	marked := setMarked(own, "marked-note")
+	var sent []sentWake
+	r := markedReminderWaking(t, c, m, 10, &sent)
+	on := false
+	r.w.Gates = []Gate{holdingGate{on: &on}}
+	r.ended[worker] = turnEnd(10, worker)
+	if err := r.attempt(ctx); err != nil {
+		t.Fatal(err)
+	}
+	on = true
+	workerEnded(t, c, r, 11)
+	if err := r.attempt(ctx); err != nil {
+		t.Fatal(err)
+	}
+	on = false
+	r.later, r.until = nil, time.Time{}
+	if err := r.attempt(ctx); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{WakeKey(own, 10), WakeKey(own, 11, worker), ReminderKey(own, 10, marked)}
+	if keys := sentKeys(sent); !slices.Equal(keys, want) {
+		t.Fatalf("wakes sent %v, want %v", keys, want)
+	}
+	if strings.Contains(sent[1].in.Text, "marked-note") || len(sent[1].in.Outside) != 0 {
+		t.Fatalf("the wake past the hold gives the marked reminder:\n%s", sent[1].in.Text)
+	}
+	if got := givenReminders(t, c); !slices.Equal(got, []int64{clean, marked}) {
+		t.Fatalf("given reminders %v, want %v", got, []int64{clean, marked})
 	}
 }
