@@ -268,7 +268,7 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		keys = append(keys, s.Key)
 	}
 	sort.Strings(keys)
-	maker := workspace.Maker{Root: abs}
+	maker := workspace.Maker{Root: abs, Log: lg}
 	// The only way the daemon removes a workspace (design, section 4.6).
 	remover := daemonRemover(maker, cfg.Cleanup)
 	agents := make(map[string]core.AgentDefaults, len(adapters))
@@ -277,12 +277,14 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		agents[name] = core.AgentDefaults{Model: d.Model, Effort: d.Effort}
 	}
 	c = &core.Core{Agents: agents, Store: st, Machine: m, Scopes: scopes, Owners: map[string]control.ScopeOwner{}, People: cfg.People,
-		Workspaces: maker, Remover: remover, Restorer: remover,
+		Workspaces: maker, Remover: remover, Restorer: remover, Records: r,
 		Runner: r, Agent: agentName, Model: cfg.Model, Effort: cfg.Effort, Log: lg}
 	if err := checkSupervisorFallbacks(cfg.Scopes, adapters, c); err != nil {
 		return err
 	}
 	c.CanOmitProjectSettings = func(name string) bool { return agent.CanOmitProjectSettings(adapters[name]) }
+	// An owner's switch hands off what a fallback move does (#2932).
+	c.HandoffFacts = fallbackFacts(maker, forges, lg)
 	for _, machine := range cfg.Machines {
 		if machine.Key == instance.LocalMachine {
 			c.LocalAgents = machine.Agents
@@ -658,6 +660,11 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		}
 		c.RunPlacements(recoverCtx)
 	}()
+	// Pending switches retain their own caller and input receipts across recovery.
+	switchCtx, switchCancel := context.WithCancel(ctx)
+	switchDone := make(chan struct{})
+	defer func() { switchCancel(); <-switchDone }()
+	go func() { defer close(switchDone); c.RunAgentSwitches(switchCtx) }()
 	configureDashboardAccessNotices(c, fronts)
 	// The front ends end, and are waited for, before what they use is closed.
 	feCtx, feCancel := context.WithCancel(ctx)
@@ -764,10 +771,24 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 		fbCtx, fbCancel := context.WithCancel(ctx)
 		fbDone := make(chan struct{})
 		defer func() { fbCancel(); <-fbDone }()
-		fb := &core.WorkerFallbacks{Core: c, Facts: fallbackFacts(maker, forges, lg), Log: lg}
+		fb := &core.WorkerFallbacks{Core: c, Facts: c.HandoffFacts, Log: lg}
 		go func() {
 			defer close(fbDone)
 			fb.Run(fbCtx)
+		}()
+	}
+	{
+		// Removed threads' records left uncompressed, as by a crash in a
+		// removal, are compressed once at start. It ends, and is waited
+		// for, before the store is closed.
+		recCtx, recCancel := context.WithCancel(ctx)
+		recDone := make(chan struct{})
+		defer func() { recCancel(); <-recDone }()
+		go func() {
+			defer close(recDone)
+			if n, err := c.CompressRemoved(recCtx); err != nil && recCtx.Err() == nil {
+				lg.Error("compressing removed threads' records", "threads", n, "err", err)
+			}
 		}()
 	}
 	if age := cfg.Cleanup.RemoveClosedAfter; age > 0 {
@@ -900,6 +921,15 @@ func purgePass(ctx context.Context, rm workspace.Remover, lg *slog.Logger) {
 		}
 		if err != nil {
 			lg.Error("trash purge", "err", err)
+		}
+		// Obsolete reflink checkout bases go through the same complete removal
+		// proof and trash retention, away from workspace creation.
+		retired, err := rm.RetireBases(ctx)
+		for _, b := range retired {
+			lg.Info("checkout base retired", "base", b)
+		}
+		if err != nil {
+			lg.Warn("checkout base retirement", "err", err)
 		}
 		select {
 		case <-ctx.Done():

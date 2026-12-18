@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -77,6 +78,7 @@ var eventData = map[control.EventKind]string{
 	"machine_action":       `{"action":"stop","state":"refused","reason":"the original request is no longer open","reason_code":"not_open"}`,
 	"placement":            `{"machine":"build","pending":false,"reason":""}`,
 	"login_restored":       `{"agent":"claude-code","outage":1,"scopes":["C0123"],"threads":[7]}`,
+	"agent_switch":         `{"agent":"codex","state":"not_applied","reason":"agent_not_configured"}`,
 	"session_replaced":     `{"agent":"codex","new_session":4,"reason":"agent switched","session":3}`,
 	"start_chosen":         `{"choice":"trusted","event":41,"from":"discord:U0123","new_session":4,"principal":"alice","session":3,"via":"dashboard"}`,
 	"reopened":             `{"conversation":"resume","principal":"alice","session":3,"workspace":"restored"}`,
@@ -410,6 +412,11 @@ func examples(t *testing.T) map[string]any {
 		Pos: 42, Thread: exampleID, Scope: "C0123", Time: exampleTime, Kind: "machine_action",
 		Data: raw(`{"action":"held","state":"pending","reason":"The machine is unavailable; accepted actions wait for reconciliation. No pending stop has stopped anything.","reason_code":"machine_unavailable"}`),
 	}}
+	// A withdrawn queued input carries its code since 4.23.
+	ex["event-machine_action-withdrawn.json"] = response{ID: 1, Event: &control.Event{
+		Pos: 42, Thread: exampleID, Scope: "C0123", Time: exampleTime, Kind: "machine_action",
+		Data: raw(`{"action":"pending input","reason":"authorization or scope changed; queued delivery was withdrawn","reason_code":"pending_withdrawn","state":"refused"}`),
+	}}
 	return ex
 }
 
@@ -497,11 +504,19 @@ func readSums(t *testing.T) (map[string]string, []byte) {
 // The encodings are those of the golden files of this version, and no
 // version's golden files changed since its checksum was recorded.
 func TestGolden(t *testing.T) {
+	checkGolden(t, Version)
+}
+
+// version is explicit so the growth regression can freeze today's messages
+// under future versions using the same updater and checksum verification.
+func checkGolden(t *testing.T, version string) {
+	t.Helper()
+	goldenFile := filepath.Join("testdata", "protocol", version+".jsonl")
 	ex := examples(t)
 	sums, manifest := readSums(t)
 	if *update {
-		if _, recorded := sums[Version]; recorded {
-			t.Fatalf("version %s is recorded in %s: change the version before writing new golden files", Version, sumsFile)
+		if _, recorded := sums[version]; recorded {
+			t.Fatalf("version %s is recorded in %s: change the version before writing new golden files", version, sumsFile)
 		}
 		messages := make(map[string][]byte, len(ex))
 		for name, v := range ex {
@@ -523,7 +538,7 @@ func TestGolden(t *testing.T) {
 		} else if err != nil {
 			t.Fatal(err)
 		}
-		manifest = append(manifest, []byte(fmt.Sprintf("%s %s\n", Version, sum))...)
+		manifest = append(manifest, []byte(fmt.Sprintf("%s %s\n", version, sum))...)
 		if _, err := f.Write(manifest); err != nil {
 			t.Fatal(err)
 		}
@@ -538,7 +553,7 @@ func TestGolden(t *testing.T) {
 		if err := os.Rename(f.Name(), sumsFile); err != nil {
 			t.Fatal(err)
 		}
-		sums[Version] = sum
+		sums[version] = sum
 	}
 	messages := readGolden(t, goldenFile)
 	if len(messages) != len(ex) {
@@ -551,7 +566,7 @@ func TestGolden(t *testing.T) {
 			continue
 		}
 		if got := encode(v); !bytes.Equal(got, want) {
-			t.Errorf("%s: the encoding changed in version %s:\n got %s\nwant %s", name, Version, got, want)
+			t.Errorf("%s: the encoding changed in version %s:\n got %s\nwant %s", name, version, got, want)
 		}
 	}
 	// Check both directions: no recorded version may disappear, and no
@@ -578,8 +593,8 @@ func TestGolden(t *testing.T) {
 			t.Errorf("version %s has no checksum in %s", version, sumsFile)
 		}
 	}
-	if _, ok := sums[Version]; !ok {
-		t.Errorf("version %s has no checksum in %s", Version, sumsFile)
+	if _, ok := sums[version]; !ok {
+		t.Errorf("version %s has no checksum in %s", version, sumsFile)
 	}
 }
 
@@ -605,13 +620,15 @@ func TestGoldenRoundTrip(t *testing.T) {
 }
 
 // Small messages must not each occupy a filesystem block in every checkout.
+// Scale the budget with recorded versions, rather than cap protocol history.
 func TestGoldenStorageBudget(t *testing.T) {
 	entries, err := os.ReadDir("testdata/protocol")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) > 100 {
-		t.Errorf("%d protocol fixture files, want at most 100", len(entries))
+	sums, manifest := readSums(t)
+	if limit := len(sums) + 1; len(entries) > limit {
+		t.Errorf("%d protocol fixture files, want at most %d (one per version plus SUMS)", len(entries), limit)
 	}
 	const blockSize = 4096
 	allocated := int64(blockSize) // Include the directory itself.
@@ -621,13 +638,59 @@ func TestGoldenStorageBudget(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !info.Mode().IsRegular() {
-			t.Errorf("%s: want a single file per version", entry.Name())
+			t.Errorf("%s: want archives and SUMS to be regular files", entry.Name())
 			continue
 		}
 		allocated += (info.Size() + blockSize - 1) / blockSize * blockSize
 	}
-	if allocated >= 3*1024*1024 {
-		t.Errorf("protocol fixtures occupy %d bytes in 4 KiB blocks, want under 3 MiB", allocated)
+	// Allow 64 KiB per recorded version, plus SUMS and the directory. The
+	// original 100-file/3-MiB goal measured the one-time compaction; a fixed
+	// global limit would prevent following the documented version procedure.
+	budget := int64(len(sums))*64*1024 + int64((len(manifest)+blockSize-1)/blockSize+1)*blockSize
+	if allocated > budget {
+		t.Errorf("protocol fixtures occupy %d bytes in 4 KiB blocks, want at most %d for %d versions", allocated, budget, len(sums))
+	}
+}
+
+// Exercise 50 successive freezes of today's messages, including the actual
+// -update path, all frozen SUMS checks, round trips and the storage budget.
+func TestGoldenVersionGrowth(t *testing.T) {
+	const versionEnv = "HATAORI_TEST_GOLDEN_VERSION"
+	if version := os.Getenv(versionEnv); version != "" {
+		checkGolden(t, version)
+		TestGoldenRoundTrip(t)
+		TestGoldenStorageBudget(t)
+		return
+	}
+	root := t.TempDir()
+	if err := os.CopyFS(filepath.Join(root, "testdata", "protocol"), os.DirFS("testdata/protocol")); err != nil {
+		t.Fatal(err)
+	}
+	_, originalManifest := readSums(t)
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	major, minorText, ok := strings.Cut(Version, ".")
+	minor, err := strconv.Atoi(minorText)
+	if !ok || err != nil {
+		t.Fatalf("invalid protocol version %q", Version)
+	}
+	for i := 1; i <= 50; i++ {
+		version := fmt.Sprintf("%s.%d", major, minor+i)
+		cmd := exec.Command(binary, "-test.run=^TestGoldenVersionGrowth$", "-update")
+		cmd.Dir = root
+		cmd.Env = append(os.Environ(), versionEnv+"="+version)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("freeze future version %s: %v\n%s", version, err, out)
+		}
+	}
+	manifest, err := os.ReadFile(filepath.Join(root, sumsFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(manifest, originalManifest) || bytes.Count(manifest, []byte("\n")) != bytes.Count(originalManifest, []byte("\n"))+50 {
+		t.Fatal("growth did not preserve the original SUMS and append 50 versions")
 	}
 }
 
