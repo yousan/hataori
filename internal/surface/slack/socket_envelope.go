@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"unicode/utf8"
 )
 
 type socketEnvelopeKind uint8
@@ -204,11 +203,13 @@ func socketDelivery(body map[string]json.RawMessage, payloadType string) (string
 	return ackID, payload, fields, nil
 }
 
-// socketText reports whether data is valid JSON made of valid UTF-8. It runs
-// before anything is decoded: json.Valid accepts malformed UTF-8 inside a
-// string, and decoding such a string replaces the bytes instead of failing.
+// socketText reports whether data is valid JSON made of valid UTF-8 whose
+// \u escapes never leave a UTF-16 surrogate unpaired. It runs before anything
+// is decoded: json.Valid accepts malformed UTF-8 and unpaired surrogate escapes
+// inside a string, and decoding such a string replaces them with U+FFFD
+// instead of failing, so distinct received identities could become one.
 func socketText(data []byte) bool {
-	return utf8.Valid(data) && json.Valid(data)
+	return interactionFieldsEncoding(data)
 }
 
 // socketRequired returns a non-empty string identity.
