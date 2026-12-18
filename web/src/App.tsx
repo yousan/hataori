@@ -275,7 +275,7 @@ export function App() {
   const narrow = useNarrow();
   const entry = (): number | null => {
     const n = (history.state as { hataoriThread?: unknown } | null)?.hataoriThread;
-    return typeof n === "number" ? n : initialThread;
+    return typeof n === "number" ? n : history.state === null ? linkedThread(location.search) : null;
   };
   const entryHost = (): string | null => {
     const h = (history.state as { hataoriHost?: unknown } | null)?.hataoriHost;
@@ -298,26 +298,31 @@ export function App() {
   }, []);
   const openNarrow = (n: number) => {
     show(n);
-    history.pushState({ hataoriThread: n }, "");
+    history.pushState({ hataoriThread: n, hataoriBack: true }, "");
   };
   const openNarrowHost = (device: string) => {
     openHost(device);
     setOpened(null); // a host terminal is no thread: no thread's state under it
     setOpenedHost(device);
-    history.pushState({ hataoriHost: device }, "");
+    history.pushState({ hataoriHost: device, hataoriBack: true }, "");
   };
   const backNarrow = () => {
-    if (entry() !== null || entryHost() !== null) history.back();
+    // Only entries pushed by this page have a dashboard entry behind them.
+    // A status-card link may be the tab's first entry or follow another site.
+    if (history.state?.hataoriBack === true) history.back();
     else {
       setOpened(null);
       setOpenedHost(null);
+      const url = new URL(location.href);
+      url.searchParams.delete("thread");
+      history.replaceState({ hataoriThread: null }, "", url);
     }
   };
   // A thread chosen in the wide layout is the one the narrow layout shows.
   useEffect(() => {
     if (narrow && opened !== null && current !== null && current !== opened) {
       setOpened(current);
-      history.replaceState({ hataoriThread: current }, "");
+      history.replaceState({ hataoriThread: current, hataoriBack: history.state?.hataoriBack === true }, "");
     }
   }, [narrow]);
   // A thread that has gone from the list closes, and so does its entry.
