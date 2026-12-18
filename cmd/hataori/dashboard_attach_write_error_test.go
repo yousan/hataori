@@ -131,6 +131,31 @@ func TestDashboardTerminalWriteErrorIsVisible(t *testing.T) {
 			return strings.Contains(logged(), `msg="dashboard: terminal detached"`)
 		})
 	})
+
+	// Keys typed, and the terminal left before the server answered them:
+	// their write error, after the page's end, is shown all the same.
+	from = len(b.events)
+	focusTerminal(b)
+	b.call("Input.insertText", map[string]any{"text": "l"})
+	b.until("attached again", fmt.Sprintf(`!!document.querySelector('[data-status-attached="%d"]') && window.__attach.length === 2`, x.ID))
+	eventually(t, "the key sent again", 10*time.Second, func() bool { keys, _ := b.keysSent(from); return keys == "l" })
+	var late bool
+	b.eval(fmt.Sprintf(`(() => {
+		const ws = window.__attach.at(-1);
+		document.querySelector('.filter').focus();
+		if (ws.readyState !== WebSocket.OPEN) return false;
+		ws.onmessage(new MessageEvent('message', {data: %s}));
+		return true;
+	})()`, js(writeErrorFrame)), &late)
+	if !late {
+		t.Fatal("the attachment closed before the late write error could be given")
+	}
+	b.until("the attachment ended in the page", `!document.querySelector('[data-tab-attached]') && !document.querySelector('[data-status-attached]')`)
+	b.until("the late write notice", writeNoticeShown)
+	time.Sleep(500 * time.Millisecond)
+	if keys, other := b.keysSent(from); keys != "l" || len(other) != 0 {
+		t.Fatalf("after the late write error the page sent the keys %q and the frames %q; want only %q, once", keys, other, "l")
+	}
 }
 
 // #1258 on the web listener: the same, with the attachment ended by the
