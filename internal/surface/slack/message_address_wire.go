@@ -1,8 +1,11 @@
 package slack
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"strings"
+	"unicode/utf8"
 )
 
 // messageAddressWireInput holds facts the caller established outside the
@@ -83,6 +86,54 @@ type messageAddressWireObject struct {
 	Message     messageAddressWireRef    `json:"message"`
 	Previous    messageAddressWireRef    `json:"previous_message"`
 	Root        messageAddressWireRef    `json:"root"`
+}
+
+// UnmarshalJSON checks recognized members before struct decoding can fold
+// their case or choose a repeated value. Nested message references use the
+// same check. Opaque fields are skipped, never interpreted as address facts.
+func (m *messageAddressWireObject) UnmarshalJSON(data []byte) error {
+	if !utf8.Valid(data) {
+		return errMessageAddressMalformed
+	}
+	// Preserve the existing top-level null classification; nested references
+	// reject null in messageAddressWireRef.UnmarshalJSON.
+	if bytes.Equal(data, []byte("null")) {
+		return nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if token, err := dec.Token(); err != nil || token != json.Delim('{') {
+		return errMessageAddressMalformed
+	}
+	seen := make(map[string]bool)
+	for dec.More() {
+		token, err := dec.Token()
+		if err != nil {
+			return errMessageAddressMalformed
+		}
+		key, ok := token.(string)
+		if !ok {
+			return errMessageAddressMalformed
+		}
+		for _, canonical := range [...]string{"type", "subtype", "channel", "channel_type", "ts", "thread_ts",
+			"deleted_ts", "message", "previous_message", "root"} {
+			if !strings.EqualFold(key, canonical) {
+				continue
+			}
+			if key != canonical || seen[key] {
+				return errMessageAddressMalformed
+			}
+			seen[key] = true
+			break
+		}
+		var value json.RawMessage
+		if dec.Decode(&value) != nil {
+			return errMessageAddressMalformed
+		}
+	}
+	// The alias avoids reentering this method for this object; reference
+	// fields still invoke it for every nested object read by this decoder.
+	type plain messageAddressWireObject
+	return json.Unmarshal(data, (*plain)(m))
 }
 
 // decodeMessageAddressWire classifies one Slack message object (an Events API
