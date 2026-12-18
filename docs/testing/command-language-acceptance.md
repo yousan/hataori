@@ -111,7 +111,7 @@ use a command, once-only handling of a redelivered command, and silent refusals.
 | A18b | /status: thread or channel read forbidden (`ErrForbidden` from `Thread` or `Threads`) | none | Silent; zero replies under every G case; the core logs it | English only: `TestCommandsMessagesAndButtonsOfOthersDoNothingAndLogOneLine` (both); G0–G5: none |
 | A19–A26 | /attach: A19 usage, A20 forbidden, A21 elsewhere, A22 not found, A23 error, A24 already, A25 too (notice in the newly shown conversation), A26 shown | `command.attach.*` | Wired, language of the channel each line is posted in | S11 |
 | A27 | Any command outside the scopes | `command.not_served` | `unserved` posts the English constant `notServed`: NOT IMPLEMENTED | `TestCommandsOutsideTheScopesAnswerThatTheInstanceDoesNotServeThem` (English only) |
-| A28 | `<trigger> attach <number>` on a surface without commands; also from a bot account | `command.attach.too` only | Refusals and direct answers silent; only A25 posted; a bot account's post does nothing | `TestTextAttachOnlyWithoutCommandsAndNotFromABot` (English only); a G0–G5 language check of A25 through words is NOT IMPLEMENTED |
+| A28 | `<trigger> attach <number>` on a surface without commands; also from a bot account | `command.attach.too` only | Refusals and direct answers silent; only A25 posted; a bot account's post does nothing | `TestTextAttachOnlyWithoutCommandsAndNotFromABot`; language of A25, silent refusals and a bot's post through words: `TestAttachWordsPostOnlyTheNoticeInItsChannelsLanguage`, `TestWordsCommandsOfABotGetNoAnswer` |
 
 | ID | State names | Expected |
 | --- | --- | --- |
@@ -122,9 +122,11 @@ Text commands on a surface without commands: `<trigger> stop` and
 `<trigger> status` reach the same handlers through `textCommand`, so A6–A18
 apply unchanged. `<trigger> new ...` is no command: `newWords` turns it into the
 order itself, handled by the trigger path, which opens the thread on the message
-and posts no A1 reply; only the start refusals A2–A4b apply to it. No existing
-language test drives the words path: a G0–G5 check of A2–A4 and A6–A18b through
-words is NOT IMPLEMENTED. Do not add an A1 reply to that path.
+and posts no A1 reply; only the start refusals A2–A4b apply to it.
+`internal/chat/command_words_language_test.go` drives the words path with a `ja`
+scope, a `ja` instance and an `en` scope under a `ja` instance: A6–A8 and
+A10–A12, A15–A18, A28 and a bot account's words. A G0–G5 check of A2–A4, A9,
+A13 and A18b through words is NOT IMPLEMENTED. Do not add an A1 reply to that path.
 `<trigger> attach <number>` reaches `attach` with no reply target: every
 answer of A19–A24 and A26 is silent there (A28), while the `too` notice
 (A25) is still posted in the newly shown conversation, in that channel's language. /dashboard replies belong to the
