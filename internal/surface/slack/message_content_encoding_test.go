@@ -33,21 +33,21 @@ var messageContentEncodingMalformed = []struct{ name, raw string }{
 	{"high escape before text", `synthetic \ud83dx`},
 	{"lone low escape", `\ude00 synthetic`},
 	{"reversed pair", `synthetic \ude00\ud83d`},
-	{"high escape before high escape", `synthetic \ud83d😀`},
-	{"high escape before scalar escape", `synthetic \ud83dA`},
+	{"high escape before high escape", `synthetic \ud83d\ud83d\ude00`},
+	{"high escape before scalar escape", `synthetic \ud83d\u0041`},
 	{"escaped backslash then lone escape", `synthetic \\\ud800`},
 }
 
 // messageContentEncodingValid stays unchanged apart from the single
 // decodeInboundText pass: a second pass would turn "&lt;" into "<".
 var messageContentEncodingValid = []struct{ name, raw, want string }{
-	{"paired escapes", `synthetic 😀 😀`, "synthetic \U0001F600 \U0001F600"},
-	{"literal replacement rune", "synthetic \xef\xbf\xbd text", "synthetic � text"},
-	{"escaped replacement rune", `synthetic � text`, "synthetic � text"},
+	{"paired escapes", `synthetic \ud83d\ude00 \uD83D\uDE00`, "synthetic \U0001F600 \U0001F600"},
+	{"literal replacement rune", "synthetic \xef\xbf\xbd text", "synthetic \uFFFD text"},
+	{"escaped replacement rune", `synthetic \ufffd text`, "synthetic \uFFFD text"},
 	{"escaped backslash before surrogate-like text", `synthetic \\ud800 \\udc00`, `synthetic \ud800 \udc00`},
-	{"backslash then paired escape", `synthetic \\😀`, "synthetic \\\U0001F600"},
-	{"raw multibyte text", "synthetic \xc3\xa9 \xf0\x9f\x98\x80", "synthetic é \U0001F600"},
-	{"decoded exactly once", `&amp;lt; 😀 �`, "&lt; \U0001F600 �"},
+	{"backslash then paired escape", `synthetic \\\ud83d\ude00`, "synthetic \\\U0001F600"},
+	{"raw multibyte text", "synthetic \xc3\xa9 \xf0\x9f\x98\x80", "synthetic \u00e9 \U0001F600"},
+	{"decoded exactly once", `&amp;lt; \ud83d\ude00 \ufffd`, "&lt; \U0001F600 \uFFFD"},
 }
 
 // messageContentEncodingTarget names one place in one capture. object picks
