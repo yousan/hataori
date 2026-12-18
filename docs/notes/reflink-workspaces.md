@@ -38,7 +38,10 @@ worker only `RetireBases` makes; a registered workspace's trash
 A zero retention disables purge, so the pass does not run at all: retired
 bases would otherwise pile up in `trash/`, and reflink stops after three bases
 per mirror instead. The worker has no log, so a base that cannot be proven
-stays as a `retiring-` entry without a message.
+stays as a `retiring-` entry without a message. A worker whose proof is never
+authorized (`roots_complete` false, or a repository with no independent proof
+destination) keeps its bases as `retiring-` entries for good; they still count
+toward the three bases a mirror may keep.
 
 Each base keeps hardlinks to the mirror's pack files as they were when it was
 made. After the mirror repacks, the old packs stay on disk until the base is

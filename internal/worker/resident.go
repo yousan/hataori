@@ -491,8 +491,8 @@ func (r *Resident) Close() error {
 	r.closed = true
 	r.ready = false
 	if r.stopPass != nil {
-		// A removal proof the pass is running ends now, so Close does not
-		// wait for it below.
+		// A removal proof the pass is running ends now. A purge it is
+		// running cannot be cancelled, and Close waits for it below.
 		r.stopPass()
 	}
 	if r.listener != nil {

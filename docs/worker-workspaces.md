@@ -112,7 +112,9 @@ receipt/status reads remain available. No guessed cleanup or adoption occurs.
 
 Trash retention starts after the successful rename; recovery starts it
 conservatively when it confirms the trash identity. Purge requires a durable
-main acknowledgment **and** elapsed retention. An interrupted authorized purge
+main acknowledgment **and** elapsed retention. Retired reflink checkout bases
+are the exception: the worker purges them by its own clock once the retention
+has passed (see `docs/notes/reflink-workspaces.md`). An interrupted authorized purge
 can finish only against its recorded inode. It deletes children through an
 open root for that inode and leaves the empty directory as a tombstone: POSIX
 has no inode-conditional directory unlink. Tombstones are not a promise of
