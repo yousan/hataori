@@ -124,9 +124,9 @@ apply unchanged. `<trigger> new ...` is no command: `newWords` turns it into the
 order itself, handled by the trigger path, which opens the thread on the message
 and posts no A1 reply; only the start refusals A2–A4b apply to it.
 `internal/chat/command_words_language_test.go` drives the words path with a `ja`
-scope, a `ja` instance and an `en` scope under a `ja` instance: A6–A8 and
-A10–A12, A15–A18, A28 and a bot account's words. A G0–G5 check of A2–A4, A9,
-A13 and A18b through words is NOT IMPLEMENTED. Do not add an A1 reply to that path.
+scope, a `ja` instance and an `en` scope under a `ja` instance: A6–A12,
+A15–A18, A28 and a bot account's words. A G0–G5 check of A2–A4, A13, A14 and
+A18b through words is NOT IMPLEMENTED. Do not add an A1 reply to that path.
 `<trigger> attach <number>` reaches `attach` with no reply target: every
 answer of A19–A24 and A26 is silent there (A28), while the `too` notice
 (A25) is still posted in the newly shown conversation, in that channel's language. /dashboard replies belong to the

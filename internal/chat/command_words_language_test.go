@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"sync/atomic"
@@ -90,6 +91,9 @@ func stopWordsReplies(t *testing.T, f *front) (control.ThreadID, map[string]stri
 		{"stopped", control.Running, nil},
 		{"not_running", control.Idle, nil},
 		{"unknown_state", "dreaming", nil},
+		// Last: the failed stop leaves the thread's conversation to be
+		// caught up, which holds back the words that follow it there.
+		{"error", control.Running, errors.New("the store is gone")},
 	} {
 		restore := f.withStop(c.state, c.err)
 		got[c.name] = f.wordsReply(t, th, "!go stop")
@@ -99,11 +103,9 @@ func stopWordsReplies(t *testing.T, f *front) (control.ThreadID, map[string]stri
 }
 
 // stopWordsWant is want, the /stop replies of stopNewReplies, without
-// those the words form does not give: `<trigger> new` posts no reply, and
-// a failed stop leaves its conversation to be caught up.
+// /new's: `<trigger> new` posts no reply.
 func stopWordsWant(want map[string]string) map[string]string {
 	delete(want, "started")
-	delete(want, "error")
 	return want
 }
 
