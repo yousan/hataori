@@ -246,10 +246,10 @@ func questionRecipe(t *testing.T, raw json.RawMessage, lang string, rows map[str
 }
 
 type questionEvent struct {
-	Action, Outcome, Principal, Reason, Repo, Agent, Model, Effort, Machine, Question string
-	Number, Target, Deferred                                                          int64
-	Research                                                                          bool
-	Outside                                                                           []questionOutsideText
+	Action, Outcome, Principal, Reason, ReasonCode, Repo, Agent, Model, Effort, Machine, Question string
+	Number, Target, Deferred                                                                      int64
+	Research                                                                                      bool
+	Outside                                                                                       []questionOutsideText
 }
 
 func TestQuestionExamples(t *testing.T) {
@@ -435,13 +435,20 @@ func questionEnglishProposalText(d questionEvent) string {
 
 // Copied from internal/chat/show.go at f128917d6d2bc4b339cd834ce1747aa60bde8c77,
 // with the failed reason rendered from its code since #1919, in the thread's
-// scope language since #2131.
+// scope language since #2131, and the failed deferred reason from its code
+// since #2905.
 func questionEnglishProposalDone(scope string, d questionEvent) string {
 	if d.Deferred != 0 {
 		if d.Outcome == "run" {
 			return fmt.Sprintf("Approved by %s: deferred instruction %d is queued for the same worker of thread %d; delivery is not yet confirmed.", d.Principal, d.Deferred, d.Target)
 		}
-		return fmt.Sprintf("Deferred instruction %d was not queued: proposal %d outcome %s. %s", d.Deferred, d.Number, d.Outcome, d.Reason)
+		reason := d.Reason
+		if d.ReasonCode != "" {
+			// Since 4.23 a failed deferred proposal names its reason by
+			// code; one written before keeps its words.
+			reason = f.proposalReason(scope, d)
+		}
+		return fmt.Sprintf("Deferred instruction %d was not queued: proposal %d outcome %s. %s", d.Deferred, d.Number, d.Outcome, reason)
 	}
 	not := "was not started"
 	if d.Action == "send" {

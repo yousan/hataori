@@ -120,9 +120,12 @@ type actionreasonCodeFamily struct {
 	mapping string
 }
 
-// The coded producers, by their symbol in the inventory.
+// The coded producers, by their symbol in the inventory. Producers that
+// share one chat map give its codes together: an immediate and a deferred
+// proposal both write proposal_answered.
 var actionreasonCodeFamilies = map[string]actionreasonCodeFamily{
 	"proposalOutcome":   {"proposalReason", true, "actionreason.proposal.", "internal/chat/proposal_reason.go", "proposalReasonIDs"},
+	"answerProposal":    {"proposalReason", true, "actionreason.proposal.", "internal/chat/proposal_reason.go", "proposalReasonIDs"},
 	"heldRefusalReason": {"heldRefusal", false, "actionreason.held.", "internal/chat/held_reason.go", "heldReasonIDs"},
 }
 
@@ -495,9 +498,10 @@ func actionreasonCheck(d actionreasonData) error {
 		return nil
 	}
 	sources := map[string]actionreasonSource{}
+	// codes holds the codes the producers give, by the chat map they share.
 	codes := map[string]map[string]string{}
-	for symbol := range actionreasonCodeFamilies {
-		codes[symbol] = map[string]string{}
+	for _, family := range actionreasonCodeFamilies {
+		codes[family.mapping] = map[string]string{}
 	}
 	fallback := map[string]bool{}
 	for _, s := range d.inv.Sources {
@@ -547,7 +551,7 @@ func actionreasonCheck(d actionreasonData) error {
 			if err := actionreasonCode(s, nodes[0]); err != nil {
 				return err
 			}
-			codes[s.Symbol][s.Code] = s.ID
+			codes[actionreasonCodeFamilies[s.Symbol].mapping][s.Code] = s.ID
 		}
 	}
 	for _, fb := range d.inv.Fallbacks {
@@ -567,8 +571,8 @@ func actionreasonCheck(d actionreasonData) error {
 	for symbol, family := range actionreasonCodeFamilies {
 		if mapped, err := actionreasonChatCodes(family); err != nil {
 			return err
-		} else if !reflect.DeepEqual(mapped, codes[symbol]) {
-			return fmt.Errorf("chat maps reason codes %v in %s; %s gives %v", mapped, family.mapping, symbol, codes[symbol])
+		} else if !reflect.DeepEqual(mapped, codes[family.mapping]) {
+			return fmt.Errorf("chat maps reason codes %v in %s; %s and its producers give %v", mapped, family.mapping, symbol, codes[family.mapping])
 		}
 	}
 	for _, x := range d.inv.Exclusions {

@@ -19,7 +19,7 @@ Programs outside the daemon (the `hataori` command, a supervisor, a dashboard, p
 
 ## Versions
 
-The protocol version is `major.minor`, now **4.22**. Both hellos carry it.
+The protocol version is `major.minor`, now **4.23**. Both hellos carry it.
 
 - A client and a daemon whose **major** numbers differ refuse each other. The refusal names both versions, for example `protocol version mismatch: client speaks 2.0, daemon speaks 3.0`.
 - With the same major number and different minor numbers they work together.
@@ -2242,8 +2242,7 @@ Since 4.12 a `failed` outcome of an approved proposal carries `reason_code`, and
 - `machine_refused` (since 4.19): `the requested machine refused the start`
 - `supervisor_thread_open` (since 4.19): `another supervisor's own thread of the scope is open`
 - `no_input`: `the thread takes no input in its state`
-
-A deferred proposal's `failed` outcome carries no code yet.
+- `deferred_changed` (since 4.23): `deferred authorization or target changed`, for a deferred proposal (`deferred` set) whose authorization or target no longer held when it was approved. A deferred proposal's `failed` outcome written before 4.23 carries `reason` only
 
 ### Event `request`
 

@@ -45,6 +45,13 @@ row's `code` is that code: the test checks that the producer's statement
 gives it with the bound parameters, that it names the row's entry
 (`actionreason.proposal.<code>`), and that the chat maps exactly these codes.
 
+Since #2905, `answerProposal` gives its failed branch the code
+`deferred_changed` in the same `proposalReason` literal, and the deferred
+`proposal_answered` carries it as `reason_code` (protocol 4.23). It shares
+`proposalReasonIDs` with `proposalOutcome`: the test checks that the chat maps
+exactly the codes both give. The deferred branch of `proposalDone` renders a
+coded reason through `proposalReason` and keeps an uncoded one's words.
+
 Since #1962, `heldRefusalReason` gives each branch a stable code
 (`unauthorized`, `not_open`, `changed`, `unsafe`) besides its English words,
 and a refused `machine_action` carries it as `reason_code` (protocol 4.16). The

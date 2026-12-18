@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -296,7 +297,7 @@ func TestDeferredProposalApprovalQueuesInsteadOfSending(t *testing.T) {
 	if got := x.receipt(t, r.Number).State; got != "accepted" {
 		t.Fatal(got)
 	}
-	if ev := eventsOf(t, x.fixture, 10, "proposal_answered"); len(ev) != 1 || !strings.Contains(ev[0], `"deferred":`) {
+	if ev := eventsOf(t, x.fixture, 10, "proposal_answered"); len(ev) != 1 || !strings.Contains(ev[0], `"deferred":`) || strings.Contains(ev[0], `"reason`) {
 		t.Fatal(ev)
 	}
 }
@@ -348,6 +349,30 @@ func TestDeferredProposalDecisionPreservesOutcomeAndDecider(t *testing.T) {
 			}
 			if got := x.receipt(t, r.Number).State; got != "refused" {
 				t.Fatal(got)
+			}
+			ev := eventsOf(t, x.fixture, 10, "proposal_answered")
+			if len(ev) != 1 {
+				t.Fatal(ev)
+			}
+			var data map[string]any
+			if e := json.Unmarshal([]byte(ev[0]), &data); e != nil {
+				t.Fatal(e)
+			}
+			if decision == "refuse" {
+				if _, ok := data["reason"]; ok {
+					t.Fatalf("refusal carries a reason: %s", ev[0])
+				}
+				if _, ok := data["reason_code"]; ok {
+					t.Fatalf("refusal carries a reason code: %s", ev[0])
+				}
+				return
+			}
+			// The reason keeps its words; the code names it (since 4.23).
+			if data["reason"] != "deferred authorization or target changed" || data["reason_code"] != "deferred_changed" {
+				t.Fatalf("failed deferred proposal: %s", ev[0])
+			}
+			if _, ok := data["reason_params"]; ok {
+				t.Fatalf("deferred_changed has no parameters: %s", ev[0])
 			}
 		})
 	}
