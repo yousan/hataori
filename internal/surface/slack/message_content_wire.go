@@ -59,7 +59,16 @@ func decodeMessageContentWire(in messageAddressWireInput, data []byte) (messageC
 // struct fields without regard to case: refuse noncanonical spellings of the
 // fields it reads as well, so a differently cased key cannot override identity
 // or shape. Unread fields carry no author or admission meaning here.
+//
+// encoding/json silently replaces malformed UTF-8 and unpaired UTF-16
+// surrogate escapes with U+FFFD, in keys and values alike. Refuse the whole
+// object, nested messages and embedded roots included, before any key or
+// string is decoded, so no substituted text, identity or key reaches a caller
+// and no other object's text can stand in for an invalid one.
 func messageContentWireObject(data []byte) (map[string]json.RawMessage, bool) {
+	if !interactionFieldsEncoding(data) {
+		return nil, false
+	}
 	fields, ok := decodeAuthTestObject(data)
 	if !ok {
 		return nil, false
