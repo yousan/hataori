@@ -18,10 +18,10 @@ import (
 // acted on, and a lamp may be on a message that someone else wrote.
 //
 // It returns false, with no error, when that is not known: ref has no ID;
-// no post row of this client is sent as ref (one pending, failed or
-// dropped, or another client's, does not count); the event shown has no
-// thread; or the rows sent as ref show events of different threads, or of a
-// thread and of none.
+// no post row of this client is sent as ref (one in any other state, such
+// as pending, dropped or cancelled, or another client's, does not count);
+// the event shown has no thread; or the rows sent as ref show events of
+// different threads, or of a thread and of none.
 func (o *Outbox) PostThread(ctx context.Context, ref surface.MessageRef) (control.ThreadID, bool, error) {
 	if ref.ID == "" {
 		return 0, false, nil

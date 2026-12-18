@@ -144,7 +144,7 @@ func TestPostThreadUnknown(t *testing.T) {
 	wantPostThread(t, o, surface.MessageRef{Conv: ta, ID: "nothing"}, 0, false)
 
 	// A row with each state but sent.
-	for _, state := range []string{"pending", "failed", "dropped"} {
+	for _, state := range []string{"pending", "failed", "dropped", "cancelled"} {
 		ev := appendEvent(t, st, 7)
 		if _, err := st.DB.Exec(`INSERT INTO chat_outbox (client, event, part, channel, thread, message, state, ref, created_at, link)
 			VALUES ('f', ?, 0, 'c', 'a', '{}', ?, ?, 0, 1)`, ev, state, "m-"+state); err != nil {
