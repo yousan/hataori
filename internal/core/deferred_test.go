@@ -367,7 +367,7 @@ func TestDeferredProposalDecisionPreservesOutcomeAndDecider(t *testing.T) {
 				}
 				return
 			}
-			// The reason keeps its words; the code names it (since 4.23).
+			// The reason keeps its words; the code names it (since 4.24).
 			if data["reason"] != "deferred authorization or target changed" || data["reason_code"] != "deferred_changed" {
 				t.Fatalf("failed deferred proposal: %s", ev[0])
 			}

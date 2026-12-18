@@ -412,6 +412,11 @@ func examples(t *testing.T) map[string]any {
 		Pos: 42, Thread: exampleID, Scope: "C0123", Time: exampleTime, Kind: "machine_action",
 		Data: raw(`{"action":"held","state":"pending","reason":"The machine is unavailable; accepted actions wait for reconciliation. No pending stop has stopped anything.","reason_code":"machine_unavailable"}`),
 	}}
+	// A withdrawn queued input carries its code since 4.23.
+	ex["event-machine_action-withdrawn.json"] = response{ID: 1, Event: &control.Event{
+		Pos: 42, Thread: exampleID, Scope: "C0123", Time: exampleTime, Kind: "machine_action",
+		Data: raw(`{"action":"pending input","reason":"authorization or scope changed; queued delivery was withdrawn","reason_code":"pending_withdrawn","state":"refused"}`),
+	}}
 	return ex
 }
 

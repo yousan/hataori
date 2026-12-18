@@ -523,13 +523,23 @@ func TestTellIsTriedAgain(t *testing.T) {
 	}
 }
 
-// When the runner stops, no process of a plugin is left: not one that
-// ignores SIGTERM, nor what it started.
-func TestStopLeavesNoProcess(t *testing.T) {
+// whileTestRuns is a shell loop that sleeps while this test binary runs,
+// and ends once it is gone: a process a test started does not outlive the
+// test binary, also when it is killed, panics or times out and no cleanup
+// of the test runs (#2902).
+func whileTestRuns() string {
+	return fmt.Sprintf("while kill -0 %d 2>/dev/null; do sleep 1; done", os.Getpid())
+}
+
+// stubbornPlugin starts a runner with a plugin that ignores SIGTERM and
+// starts a child that ignores it too, both running while the test binary
+// runs. It returns the runner and the plugin's and the child's pids.
+func stubbornPlugin(t *testing.T) (*runnerFixture, []int) {
+	t.Helper()
 	path, sum := script(t, `trap '' TERM
-sh -c 'trap "" TERM; echo $$ > "$HATAORI_PLUGIN_STATE/child.tmp"; mv "$HATAORI_PLUGIN_STATE/child.tmp" "$HATAORI_PLUGIN_STATE/child"; while :; do sleep 1; done' &
+sh -c 'trap "" TERM; echo $$ > "$HATAORI_PLUGIN_STATE/child.tmp"; mv "$HATAORI_PLUGIN_STATE/child.tmp" "$HATAORI_PLUGIN_STATE/child"; `+whileTestRuns()+`' &
 echo $$ > "$HATAORI_PLUGIN_STATE/pid.tmp"; mv "$HATAORI_PLUGIN_STATE/pid.tmp" "$HATAORI_PLUGIN_STATE/pid"
-while :; do sleep 1; done`)
+`+whileTestRuns())
 	f := newRunner(t, Grant{Path: path, SHA256: sum}, nil)
 	var pids []int
 	for _, name := range []string{"pid", "child"} {
@@ -539,6 +549,13 @@ while :; do sleep 1; done`)
 		}
 		pids = append(pids, n)
 	}
+	return f, pids
+}
+
+// When the runner stops, no process of a plugin is left: not one that
+// ignores SIGTERM, nor what it started.
+func TestStopLeavesNoProcess(t *testing.T) {
+	f, pids := stubbornPlugin(t)
 	start := time.Now()
 	f.cancel()
 	f.r.Wait()
@@ -662,7 +679,8 @@ func TestPluginOfWhileStarting(t *testing.T) {
 }
 
 // group starts a process group as a plugin's start would leave it: a
-// leader and a child, each running until killed. env is put in their
+// leader and a child, each running until killed or until the test binary
+// is gone, when the leader kills its group. env is put in their
 // environment and arg among the leader's arguments, each when not empty;
 // files are inherited from descriptor 3 on, as a run's mark is. It returns
 // the leader's and the child's pids, and a channel closed when the leader
@@ -678,7 +696,8 @@ func group(t *testing.T, env, arg string, files ...*os.File) (int, int, <-chan s
 func groupWithStop(t *testing.T, env, arg string, files ...*os.File) (int, int, <-chan struct{}, func()) {
 	t.Helper()
 	dir := t.TempDir()
-	args := []string{"-c", `sh -c 'echo $$ > "$1/child.tmp"; mv "$1/child.tmp" "$1/child"; exec sleep 600' sh "$0"; while :; do sleep 1; done`, dir}
+	args := []string{"-c", `sh -c 'echo $$ > "$1/child.tmp"; mv "$1/child.tmp" "$1/child"; exec sleep 600' sh "$0" &
+` + whileTestRuns() + `; kill -KILL 0`, dir}
 	if arg != "" {
 		args = append(args, arg)
 	}
@@ -858,7 +877,12 @@ func TestLeftovers(t *testing.T) {
 // It runs this test binary, whose environment macOS 26 still shows.
 func TestLeftoversByEnvironment(t *testing.T) {
 	if os.Getenv("HATAORI_TEST_SLEEP") != "" {
-		time.Sleep(10 * time.Minute)
+		// Until the test run that started it is gone, when this process
+		// is another's child.
+		parent := os.Getppid()
+		for deadline := time.Now().Add(10 * time.Minute); os.Getppid() == parent && time.Now().Before(deadline); {
+			time.Sleep(100 * time.Millisecond)
+		}
 		return
 	}
 	run := testRun(t)

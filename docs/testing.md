@@ -116,7 +116,8 @@ check, not ten executed version checks. On main, compatibility is selected
 from its complete path/dependency/policy diff; manual tmux dispatch retains
 its explicit revision/test inputs. Newer main pushes cancel superseded runs
 of workflows with macOS jobs, and the next CI and Desktop runs cover their
-commits as above; train pushes keep a separate concurrency group per run. Pages is unchanged.
+commits as above; a newer push to a `train/**` branch cancels that branch's
+superseded runs. Pages is unchanged.
 
 ## CI when no macOS runner is available
 

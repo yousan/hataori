@@ -104,6 +104,7 @@ var actionreasonScopes = []struct{ path, symbol, sites string }{
 	{"internal/core/proposal.go", "proposalOutcome", "return"},
 	{"internal/core/deferred_proposal.go", "answerProposal", "assign-reason"},
 	{"internal/core/away.go", "heldRefusalReason", "return"},
+	{"internal/core/away.go", "queuedRefusalReason", "return"},
 	{"internal/chat/show.go", "rowsFor", "machine_action-text"},
 	{"internal/chat/held_reason.go", "heldRefusedNotice", "return"},
 }
@@ -121,12 +122,13 @@ type actionreasonCodeFamily struct {
 }
 
 // The coded producers, by their symbol in the inventory. Producers that
-// share one chat map give its codes together: an immediate and a deferred
-// proposal both write proposal_answered.
+// share a chat map share its codes: the map holds the codes of them all. An
+// immediate and a deferred proposal both write proposal_answered.
 var actionreasonCodeFamilies = map[string]actionreasonCodeFamily{
-	"proposalOutcome":   {"proposalReason", true, "actionreason.proposal.", "internal/chat/proposal_reason.go", "proposalReasonIDs"},
-	"answerProposal":    {"proposalReason", true, "actionreason.proposal.", "internal/chat/proposal_reason.go", "proposalReasonIDs"},
-	"heldRefusalReason": {"heldRefusal", false, "actionreason.held.", "internal/chat/held_reason.go", "heldReasonIDs"},
+	"proposalOutcome":     {"proposalReason", true, "actionreason.proposal.", "internal/chat/proposal_reason.go", "proposalReasonIDs"},
+	"answerProposal":      {"proposalReason", true, "actionreason.proposal.", "internal/chat/proposal_reason.go", "proposalReasonIDs"},
+	"heldRefusalReason":   {"heldRefusal", false, "actionreason.held.", "internal/chat/held_reason.go", "heldReasonIDs"},
+	"queuedRefusalReason": {"heldRefusal", false, "actionreason.held.", "internal/chat/held_reason.go", "heldReasonIDs"},
 }
 
 var actionreasonField = regexp.MustCompile(`\{\{\.([A-Za-z_][A-Za-z0-9_]*)\}\}`)
@@ -551,7 +553,11 @@ func actionreasonCheck(d actionreasonData) error {
 			if err := actionreasonCode(s, nodes[0]); err != nil {
 				return err
 			}
-			codes[actionreasonCodeFamilies[s.Symbol].mapping][s.Code] = s.ID
+			mapping := actionreasonCodeFamilies[s.Symbol].mapping
+			if _, dup := codes[mapping][s.Code]; dup {
+				return fmt.Errorf("%s: code %q is given twice", s.ID, s.Code)
+			}
+			codes[mapping][s.Code] = s.ID
 		}
 	}
 	for _, fb := range d.inv.Fallbacks {
@@ -862,6 +868,22 @@ func TestActionReasonCatalogRejectsChanges(t *testing.T) {
 			i := slices.IndexFunc(d.inv.Sources, func(s actionreasonSource) bool { return s.Code == "not_allowed" })
 			d.inv.Sources[i].Code = "unauthorized"
 		}},
+		{"wrong_queued_code", func(d *actionreasonData) {
+			i := slices.IndexFunc(d.inv.Sources, func(s actionreasonSource) bool { return s.Code == "pending_withdrawn" })
+			d.inv.Sources[i].Code = "initial_withdrawn"
+		}},
+		{"missing_queued_code", func(d *actionreasonData) {
+			i := slices.IndexFunc(d.inv.Sources, func(s actionreasonSource) bool { return s.Code == "answer_not_accepted" })
+			d.inv.Sources[i].Code = ""
+		}},
+		{"queued_code_as_held_code", func(d *actionreasonData) {
+			i := slices.IndexFunc(d.inv.Sources, func(s actionreasonSource) bool { return s.Code == "answer_withdrawn" })
+			d.inv.Sources[i].Code = "unsafe"
+		}},
+		{"queued_english_baseline", func(d *actionreasonData) {
+			d.entries[find(*d, "actionreason.held.initial_withdrawn")].EN = "authorization or scope changed; initial delivery withdrawn"
+		}},
+		{"missing_queued_ja", func(d *actionreasonData) { d.entries[find(*d, "actionreason.held.answer_withdrawn")].JA = "" }},
 		{"missing_held_fallback", func(d *actionreasonData) {
 			d.inv.Fallbacks = slices.DeleteFunc(d.inv.Fallbacks, func(fb actionreasonFallback) bool { return fb.ID == "actionreason.held.unknown" })
 		}},
@@ -913,6 +935,7 @@ func TestActionReasonCatalogDetectsNewSourceBranch(t *testing.T) {
 	}
 	for _, added := range []struct{ path, old, new string }{
 		{"internal/core/away.go", "\tcase errors.Is(err, ErrNotOpen):\n", "\tcase errors.Is(err, ErrClosed):\n\t\treturn \"the thread was closed\"\n\tcase errors.Is(err, ErrNotOpen):\n"},
+		{"internal/core/away.go", "\tcase InitialWithdrawn:\n", "\tcase ClosedWithdrawn:\n\t\treturn heldRefusal{\"closed_withdrawn\", \"the thread was closed\"}\n\tcase InitialWithdrawn:\n"},
 		{"internal/core/proposal.go", "\tcase errors.Is(err, ErrForbidden):\n", "\tcase errors.Is(err, ErrMachineUnchecked):\n\t\treturn proposalFailed, \"the machine is unchecked\"\n\tcase errors.Is(err, ErrForbidden):\n"},
 		{"internal/chat/show.go", "\t\tif d.State == \"refused\" {\n", "\t\tif d.State == \"withdrawn\" {\n\t\t\treturn row(surface.Message{Text: \"Withdrawn: \" + d.Reason}), nil\n\t\t}\n\t\tif d.State == \"refused\" {\n"},
 	} {

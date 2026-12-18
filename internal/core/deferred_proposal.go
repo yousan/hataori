@@ -128,7 +128,7 @@ func (d *DeferredInputs) answerProposal(ctx context.Context, a *api, req control
 			data["reason"] = reason.text
 		}
 		if reason.code != "" {
-			// Since 4.23, as for an immediate proposal: the same reason as
+			// Since 4.24, as for an immediate proposal: the same reason as
 			// a stable code; reason keeps its words.
 			data["reason_code"] = reason.code
 		}

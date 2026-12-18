@@ -192,7 +192,7 @@ func TestProposalDoneFollowsScopeLanguage(t *testing.T) {
 }
 
 // A failed deferred proposal's reason follows the thread's scope language
-// from its code since 4.23. One written before, without a code, keeps its
+// from its code since 4.24. One written before, without a code, keeps its
 // stored words in every language, and so do the deferred outcomes that carry
 // no reason.
 func TestProposalDoneDeferredReason(t *testing.T) {

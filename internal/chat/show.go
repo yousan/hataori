@@ -323,7 +323,7 @@ func (f *FrontEnd) proposalDone(scope string, d eventData) string {
 		}
 		reason := d.Reason
 		if d.ReasonCode != "" {
-			// Since 4.23 a failed deferred proposal names its reason by
+			// Since 4.24 a failed deferred proposal names its reason by
 			// code; one written before keeps its words.
 			reason = f.proposalReason(scope, d)
 		}
