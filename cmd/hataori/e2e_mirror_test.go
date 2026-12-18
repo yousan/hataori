@@ -26,6 +26,7 @@ func postsLike(d *fakesurface.Driver, conv surface.Conversation, text string) []
 // guest's message, a refused one and one in a closed thread appear only
 // where they were written.
 func TestEveryLinkReadsTheSameConversation(t *testing.T) {
+	t.Parallel()
 	var two *fakesurface.Driver
 	r := newChatRoot(t, func(cfg map[string]any) {
 		root := cfg["drivers"].(map[string]any)[fakeSurface].(map[string]any)["id"].(string)

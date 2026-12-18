@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -25,7 +26,11 @@ import (
 // Run never receives the live instance store or failed workspace. The scratch
 // state is retained privately: no workspace is removed, overwritten or resumed.
 // No MCP capabilities are granted and adapters must honor confinement.
-func Run(ctx context.Context, parent string, command host.Command, name string, adapter agent.Adapter, model, effort, prompt string) (text string, result error) {
+//
+// The isolated runner logs to log (nil discards), through a filter that keeps
+// attributes able to carry the prompt or the agent's output out of it. A
+// failed turn's error names its outcome and reason, never its text.
+func Run(ctx context.Context, parent string, command host.Command, name string, adapter agent.Adapter, model, effort, prompt string, log *slog.Logger) (text string, result error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	root, err := os.MkdirTemp(parent, "report-summary-")
@@ -54,7 +59,7 @@ func Run(ctx context.Context, parent string, command host.Command, name string, 
 		return "", err
 	}
 	m := &session.Machine{Store: st}
-	r := &runner.Runner{Store: st, Machine: m, Root: root, Host: command, Adapters: map[string]agent.Adapter{name: adapter}, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), StartTimeout: 30 * time.Second,
+	r := &runner.Runner{Store: st, Machine: m, Root: root, Host: command, Adapters: map[string]agent.Adapter{name: adapter}, Log: runnerLog(log), StartTimeout: 30 * time.Second,
 		Confine: func(context.Context, runner.ConfinedLaunch) (runner.Confined, error) { return runner.Confined{}, nil }}
 	// End only the host in this call's fresh private state directory, even
 	// when the turn is waiting or timed out (ordinary Shut refuses those).
@@ -78,19 +83,19 @@ func Run(ctx context.Context, parent string, command host.Command, name string, 
 		if err := st.DB.QueryRowContext(ctx, `SELECT state FROM sessions WHERE id=1`).Scan(&state); err != nil {
 			return "", err
 		}
-		if state == "failed" || state == "waiting" || state == "closed" {
-			return "", errors.New("report summary turn did not complete")
-		}
-		var outcome sql.NullString
-		err := st.DB.QueryRowContext(ctx, `SELECT status FROM turns WHERE session_id=1 AND ended_at IS NOT NULL ORDER BY id LIMIT 1`).Scan(&outcome)
+		var outcome, reason sql.NullString
+		err := st.DB.QueryRowContext(ctx, `SELECT status, reason FROM turns WHERE session_id=1 AND ended_at IS NOT NULL ORDER BY id LIMIT 1`).Scan(&outcome, &reason)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return "", err
 		}
-		if err == nil {
-			if !outcome.Valid || outcome.String != "completion" {
-				return "", errors.New("report summary turn did not complete")
-			}
-
+		ended := err == nil
+		if ended && outcome.String != "completion" {
+			return "", fmt.Errorf("report summary turn ended %s/%s", code(outcome.String), code(reason.String))
+		}
+		if state == "failed" || state == "waiting" || state == "closed" {
+			return "", fmt.Errorf("report summary session ended %s before its turn completed", state)
+		}
+		if ended {
 			var raw []byte
 			err := st.DB.QueryRowContext(ctx, `SELECT data FROM events WHERE thread_id=1 AND kind='text' AND json_extract(data,'$.final')=1 ORDER BY pos DESC LIMIT 1`).Scan(&raw)
 			if err != nil {
@@ -109,3 +114,71 @@ func Run(ctx context.Context, parent string, command host.Command, name string, 
 		}
 	}
 }
+
+// code is a recorded outcome or reason as it may appear in an error: a short
+// code, or a placeholder when the value is missing or could be free text.
+func code(s string) string {
+	if s == "" {
+		return "none"
+	}
+	if len(s) > 64 {
+		return "unrecognized"
+	}
+	for _, c := range s {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-' || c == '.') {
+			return "unrecognized"
+		}
+	}
+	return s
+}
+
+// runnerLog is the isolated runner's logger: the caller's, marked as the
+// report summary's, keeping only attributes whose values are hataori's own
+// identifiers, codes and errors. The runner logs an agent line it does not
+// understand or a codec's report under other keys (line, text): those could
+// hold the agent's output or the prompt, so they never reach the log.
+func runnerLog(log *slog.Logger) *slog.Logger {
+	if log == nil {
+		return slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	return slog.New(contentFree{log.With("report", "summary").Handler()})
+}
+
+var safeKeys = map[string]bool{"session": true, "thread": true, "agent": true, "reason": true, "err": true, "status": true, "state": true, "call": true, "input": true, "pending": true, "in": true}
+
+type contentFree struct{ h slog.Handler }
+
+func (c contentFree) Enabled(ctx context.Context, l slog.Level) bool { return c.h.Enabled(ctx, l) }
+
+func (c contentFree) Handle(ctx context.Context, r slog.Record) error {
+	out := slog.NewRecord(r.Time, r.Level, r.Message, r.PC)
+	r.Attrs(func(a slog.Attr) bool {
+		if safeKeys[a.Key] {
+			out.AddAttrs(a)
+		}
+		return true
+	})
+	return c.h.Handle(ctx, out)
+}
+
+func (c contentFree) WithAttrs(as []slog.Attr) slog.Handler {
+	var keep []slog.Attr
+	for _, a := range as {
+		if safeKeys[a.Key] {
+			keep = append(keep, a)
+		}
+	}
+	return contentFree{c.h.WithAttrs(keep)}
+}
+
+// WithGroup drops the group's attributes: none of the safe keys is grouped.
+func (c contentFree) WithGroup(string) slog.Handler { return dropAll{c.h} }
+
+type dropAll struct{ h slog.Handler }
+
+func (d dropAll) Enabled(ctx context.Context, l slog.Level) bool { return d.h.Enabled(ctx, l) }
+func (d dropAll) Handle(ctx context.Context, r slog.Record) error {
+	return d.h.Handle(ctx, slog.NewRecord(r.Time, r.Level, r.Message, r.PC))
+}
+func (d dropAll) WithAttrs([]slog.Attr) slog.Handler { return d }
+func (d dropAll) WithGroup(string) slog.Handler      { return d }

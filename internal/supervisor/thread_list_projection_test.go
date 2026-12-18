@@ -67,7 +67,7 @@ func TestThreadListProjectionRestrictions(t *testing.T) {
 		s.Kind = kind
 		got := projectThreadList(s, clean)
 		if got.Metadata == nil || got.Metadata.Title != marker ||
-			got.Metadata.Last != marker || got.Metadata.Repo != marker || got.Metadata.Model != marker ||
+			got.Metadata.Last != marker || got.Metadata.Repo != marker || got.Metadata.Agent != marker || got.Metadata.Model != marker ||
 			got.Metadata.Effort != marker || got.Metadata.StartedBy != source.StartedBy ||
 			got.Metadata.Updated != "2026-01-02 03:04Z" || got.Number != 42 || got.State != control.Asleep || got.Kind != kind {
 			t.Fatalf("clean known input lost listing facts: %+v", got)
@@ -92,7 +92,7 @@ func TestThreadListProjectionRestrictions(t *testing.T) {
 			keys = append(keys, key)
 		}
 		slices.Sort(keys)
-		if !slices.Equal(keys, []string{"effort", "last", "model", "repo", "started_by", "title", "updated"}) {
+		if !slices.Equal(keys, []string{"agent", "effort", "last", "model", "repo", "started_by", "title", "updated"}) {
 			t.Fatalf("unexpected clean metadata fields: %v", keys)
 		}
 		got.Metadata.Title = "changed projection"

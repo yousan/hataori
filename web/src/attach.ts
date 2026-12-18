@@ -105,6 +105,7 @@ export interface AttachState {
   reason?: AttachEnd;
   detail?: string; // the server's words for a refusal
   error?: string; // the server's words for the last keys it could not write
+  errors?: number; // how many times keys could not be written, on this attachment
 }
 
 // Attachment is one attachment of a session's terminal, from its start to
@@ -113,6 +114,9 @@ export class Attachment {
   private ws: WebSocket | null = null;
   private state: AttachState;
   private done = false;
+  // Stopped by the page, until its WebSocket closes: the server may still
+  // say that keys sent before the end could not be written.
+  private draining = false;
   private queued: string[] = []; // keys typed before it is on
   private size: { cols: number; rows: number } | null = null; // given before it is on
   private stopWhenOn = false; // stopped while it started: the queued keys go first
@@ -142,6 +146,13 @@ export class Attachment {
     this.onChange(this.state);
   }
 
+  // lateError is the server's write error for keys sent before the page
+  // stopped it: the attachment stays ended, and the error is told.
+  private lateError(error: string): void {
+    this.state = { ...this.state, error, errors: (this.state.errors ?? 0) + 1 };
+    this.onChange(this.state);
+  }
+
   private end(reason: AttachEnd, detail?: string): void {
     this.queued = [];
     this.set({ phase: "ended", reason, detail, error: undefined });
@@ -161,11 +172,15 @@ export class Attachment {
     this.ws = ws;
     ws.onopen = () => ws.send(JSON.stringify({ session: sessionToken() ?? "", thread: this.state.thread }));
     ws.onmessage = (m) => {
-      if (this.done) return;
+      if (this.done && !this.draining) return;
       let a: { attached?: { idle?: number }; ended?: string; refused?: string; error?: string };
       try {
         a = JSON.parse(String(m.data));
       } catch {
+        return;
+      }
+      if (this.done) {
+        if (a.error) this.lateError(a.error);
         return;
       }
       if (a.attached) {
@@ -178,9 +193,10 @@ export class Attachment {
         if (this.stopWhenOn) this.stop();
       } else if (a.ended) this.end(serverReasons.includes(a.ended) ? (a.ended as AttachEnd) : "lost");
       else if (a.refused) this.end("refused", a.refused);
-      else if (a.error) this.set({ error: a.error });
+      else if (a.error) this.set({ error: a.error, errors: (this.state.errors ?? 0) + 1 });
     };
     ws.onclose = (e) => {
+      this.draining = false;
       if (this.done) return;
       if (e.code === 1000 && serverReasons.includes(e.reason)) this.end(e.reason as AttachEnd);
       else if (e.code === 1008) this.end("refused", e.reason);
@@ -223,6 +239,7 @@ export class Attachment {
     }
     if (this.ws?.readyState === WebSocket.OPEN && this.state.phase === "on") {
       this.ws.send(JSON.stringify({ end: true }));
+      this.draining = true;
       this.set({ phase: "ended", reason: "ended" });
       const ws = this.ws;
       setTimeout(() => ws.close(), 15000); // the server's answer closes it first
@@ -231,9 +248,16 @@ export class Attachment {
     this.end("ended");
   }
 
+  // Availability changed or the connection was lost. Drop pending keys
+  // immediately; a new deliberate attachment never inherits this queue.
+  lost(): void {
+    if (!this.done) this.end("lost");
+  }
+
   // close is the tab closed: the WebSocket closes at once.
   close(): void {
     this.done = true;
+    this.draining = false;
     this.queued = [];
     this.ws?.close();
   }

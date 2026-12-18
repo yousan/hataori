@@ -15,9 +15,9 @@ What works today:
 
 - An order in an enabled Discord channel opens a thread, clones the repository into its own working directory, and runs Claude Code or Codex there. Messages in the thread continue the same session.
 - Model and effort per order, with defaults per channel and agent.
-- Replies in the thread: progress text, the final answer, a progress line while a tool runs long, subagent start and end lines, long replies split, and files the agent hands over.
-- Questions in the thread, answered by buttons or a message; message status reactions, completion and attention pings, and a Stop button on the progress line. Ordinary agent sessions allow permissions automatically by default.
-- Access for the owner and configured people or automated posters, checked per channel; guests are refused and logged.
+- Replies in the thread: progress text, the final answer, one live status card per turn, subagent start and end lines, long replies split, and files the agent hands over.
+- Questions in the thread, answered by buttons or a message; message status reactions, completion and attention pings, and a Stop button on the status card. Ordinary agent sessions allow permissions automatically by default.
+- Access is checked per channel. With a personal subscription login, only the owner and configured webhook, supervisor and plugin automations may act; API-key and third-party logins also allow the channel's configured people. See [Anthropic Consumer Terms](https://www.anthropic.com/legal/consumer-terms), [Claude Code legal and compliance](https://code.claude.com/docs/en/legal-and-compliance), and [OpenAI Terms of Use](https://openai.com/policies/row-terms-of-use/).
 - Agent sessions outlive the daemon: a restart does not stop running turns, and messages posted while the daemon was down are run once each, in order, after it starts.
 - Idle sessions sleep and resume on the next message.
 - When Claude Code is logged out, the owner gets a direct message and can relay the CLI's login code. Codex uses its existing CLI login; hataori does not run a Codex login.
@@ -40,7 +40,12 @@ Not built yet:
 - Linux or another Unix. hataori runs agents on pseudo-terminals and talks to them over Unix sockets.
 - Go 1.27.4 or later (from [go.mod](go.mod)), to build.
 - `git` on `PATH`. Repositories are cloned with prompts switched off, so private ones need credentials that work without a prompt (an SSH key, a credential helper).
-- Claude Code installed as `claude` on `PATH` and logged in, as the user that will run hataori. Check with `claude auth status`. hataori uses whatever login the CLI has; it never handles the login itself.
+- At least one coding agent, installed and logged in as the user that will run hataori. You need only the ones your `hataori.json` configures under `adapters`:
+  - For the `claude-code` adapter: Claude Code installed as `claude` on `PATH` (or its absolute path in `adapters.claude-code.command`). Check with `claude auth status`. A Codex-only instance does not need Claude Code.
+  - For the `codex` adapter: the Codex CLI on the `PATH` of the user that runs the daemon (or its absolute path in `adapters.codex.command`). Check with `command -v codex`, `codex --version` and `codex login status`.
+
+  hataori uses whatever login the CLI has; it never handles the login itself.
+- On WSL: `command -v codex` must print a Linux executable, not a path under `/mnt/` (such as `/mnt/c/...`). A Windows install can come first on `PATH` there and fails when hataori starts it, for example with `node: not found`. Install the Linux Codex CLI inside WSL, or set `adapters.codex.command` to the absolute path of the Linux one.
 - A Discord application with a bot user:
   - the **Message Content** privileged intent switched on in the Developer Portal (hataori also uses the Guilds, Guild Messages and Direct Messages intents, which need no switch);
   - invited to your server with these permissions in the channel it serves: View Channel, Read Message History, Create Public Threads, Send Messages in Threads, Attach Files.
@@ -93,6 +98,28 @@ Not built yet:
 
    To let a webhook post orders, add its id to the scope's `posters`. Every option is in [the configuration reference](docs/configuration.md).
 
+   To run Codex only, without Claude Code, configure the `codex` adapter alone and name it in the scope:
+
+   ```json
+   {
+     "owner": "<your Discord user id>",
+     "trigger": "!hataori",
+     "idle": "30m",
+     "scopes": [
+       {"key": "<channel id>", "client": "discord", "enabled": true,
+        "repo": "https://github.com/<owner>/<repo>.git", "agent": "codex"}
+     ],
+     "drivers": {
+       "discord": {"bot_id": "<the bot's user id>", "token_file": "discord-token"}
+     },
+     "adapters": {
+       "codex": {}
+     }
+   }
+   ```
+
+   With one adapter it is also the default agent, so the scope's `agent` only makes the choice explicit. `terminal_size` is left out because Codex does not run in a terminal. To set the Codex command, sandbox or approval policy, see [`adapters.codex`](docs/configuration.md#adapterscodex).
+
 5. Run the daemon. It stays in the foreground and logs to standard error; run it under your service manager to keep it up.
 
    ```sh
@@ -108,6 +135,8 @@ Not built yet:
    With the scope's `repo` set, a call starts a worker in that repository. hataori opens a thread on the message and the agent's replies appear there. Post into the thread to continue. From another terminal, `./hataori threads` lists the threads and `./hataori events --follow` shows the turns as they start and end.
 
 The trigger-word order still works: `!hataori repo:https://github.com/<owner>/<repo>.git <request>`. A call can override the default with `@hataori repo:<other> <request>`; leading `agent:`, `model:` and `effort:` options work as in an order. Set `calls: "conversation"` to keep channel calls as supervisor conversations. Calls in existing non-worker threads still go to the supervisor.
+
+Each worker turn starts a quiet status card. It shows the latest plan, current tool and its elapsed time, the step count and turn duration, and a live-terminal link when a dashboard URL is configured. The Stop button uses the same authorization as stopping the turn elsewhere. Updates are coalesced to at most one edit every five seconds; the finished card is one outcome line without a button. Discord progress prose uses subtext (`-# `) while fenced code stays intact. The final answer remains a new reply that pings its sender.
 
 ### The dashboard from your own machine
 

@@ -1,3 +1,5 @@
+import { MachineStatus } from "./MachineStatus";
+import { stateSince, threadStateName, unavailable, visibleState } from "./machine";
 import { useEffect, useState } from "react";
 import { type Event, hasTerminal, type ThreadID, type ThreadInfo } from "./api";
 import type { AttachState } from "./attach";
@@ -6,11 +8,12 @@ import { chosenLine } from "./chosen";
 import { Conversation } from "./Conversation";
 import { who } from "./conversation";
 import { FailedStartView, useStart } from "./FailedStart";
-import { age, stateName } from "./format";
+import { age } from "./format";
 import { InputBox } from "./InputBox";
 import { Answers, useOpenRequests } from "./Answers";
 import { StopButton } from "./StopButton";
 import { TerminalView, type Typing } from "./TerminalView";
+import { TerminalWriteNotice } from "./TerminalWriteNotice";
 import { DesktopDone } from "./DesktopDone";
 import { isNativeDesktop } from "./desktop-work";
 import { WorkSummary } from "./WorkSummary";
@@ -29,11 +32,18 @@ export function defaultView(x: ThreadInfo): View {
   return x.state === "asleep" || x.state === "closed" || x.state === "removed" || x.state === "failed" ? "conversation" : "terminal";
 }
 
-// AttachSwitch is the web listener's switch of a terminal thread's tab
-// (attach.ts): its attachment, if any, and what the switch does.
+// AttachSwitch is a terminal thread's tab's attachment (attach.ts): its
+// state, if any, and what the web listener's switch does (canSwitch is
+// false on loopback, where keys attach). writeFailure is the server's words
+// for the last keys of the tab's attachment that the terminal could not
+// take, kept through its end (terminal-write-notice.ts) until dismissed.
 export interface AttachSwitch {
   state?: AttachState;
   onSwitch: () => void;
+  canSwitch?: boolean;
+  disabled?: boolean;
+  writeFailure?: string | null;
+  onDismissWriteFailure?: () => void;
 }
 
 // attachEndKey is the catalog's words for why an attachment ended.
@@ -55,7 +65,7 @@ function attachEndKey(s: AttachState): Key {
     case "refused":
       return "attach.end.refused";
   }
-  return "attach.end.lost";
+  return "machine.attachmentLost";
 }
 
 // Switch is the switch that attaches the terminal on the web listener.
@@ -64,9 +74,9 @@ function Switch({ a }: { a: AttachSwitch }) {
   const on = s?.phase === "on" || s?.phase === "starting";
   return (
     <div className="attach" data-attach={s ? s.phase : "off"}>
-      <button type="button" role="switch" aria-checked={on} onClick={a.onSwitch} title={t(on ? "attach.offTitle" : "attach.onTitle")}>
+      {a.canSwitch !== false && <button type="button" role="switch" disabled={a.disabled && !on} aria-checked={on} onClick={a.onSwitch} title={t(on ? "attach.offTitle" : "attach.onTitle")}>
         {t("attach.switch")}
-      </button>
+      </button>}
       {s?.phase === "starting" && <span className="attach-note">{t("attach.starting")}</span>}
       {s?.phase === "on" && <span className="attach-note">{t("attach.on")}</span>}
       {s?.phase === "ended" && (
@@ -83,9 +93,9 @@ function Switch({ a }: { a: AttachSwitch }) {
 // from the controls beside it, which are actions.
 function PaneState({ x, now }: { x: ThreadInfo; now: number }) {
   return (
-    <span className={`pane-state state-${x.state}`} data-pane-state={x.state}>
+    <span className={`pane-state state-${visibleState(x)}`} data-pane-state={visibleState(x)}>
       <span className="pane-state-dot" aria-hidden="true" />
-      {t("pane.state", { state: stateName(x.state), age: age(x.updated, now) })}
+      {t("pane.state", { state: threadStateName(x), age: age(stateSince(x), now) })}
     </span>
   );
 }
@@ -94,9 +104,10 @@ function PaneState({ x, now }: { x: ThreadInfo; now: number }) {
 // switched in the pane; a session without a terminal has only the
 // conversation. view is the person's choice for this tab, or the view the
 // tab opened on. With fit, the terminal fills the pane. typing lets the
-// terminal take keys (attach.ts); attach, on the web listener, is its
-// switch. A session without a terminal, and every thread in the narrow
-// layout, has the input box, for a person who may act. Its header shows
+// terminal take keys (attach.ts); attach is its attachment: on the web
+// listener its switch, on both listeners the notice of keys its terminal
+// could not take. A session without a terminal, and every thread in the
+// narrow layout, has the input box, for a person who may act. Its header shows
 // the thread's state, then the controls: the views, Type and Stop. Under
 // it, in either view, a thread that failed as it started says what it was;
 // the terminal, which holds no events, also has who chose what for it.
@@ -116,8 +127,12 @@ export function ThreadPane(props: {
   offline?: boolean; // true: the recorded list may be stale; false: refreshed on the current stream; absent: not known
 }) {
   const { x, now, subscribe, opens, fit, onView, typing, attach, mayAct, narrow, onOpen, offline } = props;
-  const [terminal, setTerminal] = useState<boolean | null>(null);
+  const [capability, setCapability] = useState<{ id: number; present: boolean }>({ id: 0, present: false });
+  // A different thread's answer says nothing about this terminal. Unknown
+  // remains distinct from a successful probe that confirmed pipes.
+  const terminal = capability.id === x.id ? capability.present : null;
   const id = x.id;
+  const blocked = unavailable(x) || !!x.placement_pending;
   // Each open question's and approval's buttons, for a person who may act;
   // a refused answer's reason stays after them, until another request
   // opens. The box answers the open question, if any.
@@ -134,10 +149,10 @@ export function ThreadPane(props: {
   useEffect(() => {
     let gone = false;
     let retry: ReturnType<typeof setTimeout> | undefined;
-    setTerminal(null);
+    if (blocked) return;
     const probe = () =>
       hasTerminal(id)
-        .then((ok) => !gone && setTerminal(ok))
+        .then((ok) => !gone && setCapability({ id, present: ok }))
         .catch(() => {
           if (!gone) retry = setTimeout(probe, probeRetry);
         });
@@ -146,7 +161,7 @@ export function ThreadPane(props: {
       gone = true;
       clearTimeout(retry);
     };
-  }, [id]);
+  }, [id, blocked]);
 
   // Follow-up goes into the thread's own input box: the same session, with
   // the rules of any input. It only moves the cursor there.
@@ -156,15 +171,15 @@ export function ThreadPane(props: {
     box?.scrollIntoView?.({ block: "nearest" });
   };
 
-  if (terminal === null) return null;
-  const view: View = terminal ? (props.view ?? defaultView(x)) : "conversation";
+  const view: View = terminal === false ? "conversation" : (props.view ?? (x.placement_pending ? "conversation" : defaultView(x)));
   const hasInput = narrow || !terminal || isNativeDesktop();
   return (
     <div className="thread-pane" data-view={view}>
       <div className="pane-head">
         <PaneState x={x} now={now} />
+        <MachineStatus x={x} now={now} />
         <div className="pane-controls">
-          {terminal && (
+          {terminal !== false && (
             <div className="view-switch" role="group" aria-label={t("view.label")}>
               {(["terminal", "conversation"] as const).map((v) => (
                 <button key={v} type="button" data-view={v} aria-pressed={view === v} onClick={() => onView?.(v)}>
@@ -173,7 +188,7 @@ export function ThreadPane(props: {
               ))}
             </div>
           )}
-          {terminal && view === "terminal" && attach && <Switch a={attach} />}
+          {terminal !== false && view === "terminal" && attach && <Switch a={attach} />}
           {mayAct && <StopButton x={x} subscribe={subscribe} opens={opens} />}
         </div>
       </div>
@@ -190,15 +205,17 @@ export function ThreadPane(props: {
           {t("pane.noProcess")}
         </p>
       )}
+      {attach && <TerminalWriteNotice pending={attach.writeFailure ?? null} onDismiss={() => attach.onDismissWriteFailure?.()} />}
       {view === "terminal" ? (
         <TerminalView
           x={x}
+          now={now}
           fit={fit}
           typing={terminal ? typing : undefined}
-          offer={terminal && attach && !typing?.allowed ? attach.onSwitch : undefined}
+          offer={terminal && attach && attach.canSwitch !== false && !blocked && !typing?.allowed ? attach.onSwitch : undefined}
         />
       ) : (
-        <Conversation x={x} subscribe={subscribe} opens={opens} />
+        <Conversation x={x} now={now} subscribe={subscribe} opens={opens} />
       )}
       {mayAct &&
         requests.map((r) => (

@@ -54,6 +54,7 @@ func stoppedShown(t *testing.T, r *chatRoot, th surface.Conversation, msg surfac
 // reason: the first is shown as stopped by ada, the second still gets the
 // error lamp and one ping.
 func TestATurnStoppedByTheStopCommandIsShownAsStopped(t *testing.T) {
+	t.Parallel()
 	r := stoppedRoot(t)
 	startDaemon(t, r.root)
 	r.connected(t)
@@ -81,8 +82,9 @@ func TestATurnStoppedByTheStopCommandIsShownAsStopped(t *testing.T) {
 // session is stopped (reason stopped), and the turn is shown as stopped
 // by ada all the same.
 func TestATurnStoppedByTheStopButtonIsShownAsStopped(t *testing.T) {
-	quickLines(t)
+	t.Parallel()
 	r := stoppedRoot(t)
+	quickLines(t, r.root)
 	startDaemon(t, r.root)
 	r.connected(t)
 	long := r.driver.Inject(c1, fakesurface.Person(e2eOwner), "!go repo:"+bareRepo(t)+" interrupt-delay 60s\ntool wait 60s\nreply never")
@@ -100,6 +102,7 @@ func TestATurnStoppedByTheStopButtonIsShownAsStopped(t *testing.T) {
 // hataori stop: the owner's command, so the turn is shown as stopped by
 // the owner.
 func TestATurnStoppedByHataoriStopIsShownAsStopped(t *testing.T) {
+	t.Parallel()
 	r := stoppedRoot(t)
 	startDaemon(t, r.root)
 	r.connected(t)

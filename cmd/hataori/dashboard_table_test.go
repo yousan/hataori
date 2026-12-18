@@ -165,6 +165,10 @@ func TestDashboardAllThreadsTable(t *testing.T) {
 		if s.ws != nil {
 			c["branch"] = or(s.ws.Branch)
 			c["changes"] = fmt.Sprintf("+%d −%d · %d files", s.ws.Added, s.ws.Removed, s.ws.Uncommitted)
+			if s.ws.FiltersDisabled {
+				// The page marks counts read with Git filters disabled.
+				c["changes"] += "*"
+			}
 			c["unpushed"] = grouped(int64(s.ws.Unpushed))
 		}
 		return c

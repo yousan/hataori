@@ -35,6 +35,7 @@ func desktopOwnerFixture(t *testing.T) (string, *desktopstate.State, func()) {
 }
 
 func TestDesktopLocalOwnerRetainsOwnershipOnRecovery(t *testing.T) {
+	t.Parallel()
 	root, s, closeState := desktopOwnerFixture(t)
 	ctx := context.Background()
 	key := desktopstate.NewLocalKey()
@@ -67,6 +68,7 @@ func TestDesktopLocalOwnerRetainsOwnershipOnRecovery(t *testing.T) {
 }
 
 func TestDesktopLocalOwnerRefusesUnknownOwnership(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"wrong scope", "empty key", "noncanonical key", "unknown request", "draft only", "mismatched receipt", "invalid record", "cancelled read", "closed state"} {
 		t.Run(name, func(t *testing.T) {
 			_, s, closeState := desktopOwnerFixture(t)

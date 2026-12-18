@@ -155,3 +155,47 @@ func TestLateUsageCountsTowardTheEndedTurn(t *testing.T) {
 		t.Fatalf("after the next turn's report: %+v, want turn 3 today 218", got.Tokens)
 	}
 }
+
+// A thread's last turn counts its tool calls, its subagents' included, and
+// keeps the split of the usage report with the turn's highest total; a
+// new turn starts from nothing (#2147).
+func TestLastTurnCost(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, fakeOwner{})
+	id, sid := f.running(t, "t1")
+	if got := f.info(t, f.owner, id).LastTurn; got == nil || *got != (control.TurnCost{}) {
+		t.Fatalf("a running turn without tools or usage: %+v", got)
+	}
+	tool := func(id, parent string) agent.Event {
+		return agent.Event{Kind: agent.ToolStarted, ID: id, Tool: "read_file", Parent: parent}
+	}
+	f.agentEvent(t, sid, 2, tool("a", ""))
+	f.agentEvent(t, sid, 3, agent.Event{Kind: agent.ToolEnded, ID: "a", Tool: "read_file"})
+	f.agentEvent(t, sid, 4, tool("b", ""))
+	f.agentEvent(t, sid, 5, tool("c", "sub")) // a subagent's
+	f.agentEvent(t, sid, 6, usage(10, 5, 1000, 20, 0, 0))
+	f.agentEvent(t, sid, 7, usage(1, 1, 0, 0, 0, 0)) // went down: the split stays
+	f.agentEvent(t, sid, 8, agent.Event{Kind: agent.TurnEnded, Status: agent.Completed})
+	want := control.TurnCost{Tools: 3, Input: 10, CacheRead: 1000, CacheWrite: 20, Output: 5}
+	if got := f.info(t, f.owner, id).LastTurn; got == nil || *got != want {
+		t.Fatalf("after the turn: %+v, want %+v", got, want)
+	}
+	d, err := f.owner.Thread(ctx, id, 0, 0)
+	if err != nil || d.LastTurn == nil || *d.LastTurn != want {
+		t.Fatalf("Thread: %+v, %v", d.LastTurn, err)
+	}
+	// Outside a turn, a tool call counts toward none.
+	f.agentEvent(t, sid, 9, tool("d", ""))
+	if got := f.info(t, f.owner, id).LastTurn; *got != want {
+		t.Fatalf("after a tool outside a turn: %+v", got)
+	}
+	if err := f.owner.Send(ctx, id, "second", control.Input{Text: "again"}, control.Refuse); err != nil {
+		t.Fatal(err)
+	}
+	f.agentEvent(t, sid, 10, agent.Event{Kind: agent.TurnStarted})
+	f.agentEvent(t, sid, 11, tool("e", ""))
+	f.agentEvent(t, sid, 12, usage(7, 3, 50, 0, 0, 0))
+	if got := f.info(t, f.owner, id).LastTurn; *got != (control.TurnCost{Tools: 1, Input: 7, CacheRead: 50, Output: 3}) {
+		t.Fatalf("the second turn: %+v", got)
+	}
+}

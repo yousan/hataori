@@ -15,6 +15,7 @@ import (
 // The subprocess is a real failing Go fixture, never an Electron/native run.
 // Its captured output is retained under testdata for the driver checks.
 func TestDesktopFixtureDiagnostics1389(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("HATAORI_DIAGNOSTIC_CAPTURE_1389") == "1" {
 		fmt.Fprintln(os.Stdout, "fixture stdout before injected failure")
 		fmt.Fprintln(os.Stderr, "fixture stderr before injected failure")

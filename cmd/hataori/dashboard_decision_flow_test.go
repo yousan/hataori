@@ -43,6 +43,7 @@ func attachMemberFlow(r *setupDaemon, l *memberFlowListener) {
 	configureDashboardAccessNotices(r.c, []*chat.FrontEnd{r.f})
 }
 func TestMemberDecisionFakeDaemonPrivateApproveResumeRestartAndRevoke(t *testing.T) {
+	t.Parallel()
 	r := newSetupDaemon(t)
 	r.write(t, []byte(strings.Replace(setupSource, `"trigger":"!go"`, `"dashboard":{"listen":"127.0.0.1:7466"},"trigger":"!go"`, 1)))
 	r.restart(t)
@@ -100,6 +101,7 @@ func TestMemberDecisionFakeDaemonPrivateApproveResumeRestartAndRevoke(t *testing
 	}
 }
 func TestMemberDecisionAuthorizedCLIAndBrowserBindingShareTheService(t *testing.T) {
+	t.Parallel()
 	r := newSetupDaemon(t)
 	data := strings.Replace(setupSource, `"scopes":[`, `"scopes":[{"key":"scope-second","client":"chat","people":["grace"],"enabled":true},`, 1)
 	r.write(t, []byte(data))
@@ -143,6 +145,7 @@ func TestMemberDecisionAuthorizedCLIAndBrowserBindingShareTheService(t *testing.
 }
 
 func TestMemberDecisionFailedApprovalDMKeepsDurableGrantAndTruthfulRecovery(t *testing.T) {
+	t.Parallel()
 	r := newSetupDaemon(t)
 	r.command("request", "guest-fixture", "request", control.DashboardSetupStatus{})
 	p := memberStatus(t, r, "")
@@ -183,6 +186,7 @@ func (s memberStreamFixture) Terminal(context.Context, control.ThreadID, string,
 	return s.chunks, nil
 }
 func TestCurrentMemberStreamsStopBeforeForwardingAfterRevocation(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"events", "terminal"} {
 		t.Run(kind, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())

@@ -56,6 +56,7 @@ func (a *attachShutdownTerminal) Close() error {
 }
 
 func TestDashboardAttachShutdownNotificationControl(t *testing.T) {
+	t.Parallel()
 	for i := -2; i < 16; i++ {
 		name := "page-end-control"
 		if i == -2 {

@@ -8,8 +8,9 @@ type ReportIdentity struct {
 	Version string
 }
 
-// ReportDescriber optionally supplies identity for a local failure draft.
-// Adapters that cannot establish the failing CLI's version leave it empty.
+// ReportDescriber optionally supplies identity and an existing CLI observation.
+// An observation need not date from the failure; the reporter checks machine
+// provenance before using it. Adapters with no known version leave it empty.
 type ReportDescriber interface {
 	ReportIdentity() ReportIdentity
 }

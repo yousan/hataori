@@ -56,6 +56,7 @@ type localTaskAPI struct {
 }
 
 func TestDesktopAgentRefusalAcrossRealWirePreservesDraftWithoutInventedErrorCode(t *testing.T) {
+	t.Parallel()
 	ctx, root, _ := localTaskFixture(t)
 	api := &localTaskAPI{fail: control.ErrUnknownAgent}
 	server, err := wire.Listen(root, api, slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -106,6 +107,7 @@ func taskCall(t *testing.T, ctx context.Context, root string, request desktopTas
 }
 
 func TestDesktopLocalDraftWithoutAgentPersistsAndUsesNoRepositoryOrDiscord(t *testing.T) {
+	t.Parallel()
 	ctx, root, s := localTaskFixture(t)
 	d, _, err := taskCall(t, ctx, root, desktopTaskRequest{Action: "load"}, false, nil, nil)
 	if err != nil {
@@ -155,6 +157,7 @@ func TestDesktopLocalDraftWithoutAgentPersistsAndUsesNoRepositoryOrDiscord(t *te
 }
 
 func TestDesktopMultibyteAndMarkupDraftsSurviveActualRecordEncodingAndReopen(t *testing.T) {
+	t.Parallel()
 	ctx, root, _ := localTaskFixture(t)
 	// These are the composer's scalar/Go-JSON budgets, not a fake agent output.
 	for _, text := range []string{strings.Repeat("日", 10922), strings.Repeat("🌱", 8192), strings.Repeat("<", 8000), strings.Repeat(">&\u2028\u2029", 2000)} {
@@ -180,6 +183,7 @@ func TestDesktopMultibyteAndMarkupDraftsSurviveActualRecordEncodingAndReopen(t *
 }
 
 func TestDesktopEditedFailedAttemptCannotReuseEarlierFolderOrText(t *testing.T) {
+	t.Parallel()
 	ctx, root, s := localTaskFixture(t)
 	a, b := filepath.Join(root, "folder-a"), filepath.Join(root, "folder-b")
 	for _, p := range []string{a, b} {
@@ -260,6 +264,7 @@ func (r *desktopFixtureRunner) Start(_ context.Context, l core.Launch) error {
 }
 
 func TestDesktopURLFreeRequestUsesOrdinaryCoreAndVerifiedFolder(t *testing.T) {
+	t.Parallel()
 	ctx, root, s := localTaskFixture(t)
 	st, err := store.Open(ctx, root)
 	if err != nil {

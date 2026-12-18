@@ -18,6 +18,7 @@ import (
 // terminal's state; a row without one looks as before, and neither shows a
 // state. Driven by the real server with a fixed host terminal list.
 func TestDashboardReportedSession(t *testing.T) {
+	t.Parallel()
 	at := time.Now().Add(-90 * time.Second).UTC().Truncate(time.Millisecond)
 	const (
 		reported = "/dev/pts/931"
@@ -25,17 +26,16 @@ func TestDashboardReportedSession(t *testing.T) {
 		session  = "00000000-0000-4000-8000-0000000000aa"
 		dir      = "/home/alice/src/reported-dir"
 	)
-	hostTermsSource = fixedTerms{
+	r := newChatRoot(t, func(cfg map[string]any) {
+		cfg["host_terminals"] = true
+		cfg["dashboard"] = map[string]any{"listen": "127.0.0.1:0"}
+	})
+	hooksAt(t, r.root).hostTermsSource = fixedTerms{
 		{Device: reported, Process: "claude", Activity: &at, Tmux: &control.TmuxPane{Pane: "%31", Session: "work", Window: "1", WindowName: "agent", Index: "0", Dir: dir},
 			Reported: &control.ReportedSession{Window: "tmux:/tmp/tmux-1000/default,4242,%31", Agent: "claude-code", Session: session,
 				Dir: dir, Event: "UserPromptSubmit", At: at}},
 		{Device: plain, Process: "bash", Activity: &at, Tmux: &control.TmuxPane{Pane: "%32", Session: "work", Window: "2", WindowName: "shell", Index: "0"}},
 	}
-	t.Cleanup(func() { hostTermsSource = nil })
-	r := newChatRoot(t, func(cfg map[string]any) {
-		cfg["host_terminals"] = true
-		cfg["dashboard"] = map[string]any{"listen": "127.0.0.1:0"}
-	})
 	runDaemon(t, r.root)
 	r.connected(t)
 	c, err := wire.Dial(r.root)

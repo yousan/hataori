@@ -1,0 +1,8 @@
+依頼した #42 のエージェント要約です。送信前に確認してください。自動では送信されません。
+
+- Operation: turn
+- Failure reason:
+
+```text
+example failure; literal {{.thread}} and "quoted" text
+```

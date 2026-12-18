@@ -40,8 +40,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
 jobs:
   case-insensitive-identity:
@@ -73,6 +73,8 @@ jobs:
             grep -q -- "--- PASS: TestWorkerCaseInsensitiveIdentity/OnVolume/$name " "$log"
           done
           test "$(grep -c 'filesystem capability .*aliases=true' "$log")" -eq 2
+          # The attach output ties any later detach error's diskN to this fixture.
+          grep -q 'hdiutil attach:' "$log"
           cat "$log" >> "$GITHUB_STEP_SUMMARY"
       - name: Each identity case runs independently
         run: |

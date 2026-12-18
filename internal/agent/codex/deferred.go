@@ -112,7 +112,7 @@ func (c *codec) confirmDeferred(a *agent.Actions, id int) {
 			continue
 		}
 		if r.err {
-			c.emit(a, agent.Event{Kind: agent.TurnEnded, Input: s.input.ID, Status: agent.Failed, Reason: agent.NotDelivered})
+			c.emit(a, c.failedTurn(s.input.ID, agent.NotDelivered))
 		} else if r.turn != "" {
 			c.emit(a, agent.Event{Kind: agent.InputTaken, Input: s.input.ID})
 		} else {

@@ -57,7 +57,13 @@ func DialIdentity(ctx context.Context, stateDir, identity string) (*Client, erro
 		return nil, err
 	}
 	c := &Client{conn: conn, dec: json.NewDecoder(bufio.NewReader(conn))}
-	got, err := c.Identity()
+	// The identity check honors ctx's deadline too, so a caller with a
+	// shorter budget is not held by a host that accepts but does not answer.
+	deadline := time.Now().Add(2 * time.Second)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	got, err := c.identity(deadline)
 	if err != nil || got != identity {
 		c.Close()
 		return nil, errors.New("host: owned-run identity does not match")
@@ -71,8 +77,10 @@ func (c *Client) Close() error { return c.conn.Close() }
 // Identity returns the caller-reserved identity held by the live host. An old
 // host that lacks the operation refuses; an empty identity never proves that
 // an externally recorded run owns this host.
-func (c *Client) Identity() (string, error) {
-	c.conn.SetDeadline(time.Now().Add(2 * time.Second))
+func (c *Client) Identity() (string, error) { return c.identity(time.Now().Add(2 * time.Second)) }
+
+func (c *Client) identity(deadline time.Time) (string, error) {
+	c.conn.SetDeadline(deadline)
 	defer c.conn.SetDeadline(time.Time{})
 	r, err := c.call(request{Op: "identity"})
 	return r.Identity, err
@@ -208,9 +216,9 @@ func Screen(stateDir string, from uint64) ([]byte, uint64) {
 }
 
 // keptSince returns the terminal log kept in stateDir after its first from
-// bytes, and its length.
+// bytes, and its length, compressed or not (ReadKept).
 func keptSince(stateDir string, from uint64) ([]byte, uint64) {
-	b, err := os.ReadFile(filepath.Join(stateDir, TerminalLog))
+	b, err := ReadKept(filepath.Join(stateDir, TerminalLog))
 	if err != nil || uint64(len(b)) <= from {
 		return nil, from
 	}

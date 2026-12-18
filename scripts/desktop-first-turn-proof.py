@@ -21,6 +21,23 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+# Reproduce only the original early-return defect. Later startup prerequisites
+# (including commit-error bookkeeping and bounded-read guards) must stay intact.
+DEFERRED_START_CHECK = (
+    b"\t// Read, replay and transaction failures must not bypass the existing\n"
+    b"\t// startup deadline. The check still refuses unchecked/catching-up runs.\n"
+    b"\tdefer r.checkStart(lv)\n")
+NORMAL_START_ANCHOR = b"\tr.checkStale(lv, len(b.events) > 0)\n"
+
+
+def startup_baseline(fixed):
+    for anchor in [DEFERRED_START_CHECK, NORMAL_START_ANCHOR]:
+        if fixed.count(anchor) != 1:
+            raise ValueError("startup check anchor changed or ambiguous")
+    return fixed.replace(DEFERRED_START_CHECK, b"", 1).replace(
+        NORMAL_START_ANCHOR, b"\tr.checkStart(lv)\n" + NORMAL_START_ANCHOR, 1)
+
+
 def compose(candidate, companion, output, head):
     if not re.fullmatch(r"[0-9a-f]{40}", head):
         raise ValueError("exact candidate SHA required")
@@ -55,13 +72,18 @@ def compose(candidate, companion, output, head):
     if not re.fullmatch(r"[0-9a-f]{40}", tree):
         raise ValueError("conflicted or unexpected composition")
 
-    patch = git("diff", TIMEOUT + "^1", TIMEOUT, "--", RUNNER)
-    if not patch or git("diff", "--name-only", TIMEOUT + "^1", TIMEOUT, "--", RUNNER).decode().splitlines() != [RUNNER]:
+    historical_patch = git("diff", TIMEOUT + "^1", TIMEOUT, "--", RUNNER)
+    if not historical_patch or git("diff", "--name-only", TIMEOUT + "^1", TIMEOUT, "--", RUNNER).decode().splitlines() != [RUNNER]:
         raise ValueError("startup diagnostic patch identity changed")
+    fixed_runner = git("show", tree + ":" + RUNNER)
+    baseline_runner = startup_baseline(fixed_runner)
     index = output / "baseline.index"
     git("read-tree", tree, index=index)
-    git("apply", "--cached", "--reverse", "-", data=patch, index=index)
+    blob = git("hash-object", "-w", "--stdin", data=baseline_runner).decode().strip()
+    git("update-index", "--cacheinfo", "100644," + blob + "," + RUNNER, index=index)
     baseline = git("write-tree", index=index).decode().strip()
+    # Hash the actual narrow control patch, not the entire historical change.
+    patch = git("diff", baseline, tree, "--", RUNNER)
     if git("diff-tree", "--no-commit-id", "--name-only", "-r", tree, baseline).decode().splitlines() != [RUNNER]:
         raise ValueError("negative control changed another path")
 
@@ -108,6 +130,7 @@ def compose(candidate, companion, output, head):
     files = {str(p.relative_to(source)): digest(p.read_bytes()) for p in sorted(source.rglob("*")) if p.is_file()}
     manifest = {"candidate": head, "main_prerequisite": MAIN, "desktop_companion": DESKTOP,
                 "tree": tree, "baseline_tree": baseline, "negative_patch_commit": TIMEOUT,
+                "negative_control": "startup-check-normal-path",
                 "negative_patch_sha256": digest(patch), "baseline_runner_sha256": digest(baseline_file.read_bytes()),
                 "source_sha256": files, "archive_sha256": digest(archive),
                 "preserved_authority_sha256": preserved,

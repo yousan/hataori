@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/yousan/hataori/internal/agent"
 	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/session"
 	"github.com/yousan/hataori/internal/surface"
 )
 
@@ -138,4 +140,152 @@ func TestNoLampOrPingInAChannelNoLongerServed(t *testing.T) {
 			t.Errorf("the rows of the message that took over: %+v", rows)
 		}
 	})
+}
+
+// recorded runs the real session machine of thread id's session 1 and
+// feeds the events it records to the lamps, as the show loop would.
+type recorded struct {
+	t    *testing.T
+	f    *front
+	r    *reader
+	m    *session.Machine
+	id   control.ThreadID
+	seq  uint64
+	seen uint64
+}
+
+func (rc *recorded) agent(e agent.Event) []Row {
+	rc.t.Helper()
+	rc.seq++
+	e.Seq = rc.seq
+	if err := rc.m.Apply(context.Background(), 1, session.Input{Kind: session.AgentEvent, Agent: e}); err != nil {
+		rc.t.Fatal(err)
+	}
+	return rc.rows()
+}
+
+// rows are the lamp rows of the events recorded since the last call.
+func (rc *recorded) rows() []Row {
+	rc.t.Helper()
+	ctx := context.Background()
+	var evs []control.Event
+	if err := rc.r.scan(ctx, rc.id, 1<<62, func(e control.Event) {
+		if e.Pos > rc.seen {
+			evs = append(evs, e)
+		}
+	}); err != nil {
+		rc.t.Fatal(err)
+	}
+	var rows []Row
+	for _, e := range evs {
+		rc.seen = e.Pos
+		got, err := rc.f.fe.lampRows(ctx, rc.r, e, []surface.Conversation{rc.f.conv(rc.id)})
+		if err != nil {
+			rc.t.Fatal(err)
+		}
+		rows = append(rows, got...)
+	}
+	return rows
+}
+
+func lampOf(t *testing.T, rows []Row) surface.Status {
+	t.Helper()
+	var s surface.Status
+	n := 0
+	for _, r := range rows {
+		if r.Op == Lamp {
+			s, n = r.Status, n+1
+		}
+	}
+	if n == 0 {
+		t.Fatalf("no lamp in %+v", rows)
+	}
+	return s
+}
+
+func pingText(rows []Row) string {
+	for _, r := range rows {
+		if len(r.Message.Notify) > 0 {
+			return r.Message.Text
+		}
+	}
+	return ""
+}
+
+// A turn that completes while an asynchronous question of the agent is
+// still open waits for its answer, as one that ended blocked: the lamp
+// waits and the caller is pinged, for a turn the agent started by itself
+// too; once the question is withdrawn and the session is idle, the lamp is
+// done (#1986). The events are the session machine's own.
+// questionTurn starts thread id's session and a turn of a message of ada's,
+// in which the agent asks an asynchronous question.
+func questionTurn(t *testing.T) (*front, *recorded) {
+	f := newFront(t, workspaces{})
+	id, _ := f.started(t)
+	rc := &recorded{t: t, f: f, id: id, m: &session.Machine{Store: f.fe.Outbox.Store}, r: &reader{
+		api:  f.fe.API(control.Caller{Principal: "owner", Scopes: []string{channel}, May: control.OpRead}),
+		lamp: map[control.ThreadID]*lampState{}, lampKnown: map[control.ThreadID]bool{}}}
+	rc.agent(agent.Event{Kind: agent.SessionReady})
+	msg := surface.MessageRef{Conv: f.conv(id), ID: "m1"}
+	if err := f.fe.rememberSender(context.Background(), "m1", sender{lamp: "message", msg: msg, ping: "ada"}); err != nil {
+		t.Fatal(err)
+	}
+	owner := f.fe.API(control.Caller{Principal: "owner", Scopes: []string{channel}, May: control.OpSend})
+	if err := owner.Send(context.Background(), id, "m1", control.Input{Text: "pick a colour"}, control.Refuse); err != nil {
+		t.Fatal(err)
+	}
+	if s := lampOf(t, rc.rows()); s != surface.Working {
+		t.Fatalf("the caller's turn started with the lamp %v", s)
+	}
+	question := &agent.RequestInfo{ID: "colour", Text: "Which colour?", Choices: []string{"blue", "green"}, NonBlocking: true}
+	rc.agent(agent.Event{Kind: agent.Request, Request: question})
+	return f, rc
+}
+
+// A turn that completes while an asynchronous question of the agent is
+// still open waits for its answer, as one that ended blocked: the lamp
+// waits and the caller is pinged, for a turn the agent started by itself
+// too; once the question is withdrawn and the session is idle, the lamp is
+// done (#1986). The events are the session machine's own.
+func TestACompletedTurnWithAnOpenQuestionWaits(t *testing.T) {
+	_, rc := questionTurn(t)
+	rows := rc.agent(agent.Event{Kind: agent.TurnEnded})
+	if s := lampOf(t, rows); s != surface.Waiting {
+		t.Errorf("the caller's turn completed with the question open: lamp %v, want waiting", s)
+	}
+	if p, text := pinged(rows), pingText(rows); len(p) != 1 || p[0] != "ada" || text != "Waiting for your answer." {
+		t.Errorf("the caller's turn pinged %v with %q, want ada waiting", p, text)
+	}
+
+	rc.agent(agent.Event{Kind: agent.TurnStarted, StartedBy: agent.ByAgent})
+	rows = rc.agent(agent.Event{Kind: agent.TurnEnded})
+	if s := lampOf(t, rows); s != surface.Waiting {
+		t.Errorf("the agent's turn completed with the question open: lamp %v, want waiting", s)
+	}
+	if p, text := pinged(rows), pingText(rows); len(p) != 1 || p[0] != "ada" || text != "Waiting for your answer." {
+		t.Errorf("the agent's turn pinged %v with %q, want ada waiting", p, text)
+	}
+
+	rows = rc.agent(agent.Event{Kind: agent.RequestWithdrawn, Request: &agent.RequestInfo{ID: "colour"}})
+	if s := lampOf(t, rows); s != surface.Done {
+		t.Errorf("the question was withdrawn while idle: lamp %v, want done", s)
+	}
+}
+
+// A question answered within its turn leaves nothing open: the turn
+// completes done, as any other.
+func TestATurnWhoseQuestionWasAnsweredIsDone(t *testing.T) {
+	f, rc := questionTurn(t)
+	api := f.fe.API(control.Caller{Principal: "owner", Scopes: []string{channel}, May: control.OpAnswer})
+	if err := api.Answer(context.Background(), session.RequestHandle(1, "colour"), control.Answer{Choices: []string{"green"}}); err != nil {
+		t.Fatal(err)
+	}
+	rc.rows()
+	rows := rc.agent(agent.Event{Kind: agent.TurnEnded})
+	if s := lampOf(t, rows); s != surface.Done {
+		t.Errorf("lamp %v, want done", s)
+	}
+	if text := pingText(rows); text != "Done." {
+		t.Errorf("pinged with %q, want done", text)
+	}
 }

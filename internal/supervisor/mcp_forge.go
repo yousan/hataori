@@ -32,17 +32,17 @@ func when(t time.Time) string {
 	return t.UTC().Format("2006-01-02 15:04Z")
 }
 
-// who names an author, and whether they may write to the repository.
+// who names an author, and whether repository write access was verified.
 func who(a control.ForgeAuthor) string {
 	if a.Write {
 		return a.Login + " (write access)"
 	}
-	return a.Login + " (no write access)"
+	return a.Login + " (write access not verified)"
 }
 
 // withheld is the line that stands for an author's withheld text.
 func withheld(a control.ForgeAuthor, what string) string {
-	return fmt.Sprintf("(%s withheld: %s has no write access to the repository, and this channel does not trust them.)", what, a.Login)
+	return fmt.Sprintf("(%s withheld: write access not verified for %s in the repository, and this channel does not trust them.)", what, a.Login)
 }
 
 // indent puts text under its heading, each line indented.

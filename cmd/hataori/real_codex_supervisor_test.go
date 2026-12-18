@@ -231,7 +231,7 @@ func TestRealCodexSupervisor(t *testing.T) {
 	// in this process, as a chat adapter calls it; no new public API exists.
 	p.stopDaemon()
 	owner.Close()
-	sessions := supervisors(t)
+	sessions := supervisors(t, p.root)
 	stopConversationDaemon, _ := runDaemonLog(t, p.root)
 	owner, err = wire.Dial(p.root)
 	if err != nil {

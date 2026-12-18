@@ -1,0 +1,424 @@
+[
+  {
+    "name": "local-instance-link",
+    "parts": [
+      {
+        "id": "dashboard.link.intro",
+        "values": {}
+      },
+      {
+        "id": "dashboard.link.instance_host",
+        "values": {
+          "host": "instance-fixture"
+        }
+      },
+      {
+        "id": "dashboard.link.local_device",
+        "values": {}
+      },
+      {
+        "id": "dashboard.link.compose",
+        "values": {
+          "guidance": "",
+          "link": "http://localhost:7466/signin#t=fixture-only"
+        }
+      }
+    ],
+    "en": "Your personal dashboard sign-in link. It works once, and only for a short while.\nOpen this URL on the instance host instance-fixture, where this hataori instance is running. localhost on another computer or phone refers to that device, not this instance.\nhttp://localhost:7466/signin#t=fixture-only",
+    "ja": "あなた専用のダッシュボードのサインインリンクです。短時間だけ有効で、一度だけ利用できます。\nこの hataori インスタンスが動いているホスト instance-fixture 上で URL を開いてください。 別のコンピューターや電話の localhost は、その端末自身を指し、このインスタンスではありません。\nhttp://localhost:7466/signin#t=fixture-only"
+  },
+  {
+    "name": "client-localhost-help",
+    "parts": [
+      {
+        "id": "dashboard.route.help",
+        "values": {}
+      }
+    ],
+    "en": "This instance machine: open an instance localhost URL on the machine running hataori. localhost refers to the device where the browser runs.\nAnother computer: with hataori and SSH available, run hataori connect <instance-ssh-host> --root <instance-root> there, using the root path on the instance machine, or ask the operator about SSH forwarding. An SSH-forwarded localhost URL works on the client computer running the SSH forward; keep that connection open. It is not a phone URL.\nPhone: ask the operator about a private VPN or an internal HTTPS dashboard address configured for this instance and reachable from the phone. This does not require phone SSH or a particular VPN product.\nThis help does not verify remote reachability, grant access or configure a route; it starts no listener or proxy. Keep the route private. Never forward someone else's personal sign-in link.",
+    "ja": "このインスタンスのマシン: hataori が動いているマシンでインスタンスの localhost URL を開いてください。localhost はブラウザーが動いている端末自身を指します。\n別のコンピューター: その端末で hataori と SSH が利用できる場合、インスタンス側のルートパスを指定して hataori connect <instance-ssh-host> --root <instance-root> を実行するか、運用担当者に SSH 転送を相談してください。SSH 転送された localhost URL は転送を実行しているクライアントのコンピューターで利用できます。接続を開いたままにしてください。電話用の URL ではありません。\n電話: このインスタンス用に設定され、電話から到達可能なプライベート VPN または内部 HTTPS ダッシュボードのアドレスを運用担当者に確認してください。電話上の SSH や特定の VPN 製品は必須ではありません。\nこの案内はリモート到達性を検証せず、アクセス権を付与せず、経路も設定しません。待受やプロキシを開始しません。経路を非公開に保ち、他の人の個人用サインインリンクを転送しないでください。"
+  },
+  {
+    "name": "setup-requested",
+    "parts": [
+      {
+        "id": "dashboard.setup.status",
+        "values": {
+          "reference": "setup-fixture-01",
+          "state": "requested",
+          "listen": "127.0.0.1:7466",
+          "version": "v1:exact",
+          "message": ""
+        }
+      },
+      {
+        "id": "dashboard.setup.requested",
+        "values": {}
+      }
+    ],
+    "en": "Local dashboard setup setup-fixture-01\nState: requested\nListen: 127.0.0.1:7466\nVersion: v1:exact\nInspect this loopback-only plan, then apply its exact reference/version. Or add the same listen value to config/hataori.json without changing other settings, restart and resume this reference.",
+    "ja": "ローカルのダッシュボード設定 setup-fixture-01\n状態: requested\n待受: 127.0.0.1:7466\nバージョン: v1:exact\nこのループバック専用の計画を確認し、正確な reference/version を適用してください。または他の設定を変えずに同じ listen 値を config/hataori.json に追加し、再起動してこの参照番号で再開してください。"
+  },
+  {
+    "name": "setup-message-requested",
+    "parts": [
+      {
+        "id": "dashboard.setup.requested",
+        "values": {}
+      }
+    ],
+    "en": "Inspect this loopback-only plan, then apply its exact reference/version. Or add the same listen value to config/hataori.json without changing other settings, restart and resume this reference.",
+    "ja": "このループバック専用の計画を確認し、正確な reference/version を適用してください。または他の設定を変えずに同じ listen 値を config/hataori.json に追加し、再起動してこの参照番号で再開してください。"
+  },
+  {
+    "name": "setup-restart-required",
+    "parts": [
+      {
+        "id": "dashboard.setup.status",
+        "values": {
+          "reference": "setup-fixture-01",
+          "state": "restart_required",
+          "listen": "127.0.0.1:7466",
+          "version": "v1:exact",
+          "message": ""
+        }
+      },
+      {
+        "id": "dashboard.setup.restart_required",
+        "values": {}
+      }
+    ],
+    "en": "Local dashboard setup setup-fixture-01\nState: restart_required\nListen: 127.0.0.1:7466\nVersion: v1:exact\nThe local setting is applied or present in config. Ask the operator to restart, then resume; no running listener has been verified. Source-file edits invalidate state-based settings.",
+    "ja": "ローカルのダッシュボード設定 setup-fixture-01\n状態: restart_required\n待受: 127.0.0.1:7466\nバージョン: v1:exact\nローカル設定は適用済み、または設定ファイルに存在します。運用担当者に再起動を依頼してから再開してください。稼働中の待受はまだ検証されていません。ソースファイルの編集は状態ベースの設定を無効にします。"
+  },
+  {
+    "name": "setup-message-restart_required",
+    "parts": [
+      {
+        "id": "dashboard.setup.restart_required",
+        "values": {}
+      }
+    ],
+    "en": "The local setting is applied or present in config. Ask the operator to restart, then resume; no running listener has been verified. Source-file edits invalidate state-based settings.",
+    "ja": "ローカル設定は適用済み、または設定ファイルに存在します。運用担当者に再起動を依頼してから再開してください。稼働中の待受はまだ検証されていません。ソースファイルの編集は状態ベースの設定を無効にします。"
+  },
+  {
+    "name": "setup-ready",
+    "parts": [
+      {
+        "id": "dashboard.setup.status",
+        "values": {
+          "reference": "setup-fixture-01",
+          "state": "ready",
+          "listen": "127.0.0.1:7466",
+          "version": "v1:exact",
+          "message": ""
+        }
+      },
+      {
+        "id": "dashboard.setup.ready",
+        "values": {}
+      }
+    ],
+    "en": "Local dashboard setup setup-fixture-01\nState: ready\nListen: 127.0.0.1:7466\nVersion: v1:exact\nThe selected running loopback listener was observed. Resume can now request your personal sign-in link after another access/listener check.",
+    "ja": "ローカルのダッシュボード設定 setup-fixture-01\n状態: ready\n待受: 127.0.0.1:7466\nバージョン: v1:exact\n選択した稼働中のループバック待受を確認しました。resume では、アクセス権と待受を再確認した後に個人用サインインリンクを申請できます。"
+  },
+  {
+    "name": "setup-message-ready",
+    "parts": [
+      {
+        "id": "dashboard.setup.ready",
+        "values": {}
+      }
+    ],
+    "en": "The selected running loopback listener was observed. Resume can now request your personal sign-in link after another access/listener check.",
+    "ja": "選択した稼働中のループバック待受を確認しました。resume では、アクセス権と待受を再確認した後に個人用サインインリンクを申請できます。"
+  },
+  {
+    "name": "member-pending",
+    "parts": [
+      {
+        "id": "dashboard.access.status",
+        "values": {
+          "reference": "request-fixture-02",
+          "scopeQuoted": "\"scope fixture\"",
+          "route": "web",
+          "version": "v2:exact",
+          "state": "pending",
+          "approved": "false",
+          "listenerReady": "false",
+          "notification": "deferred",
+          "outcome": "not_delivered",
+          "attempts": "1",
+          "message": ""
+        }
+      },
+      {
+        "id": "dashboard.access.recorded",
+        "values": {}
+      }
+    ],
+    "en": "Dashboard access request request-fixture-02\nScope: \"scope fixture\"\nRoute: web\nVersion: v2:exact\nState: pending\nApproval: false\nSelected listener observed ready: false\nOwner notification: deferred\nLast delivery outcome: not_delivered\nAttempts: 1\nRequest recorded only. Dashboard sign-in requires the current owner's explicit decision; notification alone grants nothing. Use request-status or request-resume with this bot. Edited commands keep their first intent; send a new request to change it.",
+    "ja": "ダッシュボード利用申請 request-fixture-02\nスコープ: \"scope fixture\"\n経路: web\nバージョン: v2:exact\n状態: pending\n承認: false\n選択した待受の稼働確認済み: false\n所有者への通知: deferred\n前回の配信結果: not_delivered\n試行回数: 1\n申請の記録だけが完了しました。ダッシュボードへのサインインには現在の所有者による明示的な判断が必要で、通知だけでは何も許可されません。このボットで request-status または request-resume を使用してください。編集されたコマンドは最初の意図を保持します。意図を変更するには新しく申請してください。"
+  },
+  {
+    "name": "approved-listener-unready",
+    "parts": [
+      {
+        "id": "dashboard.access.status",
+        "values": {
+          "reference": "request-fixture-02",
+          "scopeQuoted": "\"scope fixture\"",
+          "route": "web",
+          "version": "v2:exact",
+          "state": "approved",
+          "approved": "true",
+          "listenerReady": "false",
+          "notification": "",
+          "outcome": "",
+          "attempts": "0",
+          "message": ""
+        }
+      },
+      {
+        "id": "dashboard.access.approved",
+        "values": {}
+      },
+      {
+        "id": "dashboard.access.listener_not_ready",
+        "values": {}
+      }
+    ],
+    "en": "Dashboard access request request-fixture-02\nScope: \"scope fixture\"\nRoute: web\nVersion: v2:exact\nState: approved\nApproval: true\nSelected listener observed ready: false\nOwner notification: \nLast delivery outcome: \nAttempts: 0\nApproved for this distinct identity and scope only. Resume explicitly for a newly revalidated personal link. The selected listener is not observed serving. Ask the operator to check it, then resume this same request.",
+    "ja": "ダッシュボード利用申請 request-fixture-02\nスコープ: \"scope fixture\"\n経路: web\nバージョン: v2:exact\n状態: approved\n承認: true\n選択した待受の稼働確認済み: false\n所有者への通知: \n前回の配信結果: \n試行回数: 0\nこの個別の識別情報とスコープに対してだけ承認されています。再検証された新しい個人用リンクを得るには、明示的に再開してください。 選択した待受の稼働は確認できていません。運用担当者に確認を依頼し、この同じ申請を再開してください。"
+  },
+  {
+    "name": "approved-listener-ready",
+    "parts": [
+      {
+        "id": "dashboard.access.status",
+        "values": {
+          "reference": "request-fixture-02",
+          "scopeQuoted": "\"scope fixture\"",
+          "route": "web",
+          "version": "v2:exact",
+          "state": "approved",
+          "approved": "true",
+          "listenerReady": "true",
+          "notification": "",
+          "outcome": "",
+          "attempts": "0",
+          "message": ""
+        }
+      },
+      {
+        "id": "dashboard.access.approved",
+        "values": {}
+      }
+    ],
+    "en": "Dashboard access request request-fixture-02\nScope: \"scope fixture\"\nRoute: web\nVersion: v2:exact\nState: approved\nApproval: true\nSelected listener observed ready: true\nOwner notification: \nLast delivery outcome: \nAttempts: 0\nApproved for this distinct identity and scope only. Resume explicitly for a newly revalidated personal link.",
+    "ja": "ダッシュボード利用申請 request-fixture-02\nスコープ: \"scope fixture\"\n経路: web\nバージョン: v2:exact\n状態: approved\n承認: true\n選択した待受の稼働確認済み: true\n所有者への通知: \n前回の配信結果: \n試行回数: 0\nこの個別の識別情報とスコープに対してだけ承認されています。再検証された新しい個人用リンクを得るには、明示的に再開してください。"
+  },
+  {
+    "name": "denied",
+    "parts": [
+      {
+        "id": "dashboard.access.status",
+        "values": {
+          "reference": "request-fixture-02",
+          "scopeQuoted": "\"scope fixture\"",
+          "route": "web",
+          "version": "v2:exact",
+          "state": "denied",
+          "approved": "false",
+          "listenerReady": "false",
+          "notification": "",
+          "outcome": "",
+          "attempts": "0",
+          "message": ""
+        }
+      },
+      {
+        "id": "dashboard.access.terminal",
+        "values": {
+          "decision": "denied"
+        }
+      }
+    ],
+    "en": "Dashboard access request request-fixture-02\nScope: \"scope fixture\"\nRoute: web\nVersion: v2:exact\nState: denied\nApproval: false\nSelected listener observed ready: false\nOwner notification: \nLast delivery outcome: \nAttempts: 0\nThis request is denied. It cannot send another owner notice or reuse a denied/revoked approval.",
+    "ja": "ダッシュボード利用申請 request-fixture-02\nスコープ: \"scope fixture\"\n経路: web\nバージョン: v2:exact\n状態: denied\n承認: false\n選択した待受の稼働確認済み: false\n所有者への通知: \n前回の配信結果: \n試行回数: 0\nこの申請は denied です。所有者への追加通知や、拒否済み・取り消し済みの承認の再利用はできません。"
+  },
+  {
+    "name": "denied-message",
+    "parts": [
+      {
+        "id": "dashboard.access.terminal",
+        "values": {
+          "decision": "denied"
+        }
+      }
+    ],
+    "en": "This request is denied. It cannot send another owner notice or reuse a denied/revoked approval.",
+    "ja": "この申請は denied です。所有者への追加通知や、拒否済み・取り消し済みの承認の再利用はできません。"
+  },
+  {
+    "name": "revoked",
+    "parts": [
+      {
+        "id": "dashboard.access.status",
+        "values": {
+          "reference": "request-fixture-02",
+          "scopeQuoted": "\"scope fixture\"",
+          "route": "web",
+          "version": "v2:exact",
+          "state": "revoked",
+          "approved": "false",
+          "listenerReady": "false",
+          "notification": "",
+          "outcome": "",
+          "attempts": "0",
+          "message": ""
+        }
+      },
+      {
+        "id": "dashboard.access.terminal",
+        "values": {
+          "decision": "revoked"
+        }
+      }
+    ],
+    "en": "Dashboard access request request-fixture-02\nScope: \"scope fixture\"\nRoute: web\nVersion: v2:exact\nState: revoked\nApproval: false\nSelected listener observed ready: false\nOwner notification: \nLast delivery outcome: \nAttempts: 0\nThis request is revoked. It cannot send another owner notice or reuse a denied/revoked approval.",
+    "ja": "ダッシュボード利用申請 request-fixture-02\nスコープ: \"scope fixture\"\n経路: web\nバージョン: v2:exact\n状態: revoked\n承認: false\n選択した待受の稼働確認済み: false\n所有者への通知: \n前回の配信結果: \n試行回数: 0\nこの申請は revoked です。所有者への追加通知や、拒否済み・取り消し済みの承認の再利用はできません。"
+  },
+  {
+    "name": "revoked-message",
+    "parts": [
+      {
+        "id": "dashboard.access.terminal",
+        "values": {
+          "decision": "revoked"
+        }
+      }
+    ],
+    "en": "This request is revoked. It cannot send another owner notice or reuse a denied/revoked approval.",
+    "ja": "この申請は revoked です。所有者への追加通知や、拒否済み・取り消し済みの承認の再利用はできません。"
+  },
+  {
+    "name": "approved-message-with-unready-listener",
+    "parts": [
+      {
+        "id": "dashboard.access.approved",
+        "values": {}
+      },
+      {
+        "id": "dashboard.access.listener_not_ready",
+        "values": {}
+      }
+    ],
+    "en": "Approved for this distinct identity and scope only. Resume explicitly for a newly revalidated personal link. The selected listener is not observed serving. Ask the operator to check it, then resume this same request.",
+    "ja": "この個別の識別情報とスコープに対してだけ承認されています。再検証された新しい個人用リンクを得るには、明示的に再開してください。 選択した待受の稼働は確認できていません。運用担当者に確認を依頼し、この同じ申請を再開してください。"
+  },
+  {
+    "name": "failed-DM",
+    "parts": [
+      {
+        "id": "dashboard.access.dm_failed",
+        "values": {
+          "recovery": "request-status or request-resume"
+        }
+      }
+    ],
+    "en": "Dashboard response could not be delivered privately. This delivery failure does not confirm the current access decision. Allow direct messages and use this bot's dashboard request-status or request-resume command to check the current private state.",
+    "ja": "ダッシュボードの応答を非公開で配信できませんでした。この配信失敗から現在のアクセス判断は確認できません。ダイレクトメッセージを許可し、このボットの dashboard request-status or request-resume コマンドで現在の非公開の状態を確認してください。"
+  },
+  {
+    "name": "failed-owner-DM",
+    "parts": [
+      {
+        "id": "dashboard.access.dm_failed",
+        "values": {
+          "recovery": "request-review with the exact reference/version you retained privately"
+        }
+      }
+    ],
+    "en": "Dashboard response could not be delivered privately. This delivery failure does not confirm the current access decision. Allow direct messages and use this bot's dashboard request-review with the exact reference/version you retained privately command to check the current private state.",
+    "ja": "ダッシュボードの応答を非公開で配信できませんでした。この配信失敗から現在のアクセス判断は確認できません。ダイレクトメッセージを許可し、このボットの dashboard request-review with the exact reference/version you retained privately コマンドで現在の非公開の状態を確認してください。"
+  },
+  {
+    "name": "owner-notice",
+    "parts": [
+      {
+        "id": "dashboard.owner.notice",
+        "values": {
+          "requesterQuoted": "\"member fixture\"",
+          "identityQuoted": "\"chat:opaque-fixture\"",
+          "scopeQuoted": "\"scope fixture\"",
+          "route": "local",
+          "reference": "request-fixture-02",
+          "version": "v2:exact"
+        }
+      }
+    ],
+    "en": "Pending dashboard access request\nRequester: \"member fixture\"\nDistinct surface identity: \"chat:opaque-fixture\"\nRequested scope: \"scope fixture\"\nRoute: local\nRequest: request-fixture-02\nVersion: v2:exact\nNotification only; no permission was granted. Review this exact reference/version privately with request-review, then approve or deny; use revoke to withdraw approval.",
+    "ja": "保留中のダッシュボード利用申請\n申請者: \"member fixture\"\n個別のチャット識別情報: \"chat:opaque-fixture\"\n申請スコープ: \"scope fixture\"\n経路: local\n申請: request-fixture-02\nバージョン: v2:exact\n通知のみで、権限は付与されていません。この正確な reference/version を request-review で非公開に確認し、approve または deny を実行してください。承認を取り消すには revoke を使用してください。"
+  },
+  {
+    "name": "decision-approved",
+    "parts": [
+      {
+        "id": "dashboard.decision.status",
+        "values": {
+          "reference": "request-fixture-02",
+          "version": "v2:exact",
+          "requesterQuoted": "\"member fixture\"",
+          "identityQuoted": "\"chat:opaque-fixture\"",
+          "scopeQuoted": "\"scope fixture\"",
+          "route": "local",
+          "decision": "approved",
+          "message": "This exact request's decision is durable. Approval adds no scope or owner capability and does not prove listener readiness. The requester must resume privately for a revalidated personal link."
+        }
+      }
+    ],
+    "en": "Dashboard request request-fixture-02\nVersion: v2:exact\nRequester: \"member fixture\"\nDistinct identity: \"chat:opaque-fixture\"\nScope: \"scope fixture\"\nRoute: local\nDecision: approved\nThis exact request's decision is durable. Approval adds no scope or owner capability and does not prove listener readiness. The requester must resume privately for a revalidated personal link.\nUse this bot's dashboard request-review, approve, deny or revoke action with the exact reference/version. The requester resumes privately for their own link; never forward yours.",
+    "ja": "ダッシュボード申請 request-fixture-02\nバージョン: v2:exact\n申請者: \"member fixture\"\n個別の識別情報: \"chat:opaque-fixture\"\nスコープ: \"scope fixture\"\n経路: local\n判断: approved\nThis exact request's decision is durable. Approval adds no scope or owner capability and does not prove listener readiness. The requester must resume privately for a revalidated personal link.\nこのボットの dashboard request-review、approve、deny、revoke アクションに正確な reference/version を指定してください。申請者が自分のリンクを非公開で再開します。あなたのリンクを転送しないでください。"
+  },
+  {
+    "name": "setup-text-command",
+    "parts": [
+      {
+        "id": "dashboard.setup.text_route",
+        "values": {
+          "trigger": "!hataori"
+        }
+      }
+    ],
+    "en": "!hataori dashboard <action> [reference] [version]",
+    "ja": "!hataori dashboard <action> [reference] [version]"
+  },
+  {
+    "name": "access-text-command",
+    "parts": [
+      {
+        "id": "dashboard.access.text_route",
+        "values": {
+          "trigger": "!hataori"
+        }
+      }
+    ],
+    "en": "!hataori dashboard request-status [reference] or !hataori dashboard request-resume [reference]",
+    "ja": "!hataori dashboard request-status [reference] or !hataori dashboard request-resume [reference]"
+  },
+  {
+    "name": "retry-status",
+    "parts": [
+      {
+        "id": "dashboard.access.retry_at",
+        "values": {
+          "retryAt": "1800000000"
+        }
+      }
+    ],
+    "en": "\nretry_at: 1800000000 (Unix seconds)",
+    "ja": "\nretry_at: 1800000000 (Unix 秒)"
+  }
+]

@@ -117,9 +117,9 @@ func TestWakerFindsTheOwnThread(t *testing.T) {
 		put(c)
 		var slept []control.ThreadID
 		r := newWaking(&Waker{Core: c, Scope: "c1", Log: c.Log, Clock: at(besideNow),
-			Sleep: func(_ context.Context, id control.ThreadID) (bool, error) {
+			Sleep: func(_ context.Context, id control.ThreadID) (bool, bool, error) {
 				slept = append(slept, id)
-				return true, nil
+				return true, false, nil
 			}})
 		if err := r.event(ctx, turnEnd(20, worker)); err != nil {
 			t.Fatal(err)
@@ -175,8 +175,10 @@ func turnEnd(pos uint64, id control.ThreadID) control.Event {
 }
 
 // A conversation's and a look-up's turn end, failed start and background
-// wait wake nothing, and neither does a decision in one; a decision in the
-// own thread does.
+// wait wake nothing in the own thread's reader, and neither does a
+// decision in a look-up or in an open conversation, which its own reader
+// takes (TestDecisionsComeBackToTheirConversation); a decision in the own
+// thread does.
 func TestConversationsWakeNothing(t *testing.T) {
 	ctx := context.Background()
 	c := remindStore(t)
@@ -248,7 +250,7 @@ func TestConversationsWakeNothing(t *testing.T) {
 }
 
 // The turns of the own thread count in the budget, whoever started them,
-// and a conversation's and a look-up's, to which no wake goes, do not; the
+// and person-driven conversation turns and look-up turns do not; the
 // tokens of all of them do, and an ordinary thread's neither.
 func TestBudgetOfConversations(t *testing.T) {
 	c := remindStore(t)
@@ -268,7 +270,7 @@ func TestBudgetOfConversations(t *testing.T) {
 
 // What a person does in the own thread resets the loop guard's count, and
 // what one does in a conversation or a look-up does not; only the own
-// thread's wakes are cycles: no wake goes to another.
+// thread's untagged wakes are cycles. Home-reader wakes are tested separately.
 func TestLoopGuardCountsInTheOwnThread(t *testing.T) {
 	ctx := context.Background()
 	for name, tc := range map[string]struct {

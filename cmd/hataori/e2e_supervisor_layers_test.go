@@ -79,6 +79,7 @@ func userFiles(t *testing.T, root string, files map[string]string) string {
 // order, each under its name; without any of the files, the first two
 // only.
 func TestSupervisorInstructionsInLayers(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name  string
 		files map[string]string
@@ -107,7 +108,8 @@ func TestSupervisorInstructionsInLayers(t *testing.T) {
 			got := instructionsOf(t, r.root, sv.ID)
 			if !strings.HasPrefix(got, supervisor.Layer+"\n\n"+supervisor.ConfigLayer(supervisor.Scope{Instructions: "Route the channel's work.",
 				Limits: supervisor.Limits{Turns: 12, Sends: 20, Tokens: 2_000_000}, RemindersMax: 10,
-				WorkerResearch: supervisor.ResearchCapability{Agent: fake.Name, Supported: true}}, nil)) {
+				WorkerResearch: supervisor.ResearchCapability{Agent: fake.Name, Supported: true},
+				WorkerAgent:    fake.Name, WorkerAgents: []string{fake.Name}}, nil)) {
 				t.Fatalf("the instructions do not start with hataori's layer and the config's:\n%s", got)
 			}
 			if c.files == nil && strings.Contains(got, "# The user's files") {
@@ -177,6 +179,7 @@ func toolScript(t *testing.T, tool string, args map[string]any) string {
 // recording that; a turn that writes none gets no line, whatever changed
 // on the host meanwhile, and neither does a write that did not fit.
 func TestSupervisorUserFileChanges(t *testing.T) {
+	t.Parallel()
 	wt := newWakeTest(t)
 	dir := userFiles(t, wt.r.root, map[string]string{"USER.md": "The people here read Japanese.\n"})
 	stop, owner, sv := wt.start(t)
@@ -280,6 +283,7 @@ func TestSupervisorUserFileChanges(t *testing.T) {
 // call that an interrupted turn left running does, is named with the next
 // one's, or when the conversation is closed.
 func TestConversationsUserFileChanges(t *testing.T) {
+	t.Parallel()
 	f := newSvTalks(t, "")
 	a, b := f.talk(t, "a"), f.talk(t, "b")
 	writes(t, f.owner, a, "wa", toolScript(t, supervisor.ToolWrite, map[string]any{"path": "AGENTS.md", "text": "One issue per thread.\n"}))

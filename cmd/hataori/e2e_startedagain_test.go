@@ -24,6 +24,7 @@ import (
 //     conversation, with each of the two choices; and it does: the agent's
 //     earlier conversation is not resumed, in the same directory.
 func TestWhatAThreadIsToldWhenAChoiceStartsItAgain(t *testing.T) {
+	t.Parallel()
 	const without, trust = "Start without this repository's settings", "Trust and start"
 	r := newReopenRoot(t, func(cfg map[string]any) {
 		cfg["idle"] = "2s"

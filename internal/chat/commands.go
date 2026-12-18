@@ -75,6 +75,15 @@ func (f *FrontEnd) Commands() []surface.CommandSpec {
 		Description: "Show a hataori thread here too",
 		Args:        []surface.ArgSpec{{Name: "number", Description: "The thread's number", Required: true}},
 		Private:     true,
+	}, {
+		Name:        agentCommand,
+		Description: "Show or switch the agent, model and effort of this hataori thread",
+		Args: []surface.ArgSpec{
+			{Name: agentArgAgent, Description: "The agent to switch to; omit to show the current one"},
+			{Name: agentArgModel, Description: "The model; the agent's default when left out"},
+			{Name: agentArgEffort, Description: "The effort: " + strings.Join(Efforts, ", ")},
+		},
+		Private: true,
 	}}
 }
 
@@ -114,6 +123,8 @@ func (f *FrontEnd) command(ctx context.Context, c surface.Command) error {
 		return f.attach(ctx, c.Conv, c.Author, argOf(c, "number"), c.ID, c.Reply)
 	case dashboardCommand:
 		return f.dashboardLink(ctx, c)
+	case agentCommand:
+		return f.agentExecute(ctx, c)
 	}
 	return nil
 }
@@ -146,8 +157,9 @@ func (f *FrontEnd) unserved(ctx context.Context, c surface.Command) error {
 			return err
 		}
 		// The part of notice's rows, with the record's own row id.
+		// Use the instance language: another client's scope may share the channel key.
 		return f.Outbox.WriteTx(ctx, tx, Row{Event: 0, Part: -(1 << 30) - int(2*n), Conv: c.Conv,
-			Message: surface.Message{Text: notServed, ReplyTo: c.Reply}})
+			Message: surface.Message{Text: f.commandLine("", "command.not_served", nil, notServed), ReplyTo: c.Reply}})
 	})
 	if err != nil || !first {
 		return err
@@ -285,7 +297,7 @@ func (f *FrontEnd) newThread(ctx context.Context, c surface.Command) error {
 	if err != nil || id == 0 {
 		return err
 	}
-	return f.answer(ctx, c, fmt.Sprintf("Started thread #%d.", id))
+	return f.answer(ctx, c, f.commandLine(channel, "command.new.started", threadParam(id), fmt.Sprintf("Started thread #%d.", id)))
 }
 
 // threadHere returns the thread conv shows, found by the front end's own
@@ -305,7 +317,7 @@ func (f *FrontEnd) stopTurn(ctx context.Context, c surface.Command) error {
 		return err
 	}
 	if !ok {
-		return f.answer(ctx, c, "This is no hataori thread: nothing was stopped.")
+		return f.answer(ctx, c, f.commandLine(c.Conv.Channel, "command.stop.not_thread", map[string]string{}, "This is no hataori thread: nothing was stopped."))
 	}
 	// A stop delivered again must not stop a turn started since: each
 	// command stops once.
@@ -313,31 +325,37 @@ func (f *FrontEnd) stopTurn(ctx context.Context, c surface.Command) error {
 	if err != nil || !first {
 		return err
 	}
-	api := f.API(control.Caller{From: f.from(c.Author), Scopes: f.scopesIn(c.Conv.Channel), May: control.OpRead | control.OpStop})
+	api := f.API(control.Caller{Webhook: c.Author.Kind == surface.Webhook, From: f.from(c.Author), Scopes: f.scopesIn(c.Conv.Channel), May: control.OpRead | control.OpStop})
 	err = api.Stop(ctx, t.ID, 0)
 	switch {
 	case errors.Is(err, control.ErrActionHeld):
-		return f.answer(ctx, c, fmt.Sprintf("Stop for thread #%d is pending machine reconciliation. Nothing has been stopped yet.", t.ID))
+		return f.answer(ctx, c, f.commandLine(c.Conv.Channel, "command.stop.pending", threadParam(t.ID),
+			fmt.Sprintf("Stop for thread #%d is pending machine reconciliation. Nothing has been stopped yet.", t.ID)))
 	case errors.Is(err, control.ErrForbidden):
 		return nil // the core logged it; nothing is shown
 	case errors.Is(err, control.ErrNotInterrupted):
 		f.Log.Warn("stop: not interrupted", "thread", int64(t.ID), "err", err)
-		return f.answer(ctx, c, fmt.Sprintf("Not stopped: the window of thread #%d's agent did not take the interrupt. The turn goes on.", t.ID))
+		return f.answer(ctx, c, f.commandLine(c.Conv.Channel, "command.stop.not_interrupted", threadParam(t.ID),
+			fmt.Sprintf("Not stopped: the window of thread #%d's agent did not take the interrupt. The turn goes on.", t.ID)))
 	case err != nil:
 		f.once(ctx, c.Conv.Channel, "stop:"+c.ID, false) // to be tried again
-		f.answer(ctx, c, "Not stopped: an error, which is in the log.")
+		f.answer(ctx, c, f.commandLine(c.Conv.Channel, "command.stop.error", map[string]string{}, "Not stopped: an error, which is in the log."))
 		return err
 	case t.State == control.Running:
-		return f.answer(ctx, c, fmt.Sprintf("Stopped the running turn of thread #%d.", t.ID))
+		return f.answer(ctx, c, f.commandLine(c.Conv.Channel, "command.stop.stopped", threadParam(t.ID),
+			fmt.Sprintf("Stopped the running turn of thread #%d.", t.ID)))
 	}
-	return f.answer(ctx, c, fmt.Sprintf("Thread #%d has no running turn: it is %s.", t.ID, t.State))
+	params := threadParam(t.ID)
+	params["state"] = f.commandState(c.Conv.Channel, t.State)
+	return f.answer(ctx, c, f.commandLine(c.Conv.Channel, "command.stop.not_running", params,
+		fmt.Sprintf("Thread #%d has no running turn: it is %s.", t.ID, t.State)))
 }
 
 // status answers with the thread c is used in, or, in a channel, with the
 // threads of the channel's own scope; never with a thread of another
 // scope there, even one shown in the channel.
 func (f *FrontEnd) status(ctx context.Context, c surface.Command) error {
-	api := f.API(control.Caller{From: f.from(c.Author), Scopes: f.scopesIn(c.Conv.Channel), May: control.OpRead,
+	api := f.API(control.Caller{Webhook: c.Author.Kind == surface.Webhook, From: f.from(c.Author), Scopes: f.scopesIn(c.Conv.Channel), May: control.OpRead,
 		ReadAsPerson: true})
 	if c.Conv.Thread != "" {
 		t, ok, err := f.threadHere(ctx, c.Conv)
@@ -345,7 +363,9 @@ func (f *FrontEnd) status(ctx context.Context, c surface.Command) error {
 			return err
 		}
 		if !ok {
-			return f.answer(ctx, c, "This is no hataori thread.")
+			return f.answer(ctx, c, f.statusReply(c.Conv.Channel, func(language string) (string, error) {
+				return renderStatusLine(language, "command.status.not_thread")
+			}, func() string { return "This is no hataori thread." }))
 		}
 		d, err := api.Thread(ctx, t.ID, 0, 0)
 		if errors.Is(err, control.ErrForbidden) {
@@ -354,10 +374,14 @@ func (f *FrontEnd) status(ctx context.Context, c surface.Command) error {
 		if err != nil {
 			return err
 		}
-		return f.answer(ctx, c, threadStatus(d.ThreadInfo))
+		return f.answer(ctx, c, f.statusReply(c.Conv.Channel, func(language string) (string, error) {
+			return renderThreadStatus(language, d.ThreadInfo)
+		}, func() string { return threadStatus(d.ThreadInfo) }))
 	}
 	if _, own := f.Scopes[c.Conv.Channel]; !own {
-		return f.answer(ctx, c, "This channel has no hataori threads of its own.")
+		return f.answer(ctx, c, f.statusReply(c.Conv.Channel, func(language string) (string, error) {
+			return renderStatusLine(language, "command.status.no_scope_threads")
+		}, func() string { return "This channel has no hataori threads of its own." }))
 	}
 	ts, err := api.Threads(ctx, control.Filter{Scope: c.Conv.Channel})
 	if errors.Is(err, control.ErrForbidden) {
@@ -366,10 +390,29 @@ func (f *FrontEnd) status(ctx context.Context, c surface.Command) error {
 	if err != nil {
 		return err
 	}
-	return f.answer(ctx, c, channelStatus(ts))
+	return f.answer(ctx, c, f.statusReply(c.Conv.Channel, func(language string) (string, error) {
+		return renderChannelStatus(language, ts)
+	}, func() string { return channelStatus(ts) }))
 }
 
-// threadStatus shows one thread: its state, model and last output.
+// statusReply is a reply of the status command rendered by render in the
+// language of channel, the one it is used in (ScopeLanguage). When the
+// language or the render fails, the reply is english and the failure is
+// logged once.
+func (f *FrontEnd) statusReply(channel string, render func(language string) (string, error), english func() string) string {
+	language, err := f.ScopeLanguage(channel)
+	if err == nil {
+		var text string
+		if text, err = render(language); err == nil {
+			return text
+		}
+	}
+	f.Log.Warn("status: replied in English", "channel", channel, "err", err)
+	return english()
+}
+
+// threadStatus shows one thread: its state, model and last output. It is
+// the English reply when renderThreadStatus cannot be used.
 func threadStatus(t control.ThreadInfo) string {
 	var b strings.Builder
 	if a := t.Availability; a != nil && a.State != "ready" {
@@ -401,7 +444,8 @@ func threadStatus(t control.ThreadInfo) string {
 }
 
 // channelStatus lists the open threads of a scope, newest last, with their
-// states, and counts the closed ones.
+// states, and counts the closed ones. It is the English reply when
+// renderChannelStatus cannot be used.
 func channelStatus(ts []control.ThreadInfo) string {
 	var open []control.ThreadInfo
 	closed := 0

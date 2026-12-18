@@ -150,15 +150,15 @@ func TestLiveCallCannotAcquireConversationLinkMadeDuringHandling(t *testing.T) {
 			conv := surface.Conversation{Channel: channel, Thread: "conversation-linked-late"}
 			in := callMessage(conv, "old-call", fake.Person(owner), "queued call")
 			in.Time = tc.at
-			check := f.fe.CheckCall
-			f.fe.CheckCall = func(scope, from string) error {
+			converse := f.fe.Converse
+			f.fe.Converse = func(ctx context.Context, scope, thread, key, from, text string, at time.Time) (control.ThreadID, error) {
 				// Both frontend lookups have already found no link. The parent
 				// trigger commits one before Converse resolves the call's target.
 				if _, err := f.core.Store.DB.Exec(`INSERT INTO links (thread_id, client, channel, thread, made_by, created_at, since, opened)
 			VALUES (?, 'chat', ?, ?, 'owner', ?, ?, 0)`, int64(launch.Thread), channel, conv.Thread, time.Now().UnixMilli(), time.Now().UnixMilli()); err != nil {
 					t.Fatal(err)
 				}
-				return check(scope, from)
+				return converse(ctx, scope, thread, key, from, text, at)
 			}
 			before := len(f.runner.handed())
 			f.fe.Message(in)

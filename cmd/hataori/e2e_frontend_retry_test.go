@@ -24,6 +24,7 @@ import (
 // status bar say so; a trigger posted meanwhile starts its thread once it
 // connects; and then nothing says it is down.
 func TestFrontEndThatCannotConnectYet(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, func(cfg map[string]any) {
 		cfg["dashboard"] = map[string]any{"listen": "127.0.0.1:0"}
 	})
@@ -69,6 +70,7 @@ func TestFrontEndThatCannotConnectYet(t *testing.T) {
 // line that names both; nothing is opened on the chat service, and the
 // daemon runs again once the credential is right (#566).
 func TestDaemonEndsWithAnotherIdentity(t *testing.T) {
+	t.Parallel()
 	r := newChatRoot(t, nil)
 	reason := "the token is for bot 1, but the config names bot 2"
 	r.driver.Fail(fakesurface.OpIdentity, 1, fmt.Errorf("%s: %w", reason, surface.ErrOtherIdentity))

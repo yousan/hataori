@@ -37,6 +37,7 @@ import (
 // socket capability evidence,
 // never /proc, a saved PID, a process name or a process-group signal.
 func TestDesktopHostedFixture(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("HATAORI_DESKTOP_HOSTED_FIXTURE") != "1" {
 		t.Skip("private hosted fixture entry point")
 	}

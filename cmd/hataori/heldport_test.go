@@ -118,6 +118,7 @@ func (l *heldListener) Addr() net.Addr { return l.h.ln.Addr() }
 // daemon is restarted (#696): whoever tries gets none, and the daemon comes
 // up.
 func TestHeldPortsAreNotTaken(t *testing.T) {
+	t.Parallel()
 	d := newPasskeyDash(t)
 	for range 2 {
 		var taken []net.Listener

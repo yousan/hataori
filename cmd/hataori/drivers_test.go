@@ -21,6 +21,7 @@ import (
 // owns the scopes whose client is discord. Nothing here connects: the
 // driver's Run is never called.
 func TestDiscordDriverInTheBinary(t *testing.T) {
+	t.Parallel()
 	if _, ok := surface.Lookup(discord.Name); !ok {
 		t.Fatalf("no surface driver %q registered", discord.Name)
 	}

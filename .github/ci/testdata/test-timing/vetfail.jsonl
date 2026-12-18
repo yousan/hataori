@@ -1,0 +1,7 @@
+{"ImportPath":"example.com/m/e [example.com/m/e.test]","Action":"build-output","Output":"# example.com/m/e\n"}
+{"ImportPath":"example.com/m/e [example.com/m/e.test]","Action":"build-output","Output":"# [example.com/m/e]\n"}
+{"ImportPath":"example.com/m/e [example.com/m/e.test]","Action":"build-output","Output":"e/e_test.go:3:39: fmt.Printf format %d has arg \"x\" of wrong type string\n"}
+{"ImportPath":"example.com/m/e [example.com/m/e.test]","Action":"build-fail"}
+{"Time":"2026-12-06T08:04:18.768878548Z","Action":"start","Package":"example.com/m/e"}
+{"Time":"2026-12-06T08:04:18.769993396Z","Action":"output","Package":"example.com/m/e","Output":"FAIL\texample.com/m/e [build failed]\n","OutputType":"frame"}
+{"Time":"2026-12-06T08:04:18.770075741Z","Action":"fail","Package":"example.com/m/e","Elapsed":0.001,"FailedBuild":"example.com/m/e [example.com/m/e.test]"}

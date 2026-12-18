@@ -175,6 +175,7 @@ func TestRefused(t *testing.T) {
 		{"Close", with(`"Threads",`, `"Close", "Threads",`), `[` + entry + `}]`, []string{`"plugins[0].path"`, `"operations[0]"`, `"Close" is never`}},
 		{"Remove", with(`"Threads",`, `"Threads", "Remove",`), `[` + entry + `}]`, []string{`"plugins[0].path"`, `"operations[1]"`, `"Remove" is never`}},
 		{"DeferredSend", with(`"Threads",`, `"Threads", "DeferredSend",`), `[` + entry + `}]`, []string{`"plugins[0].path"`, `"operations[1]"`, `"DeferredSend" is never`}},
+		{"SwitchAgent", with(`"Threads",`, `"Threads", "SwitchAgent",`), `[` + entry + `}]`, []string{`"plugins[0].path"`, `"operations[1]"`, `"SwitchAgent" is never`}},
 		{"AttachTerminal in the config", manifest, `[` + entry + `, "operations": ["Threads", "AttachTerminal"]}]`, []string{`"plugins[0].operations[1]"`, `"AttachTerminal" is never`}},
 		{"AttachWorker in the config", manifest, `[` + entry + `, "operations": ["Threads", "AttachWorker"]}]`, []string{`"plugins[0].operations[1]"`, `"AttachWorker" is never`}},
 		{"Close in the config", manifest, `[` + entry + `, "operations": ["Close"]}]`, []string{`"plugins[0].operations[0]"`, `"Close" is never`}},

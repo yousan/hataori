@@ -1,8 +1,11 @@
 package worker
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -96,7 +99,14 @@ func TestPlacementRemakesPurgedWorkspaceAtTheSameHandle(t *testing.T) {
 func TestPlacementRemakeNeverReplacesAnEntry(t *testing.T) {
 	f := newWorkspaceFixture(t)
 	handle := f.clone()
+	// The subprocess regression exercises this exact fixture's refused setup.
+	if os.Getenv("HATAORI_TEST_PLACEMENT_REMOVAL_REFUSAL") == t.Name() {
+		f.r.workspaceConfig.RootsComplete = false
+	}
 	remove := f.receipt(f.removal(handle))
+	if remove.State != "complete" || remove.Result == nil || remove.Result.Trash == "" {
+		t.Fatalf("placement fixture removal: expected complete receipt with trash result; state=%q result=%+v refusal=%+v", remove.State, remove.Result, remove.Refusal)
+	}
 	trash := remove.Result.Trash
 	f.receipt(f.request("acknowledge", "ack", &f.target, workerproto.Trash{Trash: trash}))
 	*f.now = f.now.Add(61 * time.Second)
@@ -115,6 +125,28 @@ func TestPlacementRemakeNeverReplacesAnEntry(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join(place, "only-copy"))
 	if err != nil || strings.TrimSpace(string(b)) != "keep me" {
 		t.Fatal(string(b), err)
+	}
+}
+
+func TestPlacementRemakeFixtureReportsRemovalRefusal(t *testing.T) {
+	const name = "TestPlacementRemakeNeverReplacesAnEntry"
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, os.Args[0], "-test.run=^"+name+"$", "-test.count=1", "-test.parallel=1")
+	command.Env = append(os.Environ(), "HATAORI_TEST_PLACEMENT_REMOVAL_REFUSAL="+name)
+	out, err := command.CombinedOutput()
+	var exit *exec.ExitError
+	if ctx.Err() != nil || !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		t.Fatalf("expected bounded test failure: err=%v context=%v\n%s", err, ctx.Err(), out)
+	}
+	output := string(out)
+	for _, want := range []string{"--- FAIL: " + name, "placement fixture removal:", `state="refused"`, "proof_refused", "worker-local removal proof refused"} {
+		if !strings.Contains(output, want) {
+			t.Fatalf("missing refusal diagnostic %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(output, "panic:") {
+		t.Fatalf("refused removal panicked:\n%s", out)
 	}
 }
 

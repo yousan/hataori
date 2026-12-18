@@ -36,7 +36,10 @@ func (a *api) Link(ctx context.Context, id control.ThreadID, l control.LinkRef) 
 		return control.LinkRef{}, fmt.Errorf("core: link thread %d in %s:%s: not in the show_in of scope %q: %w",
 			id, l.Client, l.Channel, scope, ErrForbidden)
 	}
-	if err := a.act(control.OpSend, "Link", scope); err != nil {
+	if err := a.act(ctx, control.OpSend, "Link", scope); err != nil {
+		return control.LinkRef{}, err
+	}
+	if err := a.subscriptionThread(ctx, "Link", scope, id); err != nil {
 		return control.LinkRef{}, err
 	}
 	// One link at a time per channel: two attaches of one thread there

@@ -6,12 +6,18 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"maps"
 	"sort"
 
 	"github.com/yousan/hataori/internal/agent"
+	"github.com/yousan/hataori/internal/core"
 	"github.com/yousan/hataori/internal/machineio"
+	"github.com/yousan/hataori/internal/session"
 	"github.com/yousan/hataori/internal/store"
 )
+
+var errSourceLineTooLong = errors.New("runner: source has a line exceeding the 64 MiB retained read limit")
 
 func (r *Runner) openIO(lv *live) (result error) {
 	defer func() {
@@ -109,8 +115,8 @@ func (r *Runner) readLines(lv *live, path string, off int64) ([][]byte, int64, r
 	}
 	var data []byte
 	// A protocol chunk is bounded, while an agent line can span chunks.
-	// Drain the available source before decoding later hooks, preserving usage
-	// and end ordering. Refuse an oversized batch without committing a prefix.
+	// Commit complete lines in bounded batches. A capped prefix must be
+	// drained before later hooks or terminal output can overtake it.
 	const maxSourceBatch = 64 << 20
 	for len(data) <= maxSourceBatch {
 		limit := min(machineio.MaxRead, maxSourceBatch+1-len(data))
@@ -119,26 +125,84 @@ func (r *Runner) readLines(lv *live, path string, off int64) ([][]byte, int64, r
 			return nil, off, readRange{}, err
 		}
 		data = append(data, b.Data...)
-		if len(data) > maxSourceBatch {
+		if len(data) > maxSourceBatch || len(b.Data) < limit {
 			break
 		}
-		end := complete(data, 0)
-		if len(b.Data) < limit {
-			proof := readRange{path: path, start: off, end: off + end, source: s, digest: digestRead(data[:end])}
-			return lines(data, 0, end), off + end, proof, nil
+	}
+	end := complete(data[:min(len(data), maxSourceBatch)], 0)
+	if len(data) > maxSourceBatch && end == 0 {
+		return nil, off, readRange{}, fmt.Errorf("%w: source %q at offset %d", errSourceLineTooLong, path, off)
+	}
+	proof := readRange{path: path, start: off, end: off + end, source: s, digest: digestRead(data[:end]), more: len(data) > maxSourceBatch}
+	return lines(data, 0, end), off + end, proof, nil
+}
+
+// endLineTooLong ends a session whose source holds a line longer than one
+// retained batch. No later step can read past that line: reading it again
+// would only repeat the error (#1831). So its io_error keeps err, its agent
+// is stopped (a window taken in is let go, as on its exit), and its end is
+// recorded as the agent's exit. It reports whether the end was recorded;
+// until then each step retries only that, reading nothing. err is nil on a
+// retry. What the codec says the line means is recorded first, once
+// (lineTooLongEvents).
+func (r *Runner) endLineTooLong(lv *live, err error) bool {
+	if !lv.lineTooLong {
+		lv.lineTooLong = true
+		r.pauseIO(lv, err)
+		if lv.taken != nil {
+			if e := r.letGo(context.Background(), lv.id, lv.dir, *lv.taken, nil); e != nil {
+				r.Log.Error("letting a window taken in go", "session", lv.id, "err", e)
+			}
+		} else {
+			// Registered before the end is recorded, so a wake waits for
+			// this stop instead of meeting it late (endEarlier).
+			r.stopEarlier(lv.id, lv.dir)
+			r.lineTooLongEvents(lv)
 		}
 	}
-	return nil, off, readRange{}, errors.New("runner: source batch exceeds the retained read limit")
+	if e := r.Machine.Apply(context.Background(), lv.id, session.Input{Kind: session.Exit}); e != nil && !errors.Is(e, session.ErrRefused) {
+		r.Log.Error("ending a session after an oversize source line", "session", lv.id, "err", e)
+		return false
+	}
+	return true
+}
+
+// lineTooLongEvents stores what the codec says the line too long to read
+// means (agent.LineTooLong), as decoded events are stored, without reading
+// past it: the session keeps its offsets. A session whose agent's answer to
+// resuming its conversation is that line is so replaced by a new session in
+// the same workspace, as one whose agent no longer has the conversation
+// (#2137); its first input goes to the new session, never written to this
+// agent. When the codec says nothing, or what it says cannot be stored, the
+// session only ends, as before. A window taken in is not asked: its agent
+// is not one hataori resumed.
+func (r *Runner) lineTooLongEvents(lv *live) {
+	c, ok := lv.codec.(agent.LineTooLong)
+	if !ok {
+		return
+	}
+	a := c.LineTooLong()
+	if len(a.Events) == 0 {
+		return
+	}
+	b := batch{events: a.Events, offset: lv.offset, files: maps.Clone(lv.files), screenOffset: lv.seenTo}
+	if _, err := r.commit(lv, b); err != nil {
+		r.Log.Error("recording what a line too long to read means", "session", lv.id, "err", err)
+	}
 }
 
 func (r *Runner) pauseIO(lv *live, err error) {
 	if err == nil && lv.readErr == nil {
+		if !lv.ioErrorOwned {
+			r.clearStaleIOError(lv)
+		}
 		return
 	}
 	if err != nil && lv.readErr != nil && err.Error() == lv.readErr.Error() {
 		return
 	}
 	lv.readErr = err
+	lv.ioErrorOwned = true
 	reason := ""
 	if err != nil {
 		reason = err.Error()
@@ -149,6 +213,24 @@ func (r *Runner) pauseIO(lv *live, err error) {
 			r.Log.Error("recording session I/O pause", "session", lv.id, "err", e)
 		}
 	}
+}
+
+// clearStaleIOError clears, on a follower's first step without a read
+// error, an io_error it did not record. A follower starts with no read error,
+// so one stored before it (an earlier agent's oversize source line, an
+// incomplete take-in, a read error from before a daemon restart) would
+// otherwise stay while the session works (#2048). Placement reasons belong to
+// core and are cleared by a launch, not by a read. A failed clear is retried
+// on the next clean step.
+func (r *Runner) clearStaleIOError(lv *live) {
+	if r.Store != nil {
+		if _, e := r.Store.DB.Exec(`UPDATE sessions SET io_error='' WHERE id=? AND io_error NOT IN ('',?,?)`,
+			lv.id, core.ErrPlacementWait.Error(), core.PlacementCanceledReason); e != nil {
+			r.Log.Error("clearing a stale session I/O pause", "session", lv.id, "err", e)
+			return
+		}
+	}
+	lv.ioErrorOwned = true
 }
 
 // warmIO preflights all retained ranges before decoding any. Replay has no
