@@ -1,0 +1,449 @@
+{
+ "accepted": [
+  {
+   "input": "darwin-arm64-release.manifest",
+   "manifest": {
+    "format": 1,
+    "version": "1.2.3",
+    "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "platform": "darwin",
+    "arch": "arm64",
+    "schema": 1,
+    "control_protocol": "4.0",
+    "host_capability": "input-batch-v1",
+    "files": {
+     "hataori": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "hataori-desktop-transport": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    }
+   }
+  },
+  {
+   "input": "darwin-x64-release.manifest",
+   "manifest": {
+    "format": 1,
+    "version": "1.2.3",
+    "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "platform": "darwin",
+    "arch": "x64",
+    "schema": 1,
+    "control_protocol": "4.0",
+    "host_capability": "input-batch-v1",
+    "files": {
+     "hataori": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "hataori-desktop-transport": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    }
+   }
+  },
+  {
+   "input": "darwin-arm64-dev.manifest",
+   "manifest": {
+    "format": 1,
+    "version": "1.02.3-dev.0123456789abcdef0123456789abcdef01234567",
+    "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "platform": "darwin",
+    "arch": "arm64",
+    "schema": 1,
+    "control_protocol": "4.0",
+    "host_capability": "input-batch-v1",
+    "files": {
+     "hataori": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "hataori-desktop-transport": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    }
+   }
+  },
+  {
+   "input": "darwin-x64-dev.manifest",
+   "manifest": {
+    "format": 1,
+    "version": "1.02.3-dev.0123456789abcdef0123456789abcdef01234567",
+    "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "platform": "darwin",
+    "arch": "x64",
+    "schema": 1,
+    "control_protocol": "4.0",
+    "host_capability": "input-batch-v1",
+    "files": {
+     "hataori": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "hataori-desktop-transport": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    }
+   }
+  },
+  {
+   "input": "identity-bytes-preserved.manifest",
+   "manifest": {
+    "format": 1,
+    "version": "0.0.0",
+    "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "platform": "darwin",
+    "arch": "arm64",
+    "schema": 42,
+    "control_protocol": "10.08",
+    "host_capability": "input-batch-v1",
+    "files": {
+     "hataori": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "hataori-desktop-transport": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    }
+   }
+  },
+  {
+   "input": "whitespace-and-trailing-newline.manifest",
+   "manifest": {
+    "format": 1,
+    "version": "1.2.3",
+    "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "platform": "darwin",
+    "arch": "arm64",
+    "schema": 1,
+    "control_protocol": "4.0",
+    "host_capability": "input-batch-v1",
+    "files": {
+     "hataori": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "hataori-desktop-transport": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    }
+   }
+  },
+  {
+   "input": "reordered-members.manifest",
+   "manifest": {
+    "format": 1,
+    "version": "1.2.3",
+    "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "platform": "darwin",
+    "arch": "arm64",
+    "schema": 1,
+    "control_protocol": "4.0",
+    "host_capability": "input-batch-v1",
+    "files": {
+     "hataori": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "hataori-desktop-transport": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    }
+   }
+  },
+  {
+   "input": "escaped-keys-and-values.manifest",
+   "manifest": {
+    "format": 1,
+    "version": "1.2.3",
+    "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "platform": "darwin",
+    "arch": "arm64",
+    "schema": 1,
+    "control_protocol": "4.0",
+    "host_capability": "input-batch-v1",
+    "files": {
+     "hataori": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "hataori-desktop-transport": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    }
+   }
+  },
+  {
+   "input": "escaped-letter-in-key.manifest",
+   "manifest": {
+    "format": 1,
+    "version": "1.2.3",
+    "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "platform": "darwin",
+    "arch": "arm64",
+    "schema": 1,
+    "control_protocol": "4.0",
+    "host_capability": "input-batch-v1",
+    "files": {
+     "hataori": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "hataori-desktop-transport": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    }
+   }
+  },
+  {
+   "input": "schema-max-safe-integer.manifest",
+   "manifest": {
+    "format": 1,
+    "version": "1.2.3",
+    "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "platform": "darwin",
+    "arch": "arm64",
+    "schema": 9007199254740991,
+    "control_protocol": "4.0",
+    "host_capability": "input-batch-v1",
+    "files": {
+     "hataori": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "hataori-desktop-transport": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    }
+   }
+  },
+  {
+   "input": "exact-max-bytes.manifest",
+   "manifest": {
+    "format": 1,
+    "version": "1.2.3",
+    "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "platform": "darwin",
+    "arch": "arm64",
+    "schema": 1,
+    "control_protocol": "4.0",
+    "host_capability": "input-batch-v1",
+    "files": {
+     "hataori": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "hataori-desktop-transport": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    }
+   }
+  }
+ ],
+ "rejected": [
+  {
+   "input": "empty.manifest",
+   "why": "no bytes"
+  },
+  {
+   "input": "null.manifest",
+   "why": "not an object"
+  },
+  {
+   "input": "array.manifest",
+   "why": "not an object"
+  },
+  {
+   "input": "truncated.manifest",
+   "why": "unterminated object"
+  },
+  {
+   "input": "duplicate-key.manifest",
+   "why": "duplicate top-level key"
+  },
+  {
+   "input": "duplicate-key-differing.manifest",
+   "why": "duplicate top-level key, last value invalid"
+  },
+  {
+   "input": "duplicate-key-escaped.manifest",
+   "why": "duplicate through escaped key"
+  },
+  {
+   "input": "duplicate-file-key.manifest",
+   "why": "duplicate digest member"
+  },
+  {
+   "input": "duplicate-file-key-escaped.manifest",
+   "why": "duplicate digest member through escaped key"
+  },
+  {
+   "input": "case-alias-replacing-key.manifest",
+   "why": "key differs only in case"
+  },
+  {
+   "input": "case-alias-added-key.manifest",
+   "why": "case alias next to the exact key"
+  },
+  {
+   "input": "case-alias-file-key.manifest",
+   "why": "digest key differs only in case"
+  },
+  {
+   "input": "case-alias-platform-value.manifest",
+   "why": "platform value differs only in case"
+  },
+  {
+   "input": "case-alias-arch-value.manifest",
+   "why": "arch value differs only in case"
+  },
+  {
+   "input": "case-alias-digest-value.manifest",
+   "why": "uppercase digest"
+  },
+  {
+   "input": "unknown-key.manifest",
+   "why": "unknown member"
+  },
+  {
+   "input": "invalid-utf8-in-value.manifest",
+   "why": "invalid UTF-8 byte in a string value"
+  },
+  {
+   "input": "invalid-utf8-in-key.manifest",
+   "why": "truncated UTF-8 sequence in a key"
+  },
+  {
+   "input": "invalid-utf8-overlong.manifest",
+   "why": "overlong UTF-8 encoding of a dot"
+  },
+  {
+   "input": "invalid-utf8-surrogate.manifest",
+   "why": "UTF-8 encoded surrogate"
+  },
+  {
+   "input": "invalid-utf8-after-object.manifest",
+   "why": "invalid UTF-8 byte after the object"
+  },
+  {
+   "input": "byte-order-mark.manifest",
+   "why": "leading byte order mark"
+  },
+  {
+   "input": "trailing-object.manifest",
+   "why": "second value after the object"
+  },
+  {
+   "input": "trailing-false.manifest",
+   "why": "second value after the object"
+  },
+  {
+   "input": "trailing-number.manifest",
+   "why": "second value after the object"
+  },
+  {
+   "input": "trailing-garbage.manifest",
+   "why": "trailing bytes"
+  },
+  {
+   "input": "trailing-comma.manifest",
+   "why": "trailing bytes"
+  },
+  {
+   "input": "oversized-by-one.manifest",
+   "why": "MaxBytes + 1 bytes of otherwise valid manifest"
+  },
+  {
+   "input": "oversized.manifest",
+   "why": "far over MaxBytes"
+  },
+  {
+   "input": "format-fraction.manifest",
+   "why": "format token 1.0"
+  },
+  {
+   "input": "format-exponent.manifest",
+   "why": "format token 1e0"
+  },
+  {
+   "input": "format-upper-exponent.manifest",
+   "why": "format token 1E0"
+  },
+  {
+   "input": "format-zero.manifest",
+   "why": "format token 0"
+  },
+  {
+   "input": "format-negative-zero.manifest",
+   "why": "format token -0"
+  },
+  {
+   "input": "format-negative.manifest",
+   "why": "format token -1"
+  },
+  {
+   "input": "format-leading-zero.manifest",
+   "why": "format token 01"
+  },
+  {
+   "input": "format-string.manifest",
+   "why": "format token \"1\""
+  },
+  {
+   "input": "format-null.manifest",
+   "why": "format token null"
+  },
+  {
+   "input": "format-true.manifest",
+   "why": "format token true"
+  },
+  {
+   "input": "format-plus.manifest",
+   "why": "format token +1"
+  },
+  {
+   "input": "schema-fraction.manifest",
+   "why": "schema token 1.0"
+  },
+  {
+   "input": "schema-exponent.manifest",
+   "why": "schema token 1e0"
+  },
+  {
+   "input": "schema-upper-exponent.manifest",
+   "why": "schema token 1E0"
+  },
+  {
+   "input": "schema-zero.manifest",
+   "why": "schema token 0"
+  },
+  {
+   "input": "schema-negative-zero.manifest",
+   "why": "schema token -0"
+  },
+  {
+   "input": "schema-negative.manifest",
+   "why": "schema token -1"
+  },
+  {
+   "input": "schema-leading-zero.manifest",
+   "why": "schema token 01"
+  },
+  {
+   "input": "schema-string.manifest",
+   "why": "schema token \"1\""
+  },
+  {
+   "input": "schema-null.manifest",
+   "why": "schema token null"
+  },
+  {
+   "input": "schema-true.manifest",
+   "why": "schema token true"
+  },
+  {
+   "input": "schema-plus.manifest",
+   "why": "schema token +1"
+  },
+  {
+   "input": "format-two.manifest",
+   "why": "unsupported format"
+  },
+  {
+   "input": "schema-above-max-safe-integer.manifest",
+   "why": "schema 2^53"
+  },
+  {
+   "input": "schema-rounds-to-max-safe.manifest",
+   "why": "schema 2^53+1 rounds in float64"
+  },
+  {
+   "input": "schema-safe-integer-as-fraction.manifest",
+   "why": "max safe integer written as a fraction"
+  },
+  {
+   "input": "schema-fraction-exponent.manifest",
+   "why": "fractional exponent form of an integer"
+  },
+  {
+   "input": "schema-huge.manifest",
+   "why": "integer beyond any float"
+  },
+  {
+   "input": "platform-unsupported.manifest",
+   "why": "unsupported platform"
+  },
+  {
+   "input": "arch-unsupported.manifest",
+   "why": "unsupported architecture"
+  },
+  {
+   "input": "version-prefixed.manifest",
+   "why": "version with a prefix"
+  },
+  {
+   "input": "commit-uppercase.manifest",
+   "why": "uppercase commit"
+  },
+  {
+   "input": "digest-short.manifest",
+   "why": "63-digit digest"
+  },
+  {
+   "input": "files-null.manifest",
+   "why": "null digest"
+  },
+  {
+   "input": "missing-key.manifest",
+   "why": "missing member"
+  }
+ ]
+}
