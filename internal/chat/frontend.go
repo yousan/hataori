@@ -453,7 +453,7 @@ func (f *FrontEnd) start(ctx context.Context, r request, o order, n int64) (cont
 		Agent: o.Agent, Model: o.Model, Effort: o.Effort, Input: control.Input{Text: o.Prompt, Attachments: r.files}, Since: r.at})
 	switch {
 	// An agent local's machines[].agents forbids is refused too, and is
-	// handled below as before.
+	// answered below.
 	case errors.Is(startErr, control.ErrForbidden), errors.Is(startErr, control.ErrUnknownAgent) && !errors.Is(startErr, session.ErrRefused):
 		return 0, nil // the core logged it; nothing is shown to the author
 	case errors.Is(startErr, control.ErrUnknownEffort):
@@ -461,7 +461,14 @@ func (f *FrontEnd) start(ctx context.Context, r request, o order, n int64) (cont
 	case errors.Is(startErr, control.ErrStopped):
 		return 0, f.refuseStopped(ctx, r, n, startErr)
 	}
-	if id == 0 && o.Machine != "" && (errors.Is(startErr, session.ErrRefused) || errors.Is(startErr, surface.ErrRefused)) {
+	// A refusal is answered once, keyed by the trigger's number, and the
+	// trigger is handled: delivered again it is not retried, and the
+	// channel's later messages are not held behind it. The core refuses a
+	// start without a machine too: an agent local's machines[].agents
+	// forbids, or a scope whose machines exclude local (#2546). A chat
+	// service's refusal is answered only for a named machine; without one
+	// it is returned as before.
+	if id == 0 && (errors.Is(startErr, session.ErrRefused) || o.Machine != "" && errors.Is(startErr, surface.ErrRefused)) {
 		err := f.Outbox.Write(ctx, Row{Event: 0, Part: int(n), Conv: r.conv, Message: surface.Message{Text: f.commandLine(channel, "command.new.refused", map[string]string{"reason": startErr.Error()}, "Nothing was started: "+startErr.Error()), ReplyTo: r.reply}})
 		return 0, err
 	}

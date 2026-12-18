@@ -69,6 +69,11 @@ func verifyAuthIdentity(settings Settings, resp authTestResponse) (authIdentity,
 	if resp.status != 200 {
 		return authIdentity{}, fmt.Errorf("slack: auth identity: answered HTTP %d: %w", resp.status, errAuthIdentityRejected)
 	}
+	// JSON decoding replaces malformed text. Check the entire body before
+	// any decoded value can become authentication identity evidence.
+	if !interactionFieldsEncoding(resp.body) {
+		return authIdentity{}, fmt.Errorf("slack: auth identity: response encoding refused: %w", errAuthIdentityRejected)
+	}
 	fields, ok := decodeAuthTestObject(resp.body)
 	if !ok {
 		return authIdentity{}, fmt.Errorf("slack: auth identity: response is not one JSON object with unique fields: %w", errAuthIdentityRejected)
