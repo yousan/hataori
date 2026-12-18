@@ -1,7 +1,6 @@
 package plugin
 
 import (
-	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,7 +20,8 @@ const helpersLeftEnv = "HATAORI_PLUGIN_HELPERS_LEFT"
 // TestHelpersLeftRunning is run only by TestHelpersEndWithTheTestBinary,
 // in a test binary of its own. It starts a fixture group and a runner with
 // a plugin that ignores SIGTERM, writes their leaders' and children's pids,
-// and blocks until it is killed. No cleanup of the test runs.
+// and blocks until it is killed or its parent is gone. No cleanup of the
+// test runs.
 func TestHelpersLeftRunning(t *testing.T) {
 	dir := os.Getenv(helpersLeftEnv)
 	if dir == "" {
@@ -40,8 +40,11 @@ func TestHelpersLeftRunning(t *testing.T) {
 	if err := os.Rename(tmp, filepath.Join(dir, "pids")); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(10 * time.Minute)
-	t.Fatal("not killed")
+	// Until the test run that started it is gone: it is killed first.
+	parent := os.Getppid()
+	for os.Getppid() == parent {
+		time.Sleep(100 * time.Millisecond)
+	}
 }
 
 // The processes the plugin tests start end once the test binary that
@@ -56,7 +59,7 @@ func TestHelpersEndWithTheTestBinary(t *testing.T) {
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^TestHelpersLeftRunning$", "-test.timeout=5m")
 	cmd.Env = append(os.Environ(), helpersLeftEnv+"="+dir, "TMPDIR="+tmp)
-	var out bytes.Buffer
+	var out syncBuffer // read on failure while the binary may still write
 	cmd.Stdout, cmd.Stderr = &out, &out
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -80,11 +83,11 @@ func TestHelpersEndWithTheTestBinary(t *testing.T) {
 		}
 		select {
 		case err := <-done:
-			t.Fatalf("the test binary ended (%v) before its helpers ran:\n%s", err, out.Bytes())
+			t.Fatalf("the test binary ended (%v) before its helpers ran:\n%s", err, out.String())
 		default:
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the helpers did not start:\n%s", out.Bytes())
+			t.Fatalf("the helpers did not start:\n%s", out.String())
 		}
 	}
 	if len(pids) != 4 {
@@ -111,7 +114,7 @@ func TestHelpersEndWithTheTestBinary(t *testing.T) {
 	select {
 	case <-done:
 	case <-time.After(time.Minute):
-		t.Fatalf("the test binary did not end:\n%s", out.Bytes())
+		t.Fatalf("the test binary did not end:\n%s", out.String())
 	}
 	killed := time.Now()
 	for _, pid := range pids {
@@ -123,7 +126,7 @@ func TestHelpersEndWithTheTestBinary(t *testing.T) {
 		}
 	}
 	if t.Failed() {
-		t.Logf("the test binary's output:\n%s", out.Bytes())
+		t.Logf("the test binary's output:\n%s", out.String())
 	}
 }
 
