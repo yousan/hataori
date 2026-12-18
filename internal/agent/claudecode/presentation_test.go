@@ -3,6 +3,7 @@ package claudecode
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -81,9 +82,57 @@ func TestCapturedPlanStaysWithTheRootAgent(t *testing.T) {
 	args["password"] = "redaction-control"
 	p.ToolInput, _ = json.Marshal(args)
 	for _, e := range newTestCodec().toolEvents(agent.ToolStarted, p).Events {
-		if e.Kind == agent.PlanUpdated || strings.Contains(e.Summary, "redaction-control") {
+		if e.Kind == agent.PlanUpdated && e.Text != "" || strings.Contains(e.Summary, "redaction-control") {
 			t.Fatal("sensitive arguments became presentation")
 		}
+	}
+}
+
+// A later checklist withheld as sensitive must clear the card's plan, not
+// leave the earlier checklist showing as current, and must not leak.
+func TestWithheldPlanClearsTheEarlierPlan(t *testing.T) {
+	file, err := os.Open("testdata/2.1.335/status-card/claude-todos.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	scan := bufio.NewScanner(file)
+	if !scan.Scan() {
+		t.Fatal("missing captured TodoWrite")
+	}
+	// Keep the captured hook and vary only the checklist.
+	var hook map[string]any
+	if err := json.Unmarshal(scan.Bytes(), &hook); err != nil {
+		t.Fatal(err)
+	}
+	type todo struct {
+		Content    string `json:"content"`
+		Status     string `json:"status"`
+		ActiveForm string `json:"activeForm"`
+	}
+	codec := newTestCodec()
+	plan, planned := "", 0
+	for n, todos := range [][]todo{
+		{{"Write tests", "in_progress", "Writing tests"}},
+		{{"Write tests", "completed", "Writing tests"}, {"Fix login page", "pending", "Fixing login page"}},
+	} {
+		hook["tool_input"] = map[string]any{"todos": todos}
+		hook["tool_use_id"] = fmt.Sprintf("tool-%d", n+1)
+		raw, _ := json.Marshal(hook)
+		for _, e := range codec.Decode(agent.Hook, envelope(fmt.Sprint(n), "", raw)).Events {
+			if strings.Contains(fmt.Sprintf("%+v", e), "login") {
+				t.Fatalf("withheld checklist leaked: %+v", e)
+			}
+			if e.Kind == agent.PlanUpdated {
+				plan, planned = e.Text, planned+1
+			}
+		}
+		if n == 0 && plan != "- [~] Write tests" {
+			t.Fatalf("first plan: %q", plan)
+		}
+	}
+	if planned != 2 || plan != "" {
+		t.Fatalf("withheld checklist left plan %q after %d updates", plan, planned)
 	}
 }
 

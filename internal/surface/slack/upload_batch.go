@@ -48,26 +48,11 @@ func runUploadBatchWithOpen(ctx context.Context, req uploadBatchRequest, callbac
 	// Keep callback-side edits to the caller's slice from changing approved facts.
 	req.Files = slices.Clone(req.Files)
 	results := make([]uploadBatchFileResult, len(req.Files))
-	sizes := make([]int64, len(req.Files))
-	for i, file := range req.Files {
-		sizes[i] = file.Size
-	}
-	if err := preflightUpload(sizes, req.Limits); err != nil {
+	if err := preflightUploadBatch(req); err != nil || len(req.Files) == 0 {
 		return results, err
 	}
-	if len(req.Files) == 0 {
-		return results, nil
-	}
-	if req.Workspace == "" || req.Target.Channel == "" || req.Attempt == "" ||
-		callbacks.allocate == nil || callbacks.complete == nil || open == nil {
+	if callbacks.allocate == nil || callbacks.complete == nil || open == nil {
 		return results, errUploadBatchInput
-	}
-	seen := make(map[string]bool, len(req.Files))
-	for _, file := range req.Files {
-		if file.File == "" || file.Path == "" || seen[file.File] {
-			return results, errUploadBatchInput
-		}
-		seen[file.File] = true
 	}
 	for i, file := range req.Files {
 		if err := ctx.Err(); err != nil {
@@ -87,4 +72,31 @@ func runUploadBatchWithOpen(ctx context.Context, req uploadBatchRequest, callbac
 		}
 	}
 	return results, nil
+}
+
+// preflightUploadBatch checks the whole batch's limits, then its shared and
+// per-file identities, without opening a source or calling out. An empty
+// batch needs no identity. Errors are policy conditions or errUploadBatchInput.
+func preflightUploadBatch(req uploadBatchRequest) error {
+	sizes := make([]int64, len(req.Files))
+	for i, file := range req.Files {
+		sizes[i] = file.Size
+	}
+	if err := preflightUpload(sizes, req.Limits); err != nil {
+		return err
+	}
+	if len(req.Files) == 0 {
+		return nil
+	}
+	if req.Workspace == "" || req.Target.Channel == "" || req.Attempt == "" {
+		return errUploadBatchInput
+	}
+	seen := make(map[string]bool, len(req.Files))
+	for _, file := range req.Files {
+		if file.File == "" || file.Path == "" || seen[file.File] {
+			return errUploadBatchInput
+		}
+		seen[file.File] = true
+	}
+	return nil
 }
