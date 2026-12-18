@@ -157,28 +157,39 @@ func endFixtures(root string) []error {
 		}
 		return nil
 	})
-	var errs []error
-	// Look again until a look finds no server, for one that bound its
-	// socket just before, as root may still do.
-	for found, looks := true, 0; found && looks < 10; looks++ {
+	failed := map[string]error{}
+	// Look again until a look finds nothing, and at least twice, for a
+	// server that bound its socket just before, as root may still do.
+	for found, looks := true, 0; (found || looks < 2) && looks < 10; looks++ {
 		if looks > 0 {
 			time.Sleep(500 * time.Millisecond)
 		}
 		found = false
 		filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.Type()&fs.ModeSocket == 0 {
+			if err != nil {
 				return nil
 			}
-			server, ok := socketServer(path)
+			var p fixtureProcess
+			var ok bool
+			switch {
+			case d.Type()&fs.ModeSocket != 0:
+				p, ok = socketServer(path)
+			case d.Type().IsRegular() && d.Name() == fixtureProcessFile:
+				p, ok = recordedProcess(path)
+			}
 			if !ok {
-				return nil // no server answers on it any more
+				return nil // no server answers on it, or the process ended
 			}
 			found = true
-			if err := endFixtureTree(server); err != nil {
-				errs = append(errs, fmt.Errorf("%s: %w", path, err))
+			if err := endFixtureTree(p); err != nil {
+				failed[path] = err
 			}
 			return nil
 		})
+	}
+	var errs []error
+	for path, err := range failed {
+		errs = append(errs, fmt.Errorf("%s: %w", path, err))
 	}
 	filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err == nil && d.IsDir() {
@@ -234,10 +245,50 @@ func (p fixtureProcess) ended() (bool, error) {
 // as the kernel tells: tmux's server.
 func socketServer(path string) (fixtureProcess, bool) {
 	pid, ok := peerPID(path)
-	if !ok {
+	if !ok || pid == os.Getpid() || pid == os.Getppid() {
 		return fixtureProcess{}, false
 	}
 	return fixtureIdentity(pid)
+}
+
+// fixtureProcessFile names the file in which a fixture records a process
+// it started that no socket leads to (recordFixtureProcess).
+const fixtureProcessFile = "process.json"
+
+// recordFixtureProcess has the monitor end process pid, and what runs
+// under it, should the test run end first.
+func recordFixtureProcess(t *testing.T, pid int) {
+	t.Helper()
+	p, ok := fixtureIdentity(pid)
+	if !ok {
+		t.Fatalf("process %d: no start time", pid)
+	}
+	b, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := fixtureDir(t, "hhp")
+	if err := os.WriteFile(filepath.Join(dir, "."+fixtureProcessFile), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Renamed into place, so the monitor never reads half a record.
+	if err := os.Rename(filepath.Join(dir, "."+fixtureProcessFile), filepath.Join(dir, fixtureProcessFile)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// recordedProcess returns the process recorded at path while it is still
+// the one recorded.
+func recordedProcess(path string) (fixtureProcess, bool) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return fixtureProcess{}, false
+	}
+	var p fixtureProcess
+	if json.Unmarshal(b, &p) != nil || p.PID == os.Getpid() || p.PID == os.Getppid() {
+		return fixtureProcess{}, false
+	}
+	return p, p.PID > 1 && p.matches()
 }
 
 // stoppedPS reports whether ps shows process p stopped by a signal.

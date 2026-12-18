@@ -354,6 +354,9 @@ func ptySleep(t *testing.T) *exec.Cmd {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait(); m.Close() })
+	// It ends by hangup when the test run ends, unless the run ignores
+	// SIGHUP, as under nohup: the monitor ends it then.
+	recordFixtureProcess(t, cmd.Process.Pid)
 	return cmd
 }
 

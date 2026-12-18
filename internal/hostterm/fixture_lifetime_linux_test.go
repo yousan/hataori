@@ -61,6 +61,26 @@ func processTable(t *testing.T) map[int]proc {
 	return ps
 }
 
+// ignoresHangup reports whether process pid ignores SIGHUP.
+func ignoresHangup(t *testing.T, pid int) bool {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "status"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if v, ok := strings.CutPrefix(line, "SigIgn:"); ok {
+			mask, err := strconv.ParseUint(strings.TrimSpace(v), 16, 64)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return mask&(1<<(syscall.SIGHUP-1)) != 0
+		}
+	}
+	t.Fatalf("process %d: no SigIgn", pid)
+	return false
+}
+
 // TestFixtureSacrifice is the test run that TestFixturesEndWithTheTestRun
 // ends: it starts each fixture, reports what they started, and waits.
 func TestFixtureSacrifice(t *testing.T) {
@@ -103,6 +123,9 @@ func TestFixtureSacrifice(t *testing.T) {
 		t.Fatalf("the stand-in's pane runs %q", c)
 	}
 	pids["pty sleep"] = ptySleep(t).Process.Pid
+	if !ignoresHangup(t, pids["pty sleep"]) {
+		t.Fatal("the pty sleep does not ignore SIGHUP: its hangup would end it without the monitor")
+	}
 	pids["monitor"] = fixtureMonitor.pid
 	report := sacrificeReport{Roles: map[string]fixtureProcess{}, Parents: map[string]int{}}
 	ps := processTable(t)
@@ -184,7 +207,10 @@ func endsWithTheTestRun(t *testing.T, self, end string) {
 		t.Fatal(err)
 	}
 	defer log.Close()
-	run := exec.Command(self, "-test.run=^TestFixtureSacrifice$", "-test.v", "-test.timeout="+timeout)
+	// The run ignores SIGHUP, as under nohup, so that the pty sleep
+	// outlives the hangup and only the monitor ends it.
+	run := exec.Command("sh", "-c", `trap '' HUP; exec "$0" "$@"`,
+		self, "-test.run=^TestFixtureSacrifice$", "-test.v", "-test.timeout="+timeout)
 	run.Env = append(os.Environ(), sacrificeEnv+"="+out)
 	run.Stdout, run.Stderr = log, log
 	// The run waits for the end of this pipe, so it ends, at the latest,
