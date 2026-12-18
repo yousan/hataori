@@ -28,7 +28,7 @@ import (
 // The scopes of these tests: one whose language changes over the restart,
 // one with its own language that does not change, and one with none.
 const (
-	changedScope = channel // English before the restart, Japanese after
+	changedScope = channel // Japanese before the restart, English after
 	ownScope     = "c2"    // Japanese in every life
 	noneScope    = "c3"    // no language in any life: English
 )
@@ -297,8 +297,8 @@ func TestReopenRefusalStaysAnsweredAcrossARestart(t *testing.T) {
 		return l.dump(t, fmt.Sprintf(`SELECT state, workspace FROM threads WHERE id = %d`, int64(l.threadOf(t, conv))))
 	}
 
-	// First life: English in the scope that changes.
-	first := restartedLife(t, root, d, testPeople(), languages("", "ja", ""))
+	// First life: Japanese in the scope that changes, as in the other.
+	first := restartedLife(t, root, d, testPeople(), languages("ja", "ja", ""))
 	lookups := first.closedLookups(t)
 	// An ordinary closed thread: a press of its owner reopens it. Its
 	// held message's button is pressed in no life before the last.
@@ -308,23 +308,23 @@ func TestReopenRefusalStaysAnsweredAcrossARestart(t *testing.T) {
 	refused := first.heldPress(t, lookups[changedScope])
 	refusedState := threadState(first, lookups[changedScope])
 	notices, posts := first.press(t, d, refused)
-	if len(notices) != 1 || notices[0] != lookupRefusedEN || len(posts) != 1 || posts[0] != lookupRefusedEN {
-		t.Fatalf("the first press: notices %q, posts %q, want once %q", notices, posts, lookupRefusedEN)
+	if len(notices) != 1 || notices[0] != lookupRefusedJA || len(posts) != 1 || posts[0] != lookupRefusedJA {
+		t.Fatalf("the first press: notices %q, posts %q, want once %q", notices, posts, lookupRefusedJA)
 	}
 	first.noChange(t, d, "the same press again in the same life", refused)
 	first.end()
 
 	// Second life: the owner's ownership is taken away and the scope's
-	// language is Japanese. The retained buttons give a revoked owner no
+	// language is English. The retained buttons give a revoked owner no
 	// authority, and the refusal is not answered again.
-	second := restartedLife(t, root, d, revokedPeople(), languages("ja", "ja", ""))
+	second := restartedLife(t, root, d, revokedPeople(), languages("en", "ja", ""))
 	second.settle(t)
 	second.noChange(t, d, "the revoked owner's press of the retained button", retained)
 	second.noChange(t, d, "the revoked owner's press of the refused button", refused)
 	second.end()
 
 	// Third life: the owner is the owner again.
-	third := restartedLife(t, root, d, testPeople(), languages("ja", "ja", ""))
+	third := restartedLife(t, root, d, testPeople(), languages("en", "ja", ""))
 	third.settle(t)
 	if got := threadState(third, lookups[changedScope]); got != refusedState {
 		t.Fatalf("the refused thread after the restarts: %s, want %s", got, refusedState)
@@ -340,16 +340,17 @@ func TestReopenRefusalStaysAnsweredAcrossARestart(t *testing.T) {
 	third.noChange(t, d, "the retained button pressed in another conversation", rebound)
 
 	// A new press is answered in its scope's language now: the changed
-	// scope's new one, the other scope's own, English where none is set.
+	// scope's new English; the other scope's own Japanese, which differs
+	// from it; English where none is set.
 	for _, tc := range []struct {
 		scope  string
 		future bool
 		want   string
 	}{
-		{changedScope, false, lookupRefusedJA},
+		{changedScope, false, lookupRefusedEN},
 		{ownScope, false, lookupRefusedJA},
 		{noneScope, false, lookupRefusedEN},
-		{changedScope, true, unknownRefusedJA},
+		{ownScope, true, unknownRefusedJA},
 		{noneScope, true, unknownRefusedEN},
 	} {
 		s := third.heldPress(t, lookups[tc.scope])
@@ -381,15 +382,16 @@ func TestReopenRefusalStaysAnsweredAcrossARestart(t *testing.T) {
 
 // The control of the test above: with the kept answer to the press gone,
 // its key and its row, the same press after the restart is answered a
-// second time, in the new language. The test above sees the redelivered press reach the refusal,
-// so it is the kept answer that keeps it from being answered again.
+// second time, in the new language. So the redelivered press reaches the
+// refusal, and in the test above it is the kept answer that keeps it from
+// being answered again.
 func TestReopenRefusalWithoutItsKeptAnswerIsAnsweredAgain(t *testing.T) {
 	root := t.TempDir()
 	d := newFlaky()
-	first := restartedLife(t, root, d, testPeople(), languages("", "ja", ""))
+	first := restartedLife(t, root, d, testPeople(), languages("ja", "ja", ""))
 	lookups := first.closedLookups(t)
 	refused := first.heldPress(t, lookups[changedScope])
-	if notices, _ := first.press(t, d, refused); len(notices) != 1 || notices[0] != lookupRefusedEN {
+	if notices, _ := first.press(t, d, refused); len(notices) != 1 || notices[0] != lookupRefusedJA {
 		t.Fatalf("the first press: %q", notices)
 	}
 	for _, q := range []string{
@@ -404,10 +406,10 @@ func TestReopenRefusalWithoutItsKeptAnswerIsAnsweredAgain(t *testing.T) {
 	}
 	first.end()
 
-	second := restartedLife(t, root, d, testPeople(), languages("ja", "ja", ""))
+	second := restartedLife(t, root, d, testPeople(), languages("en", "ja", ""))
 	second.settle(t)
 	notices, posts := second.press(t, d, refused)
-	if len(notices) != 1 || notices[0] != lookupRefusedJA || len(posts) != 1 || posts[0] != lookupRefusedJA {
-		t.Fatalf("without the kept answer: notices %q, posts %q, want once more %q", notices, posts, lookupRefusedJA)
+	if len(notices) != 1 || notices[0] != lookupRefusedEN || len(posts) != 1 || posts[0] != lookupRefusedEN {
+		t.Fatalf("without the kept answer: notices %q, posts %q, want once more %q", notices, posts, lookupRefusedEN)
 	}
 }
