@@ -186,8 +186,8 @@ func replayProposalReason(t *testing.T, source control.Event, language, want str
 	for _, q := range []string{
 		`INSERT INTO threads (id, scope, key, title, repo, started_by, state, created_at, updated_at) VALUES (8, 'c1', 'b', '', '', 'x', 'idle', 0, 0)`,
 		`INSERT INTO proposals (id, handle, asks_in, action, target, call, mark, principal, from_id, state, approved_by, approved_from, approved_link, approved_via, opened_at, closed_at)
-			VALUES (3, 'proposal-1', 7, 'send', 8, '{"text":"run the tests"}', 'm', 'supervisor', 'core:supervisor', 'failed', 'alice', 'discord:W1',
-			'{"client":"discord","channel":"C0123","thread":"T0456"}', 'dashboard', 1, 2)`,
+			VALUES (3, 'proposal-1', 7, 'send', 8, '{"text":"run the tests"}', 'm', 'supervisor', 'core:supervisor', 'failed', 'alice', 'chat:W1',
+			'{"client":"chat","channel":"C0123","thread":"T0456"}', 'dashboard', 1, 2)`,
 	} {
 		if _, err := st.DB.Exec(q); err != nil {
 			t.Fatal(err)
