@@ -435,9 +435,8 @@ type waking struct {
 	every     <-chan time.Time
 	everyDone time.Time
 	woke      time.Time
-	// markedAfter is when the last wake was given, zero after a refused
-	// launch: a marked reminder due by then was kept out of it, and the next
-	// wake gives it alone (prepare).
+	// markedAfter is when the last wake was given: a marked reminder due by
+	// then was kept out of it, and the next wake gives it alone (prepare).
 	markedAfter time.Time
 
 	// fallback is set while the own reader makes a wake for the fallback
@@ -1339,9 +1338,7 @@ func (r *waking) refused(ctx context.Context, sv control.ThreadID, err error) er
 		args = append(args, "err", ErrText(err))
 	}
 	r.w.Log.Error("supervisor not woken: its thread refused the wake's launch; the wake waits for the next one", args...)
-	// The next wake is not made alone again: its key, at the same position,
-	// is taken (#3012).
-	r.sending, r.held, r.markedAfter = nil, false, time.Time{}
+	r.sending, r.held = nil, false
 	if err := r.store(ctx, r.drops(ctx), r.dropsReminders(ctx), r.dropsHeld(ctx)); err != nil {
 		return err
 	}
@@ -1597,13 +1594,29 @@ func (r *waking) prepare(ctx context.Context) (*wake, bool, error) {
 	// out of it (below). Unless a gate holds, it is given now, in a wake of
 	// its own, and what came since waits for the next one: turn ends that
 	// keep coming would otherwise keep it out of every wake (#3012). That
-	// wake covers no event: the position stays where it is.
+	// wake covers no event: the position stays where it is. A key of it
+	// that is taken already, as by one whose launch was refused, is not
+	// made again: the next wake is an ordinary one, and moves the position.
 	alone := false
 	if clean, marked := markedReminders(due); !past && !r.markedAfter.IsZero() &&
 		slices.ContainsFunc(marked, func(d Reminder) bool { return !d.Due.After(r.markedAfter) }) {
-		alone = true
-		threads, decided, held, stale = nil, nil, nil, nil
-		due, open = marked, slices.Concat(clean, open)
+		var numbers []int64
+		for _, d := range marked {
+			numbers = append(numbers, d.Number)
+		}
+		key := ReminderKey(r.sv, r.pos, numbers...)
+		if r.w.target != 0 {
+			key += "~" + strconv.FormatInt(int64(r.w.target), 10)
+		}
+		_, taken, err := r.w.Core.SentTo(ctx, r.w.Scope, key)
+		if err != nil {
+			return nil, false, err
+		}
+		if !taken {
+			alone = true
+			threads, decided, held, stale = nil, nil, nil, nil
+			due, open = marked, slices.Concat(clean, open)
+		}
 	}
 	// The reminders a marked turn set are given in a wake of their own,
 	// carrying their marks (design §7.1, "Text by others", rule 4): with
@@ -1717,6 +1730,14 @@ func (r *waking) deliveredHeld(ctx context.Context, held func(*store.Tx) error) 
 	r.sending, r.held = nil, false
 	r.woke = r.w.clock().Now()
 	r.markedAfter = r.woke
+	if WakeReminders(w.key) != nil {
+		// A wake that gave marked reminders alone left the turn ends that
+		// would have gone with it (prepare): the routine ones are held no
+		// longer, and go with the next wake (holdRoutine).
+		for id := range r.ended {
+			delete(r.routine, id)
+		}
+	}
 	only := WakeOnly(w.key)
 	if only == nil {
 		if err := r.advance(ctx, w.to, clear, given, held); err != nil {

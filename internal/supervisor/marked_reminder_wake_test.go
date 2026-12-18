@@ -249,9 +249,12 @@ func TestMarkedReminderIsNotKeptOutByTurnEndsThatKeepComing(t *testing.T) {
 		strings.Contains(second.in.Text, "clean-note") {
 		t.Fatalf("the marked reminder's wake, marked %v:\n%s", second.in.Outside, second.in.Text)
 	}
+	if strings.Contains(sent[1].in.Text, "\nThread 2\n") {
+		t.Fatalf("the marked reminder's wake gives the worker's turn end:\n%s", sent[1].in.Text)
+	}
 	for i, s := range sent {
-		if i != 1 && (len(s.in.Outside) != 0 || strings.Contains(s.in.Text, "marked-note")) {
-			t.Fatalf("wake %s, marked %v, gives the marked reminder:\n%s", s.key, s.in.Outside, s.in.Text)
+		if i != 1 && (len(s.in.Outside) != 0 || strings.Contains(s.in.Text, "marked-note") || !strings.Contains(s.in.Text, "\nThread 2\n")) {
+			t.Fatalf("wake %s, marked %v, gives the marked reminder or not the worker's turn end:\n%s", s.key, s.in.Outside, s.in.Text)
 		}
 	}
 	if got := givenReminders(t, c); !slices.Equal(got, []int64{clean, marked}) {
@@ -377,6 +380,77 @@ func TestMarkedReminderWaitsForAHoldAsBefore(t *testing.T) {
 	}
 	if strings.Contains(sent[1].in.Text, "marked-note") || len(sent[1].in.Outside) != 0 {
 		t.Fatalf("the wake past the hold gives the marked reminder:\n%s", sent[1].in.Text)
+	}
+	if got := givenReminders(t, c); !slices.Equal(got, []int64{clean, marked}) {
+		t.Fatalf("given reminders %v, want %v", got, []int64{clean, marked})
+	}
+}
+
+// A routine turn end that a wake giving a marked reminder alone left for
+// the next is not held for WakeEvery after it: it would have gone with that
+// wake, and goes with the next one (#3012).
+func TestRoutineTurnEndLeftByALoneMarkedReminderWakeGoesNext(t *testing.T) {
+	ctx := context.Background()
+	c, m, _, setMarked := markedReminderStore(t)
+	marked := setMarked(own, "marked-note")
+	var sent []sentWake
+	r := markedReminderWaking(t, c, m, 10, &sent)
+	r.ended[worker] = turnEnd(10, worker)
+	if err := r.attempt(ctx); err != nil {
+		t.Fatal(err)
+	}
+	workerEnded(t, c, r, 11)
+	r.w.WakeEvery = 30 * time.Minute
+	r.routine[worker] = besideNow.Add(11 * time.Minute) // held, as holdRoutine holds it
+	for range 2 {
+		if err := r.attempt(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{WakeKey(own, 10), ReminderKey(own, 10, marked), WakeKey(own, 11)}
+	if keys := sentKeys(sent); !slices.Equal(keys, want) {
+		t.Fatalf("wakes sent %v, want %v", keys, want)
+	}
+}
+
+// A marked reminder's wake of its own whose launch was refused is not made
+// again under its taken key after a wake past a gate's hold, which leaves
+// the position where it was: the next wake is an ordinary one (#3012).
+func TestRefusedMarkedReminderWakeKeyIsNotTakenAgainAfterAHold(t *testing.T) {
+	ctx := context.Background()
+	c, m, clean, setMarked := markedReminderStore(t)
+	marked := setMarked(own, "marked-note")
+	var sent []sentWake
+	r := markedReminderWaking(t, c, m, 10, &sent)
+	refuse, on := false, false
+	r.api = refusingSend{recordingSend: r.api.(recordingSend), c: c, refuse: &refuse}
+	r.w.Gates = []Gate{holdingGate{on: &on}}
+	r.ended[worker] = turnEnd(10, worker)
+	if err := r.attempt(ctx); err != nil {
+		t.Fatal(err)
+	}
+	workerEnded(t, c, r, 11)
+	refuse = true
+	if err := r.attempt(ctx); err != nil {
+		t.Fatal(err)
+	}
+	refuse = false
+	workerEnded(t, c, r, 12)
+	on = true
+	if err := r.attempt(ctx); err != nil {
+		t.Fatal(err)
+	}
+	on = false
+	r.later, r.until = nil, time.Time{}
+	workerEnded(t, c, r, 13)
+	for range 2 {
+		if err := r.attempt(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{WakeKey(own, 10), ReminderKey(own, 10, marked), WakeKey(own, 12, worker), WakeKey(own, 13), ReminderKey(own, 13, marked)}
+	if keys := sentKeys(sent); !slices.Equal(keys, want) {
+		t.Fatalf("wakes sent %v, want %v", keys, want)
 	}
 	if got := givenReminders(t, c); !slices.Equal(got, []int64{clean, marked}) {
 		t.Fatalf("given reminders %v, want %v", got, []int64{clean, marked})
