@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/yousan/hataori/internal/control"
+	"github.com/yousan/hataori/internal/store"
 )
 
 func TestMemberDecisionDeniedRequestNeverGrantsOnResume(t *testing.T) {
@@ -56,8 +57,9 @@ func TestMemberDecisionStaleDenyAndRevokeChangeNothing(t *testing.T) {
 			t.Run(decided+"/"+action, func(t *testing.T) {
 				s, _, _ := setupFixture(t)
 				ctx := context.Background()
-				// A changed intent supersedes the first request; its version is
-				// the stale one an old owner notice still carries.
+				// A changed intent supersedes the first request. A decision that
+				// names the current reference with the first request's version is
+				// stale and must be refused by the version guard itself.
 				old := decisionAccess(t, s, "request", "first", control.DashboardSetupStatus{Route: "local"})
 				p := decisionAccess(t, s, "request", "changed-route", control.DashboardSetupStatus{Route: "web"})
 				if p.Reference == old.Reference || p.Version == old.Version {
@@ -80,8 +82,19 @@ func TestMemberDecisionStaleDenyAndRevokeChangeNothing(t *testing.T) {
 					t.Fatalf("fixture decision %q, want %q", before.Decision, decided)
 				}
 
-				if _, e := s.Handle(ctx, decisionOwner, control.DashboardSetupRequest{Action: action, Reference: p.Reference, Version: old.Version, Scope: p.Scope}); e == nil {
-					t.Fatalf("stale %s with a superseded version was accepted", action)
+				if _, e := s.Handle(ctx, decisionOwner, control.DashboardSetupRequest{Action: action, Reference: p.Reference, Version: old.Version, Scope: p.Scope}); !errors.Is(e, store.ErrAccessDecision) {
+					t.Fatalf("stale %s with a superseded version: got %v, want the version guard's %v", action, e, store.ErrAccessDecision)
+				}
+				// The old owner notice itself names the superseded row.
+				oldBefore, e := s.Store.AccessRequest(ctx, old.Reference)
+				if e != nil {
+					t.Fatal(e)
+				}
+				if _, e := s.Handle(ctx, decisionOwner, control.DashboardSetupRequest{Action: action, Reference: old.Reference, Version: old.Version, Scope: old.Scope}); e == nil {
+					t.Fatalf("%s from the superseded request's own notice was accepted", action)
+				}
+				if oldAfter, e := s.Store.AccessRequest(ctx, old.Reference); e != nil || oldAfter != oldBefore {
+					t.Fatalf("%s from the superseded request's notice changed its row: %v", action, e)
 				}
 				after, e := s.Store.AccessRequest(ctx, p.Reference)
 				if e != nil {
