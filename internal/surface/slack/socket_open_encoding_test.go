@@ -88,6 +88,8 @@ func socketOpenRepeat(t *testing.T, base socketOpenResponse, key, value string) 
 	return socketOpenResponse{&observation}
 }
 
+// Compatibility check, not a negative control: valid Unicode must keep the
+// exact handle both before and after the escape check.
 func TestSocketOpenKeepsValidUnicodeExactly(t *testing.T) {
 	for _, name := range socketOpenCaptures {
 		resp := loadSocketOpenCapture(t, name)
@@ -98,13 +100,13 @@ func TestSocketOpenKeepsValidUnicodeExactly(t *testing.T) {
 	}
 	base := loadSocketOpenCapture(t, socketOpenCaptures[0])
 	cases := []struct{ name, raw, want string }{
-		{"escaped surrogate pair", `"REDACTED-SOCKET-URL😀"`, "REDACTED-SOCKET-URL\U0001F600"},
-		{"upper-case escaped surrogate pair", `"REDACTED-SOCKET-URL😀"`, "REDACTED-SOCKET-URL\U0001F600"},
+		{"escaped surrogate pair", `"REDACTED-SOCKET-URL\ud83d\ude00"`, "REDACTED-SOCKET-URL\U0001F600"},
+		{"upper-case escaped surrogate pair", `"REDACTED-SOCKET-URL\uD83D\uDE00"`, "REDACTED-SOCKET-URL\U0001F600"},
 		{"literal supplementary rune", "\"REDACTED-SOCKET-URL\U0001F600\"", "REDACTED-SOCKET-URL\U0001F600"},
-		{"literal replacement character", "\"REDACTED-SOCKET-URL�\"", "REDACTED-SOCKET-URL�"},
-		{"escaped replacement character", `"REDACTED-SOCKET-URL�"`, "REDACTED-SOCKET-URL�"},
+		{"literal replacement character", "\"REDACTED-SOCKET-URL\uFFFD\"", "REDACTED-SOCKET-URL\uFFFD"},
+		{"escaped replacement character", `"REDACTED-SOCKET-URL\ufffd"`, "REDACTED-SOCKET-URL\uFFFD"},
 		{"escaped backslash before surrogate text", `"REDACTED-SOCKET-URL\\ud800"`, `REDACTED-SOCKET-URL\ud800`},
-		{"non-ASCII escapes outside surrogates", `"REDACTED-SOCKET-URLé퟿"`, "REDACTED-SOCKET-URLé퟿"},
+		{"non-ASCII escapes outside surrogates", `"REDACTED-SOCKET-URL\u00e9\ud7ff\ue000"`, "REDACTED-SOCKET-URL\u00e9\ud7ff\ue000"},
 	}
 	for _, c := range cases {
 		t.Run("synthetic: "+c.name, func(t *testing.T) {
@@ -116,6 +118,8 @@ func TestSocketOpenKeepsValidUnicodeExactly(t *testing.T) {
 	}
 }
 
+// Compatibility check: a transport failure still keeps only its standard
+// context causes when the body would also be refused for its escapes.
 func TestSocketOpenMalformedEscapeKeepsContextCauses(t *testing.T) {
 	base := loadSocketOpenCapture(t, socketOpenCaptures[0])
 	for _, cause := range []error{context.Canceled, context.DeadlineExceeded} {
