@@ -172,6 +172,11 @@ func TestTmuxWatcher(t *testing.T) {
 	if socket == "" {
 		t.Skip("runs only as the watcher of endTmuxWithRun")
 	}
+	// Only as endTmuxWithRun starts it, for a socket that takeSocket made.
+	if len(os.Args) != 2 || filepath.Base(socket) != "s" ||
+		!strings.HasPrefix(filepath.Base(filepath.Dir(socket)), "hataori-take-") {
+		t.Fatalf("not a watcher of a take rig's socket: %q, %q", os.Args, socket)
+	}
 	end := os.NewFile(3, "test-run")
 	if end == nil {
 		t.Fatal("no pipe from the test run")

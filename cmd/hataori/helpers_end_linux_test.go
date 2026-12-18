@@ -213,7 +213,7 @@ func TestFixtureCopiesEndWithTheTestBinary(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
 				dir := t.TempDir()
-				sentinel := startSentinel(t, dir)
+				sentinel := startSentinel(t)
 				ready := filepath.Join(dir, "ready")
 				timeout := 10 * time.Minute
 				if !killed {
@@ -233,8 +233,14 @@ func TestFixtureCopiesEndWithTheTestBinary(t *testing.T) {
 				}
 				cmd.Env = append(os.Environ(), holdEnv+"="+f.kind+" "+ready, "TMPDIR="+tmp)
 				cmd.Stdout, cmd.Stderr = &out, &out
+				// The binary holds for an hour: it ends with this test run too.
+				cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 				if err := cmd.Start(); err != nil {
 					t.Fatal(err)
+				}
+				run, ok := proctest.Start(cmd.Process.Pid)
+				if !ok {
+					t.Fatal("the test binary's start")
 				}
 				var ended error
 				exited := make(chan struct{})
@@ -243,7 +249,7 @@ func TestFixtureCopiesEndWithTheTestBinary(t *testing.T) {
 				var running []string
 				for deadline := time.Now().Add(90 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 					if _, err := os.Stat(ready); err == nil {
-						running = markedBy(t, cmd.Process.Pid, tmp)
+						running = markedBy(t, cmd.Process.Pid, run, tmp)
 						if hasExecutables(running, f.want) {
 							break
 						}
@@ -268,7 +274,7 @@ func TestFixtureCopiesEndWithTheTestBinary(t *testing.T) {
 				}
 				var left []string
 				for deadline := time.Now().Add(60 * time.Second); ; time.Sleep(100 * time.Millisecond) {
-					if left = markedBy(t, cmd.Process.Pid, tmp); len(left) == 0 {
+					if left = markedBy(t, cmd.Process.Pid, run, tmp); len(left) == 0 {
 						break
 					}
 					if time.Now().After(deadline) {
@@ -286,9 +292,9 @@ func TestFixtureCopiesEndWithTheTestBinary(t *testing.T) {
 }
 
 // markedBy returns the processes that carry runMarkerEnv for the test run
-// pid, or run an executable in the directory tmp, and have not ended, each
-// as its pid, its executable and its command line.
-func markedBy(t *testing.T, pid int, tmp string) []string {
+// pid, which started at start, or run an executable in the directory tmp,
+// and have not ended, each as its pid, its executable and its command line.
+func markedBy(t *testing.T, pid int, start time.Time, tmp string) []string {
 	t.Helper()
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
@@ -308,8 +314,8 @@ func markedBy(t *testing.T, pid int, tmp string) []string {
 		marked := strings.HasPrefix(exe, tmp+string(filepath.Separator))
 		for _, kv := range bytes.Split(env, []byte{0}) {
 			if v, ok := bytes.CutPrefix(kv, []byte(runMarkerEnv+"=")); ok {
-				run, _, ok := markedRun(string(v))
-				marked = marked || ok && run == pid
+				run, at, ok := markedRun(string(v))
+				marked = marked || ok && run == pid && at.Sub(start).Abs() <= sameRun
 			}
 		}
 		if !marked || proctest.Ended(p) {
@@ -346,9 +352,15 @@ type sentinel struct {
 	sleep        *exec.Cmd
 }
 
-func startSentinel(t *testing.T, dir string) sentinel {
+func startSentinel(t *testing.T) sentinel {
 	t.Helper()
-	s := sentinel{socket: filepath.Join(dir, "s")}
+	// The socket's own directory is short, whatever TMPDIR is.
+	short, err := os.MkdirTemp("", "hs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(short) })
+	s := sentinel{socket: filepath.Join(short, "s")}
 	tmux := func(args ...string) string {
 		t.Helper()
 		cmd := exec.Command("tmux", append([]string{"-S", s.socket, "-f", "/dev/null"}, args...)...)
