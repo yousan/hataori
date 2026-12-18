@@ -97,6 +97,14 @@ export type AttachEnd =
 
 const serverReasons: readonly string[] = ["ended", "closed", "idle", "session ended", "agent ended", "stopping"];
 
+// keysFailed reports whether an error frame answers keys the terminal could
+// not take, by the request the server names in "failed" (attach.go), never
+// by its words. A resize that failed lost no key: the pane's next size is
+// sent all the same. A frame that names no request is taken as keys.
+function keysFailed(a: { failed?: string }): boolean {
+  return a.failed === undefined || a.failed === "keys";
+}
+
 // AttachState is what the page shows of one tab's attachment.
 export interface AttachState {
   thread: number;
@@ -173,14 +181,14 @@ export class Attachment {
     ws.onopen = () => ws.send(JSON.stringify({ session: sessionToken() ?? "", thread: this.state.thread }));
     ws.onmessage = (m) => {
       if (this.done && !this.draining) return;
-      let a: { attached?: { idle?: number }; ended?: string; refused?: string; error?: string };
+      let a: { attached?: { idle?: number }; ended?: string; refused?: string; error?: string; failed?: string };
       try {
         a = JSON.parse(String(m.data));
       } catch {
         return;
       }
       if (this.done) {
-        if (a.error) this.lateError(a.error);
+        if (a.error && keysFailed(a)) this.lateError(a.error);
         return;
       }
       if (a.attached) {
@@ -193,7 +201,7 @@ export class Attachment {
         if (this.stopWhenOn) this.stop();
       } else if (a.ended) this.end(serverReasons.includes(a.ended) ? (a.ended as AttachEnd) : "lost");
       else if (a.refused) this.end("refused", a.refused);
-      else if (a.error) this.set({ error: a.error, errors: (this.state.errors ?? 0) + 1 });
+      else if (a.error && keysFailed(a)) this.set({ error: a.error, errors: (this.state.errors ?? 0) + 1 });
     };
     ws.onclose = (e) => {
       this.draining = false;
