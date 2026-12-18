@@ -54,7 +54,9 @@ Keep these three apart in every record and review comment.
   proves the zero fetch through the integrated front end: it marks a thread
   confined, sends a person's file with a counting attachment driver, and fails
   with `confined attachment fetched` if the transport is called. It does not
-  assert the reason code or the absence of a path in the session's input.
+  assert the reason code or the absence of a path in the session's input;
+  `TestConfinedThreadAttachmentIsNamedAsSkipped` (added after the baseline)
+  does, for the supervisor's own thread and for a conversation.
 - A confined thread's *first* input that carries copies is refused earlier, in
   the start path (`refusedInputCopies` in
   [core](../../internal/core/core.go)), with a different error than
@@ -158,7 +160,7 @@ exist yet.
 | C1i | …in the integrated path | C-DSC, then L-ATT | A message by each label, to a confined thread | O-FETCH and O-HTTP are 0 for every excluded file, and 1 per eligible file | O-FETCH, O-HTTP | NOT IMPLEMENTED (the allowed-user gate's precedent for ordinary threads is noted under Established; it is a different gate) |
 | C2 | Any delivered file stores the conversation mark first | N-DEL | `DeliverResolvedAttachment` | Order is `current, mark, current, publish`; no publish without a nil mark | O-ORDER | Helper: covered |
 | C2i | …in the integrated path, across restart | N-DEL wired to the store | Deliver, kill the daemon between mark and publish, restart | The mark is in the store before the session sees any path or byte; after restart the conversation is still marked and the file is not delivered twice | O-MARK, O-SESSION | NOT IMPLEMENTED |
-| C3 | An unsupported adapter skips with a reason | Confined session of any adapter at the baseline | A message with one file | The file is listed as skipped with `attachmentreason.skip.confined`; O-FETCH is 0; O-SESSION has no path | O-FETCH, O-SESSION | Integrated skip and its 0-fetch half are covered for a person's file (`TestAuthorizedWorkerAttachments`); the skip code or reason and the absence of a path in O-SESSION are NOT IMPLEMENTED |
+| C3 | An unsupported adapter skips with a reason | Confined session of any adapter at the baseline | A message with one file | The file is listed as skipped with `attachmentreason.skip.confined`; O-FETCH is 0; O-SESSION has no path | O-FETCH, O-SESSION | Integrated: covered for a person's files in the supervisor's own thread and in a conversation by `TestConfinedThreadAttachmentIsNamedAsSkipped` (skip code and reason, no path, the file and reason named in the agent's text, 0 fetches, the turn finishes); the 0 fetch also by `TestAuthorizedWorkerAttachments` |
 | C3c | …per adapter, once one is supported | Codex confined (no read tool) beside a supported adapter | As C3 | The unsupported adapter skips with a reason naming the missing capability; the supported one proceeds only with a verified read-only fact | O-SESSION | NOT IMPLEMENTED |
 | C4 | FileRoots excludes attachments/state from outgoing confined files | N-ROOT | `confinedFileRoots` | Roots are only the scope's directory; the state file and the attachment are under none; every overlapping or unproved directory is refused | O-ROOTS | Covered by #2287 |
 | C5 | Adversarial author/source and restart tests fail if fetch authorization, mark-before-delivery or root exclusion is removed | All of the above | The removal checks below | Each removal turns its named test red | `go test` result | Helper and roots: covered; integrated: NOT IMPLEMENTED |
@@ -213,7 +215,7 @@ adapter, through the core's `SkipConfined` branch.
 
 | Case | Adapter | Expected | Status |
 | --- | --- | --- | --- |
-| U1 | Claude Code, confined, no verified capability | Skipped, `attachmentreason.skip.confined`; 0 fetches; no path in the input | Integrated skip exists; 0 fetches for a person's file is covered by `TestAuthorizedWorkerAttachments`. No test asserts `attachmentreason.skip.confined` or the reason in the session's input, the absence of a path, or per-author sources for a confined thread (NOT IMPLEMENTED) |
+| U1 | Claude Code, confined, no verified capability | Skipped, `attachmentreason.skip.confined`; 0 fetches; no path in the input | The skip code, the reason in the session's input, the absence of a path and 0 fetches for a person's files are covered by `TestConfinedThreadAttachmentIsNamedAsSkipped` (fake agent; adapter-independent core branch). Per-author sources for a confined thread are NOT IMPLEMENTED |
 | U2 | Codex, confined (no tool that reads a file) | As U1; once per-adapter capability exists, a reason naming the adapter's missing capability | NOT IMPLEMENTED |
 | U3 | Any adapter on a remote worker | Skipped, `attachmentreason.skip.remote` | Existing core branch; not a #1291 case, recorded for contrast |
 
@@ -244,7 +246,7 @@ says nothing about the other. The root exclusion reuses #2287's coverage:
 | Mark before delivery, integrated | Publish to the session before the store's mark commits | C2i and M10: NOT IMPLEMENTED |
 | Read-only capability check | Ignore `state.ReadOnly` | `TestAttachmentDeliveryFailures/before_mark/capability` and `…/after_mark/capability` (`refused state was published`) |
 | Root exclusion | Return `dir` from `confinedFileRoots` without the private identities | `TestConfinedFileRootsRefuseOverlapsAndUnprovedDirectories`, `TestConfinedFileRootsRefuseAPrivateDirectoryThroughAMount` |
-| Confined skip | Remove the `confined` branch of `resolveAttachments` | `TestAuthorizedWorkerAttachments` (`confined attachment fetched`). Nothing fails for the reason code, the reason in the input or the absence of a path: NOT IMPLEMENTED (U1) |
+| Confined skip | Remove the `confined` branch of `resolveAttachments` | `TestConfinedThreadAttachmentIsNamedAsSkipped` (`confined attachment opened 2 times`; it also asserts the reason code, the reason in the input and the absence of a path), `TestAuthorizedWorkerAttachments` (`confined attachment fetched`) |
 
 Run a removal check only in a disposable local tree and never commit it. A
 test that still passes with its guard removed is recorded as FAIL for C5.
@@ -257,7 +259,7 @@ These run with fakes only and are not evidence for any integrated or live case:
 GOMAXPROCS=4 go test ./internal/supervisor -run '^(TestAttachmentAdmission|TestAttachmentDelivery|TestAttachmentNotice)' -count=1
 GOMAXPROCS=4 go test ./internal/core -run '^TestOutsideMark' -count=1
 GOMAXPROCS=4 go test ./internal/chat -run '^(TestConfinedFileRoots|TestOrdinaryFileRootsBypassConfinedPlanner|TestAttachmentReason)' -count=1
-GOMAXPROCS=4 go test ./internal/chat -run '^TestAuthorizedWorkerAttachments$' -count=1
+GOMAXPROCS=4 go test ./internal/chat -run '^(TestAuthorizedWorkerAttachments|TestConfinedThreadAttachmentIsNamedAsSkipped)$' -count=1
 GOMAXPROCS=4 go test ./cmd/hataori -run '^(TestConfinedThreadFileRootsHoldNoSessionState|TestOrdinaryThreadFileRootsAreUnchanged|TestConfinedFileRoots)' -count=1
 GOMAXPROCS=4 go test ./internal/surface/discord -run '^(TestCapturedMessageAttachments|TestAttachmentHostAndRedirectBoundary)$' -count=1
 ```
@@ -270,9 +272,9 @@ Each needs #1291's integration first; none is added here.
   fake surface, for a confined thread.
 - C2i, M9, M10: mark-before-exposure through the store, with a daemon restart
   and a session replacement between mark and publish.
-- C3, U1: a confined thread with a file gets `attachmentreason.skip.confined`
-  in the session's input and no path, and per-author sources there. The zero
-  fetch for a person's file is already covered by `TestAuthorizedWorkerAttachments`.
+- C3, U1: per-author sources for a confined thread. The skip code, the
+  reason in the session's input, no path and the zero fetch for a person's
+  files are covered by `TestConfinedThreadAttachmentIsNamedAsSkipped`.
 - C3c, U2, M11: a per-adapter capability fact, and its withdrawal.
 - The notice (#1529) shown in the session's input for delivered and skipped
   files, through a real literal renderer.
