@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -145,11 +146,11 @@ func TestPacedMutationExchangeHonorsSharedMethodCooldown(t *testing.T) {
 				p := newPacer(time.Second)
 				start := time.Now()
 				p.retryAfter(want.method, 2*time.Second) // trusted scheduling input, not wire evidence
-				calls := 0
+				var calls atomic.Int32
 				done := make(chan error, 1)
 				go func() {
 					done <- exchangePacedMessageMutation(t.Context(), p, c.req, func(context.Context, string, []byte) messageMutationResponse {
-						calls++
+						calls.Add(1)
 						if !time.Now().Equal(start.Add(4 * time.Second)) {
 							t.Errorf("exchange at %v, want extended method deadline", time.Now())
 						}
@@ -161,13 +162,13 @@ func TestPacedMutationExchangeHonorsSharedMethodCooldown(t *testing.T) {
 				p.retryAfter(want.method, 3*time.Second)
 				time.Sleep(3*time.Second - time.Nanosecond)
 				synctest.Wait()
-				if calls != 0 || len(done) != 0 {
+				if calls.Load() != 0 || len(done) != 0 {
 					t.Fatal("exchange bypassed shared method cooldown")
 				}
 				time.Sleep(time.Nanosecond)
 				synctest.Wait()
-				if calls != 1 || len(done) != 1 {
-					t.Fatalf("calls=%d completed=%d", calls, len(done))
+				if calls.Load() != 1 || len(done) != 1 {
+					t.Fatalf("calls=%d completed=%d", calls.Load(), len(done))
 				}
 				if err := <-done; err != nil {
 					t.Fatal(err)
