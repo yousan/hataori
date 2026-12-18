@@ -219,3 +219,52 @@ func TestStoredMarkedReminderWakeKeepsItsMarks(t *testing.T) {
 		t.Fatalf("given reminders %v, want %v", got, []int64{marked})
 	}
 }
+
+// A marked reminder kept out of a wake with a worker's turn end is given
+// in the next wake, alone and marked, though the worker ends another turn
+// after each wake: the turn ends that came meanwhile wait for the wake
+// after it, and each is given once (#3012).
+func TestMarkedReminderIsNotKeptOutByTurnEndsThatKeepComing(t *testing.T) {
+	ctx := context.Background()
+	c, m, clean, setMarked := markedReminderStore(t)
+	marked := setMarked(own, "marked-note")
+	var sent []sentWake
+	r := markedReminderWaking(t, c, m, 10, &sent)
+	r.ended[worker] = turnEnd(10, worker)
+	for pos := uint64(11); pos <= 14; pos++ {
+		if err := r.attempt(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if pos == 14 {
+			break
+		}
+		exec(t, c, fmt.Sprintf(`INSERT INTO events (pos, scope, thread, thread_id, time, kind, data) VALUES (%d, 'c1', '', 2, 0, 'turn_ended', '{"outcome":"completion","session":3,"turn":%d}')`, pos, pos))
+		if err := r.event(ctx, control.Event{Pos: pos, Scope: "c1", Thread: worker, Kind: TurnEnded,
+			Data: []byte(fmt.Sprintf(`{"outcome":"completion","background":0,"session":3,"turn":%d}`, pos))}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var keys []string
+	for _, s := range sent {
+		keys = append(keys, s.key)
+	}
+	want := []string{WakeKey(own, 10), ReminderKey(own, 10, marked), WakeKey(own, 12), WakeKey(own, 13)}
+	if !slices.Equal(keys, want) {
+		t.Fatalf("wakes sent %v, want %v", keys, want)
+	}
+	if second := sent[1]; !slices.Equal(second.in.Outside, markedSource) || !strings.Contains(second.in.Text, "> marked-note\n") ||
+		strings.Contains(second.in.Text, "clean-note") {
+		t.Fatalf("the marked reminder's wake, marked %v:\n%s", second.in.Outside, second.in.Text)
+	}
+	for i, s := range sent {
+		if i != 1 && (len(s.in.Outside) != 0 || strings.Contains(s.in.Text, "marked-note")) {
+			t.Fatalf("wake %s, marked %v, gives the marked reminder:\n%s", s.key, s.in.Outside, s.in.Text)
+		}
+	}
+	if got := givenReminders(t, c); !slices.Equal(got, []int64{clean, marked}) {
+		t.Fatalf("given reminders %v, want %v", got, []int64{clean, marked})
+	}
+	if len(r.ended) != 0 || r.pos != 13 {
+		t.Fatalf("after the last wake: turn ends left %v, position %d; want none, 13", r.ended, r.pos)
+	}
+}

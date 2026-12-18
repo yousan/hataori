@@ -1547,6 +1547,18 @@ func (r *waking) prepare(ctx context.Context) (*wake, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
+	// A marked reminder that was due when the last wake was given was kept
+	// out of it (below). It is given now, in a wake of its own, and what
+	// came since waits for the next one: turn ends that keep coming would
+	// otherwise keep it out of every wake (#3012). That wake covers no
+	// event: the position stays where it is.
+	alone := false
+	if clean, marked := markedReminders(due); !r.woke.IsZero() &&
+		slices.ContainsFunc(marked, func(d Reminder) bool { return !d.Due.After(r.woke) }) {
+		alone = true
+		threads, decided, held, stale = nil, nil, nil, nil
+		due, open = marked, slices.Concat(clean, open)
+	}
 	past := false // only what goes past a hold
 	for _, g := range r.w.Gates {
 		if len(threads) == 0 && len(decided) == 0 && len(due) == 0 && len(held) == 0 {
@@ -1631,13 +1643,16 @@ func (r *waking) prepare(ctx context.Context) (*wake, bool, error) {
 	text = withHeld(text, held, now.Location())
 	w := &wake{to: r.read, key: WakeKey(r.sv, r.read, only...), text: text, threads: threads, stale: stale, reminders: due, held: held,
 		outside: heldOutside(held)}
+	if alone {
+		w.to = r.pos
+	}
 	if len(threads) == 0 && len(decided) == 0 && len(held) == 0 {
 		w.outside = remindersOutside(due) // a clean one's carry none
 		var numbers []int64
 		for _, d := range due {
 			numbers = append(numbers, d.Number)
 		}
-		w.key = ReminderKey(r.sv, r.read, numbers...)
+		w.key = ReminderKey(r.sv, w.to, numbers...)
 	}
 	if r.w.Files != nil {
 		changes, err := r.w.Files.Changed(ctx, r.w.Scope, r.sv)
