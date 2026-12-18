@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -184,7 +185,9 @@ func personEnv() []string {
 func (g *takeRig) tmux(t *testing.T, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("tmux", append(append([]string{}, g.sock...), args...)...)
-	cmd.Env = personEnv() // the server's, and so the pane's, environment
+	// The server's, and so the pane's, environment: what runs in it ends
+	// with the test run (#2937).
+	cmd.Env = append(personEnv(), runMarker())
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("tmux %v: %v\n%s", args, err, out)
@@ -208,7 +211,7 @@ func newTakeRigWith(t *testing.T, root string, inShell bool, extra string) *take
 		}
 		t.Skip("no tmux")
 	}
-	g := &takeRig{sock: takeSocket(root)}
+	g := &takeRig{sock: takeSocket(t, root)}
 	// The cleanup comes first: only this test's own server, and its socket.
 	t.Cleanup(func() {
 		path := exec.Command("tmux", append(append([]string{}, g.sock...), "display-message", "-p", "#{socket_path}")...)
@@ -221,6 +224,9 @@ func newTakeRigWith(t *testing.T, root string, inShell bool, extra string) *take
 			os.Remove(p)
 		}
 	})
+	// The server ends with the test run too, when that is killed and runs
+	// no cleanup.
+	endTmuxWithRun(t, g.sock[1])
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -280,6 +286,7 @@ func newTakeRigWith(t *testing.T, root string, inShell bool, extra string) *take
 			}
 		}
 	}
+	holdFixture("take-in")
 	return g
 }
 
@@ -290,12 +297,27 @@ func (g *takeRig) shellPID() int {
 	return pid
 }
 
+// takeSockets holds the socket of the test's own server for each instance
+// root.
+var takeSockets sync.Map // root → string
+
 // takeSocket is what comes before every tmux command for the test's own
 // server: known before the daemon starts, which lists that server's panes.
-// It is named after the instance at root, so tests that run at the same
-// time have servers of their own.
-func takeSocket(root string) []string {
-	return []string{"-L", fmt.Sprintf("hataori-take-test-%d-%s", os.Getpid(), instanceTag(root)), "-f", "/dev/null"}
+// The socket is in a directory made for it alone, so tests that run at the
+// same time have servers of their own, and no server that was there before
+// is ever reached; the directory is short, as a socket's path must be.
+func takeSocket(t *testing.T, root string) []string {
+	t.Helper()
+	sock, ok := takeSockets.Load(root)
+	if !ok {
+		dir, err := os.MkdirTemp("", "hataori-take-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { takeSockets.Delete(root); os.RemoveAll(dir) })
+		sock, _ = takeSockets.LoadOrStore(root, filepath.Join(dir, "s"))
+	}
+	return []string{"-S", sock.(string), "-f", "/dev/null"}
 }
 
 // state is what a take-in and a release must leave as it is: the pane's
@@ -346,7 +368,8 @@ func TestTakeInAWindowAndReleaseIt(t *testing.T) {
 			Env: []string{"PATH=" + os.Getenv("PATH")}, Terminal: true, Hataori: os.Args[0]}}
 	})
 	g := &takeRig{}
-	hooksAt(t, r.root).hostTerms = func(l *hostterm.Lister) { l.Tmux = takeSocket(r.root) }
+	sock := takeSocket(t, r.root)
+	hooksAt(t, r.root).hostTerms = func(l *hostterm.Lister) { l.Tmux = sock }
 	startDaemon(t, r.root)
 	r.connected(t)
 	*g = *newTakeRig(t, r.root)
@@ -493,7 +516,8 @@ func TestTakeInSendsNothingToTheShell(t *testing.T) {
 			Env: []string{"PATH=" + os.Getenv("PATH")}, Terminal: true, Hataori: os.Args[0]}}
 	})
 	g := &takeRig{}
-	hooksAt(t, r.root).hostTerms = func(l *hostterm.Lister) { l.Tmux = takeSocket(r.root) }
+	sock := takeSocket(t, r.root)
+	hooksAt(t, r.root).hostTerms = func(l *hostterm.Lister) { l.Tmux = sock }
 	startDaemon(t, r.root)
 	r.connected(t)
 	*g = *newTakeRigIn(t, r.root, true)
