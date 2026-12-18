@@ -295,7 +295,7 @@ func (m *Reminders) cancel(ctx context.Context, id int64, from reminderOrigin) (
 			}
 			if _, err := assessReminderCancellation(caller, id, current); err != nil {
 				mine := found && state == reminderOpen && (owner.Valid && owner.Int64 == int64(from.thread) ||
-					(!owner.Valid || ownReader) && kind == control.KindSupervisor && ownThread == int64(from.thread))
+					!owner.Valid && kind == control.KindSupervisor && ownThread == int64(from.thread))
 				if mine && wake.Valid {
 					return fmt.Errorf("remind: reminder %d has come due and is being given: it cannot be cancelled any more", id)
 				}

@@ -20,9 +20,9 @@ type reminderCancelCaller struct {
 // LegacyScopeOwned must identify a known legacy scope-owned record; a missing
 // owner alone does not establish that fact. OwnerHandedOver must identify that
 // the owning conversation is closed, failed or gone, so that the own thread's
-// reader gives the reminder (ownsReminder); it is never inferred from a caller's
-// claim. PendingWake is true for any assigned
-// wake, including a held or not-yet-delivered wake. Unknown state stays ineligible.
+// reader gives the reminder (ownsReminder); it is never inferred from a
+// caller's claim. PendingWake is true for any assigned wake, including a held
+// or not-yet-delivered wake. Unknown state stays ineligible.
 type reminderCancelSnapshot struct {
 	Reminder         Reminder
 	Scope            string
@@ -43,8 +43,8 @@ type reminderCancelEligibility struct {
 // All refusals are indistinguishable, including missing and foreign reminders.
 var errReminderCancelIneligible = errors.New("remind: reminder is not eligible for cancellation")
 
-// assessReminderCancellation is intentionally unwired and performs no reads or
-// writes. Its caller must authenticate and resolve facts before calling it.
+// assessReminderCancellation performs no reads or writes. Its caller
+// (Reminders.cancel) must authenticate and resolve facts before calling it.
 // An eventual cancellation must atomically recheck scope, ownership, state and
 // wake assignment with the update; this result cannot authorize a later write.
 func assessReminderCancellation(caller reminderCancelCaller, number int64, current *reminderCancelSnapshot) (reminderCancelEligibility, error) {

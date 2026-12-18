@@ -280,11 +280,16 @@ func TestOwnThreadCancelsHandedOverReminders(t *testing.T) {
 				return err
 			}
 			theirs := setFrom(t, m, older, "older-secret")
-			if err := cancel(own, theirs); err == nil {
-				t.Fatal("the own thread cancelled an open conversation's reminder")
-			} else if want := fmt.Sprintf("remind: no open reminder %d of this thread", theirs); err.Error() != want {
-				t.Fatalf("the own thread cancelling an open conversation's reminder: %q, want %q", err, want)
+			// Refused as one that is not there, in the same words.
+			refused := func(by control.ThreadID, who string) {
+				t.Helper()
+				if err := cancel(by, theirs); err == nil {
+					t.Fatalf("%s cancelled the reminder", who)
+				} else if want := fmt.Sprintf("remind: no open reminder %d of this thread", theirs); err.Error() != want {
+					t.Fatalf("%s cancelling the reminder: %q, want %q", who, err, want)
+				}
 			}
+			refused(own, "the own thread, with the conversation open,")
 			if state == "deleted" {
 				exec(t, c, `DELETE FROM threads WHERE id = 1`)
 			} else {
@@ -293,15 +298,11 @@ func TestOwnThreadCancelsHandedOverReminders(t *testing.T) {
 			if text := prepared(t, c, m, 0, besideNow.Add(time.Hour)); !strings.Contains(text, "older-secret") {
 				t.Fatalf("the own thread's wake does not give the conversation's reminder:\n%s", text)
 			}
-			if err := cancel(newer, theirs); err == nil {
-				t.Fatal("another conversation cancelled the reminder")
-			}
+			refused(newer, "another conversation")
 			// A former own thread does not.
 			exec(t, c, `INSERT INTO threads (id, scope, key, started_by, state, confined, kind, workspace, created_at, updated_at)
 				VALUES (3, 'c1', 'k3', 'p', 'closed', true, 'supervisor', '/root/confined/3', 0, 0)`)
-			if err := cancel(3, theirs); err == nil {
-				t.Fatal("a former own thread cancelled the reminder")
-			}
+			refused(3, "a former own thread")
 			if err := cancel(own, theirs); err != nil {
 				t.Fatalf("the own thread cancelling a %s conversation's reminder: %v", state, err)
 			}
