@@ -156,7 +156,9 @@ consumer branch from the one a reason-code check needs: the 4.11, 4.12 and
 4.19 `proposal_answered` goldens carry `"deferred":9`, so `proposalDone` takes
 the deferred branch (R2): it prints the 4.11 golden's uncoded `reason`
 verbatim, and since 4.23 renders the 4.12 and 4.19 goldens' coded reason
-through `proposalReason` inside R2's English wrapper, not R1's; the 4.15
+through `proposalReason` inside R2's English wrapper, not R1's. Those two
+goldens are synthetic encodings: no core before 4.23 wrote a code on a
+deferred proposal, so this is no replay change of real history; the 4.15
 `machine_action` golden is `"state":"pending"`, which `rowsFor` prints
 verbatim (R6) and which never reaches `heldRefusedNotice`. H1–H3 therefore use
 derived event data, built in the test fixture from a copy of the golden's
