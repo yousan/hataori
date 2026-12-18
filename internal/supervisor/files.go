@@ -572,7 +572,7 @@ func (s *ScopeFiles) write(ctx context.Context, scope string, thread control.Thr
 	}
 	w := placing{path: path, tmp: tmpName(), was: cur.version(), version: versionOf(next), there: there}
 	id, err := s.record(ctx, scope, thread, dir, w, func(tx *store.Tx) error {
-		return writeMark(ctx, tx, thread, key, autonomy, root, parts)
+		return writeMark(ctx, tx, thread, key, autonomy, root, parts, next)
 	})
 	if err != nil {
 		return control.FilesAnswer{}, err

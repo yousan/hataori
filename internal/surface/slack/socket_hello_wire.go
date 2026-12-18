@@ -39,9 +39,10 @@ const (
 // case-folded field can supply the identity. A missing, empty or JSON null
 // app_id, or a missing connection_info, lacks the identity. A well-formed
 // frame of another type is not a hello. debug_info and the other fields are
-// never read.
+// never read. A frame that is not valid UTF-8 is malformed, so no malformed
+// byte can be replaced and read as a different application identity.
 func decodeSocketHello(data []byte) (socketHelloFacts, error) {
-	if !json.Valid(data) {
+	if !socketText(data) {
 		return socketHelloFacts{}, errSocketHelloMalformed
 	}
 	body, ok := socketObject(data)
