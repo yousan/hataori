@@ -326,13 +326,15 @@ func TestLoopGuardHeldConversationInputResetsOnlyItsHome(t *testing.T) {
 		loopHomeCycle(t, c, uint64(30+i*30), 4, 0)
 	}
 	loopHomeEvent(t, c, 100, own, "turn_ended", `{"outcome":"failure"}`)
-	exec(t, c, `INSERT INTO supervisor_held_resets(scope,pos,thread) VALUES('c1',100,1)`)
-	g := &LoopGuard{Core: c, Scope: "c1", Cycles: 3, Log: c.Log}
-	assertLoopHome(t, g, worker, 0, 100, true)
-	assertLoopHome(t, g, 3, 3, 0, false)
-	assertLoopHome(t, g, 4, 3, 0, false)
-	// Conversation B holds at the same position after the guard read A's.
 	exec(t, c, `INSERT INTO supervisor_held_resets(scope,pos,thread) VALUES('c1',100,8)`)
+	g := &LoopGuard{Core: c, Scope: "c1", Cycles: 3, Log: c.Log}
+	assertLoopHome(t, g, 3, 0, 100, true)
+	assertLoopHome(t, g, worker, 3, 0, false)
+	assertLoopHome(t, g, 4, 3, 0, false)
+	// Conversation A, of a lower id, holds at the same position after the
+	// guard read B's for each worker.
+	exec(t, c, `INSERT INTO supervisor_held_resets(scope,pos,thread) VALUES('c1',100,1)`)
+	assertLoopHome(t, g, worker, 0, 100, true)
 	assertLoopHome(t, g, 3, 0, 100, true)
 	assertLoopHome(t, g, 4, 3, 0, false)
 	for i := 0; i < 2; i++ {

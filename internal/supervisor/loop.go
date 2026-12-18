@@ -69,8 +69,7 @@ type turnRef struct{ session, turn int64 }
 // resets without borrowing another worker's current home or scan position.
 type loopResetCursor struct {
 	scanned     uint64
-	heldScanned uint64           // the last held boundary read: its position
-	heldThread  control.ThreadID // and its thread, as two may share a position
+	heldScanned uint64 // the position of the last held boundary read
 	reset       uint64
 	skip        map[turnRef]bool
 }
@@ -253,10 +252,12 @@ func (g *LoopGuard) supervisorReset(ctx context.Context, w control.ThreadID) (ui
 	// a wake must not move that boundary. It resets the workers whose home was
 	// the thread it was held in, own or conversation (#3013); a boundary kept
 	// before the thread was recorded (thread 0) was held in the own thread.
+	// Another thread may hold at the last position read, as a hold writes no
+	// event, so that position is read again: applying a boundary twice is a
+	// no-op.
 	rows, err = g.Core.Store.DB.QueryContext(ctx, `SELECT h.pos, h.thread, coalesce(t.kind, '') FROM supervisor_held_resets h
   LEFT JOIN threads t ON t.id = h.thread
-  WHERE h.scope = ? AND (h.pos > ? OR (h.pos = ? AND h.thread > ?)) ORDER BY h.pos, h.thread`,
-		g.Scope, int64(cursor.heldScanned), int64(cursor.heldScanned), int64(cursor.heldThread))
+  WHERE h.scope = ? AND h.pos >= ? ORDER BY h.pos, h.thread`, g.Scope, int64(cursor.heldScanned))
 	if err != nil {
 		return 0, fmt.Errorf("supervisor: loop guard: %w", err)
 	}
@@ -281,7 +282,6 @@ func (g *LoopGuard) supervisorReset(ctx context.Context, w control.ThreadID) (ui
 	}
 	var own control.ThreadID
 	for _, h := range held {
-		scanned := h.thread
 		if h.thread == 0 {
 			if own == 0 {
 				if own, _, err = g.Core.SupervisorThread(ctx, g.Scope); err != nil {
@@ -297,7 +297,7 @@ func (g *LoopGuard) supervisorReset(ctx context.Context, w control.ThreadID) (ui
 			}
 			cursor.reset = max(cursor.reset, atHeld)
 		}
-		cursor.heldScanned, cursor.heldThread = h.pos, scanned
+		cursor.heldScanned = h.pos
 	}
 	return cursor.reset, nil
 }
