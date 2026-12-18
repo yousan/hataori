@@ -19,6 +19,7 @@ held action:
 | `internal/core/proposal.go` | `proposalOutcome` | plugin stop, forbidden, disabled, not found, unknown agent/effort, file copies, session refused | `internal/chat/show.go` `proposalDone`, failed fallback |
 | `internal/core/deferred_proposal.go` | `answerProposal` | approved deferred proposal whose authority or target changed | `internal/chat/show.go` `proposalDone`, deferred branch |
 | `internal/core/away.go` | `heldRefusalReason` | authority/scope disabled, request no longer open, session/run/turn/request changed, generic safe refusal | `internal/chat/held_reason.go` `heldReason` |
+| `internal/core/away.go` | `queuedRefusalReason` | answer no longer accepted, queued answer / pending input / initial input withdrawn | `internal/chat/held_reason.go` `heldReason` |
 | `internal/chat/held_reason.go` | `heldRefusedNotice` | `machine_action` with state `refused` (posted by `internal/chat/show.go` `rowsFor`) | itself |
 
 `source-inventory.json` names, for every entry, the repository path, function,
@@ -52,9 +53,17 @@ chat maps it in `internal/chat/held_reason.go` (`heldReasonIDs`) to
 `actionreason.held.<code>` and renders it, inside
 `actionreason.held.refused_notice`, in the thread's scope language. The
 literal and the chat map of each coded producer are listed in the test's
-`actionreasonCodeFamilies`. A refusal without a code (the runner's, the
-withdrawn initial input, or one stored before codes) keeps its producer's
-words unchanged inside the notice. The notice's English oracle is the fallback
+`actionreasonCodeFamilies`.
+
+Since #2904, `queuedRefusalReason` gives the refusals of queued input that is
+withdrawn or no longer accepted a code the same way (`answer_not_accepted`,
+`answer_withdrawn`, `pending_withdrawn`, `initial_withdrawn`); the runner and
+`RevalidateInitial` take code and words from `QueuedRefusalReason`, and
+`machine_action` carries the code since protocol 4.23. Its codes share
+`heldReasonIDs` and the `actionreason.held.` prefix with `heldRefusalReason`:
+the chat map must hold exactly the codes of both. A refusal without a code
+(one stored before codes) keeps its producer's words unchanged inside the
+notice. The notice's English oracle is the fallback
 `return` of `heldRefusedNotice`.
 
 `fallbacks` lists entries no producer's words came from:
@@ -88,8 +97,8 @@ existing driver bounds (75-rune Slack button, 100-rune Discord description).
   no reason text. Their chat sentences, the proposal result wrappers and the
   failed/deferred wrappers that embed these reasons are owned by #1760 / PR #1768.
 - `answerProposal` refusal by a person: no reason text.
-- `rowsFor` `machine_action` pending text, runner refusal reasons
-  (`internal/runner`) and the remaining runner reasons: retained by #1735.
+- `rowsFor` `machine_action` pending text: the `pendingreason` family.
+  Remaining runner reasons other than the queued refusals: retained by #1735.
 - Logs, raw errors, plugin reasons, agent and user text, proposal
   descriptions and question/approval wrappers are not translated.
 

@@ -19,7 +19,7 @@ Programs outside the daemon (the `hataori` command, a supervisor, a dashboard, p
 
 ## Versions
 
-The protocol version is `major.minor`, now **4.21**. Both hellos carry it.
+The protocol version is `major.minor`, now **4.23**. Both hellos carry it.
 
 - A client and a daemon whose **major** numbers differ refuse each other. The refusal names both versions, for example `protocol version mismatch: client speaks 2.0, daemon speaks 3.0`.
 - With the same major number and different minor numbers they work together.
@@ -46,7 +46,7 @@ So a reader must ignore what it does not know: a field it does not know, an even
 
 Events are stored, and a reader reads them from a position, possibly long after they were written. Their schema is part of this version: an event kind or a field changes under the same rules.
 
-**Golden files.** `internal/wire/testdata/protocol/<version>.jsonl` holds one encoded example of every message, of every operation's request and response, and of every event kind, exactly as they go over the socket. Each JSON Lines record has `name` (the original message filename) and `data` (a string preserving its exact bytes, including the trailing newline). `internal/wire/testdata/protocol/SUMS` holds each version's checksum over its sorted message names, byte lengths and bytes, unchanged from the former directory format. A test fails when an encoding differs from its golden message, when a recorded version's messages differ from its checksum, or when an archive is missing or unrecorded. To change an encoding: change the version by the rules above, then run `go test ./internal/wire -run Golden -update`, which writes the new version's archive and its line in `SUMS`. The archives of earlier versions stay as they are.
+**Golden files.** `internal/wire/testdata/protocol/<version>.jsonl` holds one encoded example of every message, of every operation's request and response, and of every event kind, exactly as they go over the socket. Each JSON Lines record has `name` (the original message filename) and `data` (a string preserving its exact bytes, including the trailing newline). `internal/wire/testdata/protocol/SUMS` holds each version's checksum over its sorted message names, byte lengths and bytes, unchanged from the former directory format. A test fails when an encoding differs from its golden message, when a recorded version's messages differ from its checksum, or when an archive is missing or unrecorded. To change an encoding: change the version by the rules above, then run `go test ./internal/wire -run Golden -update`, which writes the new version's archive and its line in `SUMS`. The archives of earlier versions stay as they are. The storage budget grows with the number of recorded versions: at most one archive per version plus `SUMS`, with 64 KiB per version and the space for `SUMS` and the directory, measured in 4 KiB blocks. This checks that messages remain packed into archives without imposing a ceiling on protocol versions. The original goal of at most 100 files and under 3 MiB applies to the fixture set compacted in #2612, not to all future versions; no rollover or rewriting of frozen archives is required.
 
 **Text is optional.** Every field that holds text written by a person or an agent (prompts, answers, questions, terminal output) is optional, so it can be left out for a reader that may not read it.
 
@@ -829,7 +829,7 @@ Result: `ForgeAnswer`
 
 ### Operation `Remind`
 
-Since 3.32. Sets a reminder of the caller's scope, a wake of its supervisor at a time it asks for, with a note that the wake gives back; or cancels an open one by its number (design, section 7.1). Exactly one of `at`, `delay` and `cancel` is given. The time is from 5 minutes to 7 days ahead, and `note`, which a reminder that is set needs, is at most 1024 bytes. At most `supervisor.reminders_max` reminders of a scope are open, each until its wake was given; one that a wake already being given carries counts still, and cannot be cancelled any more. Anything else is answered `error` with the reason in its message, and nothing changes. A reminder that is set counts as one send of the supervisor's `sends_per_hour`, whatever becomes of it, and over that budget it is `forbidden`; a cancel counts as none. Reminders are kept in the store: a daemon restart keeps them. One that a conversation sets wakes that conversation, and the scope's own supervisor thread when it is closed, failed or gone; one that the own thread set, or one set before reminders kept their thread, is the own thread's, and a new own thread of the scope gets the open ones (#878). A connection cancels its own thread's reminders only: another thread's is answered `error` in the same words as one that is not there. The conversations of a scope together hold at most half of `reminders_max` open; the own thread may fill the rest. This changes no encoding or protocol version. Each wakes once. Only the daemon answers it, on a supervisor's token connection, in every autonomy. Every other connection reaches the core, which answers `not_supported`, as a daemon before 3.32 does. The call is not safe to repeat: each that is answered sets a reminder of its own.
+Since 3.32. Sets a reminder of the caller's scope, a wake of its supervisor at a time it asks for, with a note that the wake gives back; or cancels an open one by its number (design, section 7.1). Exactly one of `at`, `delay` and `cancel` is given. The time is from 5 minutes to 7 days ahead, and `note`, which a reminder that is set needs, is at most 1024 bytes. At most `supervisor.reminders_max` reminders of a scope are open, each until its wake was given; one that a wake already being given carries counts still, and cannot be cancelled any more. Anything else is answered `error` with the reason in its message, and nothing changes. A reminder that is set counts as one send of the supervisor's `sends_per_hour`, whatever becomes of it, and over that budget it is `forbidden`; a cancel counts as none. Reminders are kept in the store: a daemon restart keeps them. One that a conversation sets wakes that conversation, and the scope's own supervisor thread when it is closed, failed or gone; one that the own thread set, or one set before reminders kept their thread, is the own thread's, and a new own thread of the scope gets the open ones (#878). A connection cancels only the reminders that wake its thread, so the own thread also those of a closed, failed or gone conversation (#2919): another thread's is answered `error` in the same words as one that is not there. The conversations of a scope together hold at most half of `reminders_max` open; the own thread may fill the rest. This changes no encoding or protocol version. Each wakes once. Only the daemon answers it, on a supervisor's token connection, in every autonomy. Every other connection reaches the core, which answers `not_supported`, as a daemon before 3.32 does. The call is not safe to repeat: each that is answered sets a reminder of its own.
 
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
@@ -1873,14 +1873,18 @@ does not claim arbitrary command exactly-once execution.
 | `action` | string | required | action being held, dispatched or refused |
 | `state` | string | required | pending, dispatched or refused |
 | `reason` | string | required | bounded explanation of the action's outcome |
-| `reason_code` | string | optional | the same reason as a stable code, listed below: for a `refused` held action since 4.16, or a `pending` notice since 4.21 |
+| `reason_code` | string | optional | the same reason as a stable code, listed below: for a `refused` held action since 4.16, a `pending` notice since 4.21, or a withdrawn or unaccepted queued input or answer since 4.23 |
 
-Since 4.16 a held action that is refused when it is replayed (`send`, `answer` or `stop`) carries `reason_code`, and `reason` keeps the same words as before. Other refusals, such as a withdrawn `initial input` or `pending input`, carry no code. A chat front end shows the reason in its own language from a code it knows. It shows a generic reason for a code it does not know, and it never translates `reason`: for an event without a code, written before 4.16 or by a producer that gives none, it shows `reason` unchanged. The codes and their `reason`:
+Since 4.16 a held action that is refused when it is replayed (`send`, `answer` or `stop`) carries `reason_code`, and `reason` keeps the same words as before. Since 4.23 the refusals of queued input that is withdrawn or no longer accepted (`initial input`, `pending input` and a queued `answer`) carry `reason_code` too, again with the same `reason` as before. Other refusals carry no code. A chat front end shows the reason in its own language from a code it knows. It shows a generic reason for a code it does not know, and it never translates `reason`: for an event without a code, written before 4.16 or by a producer that gives none, it shows `reason` unchanged. The codes and their `reason`:
 
 - `unauthorized`: `current person, scope or operation no longer authorizes this action`
 - `not_open`: `the original request is no longer open`
 - `changed`: `the original session, run, turn or request changed`
 - `unsafe`: `the queued action could not safely target its original operation; it was not retried`
+- `answer_not_accepted` (since 4.23): `the original request no longer accepts this answer; no replacement request was answered`
+- `answer_withdrawn` (since 4.23): `authorization or scope changed; queued answer was withdrawn`
+- `pending_withdrawn` (since 4.23): `authorization or scope changed; queued delivery was withdrawn`
+- `initial_withdrawn` (since 4.23): `authorization or scope changed; initial delivery was withdrawn`
 
 Since 4.21 the once-per-thread/absence `pending` notice (`action: held`) carries
 `reason_code: machine_unavailable`, retaining these exact `reason` bytes:
@@ -2308,6 +2312,21 @@ A turn failed with reason `login`, and a login outage of the agent opened. An ag
 | `outage` | integer | required | the outage that closed |
 | `threads` | array | required | the numbers of the threads it stopped; since 3.0, before it `{scope, key}` objects |
 | `scopes` | array | required | their scopes; a caller that may not see all of them does not get the event |
+
+### Event `agent_switch`
+
+Since 4.22. A person's in-process request to switch a worker at its next idle
+boundary was recorded, or was refused at application. Each accepted key writes
+one `pending` event; replacing a request uses a new key and writes its own event.
+Consuming a refused request and its `not_applied` event are one transaction.
+The existing `SwitchAgent` socket operation remains idle-only. Successful
+application writes the existing `session_replaced` event.
+
+| Field | Type | Presence | Meaning |
+|---|---|---|---|
+| `agent` | string | required | the requested registered agent |
+| `state` | string | required | `pending` or `not_applied` |
+| `reason` | string | optional | for `not_applied`: `agent_not_configured`, `agent_unavailable`, or `not_allowed`; absent or empty while pending |
 
 ### Event `session_replaced`
 
