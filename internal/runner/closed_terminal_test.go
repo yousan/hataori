@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -18,11 +19,22 @@ import (
 
 	"github.com/yousan/hataori/internal/holder"
 	"github.com/yousan/hataori/internal/holder/tmux"
+	"github.com/yousan/hataori/internal/proctest"
 )
 
-// This test uses a private server and a gate so the runner records the
-// window before its program closes the terminal. Runtime execution is CI-only.
-func TestClosedTerminalAgentSurvivesPollingAndCanBeStopped(t *testing.T) {
+// closedTerminal is a closed-terminal test's private tmux server: a "held"
+// pane whose shell waits for gate, then ignores SIGHUP and runs sleep, and
+// a "sentinel" pane that runs sleep. The server and both panes' processes
+// end with the test, also when the test binary times out or is killed
+// (#2955).
+type closedTerminal struct {
+	prog, socket, dir, gate string
+	pid                     int // the held pane's
+	on                      func(args ...string) []byte
+}
+
+func newClosedTerminal(t *testing.T) *closedTerminal {
+	t.Helper()
 	prog, err := exec.LookPath("tmux")
 	if err != nil {
 		t.Skip("no tmux")
@@ -43,6 +55,7 @@ func TestClosedTerminalAgentSurvivesPollingAndCanBeStopped(t *testing.T) {
 		return out
 	}
 	t.Cleanup(func() { exec.Command(prog, "-S", socket, "kill-server").Run() })
+	endTmuxServerWithTest(t, prog, socket)
 	dir := filepath.Join(root, "state")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -58,6 +71,14 @@ func TestClosedTerminalAgentSurvivesPollingAndCanBeStopped(t *testing.T) {
 	// Keep the private server alive even if the regression removes the
 	// held pane, so cleanup can still verify the agent's server parent.
 	on("new-session", "-d", "-s", "sentinel", "exec sleep 600")
+	return &closedTerminal{prog: prog, socket: socket, dir: dir, gate: gate, pid: pid, on: on}
+}
+
+// This test uses a private server and a gate so the runner records the
+// window before its program closes the terminal. Runtime execution is CI-only.
+func TestClosedTerminalAgentSurvivesPollingAndCanBeStopped(t *testing.T) {
+	c := newClosedTerminal(t)
+	prog, socket, dir, gate, pid, on := c.prog, c.socket, c.dir, c.gate, c.pid, c.on
 	pane := strings.TrimSpace(string(on("display-message", "-p", "-t", "=held:", "#{pane_id}")))
 	env := strings.TrimSpace(string(on("display-message", "-p", "-t", pane, "#{socket_path},#{pid},0")))
 	w, err := tmux.Window(env, pane, pid)
@@ -138,5 +159,283 @@ func TestClosedTerminalAgentSurvivesPollingAndCanBeStopped(t *testing.T) {
 		if stat := strings.TrimSpace(string(out)); stat != "" && !strings.HasPrefix(stat, "Z") {
 			t.Fatalf("agent still runs: %s", stat)
 		}
+	}
+}
+
+// tmuxServerRole is the role of this test binary that ends a test's private
+// tmux server, with the processes of its panes, once the test run that
+// started it is gone (#2955). A test's t.Cleanup does not run when the test
+// binary times out or is killed, and kill-server alone leaves running a
+// pane that ignores SIGHUP.
+const tmuxServerRole = "tmux-server"
+
+// endTmuxServerWithTest starts this test binary again, in a session of its
+// own, as the role that ends the private tmux server on socket once the
+// test ends, however it ends. The role reads a pipe whose only write end
+// this test run holds: the kernel closes it with the run, and so does the
+// test's cleanup, which waits for the role to end the server.
+func endTmuxServerWithTest(t *testing.T, prog, socket string) {
+	t.Helper()
+	r, w, err := os.Pipe() // close-on-exec: no tmux client or server holds w
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(os.Args[0], "role", tmuxServerRole, prog, socket)
+	cmd.ExtraFiles = []*os.File{r}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	err = cmd.Start()
+	r.Close()
+	if err != nil {
+		w.Close()
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	t.Cleanup(func() {
+		w.Close()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("ending the private tmux server: %v", err)
+			}
+		case <-time.After(30 * time.Second):
+			t.Error("the private tmux server's role did not end")
+		}
+	})
+}
+
+// endTmuxServer is the tmux-server role. Once the pipe on fd 3 closes, it
+// ends the tmux server that answers on socket, as proctest.KillHost ends a
+// host: the server is stopped first, then its children, the panes, are
+// killed with the process groups they lead, and then the server. Nothing
+// else is signalled. A tmux client that the test run started just before it
+// died may still be starting the server, so the role looks for a few
+// seconds before it ends with no server to end.
+func endTmuxServer(prog, socket string) int {
+	lifetime := os.NewFile(3, "test run")
+	if lifetime == nil {
+		return 2
+	}
+	io.Copy(io.Discard, lifetime)
+	dir, err := os.MkdirTemp("", "runner-tmux-")
+	if err != nil {
+		return 1
+	}
+	defer os.RemoveAll(dir)
+	pidFile := filepath.Join(dir, "server.pid")
+	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if pid, ok := tmuxServerPID(prog, socket); ok {
+			// Written after the server started: KillHost signals only
+			// the process it was written for.
+			if err := writePID(pidFile, pid); err != nil {
+				return 1
+			}
+			proctest.KillHost(pidFile)
+			return 0
+		}
+		if time.Now().After(deadline) {
+			return 0
+		}
+	}
+}
+
+// tmuxServerPID returns the pid of the tmux server that answers on socket.
+// It never starts a server.
+func tmuxServerPID(prog, socket string) (int, bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, prog, "-S", socket, "list-sessions", "-F", "#{pid}").Output()
+	if err != nil {
+		return 0, false
+	}
+	fields := strings.Fields(string(out))
+	if len(fields) == 0 {
+		return 0, false
+	}
+	pid, err := strconv.Atoi(fields[0])
+	return pid, err == nil && pid > 1
+}
+
+// closedTerminalLeftEnv makes TestClosedTerminalFixtureLeftRunning run: it
+// names the directory it reports to.
+const closedTerminalLeftEnv = "HATAORI_RUNNER_CLOSED_TERMINAL_LEFT"
+
+// closedTerminalReport names the processes of a closed-terminal fixture.
+type closedTerminalReport struct {
+	Socket                 string
+	Server, Held, Sentinel int
+}
+
+// TestClosedTerminalFixtureLeftRunning is run only by
+// TestClosedTerminalFixtureEndsWithTestRun, in a test binary of its own. It
+// sets up the closed-terminal fixture, lets the held pane ignore SIGHUP and
+// sleep, reports the fixture's processes, and blocks until the binary times
+// out or is killed: no cleanup of the test runs.
+func TestClosedTerminalFixtureLeftRunning(t *testing.T) {
+	out := os.Getenv(closedTerminalLeftEnv)
+	if out == "" {
+		t.Skip("run by TestClosedTerminalFixtureEndsWithTestRun")
+	}
+	c := newClosedTerminal(t)
+	if err := os.WriteFile(c.gate, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		b, _ := exec.Command("ps", "-p", strconv.Itoa(c.pid), "-o", "comm=").Output()
+		if strings.TrimSpace(string(b)) == "sleep" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the held pane does not sleep: %q", b)
+		}
+	}
+	report := closedTerminalReport{Socket: c.socket, Held: c.pid}
+	var err error
+	if report.Server, err = strconv.Atoi(strings.TrimSpace(string(c.on("display-message", "-p", "-t", "=held:", "#{pid}")))); err != nil {
+		t.Fatal(err)
+	}
+	if report.Sentinel, err = strconv.Atoi(strings.TrimSpace(string(c.on("display-message", "-p", "-t", "=sentinel:", "#{pane_pid}")))); err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp := filepath.Join(out, "ready.tmp")
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, filepath.Join(out, "ready")); err != nil {
+		t.Fatal(err)
+	}
+	select {}
+}
+
+// The closed-terminal fixture's private server, the held pane's sleep that
+// ignores SIGHUP and the sentinel pane's sleep end once the test binary
+// that started them ended by its timeout or was killed, neither of which
+// runs the test's cleanups; another test's private server and an unrelated
+// process are left alone (#2955).
+func TestClosedTerminalFixtureEndsWithTestRun(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("checked on Linux")
+	}
+	theirs := newClosedTerminal(t)
+	theirServer, err := strconv.Atoi(strings.TrimSpace(string(theirs.on("display-message", "-p", "-t", "=sentinel:", "#{pid}"))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	theirSentinel, err := strconv.Atoi(strings.TrimSpace(string(theirs.on("display-message", "-p", "-t", "=sentinel:", "#{pane_pid}"))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unrelated := exec.Command("sleep", "600")
+	if err := unrelated.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { unrelated.Process.Kill(); unrelated.Wait() })
+	kept := map[string]int{"their server": theirServer, "their sentinel": theirSentinel, "unrelated": unrelated.Process.Pid}
+	keptStart := map[string]time.Time{}
+	for name, pid := range kept {
+		start, ok := proctest.Start(pid)
+		if !ok {
+			t.Fatalf("%s: no start", name)
+		}
+		keptStart[name] = start
+	}
+	for _, end := range []string{"timeout", "kill"} {
+		t.Run(end, func(t *testing.T) {
+			t.Parallel()
+			out := t.TempDir()
+			timeout := "10m"
+			if end == "timeout" {
+				timeout = "20s"
+			}
+			cmd := exec.Command(os.Args[0], "-test.run=^TestClosedTerminalFixtureLeftRunning$", "-test.timeout="+timeout)
+			cmd.Env = append(os.Environ(), closedTerminalLeftEnv+"="+out)
+			log, err := os.Create(filepath.Join(out, "log"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer log.Close()
+			cmd.Stdout, cmd.Stderr = log, log
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() { done <- cmd.Wait() }()
+			t.Cleanup(func() { cmd.Process.Kill() })
+			logged := func() string { b, _ := os.ReadFile(log.Name()); return string(b) }
+			var report closedTerminalReport
+			for deadline := time.Now().Add(time.Minute); ; time.Sleep(20 * time.Millisecond) {
+				if b, err := os.ReadFile(filepath.Join(out, "ready")); err == nil {
+					if err := json.Unmarshal(b, &report); err != nil {
+						t.Fatal(err)
+					}
+					break
+				}
+				select {
+				case err := <-done:
+					t.Fatalf("the test binary ended (%v) before its fixture ran:\n%s", err, logged())
+				default:
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("the fixture did not start:\n%s", logged())
+				}
+			}
+			left := map[string]int{"server": report.Server, "held sleep": report.Held, "sentinel sleep": report.Sentinel}
+			leftStart := map[string]time.Time{}
+			for name, pid := range left {
+				start, ok := proctest.Start(pid)
+				if !ok || proctest.Ended(pid) {
+					t.Fatalf("%s (%d) does not run", name, pid)
+				}
+				leftStart[name] = start
+			}
+			runs := func(pid int, start time.Time) bool {
+				s, ok := proctest.Start(pid)
+				return ok && !proctest.Ended(pid) && s.Sub(start).Abs() < time.Second
+			}
+			t.Cleanup(func() { // only when the test fails
+				exec.Command(theirs.prog, "-S", report.Socket, "kill-server").Run()
+				for name, pid := range left {
+					if runs(pid, leftStart[name]) {
+						syscall.Kill(pid, syscall.SIGKILL)
+					}
+				}
+			})
+			if end == "kill" {
+				cmd.Process.Kill()
+			}
+			select {
+			case err := <-done:
+				if err == nil {
+					t.Fatalf("the test binary passed:\n%s", logged())
+				}
+			case <-time.After(time.Minute):
+				t.Fatalf("the test binary did not end:\n%s", logged())
+			}
+			ended := time.Now()
+			for {
+				var alive []string
+				for name, pid := range left {
+					if runs(pid, leftStart[name]) {
+						alive = append(alive, name)
+					}
+				}
+				if len(alive) == 0 {
+					break
+				}
+				if time.Since(ended) > time.Minute {
+					t.Fatalf("%v run a minute after the test binary ended:\n%s", alive, logged())
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+			for name, pid := range kept {
+				if !runs(pid, keptStart[name]) {
+					t.Errorf("%s (%d) was ended", name, pid)
+				}
+			}
+		})
 	}
 }
