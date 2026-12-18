@@ -1907,7 +1907,10 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 		first := FirstInput{Webhook: a.caller.Webhook, AcceptedOperation: control.OpStart, Principal: a.caller.Principal, From: a.caller.From, Key: r.Key, Text: r.Input.Text, Link: r.Input.Link,
 			Before: r.Input.Before, After: r.Input.After, Via: r.Input.Via, Dir: dir, Attachments: r.Input.Attachments, Files: r.Input.Files, Outside: r.Input.Outside}
 		kept := first
-		if waits || held {
+		// cut: the session's first input stands empty while the real one
+		// waits for a place or is held; a placement wait keeps it there.
+		cut := waits || held
+		if cut {
 			first = FirstInput{Dir: dir}
 		}
 		fi, _ := json.Marshal(first)
@@ -1964,7 +1967,7 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 			// The first input begins with the outside line, as any later
 			// input of a marked conversation does.
 			kept.Context = line + kept.Context
-			if !waits && !held {
+			if !cut {
 				first.Context = line + first.Context
 				if fi, err = json.Marshal(first); err != nil {
 					return err

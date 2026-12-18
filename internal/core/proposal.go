@@ -365,13 +365,6 @@ func (a *api) answerProposal(ctx context.Context, req control.RequestID, ans con
 		}
 		return record(proposalRun, proposalReason{}, true, approved, "approved")
 	}
-	// The proposing conversation's marks, as stored with the proposal,
-	// mark the worker's conversation with this input. Read before
-	// the approval is stored, so a failed read decides nothing.
-	outside, err := proposalMarks(ctx, a.c.Store.DB, thread, number)
-	if err != nil {
-		return err
-	}
 	link, err := a.c.ownLink(ctx, a.c.Store.DB, thread, ans.Link, a.caller.From)
 	if err != nil {
 		return err
@@ -379,6 +372,13 @@ func (a *api) answerProposal(ctx context.Context, req control.RequestID, ans con
 	approved = decider{principal: string(a.caller.Principal), from: a.caller.From, via: a.caller.Via, link: link}
 	if !(ans.Allow || (len(ans.Choices) == 1 && ans.Choices[0] == "approve")) {
 		return record(proposalRefused, proposalReason{}, false, approved, state)
+	}
+	// The proposing conversation's marks, as stored with the proposal,
+	// mark the worker's conversation with this input. Read before
+	// the approval is stored, so a failed read decides nothing.
+	outside, err := proposalMarks(ctx, a.c.Store.DB, thread, number)
+	if err != nil {
+		return err
 	}
 	// Stored before the call: what the call does is this approval's,
 	// whatever answer comes after a daemon that died before the outcome.

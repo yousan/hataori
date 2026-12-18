@@ -776,3 +776,26 @@ func TestOutsideUnmarkedOrRefusedProposalLeavesTheWorkerUnmarked(t *testing.T) {
 		unmarked(t, f, target)
 	})
 }
+
+// A start whose input marks its conversation and that waits for a machine
+// keeps the outside line in the first input its later launch reads.
+func TestOutsideStartWaitingForPlacementKeepsTheOutsideLine(t *testing.T) {
+	f, _, _, available := placementFixture(t)
+	*available = false
+	id, err := f.owner.Start(context.Background(), control.StartRequest{Scope: "s", Thread: "waits", Key: "waits",
+		Input: control.Input{Text: "outside first", Outside: outsideSource}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw string
+	if err := f.core.Store.DB.QueryRow(`SELECT first_input FROM sessions WHERE thread_id = ?`, int64(id)).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var first FirstInput
+	if err := json.Unmarshal([]byte(raw), &first); err != nil {
+		t.Fatal(err)
+	}
+	if first.Text != "outside first" || !strings.HasPrefix(first.Context, store.OutsideLine(outsideSource)+"\n") {
+		t.Fatalf("the waiting start's first input: %+v", first)
+	}
+}
