@@ -188,10 +188,10 @@ func TestVerifiedEventExchangeEveryCapturedDelivery(t *testing.T) {
 						took time.Duration
 					}
 					returned := make(chan exchanged, 1)
+					frame, write := socketBody(t, c.name), socketEventWriter(t, &tr, c.name, c.ack, nil)
 					go func() {
 						sent := time.Now()
-						out, err := exchangeVerifiedSocketEvent(ctx, d, run.team, c.conv, socketBody(t, c.name),
-							socketEventWriter(t, &tr, c.name, c.ack, nil))
+						out, err := exchangeVerifiedSocketEvent(ctx, d, run.team, c.conv, frame, write)
 						returned <- exchanged{out, err, time.Since(sent)}
 					}()
 					synctest.Wait()
