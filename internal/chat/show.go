@@ -467,12 +467,18 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 	row := func(m surface.Message) []Row { return []Row{{Event: e.Pos, Conv: conv, Message: m}} }
 	switch e.Kind {
 	case "input_waiting":
-		return row(surface.Message{Text: "The message is waiting: " + d.Reason + "."}), nil
+		english := "The message is waiting: " + d.Reason + "."
+		return row(surface.Message{Text: f.scopeText(e.Scope, "delivery.input_waiting", english, map[string]string{"reason": d.Reason})}), nil
 	case "input_failed":
+		// The English words stay here as the line when the catalog cannot
+		// be read; the delivery catalog's inventory points at them.
 		m := surface.Message{Text: "The input was not delivered: " + d.Reason + "."}
+		id, values := "delivery.input_failed", map[string]string{"reason": d.Reason}
 		if d.Text != "" {
 			m.Text += "\n" + d.Text
+			id, values["text"] = "delivery.input_failed_text", d.Text
 		}
+		m.Text = f.scopeText(e.Scope, id, m.Text, values)
 		if l := d.Link; l != nil && l.Client == f.Name && d.Key != "" && l.Channel == conv.Channel && l.Thread == conv.Thread {
 			m.ReplyTo = &surface.MessageRef{Conv: conv, ID: d.Key}
 		}
@@ -507,7 +513,8 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 		if d.Reason != "" {
 			return row(surface.Message{Text: d.Reason}), nil
 		}
-		return row(surface.Message{Text: "Placed on machine " + d.Machine + "."}), nil
+		english := "Placed on machine " + d.Machine + "."
+		return row(surface.Message{Text: f.scopeText(e.Scope, "delivery.placed", english, map[string]string{"machine": d.Machine})}), nil
 	case "machine_action":
 		if d.State == "pending" {
 			return row(surface.Message{Text: f.pendingNotice(e.Scope, d)}), nil
