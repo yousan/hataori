@@ -11,9 +11,8 @@ import (
 )
 
 // The storage branches of resolve, which reason_code_test.go does not reach,
-// each emit their own skip code (#2953). save_failed is not covered: no
-// write, chmod, sync or close of a file that was just created can be made to
-// fail without a seam in production code.
+// each emit their own skip code (#2953). save_failed is in
+// save_failed_test.go.
 
 // attachmentDir is the attachment area resolve opens for session 1.
 func attachmentDir(m *Manager) string {
@@ -60,7 +59,9 @@ func TestSkipStoragePrepareWhenDirectoryCannotBeMeasured2953(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		f.Close()
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
 	}
 	out := resolve(t, m, "unmeasured", control.IncomingFile{Name: "notes.txt", URL: "text"})
 	expectSkip(t, out, "attachment storage cannot be measured or prepared", control.SkipStoragePrepare)
@@ -72,9 +73,6 @@ func TestSkipCreateFailedWhenDirectoryIsNotWritable2953(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("directory permissions are not enforced on Windows")
 	}
-	if os.Geteuid() == 0 {
-		t.Skip("directory permissions are not enforced for root")
-	}
 	m, s := fixture(t)
 	s.files["text"] = []byte("valid text")
 	dir := attachmentDir(m)
@@ -85,6 +83,13 @@ func TestSkipCreateFailedWhenDirectoryIsNotWritable2953(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	// Root, a process allowed to override permissions, or a file system
+	// that ignores mode bits can still create files here.
+	if probe, err := os.Create(filepath.Join(dir, "probe")); err == nil {
+		probe.Close()
+		os.Remove(probe.Name())
+		t.Skip("directory permissions are not enforced for this process")
+	}
 	out := resolve(t, m, "unwritable", control.IncomingFile{Name: "notes.txt", URL: "text"})
 	expectSkip(t, out, "a new attachment file could not be created", control.SkipCreateFailed)
 	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
