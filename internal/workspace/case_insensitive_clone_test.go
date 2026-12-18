@@ -192,12 +192,13 @@ func detachCloneCollisionFilesystem(ctx, infoCtx context.Context, mount, image s
 	}
 	var unmounted, listed bool
 	var mountErr, listErr error
+	if infoErr == nil {
+		_, listed, listErr = cloneCollisionOwnedDevice(info, image)
+	}
 	if busy && len(attempts) > 1 && !deviceFailed {
 		unmounted, mountErr = cloneCollisionMountAbsent(mount, stat)
-		if infoErr == nil {
-			_, listed, listErr = cloneCollisionOwnedDevice(info, image)
-		}
-		if unmounted && mountErr == nil && infoErr == nil && listErr == nil && !listed {
+		// Keep the substring check too: a mention outside image-path is never read as gone.
+		if unmounted && mountErr == nil && infoErr == nil && listErr == nil && !listed && !strings.Contains(string(info), image) {
 			logf("hdiutil detach: volume was verified detached:\n%s\nhdiutil info:\n%s", strings.Join(attempts, "\n"), info)
 			return nil
 		}

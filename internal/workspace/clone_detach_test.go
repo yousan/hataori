@@ -87,6 +87,7 @@ func TestCloneCollisionDetach(t *testing.T) {
 		listed        bool // the image is listed until a device detach succeeds
 		listedAfter   bool // the image is still listed after a device detach succeeded
 		garbled       bool
+		aliasOnly     bool // the image is named only outside image-path
 		infoErr       error
 		mountErr      error
 		parentErr     error
@@ -125,6 +126,7 @@ func TestCloneCollisionDetach(t *testing.T) {
 		{name: "NoDeviceDetachPastBound", exits: []int{16, 16, 16, 16, 1}, listed: true},
 		{name: "UnreadableListingBeforeRetry", exits: []int{16, 1}, listed: true, infoErr: errors.New("info unavailable")},
 		{name: "UnrecognizedListingBeforeRetry", exits: []int{16, 1}, listed: true, garbled: true},
+		{name: "ImageOnlyInAlias", exits: []int{16, 1}, aliasOnly: true},
 		{name: "StillMountedImageListed", exits: []int{16, 1}, mounted: true, listed: true},
 		{name: "StillMountedBusyThenSuccess", exits: []int{16, 16, 0}, mounted: true, listed: true, wantOK: true},
 	} {
@@ -151,7 +153,12 @@ func TestCloneCollisionDetach(t *testing.T) {
 				if tc.garbled {
 					return "raw image state\n" + image + "\n"
 				}
-				return strings.ReplaceAll(capture, cloneDetachCapturedDir, owner)
+				raw := strings.ReplaceAll(capture, cloneDetachCapturedDir, owner)
+				if tc.aliasOnly {
+					raw = strings.ReplaceAll(capture, cloneDetachCapturedDir, dir)
+					raw = strings.Replace(raw, "image-path      : "+dir, "image-path      : "+owner, 1)
+				}
+				return raw
 			}
 			run := func(runCtx context.Context, args ...string) ([]byte, int, error) {
 				// Match CommandContext: an expired context cannot start a command.
