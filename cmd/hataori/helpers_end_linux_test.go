@@ -185,8 +185,11 @@ func startedBy(t *testing.T, since time.Time) []string {
 // when its timeout kills it and when a signal kills it, which run no
 // t.Cleanup (#2937). The test binary runs one test that uses the fixture,
 // which holds once it runs; what it started is found by the run it is
-// marked with, and is gone within 60 s after the binary ended. A tmux
-// server and a process started beside the binary run on.
+// marked with, or by an executable in the binary's own temporary
+// directory, and is gone within 60 s after the binary ended. A tmux server
+// and a process started beside the binary run on. The rig whose agent runs
+// in a shell is there for the server: the shell keeps it up once the agent
+// has ended.
 func TestFixtureCopiesEndWithTheTestBinary(t *testing.T) {
 	if _, err := exec.LookPath("tmux"); err != nil {
 		if os.Getenv("CI") != "" {
@@ -195,16 +198,17 @@ func TestFixtureCopiesEndWithTheTestBinary(t *testing.T) {
 		t.Skip("no tmux")
 	}
 	for _, f := range []struct {
-		kind, run string
-		want      []string // executables that run once the fixture holds
+		name, kind, run string
+		want            []string // executables that run once the fixture holds
 	}{
-		{"take-in", "^TestTakeInAWindowAndReleaseIt$", []string{"person-agent", "tmux"}},
-		{"terminal outside tmux", "^TestDashboardHostTerminalsRoute$", []string{"terminal-holder", "sleep"}},
+		{"take-in", "take-in", "^TestTakeInAWindowAndReleaseIt$", []string{"person-agent", "tmux"}},
+		{"take-in from a shell", "take-in", "^TestTakeInSendsNothingToTheShell$", []string{"person-agent", "tmux"}},
+		{"terminal outside tmux", "terminal outside tmux", "^TestDashboardHostTerminalsRoute$", []string{"terminal-holder", "sleep"}},
 	} {
 		for _, killed := range []bool{false, true} {
-			name := f.kind + ", killed by its timeout"
+			name := f.name + ", killed by its timeout"
 			if killed {
-				name = f.kind + ", killed by a signal"
+				name = f.name + ", killed by a signal"
 			}
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
@@ -213,7 +217,7 @@ func TestFixtureCopiesEndWithTheTestBinary(t *testing.T) {
 				ready := filepath.Join(dir, "ready")
 				timeout := "10m"
 				if !killed {
-					timeout = "45s" // long enough for the fixture to come up on a slow runner
+					timeout = "90s" // long enough for the fixture to come up on a slow runner
 				}
 				var out bytes.Buffer
 				cmd := exec.Command(os.Args[0], "-test.run="+f.run, "-test.count=1", "-test.timeout="+timeout)
@@ -224,6 +228,9 @@ func TestFixtureCopiesEndWithTheTestBinary(t *testing.T) {
 					t.Fatal(err)
 				}
 				t.Cleanup(func() { os.RemoveAll(tmp) })
+				if tmp, err = filepath.EvalSymlinks(tmp); err != nil {
+					t.Fatal(err)
+				}
 				cmd.Env = append(os.Environ(), holdEnv+"="+f.kind+" "+ready, "TMPDIR="+tmp)
 				cmd.Stdout, cmd.Stderr = &out, &out
 				if err := cmd.Start(); err != nil {
@@ -234,9 +241,9 @@ func TestFixtureCopiesEndWithTheTestBinary(t *testing.T) {
 				go func() { ended = cmd.Wait(); close(exited) }()
 				t.Cleanup(func() { cmd.Process.Kill(); <-exited })
 				var running []string
-				for deadline := time.Now().Add(time.Minute); ; time.Sleep(50 * time.Millisecond) {
+				for deadline := time.Now().Add(90 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 					if _, err := os.Stat(ready); err == nil {
-						running = markedBy(t, cmd.Process.Pid)
+						running = markedBy(t, cmd.Process.Pid, tmp)
 						if hasExecutables(running, f.want) {
 							break
 						}
@@ -261,7 +268,7 @@ func TestFixtureCopiesEndWithTheTestBinary(t *testing.T) {
 				}
 				var left []string
 				for deadline := time.Now().Add(60 * time.Second); ; time.Sleep(100 * time.Millisecond) {
-					if left = markedBy(t, cmd.Process.Pid); len(left) == 0 {
+					if left = markedBy(t, cmd.Process.Pid, tmp); len(left) == 0 {
 						break
 					}
 					if time.Now().After(deadline) {
@@ -279,9 +286,9 @@ func TestFixtureCopiesEndWithTheTestBinary(t *testing.T) {
 }
 
 // markedBy returns the processes that carry runMarkerEnv for the test run
-// pid, and have not ended, each as its pid, its executable and its command
-// line.
-func markedBy(t *testing.T, pid int) []string {
+// pid, or run an executable in the directory tmp, and have not ended, each
+// as its pid, its executable and its command line.
+func markedBy(t *testing.T, pid int, tmp string) []string {
 	t.Helper()
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
@@ -297,17 +304,17 @@ func markedBy(t *testing.T, pid int) []string {
 		if err != nil {
 			continue
 		}
-		marked := false
+		exe, _ := os.Readlink(filepath.Join("/proc", e.Name(), "exe"))
+		marked := strings.HasPrefix(exe, tmp+string(filepath.Separator))
 		for _, kv := range bytes.Split(env, []byte{0}) {
 			if v, ok := bytes.CutPrefix(kv, []byte(runMarkerEnv+"=")); ok {
 				run, _, ok := markedRun(string(v))
-				marked = ok && run == pid
+				marked = marked || ok && run == pid
 			}
 		}
 		if !marked || proctest.Ended(p) {
 			continue
 		}
-		exe, _ := os.Readlink(filepath.Join("/proc", e.Name(), "exe"))
 		cmdline, _ := os.ReadFile(filepath.Join("/proc", e.Name(), "cmdline"))
 		out = append(out, fmt.Sprintf("%d %s %s", p, exe, bytes.ReplaceAll(bytes.TrimRight(cmdline, "\x00"), []byte{0}, []byte(" "))))
 	}
