@@ -3,6 +3,7 @@ package hostterm
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -67,10 +68,15 @@ func TestFixtureSacrifice(t *testing.T) {
 	if out == "" {
 		t.Skip("only as the test run TestFixturesEndWithTheTestRun ends")
 	}
+	lifetime := os.NewFile(3, "outer-test-run-lifetime")
+	if st, err := lifetime.Stat(); err != nil || st.Mode()&os.ModeNamedPipe == 0 {
+		t.Fatal("no lifetime pipe of the outer test run")
+	}
+	syscall.CloseOnExec(3) // nothing this run starts holds it
 	pids := map[string]int{}
 	// startTmux, with a pane that leaves a process of its own: the shell
 	// becomes cat, and the sleep it started in the background stays.
-	sock := startTmux(t, "sh -c 'sleep 600 & exec cat'")
+	sock := startTmux(t, "exec sh -c 'sleep 600 & exec cat'")
 	pids["startTmux server"], pids["startTmux pane"] = tmuxPIDs(t, sock, "hataori-test:0")
 	waitFor(t, "the pane's sleep", func() bool {
 		ps := processTable(t)
@@ -117,7 +123,9 @@ func TestFixtureSacrifice(t *testing.T) {
 	if err := os.Rename(filepath.Join(out, "ready.tmp"), filepath.Join(out, "ready.json")); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(2 * time.Minute) // the test that runs this ends it first
+	// Until the test that runs this ends it first; should that test end
+	// instead, this run ends as well.
+	io.Copy(io.Discard, lifetime)
 }
 
 // A test run that ends by -test.timeout or SIGKILL runs no t.Cleanup. The
@@ -169,7 +177,7 @@ func endsWithTheTestRun(t *testing.T, self, end string) {
 	out := t.TempDir()
 	timeout := "5m"
 	if end == "timeout" {
-		timeout = "30s"
+		timeout = "20s"
 	}
 	log, err := os.Create(filepath.Join(out, "run.log"))
 	if err != nil {
@@ -179,9 +187,18 @@ func endsWithTheTestRun(t *testing.T, self, end string) {
 	run := exec.Command(self, "-test.run=^TestFixtureSacrifice$", "-test.v", "-test.timeout="+timeout)
 	run.Env = append(os.Environ(), sacrificeEnv+"="+out)
 	run.Stdout, run.Stderr = log, log
+	// The run waits for the end of this pipe, so it ends, at the latest,
+	// with this test run.
+	lifetimeR, lifetimeW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	run.ExtraFiles = []*os.File{lifetimeR}
 	if err := run.Start(); err != nil {
 		t.Fatal(err)
 	}
+	lifetimeR.Close()
+	t.Cleanup(func() { lifetimeW.Close() })
 	exited := make(chan struct{})
 	go func() { run.Wait(); close(exited) }()
 	t.Cleanup(func() { run.Process.Kill(); <-exited })
@@ -229,7 +246,7 @@ func endsWithTheTestRun(t *testing.T, self, end string) {
 	case <-time.After(time.Minute):
 		t.Fatal("the test run did not end")
 	}
-	if end == "timeout" && !strings.Contains(runLog(), "panic: test timed out after 30s") {
+	if end == "timeout" && !strings.Contains(runLog(), "panic: test timed out after 20s") {
 		t.Fatalf("the test run did not end by its timeout:\n%s", runLog())
 	}
 	for deadline := time.Now().Add(60 * time.Second); ; time.Sleep(100 * time.Millisecond) {

@@ -243,6 +243,11 @@ jobs:
             3.2|3.2a) skip='^TestEveryValidKeyIsEncodedByTmux$' ;;
           esac
           go test -timeout 150m -count="$TEST_COUNT" -run "$TEST_NAMES" -skip "$skip" ./internal/hostterm
+      - name: Test that host terminal fixtures end with their test run
+        # The rows that run one holder test still check that hostterm's
+        # private tmux servers end with a killed test run (#2938).
+        if: ${{ !cancelled() && steps.tmux-build.outcome == 'success' && matrix.tests }}
+        run: go test -timeout 5m -count="$TEST_COUNT" -run '^TestFixturesEndWithTheTestRun$' ./internal/hostterm
       - name: Check the split test rejects inherited remain-on-exit
         if: ${{ !cancelled() && steps.tmux-build.outcome == 'success' && matrix.version == '3.8' }}
         run: |

@@ -134,8 +134,14 @@ func TestFixtureMonitor(t *testing.T) {
 	}
 	os.Stdout.Close()
 	io.Copy(io.Discard, lifetime) // until the test run ends, however it ends
-	for _, err := range endFixtures(root) {
-		t.Error(err)
+	// Standard output is closed, and the test run may be gone: say what
+	// went wrong on standard error, which the test run's own is.
+	errs := endFixtures(root)
+	for _, err := range errs {
+		fmt.Fprintf(os.Stderr, "tmux fixture monitor: %v\n", err)
+	}
+	if len(errs) > 0 {
+		os.Exit(1)
 	}
 }
 
@@ -152,11 +158,13 @@ func endFixtures(root string) []error {
 		return nil
 	})
 	var errs []error
-	// A second look, for a server that bound its socket just before.
-	for i := range 2 {
-		if i > 0 {
+	// Look again until a look finds no server, for one that bound its
+	// socket just before, as root may still do.
+	for found, looks := true, 0; found && looks < 10; looks++ {
+		if looks > 0 {
 			time.Sleep(500 * time.Millisecond)
 		}
+		found = false
 		filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 			if err != nil || d.Type()&fs.ModeSocket == 0 {
 				return nil
@@ -165,6 +173,7 @@ func endFixtures(root string) []error {
 			if !ok {
 				return nil // no server answers on it any more
 			}
+			found = true
 			if err := endFixtureTree(server); err != nil {
 				errs = append(errs, fmt.Errorf("%s: %w", path, err))
 			}
@@ -184,24 +193,22 @@ func endFixtures(root string) []error {
 }
 
 // fixtureProcess is one process: its pid and when it started, so that a
-// pid another process got since is not taken for it.
+// pid another process got since is not taken for it. Start is as the
+// kernel keeps it (processStart), not by the wall clock, which may step
+// between two reads.
 type fixtureProcess struct {
 	PID   int
-	Start time.Time
+	Start int64
 }
 
 func fixtureIdentity(pid int) (fixtureProcess, bool) {
-	start, ok := proctest.Start(pid)
-	return fixtureProcess{pid, start}, ok && pid > 1 && !start.IsZero()
+	start, ok := processStart(pid)
+	return fixtureProcess{pid, start}, ok && pid > 1 && start != 0
 }
-
-// sameStart bounds how far apart two reads of one process's start are: on
-// Linux a start is read against the wall clock.
-const sameStart = 20 * time.Millisecond
 
 func (p fixtureProcess) matches() bool {
 	now, ok := fixtureIdentity(p.PID)
-	return ok && !p.Start.IsZero() && now.Start.Sub(p.Start).Abs() < sameStart
+	return ok && p.Start != 0 && now.Start == p.Start
 }
 
 func (p fixtureProcess) signal(sig syscall.Signal) bool {
@@ -211,11 +218,11 @@ func (p fixtureProcess) signal(sig syscall.Signal) bool {
 // ended reports whether the process is gone, a zombie, or its pid is
 // another process's now. It fails when that cannot be told.
 func (p fixtureProcess) ended() (bool, error) {
-	if p.PID <= 1 || p.Start.IsZero() {
+	if p.PID <= 1 || p.Start == 0 {
 		return false, errors.New("no recorded process")
 	}
 	if now, ok := fixtureIdentity(p.PID); ok {
-		return now.Start.Sub(p.Start).Abs() >= sameStart || proctest.Ended(p.PID), nil
+		return now.Start != p.Start || proctest.Ended(p.PID), nil
 	}
 	if errors.Is(syscall.Kill(p.PID, 0), syscall.ESRCH) {
 		return true, nil
@@ -286,14 +293,15 @@ func freezeFixtureTree(p fixtureProcess, frozen *[]fixtureProcess) error {
 // to end.
 func endFixtureTree(p fixtureProcess) error {
 	var frozen []fixtureProcess
-	if err := freezeFixtureTree(p, &frozen); err != nil {
-		for _, q := range frozen {
-			q.signal(syscall.SIGCONT)
-		}
-		return err
-	}
+	err := freezeFixtureTree(p, &frozen)
+	// What was stopped is the server and processes under it, each checked
+	// to be the one it was: kill those even when a process below could not
+	// be stopped.
 	for i := len(frozen) - 1; i >= 0; i-- {
 		frozen[i].signal(syscall.SIGKILL)
+	}
+	if err != nil {
+		return err
 	}
 	deadline := time.Now().Add(10 * time.Second)
 	for _, q := range frozen {
