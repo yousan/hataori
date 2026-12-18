@@ -456,3 +456,46 @@ func TestRefusedMarkedReminderWakeKeyIsNotTakenAgainAfterAHold(t *testing.T) {
 		t.Fatalf("given reminders %v, want %v", got, []int64{clean, marked})
 	}
 }
+
+// failingOnce fails its first Send, as a transient error does.
+type failingOnce struct {
+	recordingSend
+	fail *bool
+}
+
+func (a failingOnce) Send(ctx context.Context, sv control.ThreadID, key string, in control.Input, busy control.Busy) error {
+	if *a.fail {
+		*a.fail = false
+		return errors.New("a transient error")
+	}
+	return a.recordingSend.Send(ctx, sv, key, in, busy)
+}
+
+// A clean reminder's wake, sent again after an error while a routine turn
+// end was held meanwhile, leaves it held for WakeEvery as before: only a
+// wake that gives marked reminders alone lets it go with the next (#3012).
+func TestCleanReminderWakeKeepsARoutineTurnEndHeld(t *testing.T) {
+	ctx := context.Background()
+	c, m, _, _ := markedReminderStore(t)
+	var sent []sentWake
+	r := markedReminderWaking(t, c, m, 10, &sent)
+	r.pos = 10
+	fail := true
+	r.api = failingOnce{recordingSend: r.api.(recordingSend), fail: &fail}
+	if err := r.attempt(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.retry = nil
+	r.w.WakeEvery = 30 * time.Minute
+	r.woke = besideNow.Add(11 * time.Minute)
+	workerEnded(t, c, r, 11)
+	r.routine[worker] = besideNow.Add(11 * time.Minute) // held, as holdRoutine holds it
+	for range 2 {
+		if err := r.attempt(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if keys := sentKeys(sent); len(keys) != 1 || WakeReminders(keys[0]) == nil {
+		t.Fatalf("wakes sent %v, want the clean reminder's only", keys)
+	}
+}

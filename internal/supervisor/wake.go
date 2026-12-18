@@ -369,6 +369,9 @@ type wake struct {
 	outside   []control.OutsideText // the outside sources of the held messages it carries, marking its conversation
 	files     []Change              // the user's files it names, told of once it is accepted
 	stale     []control.ThreadID    // the stale turn ends offered to the gates for it
+	// alone gives marked reminders before the turn ends that wait (#3012);
+	// false for a wake stored by an earlier run.
+	alone bool
 }
 
 // waking is one run of the waker, from the stored position.
@@ -1663,7 +1666,7 @@ func (r *waking) prepare(ctx context.Context) (*wake, bool, error) {
 	w := &wake{to: r.read, key: WakeKey(r.sv, r.read, only...), text: text, threads: threads, stale: stale, reminders: due, held: held,
 		outside: heldOutside(held)}
 	if alone {
-		w.to = r.pos
+		w.to, w.alone = r.pos, true
 	}
 	if len(threads) == 0 && len(decided) == 0 && len(held) == 0 {
 		w.outside = remindersOutside(due) // a clean one's carry none
@@ -1730,10 +1733,10 @@ func (r *waking) deliveredHeld(ctx context.Context, held func(*store.Tx) error) 
 	r.sending, r.held = nil, false
 	r.woke = r.w.clock().Now()
 	r.markedAfter = r.woke
-	if WakeReminders(w.key) != nil {
-		// A wake that gave marked reminders alone left the turn ends that
-		// would have gone with it (prepare): the routine ones are held no
-		// longer, and go with the next wake (holdRoutine).
+	if w.alone {
+		// It left the turn ends that would have gone with it (prepare):
+		// the routine ones are held no longer, and go with the next wake
+		// (holdRoutine).
 		for id := range r.ended {
 			delete(r.routine, id)
 		}
