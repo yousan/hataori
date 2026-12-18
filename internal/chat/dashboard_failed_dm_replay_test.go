@@ -3,17 +3,42 @@ package chat
 import (
 	"context"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/yousan/hataori/internal/surface"
 	"github.com/yousan/hataori/internal/surface/fake"
 )
+
+// directTries is the echoing driver that also counts the direct messages
+// tried through it: echoing records none of them in the fake.
+type directTries struct {
+	echoing
+	mu sync.Mutex
+	n  int
+}
+
+func (d *directTries) Post(ctx context.Context, conv surface.Conversation, key string, m surface.Message) (surface.MessageRef, error) {
+	if strings.HasPrefix(conv.Channel, "direct") {
+		d.mu.Lock()
+		d.n++
+		d.mu.Unlock()
+	}
+	return d.echoing.Post(ctx, conv, key, m)
+}
+
+func (d *directTries) tries() int { d.mu.Lock(); defer d.mu.Unlock(); return d.n }
 
 // A dashboard command whose private message fails is delivered again, in
 // the same front end and after a front-end restart: it makes no second
 // link, posts no second answer and no private message, and leaves no
 // delivery receipt behind.
 func TestDashboardRedeliveryAfterAFailedPrivateMessage(t *testing.T) {
-	f := newFront(t, workspaces{}, func(fe *FrontEnd) { fe.Driver = echoing{fe.Driver.(*fake.Driver)} })
+	var d *directTries
+	f := newFront(t, workspaces{}, func(fe *FrontEnd) {
+		d = &directTries{echoing: echoing{fe.Driver.(*fake.Driver)}}
+		fe.Driver = d
+	})
 	l := &links{}
 	f.core.SignIn = l
 	c := f.command(chanConv, fake.Person(owner), "failed-dm", dashboardCommand)
@@ -32,7 +57,11 @@ func TestDashboardRedeliveryAfterAFailedPrivateMessage(t *testing.T) {
 		t.Fatalf("links after a restart and redelivery=%d, want the first only", n)
 	}
 
-	f.settled(t, chanConv)
+	direct, err := f.driver.OpenDirect(context.Background(), owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.settled(t, chanConv, direct)
 	var answers []string
 	for _, call := range f.driver.Calls(chanConv) {
 		if call.Op != fake.OpPost || statusPost(call) || call.Message.Text == "marker" {
@@ -49,12 +78,11 @@ func TestDashboardRedeliveryAfterAFailedPrivateMessage(t *testing.T) {
 	if len(answers) != 1 {
 		t.Fatalf("answers=%q, want one", answers)
 	}
-	direct, err := f.driver.OpenDirect(context.Background(), owner)
-	if err != nil {
-		t.Fatal(err)
+	if got := postsIn(f.driver, direct); len(got) != 1 || got[0] != "marker" {
+		t.Fatalf("private posts=%q, want only the settle marker", got)
 	}
-	if got := postsIn(f.driver, direct); len(got) != 0 {
-		t.Fatalf("private posts=%q, want none", got)
+	if n := d.tries(); n != 1 {
+		t.Fatalf("direct messages tried=%d, want the first delivery's only", n)
 	}
 
 	var receipts int
