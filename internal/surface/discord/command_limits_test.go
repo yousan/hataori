@@ -93,7 +93,7 @@ func TestCommandLimitsRefused(t *testing.T) {
 // runes in a command's and an argument's description, 25 arguments and 100
 // commands.
 func TestCommandLimitsAccepted(t *testing.T) {
-	ja := limitDescription(t, maxCommandDescription, true)
+	ja := limitDescription(t, 100, true) // Discord's limit, not maxCommandDescription
 	for _, tc := range []struct {
 		name  string
 		specs []surface.CommandSpec
