@@ -29,16 +29,20 @@ const (
 	concurrentRepliesChain = "formats replies" // conversations.replies, two pages
 )
 
-// opaqueHistoryRecord projects a raw record by its timestamp alone, so results
-// compare record for record without decoding an author or carrying any text.
-func opaqueHistoryRecord(conv surface.Conversation, message json.RawMessage) (surface.Inbound, bool, error) {
-	var record struct {
-		TS string `json:"ts"`
+// opaqueHistoryProjection projects a raw record by its timestamp alone, so
+// results compare record for record without decoding an author or carrying
+// any text. It omits the records with the given recorded timestamps.
+func opaqueHistoryProjection(omit ...string) historyMessageProjector {
+	return func(conv surface.Conversation, message json.RawMessage) (surface.Inbound, bool, error) {
+		var record struct {
+			TS string `json:"ts"`
+		}
+		if err := json.Unmarshal(message, &record); err != nil || record.TS == "" {
+			return surface.Inbound{}, false, errors.New("opaque projector: record without a ts")
+		}
+		msg := surface.Inbound{Ref: surface.MessageRef{Conv: conv, ID: record.TS}, Cursor: record.TS}
+		return msg, !slices.Contains(omit, record.TS), nil
 	}
-	if err := json.Unmarshal(message, &record); err != nil || record.TS == "" {
-		return surface.Inbound{}, false, errors.New("opaque projector: record without a ts")
-	}
-	return surface.Inbound{Ref: surface.MessageRef{Conv: conv, ID: record.TS}, Cursor: record.TS}, true, nil
 }
 
 // pageTurn is one page of one traversal.
@@ -117,11 +121,12 @@ func (a *tracedAdmission) retryAfter(method string, delay time.Duration) {
 
 // concurrentTraversalCase is one traversal's configuration and expectation.
 type concurrentTraversalCase struct {
-	maxRaw   int   // 0: the default budget of 20
-	cancelAt int   // cancel before this page's admission; 0: never
-	pages    int   // the pages it must request
-	fails    bool  // false: it completes like its sequential baseline
-	err      error // when set, the failure must match it
+	maxRaw   int      // 0: the default budget of 20
+	cancelAt int      // cancel before this page's admission; 0: never
+	omit     []string // recorded timestamps its projector omits
+	pages    int      // the pages it must request
+	fails    bool     // false: it completes like its sequential baseline
+	err      error    // when set, the failure must match it
 }
 
 type concurrentScenario struct {
@@ -240,7 +245,7 @@ func runConcurrentTraversals(t *testing.T, sc concurrentScenario, wiring concurr
 			go func() {
 				defer close(finish)
 				defer cancel()
-				run.result, run.err = readCapturedHistory(ctx, conv, after, 8, maxRaw, historyRequestCapturedPageLimit, pace(admission, gated), opaqueHistoryRecord)
+				run.result, run.err = readCapturedHistory(ctx, conv, after, 8, maxRaw, historyRequestCapturedPageLimit, pace(admission, gated), opaqueHistoryProjection(tc.omit...))
 			}()
 		}
 
@@ -254,6 +259,10 @@ func runConcurrentTraversals(t *testing.T, sc concurrentScenario, wiring concurr
 			case <-done[turn.chain]:
 				violate(turn.chain, turn.page, checkMissingPage)
 			}
+			// Let every traversal run until it blocks on its next turn or
+			// returns, so a cancellation or a spent budget lands before the
+			// other traversal's next page.
+			synctest.Wait()
 		}
 		close(finished)
 		for _, name := range names {
@@ -281,10 +290,10 @@ func runConcurrentTraversals(t *testing.T, sc concurrentScenario, wiring concurr
 			// Every request was admitted, and a cancelled traversal asks for at
 			// most the one admission that its cancellation refuses.
 			wantRefused := 0
-			if tc.cancelAt > 0 && !wiring.sharedContext {
+			if tc.cancelAt > 0 {
 				wantRefused = 1
 			}
-			if len(granted) != len(run.chain.forms) || refused > wantRefused {
+			if len(granted) != len(run.chain.forms) || (!wiring.sharedContext && refused != wantRefused) {
 				violate(name, -1, checkAdmission)
 			}
 			method := loadHistoryRequestCapture(t, files[0]).Request.Method
@@ -346,9 +355,9 @@ func concurrentResultMatches(t *testing.T, name string, tc concurrentTraversalCa
 	if maxRaw == 0 {
 		maxRaw = 20
 	}
-	want, err := readCapturedHistory(context.Background(), conv, after, 8, maxRaw, historyRequestCapturedPageLimit, newCapturedHistoryChain(t, files).exchange, opaqueHistoryRecord)
+	want, err := readCapturedHistory(context.Background(), conv, after, 8, maxRaw, historyRequestCapturedPageLimit, newCapturedHistoryChain(t, files).exchange, opaqueHistoryProjection(tc.omit...))
 	if err != nil || !want.Complete {
-		t.Errorf("%s: sequential baseline failed: %v", name, err)
+		t.Errorf("%s: sequential baseline failed", name)
 		return false
 	}
 	return run.err == nil && reflect.DeepEqual(run.result, want)
@@ -385,22 +394,23 @@ func concurrentScenarios() map[string]concurrentScenario {
 			},
 		},
 		// The first history page holds two records: a budget of two is spent
-		// before the second page. The reader's message bound counts the same
-		// records, so either bound may report it.
+		// before the second page. One record is omitted, so the reader's own
+		// count of included messages is not what stops it.
 		"history raw budget exhausted": {
 			schedule: []pageTurn{h(0), r(0), r(1)},
 			traversals: map[string]concurrentTraversalCase{
-				concurrentHistoryChain: {maxRaw: 2, pages: 1, fails: true},
+				concurrentHistoryChain: {maxRaw: 2, omit: []string{"1000000003.863669"}, pages: 1, fails: true, err: errCapturedHistoryRawBudget},
 				concurrentRepliesChain: {pages: 2},
 			},
 		},
 		// The first replies page holds the root besides its limit of two: a
-		// budget of three is spent before the second page.
+		// budget of three is spent before the second page. The root is
+		// omitted, as above.
 		"replies raw budget exhausted": {
 			schedule: []pageTurn{r(0), h(0), h(1), h(2)},
 			traversals: map[string]concurrentTraversalCase{
 				concurrentHistoryChain: {pages: 3},
-				concurrentRepliesChain: {maxRaw: 3, pages: 1, fails: true},
+				concurrentRepliesChain: {maxRaw: 3, omit: []string{"1000000002.485449"}, pages: 1, fails: true, err: errCapturedHistoryRawBudget},
 			},
 		},
 	}
