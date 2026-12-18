@@ -27,10 +27,10 @@ func scopeFallback(s instance.Scope) *core.ScopeFallback {
 }
 
 // fallbackFacts tells, for the handoff of a thread that moves to its scope's
-// fallback agent or that its owner switches to another agent, the branch its workspace has checked out, its head commit
-// and the open pull request of that branch, as one of forges finds it. It
-// reads only a workspace on this machine; a fact it cannot tell is left
-// out.
+// fallback agent or that its owner switches to another agent, the branch
+// its workspace has checked out, its head commit and the open pull request
+// of that branch, as one of forges finds it. It reads only a workspace on
+// this machine; a fact it cannot tell is left out.
 func fallbackFacts(maker workspace.Maker, forges map[string]forge.Forge, lg *slog.Logger) func(context.Context, core.FallbackThread) handoff.Facts {
 	return func(ctx context.Context, t core.FallbackThread) handoff.Facts {
 		var facts handoff.Facts
