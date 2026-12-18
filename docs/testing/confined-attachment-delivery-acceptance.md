@@ -23,7 +23,9 @@ checked against merged main
 **`8df92f4b4ebf31a3a9530b8fef8a1b966501cf32`**. Relative links identify files at
 that baseline; before executing against a newer build, recheck them and record
 the tested commit. No unmerged issue or pull request is a prerequisite for this
-text.
+text. One selector is newer than the baseline:
+`TestConfinedThreadAttachmentIsNamedAsSkipped` (#2957), named in C3, U1 and the
+confined-skip removal check.
 
 | Contract | Checked source |
 | --- | --- |
@@ -140,7 +142,7 @@ Author and source labels for every admission case:
 
 | Observer | What it counts | Available at the baseline |
 | --- | --- | --- |
-| O-FETCH | `OpenAttachment` calls on a counting `surface.AttachmentReader`, per file address | Integrated for one case: `TestAuthorizedWorkerAttachments` counts transport calls for a person's file in a confined thread (0). Per-author and per-source counts, and any count for an eligible file, are NOT IMPLEMENTED |
+| O-FETCH | `OpenAttachment` calls on a counting `surface.AttachmentReader`, per file address | Integrated for a person's file in a confined thread (0): `TestAuthorizedWorkerAttachments`, and `TestConfinedThreadAttachmentIsNamedAsSkipped` for the supervisor's own thread and a conversation. Per-author and per-source counts, and any count for an eligible file, are NOT IMPLEMENTED |
 | O-HTTP | Requests a fake attachment host received, as `TestAttachmentHostAndRedirectBoundary` records | For the Discord reader only |
 | O-ORDER | The order of `Current`, `Mark`, `Publish` calls | `TestAttachmentDeliveryMarkBeforePublish` |
 | O-MARK | Whether the store holds the conversation's outside mark, across restart | `internal/core/outside_test.go` for text; not for a file (NOT IMPLEMENTED) |
