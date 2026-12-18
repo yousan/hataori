@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -112,8 +113,10 @@ func TestDashboardDirectMessageRefusedSettlesPrivately(t *testing.T) {
 			r.mu.Lock()
 			calls := append([]string(nil), r.calls...)
 			r.mu.Unlock()
-			if len(calls) < 4 || calls[0] != ackKey(in) || calls[1] != open || calls[2] != dm {
-				t.Fatalf("calls %q, want acknowledgement, open, then the direct message", calls)
+			// Nothing else is posted: the only answer is the private PATCH,
+			// and the second delivery is only acknowledged again.
+			if want := []string{ackKey(in), open, dm, patch, ackKey(in)}; !slices.Equal(calls, want) {
+				t.Fatalf("calls %q, want %q", calls, want)
 			}
 			sent := r.requests(patch)[0]
 			if bytes.Contains(sent.body, []byte("fixture-only")) || bytes.Contains(sent.body, []byte("dashboard.example")) || bytes.Contains(sent.body, []byte(in["token"].(string))) {
@@ -136,6 +139,9 @@ func TestDashboardDirectMessageRefusedSettlesPrivately(t *testing.T) {
 			}
 			if !strings.Contains(notices, "dashboard:"+id(in["id"])) {
 				t.Fatalf("notices %q: the command was not recorded, so the receipt check proves nothing", notices)
+			}
+			if strings.Contains(notices, "fixture-only") || strings.Contains(notices, in["token"].(string)) {
+				t.Fatal("a credential entered durable receipts")
 			}
 		})
 	}
