@@ -499,3 +499,38 @@ func TestCleanReminderWakeKeepsARoutineTurnEndHeld(t *testing.T) {
 		t.Fatalf("wakes sent %v, want the clean reminder's only", keys)
 	}
 }
+
+// A routine turn end held while a wake giving a marked reminder alone was
+// sent again after an error stays held for WakeEvery: that wake did not
+// leave it (#3012).
+func TestRoutineTurnEndHeldWhileALoneWakeIsSentStaysHeld(t *testing.T) {
+	ctx := context.Background()
+	c, m, _, setMarked := markedReminderStore(t)
+	marked := setMarked(own, "marked-note")
+	var sent []sentWake
+	r := markedReminderWaking(t, c, m, 10, &sent)
+	r.ended[worker] = turnEnd(10, worker)
+	if err := r.attempt(ctx); err != nil { // the turn end's and the clean reminder's wake
+		t.Fatal(err)
+	}
+	fail := true
+	r.api = failingOnce{recordingSend: r.api.(recordingSend), fail: &fail}
+	if err := r.attempt(ctx); err != nil { // the marked one's, stored, fails once
+		t.Fatal(err)
+	}
+	r.retry = nil
+	r.w.WakeEvery = 30 * time.Minute
+	workerEnded(t, c, r, 11)
+	r.routine[worker] = besideNow.Add(11 * time.Minute) // held, as holdRoutine holds it
+	for range 2 {
+		if err := r.attempt(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if keys, want := sentKeys(sent), []string{WakeKey(own, 10), ReminderKey(own, 10, marked)}; !slices.Equal(keys, want) {
+		t.Fatalf("wakes sent %v, want %v", keys, want)
+	}
+	if _, held := r.routine[worker]; !held {
+		t.Fatalf("the routine turn end is no longer held")
+	}
+}
