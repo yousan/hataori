@@ -40,11 +40,11 @@ func TestOutsideMarkedWriteRefusesLargeOrInvisibleText(t *testing.T) {
 			made(t, conv, writeOf("notes/limit", big[1:], ""))
 
 			for text, why := range map[string]string{
-				"zero​width":           "character U+200B does not show at byte 5",
-				"bidi ‮turn":           "character U+202E does not show at byte 6",
+				"zero\u200bwidth":      "character U+200B does not show at byte 5",
+				"bidi \u202eturn":      "character U+202E does not show at byte 6",
 				"control \x01 byte":    "character U+0001 does not show at byte 9",
 				"nonchar \ufdd0 point": "character U+FDD0 does not show at byte 9",
-				"private  use":        "character U+E000 does not show at byte 9",
+				"private \ue000 use":   "character U+E000 does not show at byte 9",
 			} {
 				f.refused(t, conv, writeOf("new-directory/hidden", text, ""), markedText(why))
 				f.refused(t, conv, editOf("notes/grow", "small", text), markedText(why))
