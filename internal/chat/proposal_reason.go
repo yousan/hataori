@@ -20,8 +20,8 @@ var loadActionReasons = sync.OnceValues(func() (*textcatalog.Catalog, error) {
 })
 
 // proposalReasonIDs maps the reason codes of an approved proposal that
-// failed (proposal_answered's reason_code) to their catalog entries. Only
-// these codes are shown in their own words.
+// failed (proposal_answered's reason_code), immediate or deferred, to their
+// catalog entries. Only these codes are shown in their own words.
 var proposalReasonIDs = map[string]string{
 	"plugin_stopped":          "actionreason.proposal.plugin_stopped",
 	"not_allowed":             "actionreason.proposal.not_allowed",
@@ -35,6 +35,7 @@ var proposalReasonIDs = map[string]string{
 	"machine_refused":         "actionreason.proposal.machine_refused",
 	"supervisor_thread_open":  "actionreason.proposal.supervisor_thread_open",
 	"no_input":                "actionreason.proposal.no_input",
+	"deferred_changed":        "actionreason.proposal.deferred_changed",
 }
 
 // proposalReasonGeneric is shown for a reason without a known code, such

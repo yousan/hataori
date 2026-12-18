@@ -27,7 +27,11 @@ Full hosted Linux/macOS suites and compatibility checks run on pushes to
 run the full gates. Pull requests use the [merge gate](../testing.md#the-merge-gate):
 cheap hosted checks plus a local full-suite run of the merge result and
 the required reviews.
-Train, tag and other non-PR runs keep a unique concurrency group per run.
+A newer push to a `train/**` branch cancels that branch's queued and
+running runs of the same workflow (#2884): only the train's current head is
+read, each landing train uses a fresh branch name, and train runs always run
+the full gates without diffing from an earlier run. Tag and other non-PR runs
+keep a unique concurrency group per run.
 A newer push to main cancels the superseded main runs of the same workflow
 in the five workflows with macOS jobs (#1687). CI and Desktop therefore do
 not classify a main push from `github.event.before`: they diff from the head
