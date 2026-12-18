@@ -20,7 +20,10 @@ test('an empty non-final chunk is refused after one read even when valid bytes f
     async close() { this.closes++; },
   };
   const expectations = { sourceIdentity: 'candidate-A', sha256: createHash('sha256').update(bytes).digest('hex'),
-    byteLength: bytes.length, maxBytes: bytes.length, signal: new AbortController().signal };
+    byteLength: bytes.length, maxBytes: bytes.length,
+    // Ends a looping verification before the test timeout, which alone would
+    // only mark the test failed and leave the loop holding the process.
+    signal: AbortSignal.timeout(5_000) };
   await assert.rejects(verifyUpdatePayload(reader, expectations), /Payload length mismatch/u);
   assert.equal(reader.reads, 1);
   assert.equal(reader.closes, 1);

@@ -215,7 +215,8 @@ chunks then loops. PE now covers the `size === 0 ||` part: its reader returns
 one empty non-final chunk and then the valid payload, so with that clause
 removed verification succeeds and PE fails at once with `Missing expected
 rejection.` (a trial, not an execution record). PL's stalled-reader case
-still loops under that mutant, so run PE on its own for this row. Run every
+still loops under that mutant, so run PE on its own for the `size === 0 ||`
+mutant, and mutate `size > limit` separately and run PL. Run every
 mutant under a wall-clock limit (for example
 `timeout 90`). A run that times out is not its named check failing; record it
 `FAIL` for that row and report the gap on #1297.
