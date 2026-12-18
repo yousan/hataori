@@ -84,6 +84,8 @@ func TestPacedThreadParentReusesRootsWithoutPacing(t *testing.T) {
 		})
 	}
 	reply := triggers[1].facts
+	// ADVERSARIAL mutations of the normalized request built from the recorded
+	// reply, not service evidence.
 	for _, c := range []struct {
 		name   string
 		change func(*threadOpenRequest)
