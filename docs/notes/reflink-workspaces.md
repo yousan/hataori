@@ -28,9 +28,14 @@ cannot be proven (unpushed refs, user data, a slow or unauthorized proof) stays
 in place as a `retiring-` entry and is tried again on the next pass; a person
 decides about it. Each failure is logged by the daemon.
 
-Only the main daemon supplies the trash/purge policy. Workers never retire
-bases: they build a base for each new commit until the per-mirror limit, then
-use ordinary clones, and they create no unjournaled worker trash.
+A worker resident runs the same pass on its own root, while it serves and
+without holding the lock its requests take: `RetireBases` with the worker's
+removal proof (its declared independent destinations), then the purge of the
+bases it retired, after the worker's `retention_seconds` (seven days when
+unset). That purge deletes only entries named by `RetireBases`; a registered
+workspace's trash (`worker-<handle>`) still leaves only through the main's
+acknowledged purge. The worker has no log, so a base that cannot be proven
+stays as a `retiring-` entry without a message.
 
 Each base keeps hardlinks to the mirror's pack files as they were when it was
 made. After the mirror repacks, the old packs stay on disk until the base is

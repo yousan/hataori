@@ -94,7 +94,11 @@ func (r *Resident) maker() workspace.Maker {
 	if err != nil {
 		root = r.dir
 	}
-	return workspace.Maker{Root: root, FetchTimeout: 2 * time.Minute, Environ: r.options.repositoryEnvironment}
+	m := workspace.Maker{Root: root, FetchTimeout: 2 * time.Minute, Environ: r.options.repositoryEnvironment}
+	if r.options.maker != nil {
+		m = r.options.maker(m)
+	}
+	return m
 }
 func (r *Resident) remover() workspace.Remover {
 	other := []string{}

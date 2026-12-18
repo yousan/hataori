@@ -18,6 +18,7 @@ import (
 	"github.com/yousan/hataori/internal/agent"
 	"github.com/yousan/hataori/internal/host"
 	"github.com/yousan/hataori/internal/workerproto"
+	"github.com/yousan/hataori/internal/workspace"
 )
 
 type Configuration struct {
@@ -46,6 +47,8 @@ type Options struct {
 	checkpoint            func(string) error
 	repositoryEnvironment func() []string      // isolated fixture environment; nil uses worker-local environment
 	syncUploadedFile      func(*os.File) error // test-only fsync fault injection
+	// maker, when set by a test, adjusts every workspace.Maker the resident uses.
+	maker func(workspace.Maker) workspace.Maker
 }
 
 type runRecord struct {
