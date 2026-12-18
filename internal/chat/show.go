@@ -321,7 +321,13 @@ func (f *FrontEnd) proposalDone(scope string, d eventData) string {
 		if d.Outcome == "run" {
 			return fmt.Sprintf("Approved by %s: deferred instruction %d is queued for the same worker of thread %d; delivery is not yet confirmed.", d.Principal, d.Deferred, d.Target)
 		}
-		return fmt.Sprintf("Deferred instruction %d was not queued: proposal %d outcome %s. %s", d.Deferred, d.Number, d.Outcome, d.Reason)
+		reason := d.Reason
+		if d.ReasonCode != "" {
+			// Since 4.24 a failed deferred proposal names its reason by
+			// code; one written before keeps its words.
+			reason = f.proposalReason(scope, d)
+		}
+		return fmt.Sprintf("Deferred instruction %d was not queued: proposal %d outcome %s. %s", d.Deferred, d.Number, d.Outcome, reason)
 	}
 	not := "was not started"
 	if d.Action == "send" {
@@ -378,6 +384,24 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 		return []Row{{Event: e.Pos, Conv: conv, Message: surface.Message{Text: f.reopenedText(e.Scope, d.Workspace, d.Conversation)}}}, nil
 	case "start_chosen":
 		return f.chosenRows(ctx, r, e, conv)
+	case "agent_switch":
+		var d struct{ Agent, State, Reason string }
+		if err := json.Unmarshal(e.Data, &d); err != nil {
+			return nil, err
+		}
+		kind := agentSwitchLine(d.State)
+		if kind != agentSwitchPending && kind != agentSwitchNotApplied {
+			return nil, nil
+		}
+		language, err := f.ScopeLanguage(e.Scope)
+		if err != nil {
+			language = "en"
+		}
+		line, err := agentSwitchText(language, kind, d.Agent, d.Reason)
+		if err != nil {
+			return nil, err
+		}
+		return []Row{{Event: e.Pos, Conv: conv, Message: surface.Message{Text: line}}}, nil
 	case "session_replaced":
 		line, switched, err := f.agentSwitchedLine(ctx, e)
 		if err != nil {

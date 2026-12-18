@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // messageMutationResponse is what the transport read for one pending
@@ -32,7 +33,8 @@ const slackMessageNotFound = "message_not_found"
 // delete answer: HTTP 200, ok=false, error message_not_found. Everything
 // else, including that answer to an edit, returns a zero result and an error
 // wrapping errMessageMutationUncertain or errMessageMutationMismatch. Errors
-// hold no replacement text, body or service text.
+// hold no replacement text, body or service text. Both the result and the
+// updated-message object must be unambiguous JSON objects with exact keys.
 func decodeMessageMutationResponse(req messageMutationRequest, resp messageMutationResponse) (messageMutationResult, error) {
 	if req.ref.Conv.Channel == "" || req.ref.ID == "" || (req.op != messageEdit && req.op != messageDelete) {
 		return messageMutationResult{}, errMessageMutationInvalid
@@ -49,15 +51,20 @@ func decodeMessageMutationResponse(req messageMutationRequest, resp messageMutat
 	if resp.status != 200 {
 		return messageMutationResult{}, fmt.Errorf("slack: message mutation answered HTTP %d: %w", resp.status, errMessageMutationUncertain)
 	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(resp.body, &fields); err != nil || fields == nil {
-		return messageMutationResult{}, fmt.Errorf("slack: message mutation response is not a JSON object: %w", errMessageMutationUncertain)
+	fields, valid := mutationResponseObject(resp.body)
+	if !valid {
+		return messageMutationResult{}, fmt.Errorf("slack: message mutation response is not an unambiguous JSON object: %w", errMessageMutationUncertain)
 	}
 	ok, isBool := wireBool(fields["ok"])
 	if !isBool {
 		return messageMutationResult{}, fmt.Errorf("slack: message mutation response has no boolean ok: %w", errMessageMutationUncertain)
 	}
 	if !ok {
+		for _, key := range []string{"channel", "ts", "message"} {
+			if _, present := fields[key]; present {
+				return messageMutationResult{}, fmt.Errorf("slack: refused mutation response carries success fields: %w", errMessageMutationUncertain)
+			}
+		}
 		code, _ := wireString(fields["error"])
 		if code == slackMessageNotFound && req.op == messageDelete {
 			return messageMutationResult{op: req.op, ref: req.ref, state: messageMutationGone}, nil
@@ -78,8 +85,7 @@ func decodeMessageMutationResponse(req messageMutationRequest, resp messageMutat
 	message, hasMessage := fields["message"]
 	switch req.op {
 	case messageEdit:
-		var object map[string]json.RawMessage
-		if !hasMessage || json.Unmarshal(message, &object) != nil || object == nil {
+		if _, valid := mutationResponseObject(message); !hasMessage || !valid {
 			return messageMutationResult{}, fmt.Errorf("slack: edit response carries no updated message: %w", errMessageMutationMismatch)
 		}
 	case messageDelete:
@@ -88,6 +94,26 @@ func decodeMessageMutationResponse(req messageMutationRequest, resp messageMutat
 		}
 	}
 	return messageMutationResult{op: req.op, ref: req.ref, state: messageMutationApplied}, nil
+}
+
+// Reuse the merged post decoder's structural reader: it rejects duplicate
+// decoded keys, invalid UTF-8 and anything after the object. Refuse case
+// variants of recognized result/identity keys as well, even if the canonical
+// spelling is absent. Unknown fields remain opaque; nested message objects
+// receive the same checks when parsed, but content/author objects do not.
+func mutationResponseObject(raw []byte) (map[string]json.RawMessage, bool) {
+	fields, valid := postAckObject(raw)
+	if !valid {
+		return nil, false
+	}
+	for key := range fields {
+		for _, recognized := range []string{"ok", "error", "channel", "ts", "message", "thread_ts"} {
+			if key != recognized && strings.EqualFold(key, recognized) {
+				return nil, false
+			}
+		}
+	}
+	return fields, true
 }
 
 // wireBool and wireString accept only a JSON value of exactly that type.

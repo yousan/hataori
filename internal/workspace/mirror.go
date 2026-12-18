@@ -57,6 +57,36 @@ func localAddress(path string) string {
 	return "local:" + filepath.Clean(path)
 }
 
+// lockMirrorKey takes the exclusive lock that serializes work on one mirror,
+// waiting until ctx ends. The state directory must exist.
+func lockMirrorKey(ctx context.Context, state, key string) (*os.File, error) {
+	if err := os.MkdirAll(state, 0o700); err != nil {
+		return nil, err
+	}
+	lock, err := os.OpenFile(filepath.Join(state, key+".lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	for {
+		err = unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+		if err == nil {
+			return lock, nil
+		}
+		if !errors.Is(err, unix.EWOULDBLOCK) && !errors.Is(err, unix.EINTR) {
+			lock.Close()
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			lock.Close()
+			return nil, ctx.Err()
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+func unlockMirror(lock *os.File) { _ = unix.Flock(int(lock.Fd()), unix.LOCK_UN); _ = lock.Close() }
+
 // mirror returns a source and a function that releases its lock.
 func (m Maker) mirror(ctx context.Context, repo string) (string, func()) {
 	fallback := func() (string, func()) { return repo, func() {} }
@@ -71,27 +101,11 @@ func (m Maker) mirror(ctx context.Context, repo string) (string, func()) {
 	if os.MkdirAll(state, 0o700) != nil {
 		return fallback()
 	}
-	lock, err := os.OpenFile(filepath.Join(state, key+".lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	lock, err := lockMirrorKey(bounded, state, key)
 	if err != nil {
 		return fallback()
 	}
-	for {
-		err = unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB)
-		if err == nil {
-			break
-		}
-		if !errors.Is(err, unix.EWOULDBLOCK) && !errors.Is(err, unix.EINTR) {
-			lock.Close()
-			return fallback()
-		}
-		select {
-		case <-bounded.Done():
-			lock.Close()
-			return fallback()
-		case <-time.After(10 * time.Millisecond):
-		}
-	}
-	unlock := func() { _ = unix.Flock(int(lock.Fd()), unix.LOCK_UN); _ = lock.Close() }
+	unlock := func() { unlockMirror(lock) }
 	mirrors := filepath.Join(m.Root, "mirrors")
 	mirror, err := selectedMirrorPath(state, mirrors, key)
 	if err != nil {
