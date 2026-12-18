@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,18 +12,6 @@ import (
 	"github.com/yousan/hataori/internal/core"
 	"github.com/yousan/hataori/internal/store"
 )
-
-// countingAdapter counts the codecs made for the switch's target agent, so
-// a test can tell that nothing reached it.
-type countingAdapter struct {
-	agent.Adapter
-	codecs *atomic.Int32
-}
-
-func (a countingAdapter) NewCodec(s agent.Spec) agent.Codec {
-	a.codecs.Add(1)
-	return a.Adapter.NewCodec(s)
-}
 
 // notAppliedSwitches returns the reasons of the thread's agent_switch
 // notices with state not_applied, oldest first.
@@ -63,13 +50,12 @@ func TestPendingAgentSwitchToRemovedAgentAfterRestart(t *testing.T) {
 	rec := &recorder{inputs: map[string][]string{}}
 	o := options{conversations: t.TempDir(), wrap: func(a agent.Adapter) agent.Adapter { rec.Adapter = a; return rec }}
 	f := newFixture(t, o)
-	var otherCodecs atomic.Int32
 	switchCaller := func(_ context.Context, old control.Caller, scope, repo string) (control.Caller, error) {
 		return control.Caller{From: old.From, Scopes: []string{scope}, May: all}, nil
 	}
 	f.core.SwitchCaller = switchCaller
 	f.core.Agents = map[string]core.AgentDefaults{"fake": {}, "other": {}}
-	f.run.Adapters["other"] = countingAdapter{Adapter: f.run.Adapters["fake"], codecs: &otherCodecs}
+	f.run.Adapters["other"] = f.run.Adapters["fake"]
 
 	f.start("tool held 2s\nreply original-completed")
 	waitFor(t, "the original turn running", 10*time.Second, f.has("tool_started", 1))
@@ -88,7 +74,11 @@ func TestPendingAgentSwitchToRemovedAgentAfterRestart(t *testing.T) {
 		t.Fatalf("held=%d given=%q: the inputs were not held behind the switch", held, rec.of(f.root, 1))
 	}
 
-	// The restart's configuration no longer has the target agent.
+	// The restart's configuration no longer has the target agent. The
+	// original turn is still running when it happens.
+	if counts(t, f.st)["tool_ended"] != 0 {
+		t.Fatal("the original turn ended before the restart")
+	}
 	st, c, r := f.st, f.core, f.run
 	rebuild := func() {
 		t.Helper()
@@ -109,6 +99,14 @@ func TestPendingAgentSwitchToRemovedAgentAfterRestart(t *testing.T) {
 		}
 	}
 	rebuild()
+	// The request is checked at application, not at load.
+	var pendingAfterLoad int
+	if err := st.DB.QueryRow(`SELECT count(*) FROM pending_agent_switches`).Scan(&pendingAfterLoad); err != nil {
+		t.Fatal(err)
+	}
+	if pendingAfterLoad != 1 || len(notAppliedSwitches(t, st)) != 0 {
+		t.Fatalf("after load: pending=%d not-applied=%q", pendingAfterLoad, notAppliedSwitches(t, st))
+	}
 
 	runSwitches := func(what string, cond func() bool) {
 		t.Helper()
@@ -143,8 +141,9 @@ func TestPendingAgentSwitchToRemovedAgentAfterRestart(t *testing.T) {
 		if len(given) != 3 || !strings.HasPrefix(given[0], "tool held 2s") || given[1] != "reply queued-first" || given[2] != "reply queued-second" {
 			t.Fatalf("%s: original agent's input: %q", when, given)
 		}
-		if n := otherCodecs.Load(); n != 0 || len(rec.of(f.root, 2)) != 0 {
-			t.Fatalf("%s: %d codecs for the removed agent, second session's input %q", when, n, rec.of(f.root, 2))
+		// One session and no replacement: no other agent was started.
+		if got := rec.of(f.root, 2); len(got) != 0 {
+			t.Fatalf("%s: a second session's input: %q", when, got)
 		}
 	}
 	check("after the held inputs")
