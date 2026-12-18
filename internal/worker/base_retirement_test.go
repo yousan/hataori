@@ -128,6 +128,26 @@ func TestWorkerRetiresObsoleteCheckoutBases(t *testing.T) {
 	}
 	newest := strings.TrimSpace(f.git(f.seed, "rev-parse", "HEAD"))
 
+	// A zero retention never purges, so no base is retired at all.
+	f.r.workspaceConfig.RetentionSeconds = 0
+	if _, ok := f.r.baseRetirementInterval(); ok {
+		t.Fatal("a zero retention still runs the base retirement pass")
+	}
+	f.r.workspaceConfig.RetentionSeconds = 60
+	// A resident that is not ready leaves its root alone, as its requests do.
+	f.r.mu.Lock()
+	f.r.ready = false
+	f.r.mu.Unlock()
+	if !f.r.retireBases(context.Background()) {
+		t.Fatal("pass ended on an open resident")
+	}
+	if current, retiring := baseNames(); len(current) != 3 || len(retiring) != 0 || trashed() != 0 {
+		t.Fatalf("an unready resident retired bases: %v %v", current, retiring)
+	}
+	f.r.mu.Lock()
+	f.r.ready = true
+	f.r.mu.Unlock()
+
 	baseRetirementEvery = 20 * time.Millisecond
 	t.Cleanup(func() { baseRetirementEvery = 0 })
 	if _, err := f.r.Listen(); err != nil {

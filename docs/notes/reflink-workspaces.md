@@ -28,16 +28,17 @@ cannot be proven (unpushed refs, user data, a slow or unauthorized proof) stays
 in place as a `retiring-` entry and is tried again on the next pass; a person
 decides about it. Each failure is logged by the daemon.
 
-A worker resident runs the same pass on its own root while it serves, without
-holding the lock its requests take. It first purges the bases it retired
-earlier, once the worker's `retention_seconds` has passed, then runs
-`RetireBases` with the worker's removal proof (its declared independent
-destinations). A zero retention disables that purge, as it does for
-workspaces: retired bases then stay in `trash/`. The purge deletes only
-entries named by `RetireBases`; a registered workspace's trash
+A worker resident runs the same pass on its own root while it serves and is
+ready, without holding the lock its requests take. It first purges the bases
+it retired earlier, once the worker's `retention_seconds` has passed, then
+runs `RetireBases` with the worker's removal proof (its declared independent
+destinations). The purge deletes only time-named trash entries, which on a
+worker only `RetireBases` makes; a registered workspace's trash
 (`worker-<handle>`) still leaves only through the main's acknowledged purge.
-The worker has no log, so a base that cannot be proven stays as a `retiring-`
-entry without a message.
+A zero retention disables purge, so the pass does not run at all: retired
+bases would otherwise pile up in `trash/`, and reflink stops after three bases
+per mirror instead. The worker has no log, so a base that cannot be proven
+stays as a `retiring-` entry without a message.
 
 Each base keeps hardlinks to the mirror's pack files as they were when it was
 made. After the mirror repacks, the old packs stay on disk until the base is

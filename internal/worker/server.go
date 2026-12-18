@@ -118,9 +118,14 @@ func (r *Resident) Serve(ctx context.Context) error {
 	}()
 	// Reflink checkout bases built by this root's clones are retired here, as
 	// the daemon's purge pass does for its own root.
-	passCtx, stopPass := context.WithCancel(ctx)
-	defer stopPass()
-	go r.retireBasesPass(passCtx, r.baseRetirementInterval())
+	if every, ok := r.baseRetirementInterval(); ok {
+		passCtx, stopPass := context.WithCancel(ctx)
+		defer stopPass()
+		r.mu.Lock()
+		r.stopPass = stopPass
+		r.mu.Unlock()
+		go r.retireBasesPass(passCtx, every)
+	}
 	for {
 		c, err := ln.AcceptUnix()
 		if err != nil {

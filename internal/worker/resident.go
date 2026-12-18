@@ -124,9 +124,10 @@ type Resident struct {
 	socketInfo      os.FileInfo
 	connections     map[net.Conn]bool
 	workspaceConfig WorkspaceConfig
-	idle            *sync.Cond      // signalled when a slow operation ends
-	busy            map[string]bool // targetKey of each run a slow operation holds
-	inflight        int             // slow operations running without mu
+	idle            *sync.Cond         // signalled when a slow operation ends
+	busy            map[string]bool    // targetKey of each run a slow operation holds
+	inflight        int                // slow operations running without mu
+	stopPass        context.CancelFunc // ends Serve's base retirement pass
 }
 
 func Open(path string, expected workerproto.Binding, options Options) (_ *Resident, err error) {
@@ -489,6 +490,11 @@ func (r *Resident) Close() error {
 	}
 	r.closed = true
 	r.ready = false
+	if r.stopPass != nil {
+		// A removal proof the pass is running ends now, so Close does not
+		// wait for it below.
+		r.stopPass()
+	}
 	if r.listener != nil {
 		r.listener.Close()
 	}
