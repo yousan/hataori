@@ -274,8 +274,13 @@ func TestCoreTmuxEndsWithTestRun(t *testing.T) {
 					cmd.Run()
 				}
 			})
-			if len(report.Sockets) != 2 || len(report.Roles) < 4 {
+			if len(report.Sockets) != 2 {
 				t.Fatalf("report %+v", report)
+			}
+			for _, role := range []string{"screen server", "screen pane", "input server", "input pane"} {
+				if _, ok := report.Roles[role]; !ok {
+					t.Fatalf("the report has no %s: %+v", role, report)
+				}
 			}
 			if c.name == "kill" {
 				if err := run.Process.Kill(); err != nil {

@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -117,11 +118,14 @@ func startCoreTmux(t *testing.T, newSession ...string) *coreTmux {
 			lifeEnd.Close()
 			select {
 			case err := <-done:
-				<-read
+				select {
+				case <-read:
+				case <-time.After(5 * time.Second):
+				}
 				if err != nil {
 					t.Errorf("tmux monitor: %v\n%s", err, log.String())
 				}
-			case <-time.After(45 * time.Second):
+			case <-time.After(75 * time.Second): // past the monitor's own bounds
 				t.Error("the tmux monitor did not end")
 			}
 		})
@@ -175,6 +179,10 @@ func TestCoreTmuxMonitor(t *testing.T) {
 		t.Fatal("no inherited test-run lifetime pipe")
 	}
 	unix.CloseOnExec(3)
+	// A test run that dies before reading the ready line leaves its
+	// stdout without a reader: a write there must not end the monitor
+	// before it ended the server.
+	signal.Ignore(syscall.SIGPIPE)
 	say := func(r coreTmuxReady) {
 		b, _ := json.Marshal(r)
 		os.Stdout.Write(append(b, '\n'))
