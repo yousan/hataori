@@ -254,10 +254,10 @@ func (g *LoopGuard) supervisorReset(ctx context.Context, w control.ThreadID) (ui
 	// before the thread was recorded (thread 0) was held in the own thread.
 	// Another thread may hold at the last position read, as a hold writes no
 	// event, so that position is read again: applying a boundary twice is a
-	// no-op.
+	// no-op. A boundary at 0, before any event, resets nothing.
 	rows, err = g.Core.Store.DB.QueryContext(ctx, `SELECT h.pos, h.thread, coalesce(t.kind, '') FROM supervisor_held_resets h
   LEFT JOIN threads t ON t.id = h.thread
-  WHERE h.scope = ? AND h.pos >= ? ORDER BY h.pos, h.thread`, g.Scope, int64(cursor.heldScanned))
+  WHERE h.scope = ? AND h.pos >= ? AND h.pos > 0 ORDER BY h.pos, h.thread`, g.Scope, int64(cursor.heldScanned))
 	if err != nil {
 		return 0, fmt.Errorf("supervisor: loop guard: %w", err)
 	}
