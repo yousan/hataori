@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/yousan/hataori/internal/holder"
 	"github.com/yousan/hataori/internal/holder/tmux"
 	"github.com/yousan/hataori/internal/proctest"
@@ -30,6 +32,7 @@ import (
 type closedTerminal struct {
 	prog, socket, dir, gate string
 	pid                     int // the held pane's
+	role                    int // the tmux-server role's
 	on                      func(args ...string) []byte
 }
 
@@ -55,7 +58,7 @@ func newClosedTerminal(t *testing.T) *closedTerminal {
 		return out
 	}
 	t.Cleanup(func() { exec.Command(prog, "-S", socket, "kill-server").Run() })
-	endTmuxServerWithTest(t, prog, socket)
+	role := endTmuxServerWithTest(t, prog, socket)
 	dir := filepath.Join(root, "state")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -71,7 +74,7 @@ func newClosedTerminal(t *testing.T) *closedTerminal {
 	// Keep the private server alive even if the regression removes the
 	// held pane, so cleanup can still verify the agent's server parent.
 	on("new-session", "-d", "-s", "sentinel", "exec sleep 600")
-	return &closedTerminal{prog: prog, socket: socket, dir: dir, gate: gate, pid: pid, on: on}
+	return &closedTerminal{prog: prog, socket: socket, dir: dir, gate: gate, pid: pid, role: role, on: on}
 }
 
 // This test uses a private server and a gate so the runner records the
@@ -173,8 +176,9 @@ const tmuxServerRole = "tmux-server"
 // own, as the role that ends the private tmux server on socket once the
 // test ends, however it ends. The role reads a pipe whose only write end
 // this test run holds: the kernel closes it with the run, and so does the
-// test's cleanup, which waits for the role to end the server.
-func endTmuxServerWithTest(t *testing.T, prog, socket string) {
+// test's cleanup, which waits for the role to end the server. It returns
+// the role's pid.
+func endTmuxServerWithTest(t *testing.T, prog, socket string) int {
 	t.Helper()
 	r, w, err := os.Pipe() // close-on-exec: no tmux client or server holds w
 	if err != nil {
@@ -202,6 +206,7 @@ func endTmuxServerWithTest(t *testing.T, prog, socket string) {
 			t.Error("the private tmux server's role did not end")
 		}
 	})
+	return cmd.Process.Pid
 }
 
 // endTmuxServer is the tmux-server role. Once the pipe on fd 3 closes, it
@@ -210,13 +215,20 @@ func endTmuxServerWithTest(t *testing.T, prog, socket string) {
 // killed with the process groups they lead, and then the server. Nothing
 // else is signalled. A tmux client that the test run started just before it
 // died may still be starting the server, so the role looks for a few
-// seconds before it ends with no server to end.
+// seconds before it ends with no server to end. Started without the pipe,
+// it ends at once and signals nothing.
 func endTmuxServer(prog, socket string) int {
 	lifetime := os.NewFile(3, "test run")
-	if lifetime == nil {
+	st, err := lifetime.Stat()
+	if err != nil || st.Mode()&os.ModeNamedPipe == 0 {
 		return 2
 	}
-	io.Copy(io.Discard, lifetime)
+	if flags, err := unix.FcntlInt(lifetime.Fd(), unix.F_GETFL, 0); err != nil || flags&unix.O_ACCMODE != unix.O_RDONLY {
+		return 2
+	}
+	if _, err := io.Copy(io.Discard, lifetime); err != nil {
+		return 2
+	}
 	dir, err := os.MkdirTemp("", "runner-tmux-")
 	if err != nil {
 		return 1
@@ -262,8 +274,8 @@ const closedTerminalLeftEnv = "HATAORI_RUNNER_CLOSED_TERMINAL_LEFT"
 
 // closedTerminalReport names the processes of a closed-terminal fixture.
 type closedTerminalReport struct {
-	Socket                 string
-	Server, Held, Sentinel int
+	Socket                       string
+	Server, Held, Sentinel, Role int
 }
 
 // TestClosedTerminalFixtureLeftRunning is run only by
@@ -289,7 +301,7 @@ func TestClosedTerminalFixtureLeftRunning(t *testing.T) {
 			t.Fatalf("the held pane does not sleep: %q", b)
 		}
 	}
-	report := closedTerminalReport{Socket: c.socket, Held: c.pid}
+	report := closedTerminalReport{Socket: c.socket, Held: c.pid, Role: c.role}
 	var err error
 	if report.Server, err = strconv.Atoi(strings.TrimSpace(string(c.on("display-message", "-p", "-t", "=held:", "#{pid}")))); err != nil {
 		t.Fatal(err)
@@ -312,7 +324,8 @@ func TestClosedTerminalFixtureLeftRunning(t *testing.T) {
 }
 
 // The closed-terminal fixture's private server, the held pane's sleep that
-// ignores SIGHUP and the sentinel pane's sleep end once the test binary
+// ignores SIGHUP, the sentinel pane's sleep and the role that ends them
+// all end once the test binary
 // that started them ended by its timeout or was killed, neither of which
 // runs the test's cleanups; another test's private server and an unrelated
 // process are left alone (#2955).
@@ -349,7 +362,7 @@ func TestClosedTerminalFixtureEndsWithTestRun(t *testing.T) {
 			out := t.TempDir()
 			timeout := "10m"
 			if end == "timeout" {
-				timeout = "20s"
+				timeout = "30s"
 			}
 			cmd := exec.Command(os.Args[0], "-test.run=^TestClosedTerminalFixtureLeftRunning$", "-test.timeout="+timeout)
 			cmd.Env = append(os.Environ(), closedTerminalLeftEnv+"="+out)
@@ -383,7 +396,7 @@ func TestClosedTerminalFixtureEndsWithTestRun(t *testing.T) {
 					t.Fatalf("the fixture did not start:\n%s", logged())
 				}
 			}
-			left := map[string]int{"server": report.Server, "held sleep": report.Held, "sentinel sleep": report.Sentinel}
+			left := map[string]int{"server": report.Server, "held sleep": report.Held, "sentinel sleep": report.Sentinel, "tmux-server role": report.Role}
 			leftStart := map[string]time.Time{}
 			for name, pid := range left {
 				start, ok := proctest.Start(pid)
