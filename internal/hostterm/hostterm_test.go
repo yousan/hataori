@@ -348,6 +348,7 @@ func readFile(t *testing.T, name string) []byte {
 // a session host does: it keeps the controlling side.
 func ptySleep(t *testing.T) *exec.Cmd {
 	t.Helper()
+	record := fixtureDir(t, "hhp")
 	cmd := exec.Command("sleep", "600")
 	m, err := pty.Start(cmd)
 	if err != nil {
@@ -356,7 +357,7 @@ func ptySleep(t *testing.T) *exec.Cmd {
 	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait(); m.Close() })
 	// It ends by hangup when the test run ends, unless the run ignores
 	// SIGHUP, as under nohup: the monitor ends it then.
-	recordFixtureProcess(t, cmd.Process.Pid)
+	recordFixtureProcess(t, record, cmd.Process.Pid)
 	return cmd
 }
 

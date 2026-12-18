@@ -256,8 +256,10 @@ func socketServer(path string) (fixtureProcess, bool) {
 const fixtureProcessFile = "process.json"
 
 // recordFixtureProcess has the monitor end process pid, and what runs
-// under it, should the test run end first.
-func recordFixtureProcess(t *testing.T, pid int) {
+// under it, should the test run end first. dir is from fixtureDir, made
+// before the process started, so that its removal comes after the
+// process's own cleanup.
+func recordFixtureProcess(t *testing.T, dir string, pid int) {
 	t.Helper()
 	p, ok := fixtureIdentity(pid)
 	if !ok {
@@ -267,7 +269,6 @@ func recordFixtureProcess(t *testing.T, pid int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := fixtureDir(t, "hhp")
 	if err := os.WriteFile(filepath.Join(dir, "."+fixtureProcessFile), b, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -288,7 +289,7 @@ func recordedProcess(path string) (fixtureProcess, bool) {
 	if json.Unmarshal(b, &p) != nil || p.PID == os.Getpid() || p.PID == os.Getppid() {
 		return fixtureProcess{}, false
 	}
-	return p, p.PID > 1 && p.matches()
+	return p, p.PID > 1 && p.matches() && !proctest.Ended(p.PID)
 }
 
 // stoppedPS reports whether ps shows process p stopped by a signal.
@@ -307,6 +308,9 @@ func freezeFixtureTree(p fixtureProcess, frozen *[]fixtureProcess) error {
 		return nil
 	}
 	if !p.signal(syscall.SIGSTOP) {
+		if ended, _ := p.ended(); ended {
+			return nil // ended since it was looked at
+		}
 		return fmt.Errorf("cannot stop process %d", p.PID)
 	}
 	*frozen = append(*frozen, p)

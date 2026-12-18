@@ -246,10 +246,13 @@ func endsWithTheTestRun(t *testing.T, self, end string) {
 			t.Fatalf("the test run is not ready:\n%s", runLog())
 		}
 	}
-	// Whatever happens below, leave nothing of it running.
+	// Whatever happens below, leave nothing of it running. The monitor
+	// ends itself once the run is gone, and removes its directory then.
 	t.Cleanup(func() {
-		for _, p := range report.Roles {
-			p.signal(syscall.SIGKILL)
+		for role, p := range report.Roles {
+			if role != "monitor" {
+				p.signal(syscall.SIGKILL)
+			}
 		}
 	})
 	r := report.Roles
