@@ -1664,10 +1664,11 @@ func (r *Runner) revalidatePending(lv *live, pending int64, answer bool) error {
 				}
 				return err
 			}
-			data, _ := json.Marshal(map[string]any{"action": "pending input", "state": "refused", "reason": "authorization or scope changed; queued delivery was withdrawn"})
+			code, reason := core.QueuedRefusalReason(core.PendingWithdrawn)
+			data, _ := json.Marshal(map[string]any{"action": "pending input", "state": "refused", "reason": reason, "reason_code": code})
 			recordErr := r.Store.Update(context.Background(), func(tx *store.Tx) error {
 				if answer {
-					return r.refusePendingAnswerTx(context.Background(), tx, lv.id, pending, "authorization or scope changed; queued answer was withdrawn")
+					return r.refusePendingAnswerTx(context.Background(), tx, lv.id, pending, core.AnswerWithdrawn)
 				}
 				var id control.ThreadID
 				if e := tx.QueryRowContext(context.Background(), `SELECT thread_id FROM sessions WHERE id=?`, lv.id).Scan(&id); e != nil {

@@ -18,8 +18,12 @@ func (c *codec) toolEvents(kind agent.Kind, p payload) Actions {
 		e.Summary = toolSummary(c.spec.Dir, p)
 	}
 	a := c.events(e)
-	if p.ToolName == "TodoWrite" && p.AgentID == "" && activity.SafeArguments(p.ToolInput) {
-		if plan, ok := todoPlan(p.ToolInput); ok {
+	if p.ToolName == "TodoWrite" && p.AgentID == "" {
+		// A withheld checklist clears the plan: keeping the earlier one
+		// would show a stale plan as the current one.
+		if !activity.SafeArguments(p.ToolInput) {
+			a.Events = append(a.Events, agent.Event{Kind: agent.PlanUpdated})
+		} else if plan, ok := todoPlan(p.ToolInput); ok {
 			a.Events = append(a.Events, agent.Event{Kind: agent.PlanUpdated, Text: plan})
 		}
 	}
