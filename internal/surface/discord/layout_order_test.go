@@ -163,9 +163,10 @@ func TestLayoutOrder(t *testing.T) {
 				g.channels[ch.ID] = ch
 			}
 			d := &Driver{guilds: map[snowflake.ID]*guildLayout{guild: g}}
-			// Layout reads the channels out of a map, whose order differs
-			// from call to call, so a tie the comparators did not break
-			// would come out in either order: ask many times.
+			// The cases list tied channels out of the expected order, so a
+			// tie the comparators did not break shows in the result. Layout
+			// also reads them out of a map, whose order may differ from call
+			// to call: ask many times, so no lucky order hides it.
 			for range 64 {
 				got, err := d.Layout(context.Background())
 				if err != nil {
