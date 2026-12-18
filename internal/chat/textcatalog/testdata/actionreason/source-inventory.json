@@ -284,9 +284,10 @@
     },
     {
       "id": "actionreason.proposal.deferred_changed",
+      "code": "deferred_changed",
       "path": "internal/core/deferred_proposal.go",
       "symbol": "answerProposal",
-      "statement": "outcome, reason = proposalFailed, \"deferred authorization or target changed\"",
+      "statement": "outcome, reason = proposalFailed, proposalReason{\"deferred_changed\", nil, \"deferred authorization or target changed\"}",
       "expression": "\"deferred authorization or target changed\"",
       "when": "an approved deferred proposal whose authorityTx or targetTx refused",
       "bindings": {},
@@ -295,7 +296,17 @@
         {
           "path": "internal/chat/show.go",
           "symbol": "proposalDone",
-          "expression": "fmt.Sprintf(\"Deferred instruction %d was not queued: proposal %d outcome %s. %s\", d.Deferred, d.Number, d.Outcome, d.Reason)"
+          "expression": "fmt.Sprintf(\"Deferred instruction %d was not queued: proposal %d outcome %s. %s\", d.Deferred, d.Number, d.Outcome, reason)"
+        },
+        {
+          "path": "internal/chat/show.go",
+          "symbol": "proposalDone",
+          "expression": "f.proposalReason(scope, d)"
+        },
+        {
+          "path": "internal/chat/proposal_reason.go",
+          "symbol": "proposalReason",
+          "expression": "catalog.Render(id, language, params)"
         }
       ]
     },
@@ -491,7 +502,7 @@
     {
       "path": "internal/core/deferred_proposal.go",
       "symbol": "answerProposal",
-      "statement": "outcome, reason, next := proposalRefused, \"\", \"refused\"",
+      "statement": "outcome, reason, next := proposalRefused, proposalReason{}, \"refused\"",
       "why": "refused by a person (or approval succeeded): no reason text; the refused/queued wrappers are owned by #1760 / PR #1768"
     },
     {
