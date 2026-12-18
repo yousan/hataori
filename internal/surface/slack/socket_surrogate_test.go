@@ -24,22 +24,22 @@ var socketSurrogateUnpaired = []struct{ name, escape string }{
 	{"lone low", `\udc00`},
 	{"lone low, upper case", `\uDFFF`},
 	{"high before a plain character", `\ud83dx`},
-	{"high before a non-surrogate escape", `\ud83dA`},
+	{"high before a non-surrogate escape", `\ud83d\u0041`},
 	{"high before another high", `\ud83d\ud83d`},
 	{"reversed pair", `\ude00\ud83d`},
 	{"high before an escaped quote", `\ud83d\"`},
-	{"pair then lone low", `😀\ude00`},
+	{"pair then lone low", `\ud83d\ude00\ude00`},
 }
 
 // socketSurrogateValid are escape sequences whose decoded text is exact, so
 // they must keep decoding: complete pairs, an escaped U+FFFD, a literal U+FFFD
 // and an escaped backslash that only looks like the start of an escape.
 var socketSurrogateValid = []struct{ name, escape, decoded string }{
-	{"pair", `😀`, "\U0001F600"},
-	{"pair, upper case", `😀`, "\U0001F600"},
-	{"highest pair", `􏿿`, "\U0010FFFF"},
-	{"escaped U+FFFD", `�`, "�"},
-	{"literal U+FFFD", "�", "�"},
+	{"pair", `\ud83d\ude00`, "\U0001F600"},
+	{"pair, upper case", `\uD83D\uDE00`, "\U0001F600"},
+	{"highest pair", `\udbff\udfff`, "\U0010FFFF"},
+	{"escaped U+FFFD", `\ufffd`, "\uFFFD"},
+	{"literal U+FFFD", "\uFFFD", "\uFFFD"},
 	{"escaped backslash before u", `\\ud800`, `\ud800`},
 }
 
@@ -103,7 +103,7 @@ func TestSocketSurrogateValidEscapesStillDecode(t *testing.T) {
 // keeps them apart by refusing the unpaired ones.
 func TestSocketSurrogateIdentitiesDoNotCollapse(t *testing.T) {
 	for _, p := range socketUTF8Positions() {
-		escaped := p.mutate(t, `�`)
+		escaped := p.mutate(t, `\ufffd`)
 		high := p.mutate(t, `\ud800`)
 		low := p.mutate(t, `\udc00`)
 		lenient := socketUTF8Lenient(t, p, escaped)
@@ -156,7 +156,7 @@ func TestSocketSurrogateExchangeAdmitsNothing(t *testing.T) {
 		if event.name != "event event_id" {
 			t.Fatalf("position %q is not the event identity", event.name)
 		}
-		out, err := exchangeSocketEvent(context.Background(), d, deliveryWorkspace, deliveryConv, event.mutate(t, `😀`), write)
+		out, err := exchangeSocketEvent(context.Background(), d, deliveryWorkspace, deliveryConv, event.mutate(t, `\ud83d\ude00`), write)
 		if err != nil || out.Status != eventDeliveryDispatched {
 			t.Fatalf("valid pair: %+v, %v; want dispatched", out, err)
 		}
