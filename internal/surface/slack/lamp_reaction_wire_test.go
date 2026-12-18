@@ -206,6 +206,8 @@ func TestLampReactionUncertainAnswersWriteOnce(t *testing.T) {
 	okAndError.body = bytes.Join([][]byte{bytes.TrimSuffix(add.resp.body, []byte("}")), duplicate.resp.body[len(`{"ok":false,`):]}, []byte(","))
 	stringOK := add.resp
 	stringOK.body = bytes.Replace(add.resp.body, []byte("true"), []byte(`"true"`), 1)
+	stringRefusal := duplicate.resp
+	stringRefusal.body = bytes.Replace(duplicate.resp.body, []byte("false"), []byte(`"false"`), 1)
 	trailing := add.resp
 	trailing.body = append(append([]byte{}, add.resp.body...), add.resp.body...)
 	otherStatus := add.resp
@@ -224,6 +226,7 @@ func TestLampReactionUncertainAnswersWriteOnce(t *testing.T) {
 		{"case variant of ok", add, caseVariant},
 		{"ok and an error", add, okAndError},
 		{"string ok", add, stringOK},
+		{"already_reacted with string ok", add, stringRefusal},
 		{"trailing data", add, trailing},
 		{"another HTTP status", add, otherStatus},
 		{"transport error", add, lampReactionResponse{err: errors.New("connection reset")}},
@@ -250,5 +253,11 @@ func TestLampReactionUncertainAnswersWriteOnce(t *testing.T) {
 			t.Errorf("%s: applyLamps = %v, want incomplete and uncertain", tc.name, err)
 		}
 		checkLampReport(t, report, nil, []lampIntent{intent})
+	}
+
+	// A canceled read keeps its cause so the caller can tell it apart.
+	intent := capturedLampIntent(t, add)
+	if _, err := classifyLampReaction(intent, lampReactionResponse{err: context.Canceled}); !errors.Is(err, context.Canceled) {
+		t.Errorf("canceled read: err = %v, want context.Canceled kept", err)
 	}
 }
