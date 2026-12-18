@@ -120,7 +120,7 @@ func (r *Resident) Serve(ctx context.Context) error {
 	// the daemon's purge pass does for its own root.
 	passCtx, stopPass := context.WithCancel(ctx)
 	defer stopPass()
-	go r.retireBasesPass(passCtx)
+	go r.retireBasesPass(passCtx, r.baseRetirementInterval())
 	for {
 		c, err := ln.AcceptUnix()
 		if err != nil {
