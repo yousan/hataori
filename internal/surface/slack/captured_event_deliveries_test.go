@@ -147,13 +147,8 @@ func TestVerifiedEventExchangeEveryCapturedDelivery(t *testing.T) {
 				}()
 				results := map[string]<-chan eventDeliveryResult{}
 				acks := map[string]int{} // envelope ID -> ACKs written
-				releaseSink := func() {
-					if time.Since(start) >= capturedSinkHold {
-						t.Fatalf("replay outlasted the sink hold: %v", time.Since(start))
-					}
-					time.Sleep(time.Until(start.Add(capturedSinkHold)))
-					close(release)
-					released = true
+				// ended checks that every dispatched event has completed.
+				ended := func() {
 					synctest.Wait()
 					for id, result := range results {
 						select {
@@ -167,6 +162,15 @@ func TestVerifiedEventExchangeEveryCapturedDelivery(t *testing.T) {
 						delete(results, id)
 					}
 				}
+				releaseSink := func() {
+					if time.Since(start) >= capturedSinkHold {
+						t.Fatalf("replay outlasted the sink hold: %v", time.Since(start))
+					}
+					time.Sleep(time.Until(start.Add(capturedSinkHold)))
+					close(release)
+					released = true
+					ended()
+				}
 
 				for _, c := range deliveries {
 					if c.name == run.afterRelease {
@@ -176,13 +180,31 @@ func TestVerifiedEventExchangeEveryCapturedDelivery(t *testing.T) {
 					tr.mu.Lock()
 					before := len(tr.entries)
 					tr.mu.Unlock()
-					sent := time.Now()
-					out, err := exchangeVerifiedSocketEvent(ctx, d, run.team, c.conv, socketBody(t, c.name),
-						socketEventWriter(t, &tr, c.name, c.ack, nil))
-					if took := time.Since(sent); took >= time.Second {
-						t.Fatalf("%s: ACK within one second: took %v", c.name, took)
+					// The exchange runs beside this goroutine, so an ACK that
+					// waits for the blocked sink fails here, not as a deadlock.
+					type exchanged struct {
+						out  eventDeliveryOutcome
+						err  error
+						took time.Duration
 					}
+					returned := make(chan exchanged, 1)
+					go func() {
+						sent := time.Now()
+						out, err := exchangeVerifiedSocketEvent(ctx, d, run.team, c.conv, socketBody(t, c.name),
+							socketEventWriter(t, &tr, c.name, c.ack, nil))
+						returned <- exchanged{out, err, time.Since(sent)}
+					}()
 					synctest.Wait()
+					var r exchanged
+					select {
+					case r = <-returned:
+					default:
+						t.Fatalf("%s: ACK within one second: the exchange has not returned while the sink is blocked", c.name)
+					}
+					if r.took >= time.Second {
+						t.Fatalf("%s: ACK within one second: took %v", c.name, r.took)
+					}
+					out, err := r.out, r.err
 
 					// ACK before the next delivery and before any sink call completes.
 					tr.mu.Lock()
@@ -215,7 +237,9 @@ func TestVerifiedEventExchangeEveryCapturedDelivery(t *testing.T) {
 						if err != nil || out.Status != eventDeliveryDispatched || out.Result == nil {
 							t.Fatalf("%s: first delivery of %s: outcome %+v, %v; want dispatched", c.name, id, out, err)
 						}
-						deliveryPending(t, out.Result)
+						if !released {
+							deliveryPending(t, out.Result)
+						}
 						results[id] = out.Result
 						continue
 					}
@@ -230,6 +254,7 @@ func TestVerifiedEventExchangeEveryCapturedDelivery(t *testing.T) {
 				if !released {
 					releaseSink()
 				}
+				ended() // first deliveries received after the release, if any
 
 				if run.repeated[0] != "" {
 					id := decodeSocketCapture(t, run.repeated[0]).AckID
