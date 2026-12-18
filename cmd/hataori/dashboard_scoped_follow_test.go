@@ -130,8 +130,8 @@ func TestDashboardScopedTreeAndOverviewFollowEvents(t *testing.T) {
 	}
 
 	// 1. The tree: a turn that says the marker, then runs a tool, so the
-	// thread is running while its last output is the marker. The state and
-	// the last output are each timed on their own.
+	// thread stays running for a while. The state and the last output are
+	// each timed on their own.
 	before := time.Now().Add(-time.Second)
 	if err := c.Send(ctx, in, "k-tree", control.Input{Text: "reply " + treeMark + "\ntool long 5s"}, control.Refuse); err != nil {
 		t.Fatal(err)
