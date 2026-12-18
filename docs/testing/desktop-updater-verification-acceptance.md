@@ -103,7 +103,8 @@ manifests and normalized facts, not captured release artifacts; that is all
 layer 1 can claim.
 
 Short names: **MJ** `update-manifest.test.mjs`, **MG** `desktopmanifest`
-`decode_test.go`, **PL** `update-payload.test.mjs`, **CP**
+`decode_test.go`, **PL** `update-payload.test.mjs`, **PE**
+`update-payload-empty-chunk.test.mjs`, **CP**
 `update-compatibility.test.mjs`, **OB** `update-observation.test.mjs`,
 **ST** `update-status.test.mjs`. CP cases are the named entries of its
 `cases` table; OB change cases run as `refuses <name> change during a host
@@ -198,7 +199,7 @@ mutant. Record the exact edit, the command and the failing test output.
 | Byte bound and shared-backing refusal | MJ `enforces UTF-8, complete JSON, and inclusive byte bound`, `bounds actual bytes and refuses backing that can grow concurrently`; MG `TestByteBound` | No: manual mutation |
 | Digest comparison in `verifyUpdatePayload` | PL `empty, truncated, changed and growing streams never succeed` | No: manual mutation |
 | Final length check (`total !== byteLength`) | PL `matching digest cannot excuse a shorter stream than the declared length`, `uses actual typed-array bytes rather than overridable size properties` | No: manual mutation |
-| Per-chunk size check (`size === 0 \|\| size > limit ...`) | PL `reader chunks larger than the requested bound are refused after one read` | No: manual mutation; see the note below |
+| Per-chunk size check (`size === 0 \|\| size > limit ...`) | PL `reader chunks larger than the requested bound are refused after one read`; for `size === 0 \|\|`, PE `an empty non-final chunk is refused after one read even when valid bytes follow` | No: manual mutation; see the note below |
 | EOF probe (`if (size) throw`) | PL `bytes on the end-of-stream read after a complete payload are refused` | No: manual mutation |
 | Each final recheck in `collectUpdateObservation` (generation, candidate, selection, hosts) | OB change case with that reason | No: manual mutation |
 | `projectUpdateStatus`'s binding check (instance, attempt, revision, phase) | ST `same-release stale observations from another instance attempt revision or phase cannot show progress` | No: manual mutation |
@@ -210,7 +211,12 @@ A trial during preparation (not an execution record) removed each
 checks, and each `projectUpdateStatus` binding/identity check one at a time:
 each made the tests named above fail. Removing the per-chunk size check did
 not: the payload suite never finished, because a reader returning empty
-chunks then loops. Run every mutant under a wall-clock limit (for example
+chunks then loops. PE now covers the `size === 0 ||` part: its reader returns
+one empty non-final chunk and then the valid payload, so with that clause
+removed verification succeeds and PE fails at once with `Missing expected
+rejection.` (a trial, not an execution record). PL's stalled-reader case
+still loops under that mutant, so run PE on its own for this row. Run every
+mutant under a wall-clock limit (for example
 `timeout 90`). A run that times out is not its named check failing; record it
 `FAIL` for that row and report the gap on #1297.
 
