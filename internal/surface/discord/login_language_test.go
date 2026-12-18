@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -52,15 +53,25 @@ func TestLoginJapaneseCapturedRequestShape(t *testing.T) {
 		return strings.TrimRight(b.String(), "\n")
 	}
 	threads := []string{"#41 ログイン切れの調査", "#42"}
+	// The sign-in link an agent printed, from its captured login output.
+	out, err := os.ReadFile("../../agent/claudecode/testdata/2.1.322/login/stdout.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := regexp.MustCompile(`https://\S+`).FindString(string(out))
+	if link == "" {
+		t.Fatal("no sign-in link in the captured login output")
+	}
 	signIn := []string{
-		render("ja", "login.outage.sign_in", map[string]string{"link": "https://example.invalid/oauth/authorize?code=true"}),
+		render("ja", "login.outage.sign_in", map[string]string{"link": link}),
 		render("ja", "login.outage.show_code", map[string]string{"code": "ABCD-EFGH"}),
 		render("ja", "login.outage.send_code_until", map[string]string{"time": "12:34 UTC"}),
 	}
-	// Many stopped threads with titles as long as a Discord thread name.
+	// Many stopped threads with the longest titles: core cuts a title to
+	// 80 bytes, and 80 one-byte characters are the most UTF-16 code units.
 	many := make([]string, 40)
 	for i := range many {
-		many[i] = fmt.Sprintf("#%d %s", 1000+i, strings.Repeat("長", maxTitle))
+		many[i] = fmt.Sprintf("#%d %s", 100000+i, strings.Repeat("x", 80))
 	}
 	// newLink is the choice the front end offers; wantLabel is what the
 	// request must carry.
@@ -153,19 +164,25 @@ func TestLoginJapaneseCapturedRequestShape(t *testing.T) {
 		}
 		check(c.name, "post", body, c.text, c.buttons)
 
+		before = len(r.requests(editKey))
 		if err := d.Edit(context.Background(), ref, m); err != nil {
 			t.Fatalf("%s: edit: %v", c.name, err)
 		}
 		edits := r.requests(editKey)
+		if len(edits) != before+1 {
+			t.Fatalf("%s: edit: %d requests, want one", c.name, len(edits)-before)
+		}
 		body, files = content(t, edits[len(edits)-1])
 		if len(files) != 0 {
 			t.Fatalf("%s: edit carried files %v", c.name, files)
 		}
 		check(c.name, "edit", body, c.text, c.buttons)
 	}
-	// The long alert names only the first threads and counts the rest.
+	// The long alert names only the first threads and counts the rest. This
+	// checks the test's own compose: the front end's composer is not
+	// reachable from this package.
 	long := cases[len(cases)-1].text
-	if !strings.Contains(long, render("ja", "login.outage.more_threads", map[string]string{"count": "25"})) || strings.Contains(long, "#1015 ") {
+	if !strings.Contains(long, render("ja", "login.outage.more_threads", map[string]string{"count": "25"})) || strings.Contains(long, "#100015 ") || !strings.Contains(long, link) {
 		t.Fatalf("many threads: listing: %q", long)
 	}
 	// The labels checked are the Japanese ones, not the English catalog's.
