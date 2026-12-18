@@ -341,10 +341,13 @@ func TestPluginThatKeepsFailingIsToldOnce(t *testing.T) {
 // SIGTERM, nor what it started.
 func TestDaemonStopLeavesNoPluginProcess(t *testing.T) {
 	t.Parallel()
+	// Both loops end once this test binary is gone, as no cleanup of the
+	// test then stops them (#2902).
+	whileTestRuns := fmt.Sprintf("while kill -0 %d 2>/dev/null; do sleep 1; done", os.Getpid())
 	stubborn, sum1 := writePlugin(t, "stubborn", `trap '' TERM
-sh -c 'trap "" TERM; echo $$ > "$HATAORI_PLUGIN_STATE/child.tmp"; mv "$HATAORI_PLUGIN_STATE/child.tmp" "$HATAORI_PLUGIN_STATE/child"; while :; do sleep 1; done' &
+sh -c 'trap "" TERM; echo $$ > "$HATAORI_PLUGIN_STATE/child.tmp"; mv "$HATAORI_PLUGIN_STATE/child.tmp" "$HATAORI_PLUGIN_STATE/child"; `+whileTestRuns+`' &
 echo $$ > "$HATAORI_PLUGIN_STATE/pid.tmp"; mv "$HATAORI_PLUGIN_STATE/pid.tmp" "$HATAORI_PLUGIN_STATE/pid"
-while :; do sleep 1; done`)
+`+whileTestRuns)
 	polite, sum2 := writePlugin(t, "polite", `echo $$ > "$HATAORI_PLUGIN_STATE/pid.tmp"; mv "$HATAORI_PLUGIN_STATE/pid.tmp" "$HATAORI_PLUGIN_STATE/pid"; exec sleep 600`)
 	r := newChatRoot(t, func(cfg map[string]any) {
 		cfg["plugins"] = []map[string]any{pluginEntry("stubborn", stubborn, sum1), pluginEntry("polite", polite, sum2)}
