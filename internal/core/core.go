@@ -1965,8 +1965,9 @@ func (a *api) start(ctx context.Context, r control.StartRequest, kind control.Th
 		}
 		if line != "" {
 			// The first input begins with the outside line, as any later
-			// input of a marked conversation does.
-			kept.Context = line + kept.Context
+			// input of a marked conversation does. An input that waits for
+			// a place is a confined thread's, whose launch adds the line of
+			// the marks it has by then.
 			if !cut {
 				first.Context = line + first.Context
 				if fi, err = json.Marshal(first); err != nil {

@@ -664,10 +664,14 @@ func TestOutsideApprovedStartMarksTheWorker(t *testing.T) {
 // clean send leaves the marks in place (#2906).
 func TestOutsideApprovedSendMarksTheWorker(t *testing.T) {
 	ctx := context.Background()
-	f, proposer, asksIn, target := proposalFixture(t)
+	f, _, asksIn, target := proposalFixture(t)
 	r := &marksAtDeliver{fakeRunner: f.runner, c: f.core}
 	f.core.Runner = r
-	markOutside(t, f.core, asksIn, "")
+	// As for the start: only the proposing wake's conversation is marked.
+	wake := "marked-wake"
+	markOutside(t, f.core, asksIn, wake)
+	proposer := f.core.As(control.Caller{From: "supervisor:s", Scopes: []string{"s"}, May: control.OpSend,
+		AsksIn: asksIn, Mark: "supervisor", RefuseBusy: true, ProposeOutside: true, ConversationKey: &wake})
 	proposalOf(t, proposer.Send(ctx, target, "marked-send", control.Input{Text: "do it"}, control.Refuse))
 	approveTwice(t, f, proposalHandle(t, f, asksIn))
 	if len(r.marks) != 1 || !reflect.DeepEqual(r.marks[0], outsideSource) {
