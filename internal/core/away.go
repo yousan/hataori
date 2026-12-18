@@ -142,7 +142,8 @@ func (c *Core) RevalidateInitial(ctx context.Context, tx *store.Tx, sid int64) e
 	if e := tx.QueryRowContext(ctx, `SELECT thread_id FROM sessions WHERE id=?`, sid).Scan(&id); e != nil {
 		return e
 	}
-	data, _ := json.Marshal(map[string]any{"action": "initial input", "state": "refused", "reason": "authorization or scope changed; initial delivery was withdrawn"})
+	code, reason := QueuedRefusalReason(InitialWithdrawn)
+	data, _ := json.Marshal(map[string]any{"action": "initial input", "state": "refused", "reason": reason, "reason_code": code})
 	if _, e := tx.Append(ctx, control.Event{Thread: id, Kind: "machine_action", Time: time.Now(), Data: data}); e != nil {
 		return e
 	}
@@ -287,6 +288,13 @@ func (a *api) hold(ctx context.Context, id control.ThreadID, kind, key, request 
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return readFailed(err)
+		}
+		if kind == "send" && a.switchReplay == 0 {
+			var err error
+			held, err = a.holdSwitchSendTx(ctx, tx, id, key, body.Input)
+			if err != nil || held {
+				return err
+			}
 		}
 		var pending int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM machine_held_actions WHERE thread_id=? AND state IN ('pending','dispatching')`, int64(id)).Scan(&pending); err != nil {
@@ -567,5 +575,46 @@ func heldRefusalReason(err error) heldRefusal {
 		return heldRefusal{"changed", "the original session, run, turn or request changed"}
 	default:
 		return heldRefusal{"unsafe", "the queued action could not safely target its original operation; it was not retried"}
+	}
+}
+
+// QueuedRefusal is why queued input was withdrawn or refused without being
+// replayed as a held action: by the runner, which revalidates or retires a
+// pending input or answer, or by RevalidateInitial. Like heldRefusal, each has
+// a stable code and hataori's English words; machine_action carries both.
+type QueuedRefusal int
+
+const (
+	// AnswerNotAccepted: the request a pending answer was for no longer
+	// accepts it, and no replacement request was answered.
+	AnswerNotAccepted QueuedRefusal = iota
+	// AnswerWithdrawn: authorization or scope changed before a queued answer
+	// was delivered.
+	AnswerWithdrawn
+	// PendingWithdrawn: authorization or scope changed before a queued input
+	// was delivered.
+	PendingWithdrawn
+	// InitialWithdrawn: authorization or scope changed before a thread's
+	// initial input was delivered.
+	InitialWithdrawn
+)
+
+// QueuedRefusalReason is the stable code and the English reason of r. The
+// codes are listed in docs/protocol.md (machine_action).
+func QueuedRefusalReason(r QueuedRefusal) (code, reason string) {
+	h := queuedRefusalReason(r)
+	return h.code, h.text
+}
+
+func queuedRefusalReason(r QueuedRefusal) heldRefusal {
+	switch r {
+	case AnswerWithdrawn:
+		return heldRefusal{"answer_withdrawn", "authorization or scope changed; queued answer was withdrawn"}
+	case PendingWithdrawn:
+		return heldRefusal{"pending_withdrawn", "authorization or scope changed; queued delivery was withdrawn"}
+	case InitialWithdrawn:
+		return heldRefusal{"initial_withdrawn", "authorization or scope changed; initial delivery was withdrawn"}
+	default:
+		return heldRefusal{"answer_not_accepted", "the original request no longer accepts this answer; no replacement request was answered"}
 	}
 }
