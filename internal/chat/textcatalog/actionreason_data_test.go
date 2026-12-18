@@ -122,9 +122,11 @@ type actionreasonCodeFamily struct {
 }
 
 // The coded producers, by their symbol in the inventory. Producers that
-// share a chat map share its codes: the map holds the codes of them all.
+// share a chat map share its codes: the map holds the codes of them all. An
+// immediate and a deferred proposal both write proposal_answered.
 var actionreasonCodeFamilies = map[string]actionreasonCodeFamily{
 	"proposalOutcome":     {"proposalReason", true, "actionreason.proposal.", "internal/chat/proposal_reason.go", "proposalReasonIDs"},
+	"answerProposal":      {"proposalReason", true, "actionreason.proposal.", "internal/chat/proposal_reason.go", "proposalReasonIDs"},
 	"heldRefusalReason":   {"heldRefusal", false, "actionreason.held.", "internal/chat/held_reason.go", "heldReasonIDs"},
 	"queuedRefusalReason": {"heldRefusal", false, "actionreason.held.", "internal/chat/held_reason.go", "heldReasonIDs"},
 }
@@ -498,7 +500,7 @@ func actionreasonCheck(d actionreasonData) error {
 		return nil
 	}
 	sources := map[string]actionreasonSource{}
-	// Codes by the chat map that holds them.
+	// codes holds the codes the producers give, by the chat map they share.
 	codes := map[string]map[string]string{}
 	for _, family := range actionreasonCodeFamilies {
 		codes[family.mapping] = map[string]string{}
@@ -576,7 +578,7 @@ func actionreasonCheck(d actionreasonData) error {
 		if mapped, err := actionreasonChatCodes(family); err != nil {
 			return err
 		} else if !reflect.DeepEqual(mapped, codes[family.mapping]) {
-			return fmt.Errorf("chat maps reason codes %v in %s; %s and its siblings give %v", mapped, family.mapping, symbol, codes[family.mapping])
+			return fmt.Errorf("chat maps reason codes %v in %s; %s and its producers give %v", mapped, family.mapping, symbol, codes[family.mapping])
 		}
 	}
 	for _, x := range d.inv.Exclusions {

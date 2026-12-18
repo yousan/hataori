@@ -113,7 +113,13 @@ func proposalExamples(t *testing.T) []proposalExample {
 		}
 	}
 	var out []proposalExample
+	// A deferred proposal's code shares proposalReasonIDs but is shown
+	// inside the deferred wrapper, not the line these replays check.
+	deferred := 0
 	for _, s := range inv.Sources {
+		if s.Symbol == "answerProposal" {
+			deferred++
+		}
 		if s.Symbol != "proposalOutcome" {
 			continue
 		}
@@ -123,8 +129,8 @@ func proposalExamples(t *testing.T) []proposalExample {
 			}
 		}
 	}
-	if len(out) == 0 || len(out) != len(proposalReasonIDs) {
-		t.Fatalf("%d examples for %d proposal reason codes", len(out), len(proposalReasonIDs))
+	if len(out) == 0 || len(out) != len(proposalReasonIDs)-deferred {
+		t.Fatalf("%d examples for %d immediate proposal reason codes", len(out), len(proposalReasonIDs)-deferred)
 	}
 	return out
 }
