@@ -1659,6 +1659,11 @@ func (r *Runner) handOver(lv *live, pending int64, answer bool, f func() (agent.
 	if lv.handed[pending] {
 		return nil
 	}
+	if answer {
+		if current, err := r.typedQuestionCurrent(context.Background(), lv.id, pending); err != nil || !current {
+			return err
+		}
+	}
 	if err := r.revalidatePending(lv, pending, answer); err != nil {
 		return err
 	}
