@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/yousan/hataori/internal/surface"
@@ -43,6 +44,12 @@ var (
 // message.thread_ts equal to pending.Thread; a channel post must not carry one.
 // Timestamps are compared as exact strings and never parsed as numbers.
 //
+// Keys match exactly. A key that differs only in case from one this decoder
+// reads, at the top level or among the message echo's identity fields, makes
+// the acknowledgement ambiguous and refuses it, with or without the canonical
+// key beside it: a reader that folds case could take the other copy. Fields
+// the decoder does not read stay opaque.
+//
 // The reference is observed evidence of one post only. Metadata in the
 // response is not read: it neither supplies nor confirms a delivery key, and
 // nothing here marks history complete or recovers a lost response. Accepting a
@@ -71,6 +78,9 @@ func decodePostAcknowledgement(pending surface.Conversation, result postHTTPResu
 	if _, present := top["error"]; present {
 		return surface.MessageRef{}, errPostAckRejected
 	}
+	if postAckCaseAlias(top, postAckTopFields) {
+		return surface.MessageRef{}, errPostAckMalformed
+	}
 	channel, ok := postAckString(top, "channel", true)
 	if !ok {
 		return surface.MessageRef{}, errPostAckIdentity
@@ -92,7 +102,7 @@ func decodePostAcknowledgement(pending surface.Conversation, result postHTTPResu
 
 	var message map[string]json.RawMessage
 	if raw, present := top["message"]; present {
-		if message, ok = postAckObject(raw); !ok {
+		if message, ok = postAckObject(raw); !ok || postAckCaseAlias(message, postAckMessageFields) {
 			return surface.MessageRef{}, errPostAckMalformed
 		}
 	}
@@ -160,6 +170,26 @@ func postAckObject(raw []byte) (map[string]json.RawMessage, bool) {
 		return nil, false
 	}
 	return fields, true
+}
+
+// The keys decodePostAcknowledgement reads in the result and in its message
+// echo. Only these are checked for case aliases.
+var (
+	postAckTopFields     = []string{"ok", "error", "channel", "ts", "thread_ts", "message"}
+	postAckMessageFields = []string{"ts", "channel", "thread_ts"}
+)
+
+// postAckCaseAlias reports whether fields holds a key that is not one of read
+// but equals one of them under Unicode case folding, such as "TS" or "Ok".
+func postAckCaseAlias(fields map[string]json.RawMessage, read []string) bool {
+	for key := range fields {
+		for _, name := range read {
+			if key != name && strings.EqualFold(key, name) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // postAckString reads one field that must be a JSON string when present. An

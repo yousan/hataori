@@ -990,6 +990,7 @@ var migrations = []Migration{
 			accepted_at INTEGER NOT NULL DEFAULT 0
 		)`,
 	)},
+	supervisorHeldResetThreadMigration,
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {

@@ -2,6 +2,7 @@ package claudecode
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -38,6 +39,12 @@ func replayLiveTrustRuns(t *testing.T, version string, least int) {
 	keyNames := map[string]string{`"\x1b[B"`: "down", `"\r"`: "enter"}
 	for _, d := range dirs {
 		name := filepath.Base(d)
+		if strings.HasPrefix(name, "trust_dir_hooks_") {
+			continue // #855 changes the historical refusal reason; TestDirectoryHooksExactTrust replays these
+		}
+		if _, err := os.Stat(filepath.Join(d, "metadata.json")); err == nil {
+			continue // no-input captures record no keys or events; TestCollectNoKeyTrust and TestDirectoryHooksExactTrust replay them
+		}
 		if strings.HasPrefix(name, "trust_mcp_") {
 			continue // no event is recorded for them; TestMCPServerDialogFailsTheStart replays them
 		}
