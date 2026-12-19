@@ -261,7 +261,9 @@ assertion to changing limits or later windows.
    > person's message in thread #N, or here, lets it wake the supervisor again.
 
    Here N is that worker's real fixture number, scrubbed to its stable alias
-   for publication. Require exactly **two delivered loop notices**, one per
+   for publication. For a worker whose effective home is a conversation, the
+   notice says `or in its conversation thread #M` in place of `or here`.
+   Require exactly **two delivered loop notices**, one per
    worker. Their timing is tied to acceptance of each third wake, even before
    its turn starts or another completion is dropped.
 5. That final accepted wake may still send again: the guard drops later
