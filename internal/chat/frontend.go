@@ -15,7 +15,6 @@ import (
 
 	"github.com/yousan/hataori/internal/activity"
 	"github.com/yousan/hataori/internal/control"
-	"github.com/yousan/hataori/internal/core"
 	"github.com/yousan/hataori/internal/people"
 	"github.com/yousan/hataori/internal/report"
 	"github.com/yousan/hataori/internal/session"
@@ -886,9 +885,12 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 	}
 	if historicalInput {
 		// Independent follow-up eligibility restores the default routing, but
-		// cannot authorize answering a different question. NoAnswer is checked
-		// atomically at Send admission and retained through held replay.
-		caller.NoAnswer = true
+		// cannot authorize answering a different question. NoQuestion is
+		// checked atomically at Send admission and retained through held
+		// replay. Unlike NoAnswer it does not make the caller a waker, so a
+		// running wake's conversation still retries the message and a usage
+		// limit's stop still holds it for the next wake.
+		caller.NoQuestion = true
 		api = f.API(caller)
 	}
 	if err := f.rememberSender(ctx, in.Ref.ID, sender{lamp: "message", msg: in.Ref, ping: pingOf(in.Author)}); err != nil {
@@ -896,7 +898,7 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 	}
 	err = api.Send(ctx, id, in.Ref.ID, control.Input{Text: in.Text, Attachments: attachmentsOf(in),
 		Link: &control.LinkRef{Client: f.Name, Channel: conv.Channel, Thread: conv.Thread}}, control.Deliver)
-	if historicalInput && errors.Is(err, core.ErrBusy) {
+	if historicalInput && errors.Is(err, control.ErrWaitingOnQuestion) {
 		return f.refusedNotice(ctx, in, "A different question is waiting: nothing was sent.")
 	}
 	if errors.Is(err, control.ErrForbidden) {

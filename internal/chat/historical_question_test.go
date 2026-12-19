@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -207,6 +208,57 @@ func TestHistoricalQuestionReplyRedeliveryStaysBound(t *testing.T) {
 			}
 			if got := strings.Join(f.runner.handed(), ";"); got != before {
 				t.Fatalf("redelivered answer became ordinary input: %s -> %s", before, got)
+			}
+		})
+	}
+}
+
+// A reply to an old question post is ordinary input, so it takes the same
+// route as any other input when no question is open: a wake's conversation
+// that runs makes it wait and retry, and a usage limit's stop holds it for the
+// next wake. Neither is the refusal for a different waiting question.
+func TestHistoricalQuestionReplyKeepsWakeAndLimitRoutes(t *testing.T) {
+	for _, tc := range []string{"wake-running", "usage-limit"} {
+		t.Run(tc, func(t *testing.T) {
+			f, l, conv, q, _ := questionSenderFixture(t)
+			if err := f.core.Machine.Apply(t.Context(), l.Session, session.Input{Kind: session.AgentEvent, Agent: agent.Event{Seq: 3, Kind: agent.RequestWithdrawn, Request: &agent.RequestInfo{ID: "q1"}}}); err != nil {
+				t.Fatal(err)
+			}
+			switch tc {
+			case "wake-running":
+				if _, err := f.core.Store.DB.Exec(`UPDATE sessions SET set_aside = 'conversation' WHERE id = ?`, l.Session); err != nil {
+					t.Fatal(err)
+				}
+			case "usage-limit":
+				if _, err := f.core.Store.DB.Exec(`INSERT INTO supervisor_stops (scope, thread, pos, until, known, active) VALUES (?, ?, 1, 9999999999999, 1, 1)`, channel, int64(l.Thread)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			in := callMessage(conv, "later", fake.Person(owner), "one more thing")
+			in.ReplyTo = &q
+			err := f.fe.handle(in)
+			switch tc {
+			case "wake-running":
+				// The error keeps the retry and the cursor, as for any input.
+				if !errors.Is(err, control.ErrWakeRunning) {
+					t.Fatalf("wake running: err=%v, want ErrWakeRunning", err)
+				}
+			case "usage-limit":
+				if err != nil {
+					t.Fatal(err)
+				}
+				var held int
+				if e := f.core.Store.DB.QueryRow(`SELECT count(*) FROM supervisor_held`).Scan(&held); e != nil || held != 1 {
+					t.Fatalf("held=%d err=%v, want the reply kept for the next wake", held, e)
+				}
+			}
+			if got := strings.Join(f.runner.handed(), ";"); got != "deliver prime" {
+				t.Fatalf("delivered into the running thread: %s", got)
+			}
+			for _, c := range f.driver.Calls(conv) {
+				if c.Op == fake.OpPost && strings.Contains(c.Message.Text, "nothing was sent") {
+					t.Fatalf("a refusal for a question that is not waiting: %q", c.Message.Text)
+				}
 			}
 		})
 	}

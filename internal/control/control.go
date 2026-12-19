@@ -33,6 +33,11 @@ var (
 	// The input was not accepted and may be retried. This is an in-process
 	// distinction only; it does not add a socket error code.
 	ErrWakeRunning = errors.New("a wake's conversation runs")
+	// ErrWaitingOnQuestion: a Send of a caller with NoAnswer or NoQuestion
+	// to a thread that waits on a question. Nothing was given to the agent.
+	// It is returned together with core's ErrBusy and is an in-process
+	// distinction only; it does not add a socket error code.
+	ErrWaitingOnQuestion = errors.New("the thread waits on a question")
 	// ErrRemovalRefused: a RemoveThread whose proof did not hold (design, section
 	// 4.6). The thread stays closed and its workspace is unchanged; the
 	// error says why.
@@ -492,6 +497,14 @@ type Caller struct {
 	// that would take the input. The supervisor's waker has it, so that a
 	// wake never answers the supervisor's own question.
 	NoAnswer bool
+	// NoQuestion keeps the caller's Send from answering a question, as
+	// NoAnswer does, and from nothing else: a wake's conversation that
+	// runs still makes it retry (ErrWakeRunning), and a usage limit's stop
+	// still holds it for the next wake. It is for input that only looks
+	// like an answer, such as a reply to the post of a question that is no
+	// longer open. The state is read in the transaction that would take
+	// the input.
+	NoQuestion bool
 	// Propose makes the caller's Start and Send proposals (design, section
 	// 7.1, "Autonomy"): neither runs. Each is checked as the call would be
 	// up to the point where it would run, then stored as a proposal in the
@@ -1372,3 +1385,7 @@ type LimitWindow struct {
 	Used    int        `json:"used"`              // the share used, in percent: 0 to 100
 	Resets  *time.Time `json:"resets,omitempty"`  // when it starts again; absent when the agent does not say
 }
+
+// AnswersNoQuestion reports whether the caller's Send must never be taken as
+// the answer to a question: it has NoAnswer or NoQuestion.
+func (c Caller) AnswersNoQuestion() bool { return c.NoAnswer || c.NoQuestion }

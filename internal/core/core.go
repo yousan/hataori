@@ -2972,7 +2972,7 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 		// waits; into a running turn it goes only as busy allows, and it
 		// interrupts nothing. An approved interrupt answers nothing (#1995).
 		var question string
-		if questionOpen(state) && !a.caller.NoAnswer && !guard.interruptsTurn() {
+		if questionOpen(state) && !a.caller.AnswersNoQuestion() && !guard.interruptsTurn() {
 			err := tx.QueryRowContext(ctx, `SELECT request FROM requests WHERE session_id = ? AND state = 'open' ORDER BY id DESC LIMIT 1`, sid).Scan(&question)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return fmt.Errorf("core: request: %w", err)
@@ -3054,8 +3054,8 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 			if state != control.Idle && state != control.Running && state != control.Waiting && state != control.Asleep {
 				return fmt.Errorf("core: send to %v: %w", id, session.ErrRefused)
 			}
-			if state == control.Waiting && a.caller.NoAnswer {
-				return fmt.Errorf("core: send to %v: %w", id, ErrBusy)
+			if state == control.Waiting && a.caller.AnswersNoQuestion() {
+				return fmt.Errorf("core: send to %v: %w: %w", id, control.ErrWaitingOnQuestion, ErrBusy)
 			}
 			return errAttachments
 		}
@@ -3156,9 +3156,9 @@ func (a *api) send(ctx context.Context, id control.ThreadID, key string, in cont
 			first, err = a.c.wakeTx(ctx, tx, id, sid, marked, a.fresh)
 			return err
 		}
-		if state == control.Waiting && a.caller.NoAnswer {
+		if state == control.Waiting && a.caller.AnswersNoQuestion() {
 			// The key is not taken: the transaction is rolled back.
-			return fmt.Errorf("core: send to %v: waiting on a question: %w", id, ErrBusy)
+			return fmt.Errorf("core: send to %v: waiting on a question: %w: %w", id, control.ErrWaitingOnQuestion, ErrBusy)
 		}
 		if question != "" {
 			answer = question
@@ -3442,7 +3442,7 @@ func (a *api) sendHooks(ctx context.Context, id control.ThreadID, scope, key str
 	if err == nil && state == control.Failed {
 		return in, false, fmt.Errorf("core: send to %v: the thread is failed: %w", id, session.ErrRefused)
 	}
-	if err == nil && questionOpen(state) && !a.caller.NoAnswer && !guard.interruptsTurn() {
+	if err == nil && questionOpen(state) && !a.caller.AnswersNoQuestion() && !guard.interruptsTurn() {
 		var open int
 		if err := a.c.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM requests WHERE session_id = ? AND state = 'open'`, sid).Scan(&open); err != nil {
 			return in, false, fmt.Errorf("core: request: %w", readFailed(err))
