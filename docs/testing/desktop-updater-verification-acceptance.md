@@ -103,7 +103,8 @@ manifests and normalized facts, not captured release artifacts; that is all
 layer 1 can claim.
 
 Short names: **MJ** `update-manifest.test.mjs`, **MG** `desktopmanifest`
-`decode_test.go`, **PL** `update-payload.test.mjs`, **CP**
+`decode_test.go`, **PL** `update-payload.test.mjs`, **PE**
+`update-payload-empty-chunk.test.mjs`, **CP**
 `update-compatibility.test.mjs`, **OB** `update-observation.test.mjs`,
 **ST** `update-status.test.mjs`. CP cases are the named entries of its
 `cases` table; OB change cases run as `refuses <name> change during a host
@@ -131,7 +132,7 @@ the test does not check it.
 | V2 | Candidate app or daemon version differs from the manifest version | `version_mismatch` | `decideUpdateCompatibility` | CP `candidate app mismatch`, `candidate daemon mismatch` |
 | V3 | Running app and running daemon differ | `version_mismatch` | `decideUpdateCompatibility` | CP `running app daemon mismatch` |
 | V4 | Older release offered as rollback with proofs for the newer one | `verification_mismatch`, then `database_identity_mismatch`, then `host_compatibility_mismatch` until each proof is fresh | `decideUpdateCompatibility` | CP `rollback needs fresh explicit database and every host compatibility fact` |
-| V5 | Malformed version string: a `v` prefix, a trailing newline, a dev suffix that is not 40 lowercase hex, other suffixes | Throws `Invalid desktop update manifest` / Go `desktopmanifest: invalid format-1 manifest` | `decodeUpdateManifest`, `Decode` | MJ `refuses unknown, missing and invalid fields without coercion`, `accepts only a 40-digit lowercase hex dev suffix on a version`; MG `TestRefusesAmbiguityAndMalformedFields` covers `v1.2.3` only: no Go test has a malformed dev suffix |
+| V5 | Malformed version string: a `v` prefix, a trailing newline, a dev suffix that is not 40 lowercase hex, other suffixes | Throws `Invalid desktop update manifest` / Go `desktopmanifest: invalid format-1 manifest` | `decodeUpdateManifest`, `Decode` | MJ `refuses unknown, missing and invalid fields without coercion`, `accepts only a 40-digit lowercase hex dev suffix on a version`; MG `TestRefusesAmbiguityAndMalformedFields` (`v1.2.3`); the shared parity corpus, read by `desktopmanifest` `TestParityCorpus` and `update-manifest-parity.test.mjs`, refuses a `v` prefix, dev suffixes of 39 and 41 digits and of uppercase hex, `-beta`, `+build` and a trailing newline in both decoders |
 | V6 | Current version equals target version without proofs | `unknown` (no completion) | `projectUpdateStatus` | ST `matching current and target version alone cannot show completion`, `stale mismatched or missing candidate and version facts cannot invent progress` |
 | V7 | Candidate app version changes while hosts are probed | `candidate_changed` | `collectUpdateObservation` | OB `candidate app` change |
 
@@ -198,7 +199,7 @@ mutant. Record the exact edit, the command and the failing test output.
 | Byte bound and shared-backing refusal | MJ `enforces UTF-8, complete JSON, and inclusive byte bound`, `bounds actual bytes and refuses backing that can grow concurrently`; MG `TestByteBound` | No: manual mutation |
 | Digest comparison in `verifyUpdatePayload` | PL `empty, truncated, changed and growing streams never succeed` | No: manual mutation |
 | Final length check (`total !== byteLength`) | PL `matching digest cannot excuse a shorter stream than the declared length`, `uses actual typed-array bytes rather than overridable size properties` | No: manual mutation |
-| Per-chunk size check (`size === 0 \|\| size > limit ...`) | PL `reader chunks larger than the requested bound are refused after one read` | No: manual mutation; see the note below |
+| Per-chunk size check (`size === 0 \|\| size > limit ...`) | PL `reader chunks larger than the requested bound are refused after one read`; for `size === 0 \|\|`, PE `an empty non-final chunk is refused after one read even when valid bytes follow` | No: manual mutation; see the note below |
 | EOF probe (`if (size) throw`) | PL `bytes on the end-of-stream read after a complete payload are refused` | No: manual mutation |
 | Each final recheck in `collectUpdateObservation` (generation, candidate, selection, hosts) | OB change case with that reason | No: manual mutation |
 | `projectUpdateStatus`'s binding check (instance, attempt, revision, phase) | ST `same-release stale observations from another instance attempt revision or phase cannot show progress` | No: manual mutation |
@@ -210,7 +211,13 @@ A trial during preparation (not an execution record) removed each
 checks, and each `projectUpdateStatus` binding/identity check one at a time:
 each made the tests named above fail. Removing the per-chunk size check did
 not: the payload suite never finished, because a reader returning empty
-chunks then loops. Run every mutant under a wall-clock limit (for example
+chunks then loops. PE now covers the `size === 0 ||` part: its reader returns
+one empty non-final chunk and then the valid payload, so with that clause
+removed verification succeeds and PE fails at once with `Missing expected
+rejection.` (a trial, not an execution record). PL's stalled-reader case
+still loops under that mutant, so run PE on its own for the `size === 0 ||`
+mutant, and mutate `size > limit` separately and run PL. Run every
+mutant under a wall-clock limit (for example
 `timeout 90`). A run that times out is not its named check failing; record it
 `FAIL` for that row and report the gap on #1297.
 

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"unicode/utf8"
 )
 
 // socketOpenResponse is the complete apps.connections.open HTTP observation.
@@ -47,6 +46,9 @@ var errSocketOpenRejected = errors.New("slack: socket open response rejected")
 // decodeSocketOpen accepts exactly HTTP 200 and one UTF-8 JSON object with
 // literal ok=true, no error field, and a nonempty string url. Repeated fields
 // and case aliases of recognized fields are refused, as is trailing JSON.
+// Invalid UTF-8 and unpaired UTF-16 surrogate escapes anywhere in the body are
+// refused too: encoding/json would turn them into U+FFFD, and the handle must
+// hold the observed text, not a normalized replacement of malformed evidence.
 // Every failure returns no handle and fixed diagnostics. Only standard context
 // causes survive a transport failure; arbitrary error text is never retained.
 // This helper opens no connection and authenticates no identity.
@@ -63,7 +65,7 @@ func decodeSocketOpen(resp socketOpenResponse) (socketOpenHandle, error) {
 		}
 		return socketOpenHandle{}, errors.Join(causes...)
 	}
-	if resp.status != http.StatusOK || !utf8.Valid(resp.body) {
+	if resp.status != http.StatusOK || !interactionFieldsEncoding(resp.body) {
 		return socketOpenHandle{}, errSocketOpenRejected
 	}
 	fields, ok := decodeAuthTestObject(resp.body)
