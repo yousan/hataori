@@ -5,23 +5,23 @@
   "entries": [
     {
       "id": "file.place_unchecked",
-      "source": "\"File \" + name + \" was not posted: its place cannot be checked.\""
+      "source": "f.fileNotice(e.Scope, \"file.place_unchecked\", \"File \"+name+\" was not posted: its place cannot be checked.\", map[string]string{\"name\": name})"
     },
     {
       "id": "file.outside_roots",
-      "source": "\"File \" + name + \" was not posted: it is outside the workspace and the session's directory.\""
+      "source": "f.fileNotice(e.Scope, \"file.outside_roots\", \"File \"+name+\" was not posted: it is outside the workspace and the session's directory.\", map[string]string{\"name\": name})"
     },
     {
       "id": "file.outside_confined_dir",
-      "source": "\"File \" + name + \" was not posted: only files in this thread's directory are posted.\""
+      "source": "f.fileNotice(e.Scope, \"file.outside_confined_dir\", \"File \"+name+\" was not posted: only files in this thread's directory are posted.\", map[string]string{\"name\": name})"
     },
     {
       "id": "file.over_size_limit",
-      "source": "fmt.Sprintf(\"File %s was not posted: %s is over the limit of %s.\", name, size(n), size(lim.MaxFileBytes))"
+      "source": "f.fileNotice(e.Scope, \"file.over_size_limit\", fmt.Sprintf(\"File %s was not posted: %s is over the limit of %s.\", name, size(n), size(lim.MaxFileBytes)), map[string]string{\"name\": name, \"size\": size(n), \"limit\": size(lim.MaxFileBytes)})"
     },
     {
       "id": "file.unreadable",
-      "source": "\"File \" + name + \" was not posted: it cannot be read.\""
+      "source": "f.fileNotice(e.Scope, \"file.unreadable\", \"File \"+name+\" was not posted: it cannot be read.\", map[string]string{\"name\": name})"
     }
   ],
   "parameters": {

@@ -206,8 +206,77 @@ func fileProducerNotices(t *testing.T) map[string]ast.Expr {
 	return notices
 }
 
-// Evaluate only the existing concatenation/Sprintf forms. File names and the
-// two size() results are supplied as opaque strings, without path/size logic.
+// fileNoticeCall is the producer's call that renders one notice from this
+// family, f.fileNotice(scope, id, english, values): the entry's ID, its
+// English words as the fallback, and its parameters. Only the English words
+// are evaluated here; fileNoticeArgs checks the ID and the parameters
+// against the entry.
+func fileNoticeCall(expr ast.Expr) (*ast.CallExpr, bool) {
+	call, ok := expr.(*ast.CallExpr)
+	if !ok {
+		return nil, false
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "fileNotice" || len(call.Args) != 4 {
+		return nil, false
+	}
+	return call, true
+}
+
+// fileNoticeKeys are the keys of the producer's values map literal.
+func fileNoticeKeys(t *testing.T, expr ast.Expr) []string {
+	t.Helper()
+	lit, ok := expr.(*ast.CompositeLit)
+	if !ok {
+		t.Fatalf("the producer's values are not a map literal: %s", fileExpression(t, expr))
+	}
+	if _, ok := lit.Type.(*ast.MapType); !ok {
+		t.Fatalf("the producer's values are not a map: %s", fileExpression(t, expr))
+	}
+	var keys []string
+	for _, elt := range lit.Elts {
+		kv, ok := elt.(*ast.KeyValueExpr)
+		if !ok {
+			t.Fatalf("the producer's values are not keyed: %s", fileExpression(t, elt))
+		}
+		key, ok := kv.Key.(*ast.BasicLit)
+		if !ok || key.Kind != token.STRING {
+			t.Fatalf("the producer's values keys are not string literals: %s", fileExpression(t, kv.Key))
+		}
+		name, err := strconv.Unquote(key.Value)
+		if err != nil {
+			t.Fatalf("the producer's values keys are not strings: %s", key.Value)
+		}
+		keys = append(keys, name)
+	}
+	return keys
+}
+
+// fileNoticeArgs checks that the producer's call names the entry and supplies
+// exactly the parameters the entry declares.
+func fileNoticeArgs(t *testing.T, row fileCatalogRow, call *ast.CallExpr) {
+	t.Helper()
+	id, ok := call.Args[1].(*ast.BasicLit)
+	if !ok || id.Kind != token.STRING {
+		t.Fatalf("%s: the producer's entry ID is not a string literal", row.ID)
+	}
+	got, err := strconv.Unquote(id.Value)
+	if err != nil || got != row.ID {
+		t.Fatalf("%s: the producer's entry ID is %q", row.ID, got)
+	}
+	keys := fileNoticeKeys(t, call.Args[3])
+	slices.Sort(keys)
+	declared := slices.Clone(row.Params)
+	slices.Sort(declared)
+	if !slices.Equal(keys, declared) {
+		t.Fatalf("%s: the producer supplies %v, the entry declares %v", row.ID, keys, declared)
+	}
+}
+
+// Evaluate only the existing forms: the concatenation/Sprintf ones, and the
+// catalog render call, whose English words are evaluated as before. File names
+// and the two size() results are supplied as opaque strings, without
+// path/size logic.
 func fileProducerText(t *testing.T, expr ast.Expr, values map[string]string) string {
 	t.Helper()
 	key := map[string]string{"name": "name", "size(n)": "size", "size(lim.MaxFileBytes)": "limit"}[fileExpression(t, expr)]
@@ -231,6 +300,9 @@ func fileProducerText(t *testing.T, expr ast.Expr, values map[string]string) str
 			return fileProducerText(t, n.X, values) + fileProducerText(t, n.Y, values)
 		}
 	case *ast.CallExpr:
+		if call, ok := fileNoticeCall(n); ok {
+			return fileProducerText(t, call.Args[2], values) // the English words
+		}
 		if fileExpression(t, n.Fun) == "fmt.Sprintf" && len(n.Args) == 4 {
 			return fmt.Sprintf(fileProducerText(t, n.Args[0], values), fileProducerText(t, n.Args[1], values), fileProducerText(t, n.Args[2], values), fileProducerText(t, n.Args[3], values))
 		}
@@ -281,6 +353,9 @@ func TestFileCatalogInventoryAndExamples(t *testing.T) {
 			t.Fatalf("unknown, repeated or stale source for %s", entry.ID)
 		}
 		sources[entry.ID] = producer[key]
+		if call, ok := fileNoticeCall(sources[entry.ID]); ok {
+			fileNoticeArgs(t, byID[entry.ID], call)
+		}
 		delete(producer, key)
 	}
 	if len(sources) != len(rows) || len(producer) != 0 {
