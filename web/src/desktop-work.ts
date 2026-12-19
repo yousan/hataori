@@ -73,3 +73,8 @@ export function repositoryName(repo: string): string {
     return "";
   }
 }
+
+// isNativeDesktop is true in the native app's page, and only there.
+export function isNativeDesktop(): boolean {
+  return typeof location !== "undefined" && location.origin === "hataori-desktop://instance";
+}

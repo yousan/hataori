@@ -351,9 +351,11 @@ func (f *FrontEnd) proposalDone(scope string, d eventData) string {
 	return fmt.Sprintf("Approved by %s, but proposal %d %s: %s.", d.Principal, d.Number, not, f.proposalReason(scope, d))
 }
 
-// typedAtTerminal is the line that goes before the final answer of a turn a
-// person typed at the agent's terminal (`hataori attach`), so that the chat
-// thread shows the whole conversation and says where that turn came from.
+// typedAtTerminal is the English of the thread catalog entry that goes
+// before the final answer of a turn a person typed at the agent's terminal
+// (`hataori attach`), so that the chat thread shows the whole conversation
+// and says where that turn came from. The line is shown in the language of
+// the event's scope (scopeLine).
 const typedAtTerminal = "(typed at the terminal)"
 
 // rowsFor returns the rows that show e. A kind it does not show gives none.
@@ -586,7 +588,9 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 		}
 		row = func(m surface.Message) []Row { return []Row{{Event: e.Pos, Conv: conv, Message: m}} }
 		if by == "terminal" {
-			return row(surface.Message{Text: typedAtTerminal + "\n" + d.Text, Notify: notify}), nil
+			// The answer below the marker is the agent's own text.
+			marker := f.scopeLine(e.Scope, "thread.typed_at_terminal", typedAtTerminal)
+			return row(surface.Message{Text: marker + "\n" + d.Text, Notify: notify}), nil
 		}
 		rows := row(surface.Message{Text: d.Text, Notify: notify})
 		if key == "" || !replies {
