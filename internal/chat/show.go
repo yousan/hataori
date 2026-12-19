@@ -775,8 +775,7 @@ func (r *reader) turnKey(ctx context.Context, e control.Event) (key, by string, 
 // started the thread again after files blocked its start (#590),
 // StartedAgainLine if the session blocked had run a turn, and so had a
 // conversation, and no line if it had not: there is nothing to say beyond
-// what chosenRows says. Which case is chosen is as it was before; only the
-// words are the thread catalog's, in the event's scope's language (#3006).
+// what chosenRows says.
 func (r *reader) replacedLine(ctx context.Context, e control.Event, f *FrontEnd) (string, error) {
 	var d struct {
 		Session int64

@@ -8,7 +8,6 @@ import (
 	"github.com/yousan/hataori/internal/control"
 	"github.com/yousan/hataori/internal/store"
 	"github.com/yousan/hataori/internal/surface"
-	"github.com/yousan/hataori/internal/surface/fake"
 )
 
 // With no language set anywhere, the two lines a session_replaced event gets
@@ -35,38 +34,6 @@ func TestReplacedLinesWithoutALanguageAreUnchanged(t *testing.T) {
 	}
 }
 
-// startIn delivers a trigger in conv and returns the thread it opens.
-func startIn(t *testing.T, f *front, conv surface.Conversation) control.ThreadID {
-	t.Helper()
-	before := 0
-	for _, c := range f.driver.Calls(conv) {
-		if c.Op == fake.OpOpenThread {
-			before++
-		}
-	}
-	f.deliver(conv, fake.Person(owner), "!go repo:https://example.com/r.git the prompt")
-	var th surface.Conversation
-	waitFor(t, "the thread in "+conv.Channel, func() bool {
-		n := 0
-		for _, c := range f.driver.Calls(conv) {
-			if c.Op == fake.OpOpenThread {
-				if n == before {
-					th = c.Opened
-					return true
-				}
-				n++
-			}
-		}
-		return false
-	})
-	api := f.fe.API(control.Caller{Principal: "owner", Scopes: []string{conv.Channel}, May: control.OpRead})
-	ti, ok, err := f.fe.threadIn(context.Background(), api, th)
-	if err != nil || !ok {
-		t.Fatalf("no thread in %+v: %v", th, err)
-	}
-	return ti.ID
-}
-
 // TestReplacedLinesFollowTheScopeLanguage (#3006): the two lines a
 // session_replaced event gets are shown in the language of the thread's
 // scope. In the scope whose language is ja they are the catalog's Japanese;
@@ -84,7 +51,7 @@ func TestReplacedLinesFollowTheScopeLanguage(t *testing.T) {
 			"同じディレクトリで新しい会話を開始し、スレッドを再開します。"},
 		{"c2", ReopenedLine, ReplacedLine, StartedAgainLine},
 	} {
-		id := startIn(t, f, surface.Conversation{Channel: c.channel})
+		id := f.startedIn(t, surface.Conversation{Channel: c.channel})
 		conv := f.conv(id)
 		replaced := func(old int, reason string) {
 			t.Helper()

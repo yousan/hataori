@@ -10,8 +10,8 @@ import (
 )
 
 // An owner switch names the new agent in the scope's language, once. Other
-// replacement reasons retain their line, in the language of the scope (#3006),
-// even when they include an agent.
+// replacement reasons retain their line, in the same language, even when they
+// include an agent.
 func TestAnAgentSwitchPostsOneLine(t *testing.T) {
 	for _, tc := range []struct{ language, want, replaced string }{
 		{"en", "This thread switched to other-agent.", ReplacedLine},
