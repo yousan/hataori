@@ -154,7 +154,9 @@ func MarkBound(ctx context.Context, tx *Tx, thread control.ThreadID, key *string
 	return MarkConversation(ctx, tx, thread, current, sources)
 }
 
-// OutsideLinePrefix begins every OutsideLine.
+// OutsideLinePrefix begins every OutsideLine. OutsideLine keeps the text inline,
+// because the question catalog's source inventory inspects that function body;
+// TestOutsideLineStartsWithPrefix keeps the two equal.
 const OutsideLinePrefix = "hataori: this conversation is marked by outside text: "
 
 // OutsideLine is daemon-written context, and the notice shown with a
@@ -167,5 +169,5 @@ func OutsideLine(sources []control.OutsideText) string {
 	for _, source := range sources {
 		names = append(names, fmt.Sprintf("%q %q", source.Kind, source.ID))
 	}
-	return OutsideLinePrefix + strings.Join(names, ", ") + ". Starts, sends and answers require a person's approval, including under act."
+	return "hataori: this conversation is marked by outside text: " + strings.Join(names, ", ") + ". Starts, sends and answers require a person's approval, including under act."
 }
