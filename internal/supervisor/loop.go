@@ -39,7 +39,7 @@ import (
 // It counts from the event log, so a restart keeps the counts. A thread
 // at the count does not wake the supervisor: Admit drops its turn ends.
 // Other threads keep waking it. A person is told once for each stop, in
-// the supervisor's thread, naming the thread: when the wake that makes
+// the supervisor's thread, naming the thread and its home: when the wake that makes
 // the last cycle was accepted (Woken), or else at the first turn end
 // dropped. It is the waker's first gate, in front of the budget, so that
 // what it drops spends nothing.
@@ -107,7 +107,7 @@ func (g *LoopGuard) Admit(ctx context.Context, scope string, threads []Ended) ([
 			kept = append(kept, t)
 			continue
 		}
-		g.tell(ctx, t.Thread, n, reset)
+		g.tell(ctx, t.Thread, n, reset, home)
 	}
 	return kept, time.Time{}, nil
 }
@@ -134,7 +134,7 @@ func (g *LoopGuard) Woken(ctx context.Context, scope string, to uint64, threads 
 			return err
 		}
 		if n >= g.Cycles {
-			g.tell(ctx, t.Thread, n, reset)
+			g.tell(ctx, t.Thread, n, reset, home)
 		}
 	}
 	return nil
@@ -469,15 +469,24 @@ func supervisorEnds(ctx context.Context, db *sql.DB, w control.ThreadID, reset u
 }
 
 // LoopNotice is the line that tells a person thread w no longer wakes the
-// supervisor.
-func LoopNotice(w control.ThreadID, cycles int) string {
-	return fmt.Sprintf("Thread #%d went back and forth with the supervisor %d times with no person's message in between, so from now on it does not wake the supervisor. A person's message in thread #%d or its supervisor home lets it wake the supervisor again.",
-		w, cycles, w)
+// supervisor. home is w's effective supervisor home at the stop: the
+// conversation it was started from, or 0 when that is the supervisor's own
+// thread. The notice names the thread a person's message in lets w wake the
+// supervisor again: w's when its home is the own thread, w's home's when
+// its home is a conversation.
+func LoopNotice(w control.ThreadID, cycles int, home control.ThreadID) string {
+	where := fmt.Sprintf("A person's message in thread #%d, or here, lets it wake the supervisor again.", w)
+	if home != 0 {
+		where = fmt.Sprintf("A person's message in thread #%d lets it wake the supervisor again.", home)
+	}
+	return fmt.Sprintf("Thread #%d went back and forth with the supervisor %d times with no person's message in between, so from now on it does not wake the supervisor. %s",
+		w, cycles, where)
 }
 
 // tell puts the notice for w in the scope's supervisor thread, once for
-// that stop: the key names w and the reset before it.
-func (g *LoopGuard) tell(ctx context.Context, w control.ThreadID, n int, reset uint64) {
+// that stop: the key names w and the reset before it, and the notice names
+// w's effective home.
+func (g *LoopGuard) tell(ctx context.Context, w control.ThreadID, n int, reset uint64, home control.ThreadID) {
 	key := fmt.Sprintf("%s%d-%d", LoopKeyPrefix, w, reset)
 	g.mu.Lock()
 	done := g.told[key]
@@ -487,7 +496,7 @@ func (g *LoopGuard) tell(ctx context.Context, w control.ThreadID, n int, reset u
 	}
 	sv, _, err := g.Core.SupervisorThread(ctx, g.Scope)
 	if err == nil && sv != 0 && g.Tell != nil {
-		err = g.Tell(ctx, sv, key, LoopNotice(w, n))
+		err = g.Tell(ctx, sv, key, LoopNotice(w, n, home))
 	}
 	if err != nil {
 		if !errors.Is(err, context.Canceled) {

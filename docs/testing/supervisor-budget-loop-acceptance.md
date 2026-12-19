@@ -261,8 +261,11 @@ assertion to changing limits or later windows.
    > person's message in thread #N, or here, lets it wake the supervisor again.
 
    Here N is that worker's real fixture number, scrubbed to its stable alias
-   for publication. Require exactly **two delivered loop notices**, one per
-   worker. Their timing is tied to acceptance of each third wake, even before
+   for publication. A worker whose effective home is a conversation is told
+   where that conversation is, not asked to reply in its own thread: the last
+   sentence then reads `A person's message in thread #N lets it wake the
+   supervisor again.`, with N the home conversation's thread. Require exactly
+   **two delivered loop notices**, one per worker. Their timing is tied to acceptance of each third wake, even before
    its turn starts or another completion is dropped.
 5. That final accepted wake may still send again: the guard drops later
    worker completions, it does not prohibit supervisor sends. Permit at most
