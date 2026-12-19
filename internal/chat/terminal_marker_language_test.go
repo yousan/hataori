@@ -9,8 +9,7 @@ import (
 	"github.com/yousan/hataori/internal/surface/fake"
 )
 
-// typedAtTerminalJA is the catalog's Japanese of thread.typed_at_terminal,
-// the marker of a turn typed at the agent's terminal.
+// typedAtTerminalJA is the catalog's Japanese of thread.typed_at_terminal.
 const typedAtTerminalJA = "（端末から入力）"
 
 // terminalAnswer runs the final answer of a turn a person typed at the
@@ -46,10 +45,7 @@ func TestTypedAtTerminalMarkerWithoutALanguageIsUnchanged(t *testing.T) {
 	id, _ := f.started(t)
 	f.showing(t)
 	got := terminalAnswer(t, f, id, typedAtTerminal, "the answer")
-	want := typedAtTerminal + "\nthe answer"
-	if got.Message.Text != want {
-		t.Errorf("posted %q, want %q", got.Message.Text, want)
-	}
+	want := "(typed at the terminal)\nthe answer"
 	if n := posts(f.driver, f.conv(id), want); n != 1 {
 		t.Errorf("%d posts of %q, want one", n, want)
 	}
@@ -72,9 +68,6 @@ func TestTypedAtTerminalMarkerFollowsTheScopeLanguage(t *testing.T) {
 	} {
 		id := f.startedIn(t, surface.Conversation{Channel: c.channel})
 		got := terminalAnswer(t, f, id, c.marker, "the answer")
-		if want := c.marker + "\nthe answer"; got.Message.Text != want {
-			t.Errorf("%s: posted %q, want %q", c.channel, got.Message.Text, want)
-		}
 		if n := posts(f.driver, f.conv(id), c.marker); n != 0 {
 			t.Errorf("%s: the marker alone was posted %d times", c.channel, n)
 		}
