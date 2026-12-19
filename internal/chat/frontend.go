@@ -787,14 +787,12 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 	if since > 0 && in.Time.UnixMilli() < since {
 		return nil
 	}
-	// The message that started the thread, or started it again, was its
-	// input already. Its link counts from its own time (#1414), so a
-	// delivery of it read again, by a catch-up after a start that failed
-	// once it was committed, is not before the boundary: it is the key it
-	// started with that tells it, whatever the thread's kind.
+	// Inputs already accepted under a start, retry, or send key are not
+	// repeated. In particular, redelivery must not reopen an age-closed
+	// thread. The start keys also guard the link boundary (#1414).
 	var first int
-	if err := f.Outbox.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM inbox WHERE key = ? OR key = ?`,
-		"start:"+t.Scope+"\x00"+in.Ref.ID, "retry:"+t.Scope+"\x00"+in.Ref.ID).Scan(&first); err != nil {
+	if err := f.Outbox.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM inbox WHERE key = ? OR key = ? OR key = ?`,
+		"start:"+t.Scope+"\x00"+in.Ref.ID, "retry:"+t.Scope+"\x00"+in.Ref.ID, "send:"+t.Scope+"\x00"+in.Ref.ID).Scan(&first); err != nil {
 		return err
 	}
 	if first > 0 {
@@ -842,6 +840,33 @@ func (f *FrontEnd) followUp(in surface.Inbound) error {
 	}
 	err = api.Send(ctx, id, in.Ref.ID, control.Input{Text: in.Text, Attachments: attachmentsOf(in),
 		Link: &control.LinkRef{Client: f.Name, Channel: conv.Channel, Thread: conv.Thread}}, control.Deliver)
+	if errors.Is(err, control.ErrClosed) {
+		if reopener, ok := api.(interface {
+			ReopenByAge(context.Context, control.ThreadID, control.LinkRef) (bool, error)
+		}); ok {
+			_, reopenErr := reopener.ReopenByAge(ctx, id, control.LinkRef{Client: f.Name, Channel: conv.Channel, Thread: conv.Thread})
+			var refusal *control.ReopenRefused
+			if reopenErr != nil {
+				if !errors.As(reopenErr, &refusal) {
+					return reopenErr
+				}
+				switch refusal.Code {
+				case "not_a_directory", "occupied", "never_started", "personal_gone", "no_repository", "no_remake", "lookup", "taken_in_removed", "other_supervisor", "worker_unsupported":
+					// A definite refusal gets the ordinary closed reply.
+				default:
+					// Transport, restore and filesystem checks may recover.
+					// Keep the input cursor until they can be tried again.
+					return reopenErr
+				}
+			}
+			if reopenErr == nil {
+				// Another caller may have reopened while the first Send was
+				// returning Closed. Retry once under the same input key.
+				err = api.Send(ctx, id, in.Ref.ID, control.Input{Text: in.Text, Attachments: attachmentsOf(in),
+					Link: &control.LinkRef{Client: f.Name, Channel: conv.Channel, Thread: conv.Thread}}, control.Deliver)
+			}
+		}
+	}
 	if errors.Is(err, control.ErrForbidden) {
 		return nil // the core logged it
 	}
