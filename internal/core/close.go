@@ -72,6 +72,12 @@ func (a *api) closeThread(ctx context.Context, id control.ThreadID, expected *in
 			return err
 		}
 	}
+	if state == control.Closed {
+		// An explicit close takes ownership even of an earlier automatic close.
+		if _, err := a.c.Store.DB.ExecContext(ctx, `UPDATE threads SET closed_by_age = 0 WHERE id = ?`, int64(id)); err != nil {
+			return err
+		}
+	}
 	if expected == nil {
 		if canceled, err := a.c.cancelUnplaced(ctx, id, sid, a.caller.Principal, "waiting start canceled"); err != nil || canceled {
 			return err
@@ -110,6 +116,9 @@ func (a *api) closeThread(ctx context.Context, id control.ThreadID, expected *in
 	// What waits for a place is not given to a closed thread.
 	var dropped int64
 	also = append(also, func(tx *store.Tx) (err error) {
+		if _, err := tx.ExecContext(ctx, `UPDATE threads SET closed_by_age = 0 WHERE id = ?`, int64(id)); err != nil {
+			return err
+		}
 		dropped, err = dropWaiting(ctx, tx, id)
 		return err
 	})
@@ -157,7 +166,26 @@ func (a *api) RemoveThread(ctx context.Context, id control.ThreadID) error {
 // Remover, and marks the thread removed. Every outcome writes one event:
 // the state change to removed, or removal_refused with the reason.
 func (c *Core) remove(ctx context.Context, id control.ThreadID, principal control.Principal, trigger string) error {
+	return c.removeAt(ctx, id, principal, trigger, nil)
+}
+
+type closedCandidate struct {
+	id           control.ThreadID
+	sid, updated int64
+}
+
+func (c *Core) removeAt(ctx context.Context, id control.ThreadID, principal control.Principal, trigger string, expected *closedCandidate) error {
 	defer c.locks.lock(threadLock(id))()
+	if expected != nil {
+		var sid, updated int64
+		if err := c.Store.DB.QueryRowContext(ctx, `SELECT s.id,t.updated_at FROM threads t
+			JOIN sessions s ON s.id=(SELECT max(id) FROM sessions WHERE thread_id=t.id) WHERE t.id=?`, int64(id)).Scan(&sid, &updated); err != nil {
+			return err
+		}
+		if sid != expected.sid || updated != expected.updated {
+			return session.ErrRefused
+		}
+	}
 	if err := c.requireCheckedMachine(ctx, id); err != nil {
 		return err
 	}
@@ -327,7 +355,7 @@ func (c *Core) RemoveClosed(ctx context.Context, age time.Duration) (int, error)
 	if err != nil {
 		return 0, err
 	}
-	var ids []control.ThreadID
+	var ids []closedCandidate
 	for _, v := range candidates {
 		elapsed, err := store.ActiveAge(ctx, c.Store.DB, v.sid, time.UnixMilli(v.updated), now)
 		if err != nil {
@@ -345,14 +373,14 @@ func (c *Core) RemoveClosed(ctx context.Context, age time.Duration) (int, error)
 				continue
 			}
 		}
-		ids = append(ids, v.id)
+		ids = append(ids, closedCandidate{id: v.id, sid: v.sid, updated: v.updated})
 	}
 	n := 0
 	for _, id := range ids {
 		if ctx.Err() != nil {
 			return n, ctx.Err()
 		}
-		if err := c.remove(ctx, id, "", ByClosedAge); err == nil {
+		if err := c.removeAt(ctx, id.id, "", ByClosedAge, &id); err == nil {
 			n++
 		}
 	}

@@ -791,6 +791,15 @@ func daemon(ctx context.Context, root string, logOut io.Writer) (err error) {
 			}
 		}()
 	}
+	if age := cfg.Cleanup.CloseAsleepAfter; age > 0 {
+		passCtx, passCancel := context.WithCancel(ctx)
+		passDone := make(chan struct{})
+		defer func() { passCancel(); <-passDone }()
+		go func() {
+			defer close(passDone)
+			closeAsleepPass(passCtx, c, age, lg)
+		}()
+	}
 	if age := cfg.Cleanup.RemoveClosedAfter; age > 0 {
 		// It ends, and is waited for, before the store is closed.
 		passCtx, passCancel := context.WithCancel(ctx)
@@ -884,6 +893,25 @@ type daemonServiceError struct{ error }
 func daemonRemover(maker workspace.Maker, c instance.Cleanup) workspace.Remover {
 	return workspace.Remover{Maker: maker, Disposable: c.Disposable, OtherRoots: c.OtherRoots,
 		Retention: c.TrashRetention, Timeout: c.CheckTimeout, UnreadableIgnore: c.UnreadableIgnore}
+}
+
+// closeAsleepPass runs on startup and at least once every ten minutes.
+func closeAsleepPass(ctx context.Context, c *core.Core, age time.Duration, lg *slog.Logger) {
+	every := min(max(age/4, time.Second), 10*time.Minute)
+	for {
+		n, err := c.CloseAsleep(ctx, age)
+		if err != nil && ctx.Err() == nil {
+			lg.Error("close asleep pass", "err", err)
+		}
+		if n > 0 {
+			lg.Info("close asleep pass", "closed", n)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(every):
+		}
+	}
 }
 
 func removalPass(ctx context.Context, c *core.Core, age time.Duration, lg *slog.Logger) {
