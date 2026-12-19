@@ -1,26 +1,10 @@
 import type { ThreadInfo } from "./api";
 import type { OpenRequest } from "./Answers";
 import { type Key, t } from "./catalog";
-import { folderIdentity, type FolderIdentity, useDesktopBinding } from "./desktop-work";
+import { folderIdentity, isNativeDesktop, useDesktopBinding } from "./desktop-work";
+import { folderLine } from "./desktopFolderText";
 import { stateName, when } from "./format";
 import "./workSummary.css";
-
-function native(): boolean {
-  return typeof location !== "undefined" && location.origin === "hataori-desktop://instance";
-}
-
-function folderLine(f: FolderIdentity): string {
-  switch (f.kind) {
-    case "repository":
-      return f.text ? t("desktop.work.folderRepository", { repo: f.text }) : t("desktop.work.folderRepositoryHidden");
-    case "chosen":
-      return t("desktop.work.folderChosen", { id: f.id });
-    case "managed":
-      return t("desktop.work.folderManaged");
-    default:
-      return t("desktop.work.folderUnknown");
-  }
-}
 
 // NativeWork puts the recorded request, the server's state and the working
 // folder before the recorded output. It shows no step, percentage or estimate:
@@ -67,7 +51,7 @@ function NativeWork({ x, requests, offline }: { x: ThreadInfo; requests: readonl
 // State remains in the original pane header, including the machine owner's
 // availability UI. Last output is explicitly historical; no task is guessed.
 export function WorkSummary({ x, requests, offline }: { x: ThreadInfo; requests: readonly OpenRequest[]; offline?: boolean }) {
-  if (native()) return <NativeWork x={x} requests={requests} offline={offline} />;
+  if (isNativeDesktop()) return <NativeWork x={x} requests={requests} offline={offline} />;
   return <section className="work-summary" data-work-summary={x.id} aria-label={t("work.output")}>
     <p className="muted"><time dateTime={x.updated}>{t("work.recorded", { time: when(x.updated) })}</time></p>
     {requests.map(r => <p key={r.id} data-summary-request={r.id}><strong>{t(r.approval ? "details.approval" : "details.question")}</strong> {t("work.awaiting", { text: r.text || t("work.requestUnknown") })}</p>)}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/yousan/hataori/internal/control"
@@ -54,5 +55,14 @@ func TestConversationMarksMigrationPreservesExistingSession(t *testing.T) {
 	}
 	if marks, err := CurrentMarks(ctx, s.DB, 1); err != nil || len(marks) != 1 {
 		t.Fatalf("upgraded conversation cannot retain provenance: %v, %v", marks, err)
+	}
+}
+
+// OutsideLinePrefix is how the runner recognises an OutsideLine it wrote; the
+// text stays inline in OutsideLine for the question catalog's source inventory.
+func TestOutsideLineStartsWithPrefix(t *testing.T) {
+	line := OutsideLine([]control.OutsideText{{Kind: "message", ID: "source"}})
+	if !strings.HasPrefix(line, OutsideLinePrefix) {
+		t.Fatalf("OutsideLine %q does not start with OutsideLinePrefix", line)
 	}
 }
