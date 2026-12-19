@@ -1,0 +1,637 @@
+{
+ "source": "internal/supervisor/testdata/wake/capture.json: events of a real daemon run with its fake agent, conversation kinds only",
+ "events": [
+  {
+   "pos": 4,
+   "thread": 1,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "turn_started",
+   "data": {
+    "by": "caller",
+    "key": "hataori-supervisor",
+    "principal": "boss",
+    "session": 1,
+    "turn": 1
+   }
+  },
+  {
+   "pos": 5,
+   "thread": 1,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "input",
+   "data": {
+    "principal": "boss",
+    "session": 1,
+    "text": "Supervisor of this channel\nYou are this channel's supervisor. Your hataori tools list, read, start and send to the threads of this channel; you are told when something happens in them. For now, reply with one line saying you are ready.",
+    "turn": 1
+   }
+  },
+  {
+   "pos": 6,
+   "thread": 1,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "text",
+   "data": {
+    "final": true,
+    "session": 1,
+    "text": "done"
+   }
+  },
+  {
+   "pos": 7,
+   "thread": 1,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "turn_ended",
+   "data": {
+    "background": 0,
+    "by": "caller",
+    "outcome": "completion",
+    "principal": "boss",
+    "session": 1,
+    "turn": 1
+   }
+  },
+  {
+   "pos": 12,
+   "thread": 2,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "turn_started",
+   "data": {
+    "by": "caller",
+    "key": "k0",
+    "principal": "boss",
+    "session": 2,
+    "turn": 2
+   }
+  },
+  {
+   "pos": 13,
+   "thread": 2,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "input",
+   "data": {
+    "principal": "boss",
+    "session": 2,
+    "text": "reply first",
+    "turn": 2
+   }
+  },
+  {
+   "pos": 14,
+   "thread": 2,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "text",
+   "data": {
+    "final": true,
+    "session": 2,
+    "text": "first"
+   }
+  },
+  {
+   "pos": 15,
+   "thread": 2,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "turn_ended",
+   "data": {
+    "background": 0,
+    "by": "caller",
+    "outcome": "completion",
+    "principal": "boss",
+    "session": 2,
+    "turn": 2
+   }
+  },
+  {
+   "pos": 20,
+   "thread": 3,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "turn_started",
+   "data": {
+    "by": "caller",
+    "key": "k1",
+    "principal": "boss",
+    "session": 3,
+    "turn": 3
+   }
+  },
+  {
+   "pos": 21,
+   "thread": 3,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "input",
+   "data": {
+    "principal": "boss",
+    "session": 3,
+    "text": "reply ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text,",
+    "turn": 3
+   }
+  },
+  {
+   "pos": 22,
+   "thread": 3,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "text",
+   "data": {
+    "final": true,
+    "session": 3,
+    "text": "ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text, ünïcödé text,"
+   }
+  },
+  {
+   "pos": 23,
+   "thread": 3,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "turn_ended",
+   "data": {
+    "background": 0,
+    "by": "caller",
+    "outcome": "completion",
+    "principal": "boss",
+    "session": 3,
+    "turn": 3
+   }
+  },
+  {
+   "pos": 28,
+   "thread": 4,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "turn_started",
+   "data": {
+    "by": "caller",
+    "key": "k2",
+    "principal": "boss",
+    "session": 4,
+    "turn": 4
+   }
+  },
+  {
+   "pos": 29,
+   "thread": 4,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "input",
+   "data": {
+    "principal": "boss",
+    "session": 4,
+    "text": "reply one\nreply two",
+    "turn": 4
+   }
+  },
+  {
+   "pos": 30,
+   "thread": 4,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "text",
+   "data": {
+    "final": false,
+    "session": 4,
+    "text": "one"
+   }
+  },
+  {
+   "pos": 31,
+   "thread": 4,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "text",
+   "data": {
+    "final": true,
+    "session": 4,
+    "text": "two"
+   }
+  },
+  {
+   "pos": 32,
+   "thread": 4,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "turn_ended",
+   "data": {
+    "background": 0,
+    "by": "caller",
+    "outcome": "completion",
+    "principal": "boss",
+    "session": 4,
+    "turn": 4
+   }
+  },
+  {
+   "pos": 37,
+   "thread": 5,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "turn_started",
+   "data": {
+    "by": "caller",
+    "key": "k3",
+    "principal": "boss",
+    "session": 5,
+    "turn": 5
+   }
+  },
+  {
+   "pos": 38,
+   "thread": 5,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "input",
+   "data": {
+    "principal": "boss",
+    "session": 5,
+    "text": "ask Which way? -- left | right",
+    "turn": 5
+   }
+  },
+  {
+   "pos": 39,
+   "thread": 5,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "request",
+   "data": {
+    "approval": false,
+    "choices": [
+     "left",
+     "right"
+    ],
+    "request": "5:q1",
+    "session": 5,
+    "text": "Which way?"
+   }
+  },
+  {
+   "pos": 40,
+   "thread": 5,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "turn_ended",
+   "data": {
+    "background": 0,
+    "by": "caller",
+    "outcome": "blocked",
+    "principal": "boss",
+    "session": 5,
+    "turn": 5
+   }
+  },
+  {
+   "pos": 45,
+   "thread": 6,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "turn_started",
+   "data": {
+    "by": "caller",
+    "key": "k4",
+    "principal": "boss",
+    "session": 6,
+    "turn": 6
+   }
+  },
+  {
+   "pos": 46,
+   "thread": 6,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "input",
+   "data": {
+    "principal": "boss",
+    "session": 6,
+    "text": "fail limit",
+    "turn": 6
+   }
+  },
+  {
+   "pos": 47,
+   "thread": 6,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "text",
+   "data": {
+    "final": true,
+    "session": 6,
+    "text": "done"
+   }
+  },
+  {
+   "pos": 48,
+   "thread": 6,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "turn_ended",
+   "data": {
+    "background": 0,
+    "by": "caller",
+    "outcome": "failure",
+    "principal": "boss",
+    "reason": "limit",
+    "session": 6,
+    "turn": 6
+   }
+  },
+  {
+   "pos": 53,
+   "thread": 7,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "turn_started",
+   "data": {
+    "by": "caller",
+    "key": "k5",
+    "principal": "boss",
+    "session": 7,
+    "turn": 7
+   }
+  },
+  {
+   "pos": 54,
+   "thread": 7,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "input",
+   "data": {
+    "principal": "boss",
+    "session": 7,
+    "text": "background 1h\nreply started a long task",
+    "turn": 7
+   }
+  },
+  {
+   "pos": 55,
+   "thread": 7,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "text",
+   "data": {
+    "final": true,
+    "session": 7,
+    "text": "started a long task"
+   }
+  },
+  {
+   "pos": 56,
+   "thread": 7,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "turn_ended",
+   "data": {
+    "background": 1,
+    "by": "caller",
+    "outcome": "completion",
+    "principal": "boss",
+    "session": 7,
+    "turn": 7
+   }
+  },
+  {
+   "pos": 61,
+   "thread": 8,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "turn_started",
+   "data": {
+    "by": "caller",
+    "key": "k6",
+    "principal": "boss",
+    "session": 8,
+    "turn": 8
+   }
+  },
+  {
+   "pos": 62,
+   "thread": 8,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "input",
+   "data": {
+    "principal": "boss",
+    "session": 8,
+    "text": "reply done",
+    "turn": 8
+   }
+  },
+  {
+   "pos": 63,
+   "thread": 8,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "text",
+   "data": {
+    "final": true,
+    "session": 8,
+    "text": "done"
+   }
+  },
+  {
+   "pos": 64,
+   "thread": 8,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "turn_ended",
+   "data": {
+    "background": 0,
+    "by": "caller",
+    "outcome": "completion",
+    "principal": "boss",
+    "session": 8,
+    "turn": 8
+   }
+  },
+  {
+   "pos": 67,
+   "thread": 2,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "turn_started",
+   "data": {
+    "by": "caller",
+    "key": "again",
+    "principal": "boss",
+    "session": 2,
+    "turn": 9
+   }
+  },
+  {
+   "pos": 68,
+   "thread": 2,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "input",
+   "data": {
+    "principal": "boss",
+    "session": 2,
+    "text": "fail api_error",
+    "turn": 9
+   }
+  },
+  {
+   "pos": 69,
+   "thread": 2,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "text",
+   "data": {
+    "final": true,
+    "session": 2,
+    "text": "done"
+   }
+  },
+  {
+   "pos": 70,
+   "thread": 2,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "turn_ended",
+   "data": {
+    "background": 0,
+    "by": "caller",
+    "outcome": "failure",
+    "principal": "boss",
+    "reason": "api_error",
+    "session": 2,
+    "turn": 9
+   }
+  },
+  {
+   "pos": 75,
+   "thread": 9,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "turn_started",
+   "data": {
+    "by": "caller",
+    "key": "busy",
+    "principal": "boss",
+    "session": 9,
+    "turn": 10
+   }
+  },
+  {
+   "pos": 76,
+   "thread": 9,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "input",
+   "data": {
+    "principal": "boss",
+    "session": 9,
+    "text": "tool t 30s",
+    "turn": 10
+   }
+  },
+  {
+   "pos": 79,
+   "thread": 9,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "tool_started",
+   "data": {
+    "id": "t-t",
+    "session": 9,
+    "tool": "t"
+   }
+  },
+  {
+   "pos": 83,
+   "thread": 8,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "turn_started",
+   "data": {
+    "by": "caller",
+    "from": "supervisor:c1",
+    "key": "proposal:proposal-06b19d4b6223a1368fdaa69c704cc577",
+    "principal": "sv1",
+    "session": 8,
+    "turn": 11
+   }
+  },
+  {
+   "pos": 84,
+   "thread": 8,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "input",
+   "data": {
+    "from": "supervisor:c1",
+    "principal": "sv1",
+    "session": 8,
+    "text": "From the supervisor of this channel:\nreply again",
+    "turn": 11,
+    "via": "proposal"
+   }
+  },
+  {
+   "pos": 86,
+   "thread": 8,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "text",
+   "data": {
+    "final": true,
+    "session": 8,
+    "text": "again"
+   }
+  },
+  {
+   "pos": 87,
+   "thread": 8,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "turn_ended",
+   "data": {
+    "background": 0,
+    "by": "caller",
+    "from": "supervisor:c1",
+    "outcome": "completion",
+    "principal": "sv1",
+    "session": 8,
+    "turn": 11
+   }
+  },
+  {
+   "pos": 91,
+   "thread": 9,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "input",
+   "data": {
+    "from": "supervisor:c1",
+    "principal": "sv1",
+    "session": 9,
+    "text": "From the supervisor of this channel:\nurgent",
+    "turn": 10
+   }
+  },
+  {
+   "pos": 93,
+   "thread": 9,
+   "scope": "c1",
+   "time": "2026-11-23T20:00:00+09:00",
+   "kind": "turn_ended",
+   "data": {
+    "background": 0,
+    "by": "caller",
+    "outcome": "failure",
+    "principal": "boss",
+    "reason": "interrupted",
+    "session": 9,
+    "turn": 10
+   }
+  }
+ ]
+}

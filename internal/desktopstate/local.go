@@ -155,6 +155,27 @@ func (s *State) PrepareLocalWorkspace(ctx context.Context, key, folder string) (
 	return p, nil
 }
 
+// VerifiedLocalWorkspace returns the workspace recorded for an earlier
+// PrepareLocalWorkspace(key, folder) when it is still the same directory. It
+// creates, repairs and removes nothing: a missing record, another folder or a
+// replaced directory is refused.
+func (s *State) VerifiedLocalWorkspace(ctx context.Context, key, folder string) (LocalWorkspace, error) {
+	var p LocalWorkspace
+	if !ValidLocalKey(key) || folder != "" && !ValidLocalKey(folder) {
+		return p, errors.New("desktop: invalid workspace receipt")
+	}
+	if err := s.LocalRecord(ctx, "workspace:"+key, &p); err != nil {
+		return LocalWorkspace{}, err
+	}
+	if p.Folder != folder {
+		return LocalWorkspace{}, errors.New("desktop: workspace receipt does not match selected folder")
+	}
+	if err := p.Verify(); err != nil {
+		return LocalWorkspace{}, err
+	}
+	return p, nil
+}
+
 func (s *State) IsLocalWorkspace(ctx context.Context, path string) (bool, error) {
 	var n int
 	if _, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS local_records (key TEXT PRIMARY KEY, body TEXT NOT NULL)`); err != nil {
