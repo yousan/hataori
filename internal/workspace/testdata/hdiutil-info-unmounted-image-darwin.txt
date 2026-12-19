@@ -1,0 +1,62 @@
+framework       : 683.160.3.702.1
+driver          : 683.160.3.702.1
+images          : 3
+================================================
+image-path      : /System/Library/AssetsV2/com_apple_MobileAsset_UAF_Siri_Understanding/purpose_auto/c10eb90af2d4996616c3cd0f6bac0833eb4925fa.asset/AssetData/Restore/UC_SIRI_ASR_ASSISTANT_EN_US_EN_US_MACVM_Cryptex.dmg
+image-alias     : /System/Library/AssetsV2/com_apple_MobileAsset_UAF_Siri_Understanding/purpose_auto/c10eb90af2d4996616c3cd0f6bac0833eb4925fa.asset/AssetData/Restore/UC_SIRI_ASR_ASSISTANT_EN_US_EN_US_MACVM_Cryptex.dmg
+shadow-path     : <none>
+icon-path       : <none>
+image-type      : <unknown>
+system-image    : false
+blockcount      : 1064960
+blocksize       : 512
+writeable       : false
+autodiskmount   : false
+removable       : TRUE
+image-encrypted : <false>
+mounting user   : root
+mounting mode   : <unknown>
+process ID      : <in-kernel>
+framework name  : DiskImages
+/dev/disk3		
+/dev/disk4	EF57347C-0000-11AA-AA11-00306543ECAC	
+/dev/disk4s1	41504653-0000-11AA-AA11-00306543ECAC	/System/Library/AssetsV2/com_apple_MobileAsset_UAF_Siri_Understanding/purpose_auto/c10eb90af2d4996616c3cd0f6bac0833eb4925fa.asset/.AssetData
+================================================
+image-path      : /System/Library/AssetsV2/com_apple_MobileAsset_PKITrustStore/purpose_auto/6dd55b0d06633a00de6f57ccb910a66a5ba2409a.asset/AssetData/Restore/SECUREPKITRUSTSTOREASSETS_SECUREPKITRUSTSTORE_Cryptex.dmg
+image-alias     : /System/Library/AssetsV2/com_apple_MobileAsset_PKITrustStore/purpose_auto/6dd55b0d06633a00de6f57ccb910a66a5ba2409a.asset/AssetData/Restore/SECUREPKITRUSTSTOREASSETS_SECUREPKITRUSTSTORE_Cryptex.dmg
+shadow-path     : <none>
+icon-path       : <none>
+image-type      : <unknown>
+system-image    : false
+blockcount      : 8192
+blocksize       : 512
+writeable       : false
+autodiskmount   : false
+removable       : TRUE
+image-encrypted : <false>
+mounting user   : root
+mounting mode   : <unknown>
+process ID      : <in-kernel>
+framework name  : DiskImages
+/dev/disk5		
+/dev/disk6	EF57347C-0000-11AA-AA11-00306543ECAC	
+/dev/disk6s1	41504653-0000-11AA-AA11-00306543ECAC	/System/Library/AssetsV2/com_apple_MobileAsset_PKITrustStore/purpose_auto/6dd55b0d06633a00de6f57ccb910a66a5ba2409a.asset/.AssetData
+================================================
+image-path      : @TMPDIR@/TestCaseInsensitiveMirrorClone586728150/001/clone.sparseimage
+image-alias     : @TMPDIR@/TestCaseInsensitiveMirrorClone586728150/001/clone.sparseimage
+shadow-path     : <none>
+icon-path       : /System/Library/PrivateFrameworks/DiskImages.framework/Resources/CDiskImage.icns
+image-type      : sparse disk image
+system-image    : false
+blockcount      : 262144
+blocksize       : 512
+writeable       : TRUE
+autodiskmount   : TRUE
+removable       : TRUE
+image-encrypted : false
+mounting user   : runner
+mounting mode   : <unknown>
+process ID      : 89569
+framework name  : DiskImages
+/dev/disk7	GUID_partition_scheme	
+/dev/disk7s1	48465300-0000-11AA-AA11-00306543ECAC	

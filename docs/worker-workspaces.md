@@ -46,7 +46,7 @@ Add optional `workspaces` to the worker's private `config/worker.json`, alongsid
 | `roots` | empty | At most 128 canonical machine/path pairs for **all** configured hataori roots, including this worker and the main. Paths must be absolute, clean and other than `/`. |
 | `roots_complete` | false | Operator assertion that every root is listed. False, a missing own-root entry or an absent main-machine entry refuses proof; completeness of all main-root paths remains operator-asserted. |
 | `proof_destinations` | empty | At most 128 exact independent addresses, each with canonical `machine`, absolute `path` and `independent: true`. No inferred aliases. |
-| `retention_seconds` | 0 | Positive retention after the completed removal before acknowledged trash can be purged; at most 365 days. Zero disables purge. |
+| `retention_seconds` | 0 | Positive retention after the completed removal before acknowledged trash can be purged; at most 365 days. It is also how long reflink checkout bases the worker retires stay in `trash/`. Zero disables purge, and with it the retirement of checkout bases. |
 | `check_timeout_seconds` | 0 | How long one removal check may take, in seconds; zero means two minutes, at most one day. Each check fetches the full history of every ref of every proof destination, `refs/pull/*` of a hosting service included, into an empty repository, and this limit has to cover that download. A check that runs out of time during it is refused with a detail that names the remote. |
 
 Machine identities are operator-assigned canonical physical identities,
@@ -112,7 +112,9 @@ receipt/status reads remain available. No guessed cleanup or adoption occurs.
 
 Trash retention starts after the successful rename; recovery starts it
 conservatively when it confirms the trash identity. Purge requires a durable
-main acknowledgment **and** elapsed retention. An interrupted authorized purge
+main acknowledgment **and** elapsed retention. Retired reflink checkout bases
+are the exception: the worker purges them by its own clock once the retention
+has passed (see `docs/notes/reflink-workspaces.md`). An interrupted authorized purge
 can finish only against its recorded inode. It deletes children through an
 open root for that inode and leaves the empty directory as a tombstone: POSIX
 has no inode-conditional directory unlink. Tombstones are not a promise of

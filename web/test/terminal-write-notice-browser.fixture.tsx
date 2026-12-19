@@ -1,7 +1,7 @@
 import { useReducer } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
-import type { AttachState } from "../src/attach";
+import { Attachment, type AttachState } from "../src/attach";
 import { lang, t } from "../src/catalog";
 import { TerminalWriteNotice } from "../src/TerminalWriteNotice";
 import {
@@ -30,6 +30,28 @@ function check(ok: unknown, message: string): asserts ok {
   if (!ok) throw new Error(message);
 }
 
+const scenario = new URLSearchParams(location.search).get("scenario");
+
+// FakeAttachSocket stands for the attachment's WebSocket in the frames
+// scenario: the test gives the page the frames attach.go sends, and no
+// connection is made.
+class FakeAttachSocket {
+  readyState = 1; // WebSocket.OPEN
+  sent: string[] = [];
+  onopen: (() => void) | null = null;
+  onmessage: ((m: MessageEvent) => void) | null = null;
+  onclose: ((e: CloseEvent) => void) | null = null;
+  onerror: (() => void) | null = null;
+  send(frame: string) {
+    this.sent.push(frame);
+  }
+  close() {}
+  receive(frame: unknown) {
+    this.onmessage?.(new MessageEvent("message", { data: JSON.stringify(frame) }));
+  }
+}
+const sockets: FakeAttachSocket[] = [];
+
 const requests: string[] = [];
 function recordRequest(description: string) {
   requests.push(description);
@@ -40,10 +62,17 @@ function recordRequest(description: string) {
 // Observe the browser transport boundary, including a send attempted before
 // a socket opens. No real terminal or service is involved in this fixture.
 window.fetch = async (...args: Parameters<typeof fetch>) => {
+  // The frames scenario's check before an attachment needs nothing more.
+  if (scenario === "frames" && String(args[0]) === "/api/act/check") return Response.json({});
   recordRequest(`fetch ${String(args[0])}`);
   return new Response(null, { status: 204 });
 };
-window.WebSocket = new Proxy(WebSocket, { construct() {
+window.WebSocket = new Proxy(WebSocket, { construct(_, args: unknown[]) {
+  if (scenario === "frames" && new URL(String(args[0])).pathname === "/api/attach") {
+    const ws = new FakeAttachSocket();
+    sockets.push(ws);
+    return ws as unknown as WebSocket;
+  }
   recordRequest("WebSocket connect");
   throw new Error("unexpected attachment transport");
 } });
@@ -86,6 +115,43 @@ async function notice(expected: string | null) {
   check(!("noticeInjected" in window), "opaque failure must not execute");
 }
 
+// The frames attach.go sends for a failed resize and for keys it could not
+// write (internal/dashboard/attach.go and its tests).
+const resizeBounds = { error: "a terminal of 501x24 is not given: it must be from 40x10 to 500x200", failed: "resize" };
+const resizeFailed = { error: "the terminal could not be resized", failed: "resize" };
+const keysFailed = { error: "the keys could not be written to the terminal", failed: "keys" };
+
+// frames drives a real Attachment with the server's frames, its states
+// going to the notice as App.tsx gives them: a resize that failed shows no
+// notice of lost keys, while it is on and after the page stopped it, and
+// keys that could not be written still do (#2913).
+async function frames() {
+  const a = new Attachment(first.thread, (s) => act({ type: "snapshot", identity: first, attachment: s }));
+  select(first);
+  a.begin();
+  await settle();
+  check(sockets.length === 1, `the attachment must open one socket, not ${sockets.length}`);
+  const ws = sockets[0];
+  ws.onopen?.();
+  ws.receive({ attached: { idle: 60 } });
+  ws.receive(resizeBounds);
+  ws.receive(resizeFailed);
+  await notice(null);
+  ws.receive(keysFailed);
+  await notice(keysFailed.error);
+  const button = document.querySelector<HTMLButtonElement>("button")!;
+  flushSync(() => button.click());
+  await notice(null);
+  a.stop();
+  check(ws.sent.at(-1) === JSON.stringify({ end: true }), "the page must ask the server to end");
+  // Answers to requests sent before the end.
+  ws.receive(resizeFailed);
+  await notice(null);
+  ws.receive(keysFailed);
+  await notice(keysFailed.error);
+  check(!ws.sent.some((f) => "keys" in JSON.parse(f)), "the notice must send no keys");
+}
+
 async function run() {
   // A positive control proves the request spy works before zero-send checks.
   await fetch("/fixture-transport-probe", { method: "POST", body: "probe" });
@@ -97,10 +163,13 @@ async function run() {
   try {
     check(lang === new URLSearchParams(location.search).get("lang"), "requested catalog must be selected");
     await notice(null);
+    if (scenario === "frames") {
+      await frames();
+      return;
+    }
     select(first);
     snapshot(first, "on", failure);
     await notice(failure);
-    const scenario = new URLSearchParams(location.search).get("scenario");
     if (scenario === "retention") {
       snapshot();
       await notice(failure);

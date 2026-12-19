@@ -19,6 +19,8 @@ even when a current or future codec would propose a trust answer.
 | `trust_command_hooks` | New empty workspace | `.claude/commands/x.md` below |
 | `trust_command_hooks_settings` | New empty workspace | The command plus `.claude/settings.json` below |
 | `trust_home` | The disposable HOME itself | No project files |
+| `trust_home_settings` | The disposable HOME itself | `.claude/settings.json` below |
+| `trust_home_command_hooks` | The disposable HOME itself | `.claude/commands/x.md` below |
 
 The command file has these exact contents, including its final newline:
 
@@ -110,7 +112,7 @@ desired dialog, edit terminal bytes, reconstruct missing text, or present an
 absent dialog as a captured home-folder or command-hook warning. Retry only
 as a new observation; preserve the original result.
 
-Copy `VERSION` and only the three scenario directories into a new private
+Copy `VERSION` and only the scenario directories into a new private
 selection directory; leave fixture trees and `version-probe/` out. Run the
 existing scrubber into another new directory:
 

@@ -7,7 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -132,37 +134,139 @@ func detachCloneCollisionFilesystem(ctx, infoCtx context.Context, mount, image s
 	wait func(context.Context, time.Duration), logf func(string, ...any),
 ) error {
 	var attempts []string
-	busy := false
+	var info []byte
+	var infoErr error
+	busy, haveInfo, deviceDetached := false, false, false
+	target := mount
 	for attempt := 1; attempt <= 5; attempt++ {
-		out, exitCode, err := run(ctx, "detach", mount)
+		out, exitCode, err := run(ctx, "detach", target)
 		attempts = append(attempts, fmt.Sprintf("attempt %d: exit %d: %v: %s", attempt, exitCode, err, out))
 		if err == nil {
-			return nil
-		}
-		if exitCode != 16 || attempt == 5 || ctx.Err() != nil {
+			if target == mount {
+				return nil
+			}
+			// The device detach still has to be verified below.
+			deviceDetached = true
 			break
 		}
+		if attempt == 5 || ctx.Err() != nil {
+			break
+		}
+		if exitCode != 16 {
+			// A device detach that fails for any reason but busy is final.
+			if !busy || target != mount {
+				break
+			}
+			// A busy attempt can unmount the volume without ejecting the image,
+			// and then the mount path no longer names it. Retry on the device that
+			// a fresh listing ties to this image, only once the volume is gone.
+			if unmounted, mountErr := cloneCollisionMountAbsent(mount, stat); !unmounted || mountErr != nil {
+				break
+			}
+			info, _, infoErr = run(infoCtx, "info")
+			haveInfo = true
+			if infoErr != nil {
+				break
+			}
+			device, listed, listErr := cloneCollisionOwnedDevice(info, image)
+			if listErr != nil || !listed {
+				break
+			}
+			logf("hdiutil detach: volume is gone but %s is attached at %s; detaching the device (%s)", image, device, attempts[len(attempts)-1])
+			target, haveInfo = device, false
+			continue
+		}
+		// A busy mount path or device is retried on the same target, within the same bound.
 		busy = true
 		delay := time.Second << (attempt - 1)
-		logf("hdiutil detach busy; retrying in %s (%s)", delay, attempts[len(attempts)-1])
+		logf("hdiutil detach %s busy; retrying in %s (%s)", target, delay, attempts[len(attempts)-1])
 		wait(ctx, delay)
 		if ctx.Err() != nil {
 			break
 		}
 	}
+	// A device that was never detached leaves the image attached: never read the listing as gone.
+	deviceFailed := target != mount && !deviceDetached
 	// Always retain the raw image state on failure, even without a prior busy result.
-	info, _, infoErr := run(infoCtx, "info")
-	var unmounted bool
-	var mountErr error
-	if busy && len(attempts) > 1 {
-		unmounted, mountErr = cloneCollisionMountAbsent(mount, stat)
-		if unmounted && mountErr == nil && infoErr == nil && !strings.Contains(string(info), image) {
+	if !haveInfo {
+		info, _, infoErr = run(infoCtx, "info")
+	}
+	var listed bool
+	var listErr error
+	if infoErr == nil {
+		_, listed, listErr = cloneCollisionOwnedDevice(info, image)
+	}
+	mountState := "mount state: not checked"
+	if busy && len(attempts) > 1 && !deviceFailed {
+		unmounted, mountErr := cloneCollisionMountAbsent(mount, stat)
+		// Keep the substring check too: a mention outside image-path is never read as gone.
+		if unmounted && mountErr == nil && infoErr == nil && listErr == nil && !listed && !strings.Contains(string(info), image) {
 			logf("hdiutil detach: volume was verified detached:\n%s\nhdiutil info:\n%s", strings.Join(attempts, "\n"), info)
 			return nil
 		}
+		mountState = fmt.Sprintf("not mounted: %t; mount check: %v", unmounted, mountErr)
 	}
-	return fmt.Errorf("hdiutil detach failed (timeout: %v; not mounted: %t; mount check: %v):\n%s\nhdiutil info (error: %v):\n%s",
-		ctx.Err(), unmounted, mountErr, strings.Join(attempts, "\n"), infoErr, info)
+	return fmt.Errorf("hdiutil detach failed (timeout: %v; %s; listed: %t; listing: %v):\n%s\nhdiutil info (error: %v):\n%s",
+		ctx.Err(), mountState, listed, listErr, strings.Join(attempts, "\n"), infoErr, info)
+}
+
+var cloneCollisionWholeDisk = regexp.MustCompile(`^/dev/disk[0-9]+$`)
+
+// cloneCollisionOwnedDevice reads the text form of hdiutil info and returns the
+// whole-disk device of the block whose image-path is image. listed is false
+// only when the listing is fully understood and no block names image; any
+// listing it cannot read with certainty is an error.
+func cloneCollisionOwnedDevice(info []byte, image string) (device string, listed bool, err error) {
+	var header []string
+	var blocks [][]string
+	for _, line := range strings.Split(string(info), "\n") {
+		if line != "" && strings.Trim(line, "=") == "" {
+			blocks = append(blocks, nil)
+		} else if len(blocks) == 0 {
+			header = append(header, line)
+		} else {
+			blocks[len(blocks)-1] = append(blocks[len(blocks)-1], line)
+		}
+	}
+	count := -1
+	for _, line := range header {
+		if key, value, ok := strings.Cut(line, ":"); ok && strings.TrimSpace(key) == "images" {
+			if count, err = strconv.Atoi(strings.TrimSpace(value)); err != nil || count < 0 {
+				return "", false, fmt.Errorf("hdiutil info: unreadable image count %q", line)
+			}
+		}
+	}
+	if count < 0 || count != len(blocks) {
+		return "", false, fmt.Errorf("hdiutil info: %d image blocks; header count %d", len(blocks), count)
+	}
+	var devices []string
+	for _, block := range blocks {
+		var paths, disks []string
+		for _, line := range block {
+			if key, value, ok := strings.Cut(line, ":"); ok && strings.TrimSpace(key) == "image-path" {
+				paths = append(paths, strings.TrimPrefix(value, " "))
+			} else if name, _, _ := strings.Cut(line, "\t"); cloneCollisionWholeDisk.MatchString(name) {
+				disks = append(disks, name)
+			}
+		}
+		if len(paths) != 1 {
+			return "", false, fmt.Errorf("hdiutil info: image block with %d image paths", len(paths))
+		}
+		if paths[0] != image {
+			continue
+		}
+		if len(disks) != 1 {
+			return "", false, fmt.Errorf("hdiutil info: %s has %d whole-disk devices", image, len(disks))
+		}
+		devices = append(devices, disks[0])
+	}
+	switch len(devices) {
+	case 0:
+		return "", false, nil
+	case 1:
+		return devices[0], true, nil
+	}
+	return "", false, fmt.Errorf("hdiutil info: %s is listed %d times", image, len(devices))
 }
 
 func cloneCollisionMountAbsent(mount string, stat func(string) (os.FileInfo, error)) (bool, error) {

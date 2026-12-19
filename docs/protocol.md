@@ -19,7 +19,7 @@ Programs outside the daemon (the `hataori` command, a supervisor, a dashboard, p
 
 ## Versions
 
-The protocol version is `major.minor`, now **4.22**. Both hellos carry it.
+The protocol version is `major.minor`, now **4.24**. Both hellos carry it.
 
 - A client and a daemon whose **major** numbers differ refuse each other. The refusal names both versions, for example `protocol version mismatch: client speaks 2.0, daemon speaks 3.0`.
 - With the same major number and different minor numbers they work together.
@@ -411,7 +411,7 @@ Result: `Reopened`
 
 ### Operation `SwitchAgent`
 
-Since 4.17. Starts the next session of a worker thread that is idle or asleep on another agent, in the same workspace: its current session ends, a new one on `agent` starts with the thread's handoff as its first input, and one `session_replaced` event of reason `agent switched` records it. The thread keeps its number, links, branch and workspace, and the turns of the earlier session stay with it. The daemon composes the handoff from its own records (the thread's original order, its last final replies, the input its last turn did not answer, and the branch of a local workspace) and says that the full history can be read; the caller gives no input. A client that may not read text calls it the same way: the handoff never reaches the caller.
+Since 4.17. Starts the next session of a worker thread that is idle or asleep on another agent, in the same workspace: its current session ends, a new one on `agent` starts with the thread's handoff as its first input, and one `session_replaced` event of reason `agent switched` records it. The thread keeps its number, links, branch and workspace, and the turns of the earlier session stay with it. The daemon composes the handoff from its own records (the thread's original order, its last final replies, the input its last turn did not answer, and, of a local workspace, its branch, its head commit and the branch's open pull request with its state, as the worker fallback finds them) and says that the full history can be read; the caller gives no input. A client that may not read text calls it the same way: the handoff never reaches the caller. The head commit and pull request (#2932) change no encoding or protocol version.
 
 It is checked as `Start` is for `agent` on the thread's machine: a caller whose person may not start in the thread's scope, a connection whose calls are proposals (a supervisor's under the autonomy `propose`) and a caller whose starts the scope's subscription rules refuse are answered `forbidden`; a thread of another scope is `not_found`, and a disabled scope `disabled`. An unknown agent and an unknown effort are answered `error`. It is answered `refused` for the agent the thread runs on now, an agent the thread's machine does not offer, a thread that is not an ordinary worker's (a supervisor's own thread, a conversation, a look-up, any confined thread), a thread taken in from a window (`TakeIn`) and a thread with no workspace yet. A thread with a running turn, an open request, input no turn has reported, a deferred input on its way or a start that waits for a machine is answered `busy`. None of these changes anything. The same `key` switches once: a key accepted before switches nothing again and returns the session it started.
 
@@ -829,7 +829,7 @@ Result: `ForgeAnswer`
 
 ### Operation `Remind`
 
-Since 3.32. Sets a reminder of the caller's scope, a wake of its supervisor at a time it asks for, with a note that the wake gives back; or cancels an open one by its number (design, section 7.1). Exactly one of `at`, `delay` and `cancel` is given. The time is from 5 minutes to 7 days ahead, and `note`, which a reminder that is set needs, is at most 1024 bytes. At most `supervisor.reminders_max` reminders of a scope are open, each until its wake was given; one that a wake already being given carries counts still, and cannot be cancelled any more. Anything else is answered `error` with the reason in its message, and nothing changes. A reminder that is set counts as one send of the supervisor's `sends_per_hour`, whatever becomes of it, and over that budget it is `forbidden`; a cancel counts as none. Reminders are kept in the store: a daemon restart keeps them. One that a conversation sets wakes that conversation, and the scope's own supervisor thread when it is closed, failed or gone; one that the own thread set, or one set before reminders kept their thread, is the own thread's, and a new own thread of the scope gets the open ones (#878). A connection cancels its own thread's reminders only: another thread's is answered `error` in the same words as one that is not there. The conversations of a scope together hold at most half of `reminders_max` open; the own thread may fill the rest. This changes no encoding or protocol version. Each wakes once. Only the daemon answers it, on a supervisor's token connection, in every autonomy. Every other connection reaches the core, which answers `not_supported`, as a daemon before 3.32 does. The call is not safe to repeat: each that is answered sets a reminder of its own.
+Since 3.32. Sets a reminder of the caller's scope, a wake of its supervisor at a time it asks for, with a note that the wake gives back; or cancels an open one by its number (design, section 7.1). Exactly one of `at`, `delay` and `cancel` is given. The time is from 5 minutes to 7 days ahead, and `note`, which a reminder that is set needs, is at most 1024 bytes. At most `supervisor.reminders_max` reminders of a scope are open, each until its wake was given; one that a wake already being given carries counts still, and cannot be cancelled any more. Anything else is answered `error` with the reason in its message, and nothing changes. A reminder that is set counts as one send of the supervisor's `sends_per_hour`, whatever becomes of it, and over that budget it is `forbidden`; a cancel counts as none. Reminders are kept in the store: a daemon restart keeps them. One that a conversation sets wakes that conversation, and the scope's own supervisor thread when it is closed, failed or gone; one that the own thread set, or one set before reminders kept their thread, is the own thread's, and a new own thread of the scope gets the open ones (#878). A connection cancels only the reminders that wake its thread, so the own thread also those of a closed, failed or gone conversation (#2919): another thread's is answered `error` in the same words as one that is not there. The conversations of a scope together hold at most half of `reminders_max` open; the own thread may fill the rest. This changes no encoding or protocol version. Each wakes once. Only the daemon answers it, on a supervisor's token connection, in every autonomy. Every other connection reaches the core, which answers `not_supported`, as a daemon before 3.32 does. The call is not safe to repeat: each that is answered sets a reminder of its own.
 
 | Field | Type | Presence | Meaning |
 |---|---|---|---|
@@ -1873,14 +1873,18 @@ does not claim arbitrary command exactly-once execution.
 | `action` | string | required | action being held, dispatched or refused |
 | `state` | string | required | pending, dispatched or refused |
 | `reason` | string | required | bounded explanation of the action's outcome |
-| `reason_code` | string | optional | the same reason as a stable code, listed below: for a `refused` held action since 4.16, or a `pending` notice since 4.21 |
+| `reason_code` | string | optional | the same reason as a stable code, listed below: for a `refused` held action since 4.16, a `pending` notice since 4.21, or a withdrawn or unaccepted queued input or answer since 4.23 |
 
-Since 4.16 a held action that is refused when it is replayed (`send`, `answer` or `stop`) carries `reason_code`, and `reason` keeps the same words as before. Other refusals, such as a withdrawn `initial input` or `pending input`, carry no code. A chat front end shows the reason in its own language from a code it knows. It shows a generic reason for a code it does not know, and it never translates `reason`: for an event without a code, written before 4.16 or by a producer that gives none, it shows `reason` unchanged. The codes and their `reason`:
+Since 4.16 a held action that is refused when it is replayed (`send`, `answer` or `stop`) carries `reason_code`, and `reason` keeps the same words as before. Since 4.23 the refusals of queued input that is withdrawn or no longer accepted (`initial input`, `pending input` and a queued `answer`) carry `reason_code` too, again with the same `reason` as before. Other refusals carry no code. A chat front end shows the reason in its own language from a code it knows. It shows a generic reason for a code it does not know, and it never translates `reason`: for an event without a code, written before 4.16 or by a producer that gives none, it shows `reason` unchanged. The codes and their `reason`:
 
 - `unauthorized`: `current person, scope or operation no longer authorizes this action`
 - `not_open`: `the original request is no longer open`
 - `changed`: `the original session, run, turn or request changed`
 - `unsafe`: `the queued action could not safely target its original operation; it was not retried`
+- `answer_not_accepted` (since 4.23): `the original request no longer accepts this answer; no replacement request was answered`
+- `answer_withdrawn` (since 4.23): `authorization or scope changed; queued answer was withdrawn`
+- `pending_withdrawn` (since 4.23): `authorization or scope changed; queued delivery was withdrawn`
+- `initial_withdrawn` (since 4.23): `authorization or scope changed; initial delivery was withdrawn`
 
 Since 4.21 the once-per-thread/absence `pending` notice (`action: held`) carries
 `reason_code: machine_unavailable`, retaining these exact `reason` bytes:
@@ -2242,8 +2246,7 @@ Since 4.12 a `failed` outcome of an approved proposal carries `reason_code`, and
 - `machine_refused` (since 4.19): `the requested machine refused the start`
 - `supervisor_thread_open` (since 4.19): `another supervisor's own thread of the scope is open`
 - `no_input`: `the thread takes no input in its state`
-
-A deferred proposal's `failed` outcome carries no code yet.
+- `deferred_changed` (since 4.24): `deferred authorization or target changed`, for a deferred proposal (`deferred` set) whose authorization or target no longer held when it was approved. A deferred proposal's `failed` outcome written before 4.24 carries `reason` only
 
 ### Event `request`
 
