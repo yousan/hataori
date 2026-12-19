@@ -81,7 +81,12 @@ func TestCloseAsleepKeepsBackgroundAndPreparedAttachment(t *testing.T) {
 func TestCloseAsleepAcceptsStaleBackgroundOnlyAfterHostEnds(t *testing.T) {
 	f := newFixture(t, options{idlePeriod: 50 * time.Millisecond, completed: 50 * time.Millisecond})
 	f.start("background 60s\nreply ready")
-	waitFor(t, "sleep after background grace", 15*time.Second, func() bool { return sessionState(t, f.st, 1) == "asleep" && !agentAlive(t, f.root, 1) })
+	// The agent's end is not the host's end: until the host has recorded its
+	// own, the pass cannot tell stale background work from live work and
+	// correctly refuses, so wait for both.
+	waitFor(t, "sleep after background grace", 15*time.Second, func() bool {
+		return sessionState(t, f.st, 1) == "asleep" && !agentAlive(t, f.root, 1) && hostEnded(f.root, 1)
+	})
 	var background int
 	if err := f.st.DB.QueryRow(`SELECT background FROM turns ORDER BY id DESC LIMIT 1`).Scan(&background); err != nil || background == 0 {
 		t.Fatalf("test needs a retained background count: %d %v", background, err)
