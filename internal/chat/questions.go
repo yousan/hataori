@@ -49,36 +49,16 @@ func (f *FrontEnd) questionMessage(request, text string, choices []string, multi
 // other metadata outside it. Drivers split long posts and put choices only
 // on the last part. Lookup and release requests use this same presentation.
 // The Approve and Refuse labels and the no-buttons line are in the language
-// of the scope the confirmation is shown in (#3009); the choice tokens are
-// the request and the option's index, and never change.
+// of the scope the confirmation is shown in; the choice tokens, the request
+// and the option's index, are the same in every language.
 func (f *FrontEnd) confirmationMessage(scope, request, heading, text string) surface.Message {
-	choices := []string{f.questionWord(scope, "question.approve", "Approve"), f.questionWord(scope, "question.refuse", "Refuse")}
+	choices := []string{f.questionText(scope, "question.approve", "Approve", nil), f.questionText(scope, "question.refuse", "Refuse", nil)}
 	m := f.questionMessage(request, "", choices, false)
 	m.Text = heading + "\n" + f.verbatim(text)
 	if !f.withButtons(choices, false) {
-		m.Text += f.questionWord(scope, "question.no_buttons", "\nThis chat service shows no buttons, so this cannot be approved here.")
+		m.Text += f.questionText(scope, "question.no_buttons", "\nThis chat service shows no buttons, so this cannot be approved here.", nil)
 	}
 	return m
-}
-
-// questionWord is one entry of the question catalog, one without parameters,
-// in the language of scope (ScopeLanguage). english is its English words,
-// which the tests pin to the entry: it is the word when the language or the
-// embedded catalog cannot be read, which those tests rule out.
-func (f *FrontEnd) questionWord(scope, id, english string) string {
-	language, err := f.ScopeLanguage(scope)
-	if err != nil {
-		return english
-	}
-	catalog, err := loadQuestionText()
-	if err != nil {
-		return english
-	}
-	text, err := catalog.Render(id, language, nil)
-	if err != nil {
-		return english
-	}
-	return text
 }
 
 // questionDone returns the row that edits the question with request id,

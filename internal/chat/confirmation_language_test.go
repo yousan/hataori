@@ -91,19 +91,11 @@ type confirmationPress struct {
 	asker   string
 }
 
-// pressRun records one pressed confirmation, for comparing the languages.
-type pressRun struct {
-	language       string
-	option         int
-	outcome, asker string
-}
-
 // Pressing a button shown in Japanese answers the request exactly as an
 // English press does: the token carries the request and the option's index,
 // never the label (#3009). Approve and refuse are each pressed in both
 // languages, and what the core records is the same.
 func TestAPressedConfirmationAnswersAsInEnglish(t *testing.T) {
-	var results []pressRun
 	for _, c := range []struct {
 		name   string
 		option int
@@ -202,29 +194,10 @@ func TestAPressedConfirmationAnswersAsInEnglish(t *testing.T) {
 				if c.name == "refuse" && got.outcome != "refused" {
 					t.Errorf("outcome %q, want refused", got.outcome)
 				}
-				if c.name == "approve" && got.outcome == "refused" {
-					t.Errorf("approve recorded %q", got.outcome)
+				if c.name == "approve" && got.outcome != "interrupted" {
+					t.Errorf("outcome %q, want interrupted", got.outcome)
 				}
-				results = append(results, pressRun{language: language, option: c.option, asker: got.asker, outcome: got.outcome})
 			})
-		}
-	}
-	// What the core records of a press does not depend on the language: each
-	// of the four runs above answers the same way as its English twin.
-	byOption := map[int]map[string]string{} // option → language → outcome
-	for _, r := range results {
-		lang := r.language
-		if lang == "" {
-			lang = "en"
-		}
-		if byOption[r.option] == nil {
-			byOption[r.option] = map[string]string{}
-		}
-		byOption[r.option][lang] = r.outcome
-	}
-	for option, got := range byOption {
-		if len(got) != 2 || got["en"] != got["ja"] {
-			t.Errorf("option %d: outcomes %v, want the same in both languages", option, got)
 		}
 	}
 }
