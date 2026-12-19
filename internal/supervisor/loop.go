@@ -39,9 +39,9 @@ import (
 // It counts from the event log, so a restart keeps the counts. A thread
 // at the count does not wake the supervisor: Admit drops its turn ends.
 // Other threads keep waking it. A person is told once for each stop, in
-// the supervisor's thread, naming the thread and its home: when the wake that makes
-// the last cycle was accepted (Woken), or else at the first turn end
-// dropped. It is the waker's first gate, in front of the budget, so that
+// the supervisor's thread, naming the thread and its home: when the wake
+// that makes the last cycle was accepted (Woken), or else at the first turn
+// end dropped. It is the waker's first gate, in front of the budget, so that
 // what it drops spends nothing.
 type LoopGuard struct {
 	Core   *core.Core
@@ -471,13 +471,12 @@ func supervisorEnds(ctx context.Context, db *sql.DB, w control.ThreadID, reset u
 // LoopNotice is the line that tells a person thread w no longer wakes the
 // supervisor. home is w's effective supervisor home at the stop: the
 // conversation it was started from, or 0 when that is the supervisor's own
-// thread. The notice names the thread a person's message in lets w wake the
-// supervisor again: w's when its home is the own thread, w's home's when
-// its home is a conversation.
+// thread. The notice names both threads where a person's message lets w wake
+// the supervisor again: w itself, whatever its home, and that home.
 func LoopNotice(w control.ThreadID, cycles int, home control.ThreadID) string {
 	where := fmt.Sprintf("A person's message in thread #%d, or here, lets it wake the supervisor again.", w)
 	if home != 0 {
-		where = fmt.Sprintf("A person's message in thread #%d lets it wake the supervisor again.", home)
+		where = fmt.Sprintf("A person's message in thread #%d, or in its conversation thread #%d, lets it wake the supervisor again.", w, home)
 	}
 	return fmt.Sprintf("Thread #%d went back and forth with the supervisor %d times with no person's message in between, so from now on it does not wake the supervisor. %s",
 		w, cycles, where)

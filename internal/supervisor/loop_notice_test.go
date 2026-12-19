@@ -9,10 +9,10 @@ import (
 	"github.com/yousan/hataori/internal/control"
 )
 
-// The stop notice names the thread a person's message in lets the stopped
-// worker wake the supervisor again: that worker's home when its effective
-// home is a conversation, and not the worker's own thread; the worker's
-// thread or here when its effective home is the supervisor's own thread.
+// The stop notice names the threads where a person's message lets the stopped
+// worker wake the supervisor again: the worker's thread, and its effective
+// home. That is the conversation's number, and not the supervisor's own
+// thread, where the notice is posted; or here when the home is that thread.
 // The notice keeps its key, hataori-loop-<W>-<reset>, so it is told once
 // per stop across restarts.
 func TestLoopGuardNoticeNamesTheHome(t *testing.T) {
@@ -67,15 +67,18 @@ func TestLoopGuardNoticeNamesTheHome(t *testing.T) {
 		t.Fatalf("keys %v, want hataori-loop-%d-0 and hataori-loop-4-0", told, worker)
 	}
 	// A worker whose home is a conversation is told where that conversation
-	// is, and not told to reply in its own thread.
+	// is, and nobody is told to reply in the supervisor's own thread.
 	if !strings.Contains(conv, fmt.Sprintf("thread #%d", older)) {
 		t.Errorf("notice names no conversation thread: %q", conv)
 	}
-	if strings.Contains(conv, "here") || strings.Contains(conv, fmt.Sprintf("thread #%d", worker)) {
+	if strings.Contains(conv, "here") || strings.Contains(conv, fmt.Sprintf("thread #%d", own)) {
 		t.Errorf("notice for a conversation home suggests the own thread: %q", conv)
 	}
-	// A worker whose home is the own thread is told to reply in its own
-	// thread or here.
+	if !strings.Contains(conv, fmt.Sprintf("thread #%d", worker)) {
+		t.Errorf("notice for a conversation home does not name the worker's thread: %q", conv)
+	}
+	// A worker whose home is the supervisor's own thread is told to reply in
+	// the worker's thread or here.
 	if !strings.Contains(ownText, "here") || !strings.Contains(ownText, fmt.Sprintf("thread #%d", control.ThreadID(4))) {
 		t.Errorf("notice for an own home names neither here nor the thread: %q", ownText)
 	}
