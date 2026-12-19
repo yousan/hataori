@@ -50,3 +50,20 @@ var supervisorHeldResetHistoryMigration = Migration{Name: "supervisor_held_reset
 	`DROP TABLE supervisor_held_resets`,
 	`ALTER TABLE supervisor_held_resets_next RENAME TO supervisor_held_resets`,
 )}
+
+// A message held in a conversation resets the workers whose home that
+// conversation is, so each boundary names the thread the message was held
+// in (#3013). Two threads may hold at the same position, so the thread is
+// part of the key. A boundary kept before this names thread 0: it was held
+// in the supervisor's own thread, which the loop guard resolves when it reads.
+var supervisorHeldResetThreadMigration = Migration{Name: "supervisor_held_resets thread", Up: execAll(
+	`CREATE TABLE supervisor_held_resets_next (
+  scope TEXT NOT NULL,
+  pos INTEGER NOT NULL,
+  thread INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (scope, pos, thread)
+ )`,
+	`INSERT INTO supervisor_held_resets_next(scope,pos,thread) SELECT scope,pos,0 FROM supervisor_held_resets`,
+	`DROP TABLE supervisor_held_resets`,
+	`ALTER TABLE supervisor_held_resets_next RENAME TO supervisor_held_resets`,
+)}

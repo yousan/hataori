@@ -26,8 +26,9 @@ func heldRefusedRow(t *testing.T, f *FrontEnd, scope, data string) string {
 	return rows[0].Message.Text
 }
 
-// heldExamples reads the inventory rows of heldRefusalReason and the
-// examples of their entries.
+// heldExamples reads the inventory rows of the coded refusal producers,
+// heldRefusalReason and queuedRefusalReason, and the examples of their
+// entries.
 func heldExamples(t *testing.T) (codes map[string]string, en, ja map[string]string) {
 	t.Helper()
 	var inv struct {
@@ -62,7 +63,7 @@ func heldExamples(t *testing.T) (codes map[string]string, en, ja map[string]stri
 		}
 	}
 	for _, s := range inv.Sources {
-		if s.Symbol == "heldRefusalReason" {
+		if s.Symbol == "heldRefusalReason" || s.Symbol == "queuedRefusalReason" {
 			if s.Code == "" || en[s.ID] == "" {
 				t.Fatalf("%s: no code or no example", s.ID)
 			}
@@ -84,7 +85,7 @@ func TestHeldRefusedNoticeEnglishUnchanged(t *testing.T) {
 	type row struct{ name, data, want string }
 	var table []row
 	for code, id := range codes {
-		for _, action := range []string{"send", "answer", "stop"} {
+		for _, action := range []string{"send", "answer", "stop", "pending input", "initial input"} {
 			// The event as the core writes it: its English words and the code.
 			table = append(table, row{code + " " + action,
 				fmt.Sprintf(`{"action":%q,"state":"refused","reason":%q,"reason_code":%q}`, action, en[id], code),
@@ -163,9 +164,9 @@ func TestHeldRefusedNoticeUnknownOrMissingCode(t *testing.T) {
 		}
 	}
 	for name, tc := range map[string]struct{ data, reason string }{
-		"stored before codes": {`{"action":"answer","state":"refused","reason":"the original request is no longer open"}`, "the original request is no longer open"},
-		"runner refusal":      {`{"action":"pending input","state":"refused","reason":"authorization or scope changed; queued delivery was withdrawn"}`, "authorization or scope changed; queued delivery was withdrawn"},
-		"empty code":          {`{"action":"stop","state":"refused","reason":"the original turn ended","reason_code":""}`, "the original turn ended"},
+		"stored before codes":         {`{"action":"answer","state":"refused","reason":"the original request is no longer open"}`, "the original request is no longer open"},
+		"runner refusal before codes": {`{"action":"pending input","state":"refused","reason":"authorization or scope changed; queued delivery was withdrawn"}`, "authorization or scope changed; queued delivery was withdrawn"},
+		"empty code":                  {`{"action":"stop","state":"refused","reason":"the original turn ended","reason_code":""}`, "the original turn ended"},
 	} {
 		if got, want := heldRefusedRow(t, ja, channel, tc.data), "キューに入っていたマシン操作は拒否されました: "+tc.reason; got != want {
 			t.Errorf("%s, ja:\n got %q\nwant %q", name, got, want)
@@ -179,5 +180,38 @@ func TestHeldRefusedNoticeUnknownOrMissingCode(t *testing.T) {
 		Data: json.RawMessage(`{"action":"send","state":"dispatched","reason":""}`)}, []surface.Conversation{{Channel: channel, Thread: "t1"}})
 	if err != nil || len(rows) != 0 {
 		t.Errorf("dispatched: %v %v", rows, err)
+	}
+}
+
+// The refusals of queued input that the runner and the core's initial-input
+// revalidation write, as they write them since 4.23: in a ja scope the line
+// carries the Japanese reason; in another scope of the same instance, with no
+// language set, it stays byte for byte as before codes.
+func TestQueuedRefusalNoticeFollowsScopeLanguage(t *testing.T) {
+	const other = "C_other"
+	f := &FrontEnd{Scopes: map[string]Scope{channel: {Enabled: true, Language: "ja"}, other: {Enabled: true}}}
+	for _, tc := range []struct{ action, code, en, ja string }{
+		{"answer", "answer_not_accepted", "the original request no longer accepts this answer; no replacement request was answered",
+			"元のリクエストはこの回答をもう受け付けません。代わりのリクエストにも回答していません"},
+		{"answer", "answer_withdrawn", "authorization or scope changed; queued answer was withdrawn",
+			"権限またはスコープが変わったため、キューに入っていた回答を取り下げました"},
+		{"pending input", "pending_withdrawn", "authorization or scope changed; queued delivery was withdrawn",
+			"権限またはスコープが変わったため、キューに入っていた入力の配信を取り下げました"},
+		{"initial input", "initial_withdrawn", "authorization or scope changed; initial delivery was withdrawn",
+			"権限またはスコープが変わったため、最初の入力の配信を取り下げました"},
+	} {
+		coded, _ := json.Marshal(map[string]string{"action": tc.action, "state": "refused", "reason": tc.en, "reason_code": tc.code})
+		uncoded, _ := json.Marshal(map[string]string{"action": tc.action, "state": "refused", "reason": tc.en})
+		if got, want := heldRefusedRow(t, f, channel, string(coded)), "キューに入っていたマシン操作は拒否されました: "+tc.ja; got != want {
+			t.Errorf("%s, ja scope:\n got %q\nwant %q", tc.code, got, want)
+		}
+		before := heldRefusedRow(t, f, other, string(uncoded))
+		if got := heldRefusedRow(t, f, other, string(coded)); got != before || got != "Queued machine action refused: "+tc.en {
+			t.Errorf("%s, unset scope:\n got %q\nbefore codes %q", tc.code, got, before)
+		}
+		// An older event without the code keeps its English words in a ja scope.
+		if got, want := heldRefusedRow(t, f, channel, string(uncoded)), "キューに入っていたマシン操作は拒否されました: "+tc.en; got != want {
+			t.Errorf("%s without code, ja scope:\n got %q\nwant %q", tc.code, got, want)
+		}
 	}
 }

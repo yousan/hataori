@@ -17,6 +17,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -48,6 +49,12 @@ type Maker struct {
 	FetchTimeout time.Duration
 	// Environ is the daemon's environment; os.Environ when nil.
 	Environ func() []string
+	// Log, when not nil, records why a reflink checkout base is not used.
+	Log *slog.Logger
+
+	// Reflink hooks are private so tests need no particular filesystem.
+	reflinkProbe func(string) bool
+	reflinkCopy  func(string, string, os.FileMode) error
 }
 
 // Path returns where a new workspace of thread is made:
@@ -324,12 +331,40 @@ func (m Maker) cloneStaged(ctx context.Context, repo, target string, placed func
 
 	source, unlock := m.mirror(ctx, repo)
 	defer unlock()
-	cmd := gitCommand(ctx, "clone", "--quiet", "--", source, tmp)
+	base := ""
+	if source != repo && m.canReflink(tmpRoot) {
+		base = m.checkoutBase(ctx, repo, source, tmpRoot)
+	}
+	args := []string{"clone", "--quiet"}
+	if base != "" {
+		args = append(args, "--no-checkout")
+	}
+	args = append(args, "--", source, tmp)
+	cmd := gitCommand(ctx, args...)
 	cmd.Env = m.gitEnv()
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		return "", fmt.Errorf("workspace: git clone %s failed: %s", redact(repo), lastLines(redact(stderr.String()), 3, redactErr(err)))
+	}
+	if base != "" && (checkoutHasHooks(tmp) || !m.checkoutCacheable(ctx, tmp)) {
+		// Default templates may have changed since the base was made. This
+		// clone is private to this call: no placement callback has seen it.
+		// Reclone normally so checkout hooks receive Git's original arguments.
+		if err := os.RemoveAll(tmp); err != nil {
+			return "", fmt.Errorf("workspace: discard unchecked clone: %w", err)
+		}
+		cmd := gitCommand(ctx, "clone", "--quiet", "--", source, tmp)
+		cmd.Env = m.gitEnv()
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return "", fmt.Errorf("workspace: git clone failed: %s: %s", redactErr(err), redact(string(out)))
+		}
+		base = ""
+	}
+	if base != "" {
+		if err := m.finishCheckout(ctx, base, tmp); err != nil {
+			return "", fmt.Errorf("workspace: reflink checkout: %w", err)
+		}
 	}
 	if source != repo {
 		cmd := gitCommand(ctx, "-C", tmp, "remote", "set-url", "origin", repo)

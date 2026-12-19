@@ -126,6 +126,34 @@
     "kind": "text"
   },
   {
+    "id": "actionreason.held.answer_not_accepted",
+    "en": "the original request no longer accepts this answer; no replacement request was answered",
+    "ja": "元のリクエストはこの回答をもう受け付けません。代わりのリクエストにも回答していません",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "actionreason.held.answer_withdrawn",
+    "en": "authorization or scope changed; queued answer was withdrawn",
+    "ja": "権限またはスコープが変わったため、キューに入っていた回答を取り下げました",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "actionreason.held.pending_withdrawn",
+    "en": "authorization or scope changed; queued delivery was withdrawn",
+    "ja": "権限またはスコープが変わったため、キューに入っていた入力の配信を取り下げました",
+    "params": [],
+    "kind": "text"
+  },
+  {
+    "id": "actionreason.held.initial_withdrawn",
+    "en": "authorization or scope changed; initial delivery was withdrawn",
+    "ja": "権限またはスコープが変わったため、最初の入力の配信を取り下げました",
+    "params": [],
+    "kind": "text"
+  },
+  {
     "id": "actionreason.held.unknown",
     "en": "the queued action was refused",
     "ja": "キューに入っていた操作は拒否されました",

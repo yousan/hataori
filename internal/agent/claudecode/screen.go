@@ -40,9 +40,9 @@ import (
 // when Spec.TrustFiles lists every file it names; otherwise no key is
 // sent, and the start fails at once as blocked at start, naming them.
 // Hooks declared in .claude/skills or .claude/agents (2.1.341, #2284)
-// get a refusal only: no key, even when settings files are trusted. Support
-// for answering a dialog that names directories stays in #855. The warning
-// 2.1.347 adds of skills, agents, plugins, MCP servers and memory
+// require exact trust entries for every named directory and settings file,
+// including for confined sessions or launches omitting project settings.
+// The warning 2.1.347 adds of skills, agents, plugins, MCP servers and memory
 // (capabilities, #2535) is read but changes no answer.
 //
 // The first input (#178): SessionStart is reported before the CLI reads its
@@ -81,10 +81,13 @@ const trustFilesRun = "Files here can run code and change settings without askin
 // trustGuides are the guide as the CLI writes it: alone up to 2.1.346, since
 // 2.1.347 behind a sentence on the same line (#2535, testdata/2.1.347/
 // trust_*), and since 2.1.348 on a line of its own below that sentence, with
-// its link written out (#2597, testdata/2.1.348/trust_*). The longer ones
-// come first, so that cutting one off leaves no part of the sentence behind.
+// its link written out (#2597, testdata/2.1.348/trust_*). With a hook
+// warning above it, the guide and its link stand without the sentence
+// (testdata/2.1.348/trust_home_settings). The longer ones come first, so
+// that cutting one off leaves no part of the sentence behind.
 var trustGuides = []string{
 	trustFilesRun + " " + trustGuide + ": https://code.claude.com/docs/en/security",
+	trustGuide + ": https://code.claude.com/docs/en/security",
 	trustFilesRun + " " + trustGuide,
 	trustGuide,
 }
@@ -328,7 +331,7 @@ func trustDialog(screen []screenLine, dir string) (cursor, yes int, files []stri
 }
 
 // readTrustDialog validates the whole dialog before reading its declarations.
-// The directory-hook reader is used only to refuse, never to choose a key.
+// Each declaration reader must validate every passage before allowing a key.
 func readTrustDialog(screen []screenLine, dir string, declarations func([]screenLine, string) ([]string, bool)) (cursor, yes int, files []string, ok bool) {
 	raw, ok := belowNotice(trimBlank(screen))
 	if !ok {
@@ -436,6 +439,10 @@ func dialogFiles(lines []screenLine, dir string) (files []string, ok bool) {
 	if !ok {
 		return nil, false
 	}
+	return filesFromPassages(passages)
+}
+
+func filesFromPassages(passages []passage) (files []string, ok bool) {
 	declared, items, passages, ok := warnings(passages)
 	if !ok || len(passages) != 1 {
 		return nil, false
@@ -461,9 +468,13 @@ func dialogFiles(lines []screenLine, dir string) (files []string, ok bool) {
 
 // dialogPassages validates the workspace header and reads the passages below it.
 func dialogPassages(lines []screenLine, dir string) ([]passage, bool) {
+	return dialogPassagesWithHeader(lines, dir, trustHeader)
+}
+
+func dialogPassagesWithHeader(lines []screenLine, dir, header string) ([]passage, bool) {
 	about := 0
 	for i := range lines {
-		if headerMatches(joined(lineTexts(lines[:i+1])), dir) {
+		if headerMatchesTemplate(joined(lineTexts(lines[:i+1])), dir, header) {
 			about = i + 1
 			break
 		}
@@ -474,13 +485,20 @@ func dialogPassages(lines []screenLine, dir string) ([]passage, bool) {
 	return passagesOf(lines[about:])
 }
 
-// directoryHookFiles reads only the four shapes captured in 2.1.341's
-// trust_dir_hooks_*: one known directory, alone or with settings.json, and
-// the same in 2.1.347, with the capabilities warning below the hooks warning.
+// directoryHookFiles reads one known directory, alone or with settings.json:
+// skills/agents in 2.1.341 and 2.1.347, and commands in 2.1.348. The latter
+// versions may draw the capabilities warning below the hooks warning.
 // Other declarations or surrounding text retain the unknown-screen behavior.
 func directoryHookFiles(lines []screenLine, dir string) ([]string, bool) {
 	passages, ok := dialogPassages(lines, dir)
-	if !ok || len(passages) != 2 || !passages[0].bold || passages[1].bold {
+	if !ok {
+		return nil, false
+	}
+	return directoryHookDeclarations(passages)
+}
+
+func directoryHookDeclarations(passages []passage) ([]string, bool) {
+	if len(passages) != 2 || !passages[0].bold || passages[1].bold {
 		return nil, false
 	}
 	hooks, items := cutCapabilities(passages[0].text)
@@ -488,7 +506,7 @@ func directoryHookFiles(lines []screenLine, dir string) ([]string, bool) {
 	if !ok {
 		return nil, false
 	}
-	for _, directory := range []string{".claude/skills", ".claude/agents"} {
+	for _, directory := range []string{".claude/skills", ".claude/agents", ".claude/commands"} {
 		if hooks == hooksWarning+directory && line == "" && backedBySettings(items, nil) {
 			return []string{directory}, true
 		}
@@ -500,10 +518,28 @@ func directoryHookFiles(lines []screenLine, dir string) ([]string, bool) {
 	return nil, false
 }
 
+// homeDialogFiles recognizes the captured home-folder sentence only within a
+// complete known folder-trust dialog. It is used exclusively for refusal.
+func homeDialogFiles(lines []screenLine, dir string) ([]string, bool) {
+	const homeSentence = "This is your home folder, so Yes lasts for this session only."
+	passages, ok := dialogPassagesWithHeader(lines, dir, trustHeader+" "+homeSentence)
+	if !ok {
+		return nil, false
+	}
+	if files, ok := filesFromPassages(passages); ok {
+		return files, true
+	}
+	return directoryHookDeclarations(passages)
+}
+
 // headerMatches reports whether text is the dialog's header for the
 // workspace dir. The path may be wrapped, so it is compared without spaces.
 func headerMatches(text, dir string) bool {
-	parts := strings.Split(trustHeader, "%s")
+	return headerMatchesTemplate(text, dir, trustHeader)
+}
+
+func headerMatchesTemplate(text, dir, header string) bool {
+	parts := strings.Split(header, "%s")
 	if len(parts) != 2 || dir == "" {
 		return false
 	}
@@ -574,7 +610,9 @@ func warnings(passages []passage) (declared, items []string, below []passage, ok
 		if hooks, items = cutCapabilities(passages[0].text); hooks != "" {
 			list, found := strings.CutPrefix(hooks, hooksWarning)
 			files := fileList(warningList, list)
-			if !found || files == nil {
+			if !found || files == nil || slices.ContainsFunc(files, func(f string) bool { return !slices.Contains(settingsFiles, f) }) {
+				// Directory hooks must go through their own complete-dialog
+				// parser and exact-trust policy, never the file-only bypasses.
 				return nil, nil, nil, false
 			}
 			declared = append(declared, files...)
@@ -1276,23 +1314,41 @@ func (c *codec) tickScreen(now time.Time) Actions {
 	if s.done {
 		return Actions{}
 	}
-	if _, _, declared, ok := readTrustDialog(screen, c.spec.Dir, directoryHookFiles); ok {
-		// Recognition only (#2284): directory trust is implemented in #855.
+	if _, _, declared, homeDialog := readTrustDialog(screen, c.spec.Dir, homeDialogFiles); homeDialog {
 		s.done, s.over = true, true
+		_, untrusted := directoryTrustPolicy(directoryTrustInput{Declarations: declared, Complete: true, HomeDialog: true}, c.spec.TrustFiles)
+		reason := "hataori did not answer Claude Code's home-folder trust dialog: the home folder is never trusted automatically."
+		if len(untrusted) > 0 {
+			reason += " Untrusted hooks or settings: " + strings.Join(untrusted, ", ") + "."
+		}
 		return c.events(agent.Event{Kind: agent.SessionEnded, Reason: agent.BlockedAtStart,
-			Text: blockedDialogText("hataori did not answer Claude Code's folder-trust dialog because hooks declared in "+
-				strings.Join(declared, ", ")+" can run commands without asking. hataori cannot answer this dialog for hooks in directories yet.",
-				lineTexts(screen), c.cliVersion.Load())})
+			Text: blockedDialogText(reason, lineTexts(screen), c.cliVersion.Load())})
 	}
-	cursor, yes, files, ok := trustDialog(screen, c.spec.Dir)
-	if !ok || (s.moved > 0 && cursor == s.from) {
+	cursor, yes, declared, directoryDialog := readTrustDialog(screen, c.spec.Dir, directoryHookFiles)
+	if directoryDialog {
+		eligible, untrusted := directoryTrustPolicy(directoryTrustInput{Declarations: declared, Complete: true}, c.spec.TrustFiles)
+		if !eligible {
+			s.done, s.over = true, true
+			return c.events(agent.Event{Kind: agent.SessionEnded, Reason: agent.BlockedAtStart,
+				Text: blockedDialogText("hataori did not answer Claude Code's folder-trust dialog because hooks declared in "+
+					strings.Join(untrusted, ", ")+" can run commands without asking. List each untrusted directory or settings file exactly in trust_files to allow it.",
+					lineTexts(screen), c.cliVersion.Load())})
+		}
+	} else {
+		var files []string
+		cursor, yes, files, ok = trustDialog(screen, c.spec.Dir)
+		if !ok {
+			return Actions{}
+		}
+		if refused := c.untrusted(files); len(refused) > 0 {
+			// Not answered: the start fails now, naming what the dialog loads.
+			s.done, s.over = true, true
+			return c.events(agent.Event{Kind: agent.SessionEnded, Reason: agent.BlockedAtStart, Trust: files,
+				Text: blockedText(lineTexts(screen), c.cliVersion.Load())})
+		}
+	}
+	if s.moved > 0 && cursor == s.from {
 		return Actions{}
-	}
-	if refused := c.untrusted(files); len(refused) > 0 {
-		// Not answered: the start fails now, naming what the dialog loads.
-		s.done, s.over = true, true
-		return c.events(agent.Event{Kind: agent.SessionEnded, Reason: agent.BlockedAtStart, Trust: files,
-			Text: blockedText(lineTexts(screen), c.cliVersion.Load())})
 	}
 	// A key that was not handed over is pressed on a later Tick.
 	quiet, moved, from, mark := s.quiet, s.moved, s.from, s.mark

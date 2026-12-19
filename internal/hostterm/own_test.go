@@ -50,6 +50,17 @@ func copySelf(t *testing.T, path string) {
 	}
 }
 
+// startStandIn starts the stand-in as started, in directory dir, in a new
+// session name of a private tmux server, and waits until it wrote to said.
+func startStandIn(t *testing.T, tmux func(args ...string) (string, error), name, dir, said, started string) {
+	t.Helper()
+	if _, err := tmux("new-session", "-d", "-s", name, "-c", dir,
+		fmt.Sprintf("exec env HOSTTERM_STANDIN='%s' '%s' -test.run '^TestStandIn$'", said, started)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the stand-in", func() bool { _, err := os.Stat(said); return err == nil })
+}
+
 // With the layout of design section 6.1, "one binary per version, and a link
 // to the one in use", a process is named after the file or the link, as it
 // was started, whichever of the two the daemon was (#575). A pane that runs
@@ -69,11 +80,7 @@ func TestCheckFindsHataoriUnderEachOfItsNames(t *testing.T) {
 		t.Run(fmt.Sprint(i, filepath.Base(started)), func(t *testing.T) {
 			said := filepath.Join(bin, fmt.Sprintf("said%d", i))
 			name := fmt.Sprintf("own%d", i)
-			if _, err := tmux("new-session", "-d", "-s", name, "-c", bin,
-				fmt.Sprintf("exec env HOSTTERM_STANDIN='%s' '%s' -test.run '^TestStandIn$'", said, started)); err != nil {
-				t.Fatal(err)
-			}
-			waitFor(t, "the stand-in", func() bool { _, err := os.Stat(said); return err == nil })
+			startStandIn(t, tmux, name, bin, said, started)
 			exe, err := os.ReadFile(said)
 			if err != nil {
 				t.Fatal(err)
