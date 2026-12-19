@@ -28,7 +28,8 @@ const switchPending = { state: 'pending', reason: 'switch_pending', intent: 'run
 
 // Every mutant cuts exactly one place: `remove` drops the nth refusal of a
 // guard (the condition is still evaluated, its refusal is gone); `clause`
-// replaces one clause of a selection_mismatch condition with `false`.
+// replaces one clause of a selection_mismatch condition with `false`. The
+// committed-selection identity clause is the one equivalent mutant (below).
 const mutants = [
   { name: 'identity_unknown guard', remove: ['identity_unknown', 0], reason: 'identity_unknown',
     edit: f => { delete f.attempt.previousSelectionRevision; }, mutant: complete() },
@@ -113,4 +114,20 @@ for (const spec of mutants) test(`removing the ${spec.name} is caught`, async ()
   const answer = mutant.classifyUpdateRecovery(structuredClone(input));
   assert.notDeepEqual(answer, refused);
   assert.deepEqual(answer, spec.mutant);
+});
+
+test('removing the confirmed switch committed-selection identity clause is an equivalent mutant', async () => {
+  const source = await readFile(new URL('../src/update-recovery.mjs', import.meta.url), 'utf8');
+  const changed = cut(source, { clause: '!identity(observation.committedSelectionRevision)' });
+  assert.notEqual(changed, source);
+  const mutant = await import(`data:text/javascript;base64,${Buffer.from(changed).toString('base64')}`);
+  // Redundant: selection_unknown proves identity(selection.revision), so a strict
+  // match with a non-identity committed revision already fails the next clause.
+  for (const committed of [undefined, null, '', 42]) {
+    const input = fixture();
+    input.observation.committedSelectionRevision = committed;
+    const refused = { state: 'reconciliation_required', reason: 'selection_mismatch', intent: 'running' };
+    assert.deepEqual(classifyUpdateRecovery(structuredClone(input)), refused);
+    assert.deepEqual(mutant.classifyUpdateRecovery(structuredClone(input)), refused, String(committed));
+  }
 });
