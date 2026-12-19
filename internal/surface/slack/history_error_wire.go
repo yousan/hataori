@@ -3,6 +3,8 @@ package slack
 import (
 	"encoding/json"
 	"errors"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/yousan/hataori/internal/surface"
 )
@@ -50,7 +52,10 @@ func (e *historyWireError) Unwrap() []error {
 // transportErr is the failure, if any, that left no response; it wins over
 // status and body and never classifies as gone. An HTTP status other than
 // 200 fails. With 200 the body must be one JSON object whose "ok" is a
-// boolean: true succeeds, false needs a string "error". Of those, only
+// boolean: true succeeds, false needs a string "error". Invalid UTF-8,
+// repeated members and case variants of "ok" or "error" are refused before
+// classification. Failures carrying messages or pagination data never map to gone.
+// Of the unambiguous failures, only
 // thread_not_found from conversations.replies and channel_not_found from
 // conversations.history wrap surface.ErrGone; every other failure, and every
 // malformed or unsupported input, returns a bounded error that does not.
@@ -64,9 +69,21 @@ func classifyHistoryWire(method string, status int, body []byte, transportErr er
 	if status != 200 {
 		return &historyWireError{kind: errHistoryWireStatus}
 	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(body, &fields); err != nil || fields == nil {
+	// encoding/json replaces invalid UTF-8 and map unmarshalling silently
+	// keeps the last duplicate member. Neither may turn uncertainty into gone.
+	if !utf8.Valid(body) {
 		return &historyWireError{kind: errHistoryWireMalformed}
+	}
+	fields, err := decodeHistoryWireObject(body)
+	if err != nil {
+		// The decoder's diagnostics can quote arbitrary response field names.
+		return &historyWireError{kind: errHistoryWireMalformed}
+	}
+	for key := range fields {
+		if (strings.EqualFold(key, "ok") && key != "ok") ||
+			(strings.EqualFold(key, "error") && key != "error") {
+			return &historyWireError{kind: errHistoryWireMalformed}
+		}
 	}
 	rawOK, present := fields["ok"]
 	var ok bool
@@ -84,13 +101,33 @@ func classifyHistoryWire(method string, status int, body []byte, transportErr er
 	if !hasCode || json.Unmarshal(rawCode, &code) != nil || code == "" || !isJSONString(rawCode) {
 		return &historyWireError{kind: errHistoryWireMalformed}
 	}
+	var goneKind error
 	switch {
 	case method == historyWireReplies && code == "thread_not_found":
-		return &historyWireError{kind: errHistoryWireThreadGone, cause: surface.ErrGone}
+		goneKind = errHistoryWireThreadGone
 	case method == historyWireHistory && code == "channel_not_found":
-		return &historyWireError{kind: errHistoryWireChannelGone, cause: surface.ErrGone}
+		goneKind = errHistoryWireChannelGone
+	default:
+		return &historyWireError{kind: errHistoryWireAPI}
 	}
-	return &historyWireError{kind: errHistoryWireAPI}
+	// A gone result cannot also describe a successful history page. Metadata
+	// can carry unrelated diagnostics, but a next_cursor is a page result.
+	if _, present := fields["messages"]; present {
+		return &historyWireError{kind: errHistoryWireMalformed}
+	}
+	if _, present := fields["has_more"]; present {
+		return &historyWireError{kind: errHistoryWireMalformed}
+	}
+	if raw, present := fields["response_metadata"]; present {
+		metadata, err := decodeHistoryWireObject(raw)
+		if err != nil {
+			return &historyWireError{kind: errHistoryWireMalformed}
+		}
+		if _, present := metadata["next_cursor"]; present {
+			return &historyWireError{kind: errHistoryWireMalformed}
+		}
+	}
+	return &historyWireError{kind: goneKind, cause: surface.ErrGone}
 }
 
 // json.Unmarshal accepts null for a bool or string, leaving it zero; the API

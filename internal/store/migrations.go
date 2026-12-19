@@ -969,6 +969,31 @@ var migrations = []Migration{
 	{Name: "chat_outbox_conversation", Up: execAll(
 		`CREATE INDEX chat_outbox_conversation ON chat_outbox (client, channel, thread, event, part)`,
 	)},
+	{Name: "pending_agent_switch_requests", Up: execAll(
+		`CREATE TABLE pending_agent_switch_requests (
+			thread_id INTEGER PRIMARY KEY REFERENCES threads(id),
+			key TEXT NOT NULL,
+			caller TEXT NOT NULL
+		)`,
+		`CREATE TABLE agent_switch_applications (
+			thread_id INTEGER PRIMARY KEY REFERENCES threads(id),
+			session_id INTEGER NOT NULL REFERENCES sessions(id),
+			retry INTEGER NOT NULL DEFAULT 1
+		)`,
+		`CREATE TABLE agent_switch_inputs (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			thread_id INTEGER NOT NULL REFERENCES threads(id),
+			caller TEXT NOT NULL,
+			input TEXT NOT NULL,
+			key TEXT NOT NULL,
+			state TEXT NOT NULL DEFAULT 'queued',
+			accepted_at INTEGER NOT NULL DEFAULT 0
+		)`,
+	)},
+	supervisorHeldResetThreadMigration,
+	{Name: "threads.closed_by_age", Up: execAll(
+		`ALTER TABLE threads ADD COLUMN closed_by_age INTEGER NOT NULL DEFAULT 0`,
+	)},
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {

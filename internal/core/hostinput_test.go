@@ -401,31 +401,11 @@ func TestOperateHostStoresNothingTyped(t *testing.T) {
 		}
 		t.Skip("no tmux")
 	}
-	tmpdir, err := os.MkdirTemp("/tmp", "hc") // short on macOS too: a socket path is limited
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(tmpdir) })
 	t.Setenv("TMUX", "")
-	t.Setenv("TMUX_TMPDIR", tmpdir)
-	sock := []string{"-L", fmt.Sprintf("hataori-core-input-test-%d", os.Getpid()), "-f", "/dev/null"}
-	tmux := func(args ...string) (string, error) {
-		out, err := exec.Command("tmux", slices.Concat(sock, args)...).CombinedOutput()
-		if err != nil {
-			return "", fmt.Errorf("tmux %v: %v: %s", args, err, out)
-		}
-		return string(out), nil
-	}
 	dir := t.TempDir()
 	got, ready := filepath.Join(dir, "got"), filepath.Join(dir, "ready")
-	// The pane's terminal is put in raw mode, and only then says it is
-	// ready: keys typed before stty would be read in cooked mode, where
-	// Enter's \r arrives as \n (#514).
-	if _, err := tmux("new-session", "-d", "-s", "typing", "sh", "-c",
-		"stty raw -echo && : > "+ready+"; head -c "+fmt.Sprint(len(typedMarker)+1)+" > "+got+"; exec sleep 600"); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { tmux("kill-server") })
+	server := startInputTmux(t, ready, got)
+	sock, tmux := server.sock, server.run
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		if _, err := os.Stat(ready); err == nil {
 			break
@@ -617,4 +597,17 @@ func TestStopHostInput(t *testing.T) {
 	if _, err := f.core.As(operator).OperateHost(context.Background(), "%1"); err == nil {
 		t.Error("an operation starts after StopHostInput")
 	}
+}
+
+// startInputTmux starts the private tmux server of
+// TestOperateHostStoresNothingTyped: one pane, session typing, that writes
+// ready once its terminal is in raw mode, copies what is typed, the marker
+// and Enter, to got, and sleeps.
+func startInputTmux(t *testing.T, ready, got string) *coreTmux {
+	t.Helper()
+	// The pane's terminal is put in raw mode, and only then says it is
+	// ready: keys typed before stty would be read in cooked mode, where
+	// Enter's \r arrives as \n (#514).
+	return startCoreTmux(t, "-d", "-s", "typing", "sh", "-c",
+		"stty raw -echo && : > "+ready+"; head -c "+fmt.Sprint(len(typedMarker)+1)+" > "+got+"; exec sleep 600")
 }

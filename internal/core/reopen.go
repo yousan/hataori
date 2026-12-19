@@ -92,6 +92,10 @@ func openSupervisor(ctx context.Context, q querier, scope string, id control.Thr
 // refusal changes nothing and writes one log line.
 func (c *Core) reopen(ctx context.Context, id control.ThreadID, scope string, principal control.Principal) (control.Reopened, error) {
 	defer c.locks.lock(threadLock(id))()
+	return c.reopenLocked(ctx, id, scope, principal)
+}
+
+func (c *Core) reopenLocked(ctx context.Context, id control.ThreadID, scope string, principal control.Principal) (control.Reopened, error) {
 	machine, err := c.workspaceMachine(ctx, id)
 	if err != nil {
 		return control.Reopened{}, err
@@ -139,6 +143,14 @@ func (c *Core) reopen(ctx context.Context, id control.ThreadID, scope string, pr
 	if r.dir == "" || !r.started {
 		// Nothing to go back to: the next message could not wake it.
 		return refuse(&control.ReopenRefused{Reason: "its agent was never started", Code: "never_started"})
+	}
+	if r.state == control.Removed {
+		// Its host and the runner append to its records again. Should the
+		// reopen be refused below, the next CompressRemoved compresses
+		// them again.
+		if err := c.expandRecords(ctx, id); err != nil {
+			return control.Reopened{}, fmt.Errorf("core: reopen %v: %w", id, err)
+		}
 	}
 	out := control.Reopened{Workspace: control.ReopenKept, Conversation: control.ReopenResume}
 	st, err := os.Lstat(r.dir)
@@ -193,7 +205,7 @@ func (c *Core) reopen(ctx context.Context, id control.ThreadID, scope string, pr
 		if err := c.Machine.ApplyTx(ctx, tx, r.session, session.Input{Kind: session.Reopen, Principal: principal, Reason: session.ReasonReopen}); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE threads SET trash = '', reopen_placed = '' WHERE id = ?`, int64(id)); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE threads SET trash = '', reopen_placed = '', closed_by_age = 0 WHERE id = ?`, int64(id)); err != nil {
 			return err
 		}
 		d := map[string]any{"session": r.session, "workspace": out.Workspace, "conversation": out.Conversation}
