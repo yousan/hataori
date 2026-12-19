@@ -23,6 +23,11 @@ import (
 // caller started, and pings that sender only when it ends blocked or
 // failed (#248); so does every turn in a supervisor's thread (#639). A message held until the running turn ends gets its own
 // lamp when its turn starts. A turn typed at the terminal gets neither.
+//
+// A turn that completes while a question of the agent is still open, as an
+// asynchronous one that did not block it (#1112), lamps and pings as one
+// that ended blocked (#1986); the lamp goes back to done once no question
+// is open and the session is idle again.
 
 // The parts of a turn event's lamp and ping rows, far from the parts of
 // what the event shows otherwise.
@@ -67,6 +72,45 @@ type lampState struct {
 	turn     *lit           // the open turn's message; nil for none
 	ping     string         // who the open turn pings at its end
 	byself   bool           // the agent started the open turn
+	// open is the questions of the agent that are open, by their handle;
+	// approvals are not kept, as they always end the turn blocked.
+	open  map[string]bool
+	state control.State // the session's state, from its last state event
+}
+
+// questions keeps the thread's open questions as e tells them: a question
+// opens one, an answer or a withdrawal closes it, and the end of the
+// agent's process closes them all, as the core does with its requests.
+func (st *lampState) questions(e control.Event) {
+	var d struct {
+		Request  string
+		Approval bool
+		To       control.State
+	}
+	json.Unmarshal(e.Data, &d)
+	switch e.Kind {
+	case "request":
+		if !d.Approval && d.Request != "" {
+			if st.open == nil {
+				st.open = map[string]bool{}
+			}
+			st.open[d.Request] = true
+		}
+	case "answer":
+		delete(st.open, d.Request)
+	case "request_withdrawn":
+		if d.Request == "" {
+			clear(st.open) // all of the session's
+		}
+		delete(st.open, d.Request)
+	case "state":
+		st.state = d.To
+		switch d.To {
+		case control.Idle, control.Running, control.Waiting, control.Creating:
+		default:
+			clear(st.open) // no process: what was open was closed with it
+		}
+	}
 }
 
 // rememberSender records who gave input under key, before it is given.
@@ -98,7 +142,7 @@ func (f *FrontEnd) senderOf(ctx context.Context, key string) (sender, bool, erro
 // lamps returns the lamp and ping rows of e, a turn's start or end, and
 // keeps the thread's lamp state. convs are the thread's conversations here.
 func (f *FrontEnd) lamps(ctx context.Context, r *reader, e control.Event, convs []surface.Conversation) ([]Row, error) {
-	if e.Kind != "turn_started" && e.Kind != "turn_ended" {
+	if !lampKind(e.Kind) {
 		return nil, nil
 	}
 	var d struct {
@@ -128,6 +172,17 @@ func (f *FrontEnd) lamps(ctx context.Context, r *reader, e control.Event, convs 
 			row.Target = l.row
 		}
 		return []Row{row}
+	}
+	if e.Kind != "turn_started" && e.Kind != "turn_ended" {
+		// A question opened or closed, or the session's state changed: the
+		// lamp that waited for an answer is done once no question is open
+		// and no turn runs, and the session is idle again.
+		st.questions(e)
+		if st.shown != surface.Waiting || st.turn != nil || st.last == nil || len(st.open) > 0 || st.state != control.Idle {
+			return nil, nil
+		}
+		st.shown = surface.Done
+		return lamp(st.last, lampPart, surface.Done), nil
 	}
 	if e.Kind == "turn_started" {
 		st.turn, st.ping, st.byself = nil, "", false
@@ -186,15 +241,21 @@ func (f *FrontEnd) lamps(ctx context.Context, r *reader, e control.Event, convs 
 	if err != nil {
 		return nil, err
 	}
+	// A question still open when the turn completes waits for its answer
+	// as a blocked turn's does.
+	outcome := d.Outcome
+	if outcome == "completion" && len(st.open) > 0 {
+		outcome = "blocked"
+	}
 	s := surface.Done
 	switch {
 	case stopped != "":
 		// A person asked for it: no lamp, which takes the working one
 		// away, and no ping; the thread says who stopped it.
 		s, ping = surface.NoStatus, ""
-	case d.Outcome == "failure":
+	case outcome == "failure":
 		s = surface.Failed
-	case d.Outcome == "blocked":
+	case outcome == "blocked":
 		s = surface.Waiting
 	}
 	if l != nil {
@@ -211,11 +272,11 @@ func (f *FrontEnd) lamps(ctx context.Context, r *reader, e control.Event, convs 
 	if sv && f.quietNow(t, f.now()) {
 		ping = "" // no post of the thread mentions anyone (#657)
 	}
-	if ping != "" && (!(byself || sv) || d.Outcome == "failure" || d.Outcome == "blocked") {
+	if ping != "" && (!(byself || sv) || outcome == "failure" || outcome == "blocked") {
 		if l != nil && !served(l) {
 			l = nil
 		}
-		rows = append(rows, f.pingRow(ctx, r, e, l, ping, d.Outcome, convs))
+		rows = append(rows, f.pingRow(ctx, r, e, l, ping, outcome, sv, convs))
 	}
 	return rows, nil
 }
@@ -240,8 +301,11 @@ func (f *FrontEnd) litOf(ctx context.Context, r *reader, thread control.ThreadID
 
 // pingRow is the one ping at a turn's end: a short line that names how it
 // ended, in the thread, as a reply to the sender's message when that is in
-// the thread, else to the thread's prompt.
-func (f *FrontEnd) pingRow(ctx context.Context, r *reader, e control.Event, l *lit, ping, outcome string, convs []surface.Conversation) Row {
+// the thread, else to the thread's prompt. A confined thread (sv), such as
+// a conversation a call opened, is never started with a prompt row
+// (FrontEnd.start): there the ping replies to nothing, rather than wait for
+// that row through the outbox's retries and come after later output (#2015).
+func (f *FrontEnd) pingRow(ctx context.Context, r *reader, e control.Event, l *lit, ping, outcome string, sv bool, convs []surface.Conversation) Row {
 	text := "Done."
 	switch outcome {
 	case "failure":
@@ -256,6 +320,7 @@ func (f *FrontEnd) pingRow(ctx context.Context, r *reader, e control.Event, l *l
 		conv = l.on.Conv
 		on := *l.on
 		row.Message.ReplyTo = &on
+	case sv:
 	default:
 		if first, err := r.firstPos(ctx, e.Thread); err == nil {
 			row.ReplyToRow = &RowKey{Event: first, Part: 0}
@@ -269,13 +334,13 @@ func (f *FrontEnd) pingRow(ctx context.Context, r *reader, e control.Event, l *l
 // first time since the start gets its lamp state from its earlier turn
 // events first; the rows those give were written before.
 func (f *FrontEnd) lampRows(ctx context.Context, r *reader, e control.Event, convs []surface.Conversation) ([]Row, error) {
-	if e.Kind != "turn_started" && e.Kind != "turn_ended" {
+	if !lampKind(e.Kind) {
 		return nil, nil
 	}
 	if !r.lampKnown[e.Thread] {
 		var earlier []control.Event
 		if err := r.scan(ctx, e.Thread, e.Pos, func(ev control.Event) {
-			if ev.Kind == "turn_started" || ev.Kind == "turn_ended" {
+			if lampKind(ev.Kind) {
 				earlier = append(earlier, ev)
 			}
 		}); err != nil {
@@ -289,4 +354,14 @@ func (f *FrontEnd) lampRows(ctx context.Context, r *reader, e control.Event, con
 		r.lampKnown[e.Thread] = true
 	}
 	return f.lamps(ctx, r, e, convs)
+}
+
+// lampKind reports whether events of kind change a thread's lamps: a turn's
+// start or end, or what opens or closes a question (lampState.questions).
+func lampKind(kind control.EventKind) bool {
+	switch kind {
+	case "turn_started", "turn_ended", "request", "answer", "request_withdrawn", "state":
+		return true
+	}
+	return false
 }

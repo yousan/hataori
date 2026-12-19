@@ -45,7 +45,7 @@ func memoryAt(ctx context.Context, f *ScopeFiles, root *os.Root) (map[string]str
 	now := map[string]string{}
 	buffer := make([]byte, 32<<10)
 	for _, name := range UserFiles {
-		hash, err := fingerprint(root, name, UserFileMax, buffer)
+		hash, err := noteHash(root, name, UserFileMax, buffer)
 		if err != nil {
 			return nil, err
 		}
@@ -109,7 +109,7 @@ func memoryAt(ctx context.Context, f *ScopeFiles, root *os.Root) (map[string]str
 			if count > listMax {
 				return errMemoryLimit
 			}
-			hash, err := fingerprint(at, e.Name(), FileMax, buffer)
+			hash, err := noteHash(at, e.Name(), FileMax, buffer)
 			if err != nil {
 				return err
 			}
@@ -123,7 +123,7 @@ func memoryAt(ctx context.Context, f *ScopeFiles, root *os.Root) (map[string]str
 	return now, nil
 }
 
-func fingerprint(at *os.Root, name string, limit int, buffer []byte) (string, error) {
+func noteHash(at *os.Root, name string, limit int, buffer []byte) (string, error) {
 	st, err := at.Lstat(name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", nil

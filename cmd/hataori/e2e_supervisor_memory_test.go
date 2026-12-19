@@ -109,7 +109,7 @@ func TestConversationExistingNotesUnchangedGolden(t *testing.T) {
 	sendAndRead(t, f.owner, id, "baseline-second", text)
 	check(2)
 	old, conversation, _, _ := f.wt.conversation(t, id)
-	if slept, err := f.wt.waker.Sleep(context.Background(), id); err != nil || !slept {
+	if slept, _, err := f.wt.waker.Sleep(context.Background(), id); err != nil || !slept {
 		t.Fatalf("sleep fixture session: %v %v", slept, err)
 	}
 	// Remove only this fake agent's retention marker, provoking CannotResume.

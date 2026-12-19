@@ -25,13 +25,17 @@ type reader struct {
 	first    map[control.ThreadID]uint64 // position of each thread's first event
 	// session is each thread's first session, with first.
 	session map[control.ThreadID]int64
-	turn    map[control.ThreadID]string               // key of the call that started the open turn
-	by      map[control.ThreadID]string               // who started the open turn: caller, agent or terminal
-	via     map[control.ThreadID]*control.LinkRef     // the link the open turn's first input came through; nil for none
-	quiet   map[control.ThreadID]*quiet               // open turns, for the progress line
-	gone    map[control.ThreadID]*RowKey              // the last delete of a progress line
-	known   map[control.ThreadID]bool                 // threads whose earlier events were read
-	subs    map[control.ThreadID]map[string]*subagent // running subagents, by id
+	turn    map[control.ThreadID]string           // key of the call that started the open turn
+	by      map[control.ThreadID]string           // who started the open turn: caller, agent or terminal
+	via     map[control.ThreadID]*control.LinkRef // the link the open turn's first input came through; nil for none
+	quiet   map[control.ThreadID]*quiet           // open turns, for status cards
+	// asks is each thread's open questions for its status card, kept as
+	// the lamps keep theirs (lampState.questions), so the card ends a
+	// completed turn with a question open as the lamp does.
+	asks  map[control.ThreadID]*lampState
+	gone  map[control.ThreadID]*RowKey              // the last delete of a progress line
+	known map[control.ThreadID]bool                 // threads whose earlier events were read
+	subs  map[control.ThreadID]map[string]*subagent // running subagents, by id
 	// lamp is each thread's lamps (lamps.go); lampKnown, the threads whose
 	// earlier turn events were read for it.
 	lamp      map[control.ThreadID]*lampState
@@ -51,8 +55,6 @@ type reader struct {
 	// outbox and ctx are the front end's, for looking up rows.
 	outbox *Outbox
 	ctx    context.Context
-	// quietAfter is FrontEnd.QuietAfter.
-	quietAfter time.Duration
 	// conv is the conversation a thread is shown in here (FrontEnd.convOf),
 	// looked up before the thread's events are read.
 	conv func(control.ThreadID) surface.Conversation
@@ -72,6 +74,7 @@ func (f *FrontEnd) show(ctx context.Context) error {
 		by:       map[control.ThreadID]string{},
 		via:      map[control.ThreadID]*control.LinkRef{},
 		quiet:    map[control.ThreadID]*quiet{},
+		asks:     map[control.ThreadID]*lampState{},
 		gone:     map[control.ThreadID]*RowKey{},
 		known:    map[control.ThreadID]bool{},
 		heard:    map[control.ThreadID]*heard{},
@@ -84,7 +87,6 @@ func (f *FrontEnd) show(ctx context.Context) error {
 		outbox: f.Outbox,
 		ctx:    ctx,
 
-		quietAfter: f.quietAfter(),
 		conv: func(id control.ThreadID) surface.Conversation {
 			c, _, _ := f.convOf(ctx, id)
 			return c
@@ -95,7 +97,7 @@ func (f *FrontEnd) show(ctx context.Context) error {
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("chat: reading the cursor: %w", err)
 	}
-	// The open turns, for their progress lines, as their events up to the
+	// The open turns, for their status cards, as their events up to the
 	// cursor tell; the events after it are read below.
 	threads, err := r.api.Threads(ctx, control.Filter{})
 	if err != nil {
@@ -168,13 +170,21 @@ func (f *FrontEnd) show(ctx context.Context) error {
 				return err
 			}
 			// A thread seen for the first time since the start: what its
-			// earlier events tell about the progress line, first.
+			// earlier events tell about the status card, first.
 			if err := r.catchUp(ctx, e.Thread, e.Pos); err != nil {
 				return err
 			}
 			rows = append(rows, f.streamEvent(ctx, r, e, convs[0])...)
 			rows = append(rows, f.activityRows(ctx, r, e, convs[0])...)
-			rows = everyLink(append(append(r.track(e), rows...), r.subagents(e)...), convs)
+			tracked := r.track(e)
+			if e.Kind == "turn_started" {
+				if sv, err := f.svThread(ctx, r, e.Thread); err != nil {
+					return err
+				} else if !sv.sv {
+					tracked = append(tracked, f.lineRows(ctx, r, f.now(), e.Thread, r.quiet[e.Thread])...)
+				}
+			}
+			rows = everyLink(append(append(tracked, rows...), r.subagents(e)...), convs)
 			rows = append(rows, f.mirrorRows(e, convs)...)
 			ar, err := f.archiveRows(ctx, e, convs)
 			if err != nil {
@@ -247,20 +257,31 @@ type eventData struct {
 	Request string `json:"request"`
 	Multi   bool   `json:"multi"` // request: several choices at once, since 3.8
 	// proposal_made, proposal_answered: since 3.26
-	Number   int64  `json:"number"`
-	Deferred int64  `json:"deferred"`
-	Action   string `json:"action"`
-	Repo     string `json:"repo"`
-	Model    string `json:"model"`
-	Effort   string `json:"effort"`
-	Question string `json:"question"`
-	Research bool   `json:"research"` // proposal_made: since 3.34
+	Number   int64                 `json:"number"`
+	Deferred int64                 `json:"deferred"`
+	Action   string                `json:"action"`
+	Repo     string                `json:"repo"`
+	Agent    string                `json:"agent"` // proposal_made of a start: since 3.26
+	Model    string                `json:"model"`
+	Effort   string                `json:"effort"`
+	Question string                `json:"question"`
+	Research bool                  `json:"research"` // proposal_made: since 3.34
+	Outside  []control.OutsideText `json:"outside"`  // since 4.11
+	// proposal_answered: why a failed one failed, as a code and its
+	// parameters; since 4.12. machine_action: why a refused held action
+	// was refused, as a code; since 4.16; why accepted actions are pending,
+	// since 4.21.
+	ReasonCode   string            `json:"reason_code"`
+	ReasonParams map[string]string `json:"reason_params"`
 }
 
 // proposalText is how a supervisor's proposal is put to a person: what it
-// would do, where, with which model and effort, and its text.
+// would do, where, with which agent, model and effort, and its text.
 func proposalText(d eventData) string {
 	var with []string
+	if d.Agent != "" {
+		with = append(with, "agent "+d.Agent)
+	}
 	if d.Model != "" {
 		with = append(with, "model "+d.Model)
 	}
@@ -286,17 +307,27 @@ func proposalText(d eventData) string {
 	if len(with) > 0 {
 		what += " (" + strings.Join(with, ", ") + ")"
 	}
-	return what + "?"
+	text := what + "?"
+	if line := store.OutsideLine(d.Outside); line != "" {
+		text = line + "\n" + text
+	}
+	return text
 }
 
 // proposalDone is the line that says how a proposal was decided, and what
-// came of it.
-func proposalDone(d eventData) string {
+// came of it, posted in a thread of scope.
+func (f *FrontEnd) proposalDone(scope string, d eventData) string {
 	if d.Deferred != 0 {
 		if d.Outcome == "run" {
 			return fmt.Sprintf("Approved by %s: deferred instruction %d is queued for the same worker of thread %d; delivery is not yet confirmed.", d.Principal, d.Deferred, d.Target)
 		}
-		return fmt.Sprintf("Deferred instruction %d was not queued: proposal %d outcome %s. %s", d.Deferred, d.Number, d.Outcome, d.Reason)
+		reason := d.Reason
+		if d.ReasonCode != "" {
+			// Since 4.24 a failed deferred proposal names its reason by
+			// code; one written before keeps its words.
+			reason = f.proposalReason(scope, d)
+		}
+		return fmt.Sprintf("Deferred instruction %d was not queued: proposal %d outcome %s. %s", d.Deferred, d.Number, d.Outcome, reason)
 	}
 	not := "was not started"
 	if d.Action == "send" {
@@ -317,7 +348,7 @@ func proposalDone(d eventData) string {
 	case "closed":
 		return fmt.Sprintf("Approved by %s, but thread %d is closed: proposal %d %s.", d.Principal, d.Target, d.Number, not)
 	}
-	return fmt.Sprintf("Approved by %s, but proposal %d %s: %s.", d.Principal, d.Number, not, d.Reason)
+	return fmt.Sprintf("Approved by %s, but proposal %d %s: %s.", d.Principal, d.Number, not, f.proposalReason(scope, d))
 }
 
 // typedAtTerminal is the line that goes before the final answer of a turn a
@@ -350,11 +381,35 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 	case "reopened":
 		var d struct{ Workspace, Conversation string }
 		json.Unmarshal(e.Data, &d)
-		return []Row{{Event: e.Pos, Conv: conv, Message: surface.Message{Text: reopenedText(d.Workspace, d.Conversation)}}}, nil
+		return []Row{{Event: e.Pos, Conv: conv, Message: surface.Message{Text: f.reopenedText(e.Scope, d.Workspace, d.Conversation)}}}, nil
 	case "start_chosen":
 		return f.chosenRows(ctx, r, e, conv)
+	case "agent_switch":
+		var d struct{ Agent, State, Reason string }
+		if err := json.Unmarshal(e.Data, &d); err != nil {
+			return nil, err
+		}
+		kind := agentSwitchLine(d.State)
+		if kind != agentSwitchPending && kind != agentSwitchNotApplied {
+			return nil, nil
+		}
+		language, err := f.ScopeLanguage(e.Scope)
+		if err != nil {
+			language = "en"
+		}
+		line, err := agentSwitchText(language, kind, d.Agent, d.Reason)
+		if err != nil {
+			return nil, err
+		}
+		return []Row{{Event: e.Pos, Conv: conv, Message: surface.Message{Text: line}}}, nil
 	case "session_replaced":
-		line, err := r.replacedLine(ctx, e)
+		line, switched, err := f.agentSwitchedLine(ctx, e)
+		if err != nil {
+			return nil, err
+		}
+		if !switched {
+			line, err = r.replacedLine(ctx, e)
+		}
 		if err != nil || line == "" {
 			return nil, err
 		}
@@ -377,8 +432,18 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 		if err != nil {
 			return nil, err
 		}
+		sv, err := f.svThread(ctx, r, e.Thread)
+		if err != nil {
+			return nil, err
+		}
 		if sf.session != r.session[e.Thread] {
 			first = 0 // a later session's: the prompt is long posted
+		} else if sv.sv {
+			// A confined thread, such as a conversation a call opened, is
+			// never started with a prompt row (FrontEnd.start): the failure
+			// replies to nothing, and waiting for that row would hold every
+			// thread's events back for promptWait (#1823).
+			first = 0
 		} else if err := f.awaitPrompt(ctx, conv, first, e.Time); err != nil {
 			return nil, err
 		}
@@ -402,18 +467,28 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 	row := func(m surface.Message) []Row { return []Row{{Event: e.Pos, Conv: conv, Message: m}} }
 	switch e.Kind {
 	case "input_waiting":
-		return row(surface.Message{Text: "The message is waiting: " + d.Reason + "."}), nil
+		english := "The message is waiting: " + d.Reason + "."
+		return row(surface.Message{Text: f.scopeText(e.Scope, "delivery.input_waiting", english, map[string]string{"reason": d.Reason})}), nil
 	case "input_failed":
+		// The English words stay here as the line when the catalog cannot
+		// be read; the delivery catalog's inventory points at them.
 		m := surface.Message{Text: "The input was not delivered: " + d.Reason + "."}
+		id, values := "delivery.input_failed", map[string]string{"reason": d.Reason}
 		if d.Text != "" {
 			m.Text += "\n" + d.Text
+			id, values["text"] = "delivery.input_failed_text", d.Text
 		}
+		m.Text = f.scopeText(e.Scope, id, m.Text, values)
 		if l := d.Link; l != nil && l.Client == f.Name && d.Key != "" && l.Channel == conv.Channel && l.Thread == conv.Thread {
 			m.ReplyTo = &surface.MessageRef{Conv: conv, ID: d.Key}
 		}
 		return row(m), nil
 	case "approval_asked":
-		return row(f.confirmationMessage(d.Request, fmt.Sprintf("Interrupt thread %d?", d.Target), d.Reason)), nil
+		reason := d.Reason
+		if line := store.OutsideLine(d.Outside); line != "" {
+			reason = line + "\n" + reason
+		}
+		return row(f.confirmationMessage(d.Request, fmt.Sprintf("Interrupt thread %d?", d.Target), reason)), nil
 	case "approval_answered":
 		var text string
 		switch d.Outcome {
@@ -430,7 +505,7 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 	case "proposal_made":
 		return row(f.confirmationMessage(d.Request, fmt.Sprintf("Proposal %d of the supervisor:\n", d.Number)+f.verbatim(proposalText(d)), d.Text)), nil
 	case "proposal_answered":
-		return row(surface.Message{Text: proposalDone(d)}), nil
+		return row(surface.Message{Text: f.proposalDone(e.Scope, d)}), nil
 	case "placement":
 		if d.Pending {
 			return row(surface.Message{Text: "Waiting for machine placement: " + d.Reason}), nil
@@ -438,13 +513,14 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 		if d.Reason != "" {
 			return row(surface.Message{Text: d.Reason}), nil
 		}
-		return row(surface.Message{Text: "Placed on machine " + d.Machine + "."}), nil
+		english := "Placed on machine " + d.Machine + "."
+		return row(surface.Message{Text: f.scopeText(e.Scope, "delivery.placed", english, map[string]string{"machine": d.Machine})}), nil
 	case "machine_action":
 		if d.State == "pending" {
-			return row(surface.Message{Text: d.Reason}), nil
+			return row(surface.Message{Text: f.pendingNotice(e.Scope, d)}), nil
 		}
 		if d.State == "refused" {
-			return row(surface.Message{Text: "Queued machine action refused: " + d.Reason}), nil
+			return row(surface.Message{Text: f.heldRefusedNotice(e.Scope, d)}), nil
 		}
 		return nil, nil
 	case "machine_availability":
@@ -483,7 +559,11 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 			}
 		}
 		if !d.Final {
-			return row(surface.Message{Text: d.Text, Quiet: len(notify) == 0, Notify: notify}), nil
+			text := d.Text
+			if formatter, ok := f.Driver.(surface.ProgressFormatter); ok {
+				text = formatter.ProgressText(text)
+			}
+			return row(surface.Message{Text: text, Quiet: len(notify) == 0, Notify: notify}), nil
 		}
 		key, by, err := r.turnKey(ctx, e)
 		if err != nil {
@@ -736,7 +816,7 @@ func (r *reader) firstPos(ctx context.Context, id control.ThreadID) (uint64, err
 }
 
 // catchUp follows the thread's events before position before for the
-// progress line, once per thread.
+// status card, once per thread.
 func (r *reader) catchUp(ctx context.Context, id control.ThreadID, before uint64) error {
 	if r.known[id] {
 		return nil

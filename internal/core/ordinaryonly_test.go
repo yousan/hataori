@@ -207,7 +207,8 @@ func TestApprovedProposalReachesNoConfinedThread(t *testing.T) {
 	if err := owner.Answer(ctx, d.Requests[0].ID, control.Answer{Choices: []string{"approve"}}); err != nil {
 		t.Fatal(err)
 	}
-	if ev := eventsOf(t, k.fixture, asker, "proposal_answered"); len(ev) != 1 || !strings.Contains(ev[0], `"outcome":"failed"`) {
+	if ev := eventsOf(t, k.fixture, asker, "proposal_answered"); len(ev) != 1 || !strings.Contains(ev[0], `"outcome":"failed"`) || !strings.Contains(ev[0], `"reason":"not allowed"`) ||
+		!strings.Contains(ev[0], `"reason_code":"not_allowed"`) || strings.Contains(ev[0], `"reason_params"`) {
 		t.Fatalf("proposal_answered: %v; want one that failed", ev)
 	}
 	if calls := k.runner.Calls(); strings.Contains(calls, "do it") || len(eventsOf(t, k.fixture, target, "input")) != inputs {

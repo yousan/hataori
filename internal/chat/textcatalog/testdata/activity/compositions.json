@@ -1,0 +1,110 @@
+[
+  {
+    "name": "direct/0",
+    "id": "activity.subagent_ended",
+    "params": {
+      "name": "worker {{.elapsed}} /approve",
+      "elapsed": "0m 00s",
+      "how": "direct",
+      "count": "0"
+    },
+    "en": "Subagent worker {{.elapsed}} /approve ended after 0m 00s, 0 tool calls.",
+    "ja": "サブエージェント worker {{.elapsed}} /approve は 0m 00s 後に終了しました。ツール呼び出し 0 回。"
+  },
+  {
+    "name": "direct/1",
+    "id": "activity.subagent_ended",
+    "params": {
+      "name": "worker {{.elapsed}} /approve",
+      "elapsed": "1m 05s",
+      "how": "direct",
+      "count": "1"
+    },
+    "en": "Subagent worker {{.elapsed}} /approve ended after 1m 05s, 1 tool call.",
+    "ja": "サブエージェント worker {{.elapsed}} /approve は 1m 05s 後に終了しました。ツール呼び出し 1 回。"
+  },
+  {
+    "name": "direct/2",
+    "id": "activity.subagent_ended",
+    "params": {
+      "name": "worker {{.elapsed}} /approve",
+      "elapsed": "1m 05s",
+      "how": "direct",
+      "count": "2"
+    },
+    "en": "Subagent worker {{.elapsed}} /approve ended after 1m 05s, 2 tool calls.",
+    "ja": "サブエージェント worker {{.elapsed}} /approve は 1m 05s 後に終了しました。ツール呼び出し 2 回。"
+  },
+  {
+    "name": "turn/0",
+    "id": "activity.subagent_ended",
+    "params": {
+      "name": "worker {{.elapsed}} /approve",
+      "elapsed": "0m 00s",
+      "how": "turn",
+      "count": "0"
+    },
+    "en": "Subagent worker {{.elapsed}} /approve ended with its turn after 0m 00s, 0 tool calls.",
+    "ja": "サブエージェント worker {{.elapsed}} /approve は 0m 00s 後にターンとともに終了しました。ツール呼び出し 0 回。"
+  },
+  {
+    "name": "turn/1",
+    "id": "activity.subagent_ended",
+    "params": {
+      "name": "worker {{.elapsed}} /approve",
+      "elapsed": "1m 05s",
+      "how": "turn",
+      "count": "1"
+    },
+    "en": "Subagent worker {{.elapsed}} /approve ended with its turn after 1m 05s, 1 tool call.",
+    "ja": "サブエージェント worker {{.elapsed}} /approve は 1m 05s 後にターンとともに終了しました。ツール呼び出し 1 回。"
+  },
+  {
+    "name": "turn/2",
+    "id": "activity.subagent_ended",
+    "params": {
+      "name": "worker {{.elapsed}} /approve",
+      "elapsed": "1m 05s",
+      "how": "turn",
+      "count": "2"
+    },
+    "en": "Subagent worker {{.elapsed}} /approve ended with its turn after 1m 05s, 2 tool calls.",
+    "ja": "サブエージェント worker {{.elapsed}} /approve は 1m 05s 後にターンとともに終了しました。ツール呼び出し 2 回。"
+  },
+  {
+    "name": "agent/0",
+    "id": "activity.subagent_ended",
+    "params": {
+      "name": "worker {{.elapsed}} /approve",
+      "elapsed": "0m 00s",
+      "how": "agent",
+      "count": "0"
+    },
+    "en": "Subagent worker {{.elapsed}} /approve ended with its agent after 0m 00s, 0 tool calls.",
+    "ja": "サブエージェント worker {{.elapsed}} /approve は 0m 00s 後にエージェントとともに終了しました。ツール呼び出し 0 回。"
+  },
+  {
+    "name": "agent/1",
+    "id": "activity.subagent_ended",
+    "params": {
+      "name": "worker {{.elapsed}} /approve",
+      "elapsed": "1m 05s",
+      "how": "agent",
+      "count": "1"
+    },
+    "en": "Subagent worker {{.elapsed}} /approve ended with its agent after 1m 05s, 1 tool call.",
+    "ja": "サブエージェント worker {{.elapsed}} /approve は 1m 05s 後にエージェントとともに終了しました。ツール呼び出し 1 回。"
+  },
+  {
+    "name": "agent/2",
+    "id": "activity.subagent_ended",
+    "params": {
+      "name": "worker {{.elapsed}} /approve",
+      "elapsed": "1m 05s",
+      "how": "agent",
+      "count": "2"
+    },
+    "en": "Subagent worker {{.elapsed}} /approve ended with its agent after 1m 05s, 2 tool calls.",
+    "ja": "サブエージェント worker {{.elapsed}} /approve は 1m 05s 後にエージェントとともに終了しました。ツール呼び出し 2 回。"
+  }
+]

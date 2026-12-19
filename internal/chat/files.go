@@ -19,12 +19,23 @@ import (
 // event: the files, as many per message as the service takes, the caption
 // with the first; then one line for each file that is not posted.
 func (f *FrontEnd) fileRows(ctx context.Context, e control.Event, conv surface.Conversation, session int64, paths []string, caption string) []Row {
+	var confined bool
+	var policyErr error
+	if f.ConfinedFiles != nil {
+		confined, policyErr = f.ConfinedFiles(ctx, e.Thread)
+	}
 	var roots []string
 	var rootErr error
-	if f.FileRoots != nil {
+	switch {
+	case policyErr != nil:
+		rootErr = policyErr
+	case f.FileRoots != nil:
 		roots, rootErr = f.FileRoots(ctx, e.Thread, session)
-	} else {
+	default:
 		rootErr = fmt.Errorf("no file roots")
+	}
+	if rootErr != nil {
+		f.Log.Warn("chat: the place of the files handed over cannot be checked", "thread", e.Thread, "session", session, "err", rootErr)
 	}
 	lim := f.Driver.Limits()
 	var files []surface.File
@@ -32,8 +43,14 @@ func (f *FrontEnd) fileRows(ctx context.Context, e control.Event, conv surface.C
 	for i, p := range paths {
 		name := filepath.Base(p)
 		// A copy made when the event was read before is what is posted.
+		// A confined thread's copies are kept apart: a copy taken under
+		// the ordinary roots, which hold the session's state, is never
+		// posted for it, and is left in place.
 		copyName := filepath.Join(fmt.Sprint(e.Pos), fmt.Sprint(i))
-		if dst := filepath.Join(f.FileDir, copyName); f.FileDir != "" {
+		if confined {
+			copyName = filepath.Join(fmt.Sprint(e.Pos), "confined", fmt.Sprint(i))
+		}
+		if dst := filepath.Join(f.FileDir, copyName); f.FileDir != "" && policyErr == nil {
 			if _, err := os.Stat(dst); err == nil {
 				files = append(files, surface.File{Name: name, Path: dst})
 				continue
@@ -43,14 +60,18 @@ func (f *FrontEnd) fileRows(ctx context.Context, e control.Event, conv surface.C
 			notices = append(notices, "File "+name+" was not posted: its place cannot be checked.")
 			continue
 		}
-		real, ok := within(p, roots)
+		real, ok := within(p, roots, confined)
+		if !ok && confined {
+			notices = append(notices, "File "+name+" was not posted: only files in this thread's directory are posted.")
+			continue
+		}
 		if !ok {
 			notices = append(notices, "File "+name+" was not posted: it is outside the workspace and the session's directory.")
 			continue
 		}
 		// What is posted is a copy taken now, so the file cannot be
 		// changed or replaced by a link between the check and the post.
-		copied, n, err := f.copyFile(real, roots, copyName, lim.MaxFileBytes)
+		copied, n, err := f.copyFile(real, roots, confined, copyName, lim.MaxFileBytes)
 		switch {
 		case errors.Is(err, errTooBig):
 			notices = append(notices, fmt.Sprintf("File %s was not posted: %s is over the limit of %s.", name, size(n), size(lim.MaxFileBytes)))
@@ -89,8 +110,8 @@ var errTooBig = errors.New("over the size limit")
 // link at its end, then checks that the file it opened is real, inside
 // roots; it copies at most max bytes (0: no limit), and a longer file gives
 // errTooBig and its size. Where the system cannot name the file opened,
-// the file is refused.
-func (f *FrontEnd) copyFile(real string, roots []string, name string, max int64) (string, int64, error) {
+// the file is refused. pinned is within's.
+func (f *FrontEnd) copyFile(real string, roots []string, pinned bool, name string, max int64) (string, int64, error) {
 	if f.FileDir == "" {
 		return "", 0, errors.New("no FileDir to copy into")
 	}
@@ -114,7 +135,7 @@ func (f *FrontEnd) copyFile(real string, roots []string, name string, max int64)
 	if err != nil || opened != real {
 		return "", 0, errors.New("the path changed while it was checked")
 	}
-	if _, ok := within(opened, roots); !ok {
+	if _, ok := within(opened, roots, pinned); !ok {
 		return "", 0, errors.New("the file opened is outside the roots")
 	}
 	if max > 0 && st.Size() > max {
@@ -149,8 +170,11 @@ func (f *FrontEnd) copyFile(real string, roots []string, name string, max int64)
 }
 
 // within returns p with its symbolic links resolved, and whether that is
-// inside one of roots (resolved too).
-func within(p string, roots []string) (string, bool) {
+// inside one of roots (resolved too). With pinned, as for a confined
+// thread, whose roots were proved as spelled without links, a root counts
+// only while it still resolves to itself: a root replaced by a link
+// meanwhile, to a directory never proved, holds nothing.
+func within(p string, roots []string, pinned bool) (string, bool) {
 	if !filepath.IsAbs(p) {
 		return "", false
 	}
@@ -160,7 +184,7 @@ func within(p string, roots []string) (string, bool) {
 	}
 	for _, r := range roots {
 		rr, err := filepath.EvalSymlinks(r)
-		if err != nil {
+		if err != nil || pinned && rr != r {
 			continue
 		}
 		if rel, err := filepath.Rel(rr, real); err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {

@@ -1,0 +1,16 @@
+{
+  "sequence": 6,
+  "elapsed_seconds": 1.938674,
+  "source": "ui-binding",
+  "channel": "C0000000003",
+  "message_ts": "1000000000.948209",
+  "action_id": "ui_deadline_action_1",
+  "clock": {
+    "monotonic_ns": 511406924477205,
+    "unix_ns": 1000000002062832651,
+    "read_span_ns": 3256,
+    "utc_accuracy_error_ns": null,
+    "browser_offset_error_ns": null
+  },
+  "click_baseline": "operator DOM click; not tool request"
+}

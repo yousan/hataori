@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -259,5 +260,49 @@ func TestNewAgentContextAndTurnBoundaryAtomic(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// An input to a conversation marked by outside text carries the mark before
+// what was owed. The mark is not owed: delivery consumes the owed context
+// behind it, and a failed delivery does not make the mark owed.
+func TestMarkedContextConsumesOwed(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "state"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for _, q := range []string{
+		`INSERT INTO threads(id,scope,key,started_by,state,kind,created_at,updated_at) VALUES(1,'s','t','p','idle','conversation',0,0)`,
+		`INSERT INTO sessions(id,thread_id,agent,state,created_at,updated_at,context) VALUES(1,1,'fake','idle',0,0,'earlier')`,
+	} {
+		if _, err := st.DB.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mark := store.OutsideLine([]control.OutsideText{{Kind: "web", ID: "x"}}) + "\n"
+	owed := func() string {
+		var c string
+		if err := st.DB.QueryRow(`SELECT context FROM sessions WHERE id = 1`).Scan(&c); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	if err := st.Update(ctx, func(tx *store.Tx) error { return consumeContext(ctx, tx, 1, mark+"earlier") }); err != nil {
+		t.Fatal(err)
+	}
+	if got := owed(); got != "" {
+		t.Fatalf("owed after delivery = %q, want none", got)
+	}
+	if err := st.Update(ctx, func(tx *store.Tx) error { return preserveContext(ctx, tx, 1, mark+"Changed: notes/plan.md\n") }); err != nil {
+		t.Fatal(err)
+	}
+	if got := owed(); got != "Changed: notes/plan.md\n" {
+		t.Fatalf("owed after a failed delivery = %q", got)
 	}
 }

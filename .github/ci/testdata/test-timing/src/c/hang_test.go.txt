@@ -1,0 +1,10 @@
+package c
+
+import (
+	"testing"
+	"time"
+)
+
+func TestQuick(t *testing.T) {}
+
+func TestHangs(t *testing.T) { t.Log("hang private-log-marker"); time.Sleep(10 * time.Second) }

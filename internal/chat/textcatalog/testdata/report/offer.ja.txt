@@ -1,0 +1,11 @@
+失敗レポートを作成できます（失敗 3 件）。最新のスレッド: #42 https://example.invalid/thread/42
+
+- Operation: turn
+- Failure reason:
+
+```text
+example failure; literal {{.thread}} and "quoted" text
+```
+
+送信前に下書きを確認してください。自動では送信されません。
+任意の要約: 最近のスレッドイベントを設定済みのエージェントに送信し、エージェントの利用枠を消費します。明示的に依頼した場合のみ実行します。

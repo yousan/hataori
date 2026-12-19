@@ -20,6 +20,9 @@ function facts() {
 const cases = [
   ['missing manifest', f => { delete f.candidate.manifest; }, 'release_unknown'],
   ['malformed manifest', f => { f.candidate.manifest.files.hataori = 'unknown'; }, 'release_unknown'],
+  ['files key containing both executable names', f => {
+    f.candidate.manifest.files = { 'hataori,hataori-desktop-transport': 'b'.repeat(64) };
+  }, 'release_unknown'],
   ['missing verification', f => { delete f.candidate.verifiedIdentity; }, 'verification_unknown'],
   ['changed commit', f => { f.candidate.manifest.commit = 'd'.repeat(40); }, 'verification_mismatch'],
   ['same version different executable', f => { f.candidate.manifest.files.hataori = 'd'.repeat(64); }, 'verification_mismatch'],
@@ -102,6 +105,23 @@ test('release identity includes all compatibility facts and is independent of fi
   }
   assert.notEqual(updateReleaseIdentity({ ...manifest, files: { ...manifest.files, 'hataori-desktop-transport': 'd'.repeat(64) } }), identity);
   assert.equal(updateReleaseIdentity({ ...manifest, files: Object.fromEntries(Object.entries(manifest.files).reverse()) }), identity);
+});
+
+test('release identity needs exactly the two executable digests as own keys', () => {
+  const manifest = facts().candidate.manifest;
+  const digests = { hataori: 'b'.repeat(64), 'hataori-desktop-transport': 'c'.repeat(64) };
+  for (const files of [
+    { 'hataori,hataori-desktop-transport': 'b'.repeat(64) },
+    { 'hataori,hataori-desktop-transport': 'e'.repeat(64) },
+    { hataori: digests.hataori },
+    { ...digests, extra: 'd'.repeat(64) },
+    { ...digests, hataori: 'B'.repeat(64) },
+    Object.assign(Object.create({ hataori: digests.hataori }), { 'hataori-desktop-transport': digests['hataori-desktop-transport'] }),
+    Object.defineProperty({ ...digests }, 'hidden', { value: 'd'.repeat(64), enumerable: false }),
+    [digests.hataori, digests['hataori-desktop-transport']],
+    null,
+  ]) assert.equal(updateReleaseIdentity({ ...manifest, files }), null, JSON.stringify(files));
+  assert.notEqual(updateReleaseIdentity({ ...manifest, files: digests }), null);
 });
 
 test('removing refusal guards is caught by the negative cases', async () => {

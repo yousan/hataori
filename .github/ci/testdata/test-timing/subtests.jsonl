@@ -1,0 +1,29 @@
+{"Time":"2026-12-07T18:02:08.201937446Z","Action":"start","Package":"example.com/m/f"}
+{"Time":"2026-12-07T18:02:08.205268588Z","Action":"run","Package":"example.com/m/f","Test":"TestSubtestsPass"}
+{"Time":"2026-12-07T18:02:08.205481939Z","Action":"output","Package":"example.com/m/f","Test":"TestSubtestsPass","Output":"=== RUN   TestSubtestsPass\n","OutputType":"frame"}
+{"Time":"2026-12-07T18:02:08.2055406Z","Action":"run","Package":"example.com/m/f","Test":"TestSubtestsPass/one"}
+{"Time":"2026-12-07T18:02:08.205548725Z","Action":"output","Package":"example.com/m/f","Test":"TestSubtestsPass/one","Output":"=== RUN   TestSubtestsPass/one\n","OutputType":"frame"}
+{"Time":"2026-12-07T18:02:08.205569153Z","Action":"output","Package":"example.com/m/f","Test":"TestSubtestsPass/one","Output":"--- PASS: TestSubtestsPass/one (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-07T18:02:08.205576217Z","Action":"pass","Package":"example.com/m/f","Test":"TestSubtestsPass/one","Elapsed":0}
+{"Time":"2026-12-07T18:02:08.20558345Z","Action":"run","Package":"example.com/m/f","Test":"TestSubtestsPass/two"}
+{"Time":"2026-12-07T18:02:08.205586346Z","Action":"output","Package":"example.com/m/f","Test":"TestSubtestsPass/two","Output":"=== RUN   TestSubtestsPass/two\n","OutputType":"frame"}
+{"Time":"2026-12-07T18:02:08.205591455Z","Action":"output","Package":"example.com/m/f","Test":"TestSubtestsPass/two","Output":"--- PASS: TestSubtestsPass/two (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-07T18:02:08.205594711Z","Action":"pass","Package":"example.com/m/f","Test":"TestSubtestsPass/two","Elapsed":0}
+{"Time":"2026-12-07T18:02:08.205598499Z","Action":"output","Package":"example.com/m/f","Test":"TestSubtestsPass","Output":"--- PASS: TestSubtestsPass (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-07T18:02:08.205601534Z","Action":"pass","Package":"example.com/m/f","Test":"TestSubtestsPass","Elapsed":0}
+{"Time":"2026-12-07T18:02:08.20560448Z","Action":"run","Package":"example.com/m/f","Test":"TestSubtestSkips"}
+{"Time":"2026-12-07T18:02:08.205607055Z","Action":"output","Package":"example.com/m/f","Test":"TestSubtestSkips","Output":"=== RUN   TestSubtestSkips\n","OutputType":"frame"}
+{"Time":"2026-12-07T18:02:08.20561018Z","Action":"run","Package":"example.com/m/f","Test":"TestSubtestSkips/runs"}
+{"Time":"2026-12-07T18:02:08.205613487Z","Action":"output","Package":"example.com/m/f","Test":"TestSubtestSkips/runs","Output":"=== RUN   TestSubtestSkips/runs\n","OutputType":"frame"}
+{"Time":"2026-12-07T18:02:08.205616913Z","Action":"output","Package":"example.com/m/f","Test":"TestSubtestSkips/runs","Output":"--- PASS: TestSubtestSkips/runs (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-07T18:02:08.205640357Z","Action":"pass","Package":"example.com/m/f","Test":"TestSubtestSkips/runs","Elapsed":0}
+{"Time":"2026-12-07T18:02:08.205643754Z","Action":"run","Package":"example.com/m/f","Test":"TestSubtestSkips/skips"}
+{"Time":"2026-12-07T18:02:08.20566835Z","Action":"output","Package":"example.com/m/f","Test":"TestSubtestSkips/skips","Output":"=== RUN   TestSubtestSkips/skips\n","OutputType":"frame"}
+{"Time":"2026-12-07T18:02:08.205673089Z","Action":"output","Package":"example.com/m/f","Test":"TestSubtestSkips/skips","Output":"    f_test.go:13: private-skip-reason\n"}
+{"Time":"2026-12-07T18:02:08.205678729Z","Action":"output","Package":"example.com/m/f","Test":"TestSubtestSkips/skips","Output":"--- SKIP: TestSubtestSkips/skips (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-07T18:02:08.205686955Z","Action":"skip","Package":"example.com/m/f","Test":"TestSubtestSkips/skips","Elapsed":0}
+{"Time":"2026-12-07T18:02:08.205692876Z","Action":"output","Package":"example.com/m/f","Test":"TestSubtestSkips","Output":"--- PASS: TestSubtestSkips (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-07T18:02:08.205696934Z","Action":"pass","Package":"example.com/m/f","Test":"TestSubtestSkips","Elapsed":0}
+{"Time":"2026-12-07T18:02:08.205701823Z","Action":"output","Package":"example.com/m/f","Output":"PASS\n","OutputType":"frame"}
+{"Time":"2026-12-07T18:02:08.206333329Z","Action":"output","Package":"example.com/m/f","Output":"ok  \texample.com/m/f\t0.004s\n"}
+{"Time":"2026-12-07T18:02:08.206384065Z","Action":"pass","Package":"example.com/m/f","Elapsed":0.004}

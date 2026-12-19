@@ -142,7 +142,7 @@ func (f *FrontEnd) call(in surface.Inbound) error {
 		return nil
 	}
 	if errors.Is(err, control.ErrStopped) {
-		return f.refusedNotice(ctx, in, "Not sent to the agent: "+StoppedLine(err))
+		return f.refusedNotice(ctx, in, f.stoppedNotice(conv.Channel, stoppedNotSent, err))
 	}
 	// A failed launch is recorded in the thread and shown by the event reader.
 	// It was handled: catch-up must not try to start it with the same call.
@@ -195,7 +195,7 @@ func (f *FrontEnd) retryCall(in surface.Inbound, t control.ThreadInfo) error {
 		return nil
 	}
 	if errors.Is(err, control.ErrStopped) {
-		return f.refusedNotice(ctx, in, "Not sent to the agent: "+StoppedLine(err))
+		return f.refusedNotice(ctx, in, f.stoppedNotice(t.Scope, stoppedNotSent, err))
 	}
 	if err != nil {
 		var state control.State

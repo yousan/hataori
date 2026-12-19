@@ -84,12 +84,13 @@ func (f *FrontEnd) questionDone(ctx context.Context, r *reader, e control.Event,
 	if err != nil || pos == 0 || q.Approval || !f.withButtons(q.Choices, q.Multi) || answered {
 		return nil, err
 	}
-	end := "(No longer waiting for an answer.)"
+	var answer string
 	if e.Kind == "answer" {
 		var d eventData
 		jsonInto(e.Data, &d)
-		end = "Answered: " + strings.TrimSpace(d.Text)
+		answer = strings.TrimSpace(d.Text)
 	}
+	end := f.questionEnd(e.Scope, e.Kind == "answer", answer)
 	// An edit is not split as a post is: it fits one message. It is a
 	// decoration, so one the service refuses never holds back what follows.
 	m := surface.Message{Text: fitted(strings.TrimSpace(q.Text), end, f.Driver.Limits().MaxText)}

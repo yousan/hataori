@@ -15,7 +15,7 @@ func TestCopyRollbackPreservesCopiesOutsideReusedSession(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			m, _ := fixture(t)
 			ctx := context.Background()
-			refs, _, err := m.Prepare(ctx, 1, "prepare", []LocalFile{{Name: "first.md", Data: []byte("original")}, {Name: "second.md", Data: []byte("original")}})
+			refs, _, _, err := m.Prepare(ctx, 1, "prepare", []LocalFile{{Name: "first.md", Data: []byte("original")}, {Name: "second.md", Data: []byte("original")}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -158,7 +158,7 @@ func TestCopyRollbackPreservesCopiesOutsideReusedSession(t *testing.T) {
 func TestRecoveryQuotaRefusesNewCopiesWithoutDiscardingRetainedData(t *testing.T) {
 	m, _ := fixture(t)
 	ctx := context.Background()
-	refs, _, err := m.Prepare(ctx, 1, "prepare", []LocalFile{{Name: "brief.md", Data: []byte("original")}})
+	refs, _, _, err := m.Prepare(ctx, 1, "prepare", []LocalFile{{Name: "brief.md", Data: []byte("original")}})
 	if err != nil {
 		t.Fatal(err)
 	}

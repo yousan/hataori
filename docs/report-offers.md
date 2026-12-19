@@ -91,3 +91,36 @@ absence of an action token, and preservation of the full fallback text on
 both POST and PATCH. Oversized tests inspect the exact limit notice and every
 byte of the complete downloadable attachment while replaying the same captured
 responses. No synthetic response is represented as a new capture.
+
+When `report_dsn` is configured, tracker choices replace the optional summary
+button. Grouping and private-message delivery remain shared front-end policy.
+The first failure owns the group's sole summary/send, and later failures only
+update its count. See [tracker delivery](error-reports.md#optional-tracker-delivery)
+for consent, exact-event receipts and replay behavior. With no destination the
+original summary choice, notice and **Review issue draft** link are unchanged,
+as is the draft and URL printed by `hataori report`. Tracker offers contain no
+GitHub issue link in any state: pending, sent once, declined, automatic, failed
+or rate-limited. Their notice, choices (or automatic receipt and Stop choice),
+and exact attempted event remain available, including in oversized attachments.
+
+## Chat language
+
+Report offers and requested-summary replies use the configured owner's person
+language, then the instance language, then English. The front end resolves that
+language at delivery; service locale and thread content do not select it. A
+language change refreshes existing offers without changing automatic consent or
+repeating a summary or tracker attempt.
+
+The report and tracker catalogs provide the wrappers, choices and result text.
+The display copy translates only the generated draft field labels; field values,
+reason/summary prose, the stored English draft, issue title/body/URL, tracker
+JSON and agent summary prompt are unchanged. Older unrecognized draft layouts
+remain opaque. Configured privacy-note text is inserted verbatim in a localized
+wrapper. English defaults retain the previous message bytes.
+
+For Japanese oversized messages, the producer supplies finished attachment
+notice text through `surface.Message.AttachmentText`; the driver renders it
+without language selection and retains the complete message in the attachment.
+The download is private and may include private navigation context, so the plain
+offer asks the recipient to review it before sharing. Existing English driver
+fallbacks remain unchanged. No public event or control protocol changes.

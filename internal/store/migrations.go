@@ -897,6 +897,100 @@ var migrations = []Migration{
 	// Older binaries must not silently drop daemon-only copy capabilities
 	// from pending inputs or approved proposals stored by this version.
 	{Name: "scope file copy receipts", Up: execAll()},
+	channelNamesMigration,
+	reportTrackerMigration,
+	reportConsentMigration,
+	reportContextMigration,
+	// A conversation is the thread's own (key ''), or one own-thread
+	// wake's (its key). Agent conversation IDs are deliberately not used:
+	// none is known at first input, and a replacement must keep the mark.
+	{Name: "conversation_marks", Up: execAll(
+		`CREATE TABLE conversation_marks (
+			thread_id INTEGER NOT NULL REFERENCES threads(id),
+			key TEXT NOT NULL,
+			source TEXT NOT NULL,
+			PRIMARY KEY (thread_id, key, source)
+		)`,
+		`ALTER TABLE sessions ADD COLUMN outside_key TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE sessions ADD COLUMN tool_key TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE turns ADD COLUMN outside TEXT NOT NULL DEFAULT '[]'`,
+		`ALTER TABLE supervisor_reminders ADD COLUMN outside TEXT NOT NULL DEFAULT '[]'`,
+	)},
+	{Name: "supervisor_quiet_budget_holds", Up: execAll(
+		`CREATE TABLE supervisor_quiet_budget_holds (
+			scope TEXT PRIMARY KEY,
+			policy TEXT NOT NULL,
+			until INTEGER NOT NULL
+		)`,
+	)},
+	// tools: the turn's tool_started events. tokens_*: the split of the
+	// report that gave the turn's highest total (turns.tokens).
+	{Name: "turns cost", Up: execAll(
+		`ALTER TABLE turns ADD COLUMN tools INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE turns ADD COLUMN tokens_input INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE turns ADD COLUMN tokens_cache_read INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE turns ADD COLUMN tokens_cache_write INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE turns ADD COLUMN tokens_output INTEGER NOT NULL DEFAULT 0`,
+	)},
+	// A message held for the supervisor's usage limit keeps its outside
+	// sources with its text, so that the wake carrying it is marked (#1909).
+	{Name: "supervisor_held.outside", Up: execAll(
+		`ALTER TABLE supervisor_held ADD COLUMN outside TEXT NOT NULL DEFAULT '[]'`,
+	)},
+	supervisorFallbackMigration,
+	turnHeadsMigration,
+	// The conversation that set a reminder: it wakes that one, or the own
+	// thread when it is closed, failed or gone (#878). NULL for the own
+	// thread's: one it set, or one set before.
+	{Name: "supervisor_reminders.thread", Up: execAll(
+		`ALTER TABLE supervisor_reminders ADD COLUMN thread INTEGER`,
+	)},
+	trustGeneration,
+	// home: 1 when the conversation the message was written in had started its
+	// agent when it was held, so that the conversation's own reader gives it
+	// (#2019). Decided once, when the row is held: a conversation that starts
+	// its agent later does not take a row that the supervisor's reader may
+	// already hold back.
+	{Name: "supervisor_held.home", Up: execAll(
+		`ALTER TABLE supervisor_held ADD COLUMN home INTEGER NOT NULL DEFAULT 0`,
+	)},
+	// The stable code of a skipped attachment's reason (#2292), an
+	// attachmentreason.skip.* key. Empty for a delivered copy and for a row
+	// recorded before codes: its reason text stays as it was, uncategorized.
+	{Name: "input_attachments.reason_code", Up: execAll(
+		`ALTER TABLE input_attachments ADD COLUMN reason_code TEXT NOT NULL DEFAULT ''`,
+	)},
+	pendingSwitchMigration,
+	supervisorHeldResetMigration,
+	supervisorHeldResetHistoryMigration,
+	// The sender's lookups of one conversation's sent and pending rows (a
+	// card's retry gate and last edit, a later edit or lamp) reach them by
+	// the conversation, not by walking the client's whole history (#2638).
+	{Name: "chat_outbox_conversation", Up: execAll(
+		`CREATE INDEX chat_outbox_conversation ON chat_outbox (client, channel, thread, event, part)`,
+	)},
+	{Name: "pending_agent_switch_requests", Up: execAll(
+		`CREATE TABLE pending_agent_switch_requests (
+			thread_id INTEGER PRIMARY KEY REFERENCES threads(id),
+			key TEXT NOT NULL,
+			caller TEXT NOT NULL
+		)`,
+		`CREATE TABLE agent_switch_applications (
+			thread_id INTEGER PRIMARY KEY REFERENCES threads(id),
+			session_id INTEGER NOT NULL REFERENCES sessions(id),
+			retry INTEGER NOT NULL DEFAULT 1
+		)`,
+		`CREATE TABLE agent_switch_inputs (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			thread_id INTEGER NOT NULL REFERENCES threads(id),
+			caller TEXT NOT NULL,
+			input TEXT NOT NULL,
+			key TEXT NOT NULL,
+			state TEXT NOT NULL DEFAULT 'queued',
+			accepted_at INTEGER NOT NULL DEFAULT 0
+		)`,
+	)},
+	supervisorHeldResetThreadMigration,
 	{Name: "supervisor_session_files", Up: execAll(
 		`CREATE TABLE supervisor_session_files (
    session_id INTEGER NOT NULL REFERENCES sessions(id),
