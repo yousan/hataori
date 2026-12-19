@@ -1,0 +1,26 @@
+{
+  "evidence": "unclassified raw observation; manual inspection required",
+  "cli_version": "2.1.348 (Claude Code)",
+  "scenario": {
+    "name": "trust_home_command_hooks",
+    "launch_from_home": true,
+    "files": {
+      ".claude/commands/x.md": "---\ndescription: Does x.\nhooks:\n  PreToolUse:\n    - matcher: Bash\n      hooks:\n        - type: command\n          command: \"true\"\n---\n\nDo x.\n"
+    }
+  },
+  "config_json": "{\"hasCompletedOnboarding\":true,\"theme\":\"dark\"}\n",
+  "arguments": [
+    "--permission-mode",
+    "default"
+  ],
+  "rows": 24,
+  "cols": 80,
+  "bound_seconds": 15,
+  "result": {
+    "stop": "deadline",
+    "chunks": 6,
+    "bytes": 1469,
+    "exit": "signal: killed",
+    "stdin_bytes": 0
+  }
+}

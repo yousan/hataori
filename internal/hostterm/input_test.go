@@ -261,11 +261,9 @@ func ownTmux(t *testing.T) (sock []string, tmux func(args ...string) (string, er
 		}
 		t.Skip("no tmux")
 	}
-	dir, err := os.MkdirTemp("/tmp", "ht") // short on macOS too: a socket path is limited
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
+	// Short on macOS too, as a socket path is limited; watched by the
+	// fixture monitor.
+	dir := fixtureDir(t, "ht")
 	t.Setenv("TMUX", "")
 	t.Setenv("TMUX_TMPDIR", dir)
 	sock = []string{"-L", fmt.Sprintf("hataori-input-test-%d-%d", os.Getpid(), tmuxServers.Add(1)), "-f", "/dev/null"}

@@ -313,6 +313,45 @@ func TestLoopGuardHeldOwnResetPrecedesNextAcceptedHome(t *testing.T) {
 	}
 }
 
+// A message held in a conversation during the usage limit resets the
+// workers whose home that conversation was at its boundary, and no other
+// worker, as the own thread's does for its workers (#3013). Two threads may
+// hold at one position; a boundary kept before threads were recorded is
+// the own thread's.
+func TestLoopGuardHeldConversationInputResetsOnlyItsHome(t *testing.T) {
+	c := loopHomeFixture(t)
+	for i := 0; i < 3; i++ {
+		loopHomeCycle(t, c, uint64(10+i*30), worker, older)
+		loopHomeCycle(t, c, uint64(20+i*30), 3, newer)
+		loopHomeCycle(t, c, uint64(30+i*30), 4, 0)
+	}
+	loopHomeEvent(t, c, 100, own, "turn_ended", `{"outcome":"failure"}`)
+	exec(t, c, `INSERT INTO supervisor_held_resets(scope,pos,thread) VALUES('c1',100,8)`)
+	g := &LoopGuard{Core: c, Scope: "c1", Cycles: 3, Log: c.Log}
+	assertLoopHome(t, g, 3, 0, 100, true)
+	assertLoopHome(t, g, worker, 3, 0, false)
+	assertLoopHome(t, g, 4, 3, 0, false)
+	// Conversation A, of a lower id, holds at the same position after the
+	// guard read B's for each worker.
+	exec(t, c, `INSERT INTO supervisor_held_resets(scope,pos,thread) VALUES('c1',100,1)`)
+	assertLoopHome(t, g, worker, 0, 100, true)
+	assertLoopHome(t, g, 3, 0, 100, true)
+	assertLoopHome(t, g, 4, 3, 0, false)
+	for i := 0; i < 2; i++ {
+		reopenLoopHomeStore(t, c)
+		g = &LoopGuard{Core: c, Scope: "c1", Cycles: 3, Log: c.Log}
+		assertLoopHome(t, g, worker, 0, 100, true)
+		assertLoopHome(t, g, 3, 0, 100, true)
+		assertLoopHome(t, g, 4, 3, 0, false)
+	}
+	// A boundary kept before threads were recorded is the own thread's.
+	loopHomeEvent(t, c, 110, own, "turn_ended", `{"outcome":"failure"}`)
+	exec(t, c, `INSERT INTO supervisor_held_resets(scope,pos,thread) VALUES('c1',110,0)`)
+	assertLoopHome(t, g, 4, 0, 110, true)
+	assertLoopHome(t, g, worker, 0, 100, true)
+	assertLoopHome(t, g, 3, 0, 100, true)
+}
+
 func TestLoopGuardTerminalPromptPairRetainsLegacyScope(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
