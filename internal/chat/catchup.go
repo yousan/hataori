@@ -220,7 +220,7 @@ func (f *FrontEnd) catchUpAll() {
 	}()
 }
 
-// toCatchUp returns the enabled channels and the open threads. A channel
+// toCatchUp returns enabled channels, open threads, and age-closed threads. A channel
 // never read before is read from the front end's start: what was posted in
 // it before is not an order for this front end.
 func (f *FrontEnd) toCatchUp(ctx context.Context) ([]surface.Conversation, error) {
@@ -263,7 +263,15 @@ func (f *FrontEnd) toCatchUp(ctx context.Context) ([]surface.Conversation, error
 	}
 	for _, t := range threads {
 		switch t.State {
-		case control.Closed, control.Removed, control.Failed:
+		case control.Closed:
+			var automatic bool
+			if err := f.Outbox.Store.DB.QueryRowContext(ctx, `SELECT closed_by_age FROM threads WHERE id = ?`, int64(t.ID)).Scan(&automatic); err != nil {
+				return convs, err
+			}
+			if automatic {
+				convs = append(convs, f.linkConvs(t)...)
+			}
+		case control.Removed, control.Failed:
 		default:
 			// Each linked conversation, from its own cursor.
 			convs = append(convs, f.linkConvs(t)...)

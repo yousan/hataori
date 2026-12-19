@@ -991,6 +991,9 @@ var migrations = []Migration{
 		)`,
 	)},
 	supervisorHeldResetThreadMigration,
+	{Name: "threads.closed_by_age", Up: execAll(
+		`ALTER TABLE threads ADD COLUMN closed_by_age INTEGER NOT NULL DEFAULT 0`,
+	)},
 }
 
 func execAll(stmts ...string) func(context.Context, *sql.Tx) error {
