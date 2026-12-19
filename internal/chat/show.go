@@ -408,7 +408,7 @@ func (f *FrontEnd) rowsFor(ctx context.Context, r *reader, e control.Event, conv
 			return nil, err
 		}
 		if !switched {
-			line, err = r.replacedLine(ctx, e)
+			line, err = r.replacedLine(ctx, e, f)
 		}
 		if err != nil || line == "" {
 			return nil, err
@@ -770,12 +770,14 @@ func (r *reader) turnKey(ctx context.Context, e control.Event) (key, by string, 
 	return r.turn[e.Thread], r.by[e.Thread], err
 }
 
-// replacedLine is the line e, a session_replaced event, gets: ReplacedLine,
-// or, when a choice started the thread again after files blocked its start
-// (#590), StartedAgainLine if the session blocked had run a turn, and so had
-// a conversation, and no line if it had not: there is nothing to say beyond
-// what chosenRows says.
-func (r *reader) replacedLine(ctx context.Context, e control.Event) (string, error) {
+// replacedLine is the line e, a session_replaced event, gets, in the
+// language of its scope (scopeLine): ReplacedLine, or, when a choice
+// started the thread again after files blocked its start (#590),
+// StartedAgainLine if the session blocked had run a turn, and so had a
+// conversation, and no line if it had not: there is nothing to say beyond
+// what chosenRows says. Which case is chosen is as it was before; only the
+// words are the thread catalog's, in the event's scope's language (#3006).
+func (r *reader) replacedLine(ctx context.Context, e control.Event, f *FrontEnd) (string, error) {
 	var d struct {
 		Session int64
 		Reason  string
@@ -784,7 +786,7 @@ func (r *reader) replacedLine(ctx context.Context, e control.Event) (string, err
 	switch control.StartChoice(d.Reason) {
 	case control.StartTrusted, control.StartWithoutSettings:
 	default:
-		return ReplacedLine, nil
+		return f.scopeLine(e.Scope, "thread.reopen.replaced_conversation", ReplacedLine), nil
 	}
 	ran := false
 	err := r.scan(ctx, e.Thread, e.Pos, func(ev control.Event) {
@@ -793,7 +795,7 @@ func (r *reader) replacedLine(ctx context.Context, e control.Event) (string, err
 	if err != nil || !ran {
 		return "", err
 	}
-	return StartedAgainLine, nil
+	return f.scopeLine(e.Scope, "thread.reopen.started_again", StartedAgainLine), nil
 }
 
 // repoOf returns the repository of thread id.

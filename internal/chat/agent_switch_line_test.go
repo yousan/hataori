@@ -10,11 +10,13 @@ import (
 )
 
 // An owner switch names the new agent in the scope's language, once. Other
-// replacement reasons retain their line, even when they include an agent.
+// replacement reasons retain their line, in the language of the scope (#3006),
+// even when they include an agent.
 func TestAnAgentSwitchPostsOneLine(t *testing.T) {
-	for _, tc := range []struct{ language, want string }{
-		{"en", "This thread switched to other-agent."},
-		{"ja", "このスレッドは other-agent に切り替わりました。"},
+	for _, tc := range []struct{ language, want, replaced string }{
+		{"en", "This thread switched to other-agent.", ReplacedLine},
+		{"ja", "このスレッドは other-agent に切り替わりました。",
+			"エージェントにこのスレッドの会話が残っていないため、同じディレクトリで新しい会話を開始します。以前のやり取りはこのチャットスレッドにあることをエージェントに伝えます。"},
 	} {
 		t.Run(tc.language, func(t *testing.T) {
 			f := newFront(t, workspaces{})
@@ -43,7 +45,7 @@ func TestAnAgentSwitchPostsOneLine(t *testing.T) {
 				})
 			}
 			f.event(t, id, "text", map[string]any{"text": "marker", "final": false})
-			want := "the prompt|" + tc.want + "|" + ReplacedLine + "|" + ReplacedLine + "|marker"
+			want := "the prompt|" + tc.want + "|" + tc.replaced + "|" + tc.replaced + "|marker"
 			if got := texts(f.postedUntil(t, id, "marker")); got != want {
 				t.Fatalf("thread shows %q, want %q", got, want)
 			}
